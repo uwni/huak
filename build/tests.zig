@@ -112,13 +112,11 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
     // Smooth light against exact light, through the built library.
     const shading = b.addRunArtifact(b.addExecutable(.{ .name = "space-shading", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "tests/space_shading.zig", &.{ modules.huak, modules.space_c }) }));
     shading.addFileArg2(backend.library, .{});
-    shading.step.dependOn(backend.build);
     shading.has_side_effects = true;
     space.dependOn(&shading.step);
     // The CLI and the adapter laid out in the cache as they are installed, so
     // the CLI finds the adapter through its rpath.
     const tree = b.addWriteFiles();
-    tree.step.dependOn(backend.build);
     const huak = tree.addCopyFile(cli.getEmittedBin(), b.fmt("bin/{s}", .{cli.name}));
     _ = tree.addCopyFile(backend.library, b.fmt("lib/{s}", .{backend.name}));
     for (space_contracts.names) |name| {

@@ -55,7 +55,4 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
     space_run.step.dependOn(backend);
     space_run.addPassthruArgs();
     b.step("bench-space", "Measure 3D projection, smooth shading and Type 7/SVG mesh export").dependOn(&space_run.step);
-    const simd_api = b.createModule(.{ .root_source_file = b.path("src/drawing/simd.zig"), .target = config.target, .optimize = .ReleaseSafe });
-    const simd = b.addExecutable(.{ .name = "bench-simd", .use_llvm = config.use_llvm, .root_module = module(b, config.target, .ReleaseSafe, "bench/simd.zig", &.{.{ .name = "simd", .module = simd_api }}) });
-    b.step("bench-simd", "Compare scalar and SIMD transforms").dependOn(&b.addRunArtifact(simd).step);
 }

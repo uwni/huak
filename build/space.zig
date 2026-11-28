@@ -4,7 +4,7 @@ const occt_build = @import("occt.zig");
 const LazyPath = std.Build.LazyPath;
 const Step = std.Build.Step;
 
-const adapter_sources = [_][]const u8{
+pub const adapter_sources = [_][]const u8{
     "model.cpp",
     "projection.cpp",
     "view_curves.cpp",
@@ -47,8 +47,6 @@ pub const Backend = struct {
     library: LazyPath,
     /// The file name the CLI loads the library by, through its rpath.
     name: []const u8,
-    /// Builds `library`.
-    build: *Step,
 };
 
 pub fn build(
@@ -68,7 +66,7 @@ pub fn build(
     });
     library.link_gc_sections = true;
     if (target.result.os.tag == .macos) {
-        library.install_name = "@rpath/libhuak_space.dylib";
+        library.install_name = b.fmt("@rpath/{s}", .{name});
     }
 
     const install = b.addInstallArtifact(library, .{});
@@ -139,7 +137,6 @@ pub fn build(
         .check = check,
         .library = library.getEmittedBin(),
         .name = name,
-        .build = &library.step,
     };
 }
 

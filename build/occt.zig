@@ -41,11 +41,9 @@ pub fn build(
     const arena = b.graph.arena;
     const io = b.graph.io;
     const root_handle = dep.builder.root.root_dir.handle;
-    const prefix = sourcePrefix(b, root_handle);
-    const root_sub = std.mem.trimEnd(u8, prefix, "/");
-    const root_path = dep.path(root_sub);
+    const root_path = dep.path("");
 
-    const version_cmake = readText(io, arena, root_handle, b.fmt("{s}adm/cmake/version.cmake", .{prefix}));
+    const version_cmake = readText(io, arena, root_handle, "adm/cmake/version.cmake");
     const generated = b.addWriteFiles();
     _ = generated.add("Standard_Version.hxx", renderVersionHeader(b, version_cmake));
 
@@ -61,7 +59,7 @@ pub fn build(
             io,
             arena,
             root_handle,
-            b.fmt("{s}src/{s}/PACKAGES.cmake", .{ prefix, toolkit }),
+            b.fmt("src/{s}/PACKAGES.cmake", .{toolkit}),
         );
         const packages_var = b.fmt("OCCT_{s}_LIST_OF_PACKAGES", .{toolkit_name});
         const packages = parseCmakeList(arena, packages_text, packages_var);
@@ -74,7 +72,7 @@ pub fn build(
                 io,
                 arena,
                 root_handle,
-                b.fmt("{s}{s}/FILES.cmake", .{ prefix, pkg_rel }),
+                b.fmt("{s}/FILES.cmake", .{pkg_rel}),
             );
             const files_var = b.fmt("OCCT_{s}_FILES", .{package});
             const entries = parseCmakeList(arena, files_text, files_var);
@@ -104,27 +102,7 @@ pub fn build(
     });
     for (include_paths.items) |path| mod.addSystemIncludePath(path);
 
-    var cxx_flags: std.ArrayList([]const u8) = .empty;
-    cxx_flags.appendSlice(arena, &.{
-        "-std=c++17",
-        "-fexceptions",
-        "-frtti",
-        "-fno-strict-aliasing",
-        "-fno-sanitize=undefined",
-        "-fvisibility=hidden",
-        "-fvisibility-inlines-hidden",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-DOCC_CONVERT_SIGNALS",
-        "-DOCCT_STATIC_BUILD",
-        "-DNo_Exception",
-        "-Wno-deprecated-declarations",
-    }) catch @panic("OOM");
-    if (target.result.os.tag == .macos) {
-        cxx_flags.append(arena, "-Wno-elaborated-enum-base") catch @panic("OOM");
-    }
-
-    const c_flags = [_][]const u8{
+    const common_flags = [_][]const u8{
         "-fexceptions",
         "-fno-strict-aliasing",
         "-fno-sanitize=undefined",
@@ -136,6 +114,18 @@ pub fn build(
         "-DNo_Exception",
     };
 
+    var cxx_flags: std.ArrayList([]const u8) = .empty;
+    cxx_flags.appendSlice(arena, &common_flags) catch @panic("OOM");
+    cxx_flags.appendSlice(arena, &.{
+        "-std=c++17",
+        "-frtti",
+        "-fvisibility-inlines-hidden",
+        "-Wno-deprecated-declarations",
+    }) catch @panic("OOM");
+    if (target.result.os.tag == .macos) {
+        cxx_flags.append(arena, "-Wno-elaborated-enum-base") catch @panic("OOM");
+    }
+
     mod.addCSourceFiles(.{
         .root = root_path,
         .files = cxx_files.items,
@@ -145,7 +135,7 @@ pub fn build(
         mod.addCSourceFiles(.{
             .root = root_path,
             .files = c_files.items,
-            .flags = &c_flags,
+            .flags = &common_flags,
         });
     }
 
@@ -158,33 +148,6 @@ pub fn build(
         .archive = archive,
         .include_paths = include_paths.items,
     };
-}
-
-fn sourcePrefix(b: *std.Build, root: std.Io.Dir) []const u8 {
-    const io = b.graph.io;
-    if (root.openDir(io, "src", .{})) |dir| {
-        var open = dir;
-        open.close(io);
-        return "";
-    } else |_| {}
-
-    var iter_dir = root.openDir(io, ".", .{ .iterate = true }) catch |err|
-        std.debug.panic("cannot open OCCT package root: {t}", .{err});
-    defer iter_dir.close(io);
-
-    var iterator = iter_dir.iterate();
-    while (iterator.next(io) catch |err|
-        std.debug.panic("cannot iterate OCCT package root: {t}", .{err})) |entry|
-    {
-        if (entry.kind != .directory) continue;
-        const candidate = b.fmt("{s}/src", .{entry.name});
-        if (root.openDir(io, candidate, .{})) |dir| {
-            var open = dir;
-            open.close(io);
-            return b.fmt("{s}/", .{entry.name});
-        } else |_| {}
-    }
-    @panic("OCCT dependency does not contain a src/ directory");
 }
 
 fn readText(io: std.Io, allocator: std.mem.Allocator, dir: std.Io.Dir, sub_path: []const u8) []const u8 {

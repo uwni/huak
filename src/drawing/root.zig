@@ -20,7 +20,6 @@ pub const color_patches = @import("color_patches.zig");
 pub const enclosure = @import("enclosure.zig");
 pub const units = @import("units.zig");
 pub const pen = @import("pen/root.zig");
-pub const simd = @import("simd.zig");
 pub const shading = @import("space/shading.zig");
 
 test {
