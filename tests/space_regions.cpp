@@ -214,7 +214,7 @@ int momentsOption() {
 // contour folds smoothly into Whitney cusps. Each visible face's boundary loop
 // turns once (+1) with no self-crossing error in `regions()`.
 int whitneyCusp() {
-  const HuakProjectionV7 *api = huak_space_api_v7();
+  const HuakProjectionV8 *api = huak_space_api_v8();
   // Exact cubic Bézier meridian of the revolved vase in XZ:
   // (0,0)--(9,0)~~(14,11)~~(5.5,27)~~(9,38)--(0,38)--cycle.
   const HuakPathCommand profile[] = {

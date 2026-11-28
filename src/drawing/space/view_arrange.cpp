@@ -38,31 +38,143 @@ std::vector<Meeting> meetingsOf(HuakView *view, const size_t *tools, size_t coun
   return meetings;
 }
 
-// The edges of a face.
-const ShapeSet &edgesOf(HuakView *view, size_t source, size_t index) {
-  const auto key = std::make_pair(source, index);
-  if (const auto found = view->faceEdges.find(key); found != view->faceEdges.end())
-    return found->second;
-  ShapeSet edges;
-  for (TopExp_Explorer e(faceOf(&view->model, source, index), TopAbs_EDGE); e.More(); e.Next())
-    edges.Add(e.Current());
-  return view->faceEdges.emplace(key, std::move(edges)).first->second;
+// Parameter of `c3d` on [a, b] matching `point` for image `imageIndex` at `over`.
+double edgeParameter(HuakView *view, size_t imageIndex, double over, const gp_Pnt &point,
+                     const Handle(Geom_Curve) &c3d, double a, double b) {
+  if (element(view->sources, imageIndex, "image").line)
+    return std::clamp(a + (b - a) * view->alongLine(imageIndex, over), a, b);
+  const double clamped = std::clamp(over, a, b);
+  if (c3d->Value(clamped).Distance(point) <= Precision::Confusion())
+    return clamped;
+  GeomAPI_ProjectPointOnCurve onto(point, c3d, a, b);
+  return onto.NbPoints() > 0 ? onto.LowerDistanceParameter() : clamped;
 }
 
-// Whether a curve bounds layers of a face, so that what lies beside its image
-// differs from one side to the other: where the face folds over along it,
-// or where it is an edge of the face other than a seam, across which the
-// face's layer runs on. A curve that only lies on a face, where two shapes
-// meet, bounds none of its layers.
-bool boundsLayers(HuakView *view, size_t curve) {
-  const auto on = view->facesOf.find(curve);
-  if (on == view->facesOf.end())
-    return false;
-  const auto &shown = view->curve(curve);
-  return std::any_of(on->second.begin(), on->second.end(), [&](const HuakView::OnFace &face) {
-    return face.folds || (edgesOf(view, face.source, face.face).Contains(shown) &&
-                          !BRep_Tool::IsClosed(shown, faceOf(&view->model, face.source, face.face)));
-  });
+// Which side of `arcDir` a surface bends toward along the line of sight `rayUnit`,
+// following OCCT's HLRBRep_EdgeFaceTool::CurvatureValue formula.
+int curvatureSide(HuakView *view, const Handle(Geom_Surface) &surface, const gp_Pnt2d &uv,
+                  const gp_Pnt &point, const gp_Vec &rayUnit, const gp_Dir2d &arcDir, double scale) {
+  gp_Pnt sp;
+  gp_Vec d1u, d1v, d2u, d2v, d2uv;
+  surface->D2(uv.X(), uv.Y(), sp, d1u, d1v, d2u, d2v, d2uv);
+  const double e = d1u.Dot(d1u), f = d1u.Dot(d1v), g = d1v.Dot(d1v);
+  const double det = e * g - f * f;
+  if (!(det > gp::Resolution()))
+    return HUAK_SIDE_NONE;
+  gp_Vec n = d1u.Crossed(d1v);
+  if (!(n.Magnitude() > gp::Resolution()))
+    return HUAK_SIDE_NONE;
+  n.Normalize();
+  const double du = d1u.Dot(rayUnit), dv = d1v.Dot(rayUnit);
+  const double a = (g * du - f * dv) / det, b = (e * dv - f * du) / det;
+  const double denom = e * a * a + 2 * f * a * b + g * b * b;
+  if (!(denom > gp::Resolution()))
+    return HUAK_SIDE_NONE;
+  const double bend = (n.Dot(d2u) * a * a + 2 * n.Dot(d2uv) * a * b + n.Dot(d2v) * b * b) / denom;
+  if (std::abs(bend) <= Precision::Angular())
+    return HUAK_SIDE_NONE;
+  gp_Pnt2d projected;
+  gp_Vec2d dir2d;
+  view->projector.Project(point, n * (bend > 0 ? 1.0 : -1.0), projected, dir2d);
+  const double cross = arcDir.XY().Crossed(dir2d.XY());
+  if (std::abs(cross) <= Precision::Angular() * scale)
+    return HUAK_SIDE_NONE;
+  return cross > 0 ? HUAK_SIDE_LEFT : HUAK_SIDE_RIGHT;
+}
+
+// Which side(s) of `arcDir` the local sheet of `onFace` occupies at `point`,
+// and its oriented facing (+1 toward viewer, -1 away, 0 on fold or edge-on).
+// Returns false only when a drawn `on_surface` curve lies outside the trimmed face.
+bool faceSideAndFacing(HuakView *view, const TopoDS_Edge &edge, const Handle(Geom_Curve) &c3d,
+                       double eParam, const HuakView::OnFace &onFace, const gp_Pnt &point,
+                       const gp_Vec &rayUnit, const gp_Dir2d &arcDir, double scale,
+                       int &side, int &facing) {
+  side = HUAK_SIDE_NONE;
+  facing = 0;
+  const TopoDS_Face &face = faceOf(&view->model, onFace.source, onFace.face);
+  const TopoDS_Face faceFwd = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+  const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+
+  bool hasForward = false, hasReversed = false;
+  for (TopExp_Explorer e(faceFwd, TopAbs_EDGE); e.More(); e.Next()) {
+    if (!e.Current().IsSame(edge))
+      continue;
+    if (e.Current().Orientation() == TopAbs_FORWARD)
+      hasForward = true;
+    else if (e.Current().Orientation() == TopAbs_REVERSED)
+      hasReversed = true;
+  }
+  const bool isBoundary = (hasForward != hasReversed);
+  const TopAbs_Orientation edgeOri = hasForward ? TopAbs_FORWARD : TopAbs_REVERSED;
+
+  gp_Pnt2d uv;
+  double pf = 0, pl = 0;
+  const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(
+      isBoundary ? TopoDS::Edge(edge.Oriented(edgeOri)) : edge, faceFwd, pf, pl);
+  if (!pcurve.IsNull()) {
+    uv = pcurve->Value(std::clamp(eParam, pf, pl));
+  } else {
+    ShapeAnalysis_Surface analyzer(surface);
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(faceFwd, u0, u1, v0, v1);
+    analyzer.SetDomain(u0, u1, v0, v1);
+    uv = analyzer.ValueOfUV(point, Precision::Confusion());
+  }
+  {
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(faceFwd, u0, u1, v0, v1);
+    if (surface->IsUPeriodic())
+      uv.SetX(wrapPeriodic(uv.X(), u0, u1, surface->UPeriod()));
+    if (surface->IsVPeriodic())
+      uv.SetY(wrapPeriodic(uv.Y(), v0, v1, surface->VPeriod()));
+  }
+  if (onFace.drawn) {
+    BRepTopAdaptor_FClass2d classifier(faceFwd, Precision::PConfusion());
+    if (classifier.Perform(uv) == TopAbs_OUT)
+      return false;
+  }
+
+  if (onFace.folds) {
+    facing = 0;
+    side = curvatureSide(view, surface, uv, point, rayUnit, arcDir, scale);
+    return true;
+  }
+
+  gp_Dir nOri;
+  if (!normalOf(surface, face, uv, nOri))
+    return true;
+  const double dot = gp_Vec(nOri).Dot(rayUnit);
+  if (std::abs(dot) <= Precision::Angular()) {
+    facing = 0;
+    side = curvatureSide(view, surface, uv, point, rayUnit, arcDir, scale);
+    return true;
+  }
+  facing = dot > 0 ? 1 : -1;
+
+  if (!isBoundary) {
+    side = HUAK_SIDE_BOTH;
+    return true;
+  }
+
+  gp_Dir nGeom = nOri;
+  if (face.Orientation() == TopAbs_REVERSED)
+    nGeom.Reverse();
+  gp_Pnt pc;
+  gp_Vec tEdge;
+  c3d->D1(eParam, pc, tEdge);
+  if (edgeOri == TopAbs_REVERSED)
+    tEdge.Reverse();
+  gp_Vec tIn = gp_Vec(nGeom).Crossed(tEdge);
+  if (!(tIn.Magnitude() > gp::Resolution()))
+    return true;
+  tIn.Normalize();
+  gp_Pnt2d projected;
+  gp_Vec2d dir2d;
+  view->projector.Project(point, tIn, projected, dir2d);
+  const double cross = arcDir.XY().Crossed(dir2d.XY());
+  if (std::abs(cross) > Precision::Angular() * scale)
+    side = cross > 0 ? HUAK_SIDE_LEFT : HUAK_SIDE_RIGHT;
+  return true;
 }
 
 // Where an image that runs along an arc passes the arc's point at `at`: at
@@ -131,14 +243,7 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
         throw InvalidArgument("a cut names an image that is not arranged");
       apart.push_back({found->second, cuts[k].parameter});
     }
-    // What lies beside an image differs from one side to the other where
-    // its curve bounds layers.
-    std::vector<bool> bounds;
-    bounds.reserve(count);
-    for (size_t k = 0; k < count; ++k)
-      bounds.push_back(boundsLayers(view, view->sources[images[k]].curve));
-    auto pieces =
-        arrangeImages(edges, bounds, meetingsOf(view, images, count), apart);
+    auto pieces = arrangeImages(edges, meetingsOf(view, images, count), apart);
     view->arcs.clear();
     view->arcs.reserve(pieces.size());
     auto &items = view->result(view->arcItems);
@@ -181,27 +286,63 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
         const bool keeps = BRep_Tool::Curve(arc.edge, f, l) == BRep_Tool::Curve(edges[part.tool], f, l) &&
                            std::abs(part.first - arc.first) <= Precision::PConfusion() &&
                            std::abs(part.last - arc.last) <= Precision::PConfusion();
-        arc.along.push_back({images[part.tool], part.first, part.last, keeps, part.leaves, 0});
+        arc.along.push_back({images[part.tool], part.first, part.last, keeps, 0});
         arc.along.back().middle = onImage(view, arc, arc.along.back(), arc.middle);
       }
-      const gp_Pnt2d at = arc.curve->Value(arc.middle);
+      gp_Pnt2d at;
+      gp_Vec2d tangent;
+      arc.curve->D1(arc.middle, at, tangent);
+      if (!(tangent.Magnitude() > gp::Resolution()))
+        throw std::runtime_error("an arc stands still at its middle");
+      const gp_Dir2d arcDir(tangent);
       const size_t first = rows.size();
       for (const auto &along : arc.along) {
         const double over = along.middle;
-        HuakArcOrigin origin{along.image, along.first, along.last, along.leaves, view->depth(view->spacePoint(along.image, over)),
-                             view->curveTolerance(along.image), {HUAK_NO_FACE, HUAK_NO_FACE}, {HUAK_NO_FACE, HUAK_NO_FACE}};
-        const auto on = view->facesOf.find(element(view->sources, along.image, "image").curve);
-        if (on != view->facesOf.end()) {
+        const gp_Pnt point = view->spacePoint(along.image, over);
+        const HuakLook seen = view->look(point);
+        HuakArcOrigin origin{along.image,
+                             along.first,
+                             along.last,
+                             seen.x,
+                             seen.y,
+                             seen.depth,
+                             view->curveTolerance(along.image),
+                             {HUAK_NO_FACE, HUAK_NO_FACE},
+                             {HUAK_NO_FACE, HUAK_NO_FACE},
+                             {HUAK_SIDE_NONE, HUAK_SIDE_NONE},
+                             {0, 0}};
+        const size_t curveIndex = element(view->sources, along.image, "image").curve;
+        const auto on = view->facesOf.find(curveIndex);
+        if (on != view->facesOf.end() && !on->second.empty()) {
           if (on->second.size() > 2)
             throw std::runtime_error("a curve lies on more than two faces");
-          for (size_t i = 0; i < on->second.size(); ++i) {
-            origin.source[i] = on->second[i].source;
-            origin.face[i] = on->second[i].face;
+          const TopoDS_Edge &edge = view->curve(curveIndex);
+          double a = 0, b = 0;
+          const Handle(Geom_Curve) c3d = BRep_Tool::Curve(edge, a, b);
+          gp_Vec ray = view->toward(point);
+          if (!c3d.IsNull() && ray.Magnitude() > gp::Resolution()) {
+            ray.Normalize();
+            const double eParam = edgeParameter(view, along.image, over, point, c3d, a, b);
+            const double scale =
+                view->projector.Perspective()
+                    ? 1.0 / std::max(gp::Resolution(), 1.0 - seen.depth / view->projector.Focus())
+                    : 1.0;
+            size_t slot = 0;
+            for (const auto &onFace : on->second) {
+              int side = HUAK_SIDE_NONE, facing = 0;
+              if (!faceSideAndFacing(view, edge, c3d, eParam, onFace, point, ray, arcDir, scale, side, facing))
+                continue;
+              origin.source[slot] = onFace.source;
+              origin.face[slot] = onFace.face;
+              origin.side[slot] = side;
+              origin.facing[slot] = facing;
+              ++slot;
+            }
           }
         }
         rows.push_back(origin);
       }
-      items.push_back({at.X(), at.Y(), first, rows.size() - first});
+      items.push_back({first, rows.size() - first});
       view->arcs.push_back(std::move(arc));
     }
     *out = {items.data(), rows.data(), items.size()};

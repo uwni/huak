@@ -3,7 +3,7 @@
 #include "arranging.hxx"
 
 namespace huak::space {
-Arranging::Arranging(const std::vector<TopoDS_Edge> &edges, const std::vector<bool> &bounding)
+Arranging::Arranging(const std::vector<TopoDS_Edge> &edges)
     : context(new IntTools_Context()) {
   images.resize(edges.size());
   stretchesOf.resize(edges.size());
@@ -13,7 +13,6 @@ Arranging::Arranging(const std::vector<TopoDS_Edge> &edges, const std::vector<bo
     image.plane = inPlane(edges[k]);
     BRep_Tool::Range(edges[k], image.first, image.last);
     image.blur = BRep_Tool::Tolerance(edges[k]);
-    image.bounds = bounding[k];
     image.adaptor = new Geom2dAdaptor_Curve(image.plane, image.first, image.last);
     cutIntoPieces(image);
     outline(k);
@@ -212,9 +211,9 @@ void Arranging::close() {
 }
 
 std::vector<ArcPiece> arrangeImages(const std::vector<TopoDS_Edge> &images,
-                                    const std::vector<bool> &bounding, const std::vector<Meeting> &meetings,
+                                    const std::vector<Meeting> &meetings,
                                     const std::vector<Passage> &cuts) {
-  Arranging arranging(images, bounding);
+  Arranging arranging(images);
   for (const auto &meeting : meetings)
     arranging.meet(meeting.at, meeting.within);
   for (const auto &cut : cuts)

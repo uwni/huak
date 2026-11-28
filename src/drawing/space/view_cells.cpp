@@ -102,8 +102,8 @@ void appendLayersAt(HuakView *view, const gp_Pnt2d &at, std::vector<huak::space:
     layers.push_back({sight.source, sight.face, gp_Vec(normal).Dot(view->toward(sight.point)) > 0 ? 1 : -1,
                       view->depth(sight.point), sight.u, sight.v});
   }
-  std::sort(layers.begin() + static_cast<std::ptrdiff_t>(start), layers.end(),
-            [](const HuakLayer &a, const HuakLayer &b) { return a.depth > b.depth; });
+  std::stable_sort(layers.begin() + static_cast<std::ptrdiff_t>(start), layers.end(),
+                   [](const HuakLayer &a, const HuakLayer &b) { return a.depth > b.depth; });
 }
 } // namespace
 

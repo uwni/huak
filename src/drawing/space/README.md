@@ -241,7 +241,7 @@ zig build test-space
 
 Zig compiles OCCT and the C++ adapter with the same toolchain and links OCCT
 statically into `libhuak_space`, keeping only the C entry point
-`huak_space_api_v7` exported. The adapter only runs OCCT:
+`huak_space_api_v8` exported. The adapter only runs OCCT:
 it builds a model and opens views of it, and each query is one OCCT operation
 over a batch, such as hidden-line removal of a shape, the image of curves,
 their crossings, where lines of sight meet the shapes, the partition of the

@@ -41,7 +41,7 @@ int main() {
         .Edge();
   };
   const std::vector<TopoDS_Edge> images{edge(first, 0.95120232690684425), edge(second, 0)};
-  const auto arcs = huak::space::arrangeImages(images, {true, true}, {}, {});
+  const auto arcs = huak::space::arrangeImages(images, {}, {});
   // The vertices at which arcs of both curves end: the shared end, and the
   // crossing beside it that bounds the small region between them.
   std::vector<std::pair<TopoDS_Vertex, int>> ends;

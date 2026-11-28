@@ -141,6 +141,14 @@ pub const View = struct {
         return .{ self.model.vtable, self.handle, self.model.message, self.model.message.len };
     }
 
+    /// Where the lines of sight through screen points meet one face.
+    pub fn sightings(self: *const View, source: usize, face_: usize, points: []const c.HuakXY) Error!Rows(c.HuakSighting) {
+        var found: c.HuakSightings = undefined;
+        const t, const h, const m, const n = self.call();
+        try status(t.sightings.?(h, source, face_, points.ptr, points.len, &found, m, n));
+        return results.table(self, c.HuakSighting, points.len, found.offsets, found.items, found.count);
+    }
+
     /// Where the lines of sight through screen points meet the root shapes.
     pub fn rays(self: *const View, points: []const c.HuakXY) Error!Rows(c.HuakShapeHit) {
         var found: c.HuakShapeHits = undefined;
@@ -249,7 +257,27 @@ pub const View = struct {
             total += arc.origin_count;
         }
         if (total != 0 and found.origins == null) return self.model.rejected();
-        return .{ .arcs = arcs, .origins = items(c.HuakArcOrigin, found.origins, total) };
+        const origins = items(c.HuakArcOrigin, found.origins, total);
+        for (origins) |origin| {
+            for (0..2) |slot| {
+                if (origin.source[slot] == c.HUAK_NO_FACE) {
+                    if (origin.face[slot] != c.HUAK_NO_FACE or origin.side[slot] != c.HUAK_SIDE_NONE or origin.facing[slot] != 0)
+                        return self.model.rejected();
+                    continue;
+                }
+                if (origin.source[slot] >= self.model.shapes.len or origin.face[slot] >= self.model.shapes[origin.source[slot]].faces)
+                    return self.model.rejected();
+                switch (origin.side[slot]) {
+                    c.HUAK_SIDE_NONE, c.HUAK_SIDE_LEFT, c.HUAK_SIDE_RIGHT, c.HUAK_SIDE_BOTH => {},
+                    else => return self.model.rejected(),
+                }
+                switch (origin.facing[slot]) {
+                    -1, 0, 1 => {},
+                    else => return self.model.rejected(),
+                }
+            }
+        }
+        return .{ .arcs = arcs, .origins = origins };
     }
 
     /// The cells of the latest arrangement, of `arcs` arcs, with the layers

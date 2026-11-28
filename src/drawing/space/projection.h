@@ -237,27 +237,30 @@ typedef struct {
   size_t image;
   double parameter;
 } HuakCut;
+/* Bitmask of which side(s) of an arc a face's local sheet lies on. */
+#define HUAK_SIDE_NONE 0
+#define HUAK_SIDE_LEFT 1
+#define HUAK_SIDE_RIGHT 2
+#define HUAK_SIDE_BOTH 3
 /* An image that runs along an arc: the part [first, last] of the image's
-   planar curve that the arc covers; where the arc is a stretch along which
-   the image runs within tolerance of another whose curve bounds layers,
-   beyond which end of the part the image leaves the stretch (1 its last,
-   -1 its first), otherwise 0;
-   where the image's curve stands over the arc's middle, its depth there
-   and its tolerance; and the faces the curve lies on, as root shape and
-   face index (HUAK_NO_FACE where fewer). */
+   planar curve that the arc covers; where the image's own curve stands over
+   the arc's middle, its screen position (x, y), depth and 3D tolerance; the
+   faces the curve lies on, as root shape and face index (HUAK_NO_FACE where
+   fewer); which side(s) of the arc each face's local sheet occupies
+   (HUAK_SIDE_*); and how that face's oriented normal turns toward the viewer
+   there (1 toward, -1 away, 0 along a silhouette fold or undefined). */
 typedef struct {
   size_t image;
   double first, last;
-  int leaves;
-  double depth, tolerance;
+  double x, y, depth, tolerance;
   size_t source[2], face[2];
+  int side[2], facing[2];
 } HuakArcOrigin;
 /* An arc of the arrangement of images: a piece of the images between the
-   points where they cross, meet or end. (x, y) is its middle; the images
-   that run along it are origins[first_origin .. first_origin +
-   origin_count). Its left is the left of the way its own curve runs. */
+   points where they cross, meet or end. The images that run along it are
+   origins[first_origin .. first_origin + origin_count). Its left is the left
+   of the way its own curve runs. */
 typedef struct {
-  double x, y;
   size_t first_origin, origin_count;
 } HuakArc;
 typedef struct {
@@ -319,7 +322,7 @@ typedef struct {
 
 /* The major version, in the high 16 bits, matches the entry point; the minor
    version counts entries appended to the table since. */
-#define HUAK_SPACE_ABI_VERSION 0x00070000u
+#define HUAK_SPACE_ABI_VERSION 0x00080000u
 
 /* Contract for every entry.
 
@@ -450,11 +453,11 @@ typedef struct {
   int (*regions)(HuakView *, const size_t *offsets, const HuakTurnedArc *arcs,
                  size_t count, double tolerance, int compute_moments,
                  HuakRegions *, char *error, size_t capacity);
-} HuakProjectionV7;
+} HuakProjectionV8;
 
 /* The table is immutable and valid until the library is unloaded. Incompatible
    changes to the table or any input/output structure require a new entry point. */
-const HuakProjectionV7 *huak_space_api_v7(void);
+const HuakProjectionV8 *huak_space_api_v8(void);
 #ifdef __cplusplus
 }
 #endif

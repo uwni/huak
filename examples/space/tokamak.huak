@@ -1,17 +1,19 @@
 import space as s
 import paint.*
 import regions.*
-import geometry.arc
-import transform.compose
-import math.{PI, sin, cos, norm}
+import geometry.{arc, bezier, arclength, sample_at_fraction}
+import math.{PI, sin, cos, unit}
 
-// Tokamak magnet system cutaway:
-// - Central Solenoid (CS): 6 stacked coaxial solenoid modules in the central bore
-// - Toroidal Field (TF) coils: 12 of 16 D-shaped coils (front 90 deg cutaway)
-// - Poloidal Field (PF) coils: 6 horizontal rings (PF1-PF6) outside the TF cage
-// - Correction Coils (CC): top, side, and bottom saddle frames (5 of 6 each)
-// - In-Vessel Vertical Stability (VS) coils: upper & lower internal rings
-// - D-shaped plasma torus (270 deg cutaway) with helical magnetic field lines
+// Tokamak stepped cutaway with translucent plasma and 2D magnetic field lines:
+// - Central Solenoid (CS): 6 stacked copper modules with conductor turns
+// - Outer Field Coils: 12 of 16 D-shaped Toroidal Field (TF) coils and
+//   6 cutaway Poloidal Field (PF1-PF6) rings framing the front opening
+// - Middle Torus (Vacuum Vessel): hollow D-shaped metallic chamber protruding
+//   beyond the TF coils to reveal its cutaway wall and interior cavity
+// - Translucent Plasma & Ring Flow: full 360-deg translucent D-shaped plasma
+//   with glowing inner core, plus complete 360-deg helical magnetic field lines
+//   (B = B_T + B_P), toroidal plasma current (I_p), and poloidal field loop
+//   (B_P) drawn as sleek 2D curves with flat 2D arrowheads in native depth order.
 
 theme := typ.module[
   #let style(body) = {
@@ -21,22 +23,60 @@ theme := typ.module[
 ]
 typ.show theme.style
 
-// Closed C1-smooth D-shaped wire in the XY plane made strictly of a straight
-// inner vertical leg and three tangent circular arcs (all analytic in OCCT).
+X_AXIS := (1, 0, 0)
+Z_AXIS := (0, 0, 1)
+
+// Natural modeling, camera, and drawing forms over standard space/paint APIs.
+fn moved_by(body:any, offset:vec3) -> any
+    return transformed(body, translate(offset))
+end
+
+fn turned_about(body:any, angle:angle, axis:vec3) -> any
+    return transformed(body, rotate(angle, axis: axis))
+end
+
+fn rgba(r:float, g:float, b:float, a:float) -> color
+    return rgb(r, g, b, a)
+end
+
+fn round_pen(ink:color, width:length) -> pen
+    return pen(ink, width, "round", "round")
+end
+
+fn cyl_point(rad:length, phi:angle, z:length) -> vec3
+    return (rad * cos(phi), rad * sin(phi), z)
+end
+
+mixfix(rgba) rgba red _ green _ blue _ alpha _ in unary
+mixfix(round_pen) stroke _ width _ in unary
+mixfix(arc) arc around _ radius _ from _ sweep _ in unary
+mixfix(bezier) cubic from _ c1 _ c2 _ to _ in unary
+mixfix(s.face) face of _ in unary
+mixfix(s.orthographic) orthographic azimuth _ elevation _ in unary
+mixfix(s.page_light) page_light of _ in unary
+mixfix(s.extrude) _ extruded by _ in path
+mixfix(s.revolve) _ revolved by _ in path
+mixfix(moved_by) _ moved by _ in path
+mixfix(turned_about) _ turned _ about _ in path
+mixfix(cyl_point) point radius _ angle _ height _ in unary
+
+// Closed C1-smooth D-shaped wire in XY (analytic straight leg + 3 circular arcs).
+// Increasing r1 by t while decreasing rad1 by t gives an exact inward offset.
 fn d_wire(r1:length, h1:length, rad1:length, alpha:angle) -> shape
     cx := r1 + rad1
     dr := h1 / sin(alpha)
     rad2 := rad1 + dr
     c2 := cx - dr * cos(alpha)
     leg := (r1, h1, 0mm) -- (r1, -h1, 0mm)
-    bot := arc((cx, -h1, 0mm), rad1, -180deg, 180deg - alpha)
-    out := arc((c2, 0mm, 0mm), rad2, -alpha, 2 * alpha)
-    top := arc((cx, h1, 0mm), rad1, alpha, 180deg - alpha)
+    bot := arc around (cx, -h1, 0mm) radius rad1 from -180deg sweep (180deg - alpha)
+    out := arc around (c2, 0mm, 0mm) radius rad2 from -alpha sweep (2 * alpha)
+    top := arc around (cx, h1, 0mm) radius rad1 from alpha sweep (180deg - alpha)
     return leg & bot & out & top
 end
+mixfix(d_wire) d_profile inner _ leg _ elbow _ angle _ in unary
 
-// Point on the D-shaped contour in (R, z) parameterized by u in [0, 1).
-fn d_point(u:float, r1:length, h1:length, rad1:length, alpha:angle) -> vec2
+// Point (R, z) and derivative (dR/du, dz/du) on the D-contour for u in R.
+fn d_eval(u:float, r1:length, h1:length, rad1:length, alpha:angle) -> list
     cx := r1 + rad1
     dr := h1 / sin(alpha)
     rad2 := rad1 + dr
@@ -46,43 +86,89 @@ fn d_point(u:float, r1:length, h1:length, rad1:length, alpha:angle) -> vec2
     l_elbow := rad1 * (PI - alpha_rad)
     l_out := rad2 * (2 * alpha_rad)
     total := l_leg + 2 * l_elbow + l_out
-    d := (u - float(int(u))) * total
-    if d < 0mm then d = d + total end
+    frac := u - float(int(u))
+    if frac < 0 then frac = frac + 1.0 end
+    d := frac * total
     if d <= l_leg then
-        return (r1, h1 - d)
+        return [r1, h1 - d, 0mm, -total]
     end
     d = d - l_leg
     if d <= l_elbow then
-        theta := -PI + (d / rad1)
-        return (cx + rad1 * cos(theta * 1rad), -h1 + rad1 * sin(theta * 1rad))
+        a := (-PI + d / rad1) * 1rad
+        return [cx + rad1 * cos(a), -h1 + rad1 * sin(a), -sin(a) * total, cos(a) * total]
     end
     d = d - l_elbow
     if d <= l_out then
-        theta := -alpha_rad + (d / rad2)
-        return (c2 + rad2 * cos(theta * 1rad), rad2 * sin(theta * 1rad))
+        a := (-alpha_rad + d / rad2) * 1rad
+        return [c2 + rad2 * cos(a), rad2 * sin(a), -sin(a) * total, cos(a) * total]
     end
     d = d - l_out
-    theta := alpha_rad + (d / rad1)
-    return (cx + rad1 * cos(theta * 1rad), h1 + rad1 * sin(theta * 1rad))
+    a := (alpha_rad + d / rad1) * 1rad
+    return [cx + rad1 * cos(a), h1 + rad1 * sin(a), -sin(a) * total, cos(a) * total]
 end
+mixfix(d_eval) d_sample _ inner _ leg _ elbow _ angle _ in unary
 
-// Hollow rectangular coil frame centered at the origin, lying in the XY plane.
-fn rect_frame(width:length, height:length, bar:length, thick:length) -> shape
-    outer := s.extrude(rectangle((-width / 2, -height / 2), width, height), (0mm, 0mm, thick))
-    inner := transformed(
-        s.extrude(
-            rectangle((-(width / 2 - bar), -(height / 2 - bar)), width - 2 * bar, height - 2 * bar),
-            (0mm, 0mm, thick + 2mm),
-        ),
-        translate((0mm, 0mm, -1mm)),
-    )
-    return transformed(outer minus inner, translate((0mm, 0mm, -thick / 2)))
+// Closed 360-deg helical magnetic field line obeying Ampere's right-hand rule
+// for CCW toroidal current (+phi): inner side rises (+z), outer side descends.
+fn helix_state(t:float, phase:float, twists:float, r1:length, h1:length, rad1:length, alpha:angle) -> list
+    phi := t * 360deg
+    phi_rate := 2 * PI
+    u_rate := -twists
+    ev := d_sample (phase + t * u_rate) inner r1 leg h1 elbow rad1 angle alpha
+    rad := ev[0]
+    z := ev[1]
+    dr := ev[2] * u_rate
+    dz := ev[3] * u_rate
+    cp := cos(phi)
+    sp := sin(phi)
+    pos := (rad * cp, rad * sp, z)
+    vel := (dr * cp - rad * sp * phi_rate, dr * sp + rad * cp * phi_rate, dz)
+    return [pos, vel]
 end
+mixfix(helix_state) helix_at _ phase _ twists _ inner _ leg _ elbow _ angle _ in unary
+
+fn helix_curve(phase:float, twists:float, segs:int, r1:length, h1:length, rad1:length, alpha:angle) -> shape
+    dt := 1.0 / float(segs)
+    prev := helix_at 0.0 phase phase twists twists inner r1 leg h1 elbow rad1 angle alpha
+    wire:any := false
+    for i in 1:segs do
+        t := float(i) * dt
+        curr := helix_at t phase phase twists twists inner r1 leg h1 elbow rad1 angle alpha
+        p0:vec3 := prev[0]
+        v0:vec3 := prev[1]
+        p1:vec3 := curr[0]
+        v1:vec3 := curr[1]
+        seg := cubic from p0 c1 (p0 + v0 * (dt / 3.0)) c2 (p1 - v1 * (dt / 3.0)) to p1
+        if i == 1 then wire = seg else wire = wire & seg end
+        prev = curr
+    end
+    return wire
+end
+mixfix(helix_curve) helix phase _ twists _ segments _ inner _ leg _ elbow _ angle _ in unary
 
 // Horizontal circular ring coil with rectangular cross-section.
-fn ring_coil(r_in:length, dr:length, z_mid:length, dz:length, sweep:angle = 360deg) -> shape
-    return s.revolve(rectangle((r_in, z_mid - dz / 2), dr, dz), angle: sweep)
+fn ring_coil(r_in:length, dr:length, z_mid:length, dz:length, start:angle = 0deg, sweep:angle = 360deg) -> shape
+    section := rectangle with origin (r_in, z_mid - dz / 2) width dr height dz
+    body := section revolved by sweep
+    if start == 0deg then return body end
+    return body turned start about Z_AXIS
 end
+mixfix(ring_coil) ring inner _ width _ height _ thickness _ from _ sweep _ in unary
+
+// Flat 2D stealth arrowhead placed at a given arc-length fraction of a 2D curve.
+fn arrow_on(curve:path, frac:float, size:length, ink:color, flip:float = 1.0) -> object
+    sample := sample_at_fraction(curve, frac)
+    tip:vec2 := sample[1]
+    dir:vec2 := sample[2]
+    u := unit(dir) * flip
+    n := (-u.y, u.x)
+    back := tip - u * size
+    notch := tip - u * (size * 0.70)
+    wing := n * (size * 0.42)
+    head := (tip + u * (size * 0.25)) -- (back + wing) -- notch -- (back - wing) -- cycle
+    return head filled ink
+end
+mixfix(arrow_on) arrowhead on _ at _ size _ ink _ flip _ in unary
 
 // Orthographic projection of a 3D world point to 2D page coordinates.
 fn project_point(p:vec3, az:angle, el:angle) -> vec2
@@ -90,174 +176,259 @@ fn project_point(p:vec3, az:angle, el:angle) -> vec2
     py := -sin(el) * cos(az) * p.x - sin(el) * sin(az) * p.y + cos(el) * p.z
     return (px, py)
 end
+mixfix(project_point) _ projected azimuth _ elevation _ in path
 
-// Assemble all coil systems and plasma into one scene list with matching inks.
+// Scene assembly with matching per-shape inks and source-index ranges.
 shapes := []
 inks := []
 
-cs_ink := rgb(0.84, 0.56, 0.17)
-tf_ink := rgb(0.24, 0.45, 0.68)
-pf_ink := rgb(0.16, 0.58, 0.52)
-cc_ink := rgb(0.75, 0.34, 0.25)
-vs_ink := rgb(0.42, 0.68, 0.86)
-plasma_ink := rgb(0.78, 0.28, 0.60)
+cs_ink := rgb with red 0.84 green 0.56 blue 0.17
+cs_spacer_ink := rgb with red 0.46 green 0.28 blue 0.10
+tf_ink := rgb with red 0.22 green 0.44 blue 0.68
+pf_ink := rgb with red 0.16 green 0.56 blue 0.50
+vv_ink := rgb with red 0.67 green 0.72 blue 0.78
+plasma_ink := rgba red 0.88 green 0.20 blue 0.60 alpha 0.34
+core_ink := rgba red 1.00 green 0.54 blue 0.28 alpha 0.24
+helix_ink := rgb with red 0.98 green 0.78 blue 0.10
+ip_ink := rgb with red 0.96 green 0.42 blue 0.08
+bp_ink := rgb with red 0.08 green 0.68 blue 0.92
 
-// 1. Central Solenoid (CS): 6 stacked coaxial modules inside the central bore.
-cs_h := 11.4mm
-cs_gap := 1.5mm
+// Camera centered directly on the stepped front cutaway (phi = -60 deg).
+az := -60deg
+el := 24deg
+
+// 1. Central Solenoid (CS): 6 stacked copper modules + 5 recessed collars.
+cs_r_in := 8.5mm
+cs_dr := 6.5mm
+cs_r_out := cs_r_in + cs_dr
+cs_h := 11.0mm
+cs_gap := 1.4mm
 cs_pitch := cs_h + cs_gap
 for i in 0:5 do
     z_mid := (float(i) - 2.5) * cs_pitch
-    shapes += [ring_coil(9.0mm, 6.5mm, z_mid, cs_h)]
+    shapes += [ring inner cs_r_in width cs_dr height z_mid thickness cs_h]
     inks += [cs_ink]
+    if i < 5 then
+        z_sp := (float(i) - 2.0) * cs_pitch
+        shapes += [ring inner (cs_r_in + 1.0mm) width (cs_dr - 1.7mm) height z_sp thickness (cs_gap + 0.2mm)]
+        inks += [cs_spacer_ink]
+    end
 end
 
-// 2. Toroidal Field (TF) coils: D-shaped coils (16-fold symmetry, 4 omitted at front).
+// 2. Outer Toroidal Field (TF) coils: 12 of 16 D-coils framing [-116.25, -3.75] deg.
 tf_r1 := 17.5mm
 tf_h1 := 22.0mm
-tf_rad1 := 21.0mm
+tf_rad1 := 21.5mm
 tf_alpha := 40deg
 tf_wall := 4.2mm
-tf_thick := 3.8mm
+tf_thick := 3.6mm
 
-tf_outer := s.extrude(s.face(d_wire(tf_r1, tf_h1, tf_rad1, tf_alpha)), (0mm, 0mm, tf_thick))
-tf_inner := transformed(
-    s.extrude(s.face(d_wire(tf_r1 + tf_wall, tf_h1, tf_rad1 - tf_wall, tf_alpha)), (0mm, 0mm, tf_thick + 2mm)),
-    translate((0mm, 0mm, -1mm)),
-)
-tf_base := transformed(
-    tf_outer minus tf_inner,
-    compose(translate((0mm, 0mm, -tf_thick / 2)), rotate(90deg, axis: (1, 0, 0))),
-)
-// Front cutaway spans [-105 deg, -15 deg]; keep slots k = 0..11 (0 deg to 247.5 deg).
+tf_outer_loop := d_profile inner tf_r1 leg tf_h1 elbow tf_rad1 angle tf_alpha
+tf_inner_loop := d_profile inner (tf_r1 + tf_wall) leg tf_h1 elbow (tf_rad1 - tf_wall) angle tf_alpha
+tf_outer := face of tf_outer_loop extruded by (0mm, 0mm, tf_thick)
+tf_inner := face of tf_inner_loop extruded by (0mm, 0mm, tf_thick + 2mm) moved by (0mm, 0mm, -1mm)
+tf_base := (tf_outer minus tf_inner) moved by (0mm, 0mm, -tf_thick / 2) turned 90deg about X_AXIS
 for k in 0:11 do
-    phi := float(k) * 22.5deg
-    shapes += [transformed(tf_base, rotate(phi, axis: (0, 0, 1)))]
+    phi := -3.75deg + float(k) * 22.5deg
+    shapes += [tf_base turned phi about Z_AXIS]
     inks += [tf_ink]
 end
 
-// 3. Poloidal Field (PF1-PF6) horizontal ring coils outside the TF cage.
+// 3. Outer Poloidal Field (PF1-PF6) rings cut open across [-118, -2] deg.
+pf_start := -2deg
+pf_sweep := 244deg
 pf_specs := [
-    [25.5mm, 6.5mm, 48.5mm, 5.0mm],
-    [60.5mm, 6.0mm, 39.5mm, 5.0mm],
-    [77.0mm, 6.0mm, 16.5mm, 5.5mm],
-    [77.0mm, 6.0mm, -16.5mm, 5.5mm],
-    [60.5mm, 6.0mm, -39.5mm, 5.0mm],
-    [26.5mm, 7.5mm, -48.8mm, 5.5mm],
+    [24.5mm, 6.2mm, 48.5mm, 4.8mm],
+    [61.5mm, 5.8mm, 39.0mm, 4.8mm],
+    [73.5mm, 5.8mm, 16.5mm, 5.2mm],
+    [73.5mm, 5.8mm, -16.5mm, 5.2mm],
+    [61.5mm, 5.8mm, -39.0mm, 4.8mm],
+    [25.5mm, 6.8mm, -48.5mm, 5.2mm],
 ]
 for spec in pf_specs do
-    shapes += [ring_coil(spec[0], spec[1], spec[2], spec[3])]
+    shapes += [ring inner spec[0] width spec[1] height spec[2] thickness spec[3] from pf_start sweep pf_sweep]
     inks += [pf_ink]
 end
 
-// 4. Correction Coils (CC): Side, Top, and Bottom saddle frames (omit front at -60 deg).
-side_cc := transformed(
-    rect_frame(44.0mm, 36.0mm, 2.4mm, 2.2mm),
-    compose(rotate(90deg, axis: (0, 1, 0)), translate((71.8mm, 0mm, 0mm))),
-)
-top_cc := transformed(
-    rect_frame(14.5mm, 23.0mm, 2.0mm, 2.0mm),
-    compose(rotate(28deg, axis: (0, 1, 0)), translate((50.5mm, 0mm, 44.5mm))),
-)
-bot_cc := transformed(
-    rect_frame(14.5mm, 23.0mm, 2.0mm, 2.0mm),
-    compose(rotate(-28deg, axis: (0, 1, 0)), translate((50.5mm, 0mm, -44.5mm))),
-)
-for k in 0:4 do
-    phi := float(k) * 60deg
-    rot := rotate(phi, axis: (0, 0, 1))
-    shapes += [transformed(side_cc, rot), transformed(top_cc, rot), transformed(bot_cc, rot)]
-    inks += [cc_ink, cc_ink, cc_ink]
-end
+// 4. Middle Torus — Vacuum Vessel: hollow double-walled D-shaped metallic
+//    chamber protruding 12.25 deg beyond the TF coils into the cutaway window.
+vv_r1 := 25.0mm
+vv_h1 := 17.5mm
+vv_rad1 := 15.2mm
+vv_alpha := 40deg
+vv_wall := 3.2mm
+vv_start := -16deg
+vv_sweep := 272deg
 
-// 5. In-Vessel Vertical Stability (VS) coils (270 deg cutaway matching plasma).
-vs_rot := rotate(-15deg, axis: (0, 0, 1))
-shapes += [
-    transformed(ring_coil(55.5mm, 2.4mm, 15.8mm, 2.4mm, 270deg), vs_rot),
-    transformed(ring_coil(55.5mm, 2.4mm, -15.8mm, 2.4mm, 270deg), vs_rot),
-]
-inks += [vs_ink, vs_ink]
+vv_outer_loop := d_profile inner vv_r1 leg vv_h1 elbow vv_rad1 angle vv_alpha
+vv_inner_loop := d_profile inner (vv_r1 + vv_wall) leg vv_h1 elbow (vv_rad1 - vv_wall) angle vv_alpha
+vv_outer := face of (vv_outer_loop turned 90deg about X_AXIS) revolved by vv_sweep turned vv_start about Z_AXIS
+vv_cavity := face of (vv_inner_loop turned 90deg about X_AXIS) revolved by (vv_sweep + 4deg) turned (vv_start - 2deg) about Z_AXIS
+shapes += [vv_outer minus vv_cavity]
+inks += [vv_ink]
 
-// 6. D-shaped plasma torus (270 deg cutaway revealing the poloidal cross-section).
-pl_r1 := 29.0mm
-pl_h1 := 7.5mm
-pl_rad1 := 11.0mm
-pl_alpha := 45deg
-plasma_face := s.face(transformed(d_wire(pl_r1, pl_h1, pl_rad1, pl_alpha), rotate(90deg, axis: (1, 0, 0))))
-plasma := transformed(s.revolve(plasma_face, angle: 270deg), rotate(-15deg, axis: (0, 0, 1)))
+// 5. Full 360-deg Translucent D-Shaped Plasma Torus + Glowing Inner Core.
+pl_r1 := 32.5mm
+pl_h1 := 9.5mm
+pl_rad1 := 9.0mm
+pl_alpha := 44deg
+pl_axis_r := 42.6mm
+
 plasma_idx := len(shapes)
-shapes += [plasma]
+plasma_loop := d_profile inner pl_r1 leg pl_h1 elbow pl_rad1 angle pl_alpha
+shapes += [face of (plasma_loop turned 90deg about X_AXIS) revolved by 360deg]
 inks += [plasma_ink]
 
-// 7. Helical magnetic field lines wrapping just outside the plasma surface.
-field_start := len(shapes)
-helix_steps := 120
-for phase in [0.0, 0.5] do
-    pts := []
-    for i in 0:helix_steps do
-        t := float(i) / float(helix_steps)
-        phi := -15deg + t * 270deg
-        u := phase + t * 2.25
-        rz := d_point(u, pl_r1 - 0.5mm, pl_h1, pl_rad1 + 0.5mm, pl_alpha)
-        pts += [(rz.x * cos(phi), rz.x * sin(phi), rz.y)]
+core_idx := len(shapes)
+core_loop := d_profile inner 37.5mm leg 4.5mm elbow 4.2mm angle pl_alpha
+shapes += [face of (core_loop turned 90deg about X_AXIS) revolved by 360deg]
+inks += [core_ink]
+
+// 6. Complete 3D curves (projected as flat 2D strokes in native depth layers):
+//    (a) Central Solenoid conductor winding turns
+cs_wire_start := len(shapes)
+for i in 0:5 do
+    z_mid := (float(i) - 2.5) * cs_pitch
+    for dz in [-2.6mm, 2.6mm] do
+        shapes += [circle with center (0mm, 0mm, z_mid + dz) radius (cs_r_out + 0.08mm)]
+        inks += [cs_spacer_ink]
     end
-    shapes += [path(pts)]
-    inks += [rgb(0.98, 0.85, 0.25)]
 end
 
-// Project with orthographic camera and smooth directional shading.
-az := -60deg
-el := 25deg
-camera := s.orthographic(az, el)
-light := s.page_light(camera)
-view := s.project(shapes, camera, tolerance: 0.03pt, light: light, spot: 22deg, smooth: true)
+//    (b) Three complete 360-deg braided helical magnetic field lines (B = B_T + B_P)
+hl_r1 := pl_r1 - 0.9mm
+hl_h1 := pl_h1
+hl_rad1 := pl_rad1 + 0.9mm
+hl_alpha := pl_alpha
+hl_twists := 3.0
+hl_phases := [0.06, 0.3933, 0.7267]
 
-// Draw a crisp bent callout leader from a 3D anchor point to a Typst label.
-fn callout(anchor3d:vec3, elbow:vec2, text_end:vec2, label_text:text, swatch:color, align_right:bool) -> picture
-    p0 := project_point(anchor3d, az, el)
-    leader_pen := pen(rgb(0.24, 0.29, 0.35), 0.45pt, "round", "round")
-    dot_pen := pen(rgb(1, 1, 1), 0.4pt)
-    item := picture()
-    drawing item do
-        +draw(p0 -- elbow -- text_end, leader_pen)
-        +filldraw(circle(p0, 1.05mm), swatch, dot_pen)
+helix_start := len(shapes)
+for phase in hl_phases do
+    shapes += [helix phase phase twists hl_twists segments 24 inner hl_r1 leg hl_h1 elbow hl_rad1 angle hl_alpha]
+    inks += [helix_ink]
+end
+
+//    (c) Complete 360-deg toroidal plasma current ring (I_p) on the magnetic axis
+ip_start := len(shapes)
+shapes += [circle with center (0mm, 0mm, 0mm) radius pl_axis_r]
+inks += [ip_ink]
+
+//    (d) Poloidal magnetic field loop (B_P) encircling the plasma cross-section
+bp_phi := -86deg
+bp_r1 := pl_r1 - 1.5mm
+bp_rad1 := pl_rad1 + 1.5mm
+bp_start := len(shapes)
+bp_loop := d_profile inner bp_r1 leg pl_h1 elbow bp_rad1 angle pl_alpha
+shapes += [bp_loop turned 90deg about X_AXIS turned bp_phi about Z_AXIS]
+inks += [bp_ink]
+
+// Multi-tone lighting evaluated across all depth layers in one projection call.
+camera := orthographic azimuth az elevation el
+light := page_light of camera
+tones := s.Tones(
+    cuts: [0, 0.22, 0.58, 0.90],
+    levels: [-0.42, -0.06, 0.26, 0.54],
+)
+view := s.project(shapes, camera, tolerance: 0.03pt, light: light, isophotes: tones.cuts)
+
+// Crisp bent callout leader from a verified 3D anchor point to a Typst label.
+fn make_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatch:color, align_right:bool) -> picture
+    p0 := anchor3d projected azimuth az elevation el
+    leader_pen := stroke (rgb with red 0.24 green 0.29 blue 0.35) width 0.45pt
+    dot_pen := pen with color (rgb with red 1 green 1 blue 1) width 0.4pt
+    dot := circle with center p0 radius 1.05mm
+    return drawing picture() do
+        +draw (p0 -- elbow -- text_end) with leader_pen
+        +dot filled swatch
+        +draw dot with dot_pen
         if align_right then
             +label_text at (text_end.x - label_text.width - 2.0mm, text_end.y - 1.1mm)
         else
             +label_text at (text_end.x + 2.0mm, text_end.y - 1.1mm)
         end
     end
-    return item
 end
 
-edge_pen := pen(rgb(0.11, 0.15, 0.19), 0.30pt, "round", "round")
-field_pen := pen(rgb(0.98, 0.84, 0.22), 0.95pt, "round", "round")
-field_halo := pen(rgb(0.28, 0.08, 0.22), 1.45pt, "round", "round")
+fn left_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatch:color) -> picture
+    return make_callout(label_text, anchor3d, elbow, text_end, swatch, true)
+end
+
+fn right_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatch:color) -> picture
+    return make_callout(label_text, anchor3d, elbow, text_end, swatch, false)
+end
+
+mixfix(left_callout) label_left _ from _ via _ to _ swatch _ in unary
+mixfix(right_callout) label_right _ from _ via _ to _ swatch _ in unary
+
+edge_pen := stroke (rgb with red 0.11 green 0.15 blue 0.19) width 0.30pt
+cs_wire_pen := stroke (rgb with red 0.45 green 0.26 blue 0.07) width 0.32pt
+plasma_rim_pen := stroke (rgba red 0.70 green 0.14 blue 0.46 alpha 0.55) width 0.35pt
+helix_pen := stroke helix_ink width 0.95pt
+ip_pen := stroke ip_ink width 1.25pt
+bp_pen := stroke bp_ink width 0.95pt
+
+// Exact 3D anchors evaluated directly from the modeled geometry.
+helix_anchor := (helix_at 0.895 phase hl_phases[0] twists hl_twists inner hl_r1 leg hl_h1 elbow hl_rad1 angle hl_alpha)[0]
+bp_anchor_ev := d_sample 0.72 inner bp_r1 leg pl_h1 elbow bp_rad1 angle pl_alpha
+bp_anchor := point radius bp_anchor_ev[0] angle bp_phi height bp_anchor_ev[1]
+plasma_swatch := rgb with red 0.88 green 0.20 blue 0.60
 
 default drawing picture() do
-    +s.shaded(view.visible_faces, inks)
-    for line in view.lines do
-        if line.visible and (line.kind == "edge" or line.kind == "outline") then
-            +draw line.curve with edge_pen
+    for layer in view.layers do
+        if len(layer.faces) > 0 then
+            +s.toned(layer.faces, inks, tones, translucent: true)
         end
-    end
-    for line in view.lines do
-        if line.visible and line.kind == "curve" and line.source >= field_start then
-            +draw line.curve with field_halo
-            +draw line.curve with field_pen
+
+        helix_count := 0
+        for line in layer.lines do
+            if line.kind == "edge" or line.kind == "outline" then
+                if line.source < plasma_idx then
+                    +draw line.curve with edge_pen
+                elseif line.source == plasma_idx and line.kind == "outline" then
+                    +draw line.curve with plasma_rim_pen
+                end
+            elseif line.kind == "curve" then
+                if line.source >= cs_wire_start and line.source < helix_start then
+                    +draw line.curve with cs_wire_pen
+                elseif line.source >= helix_start and line.source < ip_start then
+                    +draw line.curve with helix_pen
+                    if arclength(line.curve) >= 5.5mm then
+                        helix_count = helix_count + 1
+                        if helix_count % 3 == 1 then
+                            +arrowhead on line.curve at 0.5 size 2.7mm ink helix_ink
+                        end
+                    end
+                elseif line.source >= ip_start and line.source < bp_start then
+                    +draw line.curve with ip_pen
+                    if arclength(line.curve) >= 18mm then
+                        for f in [0.22, 0.50, 0.78] do
+                            +arrowhead on line.curve at f size 3.6mm ink ip_ink
+                        end
+                    elseif arclength(line.curve) >= 7mm then
+                        +arrowhead on line.curve at 0.5 size 3.2mm ink ip_ink
+                    end
+                elseif line.source >= bp_start then
+                    +draw line.curve with bp_pen
+                    if arclength(line.curve) >= 9mm then
+                        +arrowhead on line.curve at 0.5 size 2.8mm ink bp_ink flip -1.0
+                    end
+                end
+            end
         end
     end
 
     // Left-side callouts
-    +callout((-12.2mm, 0mm, 34.0mm), (-92mm, 49mm), (-100mm, 49mm), typ[Central Solenoid (CS)], cs_ink, true)
-    +callout((-38.0mm, -48.0mm, 39.5mm), (-92mm, 32mm), (-100mm, 32mm), typ[Toroidal Field (TF) Coils], tf_ink, true)
-    +callout((-78.0mm, -15.0mm, 16.5mm), (-92mm, 9mm), (-100mm, 9mm), typ[Poloidal Field (PF1–PF6)], pf_ink, true)
-    +callout((-62.0mm, -36.0mm, -12.0mm), (-92mm, -22mm), (-100mm, -22mm), typ[Correction Coils (CC)], cc_ink, true)
+    +label_left typ[Central Solenoid (CS)] from (point radius cs_r_out angle -60deg height 28.0mm) via (-86mm, 50mm) to (-94mm, 50mm) swatch cs_ink
+    +label_left typ[Toroidal Field (TF) Coils] from (point radius 44.0mm angle -116.25deg height 38.0mm) via (-86mm, 30mm) to (-94mm, 30mm) swatch tf_ink
+    +label_left typ[Poloidal Field (PF1–PF6)] from (point radius 79.3mm angle -145deg height 16.5mm) via (-86mm, 8mm) to (-94mm, 8mm) swatch pf_ink
+    +label_left typ[Poloidal Magnetic Field $B_P$] from bp_anchor via (-86mm, -12mm) to (-94mm, -12mm) swatch bp_ink
+    +label_left typ[Vacuum Vessel (Torus)] from (point radius 51.0mm angle -104deg height -24.5mm) via (-86mm, -30mm) to (-94mm, -30mm) swatch vv_ink
 
     // Right-side callouts
-    +callout((28.0mm, 14.0mm, 49.0mm), (92mm, 52mm), (100mm, 52mm), typ[Upper PF Coil (PF1)], pf_ink, false)
-    +callout((43.0mm, 26.0mm, 45.0mm), (92mm, 36mm), (100mm, 36mm), typ[Top Correction Coil], cc_ink, false)
-    +callout((56.7mm, -15.0mm, 15.8mm), (92mm, 14mm), (100mm, 14mm), typ[In-Vessel VS Coils], vs_ink, false)
-    +callout((49.0mm, -13.0mm, 2.0mm), (92mm, -4mm), (100mm, -4mm), typ[D-Shaped Plasma], plasma_ink, false)
-    +callout((45.0mm, 16.0mm, -10.0mm), (92mm, -22mm), (100mm, -22mm), typ[Helical Field Line $B = B_T + B_P$], rgb(0.90, 0.72, 0.12), false)
+    +label_right typ[Outer PF Ring (PF2)] from (point radius 64.4mm angle 14deg height 39.0mm) via (86mm, 46mm) to (94mm, 46mm) swatch pf_ink
+    +label_right typ[Vacuum Vessel Wall] from (point radius 56.0mm angle -16deg height 18.0mm) via (86mm, 24mm) to (94mm, 24mm) swatch vv_ink
+    +label_right typ[Translucent Plasma Torus] from (point radius 49.0mm angle -44deg height 10.5mm) via (86mm, 3mm) to (94mm, 3mm) swatch plasma_swatch
+    +label_right typ[Toroidal Plasma Current $I_p$] from (point radius pl_axis_r angle -50deg height 0mm) via (86mm, -17mm) to (94mm, -17mm) swatch ip_ink
+    +label_right typ[Helical Field Lines $B = B_T + B_P$] from helix_anchor via (86mm, -37mm) to (94mm, -37mm) swatch helix_ink
 end

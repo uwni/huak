@@ -64,11 +64,12 @@ pub fn collect(self: *Work) Model.Error!void {
 }
 
 /// Arranges the plane by the images of all the features and draws those
-/// that are lines, arc by arc: each arc of a curve behind the layers in
-/// front of the curve over the arc's middle that run on across the arc;
-/// consecutive arcs of one image behind as many make one line. A curve
-/// on no face is also cut where it passes through a face of another
-/// shape. Returns the arrangement with its cells, if any.
+/// that are lines, arc by arc: each face-incident arc inherits its rank
+/// from the adjacent cell layer stack(s) on the face's side(s), and free
+/// or edge-on arcs query lines of sight at their own midpoints; consecutive
+/// arcs of one image behind as many layers make one line. A curve on no
+/// face is also cut where it passes through a face of another shape.
+/// Returns the arrangement with its cells, if any.
 pub fn drawLines(self: *Work) Model.Error!?Drawn {
     const s = self.scratch;
     const features = self.features.items;
@@ -105,9 +106,7 @@ pub fn drawLines(self: *Work) Model.Error!?Drawn {
     const images = try s.alloc(usize, tools.items.len);
     for (images, tools.items) |*image, tool| image.* = tool.image;
     const arcs = try self.view.arrange(images, cuts.items);
-    const middles = try s.alloc(c.HuakXY, arcs.arcs.len);
-    for (middles, arcs.arcs) |*at, arc| at.* = .{ .x = arc.x, .y = arc.y };
-    const drawn: Drawn = .{ .tools = tools.items, .arcs = arcs, .cells = try self.view.cells(arcs.arcs.len), .middles = try self.view.rays(middles) };
+    const drawn: Drawn = .{ .tools = tools.items, .arcs = arcs, .cells = try self.view.cells(arcs.arcs.len) };
     try lines.drawArcs(self, drawn);
     return drawn;
 }
@@ -201,14 +200,12 @@ fn known(face: usize) ?usize {
 /// A line written from pieces of an image.
 pub const Run = struct { source: usize, kind: Kind, other: isize, covering: usize };
 
-/// The curves' images arranged into arcs; the cells between the arcs, with
-/// the layers over each, front to back; and where the line of sight through
-/// each arc's middle meets the shapes.
+/// The curves' images arranged into arcs, and the cells between the arcs
+/// with the layers over each, front to back.
 pub const Drawn = struct {
     tools: []const Tool,
     arcs: Model.results.Arcs,
     cells: Model.results.Cells,
-    middles: Model.results.Rows(c.HuakShapeHit),
 
     /// The layers on the left of an arc, the left of the way it runs.
     pub fn left(self: Drawn, arc: usize) []const c.HuakLayer {

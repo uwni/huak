@@ -23,7 +23,6 @@ const TopoDS_Face &faceOf(const HuakModel *model, size_t source, size_t face) {
   return TopoDS::Face(faces(static_cast<int>(face) + 1));
 }
 
-namespace {
 // Wraps a periodic parameter into [lo, hi] when a whole-period shift lands
 // there, leaving values already in [lo, hi] (or genuinely outside a partial
 // periodic face) untouched.
@@ -42,6 +41,7 @@ double wrapPeriodic(double value, double lo, double hi, double period) {
   return value;
 }
 
+namespace {
 // Where d/du x d/dv vanishes, as at a cone's apex or a sphere's pole, the
 // limit of the normal coming from inside the face's parameters, as OCCT's
 // CSLib finds it from the first derivatives of d/du x d/dv that do not
@@ -384,9 +384,9 @@ int rays(HuakView *view, const HuakXY *points, size_t count, HuakShapeHits *out,
 } // namespace
 
 extern "C" __attribute__((visibility("default")))
-const HuakProjectionV7 *huak_space_api_v7() {
-  static const HuakProjectionV7 api{
-      HUAK_SPACE_ABI_VERSION, sizeof(HuakProjectionV7),
+const HuakProjectionV8 *huak_space_api_v8() {
+  static const HuakProjectionV8 api{
+      HUAK_SPACE_ABI_VERSION, sizeof(HuakProjectionV8),
       build,       releaseModel, shape,     same,        face,
       normalTurns, roots,        view,      releaseView, samples,
       sightings,   rays,         curves,    edges,       rims,

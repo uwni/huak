@@ -134,27 +134,6 @@ bool Arranging::cover() {
   return grew;
 }
 
-// Beyond which end of a piece its image leaves the stretches it runs in
-// along bounding images, where what covers it cannot be told: away from
-// the points they run from. Between two points from which it runs along
-// one image it leaves that image nowhere.
-int Arranging::leaving(const Piece &piece) const {
-  const double middle = (piece.lo + piece.hi) / 2;
-  std::map<size_t, std::pair<bool, bool>> ways;
-  for (const auto &s : stretches) {
-    if (s.tool == piece.tool && images[s.other].bounds && s.first <= middle && middle <= s.last)
-      (s.anchor <= middle ? ways[s.other].first : ways[s.other].second) = true;
-    if (s.other == piece.tool && images[s.tool].bounds && s.from <= middle && middle <= s.to)
-      (s.beside <= middle ? ways[s.tool].first : ways[s.tool].second) = true;
-  }
-  bool onward = false, back = false;
-  for (const auto &[other, way] : ways) {
-    onward = onward || (way.first && !way.second);
-    back = back || (way.second && !way.first);
-  }
-  return onward == back ? 0 : onward ? 1 : -1;
-}
-
 // Each bundle's first piece stands for the others, and comes from each of
 // them, within a tolerance that covers them.
 std::vector<ArcPiece> Arranging::emit() {
@@ -169,7 +148,7 @@ std::vector<ArcPiece> Arranging::emit() {
       const auto &other = pieces[member];
       if (!(other.from == piece.from && other.to == piece.to) && !(other.from == piece.to && other.to == piece.from))
         throw std::runtime_error("images that run along each other are cut at different places");
-      arc.parts.push_back({other.tool, other.lo, other.hi, leaving(other)});
+      arc.parts.push_back({other.tool, other.lo, other.hi});
     }
     arc.edge = edgeOf(piece, tolerance);
     // The arc's polyline is its image's, between its ends.

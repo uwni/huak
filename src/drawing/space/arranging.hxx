@@ -70,7 +70,7 @@ inline constexpr double covered = 16;
 
 class Arranging {
 public:
-  Arranging(const std::vector<TopoDS_Edge> &edges, const std::vector<bool> &bounding);
+  explicit Arranging(const std::vector<TopoDS_Edge> &edges);
 
   void meet(const gp_Pnt2d &at, double within);
 
@@ -120,8 +120,7 @@ private:
     std::vector<gp_Pnt2d> coefficients;
     std::vector<double> weights;
   };
-  // An image: its curve over its range, its tolerance, and whether what
-  // lies beside it may differ from one side to the other; its curve in
+  // An image: its curve over its range and its tolerance; its curve in
   // pieces as OCCT cuts its spline at its knots, each a rational Bézier
   // curve over its part of the range, between two of `knots`: over a
   // piece, the curve stays within the convex hull of the piece's control
@@ -137,7 +136,6 @@ private:
     Handle(Geom2d_Curve) plane;
     Handle(Geom2dAdaptor_Curve) adaptor;
     double first = 0, last = 0, blur = 0;
-    bool bounds = false;
     std::vector<double> knots;
     std::vector<Bezier> beziers;
     std::vector<double> at;
@@ -343,8 +341,6 @@ private:
   bool cover();
 
   void close();
-
-  int leaving(const Piece &piece) const;
 
   std::vector<ArcPiece> emit();
 };

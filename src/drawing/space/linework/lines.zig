@@ -9,75 +9,71 @@ const Run = Work.Run;
 /// OCCT's tolerances: points closer than `confusion` coincide, and curve
 /// parameters closer than `parametric`.
 const confusion = 1e-7;
-
 const parametric = 1e-9;
 
-fn sameFace(a: c.HuakShapeHit, b: c.HuakShapeHit) bool {
-    return a.source == b.source and a.face == b.face;
-}
+const CellMatch = union(enum) {
+    none,
+    exact: usize,
+    ambiguous,
+};
 
-/// How many of the layers are of the face that a line of sight meets.
-fn layersOf(layers: []const c.HuakLayer, hit: c.HuakShapeHit) usize {
-    var count: usize = 0;
-    for (layers) |layer| {
-        if (layer.source == hit.source and layer.face == hit.face) count += 1;
-    }
-    return count;
-}
+const PendingSighting = struct {
+    tool: usize,
+    piece: usize,
+    arc: usize,
+    slot: u1,
+    origin: c.HuakArcOrigin,
+};
 
-/// How far a depth stands from the nearest of the depths of an arc's curves.
-fn fromCurves(curves: []const c.HuakArcOrigin, depth: f64) f64 {
-    var least = std.math.inf(f64);
-    for (curves) |curve| least = @min(least, @abs(depth - curve.depth));
-    return least;
-}
+const PendingRay = struct {
+    tool: usize,
+    piece: usize,
+    origin: c.HuakArcOrigin,
+};
 
-/// Which of the meetings of the line of sight through an arc's middle are
-/// with faces that end at the arc. A face ends there as many times as it
-/// has more layers on one side of the arc than on the other, where curves
-/// along the arc bound it: of the face's meetings, as many as that are
-/// those nearest the depths of the arc's curves.
-fn endings(s: std.mem.Allocator, drawn: Drawn, arc: usize) ![]const bool {
-    const hits = drawn.middles.row(arc);
-    const ends = try s.alloc(bool, hits.len);
-    @memset(ends, false);
-    const ones = try s.alloc(usize, hits.len);
-    const Nearer = struct {
-        hits: []const c.HuakShapeHit,
-        curves: []const c.HuakArcOrigin,
-
-        fn less(self: @This(), x: usize, y: usize) bool {
-            return fromCurves(self.curves, self.hits[x].depth) < fromCurves(self.curves, self.hits[y].depth);
+/// Finds an incident face sheet in one cell's layer stack when that stack
+/// identifies the sheet unambiguously without a single-face sighting query.
+fn matchCell(layers: []const c.HuakLayer, src: usize, fc: usize, want_facing: c_int) CellMatch {
+    var total_face: usize = 0;
+    var matching: usize = 0;
+    var first_match: ?usize = null;
+    var saw_pos = false;
+    var saw_neg = false;
+    for (layers, 0..) |layer, rank| {
+        if (layer.source != src or layer.face != fc) continue;
+        total_face += 1;
+        if (layer.facing > 0) saw_pos = true else saw_neg = true;
+        if (want_facing == 0 or layer.facing == want_facing) {
+            if (first_match == null) first_match = rank;
+            matching += 1;
         }
-    };
-    for (hits, 0..) |hit, i| {
-        const seen = for (hits[0..i]) |other| {
-            if (sameFace(other, hit)) break true;
-        } else false;
-        if (seen) continue;
-        var count: usize = 0;
-        for (hits, 0..) |other, j| if (sameFace(other, hit)) {
-            ones[count] = j;
-            count += 1;
-        };
-        const across = @min(layersOf(drawn.left(arc), hit), layersOf(drawn.right(arc), hit));
-        if (count <= across) continue;
-        std.mem.sort(usize, ones[0..count], Nearer{ .hits = hits, .curves = drawn.arcs.along(arc) }, Nearer.less);
-        for (ones[0 .. count - across]) |j| ends[j] = true;
     }
-    return ends;
+    if (matching == 0) return .none;
+    if (want_facing != 0) return if (matching == 1) .{ .exact = first_match.? } else .ambiguous;
+    if (total_face == 1 or (total_face == 2 and saw_pos and saw_neg)) return .{ .exact = first_match.? };
+    return .ambiguous;
 }
 
-/// How many layers stand in front of the curve of an image along an arc
-/// over the arc's middle: of the faces that the line of sight there meets
-/// and that do not end at the arc, as `endings` tells, those nearer than the
-/// curve by more than its tolerance.
-fn layersOver(hits: []const c.HuakShapeHit, ends: []const bool, along: c.HuakArcOrigin) usize {
-    var count: usize = 0;
-    for (hits, ends) |hit, end| {
-        if (!end and hit.depth - along.depth > along.tolerance + confusion) count += 1;
+/// Finds the first sheet of `(src, fc)` matching `want_facing` at or past
+/// ordinal `ahead` in a cell's layer stack.
+fn matchCellWithAhead(layers: []const c.HuakLayer, src: usize, fc: usize, want_facing: c_int, ahead: usize) ?usize {
+    var ord: usize = 0;
+    for (layers, 0..) |layer, rank| {
+        if (layer.source != src or layer.face != fc) continue;
+        if (ord >= ahead and (want_facing == 0 or layer.facing == want_facing)) return rank;
+        ord += 1;
     }
-    return count;
+    return null;
+}
+
+fn ownsFace(origin: c.HuakArcOrigin, source: usize, face: usize) bool {
+    return (origin.source[0] == source and origin.face[0] == face) or
+        (origin.source[1] == source and origin.face[1] == face);
+}
+
+fn mergeRank(current: ?usize, next: ?usize) ?usize {
+    const r = next orelse return current;
+    return if (current) |c_rank| @min(c_rank, r) else r;
 }
 
 /// Writes each image that is a line arc by arc in order along it, in
@@ -86,39 +82,125 @@ pub fn drawArcs(self: *Work, drawn: Drawn) Model.Error!void {
     const s = self.scratch;
     var by_image: std.AutoHashMapUnmanaged(usize, usize) = .empty;
     for (drawn.tools, 0..) |tool, t| try by_image.put(s, tool.image, t);
-    const Piece = struct { first: f64, last: f64, covering: usize, leaves: c_int };
+
+    const Piece = struct { first: f64, last: f64, covering: ?usize };
     const pieces = try s.alloc(std.ArrayList(Piece), drawn.tools.len);
     @memset(pieces, .empty);
+
+    var pending_sightings: std.ArrayList(PendingSighting) = .empty;
+    var pending_rays: std.ArrayList(PendingRay) = .empty;
+    var ambiguous_pieces: std.ArrayList(PendingRay) = .empty;
+
     for (0..drawn.arcs.arcs.len) |k| {
-        const ends = try endings(s, drawn, k);
+        const left = drawn.left(k);
+        const right = drawn.right(k);
         for (drawn.arcs.along(k)) |origin| {
             const t = by_image.get(origin.image) orelse return self.model.failWith("an arc shows an image that was not arranged");
             if (drawn.tools[t].kind == null) continue;
-            const covering = layersOver(drawn.middles.row(k), ends, origin);
-            try pieces[t].append(s, .{ .first = origin.first, .last = origin.last, .covering = if (self.layered) covering else @min(covering, 1), .leaves = origin.leaves });
+            const piece_idx = pieces[t].items.len;
+            var best: ?usize = null;
+            var any_ambiguous = false;
+            for (0..2) |slot| {
+                const src = origin.source[slot];
+                const side = origin.side[slot];
+                if (src == c.HUAK_NO_FACE or side == c.HUAK_SIDE_NONE) continue;
+                const fc = origin.face[slot];
+                const facing = origin.facing[slot];
+                const lm: CellMatch = if (side & c.HUAK_SIDE_LEFT != 0) matchCell(left, src, fc, facing) else .none;
+                const rm: CellMatch = if (side & c.HUAK_SIDE_RIGHT != 0) matchCell(right, src, fc, facing) else .none;
+                if (lm == .ambiguous or rm == .ambiguous) {
+                    try pending_sightings.append(s, .{ .tool = t, .piece = piece_idx, .arc = k, .slot = @intCast(slot), .origin = origin });
+                    any_ambiguous = true;
+                } else {
+                    switch (lm) {
+                        .exact => |r| best = mergeRank(best, r),
+                        else => {},
+                    }
+                    switch (rm) {
+                        .exact => |r| best = mergeRank(best, r),
+                        else => {},
+                    }
+                }
+            }
+            try pieces[t].append(s, .{ .first = origin.first, .last = origin.last, .covering = best });
+            if (any_ambiguous) {
+                if (best == null) try ambiguous_pieces.append(s, .{ .tool = t, .piece = piece_idx, .origin = origin });
+            } else if (best == null) {
+                try pending_rays.append(s, .{ .tool = t, .piece = piece_idx, .origin = origin });
+            }
         }
     }
+
+    if (pending_sightings.items.len > 0) {
+        std.mem.sort(PendingSighting, pending_sightings.items, {}, struct {
+            fn before(_: void, a: PendingSighting, b: PendingSighting) bool {
+                const sa = a.origin.source[a.slot];
+                const sb = b.origin.source[b.slot];
+                if (sa != sb) return sa < sb;
+                return a.origin.face[a.slot] < b.origin.face[b.slot];
+            }
+        }.before);
+        var points: std.ArrayList(c.HuakXY) = .empty;
+        var start: usize = 0;
+        while (start < pending_sightings.items.len) {
+            const first = pending_sightings.items[start];
+            const src = first.origin.source[first.slot];
+            const fc = first.origin.face[first.slot];
+            var end = start + 1;
+            while (end < pending_sightings.items.len) : (end += 1) {
+                const item = pending_sightings.items[end];
+                if (item.origin.source[item.slot] != src or item.origin.face[item.slot] != fc) break;
+            }
+            points.clearRetainingCapacity();
+            for (pending_sightings.items[start..end]) |item| try points.append(s, .{ .x = item.origin.x, .y = item.origin.y });
+            const found = try self.view.sightings(src, fc, points.items);
+            for (pending_sightings.items[start..end], 0..) |item, i| {
+                var ahead: usize = 0;
+                for (found.row(i)) |hit| {
+                    if (hit.depth - item.origin.depth > item.origin.tolerance + confusion) ahead += 1;
+                }
+                const side = item.origin.side[item.slot];
+                const facing = item.origin.facing[item.slot];
+                var slot_rank: ?usize = null;
+                if (side & c.HUAK_SIDE_LEFT != 0) slot_rank = mergeRank(slot_rank, matchCellWithAhead(drawn.left(item.arc), src, fc, facing, ahead));
+                if (side & c.HUAK_SIDE_RIGHT != 0) slot_rank = mergeRank(slot_rank, matchCellWithAhead(drawn.right(item.arc), src, fc, facing, ahead));
+                const slot_ptr = &pieces[item.tool].items[item.piece].covering;
+                slot_ptr.* = mergeRank(slot_ptr.*, slot_rank);
+            }
+            start = end;
+        }
+        for (ambiguous_pieces.items) |item| {
+            if (pieces[item.tool].items[item.piece].covering == null) try pending_rays.append(s, item);
+        }
+    }
+
+    if (pending_rays.items.len > 0) {
+        const points = try s.alloc(c.HuakXY, pending_rays.items.len);
+        for (points, pending_rays.items) |*pt, item| pt.* = .{ .x = item.origin.x, .y = item.origin.y };
+        const hits = try self.view.rays(points);
+        for (pending_rays.items, 0..) |item, i| {
+            var covering: usize = 0;
+            for (hits.row(i)) |hit| {
+                if (ownsFace(item.origin, hit.source, hit.face)) continue;
+                if (hit.depth - item.origin.depth > item.origin.tolerance + confusion) covering += 1;
+            }
+            pieces[item.tool].items[item.piece].covering = covering;
+        }
+    }
+
     var written: std.ArrayList(c.HuakPiece) = .empty;
     var runs: std.ArrayList(Run) = .empty;
     for (drawn.tools, pieces) |tool, *list| {
         const kind = tool.kind orelse continue;
+        for (list.items) |*piece| {
+            const raw = piece.covering orelse 0;
+            piece.covering = if (self.layered) raw else @min(raw, 1);
+        }
         std.mem.sort(Piece, list.items, {}, struct {
             fn before(_: void, x: Piece, y: Piece) bool {
                 return x.first < y.first;
             }
         }.before);
-        // Along a stretch where the image runs within tolerance of
-        // another, what covers it cannot be told: it is covered as
-        // where it leaves the stretch.
-        var back = list.items.len;
-        while (back > 0) {
-            back -= 1;
-            const piece = &list.items[back];
-            if (piece.leaves > 0 and back + 1 < list.items.len and list.items[back + 1].first - piece.last <= parametric) piece.covering = list.items[back + 1].covering;
-        }
-        for (list.items, 0..) |*piece, at| {
-            if (piece.leaves < 0 and at > 0 and piece.first - list.items[at - 1].last <= parametric) piece.covering = list.items[at - 1].covering;
-        }
         var start: usize = 0;
         while (start < list.items.len) {
             var end = start + 1;
@@ -127,7 +209,7 @@ pub fn drawArcs(self: *Work, drawn: Drawn) Model.Error!void {
             const last = list.items[end - 1].last;
             if (last - first > parametric) {
                 try written.append(s, .{ .image = tool.image, .whole = 0, .first = first, .last = last });
-                try runs.append(s, .{ .source = tool.source, .kind = kind, .other = tool.other, .covering = list.items[start].covering });
+                try runs.append(s, .{ .source = tool.source, .kind = kind, .other = tool.other, .covering = list.items[start].covering.? });
             }
             start = end;
         }

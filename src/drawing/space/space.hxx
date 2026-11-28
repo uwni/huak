@@ -77,10 +77,6 @@ void writeFace(std::vector<HuakPathCommand> &, TopoDS_Face, double tolerance);
 struct ToolPart {
   size_t tool;
   double first, last;
-  // Where the arc is part of a stretch along which the image runs within
-  // tolerance of a bounding image: beyond which end of its part the image
-  // leaves the stretch, 1 its last, -1 its first; 0 otherwise.
-  int leaves = 0;
 };
 // An arc of an arrangement of images: an edge of the plane with a vertex at
 // each end, which arcs that meet there share, and the parts of the images
@@ -111,11 +107,9 @@ struct Meeting {
 };
 // Arranges images, edges of the plane z = 0, into the arcs between the
 // points where they meet: at `meetings`, where they cross each other, and
-// at `cuts`. `bounding` tells of each image whether what lies beside
-// it may differ from one side of it to the other: along such an image, what
-// covers another that runs within tolerance of it cannot be told.
+// at `cuts`.
 std::vector<ArcPiece> arrangeImages(const std::vector<TopoDS_Edge> &images,
-                                    const std::vector<bool> &bounding, const std::vector<Meeting> &meetings,
+                                    const std::vector<Meeting> &meetings,
                                     const std::vector<Passage> &cuts);
 // Contours on a face as they are marched on its parameters: edges through
 // points OCCT's contour function puts on the contour, OCCT's lines and

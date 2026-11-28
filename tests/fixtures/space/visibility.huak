@@ -211,6 +211,59 @@ for view in [top, s.perspective(-90deg, 90deg, 400pt)] do
     coincident := s.project([flat, flat], view).layers
     assert(len(coincident) == 2 and coincident[0].faces[0].source == 1 and coincident[1].faces[0].source == 0)
 end
+// Boundary edges coinciding in projection: top-view cube, stacked aligned
+// boxes, side-by-side touching boxes, collinear boxes behind a shield, and a
+// free curve strictly behind a box boundary edge.
+box_a := s.extrude(rectangle((0, 0), 10pt, 10pt), (0, 0, 10pt))
+top_box := s.project([box_a], top)
+assert(len(top_box.layers) == 2 and len(top_box.layers[0].lines) == 4 and len(top_box.layers[1].lines) == 4,
+    "top-view cube hides its four bottom edges behind the top face")
+top_box_lines := s.project([box_a], top, faces: false).lines
+tb_vis := 0
+tb_hid := 0
+for line in top_box_lines do
+    if line.visible then tb_vis = tb_vis + 1 else tb_hid = tb_hid + 1 end
+end
+assert(tb_vis == 4 and tb_hid == 4, "top-view cube without faces matches layered line visibility")
+box_front := transformed(box_a, translate((0, 0, 15pt)))
+stacked := s.project([box_front, box_a], top)
+assert(len(stacked.layers) == 4, "two stacked aligned boxes occupy four layers")
+for rank in 0:3 do
+    want_src := 1
+    if rank >= 2 then want_src = 0 end
+    assert(len(stacked.layers[rank].faces) == 1 and stacked.layers[rank].faces[0].source == want_src)
+    assert(len(stacked.layers[rank].lines) == 4)
+    for line in stacked.layers[rank].lines do
+        assert(line.source == want_src)
+    end
+end
+box_right := transformed(box_a, translate((10pt, 0, 0)))
+beside := s.project([box_front, box_right], top)
+assert(len(beside.layers) == 2 and len(beside.layers[0].lines) == 8 and len(beside.layers[1].lines) == 8,
+    "side-by-side boxes keep both top edges visible along their shared screen line")
+pillar_a := s.extrude(rectangle((-4pt, 0), 8pt, 4pt), (0, 0, 20pt))
+pillar_b := s.extrude(rectangle((-4pt, -10pt), 8pt, 4pt), (0, 0, 20pt))
+shield := s.face(rectangle((-12pt, -4pt), 24pt, 8pt), s.Plane(origin: (0, -20pt, 10pt), u: (1, 0, 0), v: (0, 0, 1)))
+shielded := s.project([pillar_a, pillar_b, shield], s.orthographic(-90deg, 15deg), faces: false)
+pa_hid := 0
+pb_hid := 0
+for line in shielded.lines do
+    if line.source == 0 or line.source == 1 then
+        box := bounds(line.curve)
+        if abs(box[1].x - box[0].x) < tol and (abs(box[0].x - 4pt) < tol or abs(box[0].x + 4pt) < tol) then
+            if line.visible then
+                assert(box[1].y <= 0.7pt or box[0].y >= 8.3pt, "collinear vertical edges stay hidden behind shield")
+            else
+                if line.source == 0 then pa_hid = pa_hid + 1 else pb_hid = pb_hid + 1 end
+            end
+        end
+    end
+end
+assert(pa_hid >= 2 and pb_hid >= 2, "both collinear boxes have vertical edges hidden behind shield")
+behind_edge := (0, 2pt, -5pt) -- (0, 8pt, -5pt)
+closed_face := s.project([box_a, behind_edge], top)
+assert(len(closed_face.layers) == 3 and len(closed_face.layers[0].lines) == 1 and closed_face.layers[0].lines[0].source == 1,
+    "free curve strictly behind a box boundary edge is occluded under closed-face semantics")
 colors := [rgb(1, 0, 0, 0.5), rgb(0, 1, 0, 0.5), rgb(0, 0, 1, 0.5)]
 default drawing picture() do
     for layer in stack.layers do

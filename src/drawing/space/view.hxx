@@ -32,6 +32,7 @@
 #include <IntCurvesFace_Intersector.hxx>
 #include <IntTools_Context.hxx>
 #include <BRepLib.hxx>
+#include <ShapeAnalysis_Surface.hxx>
 #include <NCollection_Array2.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <TopExp.hxx>
@@ -139,9 +140,6 @@ struct HuakView {
     bool line;
   };
   std::vector<Source> sources;
-  // The edges of each face, by root shape and face index, as `edgesOf`
-  // gathers them.
-  std::map<std::pair<size_t, size_t>, ShapeSet> faceEdges;
   // An arc of the arrangement of images: a piece of the images between the
   // points where they cross, meet or end, as OCCT fused them, running its
   // curve's way; the images that run along it, one more than once where it
@@ -157,9 +155,6 @@ struct HuakView {
       size_t image;
       double first, last;
       bool keeps;
-      // Beyond which end of the part the image leaves a stretch it runs
-      // along another image in: 1 its last, -1 its first, 0 neither.
-      int leaves;
       // Where the image passes the arc's middle.
       double middle;
     };
@@ -325,6 +320,7 @@ namespace huak::space::entry {
 void copy(const gp_XYZ &from, double *to);
 const TopoDS_Shape &shapeOf(const HuakModel *model, size_t source);
 const TopoDS_Face &faceOf(const HuakModel *model, size_t source, size_t face);
+double wrapPeriodic(double value, double lo, double hi, double period);
 bool normalOf(const Handle(Geom_Surface) & surface, const TopoDS_Face &face,
               const gp_Pnt2d &uv, gp_Dir &normal);
 
