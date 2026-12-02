@@ -1,0 +1,28 @@
+import "../plot.huak".*
+import math.{sin, cos, sqrt}
+
+fn damped(x:float) -> float return sin(x)/(1+x*x/16) end
+fn lissajous(t:float) -> vec2 return (cos(3*t), sin(2*t)) end
+// Gain of a first-order low-pass filter with its corner at 100 Hz.
+fn gain(f:float) -> float return 1/sqrt(1+f*f/10000) end
+
+fig := figure with width 14cm height 12cm
+curves := axis of fig at (0, 0)
+response := axis of fig at (1, 0)
+
+plotting curves do
+    title typ[Functions and parametric curves]
+    +graph damped over [0, 12] named typ[Damped wave]
+    +parametric lissajous over [0, 6.2832] named typ[Lissajous]
+    legend "bottom-right"
+end
+
+plotting response do
+    title typ[Low-pass gain]
+    side "bottom" with {"scale": "log10", "decades": [1], "format": "power10", "label": typ[Frequency (Hz)]}
+    breaks "bottom" over [[1000, 10000]] gap 16pt
+    side "left" with {"label": typ[Gain]}
+    +graph gain over [1, 100000]
+end
+
+default render fig

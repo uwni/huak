@@ -78,6 +78,16 @@ export fn numeric_coordinate(s:Scale, value:float) -> float
     return t
 end
 
+// The data value at a coordinate: the inverse of coordinate on numeric scales.
+export fn value_at(s:Scale, t:float) -> float
+    assert(s.kind != "category", "a category axis has no values between categories")
+    u := t
+    if s.reversed then u = 1-t end
+    n := 2*(s.low/2+u*(s.high/2-s.low/2))
+    if s.kind == "log10" then return pow(10, n) end
+    return n
+end
+
 export fn ticks(s:Scale, count:int = 6, step:any = false) -> list
     result := []
     if s.kind == "category" then return copy(s.categories) end

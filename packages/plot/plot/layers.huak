@@ -156,7 +156,9 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
             centers := copy(item); centers.kind = "scatter"
             series(dst, panel, centers, ink, width)
         end
-    elseif item.kind == "band" or item.kind == "area" then
+    elseif item.kind == "band" then
+        // Bounds may cross: the outline pinches at each crossing, and its
+        // nonzero fill covers exactly the region between the two lines.
         lower := []; upper := []
         for i in 0:len(item.x) do
             missing := i == len(item.x)
@@ -168,7 +170,6 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
                 end
                 lower = []; upper = []
             else
-                if item.kind == "band" then assert(item.y[i] <= item.data["upper"][i], "band lower bound exceeds upper bound") end
                 lower += [affine_point(panel, item.x[i], item.y[i])]
                 upper += [affine_point(panel, item.x[i], item.data["upper"][i])]
             end

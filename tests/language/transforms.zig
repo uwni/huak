@@ -42,6 +42,7 @@ test "mapped callbacks are reentrant snapshot source pictures and preserve diagn
         .{ .source = "fn broken(p:vec2)->vec2 panic(\"mapping failed\"); return p end; result:=transform.mapped(path((0,0)),broken)", .message = "mapping failed" },
         .{ .source = "fn broken(p:vec2)->vec2 while true do end; return p end; result:=transform.mapped(path((0,0)),broken)", .message = "instruction limit", .steps = 100 },
         .{ .source = "fn wrong(p:vec2)->int return 1 end; result:=transform.mapped(path((0,0)),wrong)", .message = "PointMappingMustReturnVec2" },
+        .{ .source = "fn same(p:vec2)->vec2 return p end; result:=transform.mapped(path((0,0),(1,0)),same,max_step:0pt)", .message = "InvalidTolerance" },
         .{ .source = "f:=math.sin; result:=f()", .message = "invalid argument count" },
         .{ .source = "import transform.bent; result:=bent(path((0,0)),path((0,0)))", .message = "InvalidBendGuide" },
         .{ .source = "import transform.bent; result:=bent(path((0,0)),geometry.compound([path((0,0),(1,1)),path((2,2),(3,3))]))", .message = "InvalidBendGuide" },
@@ -58,6 +59,31 @@ test "mapped callbacks are reentrant snapshot source pictures and preserve diagn
         const diagnostic = machine.failure.?;
         try t.expect(std.mem.find(u8, diagnostic.text(), failure.message) != null or
             std.mem.find(u8, diagnostic.native_message, failure.message) != null);
+    }
+}
+
+test "mapped max_step bounds the source step of every reconstructed cubic" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    // A 30pt line has 10pt control steps. The default 1pt bound halves it
+    // down to 1.875pt pieces; a 5pt bound stops at 15pt; 10pt keeps it whole.
+    const source =
+        \\import assertions.assert
+        \\import transform.mapped
+        \\fn same(p:vec2)->vec2 return p end
+        \\line:=path((0pt,0pt),(30pt,0pt))
+        \\assert(len(geometry.measure(mapped(line,same)).curves)==16)
+        \\assert(len(geometry.measure(mapped(line,same,max_step:5pt)).curves)==2)
+        \\assert(len(geometry.measure(mapped(line,same,max_step:10pt)).curves)==1)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compileModulesOptimized(&library, source, &.{}, optimize);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try execute(&machine);
     }
 }
 

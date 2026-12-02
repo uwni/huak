@@ -111,9 +111,7 @@ end
 export fn area(x:list, y:list, baseline:float = 0, options:dict = {}) -> Layer
     lower := []
     for value in y do lower += [baseline] end
-    result := band(x, lower, y, options)
-    result.kind = "area"
-    return result
+    return band(x, lower, y, options)
 end
 export fn boxplot(categories:list, samples:list, options:dict = {}) -> Layer
     assert(len(categories) == len(samples), "boxplot category and sample lengths differ")

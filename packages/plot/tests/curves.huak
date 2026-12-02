@@ -1,0 +1,109 @@
+import assertions.assert
+import math.{sin, cos, abs, log10, sqrt}
+import geometry.{point_at, measure}
+import color.rgb
+import "../plot.huak".*
+import "../plot/scales.huak" as scales
+import "../plot/panels.huak" as panels
+import "../plot/statistics.huak" as statistics
+import "../plot/layers.huak".paint_layer
+
+fn wave(x:float) -> float return sin(x)/(1+x*x/16) end
+fn peak(x:float) -> float return 1/(1+100*(x-6)*(x-6)) end
+fn decades(x:float) -> float return log10(x) end
+fn circle(t:float) -> vec2 return (cos(t), sin(t)) end
+fn square(x:float) -> float return x*x end
+fn view(ax:Axis, x:scales.Scale, y:scales.Scale, size:vec2) -> panels.Panel
+    return panels.Panel(source: ax, layers: [], x: x, y: y, origin: (20pt, 10pt), size: size)
+end
+
+fig := figure with width 300pt height 200pt
+ax := axis of fig at (0, 0)
+// The 32 grid pieces alone keep wave within about 0.0013pt, so this
+// tolerance makes the adaptive refinement do the work.
+tolerance := 0.0001pt
+ink := rgb(0, 0, 0)
+
+// transform.mapped checks each piece at 1/4, 1/2 and 3/4 against the
+// tolerance. Elsewhere in the piece the cubic interpolation error, whose
+// kernel is u(u-1/3)(u-2/3)(u-1), peaks at most about 1.75 times higher.
+linear := view(ax, scales.Scale(kind: "linear", low: 0, high: 12), scales.Scale(kind: "linear", low: -1, high: 1), (240pt, 160pt))
+drawn := picture()
+paint_layer(drawn, linear, graph wave over [0, 12] styled {"tolerance": tolerance}, ink, 1pt)
+assert(len(drawn.paths) == 1, "a graph is one path")
+traced := drawn.paths[0]
+pieces := len(measure(traced).curves)
+assert(pieces > 32, "a graph is refined past its samples")
+for i in 0:pieces-1 do
+    for u in [0.1, 0.25, 0.5, 0.75, 0.9] do
+        p := point_at(traced, i+u)
+        x := scales.value_at(linear.x, (p.x-linear.origin.x)/linear.size.x)
+        assert(abs(p.y-panels.affine_point(linear, x, wave(x)).y) <= 2*tolerance, "graph leaves its tolerance")
+    end
+end
+
+// Refinement goes where the curve bends: around a narrow peak the pieces
+// shrink, while the flat start keeps a whole grid piece of 240pt/32.
+spiked := picture()
+paint_layer(spiked, view(ax, scales.Scale(kind: "linear", low: 0, high: 12), scales.Scale(kind: "linear", low: 0, high: 1), (240pt, 160pt)), graph peak over [0, 12] styled {"tolerance": tolerance}, ink, 1pt)
+spike := spiked.paths[0]
+narrowest := 240pt
+for i in 0:len(measure(spike).curves)-1 do
+    narrowest = math.min(narrowest, point_at(spike, i+1).x-point_at(spike, i).x)
+end
+assert(abs(point_at(spike, 1).x-point_at(spike, 0).x-7.5pt) < 1e-9pt, "flat parts keep the grid")
+assert(narrowest < 7.5pt/8, "the peak is refined")
+
+// A graph that is straight on its axes needs no refinement past the
+// samples, and starts and ends at its interval.
+logarithmic := view(ax, scales.Scale(kind: "log10", low: 0, high: 3), scales.Scale(kind: "linear", low: 0, high: 3), (240pt, 160pt))
+straight := picture()
+paint_layer(straight, logarithmic, graph decades over [1, 1000], ink, 1pt)
+line := straight.paths[0]
+assert(len(measure(line).curves) == 32, "a straight graph is not refined")
+first := point_at(line, 0)
+last := point_at(line, 32)
+assert(abs(first.x-20pt) < 1e-9pt and abs(first.y-10pt) < 1e-9pt, "graph starts at its interval")
+assert(abs(last.x-260pt) < 1e-9pt and abs(last.y-170pt) < 1e-9pt, "graph ends at its interval")
+
+// Only this view's part of the interval is evaluated.
+part := view(ax, scales.Scale(kind: "linear", low: 4, high: 8), scales.Scale(kind: "linear", low: -1, high: 1), (240pt, 160pt))
+clipped := picture()
+paint_layer(clipped, part, graph wave over [0, 12], ink, 1pt)
+inside := clipped.paths[0]
+assert(abs(point_at(inside, 0).x-20pt) < 1e-9pt and abs(point_at(inside, len(measure(inside).curves)).x-260pt) < 1e-9pt, "a graph spans only its view")
+
+// The points for the automatic range include both ends; a log10 x axis
+// spaces them in exponents.
+logged:Layer := statistics.prepare([graph square over [1, 100] styled {"samples": 2}], {"xscale": "log10"}, [0])[0]
+assert(len(logged.x) == 3 and logged.x[0] == 1 and abs(logged.x[1]-10) < 1e-12 and logged.x[2] == 100, "log10 range points")
+assert(logged.y[0] == 1 and abs(logged.y[1]-100) < 1e-9 and logged.y[2] == 10000, "graph range values")
+plain:Layer := statistics.prepare([graph square over [1, 100] styled {"samples": 2}], {}, [0])[0]
+assert(plain.x[1] == 50.5, "linear range points")
+
+// A parametric circle stays within the tolerance of its radius.
+round := view(ax, scales.Scale(kind: "linear", low: -1, high: 1), scales.Scale(kind: "linear", low: -1, high: 1), (160pt, 160pt))
+ring := picture()
+paint_layer(ring, round, parametric circle over [0, 6.283185307179586] styled {"tolerance": tolerance}, ink, 1pt)
+loop := ring.paths[0]
+count := len(measure(loop).curves)
+assert(count >= 32, "a parametric curve is cut into at least samples pieces")
+for i in 0:count-1 do
+    for u in [0.1, 0.25, 0.5, 0.75, 0.9] do
+        d := point_at(loop, i+u)-(100pt, 90pt)
+        assert(abs(sqrt(d.x*d.x+d.y*d.y)-80pt) <= 2*tolerance, "parametric curve leaves its tolerance")
+    end
+end
+
+// Through the whole figure: the range points join the automatic range with
+// the usual 5% margin, and the layers draw with a legend.
+plotting ax do
+    +graph wave over [0, 12] named typ[wave]
+    +parametric circle over [0, 6.283185307179586] styled {"samples": 64} named typ[circle]
+    legend "top-right"
+end
+panel:panels.Panel := panels.prepare(fig)[0]
+assert(abs(panel.x.low+1.65) < 1e-9 and abs(panel.x.high-12.65) < 1e-9, "x range from the range points")
+assert(abs(panel.y.low+1.1) < 1e-9 and abs(panel.y.high-1.1) < 1e-9, "y range from the range points")
+export curves := render fig
+print("plot curve checks passed")

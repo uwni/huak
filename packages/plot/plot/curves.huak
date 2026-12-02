@@ -1,0 +1,68 @@
+// Layers drawn from script functions, in data coordinates: graph f over [a, b]
+// draws y = f(x), and parametric c over [t0, t1] draws the points c(t).
+// layers.huak paints them with transform.mapped, which refines each curve
+// adaptively within a tolerance on the page. This file describes the layers
+// and gives the points that set the automatic range.
+import math.{log10, pow}
+import collections.get
+import assertions.assert
+import "model.huak".{Layer, validate, LAYER_OPTIONS}
+
+export fn graph(f:function, interval:list, options:dict = {}) -> Layer
+    return described("graph", f, interval, options)
+end
+
+export fn parametric(c:function, interval:list, options:dict = {}) -> Layer
+    return described("parametric", c, interval, options)
+end
+
+fn described(kind:string, f:function, interval:list, options:dict) -> Layer
+    validate(options, LAYER_OPTIONS)
+    assert(len(interval) == 2, kind+" requires an interval of two endpoints")
+    low := float(interval[0]); high := float(interval[1])
+    assert(low < high, kind+" interval must be increasing")
+    return Layer(kind: kind, data: {"function": f, "low": low, "high": high}, options: copy(options))
+end
+
+// The least number of equal pieces the interval is cut into: for the range
+// points, and as the coarsest step of the adaptive painting.
+export fn samples(item:Layer) -> int
+    count:int := get(item.options, "samples", 32)
+    assert(count > 0, "samples must be positive")
+    return count
+end
+
+// samples + 1 equally spaced points set the automatic range, as gnuplot and
+// pgfplots take it from their samples; on a log10 x axis a graph spaces
+// them in exponents. Painting samples the curve again, adaptively.
+export fn sampled(item:Layer, xscale:string) -> Layer
+    f:function := item.data["function"]
+    low:float := item.data["low"]
+    high:float := item.data["high"]
+    count := samples(item)
+    logarithmic := item.kind == "graph" and xscale == "log10"
+    if logarithmic then assert(low > 0, "logarithmic axis requires positive data") end
+    result := copy(item)
+    result.x = []
+    result.y = []
+    for i in 0:count do
+        t := low
+        if i == count then
+            t = high
+        elseif i > 0 and logarithmic then
+            t = pow(10, log10(low)+(log10(high)-log10(low))*i/count)
+        elseif i > 0 then
+            t = low+(high-low)*i/count
+        end
+        if item.kind == "graph" then
+            y:float := f(t)
+            result.x += [t]
+            result.y += [y]
+        else
+            p:vec2 := f(t)
+            result.x += [p.x]
+            result.y += [p.y]
+        end
+    end
+    return result
+end

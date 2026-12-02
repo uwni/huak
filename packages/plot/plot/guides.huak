@@ -81,7 +81,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
         stroke := get(item.options, "pen", pen(ink, get(item.options, "width", get(fig.options, "line_width", 1.2pt)), dash: get(item.options, "dash", [])))
         // legend_line=false keeps only the marker and label of an entry.
         if get(item.options, "legend_line", true) then
-            if item.kind == "arrow" or item.kind == "lines" or item.kind == "hline" or item.kind == "vline" then
+            if item.kind == "arrow" or item.kind == "lines" or item.kind == "graph" or item.kind == "parametric" or item.kind == "hline" or item.kind == "vline" then
                 ends := "none"
                 if item.kind == "arrow" then ends = "end" end
                 arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, get(item.options, "arrow", ends), get(item.options, "arrow_size", 6pt))

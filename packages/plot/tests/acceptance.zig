@@ -33,10 +33,11 @@ pub fn main(init: std.process.Init) !void {
     }
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
-    _ = try check.huak(&.{ "run", "tests/render_contracts.huak", "--output=linear=target/acceptance/probe-linear.pdf", "--output=logarithmic=target/acceptance/probe-logarithmic.pdf" }, true);
-    for ([_][]const u8{ "linear", "logarithmic" }) |name| {
+    _ = try check.huak(&.{ "run", "tests/render_contracts.huak", "--output=linear=target/acceptance/probe-linear.pdf", "--output=logarithmic=target/acceptance/probe-logarithmic.pdf", "--output=crossing=target/acceptance/probe-crossing.pdf" }, true);
+    for ([_][]const u8{ "linear", "logarithmic", "crossing" }) |name| {
         _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", try check.fmt("target/acceptance/probe-{s}.pdf", .{name}), try check.fmt("target/acceptance/probe-{s}", .{name}) }, true);
-        try verifyPixels(try check.read(try check.fmt("target/acceptance/probe-{s}.ppm", .{name})));
+        const ppm = try check.read(try check.fmt("target/acceptance/probe-{s}.ppm", .{name}));
+        if (std.mem.eql(u8, name, "crossing")) try verifyCrossingBand(ppm) else try verifyPixels(ppm);
     }
     try contains(try check.huak(&.{ "run", "tests/rulers.huak", "--output=target/acceptance/rulers.pdf" }, true), "ruler checks passed");
     _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/rulers.pdf", "target/acceptance/rulers" }, true);
@@ -78,7 +79,6 @@ pub fn main(init: std.process.Init) !void {
         .{ .source = "a:=axis(f); plotting a do xscale \"log10\"; +lines x [0,1] y [1,2] end; render(f)", .expected = "positive data" },
         .{ .source = "a:=axis(f); plotting a do xlim [2,1] end; render(f)", .expected = "increasing" },
         .{ .source = "a:=axis(f); plotting a do +errorbars x [1] y [2] errors [-1] end; render(f)", .expected = "nonnegative" },
-        .{ .source = "a:=axis(f); plotting a do +band x [1] lower [2] upper [1] end; render(f)", .expected = "lower bound" },
         .{ .source = "a:=axis(f); plotting a do +heatmap [[1,2],[3]] end; render(f)", .expected = "rectangular" },
         .{ .source = "a:=axis(f); plotting a do +scatter x [0,1] y [0,1] styled {\"sizes\":[2pt]} end; render(f)", .expected = "sizes length" },
         .{ .source = "a:=axis(f); plotting a do settings {\"xticks\":[0,1],\"xlabels\":[typ[one]]} end; render(f)", .expected = "labels differ" },
@@ -96,7 +96,7 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 6 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, cases.len });
+    std.debug.print("Plot acceptance passed: 6 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, cases.len });
 }
 
 const Check = struct {
@@ -190,6 +190,33 @@ fn probePixels(ppm: []const u8) ![]const u8 {
     const header = "P6\n200 200\n255\n";
     if (!std.mem.startsWith(u8, ppm, header) or ppm.len != header.len + 200 * 200 * 3) return error.UnexpectedRaster;
     return ppm[header.len..];
+}
+
+// Bounds crossing in the middle of the plot area make the band a bowtie
+// that reaches all four sides. Over 4 pt sideways from its diagonals, the
+// side triangles must be filled and the top and bottom ones left blank;
+// taking the smaller and larger bound at each sample would fill them all.
+fn verifyCrossingBand(ppm: []const u8) !void {
+    const pixels = try probePixels(ppm);
+    var low = [2]usize{ 200, 200 };
+    var high = [2]usize{ 0, 0 };
+    for (0..200) |y| for (0..200) |x| {
+        const p = pixels[(y * 200 + x) * 3 ..][0..3];
+        if (p[2] > 240 and p[0] < 20 and p[1] < 20) {
+            low = .{ @min(low[0], x), @min(low[1], y) };
+            high = .{ @max(high[0], x), @max(high[1], y) };
+        }
+    };
+    if (high[0] < low[0] + 170 or high[1] < low[1] + 170) return error.MissingCrossingBand;
+    // Doubled pixel coordinates keep the centers integral.
+    const center = [2]f64{ @floatFromInt(low[0] + high[0] + 1), @floatFromInt(low[1] + high[1] + 1) };
+    const aspect = @as(f64, @floatFromInt(high[0] + 1 - low[0])) / @as(f64, @floatFromInt(high[1] + 1 - low[1]));
+    for (low[1]..high[1] + 1) |y| for (low[0]..high[0] + 1) |x| {
+        const p = pixels[(y * 200 + x) * 3 ..][0..3];
+        const sideways = @abs(@as(f64, @floatFromInt(2 * x + 1)) - center[0]) - aspect * @abs(@as(f64, @floatFromInt(2 * y + 1)) - center[1]);
+        if (sideways > 8 and !(p[2] > 240 and p[0] < 20 and p[1] < 20)) return error.CrossingBandUnfilled;
+        if (sideways < -8 and !std.mem.eql(u8, p, &.{ 255, 255, 255 })) return error.CrossingBandOverfilled;
+    };
 }
 
 fn verifyBreaks(ppm: []const u8) !void {

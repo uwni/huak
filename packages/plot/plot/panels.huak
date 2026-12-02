@@ -60,12 +60,12 @@ fn collect(layers:list, axis:string) -> list
         else
             for i in 0:len(item.x)-1 do
                 present := item.x[i] != false and item.y[i] != false
-                if item.kind == "band" or item.kind == "area" then present = present and item.data["upper"][i] != false end
+                if item.kind == "band" then present = present and item.data["upper"][i] != false end
                 if present then
                     if axis == "x" then result += [item.x[i]] else result += [item.y[i]] end
                     if item.kind == "rectangles" or item.kind == "segments" then
                         result += [item.data[axis+"1"][i]]
-                    elseif item.kind == "band" or item.kind == "area" then
+                    elseif item.kind == "band" then
                         upper:any := item.data["upper"][i]
                         if axis == "y" and upper != false then result += [upper] end
                     elseif item.kind == "errorbars" then

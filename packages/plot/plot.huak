@@ -4,7 +4,9 @@ import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
 import "plot/statistics.huak".{bar, hist, errorbars, band, area, boxplot, hline, vline, annotate}
 import "plot/heatmap.huak".{heatmap, colormap}
+import "plot/curves.huak".{graph, parametric}
 export heatmap, colormap
+export graph, parametric
 export side, remap, on_axes, arrow, arrowed, breaks
 export bar, hist, errorbars, band, area, boxplot, hline, vline, annotate
 export Figure, Axis, Layer, Marker, figure, axis, lines, scatter, styled, named, marked, sized, configure, insert, link_x, link_y, marker, custom_marker, render
@@ -20,6 +22,8 @@ mixfix(figure) figure with width _ height _ in unary
 mixfix(axis) axis of _ at _ in unary
 mixfix(lines) lines x _ y _ in unary
 mixfix(scatter) scatter x _ y _ in unary
+mixfix(graph) graph _ over _ in unary
+mixfix(parametric) parametric _ over _ in unary
 mixfix(bar) bar categories _ values _ in unary
 mixfix(hist) hist _ in unary
 mixfix(heatmap) heatmap _ in unary

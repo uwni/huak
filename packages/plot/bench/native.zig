@@ -17,7 +17,8 @@ pub fn main(init: std.process.Init) !void {
     for ([_]struct { kind: []const u8, count: []const u8, batch: []const u8 = "1" }{
         .{ .kind = "lines", .count = "1000" },    .{ .kind = "lines", .count = "10000" },               .{ .kind = "lines", .count = "100000" },
         .{ .kind = "scatter", .count = "1000" },  .{ .kind = "scatter", .count = "10000" },             .{ .kind = "scatter", .count = "100000" },
-        .{ .kind = "heatmap", .count = "10000" }, .{ .kind = "lines", .count = "100", .batch = "100" },
+        .{ .kind = "heatmap", .count = "10000" }, .{ .kind = "lines", .count = "100", .batch = "100" }, .{ .kind = "graph", .count = "1000" },
+        .{ .kind = "graph", .count = "10000" },
     }) |case| {
         for (0..3) |_| {
             const result = try std.process.run(a, init.io, .{ .argv = &.{ args[0], library, case.kind, case.count, case.batch }, .stdout_limit = .limited(1024 * 1024), .stderr_limit = .limited(1024 * 1024) });

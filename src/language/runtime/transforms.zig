@@ -60,6 +60,7 @@ pub fn mapObject(self: *Runtime, machine: *Machine, args: []const Value) !Value 
     const context = arg.context;
     var options: mapping.Options = .{};
     if (arg.tolerance) |value| options.tolerance = try lengthPoints(value);
+    if (arg.max_step) |value| options.max_step = try lengthPoints(value);
     try options.validate();
     const affine = if (function.valueType() == .transform) try conversions.transformValue(self, function) else null;
     if (affine == null and function != .function) return error.TypeMismatch;

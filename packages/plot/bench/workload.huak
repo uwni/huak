@@ -3,10 +3,15 @@ param kind:string = "lines"
 param count:int = 1000
 param batch:int = 1
 
+// The same sine as the lines workload, given as a function over the same span.
+fn wave(x:float) -> float return math.sin(x*1deg) end
+
 fn make_chart(kind:string, count:int) -> picture
     f := figure with width 400pt height 280pt
     a := axis of f at (0, 0)
-    if kind == "heatmap" then
+    if kind == "graph" then
+        plotting a do +graph wave over [0, count-1] end
+    elseif kind == "heatmap" then
         rows := []
         for y in 0:99 do
             row := []
