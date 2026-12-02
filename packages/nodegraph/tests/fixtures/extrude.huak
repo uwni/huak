@@ -1,0 +1,22 @@
+// A double edge: each strand ends inside the head, which reaches the end,
+// and the strands and head are one piece of ink.
+import paint.rgb
+import object.{bounds, region}
+import geometry.{compound, rectangle, region_intersection, region_union, subpaths}
+import math.abs
+import assertions.assert
+import "../../nodegraph.huak".*
+import "../../nodegraph/render.huak" as render
+
+for head in ["head", "doublehead", "solid", "stealth"] do
+    resolved := geometry([edge(absolute((0pt, 0pt)), absolute((100pt, 0pt)), {"extrude": [-2pt, 2pt], "head": head, "mark_size": 10pt})]).objects[0]
+    ink := region_union(region(render.edge_object(resolved).content), compound([]))
+    assert(len(subpaths(ink)) == 1, head+": the strands must end inside the head")
+    assert(len(subpaths(region_intersection(ink, rectangle((20pt, -5pt), 40pt, 10pt)))) == 2, head+": two strands run behind the head")
+    assert(abs(bounds(ink)[1].x-100pt) < 0.01pt, head+": the head reaches the end and nothing passes it")
+end
+// A double edge round a sharp corner: its strands meet on the corner's
+// bisector and still end inside the head.
+cornered := geometry([edge(absolute((0pt, 0pt)), absolute((60pt, 40pt)), {"corner": "horizontal", "extrude": [-2pt, 2pt], "mark_size": 10pt})]).objects[0]
+assert(len(subpaths(region_union(region(render.edge_object(cornered).content), compound([])))) == 1, "a cornered double edge must end inside its head")
+print("extrude checks passed")

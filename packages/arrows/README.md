@@ -1,6 +1,6 @@
 # Arrows for Huak
 
-Arrows 是独立的箭头包，模型照 Typst 的 [tiptoe](https://typst.app/universe/package/tiptoe/)：箭头头（mark）是线条的属性，一次调用画出线条和它的全部 mark。它不属于 huak 标准库，huak 不内嵌它，也不在 `catalog` 里注册。
+Arrows 是独立的箭头包，模型照 Typst 的 [tiptoe](https://typst.app/universe/package/tiptoe/)：箭头头（mark）是线条的属性，一次调用画出线条和它的全部 mark。它不属于 huak 标准库，huak 不内嵌它，也不在 `catalog` 里注册。`packages/` 里的 plot 和 nodegraph 的箭头都由它画，暂以相对路径 `../../arrows/arrows.huak` 引用。
 
 - 入口：`arrows.huak`
 - 模块：`arrows/`
@@ -24,13 +24,15 @@ default pic
 ## 一次调用
 
 ```text
-line(curve, pen, tip: false, toe: false, marks: []) -> picture
+line(curve, pen, tip: false, toe: false, marks: [], strands: [0pt], decoration: false) -> picture
 ```
 
 - `tip` 画在路径终点，`toe` 画在起点并朝外，两者都取 false 或一个 mark。`marks` 放路径中途的 mark，例如 `along(stealth, 0.3)`：mark 的墨迹居中在弧长 30% 处，朝路径前进方向；要反向，用该 mark 的 `rev`。
-- 没有 mark 时，`line` 就是用 `pen` 画出的原生描边。
+- 没有 mark 时，`line` 就是用 `pen` 画出的原生描边，多股时每股一条。
 - 有 mark 时，箭杆和所有用这支笔颜料（`pen.paint`）画的 mark 合成一条路径，按非零规则只上一次色。重叠处不会重复上色，所以不会出现缝；半透明颜料也不会在重叠处变深，渐变从箭杆连续画进箭头头。
-- 箭杆的外形由 `pen.stroke_sections` 取得，虚线相位、连接和笔尖都和这支笔在整条路径上画出的一样，只是在两端 mark 的 neck 处截断。圆笔截出的是平口。扁笔尖截断处会留下笔尖的印子，所以截断点先往回退，退的距离是印子越过截断点的长度，使墨迹恰好止于 neck。中途的 mark 下面，箭杆不断开。
+- `strands` 是箭杆各股离路径的距离，正值在路径左侧，默认 `[0pt]` 即路径本身。多股时，路径的每一段沿法线平移（`transform.bent`），相邻两段在转角的角平分线上相接，和 Fletcher 接多股折线的做法一样：转弯内侧两段相交处截断，外侧沿各自末端的切线延长到相交（斜接，交点由 huak 的 solver 求出）。例如 `[-2pt, 2pt]` 画成双线，见下面的“接合”。
+- `decoration` 取 false 或一个函数，只改两端 mark 之间的箭杆，例如波浪线。`line` 调用它时给出路径、toe 的墨迹在路径上止于多远、tip 的墨迹从多远开始（没有 mark 的一端给 false）；它返回改过的路径，mark 所在的那两段必须保持原样。mark 和 neck 始终在原路径上计算，所以碰不到装饰的拐点。多股时每股先从原路径取出，再各自交给 decoration，和 Fletcher 对每条 extrude 线分别加装饰一样。
+- 箭杆每股的外形由 `pen.stroke_sections` 取得，虚线相位、连接和笔尖都和这支笔在整股上画出的一样，只是在两端 mark 的 neck 处截断。圆笔截出的是平口。扁笔尖截断处会留下笔尖的印子，所以截断点先往回退，退的距离是印子越过截断点的长度，使墨迹恰好止于 neck。中途的 mark 下面，箭杆不断开。
 - 颜料与线不同的部分不并进这条路径，各自单独画：
   - 双色 mark 的填充色（例如 `fill: rgb(1,1,1)`）画在线的路径下面，就像填充在自己的轮廓下面；
   - 其余另一种颜料的部分（例如 `inked` 的 mark）画在线的路径上面。
@@ -45,10 +47,10 @@ mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值�
 |---|---|
 | `pieces` | 尖端坐标下的墨迹，每块是一个 `Piece`：一条路径加上填充和描边用的颜料（不画的取 false）、描边宽度、线帽、连接。尖端在原点，线从 -x 方向进来 |
 | `back` | 下一个 mark 从尖端往回多远接上，即 tiptoe 的 `end` |
-| `neck` | 箭杆从尖端往回多远起被盖住；这一点落在 mark 的墨迹里 |
+| `neck` | 通常不给：箭杆在 mark 的墨迹里止于何处由 `line` 算出（见“接合”）。在自己前面留空的 mark（`gap`）才给出箭杆各股从尖端往回多远止住 |
 | `bend` | true 时 mark 随曲线弯曲（`transform.bent`），false 时保持形状 |
 
-`line` 把每块路径映射到曲线上，再在那里上色。自定义 mark 遵守同样的约定即可，`line` 不区分预定义的和自定义的。`glyph(mark)` 在尖端坐标下单独画出一个 mark。
+`line` 把每块路径映射到曲线上，再在那里上色。自定义 mark 遵守同样的约定即可，`line` 不区分预定义的和自定义的。`glyph(mark)` 在尖端坐标下单独画出一个 mark；`neck(mark, line, offset)` 给出离轴线 `offset` 的一股箭杆在这个 mark 里止于尖端后多远；`strand(curve, offset)` 给出离路径 `offset` 的那一股。只在一侧离开线的自定义 mark，用 `stem(at, line)` 留一段一个线宽长的梗，让线止在里面，见 `hooks` 的 `side`。
 
 ## 预定义 mark
 
@@ -63,7 +65,8 @@ mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值�
 | `triangle` | 同 stealth，没有凹口 |
 | `round` | 同 stealth，转角为圆角 |
 | `straight` | `length`、`width`、`rev`：开口箭头 |
-| `barb`、`hooks` | `width` 3pt+4.5t，`sweep` 180deg，`rev` |
+| `barb` | `width` 3pt+4.5t，`sweep` 180deg，`rev` |
+| `hooks` | 同 barb，另有 `side`："both"（默认）、"left" 或 "right" 只画一侧的钩，钩沿一段梗离开线 |
 | `tikz` | `width` 3pt+4.5t：TikZ `to` 的弯钩 |
 | `bar` | `width` 2.4pt+3.6t，`align` "center" 或 "end" |
 | `bracket` | `width` 2.4pt+3.6t，`length` 0.3·width，`rev` |
@@ -75,22 +78,28 @@ mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值�
 
 组合子：
 
-- `combine(a, b, …)`：每个 mark 接在前一个的 `back` 处，箭杆在最后一个 mark 的 neck 处被盖住。
+- `combine(a, b, …)`：每个 mark 接在前一个的 `back` 处，箭杆止在最后一个 mark 里：它是箭杆从后面最先碰到的墨迹，或者它给出的 neck。
 - `gap(distance)`：combine 里的间隔。
-- `rigid(mark)`：不弯曲，沿 neck 到尖端的弦摆正。
+- `rigid(mark)`：不弯曲，沿轴线上箭杆止住处到尖端的弦摆正。
+- `bending(mark)`：随线弯曲，即 `rigid` 的反面，例如让 `disk` 接多股箭杆。
 - `inked(mark, paint)`：mark 改用另一种颜料，线宽不变。
 
 ## 接合
 
 - mark 和箭杆用路径的同一套弧长参数定位。弯曲的 mark 由 `transform.bent` 放置，轴线就是路径本身；箭杆在 neck 处按弧长截断，端面与路径垂直，落在 mark 的轴上。
-- neck 落在墨迹内部：实心头取凹口与“头部宽度等于箭杆宽度”之处的中点，描边的 mark 取轮廓线。所以箭杆不会从尖端或两侧露出来，也不会进入空心 mark 的内部。
+- 每股箭杆都按同一条规则止住：从后往前，找第一段“这股箭杆整个端面都落在 mark 墨迹里”的区间，取它的中点。区间由 huak 的区域运算从 mark 的实际墨迹算出：从这股箭杆所在的横带里减去墨迹，剩下的各块在轴向上的范围之间就是端面放得下的地方，不为每种 mark 手推公式。实心头得到的是凹口与“头部宽度等于箭杆宽度”之处之间的中点，描边的 mark 得到其描边横过这股箭杆的那一小段的中点。所以箭杆不会从尖端或两侧露出来，也不会进入空心 mark 的内部；墨迹接不住某一股（例如三股线比箭头宽）时报错，不凑位置。短于区域运算容差 0.001pt 的区间不算。
+- 画在线的路径下面的双色填充不算墨迹，因为箭杆端头会从填充上透出来；`inked` 的 mark 画在上面，整个算数。
+- 离开轴线的箭杆只能止在随线弯曲的 mark 里：弯曲的 mark 在尖端坐标里的横带正好映射成曲线旁的那一股，算出的位置是精确的；保持形状的 mark 是直的，而曲线上它旁边的箭杆是弯的，所以 `line` 对它只接轴线上的一股，多股时报错。需要时用 `bending` 让它弯曲。
+- 一侧离开线的 mark（单侧的钩）旁边没有墨迹接住线的另一边，它沿一段一个线宽长的梗离开线（`stem`），线止在梗里；梗与线同宽，两者的边重合，合并成一条路径后没有缝。
 - 合并路径里每块外形的绕向都是逆时针：描边外形由 `stroke_sections` 规范化，填充块按控制点算出的有向面积确定方向，必要时反转。这样重叠的各块按非零规则相加，不会互相抵消成洞。
 
-`tests/joins.huak` 在直线、曲线和圆弧上，用三种线宽逐个检查每种 mark 的最终墨迹区域：
+`tests/joins.huak` 在直线、曲线和圆弧上，用三种线宽逐个检查每种 mark 的最终墨迹区域；`tests/strands.huak` 对双股、三股的箭杆逐股做同样的检查，另查起点的 mark、无 mark 的多股线、虚线相位和直角转弯处的斜接；`tests/decoration.huak` 检查 decoration 只改两端 mark 之间、mark 仍站在原路径上、箭杆仍止于 mark 内，以及多股各自加装饰：
 
-- 箭杆端面在 mark 之内；
-- 箭杆露在 mark 外的部分只有一块；
+- 箭杆（每股）端面在 mark 之内；
+- 箭杆露在 mark 外的部分每股只有一块；
 - 箭杆不会多出独立的一块。
+
+这些检查都以区域运算的容差 0.001pt 为界：单侧的钩的梗与线同宽，边重合处的数值误差在这个量级。
 
 `tests/acceptance.zig` 另外用 Poppler 把 PDF 光栅化，沿每支箭头的轴线检查三件事：
 

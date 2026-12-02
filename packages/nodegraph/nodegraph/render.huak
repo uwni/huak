@@ -3,7 +3,7 @@
 import math.{abs, atan2, cos, dot, floor, max, min, norm, sin, unit}
 import object.{append, draw, fill}
 import transform.{apply, compose, rotate, transformed, translate}
-import geometry.{arclength, compound, intersection_times, offset, point_at, rectangle, region_union, sample_at_length, tangent_at, trimmed}; import object.{bounds}
+import geometry.{compound, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}; import object.{bounds}
 import color.rgb
 import pen.stroke_outline
 import assertions.assert
@@ -15,6 +15,7 @@ import "marks.huak" as marks
 import "model.huak" as model
 import "layout.huak" as layout
 import "edges.huak" as edges
+import "../../arrows/arrows.huak" as tips
 
 // off_canvas marks an object that never sizes the canvas: a hidden floating
 // item or the debug overlay.
@@ -156,116 +157,62 @@ fn label_position(curve:path, body:text, options:dict) -> LabelPlacement
     return LabelPlacement(point: point, angle: angle, mask: mask)
 end
 
-// Connect at the base of a terminal mask, before entering the head. Like
-// Asymptote's drawarrow, the shaft does not continue through the head to its tip.
-fn attachment_times(curve:path, tail:path, head:path) -> vec2
-    if len(tail) == 0 and len(head) == 0 then return (0, len(curve)) end
-    first := 0.0
-    last := float(len(curve))
-    hits := intersection_times(curve, tail)
-    if len(hits) > 0 then
-        first = hits[0].x
-        for i in 1:len(hits)-1 do first = max(first, hits[i].x) end
-    end
-    hits = intersection_times(curve, head)
-    if len(hits) > 0 then
-        last = hits[0].x
-        for i in 1:len(hits)-1 do last = min(last, hits[i].x) end
-    end
-    return (first, last)
-end
-
+// An edge drawn by the arrows package: its route, or each strand of it,
+// with the marks at its ends and along it, all in the edge's paint as one
+// path. A label leaves the edge whole unless `label_cut` asks it to clear
+// its box from the edge and from what lies beneath.
 export fn edge_object(item:edges.ResolvedEdge) -> PaintedObject
     options:dict := item.options
-    result := picture()
     clearance := compound([])
     curve:path := item.curve
     ink:color := opt.get(options, "stroke", rgb(0, 0, 0))
     width:length := opt.get(options, "thickness", 0.6pt)
     assert(width > 0pt, "edge thickness must be positive")
-    // Mark end offsets trim the stroke; they do not move the mark itself. A
-    // tip mark that sits back from the end, such as a hook, ends the stroke
-    // where it starts unless tip_end says otherwise.
-    descriptions:list := opt.get(options, "marks", [model.mark("head")])
-    if opt.has(options, "head") or opt.has(options, "tail") then
-        descriptions = [model.mark(opt.get(options, "tail", "none"), 0, true), model.mark(opt.get(options, "head", "head"))]
-    end
-    size:length := opt.get(options, "mark_size", 7*width)
-    trim_start:length := 0pt
-    trim_end:length := 0pt
-    for i in 0:len(descriptions)-1 do
-        mark_options:dict := descriptions[i].options
-        if descriptions[i].position <= 0 then trim_start = opt.get(mark_options, "tail_end", 0pt)+max(0pt, opt.get(mark_options, "cap_offset", 0pt)) end
-        if descriptions[i].position >= 1 then trim_end = opt.get(mark_options, "tip_end", marks.tip_inset(descriptions[i], size))+max(0pt, opt.get(mark_options, "cap_offset", 0pt)) end
-    end
-    if trim_start > 0pt or trim_end > 0pt then
-        total := arclength(curve)
-        assert(trim_start+trim_end < total, "mark trim leaves no visible edge")
-        curve = trimmed(curve, curves.distance_time(curve, trim_start), curves.distance_time(curve, total-trim_end))
-    end
     if opt.get(options, "hidden", false) then
         visible := copy(item)
         visible.options = opt.setting(options, "hidden", false)
         painted := edge_object(visible)
-        result = invisible(painted.content)
-        return PaintedObject(content: result, clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options))
+        return PaintedObject(content: invisible(painted.content), clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options))
     end
-    extrude:list := opt.get(options, "extrude", [0pt])
-    masks := []
-    tail_masks := []
-    head_masks := []
+    descriptions:list := opt.get(options, "marks", [model.mark("head")])
+    if opt.has(options, "head") or opt.has(options, "tail") then
+        descriptions = [model.mark(opt.get(options, "tail", "none"), 0, true), model.mark(opt.get(options, "head", "head"))]
+    end
+    ends := marks.ends(descriptions, ink, width, opt.get(options, "mark_size", 7*width))
+    strands:list := opt.get(options, "extrude", [0pt])
+    dash:list := opt.get(options, "dash", [])
+    phase:length := opt.get(options, "phase", 0pt)
+    // A decoration reshapes the shaft between the end marks; the marks stand
+    // on the route itself. Its size and the straight lead it leaves at either
+    // end follow tikz-cd's squiggly arrows, in line widths: amplitude 1.9,
+    // period 9.25, lead 6.
+    kind:string := opt.get(options, "decoration", "none")
+    decoration:any := false
+    if kind != "none" then decoration = curves.decorated.with(kind: kind, amplitude: opt.get(options, "amplitude", 1.9*width), wavelength: opt.get(options, "wavelength", 9.25*width), lead: 6*width) end
+    content:object := tips.line(curve, pen(ink, width, "butt", "round", 4, dash, phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands: strands, decoration: decoration)
+    below := []
     decorations := picture()
-    for i in 0:len(descriptions)-1 do
-        symbol := marks.render(descriptions[i], curve, ink, width, size)
-        append(decorations, copy(symbol.content))
-        if len(symbol.mask) > 0 then
-            masks += symbol.mask
-            if descriptions[i].position <= 0 then tail_masks += symbol.mask end
-            if descriptions[i].position >= 1 then head_masks += symbol.mask end
-        end
-    end
-    label_mask := compound([])
     if opt.has(options, "label") then
         body:text := opt.get(options, "label", false)
         placement := label_position(curve, body, options)
         if opt.has(options, "label_fill") then object.append(decorations, fill(placement.mask, opt.get(options, "label_fill", rgb(0, 0, 0, 0)))) end
         shapes.text_center(decorations, body, placement.point, placement.angle)
-        if opt.get(options, "label_cut", true) then
-            label_mask = placement.mask
-            masks += label_mask
+        if opt.get(options, "label_cut", false) then
+            content = cut(content, placement.mask)
+            below += placement.mask
         end
     end
-    dash:list := opt.get(options, "dash", [])
-    phase:length := opt.get(options, "phase", 0pt)
-    tail := compound(tail_masks)
-    head := compound(head_masks)
-    below := []
-    if len(label_mask) > 0 then below += label_mask end
-    crossing:bool := opt.get(options, "crossing", false)
-    gap:length := opt.get(options, "crossing_width", 5*width)
-    if crossing then assert(gap > 0pt, "crossing_width must be positive") end
-    for i in 0:len(extrude)-1 do
-        shifted := curves.parallel_route(curve, extrude[i])
-        line := curves.decorated(shifted, opt.get(options, "decoration", "none"), opt.get(options, "amplitude", 2pt), opt.get(options, "wavelength", 8pt))
-        ends := attachment_times(line, tail, head)
-        if ends.x < ends.y then
-            line_phase := phase
-            if ends.x > 0 then line_phase = line_phase+arclength(trimmed(line, 0, ends.x)) end
-            if ends.x > 0 or ends.y < len(line) then line = trimmed(line, ends.x, ends.y) end
-            object.append(result, draw(line, pen(ink, width, "butt", "round", 4, dash, line_phase)))
-            // Clearance uses the same shortened shaft and dash alignment.
-            if crossing then
-                outline := stroke_outline(line, pen(ink, gap, "round", "round", 4, dash, line_phase))
-                below += region_union(outline, compound([]))
-            end
+    // A crossing edge clears a band around each strand of its route from
+    // what lies below.
+    if opt.get(options, "crossing", false) then
+        gap:length := opt.get(options, "crossing_width", 5*width)
+        assert(gap > 0pt, "crossing_width must be positive")
+        for offset in strands do
+            below += region_union(stroke_outline(tips.strand(curve, offset), pen(ink, gap, "round", "round", 4, dash, phase)), compound([]))
         end
     end
-    // Marks sit outside the shaft's bounds. Cut the shaft before composing the
-    // marks; the cut's clip would otherwise drop filled arrowheads.
-    shaft := result
-    if len(masks) > 0 then shaft = cut(shaft, compound(masks)) end
-    result = picture()
-    append(result, shaft)
+    result := picture()
+    append(result, content)
     append(result, decorations)
     if len(below) > 0 then clearance = compound(below) end
     return PaintedObject(content: result, clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options))

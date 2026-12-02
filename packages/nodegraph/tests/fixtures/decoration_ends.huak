@@ -1,0 +1,61 @@
+// tikz-cd's squiggly bounds: a decoration leaves a straight lead of six line
+// widths at either end, whatever the edge's length, and never runs under a
+// mark. The marks stand on the edge's route.
+import paint.rgb
+import object.region
+import geometry.{compound, offset, rectangle, region_difference, region_intersection, region_union, sample_path}
+import math.abs
+import assertions.assert
+import "../../nodegraph.huak".*
+import "../../nodegraph/curves.huak" as curves
+import "../../nodegraph/render.huak" as render
+
+// The span along x of a decorated route's points off the route itself.
+fn span(decorated:path) -> list
+    low := 1000pt
+    high := -1000pt
+    for row in sample_path(decorated, 800) do
+        p:vec2 := row[1]
+        if abs(p.y) > 0.001pt then
+            if p.x < low then low = p.x end
+            if p.x > high then high = p.x end
+        end
+    end
+    return [low, high]
+end
+
+route := path((0pt, 0pt), (100pt, 0pt))
+long_route := path((0pt, 0pt), (300pt, 0pt))
+for kind in ["wave", "zigzag", "coil"] do
+    // A 6pt lead, marks reaching 5pt in: the lead decides, and the
+    // decoration runs into the last period before it.
+    marked := span(curves.decorated(route, 5pt, 95pt, kind, 3pt, 9pt, 6pt))
+    assert(marked[0] > 6pt-0.001pt and marked[0] < 15pt and marked[1] < 94pt+0.001pt and marked[1] > 85pt, kind+": a decoration leaves the lead straight at either end")
+    // The lead is the same on a longer edge, and without marks.
+    far := span(curves.decorated(long_route, 5pt, 295pt, kind, 3pt, 9pt, 6pt))
+    assert(far[1] < 294pt+0.001pt and far[1] > 285pt, kind+": the lead does not grow with the edge")
+    bare := span(curves.decorated(route, false, false, kind, 3pt, 9pt, 6pt))
+    assert(bare[0] > 6pt-0.001pt and bare[0] < 15pt and bare[1] < 94pt+0.001pt and bare[1] > 85pt, kind+": without marks the lead stays")
+    // A mark reaching past the lead keeps the decoration off it.
+    covered := span(curves.decorated(route, 20pt, 80pt, kind, 3pt, 9pt, 6pt))
+    assert(covered[0] > 20pt-0.001pt and covered[1] < 80pt+0.001pt, kind+": a decoration never runs under a mark")
+end
+
+// On an edge with a head, past the lead the decorated edge draws what a
+// plain one draws: the head on the route and the straight shaft into it.
+// The decoration's ink reaches half the 1pt line beyond its centre line.
+fn edge_ink(decoration:string, head:string) -> path
+    options := {"head": head, "thickness": 1pt, "mark_size": 9pt}
+    if decoration != "none" then options["decoration"] = decoration end
+    resolved := geometry([edge(absolute((0pt, 0pt)), absolute((100pt, 0pt)), options)]).objects[0]
+    return region_union(region(render.edge_object(resolved).content), compound([]))
+end
+window := rectangle((94.5pt, -10pt), 7pt, 20pt)
+for head in ["head", "solid"] do
+    plain := region_intersection(edge_ink("none", head), window)
+    for kind in ["wave", "zigzag", "coil"] do
+        decorated := region_intersection(edge_ink(kind, head), window)
+        assert(len(region_difference(decorated, offset(plain, 0.001pt))) == 0 and len(region_difference(plain, offset(decorated, 0.001pt))) == 0, kind+" before a "+head+": the decoration must stop six line widths short of the end")
+    end
+end
+print("decoration end checks passed")

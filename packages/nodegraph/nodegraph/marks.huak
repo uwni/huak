@@ -1,22 +1,19 @@
-// Arrow and relationship marks are ordinary pictures in local coordinates.
-// No shared mark registry or renderer state is needed.
-import math.{atan2, cos, sin}
-import object.{append, draw, fill}
-import geometry.{arclength, circle, closed, compound, joined, point_at, rectangle, region_union, reverse}
-import transform.{bent, compose, rotate, scale, transformed, translate}
+// Edge marks are marks of the arrows package. Fletcher's mark names and
+// proportions map onto arrows' own marks where it has the shape; the shapes
+// it lacks are drawn here with its mark protocol. A mark's size is its
+// length along the edge, by default the edge's mark_size.
+import math.{atan2, norm}
+import geometry.{arc, circle, closed, joined, point_at, reverse}
+import object.{bounds, region}
+import transform.{compose, scale, transformed, translate}
 import assertions.assert
 import "options.huak" as opt
 import "model.huak" as model
-import "curves.huak" as curves
+import "../../arrows/arrows.huak" as tips
 
 // Fletcher mark geometry used by the bus shorthand.
 slash_size_ratio := 4.9/10
 slash_angle := 60deg
-
-export struct MarkObject
-    content:object
-    mask:path
-end
 
 export fn arrows(spec:string) -> list
     if spec == "-" or spec == " " then return [] end
@@ -45,169 +42,240 @@ export fn canonical(kind:string) -> string
     return kind
 end
 
-fn raw_kind(description:model.MarkDescription) -> string
-    return opt.get(description.options, "inherit", description.kind)
+// The marks of an edge as arrows draws them: the mark at its tip and the
+// one at its start, false where there is none, and those partway along it.
+// Several marks at one end stand one behind another.
+export struct Ends
+    tip:any
+    toe:any
+    along:list
 end
 
-fn mark_size(description:model.MarkDescription, default_size:length) -> length
-    return opt.get(description.options, "size", default_size)*opt.get(description.options, "scale", 1)
+export fn ends(descriptions:list, ink:color, width:length, default_size:length) -> Ends
+    at_tip := []
+    at_toe := []
+    along := []
+    for item in descriptions do
+        description:model.MarkDescription := item
+        drawn := made(description, ink, width, default_size)
+        if drawn != false then
+            if description.position <= 0 then at_toe += [drawn]
+            elseif description.position >= 1 then at_tip += [drawn]
+            else along += [tips.along(drawn, description.position)] end
+        end
+    end
+    return Ends(tip: lined_up(at_tip), toe: lined_up(at_toe), along: along)
 end
 
-// How far a tip mark sits back from the edge's end, with the stroke ending
-// there too. A hook curls past its start by its radius, so a tip hook steps
-// back by that much and its apex meets the end, as Fletcher places it.
-export fn tip_inset(description:model.MarkDescription, default_size:length) -> length
-    kind := canonical(raw_kind(description))
-    if description.position < 1 or description.reverse or (kind != "hook" and kind != "hooks") then return 0pt end
-    return mark_size(description, default_size)/2
+fn lined_up(marks:list) -> any
+    if len(marks) == 0 then return false end
+    result:function := marks[0]
+    for i in 1:len(marks)-1 do result = tips.combine(result, marks[i]) end
+    return result
 end
 
-export fn render(description:model.MarkDescription, guide:path, ink:color, width:length, default_size:length) -> MarkObject
-    raw := raw_kind(description)
+// The arrows mark one description draws: its shape and size, and the way
+// it points. A custom mark is an arrows mark given as `draw`.
+fn made(description:model.MarkDescription, ink:color, width:length, default_size:length) -> any
     options:dict := description.options
+    if opt.has(options, "draw") then
+        assert(not description.reverse, "a custom mark points the way its own parameters say")
+        return finished(opt.get(options, "draw", false), options, ink, false, false)
+    end
+    raw:string := opt.get(options, "inherit", description.kind)
     kind := canonical(raw)
-    where := curves.position(guide, description.position)
-    origin:length := 0pt
-    if description.position <= 0 then origin = opt.get(options, "tail_origin", 0pt) end
-    if description.position >= 1 then origin = opt.get(options, "tip_origin", 0pt) end
-    origin = origin-tip_inset(description, default_size)
-    location:vec2 := where.point+where.tangent*origin
-    direction:vec2 := where.tangent
-    size := mark_size(description, default_size)
+    if kind == "none" then return false end
+    // At the start of an edge arrows draws a mark pointing out of the edge;
+    // a mark there that is not reversed points along the edge instead.
+    reversed:bool := description.reverse
+    if raw == "<" or raw == "<<" or raw == "<<<" or raw == "<|" or raw == "<{" or raw == "[" or raw == "(" then reversed = not reversed end
+    if description.position <= 0 then reversed = not reversed end
+    size:length := opt.get(options, "size", default_size)*opt.get(options, "scale", 1)
     assert(size > 0pt and width > 0pt, "mark size and stroke thickness must be positive")
-    base := picture()
-    mask := compound([])
-    stroke_ink:color := opt.get(options, "stroke", ink)
-    fill_ink:color := opt.get(options, "fill", ink)
-    stroke := pen(stroke_ink, width, "round", "round")
-    if opt.has(options, "content") then
-        append(base, copy(opt.get(options, "content", base)))
-        if opt.has(options, "mask") then mask = opt.get(options, "mask", mask) end
-    elseif kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" then
-        copies := 1
-        if kind == "doublehead" then copies = 2 end
-        if kind == "triplehead" then copies = 3 end
-        for repetition in 0:copies-1 do
-            for side in -1:2:1 do
-                if kind != "harpoon" or side == 1 then
-                    sharpness:angle := opt.get(options, "sharpness", 53.5deg)
-                    delta:angle := opt.get(options, "delta", 61.2deg)
-                    wing := curves.arc((0pt, 0pt), size, side*(sharpness+delta), side*sharpness)
-                    wing = transformed(wing, translate((-repetition*width*3, 0pt)-point_at(wing, 0)))
-                    object.append(base, draw(wing, stroke))
-                end
-            end
+    arrow := kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" or kind == "straight" or kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone"
+    filled := kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone" or kind == "dot"
+    return finished(kind_shape(kind, size, width, reversed, opt.get(options, "flip", false), options), options, ink, arrow, filled)
+end
+
+// A mark in its paint, `stroke` or for a filled one `fill`, bending with
+// the edge or keeping its shape. Arrowheads bend; symbols and custom marks
+// keep their shape unless told to bend.
+fn finished(shape:function, options:dict, ink:color, arrow:bool, filled:bool) -> function
+    paint:color := opt.get(options, "stroke", ink)
+    if filled then paint = opt.get(options, "fill", ink) end
+    result := shape
+    if paint != ink then result = tips.inked(shape, paint) end
+    if opt.get(options, "bend", arrow) then return tips.bending(result) end
+    return tips.rigid(result)
+end
+
+fn kind_shape(kind:string, size:length, width:length, rev:bool, flip:bool, options:dict) -> function
+    if kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" then
+        side := "both"
+        if kind == "harpoon" then
+            side = "right"
+            if flip then side = "left" end
         end
-    elseif kind == "straight" then
-        object.append(base, draw(path((-size, size/3), (0pt, 0pt), (-size, -size/3)), stroke))
-    elseif kind == "slash" then
-        object.append(base, draw(path((-size*cos(slash_angle), -size*sin(slash_angle)), (size*cos(slash_angle), size*sin(slash_angle))), stroke))
-    elseif kind == "solid" or kind == "stealth" or kind == "diamond" or kind == "latex" or kind == "cone" then
-        points := [(0pt, 0pt), (-size, size/3), (-size, -size/3)]
-        if kind == "stealth" then points = [(0pt, 0pt), (-size, size/2), (-size*0.7, 0pt), (-size, -size/2)] end
-        if kind == "diamond" then points = [(0pt, 0pt), (-size/2, size/3), (-size, 0pt), (-size/2, -size/3)] end
-        if kind == "latex" then
-            wing := curves.arc((0pt, 0pt), size*23/7, 100deg, 20deg)
-            wing = transformed(wing, translate(-point_at(wing, 0)))
-            reflected := transformed(reverse(wing), scale(1, -1))
-            back := path(point_at(wing, len(wing)), point_at(reflected, 0))
-            mask = closed(joined(joined(wing, back), reflected))
-        elseif kind == "cone" then
-            back := curves.arc((-size, 0pt), size/3, 90deg, 180deg)
-            mask = closed(joined(path((0pt, 0pt), point_at(back, 0)), back))
-        else
-            mask = path(points, true)
+        head := curved.with(size: size, sharpness: opt.get(options, "sharpness", 53.5deg), delta: opt.get(options, "delta", 61.2deg), rev: rev, side: side)
+        if kind == "doublehead" then return repeated.with(mark: head, count: 2) end
+        if kind == "triplehead" then return repeated.with(mark: head, count: 3) end
+        return head
+    end
+    if kind == "straight" then return tips.straight.with(length: size, width: 2*size/3, rev: rev) end
+    if kind == "solid" then return tips.triangle.with(length: size, width: 2*size/3, rev: rev) end
+    if kind == "stealth" then return tips.stealth.with(length: size, width: size, inset: 0.3, rev: rev) end
+    if kind == "latex" then return latex.with(size: size, rev: rev) end
+    if kind == "cone" then return cone.with(size: size, rev: rev) end
+    if kind == "diamond" then return tips.diamond.with(length: size, width: 2*size/3, fill: false, align: "end") end
+    if kind == "circle" then return tips.disk.with(length: size, fill: false, align: "end") end
+    if kind == "dot" then return tips.disk.with(length: size, align: "end") end
+    if kind == "square" then return tips.square.with(length: size, fill: false, align: "end") end
+    if kind == "bar" then return tips.bar.with(width: size) end
+    if kind == "doublebar" then return repeated.with(mark: tips.bar.with(width: size), count: 2) end
+    if kind == "triplebar" then return repeated.with(mark: tips.bar.with(width: size), count: 3) end
+    // Strokes through the end: a cross, and slashes leaning a third of their
+    // height either way or rising at Fletcher's 60deg.
+    if kind == "cross" then return tips.rays.with(length: norm((size/2, size/2))) end
+    if kind == "/" then return tips.rays.with(count: 2, length: norm((size/3, size/2)), phase: atan2(size/2, size/3)) end
+    if kind == "\\" then return tips.rays.with(count: 2, length: norm((size/3, size/2)), phase: atan2(size/2, -size/3)) end
+    if kind == "slash" then return tips.rays.with(count: 2, length: size, phase: slash_angle) end
+    if kind == "bracket" then return tips.bracket.with(width: size, length: size/3, rev: rev) end
+    if kind == "parenthesis" then return tips.barb.with(width: 2*size, sweep: 100deg, rev: rev) end
+    // A hook curls to the left of the edge, as Fletcher draws it; flipped,
+    // to the right. Each hook is `size` across.
+    if kind == "hook" or kind == "hooks" then
+        side := "both"
+        if kind == "hook" then
+            side = "left"
+            if flip then side = "right" end
         end
-        if kind == "diamond" then base.append(draw(mask, stroke)) else base.append(fill(mask, fill_ink)) end
-    elseif kind == "circle" or kind == "dot" then
-        mask = circle((-size/2, 0pt), size/2)
-        if kind == "dot" then object.append(base, fill(mask, fill_ink)) else object.append(base, draw(mask, stroke)) end
-    elseif kind == "square" then
-        mask = rectangle((-size, -size/2), size, size)
-        object.append(base, draw(mask, stroke))
-    elseif kind == "bar" or kind == "doublebar" or kind == "triplebar" or kind == "/" or kind == "\\" then
-        copies := 1
-        if kind == "doublebar" then copies = 2 end
-        if kind == "triplebar" then copies = 3 end
-        for repetition in 0:copies-1 do
-            x := -repetition*width*3
-            lean := 0pt
-            if kind == "/" then lean = size/3 end
-            if kind == "\\" then lean = -size/3 end
-            object.append(base, draw(path((x-lean, -size/2), (x+lean, size/2)), stroke))
-        end
-    elseif kind == "cross" then
-        object.append(base, draw(path((-size/2, -size/2), (size/2, size/2)), stroke))
-        object.append(base, draw(path((-size/2, size/2), (size/2, -size/2)), stroke))
-    elseif kind == "bracket" then
-        object.append(base, draw(path((-size/3, size/2), (0pt, size/2), (0pt, -size/2), (-size/3, -size/2)), stroke))
-    elseif kind == "parenthesis" then
-        curve := curves.arc((-size, 0pt), size, -50deg, 100deg)
-        object.append(base, draw(curve, stroke))
-    elseif kind == "hook" or kind == "hooks" then
-        // Fletcher's hook: a half turn that leaves the mark's origin, where
-        // the edge stroke ends, along +x and curls back to the left of it.
-        object.append(base, draw(curves.arc((0pt, size/2), size/2, -90deg, 180deg), stroke))
-        if kind == "hooks" then object.append(base, draw(curves.arc((0pt, -size/2), size/2, 90deg, -180deg), stroke)) end
-    elseif kind == "n" or kind == "n?" or kind == "n!" or kind == "1" or kind == "1?" or kind == "1!" or kind == "crowfoot" then
+        return tips.hooks.with(width: 2*size+width, rev: rev, side: side)
+    end
+    if kind == "n" or kind == "n?" or kind == "n!" or kind == "1" or kind == "1?" or kind == "1!" or kind == "crowfoot" then
         many := kind == "n" or kind == "n?" or kind == "n!" or kind == "crowfoot"
         one := kind == "1" or kind == "1?" or kind == "1!" or kind == "n!" or kind == "crowfoot"
         zero := kind == "n?" or kind == "1?" or kind == "crowfoot"
-        x := 0pt
-        if many then
-            object.append(base, draw(path((0pt, size/2), (-size, 0pt), (0pt, -size/2)), stroke))
-            x = -size
+        return crowfoot.with(size: size, many: many, one: one, two: kind == "1!", zero: zero, rev: rev)
+    end
+    panic("unknown arrow mark: " + kind)
+    return tips.bar
+end
+
+// A piece of a mark: `curve` stroked in its line's paint and width, with
+// round ends and corners.
+fn stroked(curve:path, line:tips.Line) -> tips.Piece
+    return tips.Piece(path: curve, stroke: line.paint, width: line.thickness, cap: "round", join: "round")
+end
+
+// A mark turned to point back at its line: its pieces mirrored end for end
+// within the length its ink spans.
+fn pointed(pieces:list, rev:bool) -> list
+    if not rev then return pieces end
+    mirror := compose(scale(-1, 1), translate((-length_of(pieces), 0pt)))
+    result := []
+    for item in pieces do
+        piece:tips.Piece := copy(item)
+        piece.path = transformed(piece.path, mirror)
+        result += [piece]
+    end
+    return result
+end
+
+// How far behind the tip the ink of a mark's pieces reaches.
+fn length_of(pieces:list) -> length
+    box := bounds(region(tips.glyph(tips.Mark(pieces: pieces, back: 0pt))))
+    if len(box) < 2 then return 0pt end
+    return -box[0].x
+end
+
+// Fletcher's head: wings on circles `size` in radius sweeping back from the
+// tip, both of them, or for a harpoon the one on the `side` given, which
+// leaves the line along a stem. The wings' round ends meet at the tip, and
+// the next head of a double head starts three widths behind.
+fn curved(line:tips.Line, size:length, sharpness:angle, delta:angle, rev:bool, side:string) -> tips.Mark
+    s := line.thickness/2
+    pieces := []
+    for turn in [-1, 1] do
+        // The wing turned +1 lies on the right of the line.
+        if side == "both" or (side == "right" and turn == 1) or (side == "left" and turn == -1) then
+            wing := arc((0pt, 0pt), size, turn*(sharpness+delta), turn*sharpness)
+            pieces += [stroked(transformed(wing, translate((-s, 0pt)-point_at(wing, 0))), line)]
         end
-        if one then
+    end
+    if side != "both" then pieces += [tips.stem((-s, 0pt), line)] end
+    return tips.Mark(pieces: pointed(pieces, rev), back: apart(line))
+end
+
+// LaTeX's filled head, its sides arcs of a circle 23/7 of its size in
+// radius.
+fn latex(line:tips.Line, size:length, rev:bool) -> tips.Mark
+    wing := arc((0pt, 0pt), size*23/7, 100deg, 20deg)
+    wing = transformed(wing, translate(-point_at(wing, 0)))
+    below := transformed(reverse(wing), scale(1, -1))
+    outline := closed(joined(joined(wing, path(point_at(wing, len(wing)), point_at(below, 0))), below))
+    pieces := pointed([tips.Piece(path: outline, fill: line.paint)], rev)
+    return tips.Mark(pieces: pieces, back: length_of(pieces))
+end
+
+// A filled cone: straight sides from the tip to a round back a third of its
+// size in radius.
+fn cone(line:tips.Line, size:length, rev:bool) -> tips.Mark
+    back := arc((-size, 0pt), size/3, 90deg, 180deg)
+    outline := closed(joined(path((0pt, 0pt), point_at(back, 0)), back))
+    pieces := pointed([tips.Piece(path: outline, fill: line.paint)], rev)
+    return tips.Mark(pieces: pieces, back: length_of(pieces))
+end
+
+// The crow's-foot marks of entity-relationship diagrams, from the end back:
+// a foot of prongs for many, a bar for one, and another for exactly one, a
+// circle for zero. The middle prong runs on to the end as the line would,
+// though not through the circle.
+fn crowfoot(line:tips.Line, size:length, many:bool, one:bool, two:bool, zero:bool, rev:bool) -> tips.Mark
+    s := line.thickness/2
+    pieces := []
+    x := 0pt
+    if many then
+        pieces += [stroked(path((-s, size/2), (-size, 0pt), (-s, -size/2)), line)]
+        x = -size
+    end
+    if one then
+        x = x-size/3
+        pieces += [stroked(path((x, size/2), (x, -size/2)), line)]
+        if two then
             x = x-size/3
-            object.append(base, draw(path((x, size/2), (x, -size/2)), stroke))
-            if kind == "1!" then object.append(base, draw(path((x-size/3, size/2), (x-size/3, -size/2)), stroke)) end
+            pieces += [stroked(path((x, size/2), (x, -size/2)), line)]
         end
-        if zero then
-            mask = circle((x-size*0.7, 0pt), size/3)
-            object.append(base, draw(mask, stroke))
+    end
+    if zero then
+        centre := (x-size*0.7, 0pt)
+        pieces += [stroked(circle(centre, size/3), line)]
+        x = centre.x+size/3
+    end
+    pieces += [stroked(path((x, 0pt), (-s, 0pt)), line)]
+    pieces = pointed(pieces, rev)
+    return tips.Mark(pieces: pieces, back: length_of(pieces))
+end
+
+// How far apart Fletcher repeats a mark: three widths of its line.
+fn apart(line:tips.Line) -> length
+    return 3*line.thickness
+end
+
+// `count` copies of a mark, each `apart` behind the one before, as Fletcher
+// draws ->> and ||, with the line running on through them: from where it
+// ends in the hindmost copy to where it would end in the foremost.
+fn repeated(line:tips.Line, mark:function, count:int) -> tips.Mark
+    shape:tips.Mark := mark(line)
+    spacing := apart(line)
+    pieces := []
+    for k in 0:count-1 do
+        for item in shape.pieces do
+            piece:tips.Piece := copy(item)
+            piece.path = transformed(piece.path, translate((-k*spacing, 0pt)))
+            pieces += [piece]
         end
-    elseif kind != "none" then
-        panic("unknown arrow mark: " + raw)
     end
-    flip := 1.0
-    if opt.get(options, "flip", false) then flip = -1 end
-    angle := atan2(direction.y, direction.x)
-    reversed:bool := description.reverse
-    if raw == "<" or raw == "<<" or raw == "<<<" or raw == "<|" or raw == "<{" or raw == "[" or raw == "(" then reversed = not reversed end
-    if reversed then angle = angle+180deg end
-    // Turning a hook half around would move it to the right of the edge.
-    // Mirror it instead, as Fletcher reverses a mark, so a reversed tail hook
-    // curls back outside the edge on its left, as in ↪.
-    if reversed and (kind == "hook" or kind == "hooks") then flip = -flip end
-    transform := compose(scale(1, flip), compose(rotate(angle), translate(location)))
-    local := picture()
-    extrude:list := opt.get(options, "extrude", [0pt])
-    if len(extrude) == 0 then extrude = [0pt] end
-    base_mask := mask
-    mask = compound([])
-    for i in 0:len(extrude)-1 do
-        offset:length := extrude[i]
-        append(local, copy(base), translate((offset, 0pt)))
-        if len(base_mask) > 0 then mask = region_union(mask, transformed(base_mask, translate((offset, 0pt)))) end
-    end
-    result := picture()
-    arrow := kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" or kind == "straight" or kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone"
-    bend:bool := opt.get(options, "bend", arrow and not opt.has(options, "content"))
-    if bend then
-        orientation := 1
-        if reversed then orientation = -1 end
-        local_transform := scale(orientation, orientation*flip)
-        append(result, local, local_transform)
-        distance := arclength(guide)*description.position+origin
-        result = bent(result, guide, distance)
-        mask = bent(transformed(mask, local_transform), guide, distance)
-    else
-        append(result, local, transform)
-        mask = transformed(mask, transform)
-    end
-    // Reflections reverse winding. Normalize each independent mask once, so
-    // compound masks add coverage instead of cancelling overlapping regions.
-    if len(mask) > 0 then mask = region_union(mask, compound([])) end
-    return MarkObject(content: result, mask: mask)
+    neck := tips.neck(shape, line)
+    pieces += [tips.Piece(path: path((-neck-(count-1)*spacing, 0pt), (-neck, 0pt)), stroke: line.paint, width: line.thickness)]
+    return tips.Mark(pieces: pieces, back: (count-1)*spacing+shape.back, bend: shape.bend)
 end

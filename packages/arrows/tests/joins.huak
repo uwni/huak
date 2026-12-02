@@ -3,7 +3,7 @@
 // mark. Checked on the final regions of what `line` draws.
 import assertions.assert
 import color.rgb
-import geometry.{arc, arclength, bezier, compound, rectangle, region_difference, region_intersection, region_union, sample_at_length, sample_path, subpaths}
+import geometry.{arc, arclength, bezier, compound, offset, rectangle, region_difference, region_intersection, region_union, sample_at_length, sample_path, subpaths}
 import object.region
 import "../arrows.huak" as arrows
 
@@ -37,24 +37,35 @@ fn inks(objects:list) -> path
     return region_union(compound(regions), compound([]))
 end
 
+// What of a shaft shows beside a head, to within the region operations'
+// tolerance of 0.001pt: where a mark continues the line, their edges
+// coincide.
+fn showing(shaft:path, head:path) -> path
+    return region_difference(shaft, offset(head, 0.001pt))
+end
+
 fn joined_well(name:string, curve:path, mark:function, thickness:length)
     // A mark in a paint of its own is drawn apart from the line's path, so
-    // that shaft and mark can be told apart; the shaft is cut the same.
-    pic := arrows.line(curve, pen(rgb(0, 0, 0), thickness), tip: arrows.inked(mark, rgb(1, 0, 0)))
+    // that shaft and mark can be told apart.
+    red := arrows.inked(mark, rgb(1, 0, 0))
+    pic := arrows.line(curve, pen(rgb(0, 0, 0), thickness), tip: red)
     parts := pic.children
     shaft := ink(parts[0])
     head := inks(parts[1:])
     assert(len(subpaths(shaft)) > 0, name+": the shaft must be drawn")
-    // A hair-thin band around the shaft's square end lies inside the mark.
-    shape:arrows.Mark := mark(arrows.Line(paint: rgb(0, 0, 0), thickness: thickness))
-    sample := sample_at_length(curve, arclength(curve)-shape.neck)
+    // A hair-thin band around the shaft's square end lies inside the mark,
+    // to within the region operations' tolerance of 0.001pt: a mark that
+    // continues the line, such as a single hook, meets its edges exactly.
+    line := arrows.Line(paint: rgb(0, 0, 0), thickness: thickness)
+    shape:arrows.Mark := red(line)
+    sample := sample_at_length(curve, arclength(curve)-arrows.neck(shape, line))
     point:vec2 := sample[1]
     along:vec2 := sample[2]
-    across := (-along.y, along.x)*(thickness/2)
+    across := (-along.y, along.x)*(thickness/2-0.001pt)
     hair := along*0.02pt
     face := path([point+across-hair, point+across+hair, point-across+hair, point-across-hair], true)
     assert(len(region_difference(face, head)) == 0, name+": the shaft must end inside the mark")
-    assert(pieces(region_difference(shaft, head)) == 1, name+": the shaft must show only behind the mark")
+    assert(pieces(showing(shaft, head)) == 1, name+": the shaft must show only behind the mark")
     // The marks of a combination may only touch; the shaft adds no piece.
     assert(pieces(region_union(shaft, head)) == pieces(head), name+": the shaft must join the mark")
 end
@@ -78,6 +89,8 @@ marks := [
     ["barb reversed", arrows.barb.with(rev: true)],
     ["hooks", arrows.hooks],
     ["hooks reversed", arrows.hooks.with(rev: true)],
+    ["hook", arrows.hooks.with(side: "left")],
+    ["hook reversed on the right", arrows.hooks.with(rev: true, side: "right")],
     ["tikz", arrows.tikz],
     ["bar", arrows.bar],
     ["bar at the end", arrows.bar.with(align: "end")],

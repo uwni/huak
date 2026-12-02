@@ -43,6 +43,11 @@ Device-style nodes declare port columns, for example
 circuit bus: a stroke 2.2 rules wide, a slash at the middle, a solid head and
 a label on the left.
 
+An edge's label leaves the edge whole. With `"label_cut": true` it clears its
+box, the text padded by `label_padding` (default 2pt), from its edge and from
+everything drawn beneath it, so the background shows through instead of being
+painted over; `label_fill` paints the box instead.
+
 Edges can reach into typeset content. Give an element a Typst label, such as
 `#box[$a$] <a>`, and `part(node, "a")` addresses it, with a scene handle or
 `named(name)` for the node. A part is an ordinary coordinate: `link` accepts it
@@ -90,25 +95,47 @@ caller's text settings, such as
 `stretched_glyph(kind, extent, side, fill, style)` typesets the same glyph
 directly.
 
-Arrowheads bend along smooth routes by default. Their ordinary local geometry
-is transformed together with its clearance mask; arrow styles remain in this
-package, while `transform.bent` supplies the general geometric operation.
-Paths bend before stroking with the original pen, so bending does not stretch
-the line width of open heads or harpoons.
-Use `mark("solid", 1, false, {"bend": false})` for rigid tangent placement.
-Relationship symbols and custom pictures retain rigid placement unless
-`"bend": true` is explicitly requested. Custom text must first be converted
-with `outlines` if it is to bend; ordinary diagram labels remain native text.
+Edges and their marks are drawn by the [arrows](../arrows/README.md) package,
+referenced by the relative path `../../arrows/arrows.huak` until packages can
+name each other. Fletcher's mark names map onto arrows' marks where it has the
+shape: `solid` is its triangle, `circle` and `dot` its disk, `parenthesis` its
+barb, `cross` and the slashes its rays, and `stealth`, `straight`, `square`,
+`diamond`, `bar`, `bracket` and `hooks` are its own. The other Fletcher shapes,
+`head` and its doubles, `harpoon`, `latex`, `cone` and the crow's-foot marks,
+are drawn here with arrows' mark protocol. An edge, its strands and every mark
+in the edge's paint are one path filled once, so a translucent edge shows no
+darker joins. A custom mark is any arrows mark, given as `draw`:
+`mark("star", 1, false, {"draw": my_mark})`.
 
-A hook leaves the end of the stroke and curls back to its left, as Fletcher
-draws it. In `hook->` it sits at the tail, reversed, so it turns back outside
-the edge as in ↪; a reversed hook is mirrored rather than turned, so it keeps
-that side. At the tip a hook steps back by its radius: its apex meets the end
-and the stroke stops where the hook starts, unless `tip_end` says otherwise.
+The shaft ends where arrows' one rule puts it, inside the mark's ink, and runs
+on unbroken under a mark partway along the edge. With `extrude` each strand is
+one of arrows' parallel strands and ends inside the head where it meets it. A
+mark that keeps its shape cannot end strands beside the route, so on an
+extruded edge give such a mark `"bend": true`. Repeated marks such as `->>`
+and `||` carry the line on through to the front copy, as Fletcher draws them.
+A decoration (wave, zigzag, coil) styles only the shaft between the end
+marks, which stand on the undecorated route. Its default size and its ends
+follow tikz-cd's squiggly arrows, in widths of the edge's line: amplitude
+1.9, period 9.25 (`amplitude` and `wavelength` set others), and a straight
+lead of 6 at either end, whatever the edge's length, never running under a
+mark. A coil, whose loops run ahead of it, takes the period at which its last
+loop stays inside those bounds. Each strand of an extruded edge is decorated on its
+own, as Fletcher decorates each extruded stroke, and at a sharp corner the
+strands meet on the corner's bisector. The shaft keeps the pen's dash pattern
+as the pen draws the whole route.
+
+Arrowheads bend along smooth routes by default; `transform.bent` places them.
+Paths bend before stroking with the original pen, so bending does not stretch
+the line width of open heads or harpoons. With
+`mark("solid", 1, false, {"bend": false})` a head keeps its shape and lies
+along the chord from where the shaft ends to the tip. Relationship symbols and
+custom marks keep their shape unless `"bend": true` is requested.
+
+A hook curls to the left of the edge with its apex at the end, as Fletcher
+draws it, and leaves the line along a stem one width long. In `hook->` it sits
+at the tail, reversed: arrows mirrors a mark at the start of an edge rather
+than turning it, so the hook keeps that side and turns back outside the edge
+as in ↪.
 
 [examples/bending.huak](examples/bending.huak) compares six arrow styles with
 and without bending. Export it with `--output=comparison.svg` or `.pdf`.
-The example uses the normal edge renderer. At masked terminal marks, the shaft
-ends at the base of the mask instead of continuing through the head to its tip.
-This common attachment rule uses the original mask without an inset or a
-position adjustment. Tail shortening preserves the original dash alignment.

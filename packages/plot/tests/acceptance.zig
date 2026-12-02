@@ -46,10 +46,12 @@ pub fn main(init: std.process.Init) !void {
     try contains(try check.huak(&.{ "run", "tests/breaks.huak", "--output=target/acceptance/breaks.pdf", "--output=segmented=target/acceptance/segmented.svg" }, true), "break checks passed");
     const segmented = try check.read("target/acceptance/segmented.svg");
     if (std.mem.find(u8, segmented, "<clipPath") != null) return error.DecorationsUseClip;
-    // Both shafts, both slashes and the single outer arrowhead use the native pen.
+    // The inner shaft and both slashes use the native pen. The outer shaft and
+    // its arrowhead are one filled path, the pen's dashes in place.
     for ([_][]const u8{ "stroke-dasharray=\"6 3\"", "stroke-dashoffset=\"1\"" }) |style| {
-        if (std.mem.count(u8, segmented, style) != 5) return error.WrongBrokenSpinePen;
+        if (std.mem.count(u8, segmented, style) != 3) return error.WrongBrokenSpinePen;
     }
+    if (std.mem.count(u8, segmented, "fill=\"#000000\" fill-rule=\"nonzero\"") != 1) return error.WrongBrokenSpineArrow;
     _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/breaks.pdf", "target/acceptance/breaks" }, true);
     try verifyBreaks(try check.read("target/acceptance/breaks.ppm"));
     try contains(try check.huak(&.{ "run", "tests/options.huak", "--output=legend_sample=target/acceptance/legend-sample.svg", "--output=legend_bare=target/acceptance/legend-bare.svg" }, true), "plot option checks passed");

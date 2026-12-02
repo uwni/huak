@@ -8,10 +8,10 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 3) return error.ExpectedHuakAndLibrary;
     const check: Check = .{ .a = a, .io = init.io, .binary = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[1], a), .library = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[2], a) };
     try std.Io.Dir.cwd().createDirPath(init.io, "target/acceptance");
-    for ([_][]const u8{ "joins", "marks", "line" }) |name| {
+    for ([_][]const u8{ "joins", "strands", "decoration", "marks", "line" }) |name| {
         try contains(try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true), "checks passed");
     }
-    for ([_][2][]const u8{ .{ "several-subpaths", "one subpath" }, .{ "no-width", "the pen must have a width across the line" } }) |failure| {
+    for ([_][2][]const u8{ .{ "several-subpaths", "one subpath" }, .{ "no-width", "the pen must have a width across the line" }, .{ "rigid-strands", "strands beside it need a mark that bends" } }) |failure| {
         try contains(try check.huak(&.{ "run", try check.fmt("tests/fixtures/{s}.huak", .{failure[0]}) }, false), failure[1]);
     }
     // No seam through Poppler: along each arrow's axis the ink stays dark from

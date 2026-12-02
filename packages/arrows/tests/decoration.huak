@@ -1,0 +1,74 @@
+// A decoration reshapes the shaft between the end marks. It is told where
+// the toe's ink ends and the tip's ink begins, false where there is no
+// mark; the marks stand on the curve itself, and the shaft still ends
+// inside them.
+import assertions.assert
+import color.rgb
+import math.abs
+import geometry.{arclength, circle, compound, offset, rectangle, region_difference, region_intersection, region_union, sample_at_length, subpaths}
+import object.{bounds, region}
+import transform.bent
+import "../arrows.huak" as arrows
+
+// Lifts a curve 3pt to its left between `from` and `to`, or between its
+// ends where there is no mark, ramping over 5pt.
+fn lifted(curve:path, from:any, to:any) -> path
+    total := arclength(curve)
+    a := 0pt
+    if from != false then a = from end
+    b := total
+    if to != false then b = to end
+    return bent(path([(0pt, 0pt), (a, 0pt), (a+5pt, 3pt), (b-5pt, 3pt), (b, 0pt), (total, 0pt)]), curve)
+end
+
+fn ink(content:object) -> path
+    return region_union(region(content), compound([]))
+end
+
+fn inked_at(area:path, at:vec2) -> bool
+    return len(bounds(region_intersection(area, circle(at, 0.2pt)))) == 2
+end
+
+fn same(a:path, b:path) -> bool
+    return len(region_difference(a, offset(b, 0.001pt))) == 0 and len(region_difference(b, offset(a, 0.001pt))) == 0
+end
+
+black := rgb(0, 0, 0)
+red := rgb(1, 0, 0)
+line := arrows.Line(paint: black, thickness: 1pt)
+straight := (0pt, 0pt) -- (100pt, 0pt)
+// Round joins keep the shaft's ink within half its width of its centre line.
+brush := pen(black, 1pt, "butt", "round")
+tip := arrows.stealth
+toe := arrows.bar.with(align: "end")
+tip_reach := -bounds(ink(arrows.glyph(tip(line))))[0].x
+toe_reach := -bounds(ink(arrows.glyph(toe(line))))[0].x
+
+// Where the marks lie, past the half width the decorated shaft's ink takes
+// around the decoration's last bend, the decorated line is the plain one;
+// between the marks the shaft follows the decoration.
+plain := ink(arrows.line(straight, brush, tip: tip, toe: toe))
+decorated := ink(arrows.line(straight, brush, tip: tip, toe: toe, decoration: lifted))
+for window in [rectangle((100pt-tip_reach+0.5pt, -10pt), 11pt, 20pt), rectangle((-1pt, -10pt), 0.5pt+toe_reach, 20pt)] do
+    assert(same(region_intersection(decorated, window), region_intersection(plain, window)), "the marks stand on the curve, which the decoration leaves where they lie")
+end
+assert(inked_at(decorated, (50pt, 3pt)) and not inked_at(decorated, (50pt, 0pt)), "the shaft follows the decoration")
+
+// The shaft still ends inside the mark: drawn apart in another paint, the
+// shaft's square end lies inside the head and shows only behind it.
+red_tip:function := arrows.inked(tip, red)
+apart := arrows.line(straight, brush, tip: red_tip, decoration: lifted)
+shaft := ink(apart.children[0])
+head := ink(apart.children[1])
+end_at := 100pt-arrows.neck(red_tip(line), line)
+face := rectangle((end_at-0.01pt, -0.499pt), 0.02pt, 0.998pt)
+assert(len(region_difference(face, head)) == 0, "the shaft ends inside the head")
+assert(len(subpaths(region_difference(shaft, offset(head, 0.001pt)))) == 1, "the shaft shows only behind the head")
+
+// With no marks the decoration is told so and shapes the whole line; the
+// strands of a line follow the decorated shaft.
+whole := ink(arrows.line(straight, brush, decoration: lifted))
+assert(inked_at(whole, (2.5pt, 1.5pt)) and inked_at(whole, (50pt, 3pt)), "with no mark the decoration runs from the start")
+strands := ink(arrows.line(straight, brush, tip: arrows.stealth.with(length: 12pt), strands: [-2pt, 2pt], decoration: lifted))
+assert(inked_at(strands, (50pt, 5pt)) and inked_at(strands, (50pt, 1pt)) and not inked_at(strands, (50pt, 3pt)), "the strands follow the decorated shaft")
+print("decoration checks passed")

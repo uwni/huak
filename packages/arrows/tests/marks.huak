@@ -55,9 +55,9 @@ assert(arrows.stealth(thin).bend and not arrows.disk(thin).bend and not arrows.s
 
 // Combinators.
 both := made(arrows.combine(arrows.bar, arrows.stealth), thin)
-assert(near(both.back, 4.5pt) and near(both.neck, arrows.stealth(thin).neck), "a combination lines its marks up and ends the shaft at the last")
+assert(near(both.back, 4.5pt) and near(arrows.neck(both, thin), arrows.neck(arrows.stealth(thin), thin)), "a combination lines its marks up and ends the shaft at the last")
 spaced := made(arrows.combine(arrows.stealth, arrows.gap(2pt)), thin)
-assert(near(spaced.back, 6.5pt) and near(spaced.neck, 6.5pt), "a gap adds space and moves the shaft back")
+assert(near(spaced.back, 6.5pt) and near(arrows.neck(spaced, thin), 6.5pt), "a gap adds space and moves the shaft back")
 assert(near(made(arrows.combine(arrows.stealth, arrows.stealth), thin).back, 9pt), "two heads take two backs")
 assert(not made(arrows.rigid(arrows.stealth), thin).bend, "rigid keeps a mark's shape")
 assert(not made(arrows.combine(arrows.stealth, arrows.disk), thin).bend, "a combination bends only if all its marks do")

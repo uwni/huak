@@ -1,0 +1,164 @@
+// A line of parallel strands: every strand ends inside its mark's ink, where
+// it meets it, and shows only behind the mark. Checked on the final regions
+// of what `line` draws, strand by strand.
+import assertions.assert
+import color.rgb
+import math.{abs, norm}
+import geometry.{arc, arclength, bezier, compound, offset, point_at, rectangle, region_difference, region_intersection, region_union, region_xor, sample_at_length, sample_path, subpaths}
+import object.{bounds, draw, region}
+import "../arrows.huak" as arrows
+
+fn ink(content:object) -> path
+    return region_union(region(content), compound([]))
+end
+
+fn inks(objects:list) -> path
+    regions := []
+    for item in objects do regions += [region(item)] end
+    return region_union(compound(regions), compound([]))
+end
+
+// What of a shaft shows beside a head, to within the region operations'
+// tolerance of 0.001pt: where a mark continues the line, their edges
+// coincide.
+fn showing(shaft:path, head:path) -> path
+    return region_difference(shaft, offset(head, 0.001pt))
+end
+
+// The separate pieces of a region: its counterclockwise outer boundaries.
+fn pieces(area:path) -> int
+    count := 0
+    for contour in subpaths(area) do
+        rows := sample_path(contour, 64)
+        twice_area := 0.0
+        for i in 0:len(rows)-2 do
+            a:vec2 := rows[i][1]
+            b:vec2 := rows[i+1][1]
+            twice_area = twice_area+(a.x/1pt)*(b.y/1pt)-(b.x/1pt)*(a.y/1pt)
+        end
+        if twice_area > 0 then count = count+1 end
+    end
+    return count
+end
+
+// A hair-thin band around the square end of a strand `thickness` wide,
+// `distance` along the curve, which the strand runs `offset` left of: all
+// of it but the region operations' tolerance of 0.001pt at either edge.
+fn face(curve:path, distance:length, offset:length, thickness:length) -> path
+    sample := sample_at_length(curve, distance)
+    along:vec2 := sample[2]
+    left := (-along.y, along.x)
+    point:vec2 := sample[1]+left*offset
+    across := left*(thickness/2-0.001pt)
+    hair := along*0.02pt
+    return path([point+across-hair, point+across+hair, point-across+hair, point-across-hair], true)
+end
+
+fn joined_well(name:string, curve:path, mark:function, thickness:length, offsets:list)
+    red := arrows.inked(mark, rgb(1, 0, 0))
+    pic := arrows.line(curve, pen(rgb(0, 0, 0), thickness), tip: red, strands: offsets)
+    parts := pic.children
+    shaft := ink(parts[0])
+    head := inks(parts[1:])
+    line := arrows.Line(paint: rgb(0, 0, 0), thickness: thickness)
+    shape:arrows.Mark := red(line)
+    total := arclength(curve)
+    for offset in offsets do
+        assert(len(region_difference(face(curve, total-arrows.neck(shape, line, offset), offset, thickness), head)) == 0, name+": the strand "+str(offset)+" must end inside the mark")
+    end
+    assert(pieces(showing(shaft, head)) == len(offsets), name+": each strand must show only behind the mark")
+    assert(pieces(region_union(shaft, head)) == pieces(head), name+": the strands must join the mark")
+end
+
+curves := [
+    ["straight line", (0pt, 0pt) -- (80pt, 20pt)],
+    ["curve", bezier((0pt, 0pt), (50pt, 0pt), (80pt, 20pt), (80pt, 70pt))],
+    ["arc", arc((0pt, 0pt), 40pt, 0deg, 150deg)],
+]
+for t in [0.4pt, 1pt, 2.5pt] do
+    // Marks wide enough for strands 2 widths either side of the axis. The
+    // centred symbols keep their shape unless told to bend, and strands
+    // beside the line end only at marks that bend with it.
+    marks := [
+        ["stealth", arrows.stealth.with(length: 12*t)],
+        ["stealth outlined", arrows.stealth.with(length: 12*t, fill: false)],
+        ["stealth two-tone", arrows.stealth.with(length: 12*t, fill: rgb(1, 1, 1))],
+        ["stealth reversed", arrows.stealth.with(length: 12*t, rev: true)],
+        ["triangle", arrows.triangle.with(length: 12*t)],
+        ["round", arrows.round.with(length: 12*t)],
+        ["round outlined", arrows.round.with(length: 12*t, fill: false)],
+        ["straight", arrows.straight.with(length: 12*t)],
+        ["straight reversed", arrows.straight.with(length: 12*t, rev: true)],
+        ["barb", arrows.barb.with(width: 10*t)],
+        ["hooks", arrows.hooks.with(width: 12*t)],
+        ["tikz", arrows.tikz.with(width: 12*t)],
+        ["bar", arrows.bar.with(width: 8*t)],
+        ["bracket", arrows.bracket.with(width: 8*t)],
+        ["bracket reversed", arrows.bracket.with(width: 8*t, rev: true)],
+        ["disk", arrows.bending(arrows.disk.with(length: 7*t))],
+        ["disk outlined", arrows.bending(arrows.disk.with(length: 7*t, fill: false))],
+        ["square", arrows.bending(arrows.square.with(length: 7*t))],
+        ["square outlined", arrows.bending(arrows.square.with(length: 7*t, fill: false))],
+        ["diamond", arrows.bending(arrows.diamond.with(length: 10*t))],
+        ["diamond outlined", arrows.bending(arrows.diamond.with(length: 10*t, fill: false))],
+        ["rays", arrows.bending(arrows.rays.with(length: 5*t))],
+        ["double", arrows.combine(arrows.straight.with(length: 12*t), arrows.straight.with(length: 12*t))],
+        ["combined", arrows.combine(arrows.bar.with(width: 8*t), arrows.stealth.with(length: 12*t))],
+    ]
+    for item in marks do
+        for route in curves do
+            name:string := item[0]
+            where:string := route[0]
+            for offsets in [[-2*t, 2*t], [-2*t, 0pt, 2*t]] do
+                joined_well(name+" on a "+where+" at "+str(t)+" with "+str(len(offsets))+" strands", route[1], item[1], t, offsets)
+            end
+        end
+    end
+end
+
+black := rgb(0, 0, 0)
+red := rgb(1, 0, 0)
+line := arrows.Line(paint: black, thickness: 1pt)
+curve := bezier((0pt, 0pt), (50pt, 0pt), (80pt, 20pt), (80pt, 70pt))
+
+// A gap at the end of a combination stops every strand there.
+spaced:function := arrows.combine(arrows.stealth.with(length: 12pt), arrows.gap(2pt))
+for offset in [-2pt, 2pt] do
+    assert(abs(arrows.neck(spaced(line), line, offset)-arrows.neck(spaced(line), line)) < 0.001pt, "a gap ends every strand at once")
+end
+
+// At a toe, which points back, the strands start inside the mark.
+for mark in [arrows.stealth.with(length: 12pt), arrows.straight.with(length: 12pt), arrows.bending(arrows.disk.with(length: 7pt, fill: false))] do
+    toe := arrows.inked(mark, red)
+    pic := arrows.line(curve, pen(black, 1pt), toe: toe, strands: [-2pt, 2pt])
+    head := inks(pic.children[1:])
+    shape:arrows.Mark := toe(line)
+    for offset in [-2pt, 2pt] do
+        assert(len(region_difference(face(curve, arrows.neck(shape, line, offset), offset, 1pt), head)) == 0, "a strand must start inside the toe")
+    end
+    assert(pieces(showing(ink(pic.children[0]), head)) == 2, "each strand must show only behind the toe")
+end
+
+// Without marks each strand is the pen's own stroke, the curve carried
+// sideways; with marks the strands keep the pen's dash pattern as the pen
+// draws each whole strand.
+plain := arrows.line(curve, pen(black, 1pt), strands: [-2pt, 2pt])
+assert(len(plain.children) == 2 and plain.children[0].fill == false and norm(point_at(plain.children[0].paths[0], 0)-(0pt, -2pt)) < 0.001pt, "strands without marks are strokes beside the curve")
+dashed := pen(black, 1pt, "butt", "miter", 4, [3pt, 2pt], 1pt)
+drawn := arrows.line((0pt, 0pt) -- (100pt, 0pt), dashed, tip: arrows.stealth.with(length: 12pt), strands: [-2pt, 2pt])
+for offset in [-2pt, 2pt] do
+    window := rectangle((20pt, offset-1pt), 60pt, 2pt)
+    alone := region_intersection(ink(draw((0pt, offset) -- (100pt, offset), dashed)), window)
+    assert(len(region_xor(region_intersection(ink(drawn), window), alone)) == 0, "a strand keeps the pen's dash pattern")
+end
+
+// At a corner the strands meet on its bisector, as Fletcher joins the
+// strokes of an extruded polyline: cut where they cross on the inside of
+// the turn, mitred on the outside.
+fn inked_at(area:path, at:vec2) -> bool
+    return len(bounds(region_intersection(area, rectangle(at-(0.05pt, 0.05pt), 0.1pt, 0.1pt)))) == 2
+end
+elbow := ink(arrows.line(path([(0pt, 0pt), (50pt, 0pt), (50pt, 50pt)]), pen(black, 0.6pt), tip: arrows.stealth.with(length: 9pt), strands: [-2pt, 2pt]))
+assert(inked_at(elbow, (48pt, 2pt)) and not inked_at(elbow, (49.5pt, 2pt)) and not inked_at(elbow, (48pt, 0.5pt)), "the inner strand is cut where it crosses itself")
+assert(inked_at(elbow, (52pt, -2pt)) and inked_at(elbow, (51pt, -2pt)) and inked_at(elbow, (52pt, -1pt)), "the outer strand is mitred")
+print("strand checks passed")

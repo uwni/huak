@@ -4,10 +4,12 @@
 // that where they overlap nothing is painted twice: no seam shows, and a
 // translucent or graded paint runs on unbroken.
 import math.{atan2, dot, max, min, norm, unit}
-import geometry.{arclength, compound, contour_ranges, reverse, sample_at_length, signed_area, subpaths}
+import geometry.{arclength, compound, contour_ranges, intersection_times, joined, point_at, rectangle, region_difference, region_union, reverse, sample_at_length, signed_area, subpaths, tangent_at, trimmed}
 import object.{append, bounds, draw, fill, filldraw, region}
 import transform.{bent, compose, rotate, scale, transformed, translate}
 import pen.{penoffset, stroke_sections}
+import solver.{unknown, value}
+import solving.solving
 import assertions.assert
 import "model.huak".{Line, Mark, Along, Piece}
 
@@ -15,40 +17,71 @@ import "model.huak".{Line, Mark, Along, Piece}
 // however sharp.
 MITER := 64
 
+// The default tolerance of the region operations: stretches shorter than
+// this cannot be told from none.
+TOLERANCE := 0.001pt
+
 // `curve` drawn with `pen`, with `tip` at its end and `toe` at its start,
 // each false or a mark, and with the marks in `marks`, made by `along`,
-// partway along it. The marks are painted with the pen's paint.
-export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list = []) -> picture
+// partway along it. The shaft is a strand at each distance in `strands` to
+// the left of the curve. The marks are painted with the pen's paint.
+//
+// A `decoration`, false or a function, reshapes the shaft between the end
+// marks, as a wave or a coil does. Called with the curve and how far along
+// it the toe's ink ends and the tip's ink begins, false where there is no
+// mark, it returns the curve reshaped between those two places and left
+// itself where the marks lie. The marks stand on the curve itself.
+export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list = [], strands:list = [0pt], decoration:any = false) -> picture
+    assert(len(strands) > 0, "a line needs at least one strand")
     if tip == false and toe == false and len(marks) == 0 then
         result := picture()
-        append(result, draw(curve, pen))
+        for offset in strands do append(result, draw(shaped(strand(curve, offset), decoration, false, false), pen)) end
         return result
     end
     paint := pen.paint
     total := arclength(curve)
     assert(len(subpaths(curve)) == 1 and total > 0pt, "a line with marks must be one subpath of nonzero length")
     laid := []
-    start := 0pt
-    stop := total
+    // How far from the start, and from the end, each strand runs clear.
+    starts := []
+    backs := []
+    for offset in strands do
+        starts += [0pt]
+        backs += [0pt]
+    end
+    from:any := false
+    to:any := false
     if toe != false then
         outward := -frame(curve, total, 0pt)[1]
-        shape := drawn(toe, styled(pen, paint, outward))
-        laid += placed(shape, curve, total, 0pt, true)
-        start = shape.neck+overshoot(pen, outward)
+        style := styled(pen, paint, outward)
+        shape := drawn(toe, style)
+        laid += placed(shape, style, curve, total, 0pt, true)
+        extra := overshoot(pen, outward)
+        ends := necks(shape, style, strands)
+        for i in 0:len(strands)-1 do starts[i] = ends[i]+extra end
+        from = reach(shape)
     end
     if tip != false then
         onward := frame(curve, total, total)[1]
-        shape := drawn(tip, styled(pen, paint, onward))
-        laid += placed(shape, curve, total, total, false)
-        stop = total-shape.neck-overshoot(pen, onward)
+        style := styled(pen, paint, onward)
+        shape := drawn(tip, style)
+        laid += placed(shape, style, curve, total, total, false)
+        extra := overshoot(pen, onward)
+        ends := necks(shape, style, strands)
+        for i in 0:len(strands)-1 do backs[i] = ends[i]+extra end
+        to = total-reach(shape)
     end
     for item in marks do
         placement:Along := item
         middle := placement.position*total
-        shape := drawn(placement.mark, styled(pen, paint, frame(curve, total, middle)[1]))
-        laid += placed(shape, curve, total, middle-centre(shape), false)
+        style := styled(pen, paint, frame(curve, total, middle)[1])
+        shape := drawn(placement.mark, style)
+        laid += placed(shape, style, curve, total, middle-centre(shape), false)
     end
-    own := shaft(curve, pen, total, start, stop)
+    // Each strand is taken from the curve itself and then decorated between
+    // the marks, as Fletcher decorates each extruded stroke on its own.
+    own := []
+    for i in 0:len(strands)-1 do own += shaft(curve, pen, total, strands[i], starts[i], total-backs[i], decoration, from, to) end
     under := []
     over := []
     for item in laid do sort(item, paint, own, under, over) end
@@ -72,18 +105,175 @@ fn drawn(mark:function, style:Line) -> Mark
     return mark(style)
 end
 
-// The shaft's ink from `start` to `stop` along the curve, as the pen draws
-// it on the whole curve: its dash pattern, joins and nib in place, square
-// across where it is cut short. The one place that decides how the shaft
-// ends at its marks.
-fn shaft(curve:path, brush:pen, total:length, start:length, stop:length) -> list
+// The curve as a decoration reshapes it between `from` and `to`, or the
+// curve itself.
+fn shaped(curve:path, decoration:any, from:any, to:any) -> path
+    if decoration == false then return curve end
+    reshape:function := decoration
+    return reshape(curve, from, to)
+end
+
+// The strand `offset` to the left of the curve: the curve itself, or each
+// segment of it carried sideways along its normals, consecutive pieces
+// meeting on the bisector of the angle between them, as Fletcher joins the
+// strokes of an extruded polyline.
+export fn strand(curve:path, offset:length) -> path
+    if offset == 0pt then return curve end
+    assert(len(subpaths(curve)) == 1, "a line with several strands must be one subpath")
+    result:any := false
+    for k in 0:len(curve)-1 do
+        segment := trimmed(curve, k, k+1)
+        length := arclength(segment)
+        if length > 0pt then
+            piece := bent(path((0pt, offset), (length, offset)), segment)
+            if result == false then result = piece else result = mitred(result, piece) end
+        end
+    end
+    return result
+end
+
+// Two pieces of a strand joined on the bisector of the angle between them.
+// Where the curve is smooth they already meet, to within the tolerance,
+// and the gap between them is closed. On the inside of a turn they cross
+// and are cut there; on the outside they run on straight from their ends
+// until they meet, a mitre.
+fn mitred(before:path, after:path) -> path
+    end_point := point_at(before, len(before))
+    start_point := point_at(after, 0)
+    if norm(start_point-end_point) <= TOLERANCE then return joined(joined(before, path(end_point, start_point)), after) end
+    crossings := intersection_times(before, after)
+    if len(crossings) > 0 then
+        crossing:vec2 := crossings[len(crossings)-1]
+        return joined(trimmed(before, 0, crossing.x), trimmed(after, crossing.y, len(after)))
+    end
+    outgoing := unit(tangent_at(before, len(before)))
+    incoming := unit(tangent_at(after, 0))
+    s := solver()
+    onward := unknown(s)
+    backward := unknown(s)
+    meeting := solving s do
+        float(end_point.x/1pt)+float(outgoing.x)*onward == float(start_point.x/1pt)-float(incoming.x)*backward
+        float(end_point.y/1pt)+float(outgoing.y)*onward == float(start_point.y/1pt)-float(incoming.y)*backward
+    end
+    assert(meeting.status == "unique", "a strand cannot turn back on itself at a corner")
+    corner := end_point+outgoing*(value(meeting, onward)*1pt)
+    return joined(joined(joined(before, path(end_point, corner)), path(corner, start_point)), after)
+end
+
+// How far behind the tip each strand, `offset` left of the axis and as wide
+// as the line, ends at a mark: where the mark names, or else in the middle
+// of the first stretch, coming from behind, along which the strand's whole
+// end lies inside the mark's ink. The one place that decides where a shaft
+// meets its mark.
+fn necks(shape:Mark, style:Line, offsets:list) -> list
+    result := []
+    if shape.neck != false then
+        for offset in offsets do result += [shape.neck] end
+        return result
+    end
+    // A mark that keeps its shape stays straight where the strands beside
+    // the line's own curve bend, so only a mark that bends with the line
+    // meets them where its ink says.
+    for offset in offsets do
+        assert(shape.bend or offset == 0pt, "a mark that keeps its shape can end only the strand on the line itself; strands beside it need a mark that bends with the line")
+    end
+    ink := covering(shape, style.paint)
+    box := bounds(ink)
+    assert(len(box) == 2, "a mark that names no neck needs ink for the shaft to end in")
+    for offset in offsets do result += [inside(ink, box, style.thickness, offset)] end
+    return result
+end
+
+// How far behind the tip a mark ends a strand `offset` to the left of its
+// axis, on a line drawn with `line`.
+export fn neck(shape:Mark, line:Line, offset:length = 0pt) -> length
+    return necks(shape, line, [offset])[0]
+end
+
+// The middle of the first stretch, coming from behind, along which a band
+// `width` wide, centred `offset` left of the axis, lies whole inside `ink`,
+// as a distance behind the tip.
+fn inside(ink:path, box:list, width:length, offset:length) -> length
+    low:vec2 := box[0]
+    high:vec2 := box[1]
+    rear := low.x-width
+    front := high.x+width
+    band := rectangle((rear, offset-width/2), front-rear, width)
+    // The spans along the axis over which some of the band is bare.
+    spans := []
+    for contour in subpaths(region_difference(band, ink)) do
+        extent := bounds(contour)
+        if len(extent) == 2 then spans += [[extent[0].x, extent[1].x]] end
+    end
+    // From behind, pass every bare span that reaches the stretch's start;
+    // the stretch runs on to the next bare span.
+    start := rear
+    passing := true
+    while passing do
+        passing = false
+        for span in spans do
+            if span[0] <= start+TOLERANCE and span[1] > start then
+                start = span[1]
+                passing = true
+            end
+        end
+    end
+    stop := front
+    for span in spans do
+        if span[0] > start and span[0] < stop then stop = span[0] end
+    end
+    assert(stop-start > TOLERANCE, "a strand "+str(offset)+" off the axis has nowhere to end inside the mark")
+    return -(start+stop)/2
+end
+
+// The ink of a mark that hides a strand's end: all of it but a fill that
+// lies beneath the line's path, through which that end would show.
+fn covering(shape:Mark, paint:any) -> path
+    inks := []
+    for item in shape.pieces do
+        piece:Piece := item
+        if piece.stroke == paint and piece.fill != false and piece.fill != paint then
+            inks += [region(draw(piece.path, nib(piece)))]
+        else
+            inks += [region(painted(piece, piece.path))]
+        end
+    end
+    return region_union(compound(inks), compound([]))
+end
+
+// A strand's ink from `start` to `stop` along the curve, as the pen draws
+// it on the whole strand: its dash pattern, joins and nib in place, square
+// across where it is cut short. A decoration leaves the strand itself where
+// the marks lie, so the strand is cut the same distance from either end,
+// decorated or not.
+fn shaft(curve:path, brush:pen, total:length, offset:length, start:length, stop:length, decoration:any, from:any, to:any) -> list
     if stop <= start then return [] end
-    span:list := contour_ranges(curve)[0]
+    plain := strand(curve, offset)
+    first_mark:any := false
+    if from != false then first_mark = to_start(curve, offset, from) end
+    last_mark:any := false
+    if to != false then last_mark = arclength(plain)-to_end(curve, total, offset, to) end
+    line := shaped(plain, decoration, first_mark, last_mark)
+    span:list := contour_ranges(line)[0]
     first := span[0]
     last := span[1]
-    if start > 0pt then first = time_at(curve, start) end
-    if stop < total then last = time_at(curve, stop) end
-    return stroke_sections(curve, brush, [[0, first, last]])
+    if start > 0pt then first = time_at(line, to_start(curve, offset, start)) end
+    if stop < total then last = time_at(line, arclength(line)-to_end(curve, total, offset, stop)) end
+    return stroke_sections(line, brush, [[0, first, last]])
+end
+
+// How far along the strand `offset` to the left of the curve the point
+// across from `distance` along the curve lies from the strand's start, and
+// from its end. Each is measured over the stretch between that point and
+// the nearer end, where the strand is the curve carried sideways.
+fn to_start(curve:path, offset:length, distance:length) -> length
+    if offset == 0pt then return distance end
+    return arclength(bent(path((0pt, offset), (distance, offset)), curve))
+end
+
+fn to_end(curve:path, total:length, offset:length, distance:length) -> length
+    if offset == 0pt then return total-distance end
+    return arclength(bent(path((distance, offset), (total, offset)), curve))
 end
 
 // How far the pen's ink runs on past a point where the shaft is cut while
@@ -143,24 +333,34 @@ end
 
 // A mark's pieces with its tip `distance` along the curve, pointing the way
 // the curve runs, or the other way for a toe. A mark that bends follows the
-// curve; a rigid one lies along the chord from its neck to its tip, so that
-// the shaft still ends on its axis.
-fn placed(shape:Mark, curve:path, total:length, distance:length, backward:bool) -> list
+// curve; a rigid one lies along the chord from where it ends the shaft on
+// its axis to its tip, so that a shaft along the curve still ends on its
+// axis.
+fn placed(shape:Mark, style:Line, curve:path, total:length, distance:length, backward:bool) -> list
     flip := scale(1, 1)
     if backward then flip = scale(-1, 1) end
+    result := []
+    if shape.bend then
+        for item in shape.pieces do
+            piece:Piece := copy(item)
+            piece.path = bent(transformed(piece.path, flip), curve, distance)
+            result += [piece]
+        end
+        return result
+    end
+    axis := neck(shape, style)
     tip := frame(curve, total, distance)
-    reach := distance-shape.neck
-    if backward then reach = distance+shape.neck end
-    neck := frame(curve, total, reach)
-    chord:vec2 := tip[0]-neck[0]
-    if backward then chord = neck[0]-tip[0] end
+    reach := distance-axis
+    if backward then reach = distance+axis end
+    end_point := frame(curve, total, reach)
+    chord:vec2 := tip[0]-end_point[0]
+    if backward then chord = end_point[0]-tip[0] end
     direction:vec2 := tip[1]
     if norm(chord) > 0.001pt then direction = unit(chord) end
     rigid := compose(flip, compose(rotate(atan2(direction.y, direction.x)), translate(tip[0])))
-    result := []
     for item in shape.pieces do
         piece:Piece := copy(item)
-        if shape.bend then piece.path = bent(transformed(piece.path, flip), curve, distance) else piece.path = transformed(piece.path, rigid) end
+        piece.path = transformed(piece.path, rigid)
         result += [piece]
     end
     return result
@@ -198,11 +398,22 @@ fn time_at(curve:path, distance:length) -> float
     return sample[3]
 end
 
-// The middle of a mark's ink along its axis, in tip coordinates.
-fn centre(shape:Mark) -> length
+// Where a mark's ink starts and ends along its axis, in tip coordinates.
+fn span(shape:Mark) -> list
     box := bounds(region(glyph(shape)))
-    if len(box) < 2 then return 0pt end
+    if len(box) < 2 then return [0pt, 0pt] end
     low:vec2 := box[0]
     high:vec2 := box[1]
-    return (low.x+high.x)/2
+    return [low.x, high.x]
+end
+
+// The middle of a mark's ink along its axis, in tip coordinates.
+fn centre(shape:Mark) -> length
+    extent := span(shape)
+    return (extent[0]+extent[1])/2
+end
+
+// How far behind its tip a mark's ink reaches.
+fn reach(shape:Mark) -> length
+    return -span(shape)[0]
 end

@@ -4,7 +4,7 @@ import "../plot/scales.huak" as scales
 import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
 import assertions.assert
-import object.{append, fill}
+import object.{append, fill, bounds, region}
 import color.rgb
 
 // Three retained decades, each the same physical width after two omissions.
@@ -113,10 +113,14 @@ placement.layout(direct, direct_panels)
 view := direct_panels[0]
 export segmented := render direct
 paths := segmented.paths
-// Includes both frame edges, major grid lines and minor grid lines.
+// Includes both frame edges, major grid lines and minor grid lines. The top
+// spine's outer piece carries the arrowhead, so it is a filled path, checked
+// below.
 for y in [0, 93, 94, 100] do
     for interval in [[0, 10], [70, 100]] do
-        assert(has_segment(paths, stage.point(view, interval[0], y), stage.point(view, interval[1], y)))
+        if y != 100 or interval[0] != 70 then
+            assert(has_segment(paths, stage.point(view, interval[0], y), stage.point(view, interval[1], y)))
+        end
     end
     assert(not has_segment(paths, stage.point(view, 0, y), stage.point(view, 100, y)))
 end
@@ -126,14 +130,32 @@ for x in [0, 4, 5, 100] do
     end
     assert(not has_segment(paths, stage.point(view, x, 0), stage.point(view, x, 100)))
 end
-heads := 0
-for curve in paths do
-    if len(curve) == 2 then
-        assert(math.norm(geometry.point_at(curve, 1)-stage.point(view, 100, 100)) < 1e-8pt)
-        heads = heads+1
+// A line with an arrowhead is one filled path, its shaft and head together;
+// every other line here is a stroke.
+fn fills(content:object) -> list
+    if content.kind == "picture" then
+        result := []
+        for child in content.children do result += fills(child) end
+        return result
     end
+    if content.kind == "path" and content.fill != false then return [content] end
+    return []
 end
-assert(heads == 1, "only the outer end of the reversed top spine receives an arrow")
+// How tall the ink is within 1pt of `at` along the horizontal spine.
+fn height_at(ink:path, at:vec2) -> length
+    box := bounds(geometry.region_intersection(ink, geometry.rectangle(at-(1pt, 5pt), 2pt, 10pt)))
+    return box[1].y-box[0].y
+end
+heads := fills(segmented)
+assert(len(heads) == 1, "only the outer end of the reversed top spine receives an arrow")
+tip := stage.point(view, 100, 100)
+back := stage.point(view, 70, 100)
+ink := region(heads[0])
+box := bounds(ink)
+assert(math.abs(box[0].x-math.min(tip.x, back.x)) < 0.01pt and math.abs(box[1].x-math.max(tip.x, back.x)) < 0.01pt, "the arrow runs from the break to the end of the spine")
+inward := math.unit(back-tip)
+assert(height_at(ink, tip+inward*5pt) > 3pt, "the head sits at the end of the spine, wider than its 2pt pen")
+assert(math.abs(height_at(ink, back-inward*2pt)-2pt) < 0.01pt, "the shaft keeps its 2pt pen at the break")
 
 // Equal data units on both axes, with a single physical gap reserved on x.
 square_units := figure(300pt, 180pt)

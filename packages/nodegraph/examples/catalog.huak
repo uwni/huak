@@ -18,7 +18,7 @@ i = 0
 for title in types do
     a := absolute((0pt, -i*28pt))
     b := absolute((160pt, -i*28pt))
-    items += [edge(a, b, {"marks": [mark(title)], "mark_size": 7pt, "label": typ[#huak.title], "label_pos": 0.35, "label_sep": 1pt})]
+    items += [edge(a, b, {"marks": [mark(title)], "mark_size": 7pt, "label": typ[#huak.title], "label_pos": 0.35})]
     i = i + 1
 end
 export marks := diagram(items)

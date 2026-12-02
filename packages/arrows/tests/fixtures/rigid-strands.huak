@@ -1,0 +1,4 @@
+// A mark that keeps its shape cannot end strands beside the line.
+import color.rgb
+import "../../arrows.huak" as arrows
+default arrows.line((0pt, 0pt) -- (40pt, 0pt), pen(rgb(0, 0, 0), 1pt), tip: arrows.disk.with(length: 8pt), strands: [-2pt, 2pt])

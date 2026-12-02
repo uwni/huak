@@ -1,24 +1,12 @@
-// The shaft and heads use one native pen. Work in page coordinates so scale
-// transforms and the spacing of samples do not stretch the arrowheads.
+// Arrowheads come from the arrows package: its open head, drawn together
+// with the line by one call, so that the line and its heads are one path
+// painted once. Work in page coordinates so scale transforms and the spacing
+// of samples do not stretch the arrowheads.
 import assertions.assert
 import geometry.arclength
-import math.{unit, min}
-import object.{append, draw}
-
-fn head(dst:picture, points:list, index:int, step:int, size:length, ink:pen)
-    tip := points[index]
-    neighbor := index+step
-    while neighbor >= 0 and neighbor < len(points) do
-        if points[neighbor] != tip then
-            forward := unit(tip-points[neighbor])
-            base := tip-forward*size
-            wing := (-forward.y, forward.x)*(size*0.4)
-            append(dst, draw(path([base+wing, tip, base-wing]), ink))
-            return
-        end
-        neighbor = neighbor+step
-    end
-end
+import math.min
+import object.append
+import "../../arrows/arrows.huak" as arrows
 
 export fn visible_ends(ends:string, first:bool, last:bool) -> string
     if ends == "both" then
@@ -31,15 +19,21 @@ export fn visible_ends(ends:string, first:bool, last:bool) -> string
     return ends
 end
 
+// A head takes at most half the line. Data lines are polylines, so a head
+// keeps its shape and points along the line's last stretch instead of
+// bending around a vertex.
 export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length)
     assert(ends == "none" or ends == "start" or ends == "end" or ends == "both", "unknown arrow ends")
     assert(size > 0pt, "arrow size must be positive")
     if len(points) < 2 then return end
     shaft := path(points)
-    append(dst, draw(shaft, ink))
-    if ends == "none" then return end
-    extent := min(size, arclength(shaft)/2)
-    if extent == 0pt then return end
-    if ends == "start" or ends == "both" then head(dst, points, 0, 1, extent, ink) end
-    if ends == "end" or ends == "both" then head(dst, points, len(points)-1, -1, extent, ink) end
+    total := arclength(shaft)
+    tip:any := false
+    toe:any := false
+    if ends != "none" and total > 0pt then
+        head := arrows.rigid(arrows.straight.with(length: min(size, total/2)))
+        if ends == "end" or ends == "both" then tip = head end
+        if ends == "start" or ends == "both" then toe = head end
+    end
+    append(dst, arrows.line(shaft, ink, tip: tip, toe: toe))
 end

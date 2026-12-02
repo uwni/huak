@@ -1,7 +1,7 @@
 // Route construction and sampling policy. Subdivision, measurement, intersection
 // and trimming stay in Huak's native path implementation.
 import math.{abs, atan2, ceil, cos, floor, max, min, norm, sin, tan, unit, PI}
-import geometry.{arclength, bezier, compound, joined, sample_at_fraction, sample_at_length, sample_path}
+import geometry.{arclength, bezier, compound, joined, sample_at_fraction, sample_at_length, sample_path, trimmed}
 import assertions.assert
 
 export struct RoutePosition
@@ -86,26 +86,68 @@ export fn parallel_route(curve:path, distance:length, samples:int = 65) -> path
     return path(points)
 end
 
-export fn decorated(curve:path, kind:string, amplitude:length, wavelength:length) -> path
-    assert(amplitude >= 0pt and wavelength > 0pt, "invalid decoration amplitude or wavelength")
-    if kind == "none" then return curve end
+// Samples a decoration takes in each period.
+STEPS := 16
+
+// How far a decoration carries the point at `phase` of a period across the
+// route, and how far forward along it: a coil loops ahead.
+fn aside(kind:string, amplitude:length, phase:float) -> length
+    if kind == "zigzag" then return (1-4*abs(phase-floor(phase)-0.5))*amplitude end
+    return sin(2*PI*phase)*amplitude
+end
+
+// Carried forward only, never back, so that nothing of a decoration reaches
+// back past where it starts.
+fn ahead(kind:string, amplitude:length, phase:float) -> length
+    if kind == "coil" then return (1-cos(2*PI*phase))*amplitude end
+    return 0pt
+end
+
+// The route with a wave, zigzag or coil along it: the decoration of an edge,
+// which arrows.line calls with how far along the route the toe's ink ends
+// and the tip's ink begins, false where there is no mark. As tikz-cd's
+// squiggly arrows leave it (`pre length` and `post length` of six line
+// widths, drawn as straight lines), the route stays straight for `lead` at
+// either end, and never runs under a mark. A coil carries its last loop
+// forward past where it ends, so its period is the largest at which no
+// sample of its last period lands beyond the decorated stretch.
+export fn decorated(curve:path, from:any, to:any, kind:string, amplitude:length, wavelength:length, lead:length) -> path
+    assert(amplitude >= 0pt and wavelength > 0pt and lead >= 0pt, "invalid decoration amplitude, wavelength or lead")
     assert(kind == "wave" or kind == "zigzag" or kind == "coil", "unknown edge decoration: " + kind)
-    periods := max(1, int(ceil(arclength(curve)/wavelength)))
-    count := periods*16+1
+    total := arclength(curve)
+    first := lead
+    if from != false then first = max(from, lead) end
+    end_at := total-lead
+    if to != false then end_at = min(to, total-lead) end
+    room := end_at-first
+    assert(room > 0pt, "an edge decoration needs room between its marks")
+    periods := max(1, int(ceil(room/wavelength)))
+    period := room/periods
+    // The sample at `phase` of the last period lies `periods-1+phase`
+    // periods from the start and is carried `ahead` on.
+    for k in 1:STEPS do
+        phase := float(k)/STEPS
+        period = min(period, (room-ahead(kind, amplitude, phase))/(periods-1+phase))
+    end
+    last := total-first-periods*period
+    middle := curve
+    if first > 0pt or last > 0pt then middle = trimmed(curve, distance_time(curve, first), distance_time(curve, total-last)) end
+    count := periods*STEPS+1
     assert(count <= 16385, "edge decoration exceeds 16385 samples")
-    samples := sample_path(curve, count)
+    samples := sample_path(middle, count)
     points := []
     for i in 0:len(samples)-1 do
         assert(samples[i][4] == 0, "decorations require a single contour")
         tangent:vec2 := samples[i][2]
         normal := (-tangent.y, tangent.x)
-        phase := float(i)/16
-        displacement := sin(2*PI*phase)*amplitude
-        if kind == "zigzag" then displacement = (1-4*abs(phase-floor(phase)-0.5))*amplitude end
-        forward := 0pt
-        if kind == "coil" then forward = (1-cos(2*PI*phase))*amplitude end
-        if i == 0 or i == len(samples)-1 then displacement = 0pt; forward = 0pt end
-        points += samples[i][1]+normal*displacement+tangent*forward
+        phase := float(i)/STEPS
+        across := aside(kind, amplitude, phase)
+        along := ahead(kind, amplitude, phase)
+        if i == 0 or i == len(samples)-1 then across = 0pt; along = 0pt end
+        points += samples[i][1]+normal*across+tangent*along
     end
-    return path(points)
+    result := path(points)
+    if first > 0pt then result = joined(trimmed(curve, 0, distance_time(curve, first)), result) end
+    if last > 0pt then result = joined(result, trimmed(curve, distance_time(curve, total-last), len(curve))) end
+    return result
 end

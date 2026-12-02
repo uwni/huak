@@ -190,9 +190,10 @@ export fn hide(item:any, floating:bool = false) -> any
     return result
 end
 
-// A mark may carry custom local picture geometry instead of a built-in kind.
+// A mark of a kind named here, or a custom mark of the arrows package given
+// as `draw`, which `kind` then only names.
 export fn mark(kind:string, position:float = 1, reverse:bool = false, options:dict = {}) -> MarkDescription
-    opt.validate(options, ["size", "flip", "scale", "content", "mask", "inherit", "extrude", "sharpness", "delta", "fill", "stroke", "tip_end", "tail_end", "tip_origin", "tail_origin", "cap_offset", "bend"])
+    opt.validate(options, ["size", "flip", "scale", "draw", "inherit", "sharpness", "delta", "fill", "stroke", "bend"])
     assert(position >= 0 and position <= 1, "mark position must be in [0, 1]")
     return MarkDescription(kind: kind, position: position, reverse: reverse, options: options)
 end

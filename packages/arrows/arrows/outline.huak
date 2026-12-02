@@ -76,3 +76,10 @@ end
 export fn traced(curve:path, line:Line, cap:string = "butt", join:string = "miter") -> Piece
     return Piece(path: curve, stroke: line.paint, width: line.thickness, cap: cap, join: join)
 end
+
+// Where a mark leaves its line on one side only, nothing beside it holds
+// the line's end: the mark leaves the line along this stem, one width long
+// and ending at `at`, which the line ends in.
+export fn stem(at:vec2, line:Line) -> Piece
+    return traced(path(at-(line.thickness, 0pt), at), line)
+end

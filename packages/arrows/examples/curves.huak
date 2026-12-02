@@ -1,6 +1,6 @@
 // Arrows on curves, as figures draw them: heads that bend with their line,
 // a circular arrow, marks partway along a loop, combined ends, a dashed line,
-// a broad nib, and translucent and graded paint.
+// a broad nib, translucent and graded paint, and lines of parallel strands.
 import paint.{rgb, picture, append}
 import geometry.{arc, bezier, circle}
 import pen.makepen
@@ -31,4 +31,7 @@ append(pic, arrows.line(bezier((130pt, -115pt), (150pt, -125pt), (180pt, -100pt)
 append(pic, arrows.line((130pt, -132pt) -- (200pt, -132pt), pen(rgb(0.17, 0.46, 0.85, 0.5), 3pt), tip: arrows.stealth, toe: arrows.stealth))
 shade := gradient.linear((130pt, 0pt), (200pt, 0pt), [orange, blue])
 append(pic, arrows.line(bezier((130pt, -150pt), (150pt, -160pt), (180pt, -140pt), (200pt, -150pt)), pen(shade, 2pt), tip: arrows.stealth, marks: [arrows.along(arrows.disk)]))
+// Parallel strands, each ending inside the head where it meets it.
+append(pic, arrows.line((0pt, -172pt) -- (90pt, -172pt), pen(ink, 0.8pt), tip: arrows.straight.with(length: 9pt), toe: arrows.bar.with(width: 7pt), strands: [-1.6pt, 1.6pt]))
+append(pic, arrows.line(bezier((110pt, -165pt), (140pt, -165pt), (170pt, -185pt), (200pt, -180pt)), pen(orange, 0.8pt), tip: arrows.stealth.with(length: 11pt), strands: [-2.2pt, 0pt, 2.2pt]))
 default pic

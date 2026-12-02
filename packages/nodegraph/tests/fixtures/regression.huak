@@ -1,5 +1,5 @@
 import paint.{rgb, rotate, rectangle, circle, path, transformed, bounds, fill, label, picture, object, append, filled, at, shifted}
-import geometry.{compound, point_at, arclength, region_difference}
+import geometry.{compound, point_at, arclength, region_difference, reverse}
 import transform.{apply, bent}
 import object.region
 import text.{width, height}
@@ -13,6 +13,7 @@ import "../../nodegraph/edges.huak" as edges
 import "../../nodegraph/marks.huak" as marks
 import "../../nodegraph/model.huak" as model
 import "../../nodegraph/render.huak" as render
+import "../../../arrows/arrows.huak" as tips
 
 fn near(a:vec2, b:vec2)
     assert(norm(a-b) < 0.002pt, "coordinate mismatch")
@@ -143,16 +144,18 @@ custom_outline := path([(-12pt, -8pt), (12pt, -8pt), (16pt, 0pt), (12pt, 8pt), (
 custom := node("custom", absolute((10pt, 20pt)), typ[], {"outline": custom_outline, "outset": 2pt})
 g = geometry([custom])
 assert(anchor(g, "custom", "east").x > 27.9pt)
-custom_mark := picture()
-object.append(custom_mark, fill(circle((-3pt, 0pt), 3pt), rgb(0.2, 0.4, 0.8)))
-custom_edge := edge(absolute((0pt, 0pt)), absolute((60pt, 0pt)), {"marks": [mark("custom", 0.5, false, {"content": custom_mark, "mask": circle((-3pt, 0pt), 3pt)})]})
+// A custom mark is an arrows mark, drawn for the edge's line.
+fn blue_dot(line:tips.Line) -> tips.Mark
+    return tips.Mark(pieces: [tips.Piece(path: circle((-3pt, 0pt), 3pt), fill: rgb(0.2, 0.4, 0.8))], back: 6pt, bend: false)
+end
+custom_edge := edge(absolute((0pt, 0pt)), absolute((60pt, 0pt)), {"marks": [mark("custom", 0.5, false, {"draw": blue_dot})]})
 custom_picture := diagram([custom_edge])
 assert(len(bounds(custom_picture)) == 2)
 // Curved filled marks retain their native cubics instead of sampled polygons.
 for i in 0:1 do
     kind:string := ["latex", "cone"][i]
-    symbol := marks.render(mark(kind), path((-100pt, 0pt), (0pt, 0pt)), rgb(0, 0, 0), 1pt, 7pt)
-    mark_paths:list := symbol.content.paths
+    shape:function := marks.ends([mark(kind)], rgb(0, 0, 0), 1pt, 7pt).tip
+    mark_paths:list := tips.glyph(shape(tips.Line(paint: rgb(0, 0, 0), thickness: 1pt))).paths
     assert(len(mark_paths) == 1 and len(mark_paths[0]) <= 4, "filled mark must retain its compact curved outline")
     outline:path := mark_paths[0]
     segment := i
@@ -160,13 +163,14 @@ for i in 0:1 do
     chord := (point_at(outline, segment)+point_at(outline, segment+1))/2
     assert(norm(midpoint-chord) > 0.001pt, "filled mark must retain its Bezier geometry")
 end
-// A reflected custom region and an ordinary counter-clockwise region overlap.
-// Their normalized mask must add coverage, never cancel it by opposite winding.
-mask := circle((-3pt, 0pt), 3pt)
-symbol := marks.render(mark("custom", 0.5, false, {"content": custom_mark, "mask": mask, "flip": true}), path((-50pt, 0pt), (50pt, 0pt)), rgb(0, 0, 0), 1pt, 7pt)
-merged := compound([symbol.mask, mask])
-covered := region_difference(mask, merged)
-assert(len(covered) == 0, "reflected masks must not cancel ordinary masks")
+// A filled mark wound clockwise joins the line's path, filled by the
+// nonzero rule, without cancelling where it overlaps the shaft.
+fn clockwise_dot(line:tips.Line) -> tips.Mark
+    return tips.Mark(pieces: [tips.Piece(path: reverse(circle((-3pt, 0pt), 3pt)), fill: line.paint)], back: 6pt, bend: false)
+end
+wound := geometry([edge(absolute((-50pt, 0pt)), absolute((50pt, 0pt)), {"marks": [mark("custom", 0.5, false, {"draw": clockwise_dot})]})]).objects[0]
+covered := region_difference(circle((0pt, 0pt), 2.9pt), region(render.edge_object(wound).content))
+assert(len(covered) == 0, "a clockwise mark must not cancel the shaft it overlaps")
 wide_outline := rectangle((-50pt, -10pt), 100pt, 20pt)
 g = geometry([node("wide", grid(0, 0), typ[], {"outline": wide_outline}), node("neighbor", grid(1, 0), typ[], {"width": 20pt})], {"spacing": (10pt, 10pt)})
 near(anchor(g, "neighbor")-anchor(g, "wide"), (70pt, 0pt))
@@ -174,7 +178,7 @@ near(anchor(g, "neighbor")-anchor(g, "wide"), (70pt, 0pt))
 // Shift, stroke copies, decorations and labels share the same native path data.
 for i in 0:2 do
     kind:string := ["wave", "zigzag", "coil"][i]
-    decorated := curves.decorated(path((0pt, 0pt), (80pt, 0pt)), kind, 2pt, 10pt)
+    decorated := curves.decorated(path((0pt, 0pt), (80pt, 0pt)), false, false, kind, 2pt, 10pt, 3.6pt)
     near(point_at(decorated, 0), (0pt, 0pt))
     near(point_at(decorated, len(decorated)), (80pt, 0pt))
 end

@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !void {
     try std.Io.Dir.cwd().createDirPath(init.io, "target/nodegraph/acceptance");
     const probe = try check.write("no-std-dependency.huak", "import \"std/nodegraph.huak\".*\n");
     try contains(try check.huak(&.{ "check", probe }, false), "unknown standard library module");
-    for ([_][]const u8{ "regression", "api", "mark_trim", "filled_marks", "relative_snap", "grid_snap", "offset", "shapes", "shift", "mark_inherit", "defocus", "mark_extrude", "cylinder", "brace_shape", "ports", "bus", "snap_priority", "mark_props", "label_anchor", "parts" }) |name| {
+    for ([_][]const u8{ "regression", "api", "filled_marks", "relative_snap", "grid_snap", "offset", "shapes", "shift", "mark_inherit", "defocus", "extrude", "cylinder", "brace_shape", "ports", "bus", "snap_priority", "mark_props", "label_anchor", "label_cut", "decoration_ends", "parts" }) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/fixtures/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
@@ -63,15 +63,11 @@ pub fn main(init: std.process.Init) !void {
             if (std.mem.eql(u8, format, "pdf")) {
                 if (!std.mem.startsWith(u8, bytes, "%PDF-")) return error.InvalidPdf;
             } else {
+                // Each of the twelve edges, its shaft and head together, is
+                // one path filled once in the edge's ink; no stroke is left
+                // apart, bent or not.
                 if (std.mem.eql(u8, name, "comparison")) {
-                    var widths = std.mem.splitSequence(u8, bytes, "stroke-width=\"");
-                    _ = widths.next();
-                    var count: usize = 0;
-                    while (widths.next()) |width| {
-                        try number(width[0 .. std.mem.findScalar(u8, width, '"') orelse return error.InvalidSvg], 1.2);
-                        count += 1;
-                    }
-                    if (count != 26) return error.ChangedArrowStrokes;
+                    if (std.mem.count(u8, bytes, "fill=\"#145ca8\" fill-rule=\"nonzero\"") != 12 or std.mem.count(u8, bytes, "stroke-width=") != 0) return error.ArrowNotOnePath;
                 }
                 _ = try check.tool(&.{ "rsvg-convert", "-o", try check.path(try check.fmt("{s}.png", .{name})), try check.path(file) });
             }
@@ -113,6 +109,7 @@ pub fn main(init: std.process.Init) !void {
         .{ "unknown-mark", "diagram([edge(absolute((0pt,0pt)),absolute((10pt,0pt)),{\"head\": \"not_a_mark\"})])", "unknown arrow mark" },
         .{ "unknown-shape-option", "node(\"a\",grid(0,0),typ[A],{\"shape\":\"diamond\",\"shape_options\":{\"bogus\":1}})", "unknown nodegraph option: bogus" },
         .{ "unknown-shorthand", "arrows(\"x-|-x->\")", "use explicit mark descriptors" },
+        .{ "rigid-strands", "diagram([edge(absolute((0pt,0pt)),absolute((40pt,0pt)),{\"extrude\": [-2pt,2pt], \"head\": \"circle\"})])", "strands beside it need a mark that bends" },
         .{ "label-position", "diagram([edge(absolute((0pt,0pt)),absolute((100pt,0pt)),{\"label\": typ[bad], \"label_pos\": 2})])", "position must be in" },
         .{ "gap-string-index", "source:=\"hook->\"; character:=source[0]", "index" },
         .{ "gap-gradient", "paint:=gradient(rgb(1,0,0),rgb(0,0,1))", "unknown function" },
@@ -151,7 +148,7 @@ pub fn main(init: std.process.Init) !void {
         .nativeCapabilityChecks = 5,
         .capabilityProbes = 2,
     }, .{ .whitespace = .indent_2 }));
-    std.debug.print("Nodegraph: {d} Huak processes passed; {d} exports, serial/parallel equality, PDF text, alpha, arrow strokes, debug grid and diagnostics verified.\n", .{ check.processes, check.exports });
+    std.debug.print("Nodegraph: {d} Huak processes passed; {d} exports, serial/parallel equality, PDF text, alpha, one-path arrows, debug grid and diagnostics verified.\n", .{ check.processes, check.exports });
 }
 
 const Check = struct {
