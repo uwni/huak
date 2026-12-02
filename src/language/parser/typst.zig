@@ -75,9 +75,13 @@ pub fn acceptTypMember(self: *Parser, member: []const u8) anyerror!?source.Span 
     return self.current.span;
 }
 
-/// `typ[markup]` or `typ.module[file content]`.
+/// `typ[markup]`, `typ.module[file content]` or `typ.metrics`.
 pub fn typstExpression(self: *Parser) anyerror!*ast.Expr {
     const keyword = self.current;
+    if (try acceptTypMember(self, "metrics")) |member| {
+        try self.advance();
+        return self.createExpr(.join(keyword.span, member), .typst_metrics);
+    }
     const module = try acceptTypMember(self, "module") != null;
     if (!module and self.lexer.startsMember("show")) return self.fail(keyword.span, "typ.show is a declaration, not an expression", .{});
     const block = try typstBlock(self, '[');

@@ -63,10 +63,13 @@ fn scanToken(self: *HeaderScanner) anyerror!void {
     const token = self.parser.current;
     switch (token.kind) {
         // typ.show is a lexical declaration; typ[…] and typ.module[…] are
-        // Typst blocks, and an annotation's typ.module names a type.
+        // Typst blocks; typ.metrics has none, and an annotation's typ.module
+        // names a type.
         .kw_typ => {
             if (self.parser.lexer.startsMember("show")) {
                 try self.typst_declarations.append(self.allocator, .{ .scope = self.active, .statement = try statements.statement(&self.parser) });
+            } else if (try typst.acceptTypMember(&self.parser, "metrics") != null) {
+                try self.parser.advance();
             } else if (try typst.acceptTypMember(&self.parser, "module") == null or self.parser.lexer.startsBlock('[')) {
                 _ = try typst.typstBlock(&self.parser, '[');
             } else try self.parser.advance();

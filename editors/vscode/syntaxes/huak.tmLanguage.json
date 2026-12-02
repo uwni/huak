@@ -38,7 +38,7 @@
       "patterns": [
         { "name": "meta.embedded.block.typst", "begin": "\\b(typ)(?=\\s*\\[)", "beginCaptures": { "1": { "name": "keyword.control.huak" } }, "end": "(?<=\\])", "patterns": [{ "include": "source.typst#contentBlock" }] },
         { "name": "meta.embedded.block.typst", "begin": "\\b(typ)[ \\t]*(\\.)[ \\t]*(module)(?=\\s*\\[)", "beginCaptures": { "1": { "name": "keyword.control.huak" }, "2": { "name": "punctuation.accessor.huak" }, "3": { "name": "keyword.control.huak" } }, "end": "(?<=\\])", "patterns": [{ "include": "source.typst#contentBlock" }] },
-        { "match": "\\b(typ)[ \\t]*(\\.)[ \\t]*(show)\\b", "captures": { "1": { "name": "keyword.control.huak" }, "2": { "name": "punctuation.accessor.huak" }, "3": { "name": "keyword.control.huak" } } }
+        { "match": "\\b(typ)[ \\t]*(\\.)[ \\t]*(show|metrics)\\b", "captures": { "1": { "name": "keyword.control.huak" }, "2": { "name": "punctuation.accessor.huak" }, "3": { "name": "keyword.control.huak" } } }
       ]
     },
     "call-forms": { "patterns": [

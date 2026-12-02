@@ -188,6 +188,7 @@ pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
             .set_field => try aggregates.writeField(self, instruction),
             .typst => try typst_requests.typesetBlock(self, instruction, frame_index, function, ip),
             .typst_module => try typst_requests.createModule(self, instruction, function),
+            .typst_metrics => try typst_requests.textMetrics(self, instruction),
             .halt => {
                 if (self.frames.items.len != 1) return self.fail("halt is only valid in the script", .{});
                 if (self.module_states.len != 0) self.module_states[0] = 2;

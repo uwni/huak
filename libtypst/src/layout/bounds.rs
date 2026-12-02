@@ -116,6 +116,7 @@ pub(super) fn include(result: &mut Rect, bbox: Rect, transform: Transform) -> Op
 mod tests {
     use super::*;
     use crate::context::Context;
+    use crate::layout::Options;
     use typst_core::layout::Abs;
 
     #[test]
@@ -125,7 +126,7 @@ mod tests {
             .layout(
                 "#box(width: 1pt, height: 20pt)[#text(size: 20pt)[WWW]]",
                 "text.typ",
-                &Default::default(),
+                Options::default(),
                 0,
             )
             .unwrap();
@@ -137,7 +138,7 @@ mod tests {
             "image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'><rect width='40' height='30' fill='red'/></svg>\"), width: 40pt, height: 30pt)",
         ] {
             let source = format!("#box(width: 1pt, height: 1pt)[#move(dx: -20pt, dy: -10pt)[#{body}]]");
-            let (layout, _) = context.layout(&source, "paint.typ", &Default::default(), 0).unwrap();
+            let (layout, _) = context.layout(&source, "paint.typ", Options::default(), 0).unwrap();
             let bbox = bounds(&layout.frame).unwrap();
             assert!(bbox.min.x <= Abs::pt(-20.0) && bbox.max.x >= Abs::pt(20.0));
             assert!(bbox.min.y <= Abs::pt(-10.0) && bbox.max.y >= Abs::pt(20.0));

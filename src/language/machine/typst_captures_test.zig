@@ -165,3 +165,39 @@ test "Typst captured batch failure publishes only its successful prefix and does
     try std.testing.expectEqualDeep(serial.failure.?.diagnostic.span, machine.failure.?.diagnostic.span);
     try std.testing.expectEqualStrings(serial.failure.?.native_message, machine.failure.?.native_message);
 }
+
+test "typ.metrics hands the host the shows a typ block there gets and ends a batch of text" {
+    const input =
+        \\outer:=typ.module[#let style(b) = b]
+        \\inner:=typ.module[#let style(b) = b]
+        \\typ.show outer.style
+        \\a:=typ[A]
+        \\m:=block
+        \\    typ.show inner.style
+        \\    return typ.metrics
+        \\end
+        \\b:=typ[B]
+        \\c:=typ[C]
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try TypstBatchProbe.compile(input, optimize);
+        defer program.deinit();
+        var probe: TypstBatchProbe = .{};
+        var machine = try Machine.init(std.testing.allocator, &program, probe.host(true), .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try std.testing.expectEqual(@as(usize, 1), probe.metric_count);
+        // Outermost first, as for content.
+        const shows = probe.metric_shows[0];
+        try std.testing.expectEqual(@as(usize, 2), shows.len);
+        for (shows, 0..) |show, position| {
+            try std.testing.expectEqual(Type.typst_module, show.value.handle.kind);
+            try std.testing.expectEqual(position, show.value.handle.index);
+            try std.testing.expectEqualStrings("style", show.path);
+        }
+        try std.testing.expectEqual(Type.font_metrics, machine.getGlobal("m").?.handle.kind);
+        // `a` is typeset alone before the query; `b` and `c` together after it.
+        try std.testing.expectEqual(@as(usize, 1), probe.single_calls);
+        try std.testing.expectEqualSlices(usize, &.{2}, probe.batch_sizes[0..probe.batch_count]);
+    }
+}

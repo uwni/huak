@@ -36,7 +36,7 @@ Use **−**, **+** or **Ctrl/Cmd + scroll** to zoom. The zoom menu offers **Fit 
 
 Choose **Export…** in the preview or **Huak: Export Picture…** in the editor and select **SVG** or **PDF**. The preview exports the selected picture with its render settings. From the editor you can choose among multiple pictures. For `diagram.huak`, the default picture saves beside the source as `diagram.svg` or `diagram.pdf`; a named picture such as `detail` saves as `diagram.detail.svg` or `diagram.detail.pdf`. The extension saves edits before rendering and asks before replacing an existing file.
 
-Typst code reads Huak values as `huak.name`, `typ.module[…]` makes a Typst module from the content of a Typst file, and `typ.show theme.style` applies a module's function around `typ` content. Go to Definition and hover work on the Huak names of a `typ.show` path and on each `huak.name` read inside Typst code; the rest of the Typst source stays opaque to Huak tooling. The native compiler finds and validates these reads; the extension does not mirror that logic.
+Typst code reads Huak values as `huak.name`, `typ.module[…]` makes a Typst module from the content of a Typst file, `typ.show theme.style` applies a module's function around `typ` content, and `typ.metrics` reads the metrics of the font that `typ` content starts in. Go to Definition and hover work on the Huak names of a `typ.show` path and on each `huak.name` read inside Typst code; the rest of the Typst source stays opaque to Huak tooling. The native compiler finds and validates these reads; the extension does not mirror that logic.
 
 Embedded `typ[…]` and `typ.module[…]` highlighting reuses the Typst grammar supplied by Tinymist when installed. It does not parse or evaluate Typst independently.
 

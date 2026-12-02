@@ -22,6 +22,7 @@ use crate::error::Error;
 mod bounds;
 mod labels;
 mod setup;
+mod text_metrics;
 
 pub(crate) struct Layout {
     pub(crate) frame: Frame,
@@ -70,15 +71,52 @@ pub(crate) fn retain_source(sources: &mut Vec<Source>, source: &Source) -> Resul
     }
 }
 
-/// What a request prepares before its content: the template sources it
-/// refers to, the sources of the evaluated modules it uses, and the
-/// functions it applies around its content as `#show:` rules, outermost
-/// first.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Prepared<'a> {
-    pub(crate) templates: &'a [TemplateSource<'a>],
-    pub(crate) retained: &'a [Source],
-    pub(crate) shows: &'a [Value],
+/// A request's layout options, decoded: the region and syntax as the C record
+/// gives them, the setup code evaluated with the content, the bindings both
+/// see, and what the request prepares around its content.
+#[derive(Default)]
+pub(crate) struct Options<'a> {
+    /// TYPST_EXPAND_X/Y and TYPST_BOUND_X/Y; `region_and_syntax` checks the
+    /// region and syntax fields.
+    pub(crate) flags: u32,
+    pub(crate) width_pt: f64,
+    pub(crate) height_pt: f64,
+    pub(crate) syntax: u32,
+    pub(crate) reserved: u32,
+    pub(crate) setup_code: &'a str,
+    pub(crate) setup_source_name: &'a str,
+    pub(crate) bindings: Scope,
+    /// The template sources the request refers to.
+    pub(crate) templates: Vec<TemplateSource<'a>>,
+    /// The sources of the evaluated modules it uses.
+    pub(crate) retained: Vec<Source>,
+    /// Functions applied around the content as `#show:` rules, outermost first.
+    pub(crate) shows: Vec<Value>,
+    /// Warnings raised while its templates were made.
+    pub(crate) warnings: Report,
+}
+
+#[cfg(test)]
+impl Options<'_> {
+    /// The region and syntax of `options`, with nothing else.
+    pub(crate) fn region(options: &TypstLayoutOptions) -> Self {
+        Self {
+            flags: options.flags,
+            width_pt: options.width_pt,
+            height_pt: options.height_pt,
+            syntax: options.syntax,
+            reserved: options.reserved,
+            ..Default::default()
+        }
+    }
+}
+
+/// What a request lays out where its content goes.
+pub(crate) enum Body<'a> {
+    /// Its source, in a syntax.
+    Source(&'a Source, SyntaxMode),
+    /// A value the library makes in its place, such as the text metrics probe.
+    Value(Value),
 }
 
 impl Layout {
@@ -121,24 +159,37 @@ pub(crate) fn metrics(frame: &Frame) -> TypstMetrics {
 }
 
 impl Context {
-    #[cfg(test)]
+    /// Lays out `source` with `options`.
     pub(crate) fn layout(
         &self,
         source: &str,
         source_name: &str,
-        options: &TypstLayoutOptions,
+        options: Options<'_>,
         request_index: usize,
     ) -> Result<(Layout, Report), Error> {
-        self.layout_with_setup(
-            source,
-            source_name,
-            options,
-            "",
-            "",
-            Scope::new(),
-            Prepared::default(),
-            request_index,
-        )
+        let (frame, report) = self.run(source, source_name, options, None, request_index)?;
+        Ok((Layout::new(frame), report))
+    }
+
+    /// The metrics of the font that content laid out with `options` starts
+    /// in. The text metrics probe stands where the content goes, inside the
+    /// setup and the show rules, so their styles apply to it as to content.
+    pub(crate) fn text_metrics(
+        &self,
+        options: Options<'_>,
+    ) -> Result<(TypstTextMetrics, Report), Error> {
+        let (frame, mut report) =
+            self.run("", "", options, Some(text_metrics::probe()), usize::MAX)?;
+        match text_metrics::read(&frame) {
+            Some(metrics) => Ok((metrics, report)),
+            None => {
+                report.merge(Report::message(
+                    TYPST_DIAGNOSTIC_ERROR,
+                    "the show rules lay out none of the content, so no text style applies to it",
+                ));
+                Err(Error::compile(report))
+            }
+        }
     }
 
     /// Evaluates module code like an imported file, with `bindings` visible
@@ -243,40 +294,50 @@ impl Context {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn layout_with_setup(
+    /// Lays out `source`, or `stand_in` in its place, with `options`. The
+    /// report starts with the warnings raised while the templates were made.
+    fn run(
         &self,
         source: &str,
         source_name: &str,
-        options: &TypstLayoutOptions,
-        setup_code: &str,
-        setup_source_name: &str,
-        bindings: Scope,
-        prepared: Prepared<'_>,
+        options: Options<'_>,
+        stand_in: Option<Value>,
         request_index: usize,
-    ) -> Result<(Layout, Report), Error> {
-        let (mode, region) = region_and_syntax(options)?;
+    ) -> Result<(Frame, Report), Error> {
+        let (mode, region) = region_and_syntax(&options)?;
         let mut world = self.world(source, source_name)?;
-        if !setup_code.is_empty() {
-            world.set_setup(setup_code, setup_source_name)?;
+        if !options.setup_code.is_empty() {
+            world.set_setup(options.setup_code, options.setup_source_name)?;
         }
-        for template in prepared.templates {
+        for template in &options.templates {
             world.add_source(template.code, template.source_name)?;
             if !template.setup_code.is_empty() {
                 world.add_source(template.setup_code, template.setup_source_name)?;
             }
         }
-        world.add_parsed(prepared.retained)?;
+        world.add_parsed(&options.retained)?;
+        let body = match stand_in {
+            Some(value) => Body::Value(value),
+            None => Body::Source(&world.source, mode),
+        };
         let mut sink = Sink::new();
-        let result = layout_in_world(&world, mode, region, bindings, prepared.shows, &mut sink);
+        let result = layout_in_world(
+            &world,
+            body,
+            region,
+            options.bindings,
+            &options.shows,
+            &mut sink,
+        );
         let needs_document = !sink.introspections().is_empty();
         let delayed = sink.delayed();
-        let mut report = Report::from_native(&world, &sink.warnings(), request_index);
+        let mut report = options.warnings;
+        report.merge(Report::from_native(&world, &sink.warnings(), request_index));
         if needs_document {
             report.merge(Report::message(TYPST_DIAGNOSTIC_ERROR, "independent content cannot query document state; compile a complete document instead").with_source(source_name).with_request(request_index));
         }
         match result {
-            Ok(frame) if delayed.is_empty() && !needs_document => Ok((Layout::new(frame), report)),
+            Ok(frame) if delayed.is_empty() && !needs_document => Ok((frame, report)),
             result => {
                 if let Err(errors) = result {
                     report.merge(Report::from_native(&world, &errors, request_index));
@@ -288,7 +349,7 @@ impl Context {
     }
 }
 
-fn region_and_syntax(options: &TypstLayoutOptions) -> Result<(SyntaxMode, Region), Error> {
+fn region_and_syntax(options: &Options) -> Result<(SyntaxMode, Region), Error> {
     if options.flags & !(TYPST_EXPAND_X | TYPST_EXPAND_Y | TYPST_BOUND_X | TYPST_BOUND_Y) != 0
         || options.reserved != 0
     {
@@ -336,7 +397,7 @@ fn region_and_syntax(options: &TypstLayoutOptions) -> Result<(SyntaxMode, Region
 
 fn layout_in_world(
     world: &JobWorld,
-    mode: SyntaxMode,
+    body: Body<'_>,
     region: Region,
     bindings: Scope,
     shows: &[Value],
@@ -347,9 +408,6 @@ fn layout_in_world(
     let introspector = EmptyIntrospector;
     let setup_source = world.setup.as_ref();
     let world: &dyn World = world;
-    let source = world
-        .source(world.main())
-        .expect("the request source is present");
     let eval_context = EvalContext::none();
     let mut engine = Engine {
         world: world.track(),
@@ -359,22 +417,28 @@ fn layout_in_world(
         sink: sink.track_mut(),
         route: Route::default(),
     };
-    let mut content;
-    if let Some(setup_source) = setup_source {
-        (content, engine) =
-            setup::evaluate(engine, &eval_context, setup_source, &source, mode, bindings)?;
-    } else {
-        content = if mode == SyntaxMode::Markup && bindings.iter().next().is_none() {
+    let mut content = match (setup_source, body) {
+        (Some(setup_source), body) => {
+            let evaluated;
+            (evaluated, engine) =
+                setup::evaluate(engine, &eval_context, setup_source, body, bindings)?;
+            evaluated
+        }
+        (None, Body::Value(value)) => value.display(),
+        (None, Body::Source(source, mode))
+            if mode == SyntaxMode::Markup && bindings.iter().next().is_none() =>
+        {
             typst_eval::eval(
                 world.track(),
                 library,
                 traced.track(),
                 comemo::TrackedMut::reborrow_mut(&mut engine.sink),
                 Route::default().track(),
-                &source,
+                source,
             )?
             .content()
-        } else {
+        }
+        (None, Body::Source(source, mode)) => {
             let mapper = RangeMapper::new(std::iter::once(0..source.text().len()))
                 .expect("an identity source range is valid");
             typst_eval::eval_string(
@@ -393,8 +457,8 @@ fn layout_in_world(
                 bindings,
             )?
             .display()
-        };
-    }
+        }
+    };
     // As with `#show: rule` at the start of the body, the innermost rule
     // receives the content first and nearer rules take precedence.
     for rule in shows.iter().rev() {

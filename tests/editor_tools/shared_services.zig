@@ -47,16 +47,16 @@ test "Typst reads share formatting navigation completion hints and export servic
                 try t.expectEqual(@as(i64, 0), start.get("character").?.integer);
             },
             3 => {
-                var found: [2]bool = @splat(false);
+                var found: [3]bool = @splat(false);
                 for (response.object.get("result").?.object.get("items").?.array.items) |item| {
                     const label = item.object.get("label").?.string;
-                    for ([_][]const u8{ "typ.module", "typ.show" }, &found) |form, *seen_form| if (std.mem.eql(u8, label, form)) {
+                    for ([_][]const u8{ "typ.module", "typ.show", "typ.metrics" }, &found) |form, *seen_form| if (std.mem.eql(u8, label, form)) {
                         seen_form.* = true;
                         try t.expectEqual(@as(i64, 14), item.object.get("kind").?.integer);
                     };
                     try t.expect(!std.mem.eql(u8, label, "typst_expose") and !std.mem.eql(u8, label, "typst_fn"));
                 }
-                try t.expect(found[0] and found[1]);
+                try t.expect(found[0] and found[1] and found[2]);
             },
             4 => {
                 const exports = response.object.get("result").?.object.get("outputs").?.array.items;

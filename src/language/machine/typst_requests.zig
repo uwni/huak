@@ -94,6 +94,21 @@ pub fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, frame_ind
     try self.push(try validation.coerce(self, result, .text));
 }
 
+/// The font metrics of the text style that typ content starts in under the
+/// captured shows.
+pub fn textMetrics(self: *Machine, instruction: bytecode.Instruction) Error!void {
+    if (self.host.vtable.typstMetrics == null) return self.fail("typ.metrics requires a Typst host", .{});
+    const length = @as(usize, instruction.typstCaptures().pairs) * 2;
+    if (length > self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
+    const offset = self.stack.items.len - length;
+    const captured = (try captures(self.gpa, self.stack.items[offset..])) orelse return self.fail(invalid_captures, .{});
+    defer captured.deinit(self.gpa);
+    if (captured.bindings.len != 0) return self.fail("invalid Typst capture operands", .{});
+    self.stack.shrinkRetainingCapacity(offset);
+    const result = self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| return failures.nativeFailure(self, err);
+    try self.push(try validation.coerce(self, result, .font_metrics));
+}
+
 /// Makes a typ.module value from its code and captured bindings.
 pub fn createModule(self: *Machine, instruction: bytecode.Instruction, function: bytecode.Function) Error!void {
     const code = try interpreter.stringConstant(self, instruction.a);

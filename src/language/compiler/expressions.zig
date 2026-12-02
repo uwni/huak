@@ -45,6 +45,7 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
         .block => |body| return blocks.compileBlock(self, context, body, span),
         .typst => |block| return typst.compileTypstBlock(self, context, block, span),
         .typst_module => |block| return typst.compileTypstModule(self, context, block, span, null),
+        .typst_metrics => return typst.compileTypstMetrics(self, context, span),
     }
 }
 

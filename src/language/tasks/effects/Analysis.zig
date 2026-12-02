@@ -63,7 +63,7 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
         inline .constant, .load_global, .load_local, .store_local, .store_global, .pop, .duplicate, .bind_arguments => |op| try values.variable(self, state, instruction_, op),
         inline .add, .subtract, .multiply, .divide, .remainder, .power, .positive, .negate, .logical_not, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => |op| try values.operator(self, state, instruction_, op),
         inline .list_append, .list_append_items, .set_index, .set_field, .make_vec2, .make_vec3, .make_list, .make_dict, .make_record, .index, .slice, .field => |op| try values.aggregate(self, state, instruction_, op),
-        inline .typst, .typst_module => |op| try values.typst(self, state, instruction_, op),
+        inline .typst, .typst_module, .typst_metrics => |op| try values.typst(self, state, instruction_, op),
         inline .call, .call_value, .bind_function, .call_builtin => |op| try calls.call(self, state, instruction_, op),
         .jump_if_false => {
             const condition = state.pop(self);

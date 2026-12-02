@@ -1,37 +1,14 @@
 //! Decoding one C layout request (templates, bindings, module handles, show rules) into native values.
 use super::*;
 
+use crate::layout::Options;
+
 // C views remain valid until the synchronous call, including its parallel
 // jobs, returns. Typst's Source trees and returned diagnostics own their data.
 pub(super) struct Request<'a> {
     pub(super) source: &'a str,
     pub(super) source_name: &'a str,
-    pub(super) setup_code: &'a str,
-    pub(super) setup_source_name: &'a str,
-    pub(super) bindings: typst_core::foundations::Scope,
-    pub(super) templates: Vec<crate::layout::TemplateSource<'a>>,
-    /// Sources of the evaluated modules behind the request's handles.
-    pub(super) retained: Vec<typst_core::syntax::Source>,
-    pub(super) shows: Vec<typst_core::foundations::Value>,
-    /// Warnings raised while the request's templates were made.
-    pub(super) warnings: Report,
-    pub(super) flags: u32,
-    pub(super) width_pt: f64,
-    pub(super) height_pt: f64,
-    pub(super) syntax: u32,
-    pub(super) reserved: u32,
-}
-impl Request<'_> {
-    pub(super) fn options(&self) -> TypstLayoutOptions {
-        TypstLayoutOptions {
-            flags: self.flags,
-            width_pt: self.width_pt,
-            height_pt: self.height_pt,
-            syntax: self.syntax,
-            reserved: self.reserved,
-            ..Default::default()
-        }
-    }
+    pub(super) options: Options<'a>,
 }
 
 /// The modules behind borrowed handles, for inputs to refer to by index, and
@@ -58,15 +35,30 @@ pub(super) unsafe fn module_handles(
     Ok((modules, sources))
 }
 
-/// The modules of the handles exist already. Template functions are made
-/// next, so that bindings and show rules can refer to both by index.
+/// Decodes a layout request: its source and its options.
 pub(super) unsafe fn request<'a>(
     context: &crate::context::Context,
     value: &'a TypstLayoutRequest,
 ) -> Result<Request<'a>, Error> {
     let source_name = unsafe { text(value.source_name, "source name")? };
     let attribute = |error: Error| error.with_source(source_name);
-    let options: TypstLayoutOptions = unsafe { options(value.options) }.map_err(attribute)?;
+    let options = unsafe { layout_options(context, value.options, &attribute) }?;
+    Ok(Request {
+        source: unsafe { text(value.source, "source") }.map_err(attribute)?,
+        source_name,
+        options,
+    })
+}
+
+/// Decodes layout options. The modules of the handles exist already.
+/// Template functions are made next, so that bindings and show rules can
+/// refer to both by index. `attribute` names a request's source in errors.
+pub(super) unsafe fn layout_options<'a>(
+    context: &crate::context::Context,
+    value: *const TypstLayoutOptions,
+    attribute: &dyn Fn(Error) -> Error,
+) -> Result<Options<'a>, Error> {
+    let options: TypstLayoutOptions = unsafe { options(value) }.map_err(attribute)?;
     let named = |name: &'a str, what: &str| {
         if name.is_empty() {
             Err(attribute(Error::invalid(format!(
@@ -146,8 +138,12 @@ pub(super) unsafe fn request<'a>(
         }
         shows.push(rule);
     }
-    Ok(Request {
-        source: unsafe { text(value.source, "source") }.map_err(attribute)?,
+    Ok(Options {
+        flags: options.flags,
+        width_pt: options.width_pt,
+        height_pt: options.height_pt,
+        syntax: options.syntax,
+        reserved: options.reserved,
         setup_code: unsafe { text(options.setup_code, "setup code") }.map_err(attribute)?,
         setup_source_name: unsafe { text(options.setup_source_name, "setup source name") }
             .map_err(attribute)?,
@@ -157,11 +153,5 @@ pub(super) unsafe fn request<'a>(
         retained,
         shows,
         warnings,
-        flags: options.flags,
-        width_pt: options.width_pt,
-        height_pt: options.height_pt,
-        syntax: options.syntax,
-        reserved: options.reserved,
-        source_name,
     })
 }

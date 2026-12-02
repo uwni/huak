@@ -1,4 +1,5 @@
 use super::*;
+use crate::layout::Options;
 
 #[test]
 fn pdf_import_uses_native_decoding_and_owns_its_page() {
@@ -108,12 +109,7 @@ fn native_scene_preserves_nested_content_transform_clip_and_stroke() {
 fn native_frame_owns_text_after_layout_scene_and_context_owners_drop() {
     let context = crate::context::Context::new(vec![], vec![], vec![], "", 0).unwrap();
     let (layout, _) = context
-        .layout(
-            "Owned café $x^2$",
-            "ownership.typ",
-            &TypstLayoutOptions::default(),
-            0,
-        )
+        .layout("Owned café $x^2$", "ownership.typ", Options::default(), 0)
         .unwrap();
     let layout = Arc::new(layout);
     let weak_layout = Arc::downgrade(&layout);

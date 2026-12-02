@@ -193,3 +193,19 @@ test "typ.module names the type in declaration and field annotations" {
         try std.testing.expectError(error.LanguageError, broken.parse());
     }
 }
+
+test "typ.metrics is an expression without a Typst block" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    const input = "m:=typ.metrics\nx:=typ.metrics.x_height\ntyp.show theme.style";
+    var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
+    const script = try parser.parse();
+    try std.testing.expect(script.statements[0].value.assignment.value.value == .typst_metrics);
+    const member = script.statements[1].value.assignment.value.value.member;
+    try std.testing.expect(member.object.value == .typst_metrics);
+    try std.testing.expectEqualStrings("x_height", member.name);
+    // The header scan reads past it to the declaration.
+    const headers = try scanHeaders(arena.allocator(), input, .{}, &diagnostic);
+    try std.testing.expectEqual(@as(usize, 1), headers.typst_declarations.len);
+}

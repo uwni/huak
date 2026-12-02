@@ -41,6 +41,7 @@ const binary = solver.binary;
 const typeset = typesetting.typeset;
 const typesetBatch = typesetting.typesetBatch;
 const makeTypstModule = typesetting.makeTypstModule;
+const typstMetrics = typesetting.typstMetrics;
 const checkedIndex = conversions.checkedIndex;
 pub const SceneOwner = @import("runtime/objects.zig").Owner;
 pub const Format = renderer.Format;
@@ -125,6 +126,8 @@ expressions: std.ArrayList(Expr) = .empty,
 solutions: std.ArrayList(Solved) = .empty,
 texts: std.ArrayList(Text) = .empty,
 anchors: std.ArrayList(Anchor) = .empty,
+/// The values typ.metrics made, in points.
+font_metrics: std.ArrayList(typst.TextMetrics) = .empty,
 /// Individually allocated: an evaluated module refers to the modules it was
 /// made with, so their addresses stay fixed as the list grows.
 typst_modules: std.ArrayList(*TypstModule) = .empty,
@@ -203,7 +206,7 @@ pub fn deinit(self: *Runtime) void {
     self.* = undefined;
 }
 
-const host_vtable: Machine.Host.VTable = .{ .callBuiltin = call, .field = field, .binary = binary, .typst = typeset, .typstBatch = typesetBatch, .typstModule = makeTypstModule, .errorMessage = diagnostic };
+const host_vtable: Machine.Host.VTable = .{ .callBuiltin = call, .field = field, .binary = binary, .typst = typeset, .typstBatch = typesetBatch, .typstModule = makeTypstModule, .typstMetrics = typstMetrics, .errorMessage = diagnostic };
 const single_host_vtable = blk: {
     var table = host_vtable;
     table.typstBatch = null;

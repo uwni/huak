@@ -126,18 +126,7 @@ pub fn typesetBatch(ctx: ?*anyopaque, _: std.mem.Allocator, sources: []const Mac
     defer temporary.deinit();
     const scratch = temporary.allocator();
     const requests = try scratch.alloc(typst.LayoutRequest, sources.len);
-    for (sources, requests) |input, *request| {
-        const modules = try requestModules(self, scratch, input.bindings, input.shows);
-        // The compiler stored the content-block delimiters with this
-        // constant, so code evaluation borrows the program's bytes.
-        request.* = .{
-            .source = input.source,
-            .syntax = .code,
-            .bindings = try huakBindings(self, scratch, input.bindings, modules, input.whole),
-            .modules = try moduleHandles(self, scratch, modules),
-            .show_values = try typst_bindings.encodeShows(scratch, input.shows, modules),
-        };
-    }
+    for (sources, requests) |input, *request| request.* = try layoutRequest(self, scratch, input);
     const metrics = try scratch.alloc(typst.Metrics, sources.len);
     var native_diagnostic: typst.Diagnostic = .{};
     defer native_diagnostic.deinit();
@@ -149,6 +138,40 @@ pub fn typesetBatch(ctx: ?*anyopaque, _: std.mem.Allocator, sources: []const Mac
         detail.message = self.native_message;
         return err;
     }
+}
+
+/// The native request for typ content: its code, the Huak values the code
+/// reads as the `huak` module, and the shows applied around it.
+fn layoutRequest(self: *Runtime, scratch: std.mem.Allocator, input: Machine.TypstRequest) !typst.LayoutRequest {
+    const modules = try requestModules(self, scratch, input.bindings, input.shows);
+    // The compiler stored the content-block delimiters with this
+    // constant, so code evaluation borrows the program's bytes.
+    return .{
+        .source = input.source,
+        .syntax = .code,
+        .bindings = try huakBindings(self, scratch, input.bindings, modules, input.whole),
+        .modules = try moduleHandles(self, scratch, modules),
+        .show_values = try typst_bindings.encodeShows(scratch, input.shows, modules),
+    };
+}
+
+/// The font metrics of the text style that typ content starts in under
+/// `shows`: those of the request typ content would make there.
+pub fn typstMetrics(ctx: ?*anyopaque, _: std.mem.Allocator, shows: []const Machine.TypstShow) !Value {
+    const self = from(ctx);
+    if (self.outputs_taken) return error.InvalidState;
+    self.native_message = "";
+    var temporary: std.heap.ArenaAllocator = .init(self.gpa);
+    defer temporary.deinit();
+    const request = try layoutRequest(self, temporary.allocator(), .{ .source = "", .shows = shows });
+    try self.font_metrics.ensureUnusedCapacity(self.gpa, 1);
+    const engine = try engineRef(self);
+    const metrics = engine.textMetrics(request) catch |err| {
+        captureNative(self);
+        return err;
+    };
+    self.font_metrics.appendAssumeCapacity(metrics);
+    return handle(.font_metrics, self.font_metrics.items.len - 1);
 }
 
 /// Snapshots the data and lets Typst evaluate the module once, so syntax and

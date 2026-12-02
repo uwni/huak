@@ -16,6 +16,7 @@ const Host = @This();
 const TypstRequest = Machine.TypstRequest;
 const TypstBatchDiagnostic = Machine.TypstBatchDiagnostic;
 const TypstModule = Machine.TypstModule;
+const TypstShow = Machine.TypstShow;
 const Error = Machine.Error;
 
 ptr: ?*anyopaque = null,
@@ -42,6 +43,9 @@ pub inline fn typesetBatch(self: Host, allocator: std.mem.Allocator, requests: [
 pub inline fn typstModule(self: Host, allocator: std.mem.Allocator, module: TypstModule) anyerror!Value {
     return self.vtable.typstModule.?(self.ptr, allocator, module);
 }
+pub inline fn typstMetrics(self: Host, allocator: std.mem.Allocator, shows: []const TypstShow) anyerror!Value {
+    return self.vtable.typstMetrics.?(self.ptr, allocator, shows);
+}
 pub fn errorMessage(self: Host) []const u8 {
     return if (self.vtable.errorMessage) |message| message(self.ptr) else "";
 }
@@ -59,6 +63,10 @@ pub const VTable = struct {
     /// Makes a typ.module from the content of a Typst file, snapshotting
     /// the bindings its code reads. Inputs are borrowed.
     typstModule: ?*const fn (?*anyopaque, std.mem.Allocator, TypstModule) anyerror!Value = null,
+    /// The font metrics of the text style that typ content starts in when
+    /// these shows are applied around it, outermost first. Inputs are
+    /// borrowed.
+    typstMetrics: ?*const fn (?*anyopaque, std.mem.Allocator, []const TypstShow) anyerror!Value = null,
     errorMessage: ?*const fn (?*anyopaque) []const u8 = null,
 };
 

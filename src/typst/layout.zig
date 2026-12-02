@@ -135,6 +135,88 @@ fn unsupported(library: *api.Library, requests: []const api.LayoutRequest) api.E
     return null;
 }
 
+/// The native layout options of `request`. `templates` and `modules` hold one
+/// record per template and module of the request; the options borrow them,
+/// the request's views and its modules' handles.
+fn nativeOptions(library: *api.Library, request: api.LayoutRequest, templates: []c.TypstTemplate, modules: []?*const c.TypstModule) api.Error!c.TypstLayoutOptions {
+    const region = request.region orelse api.Region{};
+    var config = std.mem.zeroes(c.TypstLayoutOptions);
+    config.struct_size = @sizeOf(c.TypstLayoutOptions);
+    config.flags = (if (region.expand_x) @as(u32, c.TYPST_EXPAND_X) else 0) |
+        (if (region.expand_y) @as(u32, c.TYPST_EXPAND_Y) else 0) |
+        (if (std.math.isFinite(region.width)) @as(u32, c.TYPST_BOUND_X) else 0) |
+        (if (std.math.isFinite(region.height)) @as(u32, c.TYPST_BOUND_Y) else 0);
+    config.width_pt = if (region.width == std.math.inf(f64)) 0 else region.width;
+    config.height_pt = if (region.height == std.math.inf(f64)) 0 else region.height;
+    config.syntax = switch (request.syntax) {
+        .markup => c.TYPST_SYNTAX_MARKUP,
+        .code => c.TYPST_SYNTAX_CODE,
+        .math => c.TYPST_SYNTAX_MATH,
+    };
+    config.setup_code = binding.str(request.preamble);
+    config.setup_source_name = binding.str("preamble");
+    config.bindings = request.bindings.ptr;
+    config.binding_count = request.bindings.len;
+    for (templates, request.templates) |*record, template| record.* = .{
+        .code = binding.str(template.code),
+        .source_name = binding.str(template.name),
+        .setup_code = binding.str(template.setup),
+        .setup_source_name = binding.str(template.setup_name),
+        .bindings = template.bindings.ptr,
+        .binding_count = template.bindings.len,
+    };
+    config.templates = templates.ptr;
+    config.template_count = templates.len;
+    config.shows = request.shows.ptr;
+    config.show_count = request.shows.len;
+    for (modules, request.modules) |*handle, module| handle.* = try module.native(library);
+    config.module_handles = modules.ptr;
+    config.module_handle_count = modules.len;
+    config.show_values = request.show_values.ptr;
+    config.show_value_count = request.show_values.len;
+    return config;
+}
+
+/// The metrics of the font that content laid out with `request`'s options
+/// starts in: its preamble, templates and show rules set the text style, and
+/// libtypst reads the style's font. The request's source is what such
+/// content would be; it is not laid out.
+pub fn textMetrics(engine: *api.Engine, request: api.LayoutRequest) api.Error!api.TextMetrics {
+    const library = engine.library;
+    library.clearError();
+    const context = engine.handle orelse return error.InvalidState;
+    if (engine.poisoned.load(.acquire)) return error.InvalidState;
+    defer @import("Engine.zig").evict(library);
+    const message: ?[]const u8 = try unsupported(library, &.{request}) orelse if (!try library.supports(c.TYPST_CAP_TEXT_METRICS)) "libtypst does not report text metrics" else null;
+    if (message) |text| {
+        try library.setError(text);
+        return error.Unsupported;
+    }
+    const templates = try a.alloc(c.TypstTemplate, request.templates.len);
+    defer a.free(templates);
+    const modules = try a.alloc(?*const c.TypstModule, request.modules.len);
+    defer a.free(modules);
+    const options = try nativeOptions(library, request, templates, modules);
+    var metrics: c.TypstTextMetrics = undefined;
+    var report: ?*c.TypstDiagnostics = null;
+    defer library.functions.diagnostics_release(report);
+    const status = library.functions.context_text_metrics(context, &options, &metrics, &report);
+    if (status == c.TYPST_PANIC) engine.poisoned.store(true, .release);
+    binding.status(status) catch |err| {
+        const text = try describe(library, report, request);
+        if (text.len == 0) {
+            a.free(text);
+            try library.setError(@errorName(err));
+        } else library.setErrorOwned(text);
+        return err;
+    };
+    const result: api.TextMetrics = .{ .size = metrics.size_pt, .x_height = metrics.x_height_pt, .cap_height = metrics.cap_height_pt, .ascender = metrics.ascender_pt, .descender = metrics.descender_pt };
+    inline for (@typeInfo(api.TextMetrics).@"struct".field_names) |name| {
+        if (!std.math.isFinite(@field(result, name))) return error.InvalidResult;
+    }
+    return result;
+}
+
 pub fn layoutContent(engine: *api.Engine, requests: []const api.LayoutRequest, metrics: []api.Metrics, detail: ?*api.Diagnostic) api.Error!Layout {
     const library = engine.library;
     library.clearError();
@@ -189,45 +271,11 @@ pub fn layoutBatch(engine: *api.Engine, requests: []const api.LayoutRequest) api
     const native = fields.items(.native);
     const results = fields.items(.results);
     for (requests, native, options) |request, *input, *config| {
-        const region = request.region orelse api.Region{};
-        config.* = std.mem.zeroes(c.TypstLayoutOptions);
-        config.struct_size = @sizeOf(c.TypstLayoutOptions);
-        config.flags = (if (region.expand_x) @as(u32, c.TYPST_EXPAND_X) else 0) |
-            (if (region.expand_y) @as(u32, c.TYPST_EXPAND_Y) else 0) |
-            (if (std.math.isFinite(region.width)) @as(u32, c.TYPST_BOUND_X) else 0) |
-            (if (std.math.isFinite(region.height)) @as(u32, c.TYPST_BOUND_Y) else 0);
-        config.width_pt = if (region.width == std.math.inf(f64)) 0 else region.width;
-        config.height_pt = if (region.height == std.math.inf(f64)) 0 else region.height;
-        config.syntax = switch (request.syntax) {
-            .markup => c.TYPST_SYNTAX_MARKUP,
-            .code => c.TYPST_SYNTAX_CODE,
-            .math => c.TYPST_SYNTAX_MATH,
-        };
-        config.setup_code = binding.str(request.preamble);
-        config.setup_source_name = binding.str("preamble");
-        config.bindings = request.bindings.ptr;
-        config.binding_count = request.bindings.len;
-        const own = templates[next_template..][0..request.templates.len];
-        next_template += own.len;
-        for (own, request.templates) |*record, template| record.* = .{
-            .code = binding.str(template.code),
-            .source_name = binding.str(template.name),
-            .setup_code = binding.str(template.setup),
-            .setup_source_name = binding.str(template.setup_name),
-            .bindings = template.bindings.ptr,
-            .binding_count = template.bindings.len,
-        };
-        config.templates = own.ptr;
-        config.template_count = own.len;
-        config.shows = request.shows.ptr;
-        config.show_count = request.shows.len;
+        const own_templates = templates[next_template..][0..request.templates.len];
+        next_template += own_templates.len;
         const own_modules = modules[next_module..][0..request.modules.len];
         next_module += own_modules.len;
-        for (own_modules, request.modules) |*handle, module| handle.* = try module.native(library);
-        config.module_handles = own_modules.ptr;
-        config.module_handle_count = own_modules.len;
-        config.show_values = request.show_values.ptr;
-        config.show_value_count = request.show_values.len;
+        config.* = try nativeOptions(library, request, own_templates, own_modules);
         input.* = .{ .source = binding.str(request.source), .source_name = binding.str("source"), .options = config };
     }
     @memset(results, std.mem.zeroes(c.TypstLayoutResult));

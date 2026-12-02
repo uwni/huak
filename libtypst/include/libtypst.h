@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define TYPST_ABI_VERSION 65548
+#define TYPST_ABI_VERSION 65549
 
 #define TYPST_CAP_PDF 1
 
@@ -86,6 +86,11 @@
  * `typst_scene_from_pixels`.
  */
 #define TYPST_CAP_RASTER_IMAGE 65536
+
+/**
+ * `typst_context_text_metrics`.
+ */
+#define TYPST_CAP_TEXT_METRICS 131072
 
 /**
  * Row-major packed 8-bit RGB pixels, three bytes per pixel, top-to-bottom.
@@ -484,6 +489,21 @@ typedef struct TypstLayoutRequest {
   struct TypstStr source_name;
   const struct TypstLayoutOptions *options;
 } TypstLayoutRequest;
+
+/**
+ * The metrics of the font that content starts in: the first font of the
+ * active text style that the font book has, as Typst chooses one for text
+ * without glyphs, at the style's size. Values are in points, as Typst reads
+ * them from the font: the x-height and cap height are the ascender when the
+ * font gives none, and the descender is negative below the baseline.
+ */
+typedef struct TypstTextMetrics {
+  double size_pt;
+  double x_height_pt;
+  double cap_height_pt;
+  double ascender_pt;
+  double descender_pt;
+} TypstTextMetrics;
 
 /**
  * Each completed batch request owns its layout (on success) and optional
@@ -931,6 +951,29 @@ TypstStatus typst_context_layout(const struct TypstContext *context,
                                  const struct TypstLayoutRequest *input,
                                  struct TypstLayout **out,
                                  struct TypstDiagnostics **diagnostics);
+
+/**
+ * Reads the metrics of the font that content laid out with `options` starts
+ * in, at the size of the text style in effect there: what Typst's `context`
+ * would find there after the options' setup code and show rules. Typst
+ * resolves that style only while it lays content out, so a `context` element
+ * is laid out in place of the content; the frame is discarded and nothing in
+ * it is measured. The font is the first family of the style that the font
+ * book has, as Typst chooses one for text without glyphs, and the values are
+ * its own metrics. The options' syntax is checked but unused. A compile
+ * failure is reported when the show rules lay out none of the content or no
+ * family of the style is available. Available since ABI 1.13 with
+ * TYPST_CAP_TEXT_METRICS.
+ *
+ * # Safety
+ * `context` must be live, `options` null or a valid options prefix whose
+ * nested views follow the module contract, and `out` must point to one
+ * aligned writable `TypstTextMetrics`, disjoint from the inputs.
+ */
+TypstStatus typst_context_text_metrics(const struct TypstContext *context,
+                                       const struct TypstLayoutOptions *options,
+                                       struct TypstTextMetrics *out,
+                                       struct TypstDiagnostics **diagnostics);
 
 /**
  * Processes independent requests in parallel and publishes results in input

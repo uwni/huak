@@ -171,6 +171,7 @@ fn point(point: Point) -> TypstPoint {
 mod tests {
     use super::*;
     use crate::context::Context;
+    use crate::layout::Options;
 
     fn layout(source: &str, syntax: u32) -> crate::layout::Layout {
         let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
@@ -178,7 +179,10 @@ mod tests {
             syntax,
             ..Default::default()
         };
-        context.layout(source, "labels.typ", &options, 0).unwrap().0
+        context
+            .layout(source, "labels.typ", Options::region(&options), 0)
+            .unwrap()
+            .0
     }
 
     fn name(element: &TypstLabeledElement) -> &str {

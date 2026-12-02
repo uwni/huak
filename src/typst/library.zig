@@ -20,6 +20,7 @@ pub const MemberUse = host_types.MemberUse;
 pub const MemberUses = host_types.MemberUses;
 pub const SourceOrigin = host_types.SourceOrigin;
 pub const Metrics = host_types.Metrics;
+pub const TextMetrics = host_types.TextMetrics;
 pub const Engine = @import("Engine.zig");
 pub const Layout = @import("layout.zig").Layout;
 pub const BatchResult = @import("layout.zig").BatchResult;

@@ -109,9 +109,13 @@ darker joins. A custom mark is any arrows mark, given as `draw`:
 
 The shaft ends where arrows' one rule puts it, inside the mark's ink, and runs
 on unbroken under a mark partway along the edge. With `extrude` each strand is
-one of arrows' parallel strands and ends inside the head where it meets it. A
-mark that keeps its shape cannot end strands beside the route, so on an
-extruded edge give such a mark `"bend": true`. Repeated marks such as `->>`
+one of arrows' parallel strands and ends inside the head where it meets it.
+tikz-cd draws a double line with the centres of its two lines 0.45ex apart
+(TikZ's `double equal sign distance`); the gallery's double line does the
+same with `ex := typ.metrics.x_height`, the x-height of the font its labels
+are set in: `"extrude": [-0.225*ex, 0.225*ex]`. A mark that keeps its shape
+cannot end strands beside the route, so on an extruded edge give such a mark
+`"bend": true`. Repeated marks such as `->>`
 and `||` carry the line on through to the front copy, as Fletcher draws them.
 A decoration (wave, zigzag, coil) styles only the shaft between the end
 marks, which stand on the undecorated route. Its default size and its ends

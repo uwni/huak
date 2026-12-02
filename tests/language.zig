@@ -16,6 +16,7 @@ test {
     _ = @import("language/scoped_imports.zig");
     _ = @import("language/transforms.zig");
     _ = @import("language/typst_blocks.zig");
+    _ = @import("language/typst_metrics.zig");
     _ = @import("language/typst_modules.zig");
     _ = @import("language/typst_reads.zig");
     _ = @import("language/typst_show.zig");

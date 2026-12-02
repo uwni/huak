@@ -1,5 +1,6 @@
-//! Laying out requests, alone or in batches, and reading a layout's metrics, bounds and labels.
-use super::request::request;
+//! Laying out requests, alone or in batches, reading a layout's metrics,
+//! bounds and labels, and the text metrics of layout options.
+use super::request::{layout_options, request};
 use super::*;
 
 /// Lays out one request into an independently owned native layout.
@@ -21,27 +22,47 @@ pub unsafe extern "C" fn typst_context_layout(
             output(out)?;
             let context = required(context, "context")?;
             let input = request(&context.inner, required(input, "layout request")?)?;
-            let prepared = crate::layout::Prepared {
-                templates: &input.templates,
-                retained: &input.retained,
-                shows: &input.shows,
-            };
-            let (layout, warnings) = context
+            let (layout, report) = context
                 .inner
-                .layout_with_setup(
-                    input.source,
-                    input.source_name,
-                    &input.options(),
-                    input.setup_code,
-                    input.setup_source_name,
-                    input.bindings,
-                    prepared,
-                    usize::MAX,
-                )
+                .layout(input.source, input.source_name, input.options, usize::MAX)
                 .map_err(|error| error.with_source(input.source_name))?;
             out.write(owned(TypstLayout { inner: layout }));
-            let mut report = input.warnings;
-            report.merge(warnings);
+            Ok(report)
+        })
+    }
+}
+
+/// Reads the metrics of the font that content laid out with `options` starts
+/// in, at the size of the text style in effect there: what Typst's `context`
+/// would find there after the options' setup code and show rules. Typst
+/// resolves that style only while it lays content out, so a `context` element
+/// is laid out in place of the content; the frame is discarded and nothing in
+/// it is measured. The font is the first family of the style that the font
+/// book has, as Typst chooses one for text without glyphs, and the values are
+/// its own metrics. The options' syntax is checked but unused. A compile
+/// failure is reported when the show rules lay out none of the content or no
+/// family of the style is available. Available since ABI 1.13 with
+/// TYPST_CAP_TEXT_METRICS.
+///
+/// # Safety
+/// `context` must be live, `options` null or a valid options prefix whose
+/// nested views follow the module contract, and `out` must point to one
+/// aligned writable `TypstTextMetrics`, disjoint from the inputs.
+#[no_mangle]
+pub unsafe extern "C" fn typst_context_text_metrics(
+    context: *const TypstContext,
+    options: *const TypstLayoutOptions,
+    out: *mut TypstTextMetrics,
+    diagnostics: *mut *mut TypstDiagnostics,
+) -> TypstStatus {
+    unsafe {
+        call(diagnostics, || {
+            check_ptr(out, "text metrics output")?;
+            out.write(TypstTextMetrics::default());
+            let context = required(context, "context")?;
+            let options = layout_options(&context.inner, options, &|error| error)?;
+            let (metrics, report) = context.inner.text_metrics(options)?;
+            out.write(metrics);
             Ok(report)
         })
     }
@@ -85,27 +106,10 @@ pub unsafe extern "C" fn typst_context_layout_many(
                 .map(|(index, input)| {
                     catch_unwind(AssertUnwindSafe(|| {
                         let input = input?;
-                        let prepared = crate::layout::Prepared {
-                            templates: &input.templates,
-                            retained: &input.retained,
-                            shows: &input.shows,
-                        };
-                        let (layout, warnings) = context
+                        context
                             .inner
-                            .layout_with_setup(
-                                input.source,
-                                input.source_name,
-                                &input.options(),
-                                input.setup_code,
-                                input.setup_source_name,
-                                input.bindings,
-                                prepared,
-                                index,
-                            )
-                            .map_err(|error| error.with_source(input.source_name))?;
-                        let mut report = input.warnings;
-                        report.merge(warnings);
-                        Ok((layout, report))
+                            .layout(input.source, input.source_name, input.options, index)
+                            .map_err(|error| error.with_source(input.source_name))
                     }))
                     .unwrap_or_else(|payload| Err(panic_error(payload)))
                 })
@@ -283,6 +287,45 @@ mod tests {
                 typst_layout_release(result.layout);
                 typst_diagnostics_release(result.diagnostics);
             }
+        }
+    }
+
+    #[test]
+    fn text_metrics_read_their_options_and_reject_invalid_ones() {
+        unsafe {
+            let mut context = ptr::null_mut();
+            assert_eq!(
+                typst_context_create(ptr::null(), &mut context, ptr::null_mut()),
+                TYPST_OK
+            );
+            let mut metrics = TypstTextMetrics::default();
+            let status =
+                typst_context_text_metrics(context, ptr::null(), &mut metrics, ptr::null_mut());
+            assert_eq!(status, TYPST_OK);
+            assert_eq!(metrics.size_pt, 11.0);
+            assert!(metrics.x_height_pt > 0.0 && metrics.descender_pt < 0.0);
+            let setup = "set text(size: 7pt)";
+            let options = TypstLayoutOptions {
+                setup_code: TypstStr::view(setup),
+                setup_source_name: TypstStr::view("setup.typ"),
+                ..Default::default()
+            };
+            let status =
+                typst_context_text_metrics(context, &options, &mut metrics, ptr::null_mut());
+            assert_eq!(status, TYPST_OK);
+            assert_eq!(metrics.size_pt, 7.0);
+            let reserved = TypstLayoutOptions {
+                reserved: 1,
+                ..Default::default()
+            };
+            let mut diagnostics = ptr::null_mut();
+            let status =
+                typst_context_text_metrics(context, &reserved, &mut metrics, &mut diagnostics);
+            assert_eq!(status, TYPST_INVALID_ARGUMENT);
+            assert_eq!(metrics, TypstTextMetrics::default());
+            assert!(!diagnostics.is_null());
+            typst_diagnostics_release(diagnostics);
+            typst_context_release(context);
         }
     }
 }

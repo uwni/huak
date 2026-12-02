@@ -189,12 +189,12 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
     }
 }
 
-/// Typst blocks and modules.
+/// Typst blocks, modules and text metrics.
 pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
     switch (op) {
         // Workers read the modules made before their group; a module made
         // in a task stays in the worker, since only the task's picture escapes.
-        .typst, .typst_module => {
+        .typst, .typst_module, .typst_metrics => {
             self.uses_typst = true;
             // A module's name precedes its captured pairs.
             const named = instruction_.op == .typst_module;
@@ -212,7 +212,13 @@ pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, compt
                 }
             }
             state.stack.shrinkRetainingCapacity(state.stack.items.len - operands.len);
-            try self.push(state, Value.ordinary(if (named) .typst_module else .text));
+            const result: Type = switch (op) {
+                .typst => .text,
+                .typst_module => .typst_module,
+                .typst_metrics => .font_metrics,
+                else => comptime unreachable,
+            };
+            try self.push(state, Value.ordinary(result));
         },
         else => comptime unreachable,
     }

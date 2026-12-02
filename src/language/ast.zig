@@ -107,6 +107,9 @@ pub const Expr = struct {
         typst: Typst,
         /// `typ.module[…]`: the content of a Typst file, including the brackets.
         typst_module: Typst,
+        /// `typ.metrics`: the metrics of the font that `typ` content here
+        /// starts in, under the `typ.show` rules in scope.
+        typst_metrics,
         block: []const *Stmt,
         expansion: struct { name: OperatorName, definition: *Stmt, module: u32, args: []const *Expr, argument_names: []const ?[]const u8, body: []const *Stmt, scope: u32 },
     },

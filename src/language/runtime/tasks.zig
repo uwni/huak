@@ -26,6 +26,7 @@ pub const Lengths = struct {
     solutions: usize = 0,
     texts: usize = 0,
     anchors: usize = 0,
+    font_metrics: usize = 0,
     typst_modules: usize = 0,
     layouts: usize = 0,
     frames: usize = 0,

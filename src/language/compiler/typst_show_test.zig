@@ -130,3 +130,24 @@ test "typ.show paths reach typ.module exports through import namespaces" {
         try std.testing.expectEqualStrings(failure.message, detail.?.text());
     }
 }
+
+test "typ.metrics captures the typ.show paths in scope as a typ block does" {
+    const input =
+        \\outer:=typ.module[#let style(b) = b]
+        \\inner:=typ.module[#let style(b) = b]
+        \\typ.show outer.style
+        \\fn measured()->font_metrics
+        \\    typ.show inner.style
+        \\    return typ.metrics
+        \\end
+        \\plain:=typ.metrics
+    ;
+    var program = try typstCompile(std.testing.allocator, input, false);
+    defer program.deinit();
+    try expectTypstRequests(&program, program.functions[0], &.{
+        .{ .op = .typst_module, .names = &.{}, .module = "outer" },
+        .{ .op = .typst_module, .names = &.{}, .module = "inner" },
+        .{ .op = .typst_metrics, .names = &.{".style"}, .globals = &.{"outer"} },
+    });
+    try expectTypstRequests(&program, program.functions[1], &.{.{ .op = .typst_metrics, .names = &.{ ".style", ".style" }, .globals = &.{ "outer", "inner" } }});
+}

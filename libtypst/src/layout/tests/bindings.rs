@@ -2,22 +2,14 @@ use super::*;
 use typst_core::foundations::{Array, IntoValue};
 
 fn bound(context: &Context, source: &str, bindings: Scope, setup: &str, syntax: u32) -> Layout {
-    context
-        .layout_with_setup(
-            source,
-            "source.typ",
-            &TypstLayoutOptions {
-                syntax,
-                ..Default::default()
-            },
-            setup,
-            "setup.typ",
-            bindings,
-            Prepared::default(),
-            0,
-        )
-        .unwrap()
-        .0
+    let options = Options {
+        syntax,
+        setup_code: setup,
+        setup_source_name: "setup.typ",
+        bindings,
+        ..Default::default()
+    };
+    context.layout(source, "source.typ", options, 0).unwrap().0
 }
 
 /// Lays out `body` next to the request's `payload.word` and its binding
@@ -83,10 +75,10 @@ fn request_bindings_share_setup_scope_and_do_not_stale_cache_or_context() {
     assert!(b.frame.width() > a.frame.width());
     assert_eq!(a.metrics().width_pt, again.metrics().width_pt);
     assert!(context
-        .layout("#payload.title", "isolated.typ", &Default::default(), 0)
+        .layout("#payload.title", "isolated.typ", Options::default(), 0)
         .is_err());
     assert!(context
-        .layout("#std.payload", "standard.typ", &Default::default(), 0)
+        .layout("#std.payload", "standard.typ", Options::default(), 0)
         .is_err());
 }
 
@@ -111,17 +103,12 @@ fn request_bindings_stay_local_to_all_syntax_modes_and_imports() {
     ] {
         assert!(glyph_count(&bound(&context, source, scope.clone(), "", syntax).frame) > 0);
     }
+    let options = Options {
+        bindings: scope,
+        ..Default::default()
+    };
     let error = context
-        .layout_with_setup(
-            "#include \"child.typ\"",
-            "source.typ",
-            &Default::default(),
-            "",
-            "setup.typ",
-            scope,
-            Prepared::default(),
-            9,
-        )
+        .layout("#include \"child.typ\"", "source.typ", options, 9)
         .err()
         .unwrap();
     assert_eq!(error.status, TYPST_COMPILE_FAILED);
@@ -140,17 +127,14 @@ fn binding_errors_keep_native_setup_and_body_source_ranges() {
         ("", "#payload.missing", "source.typ"),
         ("let label = payload.missing", "#label", "setup.typ"),
     ] {
+        let options = Options {
+            setup_code: setup,
+            setup_source_name: "setup.typ",
+            bindings: data(&[("title", "available".into_value())]),
+            ..Default::default()
+        };
         let error = context
-            .layout_with_setup(
-                body,
-                "source.typ",
-                &Default::default(),
-                setup,
-                "setup.typ",
-                data(&[("title", "available".into_value())]),
-                Prepared::default(),
-                13,
-            )
+            .layout(body, "source.typ", options, 13)
             .err()
             .expect("missing field must produce a native error");
         assert_eq!(error.status, TYPST_COMPILE_FAILED);

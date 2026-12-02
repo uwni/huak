@@ -87,6 +87,11 @@ pub fn layoutContent(self: *Engine, requests: []const api.LayoutRequest, metrics
 pub fn layoutBatch(self: *Engine, requests: []const api.LayoutRequest) api.Error!api.BatchResult {
     return @import("layout.zig").layoutBatch(self, requests);
 }
+/// The metrics of the font that content laid out with `request`'s options
+/// starts in; the request's source is not laid out.
+pub fn textMetrics(self: *Engine, request: api.LayoutRequest) api.Error!api.TextMetrics {
+    return @import("layout.zig").textMetrics(self, request);
+}
 /// Evaluates Typst code once into a module that later requests use.
 pub fn evalModule(self: *Engine, source: api.ModuleSource) api.Error!api.Module {
     return api.Module.init(self, source);

@@ -15,7 +15,7 @@ pub const TYPST_COMPILE_FAILED: TypstStatus = 3;
 pub const TYPST_UNSUPPORTED: TypstStatus = 4;
 pub const TYPST_PANIC: TypstStatus = 5;
 pub const TYPST_OUT_OF_RANGE: TypstStatus = 6;
-pub const TYPST_ABI_VERSION: u32 = 0x0001_000C;
+pub const TYPST_ABI_VERSION: u32 = 0x0001_000D;
 pub const TYPST_CAP_PDF: u64 = 1;
 pub const TYPST_CAP_BATCH_LAYOUT: u64 = 2;
 pub const TYPST_CAP_NATIVE_SCENE: u64 = 4;
@@ -49,6 +49,8 @@ pub const TYPST_CAP_GRADIENT_STOPS: u64 = 16384;
 pub const TYPST_CAP_PDF_PAGE_OPACITY: u64 = 32768;
 /// `typst_scene_from_pixels`.
 pub const TYPST_CAP_RASTER_IMAGE: u64 = 65536;
+/// `typst_context_text_metrics`.
+pub const TYPST_CAP_TEXT_METRICS: u64 = 131072;
 /// Row-major packed 8-bit RGB pixels, three bytes per pixel, top-to-bottom.
 pub const TYPST_PIXEL_RGB8: u32 = 0;
 /// Row-major packed 8-bit straight-alpha RGBA pixels, four bytes per pixel, top-to-bottom.
@@ -173,6 +175,20 @@ pub struct TypstMetrics {
     pub width_pt: f64,
     pub height_pt: f64,
     pub baseline_pt: f64,
+}
+/// The metrics of the font that content starts in: the first font of the
+/// active text style that the font book has, as Typst chooses one for text
+/// without glyphs, at the style's size. Values are in points, as Typst reads
+/// them from the font: the x-height and cap height are the ascender when the
+/// font gives none, and the descender is negative below the baseline.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TypstTextMetrics {
+    pub size_pt: f64,
+    pub x_height_pt: f64,
+    pub cap_height_pt: f64,
+    pub ascender_pt: f64,
+    pub descender_pt: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

@@ -64,7 +64,7 @@ const ExpectedRequest = struct {
 /// Checks the Typst requests of `function` in code order.
 pub fn expectTypstRequests(program: *const bc.Program, function: bc.Function, expected: []const ExpectedRequest) !void {
     var index: usize = 0;
-    for (function.code, 0..) |instruction, position| if (instruction.op == .typst or instruction.op == .typst_module) {
+    for (function.code, 0..) |instruction, position| if (instruction.op == .typst or instruction.op == .typst_module or instruction.op == .typst_metrics) {
         try std.testing.expect(index < expected.len);
         const want = expected[index];
         try std.testing.expectEqual(want.op, instruction.op);

@@ -44,6 +44,8 @@ pub const Type = enum(u32) {
     /// Builtin argument constraint: what paints a fill or a stroke, a color
     /// or a gradient.
     paint,
+    /// The metrics of the font that typ content starts in, from typ.metrics.
+    font_metrics,
     _,
 
     pub const record_base: u32 = 0x10000;
@@ -104,6 +106,11 @@ pub const Type = enum(u32) {
             .{ .owner = .anchor, .name = "min", .kind = .vec2 },
             .{ .owner = .anchor, .name = "max", .kind = .vec2 },
             .{ .owner = .anchor, .name = "center", .kind = .vec2 },
+            .{ .owner = .font_metrics, .name = "size", .kind = .length },
+            .{ .owner = .font_metrics, .name = "x_height", .kind = .length },
+            .{ .owner = .font_metrics, .name = "cap_height", .kind = .length },
+            .{ .owner = .font_metrics, .name = "ascender", .kind = .length },
+            .{ .owner = .font_metrics, .name = "descender", .kind = .length },
             .{ .owner = .picture, .name = "width", .kind = .length },
             .{ .owner = .picture, .name = "height", .kind = .length },
             .{ .owner = .object, .name = "kind", .kind = .string },

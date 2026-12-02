@@ -40,6 +40,9 @@ pub const TypstBatchProbe = struct {
     whole: [256]bool = @splat(false),
     modules: [16]TypstModule = undefined,
     module_count: usize = 0,
+    /// The shows each typ.metrics query captured, in order.
+    metric_shows: [16][]const TypstShow = undefined,
+    metric_count: usize = 0,
     seen_count: usize = 0,
     fields: usize = 0,
     effects: usize = 0,
@@ -99,6 +102,13 @@ pub const TypstBatchProbe = struct {
         return .{ .handle = .{ .kind = .typst_module, .index = self.module_count - 1 } };
     }
 
+    fn metrics(context: ?*anyopaque, allocator: std.mem.Allocator, shows: []const TypstShow) !Value {
+        const self = from(context);
+        self.metric_shows[self.metric_count] = try allocator.dupe(TypstShow, shows);
+        self.metric_count += 1;
+        return .{ .handle = .{ .kind = .font_metrics, .index = self.metric_count - 1 } };
+    }
+
     pub fn field(context: ?*anyopaque, _: std.mem.Allocator, text: Value, _: []const u8) !Value {
         from(context).fields += 1;
         return .{ .quantity = units.fromPoints(@floatFromInt(text.handle.index + 1)) };
@@ -109,7 +119,7 @@ pub const TypstBatchProbe = struct {
         return .unit;
     }
 
-    const host_vtable: Host.VTable = .{ .typst = one, .typstBatch = batch, .typstModule = makeModule, .field = field, .callBuiltin = effect, .errorMessage = message };
+    const host_vtable: Host.VTable = .{ .typst = one, .typstBatch = batch, .typstModule = makeModule, .typstMetrics = metrics, .field = field, .callBuiltin = effect, .errorMessage = message };
     const single_host_vtable = blk: {
         var table = host_vtable;
         table.typstBatch = null;

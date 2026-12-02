@@ -52,6 +52,11 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
         else
             return error.UnknownField;
         return .{ .vec2 = types.Vec2.fromPoint(point_) };
+    } else if (object.valueType() == .font_metrics) {
+        const metrics = self.font_metrics.items[try checkedIndex(object, .font_metrics, self.font_metrics.items.len)];
+        inline for (@typeInfo(@TypeOf(metrics)).@"struct".field_names) |metric|
+            if (std.mem.eql(u8, name, metric)) return lengthResult(@field(metrics, metric));
+        return error.UnknownField;
     } else if (object.valueType() == .solution) {
         const solved = self.solutions.items[try checkedIndex(object, .solution, self.solutions.items.len)].solution;
         if (std.mem.eql(u8, name, "status")) return .{ .string = @tagName(solved.status) };

@@ -72,9 +72,13 @@ pub const Op = enum {
     /// value) pairs -> a typ.module of that name snapshotting the data; b is
     /// a TypstCaptures. The span covers exactly the code in its module source.
     typst_module,
+    /// `.member.path` pairs, as typst takes its shows -> the font metrics of
+    /// the text style typ content starts in under those shows; b is a
+    /// TypstCaptures.
+    typst_metrics,
     halt,
 };
-/// Operand b of typst and typst_module.
+/// Operand b of typst, typst_module and typst_metrics.
 pub const TypstCaptures = packed struct(u32) {
     /// (name, value) pairs on the stack.
     pairs: u31 = 0,
@@ -103,7 +107,7 @@ pub const Instruction = struct {
         return switch (self.op) {
             .constant, .load_global, .load_local => .{ .consumed = 0, .produced = 1 },
             // Each captured name is followed by its current value on the stack.
-            .typst => .{ .consumed = @as(usize, self.typstCaptures().pairs) * 2, .produced = 1 },
+            .typst, .typst_metrics => .{ .consumed = @as(usize, self.typstCaptures().pairs) * 2, .produced = 1 },
             .typst_module => .{ .consumed = @as(usize, self.typstCaptures().pairs) * 2 + 1, .produced = 1 },
             .store_global, .store_local, .pop, .jump_if_false, .return_value => .{ .consumed = 1, .produced = 0 },
             .list_append => .{ .consumed = 2, .produced = 0 },

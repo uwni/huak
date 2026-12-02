@@ -19,7 +19,9 @@ fn markup_code_math_and_native_styles_produce_real_frames() {
             syntax,
             ..Default::default()
         };
-        let (layout, _) = context.layout(source, "content.typ", &options, 0).unwrap();
+        let (layout, _) = context
+            .layout(source, "content.typ", Options::region(&options), 0)
+            .unwrap();
         assert!(glyph_count(&layout.frame) > 0);
         let metrics = layout.metrics();
         assert!(metrics.width_pt.is_finite() && metrics.width_pt > 0.0);
@@ -40,8 +42,12 @@ fn region_wrapping_and_expansion_use_native_layout() {
         width_pt: 240.0,
         ..Default::default()
     };
-    let (narrow, _) = context.layout(source, "paragraph.typ", &narrow, 0).unwrap();
-    let (wide, _) = context.layout(source, "paragraph.typ", &wide, 0).unwrap();
+    let (narrow, _) = context
+        .layout(source, "paragraph.typ", Options::region(&narrow), 0)
+        .unwrap();
+    let (wide, _) = context
+        .layout(source, "paragraph.typ", Options::region(&wide), 0)
+        .unwrap();
     assert!(narrow.frame.height() > wide.frame.height());
     let expanded = TypstLayoutOptions {
         flags: TYPST_EXPAND_X | TYPST_EXPAND_Y,
@@ -49,17 +55,19 @@ fn region_wrapping_and_expansion_use_native_layout() {
         height_pt: 120.0,
         ..Default::default()
     };
-    let (expanded, _) = context.layout("Text", "", &expanded, 0).unwrap();
+    let (expanded, _) = context
+        .layout("Text", "", Options::region(&expanded), 0)
+        .unwrap();
     assert_eq!(expanded.frame.width().to_pt(), 240.0);
     assert_eq!(expanded.frame.height().to_pt(), 120.0);
     assert!(context
         .layout(
             "Text",
             "",
-            &TypstLayoutOptions {
+            Options::region(&TypstLayoutOptions {
                 flags: TYPST_EXPAND_X,
                 ..Default::default()
-            },
+            }),
             0
         )
         .is_err());
@@ -77,7 +85,7 @@ fn independent_concurrent_requests_share_resources_and_outputs_outlive_context()
                         .layout(
                             &format!("Concurrent {index} $ x^2 $"),
                             "parallel.typ",
-                            &Default::default(),
+                            Options::default(),
                             index,
                         )
                         .unwrap()
@@ -115,7 +123,12 @@ fn failed_layouts_keep_request_diagnostics_and_do_not_poison_resources() {
             ..Default::default()
         };
         let failure = context
-            .layout("#unknown_name(", "broken.typ", &options, 17)
+            .layout(
+                "#unknown_name(",
+                "broken.typ",
+                Options::region(&options),
+                17,
+            )
             .err()
             .expect("invalid source must fail in each syntax mode");
         assert_eq!(failure.status, TYPST_COMPILE_FAILED);
@@ -132,7 +145,7 @@ fn failed_layouts_keep_request_diagnostics_and_do_not_poison_resources() {
             .any(|entry| { entry.source_name.ends_with("broken.typ") && entry.range.is_some() }));
     }
     let (valid, _) = context
-        .layout("Valid", "valid.typ", &Default::default(), 0)
+        .layout("Valid", "valid.typ", Options::default(), 0)
         .unwrap();
     assert!(glyph_count(&valid.frame) > 0);
 }
@@ -145,7 +158,7 @@ fn standalone_layout_rejects_queries_that_require_document_convergence() {
         "#context query(heading).len()",
     ] {
         let error = context
-            .layout(source, "query.typ", &Default::default(), 4)
+            .layout(source, "query.typ", Options::default(), 4)
             .err()
             .expect("document state is unavailable in a standalone layout");
         assert_eq!(error.status, TYPST_COMPILE_FAILED);

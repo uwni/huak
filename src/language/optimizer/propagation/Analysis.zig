@@ -163,7 +163,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
                 try self.push(.{});
             }
         },
-        .call, .call_value, .call_builtin, .typst, .typst_module, .import_module => {
+        .call, .call_value, .call_builtin, .typst, .typst_module, .typst_metrics, .import_module => {
             self.forgetBindings();
             try self.unknownResult(instruction, .{});
         },

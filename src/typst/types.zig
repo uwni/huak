@@ -89,3 +89,7 @@ pub const Template = struct {
 /// A file name and the 0-based line and byte column where some text begins.
 pub const SourceOrigin = struct { name: []const u8, line: usize, column: usize };
 pub const Metrics = struct { width: f64, height: f64, baseline: f64 };
+/// The metrics of the font that typ content starts in, in points: its text
+/// size, then the font's x-height, cap height, ascender and descender at that
+/// size, as libtypst reads them. The descender is negative below the baseline.
+pub const TextMetrics = struct { size: f64, x_height: f64, cap_height: f64, ascender: f64, descender: f64 };

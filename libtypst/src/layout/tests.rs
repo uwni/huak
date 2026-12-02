@@ -5,6 +5,7 @@ use typst_core::layout::FrameItem;
 mod bindings;
 mod frames;
 mod templates;
+mod text_metrics;
 
 fn glyph_count(frame: &Frame) -> usize {
     frame

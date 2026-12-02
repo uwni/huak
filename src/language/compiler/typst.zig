@@ -36,6 +36,15 @@ pub fn compileTypstBlock(self: *Compiler, context: *Context, block: ast.Typst, s
     return .text;
 }
 
+/// `typ.metrics`: the shows in scope, as a `typ[…]` here captures them.
+pub fn compileTypstMetrics(self: *Compiler, context: *Context, span: Span) anyerror!Type {
+    var count: u32 = 0;
+    try compileTypstShows(self, context, span, &count);
+    const captures: bc.TypstCaptures = .{ .pairs = @intCast(count) };
+    _ = try context.emit(.typst_metrics, 0, @bitCast(captures), span);
+    return .font_metrics;
+}
+
 /// The typ.module's Typst name is the name it is assigned to, as a file's
 /// stem names the module it holds, or "module".
 pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, span: Span, name: ?[]const u8) !Type {

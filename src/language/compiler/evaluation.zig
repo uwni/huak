@@ -122,7 +122,7 @@ pub const DefaultReferences = struct {
                     return self.compiler.fail(expression.span, "function default cannot reference parameter '{s}'", .{name});
                 if (namedConstant(name) == null or self.compiler.environment.unit.resolverAt(expression.span.start).readable(0, name) != null) self.dynamic = true;
             },
-            .call, .mixfix_call, .block, .expansion, .typst, .index, .slice => self.dynamic = true,
+            .call, .mixfix_call, .block, .expansion, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
             else => {},
         }
         return true;

@@ -50,7 +50,7 @@ pub fn completion(self: *Session, frontend: *const Frontend, params: Json, id: J
         if (comptime std.mem.startsWith(u8, name, "kw_")) try items.append(arena.allocator(), .{ .label = name[3..], .kind = 14, .detail = "Huak keyword" });
     }
     // Members of the `typ` keyword form keywords of their own.
-    for ([_][]const u8{ "typ.module", "typ.show" }) |form| try items.append(arena.allocator(), .{ .label = form, .kind = 14, .detail = "Huak keyword" });
+    for ([_][]const u8{ "typ.module", "typ.show", "typ.metrics" }) |form| try items.append(arena.allocator(), .{ .label = form, .kind = 14, .detail = "Huak keyword" });
     return self.reply(writer, id, .{ .isIncomplete = false, .items = items.items });
 }
 

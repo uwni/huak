@@ -28,7 +28,11 @@ for i in 0:2 do
     kind:string := ["wave", "zigzag", "coil"][i]
     items += [edge(absolute((0pt, -i*35pt)), absolute((160pt, -i*35pt)), {"decoration": kind, "label": typ[#huak.kind], "bend": 10deg})]
 end
-items += [edge(absolute((0pt, -105pt)), absolute((160pt, -105pt)), {"extrude": [-2pt, 2pt], "label": typ[double], "head": "doublehead"})]
+// A double line as tikz-cd draws one (TikZ's `double equal sign distance`):
+// the centres of its two lines lie 0.45ex apart, in the x-height of the font
+// the labels are set in.
+ex := typ.metrics.x_height
+items += [edge(absolute((0pt, -105pt)), absolute((160pt, -105pt)), {"extrude": [-0.225*ex, 0.225*ex], "label": typ[double], "head": "doublehead"})]
 items += [edge(absolute((0pt, -140pt)), absolute((160pt, -140pt)), {"dash": [4pt, 2pt], "label": typ[dashed]})]
 export decorations := diagram(items)
 

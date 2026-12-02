@@ -3,10 +3,12 @@ use comemo::Track;
 use typst_core::{
     diag::{At, SourceResult},
     engine::{Engine, Sink},
-    foundations::{Content, Context, Module, Scope, Scopes, Value},
+    foundations::{Binding, Content, Context, Module, Scope, Scopes, Value},
     syntax::{ast, FileId, RangeMapper, Source, Span, SyntaxKind, SyntaxMode, SyntaxNode},
 };
 use typst_eval::{Eval, Vm};
+
+use super::Body;
 
 #[comemo::memoize]
 fn prepared(source: &str, id: FileId) -> SourceResult<SyntaxNode> {
@@ -16,56 +18,50 @@ fn prepared(source: &str, id: FileId) -> SourceResult<SyntaxNode> {
     Ok(node)
 }
 
+/// The name a stand-in value is bound to. Identifiers have no spaces, so no
+/// source can write it: the setup can neither bind nor shadow it.
+const STAND_IN: &str = "stand in";
+
 pub(super) fn evaluate<'a>(
     mut engine: Engine<'a>,
     context: &'a Context<'a>,
     setup: &Source,
-    body: &Source,
-    mode: SyntaxMode,
-    bindings: Scope,
+    body: Body<'_>,
+    mut bindings: Scope,
 ) -> SourceResult<(Content, Engine<'a>)> {
     let prefix = prepared(setup.text(), setup.id())?;
-    let mut body_tree = match mode {
-        SyntaxMode::Code => typst_core::syntax::parse_code(body.text()),
-        SyntaxMode::Math => typst_core::syntax::parse_math(body.text()),
-        SyntaxMode::Markup => body.root().clone(),
-    };
-    let mapper =
-        RangeMapper::new(std::iter::once(0..body.text().len())).expect("identity source range");
-    body_tree
-        .synthesize_mapped(body.id(), &mapper)
-        .at(Span::detached())?;
     let mut errors = diagnostics(&prefix, &mut engine.sink);
-    errors.extend(diagnostics(&body_tree, &mut engine.sink));
+    let expression = match body {
+        Body::Source(body, mode) => {
+            let mut body_tree = match mode {
+                SyntaxMode::Code => typst_core::syntax::parse_code(body.text()),
+                SyntaxMode::Math => typst_core::syntax::parse_math(body.text()),
+                SyntaxMode::Markup => body.root().clone(),
+            };
+            let mapper = RangeMapper::new(std::iter::once(0..body.text().len()))
+                .expect("identity source range");
+            body_tree
+                .synthesize_mapped(body.id(), &mapper)
+                .at(Span::detached())?;
+            errors.extend(diagnostics(&body_tree, &mut engine.sink));
+            let mut expression = delimited(mode, body_tree);
+            expression
+                .synthesize_mapped(body.id(), &mapper)
+                .at(Span::detached())?;
+            expression
+        }
+        Body::Value(value) => {
+            bindings.bind(STAND_IN.into(), Binding::detached(value));
+            let name = SyntaxNode::leaf(SyntaxKind::Ident, STAND_IN);
+            let code = SyntaxNode::inner(SyntaxKind::Code, vec![name]);
+            let mut expression = delimited(SyntaxMode::Code, code);
+            expression.synthesize(Span::detached());
+            expression
+        }
+    };
     if !errors.is_empty() {
         return Err(errors.into());
     }
-    let (kind, left, right) = match mode {
-        SyntaxMode::Markup => (
-            SyntaxKind::ContentBlock,
-            SyntaxKind::LeftBracket,
-            SyntaxKind::RightBracket,
-        ),
-        SyntaxMode::Math => (SyntaxKind::Equation, SyntaxKind::Dollar, SyntaxKind::Dollar),
-        SyntaxMode::Code => (
-            SyntaxKind::CodeBlock,
-            SyntaxKind::LeftBrace,
-            SyntaxKind::RightBrace,
-        ),
-    };
-    // Zero-length synthetic delimiters do not shift real byte ranges. Only the
-    // upstream AST evaluates their syntax and lexical/style scope semantics.
-    let mut expression = SyntaxNode::inner(
-        kind,
-        vec![
-            SyntaxNode::leaf(left, ""),
-            body_tree,
-            SyntaxNode::leaf(right, ""),
-        ],
-    );
-    expression
-        .synthesize_mapped(body.id(), &mapper)
-        .at(Span::detached())?;
     let mut children = prefix.children().cloned().collect::<Vec<_>>();
     children.push(expression);
     let tree = SyntaxNode::inner(SyntaxKind::Code, children);
@@ -83,6 +79,33 @@ pub(super) fn evaluate<'a>(
         return Err(vec![flow.forbidden()].into());
     }
     Ok((value.display(), vm.engine))
+}
+
+/// The body as one expression in `mode`'s block. Zero-length synthetic
+/// delimiters do not shift real byte ranges. Only the upstream AST evaluates
+/// their syntax and lexical/style scope semantics.
+fn delimited(mode: SyntaxMode, body: SyntaxNode) -> SyntaxNode {
+    let (kind, left, right) = match mode {
+        SyntaxMode::Markup => (
+            SyntaxKind::ContentBlock,
+            SyntaxKind::LeftBracket,
+            SyntaxKind::RightBracket,
+        ),
+        SyntaxMode::Math => (SyntaxKind::Equation, SyntaxKind::Dollar, SyntaxKind::Dollar),
+        SyntaxMode::Code => (
+            SyntaxKind::CodeBlock,
+            SyntaxKind::LeftBrace,
+            SyntaxKind::RightBrace,
+        ),
+    };
+    SyntaxNode::inner(
+        kind,
+        vec![
+            SyntaxNode::leaf(left, ""),
+            body,
+            SyntaxNode::leaf(right, ""),
+        ],
+    )
 }
 
 /// Evaluates template code in its own scope with its own bindings. Optional
@@ -177,7 +200,7 @@ fn diagnostics(
 
 #[cfg(test)]
 mod tests {
-    use crate::{abi::*, context::Context};
+    use crate::{abi::*, context::Context, layout::Options};
     #[test]
     fn setup_scope_and_styles_apply_to_each_syntax_without_comment_concatenation() {
         let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
@@ -190,23 +213,13 @@ mod tests {
             (TYPST_SYNTAX_CODE, "greeting", "{ greeting }"),
             (TYPST_SYNTAX_MATH, "greeting + x^2", "$greeting + x^2$"),
         ] {
-            let options = TypstLayoutOptions {
+            let options = Options {
                 syntax,
+                setup_code: "let greeting = [Hello Ω]; set text(size: 22pt); // trailing comment",
+                setup_source_name: "preamble",
                 ..Default::default()
             };
-            let setup = "let greeting = [Hello Ω]; set text(size: 22pt); // trailing comment";
-            let (layout, _) = context
-                .layout_with_setup(
-                    source,
-                    "source",
-                    &options,
-                    setup,
-                    "preamble",
-                    Default::default(),
-                    Default::default(),
-                    0,
-                )
-                .unwrap();
+            let (layout, _) = context.layout(source, "source", options, 0).unwrap();
             assert!(layout.metrics().width_pt > 0.0);
             let reference =
                 format!("{{ let greeting = [Hello Ω]; set text(size: 22pt); {reference} }}");
@@ -214,7 +227,7 @@ mod tests {
                 .layout(
                     &reference,
                     "reference",
-                    &TypstLayoutOptions {
+                    Options {
                         syntax: TYPST_SYNTAX_CODE,
                         ..Default::default()
                     },
@@ -240,16 +253,12 @@ mod tests {
             ("let title = missing_setup", "text", "preamble"),
             ("let title = [valid]", "#missing_body", "source"),
         ] {
-            let error = match context.layout_with_setup(
-                body,
-                "source",
-                &Default::default(),
-                setup,
-                "preamble",
-                Default::default(),
-                Default::default(),
-                7,
-            ) {
+            let options = Options {
+                setup_code: setup,
+                setup_source_name: "preamble",
+                ..Default::default()
+            };
+            let error = match context.layout(body, "source", options, 7) {
                 Ok(_) => panic!("expected native evaluation error"),
                 Err(error) => error,
             };
@@ -271,16 +280,18 @@ mod tests {
             flags: TYPST_BOUND_X | TYPST_EXPAND_X,
             ..Default::default()
         };
-        let (layout, _) = context.layout("x", "source", &options, 0).unwrap();
+        let (layout, _) = context
+            .layout("x", "source", Options::region(&options), 0)
+            .unwrap();
         assert_eq!(layout.metrics().width_pt, 0.0);
         for source in ["#repr(plugin)", "#repr(std.plugin)"] {
             assert!(context
-                .layout(source, "source", &Default::default(), 0)
+                .layout(source, "source", Options::default(), 0)
                 .is_err());
         }
         let ordinary = Context::new(vec![], vec![], vec![], "", 0).unwrap();
         assert!(ordinary
-            .layout("#repr(type(plugin))", "source", &Default::default(), 0)
+            .layout("#repr(type(plugin))", "source", Options::default(), 0)
             .is_ok());
     }
 }

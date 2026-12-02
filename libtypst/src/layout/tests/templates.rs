@@ -18,22 +18,13 @@ fn styled(
     let (style, _) = context.template(template, own, &[])?;
     let mut bindings = data(&[("word", "Hello".into_value())]);
     bindings.bind("style".into(), Binding::detached(style.clone()));
-    let shows = [style];
-    let templates = Prepared {
-        templates: &[template],
-        retained: &[],
-        shows: if apply { &shows } else { &[] },
-    };
-    context.layout_with_setup(
-        body,
-        "source.typ",
-        &Default::default(),
-        "",
-        "",
+    let options = Options {
         bindings,
-        templates,
-        0,
-    )
+        templates: vec![template],
+        shows: if apply { vec![style] } else { Vec::new() },
+        ..Default::default()
+    };
+    context.layout(body, "source.typ", options, 0)
 }
 
 fn mentions(error: &Error, source: &str, message: &str) -> bool {
@@ -169,22 +160,11 @@ fn templates_are_functions_with_their_own_scope_and_data() {
         source_name: "source.typ",
         ..Default::default()
     };
-    let templates = Prepared {
-        templates: &[clash],
-        retained: &[],
-        shows: &[],
+    let options = Options {
+        templates: vec![clash],
+        ..Default::default()
     };
-    let options = Default::default();
-    let result = context.layout_with_setup(
-        "Hello",
-        "source.typ",
-        &options,
-        "",
-        "",
-        Scope::new(),
-        templates,
-        0,
-    );
+    let result = context.layout("Hello", "source.typ", options, 0);
     assert_eq!(result.err().unwrap().status, TYPST_INVALID_ARGUMENT);
 }
 
@@ -205,20 +185,16 @@ fn module_bindings_call_template_functions_in_markup_and_math() {
         "lib".into(),
         Binding::detached(Value::Module(Module::new("lib", members))),
     );
-    let templates = Prepared {
-        templates: &[mark],
-        retained: &[],
-        shows: &[],
+    let options = Options {
+        bindings,
+        templates: vec![mark],
+        ..Default::default()
     };
     let (layout, _) = context
-        .layout_with_setup(
+        .layout(
             "#lib.mark(\"x\")[Text] $mat(lib.mark(\"a\", a), b) $ #lib.count",
             "source.typ",
-            &Default::default(),
-            "",
-            "",
-            bindings,
-            templates,
+            options,
             0,
         )
         .unwrap();
@@ -265,40 +241,37 @@ fn evaluated_modules_keep_their_values_and_the_sources_their_errors_name() {
 
     let mut bindings = Scope::new();
     bindings.bind("lib".into(), Binding::detached(theme.value.clone()));
-    let prepared = Prepared {
-        retained: &theme.sources,
-        ..Default::default()
-    };
-    let layout = |body: &str, name: &str, prepared: Prepared<'_>| {
-        context.layout_with_setup(
-            body,
-            name,
-            &Default::default(),
-            "",
-            "",
-            bindings.clone(),
-            prepared,
-            0,
-        )
+    // The request keeps the modules' sources when `retained`.
+    let layout = |body: &str, name: &str, retained: bool| {
+        let options = Options {
+            bindings: bindings.clone(),
+            retained: if retained {
+                theme.sources.clone()
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        };
+        context.layout(body, name, options, 0)
     };
     let (frame, _) = layout(
         "#assert(lib.twice == 60pt and \"base\" not in dictionary(lib))Hello",
         "source.typ",
-        prepared,
+        true,
     )
     .unwrap();
     assert!(glyph_count(&frame.frame) > 0);
     // An error inside the first module's function has a range in its text
     // only when the request's world keeps that source.
-    let located = |prepared: Prepared<'_>| {
-        let error = layout("#lib.fail()", "source.typ", prepared).err().unwrap();
+    let located = |retained: bool| {
+        let error = layout("#lib.fail()", "source.typ", retained).err().unwrap();
         assert!(mentions(&error, "base.typ", "inside base"));
         error.report.entries[0].range.is_some()
     };
-    assert!(located(prepared));
-    assert!(!located(Prepared::default()));
+    assert!(located(true));
+    assert!(!located(false));
     // Evaluated modules share the distinct-name rule with request sources.
-    let clash = layout("Hello", "theme.typ", prepared).err().unwrap();
+    let clash = layout("Hello", "theme.typ", true).err().unwrap();
     assert_eq!(clash.status, TYPST_INVALID_ARGUMENT);
 
     let mut sources = Vec::new();
