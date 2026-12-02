@@ -91,31 +91,8 @@ pub fn recordField(self: *Compiler, kind: Type, name: []const u8, span: Span) !?
     return self.fail(span, "type {s} has no field '{s}'", .{ record.name, name });
 }
 
+/// The group of the template the call was read with. The template names its
+/// group in the module that declares it, wherever the call is.
 pub fn operatorGroup(self: *Compiler, mixed: @FieldType(@FieldType(ast.Expr, "value"), "mixfix_call")) anyerror!u32 {
-    if (mixed.qualified) |binding| return groups.groupNamed(self, binding.form.group);
-    const name = mixed.operator;
-    const leading = mixed.leading;
-    if (name.namespace) |alias| {
-        const owner = modules.imported(self, alias, name.span) orelse return self.fail(name.span, "unknown module namespace '{s}'", .{alias});
-        const exposed = try modules.importedExport(self, owner, name.name, name.span);
-        if (exposed.target != .function and exposed.target != .builtin and exposed.target != .record) return self.fail(name.span, "export '{s}' is not a mixfix function", .{name.name});
-        if (exportedGroup(exposed, leading)) |group| return group;
-
-        return self.fail(name.span, "function '{s}' has no matching mixfix declaration", .{name.name});
-    }
-    const resolver_ = self.environment.unit.resolverAt(name.span.start);
-    const id = self.environment.unit.scopeAt(name.span.start);
-    const call = resolver_.callable(id, name.name);
-    if (call.mixfix[@intFromBool(leading)]) |form| return groups.groupNamed(self, form.group);
-    if (call.member) |member| if (member.module != self.environment.module_index) {
-        const exposed = modules.memberExport(self, member.*);
-        if (exportedGroup(exposed, leading)) |group| return group;
-
-        return self.fail(name.span, "function '{s}' has no matching mixfix declaration", .{name.name});
-    };
-    return self.fail(name.span, "function '{s}' has no matching mixfix declaration", .{name.name});
-}
-
-fn exportedGroup(exposed: bc.Export, leading: bool) ?u32 {
-    return if (exposed.mixfix[@intFromBool(leading)]) |form| form.group else null;
+    return groups.groupNamed(self, mixed.form.group);
 }

@@ -6,11 +6,16 @@ const Parser = @import("Parser.zig");
 
 pub const Kind = enum { value, function, block, record, builtin, precedence, namespace, unknown };
 pub const Identity = struct { module: u32, name: []const u8, kind: Kind };
-/// Forms borrow immutable declaration headers in the graph's syntax arena.
-pub const Member = struct { module: u32, name: []const u8, identity: Identity, mixfix: [2]?*const ast.MixfixForm = .{ null, null }, initializer: u32 = std.math.maxInt(u32) };
+/// A callable's templates by role: [0] begins with the head word, [1] has an
+/// argument before it. Forms borrow immutable declaration headers in the
+/// graph's syntax arena; a list is replaced, never changed in place.
+pub const Forms = [2][]const *const ast.MixfixForm;
+pub const Member = struct { module: u32, name: []const u8, identity: Identity, mixfix: Forms = .{ &.{}, &.{} }, initializer: u32 = std.math.maxInt(u32) };
 pub const Value = union(enum) { member: Member, namespace: u32 };
 pub const Symbol = struct {
-    operators: [2]?Operator = .{ null, null },
+    /// The templates headed by this word, by role, whichever callables they
+    /// call. They part at a word, so a call can be read without backtracking.
+    operators: [2][]const Operator = .{ &.{}, &.{} },
     /// An expanded block's local declaration lives in its defining module.
     local: ?struct { span: ast.Span, module: u32 } = null,
     value: ?Value = null,
@@ -18,7 +23,7 @@ pub const Symbol = struct {
     callable: ?Member = null,
     type_symbol: ?Member = null,
     precedence: ?Member = null,
-    mixfix: [2]?*const ast.MixfixForm = .{ null, null },
+    mixfix: Forms = .{ &.{}, &.{} },
     value_since: usize = 0,
     callable_since: usize = 0,
     type_since: usize = 0,
@@ -34,34 +39,57 @@ pub const Symbols = std.StringHashMapUnmanaged(*Symbol);
 pub const Readable = union(enum) { ordinary: struct { scope: Parser.ScopeId, span: ast.Span, module: ?u32 = null }, imported: Value };
 /// Resolved metadata borrows arena-owned symbols until they are mutated or
 /// the graph is released. Visibility and namespace provenance are values.
-pub const Callable = struct { member: ?*const Member = null, mixfix: [2]?*const ast.MixfixForm = .{ null, null }, shadowed: bool = false, namespace: ?u32 = null, namespace_initializer: ?u32 = null };
+pub const Callable = struct {
+    member: ?*const Member = null,
+    mixfix: Forms = .{ &.{}, &.{} },
+    shadowed: bool = false,
+    namespace: ?u32 = null,
+    namespace_initializer: ?u32 = null,
+
+    /// Takes an outer scope's templates for each role this one has none in:
+    /// an inner scope's templates for a role replace the outer ones.
+    fn inherit(self: *Callable, symbol: *const Symbol) void {
+        for (&self.mixfix, symbol.mixfix) |*mine, outer| {
+            if (mine.len == 0) mine.* = outer;
+        }
+    }
+};
 
 pub const Resolver = struct {
     headers: *const Parser.Headers,
     symbols: []const Symbols,
     position: usize = std.math.maxInt(usize),
 
-    pub fn operator(self: Resolver, initial: Parser.ScopeId, name: []const u8, leading: bool) ?Operator {
+    /// The templates with this head and role in the innermost scope that has
+    /// one visible here; an inner scope's templates hide the outer ones.
+    /// The list can hold imports not visible yet: see `visible`.
+    pub fn operators(self: Resolver, initial: Parser.ScopeId, name: []const u8, leading: bool) []const Operator {
         var scope: ?Parser.ScopeId = initial;
         while (scope) |id| : (scope = self.headers.scopes[id].parent) {
-            if (self.symbols[id].get(name)) |symbol| if (symbol.operators[@intFromBool(leading)]) |binding| {
-                if (self.position >= binding.since) return binding;
-            };
+            if (self.symbols[id].get(name)) |symbol| {
+                const list = symbol.operators[@intFromBool(leading)];
+                for (list) |binding| if (self.visible(binding)) return list;
+            }
         }
-        return null;
+        return &.{};
     }
 
+    pub fn visible(self: Resolver, binding: Operator) bool {
+        return self.position >= binding.since;
+    }
+
+    /// The bindings visible here. Operator lists are left whole; check each
+    /// with `visible`.
     pub fn symbolAt(self: Resolver, id: Parser.ScopeId, name: []const u8) ?Symbol {
         var symbol = (self.symbols[id].get(name) orelse return null).*;
         if (self.position < symbol.value_since) symbol.value = null;
         if (self.position < symbol.callable_since) symbol.callable = null;
         if (self.position < symbol.type_since) symbol.type_symbol = null;
         if (self.position < symbol.precedence_since) symbol.precedence = null;
-        for (&symbol.operators) |*binding| if (binding.*) |value| {
-            if (self.position < value.since) binding.* = null;
-        };
-        if (!symbol.hasName() and
-            symbol.mixfix[0] == null and symbol.mixfix[1] == null and symbol.operators[0] == null and symbol.operators[1] == null) return null;
+        const operator = roles: for (symbol.operators) |list| {
+            for (list) |binding| if (self.visible(binding)) break :roles true;
+        } else false;
+        if (!symbol.hasName() and symbol.mixfix[0].len == 0 and symbol.mixfix[1].len == 0 and !operator) return null;
         return symbol;
     }
 
@@ -107,17 +135,13 @@ pub const Resolver = struct {
                     scope = self.headers.scopes[id].parent;
                     continue :scopes;
                 }
-                if (self.symbols[id].get(name)) |symbol| for (0..2) |index| {
-                    if (result.mixfix[index] == null) result.mixfix[index] = symbol.mixfix[index];
-                };
+                if (self.symbols[id].get(name)) |symbol| result.inherit(symbol);
                 result.shadowed = true;
                 return result;
             };
             if (self.symbols[id].get(name)) |symbol| {
                 if (symbol.local != null) {
-                    for (0..2) |index| if (result.mixfix[index] == null) {
-                        result.mixfix[index] = symbol.mixfix[index];
-                    };
+                    result.inherit(symbol);
                     result.shadowed = true;
                     return result;
                 }
@@ -128,9 +152,7 @@ pub const Resolver = struct {
                     result.namespace_initializer = symbol.namespace_initializer;
                     if (member == null) return .{ .namespace = result.namespace, .namespace_initializer = result.namespace_initializer };
                 }
-                for (0..2) |index| if (result.mixfix[index] == null) {
-                    result.mixfix[index] = symbol.mixfix[index];
-                };
+                result.inherit(symbol);
                 if (member) |found| {
                     result.member = found;
                     return result;
@@ -179,16 +201,16 @@ test "callable lookup retains namespace provenance and constructor roles only at
     const headers: Parser.Headers = .{ .scopes = &scopes, .imports = &.{}, .operators = &.{} };
     var symbols = [_]Symbols{ .{}, .{} };
     defer for (&symbols) |*table| table.deinit(t.allocator);
-    const constructor: Member = .{ .module = 7, .name = "pen", .identity = .{ .module = 7, .name = "pen", .kind = .builtin }, .mixfix = .{ &.{ .head = "pen", .parts = &.{null}, .group = .{ .name = "unary", .span = .{ .start = 1, .end = 2 } } }, null }, .initializer = 5 };
+    const prefix: ast.MixfixForm = .{ .head = "pen", .parts = &.{null}, .group = .{ .name = "unary", .span = .{ .start = 1, .end = 2 } } };
+    const clause: ast.MixfixForm = .{ .head = "pen", .parts = &.{ "with", null }, .group = .{ .name = "unary", .span = .{ .start = 5, .end = 6 } } };
+    const infix: ast.MixfixForm = .{ .head = "pen", .parts = &.{null}, .group = .{ .name = "addition", .span = .{ .start = 3, .end = 4 } }, .leading = true };
+    const constructor: Member = .{ .module = 7, .name = "pen", .identity = .{ .module = 7, .name = "pen", .kind = .builtin }, .mixfix = .{ &.{&prefix}, &.{} }, .initializer = 5 };
     var outer_symbol: Symbol = .{
         .value = .{ .namespace = 7 },
         .namespace_initializer = 5,
         .callable = constructor,
         .callable_since = 50,
-        .mixfix = .{
-            &.{ .head = "pen", .parts = &.{ "with", null }, .group = .{ .name = "unary", .span = .{ .start = 5, .end = 6 } } },
-            &.{ .head = "pen", .parts = &.{null}, .group = .{ .name = "addition", .span = .{ .start = 3, .end = 4 } }, .leading = true },
-        },
+        .mixfix = .{ &.{&clause}, &.{&infix} },
     };
     var inner_symbol: Symbol = .{ .value = .{ .namespace = 9 }, .namespace_initializer = 8, .value_since = 200 };
     try symbols[0].put(t.allocator, "pen", &outer_symbol);
@@ -197,20 +219,20 @@ test "callable lookup retains namespace provenance and constructor roles only at
     const before_constructor = resolver.callable(0, "pen");
     try t.expectEqual(@as(?u32, 7), before_constructor.namespace);
     try t.expectEqual(@as(?u32, 5), before_constructor.namespace_initializer);
-    try t.expect(before_constructor.member == null and before_constructor.mixfix[0] == null);
+    try t.expect(before_constructor.member == null and before_constructor.mixfix[0].len == 0);
     resolver.position = 150;
     const outer = resolver.callable(1, "pen");
     try t.expectEqualDeep(constructor, outer.member.?.*);
     try t.expect(outer.member.? == &outer_symbol.callable.?);
     try t.expectEqual(@as(?u32, 7), outer.namespace);
     try t.expectEqual(@as(?u32, 5), outer.namespace_initializer);
-    try t.expect(outer.mixfix[0].? == outer_symbol.mixfix[0].?);
-    try t.expect(outer.mixfix[1].? == outer_symbol.mixfix[1].?);
+    try t.expect(outer.mixfix[0][0] == &clause);
+    try t.expect(outer.mixfix[1][0] == &infix);
     resolver.position = 200;
     const inner = resolver.callable(1, "pen");
     try t.expectEqual(@as(?u32, 9), inner.namespace);
     try t.expectEqual(@as(?u32, 8), inner.namespace_initializer);
-    try t.expect(inner.member == null and inner.mixfix[0] == null and !inner.shadowed);
+    try t.expect(inner.member == null and inner.mixfix[0].len == 0 and !inner.shadowed);
     var ordinary = [_]Parser.Local{.{ .name = "pen", .span = .{ .start = 110, .end = 113 } }};
     scopes[1].ordinary_names = &ordinary;
     const data = resolver.callable(1, "pen");
@@ -219,6 +241,6 @@ test "callable lookup retains namespace provenance and constructor roles only at
     try t.expect(resolver.symbolAt(0, "pen").?.callable == null);
     resolver.position = 150;
     const snapshot = resolver.symbolAt(0, "pen").?;
-    outer_symbol.callable.?.mixfix[0] = null;
-    try t.expect(snapshot.callable.?.mixfix[0] != null);
+    outer_symbol.callable.?.mixfix[0] = &.{};
+    try t.expect(snapshot.callable.?.mixfix[0].len != 0);
 }

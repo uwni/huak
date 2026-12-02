@@ -5,6 +5,7 @@ import assertions.assert
 import "model.huak".{Layer, validate, LAYER_OPTIONS}
 import "scales.huak".{index}
 import "heatmap.huak" as heat
+import "curves.huak" as curves
 
 export fn sorted(values:list) -> list
     result := []
@@ -113,6 +114,21 @@ export fn area(x:list, y:list, baseline:float = 0, options:dict = {}) -> Layer
     for value in y do lower += [baseline] end
     return band(x, lower, y, options)
 end
+// band … where a > b fills only where a is above b. a and b are values on
+// the band's y axis, as long as x; false in either leaves a gap.
+export fn where_above(layer:Layer, high:list, low:list) -> Layer
+    assert(layer.kind == "band", "where applies to band and area")
+    assert(len(high) == len(layer.x) and len(low) == len(layer.x), "where data lengths differ")
+    assert(not dict_contains(layer.data, "where"), "a band takes one where")
+    result := copy(layer)
+    result.data = copy(layer.data)
+    result.data["where"] = [high, low]
+    return result
+end
+// band … where a < b is where b > a.
+export fn where_below(layer:Layer, low:list, high:list) -> Layer
+    return where_above(layer, high, low)
+end
 export fn boxplot(categories:list, samples:list, options:dict = {}) -> Layer
     assert(len(categories) == len(samples), "boxplot category and sample lengths differ")
     validate(options, LAYER_OPTIONS)
@@ -159,6 +175,7 @@ export fn prepare(layers:list, options:dict, indices:list = []) -> list
         if len(indices) > 0 then opts["series_index"] = indices[number] end
         prepared := copy(item); prepared.options = opts
         if item.kind == "heatmap" then result += [heat.prepare(prepared)]
+        elseif item.kind == "graph" or item.kind == "parametric" then result += [curves.sampled(prepared, get(options, "xscale", "linear"))]
         elseif item.kind == "hist" then
             stat := histogram(item.y, item.data["bins"], item.data["normalization"], item.data["edges"])
             x := []; right := []; bottom := []

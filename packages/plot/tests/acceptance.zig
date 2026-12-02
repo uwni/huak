@@ -1,5 +1,6 @@
 //! Run from packages/plot: zig run -OReleaseSafe tests/acceptance.zig -- HUAK LIBTYPST
 const std = @import("std");
+const invalid = @import("acceptance/invalid.zig");
 
 pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
@@ -7,11 +8,11 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 3) return error.ExpectedHuakAndLibrary;
     const check: Check = .{ .a = a, .io = init.io, .binary = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[1], a), .library = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[2], a) };
     try std.Io.Dir.cwd().createDirPath(init.io, "target/acceptance");
-    for ([_][]const u8{ "core", "statistics", "layout" }) |name| {
+    for ([_][]const u8{ "core", "statistics", "layout", "curves" }) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "statistical", "heatmap", "markers", "composition", "four_sides", "broken_axes" };
+    const examples = [_][]const u8{ "basic", "axes", "statistical", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);
@@ -59,44 +60,12 @@ pub fn main(init: std.process.Init) !void {
     for ([_]struct { stroke: []const u8, sample: usize }{ .{ .stroke = "stroke=\"#ff0000\"", .sample = 1 }, .{ .stroke = "stroke=\"#0000ff\"", .sample = 3 } }) |series| {
         if (std.mem.count(u8, legend_sample, series.stroke) != std.mem.count(u8, legend_bare, series.stroke) + series.sample) return error.WrongLegendSample;
     }
-    const cases = [_]struct { source: []const u8, expected: []const u8 }{
-        .{ .source = "a:=axis(f); plotting a do xlim [0,10]; breaks \"bottom\" over [[2,6],[5,8]] end; render(f)", .expected = "ordered, disjoint" },
-        .{ .source = "a:=axis(f); plotting a do xlim [0,10]; breaks \"bottom\" over [[2,6]] gap 400pt end; render(f)", .expected = "fit inside" },
-        .{ .source = "a:=axis(f); plotting a do +bar categories [\"A\"] values [1]; breaks \"bottom\" over [[0,1]] end; render(f)", .expected = "require a numeric scale" },
-        .{ .source = "a:=axis(f); b:=axis(f,(1,0)); plotting a do xlim [0,10]; breaks \"bottom\" over [[2,6]] end; plotting b do breaks \"bottom\" over [[3,7]] end; link_x(f,[a,b]); render(f)", .expected = "conflicting breaks" },
-        .{ .source = "a:=axis(f); plotting a do side \"north\" with {} end", .expected = "unknown axis side" },
-        .{ .source = "a:=axis(f); plotting a do title typ[T]; settings {\"title_align\":\"top\"}; +lines x [0,1] y [0,1] end; render(f)", .expected = "title_align must be left, center or right" },
-        .{ .source = "a:=axis(f); plotting a do +scatter x [0] y [0] on_axes x \"top\" y \"right\" end; render(f)", .expected = "undeclared axis side" },
-        .{ .source = "a:=axis(f); plotting a do remap \"top\" ticks [1,10] to [typ[A]] end", .expected = "labels differ" },
-        .{ .source = "a:=axis(f); plotting a do side \"bottom\" with {\"decades\":[1,2,5]} end; render(f)", .expected = "require a log10 scale" },
-        .{ .source = "a:=axis(f); plotting a do side \"bottom\" with {\"scale\":\"log10\",\"decades\":[1,10]} end; render(f)", .expected = "decade multipliers" },
-        .{ .source = "a:=axis(f); plotting a do side \"left\" with {\"arrow\":\"middle\"} end; render(f)", .expected = "unknown arrow ends" },
-        .{ .source = "a:=axis(f); plotting a do +annotate(0.5,0.5,typ[note]) styled {\"align\":\"middle\"} end; render(f)", .expected = "unknown annotation align" },
-        .{ .source = "a:=axis(f); plotting a do +annotate(0.5,0.5,typ[#box[n] <n>]) styled {\"part\":\"m\"} end; render(f)", .expected = "annotation has no part labeled m" },
-        .{ .source = "lines([1],[1,2])", .expected = "lengths differ" },
-        .{ .source = "marker(\"bogus\")", .expected = "unknown marker" },
-        .{ .source = "marker(\"circle\") sized -1pt", .expected = "positive" },
-        .{ .source = "a:=axis(f); plotting a do xscale \"log10\"; +lines x [0,1] y [1,2] end; render(f)", .expected = "positive data" },
-        .{ .source = "a:=axis(f); plotting a do xlim [2,1] end; render(f)", .expected = "increasing" },
-        .{ .source = "a:=axis(f); plotting a do +errorbars x [1] y [2] errors [-1] end; render(f)", .expected = "nonnegative" },
-        .{ .source = "a:=axis(f); plotting a do +heatmap [[1,2],[3]] end; render(f)", .expected = "rectangular" },
-        .{ .source = "a:=axis(f); plotting a do +scatter x [0,1] y [0,1] styled {\"sizes\":[2pt]} end; render(f)", .expected = "sizes length" },
-        .{ .source = "a:=axis(f); plotting a do settings {\"xticks\":[0,1],\"xlabels\":[typ[one]]} end; render(f)", .expected = "labels differ" },
-        .{ .source = "a:=axis(f); axis(f)", .expected = "already occupied" },
-        .{ .source = "a:=axis(f); b:=axis(f,(1,0)); configure(b,{\"xscale\":\"log10\"}); link_x(f,[a,b]); render(f)", .expected = "same scale" },
-        .{ .source = "a:=axis(f); b:=axis(f,(1,0)); configure(a,{\"xlim\":[0,1]}); configure(b,{\"xlim\":[0,2]}); link_x(f,[a,b]); render(f)", .expected = "conflicting limits" },
-        .{ .source = "a:=axis(f); configure(a,{\"xlable\":typ[x]})", .expected = "unknown plot option" },
-        .{ .source = "a:=axis(f); plotting a do +lines x [1] y [\"bad\"] end; render(f)", .expected = "expected number" },
-        .{ .source = "a:=axis(f); plotting a do +hist([1,2],edges:[0,0,1]) end; render(f)", .expected = "edges must increase" },
-        .{ .source = "a:=axis(f); plotting a do colorbar \"right\" end; render(f)", .expected = "requires a heatmap" },
-        .{ .source = "a:=axis(f); b:=axis(f,(1,0)); c:=axis(f,(2,0)); configure(a,{\"xticks\":[0,1]}); configure(c,{\"xticks\":[0,2]}); link_x(f,[a,b]); link_x(f,[b,c]); render(f)", .expected = "conflicting ticks" },
-    };
-    for (cases, 0..) |case, i| {
+    for (invalid.cases, 0..) |case, i| {
         const path = try check.fmt("target/acceptance/invalid-{d}.huak", .{i});
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 6 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, cases.len });
+    std.debug.print("Plot acceptance passed: 7 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
 }
 
 const Check = struct {

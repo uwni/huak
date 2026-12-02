@@ -142,8 +142,8 @@ test "function export modifiers and mixed export lists reuse ordinary compilatio
         var separate = try compile(std.testing.allocator, ordinary, "ordinary.huak", .{ .optimize = optimize }, &diagnostic);
         defer separate.deinit();
         try std.testing.expectEqual(@as(usize, 4), direct.exports.len);
-        try std.testing.expectEqual(direct.exports[0].mixfix[0].?.group, separate.exports[0].mixfix[0].?.group);
-        try std.testing.expectEqual(direct.exports[2].mixfix[1].?.group, separate.exports[2].mixfix[1].?.group);
+        try std.testing.expectEqual(direct.exports[0].mixfix[0][0].group, separate.exports[0].mixfix[0][0].group);
+        try std.testing.expectEqual(direct.exports[2].mixfix[1][0].group, separate.exports[2].mixfix[1][0].group);
         for (direct.exports, separate.exports) |actual, expected| {
             try std.testing.expectEqualStrings(expected.name, actual.name);
             try std.testing.expectEqualDeep(expected.target, actual.target);

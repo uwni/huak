@@ -6,6 +6,7 @@ test {
     _ = @import("language/constant_propagation.zig");
     _ = @import("language/drawing_blocks.zig");
     _ = @import("language/mixfix.zig");
+    _ = @import("language/mixfix_templates.zig");
     _ = @import("language/modules.zig");
     _ = @import("language/paints.zig");
     _ = @import("language/path_construction.zig");

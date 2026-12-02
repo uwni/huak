@@ -139,8 +139,8 @@ test "selected and reexported function aliases retain native operators and prece
         var checked_head = false;
         var checked_group = false;
         for (program.exports) |exposed| {
-            if (std.mem.eql(u8, exposed.name, "grow")) checked_leading = exposed.target == .function and exposed.mixfix[1] != null;
-            if (std.mem.eql(u8, exposed.name, "double_value")) checked_head = exposed.target == .function and exposed.mixfix[0] != null;
+            if (std.mem.eql(u8, exposed.name, "grow")) checked_leading = exposed.target == .function and exposed.mixfix[1].len == 1;
+            if (std.mem.eql(u8, exposed.name, "double_value")) checked_head = exposed.target == .function and exposed.mixfix[0].len == 1;
             if (std.mem.eql(u8, exposed.name, "affine")) checked_group = exposed.target == .precedence;
         }
         try t.expect(checked_leading and checked_head and checked_group);

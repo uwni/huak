@@ -23,7 +23,7 @@ pub const ImportResolver = struct {
 };
 
 pub const Import = struct { scope: Parser.ScopeId, form: ast.ImportForm, initializer: u32, target: u32, span: source.Span };
-pub const PublicSymbol = struct { identity: lexical.Identity, mixfix: [2]?*const ast.MixfixForm = .{ null, null } };
+pub const PublicSymbol = struct { identity: lexical.Identity, mixfix: lexical.Forms = .{ &.{}, &.{} } };
 pub const Unit = struct {
     pub const data_export = "value";
     index: u32,
@@ -48,18 +48,28 @@ pub const Unit = struct {
         return self.headers.scopeAt(offset);
     }
 
-    pub fn publicTemplate(self: *const Unit, head: []const u8, role: usize) ?Parser.MixfixLookup.Binding {
-        const scoped = self.scopes[0].get(head) orelse return null;
-        const binding = scoped.operators[role] orelse return null;
-        if (self.public_names.get(binding.name)) |entry| {
-            if (entry.mixfix[role] == binding.form) return .{ .form = binding.form.*, .target = binding.name };
+    /// The exported templates headed by this word, for calls written with
+    /// the module's namespace.
+    pub fn publicTemplates(self: *const Unit, allocator: std.mem.Allocator, head: []const u8, role: usize) ![]const Parser.MixfixLookup.Binding {
+        const scoped = self.scopes[0].get(head) orelse return &.{};
+        var found: std.ArrayList(Parser.MixfixLookup.Binding) = .empty;
+        for (scoped.operators[role]) |binding| {
+            if (self.public_names.get(binding.name)) |entry| if (carries(entry.mixfix[role], binding.form)) {
+                try found.append(allocator, .{ .form = binding.form.*, .target = binding.name });
+                continue;
+            };
+            // A module can re-export the same callable under a different name.
+            var exports = self.public_names.iterator();
+            while (exports.next()) |entry| if (carries(entry.value_ptr.mixfix[role], binding.form)) {
+                try found.append(allocator, .{ .form = binding.form.*, .target = entry.key_ptr.* });
+                break;
+            };
         }
-        // A module can re-export the same callable under a different name.
-        var exports = self.public_names.iterator();
-        while (exports.next()) |entry| {
-            if (entry.value_ptr.mixfix[role] == binding.form) return .{ .form = binding.form.*, .target = entry.key_ptr.* };
-        }
-        return null;
+        return found.items;
+    }
+
+    fn carries(forms: []const *const ast.MixfixForm, form: *const ast.MixfixForm) bool {
+        return std.mem.findScalar(*const ast.MixfixForm, forms, form) != null;
     }
 };
 const ModuleGraph = @This();
@@ -150,7 +160,7 @@ test "exported namespaces retain canonical identities through nested imports" {
     try std.testing.expectEqualStrings("package.huak", graph.units.items[unit.imports.items[2].initializer].name);
     try std.testing.expect(unit.resolver().callable(0, "sine").member != null);
     try std.testing.expect(unit.resolver().readable(0, "pi").?.imported == .member);
-    try std.testing.expect(unit.resolver().callable(0, "wrap").member.?.mixfix[0] != null);
+    try std.testing.expect(unit.resolver().callable(0, "wrap").member.?.mixfix[0].len != 0);
     const qualified = unit.script.statements[7].value.assignment.value.value.mixfix_call;
     try std.testing.expectEqualStrings("package.tools", qualified.operator.namespace.?);
     const templated = unit.script.statements[8].value.assignment.value.value.mixfix_call;

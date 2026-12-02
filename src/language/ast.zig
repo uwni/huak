@@ -1,4 +1,5 @@
 //! Syntax-only nodes. All slices and nodes belong to the parser arena.
+const std = @import("std");
 const source = @import("source.zig");
 const units = @import("../drawing/units.zig");
 pub const Span = source.Span;
@@ -32,7 +33,33 @@ pub const MixfixForm = struct {
         };
         return count;
     }
+
+    pub fn overlap(self: MixfixForm, other: MixfixForm) Overlap {
+        return overlapParts(self.parts, other.parts);
+    }
+
+    /// The same written template, whatever its group.
+    pub fn eql(self: MixfixForm, other: MixfixForm) bool {
+        return self.leading == other.leading and std.mem.eql(u8, self.head, other.head) and self.overlap(other) == .same;
+    }
 };
+
+/// How two templates of one role and head share it. A call is read without
+/// backtracking only when the templates part at a word: an argument where
+/// the other has a word, or a template ending where the other goes on, would
+/// leave the reading to the argument's contents.
+pub const Overlap = enum { same, apart, ambiguous };
+
+/// Compares the parts after a shared head; null parts are argument slots.
+pub fn overlapParts(left: []const ?[]const u8, right: []const ?[]const u8) Overlap {
+    const shared = @min(left.len, right.len);
+    for (left[0..shared], right[0..shared]) |mine, theirs| {
+        if (mine == null and theirs == null) continue;
+        if (mine == null or theirs == null) return .ambiguous;
+        if (!std.mem.eql(u8, mine.?, theirs.?)) return .apart;
+    }
+    return if (left.len == right.len) .same else .ambiguous;
+}
 pub const Associativity = enum { left, right, none };
 pub const Relation = struct {
     direction: enum { above, below },
@@ -65,7 +92,9 @@ pub const Expr = struct {
         cycle: void,
         // Word operators are deliberately unresolved until every module's
         // declarations are available. Parentheses remain a binding barrier.
-        mixfix_call: struct { operator: OperatorName, args: []const *Expr, leading: bool = false, qualified: ?*const MixfixBinding = null },
+        // The call keeps the template it was read with: a function can have
+        // several, each in its own precedence group.
+        mixfix_call: struct { operator: OperatorName, args: []const *Expr, form: *const MixfixForm, leading: bool = false, qualified: ?*const MixfixBinding = null },
         grouped: *Expr,
         // Dot calls use the same node: receiver.f(args) becomes f(receiver, args).
         // Names are empty for entirely positional calls, otherwise aligned with

@@ -71,7 +71,7 @@ fn sample(init: std.process.Init, library_path: []const u8, kind: []const u8, co
     for (0..outputs.entries.len) |i| {
         var detail: ?typst.Buffer = null;
         defer if (detail) |*message| message.deinit();
-        var output = try outputs.render(a, i, .svg, &detail);
+        var output = try outputs.render(a, i, .svg, huak.Workers.serial, &detail);
         defer output.deinit();
         bytes += output.bytes().len;
         hash.update(output.bytes());

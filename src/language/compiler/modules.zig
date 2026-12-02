@@ -153,9 +153,13 @@ pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span
     else
         return self.fail(name_span, "unknown exported variable or function '{s}'", .{name});
     const callable = target == .function or target == .builtin or target == .record;
-    var forms: [2]?bc.MixfixForm = .{ null, null };
+    var forms: [2][]const bc.MixfixForm = .{ &.{}, &.{} };
     if (callable) for (0..2) |index| {
-        forms[index] = if (call.mixfix[index]) |form| try copyMixfix(self, form.*) else if (imported_function) |item| item.mixfix[index] else null;
+        if (call.mixfix[index].len != 0) {
+            const copies = try self.allocator.alloc(bc.MixfixForm, call.mixfix[index].len);
+            for (copies, call.mixfix[index]) |*copy, form| copy.* = try copyMixfix(self, form.*);
+            forms[index] = copies;
+        } else if (imported_function) |item| forms[index] = item.mixfix[index];
     };
     try self.export_names.put(self.allocator, name, {});
     try self.exports.append(self.allocator, .{ .name = name, .target = target, .span = span, .mixfix = forms });
@@ -187,18 +191,14 @@ pub fn qualifiedTarget(self: *Compiler, name: ast.OperatorName) !CallableTarget 
     return self.fail(name.span, "unknown module namespace '{s}'", .{namespace});
 }
 
-fn sameMixfix(left: [2]?bc.MixfixForm, right: [2]?bc.MixfixForm) bool {
-    for (left, right) |one, two| {
-        if (one == null or two == null) {
-            if (one != null or two != null) return false;
-            continue;
-        }
-        if (one.?.group != two.?.group or one.?.parts.len != two.?.parts.len) return false;
-        if (!std.mem.eql(u8, one.?.head, two.?.head)) return false;
-        for (one.?.parts, two.?.parts) |a, b| {
-            if (a == null or b == null) {
-                if (a != null or b != null) return false;
-            } else if (!std.mem.eql(u8, a.?, b.?)) return false;
+/// The same templates and groups by role, in any order.
+fn sameMixfix(left: [2][]const bc.MixfixForm, right: [2][]const bc.MixfixForm) bool {
+    for (left, right) |ones, twos| {
+        if (ones.len != twos.len) return false;
+        for (ones) |one| {
+            for (twos) |two| {
+                if (one.group == two.group and std.mem.eql(u8, one.head, two.head) and ast.overlapParts(one.parts, two.parts) == .same) break;
+            } else return false;
         }
     }
     return true;

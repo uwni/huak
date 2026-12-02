@@ -1,9 +1,10 @@
 // Painting data layers, also in pieces between axis breaks.
-import math.{min}
+import math.{min, max}
 import collections.get
 import assertions.assert
 import geometry.{rectangle}
 import object.{append, draw, fill, clip as clip_picture}
+import transform.mapped
 import "model.huak".{Figure, Layer, horizontal}
 import "rulers.huak" as rulers
 import "arrows.huak" as arrows
@@ -11,6 +12,7 @@ import "scales.huak" as scales
 import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
+import "curves.huak" as curves
 import "panels.huak".{Panel, affine_point, raw_point}
 
 export fn segment(dst:picture, a:vec2, b:vec2, ink:pen)
@@ -79,8 +81,64 @@ fn series(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
     end
 end
 
+fn graph_point(p:vec2, context:dict) -> vec2
+    panel:Panel := context["panel"]
+    f:function := context["function"]
+    low:float := context["low"]
+    high:float := context["high"]
+    x := min(max(scales.value_at(panel.x, p.x/1pt), low), high)
+    y:float := f(x)
+    return affine_point(panel, x, y)
+end
+
+fn parametric_point(p:vec2, context:dict) -> vec2
+    panel:Panel := context["panel"]
+    c:function := context["function"]
+    low:float := context["low"]
+    high:float := context["high"]
+    q:vec2 := c(min(max(low+(high-low)*(p.x/1pt), low), high))
+    return affine_point(panel, q.x, q.y)
+end
+
+// A graph or parametric layer (curves.huak) is one path that transform.mapped
+// reconstructs within the tolerance on the page. The source is the interval
+// cut into samples equal pieces, in scale coordinates as pt: [a, b] for a
+// graph, kept to this view's [0, 1] so that a tile between axis breaks
+// evaluates only its own part, and [0, 1] of the parameter for a parametric
+// curve. mapped refines each piece; the grid already bounds the step.
+fn curve(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
+    assert(get(item.options, "marker", false) == false and get(item.options, "arrow", "none") == "none", item.kind+" layers take no markers or arrows")
+    stroke := get(item.options, "pen", pen(ink, get(item.options, "width", width), dash: get(item.options, "dash", [])))
+    context := {"panel": panel, "function": item.data["function"], "low": item.data["low"], "high": item.data["high"]}
+    count := curves.samples(item)
+    a := 0.0
+    b := 1.0
+    point := parametric_point
+    if item.kind == "graph" then
+        a = scales.coordinate(panel.x, item.data["low"])
+        b = scales.coordinate(panel.x, item.data["high"])
+        point = graph_point
+    end
+    start := max(min(a, b), 0.0)
+    stop := min(max(a, b), 1.0)
+    if start >= stop then return end
+    grid := [(start*1pt, 0pt)]
+    for i in 1:count-1 do
+        j := i
+        if a > b then j = count-i end
+        s := a+(b-a)*j/count
+        if s > start and s < stop then grid += [(s*1pt, 0pt)] end
+    end
+    grid += [(stop*1pt, 0pt)]
+    source := path(grid)
+    tolerance:any := get(item.options, "tolerance", false)
+    if tolerance == false then append(dst, draw(mapped(source, point, context, max_step: 1pt), stroke))
+    else append(dst, draw(mapped(source, point, context, tolerance: tolerance, max_step: 1pt), stroke)) end
+end
+
 export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
     if item.kind == "lines" or item.kind == "scatter" then series(dst, panel, item, ink, width); return end
+    if item.kind == "graph" or item.kind == "parametric" then curve(dst, panel, item, ink, width); return end
     stroke := get(item.options, "pen", pen(ink, get(item.options, "width", width), dash: get(item.options, "dash", [])))
     interior:any := get(item.options, "fill", ink)
     if item.kind == "rectangles" or item.kind == "segments" or item.kind == "cells" then
@@ -159,22 +217,57 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
     elseif item.kind == "band" then
         // Bounds may cross: the outline pinches at each crossing, and its
         // nonzero fill covers exactly the region between the two lines.
+        // where a > b keeps the stretches where a is above b. Between two
+        // samples a stretch ends where a and b cross as drawn: on a
+        // logarithmic axis that is not where their values interpolate.
+        test:any := get(item.data, "where", false)
         lower := []; upper := []
+        last := -1
         for i in 0:len(item.x) do
             missing := i == len(item.x)
             if not missing then missing = item.x[i] == false or item.y[i] == false or item.data["upper"][i] == false end
+            if not missing and test != false then missing = test[0][i] == false or test[1][i] == false end
             if missing then
-                if len(lower) > 1 then
-                    for j in len(upper)-1:-1:0 do lower += [upper[j]] end
-                    if interior != false then append(dst, fill(path(lower, true), interior)) end
-                end
-                lower = []; upper = []
+                shade(dst, lower, upper, interior)
+                lower = []; upper = []; last = -1
             else
-                lower += [affine_point(panel, item.x[i], item.y[i])]
-                upper += [affine_point(panel, item.x[i], item.data["upper"][i])]
+                l := affine_point(panel, item.x[i], item.y[i])
+                u := affine_point(panel, item.x[i], item.data["upper"][i])
+                kept := true
+                if test != false then
+                    kept = test[0][i] > test[1][i]
+                    if last >= 0 and kept != (test[0][last] > test[1][last]) then
+                        before := separation(panel, item.x[last], test, last)
+                        t := before/(before-separation(panel, item.x[i], test, i))
+                        l0 := affine_point(panel, item.x[last], item.y[last])
+                        u0 := affine_point(panel, item.x[last], item.data["upper"][last])
+                        lower += [l0+(l-l0)*t]; upper += [u0+(u-u0)*t]
+                        if not kept then
+                            shade(dst, lower, upper, interior)
+                            lower = []; upper = []
+                        end
+                    end
+                end
+                if kept then lower += [l]; upper += [u] end
+                last = i
             end
         end
     else panic("unknown plot layer: "+item.kind) end
+end
+
+// One stretch of a band: the lower line forward, then the upper line back.
+fn shade(dst:picture, lower:list, upper:list, interior:any)
+    if len(lower) > 1 and interior != false then
+        outline := []
+        outline += lower
+        for j in len(upper)-1:-1:0 do outline += [upper[j]] end
+        append(dst, fill(path(outline, true), interior))
+    end
+end
+
+// How far apart the two sides of a band's where test are drawn at sample i.
+fn separation(panel:Panel, x:any, test:list, i:int) -> length
+    return affine_point(panel, x, test[0][i]).y-affine_point(panel, x, test[1][i]).y
 end
 
 export fn paint_intervals(dst:picture, fig:Figure, panel:Panel, item:Layer, xr:rulers.Ruler, yr:rulers.Ruler, ink:color, width:length, clip:bool)

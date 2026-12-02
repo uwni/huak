@@ -6,6 +6,16 @@ const Parser = @import("../Parser.zig");
 const MixfixLookup = Parser.MixfixLookup;
 const Options = Parser.Options;
 
+/// A lookup stub's result, kept until the parser has copied it.
+const Found = struct {
+    one: [1]MixfixLookup.Binding = undefined,
+    fn of(context: *anyopaque, binding: ?MixfixLookup.Binding) []const MixfixLookup.Binding {
+        const self: *Found = @ptrCast(@alignCast(context));
+        self.one[0] = binding orelse return &.{};
+        return &self.one;
+    }
+};
+
 test "prefix declarations are available before their source position and preserve explicit calls" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -36,19 +46,19 @@ test "prefix declarations are available before their source position and preserv
 
 test "spaced prefix coordinate groups work in drawing and qualified calls" {
     const Lookup = struct {
-        fn lookup(_: *anyopaque, name: ast.OperatorName, leading: bool) ?MixfixLookup.Binding {
-            if (leading) return null;
+        fn lookup(context: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const MixfixLookup.Binding {
+            if (leading) return &.{};
             const matches = if (name.namespace) |ns|
                 std.mem.eql(u8, ns, "paint") and std.mem.eql(u8, name.name, "sphere")
             else
                 std.mem.eql(u8, name.name, "draw") or std.mem.eql(u8, name.name, "fill");
-            return if (matches) .{ .form = .{ .head = name.name, .parts = &.{null}, .group = .{ .name = "unary", .span = name.span } } } else null;
+            return Found.of(context, if (matches) .{ .form = .{ .head = name.name, .parts = &.{null}, .group = .{ .name = "unary", .span = name.span } } } else null);
         }
     };
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: ?source.Diagnostic = null;
-    var context: u8 = 0;
+    var context: Found = .{};
     var parser = try Parser.init(arena.allocator(),
         \\block
         \\    draw (0,0)--(10,10)
@@ -75,15 +85,15 @@ test "spaced prefix coordinate groups work in drawing and qualified calls" {
 
 test "qualified prefix lookup preserves namespaced ordinary calls" {
     const Lookup = struct {
-        fn lookup(_: *anyopaque, name: ast.OperatorName, leading: bool) ?MixfixLookup.Binding {
+        fn lookup(context: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const MixfixLookup.Binding {
             const matches = !leading and name.namespace != null and std.mem.eql(u8, name.namespace.?, "tools") and std.mem.eql(u8, name.name, "wrap");
-            return if (matches) .{ .form = .{ .head = name.name, .parts = &.{null}, .group = .{ .name = "unary", .span = name.span } } } else null;
+            return Found.of(context, if (matches) .{ .form = .{ .head = name.name, .parts = &.{null}, .group = .{ .name = "unary", .span = name.span } } } else null);
         }
     };
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: ?source.Diagnostic = null;
-    var context: u8 = 0;
+    var context: Found = .{};
     var parser = try Parser.init(arena.allocator(),
         \\x:=tools.wrap -2^2
         \\y:=tools.wrap(2)
@@ -125,8 +135,8 @@ test "standalone prefix discovery respects block boundaries and callable data na
 
 test "mixfix callback null cannot be bypassed by header or drawing shortcuts" {
     const Lookup = struct {
-        fn lookup(_: *anyopaque, _: ast.OperatorName, _: bool) ?MixfixLookup.Binding {
-            return null;
+        fn lookup(_: *anyopaque, _: ast.OperatorName, _: bool) anyerror![]const MixfixLookup.Binding {
+            return &.{};
         }
     };
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -140,23 +150,26 @@ test "mixfix callback null cannot be bypassed by header or drawing shortcuts" {
 }
 
 test "mixfix providers support qualified names and reject malformed external templates" {
-    const Lookup = struct {
-        fn lookup(context: *anyopaque, name: ast.OperatorName, leading: bool) ?MixfixLookup.Binding {
-            if (leading) return null;
-            const form: *const ast.MixfixForm = @ptrCast(@alignCast(context));
-            if (name.namespace != null and std.mem.eql(u8, name.namespace.?, "shapes") and std.mem.eql(u8, name.name, "make")) return .{ .form = form.* };
-            return null;
+    const Provider = struct {
+        form: ast.MixfixForm,
+        found: [1]MixfixLookup.Binding = undefined,
+        fn lookup(context: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const MixfixLookup.Binding {
+            if (leading) return &.{};
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (name.namespace == null or !std.mem.eql(u8, name.namespace.?, "shapes") or !std.mem.eql(u8, name.name, "make")) return &.{};
+            self.found[0] = .{ .form = self.form };
+            return &self.found;
         }
     };
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: ?source.Diagnostic = null;
-    var form: ast.MixfixForm = .{ .head = "make", .parts = &.{ "with", "center", null, "radius", null }, .group = .{ .name = "unary", .span = .{ .start = 0, .end = 0 } } };
-    const options: Options = .{ .mixfix = .{ .ptr = &form, .vtable = &.{ .lookup = Lookup.lookup } } };
+    var provider: Provider = .{ .form = .{ .head = "make", .parts = &.{ "with", "center", null, "radius", null }, .group = .{ .name = "unary", .span = .{ .start = 0, .end = 0 } } } };
+    const options: Options = .{ .mixfix = .{ .ptr = &provider, .vtable = &.{ .lookup = Provider.lookup } } };
     var parser = try Parser.init(arena.allocator(), "x:=shapes.make with center (0,0) radius 1", options, &diagnostic);
     const script = try parser.parse();
     try std.testing.expectEqualStrings("shapes", script.statements[0].value.assignment.value.value.mixfix_call.operator.namespace.?);
-    form.parts = &.{ "with", null, null };
+    provider.form.parts = &.{ "with", null, null };
     parser = try Parser.init(arena.allocator(), "x:=shapes.make with 1", options, &diagnostic);
     try std.testing.expectError(error.LanguageError, parser.parse());
     try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "invalid mixfix template") != null);

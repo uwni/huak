@@ -3,6 +3,7 @@ import "../plot.huak".*
 import "../plot/statistics.huak" as stats
 import "../plot/panels.huak" as stage
 import "../plot/scales.huak" as scales
+import "../plot/placement.huak" as placement
 
 values := stats.sorted([4, false, 1, 3, 2])
 assert(values[0] == 1 and values[3] == 4)
@@ -38,4 +39,53 @@ assert(scales.coordinate(panels[0].x, "B") == scales.coordinate(panels[1].x, "B"
 box := stats.prepare([boxplot(["A"], [[1, 2, 3, 4, 5, 12]])], {})
 assert(box[0].y[0] == 2.25 and box[0].data["y1"][0] == 4.75)
 assert(len(box[2].y) == 1 and box[2].y[0] == 12)
+
+// band … where keeps one side of the crossing of two bounds. On a linear and
+// on a logarithmic axis, the kept outline closes at a single point on both
+// drawn lines, and all of it lies on the kept side of that point.
+fn on_line(q:vec2, a:vec2, b:vec2) -> bool
+    d := b-a
+    return math.abs(((q.x-a.x)*d.y-(q.y-a.y)*d.x)/math.norm(d)) < 1e-6pt
+end
+fn check_where(lows:list, highs:list, above:bool, logarithmic:bool)
+    fig := figure(200pt, 200pt, {"margin": 0pt, "background": false})
+    ax := axis(fig)
+    plotting ax do
+        settings {"xticks": [], "yticks": [], "labels_visible": false, "ticks_visible": false, "grid": false, "spines": [], "xlim": [0, 1]}
+        if logarithmic then
+            yscale "log10"
+            ylim [1, 100]
+        else
+            ylim [0, 1]
+        end
+        if above then
+            +band x [0, 1] lower lows upper highs where highs > lows
+        else
+            +band x [0, 1] lower lows upper highs where highs < lows
+        end
+    end
+    painted := (render fig).paths
+    assert(len(painted) == 1, "where keeps one stretch")
+    panels := stage.prepare(fig)
+    placement.layout(fig, panels)
+    p := panels[0]
+    low := [stage.point(p, 0, lows[0]), stage.point(p, 1, lows[1])]
+    high := [stage.point(p, 0, highs[0]), stage.point(p, 1, highs[1])]
+    outline := painted[0]
+    pinch := (0pt, 0pt)
+    found := false
+    for k in 0:len(outline)-1 do
+        q := geometry.point_at(outline, k)
+        if on_line(q, low[0], low[1]) and on_line(q, high[0], high[1]) then pinch = q; found = true end
+    end
+    assert(found, "the kept stretch ends where the bounds cross as drawn")
+    for k in 0:len(outline)-1 do
+        q := geometry.point_at(outline, k)
+        if above then assert(q.x <= pinch.x+1e-9pt, "where a > b keeps the side where a is above") else assert(q.x >= pinch.x-1e-9pt, "where a < b keeps the side where a is below") end
+    end
+end
+check_where([0, 1], [1, 0], true, false)
+check_where([0, 1], [1, 0], false, false)
+// The bounds cross at 37% of the width as drawn; their values would cross at 8%.
+check_where([1, 100], [10, 2], true, true)
 print("plot statistics checks passed")

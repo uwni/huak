@@ -186,7 +186,9 @@ pub const Export = struct {
     name: []const u8,
     target: union(enum) { global: u32, function: u32, block: u32, builtin: @import("builtin.zig").Id, precedence: u32, record: u32, namespace: u32 },
     span: Span,
-    mixfix: [2]?MixfixForm = .{ null, null },
+    /// Templates by role: [0] begins with the head word, [1] has an argument
+    /// before it.
+    mixfix: [2][]const MixfixForm = .{ &.{}, &.{} },
 };
 pub const Module = struct { name: []const u8, source_text: []const u8, entry: u32, exports: []const Export };
 /// A proven isolated picture computation. [start, end) evaluates its RHS;

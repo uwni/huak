@@ -18,10 +18,12 @@ pub fn expression(self: *Parser, minimum: u8) anyerror!*ast.Expr {
     if (self.depth > ast.max_depth) return self.fail(self.current.span, "expression nesting exceeds {d}", .{ast.max_depth});
     var left = try prefix(self);
     while (true) {
-        if (self.mixfix_boundary) |boundary| {
-            if (self.lexer.nesting == boundary.nesting and
-                std.mem.eql(u8, self.text(self.current), boundary.word)) break;
-        }
+        if (self.mixfix_boundary) |boundary| if (self.lexer.nesting == boundary.nesting) {
+            const word = self.text(self.current);
+            if (for (boundary.words) |stop| {
+                if (std.mem.eql(u8, word, stop)) break true;
+            } else false) break;
+        };
         if (self.current.kind == .identifier or self.current.kind == .kw_in) {
             if (units.unitNamed(self.text(self.current))) |unit| {
                 const finish = self.current.span;
@@ -64,21 +66,23 @@ pub fn expression(self: *Parser, minimum: u8) anyerror!*ast.Expr {
         }
         if (self.current.kind == .identifier and minimum == 0) {
             const operator = try operators.operatorName(self);
-            const form = try operators.mixfixName(self, self.current, operator, true, false) orelse unresolved: {
+            const forms = try operators.mixfixName(self, self.current, operator, true, false) orelse unresolved: {
                 if (self.options.mixfix != null) return self.fail(operator.span, "no matching mixfix declaration for '{s}'", .{operator.name});
                 // Standalone syntax parsing can leave word operators for the precedence pass.
-                break :unresolved MixfixLookup.Binding{ .form = .{ .head = operator.name, .parts = &.{null}, .group = operator, .leading = true } };
+                const word = try self.allocator.alloc(MixfixLookup.Binding, 1);
+                word[0] = .{ .form = .{ .head = operator.name, .parts = &.{null}, .group = operator, .leading = true } };
+                break :unresolved word;
             };
-            left = try operators.mixfixCall(self, operator, form, left);
+            left = try operators.mixfixCall(self, operator, forms, left);
             continue;
         }
         if (Lexer.isOperator(self.current.kind)) {
             const token = self.current;
             const name: ast.OperatorName = .{ .name = self.text(token), .span = token.span };
-            if (try operators.mixfixName(self, token, name, true, true)) |form| {
+            if (try operators.mixfixName(self, token, name, true, true)) |forms| {
                 if (minimum != 0) break;
                 try self.advance();
-                left = try operators.mixfixCall(self, name, form, left);
+                left = try operators.mixfixCall(self, name, forms, left);
                 continue;
             }
         }

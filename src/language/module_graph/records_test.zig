@@ -60,7 +60,7 @@ test "record aliases and reexports retain the original nominal declaration ident
     const bridge = graph.units.items[1];
     const base = graph.units.items[2];
     const original = base.public_names.get("Style").?.identity;
-    try std.testing.expect(root_source.public_names.get("Paint").?.mixfix[0] != null);
+    try std.testing.expect(root_source.public_names.get("Paint").?.mixfix[0].len != 0);
     try std.testing.expect(root_source.script.statements[6].value.assignment.value.value == .mixfix_call);
     try std.testing.expectEqual(lexical.Kind.record, original.kind);
     try std.testing.expectEqual(base.index, original.module);

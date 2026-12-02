@@ -58,20 +58,24 @@ pub fn enterBlock(ptr: *anyopaque, definition: Parser.BlockLookup.Definition, sc
             try injected.put(context.graph.syntax, name.name, symbol_);
         }
         var bound = owner.scopes[id].iterator();
+        const resolver_ = owner.resolverAt(insertion);
         while (bound.next()) |entry| {
-            var symbol_ = owner.resolverAt(insertion).symbolAt(id, entry.key_ptr.*) orelse continue;
+            var symbol_ = resolver_.symbolAt(id, entry.key_ptr.*) orelse continue;
             if (injected.get(entry.key_ptr.*)) |earlier| {
                 if (symbol_.local == null and symbol_.value == null and symbol_.callable == null) symbol_.local = earlier.local;
             }
-            for (&symbol_.mixfix) |*form| if (form.*) |value| {
-                const copy = try context.graph.syntax.create(ast.MixfixForm);
-                copy.* = value.*;
-                if (copy.group.module == null) copy.group.module = owner.index;
-                form.* = copy;
-            };
-            for (&symbol_.operators) |*binding| if (binding.*) |*value| {
-                value.since = 0;
-            };
+            // Templates seen where the block inserts its body apply
+            // throughout the caller's body. Their groups already name the
+            // declaring module.
+            for (&symbol_.operators) |*list| {
+                var seen: std.ArrayList(lexical.Operator) = .empty;
+                for (list.*) |binding| if (resolver_.visible(binding)) {
+                    var copy = binding;
+                    copy.since = 0;
+                    try seen.append(context.graph.syntax, copy);
+                };
+                list.* = seen.items;
+            }
             symbol_.value_since = 0;
             symbol_.callable_since = 0;
             symbol_.type_since = 0;
@@ -92,9 +96,9 @@ pub fn enterBlock(ptr: *anyopaque, definition: Parser.BlockLookup.Definition, sc
                 return context.graph.fail(context.unit, span, "duplicate block binding '{s}'", .{entry.key_ptr.*});
         }
         inline for (.{ "mixfix", "operators" }) |field| for (&@field(incoming, field), @field(destination.*, field)) |*binding, local| {
-            if (local != null and binding.* != null)
+            if (local.len != 0 and binding.len != 0)
                 return context.graph.fail(context.unit, span, "duplicate mixfix binding '{s}'", .{entry.key_ptr.*});
-            if (binding.* == null) binding.* = local;
+            if (binding.len == 0) binding.* = local;
         };
         if (incoming.hasName()) destination.* = incoming else {
             destination.mixfix = incoming.mixfix;
@@ -103,27 +107,38 @@ pub fn enterBlock(ptr: *anyopaque, definition: Parser.BlockLookup.Definition, sc
     }
 }
 
-pub fn lookup(opaque_context: *anyopaque, name: ast.OperatorName, leading: bool) ?Parser.MixfixLookup.Binding {
+pub fn lookup(opaque_context: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const Parser.MixfixLookup.Binding {
     const context: *MixfixContext = @ptrCast(@alignCast(opaque_context));
     const id = context.unit.scopeAt(name.span.start);
     const resolver_ = context.unit.resolverAt(name.span.start);
     const index = @intFromBool(leading);
     if (name.namespace) |alias| {
         if (context.graph.resolveNamespaceAt(context.unit, id, alias, name.span.start)) |module| {
-            return context.graph.units.items[module].publicTemplate(name.name, index);
+            return context.graph.units.items[module].publicTemplates(context.graph.syntax, name.name, index);
         }
-        if (resolver_.readable(id, alias) != null) return null;
+        if (resolver_.readable(id, alias) != null) return &.{};
     } else {
-        if (resolver_.operator(id, name.name, leading)) |binding| {
-            if (binding.qualified) |qualified| return .{ .form = binding.form.*, .target = binding.name, .qualified = qualified };
+        var found: std.ArrayList(Parser.MixfixLookup.Binding) = .empty;
+        for (resolver_.operators(id, name.name, leading)) |binding| {
+            if (!resolver_.visible(binding)) continue;
+            if (binding.qualified) |qualified| {
+                try found.append(context.graph.syntax, .{ .form = binding.form.*, .target = binding.name, .qualified = qualified });
+                continue;
+            }
+            // A template is in effect while its callable here still has it:
+            // an inner scope's templates for the callable replace the outer.
             const call = resolver_.callable(id, binding.name);
-            const form = call.mixfix[index] orelse (if (call.member) |member| member.mixfix[index] else null) orelse return null;
-            if (std.mem.eql(u8, form.head, name.name)) return .{ .form = form.*, .target = binding.name };
+            const forms: []const *const ast.MixfixForm = if (call.mixfix[index].len != 0) call.mixfix[index] else if (call.member) |member| member.mixfix[index] else &.{};
+            for (forms) |form| if (form.eql(binding.form.*)) {
+                try found.append(context.graph.syntax, .{ .form = form.*, .target = binding.name });
+                break;
+            };
         }
+        if (found.items.len != 0) return found.items;
     }
     const options = context.graph.options;
     if (options.mixfix) |fallback| return fallback.lookup(name, leading);
-    return null;
+    return &.{};
 }
 
 test "module graph exposes only exported prefix declarations while parsing callers" {
@@ -154,8 +169,8 @@ test "module graph exposes only exported prefix declarations while parsing calle
     try std.testing.expect(script.statements[2].value.assignment.value.value.call.dot);
     const library = graph.units.items[1];
     const form = &library.headers.operators[0].statement.value.mixfix_binding.form;
-    try std.testing.expect(library.scopes[0].get("wrap").?.mixfix[0].? == form);
-    try std.testing.expect(library.public_names.get("wrap").?.mixfix[0].? == form);
+    try std.testing.expect(library.scopes[0].get("wrap").?.mixfix[0][0] == form);
+    try std.testing.expect(library.public_names.get("wrap").?.mixfix[0][0] == form);
     var private_graph = ModuleGraph.init(memory, memory, .{}, resolver, &diagnostic);
     try std.testing.expectError(error.LanguageError, private_graph.root("private.huak", "import \"library\" as lib\nx:=lib.hidden 2\n"));
     try std.testing.expectEqualStrings("private.huak", diagnostic.?.fileName().?);

@@ -179,14 +179,16 @@ test "call heads probe one mixfix table and preserve ordinary member calls" {
         events: [8]Event = undefined,
         count: usize = 0,
         invalid: bool = false,
+        found: [1]MixfixLookup.Binding = undefined,
         fn record(self: *@This(), mixed: bool, name: ast.OperatorName) void {
             self.events[self.count] = .{ .mixed = mixed, .name = name.name, .namespace = name.namespace };
             self.count += 1;
         }
-        fn mixfix(context: *anyopaque, name: ast.OperatorName, leading: bool) ?MixfixLookup.Binding {
+        fn mixfix(context: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const MixfixLookup.Binding {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.record(leading, name);
-            return .{ .form = .{ .head = name.name, .parts = if (self.invalid) &.{} else if (std.mem.eql(u8, name.name, "combine")) &.{ "with", null } else &.{null}, .group = .{ .name = "unary", .span = name.span }, .leading = leading } };
+            self.found[0] = .{ .form = .{ .head = name.name, .parts = if (self.invalid) &.{} else if (std.mem.eql(u8, name.name, "combine")) &.{ "with", null } else &.{null}, .group = .{ .name = "unary", .span = name.span }, .leading = leading } };
+            return &self.found;
         }
     };
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

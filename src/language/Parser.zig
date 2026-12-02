@@ -105,12 +105,14 @@ pub const MixfixLookup = struct {
 
     pub const Binding = struct { form: ast.MixfixForm, target: ?[]const u8 = null, qualified: ?*const ast.MixfixBinding = null };
 
-    pub inline fn lookup(self: MixfixLookup, name: ast.OperatorName, leading: bool) ?Binding {
+    /// Every template of this head and role visible here. The parser copies
+    /// the result before the next lookup and picks among them by their words.
+    pub inline fn lookup(self: MixfixLookup, name: ast.OperatorName, leading: bool) anyerror![]const Binding {
         return self.vtable.lookup(self.ptr, name, leading);
     }
 
     pub const VTable = struct {
-        lookup: *const fn (*anyopaque, ast.OperatorName, bool) ?Binding,
+        lookup: *const fn (*anyopaque, ast.OperatorName, bool) anyerror![]const Binding,
     };
 };
 
@@ -203,7 +205,9 @@ options: Options,
 diagnostic: *?source.Diagnostic,
 depth: usize = 0,
 headers: ?Headers = null,
-mixfix_boundary: ?struct { word: []const u8, nesting: usize } = null,
+/// The words that end the argument being read: the next word of each
+/// template still in play.
+mixfix_boundary: ?struct { words: []const []const u8, nesting: usize } = null,
 mixfix_argument_nesting: ?usize = null,
 source_block_sink: ?*std.ArrayList(source.Span) = null,
 

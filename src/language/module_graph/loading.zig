@@ -1,6 +1,7 @@
 //! Loading units through the host resolver: deduplication, limits, reserved native identities, data files and scripts, import resolution, and parsing each script with its unit's lookups.
 const std = @import("std");
 const Parser = @import("../Parser.zig");
+const ast = @import("../ast.zig");
 const source = @import("../source.zig");
 const DataFormat = @import("../data.zig").Format;
 const builtins = @import("../builtin.zig");
@@ -137,14 +138,16 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
     for (headers.operators) |header| {
         const binding = &header.statement.value.mixfix_binding;
         const qualified = binding.target.namespace != null;
+        // Calls are lowered wherever the template is used, so its group is
+        // named in the module that declares it.
+        binding.form.group.module = index;
         if (qualified) {
             binding.target.module = index;
-            binding.form.group.module = index;
         } else {
             const entry = try symbols.symbol(self, unit, header.scope, binding.target.name);
             const role = &entry.mixfix[@intFromBool(binding.form.leading)];
-            if (role.* != null) return self.fail(unit, header.statement.span, "duplicate mixfix binding '{s}'", .{binding.target.name});
-            role.* = &binding.form;
+            for (role.*) |form| if (form.eql(binding.form)) return self.fail(unit, header.statement.span, "duplicate mixfix binding '{s}'", .{binding.target.name});
+            role.* = try symbols.appended(*const ast.MixfixForm, self.syntax, role.*, &binding.form);
         }
         try symbols.bindOperator(self, unit, header.scope, .{ .name = binding.target.name, .form = &binding.form, .qualified = if (qualified) binding else null }, header.statement.span);
     }

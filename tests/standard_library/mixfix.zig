@@ -56,7 +56,8 @@ test "standard mixfix defaults preserve native calls bytecode work and repeated 
             defer program.deinit();
             try t.expectEqual(@as(usize, 8), program.exports.len);
             for (program.exports, 0..) |exposed, index| {
-                const form = exposed.mixfix[0].?;
+                try t.expectEqual(@as(usize, 1), exposed.mixfix[0].len);
+                const form = exposed.mixfix[0][0];
                 try t.expect(form.parts.len > 0);
                 try t.expectEqualStrings(if (index < 5) "with" else "along", form.parts[0].?);
                 try t.expect(form.parts[form.parts.len - 1] == null);
@@ -117,8 +118,8 @@ test "standard directional envelope mixfix aliases and ordinary calls share the 
             const exposed = program.exports[0];
             try t.expect(exposed.target == .builtin);
             try t.expect(exposed.target.builtin == .envelope);
-            try t.expectEqualStrings("of", exposed.mixfix[0].?.parts[0].?);
-            try t.expectEqualStrings("with", exposed.mixfix[0].?.parts[2].?);
+            try t.expectEqualStrings("of", exposed.mixfix[0][0].parts[0].?);
+            try t.expectEqualStrings("with", exposed.mixfix[0][0].parts[2].?);
             for (0..2) |_| {
                 var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
                 defer runtime.deinit();

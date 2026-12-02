@@ -68,7 +68,7 @@ test "mixfix uses ordinary bytecode and evaluates argument slots once in order" 
                 try std.testing.expectEqual(a.b, b.b);
             }
         }
-        const form = mixed.exports[0].mixfix[0].?;
+        const form = mixed.exports[0].mixfix[0][0];
         try std.testing.expectEqual(precedence.builtinId(.unary), form.group);
         try std.testing.expectEqualStrings("from", form.parts[0].?);
         try std.testing.expect(form.parts[1] == null);
@@ -124,7 +124,7 @@ test "mixfix imports preserve alias scope native identity and private precedence
         var program = try compile(std.testing.allocator, input, "root.huak", .{ .import_resolver = .{ .ptr = &context, .vtable = &.{ .resolve = MixfixModules.resolve } }, .optimize = optimize }, &diagnostic);
         defer program.deinit();
         try std.testing.expectEqual(@as(usize, 3), program.modules.len);
-        try std.testing.expect(program.exports[0].mixfix[0].?.group != precedence.builtinId(.unary));
+        try std.testing.expect(program.exports[0].mixfix[0][0].group != precedence.builtinId(.unary));
         var native_calls: usize = 0;
         for (program.functions[program.entry].code) |instruction| if (instruction.op == .call_builtin) {
             try std.testing.expectEqual(@backingInt(builtin.Id.len), instruction.a);

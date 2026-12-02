@@ -141,9 +141,10 @@ test "long unresolved operator chains fail before overflowing the compiler stack
     const one = try a.create(ast.Expr);
     one.* = .{ .span = .{ .start = 0, .end = 1 }, .value = .{ .integer = 1 } };
     var expression = one;
+    const blend: ast.MixfixForm = .{ .head = "blend", .parts = &.{null}, .group = .{ .name = "addition", .span = .{ .start = 0, .end = 1 } }, .leading = true };
     for (0..1000) |_| {
         const next = try a.create(ast.Expr);
-        next.* = .{ .span = .{ .start = 0, .end = 1 }, .value = .{ .mixfix_call = .{ .operator = .{ .name = "blend", .span = .{ .start = 0, .end = 1 } }, .args = try a.dupe(*ast.Expr, &.{ expression, one }), .leading = true } } };
+        next.* = .{ .span = .{ .start = 0, .end = 1 }, .value = .{ .mixfix_call = .{ .operator = .{ .name = "blend", .span = .{ .start = 0, .end = 1 } }, .args = try a.dupe(*ast.Expr, &.{ expression, one }), .form = &blend, .leading = true } } };
         expression = next;
     }
     var diagnostic: ?source.Diagnostic = null;

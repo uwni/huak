@@ -2,13 +2,13 @@
 import "plot/model.huak".{Figure, Axis, Layer, Marker, figure, axis, lines, scatter, styled, named, marked, sized, configure, insert, link_x, link_y, side, remap, on_axes, arrow, arrowed, breaks}
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
-import "plot/statistics.huak".{bar, hist, errorbars, band, area, boxplot, hline, vline, annotate}
+import "plot/statistics.huak".{bar, hist, errorbars, band, area, where_above, where_below, boxplot, hline, vline, annotate}
 import "plot/heatmap.huak".{heatmap, colormap}
 import "plot/curves.huak".{graph, parametric}
 export heatmap, colormap
 export graph, parametric
 export side, remap, on_axes, arrow, arrowed, breaks
-export bar, hist, errorbars, band, area, boxplot, hline, vline, annotate
+export bar, hist, errorbars, band, area, where_above, where_below, boxplot, hline, vline, annotate
 export Figure, Axis, Layer, Marker, figure, axis, lines, scatter, styled, named, marked, sized, configure, insert, link_x, link_y, marker, custom_marker, render
 
 precedence attributes
@@ -42,6 +42,8 @@ mixfix(named) _ named _ in attributes
 mixfix(marked) _ marked _ in attributes
 mixfix(sized) _ sized _ in attributes
 mixfix(on_axes) _ on_axes x _ y _ in attributes
+mixfix(where_above) _ where _ > _ in attributes
+mixfix(where_below) _ where _ < _ in attributes
 mixfix(arrow) arrow from _ to _ in unary
 mixfix(arrowed) _ arrowed _ in attributes
 mixfix(render) render _ in unary

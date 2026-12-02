@@ -61,7 +61,7 @@ fn prefixDrawingAllocationExercise(allocator: std.mem.Allocator) !void {
         \\end
     , "allocation-prefix.huak", .{}, &diagnostic);
     defer program.deinit();
-    try std.testing.expectEqual(precedence.builtinId(.logical_or), program.exports[0].mixfix[0].?.group);
+    try std.testing.expectEqual(precedence.builtinId(.logical_or), program.exports[0].mixfix[0][0].group);
     try std.testing.expectEqual(@as(usize, 4), program.functions[program.entry].local_types.len);
 }
 

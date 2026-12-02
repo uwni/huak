@@ -57,9 +57,9 @@ fn publicExport(self: *ModuleGraph, unit: *ModuleGraph.Unit, name: []const u8, s
     };
     if (identity.kind == .unknown) return self.fail(unit, span, "unknown exported variable or function '{s}'", .{name});
     const callable = identity.kind == .function or identity.kind == .builtin or identity.kind == .record;
-    var forms: [2]?*const ast.MixfixForm = .{ null, null };
+    var forms: lexical.Forms = .{ &.{}, &.{} };
     if (callable) for (0..2) |index| {
-        forms[index] = if (call.mixfix[index]) |value| value else if (call.member) |member| member.mixfix[index] else null;
+        forms[index] = if (call.mixfix[index].len != 0) call.mixfix[index] else if (call.member) |member| member.mixfix[index] else &.{};
     };
     try unit.public_names.put(self.syntax, name, .{ .identity = identity, .mixfix = forms });
 }
@@ -84,7 +84,7 @@ test "a global export does not disclose a same-named private prefix function" {
     const expression = graph.units.items[0].script.statements[1].value.assignment.value.value.binary;
     try std.testing.expectEqual(ast.Binary.add, expression.op);
     try std.testing.expectEqualStrings("same", expression.left.value.member.name);
-    try std.testing.expect(graph.units.items[1].public_names.get("same").?.mixfix[0] == null);
+    try std.testing.expect(graph.units.items[1].public_names.get("same").?.mixfix[0].len == 0);
 }
 
 test "ordinary sources cannot reexport unimported domain functions" {

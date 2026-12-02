@@ -12,6 +12,7 @@ const resolve = precedence.resolve;
 const TestResolver = testing.TestResolver;
 const hasCustom = precedence.hasCustom;
 const Id = precedence.Id;
+const Binding = @import("../Parser.zig").MixfixLookup.Binding;
 
 test "drawing prefix operands include native paths and their word styles" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -118,12 +119,16 @@ test "qualified prefix lowering retains its exported namespace and a single oper
     var context: TestResolver = .{ .id = builtinId(.unary) };
     var diagnostic: ?source.Diagnostic = null;
     const Lookup = struct {
-        fn lookup(_: *anyopaque, name: ast.OperatorName, leading: bool) ?@import("../Parser.zig").MixfixLookup.Binding {
+        fn lookup(storage: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const Binding {
+            const found: *[1]Binding = @ptrCast(@alignCast(storage));
             const matches = !leading and name.namespace != null and std.mem.eql(u8, name.namespace.?, "ops") and std.mem.eql(u8, name.name, "wrap");
-            return if (matches) .{ .form = .{ .head = name.name, .parts = &.{null}, .group = .{ .name = "unary", .span = name.span } } } else null;
+            if (!matches) return &.{};
+            found[0] = .{ .form = .{ .head = name.name, .parts = &.{null}, .group = .{ .name = "unary", .span = name.span } } };
+            return found;
         }
     };
-    var parser = try @import("../Parser.zig").init(a, "answer:=ops.wrap values[0]+2", .{ .mixfix = .{ .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    var found: [1]Binding = undefined;
+    var parser = try @import("../Parser.zig").init(a, "answer:=ops.wrap values[0]+2", .{ .mixfix = .{ .ptr = &found, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     const result = try resolve(a, &table, script.statements[0].value.assignment.value, &context, &diagnostic);
     try std.testing.expectEqual(ast.Binary.add, result.value.binary.op);
@@ -193,16 +198,18 @@ test "mixfix binding retains namespace calls and reports unrelated outer groups"
     const a = arena.allocator();
     var table = try Table.init(a);
     defer table.deinit();
-    var context: u8 = 0;
+    var found: [1]Binding = undefined;
     var diagnostic: ?source.Diagnostic = null;
     const Lookup = struct {
-        fn lookup(_: *anyopaque, name: ast.OperatorName, leading: bool) ?@import("../Parser.zig").MixfixLookup.Binding {
-            if (leading) return null;
-            if (name.namespace == null or !std.mem.eql(u8, name.namespace.?, "ops") or !std.mem.eql(u8, name.name, "combine")) return null;
-            return .{ .form = .{ .head = name.name, .parts = &.{ "with", "left", null, "right", null }, .group = .{ .name = "unary", .span = name.span } } };
+        fn lookup(storage: *anyopaque, name: ast.OperatorName, leading: bool) anyerror![]const Binding {
+            const result: *[1]Binding = @ptrCast(@alignCast(storage));
+            if (leading) return &.{};
+            if (name.namespace == null or !std.mem.eql(u8, name.namespace.?, "ops") or !std.mem.eql(u8, name.name, "combine")) return &.{};
+            result[0] = .{ .form = .{ .head = name.name, .parts = &.{ "with", "left", null, "right", null }, .group = .{ .name = "unary", .span = name.span } } };
+            return result;
         }
     };
-    var parser = try @import("../Parser.zig").init(a, "answer:=ops.combine with left 1 right (2+3)", .{ .mixfix = .{ .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    var parser = try @import("../Parser.zig").init(a, "answer:=ops.combine with left 1 right (2+3)", .{ .mixfix = .{ .ptr = &found, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     const bound = try resolve(a, &table, script.statements[0].value.assignment.value, MixfixTestResolver{}, &diagnostic);
     const call = bound.value.call;

@@ -69,7 +69,7 @@ pub fn bindMember(self: *ModuleGraph, unit: *ModuleGraph.Unit, id: Parser.ScopeI
             if (entry.value) |value| if (value == .namespace) try checkNamespaceCallable(self, unit, value.namespace, alias, exposed.identity, span);
             if (entry.callable) |earlier| {
                 if (!lexical.sameIdentity(earlier.identity, exposed.identity)) return self.fail(unit, span, "conflicting imported name '{s}'", .{alias});
-                if (!sameMixfixParts(earlier.mixfix, exposed.mixfix)) return self.fail(unit, span, "conflicting imported mixfix forms for '{s}'", .{alias});
+                if (!sameForms(earlier.mixfix, exposed.mixfix)) return self.fail(unit, span, "conflicting imported mixfix forms for '{s}'", .{alias});
                 entry.callable_since = @min(entry.callable_since, span.end);
             } else {
                 entry.callable = member;
@@ -105,37 +105,50 @@ pub fn bindMember(self: *ModuleGraph, unit: *ModuleGraph.Unit, id: Parser.ScopeI
             }
         },
     }
-    for (exposed.mixfix) |form| if (form) |value| try bindOperator(self, unit, id, .{ .name = alias, .form = value, .since = span.end }, span);
+    for (exposed.mixfix) |forms| for (forms) |form| try bindOperator(self, unit, id, .{ .name = alias, .form = form, .since = span.end }, span);
 }
 
+/// Adds a template under its head word. Templates sharing a head must part
+/// at a word (`ast.MixfixForm.overlap`); the same template reached twice for
+/// one callable keeps its earliest visibility.
 pub fn bindOperator(self: *ModuleGraph, unit: *ModuleGraph.Unit, scope: Parser.ScopeId, binding: lexical.Operator, span: source.Span) !void {
     const spelling = binding.form.head;
     const entry = try symbol(self, unit, scope, spelling);
     const role = &entry.operators[@intFromBool(binding.form.leading)];
-    if (role.*) |earlier| {
-        if (earlier.form == binding.form) {
-            if (binding.since < earlier.since) role.* = binding;
+    for (role.*, 0..) |earlier, index| switch (earlier.form.overlap(binding.form.*)) {
+        .apart => {},
+        .ambiguous => return self.fail(unit, span, "mixfix templates headed by '{s}' must part at a word", .{spelling}),
+        .same => {
+            if (earlier.form != binding.form and (earlier.qualified != null or binding.qualified != null or !std.mem.eql(u8, earlier.name, binding.name)))
+                return self.fail(unit, span, "conflicting mixfix operator '{s}'", .{spelling});
+            if (binding.since < earlier.since) {
+                const list = try self.syntax.dupe(lexical.Operator, role.*);
+                list[index] = binding;
+                role.* = list;
+            }
             return;
-        }
-        if (earlier.qualified != null or binding.qualified != null or !std.mem.eql(u8, earlier.name, binding.name))
-            return self.fail(unit, span, "conflicting mixfix operator '{s}'", .{spelling});
-        if (binding.since >= earlier.since) return;
-    }
-    role.* = binding;
+        },
+    };
+    role.* = try appended(lexical.Operator, self.syntax, role.*, binding);
 }
 
-fn sameMixfixParts(left: [2]?*const ast.MixfixForm, right: [2]?*const ast.MixfixForm) bool {
-    for (left, right) |one, two| {
-        if (one == null or two == null) {
-            if (one != null or two != null) return false;
-            continue;
-        }
-        if (one.?.parts.len != two.?.parts.len) return false;
-        if (!std.mem.eql(u8, one.?.head, two.?.head)) return false;
-        for (one.?.parts, two.?.parts) |a, b| {
-            if (a == null or b == null) {
-                if (a != null or b != null) return false;
-            } else if (!std.mem.eql(u8, a.?, b.?)) return false;
+/// A new list with one more item; lists in symbols are shared by copies, so
+/// they are replaced rather than grown in place.
+pub fn appended(comptime T: type, allocator: std.mem.Allocator, list: []const T, item: T) ![]const T {
+    const result = try allocator.alloc(T, list.len + 1);
+    @memcpy(result[0..list.len], list);
+    result[list.len] = item;
+    return result;
+}
+
+/// The same templates by role, in any order.
+fn sameForms(left: lexical.Forms, right: lexical.Forms) bool {
+    for (left, right) |ones, twos| {
+        if (ones.len != twos.len) return false;
+        for (ones) |one| {
+            for (twos) |two| {
+                if (one.eql(two.*)) break;
+            } else return false;
         }
     }
     return true;
