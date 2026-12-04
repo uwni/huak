@@ -23,7 +23,7 @@ test "standard brushes and engraving compose with user profiles retained text an
         \\        positions += u
         \\        widths += width*(0.7+0.2*cos(4*math.PI*u))
         \\    end
-        \\    return profile_outline(curve,positions,widths,"round","round")
+        \\    return profile_outline(curve,positions,widths,cap:"round",join:"round")
         \\end
         \\export pic:=picture(160mm,130mm)
         \\ink:=rgb(0.1,0.2,0.35)

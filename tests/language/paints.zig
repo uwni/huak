@@ -17,7 +17,7 @@ test "one gradient paints a fill and a stroke and reads back from pens and objec
         var program = l.compiler.compile(t.allocator,
             \\import paint.*;import pen.pencircle;import assertions.assert
             \\ramp:=gradient.linear((0pt,0pt),(40pt,0pt),[rgb(1,0,0),rgb(0,0,1)])
-            \\glow:=gradient.radial((20pt,20pt),20pt,[rgb(1,1,1),rgb(0,0,0)],[0,1])
+            \\glow:=gradient.radial((20pt,20pt),20pt,[rgb(1,1,1),rgb(0,0,0)],offsets:[0,1])
             \\shaft:=object.draw((0pt,0pt)--(30pt,0pt),pen(ramp,2pt))
             \\head:=object.fill((30pt,-4pt)--(40pt,0pt)--(30pt,4pt)--cycle,ramp)
             \\ring:=object.draw(geometry.circle((20pt,20pt),10pt),pencircle(3pt,glow))
@@ -65,7 +65,7 @@ test "gradients are checked where they are built" {
     const failures = [_]struct { []const u8, []const u8 }{
         .{ "gradient.linear((0,0),(0,0),[color.rgb(1,0,0),color.rgb(0,0,1)])", "InvalidStyle" },
         .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0)])", "InvalidStyle" },
-        .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0),color.rgb(0,0,1)],[0,0.5])", "InvalidStyle" },
+        .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0),color.rgb(0,0,1)],offsets:[0,0.5])", "InvalidStyle" },
         .{ "gradient.radial((0,0),0pt,[color.rgb(1,0,0),color.rgb(0,0,1)])", "InvalidRadius" },
         .{ "gradient.fan((0,0),[(1,0),(0,1)],[0,1,2],[color.rgb(1,0,0),color.rgb(0,0,1)],[0,1],0.01)", "InvalidStyle" },
         .{ "gradient.patches([(0,0)],[0],[color.rgb(1,0,0)],[0],0.01)", "InvalidStyle" },
@@ -87,7 +87,7 @@ test "a paint parameter takes a color or a gradient and names both" {
         .{ "object.fill(geometry.circle((0,0),1),3)", "expected color | gradient, found int" },
         .{ "pen(geometry.circle((0,0),1))", "expected color | gradient, found path" },
         // A parameter that takes only a color refuses a gradient.
-        .{ "object.flatten_transparency(picture(),gradient.linear((0,0),(1,0),[color.rgb(1,1,1),color.rgb(0,0,0)]))", "expected color, found gradient" },
+        .{ "object.flatten_transparency(picture(),paper:gradient.linear((0,0),(1,0),[color.rgb(1,1,1),color.rgb(0,0,0)]))", "expected color, found gradient" },
     }) |case| {
         var diagnostic: ?l.compiler.Diagnostic = null;
         try t.expectError(error.LanguageError, l.compiler.compile(t.allocator, case[0], "invalid-paint.huak", .{}, &diagnostic));

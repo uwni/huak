@@ -13,13 +13,13 @@ const testGlobalType = testing.testGlobalType;
 
 test "explicit partial application retains values and ordinary mixfix calls" {
     const input =
-        \\fn add(a:int, b:int, c:int=4) -> int; return a+b+c; end
-        \\fn bind(a:int) -> function; return add.with(a: a); end
+        \\fn add(a:int, b:int; c:int=4) -> int; return a+b+c; end
+        \\fn bind(a:int) -> function; return add.with(a); end
         \\f := bind(2)
-        \\first := f(b:3)
+        \\first := f(3)
         \\g := add.with(1).with(c:8)
         \\second := g(2)
-        \\third := g(b:2,c:10)
+        \\third := g(2,c:10)
         \\fourth := block
         \\    add := add.with(1,c:3)
         \\    mixfix(add) add _ in unary
@@ -32,11 +32,11 @@ test "explicit partial application retains values and ordinary mixfix calls" {
         \\values := tail(3,4)
         \\events := []
         \\fn mark(value:int) -> int; events+=value; return value; end
-        \\fn deferred(a:int, b:int=block
+        \\fn deferred(a:int; b:int=block
         \\    local:=mark(8)
         \\    return local+1
         \\end) -> int; return a+b; end
-        \\ready := deferred.with(a:mark(1))
+        \\ready := deferred.with(mark(1))
         \\before := len(events)
         \\sixth := ready()
         \\seventh := ready(b:mark(2))

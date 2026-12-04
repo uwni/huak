@@ -16,7 +16,7 @@ assert(norm(b[0]-(-5pt, -5pt)) < 0.02pt and norm(b[1]-(5pt, 5pt)) < 0.02pt, "sph
 assert(s.project([ball], top, light: light).visible_faces[0].highlight == false)
 assert(s.project([ball], top, light: (0, 0, -1), spot: 30deg).visible_faces[0].highlight == false)
 
-plate := s.face(rectangle((0pt, -12pt), 12pt, 24pt), s.Plane(origin: (0, 0, 12pt)))
+plate := s.face(rectangle((0pt, -12pt), 12pt, 24pt), plane: s.Plane(origin: (0, 0, 12pt)))
 covered := s.project([ball, plate], top, light: light, spot: 30deg)
 for f in covered.visible_faces do
     if f.source == 0 then

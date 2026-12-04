@@ -4,7 +4,7 @@ import color.rgb
 import assertions.assert
 import "model.huak".{Layer, validate, LAYER_OPTIONS}
 
-export fn heatmap(values:list, xedges:list = [], yedges:list = [], options:dict = {}) -> Layer
+export fn heatmap(values:list; xedges:list = [], yedges:list = [], options:dict = {}) -> Layer
     validate(options, LAYER_OPTIONS)
     return Layer(kind: "heatmap", data: {"values": values, "xedges": xedges, "yedges": yedges}, options: copy(options))
 end

@@ -231,7 +231,7 @@ test "exported block templates preserve definition and caller scopes through ali
         \\fn put(target:dict,value:int) target["sum"]=target["sum"]+value end
         \\export expand_block collect(target:dict)
         \\    import math.abs
-        \\    place:=put.with(target:target)
+        \\    place:=put.with(target)
         \\    mixfix(place) place _ in unary
         \\    ...
         \\    return target["sum"]+extra+offset

@@ -151,6 +151,9 @@ pub const Function = struct {
     code: []const Instruction,
     parameters: []const Type,
     parameter_names: []const []const u8 = &.{},
+    /// Fixed positional parameters at the start of `parameters`; named-only
+    /// parameters occupy `positionalCount()..fixedCount()`.
+    positional_count: ?usize = null,
     /// Constant default templates, aligned with parameters when nonempty.
     /// Rest slots have no default; a call materializes its missing values.
     defaults: []const ?Value = &.{},
@@ -166,19 +169,58 @@ pub const Function = struct {
         return self.parameters.len -| @intFromBool(self.variadic != null);
     }
 
-    pub fn acceptsCount(self: Function, count: usize) bool {
-        if (self.defaults.len != 0 and self.defaults.len != self.parameters.len) return false;
-        return count >= self.requiredCount() and (if (self.variadic != null)
-            self.parameters.len != 0
-        else
-            count <= self.fixedCount());
+    pub fn hasValidPositionalCount(self: Function) bool {
+        return if (self.positional_count) |count| count <= self.fixedCount() else true;
     }
 
-    pub fn requiredCount(self: Function) usize {
-        var count = self.fixedCount();
-        if (self.defaults.len != self.parameters.len) return count;
-        while (count != 0 and (self.defaults[count - 1] != null or (self.default_functions.len == self.parameters.len and self.default_functions[count - 1] != null))) count -= 1;
+    pub fn positionalCount(self: Function) usize {
+        const fixed = self.fixedCount();
+        return if (self.positional_count) |count| @min(count, fixed) else fixed;
+    }
+
+    pub fn hasDefault(self: Function, index: usize) bool {
+        return (index < self.defaults.len and self.defaults[index] != null) or
+            (index < self.default_functions.len and self.default_functions[index] != null);
+    }
+
+    pub fn hasNamedParameters(self: Function) bool {
+        return self.positionalCount() < self.fixedCount();
+    }
+
+    pub fn requiredNamedParameter(self: Function) ?[]const u8 {
+        for (self.positionalCount()..self.fixedCount()) |index| if (!self.hasDefault(index)) {
+            return if (index < self.parameter_names.len) self.parameter_names[index] else "";
+        };
+        return null;
+    }
+
+    pub fn requiredPositionalCount(self: Function) usize {
+        var count = self.positionalCount();
+        while (count != 0 and self.hasDefault(count - 1)) count -= 1;
         return count;
+    }
+
+    /// Whether a positional-only call (such as a mixfix template) with `count`
+    /// positional arguments can invoke this function.
+    pub fn acceptsPositionalCount(self: Function, count: usize) bool {
+        if (self.requiredNamedParameter() != null) return false;
+        return count >= self.requiredPositionalCount() and (if (self.variadic != null)
+            self.parameters.len != 0
+        else
+            count <= self.positionalCount());
+    }
+
+    pub fn acceptsCount(self: Function, count: usize) bool {
+        if (!self.hasValidPositionalCount()) return false;
+        if (self.defaults.len != 0 and self.defaults.len != self.parameters.len) return false;
+        if (self.default_functions.len != 0 and self.default_functions.len != self.parameters.len) return false;
+        const fixed = self.fixedCount();
+        if (self.variadic != null) {
+            if (self.parameters.len == 0) return false;
+            if (self.hasNamedParameters()) return count >= fixed;
+        } else if (count > fixed) return false;
+        for (@min(count, fixed)..fixed) |index| if (!self.hasDefault(index)) return false;
+        return true;
     }
 };
 pub const Parameter = struct { name: []const u8, kind: Type, default: ?Value, global: u32, span: Span, module: u32 = 0 };

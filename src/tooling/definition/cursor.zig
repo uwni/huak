@@ -98,6 +98,20 @@ pub const SyntaxAt = struct {
                             if (child.match == null) found.completion = inner;
                             continue;
                         },
+                        .expansion => |exp| {
+                            for (exp.body) |stmt| if (stmt.span.start <= span.start and span.start <= stmt.span.end) {
+                                child.match = .{ .statement = stmt };
+                                break;
+                            };
+                            if (child.match == null) for (exp.args) |arg| if (arg.span.start <= span.start and span.start < arg.span.end) {
+                                child.match = .{ .expression = arg };
+                                break;
+                            };
+                            if (child.match == null) if (exp.args_span) |range| if (range.start < span.start and span.start <= range.end) {
+                                found.completion = inner;
+                            };
+                            continue;
+                        },
                         .member => |member| if (member.object.span.end <= span.start) {
                             found.completion = inner;
                         },

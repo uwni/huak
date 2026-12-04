@@ -25,9 +25,9 @@ test "random streams replay across seeds optimizations and independent execution
         \\import math.{seed, random as uniform, randint, randn}
         \\initial:=math.random()
         \\seed(-42)
-        \\first:=[uniform(),randint(min:-9,max:9),randn()]
+        \\first:=[uniform(),randint(-9,9),randn()]
         \\seed(-42)
-        \\again:=[uniform(),randint(max:9,min:-9),randn()]
+        \\again:=[uniform(),randint(-9,9),randn()]
         \\singleton:=randint(7,7)
         \\wide:=randint(-9223372036854775807-1,9223372036854775807)
         \\samples:=[]
@@ -73,7 +73,7 @@ test "logarithms use dimensionless positive inputs through the public namespace"
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| {
-        var program = try compile("import math.{log as ln,log10}\nvalues:=[ln(1),ln(2),log10(value:1000),log10(1e-100)]", optimize);
+        var program = try compile("import math.{log as ln,log10}\nvalues:=[ln(1),ln(2),log10(1000),log10(1e-100)]", optimize);
         defer program.deinit();
         var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
         defer runtime.deinit();
@@ -100,7 +100,7 @@ test "round takes halves away from zero without floor's offset error" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| {
-        var program = try compile("import math.{round, floor}\nnear_half:=0.49999999999999994\nvalues:=[round(2.5),round(-2.5),round(value:1.4),math.round(-0.4),round(near_half),floor(near_half+0.5)]", optimize);
+        var program = try compile("import math.{round, floor}\nnear_half:=0.49999999999999994\nvalues:=[round(2.5),round(-2.5),round(1.4),math.round(-0.4),round(near_half),floor(near_half+0.5)]", optimize);
         defer program.deinit();
         var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
         defer runtime.deinit();
@@ -114,12 +114,12 @@ test "round takes halves away from zero without floor's offset error" {
     }
 }
 
-test "special functions accept aliases named arguments and finite tail values" {
+test "special functions accept aliases and finite tail values" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     const source =
         \\import std.math.{gamma as G, lgamma, beta, erf, erfc}
-        \\values:=[G(value:5),G(0.5),G(-0.5),lgamma(-0.5),beta(b:3,a:2),erf(-1),erfc(10)]
+        \\values:=[G(5),G(0.5),G(-0.5),lgamma(-0.5),beta(2,3),erf(-1),erfc(10)]
     ;
     const expected = [_]f64{ 24, @sqrt(std.math.pi), -2 * @sqrt(std.math.pi), @log(2 * @sqrt(std.math.pi)), 1.0 / 12.0, -0.84270079294971486934, 2.0884875837625447570e-45 };
     for ([_]bool{ false, true }) |optimize| {
@@ -159,7 +159,7 @@ test "each random operation prevents speculative worker execution through helper
 }
 
 test "math reports invalid types domains overflow and integer bounds at the call" {
-    for ([_][]const u8{ "math.seed(1.5)", "math.random(1)", "math.randint(0.5,2)", "math.randn(1)", "math.gamma(1mm)", "math.erf(true)", "math.beta(1)" }) |source| {
+    for ([_][]const u8{ "math.seed(1.5)", "math.random(1)", "math.randint(0.5,2)", "math.randint(min:0,max:1)", "math.randn(1)", "math.gamma(1mm)", "math.erf(true)", "math.beta(1)", "math.beta(b:3,a:2)" }) |source| {
         var diagnostic: ?l.compiler.Diagnostic = null;
         try t.expectError(error.LanguageError, l.compiler.compile(t.allocator, source, "invalid-math.huak", .{}, &diagnostic));
         try t.expect(diagnostic != null);

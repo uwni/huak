@@ -111,7 +111,7 @@ end
 // either end, and never runs under a mark. A coil carries its last loop
 // forward past where it ends, so its period is the largest at which no
 // sample of its last period lands beyond the decorated stretch.
-export fn decorated(curve:path, from:any, to:any, kind:string, amplitude:length, wavelength:length, lead:length) -> path
+export fn decorated(curve:path, from:any, to:any; kind:string, amplitude:length, wavelength:length, lead:length) -> path
     assert(amplitude >= 0pt and wavelength > 0pt and lead >= 0pt, "invalid decoration amplitude, wavelength or lead")
     assert(kind == "wave" or kind == "zigzag" or kind == "coil", "unknown edge decoration: " + kind)
     total := arclength(curve)

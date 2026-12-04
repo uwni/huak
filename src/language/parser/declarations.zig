@@ -88,8 +88,20 @@ pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
     _ = try self.expect(.lparen, "expected '(' after function name");
     var params: std.ArrayList(ast.Parameter) = .empty;
     var optional = false;
+    var named = false;
+    var saw_variadic = false;
     if (self.current.kind != .rparen) while (true) {
+        if (self.current.kind == .semicolon) {
+            if (named) return self.fail(self.current.span, "only one ';' separator is allowed in a parameter list", .{});
+            named = true;
+            try self.advance();
+            if (self.current.kind == .rparen) return self.fail(self.current.span, "expected named parameter after ';'", .{});
+        }
         const param = try self.expect(.identifier, "expected parameter name");
+        if (saw_variadic and !named) return self.fail(param.span, "a variadic parameter must be the last positional parameter", .{});
+        const param_name = self.text(param);
+        for (params.items) |earlier| if (std.mem.eql(u8, earlier.name, param_name))
+            return self.fail(param.span, "duplicate parameter '{s}'", .{param_name});
         const annotation: ast.Annotation = if (try self.accept(.colon))
             try parseAnnotation(self)
         else if (self.current.kind == .ellipsis)
@@ -99,21 +111,30 @@ pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
         var finish = annotation.span;
         const variadic = self.current.kind == .ellipsis;
         if (variadic) {
+            if (named) return self.fail(self.current.span, "variadic parameter must appear before ';'", .{});
             finish = self.current.span;
             try self.advance();
             if (self.current.kind == .assign) return self.fail(param.span, "a variadic parameter cannot have a default", .{});
-            if (self.current.kind != .rparen) return self.fail(self.current.span, "a variadic parameter must be the last function parameter", .{});
+            if (self.current.kind != .rparen and self.current.kind != .semicolon and self.current.kind != .comma)
+                return self.fail(self.current.span, "a variadic parameter must be the last positional parameter", .{});
+            saw_variadic = true;
         }
         const default = if (try self.accept(.assign)) value: {
             if (variadic) return self.fail(param.span, "a variadic parameter cannot have a default", .{});
-            optional = true;
+            if (!named) optional = true;
             const value = if (scanner) |headers| try headers.defaultExpression() else try expressions.expression(self, 0);
             finish = value.span;
             break :value value;
         } else null;
-        if (!variadic and optional and default == null) return self.fail(param.span, "required parameters cannot follow parameters with defaults", .{});
-        try params.append(self.allocator, .{ .name = self.text(param), .annotation = annotation, .span = .join(param.span, finish), .variadic = variadic, .default = default });
-        if (!try self.accept(.comma)) break;
+        if (!named and !variadic and optional and default == null)
+            return self.fail(param.span, "required positional parameters cannot follow parameters with defaults", .{});
+        try params.append(self.allocator, .{ .name = param_name, .annotation = annotation, .span = .join(param.span, finish), .variadic = variadic, .named = named, .default = default });
+        if (try self.accept(.comma)) {
+            if (self.current.kind == .rparen) break;
+            continue;
+        }
+        if (self.current.kind == .semicolon) continue;
+        break;
     };
     const closing = try self.expect(.rparen, "expected ')' after parameters");
     const result = if (try self.accept(.arrow)) try parseAnnotation(self) else null;

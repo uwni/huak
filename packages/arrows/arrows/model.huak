@@ -73,7 +73,7 @@ export fn combine(parts:function...) -> function
     return lined_up.with(parts: parts)
 end
 
-fn lined_up(line:Line, parts:list) -> Mark
+fn lined_up(line:Line; parts:list) -> Mark
     pieces := []
     position := 0pt
     neck:any := false
@@ -95,7 +95,7 @@ export fn gap(distance:length) -> function
     return spacing.with(distance: distance)
 end
 
-fn spacing(line:Line, distance:length) -> Mark
+fn spacing(line:Line; distance:length) -> Mark
     return Mark(pieces: [], back: distance, neck: distance)
 end
 
@@ -104,7 +104,7 @@ export fn rigid(mark:function) -> function
     return stiff.with(mark: mark)
 end
 
-fn stiff(line:Line, mark:function) -> Mark
+fn stiff(line:Line; mark:function) -> Mark
     shape:Mark := mark(line)
     shape.bend = false
     return shape
@@ -115,7 +115,7 @@ export fn bending(mark:function) -> function
     return flexed.with(mark: mark)
 end
 
-fn flexed(line:Line, mark:function) -> Mark
+fn flexed(line:Line; mark:function) -> Mark
     shape:Mark := mark(line)
     shape.bend = true
     return shape
@@ -126,6 +126,6 @@ export fn inked(mark:function, paint:any) -> function
     return repainted.with(mark: mark, paint: paint)
 end
 
-fn repainted(line:Line, mark:function, paint:any) -> Mark
+fn repainted(line:Line; mark:function, paint:any) -> Mark
     return mark(Line(paint: paint, thickness: line.thickness, length: line.length, ends: line.ends))
 end

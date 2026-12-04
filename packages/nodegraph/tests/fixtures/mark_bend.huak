@@ -81,7 +81,7 @@ guide = path((0pt, 0pt), (100pt, 0pt))
 edge := edges.ResolvedEdge(name: "", first: false, last: false, options: {"marks": [model.mark("solid", 0, true, {"size": 10pt})], "dash": [5pt, 3pt], "phase": 2pt}, curve: guide, source_index: 0)
 rendered := render.edge_object(edge)
 original := picture()
-object.append(original, draw(guide, pen(rgb(0, 0, 0), 0.6pt, "butt", "round", 4, [5pt, 3pt], 2pt)))
+object.append(original, draw(guide, pen(rgb(0, 0, 0), 0.6pt, cap: "butt", join: "round", miter_limit: 4, dash: [5pt, 3pt], dash_phase: 2pt)))
 away := rectangle((20pt, -2pt), 70pt, 4pt)
 assert(len(region_xor(region_intersection(region(rendered.content), away), region_intersection(region(original), away))) == 0, "tail attachment must preserve dash phase")
 

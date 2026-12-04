@@ -182,7 +182,7 @@ test "aggregate syntax rejects malformed fields dictionaries calls and lvalues" 
         .{ .code = "x:={\"a\":}", .message = "expected an expression" },
         .{ .code = "x:=f(a:1,2)", .message = "positional arguments cannot follow" },
         .{ .code = "x:=f(a:1,a:2)", .message = "duplicate named argument" },
-        .{ .code = "x:=f(a:)", .message = "expected an expression" },
+        .{ .code = "x:=f(a:,2)", .message = "positional arguments cannot follow" },
         .{ .code = "x:=f(\"a\":1)", .message = "')' after arguments" },
         .{ .code = "a+b=2", .message = "assignment target" },
         .{ .code = "data.x:int=2", .message = "assignment target" },
@@ -196,4 +196,36 @@ test "aggregate syntax rejects malformed fields dictionaries calls and lvalues" 
         try std.testing.expectError(error.LanguageError, frontend.parse());
         try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
     }
+}
+
+test "named argument punning desugars bare labels to matching variable names" {
+    const input =
+        \\a:=f(rev:, side:)
+        \\b:=g(1, flag:, mode: "x",)
+        \\c:=h.with(opt:,)
+    ;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
+    const script = try parser.parse();
+    const first = script.statements[0].value.assignment.value.value.call;
+    try std.testing.expectEqual(@as(usize, 2), first.args.len);
+    try std.testing.expectEqualStrings("rev", first.argument_names[0].?);
+    try std.testing.expectEqualStrings("rev", first.args[0].value.name);
+    try std.testing.expectEqualStrings("rev", input[first.args[0].span.start..first.args[0].span.end]);
+    try std.testing.expectEqualStrings("side", first.argument_names[1].?);
+    try std.testing.expectEqualStrings("side", first.args[1].value.name);
+    const second = script.statements[1].value.assignment.value.value.call;
+    try std.testing.expectEqual(@as(usize, 3), second.args.len);
+    try std.testing.expect(second.argument_names[0] == null);
+    try std.testing.expectEqualStrings("flag", second.argument_names[1].?);
+    try std.testing.expectEqualStrings("flag", second.args[1].value.name);
+    try std.testing.expectEqualStrings("mode", second.argument_names[2].?);
+    const partial = script.statements[2].value.assignment.value.value.call;
+    try std.testing.expect(partial.dot);
+    try std.testing.expectEqual(@as(usize, 2), partial.args.len);
+    try std.testing.expect(partial.argument_names[0] == null);
+    try std.testing.expectEqualStrings("opt", partial.argument_names[1].?);
+    try std.testing.expectEqualStrings("opt", partial.args[1].value.name);
 }

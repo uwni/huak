@@ -58,9 +58,9 @@ pub fn run(ctx: *h.Harness) !void {
     try t.expectEqualStrings(serial.stderr, parallel.stderr);
     try ctx.absent("ellipse-1.svg");
     try ctx.absent("ellipse-4.svg");
-    const angle = try ctx.script("envelopes/angle", "import paint.envelope;import pen.pensquare;curve:=(0,0)--(20,0)\nedge:=envelope(curve,pensquare(4pt),1deg)\n");
+    const angle = try ctx.script("envelopes/angle", "import paint.envelope;import pen.pensquare;curve:=(0,0)--(20,0)\nedge:=envelope(curve,pensquare(4pt),tolerance:1deg)\n");
     try h.contains((try ctx.command("check", angle, &.{}, false)).stderr, "length");
-    const tolerance = try ctx.script("envelopes/tolerance", "import paint.envelope;import pen.pensquare;curve:=(0,0)--(20,0)\nedge:=envelope(curve,pensquare(4pt),0pt)\n");
+    const tolerance = try ctx.script("envelopes/tolerance", "import paint.envelope;import pen.pensquare;curve:=(0,0)--(20,0)\nedge:=envelope(curve,pensquare(4pt),tolerance:0pt)\n");
     try h.contains((try ctx.command("run", tolerance, &.{}, false)).stderr, "InvalidTolerance");
     const gradient = try ctx.script("envelopes/gradient",
         \\import paint.*; import pen.pensquare; import std.pen_motion.*; import assertions.assert

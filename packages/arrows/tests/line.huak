@@ -46,7 +46,7 @@ red := rgb(1, 0, 0)
 straight := (0pt, 0pt) -- (100pt, 0pt)
 window := rectangle((20pt, -5pt), 60pt, 10pt)
 thin := arrows.Line(paint: black, thickness: 1pt)
-dashed := pen(black, 1pt, "butt", "miter", 4, [3pt, 2pt], 1pt)
+dashed := pen(black, 1pt, dash: [3pt, 2pt], dash_phase: 1pt)
 for toe in [arrows.stealth, arrows.disk.with(fill: false), arrows.combine(arrows.bar, arrows.triangle)] do
     drawn := arrows.line(straight, dashed, tip: arrows.straight, toe: toe)
     assert(alike(drawn, draw(straight, dashed), window), "the shaft keeps the pen's dash pattern")
@@ -68,7 +68,7 @@ short := arrows.line((0pt, 0pt) -- (2pt, 0pt), pen(black, 1pt), tip: arrows.inke
 assert(len(short.children) == 1, "a line shorter than its head's neck has no shaft, only the head")
 
 curve := bezier((0pt, 0pt), (30pt, 40pt), (60pt, -20pt), (90pt, 10pt))
-round := pen(black, 2pt, "round")
+round := pen(black, 2pt, cap: "round")
 bare := arrows.line(curve, round)
 assert(len(region_xor(ink(bare), ink(draw(curve, round)))) == 0, "a line without marks is its stroke")
 whole := arrows.line(curve, round, tip: arrows.stealth, toe: arrows.bar, marks: [arrows.along(arrows.disk)])

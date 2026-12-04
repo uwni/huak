@@ -60,7 +60,7 @@ test "function defaults retain ordinary dot and both mixfix call forms" {
         var diagnostic: ?Diagnostic = null;
         var program = try compile(std.testing.allocator, input, "function-defaults.huak", .{ .optimize = optimize }, &diagnostic);
         defer program.deinit();
-        try std.testing.expectEqual(@as(usize, 1), program.functions[1].requiredCount());
+        try std.testing.expectEqual(@as(usize, 1), program.functions[1].requiredPositionalCount());
         try std.testing.expectEqual(@as(usize, 2), program.functions[1].fixedCount());
         try std.testing.expect(program.functions[1].acceptsCount(1));
         try std.testing.expect(!program.functions[1].acceptsCount(0));
@@ -259,7 +259,7 @@ fn functionDefaultAllocationExercise(allocator: std.mem.Allocator) !void {
             \\value:=f()
         , "default-allocation.huak", .{ .optimize = optimize }, &diagnostic);
         defer program.deinit();
-        try std.testing.expectEqual(@as(usize, 0), program.functions[1].requiredCount());
+        try std.testing.expectEqual(@as(usize, 0), program.functions[1].requiredPositionalCount());
     }
 }
 

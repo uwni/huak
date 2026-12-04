@@ -24,7 +24,7 @@ append(pic, arrows.line(circle((80pt, -80pt), 16pt), pen(blue, 1pt), marks: [arr
 // Combined ends, a dashed line, and a broad nib whose marks take its width.
 append(pic, arrows.line((130pt, -60pt) -- (200pt, -60pt), pen(ink, 1pt), tip: arrows.combine(arrows.stealth, arrows.stealth), toe: arrows.bar))
 append(pic, arrows.line((130pt, -75pt) -- (200pt, -75pt), pen(ink, 1pt), tip: arrows.combine(arrows.bar, arrows.straight), toe: arrows.disk.with(fill: false)))
-append(pic, arrows.line(bezier((130pt, -90pt), (150pt, -105pt), (180pt, -75pt), (200pt, -90pt)), pen(ink, 1pt, "butt", "miter", 4, [3pt, 2pt]), tip: arrows.tikz, toe: arrows.hooks.with(rev: true)))
+append(pic, arrows.line(bezier((130pt, -90pt), (150pt, -105pt), (180pt, -75pt), (200pt, -90pt)), pen(ink, 1pt, dash: [3pt, 2pt]), tip: arrows.tikz, toe: arrows.hooks.with(rev: true)))
 broad := pen(blue, nib: makepen((-0.3pt, -0.8pt) -- (0.3pt, -0.8pt) -- (0.3pt, 0.8pt) -- (-0.3pt, 0.8pt) -- cycle))
 append(pic, arrows.line(bezier((130pt, -115pt), (150pt, -125pt), (180pt, -100pt), (200pt, -112pt)), broad, tip: arrows.stealth, toe: arrows.stealth))
 // Translucent and graded paint: shaft and heads are one path, painted once.

@@ -82,13 +82,13 @@ pub fn run(ctx: *h.Harness) !void {
     _ = try ctx.svg("pens.svg");
     try h.contains(try ctx.pdfText("pens.pdf", false), "Native pens Ω");
     for ([_]struct { name: []const u8, source: []const u8 }{
-        .{ .name = "dash_zero", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,\"round\",\"round\",4,[0mm,0mm])" },
-        .{ .name = "dash_negative", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,\"round\",\"round\",4,[-1mm,2mm])" },
-        .{ .name = "miter_limit", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,\"round\",\"miter\",0.5)" },
-        .{ .name = "cap", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,\"unknown\")" },
+        .{ .name = "dash_zero", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,cap:\"round\",join:\"round\",miter_limit:4,dash:[0mm,0mm])" },
+        .{ .name = "dash_negative", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,cap:\"round\",join:\"round\",miter_limit:4,dash:[-1mm,2mm])" },
+        .{ .name = "miter_limit", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,cap:\"round\",join:\"miter\",miter_limit:0.5)" },
+        .{ .name = "cap", .source = "import paint.{rgb, pen};p:=pen(rgb(0,0,0),1mm,cap:\"unknown\")" },
         .{ .name = "open_nib", .source = "import paint.path;import pen.makepen;p:=makepen(path((0,0),(1mm,1mm)))" },
         .{ .name = "negative_nib", .source = "import pen.pencircle;p:=pencircle(-1mm)" },
-        .{ .name = "tolerance", .source = "import paint.path;import pen.{pensquare, stroke_outline};p:=stroke_outline(path((0,0),(1mm,1mm)),pensquare(),0mm)" },
+        .{ .name = "tolerance", .source = "import paint.path;import pen.{pensquare, stroke_outline};p:=stroke_outline(path((0,0),(1mm,1mm)),pensquare(),tolerance:0mm)" },
     }) |case| {
         const path = try ctx.script(try ctx.fmt("pens/invalid_{s}", .{case.name}), case.source);
         try h.contains((try ctx.command("run", path, &.{}, false)).stderr, path);

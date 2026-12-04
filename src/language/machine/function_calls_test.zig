@@ -172,6 +172,7 @@ test "default metadata is validated for external bytecode before entering a func
         .{ .name = "wrong_default_type", .parameters = &.{.int}, .defaults = &.{.{ .boolean = true }}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
         .{ .name = "wrong_default_order", .parameters = &.{ .int, .int }, .defaults = &.{ .{ .int = 1 }, null }, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{ .int, .int } },
         .{ .name = "rest_default", .parameters = &.{.list}, .defaults = &.{types.listView(&.{})}, .variadic = .int, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.list} },
+        .{ .name = "bad_positional_count", .parameters = &.{.int}, .positional_count = 3, .defaults = &.{.{ .int = 1 }}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
     };
     for (cases, 0..) |function, index| {
         const code: []const I = if (index == 3)

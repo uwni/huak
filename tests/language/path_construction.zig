@@ -114,7 +114,7 @@ test "path literals lower once preserve point evaluation and reach native vector
             \\arithmetic:=a~~b+(1mm,2mm)~~c
             \\arithmetic_ordinary:=smooth([a,b+(1mm,2mm),c])
             \\closed:=a~~b~~c~~cycle
-            \\closed_ordinary:=smooth([a,b,c],true)
+            \\closed_ordinary:=smooth([a,b,c],closed:true)
             \\export pic:=picture(100mm,80mm)
             \\drawing pic do
             \\    +draw (0mm,0mm)--(10mm,0mm)
@@ -194,7 +194,7 @@ test "arc and profile builtins preserve physical units and runtime validation" {
         for ([_][]const u8{
             "sample_path(p,1)",
             "sample_path(p,9223372036854775807)",
-            "arclength(p,0pt)",
+            "arclength(p,tolerance:0pt)",
             "profile_outline(p,[0,1],[1mm])",
             "profile_outline(p,[0,0,1],[1mm,2mm,1mm])",
             "profile_outline(p,[0,1],[1mm,-1mm])",
@@ -265,9 +265,9 @@ test "polygon argument and topology errors stay checked with bytecode optimizati
     for ([_]bool{ false, true }) |optimize| {
         for ([_]struct { expression: []const u8, message: []const u8 }{
             .{ .expression = "region_union(path((0,0),(1mm,0)),a)", .message = "OpenPath" },
-            .{ .expression = "offset(a,1mm,\"unknown\")", .message = "InvalidJoin" },
-            .{ .expression = "stroke_path(a,1mm,\"unknown\")", .message = "InvalidCap" },
-            .{ .expression = "region_xor(a,a,0.001mm,\"unknown\")", .message = "InvalidFillRule" },
+            .{ .expression = "offset(a,1mm,join:\"unknown\")", .message = "InvalidJoin" },
+            .{ .expression = "stroke_path(a,1mm,cap:\"unknown\")", .message = "InvalidCap" },
+            .{ .expression = "region_xor(a,a,tolerance:0.001mm,fill_rule:\"unknown\")", .message = "InvalidFillRule" },
             .{ .expression = "clip_region(a,(1deg,1deg),(2deg,2deg))", .message = "DimensionMismatch" },
         }) |case| {
             const source = try t.allocator.print("import paint.{{rectangle, path}};import geometry.{{region_union, region_xor, offset, clip_region}};import pen.stroke_path;a:=rectangle((0,0),10mm,10mm)\nresult:={s}\n", .{case.expression});

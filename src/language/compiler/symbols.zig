@@ -140,17 +140,18 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
     // Literal defaults remain immutable Program values and need no call.
     for (self.declarations.items[1..], 1..) |declaration, function_index| {
         const function = declaration.?.value.function;
-        for (function.params, 0..) |param, parameter_index| {
+        for (function.params, 0..) |param, ast_index| {
             const expression = param.default orelse continue;
-            if (self.output.items[function_index].defaults[parameter_index] != null) continue;
+            const slot = ast.parameterSlot(function.params, ast_index);
+            if (self.output.items[function_index].defaults[slot] != null) continue;
             if (self.output.items[function_index].default_functions.len == 0) {
                 const slots = try self.allocator.alloc(?u32, function.params.len);
                 @memset(slots, null);
                 self.output.items[function_index].default_functions = slots;
             }
             const index: u32 = @intCast(self.output.items.len + self.function_base);
-            const kind = self.output.items[function_index].parameters[parameter_index];
-            @constCast(self.output.items[function_index].default_functions)[parameter_index] = index;
+            const kind = self.output.items[function_index].parameters[slot];
+            @constCast(self.output.items[function_index].default_functions)[slot] = index;
             try self.output.append(self.allocator, .{ .module = self.environment.module_index, .name = try self.allocator.print("<{s}.{s} default>", .{ function.name, param.name }), .code = &.{}, .parameters = &.{}, .result = kind, .local_types = &.{}, .span = param.span });
             try self.expression_defaults.append(self.allocator, .{ .expression = expression, .function = index, .kind = kind, .span = param.span });
         }

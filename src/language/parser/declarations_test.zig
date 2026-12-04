@@ -108,7 +108,8 @@ test "rest parameter declarations reject missing names types and following param
         .{ .input = "fn missing_type(value:...) end", .message = "expected a type name" },
         .{ .input = "fn following(rest..., value:int) end", .message = "must be the last" },
         .{ .input = "fn multiple(first..., second...) end", .message = "must be the last" },
-        .{ .input = "fn trailing(rest...,) end", .message = "must be the last" },
+        .{ .input = "fn trailing_semi(rest...;) end", .message = "expected named parameter after ';'" },
+        .{ .input = "fn named_rest(; rest...) end", .message = "variadic parameter must appear before ';'" },
         .{ .input = "fn repeated(rest......) end", .message = "must be the last" },
         .{ .input = "fn fixed(value,rest...) end", .message = "fixed function parameters need a type annotation" },
         .{ .input = "fn old_dots(rest..) end", .message = "fixed function parameters need a type annotation" },
@@ -187,4 +188,56 @@ test "struct declarations retain typed fields defaults qualified types and expor
     try std.testing.expectEqualStrings("palette.Style", script.statements[2].value.parameter.annotation.?.name);
     try std.testing.expectEqualStrings("palette.Style", script.statements[3].value.function.params[0].annotation.name);
     try std.testing.expectEqualStrings("palette.Style", script.statements[3].value.function.result.?.name);
+}
+
+test "named parameter declarations parse semicolon sections variadic coexistence and trailing commas" {
+    const input =
+        \\fn pure(; a:int, b:string = "x",) -> int return a end
+        \\fn mixed(x:int, y:int = 2,; req:bool, opt:float = 0.5,) -> int return x end
+        \\fn variadic_named(head:int, rest:int...; sep:string = ",", tail:bool) -> int return head end
+        \\expand_block panel(target:picture; pad:length = 0pt, title:string)
+        \\    ...
+        \\end
+    ;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
+    const script = try parser.parse();
+    const pure = script.statements[0].value.function.params;
+    try std.testing.expectEqual(@as(usize, 2), pure.len);
+    try std.testing.expect(pure[0].named and pure[0].default == null);
+    try std.testing.expect(pure[1].named and pure[1].default != null);
+    const mixed = script.statements[1].value.function.params;
+    try std.testing.expectEqual(@as(usize, 4), mixed.len);
+    try std.testing.expect(!mixed[0].named and !mixed[1].named);
+    try std.testing.expect(mixed[2].named and mixed[2].default == null);
+    try std.testing.expect(mixed[3].named and mixed[3].default != null);
+    const variadic = script.statements[2].value.function.params;
+    try std.testing.expectEqual(@as(usize, 4), variadic.len);
+    try std.testing.expect(!variadic[0].named and variadic[1].variadic and !variadic[1].named);
+    try std.testing.expect(variadic[2].named and variadic[3].named);
+    const panel = script.statements[3].value.expand_block.params;
+    try std.testing.expectEqual(@as(usize, 3), panel.len);
+    try std.testing.expect(!panel[0].named and panel[1].named and panel[2].named);
+}
+
+test "named parameter declarations reject malformed semicolons ordering and duplicates" {
+    const cases = [_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "fn empty(;) end", .message = "expected named parameter after ';'" },
+        .{ .input = "fn trailing(a:int;) end", .message = "expected named parameter after ';'" },
+        .{ .input = "fn twice(; a:int; b:int) end", .message = "only one ';'" },
+        .{ .input = "fn duplicate(a:int; a:int) end", .message = "duplicate parameter" },
+        .{ .input = "fn order(a:int = 1, b:int; c:int) end", .message = "required positional parameters cannot follow" },
+        .{ .input = "fn rest_default(a:int, rest:int... = 1; b:int) end", .message = "cannot have a default" },
+        .{ .input = "expand_block bad(;) ... end", .message = "expected named parameter after ';'" },
+    };
+    for (cases) |case| {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        var diagnostic: ?source.Diagnostic = null;
+        var parser = try Parser.init(arena.allocator(), case.input, .{}, &diagnostic);
+        try std.testing.expectError(error.LanguageError, parser.parse());
+        try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
+    }
 }

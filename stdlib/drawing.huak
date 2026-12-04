@@ -19,8 +19,8 @@ precedence insertion
 end
 
 export expand_block drawing(target:picture)
-    add := insert.with(target: target)
-    erase := erase.with(target: target)
+    add := insert.with(target)
+    erase := erase.with(target)
     mixfix(add) + _ in insertion
     mixfix(objects.draw) draw _ with _ in logical_or
     mixfix(objects.fill) fill _ in logical_or

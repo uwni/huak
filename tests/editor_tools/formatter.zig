@@ -201,3 +201,43 @@ test "standalone formatter check stdin and invalid-file protection use the actua
     try t.expectEqual(std.process.Child.Term{ .exited = 1 }, failure.term);
     try t.expectEqualStrings(invalid, try temporary.dir.readFileAlloc(t.io, "script.huak", a, .unlimited));
 }
+
+test "formatter normalizes named parameter semicolons and keeps punning compact" {
+    const frontend: Frontend = .{ .allocator = t.allocator, .io = t.io };
+    const input =
+        \\fn mix(a:int,b:int=1;c:int,d:int=2)->int
+        \\return a+b+c+d
+        \\end
+        \\fn pure(;a:int,b:bool=false)->int return a end
+        \\fn spread(head:int,rest:int...;sep:string=",")->int return head end
+        \\fn with_block(a:int=block;x:=1;return x;end;b:int=2)->int return a+b end
+        \\expand_block panel(x:int;flag:bool=false)
+        \\...
+        \\end
+        \\c:=3;flag:=true
+        \\first:=mix(1,c:,d:4)
+        \\second:=panel(1,flag:) do end
+    ;
+    const expected =
+        \\fn mix(a:int, b:int = 1; c:int, d:int = 2)->int
+        \\    return a+b+c+d
+        \\end
+        \\fn pure(; a:int, b:bool = false)->int return a end
+        \\fn spread(head:int, rest:int...; sep:string = ",")->int return head end
+        \\fn with_block(a:int = block;x := 1;return x;end; b:int = 2)->int return a+b end
+        \\expand_block panel(x:int; flag:bool = false)
+        \\    ...
+        \\end
+        \\c := 3;flag := true
+        \\first := mix(1, c:, d: 4)
+        \\second := panel(1, flag:) do end
+        \\
+    ;
+    var diagnostic: ?tooling.compiler.Diagnostic = null;
+    const formatted = try tooling.format.format(&frontend, input, "/tmp/named-format.huak", &diagnostic);
+    defer t.allocator.free(formatted);
+    try t.expectEqualStrings(expected, formatted);
+    const again = try tooling.format.format(&frontend, formatted, "/tmp/named-format.huak", &diagnostic);
+    defer t.allocator.free(again);
+    try t.expectEqualStrings(formatted, again);
+}

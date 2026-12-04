@@ -111,28 +111,30 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     }
     self.environment = owner;
     const params = definition.params;
-    const variadic = params.len != 0 and params[params.len - 1].variadic;
+    const positional_count = ast.positionalCount(params);
+    const variadic = ast.variadicIndex(params) != null;
     const fixed = params.len - @intFromBool(variadic);
     const kinds = try self.build.syntax_allocator.alloc(Type, params.len);
     const names = try self.build.syntax_allocator.alloc([]const u8, fixed);
     const defaults = try self.build.syntax_allocator.alloc(?Value, fixed);
     @memset(defaults, null);
-    var minimum = fixed;
+    var minimum = positional_count;
     for (params, 0..) |param, i| {
-        kinds[i] = try self.typeOf(param.annotation);
-        if (i < fixed) {
-            names[i] = param.name;
+        const slot = ast.parameterSlot(params, i);
+        kinds[slot] = try self.typeOf(param.annotation);
+        if (!param.variadic) {
+            names[slot] = param.name;
             if (param.default) |expression| {
-                defaults[i] = try evaluation.constantValue(self, expression, params);
-                try self.require(kinds[i], defaults[i].?.valueType(), expression.span);
-                minimum = @min(minimum, i);
+                defaults[slot] = try evaluation.constantValue(self, expression, params);
+                try self.require(kinds[slot], defaults[slot].?.valueType(), expression.span);
+                if (!param.named) minimum = @min(minimum, slot);
             }
         }
     }
     self.environment = caller;
-    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, 0, .{ .names = names, .kinds = kinds[0..fixed], .defaults = defaults, .minimum = minimum, .variadic = if (variadic) kinds[fixed] else null }, span);
+    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .minimum = minimum, .variadic = if (variadic) kinds[fixed] else null }, span);
     if (variadic) _ = try context.emit(.make_list, @intCast(count - fixed), 0, span);
-    // Validate/store parameters in declaration order, as ordinary calls do.
+    // Validate/store parameters in slot order: positional, named, then variadic.
     if (params.len > 1) {
         const slots = try self.allocator.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
@@ -142,8 +144,9 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     }
     self.environment = owner;
     context.locals = .{};
-    for (params, 0..) |param, i| {
-        try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[i], false, param.span);
+    for (0..params.len) |slot| {
+        const param = ast.parameterAtSlot(params, slot);
+        try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
         const store = try context.emit(.store_local, context.locals.get(param.span.start).?.index, 0, span);
         context.code.items[store].module = caller.module_index;
     }

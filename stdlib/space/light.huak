@@ -138,13 +138,13 @@ fn smooth_light(face:VisibleFace, ink:color) -> picture
     if field.kind == "patches" then
         if len(field.glint) > 0 and ink.a == 1 then
             piece := picture()
-            append(piece, fill(face.region, gradient.patches(field.points, field.diffuse, colors, SHADE_LEVELS, field.accuracy, field.margin)))
-            append(piece, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, field.margin)))
+            append(piece, fill(face.region, gradient.patches(field.points, field.diffuse, colors, SHADE_LEVELS, field.accuracy, margin: field.margin)))
+            append(piece, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, margin: field.margin)))
             return flatten_transparency(piece)
         end
-        append(result, fill(face.region, gradient.patches(field.points, field.diffuse, colors, SHADE_LEVELS, field.accuracy, field.margin)))
+        append(result, fill(face.region, gradient.patches(field.points, field.diffuse, colors, SHADE_LEVELS, field.accuracy, margin: field.margin)))
         if len(field.glint) > 0 then
-            append(result, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, field.margin)))
+            append(result, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, margin: field.margin)))
         end
         return result
     end
@@ -164,11 +164,11 @@ fn smooth_light(face:VisibleFace, ink:color) -> picture
         if shine then append(result, fill(face.region, rgb(1, 1, 1, glows[0]))) end
     else
         stops := profile_stops(field, colors, SHADE_LEVELS)
-        append(result, fill(face.region, gradient.linear(field.start, field.stop, stops[0], stops[1])))
+        append(result, fill(face.region, gradient.linear(field.start, field.stop, stops[0], offsets: stops[1])))
         if shine then
             whites := []
             for g in glows do whites += [rgb(1, 1, 1, g)] end
-            append(result, fill(face.region, gradient.linear(field.start, field.stop, whites, field.positions)))
+            append(result, fill(face.region, gradient.linear(field.start, field.stop, whites, offsets: field.positions)))
         end
     end
     return result
@@ -211,10 +211,10 @@ export fn light_over(face:VisibleFace) -> picture
     assert(field.kind == "patches" and len(field.diffuse) > 0, "light needs a projection with a directional light")
     shadow := [rgb(0, 0, 0, -DARKEST), rgb(0, 0, 0, 0)]
     gleam := [rgb(1, 1, 1, 0), rgb(1, 1, 1, LIGHTEST)]
-    append(result, fill(face.region, gradient.patches(field.points, field.diffuse, shadow, [SHADE_LEVELS[0], SHADE_LEVELS[1]], field.accuracy, field.margin)))
-    append(result, fill(face.region, gradient.patches(field.points, field.diffuse, gleam, [SHADE_LEVELS[1], SHADE_LEVELS[2]], field.accuracy, field.margin)))
+    append(result, fill(face.region, gradient.patches(field.points, field.diffuse, shadow, [SHADE_LEVELS[0], SHADE_LEVELS[1]], field.accuracy, margin: field.margin)))
+    append(result, fill(face.region, gradient.patches(field.points, field.diffuse, gleam, [SHADE_LEVELS[1], SHADE_LEVELS[2]], field.accuracy, margin: field.margin)))
     if len(field.glint) > 0 then
-        append(result, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, field.margin)))
+        append(result, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, margin: field.margin)))
     end
     return result
 end

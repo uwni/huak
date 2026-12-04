@@ -20,8 +20,8 @@ test "aggregate constructors run native color defaults and sparse builtin defaul
         \\end
         \\style:=Style()
         \\another:=Style(width:1mm)
-        \\pic:=picture(height:40mm, width:640pt)
-        \\object.append(pic, draw(path((2mm,2mm),(30mm,15mm)), pen(style.color,style.width)))
+        \\pic:=picture(640pt, 40mm)
+        \\object.append(pic, draw(path((2mm,2mm),(30mm,15mm)), pen(style.color,style.width,cap:"round")))
         \\caption:=typ[Aggregates Ω]
         \\object.append(pic, label(caption, (3mm,20mm)))
         \\canvas_width:=pic.width

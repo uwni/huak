@@ -141,10 +141,10 @@ test "native bending matches independent analytic parabola and retains straight 
         \\import geometry.{bezier,measure}
         \\import assertions.assert
         \\guide:=bezier((0pt,0pt),(20pt/3,0pt),(40pt/3,20pt/3),(20pt,20pt))
-        \\measured:=measure(guide,0.0000125pt)
+        \\measured:=measure(guide,tolerance:0.0000125pt)
         \\assert(geometry.sample_at_length(measured,measured.length)[1]==(20pt,20pt))
         \\assert(geometry.samples_at_length(measured,[0pt,measured.length])[1][1]==(20pt,20pt))
-        \\result:=bent(path((0pt,2pt),(measured.length,2pt)),guide,0pt,0.0001pt)
+        \\result:=bent(path((0pt,2pt),(measured.length,2pt)),guide,0pt,tolerance:0.0001pt)
         \\bend_function:=transform.bent
         \\straight:=bend_function(guide,path((5pt,7pt),(5pt,27pt)),10pt)
     ;

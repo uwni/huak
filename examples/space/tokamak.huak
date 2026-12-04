@@ -40,7 +40,7 @@ fn rgba(r:float, g:float, b:float, a:float) -> color
 end
 
 fn round_pen(ink:color, width:length) -> pen
-    return pen(ink, width, "round", "round")
+    return pen(ink, width, cap: "round", join: "round")
 end
 
 fn cyl_point(rad:length, phi:angle, z:length) -> vec3

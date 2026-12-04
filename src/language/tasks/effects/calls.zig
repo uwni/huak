@@ -83,14 +83,14 @@ fn apply(self: *Analysis, value: Value, incoming: []const Value, instruction_: b
         if (instruction_.op == .call_value) self.observes_identity = true;
         return Value.ordinary(.any);
     };
-    const names: []const []const u8, const variadic: bool = switch (target) {
+    const names: []const []const u8, const positional_count: usize, const minimum: usize, const variadic: bool = switch (target) {
         .bytecode => |index| blk: {
             if (index >= self.program.functions.len) {
                 self.invalid();
                 return .{};
             }
             const function = self.program.functions[index];
-            break :blk .{ function.parameter_names[0..function.fixedCount()], function.variadic != null };
+            break :blk .{ function.parameter_names[0..function.fixedCount()], function.positionalCount(), function.requiredPositionalCount(), function.variadic != null };
         },
         .native => |index| blk: {
             const id = std.enums.fromInt(builtin.Id, index) orelse {
@@ -98,7 +98,7 @@ fn apply(self: *Analysis, value: Value, incoming: []const Value, instruction_: b
                 return .{};
             };
             const signature = builtin.signature(id);
-            break :blk .{ signature.parameter_names, signature.variadic != null };
+            break :blk .{ signature.parameter_names, signature.positional_count, signature.minimum, signature.variadic != null };
         },
     };
     if (instruction_.a > self.program.argument_names.len) {
@@ -106,7 +106,7 @@ fn apply(self: *Analysis, value: Value, incoming: []const Value, instruction_: b
         return .{};
     }
     const labels = if (instruction_.a == 0) &.{} else self.program.argument_names[instruction_.a - 1];
-    const ordered = @import("../../arguments.zig").bind(Value, self.allocator, names, variadic, if (value.bound) |bound| bound.values else &.{}, if (value.bound) |bound| bound.names else &.{}, incoming, labels) catch |err| switch (err) {
+    const ordered = @import("../../arguments.zig").bind(Value, self.allocator, names, positional_count, variadic, if (value.bound) |bound| bound.values else &.{}, if (value.bound) |bound| bound.names else &.{}, incoming, labels) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
             self.invalid();
@@ -132,10 +132,17 @@ fn apply(self: *Analysis, value: Value, incoming: []const Value, instruction_: b
         bound.* = .{ .target = target, .values = values, .names = bound_names };
         return .{ .kind = .function, .initialized = true, .bound = bound };
     }
-    const arguments = try self.allocator.alloc(Value, highest);
-    for (arguments, ordered[0..highest], 0..) |*arg, item, i| {
+    const total = switch (target) {
+        .bytecode => @max(highest, names.len),
+        .native => @max(highest, minimum),
+    };
+    const arguments = try self.allocator.alloc(Value, total);
+    for (arguments, ordered[0..total], 0..) |*arg, item, i| {
         arg.* = item orelse switch (target) {
-            .native => Value.ordinary(.unit),
+            .native => if (i < minimum) {
+                self.invalid();
+                return .{};
+            } else Value.ordinary(.unit),
             .bytecode => |index| blk: {
                 const function = self.program.functions[index];
                 if (i < function.default_functions.len) if (function.default_functions[i]) |callee| break :blk try userCall(self, callee, &.{});

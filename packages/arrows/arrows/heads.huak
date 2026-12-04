@@ -9,13 +9,13 @@ import "outline.huak".{polygon, reflected, stem, stroked, traced}
 
 // A swept-back head: the tip at the line's end, the wings `width` apart
 // `length` behind it, the back notched `inset` of the length deep.
-export fn stealth(line:Line, length:any = false, width:any = false, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
+export fn stealth(line:Line; length:any = false, width:any = false, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
     l := size_or(length, 3pt+4.5*line.thickness)
     return notched(line, l, size_or(width, 0.8*l), inset, fill, rev)
 end
 
 // A stealth head with a straight back.
-export fn triangle(line:Line, length:any = false, width:any = false, fill:any = true, rev:bool = false) -> Mark
+export fn triangle(line:Line; length:any = false, width:any = false, fill:any = true, rev:bool = false) -> Mark
     l := size_or(length, 3pt+4.5*line.thickness)
     return notched(line, l, size_or(width, 0.8*l), 0, fill, rev)
 end
@@ -36,7 +36,7 @@ end
 // A stealth head with corners rounded by its stroke. The stroke's centre
 // line runs half the width inside the head's extremes, so that the rounded
 // head still reaches its tip.
-export fn round(line:Line, length:any = false, width:any = false, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
+export fn round(line:Line; length:any = false, width:any = false, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
     s := line.thickness/2
     l := size_or(length, 3pt+4.5*line.thickness)
     h := size_or(width, 0.8*l)/2
@@ -52,7 +52,7 @@ export fn round(line:Line, length:any = false, width:any = false, inset:float = 
 end
 
 // An open head: two strokes meeting at the tip.
-export fn straight(line:Line, length:any = false, width:any = false, rev:bool = false) -> Mark
+export fn straight(line:Line; length:any = false, width:any = false, rev:bool = false) -> Mark
     s := line.thickness/2
     l := size_or(length, 3pt+4.5*line.thickness)
     h := size_or(width, 0.8*l)/2
@@ -71,7 +71,7 @@ export fn straight(line:Line, length:any = false, width:any = false, rev:bool = 
 end
 
 // A circular arc across the line, its middle at the tip.
-export fn barb(line:Line, width:any = false, sweep:angle = 180deg, rev:bool = false) -> Mark
+export fn barb(line:Line; width:any = false, sweep:angle = 180deg, rev:bool = false) -> Mark
     s := line.thickness/2
     w := size_or(width, 3pt+4.5*line.thickness)
     radius := w/2-s
@@ -87,7 +87,7 @@ end
 
 // Two hooks that leave the line's end forward and curl back around it, or
 // only the one on the `side` given, "left" or "right" of the line.
-export fn hooks(line:Line, width:any = false, sweep:angle = 180deg, rev:bool = false, side:string = "both") -> Mark
+export fn hooks(line:Line; width:any = false, sweep:angle = 180deg, rev:bool = false, side:string = "both") -> Mark
     assert(side == "both" or side == "left" or side == "right", "side must be \"both\", \"left\" or \"right\"")
     s := line.thickness/2
     w := size_or(width, 3pt+4.5*line.thickness)
@@ -133,7 +133,7 @@ end
 // rounded tip reaches it. On a curve the head bends with the line as the
 // heads above do; Asymptote turns the curve's own end about the tip, which is
 // the same on a straight line.
-export fn asymptote(line:Line, length:any = false, angle:angle = arrowangle, fill:any = true, rev:bool = false) -> Mark
+export fn asymptote(line:Line; length:any = false, angle:angle = arrowangle, fill:any = true, rev:bool = false) -> Mark
     s := line.thickness/2
     l := size_or(length, arrowsize(line.thickness))
     if line.length != false then
@@ -150,7 +150,7 @@ export fn asymptote(line:Line, length:any = false, angle:angle = arrowangle, fil
 end
 
 // The curved barbs of TikZ's `to` tip, the arrow of mathematics.
-export fn tikz(line:Line, width:any = false) -> Mark
+export fn tikz(line:Line; width:any = false) -> Mark
     t := line.thickness
     s := t/2
     w := size_or(width, 3pt+4.5*t)

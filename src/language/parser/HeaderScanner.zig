@@ -229,7 +229,7 @@ pub fn defaultExpression(self: *HeaderScanner) !*ast.Expr {
         const token = self.parser.current;
         if (token.kind == .eof) return self.parser.fail(token.span, "expected ')' after parameters", .{});
         if (self.frames.items.len == depth and
-            ((token.kind == .comma and self.parser.lexer.nesting == nesting) or
+            (((token.kind == .comma or token.kind == .semicolon) and self.parser.lexer.nesting == nesting) or
                 (token.kind == .rparen and self.parser.lexer.nesting + 1 == nesting))) break;
         try self.scanToken();
     }

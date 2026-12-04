@@ -257,10 +257,10 @@ end
 
 
 export expand_block drawing(target:Scene)
-    place := place.with(target: target)
-    link := link.with(target: target)
-    wire := wire.with(target: target)
-    group := group.with(target: target)
+    place := place.with(target)
+    link := link.with(target)
+    wire := wire.with(target)
+    group := group.with(target)
     // The trailing options are optional; omitting them uses the defaults.
     mixfix(place) place _ at _ with _ in unary
     mixfix(link) link _ to _ with _ in unary

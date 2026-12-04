@@ -4,7 +4,7 @@ const std = @import("std");
 const Lexer = @import("../language/Lexer.zig");
 const source = @import("../language/source.zig");
 const Frontend = @import("Frontend.zig");
-const Token = struct { span: source.Span, kind: ?Lexer.Kind, value_colon: bool = false };
+const Token = struct { span: source.Span, kind: ?Lexer.Kind, value_colon: bool = false, param_semicolon: bool = false };
 pub const Options = struct { tab_size: usize = 4, insert_spaces: bool = true };
 
 pub fn format(frontend: *const Frontend, input: []const u8, path: []const u8, diagnostic: *?source.Diagnostic) ![]u8 {
@@ -36,7 +36,7 @@ fn formatSource(allocator: std.mem.Allocator, input: []const u8, source_blocks: 
             blocks = blocks[1..];
         } else try tokens.append(allocator, .{ .span = token.span, .kind = token.kind });
     }
-    try markValueColons(allocator, tokens.items);
+    try markDelimiters(allocator, tokens.items);
     var output: std.ArrayList(u8) = .empty;
     errdefer output.deinit(allocator);
     // Most output bytes come from the input. Reserving them once avoids the
@@ -87,37 +87,49 @@ fn line(output: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const
     var cursor = start;
     var previous: ?Lexer.Kind = null;
     var after_value_colon = false;
+    var after_param_semicolon = false;
     for (tokens) |token| {
         if (token.span.end <= start) continue;
         const token_start = @max(start, token.span.start);
         if (token_start > cursor or (cursor != start and token_start == cursor))
-            try gap(output, allocator, input[cursor..token_start], previous, token.kind, false, after_value_colon);
+            try gap(output, allocator, input[cursor..token_start], previous, token.kind, false, after_value_colon, after_param_semicolon, token.param_semicolon);
         const finish = @min(end, token.span.end);
         try output.appendSlice(allocator, input[token_start..finish]);
         cursor = finish;
         previous = token.kind;
         after_value_colon = token.value_colon;
+        after_param_semicolon = token.param_semicolon;
     }
-    if (cursor < end) try gap(output, allocator, input[cursor..end], previous, null, true, after_value_colon);
+    if (cursor < end) try gap(output, allocator, input[cursor..end], previous, null, true, after_value_colon, after_param_semicolon, false);
 }
 
-/// Colons in dictionary entries and ordinary calls introduce values. Type
+/// Colons in dictionary entries and ordinary calls introduce values; semicolons
+/// in function headers separate positional and named parameters. Type
 /// annotations and range/slice colons retain their compact spelling. Native
 /// Typst is one opaque token and cannot affect this delimiter stack.
-fn markValueColons(allocator: std.mem.Allocator, tokens: []Token) !void {
-    var calls: std.ArrayList(bool) = .empty;
-    defer calls.deinit(allocator);
+fn markDelimiters(allocator: std.mem.Allocator, tokens: []Token) !void {
+    const Scope = enum { other, call, header, block };
+    var scopes: std.ArrayList(Scope) = .empty;
+    defer scopes.deinit(allocator);
     for (tokens, 0..) |*token, index| {
         switch (token.kind orelse continue) {
             .lparen => {
-                const callable = index != 0 and tokens[index - 1].kind == .identifier and
-                    !(index >= 2 and (tokens[index - 2].kind == .kw_fn or tokens[index - 2].kind == .kw_expand_block));
-                try calls.append(allocator, callable);
+                const header = index >= 2 and tokens[index - 1].kind == .identifier and
+                    (tokens[index - 2].kind == .kw_fn or tokens[index - 2].kind == .kw_expand_block);
+                const callable = !header and index != 0 and tokens[index - 1].kind == .identifier;
+                try scopes.append(allocator, if (header) .header else if (callable) .call else .other);
             },
-            .lbracket, .lbrace => try calls.append(allocator, false),
-            .rparen, .rbracket, .rbrace => _ = calls.pop(),
+            .lbracket, .lbrace => try scopes.append(allocator, .other),
+            .kw_block, .kw_if, .kw_for, .kw_while => if (scopes.items.len != 0) try scopes.append(allocator, .block),
+            .kw_end => if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .block) {
+                _ = scopes.pop();
+            },
+            .rparen, .rbracket, .rbrace => if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] != .block) {
+                _ = scopes.pop();
+            },
             .colon => token.value_colon = (index != 0 and tokens[index - 1].kind == .string) or
-                (calls.items.len != 0 and calls.items[calls.items.len - 1]),
+                (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .call),
+            .semicolon => token.param_semicolon = scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .header,
             else => {},
         }
     }
@@ -125,12 +137,12 @@ fn markValueColons(allocator: std.mem.Allocator, tokens: []Token) !void {
 
 /// A lexer gap on one physical line is horizontal whitespace followed, at
 /// most, by an opaque line comment. Never rewrite the comment's own bytes.
-fn gap(output: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8, left: ?Lexer.Kind, right: ?Lexer.Kind, trailing: bool, after_value_colon: bool) !void {
+fn gap(output: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8, left: ?Lexer.Kind, right: ?Lexer.Kind, trailing: bool, after_value_colon: bool, after_param_semicolon: bool, before_param_semicolon: bool) !void {
     var whitespace: usize = 0;
     while (whitespace < input.len and horizontal(input[whitespace])) whitespace += 1;
     const comment = whitespace < input.len;
-    if (right == .comma or right == .colon or (left == .comma and Indentation.closes(right))) return;
-    if ((after_value_colon or left == .comma or spaced(left) or spaced(right)) and (!trailing or comment)) {
+    if (right == .comma or right == .colon or before_param_semicolon or ((left == .comma or after_value_colon) and Indentation.closes(right))) return;
+    if ((after_value_colon or after_param_semicolon or left == .comma or spaced(left) or spaced(right)) and (!trailing or comment)) {
         try output.append(allocator, ' ');
         if (comment) try output.appendSlice(allocator, input[whitespace..]);
     } else if (trailing and !comment) {

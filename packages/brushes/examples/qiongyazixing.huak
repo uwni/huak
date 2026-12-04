@@ -96,8 +96,8 @@ ink := rgb(217/255, 33/255, 33/255)
 export seal := picture()
 default seal
 fn carve(guide:path) -> path
-    return seal_knife(guide, stroke_width, "zhuwen", chip_size, density,
-        corner_scale: corner_scale, wander: wander, spectrum: spectrum, cap: "round", cap_roundness: cap_roundness)
+    return seal_knife(guide, stroke_width, "zhuwen", chip_size:, density:,
+        corner_scale:, wander:, spectrum:, cap: "round", cap_roundness:)
 end
 
 drawing seal do

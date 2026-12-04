@@ -118,7 +118,7 @@ test "erase keeps live siblings in paint order with parent-space dashed strokes"
             \\assert(ink(tile,61pt,1pt))
             \\plate:=rectangle((0pt,0pt),44pt,20pt) filled rgb(0,0,1)
             \\centerline:=(2pt,10pt)--(42pt,10pt)
-            \\footprint:=profile_outline(centerline,[0,0.5,1],[2pt,14pt,2pt],"butt","round")
+            \\footprint:=profile_outline(centerline,[0,0.5,1],[2pt,14pt,2pt],cap:"butt",join:"round")
             \\drawing page do
             \\    +plate
             \\    erase footprint from [plate]

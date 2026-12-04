@@ -4,7 +4,7 @@ import weave.weave
 
 export plate := picture with width 120mm height 115mm
 default plate
-ink := pen(rgb(0.18, 0.34, 0.68, 0.75), 3mm, "round", "round")
+ink := pen(rgb(0.18, 0.34, 0.68, 0.75), 3mm, cap: "round", join: "round")
 grid := pen(rgb(0.78, 0.82, 0.86), 0.15mm)
 
 // Three cubic segments meet at their original smooth nodes. The signed list

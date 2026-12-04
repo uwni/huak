@@ -76,7 +76,7 @@ test "expanded blocks bind arguments once and expose local commands without capt
         \\    return target
         \\end
         \\expand_block accumulate(target:dict)
-        \\    place := put.with(target: target)
+        \\    place := put.with(target)
         \\    mixfix(place) place _ in unary
         \\    ...
         \\    target["finished"] = target["finished"] + 1

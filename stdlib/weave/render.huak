@@ -65,11 +65,11 @@ fn sections(strand:analysis.Strand, visits:list, tolerance:length) -> Sections
     // seam. Reunite the two ranges before using this passage as a mask or cut.
     count := len(ranges)
     for wrap in wraps do ranges += [wrap[1]] end
-    coverage := stroke_sections(strand.curve, strand.stroke, ranges, tolerance)
+    coverage := stroke_sections(strand.curve, strand.stroke, ranges, tolerance: tolerance)
     original := coverage[0:count-1]
     for j in 0:len(wraps)-1 do
         owner:int := wraps[j][0]
-        original[owner] = region_union(original[owner], coverage[count+j], tolerance)
+        original[owner] = region_union(original[owner], coverage[count+j], tolerance: tolerance)
     end
     return Sections(original: original, remaining: copy(original))
 end
@@ -83,9 +83,9 @@ export fn compose(plan:analysis.Plan, gap:length, tolerance:length) -> picture
         under := crossing.second
         if not over.over then over = crossing.second; under = crossing.first end
         mask:path := parts[over.strand].original[over.section]
-        if gap > 0pt then mask = offset(mask, gap, "round", 4, tolerance) end
+        if gap > 0pt then mask = offset(mask, gap, join: "round", miter_limit: 4, tolerance: tolerance) end
         lower:Sections := parts[under.strand]
-        lower.remaining[under.section] = region_difference(lower.remaining[under.section], mask, tolerance)
+        lower.remaining[under.section] = region_difference(lower.remaining[under.section], mask, tolerance: tolerance)
         lower.changed = true
     end
     result := picture()
@@ -95,7 +95,7 @@ export fn compose(plan:analysis.Plan, gap:length, tolerance:length) -> picture
         target:object := result
         if pieces.changed then
             keep := compound([])
-            for piece in pieces.remaining do keep = region_union(keep, piece, tolerance) end
+            for piece in pieces.remaining do keep = region_union(keep, piece, tolerance: tolerance) end
             if len(keep) == 0 then continue end
             child := picture()
             object.clip(child, keep)

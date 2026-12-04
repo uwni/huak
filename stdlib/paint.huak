@@ -86,16 +86,16 @@ export clipped
 
 // Clip an independent instance snapshot. The mask is the actual ink region;
 // text in the copied content stays native and the removed area is transparent.
-fn cut(source:object, hole:any, tolerance:length = 0.001pt) -> picture
+fn cut(source:object, hole:any; tolerance:length = 0.001pt) -> picture
     assert(not source.animated, "cut requires a static object")
     assert(tolerance > 0pt, "cut tolerance must be positive")
-    mask := region(hole, tolerance)
+    mask := region(hole, tolerance: tolerance)
     box := bounds(source)
     if len(box) == 0 or len(mask) == 0 then return snapshot(source) end
     minimum := box[0] - (tolerance, tolerance)
     maximum := box[1] + (tolerance, tolerance)
     domain := rectangle(minimum, maximum.x-minimum.x, maximum.y-minimum.y)
-    keep := region_difference(domain, mask, tolerance)
+    keep := region_difference(domain, mask, tolerance: tolerance)
     if len(keep) == 0 then
         return picture()
     end

@@ -46,12 +46,12 @@ drawing plate do
     +label(dash_dot_label, (12mm, 119mm))
     +label(dots_label, (12mm, 99mm))
     +label(ellipse_label, (12mm, 79mm))
-    +draw(path((54mm, 160mm), (166mm, 160mm)), pen(ink, 2mm, "butt"))
-    +draw(path((54mm, 140mm), (166mm, 140mm)), pen(ink, 2mm, "butt", "round", 4, [7mm, 3mm]))
-    +draw(path((54mm, 120mm), (166mm, 120mm)), pen(ink, 2mm, "butt", "round", 4, [7mm, 3mm, 1mm, 3mm]))
-    +draw(path((54mm, 100mm), (166mm, 100mm)), pen(ink, 2mm, "round", "round", 4, [0mm, 4mm]))
+    +draw(path((54mm, 160mm), (166mm, 160mm)), pen(ink, 2mm, cap: "butt"))
+    +draw(path((54mm, 140mm), (166mm, 140mm)), pen(ink, 2mm, cap: "butt", join: "round", dash: [7mm, 3mm]))
+    +draw(path((54mm, 120mm), (166mm, 120mm)), pen(ink, 2mm, cap: "butt", join: "round", dash: [7mm, 3mm, 1mm, 3mm]))
+    +draw(path((54mm, 100mm), (166mm, 100mm)), pen(ink, 2mm, cap: "round", join: "round", dash: [0mm, 4mm]))
     nib := pencircle(7mm).transformed(scale(1, 0.22)).transformed(rotate(30deg))
-    slanted := pen(accent, 1mm, "round", "round", 4, [6mm, 3mm], 0mm, nib)
+    slanted := pen(accent, 1mm, cap: "round", join: "round", dash: [6mm, 3mm], dash_phase: 0mm, nib:)
     curve := (0mm, 0mm) ~~ (25mm, 5mm) ~~ (50mm, -4mm) ~~ (80mm, 4mm) ~~ (112mm, 0mm)
     +draw(curve, slanted, translate((54mm, 78mm)))
     phase_title := typ[
@@ -72,6 +72,6 @@ drawing plate do
     +label(phase_six, (12mm, 17mm))
     for i in 0:2 do
         y := 44mm - i * 13mm
-        +draw(path((54mm, y), (166mm, y)), pen(ink, 2mm, "butt", "round", 4, [8mm, 4mm], i * 3mm))
+        +draw(path((54mm, y), (166mm, y)), pen(ink, 2mm, cap: "butt", join: "round", dash: [8mm, 4mm], dash_phase: i * 3mm))
     end
 end

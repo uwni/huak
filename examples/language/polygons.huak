@@ -18,7 +18,7 @@ drawing plate do
     paper := rgb(0.98, 0.985, 0.995)
     blue := rgb(0.13, 0.35, 0.69)
     orange := rgb(0.83, 0.32, 0.13)
-    guide := pen(rgb(0.61, 0.67, 0.76), 0.2mm, "round", "round", 4, [1mm, 1mm])
+    guide := pen(rgb(0.61, 0.67, 0.76), 0.2mm, cap: "round", join: "round", dash: [1mm, 1mm])
     +fill(rectangle((0mm, 0mm), 210mm, 160mm), paper)
     title := typ[
     #text(size: 20pt, weight: 700)[Regions, offsets and clipping]
@@ -31,7 +31,7 @@ drawing plate do
     a := circle((-5mm, 0mm), 11mm)
     b := circle((5mm, 0mm), 11mm)
     // With default tolerance: [a union b, a inter b, a minus b, a xor b].
-    regions := [union(a, b, tolerance), inter(a, b, tolerance), minus(a, b, tolerance), xor(a, b, tolerance)]
+    regions := [union(a, b, tolerance:), inter(a, b, tolerance:), minus(a, b, tolerance:), xor(a, b, tolerance:)]
     union_title := typ[
     *Union*
 ]
@@ -71,23 +71,23 @@ drawing plate do
     +label(region_clip_title, (111mm, 75mm))
     +label(line_clip_title, (161mm, 75mm))
     base := circle((0mm, 0mm), 9mm)
-    +fill(offset(base, 3mm, "round", 4, tolerance), blue, translate((27mm, 52mm)))
-    +fill(offset(base, -3mm, "round", 4, tolerance), orange, translate((27mm, 52mm)))
+    +fill(offset(base, 3mm, join: "round", tolerance:), blue, translate((27mm, 52mm)))
+    +fill(offset(base, -3mm, join: "round", tolerance:), orange, translate((27mm, 52mm)))
     +draw(base, guide, translate((27mm, 52mm)))
     center := (-15mm, -5mm) ~~ (-5mm, 6mm) ~~ (5mm, -5mm) ~~ (15mm, 5mm)
-    expanded := stroke_path(center, 5mm, "round", "round", 4, tolerance)
+    expanded := stroke_path(center, 5mm, cap: "round", join: "round", tolerance:)
     +fill(expanded, orange, translate((77mm, 52mm)))
     +draw(center, guide, translate((77mm, 52mm)))
-    ring := minus(circle((0mm, 0mm), 13mm), circle((0mm, 0mm), 7mm), tolerance)
+    ring := minus(circle((0mm, 0mm), 13mm), circle((0mm, 0mm), 7mm), tolerance:)
     window := rectangle((-3mm, -15mm), 18mm, 30mm)
-    cut := clip_region(ring, (-3mm, -15mm), (15mm, 15mm), tolerance)
+    cut := clip_region(ring, (-3mm, -15mm), (15mm, 15mm), tolerance:)
     +fill(cut, blue, translate((127mm, 52mm)))
     +draw(ring, guide, translate((127mm, 52mm)))
     +draw(window, pen(orange, 0.3mm), translate((127mm, 52mm)))
     line_window := rectangle((-10mm, -7mm), 20mm, 14mm)
-    fragments := clip_lines(center, (-10mm, -7mm), (10mm, 7mm), tolerance)
+    fragments := clip_lines(center, (-10mm, -7mm), (10mm, 7mm), tolerance:)
     +draw(center, guide, translate((177mm, 52mm)))
-    +draw(fragments, pen(blue, 1.5mm, "round"), translate((177mm, 52mm)))
+    +draw(fragments, pen(blue, 1.5mm, cap: "round"), translate((177mm, 52mm)))
     +draw(line_window, pen(orange, 0.3mm), translate((177mm, 52mm)))
     offset_note := typ[
     +3 mm / -3 mm

@@ -149,7 +149,7 @@ test "drawing word notation composes the same pictures as ordinary calls" {
         \\import paint
         \\fn draw(value:int)->int return value+1 end
         \\fn pulsed(curve:path, width:length) -> path
-        \\    return profile_outline(curve,[0,0.5,1],[width/2,width,width/2],"round","round")
+        \\    return profile_outline(curve,[0,0.5,1],[width/2,width,width/2],cap:"round",join:"round")
         \\end
         \\mixfix(pulsed) _ pulsed _ in path
         \\curve:=smooth([(5mm,20mm),(20mm,28mm),(40mm,18mm)])

@@ -17,7 +17,7 @@ test "record navigation follows type annotations constructors aliases fields and
         \\item:Widget:=Widget(width:3)
         \\alias:=item
         \\value:=alias.width
-        \\fn measure(target:Widget)->int
+        \\fn measure(; target:Widget)->int
         \\    return target.width
         \\end
         \\answer:=measure(target:alias)
@@ -69,4 +69,53 @@ test "record completions infer member receivers and offer unsupplied constructor
         try std.testing.expectEqual(@as(usize, 1), remaining.len);
         try std.testing.expectEqualStrings("height", remaining[0].label);
     }
+}
+
+test "named function and expand_block services render semicolons filter completions and follow labels" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+    const input =
+        \\fn mix(a:int; b:int = 1, c:int) -> int
+        \\    return a + b + c
+        \\end
+        \\expand_block panel(target:int; pad:int = 0)
+        \\    ...
+        \\    return target + pad
+        \\end
+        \\c := 5
+        \\first := mix(1, c: 2)
+        \\second := mix(1, c:)
+        \\third := panel(1, pad: 3) do end
+    ;
+    const fixture: Fixture = .{ .source = input };
+    try fixture.expect("c: 2", "file:///tmp/definition.huak", input, "c:int");
+    try fixture.expect("c:)", "file:///tmp/definition.huak", input, "c := 5");
+    try fixture.expect("pad: 3", "file:///tmp/definition.huak", input, "pad:int");
+    const mix_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "mix(1").?)).?;
+    try std.testing.expectEqualStrings("fn mix(a: int; b: int = …, c: int) -> int", mix_hover);
+    const panel_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "panel(1").?)).?;
+    try std.testing.expectEqualStrings("expand_block panel(target: int; pad: int = …) -> unit", panel_hover);
+    const call_source = input ++ "\nx := mix(1, )";
+    const call_items = try complete(&frontend, a, call_source, fixture.name, call_source.len - 1);
+    try std.testing.expectEqual(@as(usize, 2), call_items.len);
+    try std.testing.expectEqualStrings("b", call_items[0].label);
+    try std.testing.expectEqualStrings("c", call_items[1].label);
+    const exp_source = input ++ "\ny := panel(1, ) do end";
+    const exp_items = try complete(&frontend, a, exp_source, fixture.name, std.mem.findLast(u8, exp_source, ") do end").?);
+    try std.testing.expectEqual(@as(usize, 1), exp_items.len);
+    try std.testing.expectEqualStrings("pad", exp_items[0].label);
+    const exp_str_source = "expand_block titled(label:string; pad:int = 0)\n...\nend\nz := titled(\"a)b\", ) do end";
+    const exp_str_items = try complete(&frontend, a, exp_str_source, fixture.name, std.mem.findLast(u8, exp_str_source, ") do end").?);
+    try std.testing.expectEqual(@as(usize, 1), exp_str_items.len);
+    try std.testing.expectEqualStrings("pad", exp_str_items[0].label);
+    const builtin_source = "p := pen(color.rgb(0,0,0), 1pt, )";
+    const builtin_items = try complete(&frontend, a, builtin_source, fixture.name, builtin_source.len - 1);
+    var saw_cap = false;
+    for (builtin_items) |item| {
+        try std.testing.expect(!std.mem.eql(u8, item.label, "paint") and !std.mem.eql(u8, item.label, "width"));
+        saw_cap = saw_cap or std.mem.eql(u8, item.label, "cap");
+    }
+    try std.testing.expect(saw_cap);
 }

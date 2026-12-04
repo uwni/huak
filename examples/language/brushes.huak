@@ -27,7 +27,7 @@ fn pulsed(curve:path, width:length) -> path
         positions += u
         widths += width * (0.5 + 0.45 * sin(6 * math.PI * u))
     end
-    return profile_outline(curve, positions, widths, "round", "round")
+    return profile_outline(curve, positions, widths, cap: "round", join: "round")
 end
 mixfix(pulsed) _ pulsed _ in path
 

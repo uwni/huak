@@ -20,7 +20,7 @@ test "aggregate named arguments evaluate explicit values once before fresh field
         \\end
         \\chosen:=Fields(third:mark(events,3),first:mark(events,1))
         \\defaulted:=Fields()
-        \\fn collect(a:int=10,b:int=20,c:int=30)->list return [a,b,c] end
+        \\fn collect(; a:int=10,b:int=20,c:int=30)->list return [a,b,c] end
         \\function_events:=[]
         \\collected:=collect(c:mark(function_events,6),a:mark(function_events,4))
         \\struct Box data:dict={"items":[]} end

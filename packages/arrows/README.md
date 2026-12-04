@@ -25,7 +25,7 @@ default pic
 ## 一次调用
 
 ```text
-line(curve, pen, tip: false, toe: false, marks: [], strands: [0pt], decoration: false) -> picture
+line(curve, pen; tip: false, toe: false, marks: [], strands: [0pt], decoration: false) -> picture
 ```
 
 - `tip` 画在路径终点，`toe` 画在起点并朝外，两者都取 false 或一个 mark。`marks` 放路径中途的 mark，例如 `along(stealth, 0.3)`：mark 的墨迹居中在弧长 30% 处，朝路径前进方向；要反向，用该 mark 的 `rev`。
@@ -42,7 +42,7 @@ line(curve, pen, tip: false, toe: false, marks: [], strands: [0pt], decoration: 
 
 ## mark 是函数
 
-mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值，用 `.with(...)` 设置：`stealth.with(inset: 0.2)`、`disk.with(fill: false)`。`Line` 有四个字段：`paint`、`thickness`、整条线的长度 `length`（`line` 总会给出；单独画一个 mark 时取 false），以及线的两端有几端带 mark 的 `ends`（默认 1）。mark 返回 `Mark`：
+mark 是第一个（位置）参数为 `line:Line`、其余配置放在 `;` 后并带默认值的函数，用 `.with(...)` 设置：`stealth.with(inset: 0.2)`、`disk.with(fill: false)`。`Line` 有四个字段：`paint`、`thickness`、整条线的长度 `length`（`line` 总会给出；单独画一个 mark 时取 false），以及线的两端有几端带 mark 的 `ends`（默认 1）。mark 返回 `Mark`：
 
 | 字段 | 含义 |
 |---|---|

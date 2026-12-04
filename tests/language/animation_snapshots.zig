@@ -21,9 +21,9 @@ test "animation snapshots are static pictures of the playback state" {
         \\tinted:=object.append(pic, fill(rectangle((40pt,24pt),12pt,12pt),rgb(1,0,0)))
         \\animate(tinted,"fill",[[0,rgb(1,0,0)],[1,rgb(0,0,1)]])
         \\held:=object.append(pic, fill(circle((80pt,30pt),6pt),rgb(0,0,0)))
-        \\animate(held,"opacity",[[0,1],[0.5,0],[1,1]],"discrete")
+        \\animate(held,"opacity",[[0,1],[0.5,0],[1,1]],easing:"discrete")
         \\hidden:=object.append(pic, fill(circle((110pt,30pt),6pt),rgb(0,0,0)))
-        \\animate(hidden,"opacity",[[0,1],[0.2,0],[1,0]],"discrete")
+        \\animate(hidden,"opacity",[[0,1],[0.2,0],[1,0]],easing:"discrete")
         \\still:=animation.snapshot(pic,1)
         \\expected:=picture(160pt,60pt)
         \\object.append(expected, fill(circle((20pt,30pt),6pt),rgb(0.2,0.4,0.6,0.6)))
@@ -32,7 +32,7 @@ test "animation snapshots are static pictures of the playback state" {
         \\// A symmetric easing curve passes its midpoint at half time.
         \\curved:=picture(40pt,40pt); curved.timeline(2)
         \\dot:=object.append(curved, fill(circle((20pt,20pt),6pt),rgb(0,0,0)))
-        \\animate(dot,"opacity",[[0,0],[1,1]],[0.42,0,0.58,1])
+        \\animate(dot,"opacity",[[0,0],[1,1]],easing:[0.42,0,0.58,1])
         \\curved_still:=animation.snapshot(curved,1)
         \\curved_expected:=picture(40pt,40pt)
         \\object.append(curved_expected, fill(circle((20pt,20pt),6pt),rgb(0,0,0,0.5)))
@@ -85,7 +85,7 @@ test "animation snapshots are static pictures of the playback state" {
         \\assert(norm(turned[0]-(-10pt,10pt))<0.000001pt and norm(turned[1]-(0pt,20pt))<0.000001pt)
         \\travel:=picture(200pt,200pt); travel.timeline(4)
         \\ball:=object.append(travel, fill(circle((0pt,0pt),2pt),rgb(0,0,0)))
-        \\motion(ball,path((0pt,0pt),(0pt,80pt)),[[0,0],[1,1]],"none")
+        \\motion(ball,path((0pt,0pt),(0pt,80pt)),[[0,0],[1,1]],rotate:"none")
         \\placed:=bounds(animation.snapshot(travel,1))
         \\assert(norm(placed[0]-(-2pt,18pt))<0.000001pt and norm(placed[1]-(2pt,22pt))<0.000001pt)
     ;
@@ -134,7 +134,7 @@ test "animation snapshots are static pictures of the playback state" {
         .{ .source = "pic:=picture(40pt,40pt); pic.timeline(1)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"stroke\",[[0,rgb(0,0,0)],[1,rgb(1,0,0)]])\nstill:=animation.snapshot(pic,0.5)", .message = "already has a stroke" },
         .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]])\nstill:=animation.snapshot(pic,0)", .message = "MissingTimeline" },
         .{ .source = "pic:=picture(40pt,40pt); pic.timeline(1)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]])\nstill:=animation.snapshot(pic,-1)", .message = "InvalidTiming" },
-        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]],[0.2,0,1.5,1])", .message = "InvalidEasing" },
+        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]],easing:[0.2,0,1.5,1])", .message = "InvalidEasing" },
     };
     for (failures) |failure| {
         const input = try std.mem.concat(t.allocator, u8, &.{ "import paint.{rgb, circle, fill, picture};import animation.{timeline, animate}\n", failure.source });

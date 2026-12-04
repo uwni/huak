@@ -99,7 +99,7 @@ test "workers reuse nested list inputs and shallow slices for native path and st
         \\    p:=picture(200,100)
         \\    selected:=settings[0][0:]
         \\    curve:=path(selected[0:2],false,settings[1])
-        \\    ink:=pen(rgb(0.2,0.4,0.7),1,"round","round",10,dashes[0:1:1])
+        \\    ink:=pen(rgb(0.2,0.4,0.7),1,cap:"round",join:"round",miter_limit:10,dash:dashes[0:1:1])
         \\    drawing p do
         \\        +draw curve
         \\    end

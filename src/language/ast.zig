@@ -111,7 +111,7 @@ pub const Expr = struct {
         /// starts in, under the `typ.show` rules in scope.
         typst_metrics,
         block: []const *Stmt,
-        expansion: struct { name: OperatorName, definition: *Stmt, module: u32, args: []const *Expr, argument_names: []const ?[]const u8, body: []const *Stmt, scope: u32 },
+        expansion: struct { name: OperatorName, definition: *Stmt, module: u32, args: []const *Expr, argument_names: []const ?[]const u8, args_span: ?Span = null, body: []const *Stmt, scope: u32 },
     },
 };
 /// The expression inside any parentheses around `expression`, a `*Expr` or
@@ -132,10 +132,59 @@ pub const Typst = struct {
     whole: bool = false,
 };
 /// `name` is the member identifier in the code, borrowed from module source.
-pub const TypstUse = struct { name: []const u8, span: Span };
-pub const DictEntry = struct { key: []const u8, value: *Expr, span: Span };
-pub const Annotation = struct { name: []const u8, span: Span };
-pub const Parameter = struct { name: []const u8, annotation: Annotation, span: Span, variadic: bool = false, default: ?*Expr = null };
+pub const TypstUse = struct {
+    name: []const u8,
+    span: Span,
+};
+pub const DictEntry = struct {
+    key: []const u8,
+    value: *Expr,
+    span: Span,
+};
+pub const Annotation = struct {
+    name: []const u8,
+    span: Span,
+};
+pub const Parameter = struct {
+    name: []const u8,
+    annotation: Annotation,
+    span: Span,
+    variadic: bool = false,
+    named: bool = false,
+    default: ?*Expr = null,
+};
+
+/// Index of the variadic parameter in `params`, if any.
+pub fn variadicIndex(params: []const Parameter) ?usize {
+    for (params, 0..) |parameter, index| if (parameter.variadic) return index;
+    return null;
+}
+
+/// Number of fixed positional parameters (before ';' and excluding any '...').
+pub fn positionalCount(params: []const Parameter) usize {
+    var count: usize = 0;
+    for (params) |parameter| if (!parameter.named and !parameter.variadic) {
+        count += 1;
+    };
+    return count;
+}
+
+/// Slot index of an AST parameter: positional [0..P), named [P..P+K), variadic last.
+pub fn parameterSlot(params: []const Parameter, ast_index: usize) usize {
+    if (params[ast_index].variadic) return params.len - 1;
+    var slot: usize = 0;
+    for (params[0..ast_index]) |parameter| if (!parameter.variadic) {
+        slot += 1;
+    };
+    return slot;
+}
+
+/// Inverse of `parameterSlot`: returns the AST parameter occupying `slot`.
+pub fn parameterAtSlot(params: []const Parameter, slot: usize) Parameter {
+    const rest = variadicIndex(params) orelse return params[slot];
+    if (slot == params.len - 1) return params[rest];
+    return params[if (slot < rest) slot else slot + 1];
+}
 pub const RecordField = struct { name: []const u8, annotation: Annotation, default: ?*Expr = null, span: Span };
 pub const Branch = struct { condition: *Expr, body: []const *Stmt };
 pub const ExportName = struct { name: []const u8, span: Span };

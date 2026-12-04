@@ -41,7 +41,7 @@ export fn quantile(sorted_values:list, probability:float) -> float
     return sorted_values[lower]*(1-position+lower)+sorted_values[upper]*(position-lower)
 end
 
-export fn histogram(values:list, bins:any = 10, normalization:string = "count", edges:list = []) -> dict
+export fn histogram(values:list; bins:any = 10, normalization:string = "count", edges:list = []) -> dict
     assert(normalization == "count" or normalization == "probability" or normalization == "density", "unknown histogram normalization")
     valid := []
     low := 0.0; high := 1.0
@@ -95,7 +95,7 @@ export fn bar(x:list, y:list, options:dict = {}) -> Layer
     validate(options, LAYER_OPTIONS)
     return Layer(kind: "bar", x: x, y: y, options: copy(options))
 end
-export fn hist(values:list, bins:int = 10, normalization:string = "count", edges:list = [], options:dict = {}) -> Layer
+export fn hist(values:list; bins:int = 10, normalization:string = "count", edges:list = [], options:dict = {}) -> Layer
     validate(options, LAYER_OPTIONS)
     return Layer(kind: "hist", y: values, data: {"bins": bins, "normalization": normalization, "edges": edges}, options: copy(options))
 end
@@ -177,7 +177,7 @@ export fn prepare(layers:list, options:dict, indices:list = []) -> list
         if item.kind == "heatmap" then result += [heat.prepare(prepared)]
         elseif item.kind == "graph" or item.kind == "parametric" then result += [curves.sampled(prepared, get(options, "xscale", "linear"))]
         elseif item.kind == "hist" then
-            stat := histogram(item.y, item.data["bins"], item.data["normalization"], item.data["edges"])
+            stat := histogram(item.y, bins: item.data["bins"], normalization: item.data["normalization"], edges: item.data["edges"])
             x := []; right := []; bottom := []
             for i in 0:len(stat["values"])-1 do x += [stat["edges"][i]]; right += [stat["edges"][i+1]]; bottom += [0.0] end
             result += [Layer(kind: "rectangles", x: x, y: bottom, data: {"x1": right, "y1": stat["values"]}, options: opts)]

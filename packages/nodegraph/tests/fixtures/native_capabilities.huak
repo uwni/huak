@@ -9,7 +9,7 @@ times := intersection_times(path((0pt, 0pt), (10pt, 0pt)), path((5pt, -1pt), (5p
 assert(len(times) == 1 and abs(times[0].x-0.5) < 1e-8 and abs(times[0].y-0.5) < 1e-8)
 callback := math.sin
 assert(callback(0deg) == 0)
-sample := sample_at_length(curve, 5pt, 0.00001pt)
+sample := sample_at_length(curve, 5pt, tolerance: 0.00001pt)
 assert(abs(sample[1].x-5pt) < 0.001pt and sample[3] > 0.79 and sample[3] < 0.80)
 source := picture()
 drawing source do +fill(rectangle((0pt, 0pt), 20pt, 20pt), rgb(1, 0, 0)) end

@@ -77,10 +77,10 @@ test "standard root completes modules and nested native members without fake def
         try std.testing.expect(!std.mem.eql(u8, member.label, "circle"));
     }
     try std.testing.expect(has_sin and has_pi);
-    const named = "import std\nvalue:=std.geometry.circle(center:(0,0),)";
+    const named = "import std\nvalue:=std.geometry.smooth([], closed: true,)";
     const labels = try complete(&frontend, a, named, fixture.name, named.len - 1);
     try std.testing.expectEqual(@as(usize, 1), labels.len);
-    try std.testing.expectEqualStrings("radius", labels[0].label);
+    try std.testing.expectEqualStrings("tension", labels[0].label);
 }
 
 test "tooling follows ordinary data shadowing and imports become visible at their declaration" {

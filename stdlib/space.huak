@@ -22,11 +22,11 @@ export fn cylinder(radius:length, height:length) -> shape
     return Shape("cylinder", [radius, height])
 end
 
-export fn cone(base:length, height:length, top:length = 0pt) -> shape
+export fn cone(base:length, height:length; top:length = 0pt) -> shape
     return Shape("cone", [base, top, height])
 end
 
-export fn on_surface(surface:shape, uv:path, face:int = 0) -> shape
+export fn on_surface(surface:shape, uv:path; face:int = 0) -> shape
     return Shape("surface_curve", [surface, uv, face])
 end
 
@@ -36,20 +36,20 @@ export struct Plane
     v:vec3 = (0, 1, 0)
 end
 
-export fn profile(curve:path, plane:Plane = Plane()) -> shape
+export fn profile(curve:path; plane:Plane = Plane()) -> shape
     return Shape("profile", [curve, plane.origin, plane.u, plane.v])
 end
 
-export fn face(profile:any, plane:Plane = Plane()) -> shape
+export fn face(profile:any; plane:Plane = Plane()) -> shape
     return Shape("face", [profile, plane.origin, plane.u, plane.v])
 end
 
-export fn extrude(profile:any, displacement:vec3, plane:Plane = Plane()) -> shape
+export fn extrude(profile:any, displacement:vec3; plane:Plane = Plane()) -> shape
     return Shape("extrude", [profile, plane.origin, plane.u, plane.v, displacement])
 end
 
 // The default meridian uses radius and height as its two coordinates.
-export fn revolve(profile:any, angle:angle = 360deg, axis:vec3 = (0, 0, 1), center:vec3 = (0, 0, 0), plane:Plane = Plane(v: (0, 0, 1))) -> shape
+export fn revolve(profile:any, angle:angle = 360deg; axis:vec3 = (0, 0, 1), center:vec3 = (0, 0, 0), plane:Plane = Plane(v: (0, 0, 1))) -> shape
     return Shape("revolve", [profile, plane.origin, plane.u, plane.v, center, axis, angle])
 end
 
@@ -62,7 +62,7 @@ export fn sweep(profile:any, guide:any) -> shape
     return Shape("sweep", [profile, guide])
 end
 
-export fn loft(sections:list, solid:bool = false) -> shape
+export fn loft(sections:list; solid:bool = false) -> shape
     if solid then return Shape("solid_loft", sections) end
     return Shape("loft", sections)
 end
@@ -143,7 +143,7 @@ end
 // their samples (see `colored`). The samples judge the patches: a change
 // narrower than the step may go unseen. A field needs an orthographic
 // camera, and smooth light or none.
-export fn project(shapes:list, view:Camera, tolerance:length = 0.01pt, faces:bool = true, light:any = false, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:any = false, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
+export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:any = false, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:any = false, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
     lines := []
     result := project_scene(shapes, view.azimuth, view.elevation, view.focus, tolerance, faces, light, spot, isophotes, smooth, field, field_tolerance, field_step)
     layers := []

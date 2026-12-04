@@ -29,15 +29,15 @@ long_route := path((0pt, 0pt), (300pt, 0pt))
 for kind in ["wave", "zigzag", "coil"] do
     // A 6pt lead, marks reaching 5pt in: the lead decides, and the
     // decoration runs into the last period before it.
-    marked := span(curves.decorated(route, 5pt, 95pt, kind, 3pt, 9pt, 6pt))
+    marked := span(curves.decorated(route, 5pt, 95pt, kind:, amplitude: 3pt, wavelength: 9pt, lead: 6pt))
     assert(marked[0] > 6pt-0.001pt and marked[0] < 15pt and marked[1] < 94pt+0.001pt and marked[1] > 85pt, kind+": a decoration leaves the lead straight at either end")
     // The lead is the same on a longer edge, and without marks.
-    far := span(curves.decorated(long_route, 5pt, 295pt, kind, 3pt, 9pt, 6pt))
+    far := span(curves.decorated(long_route, 5pt, 295pt, kind:, amplitude: 3pt, wavelength: 9pt, lead: 6pt))
     assert(far[1] < 294pt+0.001pt and far[1] > 285pt, kind+": the lead does not grow with the edge")
-    bare := span(curves.decorated(route, false, false, kind, 3pt, 9pt, 6pt))
+    bare := span(curves.decorated(route, false, false, kind:, amplitude: 3pt, wavelength: 9pt, lead: 6pt))
     assert(bare[0] > 6pt-0.001pt and bare[0] < 15pt and bare[1] < 94pt+0.001pt and bare[1] > 85pt, kind+": without marks the lead stays")
     // A mark reaching past the lead keeps the decoration off it.
-    covered := span(curves.decorated(route, 20pt, 80pt, kind, 3pt, 9pt, 6pt))
+    covered := span(curves.decorated(route, 20pt, 80pt, kind:, amplitude: 3pt, wavelength: 9pt, lead: 6pt))
     assert(covered[0] > 20pt-0.001pt and covered[1] < 80pt+0.001pt, kind+": a decoration never runs under a mark")
 end
 

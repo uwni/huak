@@ -147,8 +147,10 @@ pub fn statementTarget(self: Query, statement_: *const ast.Stmt) ?Target {
 
 pub fn expressionTarget(self: Query, expr: *const ast.Expr) ?Target {
     switch (expr.value) {
-        .expansion => |value| if (self.contains(value.name.span)) {
-            return operator(self, value.name, .callable);
+        .expansion => |value| {
+            if (self.contains(value.name.span)) return operator(self, value.name, .callable);
+            if (argumentLabel(self, value.args, value.argument_names)) |label|
+                if (operator(self, value.name, .callable)) |target| return parameterTarget(target, label);
         },
         .name => |name| {
             if (self.defaultNamespace(name, expr.span.start)) |namespace|
@@ -169,11 +171,7 @@ pub fn expressionTarget(self: Query, expr: *const ast.Expr) ?Target {
             if (records.recordForExpression(self, object, 0)) |record| return fieldTarget(record, member_.name);
         },
         .call => |call| {
-            if (call.argument_names.len == call.args.len) for (call.argument_names, call.args, 0..) |name, argument, index| {
-                if (name) |label| if (std.mem.eql(u8, self.name, label) and self.token.span.end <= argument.span.start and
-                    (index == 0 or self.token.span.start >= call.args[index - 1].span.end))
-                    return argumentTarget(self, expr, label);
-            };
+            if (argumentLabel(self, call.args, call.argument_names)) |label| return argumentTarget(self, expr, label);
             if (!std.mem.eql(u8, self.name, call.name)) return null;
             return self.callTarget(expr);
         },
@@ -200,14 +198,30 @@ pub fn resolveAnnotation(self: Query, annotation_: ast.Annotation) ?Target {
     return self.named(annotation_.name, annotation_.span.start, .type_symbol);
 }
 
+fn argumentLabel(self: Query, args: []const *ast.Expr, names: []const ?[]const u8) ?[]const u8 {
+    if (names.len != args.len) return null;
+    for (names, args, 0..) |name, argument, index| {
+        if (name) |label| if (std.mem.eql(u8, self.name, label) and self.token.span.end <= argument.span.start and
+            (index == 0 or self.token.span.start >= args[index - 1].span.end)) return label;
+    }
+    return null;
+}
+
 pub fn argumentTarget(self: Query, expr: *const ast.Expr, label: []const u8) ?Target {
     const target = self.callTarget(expr) orelse return null;
+    return parameterTarget(target, label);
+}
+
+fn parameterTarget(target: Target, label: []const u8) ?Target {
     if (target.native != null) return null;
     for (target.unit.script.statements) |statement| {
         if (statement.value == .structure and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
             return fieldTarget(.{ .unit = target.unit, .statement = statement }, label);
         if (statement.value == .function and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
-            for (statement.value.function.params) |parameter| if (std.mem.eql(u8, parameter.name, label))
+            for (statement.value.function.params) |parameter| if (parameter.named and std.mem.eql(u8, parameter.name, label))
+                return .{ .unit = target.unit, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } };
+        if (statement.value == .expand_block and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
+            for (statement.value.expand_block.params) |parameter| if (parameter.named and std.mem.eql(u8, parameter.name, label))
                 return .{ .unit = target.unit, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } };
     }
     return null;

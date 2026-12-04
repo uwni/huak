@@ -17,7 +17,7 @@ style := Style(width: 0.8mm)
 accent := copy(style)
 accent.ink = rgb(0.8, 0.2, 0.3)
 
-export plate := picture(height: 75mm, width: 120mm)
+export plate := picture(120mm, 75mm)
 default plate
 drawing plate do
     for i in 0:count-1 do

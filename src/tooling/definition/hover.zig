@@ -41,14 +41,23 @@ fn builtinNamedText(arena: std.mem.Allocator, signature: builtins.Signature, nam
     var text: std.Io.Writer.Allocating = .init(arena);
     errdefer text.deinit();
     try text.writer.print("fn {s}(", .{name});
-    for (signature.args, 0..) |argument, index| {
+    const positional = signature.positional_count;
+    for (signature.args[0..positional], 0..) |argument, index| {
         if (index != 0) try text.writer.writeAll(", ");
         if (index < signature.parameter_names.len) try text.writer.print("{s}: ", .{signature.parameter_names[index]});
         try text.writer.print("{s}{s}", .{ argument.name(), if (index >= signature.minimum) "?" else "" });
     }
     if (signature.variadic) |element| {
-        if (signature.args.len != 0) try text.writer.writeAll(", ");
+        if (positional != 0) try text.writer.writeAll(", ");
         try text.writer.print("{s}...", .{element.name()});
+    }
+    if (positional < signature.args.len) {
+        try text.writer.writeAll("; ");
+        for (signature.args[positional..], positional..) |argument, index| {
+            if (index != positional) try text.writer.writeAll(", ");
+            if (index < signature.parameter_names.len) try text.writer.print("{s}: ", .{signature.parameter_names[index]});
+            try text.writer.print("{s}?", .{argument.name()});
+        }
     }
     try text.writer.print(") -> {s}", .{signature.result.name()});
     return text.toOwnedSlice();
@@ -113,8 +122,14 @@ pub fn functionText(arena: std.mem.Allocator, statement: *const ast.Stmt) ![]con
     };
     var text: std.Io.Writer.Allocating = .init(arena);
     try text.writer.print("{s} {s}(", .{ if (statement.value == .expand_block) "expand_block" else "fn", function.name });
+    var in_named = false;
     for (function.params, 0..) |parameter, index| {
-        if (index != 0) try text.writer.writeAll(", ");
+        if (parameter.named and !in_named) {
+            in_named = true;
+            try text.writer.writeAll("; ");
+        } else if (index != 0) {
+            try text.writer.writeAll(", ");
+        }
         try text.writer.print("{s}: {s}{s}{s}", .{ parameter.name, parameter.annotation.name, if (parameter.variadic) "..." else "", if (parameter.default != null) " = …" else "" });
     }
     try text.writer.print(") -> {s}", .{if (function.result) |annotation_| annotation_.name else "unit"});

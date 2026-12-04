@@ -192,7 +192,7 @@ end
 // tip, both of them, or for a harpoon the one on the `side` given, which
 // leaves the line along a stem. The wings' round ends meet at the tip, and
 // the next head of a double head starts three widths behind.
-fn curved(line:tips.Line, size:length, sharpness:angle, delta:angle, rev:bool, side:string) -> tips.Mark
+fn curved(line:tips.Line; size:length, sharpness:angle, delta:angle, rev:bool, side:string) -> tips.Mark
     s := line.thickness/2
     pieces := []
     for turn in [-1, 1] do
@@ -208,7 +208,7 @@ end
 
 // LaTeX's filled head, its sides arcs of a circle 23/7 of its size in
 // radius.
-fn latex(line:tips.Line, size:length, rev:bool) -> tips.Mark
+fn latex(line:tips.Line; size:length, rev:bool) -> tips.Mark
     wing := arc((0pt, 0pt), size*23/7, 100deg, 20deg)
     wing = transformed(wing, translate(-point_at(wing, 0)))
     below := transformed(reverse(wing), scale(1, -1))
@@ -219,7 +219,7 @@ end
 
 // A filled cone: straight sides from the tip to a round back a third of its
 // size in radius.
-fn cone(line:tips.Line, size:length, rev:bool) -> tips.Mark
+fn cone(line:tips.Line; size:length, rev:bool) -> tips.Mark
     back := arc((-size, 0pt), size/3, 90deg, 180deg)
     outline := closed(joined(path((0pt, 0pt), point_at(back, 0)), back))
     pieces := pointed([tips.Piece(path: outline, fill: line.paint)], rev)
@@ -230,7 +230,7 @@ end
 // a foot of prongs for many, a bar for one, and another for exactly one, a
 // circle for zero. The middle prong runs on to the end as the line would,
 // though not through the circle.
-fn crowfoot(line:tips.Line, size:length, many:bool, one:bool, two:bool, zero:bool, rev:bool) -> tips.Mark
+fn crowfoot(line:tips.Line; size:length, many:bool, one:bool, two:bool, zero:bool, rev:bool) -> tips.Mark
     s := line.thickness/2
     pieces := []
     x := 0pt
@@ -264,7 +264,7 @@ end
 // `count` copies of a mark, each `apart` behind the one before, as Fletcher
 // draws ->> and ||, with the line running on through them: from where it
 // ends in the hindmost copy to where it would end in the foremost.
-fn repeated(line:tips.Line, mark:function, count:int) -> tips.Mark
+fn repeated(line:tips.Line; mark:function, count:int) -> tips.Mark
     shape:tips.Mark := mark(line)
     spacing := apart(line)
     pieces := []

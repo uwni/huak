@@ -64,7 +64,9 @@ pub fn collectPrecedence(self: *Compiler) !void {
         switch (target orelse return self.fail(statement.span, "mixfix binding requires a callable function '{s}'", .{name})) {
             inline .function, .builtin => |index, kind| {
                 const callee = if (kind == .function) calls.callFunction(self, index) else builtin.signature(index);
-                if (!callee.acceptsCount(arity)) return self.fail(statement.span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });
+                if (kind == .function) if (callee.requiredNamedParameter()) |missing|
+                    return self.fail(statement.span, "mixfix function '{s}' has required named parameter '{s}'", .{ name, missing });
+                if (!callee.acceptsPositionalCount(arity)) return self.fail(statement.span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });
             },
             .record => |index| {
                 const declared = self.build.records.items[index];

@@ -29,11 +29,11 @@ face := rectangle((0pt, 0pt), 64pt, 80pt)
 rim := rectangle((1.8pt, 1.8pt), 60.4pt, 76.4pt)
 
 seed(random_seed)
-relief := seal_edge(lettering, 5pt, "zhuwen", chip_size, density, imprint_mix, imprint_source)
-border := seal_knife(rim, 3.6pt, "zhuwen", chip_size, density, imprint_mix, imprint_source)
+relief := seal_edge(lettering, 5pt, "zhuwen", chip_size:, density:, imprint_mix:, imprint_source:)
+border := seal_knife(rim, 3.6pt, "zhuwen", chip_size:, density:, imprint_mix:, imprint_source:)
 seed(random_seed)
-incised := seal_edge(lettering, 5pt, "baiwen", chip_size, density, imprint_mix, imprint_source)
-inked_face := seal_edge(face, 3.6pt, "zhuwen", chip_size, density, imprint_mix, imprint_source)
+incised := seal_edge(lettering, 5pt, "baiwen", chip_size:, density:, imprint_mix:, imprint_source:)
+inked_face := seal_edge(face, 3.6pt, "zhuwen", chip_size:, density:, imprint_mix:, imprint_source:)
 
 export plate := picture(152pt, 88pt)
 default plate

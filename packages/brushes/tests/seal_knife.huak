@@ -129,7 +129,7 @@ curled := geometry.bezier((20pt, 5pt), (24pt, -20pt), (32pt, 35pt), (48pt, 4pt))
 islands := compound([circle((0pt, 0pt), 7pt), curled, path((60pt, 1pt), (60pt, 1pt))])
 for mode in ["zhuwen", "baiwen"] do
     seed(30)
-    textured := seal_knife(islands, 4pt, mode, 0.75, 2.5)
+    textured := seal_knife(islands, 4pt, mode, chip_size: 0.75, density: 2.5)
     assert(len(subpaths(textured)) == 4, "preserve separate strokes, a dot and an open counter on tight bends")
     assert(len(region_difference(smooth_stroke(islands, 0.5pt), textured)) == 0)
 end

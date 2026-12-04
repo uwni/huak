@@ -33,7 +33,7 @@ for order in [[ring, coil, axis], [axis, coil, ring]] do
 end
 
 rect := rectangle((-55pt, -55pt), 110pt, 110pt)
-floor := s.face(rect, s.Plane(origin: (0, 0, -15pt)))
+floor := s.face(rect, plane: s.Plane(origin: (0, 0, -15pt)))
 result := s.project([floor, ring], top)
 assert(len(result.visible_faces) == 2)
 assert(len(result.layers) == 3, "plate and both sheets of the torus")
@@ -48,7 +48,7 @@ for face in result.visible_faces do
     end
 end
 flat := s.face(rect)
-tilted := s.face(rect, s.Plane(u: (1, 0, 0.5)))
+tilted := s.face(rect, plane: s.Plane(u: (1, 0, 0.5)))
 for order in [[flat, tilted], [tilted, flat]] do
     faces := s.project(order, top).visible_faces
     assert(len(faces) == 2)
@@ -61,7 +61,7 @@ for order in [[flat, tilted], [tilted, flat]] do
         end
     end
 end
-roof := s.face(rectangle((-65pt, -65pt), 130pt, 130pt), s.Plane(u: (1, 0, 0.5)))
+roof := s.face(rectangle((-65pt, -65pt), 130pt, 130pt), plane: s.Plane(u: (1, 0, 0.5)))
 for order in [[flat, roof], [roof, flat]] do
     pieces := 0
     for line in s.project(order, top, faces: false).lines do
@@ -105,7 +105,7 @@ assert(len(s.project([prism, solid, arc], s.orthographic(), faces: false).lines)
 
 // The intersection of the first two faces runs along x=0. A third sheet
 // covers only its middle. The two owners and kind survive each visibility cut.
-cover := s.face(rectangle((-8pt, -12pt), 16pt, 24pt), s.Plane(origin: (0, 0, 20pt)))
+cover := s.face(rectangle((-8pt, -12pt), 16pt, 24pt), plane: s.Plane(origin: (0, 0, 20pt)))
 for view in [top, s.perspective(-90deg, 90deg, 400pt)] do
     cutoff := 12pt
     if view.focus > 0pt then cutoff = cutoff / (1-20pt/view.focus) end
@@ -157,14 +157,14 @@ assert(len(subpaths(s.project([cube], iso, faces: false).silhouette())) == 0, "l
 annulus := s.project([ring], top)
 assert(len(subpaths(s.silhouette(annulus))) == 2, "the projected hole has its own boundary")
 tile := rectangle((0, 0), 10pt, 10pt)
-tiles := [s.face(tile), s.face(tile, s.Plane(origin: (5pt, 0, 1pt))), s.face(tile, s.Plane(origin: (25pt, 0, 0)))]
+tiles := [s.face(tile), s.face(tile, plane: s.Plane(origin: (5pt, 0, 1pt))), s.face(tile, plane: s.Plane(origin: (25pt, 0, 0)))]
 islands := s.project(tiles, top).silhouette()
 assert(len(subpaths(islands)) == 2 and abs(arclength(islands)-90pt) < tol, "overlapping tiles merge and the disjoint tile stays separate")
 for line in s.project([(-5, 0, 0) -- (5, 0, 0), (0, -5, 1) -- (0, 5, 1)], top, faces: false).lines do
     assert(line.kind == "curve" and line.visible, "crossing ink in the image is not a model intersection")
 end
 // The oblique sheets exchange places at x=0 while the flat one stays between them.
-opposite := s.face(rect, s.Plane(u: (1, 0, -0.5)))
+opposite := s.face(rect, plane: s.Plane(u: (1, 0, -0.5)))
 for order in [[tilted, flat, opposite], [opposite, flat, tilted]] do
     layers := s.project(order, top).layers
     assert(len(layers) == 3)
@@ -203,7 +203,7 @@ for i in 0:len(stack.layers)-1 do
 end
 assert(sections == 3)
 for view in [top, s.perspective(-90deg, 90deg, 400pt)] do
-    raised := s.face(rect, s.Plane(origin: (0, 0, 20pt)))
+    raised := s.face(rect, plane: s.Plane(origin: (0, 0, 20pt)))
     levels := s.project([flat, raised, floor], view).layers
     assert(len(levels) == 3)
     assert(levels[0].faces[0].source == 2 and levels[1].faces[0].source == 0 and levels[2].faces[0].source == 1,
@@ -243,7 +243,7 @@ assert(len(beside.layers) == 2 and len(beside.layers[0].lines) == 8 and len(besi
     "side-by-side boxes keep both top edges visible along their shared screen line")
 pillar_a := s.extrude(rectangle((-4pt, 0), 8pt, 4pt), (0, 0, 20pt))
 pillar_b := s.extrude(rectangle((-4pt, -10pt), 8pt, 4pt), (0, 0, 20pt))
-shield := s.face(rectangle((-12pt, -4pt), 24pt, 8pt), s.Plane(origin: (0, -20pt, 10pt), u: (1, 0, 0), v: (0, 0, 1)))
+shield := s.face(rectangle((-12pt, -4pt), 24pt, 8pt), plane: s.Plane(origin: (0, -20pt, 10pt), u: (1, 0, 0), v: (0, 0, 1)))
 shielded := s.project([pillar_a, pillar_b, shield], s.orthographic(-90deg, 15deg), faces: false)
 pa_hid := 0
 pb_hid := 0

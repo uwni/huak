@@ -84,12 +84,23 @@ pub const Signature = struct {
     id: Id,
     name: []const u8,
     args: []const Type,
+    /// Fixed positional parameters: `args[0..positional_count]`.
+    /// Optional named-only parameters: `args[positional_count..args.len]`.
+    positional_count: usize,
     minimum: usize,
     variadic: ?Type = null,
     parameter_names: []const []const u8 = &.{},
     result: Type,
     namespace: ?Namespace = null,
     implicit: bool = false,
+
+    pub fn hasNamedParameters(self: Signature) bool {
+        return self.positional_count < self.args.len;
+    }
+
+    pub fn acceptsPositionalCount(self: Signature, count: usize) bool {
+        return count >= self.minimum and (self.variadic != null or count <= self.positional_count);
+    }
 
     pub fn acceptsCount(self: Signature, count: usize) bool {
         return count >= self.minimum and (self.variadic != null or count <= self.args.len);
@@ -99,13 +110,23 @@ pub const Signature = struct {
 fn buildSignature(comptime namespace: ?Namespace, comptime name: [:0]const u8) Signature {
     const entry = @field(table(namespace), name);
     const Parameters = struct {
-        const fields_ = @typeInfo(@TypeOf(entry.args)).@"struct".field_names;
-        const data: struct { kinds: [fields_.len]Type, names: [fields_.len][]const u8 } = data: {
-            var kinds: [fields_.len]Type = undefined;
-            var names: [fields_.len][]const u8 = undefined;
-            for (fields_, 0..) |parameter, i| {
+        const pos_fields = @typeInfo(@TypeOf(entry.args)).@"struct".field_names;
+        const has_named = @hasField(@TypeOf(entry), "named");
+        const named_fields = if (has_named) @typeInfo(@TypeOf(entry.named)).@"struct".field_names else &[_][:0]const u8{};
+        const total = pos_fields.len + named_fields.len;
+        const data: struct { kinds: [total]Type, names: [total][]const u8 } = data: {
+            if (!@hasField(@TypeOf(entry), "variadic") and entry.minimum > pos_fields.len) @compileError("builtin minimum exceeds positional count: " ++ name);
+            var kinds: [total]Type = undefined;
+            var names: [total][]const u8 = undefined;
+            for (pos_fields, 0..) |parameter, i| {
                 kinds[i] = @field(entry.args, parameter);
                 names[i] = parameter;
+            }
+            if (has_named) {
+                for (named_fields, 0..) |parameter, i| {
+                    kinds[pos_fields.len + i] = @field(entry.named, parameter);
+                    names[pos_fields.len + i] = parameter;
+                }
             }
             break :data .{ .kinds = kinds, .names = names };
         };
@@ -114,6 +135,7 @@ fn buildSignature(comptime namespace: ?Namespace, comptime name: [:0]const u8) S
         .id = @field(Id, name),
         .name = if (@hasField(@TypeOf(entry), "name")) entry.name else name,
         .args = &Parameters.data.kinds,
+        .positional_count = Parameters.pos_fields.len,
         .minimum = entry.minimum,
         .variadic = if (@hasField(@TypeOf(entry), "variadic")) entry.variadic else null,
         .parameter_names = &Parameters.data.names,

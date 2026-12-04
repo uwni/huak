@@ -76,9 +76,9 @@ pub fn run(ctx: *h.Harness) !void {
     try nativeClip(ctx);
     try batch(ctx);
     try objectCutters(ctx);
-    const tolerance = try ctx.script("composition/tolerance", "import paint.*\np:=cut(picture(),circle((0,0),1),0pt)\n");
+    const tolerance = try ctx.script("composition/tolerance", "import paint.*\np:=cut(picture(),circle((0,0),1),tolerance:0pt)\n");
     try h.contains((try ctx.command("run", tolerance, &.{}, false)).stderr, "cut tolerance must be positive");
-    const angle = try ctx.script("composition/angle", "import paint.*\np:=cut(picture(),circle((0,0),1),1deg)\n");
+    const angle = try ctx.script("composition/angle", "import paint.*\np:=cut(picture(),circle((0,0),1),tolerance:1deg)\n");
     try h.contains((try ctx.command("check", angle, &.{}, false)).stderr, "length");
     const elements = try ctx.script("composition/elements", "import paint.circle;import geometry.compound;p:=compound([circle((0,0),1),42])\n");
     try h.contains((try ctx.command("run", elements, &.{}, false)).stderr, "path");
@@ -189,7 +189,7 @@ fn objectCutters(ctx: *h.Harness) !void {
         \\import math.abs;import paint.*;import geometry.{compound, region_intersection};import pen.pensquare;import object.{outlines, region}
         \\import assertions.assert
         \\fn covered(region:path,at:vec2)->bool
-        \\    return len(region_intersection(region,rectangle(at,0.2pt,0.2pt),0.01pt))>0
+        \\    return len(region_intersection(region,rectangle(at,0.2pt,0.2pt),tolerance:0.01pt))>0
         \\end
         \\source:=picture(200pt,140pt)
         \\drawing source do
@@ -203,7 +203,7 @@ fn objectCutters(ctx: *h.Harness) !void {
         \\ring:=compound([rectangle((100pt,20pt),35pt,35pt),reverse(rectangle((110pt,30pt),15pt,15pt))])
         \\object.append(cutter, object.fill(ring))
         \\nib:=transformed(pensquare(5pt),rotate(25deg))
-        \\ink:=pen(rgb(0.2,0.2,0.2),1pt,"round","miter",4,[6pt,3pt],1pt,nib)
+        \\ink:=pen(rgb(0.2,0.2,0.2),1pt,cap:"round",join:"miter",miter_limit:4,dash:[6pt,3pt],dash_phase:1pt,nib:nib)
         \\object.append(cutter, draw(bezier((5pt,80pt),(50pt,130pt),(70pt,75pt),(95pt,115pt)), ink, translate((10pt,0pt))))
         \\child:=picture()
         \\outer:=picture()
@@ -228,7 +228,7 @@ fn objectCutters(ctx: *h.Harness) !void {
         \\   #box(width:30pt,height:20pt,clip:true)[#rect(width:40pt,height:30pt,fill:red,stroke:none)]
         \\ ]
         \\]
-        \\native_clip_box:=bounds(region(native_clipped,0.01pt))
+        \\native_clip_box:=bounds(region(native_clipped,tolerance:0.01pt))
         \\assert(native_clip_box[1].x-native_clip_box[0].x<=20.01pt and native_clip_box[1].y-native_clip_box[0].y<=12.01pt,"Typst nested clips must limit the ink region")
         \\object.append(cutter, object.label(native_clipped, (115pt,110pt)))
         \\native_content:=typ[Cutter Ω $x^2+y^2$]
@@ -237,7 +237,7 @@ fn objectCutters(ctx: *h.Harness) !void {
         \\first:=bounds(parts[1])
         \\second:=bounds(parts[2])
         \\assert(abs(first[0].x-20pt)<0.01pt and abs(second[0].x-40pt)<0.01pt,"outlines preserve all primitive geometry in order")
-        \\ink_region:=region(cutter,0.01pt)
+        \\ink_region:=region(cutter,tolerance:0.01pt)
         \\assert(covered(ink_region,(50pt,30pt)),"independent reversed fills must not cancel")
         \\assert(covered(ink_region,(102pt,22pt)) and not covered(ink_region,(117pt,37pt)),"nonzero ring must retain its hole")
         \\assert(covered(ink_region,(130pt,90pt)) and not covered(ink_region,(115pt,90pt)),"nested transformed clips must constrain outlines")
@@ -253,9 +253,9 @@ fn objectCutters(ctx: *h.Harness) !void {
         \\object.append(geometry, object.fill(ink_region, rgb(0,0,0)))
         \\export result :=picture(200pt,140pt)
         \\default result
-        \\append(result, copy(cut(source,cutter,0.01pt)))
+        \\append(result, copy(cut(source,cutter,tolerance:0.01pt)))
         \\export text_result:=picture(200pt,140pt)
-        \\append(text_result, copy(cut(source,typ[O],0.01pt)))
+        \\append(text_result, copy(cut(source,typ[O],tolerance:0.01pt)))
         \\export source,cutter
     );
     _ = try ctx.command("check", script, &.{}, true);
@@ -285,9 +285,9 @@ fn objectCutters(ctx: *h.Harness) !void {
     for ([_][]const u8{ "object-cutters", "object-cutter" }) |prefix| {
         try t.expectEqualStrings(try ctx.read(try ctx.fmt("{s}-1.pdf", .{prefix})), try ctx.read(try ctx.fmt("{s}-4.pdf", .{prefix})));
     }
-    const tolerance = try ctx.script("composition/outline-tolerance", "import paint.circle;import object.region;p:=region(circle((0,0),1),0pt)\n");
+    const tolerance = try ctx.script("composition/outline-tolerance", "import paint.circle;import object.region;p:=region(circle((0,0),1),tolerance:0pt)\n");
     try h.contains((try ctx.command("run", tolerance, &.{}, false)).stderr, "region tolerance must be positive");
-    const angle = try ctx.script("composition/outline-angle", "import paint.circle;import object.region;p:=region(circle((0,0),1),1deg)\n");
+    const angle = try ctx.script("composition/outline-angle", "import paint.circle;import object.region;p:=region(circle((0,0),1),tolerance:1deg)\n");
     try h.contains((try ctx.command("check", angle, &.{}, false)).stderr, "length");
     const removed = try ctx.script("composition/no-outline-tolerance", "import paint.circle;import object.outlines;p:=outlines(circle((0,0),1),0.01pt)\n");
     try h.contains((try ctx.command("check", removed, &.{}, false)).stderr, "argument");

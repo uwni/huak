@@ -10,11 +10,11 @@ fn collect(strands:list, curve:path, stroke:any = false, visits:list = [])
     strands += [analysis.Strand(curve: curve, stroke: stroke, visits: copy(visits))]
 end
 
-export expand_block weave(gap:length = 1pt, tolerance:length = 0.001pt) -> picture
+export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt) -> picture
     assert(gap >= 0pt, "weave gap must be nonnegative")
     assert(tolerance > 0pt, "weave tolerance must be positive")
     strands := []
-    add := collect.with(strands: strands)
+    add := collect.with(strands)
     mixfix(add) +draw _ with _ crossings _ in unary
     mixfix(objects.draw) draw _ with _ in logical_or
     ...

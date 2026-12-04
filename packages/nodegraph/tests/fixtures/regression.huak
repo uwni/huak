@@ -178,7 +178,7 @@ near(anchor(g, "neighbor")-anchor(g, "wide"), (70pt, 0pt))
 // Shift, stroke copies, decorations and labels share the same native path data.
 for i in 0:2 do
     kind:string := ["wave", "zigzag", "coil"][i]
-    decorated := curves.decorated(path((0pt, 0pt), (80pt, 0pt)), false, false, kind, 2pt, 10pt, 3.6pt)
+    decorated := curves.decorated(path((0pt, 0pt), (80pt, 0pt)), false, false, kind:, amplitude: 2pt, wavelength: 10pt, lead: 3.6pt)
     near(point_at(decorated, 0), (0pt, 0pt))
     near(point_at(decorated, len(decorated)), (80pt, 0pt))
 end

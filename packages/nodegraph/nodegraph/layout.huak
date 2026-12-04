@@ -281,7 +281,7 @@ export fn part_snapping(nodes:Geometry, name:string, label:string) -> path
     size := element.max-element.min+(2*inset, 2*inset)
     outline := transformed(rectangle(element.min-(inset, inset), size.x, size.y), body_placement(item))
     outset:length := opt.get(item.options, "outset", 0pt)
-    if outset > 0pt then return offset(outline, outset, "round") end
+    if outset > 0pt then return offset(outline, outset, join: "round") end
     return outline
 end
 
@@ -323,7 +323,7 @@ export fn resolve_node(item:any, center:vec2, size:vec2) -> ResolvedNode
     outset:length := opt.get(options, "outset", 0pt)
     assert(outset >= 0pt, "node outset must be nonnegative")
     snapping := outline
-    if outset > 0pt then snapping = offset(outline, outset, "round") end
+    if outset > 0pt then snapping = offset(outline, outset, join: "round") end
     return ResolvedNode(name: item.name, center: center, body_center: center, body: item.body, options: options, snapping: snapping, size: size, outline: outline)
 end
 

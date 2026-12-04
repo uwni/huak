@@ -31,7 +31,7 @@ TOLERANCE := 0.001pt
 // it the toe's ink ends and the tip's ink begins, false where there is no
 // mark, it returns the curve reshaped between those two places and left
 // itself where the marks lie. The marks stand on the curve itself.
-export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list = [], strands:list = [0pt], decoration:any = false) -> picture
+export fn line(curve:path, pen:pen; tip:any = false, toe:any = false, marks:list = [], strands:list = [0pt], decoration:any = false) -> picture
     assert(len(strands) > 0, "a line needs at least one strand")
     if tip == false and toe == false and len(marks) == 0 then
         result := picture()
@@ -325,7 +325,7 @@ fn outlines(piece:Piece) -> list
 end
 
 fn nib(piece:Piece) -> pen
-    return pen(piece.stroke, piece.width, piece.cap, piece.join, MITER)
+    return pen(piece.stroke, piece.width, cap: piece.cap, join: piece.join, miter_limit: MITER)
 end
 
 // A closed path wound counterclockwise, so that in a path filled by the

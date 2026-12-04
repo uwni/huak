@@ -102,22 +102,21 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
             const positional = positionalArguments(query, context);
             if (query.callTarget(context)) |target| {
                 if (target.native) |native| {
-                    if (native == .function) {
-                        const signature = builtins.signature(native.function);
-                        for (signature.parameter_names, signature.args, 0..) |name, kind, index| if (index >= positional and !argumentSupplied(call.argument_names, name))
-                            try appendCompletion(arena, &items, .{ .label = name, .kind = 6, .detail = kind.name(), .insertText = try arena.print("{s}: ", .{name}) });
-                    }
+                    if (native == .function) try appendBuiltinNamed(arena, &items, builtins.signature(native.function), call.argument_names);
                 } else if (recordAt(target)) |record| {
                     for (record.statement.value.structure.fields, 0..) |field, index| if (index >= positional and !argumentSupplied(call.argument_names, field.name))
                         try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {s}", .{ field.name, field.annotation.name }), .insertText = try arena.print("{s}: ", .{field.name}) });
-                } else for (target.unit.script.statements) |statement| if (statement.value == .function and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
-                    for (statement.value.function.params, 0..) |parameter, index| if (index >= positional and !parameter.variadic and !argumentSupplied(call.argument_names, parameter.name))
-                        try appendCompletion(arena, &items, .{ .label = parameter.name, .kind = 6, .detail = try arena.print("{s}: {s}", .{ parameter.name, parameter.annotation.name }), .insertText = try arena.print("{s}: ", .{parameter.name}) });
+                } else for (target.unit.script.statements) |statement| if ((statement.value == .function or statement.value == .expand_block) and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
+                    const params = if (statement.value == .function) statement.value.function.params else statement.value.expand_block.params;
+                    try appendAstNamed(arena, &items, params, call.argument_names);
                 };
             } else if (builtins.implicit(call.name)) |signature| {
-                for (signature.parameter_names, signature.args, 0..) |name, kind, index| if (index >= positional and !argumentSupplied(call.argument_names, name))
-                    try appendCompletion(arena, &items, .{ .label = name, .kind = 6, .detail = kind.name(), .insertText = try arena.print("{s}: ", .{name}) });
+                try appendBuiltinNamed(arena, &items, signature, call.argument_names);
             }
+            if (items.items.len != 0) return items.toOwnedSlice(arena);
+        },
+        .expansion => |exp| {
+            try appendAstNamed(arena, &items, exp.definition.value.expand_block.params, exp.argument_names);
             if (items.items.len != 0) return items.toOwnedSlice(arena);
         },
         else => {},
@@ -147,6 +146,16 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
         try appendCompletion(arena, &items, .{ .label = namespace.name(), .kind = if (constructor != null) 4 else 9, .detail = if (constructor) |signature| try builtinText(arena, signature) else "Native namespace" });
     };
     return items.toOwnedSlice(arena);
+}
+
+fn appendBuiltinNamed(arena: std.mem.Allocator, items: *std.ArrayList(Completion), signature: builtins.Signature, supplied: []const ?[]const u8) !void {
+    for (signature.parameter_names[signature.positional_count..], signature.args[signature.positional_count..]) |name, kind| if (!argumentSupplied(supplied, name))
+        try appendCompletion(arena, items, .{ .label = name, .kind = 6, .detail = kind.name(), .insertText = try arena.print("{s}: ", .{name}) });
+}
+
+fn appendAstNamed(arena: std.mem.Allocator, items: *std.ArrayList(Completion), params: []const ast.Parameter, supplied: []const ?[]const u8) !void {
+    for (params) |parameter| if (parameter.named and !argumentSupplied(supplied, parameter.name))
+        try appendCompletion(arena, items, .{ .label = parameter.name, .kind = 6, .detail = try arena.print("{s}: {s}", .{ parameter.name, parameter.annotation.name }), .insertText = try arena.print("{s}: ", .{parameter.name}) });
 }
 
 /// Member completion returns only the resolved namespace/object's members.

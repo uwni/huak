@@ -213,6 +213,7 @@ test {
     _ = @import("compiler/expressions_test.zig");
     _ = @import("compiler/infix_test.zig");
     _ = @import("compiler/mixfix_test.zig");
+    _ = @import("compiler/named_params_test.zig");
     _ = @import("compiler/typst_reads_test.zig");
     _ = @import("compiler/typst_show_test.zig");
 }

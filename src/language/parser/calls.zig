@@ -27,6 +27,7 @@ pub fn parseCall(self: *Parser, left: *ast.Expr) anyerror!*ast.Expr {
     try self.advance();
     if (self.current.kind != .rparen) while (true) {
         var argument_name: ?[]const u8 = null;
+        var shorthand_span: ?source.Span = null;
         if (self.current.kind == .identifier) {
             if ((try self.peek()).kind == .colon) {
                 const token = self.current;
@@ -40,10 +41,15 @@ pub fn parseCall(self: *Parser, left: *ast.Expr) anyerror!*ast.Expr {
                 }
                 try self.advance();
                 try self.advance();
+                if (self.current.kind == .comma or self.current.kind == .rparen) shorthand_span = token.span;
             }
         }
         if (argument_name == null and named) return self.fail(self.current.span, "positional arguments cannot follow named arguments", .{});
-        try args.append(self.allocator, try expressions.expression(self, 0));
+        const value = if (shorthand_span) |span|
+            try self.createExpr(span, .{ .name = argument_name.? })
+        else
+            try expressions.expression(self, 0);
+        try args.append(self.allocator, value);
         if (named) try argument_names.append(self.allocator, argument_name);
         if (self.current.kind == .ellipsis) return self.fail(self.current.span, "call argument spreading is not supported", .{});
         if (!try self.accept(.comma)) break;
@@ -77,10 +83,13 @@ pub fn callHead(allocator: std.mem.Allocator, lexer: *Lexer, current: *Lexer.Tok
 pub fn expansion(self: *Parser, name: ast.OperatorName, definition: BlockLookup.Definition) anyerror!*ast.Expr {
     var args: []const *ast.Expr = &.{};
     var names: []const ?[]const u8 = &.{};
+    var args_span: ?source.Span = null;
     if (self.current.kind == .lparen) {
+        const open = self.current.span;
         const invocation = try parseCall(self, try self.createExpr(name.span, .{ .name = name.name }));
         args = invocation.value.call.args;
         names = invocation.value.call.argument_names;
+        args_span = .join(open, invocation.span);
     } else if (self.current.kind != .kw_do) {
         const values = try self.allocator.alloc(*ast.Expr, 1);
         values[0] = try expressions.expression(self, 0);
@@ -95,7 +104,7 @@ pub fn expansion(self: *Parser, name: ast.OperatorName, definition: BlockLookup.
     const body_ = try statements.body(self);
     self.lexer.newline_nesting = newline_nesting;
     const finish = try self.expect(.kw_end, "expected 'end' for expanded block");
-    return self.createExpr(.join(name.span, finish.span), .{ .expansion = .{ .name = name, .definition = definition.statement, .module = definition.module, .args = args, .argument_names = names, .body = body_, .scope = scope } });
+    return self.createExpr(.join(name.span, finish.span), .{ .expansion = .{ .name = name, .definition = definition.statement, .module = definition.module, .args = args, .argument_names = names, .args_span = args_span, .body = body_, .scope = scope } });
 }
 
 test "parenthesized names keep ordinary calls and import literals" {

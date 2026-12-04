@@ -76,7 +76,7 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
             if width > 0pt then
                 for i in 0:len(extrude)-1 do
                     stroke_path := outline
-                    if extrude[i] != 0pt then stroke_path = offset(outline, extrude[i], "round") end
+                    if extrude[i] != 0pt then stroke_path = offset(outline, extrude[i], join: "round") end
                     if len(stroke_path) > 0 then object.append(result, draw(stroke_path, pen(ink, width))) end
                 end
                 if kind == "cylinder" then
@@ -189,7 +189,7 @@ export fn edge_object(item:edges.ResolvedEdge) -> PaintedObject
     kind:string := opt.get(options, "decoration", "none")
     decoration:any := false
     if kind != "none" then decoration = curves.decorated.with(kind: kind, amplitude: opt.get(options, "amplitude", 1.9*width), wavelength: opt.get(options, "wavelength", 9.25*width), lead: 6*width) end
-    content:object := tips.line(curve, pen(ink, width, "butt", "round", 4, dash, phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands: strands, decoration: decoration)
+    content:object := tips.line(curve, pen(ink, width, cap: "butt", join: "round", miter_limit: 4, dash:, dash_phase: phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
     below := []
     decorations := picture()
     if opt.has(options, "label") then
@@ -208,7 +208,7 @@ export fn edge_object(item:edges.ResolvedEdge) -> PaintedObject
         gap:length := opt.get(options, "crossing_width", 5*width)
         assert(gap > 0pt, "crossing_width must be positive")
         for offset in strands do
-            below += region_union(stroke_outline(tips.strand(curve, offset), pen(ink, gap, "round", "round", 4, dash, phase)), compound([]))
+            below += region_union(stroke_outline(tips.strand(curve, offset), pen(ink, gap, cap: "round", join: "round", miter_limit: 4, dash:, dash_phase: phase)), compound([]))
         end
     end
     result := picture()

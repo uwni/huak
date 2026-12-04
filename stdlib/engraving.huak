@@ -85,7 +85,7 @@ fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
                 end
                 widths += width
             end
-            +fill(profile_outline(curve, profile_positions, widths, "round", "round"), ink)
+            +fill(profile_outline(curve, profile_positions, widths, cap: "round", join: "round"), ink)
         end
 
     end
@@ -101,7 +101,7 @@ fn tube(curve:path, diameter:length, ink:color, stripes:int, steps:int) -> objec
     assert(stripes >= 3, "tube needs at least three stripes")
     assert(steps >= 2, "tube needs at least two samples per contour")
     samples := sample_path(curve, steps)
-    boundary := profile_outline(curve, [0, 1], [diameter, diameter], "round", "round")
+    boundary := profile_outline(curve, [0, 1], [diameter, diameter], cap: "round", join: "round")
     result := picture()
     clip(result, boundary)
     drawing result do
@@ -114,7 +114,7 @@ fn tube(curve:path, diameter:length, ink:color, stripes:int, steps:int) -> objec
                 sample := samples[i]
                 if sample[4] != contour then
                     if len(points) >= 2 then
-                        +draw(path(points), pen(ink, width, "round", "round"))
+                        +draw(path(points), pen(ink, width, cap: "round", join: "round"))
                     end
                     points = []
                     contour = sample[4]
@@ -126,7 +126,7 @@ fn tube(curve:path, diameter:length, ink:color, stripes:int, steps:int) -> objec
                 end
             end
             if len(points) >= 2 then
-                +draw(path(points), pen(ink, width, "round", "round"))
+                +draw(path(points), pen(ink, width, cap: "round", join: "round"))
             end
         end
 

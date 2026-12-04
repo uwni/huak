@@ -111,10 +111,10 @@ test "cut validates static input and tolerance without changing aliases" {
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| {
         const cases = [_]struct { setup: []const u8 = "", call: []const u8, message: []const u8 }{
-            .{ .call = "cut(source,hole,0pt)", .message = "cut tolerance must be positive" },
-            .{ .call = "cut(source,hole,-1pt)", .message = "cut tolerance must be positive" },
+            .{ .call = "cut(source,hole,tolerance:0pt)", .message = "cut tolerance must be positive" },
+            .{ .call = "cut(source,hole,tolerance:-1pt)", .message = "cut tolerance must be positive" },
             .{ .call = "cut(source,42)", .message = "region requires a path, text, or object" },
-            .{ .call = "region(source,0pt)", .message = "region tolerance must be positive" },
+            .{ .call = "region(source,tolerance:0pt)", .message = "region tolerance must be positive" },
             .{ .setup = "import animation.{timeline, animate};source.timeline(2); animate(id,\"opacity\",[[0,0],[1,1]])", .call = "cut(source,hole)", .message = "cut requires a static object" },
             .{ .setup = "import paint.{circle, fill, picture};import animation.{timeline, animate};cutter:=picture(640, 480); id=object.append(cutter, object.fill(circle((5pt,5pt),2pt))); cutter.timeline(2); animate(id,\"opacity\",[[0,0],[1,1]])", .call = "cut(source,cutter)", .message = "operation requires a static object" },
         };

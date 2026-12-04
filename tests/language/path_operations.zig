@@ -23,7 +23,7 @@ test "subpaths preserve contour chains through namespaces UFCS lists and native 
         \\hole:=reverse(rectangle((23pt,3pt),6pt,6pt))
         \\stationary:=path((50pt,7pt))
         \\multi:=compound([open,outer,hole,stationary])
-        \\parts:=geo.subpaths(curve:multi)
+        \\parts:=geo.subpaths(multi)
         \\assert(len(parts)==4)
         \\assert(len(parts[0])==1 and len(parts[1])==4 and len(parts[2])==4 and len(parts[3])==0)
         \\assert(bounds(parts[0])==bounds(open) and bounds(parts[1])==bounds(outer))
@@ -139,7 +139,7 @@ test "path queries clipping picture copies and animation motion reuse core opera
         \\assert(len(cross)==1); assert(norm(cross[0]-(5pt,0))<0.00001pt)
         \\child:=picture(640, 480); object.append(child, object.draw(joined_path)); pic.append(copy(child)); pic.append(copy(child), translate((0,20)))
         \\ball:=object.append(pic, object.fill(circle((0,0),2), rgb(0,0,1)))
-        \\pic.timeline(1); motion(ball,joined_path,[[0,0],[1,1]],"none")
+        \\pic.timeline(1); motion(ball,joined_path,[[0,0],[1,1]],rotate:"none")
     ;
     var program = try compile(&library, source);
     defer program.deinit();
@@ -167,8 +167,8 @@ test "directional envelope preserves orientation subpaths and strict zero-line s
         \\multiple:=envelope(compound,shape)
         \\split:=clipped(path([(-10,0),(10,0),(10,10),(-10,10)]),(0,-1),(5,11))
         \\open_multiple:=envelope(split,shape)
-        \\dashed_pen:=pen(ink,1pt,"square","bevel",4,[3pt,2pt],0pt,shape)
-        \\plain_pen:=pen(ink,1pt,"square","bevel",4,[],0pt,shape)
+        \\dashed_pen:=pen(ink,1pt,cap:"square",join:"bevel",miter_limit:4,dash:[3pt,2pt],dash_phase:0pt,nib:shape)
+        \\plain_pen:=pen(ink,1pt,cap:"square",join:"bevel",miter_limit:4,dash:[],dash_phase:0pt,nib:shape)
         \\line:=path((0,0),(20,0))
         \\dashed:=envelope(line,dashed_pen)
         \\plain:=envelope(line,plain_pen)
@@ -217,7 +217,7 @@ test "directional envelope rejects elliptical pens with source-located actionabl
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| for ([_]struct { expression: []const u8, message: []const u8 }{
         .{ .expression = "envelope(curve,pencircle(4pt))", .message = "EllipticalPen" },
-        .{ .expression = "envelope(curve,pensquare(4pt),0pt)", .message = "InvalidTolerance" },
+        .{ .expression = "envelope(curve,pensquare(4pt),tolerance:0pt)", .message = "InvalidTolerance" },
     }) |case| {
         const source = try t.allocator.print("import paint.{{envelope, path}};import pen.{{pencircle, pensquare}};curve:=path((0,0),(20,0))\nresult:={s}\nafter:=1\n", .{case.expression});
         defer t.allocator.free(source);

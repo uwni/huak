@@ -7,12 +7,12 @@ const harness = @import("harness.zig");
 
 test "envelope tooling uses builtin metadata for signatures and preserves imported mixfix formatting" {
     const frontend: Frontend = .{ .allocator = t.allocator, .io = t.io };
-    const source = "import paint.*;import pen.pensquare;import paint.envelope as side\nbrush:=pensquare(4pt)\ncurve:=(0,0)--(20,0)\nedge:=envelope of curve with brush\nplain:=envelope(curve,brush,0.01pt)\n";
+    const source = "import paint.*;import pen.pensquare;import paint.envelope as side\nbrush:=pensquare(4pt)\ncurve:=(0,0)--(20,0)\nedge:=envelope of curve with brush\nplain:=envelope(curve,brush,tolerance:0.01pt)\n";
     var diagnostic: ?tooling.compiler.Diagnostic = null;
     const formatted = try tooling.format.format(&frontend, source, "/tmp/envelope-editor.huak", &diagnostic);
     defer t.allocator.free(formatted);
     try t.expect(std.mem.find(u8, formatted, "edge := envelope of curve with brush") != null);
-    try t.expect(std.mem.find(u8, formatted, "plain := envelope(curve, brush, 0.01pt)") != null);
+    try t.expect(std.mem.find(u8, formatted, "plain := envelope(curve, brush, tolerance: 0.01pt)") != null);
     const again = try tooling.format.format(&frontend, formatted, "/tmp/envelope-editor.huak", &diagnostic);
     defer t.allocator.free(again);
     try t.expectEqualStrings(formatted, again);
@@ -30,7 +30,7 @@ test "envelope tooling uses builtin metadata for signatures and preserves import
     var reader = std.Io.Reader.fixed(output.written());
     var completion = false;
     var hover = false;
-    const signature = "fn pen.envelope(curve: path, pen: pen, tolerance: length?) -> path";
+    const signature = "fn pen.envelope(curve: path, pen: pen; tolerance: length?) -> path";
     while (try tooling.lsp.readMessage(a, &reader)) |body| {
         const response = (try std.json.parseFromSlice(std.json.Value, a, body, .{})).value;
         const id = response.object.get("id") orelse continue;
@@ -55,7 +55,7 @@ test "record editor services share fields named arguments formatting and nominal
     defer arena.deinit();
     const a = arena.allocator();
     const uri = "file:///tmp/record-editor.huak";
-    const input = "export struct Widget\nwidth:int=2\nvalues:list=[1]\nend\nitem:=Widget(width:3)\nitem.width=4\nitem.values+=2\noptions:={\"title\":\"Ω\"}\noptions[\"title\"]=\"changed\"\nvalue:=item.width\nfn read(target:Widget)->int\nreturn target.width\nend\nresult:=read(target:item)\nangle:=math.PI\ncomputed:=math.sin(0)\n";
+    const input = "export struct Widget\nwidth:int=2\nvalues:list=[1]\nend\nitem:=Widget(width:3)\nitem.width=4\nitem.values+=2\noptions:={\"title\":\"Ω\"}\noptions[\"title\"]=\"changed\"\nvalue:=item.width\nfn read(; target:Widget)->int\nreturn target.width\nend\nresult:=read(target:item)\nangle:=math.PI\ncomputed:=math.sin(0)\n";
     var output: std.Io.Writer.Allocating = .init(t.allocator);
     defer output.deinit();
     const writer = &output.writer;

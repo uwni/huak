@@ -14,7 +14,7 @@ import regions.*
 param translucent:bool = false
 
 base := s.box(44pt, 30pt, 18pt) minus transformed(s.cylinder(7pt, 30pt), translate((30pt, 15pt, -6pt)))
-post := transformed(s.cone(8pt, 20pt, 4pt), translate((11pt, 15pt, 18pt)))
+post := transformed(s.cone(8pt, 20pt, top: 4pt), translate((11pt, 15pt, 18pt)))
 part := base union post
 twin := transformed(part, translate((64pt, 30pt, 0pt)))
 

@@ -198,7 +198,7 @@ test "picture mesh_rasterize and mesh_dpi control SVG mesh fills only and surviv
         \\
         \\vec := picture(mesh_rasterize: false)
         \\append(vec, fill(box, mesh))
-        \\vec_flat := flatten_transparency(vec, rgb(1,1,1))
+        \\vec_flat := flatten_transparency(vec, paper: rgb(1,1,1))
         \\
         \\plain := picture()
         \\append(plain, fill(box, ramp))

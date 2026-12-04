@@ -72,10 +72,11 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
             break;
         };
         var variadic: ?Type = null;
-        for (function.params, parameters, parameter_names, 0..) |parameter, *kind, *parameter_name, parameter_index| {
-            parameter_name.* = parameter.name;
+        for (function.params, 0..) |parameter, ast_index| {
+            const slot = ast.parameterSlot(function.params, ast_index);
+            parameter_names[slot] = parameter.name;
             const declared = try compiler.typeOf(parameter.annotation);
-            kind.* = if (parameter.variadic) .list else declared;
+            parameters[slot] = if (parameter.variadic) .list else declared;
             if (parameter.variadic) variadic = declared;
             if (parameter.default) |expression| {
                 var references: DefaultReferences = .{ .compiler = &compiler, .parameters = function.params };
@@ -83,11 +84,11 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
                 if (!references.dynamic) {
                     const value = try evaluation.constantValue(&compiler, expression, function.params);
                     try compiler.require(declared, value.valueType(), expression.span);
-                    defaults[parameter_index] = value;
+                    defaults[slot] = value;
                 }
             }
         }
-        try compiler.output.append(memory, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .defaults = defaults, .variadic = variadic, .result = if (function.result) |annotation| try compiler.typeOf(annotation) else .unit, .local_types = &.{}, .span = statement.span, .module = module_index });
+        try compiler.output.append(memory, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .positional_count = ast.positionalCount(function.params), .defaults = defaults, .variadic = variadic, .result = if (function.result) |annotation| try compiler.typeOf(annotation) else .unit, .local_types = &.{}, .span = statement.span, .module = module_index });
     }
     try symbols.declareExpressionDefaults(&compiler);
     try groups.collectPrecedence(&compiler);
@@ -118,8 +119,9 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         const function = statement.value.function;
         const result = compiler.output.items[index].result;
         var context = Context.init(&compiler, false, result);
-        for (function.params, compiler.output.items[index].parameters) |parameter, kind| {
-            try symbols.declareLocal(&compiler, &context, parameter.name, kind, false, parameter.span);
+        for (0..function.params.len) |slot| {
+            const parameter = ast.parameterAtSlot(function.params, slot);
+            try symbols.declareLocal(&compiler, &context, parameter.name, compiler.output.items[index].parameters[slot], false, parameter.span);
         }
         try symbols.collectLocals(&compiler, &context, function.body);
         try statements.compileStatements(&compiler, &context, function.body);

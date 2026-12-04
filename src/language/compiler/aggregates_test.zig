@@ -164,7 +164,7 @@ test "aggregate compiler evaluates named arguments once in source order before d
         \\ b:int
         \\ c:int=event(3)
         \\end
-        \\fn combine(x:int=10,y:int=20,z:int=30)->int
+        \\fn combine(; x:int=10,y:int=20,z:int=30)->int
         \\ return 100*x+10*y+z
         \\end
         \\object:=Example(b:event(1),a:event(2))

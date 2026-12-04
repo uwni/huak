@@ -37,7 +37,7 @@ typ.show theme.style
 fn letter(content: text, placement: transform) -> path
     page := picture()
     object.append(page, label(content, (0mm, 0mm), placement))
-    return region(page, tolerance)
+    return region(page, tolerance:)
 end
 
 // Source SVG text transforms, with the baselines flipped to y-up:
@@ -58,7 +58,7 @@ pentagon := (43.04mm, 43.35mm) -- (13.55mm, 48.02mm) -- (0mm, 21.42mm) --
     (21.11mm, 0.31mm) -- (47.71mm, 13.87mm) -- cycle
 
 plate := picture with width 58.67mm height 49.67mm
-areas := subpaths(minus(pentagon, letters, tolerance))
+areas := subpaths(minus(pentagon, letters, tolerance:))
 for i in 0:len(areas)-1 do
     object.append(plate, fill(areas[i], palette[i % len(palette)]))
 end

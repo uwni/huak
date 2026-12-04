@@ -6,8 +6,8 @@ import assertions.assert
 import geometry.path_crossings
 import math.sqrt
 
-red := pen(rgb(0.8, 0.1, 0.1), 6pt, "round", "round")
-blue := pen(rgb(0.1, 0.3, 0.8), 6pt, "round", "round")
+red := pen(rgb(0.8, 0.1, 0.1), 6pt, cap: "round", join: "round")
+blue := pen(rgb(0.1, 0.3, 0.8), 6pt, cap: "round", join: "round")
 a := path((10pt, 50pt), (90pt, 50pt))
 b := path((50pt, 10pt), (50pt, 90pt))
 
@@ -90,7 +90,7 @@ tc := bezier(t2, t2+(-tx, -ty), t0+(-26.4pt, 0pt), t0)
 trefoil_curve := closed(ta & tb & tc)
 assert(len(path_crossings([trefoil_curve])) == 3, "ordinary trefoil nodes must not be crossings")
 export trefoil := picture(100pt, 100pt)
-translucent := pen(rgb(0.8, 0.1, 0.1, 0.5), 6pt, "round", "round")
+translucent := pen(rgb(0.8, 0.1, 0.1, 0.5), 6pt, cap: "round", join: "round")
 drawing trefoil do
     +weave(gap: 2pt) do
         +draw trefoil_curve with translucent crossings [1, -2, 3, -1, 2, -3]

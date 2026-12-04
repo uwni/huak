@@ -144,7 +144,7 @@ end
 // draws each whole strand.
 plain := arrows.line(curve, pen(black, 1pt), strands: [-2pt, 2pt])
 assert(len(plain.children) == 2 and plain.children[0].fill == false and norm(point_at(plain.children[0].paths[0], 0)-(0pt, -2pt)) < 0.001pt, "strands without marks are strokes beside the curve")
-dashed := pen(black, 1pt, "butt", "miter", 4, [3pt, 2pt], 1pt)
+dashed := pen(black, 1pt, dash: [3pt, 2pt], dash_phase: 1pt)
 drawn := arrows.line((0pt, 0pt) -- (100pt, 0pt), dashed, tip: arrows.stealth.with(length: 12pt), strands: [-2pt, 2pt])
 for offset in [-2pt, 2pt] do
     window := rectangle((20pt, offset-1pt), 60pt, 2pt)

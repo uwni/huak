@@ -199,7 +199,7 @@ fn round_cap(sample:list, radius:length, rounding:float) -> path
     r := radius*rounding
     tangent := sample[2]
     half_flat := (-tangent.y, tangent.x)*(radius-r)
-    return stroke_path((center-half_flat) -- (center+half_flat), 2*r, "round", "round")
+    return stroke_path((center-half_flat) -- (center+half_flat), 2*r, cap: "round", join: "round")
 end
 
 fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> path
@@ -214,7 +214,7 @@ fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> p
         edge := measure(part)
         if edge.length == 0pt then
             // A stationary dot has no direction. Use the requested cap's stamp.
-            if cap != "butt" then caps += [stroke_path(part, width, cap, "round")] end
+            if cap != "butt" then caps += [stroke_path(part, width, cap:, join: "round")] end
             continue
         end
         if (cap == "square" or (cap == "round" and cap_roundness > 0)) and not contour_ranges(part)[0][2] then
@@ -234,12 +234,12 @@ fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> p
     return region_union(base, compound(caps))
 end
 
-export fn seal_knife(curve:path, width:length, mode:string, chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = [], cap:string = "round", cap_roundness:float = 1) -> path
+export fn seal_knife(curve:path, width:length, mode:string; chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = [], cap:string = "round", cap_roundness:float = 1) -> path
     return carve(knife_outline(curve, width, cap, cap_roundness), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
 end
 
 // For an existing filled letter or the outline from a custom chisel nib,
 // width supplies the physical reference scale for size and density.
-export fn seal_edge(shape:path, width:length, mode:string, chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = []) -> path
+export fn seal_edge(shape:path, width:length, mode:string; chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = []) -> path
     return carve(region_union(shape, compound([])), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
 end

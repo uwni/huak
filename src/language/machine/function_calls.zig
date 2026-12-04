@@ -20,11 +20,19 @@ pub fn callValue(self: *Machine, value: Value, count: usize, span: Span) Error!v
     switch (value.function) {
         .bytecode => |index| {
             if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
-            const module = self.program.functions[index].module;
+            const function = self.program.functions[index];
+            // `.call` enters in bound slot order; `.call_value` receives call-site
+            // positional arguments and must bind when named parameters exist.
+            if (function.hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false, span);
+            const module = function.module;
             if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
             try enter(self, index, count, span);
         },
-        .native => |index| try builtin_calls.callBuiltin(self, index, count),
+        .native => |index| {
+            const id = std.enums.fromInt(builtin.Id, index) orelse return self.fail("invalid native function reference", .{});
+            if (builtin.signature(id).hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false, span);
+            try builtin_calls.callBuiltin(self, index, count);
+        },
         .bound => unreachable,
     }
 }
@@ -32,6 +40,7 @@ pub fn callValue(self: *Machine, value: Value, count: usize, span: Span) Error!v
 const FunctionParameters = struct {
     names: []const []const u8,
     kinds: []const Type,
+    positional_count: usize,
     defaults: []const ?Value = &.{},
     default_functions: []const ?u32 = &.{},
     minimum: usize,
@@ -44,13 +53,14 @@ fn functionParameters(self: *Machine, target: types.Function.Target) Error!Funct
         .bytecode => |index| blk: {
             if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
             const function = self.program.functions[index];
+            if (!function.hasValidPositionalCount()) return self.fail("invalid positional parameter count for '{s}'", .{function.name});
             if (function.parameter_names.len < function.fixedCount()) return self.fail("invalid function parameter names", .{});
-            break :blk .{ .names = function.parameter_names[0..function.fixedCount()], .kinds = function.parameters[0..function.fixedCount()], .defaults = function.defaults, .default_functions = function.default_functions, .minimum = function.requiredCount(), .variadic = function.variadic };
+            break :blk .{ .names = function.parameter_names[0..function.fixedCount()], .kinds = function.parameters[0..function.fixedCount()], .positional_count = function.positionalCount(), .defaults = function.defaults, .default_functions = function.default_functions, .minimum = function.requiredPositionalCount(), .variadic = function.variadic };
         },
         .native => |index| blk: {
             const id = std.enums.fromInt(builtin.Id, index) orelse return self.fail("invalid native function reference", .{});
             const signature = builtin.signature(id);
-            break :blk .{ .names = signature.parameter_names, .kinds = signature.args, .minimum = signature.minimum, .variadic = signature.variadic, .native = true };
+            break :blk .{ .names = signature.parameter_names, .kinds = signature.args, .positional_count = signature.positional_count, .minimum = signature.minimum, .variadic = signature.variadic, .native = true };
         },
     };
 }
@@ -60,10 +70,16 @@ fn functionParameters(self: *Machine, target: types.Function.Target) Error!Funct
 fn applyFunction(self: *Machine, function: types.Function, count: usize, names: []const ?[]const u8, partial: bool, span: Span) Error!void {
     if (names.len != 0 and names.len != count) return self.fail("invalid function argument names", .{});
     const target = function.target();
+    if (!partial and target == .bytecode) {
+        if (target.bytecode >= self.program.functions.len) return self.fail("invalid function reference", .{});
+        const module = self.program.functions[target.bytecode].module;
+        if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
+    }
     const parameters = try functionParameters(self, target);
     const prior: ?*types.Function.Bound = if (function == .bound) function.bound else null;
-    const ordered = @import("../arguments.zig").bind(Value, self.gpa, parameters.names, parameters.variadic != null, if (prior) |bound| bound.arguments else &.{}, if (prior) |bound| bound.names else &.{}, try self.arguments(count), names) catch |err| switch (err) {
+    const ordered = @import("../arguments.zig").bind(Value, self.gpa, parameters.names, parameters.positional_count, parameters.variadic != null, if (prior) |bound| bound.arguments else &.{}, if (prior) |bound| bound.names else &.{}, try self.arguments(count), names) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
+        error.PositionalOnlyArgument => return self.fail("positional-only parameter cannot be passed by name", .{}),
         else => return self.fail("invalid function arguments: {t}", .{err}),
     };
     defer self.gpa.free(ordered);
@@ -89,19 +105,23 @@ fn applyFunction(self: *Machine, function: types.Function, count: usize, names: 
         self.stack.items.len -= count;
         return self.push(.{ .function = .{ .bound = bound } });
     }
-    highest = @max(highest, parameters.minimum);
-    for (ordered[0..highest], 0..) |*value, i| if (value.* == null) {
+    const total = if (parameters.native) @max(highest, parameters.minimum) else @max(highest, parameters.names.len);
+    for (ordered[0..total], 0..) |*value, i| if (value.* == null) {
         if (i < parameters.default_functions.len and parameters.default_functions[i] != null) {
             value.* = try self.invokeFunction(.{ .function = .{ .bytecode = parameters.default_functions[i].? } }, &.{});
         } else if (i < parameters.defaults.len and parameters.defaults[i] != null) {
             value.* = parameters.defaults[i].?;
-        } else if (!parameters.native or i < parameters.minimum) return self.fail("missing function argument '{s}'", .{parameters.names[i]}) else value.* = .omitted;
+        } else if (parameters.native and i >= parameters.minimum) {
+            value.* = .omitted;
+        } else if (!parameters.native and i >= parameters.positional_count) {
+            return self.fail("missing required named argument '{s}'", .{parameters.names[i]});
+        } else return self.fail("missing function argument '{s}'", .{parameters.names[i]});
     };
     self.stack.items.len -= count;
-    for (ordered[0..highest]) |value| try self.push(value.?);
+    for (ordered[0..total]) |value| try self.push(value.?);
     switch (target) {
-        .bytecode => |index| try callValue(self, .{ .function = .{ .bytecode = index } }, highest, span),
-        .native => |index| try builtin_calls.callBuiltin(self, index, highest),
+        .bytecode => |index| try enter(self, index, total, span),
+        .native => |index| try builtin_calls.callBuiltin(self, index, total),
     }
 }
 
@@ -169,7 +189,7 @@ pub fn enter(self: *Machine, function_index: u32, count: usize, call_span: Span)
     if (function.default_functions.len != 0 and function.default_functions.len != function.parameters.len) return self.fail("invalid function defaults", .{});
     if (function.defaults.len != 0) {
         var optional = false;
-        for (function.defaults[0..fixed], 0..) |value, i| {
+        for (function.defaults[0..function.positionalCount()], 0..) |value, i| {
             if (value != null or (function.default_functions.len != 0 and function.default_functions[i] != null)) optional = true else if (optional)
                 return self.fail("invalid default parameter order for '{s}'", .{function.name});
         }

@@ -13,7 +13,7 @@ theme := typ.module[
 typ.show theme.style
 
 ink := rgb(0.12, 0.35, 0.68)
-guide := pen(rgb(0.73, 0.78, 0.84), 0.2mm, "butt", "bevel", 4, [1mm, 1mm])
+guide := pen(rgb(0.73, 0.78, 0.84), 0.2mm, cap: "butt", join: "bevel", dash: [1mm, 1mm])
 center := pen(rgb(0.95, 0.98, 1), 0.25mm)
 drawing plate do
     +fill(rectangle((0mm, 0mm), 180mm, 180mm), rgb(1, 1, 1))
@@ -38,7 +38,7 @@ drawing plate do
         +draw(path((x, 115mm), (x, 133mm)), guide)
         +draw(path((x + 30mm, 115mm), (x + 30mm, 133mm)), guide)
         segment := path((x, 124mm), (x + 30mm, 124mm))
-        +draw(segment, pen(ink, 8mm, cap_names[i], "bevel"))
+        +draw(segment, pen(ink, 8mm, cap: cap_names[i], join: "bevel"))
         +draw(segment, center)
     end
     butt_label := typ[
@@ -62,7 +62,7 @@ drawing plate do
     join_names := ["bevel", "round", "miter"]
     for i in 0:2 do
         position := translate((18mm + i * 54mm, 75mm))
-        +draw(corner, pen(ink, 8mm, "butt", join_names[i], 8), position)
+        +draw(corner, pen(ink, 8mm, cap: "butt", join: join_names[i], miter_limit: 8), position)
         +draw(corner, center, position)
     end
     bevel_label := typ[
@@ -80,9 +80,9 @@ drawing plate do
     ]
     +label(limits_title, (12mm, 53mm))
     sharp := (0mm, 0mm) -- (5mm, 20mm) -- (10mm, 0mm)
-    +draw(sharp, pen(ink, 8mm, "butt", "miter", 2), translate((25mm, 10mm)))
+    +draw(sharp, pen(ink, 8mm, cap: "butt", join: "miter", miter_limit: 2), translate((25mm, 10mm)))
     +draw(sharp, center, translate((25mm, 10mm)))
-    +draw(sharp, pen(ink, 8mm, "butt", "miter", 8), translate((110mm, 10mm)))
+    +draw(sharp, pen(ink, 8mm, cap: "butt", join: "miter", miter_limit: 8), translate((110mm, 10mm)))
     +draw(sharp, center, translate((110mm, 10mm)))
     low_limit := typ[
         limit = 2

@@ -93,8 +93,8 @@ test "normal nib corner choices share one guide but yield distinct painted regio
         \\pivot := draw(guide,brush("rotate"))
         \\jump := draw(guide,brush("overlap"))
         \\probe := rectangle((16.5pt,11.4pt),0.1pt,0.1pt)
-        \\assert(len(region_intersection(region(pivot,0.02pt),probe))>0)
-        \\assert(len(region_intersection(region(jump,0.02pt),probe))==0)
+        \\assert(len(region_intersection(region(pivot,tolerance:0.02pt),probe))>0)
+        \\assert(len(region_intersection(region(jump,tolerance:0.02pt),probe))==0)
         \\import pen.{makepen,stroke_outline}; import geometry.{subpaths,region_difference}
         \\blade := makepen((-1.1pt,0pt) -- (1.1pt,0pt) -- cycle)
         \\seal := stroke_outline(rectangle((2.6pt,2.6pt),94.8pt,94.8pt),pen(rgb(0,0,0),nib:blade,motion:along_normal(corner:"rotate")))
@@ -127,7 +127,7 @@ test "Hobby knot directions survive picture storage, region extraction and both 
         \\brush := pen(rgb(0.2,0.4,0.7),nib:pensquare(2pt),motion:motion,tolerance:0.02pt)
         \\spine := knots[0] ~~ knots[1] ~~ knots[2] ~~ knots[3]
         \\export page := drawing picture(240pt,130pt) do +draw spine with brush; +draw smooth(knots) with brush end
-        \\assert(len(region(page.children[0],0.02pt))>0)
+        \\assert(len(region(page.children[0],tolerance:0.02pt))>0)
     , true);
     defer program.deinit();
     var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});

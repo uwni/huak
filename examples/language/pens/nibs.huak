@@ -31,7 +31,7 @@ fn sample(center: path, brush: pen, caption: text, row: length) -> object
         +label(caption, (10mm, row + 4mm))
         +fill(makepath(brush), ink, translate((62mm, row)))
         +draw(center, brush, translate((84mm, row)))
-        +draw(center, pen(guide, 0.17mm, "round", "round", 4, [1mm, 1mm]), translate((84mm, row)))
+        +draw(center, pen(guide, 0.17mm, cap: "round", join: "round", dash: [1mm, 1mm]), translate((84mm, row)))
     end
     return result
 end

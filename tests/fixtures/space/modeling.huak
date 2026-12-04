@@ -45,7 +45,7 @@ check_front(s.sweep(section, (0, 0, 0) -- (0, 0, 12pt)), -5pt, 5pt)
 tip := transformed(section, compose(scale(0.5, 0.5, 1), translate((0, 0, 10pt))))
 lofted := s.loft([section, tip], solid: true)
 assert(len(s.project([lofted], view).layers) == 2)
-for solid in [s.cone(6pt, 10pt), s.cone(6pt, 10pt, 3pt)] do
+for solid in [s.cone(6pt, 10pt), s.cone(6pt, 10pt, top: 3pt)] do
     assert(len(s.project([solid], view).layers) == 2)
 end
 ring := compound([rectangle((0, 0), 12pt, 12pt), reverse(rectangle((3pt, 3pt), 6pt, 6pt))])

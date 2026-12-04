@@ -38,7 +38,7 @@ red := rgb(1, 0, 0)
 line := arrows.Line(paint: black, thickness: 1pt)
 straight := (0pt, 0pt) -- (100pt, 0pt)
 // Round joins keep the shaft's ink within half its width of its centre line.
-brush := pen(black, 1pt, "butt", "round")
+brush := pen(black, 1pt, cap: "butt", join: "round")
 tip := arrows.stealth
 toe := arrows.bar.with(align: "end")
 tip_reach := -bounds(ink(arrows.glyph(tip(line))))[0].x

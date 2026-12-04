@@ -52,7 +52,7 @@ export fn analyze(strands:list, tolerance:length) -> Plan
         curves += strands[i].curve
         visits += [[]]
     end
-    rows := path_crossings(curves, tolerance)
+    rows := path_crossings(curves, tolerance: tolerance)
     crossings := []
     for i in 0:len(rows)-1 do
         row:list := rows[i]
