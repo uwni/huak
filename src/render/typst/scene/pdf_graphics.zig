@@ -83,7 +83,7 @@ pub fn skip(self: *Builder, contents: []const DisplayList.Command, last: usize) 
 
 /// What every PDF graphic needs, before any is encoded: the deflate
 /// state and a context to import with.
-pub fn preparePdf(self: *Builder) !void {
+fn preparePdf(self: *Builder) !void {
     if (!try self.library.supports(c.TYPST_CAP_PDF_IMPORT)) return error.Unsupported;
     if (self.pdf_workspace == null) self.pdf_workspace = try self.arena.allocator().create(mesh_pdf.Workspace);
     // The import does not depend on fonts, files or inputs; borrowing
@@ -93,7 +93,7 @@ pub fn preparePdf(self: *Builder) !void {
 
 /// Hands a one-page PDF graphic to Typst, which copies the bytes. The
 /// scene belongs to the builder. Call `preparePdf` first.
-pub fn importPdf(self: *Builder, pdf: c.TypstBytes) !*c.TypstScene {
+fn importPdf(self: *Builder, pdf: c.TypstBytes) !*c.TypstScene {
     var image: ?*c.TypstScene = null;
     var diagnostics: ?*c.TypstDiagnostics = null;
     defer self.library.functions.diagnostics_release(diagnostics);
@@ -133,7 +133,7 @@ pub fn pdfColors(self: *Builder, path_: *const c.TypstPath, evenodd: bool, patch
 
 /// Places a mesh page from pdf/mesh.zig, of the unit square, over `box`
 /// and frees it.
-pub fn placeMesh(self: *Builder, pdf: []u8, box: g.BBox, transform: g.Transform, id: u64) !void {
+fn placeMesh(self: *Builder, pdf: []u8, box: g.BBox, transform: g.Transform, id: u64) !void {
     // libtypst copies the bytes, and releasing them while they are still
     // the most recent allocation lets an arena reuse the space.
     const imported = imported: {
@@ -147,7 +147,7 @@ pub fn placeMesh(self: *Builder, pdf: []u8, box: g.BBox, transform: g.Transform,
 
 /// Places an imported PDF page, which `page` maps into the coordinates
 /// that `transform` maps further.
-pub fn placePdf(self: *Builder, imported: *c.TypstScene, page: g.Transform, transform: g.Transform, id: u64) !void {
+fn placePdf(self: *Builder, imported: *c.TypstScene, page: g.Transform, transform: g.Transform, id: u64) !void {
     var item_ = try native_records.item(self, page.then(transform), null, id, null);
     item_.kind = c.TYPST_ITEM_SCENE;
     item_.scene = imported;

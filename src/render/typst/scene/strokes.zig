@@ -54,7 +54,7 @@ pub const Strokes = struct {
     }
 };
 
-pub fn encodeStroke(self: *Builder, stroke: *const pens.Stroke, pen: *const DisplayList.Pen) !?typst_scene.Builder.Stroke {
+fn encodeStroke(self: *Builder, stroke: *const pens.Stroke, pen: *const DisplayList.Pen) !?typst_scene.Builder.Stroke {
     if (stroke.transform == null and stroke.path.segments.items.len == 0) return null;
     if (pen.motion) |motion| try physical.checkOutputPrecision(&stroke.path, motion.tolerance);
     const data = try self.arena.allocator().alloc(c.TypstPathSegment, stroke.path.segments.items.len);

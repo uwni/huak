@@ -19,6 +19,7 @@ pub const Attribute = struct {
         return offset(svg, attribute.value) + attribute.value.len;
     }
 };
+
 pub const Tag = struct {
     start: usize,
     end: usize,

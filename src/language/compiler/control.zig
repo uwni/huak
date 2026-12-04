@@ -82,20 +82,20 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
     }
 }
 
-pub fn newLoop(self: *Compiler, context: *Context) !*Loop {
+fn newLoop(self: *Compiler, context: *Context) !*Loop {
     const loop = try self.allocator.create(Loop);
     loop.* = .{ .stack_depth = context.stack_depth };
     try context.loops.append(self.allocator, loop);
     return loop;
 }
 
-pub fn finishLoop(_: *Compiler, context: *Context, loop: *Loop, continue_target: usize) !void {
+fn finishLoop(_: *Compiler, context: *Context, loop: *Loop, continue_target: usize) !void {
     for (loop.breaks.items) |instruction| try context.patch(instruction, context.code.items.len);
     for (loop.continues.items) |instruction| try context.patch(instruction, continue_target);
     _ = context.loops.pop();
 }
 
-pub fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.Stmt, "value"), "for_loop"), span: Span) anyerror!void {
+fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.Stmt, "value"), "for_loop"), span: Span) anyerror!void {
     const binding: Binding = .{ .symbol = context.locals.get(loop_.name_span.start).?, .local = true, .declaration = loop_.name_span.start };
     const kind: Type = switch (loop_.iterable) {
         .range => |range| range_type: {

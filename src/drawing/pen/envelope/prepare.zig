@@ -149,7 +149,7 @@ pub fn stationary(curve: g.Cubic) bool {
     return curve.p0.eql(curve.p1) and curve.p0.eql(curve.p2) and curve.p0.eql(curve.p3);
 }
 
-pub fn startDirection(curve: g.Cubic) Error!Point {
+fn startDirection(curve: g.Cubic) Error!Point {
     for ([_]Point{ curve.p1, curve.p2, curve.p3 }) |point| {
         const difference = point.sub(curve.p0);
         if (!difference.isFinite()) return error.NonFinite;
@@ -158,7 +158,7 @@ pub fn startDirection(curve: g.Cubic) Error!Point {
     return error.ZeroVector;
 }
 
-pub fn endDirection(curve: g.Cubic) Error!Point {
+fn endDirection(curve: g.Cubic) Error!Point {
     return (try startDirection(curve.reversed())).scale(-1);
 }
 

@@ -97,7 +97,7 @@ pub fn curveCandidates(allocator: Allocator, sources: []const types.Source, epsi
     return boundsCandidates(allocator, boxes, boxes, epsilon, false);
 }
 
-pub fn deinitCandidates(allocator: Allocator, candidates: []std.ArrayList(usize)) void {
+fn deinitCandidates(allocator: Allocator, candidates: []std.ArrayList(usize)) void {
     for (candidates) |*row| row.deinit(allocator);
     allocator.free(candidates);
 }

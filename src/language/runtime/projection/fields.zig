@@ -13,7 +13,7 @@ const Value = types.Value;
 /// Smooth light stays within one 256th of n·l and of the glint wherever an
 /// output interpolates it; the palette's slope keeps the color error below
 /// one 8-bit step.
-pub const shading_accuracy = 1.0 / 256.0;
+const shading_accuracy = 1.0 / 256.0;
 
 /// false, or [kind, ...]: ["constant", diffuse, glint], ["profile", start,
 /// end, positions, diffuse, glint], ["fan", center, points, diffuse, glint,

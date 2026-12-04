@@ -20,7 +20,7 @@ pub fn getPart(v: *const Cubic, from_: f64, to_: f64) Cubic {
 pub fn isCollinear(x1: f64, y1: f64, x2: f64, y2: f64) bool {
     return @abs(x1 * y2 - y1 * x2) <= @sqrt((x1 * x1 + y1 * y1) * (x2 * x2 + y2 * y2)) * n.TRIGONOMETRIC_EPSILON;
 }
-pub fn getSignedDistance(px: f64, py: f64, vx: f64, vy: f64, x: f64, y: f64) f64 {
+fn getSignedDistance(px: f64, py: f64, vx: f64, vy: f64, x: f64, y: f64) f64 {
     return if (vx == 0) (if (vy > 0) x - px else px - x) else if (vy == 0) (if (vx < 0) y - py else py - y) else ((x - px) * vy - (y - py) * vx) / (if (vy > vx) @abs(vy) * @sqrt(1 + (vx * vx) / (vy * vy)) else @abs(vx) * @sqrt(1 + (vy * vy) / (vx * vx)));
 }
 pub fn isStraight(v: *const Cubic) bool {

@@ -17,8 +17,8 @@ const scan = @import("raster/scan.zig");
 const patch_raster = @import("raster/patches.zig");
 const strips = @import("raster/strips.zig");
 
-pub const max_side: u32 = 1 << 14; // 16k
-pub const max_pixels: usize = 1 << 26; // 64 MP
+const max_side: u32 = 1 << 14; // 16k
+const max_pixels: usize = 1 << 26; // 64 MP
 const points_per_inch: f64 = 72.0;
 const max_chunks: usize = 32;
 const target_strip_subpixels: usize = 1 << 20; // 1M subpixels (2x2 SSAA)

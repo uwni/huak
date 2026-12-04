@@ -27,7 +27,7 @@ pub const Environment = struct {
     module_index: u32,
 };
 
-pub fn parameterType(self: *Compiler, parameter: @FieldType(@FieldType(ast.Stmt, "value"), "parameter")) !Type {
+fn parameterType(self: *Compiler, parameter: @FieldType(@FieldType(ast.Stmt, "value"), "parameter")) !Type {
     if (parameter.annotation) |annotation| return self.typeOf(annotation);
     return (try evaluation.constantValue(self, parameter.default.?, null)).valueType();
 }

@@ -3,7 +3,6 @@
 const std = @import("std");
 const compiler = @import("../../language/compiler.zig");
 const Frontend = @import("../Frontend.zig");
-const Manifest = @import("../source_loader/Manifest.zig");
 const RegistryEntry = @import("RegistryEntry.zig");
 const archive = @import("archive.zig");
 const hash_util = @import("hash.zig");

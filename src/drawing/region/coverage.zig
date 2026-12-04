@@ -39,9 +39,7 @@ pub fn extract(allocator: Allocator, source: *const DisplayList, options: region
 }
 
 pub fn collect(allocator: Allocator, source: *const DisplayList, options: regions.Options) !Collection {
-    if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0) return error.InvalidTolerance;
-    if (options.tolerance * 0.25 == 0) return error.PrecisionRange;
-    if (options.max_segments == 0 or options.max_vertices == 0 or options.max_depth > 64) return error.GeometryWorkLimit;
+    try regions.validateOptions(options);
     var builder: Builder = .{ .allocator = allocator, .options = options };
     errdefer builder.deinit();
     try builder.visitPicture(source, .{}, 0);

@@ -196,7 +196,7 @@ pub fn baseline(reference: u32, metrics: Metrics, at: g.Point, transform: g.Tran
     const frame_to_world = g.Transform{ .d = -1, .e = at.x, .f = at.y + metrics.baseline };
     return label(reference, metrics, frame_to_world.then(transform));
 }
-pub fn validateMetrics(metrics: Metrics) Error!void {
+fn validateMetrics(metrics: Metrics) Error!void {
     if (!std.math.isFinite(metrics.width) or !std.math.isFinite(metrics.height) or !std.math.isFinite(metrics.baseline)) return error.NonFinite;
     if (metrics.width < 0 or metrics.height < 0) return error.InvalidMetrics;
 }

@@ -50,7 +50,7 @@ pub fn frontPieces(self: *Sheet, quads: []const Placed, out: *std.ArrayList(Plac
     for (quads) |quad| try pieces(self, quad, out);
 }
 
-pub fn frontCount(self: *const Sheet, quad: Piece) usize {
+fn frontCount(self: *const Sheet, quad: Piece) usize {
     var count: usize = 0;
     for (quad) |corner| count += @intFromBool(lattice_nodes.inFront(self, corner));
     return count;

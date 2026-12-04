@@ -66,9 +66,7 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, backends: language.Runt
             return error.Reported;
         };
         if (target.valueType() != .picture) {
-            const kind = target.valueType();
-            const found = if (kind.recordIndex()) |index| if (index < program.records.len) program.records[index].name else kind.name() else kind.name();
-            const detail = language.compiler.Diagnostic.init(output.span, "output '{s}' must be a picture, found {s}", .{ requested.name, found });
+            const detail = language.compiler.Diagnostic.init(output.span, "output '{s}' must be a picture, found {s}", .{ requested.name, program.typeName(target.valueType()) });
             report.print(path, source, &detail);
             return error.Reported;
         }

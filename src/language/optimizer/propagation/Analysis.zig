@@ -75,16 +75,16 @@ fn store(self: *Analysis, slot: usize, kind: bc.Type) void {
 }
 
 fn bindArguments(self: *Analysis, instruction: bc.Instruction) Allocator.Error!void {
-    const binding = self.bindings.argument_bindings[instruction.a];
     const count = instruction.b;
-    if (count > self.stack.items.len or !self.charge(count)) {
+    if (instruction.a >= self.bindings.argument_bindings.len or count > self.stack.items.len or !self.charge(count)) {
         self.invalid = true;
         return;
     }
-    const ordered = try self.allocator.alloc(propagation.Fact, count);
     const offset = self.stack.items.len - count;
-    for (self.stack.items[offset..], binding.slots) |fact, slot| ordered[slot] = fact;
-    @memcpy(self.stack.items[offset..], ordered);
+    self.bindings.argument_bindings[instruction.a].apply(propagation.Fact, self.allocator, self.stack.items[offset..]) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidBindingCount, error.InvalidBindingSlot => self.invalid = true,
+    };
 }
 
 fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {

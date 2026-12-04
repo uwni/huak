@@ -48,7 +48,7 @@ pub const Type = enum(u32) {
     font_metrics,
     _,
 
-    pub const record_base: u32 = 0x10000;
+    const record_base: u32 = 0x10000;
 
     pub fn record(index: u32) Type {
         return @fromBackingInt(@intCast(record_base + index));

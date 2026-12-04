@@ -227,18 +227,12 @@ pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, compt
 fn bindArguments(self: *Analysis, state: *State, instruction_: bc.Instruction) !void {
     if (instruction_.a >= self.program.argument_bindings.len) return self.invalid();
     const binding = self.program.argument_bindings[instruction_.a];
-    if (binding.slots.len != instruction_.b or binding.parameter_count != instruction_.b) return self.invalid();
     const arguments = self.args(state, instruction_.b);
     if (self.malformed or !self.budget.consume(arguments.len)) return self.invalid();
-    const ordered = try self.allocator.alloc(Value, arguments.len);
-    const supplied = try self.allocator.alloc(bool, arguments.len);
-    @memset(supplied, false);
-    for (arguments, binding.slots) |value, slot| {
-        if (slot >= arguments.len or supplied[slot]) return self.invalid();
-        ordered[slot] = value;
-        supplied[slot] = true;
-    }
-    @memcpy(state.stack.items[state.stack.items.len - arguments.len ..], ordered);
+    binding.apply(Value, self.allocator, state.stack.items[state.stack.items.len - arguments.len ..]) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidBindingCount, error.InvalidBindingSlot => return self.invalid(),
+    };
 }
 
 fn constantSafe(value: bc.Value) bool {

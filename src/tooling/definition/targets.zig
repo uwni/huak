@@ -22,7 +22,7 @@ pub fn operator(self: Query, name: ast.OperatorName, role: Role) ?Target {
     return self.operatorTarget(name, role);
 }
 
-pub fn namespaceToken(self: Query, path: []const u8, start: usize) ?Target {
+fn namespaceToken(self: Query, path: []const u8, start: usize) ?Target {
     var diagnostic: ?@import("../../language/source.zig").Diagnostic = null;
     var scanner: Lexer = .{ .source = self.unit.source_text, .pos = start, .diagnostic = &diagnostic };
     var parts = std.mem.splitScalar(u8, path, '.');
@@ -43,7 +43,7 @@ pub fn namespaceToken(self: Query, path: []const u8, start: usize) ?Target {
     return null;
 }
 
-pub fn importNamespaceToken(self: Query, statement: *const ast.Stmt, imported: ModuleGraph.Import) ?Target {
+fn importNamespaceToken(self: Query, statement: *const ast.Stmt, imported: ModuleGraph.Import) ?Target {
     var diagnostic: ?@import("../../language/source.zig").Diagnostic = null;
     var scanner: Lexer = .{ .source = self.unit.source_text, .pos = statement.span.start, .diagnostic = &diagnostic };
     _ = scanner.next() catch return null; // import
@@ -187,7 +187,7 @@ pub fn expressionTarget(self: Query, expr: *const ast.Expr) ?Target {
     return null;
 }
 
-pub fn resolveAnnotation(self: Query, annotation_: ast.Annotation) ?Target {
+fn resolveAnnotation(self: Query, annotation_: ast.Annotation) ?Target {
     if (std.mem.findScalarLast(u8, annotation_.name, '.')) |dot| {
         const namespace = annotation_.name[0..dot];
         const id = self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(annotation_.span.start), namespace, annotation_.span.start) orelse return null;
@@ -207,7 +207,7 @@ fn argumentLabel(self: Query, args: []const *ast.Expr, names: []const ?[]const u
     return null;
 }
 
-pub fn argumentTarget(self: Query, expr: *const ast.Expr, label: []const u8) ?Target {
+fn argumentTarget(self: Query, expr: *const ast.Expr, label: []const u8) ?Target {
     const target = self.callTarget(expr) orelse return null;
     return parameterTarget(target, label);
 }

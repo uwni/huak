@@ -38,7 +38,7 @@ pub fn builtinResult(self: *Compiler, context: *Context, signature: builtin.Sign
     return if (signature.id == .copy and args.len == 1) expressionType(self, context, args[0]) orelse signature.result else signature.result;
 }
 
-pub fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Type {
+fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Type {
     const inner = ungroup(expression);
     if (inner.value == .name) if (context.resolve(inner.value.name, inner.span)) |binding| return binding.symbol.kind;
     if (inner.value == .dict) return .dict;

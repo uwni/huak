@@ -3,7 +3,7 @@ const std = @import("std");
 pub const c = @import("typst_c");
 pub const allocator = if (@import("builtin").single_threaded) std.heap.c_allocator else std.heap.smp_allocator;
 pub const abi_version: u32 = c.TYPST_ABI_VERSION;
-pub const required_capabilities: u64 = c.TYPST_CAP_PDF | c.TYPST_CAP_BATCH_LAYOUT |
+const required_capabilities: u64 = c.TYPST_CAP_PDF | c.TYPST_CAP_BATCH_LAYOUT |
     c.TYPST_CAP_NATIVE_SCENE | c.TYPST_CAP_TEXT_OUTLINE;
 
 pub const Error = error{
@@ -51,7 +51,7 @@ pub fn packVersion(major: u32, minor: u32) u32 {
 }
 /// Whether a library of ABI `version` serves this host: the same major
 /// version, and a minor one no older than the host was built against.
-pub fn compatibleVersion(version: u32) bool {
+fn compatibleVersion(version: u32) bool {
     return version >> 16 == abi_version >> 16 and version & 0xffff >= abi_version & 0xffff;
 }
 pub fn compatible(version: u32, capabilities: u64) bool {

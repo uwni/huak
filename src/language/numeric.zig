@@ -78,19 +78,19 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
     return .{ .number = try floatArithmetic(op, a.value, b.value) };
 }
 
-pub fn integerAdd(a: i64, b: i64) NumericError!i64 {
+fn integerAdd(a: i64, b: i64) NumericError!i64 {
     const result = @addWithOverflow(a, b);
     if (result[1] != 0) return error.Overflow;
     return result[0];
 }
 
-pub fn integerSubtract(a: i64, b: i64) NumericError!i64 {
+fn integerSubtract(a: i64, b: i64) NumericError!i64 {
     const result = @subWithOverflow(a, b);
     if (result[1] != 0) return error.Overflow;
     return result[0];
 }
 
-pub fn integerMultiply(a: i64, b: i64) NumericError!i64 {
+fn integerMultiply(a: i64, b: i64) NumericError!i64 {
     const result = @mulWithOverflow(a, b);
     if (result[1] != 0) return error.Overflow;
     return result[0];
@@ -100,13 +100,13 @@ pub fn integerNegate(value: i64) NumericError!i64 {
     return integerSubtract(0, value);
 }
 
-pub fn integerRemainder(a: i64, b: i64) NumericError!i64 {
+fn integerRemainder(a: i64, b: i64) NumericError!i64 {
     if (b == 0) return error.DivisionByZero;
     if (b == -1) return 0;
     return @rem(a, b);
 }
 
-pub fn floatArithmetic(op: Op, a: f64, b: f64) NumericError!f64 {
+fn floatArithmetic(op: Op, a: f64, b: f64) NumericError!f64 {
     if (!std.math.isFinite(a) or !std.math.isFinite(b)) return error.NonFinite;
     if ((op == .divide or op == .remainder) and b == 0) return error.DivisionByZero;
     const result = switch (op) {

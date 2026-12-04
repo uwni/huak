@@ -5,11 +5,11 @@
 // parameter tests keep their distinct epsilon policies.
 const std = @import("std");
 pub const EPSILON = std.math.floatEps(f64);
-pub const EPSILON_DOUBLE = EPSILON * 2;
-pub const EPSILON_INVERSE = 1 / EPSILON;
-pub const PRECISE_EPSILON = EPSILON * 4;
-pub const ROUGH_EPSILON = EPSILON * 64;
-pub const MORE_ROUGH_EPSILON = EPSILON * 256;
+const EPSILON_DOUBLE = EPSILON * 2;
+const EPSILON_INVERSE = 1 / EPSILON;
+const PRECISE_EPSILON = EPSILON * 4;
+const ROUGH_EPSILON = EPSILON * 64;
+const MORE_ROUGH_EPSILON = EPSILON * 256;
 
 fn orderedBits(value: f64) u64 {
     const bits: u64 = @bitCast(value);
@@ -55,7 +55,7 @@ pub fn almostEqualUlps(a: f64, b: f64) bool {
 pub fn almostEqualUlpsPin(a: f64, b: f64) bool {
     return std.math.isFinite(a) and std.math.isFinite(b) and almostEqualUlps(a, b);
 }
-pub fn notAlmostEqualUlps(a: f64, b: f64) bool {
+fn notAlmostEqualUlps(a: f64, b: f64) bool {
     return !std.math.isNan(a) and !std.math.isNan(b) and !almostEqualUlps(a, b);
 }
 pub fn notAlmostEqualUlpsPin(a: f64, b: f64) bool {
@@ -95,13 +95,13 @@ pub fn preciselyEqual(x: f64, y: f64) bool {
 pub fn approximatelyGreaterThanOne(x: f64) bool {
     return x > 1 - EPSILON;
 }
-pub fn preciselyGreaterThanOne(x: f64) bool {
+fn preciselyGreaterThanOne(x: f64) bool {
     return x > 1 - PRECISE_EPSILON;
 }
 pub fn approximatelyLessThanZero(x: f64) bool {
     return x < EPSILON;
 }
-pub fn preciselyLessThanZero(x: f64) bool {
+fn preciselyLessThanZero(x: f64) bool {
     return x < PRECISE_EPSILON;
 }
 pub fn approximatelyOneOrLess(x: f64) bool {
@@ -110,7 +110,7 @@ pub fn approximatelyOneOrLess(x: f64) bool {
 pub fn approximatelyOneOrLessDouble(x: f64) bool {
     return x < 1 + EPSILON_DOUBLE;
 }
-pub fn approximatelyPositive(x: f64) bool {
+fn approximatelyPositive(x: f64) bool {
     return x > -EPSILON;
 }
 pub const approximatelyZeroOrMore = approximatelyPositive;
@@ -123,7 +123,7 @@ pub fn between(a: f64, b: f64, c: f64) bool {
 pub fn roughlyEqual(x: f64, y: f64) bool {
     return @abs(x - y) < ROUGH_EPSILON;
 }
-pub fn roughlyNegative(x: f64) bool {
+fn roughlyNegative(x: f64) bool {
     return x < ROUGH_EPSILON;
 }
 pub fn roughlyBetween(a: f64, b: f64, c: f64) bool {

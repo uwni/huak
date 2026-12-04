@@ -50,7 +50,7 @@ pub fn diagnostics(self: *Session, frontend: *const Frontend, uri: []const u8, d
     try writeMessage(self.frontend.allocator, writer, .{ .jsonrpc = "2.0", .method = "textDocument/publishDiagnostics", .params = .{ .uri = uri, .version = document.version, .diagnostics = [_]bool{} } });
 }
 
-pub fn publishBundle(self: *Session, uri: []const u8, document: *const Document, bundle: std.zig.ErrorBundle, writer: *std.Io.Writer) !void {
+fn publishBundle(self: *Session, uri: []const u8, document: *const Document, bundle: std.zig.ErrorBundle, writer: *std.Io.Writer) !void {
     var temporary: std.heap.ArenaAllocator = .init(self.frontend.allocator);
     defer temporary.deinit();
     const allocator = temporary.allocator();
@@ -98,7 +98,7 @@ pub fn publishBundle(self: *Session, uri: []const u8, document: *const Document,
     try writeMessage(self.frontend.allocator, writer, .{ .jsonrpc = "2.0", .method = "textDocument/publishDiagnostics", .params = .{ .uri = uri, .version = document.version, .diagnostics = published.items } });
 }
 
-pub fn relatedLocation(self: *Session, allocator: std.mem.Allocator, bundle: std.zig.ErrorBundle, loc: std.zig.ErrorBundle.SourceLocation) !?locations.Location {
+fn relatedLocation(self: *Session, allocator: std.mem.Allocator, bundle: std.zig.ErrorBundle, loc: std.zig.ErrorBundle.SourceLocation) !?locations.Location {
     const path = bundle.nullTerminatedString(loc.src_path);
     if (!std.Io.Dir.path.isAbsolute(path)) return null;
     var content: ?[]const u8 = null;

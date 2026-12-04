@@ -63,19 +63,13 @@ pub const Harness = struct {
         try t.expect(!try self.exists(relative));
     }
     pub fn invoke(self: *Harness, args: []const []const u8, success: bool) !Result {
+        return self.invokeIn(self.temporary.dir, null, args, success);
+    }
+    pub fn invokeIn(self: *Harness, cwd: std.Io.Dir, env: ?*const std.process.Environ.Map, args: []const []const u8, success: bool) !Result {
         const argv = try self.allocator().alloc([]const u8, args.len + 1);
         argv[0] = self.executable;
         @memcpy(argv[1..], args);
-        const result = try self.process(argv);
-        const succeeded = result.term == .exited and result.term.exited == 0;
-        // Expected diagnostics must be ordinary CLI exits, never a crash that
-        // happens to satisfy the nonzero-status half of an error scenario.
-        if (result.term != .exited or succeeded != success) {
-            std.debug.print("CLI argv: {any}\nterm: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ args, result.term, result.stdout, result.stderr });
-            return error.UnexpectedCliResult;
-        }
-        self.checks += 1;
-        return result;
+        return self.runProcess(cwd, env, argv, success);
     }
     pub fn command(self: *Harness, mode: []const u8, script_path: []const u8, args: []const []const u8, success: bool) !Result {
         const argv = try self.allocator().alloc([]const u8, args.len + 4);
@@ -85,6 +79,18 @@ pub const Harness = struct {
         argv[3] = self.library;
         @memcpy(argv[4..], args);
         return self.invoke(argv, success);
+    }
+    pub fn runProcess(self: *Harness, cwd: std.Io.Dir, env: ?*const std.process.Environ.Map, argv: []const []const u8, success: bool) !Result {
+        const result = try std.process.run(self.allocator(), t.io, .{ .argv = argv, .cwd = .{ .dir = cwd }, .environ_map = env, .stdout_limit = .limited(16 * 1024 * 1024), .stderr_limit = .limited(1024 * 1024), .timeout = .{ .deadline = .fromNow(t.io, .{ .raw = .fromSeconds(30), .clock = .awake }) } });
+        const succeeded = result.term == .exited and result.term.exited == 0;
+        // Expected diagnostics must be ordinary CLI exits, never a crash that
+        // happens to satisfy the nonzero-status half of an error scenario.
+        if (result.term != .exited or succeeded != success) {
+            std.debug.print("CLI argv: {any}\nterm: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ argv, result.term, result.stdout, result.stderr });
+            return error.UnexpectedCliResult;
+        }
+        self.checks += 1;
+        return result;
     }
     pub fn process(self: *Harness, args: []const []const u8) !Result {
         return std.process.run(self.allocator(), t.io, .{ .argv = args, .cwd = .{ .dir = self.temporary.dir }, .stdout_limit = .limited(16 * 1024 * 1024), .stderr_limit = .limited(1024 * 1024), .timeout = .{ .deadline = .fromNow(t.io, .{ .raw = .fromSeconds(30), .clock = .awake }) } });

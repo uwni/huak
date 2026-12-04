@@ -13,7 +13,7 @@ const documents = @import("lsp/documents.zig");
 const navigation = @import("lsp/navigation.zig");
 const presentation = @import("lsp/presentation.zig");
 
-pub const max_message_bytes = 8 * 1024 * 1024;
+const max_message_bytes = 8 * 1024 * 1024;
 
 /// The requests this server answers beyond the protocol's own: a standard
 /// library module's source, and the pictures a script exports.

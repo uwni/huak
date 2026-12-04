@@ -28,6 +28,12 @@ pub const Options = struct {
     cap: styles.Cap = .round,
     join: styles.Join = .round,
     miter_limit: f64 = styles.default_miter_limit,
+
+    pub fn validate(self: Options) Error!void {
+        if (!std.math.isFinite(self.tolerance) or self.tolerance <= 0) return error.InvalidTolerance;
+        if (self.max_segments == 0 or self.max_vertices < 3 or self.max_depth > 64) return error.StrokeWorkLimit;
+        if (!std.math.isFinite(self.miter_limit) or self.miter_limit < 1) return error.InvalidStroke;
+    }
 };
 pub const Error = Allocator.Error || nibs.Error || prep.Error || error{
     InvalidTolerance,
@@ -100,9 +106,8 @@ pub fn envelope(allocator: Allocator, nib: nibs.Nib, path: Path, options: Option
 
 pub fn validate(nib: []const Point, options: Options) Error!void {
     try (nibs.Nib{ .polygon = nib }).validate();
-    if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0) return error.InvalidTolerance;
-    if (!std.math.isFinite(options.miter_limit) or options.miter_limit < 1) return error.InvalidStroke;
-    if (options.max_segments == 0 or options.max_vertices < 3 or options.max_depth > 64 or nib.len > options.max_vertices) return error.StrokeWorkLimit;
+    try options.validate();
+    if (nib.len > options.max_vertices) return error.StrokeWorkLimit;
 }
 
 fn build(allocator: Allocator, nib: []const Point, path: Path, options: Options, directed: bool) Error!Path {

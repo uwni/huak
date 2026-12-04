@@ -10,7 +10,7 @@ const Patch = space_shading.Patch;
 const DepthPatch = patches_mod.DepthPatch;
 const side_controls = patches_mod.side_controls;
 
-pub const max_subdiv_depth: u8 = 10;
+const max_subdiv_depth: u8 = 10;
 
 pub const Relation = enum { disjoint, a_behind_b, b_behind_a, straddle };
 

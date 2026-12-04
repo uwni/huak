@@ -40,6 +40,11 @@ pub fn packageDir(allocator: std.mem.Allocator, cache_dir: []const u8, content_h
     return std.Io.Dir.path.join(allocator, &.{ cache_dir, "packages", content_hash });
 }
 
+pub fn accessOk(io: std.Io, dir: std.Io.Dir, name: []const u8) bool {
+    dir.access(io, name, .{}) catch return false;
+    return true;
+}
+
 fn env(environ: std.process.Environ, key: []const u8) ?[]const u8 {
     if (builtin.os.tag == .windows) return null;
     const value = environ.getPosix(key) orelse return null;

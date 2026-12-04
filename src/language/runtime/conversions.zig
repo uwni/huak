@@ -41,7 +41,7 @@ pub fn penValue(self: *Runtime, value: Value) !DisplayList.Pen {
     return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)];
 }
 
-pub fn gradientValue(self: *Runtime, value: Value) !*const DisplayList.Gradient {
+fn gradientValue(self: *Runtime, value: Value) !*const DisplayList.Gradient {
     return self.gradients.items[try checkedIndex(value, .gradient, self.gradients.items.len)];
 }
 

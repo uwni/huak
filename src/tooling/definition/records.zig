@@ -11,7 +11,7 @@ const Target = definition.Target;
 
 const RecordTarget = struct { unit: *const ModuleGraph.Unit, statement: *const ast.Stmt };
 
-pub fn recordNamed(self: Query, name: []const u8, offset: usize) ?RecordTarget {
+fn recordNamed(self: Query, name: []const u8, offset: usize) ?RecordTarget {
     const target = if (std.mem.findScalarLast(u8, name, '.')) |dot| blk: {
         const id = self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(offset), name[0..dot], offset) orelse return null;
         break :blk self.public(id, name[dot + 1 ..]) orelse return null;
@@ -53,7 +53,7 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
     return null;
 }
 
-pub fn recordForBinding(self: Query, span: ast.Span, depth: usize) ?RecordTarget {
+fn recordForBinding(self: Query, span: ast.Span, depth: usize) ?RecordTarget {
     if (SyntaxAt.find(self.unit.script.statements, span).statement) |statement| {
         switch (statement.value) {
             .assignment => |assignment| {

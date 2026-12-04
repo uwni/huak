@@ -9,8 +9,7 @@ const paths = @import("paths.zig");
 const urls = @import("urls.zig");
 
 pub const max_archive_bytes: usize = 64 * 1024 * 1024;
-const max_unpacked_bytes: u64 = 256 * 1024 * 1024;
-const max_entries: usize = 16 * 1024;
+const tree_limits: hash_util.Limits = .{ .max_entries = 16 * 1024, .max_bytes = 256 * 1024 * 1024 };
 
 pub const UnpackSpec = struct {
     expected_name: []const u8,
@@ -75,10 +74,9 @@ pub fn unpackAndCache(io: std.Io, allocator: std.mem.Allocator, tar_gz: []const 
 
     var pkg_dir = try openSubpathNoSymlinks(io, raw_dir, pkg_rel, allocator, detail);
     defer pkg_dir.close(io);
-    try checkTreeSafety(io, allocator, pkg_dir, detail);
+    const actual = try hash_util.directoryChecked(io, allocator, pkg_dir, tree_limits, detail);
     try verifyPackage(io, allocator, pkg_dir, spec.expected_name, detail);
 
-    const actual = try hash_util.directory(io, allocator, pkg_dir);
     if (!std.mem.eql(u8, &actual, spec.expected_hash))
         return fail(allocator, detail, error.HashMismatch, "hash mismatch for '{s}': expected {s}, got {s}", .{ spec.expected_name, spec.expected_hash, &actual });
 
@@ -94,8 +92,8 @@ fn selectRootDir(io: std.Io, allocator: std.mem.Allocator, raw: std.Io.Dir, subp
     if (subpath) |sub| {
         const direct = try std.Io.Dir.path.join(allocator, &.{ sub, Manifest.file_name });
         defer allocator.free(direct);
-        if (accessOk(io, raw, direct)) return allocator.dupe(u8, "");
-    } else if (accessOk(io, raw, Manifest.file_name)) return allocator.dupe(u8, "");
+        if (paths.accessOk(io, raw, direct)) return allocator.dupe(u8, "");
+    } else if (paths.accessOk(io, raw, Manifest.file_name)) return allocator.dupe(u8, "");
     var iter = raw.iterate();
     var single: ?[]u8 = null;
     errdefer if (single) |d| allocator.free(d);
@@ -127,31 +125,6 @@ fn openSubpathNoSymlinks(io: std.Io, base: std.Io.Dir, rel: []const u8, allocato
     return current;
 }
 
-fn checkTreeSafety(io: std.Io, allocator: std.mem.Allocator, root: std.Io.Dir, detail: *?[]const u8) !void {
-    var walker = try root.walk(allocator);
-    defer walker.deinit();
-    var link_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    var count: usize = 0;
-    var total_bytes: u64 = 0;
-    while (try walker.next(io)) |entry| {
-        count += 1;
-        if (count > max_entries) return fail(allocator, detail, error.ArchiveTooLarge, "archive exceeds maximum entry limit", .{});
-        switch (entry.kind) {
-            .directory => {},
-            .file => {
-                const size = (try root.statFile(io, entry.path, .{})).size;
-                if (size > max_unpacked_bytes -| total_bytes) return fail(allocator, detail, error.ArchiveTooLarge, "archive exceeds maximum unpacked size", .{});
-                total_bytes += size;
-            },
-            .sym_link => {
-                const target = link_buf[0..try root.readLink(io, entry.path, &link_buf)];
-                if (!symlinkWithinRoot(entry.path, target)) return fail(allocator, detail, error.UnsafeArchivePath, "symlink '{s}' escapes package directory", .{entry.path});
-            },
-            else => return fail(allocator, detail, error.InvalidArchive, "archive contains unsupported file type", .{}),
-        }
-    }
-}
-
 fn verifyPackage(io: std.Io, allocator: std.mem.Allocator, pkg_dir: std.Io.Dir, expected_name: []const u8, detail: *?[]const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
@@ -168,33 +141,12 @@ fn verifyPackage(io: std.Io, allocator: std.mem.Allocator, pkg_dir: std.Io.Dir, 
     if (!std.mem.eql(u8, manifest.fields.name orelse "", expected_name))
         return fail(allocator, detail, error.PackageNameMismatch, "archive holds package '{s}', expected '{s}'", .{ manifest.fields.name orelse "(unnamed)", expected_name });
     const entry_name = try a.print("{s}.huak", .{expected_name});
-    if (!accessOk(io, pkg_dir, entry_name)) return fail(allocator, detail, error.FileNotFound, "archive has no entry file '{s}'", .{entry_name});
-}
-
-fn symlinkWithinRoot(link_rel_path: []const u8, target: []const u8) bool {
-    if (target.len == 0 or target[0] == '/' or std.mem.findScalar(u8, target, 0) != null or std.mem.findScalar(u8, target, '\\') != null) return false;
-    var depth: isize = 0;
-    if (std.Io.Dir.path.dirname(link_rel_path)) |parent| {
-        var it = std.mem.tokenizeScalar(u8, parent, '/');
-        while (it.next()) |_| depth += 1;
-    }
-    var parts = std.mem.tokenizeScalar(u8, target, '/');
-    while (parts.next()) |part| {
-        if (std.mem.eql(u8, part, ".")) continue;
-        depth += if (std.mem.eql(u8, part, "..")) @as(isize, -1) else 1;
-        if (depth < 0) return false;
-    }
-    return true;
+    if (!paths.accessOk(io, pkg_dir, entry_name)) return fail(allocator, detail, error.FileNotFound, "archive has no entry file '{s}'", .{entry_name});
 }
 
 fn dirExists(io: std.Io, path: []const u8) bool {
     var d = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
     d.close(io);
-    return true;
-}
-
-fn accessOk(io: std.Io, dir: std.Io.Dir, name: []const u8) bool {
-    dir.access(io, name, .{}) catch return false;
     return true;
 }
 

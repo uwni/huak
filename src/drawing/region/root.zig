@@ -181,7 +181,7 @@ fn samePoint(a: g.Point, b: g.Point) bool {
 fn strokeOptions(options: Options) strokes.Options {
     return .{ .tolerance = options.tolerance, .max_segments = options.max_segments, .max_vertices = options.max_vertices, .max_depth = options.max_depth, .join = options.join, .cap = options.cap, .miter_limit = options.miter_limit };
 }
-fn validateOptions(options: Options) !void {
+pub fn validateOptions(options: Options) !void {
     if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0) return error.InvalidTolerance;
     if (options.tolerance * 0.25 == 0) return error.PrecisionRange;
     if (options.max_segments == 0 or options.max_vertices == 0 or options.max_depth > 64) return error.GeometryWorkLimit;

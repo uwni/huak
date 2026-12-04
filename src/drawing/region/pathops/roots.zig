@@ -14,7 +14,7 @@ fn linear(b: f64, c: f64, out: []f64) usize {
     out[0] = -c / b;
     return 1;
 }
-pub fn quadraticReal(a: f64, b: f64, c: f64, out: *[2]f64) usize {
+fn quadraticReal(a: f64, b: f64, c: f64, out: *[2]f64) usize {
     if (a == 0) return linear(b, c, out);
     const p = b / (2 * a);
     const q = c / a;
@@ -26,7 +26,7 @@ pub fn quadraticReal(a: f64, b: f64, c: f64, out: *[2]f64) usize {
     out[1] = -sqrt_d - p;
     return 1 + @as(usize, @intFromBool(!n.almostDequalUlps(out[0], out[1])));
 }
-pub fn addValidTs(real: []const f64, out: []f64) usize {
+fn addValidTs(real: []const f64, out: []f64) usize {
     var count: usize = 0;
     next: for (real) |value| {
         if (!n.approximatelyZeroOrMore(value) or !n.approximatelyOneOrLess(value)) continue;
@@ -42,7 +42,7 @@ pub fn quadraticValidT(a: f64, b: f64, c: f64, out: *[2]f64) usize {
     const count = quadraticReal(a, b, c, &real);
     return addValidTs(real[0..count], out);
 }
-pub fn cubicReal(aa: f64, bb: f64, cc: f64, dd: f64, out: *[3]f64) usize {
+fn cubicReal(aa: f64, bb: f64, cc: f64, dd: f64, out: *[3]f64) usize {
     var a = aa;
     var b = bb;
     var c = cc;

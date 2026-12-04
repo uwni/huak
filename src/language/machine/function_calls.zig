@@ -162,19 +162,12 @@ pub fn callFromStack(self: *Machine, instruction: bytecode.Instruction) Error!vo
 pub fn bindArguments(self: *Machine, index: u32, count: u32) Error!void {
     if (index >= self.program.argument_bindings.len) return self.fail("invalid bytecode argument binding", .{});
     const binding = self.program.argument_bindings[index];
-    if (binding.slots.len != count or binding.parameter_count != count) return self.fail("invalid bytecode argument binding count", .{});
     const args = try self.arguments(count);
-    const ordered = try self.gpa.alloc(Value, count);
-    defer self.gpa.free(ordered);
-    const supplied = try self.gpa.alloc(bool, count);
-    defer self.gpa.free(supplied);
-    @memset(supplied, false);
-    for (args, binding.slots) |arg, slot| {
-        if (slot >= count or supplied[slot]) return self.fail("invalid bytecode argument binding slot", .{});
-        ordered[slot] = arg;
-        supplied[slot] = true;
-    }
-    @memcpy(args, ordered);
+    binding.apply(Value, self.gpa, args) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidBindingCount => return self.fail("invalid bytecode argument binding count", .{}),
+        error.InvalidBindingSlot => return self.fail("invalid bytecode argument binding slot", .{}),
+    };
 }
 
 pub fn enter(self: *Machine, function_index: u32, count: usize, call_span: Span) Error!void {

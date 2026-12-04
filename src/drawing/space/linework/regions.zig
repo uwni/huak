@@ -13,7 +13,7 @@ pub fn keyOf(covering: usize, layer: c.HuakLayer) Key {
     return .{ .covering = covering, .source = layer.source, .face = layer.face };
 }
 
-pub fn keyBefore(x: Key, y: Key) bool {
+fn keyBefore(x: Key, y: Key) bool {
     if (x.covering != y.covering) return x.covering < y.covering;
     if (x.source != y.source) return x.source < y.source;
     return x.face < y.face;

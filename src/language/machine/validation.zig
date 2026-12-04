@@ -58,8 +58,7 @@ fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
 }
 
 pub fn typeName(self: *const Machine, kind: Type) []const u8 {
-    if (kind.recordIndex()) |index| if (index < self.program.records.len) return self.program.records[index].name;
-    return kind.name();
+    return self.program.typeName(kind);
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {

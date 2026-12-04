@@ -283,7 +283,7 @@ pub fn dBernstein(s: f64) [4]f64 {
 }
 
 /// Exact midpoint de Casteljau split of a scalar cubic Bézier curve.
-pub fn splitCubic(c: [4]f64) [2][4]f64 {
+fn splitCubic(c: [4]f64) [2][4]f64 {
     const q0 = 0.5 * (c[0] + c[1]);
     const q1 = 0.5 * (c[1] + c[2]);
     const q2 = 0.5 * (c[2] + c[3]);

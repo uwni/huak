@@ -47,7 +47,7 @@ fn addExactSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: 
         },
     };
 }
-pub fn meshEllipse(allocator: Allocator, transform: g.Transform, path: Path, options: Options) Error![]const g.Point {
+fn meshEllipse(allocator: Allocator, transform: g.Transform, path: Path, options: Options) Error![]const g.Point {
     const nib: nibs.Nib = .{ .ellipse = transform };
     try nib.validate();
     // The Frobenius norm bounds the largest singular value of A. The
@@ -75,12 +75,6 @@ pub fn meshEllipse(allocator: Allocator, transform: g.Transform, path: Path, opt
     return nibs.convexHullScratch(allocator, points.items);
 }
 
-pub fn validateOptions(options: Options) Error!void {
-    if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0) return error.InvalidTolerance;
-    if (options.max_segments == 0 or options.max_vertices < 3 or options.max_depth > 64) return error.StrokeWorkLimit;
-    if (!std.math.isFinite(options.miter_limit) or options.miter_limit < 1) return error.InvalidStroke;
-}
-
 /// Polygon vertices stay borrowed. Ellipse vertices belong to allocator and
 /// must be freed after the tracing; one mesh can serve every source interval.
 pub fn nibVertices(allocator: Allocator, nib: nibs.Nib, path: Path, options: Options) Error![]const g.Point {
@@ -97,7 +91,7 @@ pub fn nibVertices(allocator: Allocator, nib: nibs.Nib, path: Path, options: Opt
 /// polygon: self intersections and retraced internal edges can remain.
 /// The result owns its storage; the centerline and nib remain borrowed.
 pub fn strokeOutline(allocator: Allocator, nib: nibs.Nib, path: Path, options: Options) Error!Path {
-    try validateOptions(options);
+    try options.validate();
     const vertices = try nibVertices(allocator, nib, path, options);
     defer if (nib == .ellipse) allocator.free(vertices);
     return envelope.stroke(allocator, vertices, path, options);

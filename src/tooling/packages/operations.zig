@@ -7,7 +7,6 @@ const SourceLoader = @import("../SourceLoader.zig");
 const RegistryEntry = @import("RegistryEntry.zig");
 const archive = @import("archive.zig");
 const paths = @import("paths.zig");
-const transport = @import("transport.zig");
 const urls = @import("urls.zig");
 
 pub const AddOptions = struct {
@@ -49,7 +48,7 @@ pub fn add(io: std.Io, allocator: std.mem.Allocator, environ_map: ?*const std.pr
     const short_name = try resolveShortName(allocator, existing.registries, existing_urls, canonical_registry, options.alias, detail);
 
     const entry_url = try urls.entryUrl(allocator, canonical_registry, spec.name);
-    const entry_bytes = try transport.fetchBytes(io, allocator, environ_map, entry_url, Manifest.max_bytes, detail);
+    const entry_bytes = try fetchBytes(io, allocator, environ_map, entry_url, Manifest.max_bytes, detail);
     const entry = try RegistryEntry.parse(allocator, spec.name, try allocator.dupeSentinel(u8, entry_bytes, 0), detail);
     const selected = entry.select(spec.version) catch
         return fail(allocator, detail, error.VersionNotFound, "package '{s}' has no version '{s}' in '{s}'", .{ spec.name, spec.version orelse "", canonical_registry });
@@ -113,15 +112,66 @@ fn ensureCachedRecursive(io: std.Io, allocator: std.mem.Allocator, environ_map: 
     try visited.put(allocator, try allocator.dupe(u8, target.hash), {});
     const pkg_dir = try paths.packageDir(allocator, cache_dir, target.hash);
     const pkg_manifest = try std.Io.Dir.path.join(allocator, &.{ pkg_dir, Manifest.file_name });
-    if (fileExists(io, pkg_manifest)) {
+    if (paths.accessOk(io, std.Io.Dir.cwd(), pkg_manifest)) {
         stats.cached += 1;
     } else {
-        const bytes = try transport.fetchBytes(io, allocator, environ_map, target.url, archive.max_archive_bytes, detail);
+        const bytes = try fetchBytes(io, allocator, environ_map, target.url, archive.max_archive_bytes, detail);
         try archive.unpackAndCache(io, allocator, bytes, .{ .expected_name = target.name, .expected_hash = target.hash, .subpath = target.subpath, .cache_dir = cache_dir }, detail);
         stats.downloaded += 1;
     }
     if (try readOptionalManifest(io, allocator, pkg_manifest, detail)) |loaded|
         try fetchManifestDependencies(io, allocator, environ_map, cache_dir, &loaded, visited, stats, detail);
+}
+
+fn fetchBytes(io: std.Io, allocator: std.mem.Allocator, environ_map: ?*const std.process.Environ.Map, raw_url: []const u8, max_bytes: usize, detail: *?[]const u8) ![]u8 {
+    detail.* = null;
+    const scheme = urls.classifyUrl(raw_url) catch |err|
+        return fail(allocator, detail, err, "{s}: '{s}'", .{ if (err == error.InsecureUrl) "URL must use https://" else "invalid URL", raw_url });
+    if (scheme == .file) {
+        const path = try urls.filePathFromUrl(allocator, raw_url);
+        defer allocator.free(path);
+        return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_bytes)) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            error.StreamTooLong => return fail(allocator, detail, error.ResponseTooLarge, "response from '{s}' exceeds size limit", .{raw_url}),
+            else => return fail(allocator, detail, err, "cannot read '{s}': {s}", .{ path, @errorName(err) }),
+        };
+    }
+    var client: std.http.Client = .{ .allocator = allocator, .io = io };
+    defer client.deinit();
+    var proxy_arena: std.heap.ArenaAllocator = .init(allocator);
+    defer proxy_arena.deinit();
+    if (environ_map) |env| client.initDefaultProxies(proxy_arena.allocator(), env) catch {};
+
+    const uri = std.Uri.parse(raw_url) catch return fail(allocator, detail, error.InvalidUrl, "invalid URL: '{s}'", .{raw_url});
+    var req = client.request(.GET, uri, .{}) catch |err|
+        return fail(allocator, detail, err, "failed fetching '{s}': {s}", .{ raw_url, @errorName(err) });
+    defer req.deinit();
+    req.sendBodiless() catch |err|
+        return fail(allocator, detail, err, "failed fetching '{s}': {s}", .{ raw_url, @errorName(err) });
+    var redirect_buf: [8 * 1024]u8 = undefined;
+    var response = req.receiveHead(&redirect_buf) catch |err|
+        return fail(allocator, detail, err, "failed fetching '{s}': {s}", .{ raw_url, @errorName(err) });
+    if (response.head.status != .ok)
+        return fail(allocator, detail, error.HttpError, "HTTP {d} fetching '{s}'", .{ @backingInt(response.head.status), raw_url });
+    const decomp_len: usize = switch (response.head.content_encoding) {
+        .identity => 0,
+        .zstd => std.compress.zstd.default_window_len,
+        .deflate, .gzip => std.compress.flate.max_window_len,
+        .compress => return fail(allocator, detail, error.UnsupportedCompressionMethod, "unsupported compression from '{s}'", .{raw_url}),
+    };
+    const decomp_buf: []u8 = if (decomp_len == 0) &.{} else try allocator.alloc(u8, decomp_len);
+    defer if (decomp_len != 0) allocator.free(decomp_buf);
+    var transfer_buf: [4096]u8 = undefined;
+    var decompress: std.http.Decompress = undefined;
+    const reader = response.readerDecompressing(&transfer_buf, &decompress, decomp_buf);
+    return reader.allocRemaining(allocator, .limited(max_bytes)) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.StreamTooLong => return fail(allocator, detail, error.ResponseTooLarge, "response from '{s}' exceeds size limit", .{raw_url}),
+        error.ReadFailed => {
+            const body_err = response.bodyErr() orelse err;
+            return fail(allocator, detail, body_err, "failed reading '{s}': {s}", .{ raw_url, @errorName(body_err) });
+        },
+    };
 }
 
 fn parsePackageSpec(allocator: std.mem.Allocator, raw: []const u8, detail: *?[]const u8) !struct { name: []const u8, version: ?[]const u8 } {
@@ -138,20 +188,19 @@ fn parsePackageSpec(allocator: std.mem.Allocator, raw: []const u8, detail: *?[]c
 }
 
 fn resolveShortName(allocator: std.mem.Allocator, existing: []const Manifest.Registry, existing_urls: []const []const u8, canonical_url: []const u8, explicit: ?[]const u8, detail: *?[]const u8) ![]const u8 {
-    if (explicit) |alias| {
+    const candidate = if (explicit) |alias| blk: {
         if (!packages.validName(alias)) return fail(allocator, detail, error.InvalidRegistryName, "namespace '{s}' must use " ++ packages.name_form, .{alias});
-        for (existing, 0..) |reg, i| if (std.mem.eql(u8, reg.name, alias) and !std.mem.eql(u8, existing_urls[i], canonical_url))
-            return fail(allocator, detail, error.RegistryConflict, "short name '{s}' is already mapped to '{s}'; choose another name with --as", .{ alias, reg.url });
-        return alias;
-    }
-    for (existing, 0..) |reg, i| if (std.mem.eql(u8, existing_urls[i], canonical_url)) return reg.name;
-    const derived = urls.defaultShortName(allocator, canonical_url) catch |err| switch (err) {
-        error.OutOfMemory => return err,
-        else => return fail(allocator, detail, error.CannotDeriveShortName, "cannot derive a namespace short name from '{s}'; specify one with --as <name>", .{canonical_url}),
+        break :blk alias;
+    } else blk: {
+        for (existing, 0..) |reg, i| if (std.mem.eql(u8, existing_urls[i], canonical_url)) return reg.name;
+        break :blk urls.defaultShortName(allocator, canonical_url) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return fail(allocator, detail, error.CannotDeriveShortName, "cannot derive a namespace short name from '{s}'; specify one with --as <name>", .{canonical_url}),
+        };
     };
-    for (existing, 0..) |reg, i| if (std.mem.eql(u8, reg.name, derived) and !std.mem.eql(u8, existing_urls[i], canonical_url))
-        return fail(allocator, detail, error.RegistryConflict, "short name '{s}' is already mapped to '{s}'; pass --as <name> to use a different namespace", .{ derived, reg.url });
-    return derived;
+    for (existing, 0..) |reg, i| if (std.mem.eql(u8, reg.name, candidate) and !std.mem.eql(u8, existing_urls[i], canonical_url))
+        return fail(allocator, detail, error.RegistryConflict, "short name '{s}' is already mapped to '{s}'; pass --as <name> to use a different namespace", .{ candidate, reg.url });
+    return candidate;
 }
 
 fn resolveTargetManifest(io: std.Io, allocator: std.mem.Allocator, package_paths: paths.PackagePaths, global: bool, cwd_override: ?[]const u8, allow_create: bool, detail: *?[]const u8) ![]const u8 {
@@ -163,7 +212,7 @@ fn resolveTargetManifest(io: std.Io, allocator: std.mem.Allocator, package_paths
     var current: ?[]const u8 = start;
     while (current) |dir| : (current = std.Io.Dir.path.dirname(dir)) {
         const candidate = try std.Io.Dir.path.join(allocator, &.{ dir, Manifest.file_name });
-        if (fileExists(io, candidate)) return candidate;
+        if (paths.accessOk(io, std.Io.Dir.cwd(), candidate)) return candidate;
     }
     if (allow_create) return std.Io.Dir.path.join(allocator, &.{ start, Manifest.file_name });
     return fail(allocator, detail, error.ManifestNotFound, "no {s} in '{s}' or above", .{ Manifest.file_name, start });
@@ -190,11 +239,6 @@ fn writeManifestAtomic(io: std.Io, allocator: std.mem.Allocator, path: []const u
     defer atomic.deinit(io);
     try atomic.file.writeStreamingAll(io, buf.written());
     try atomic.replace(io);
-}
-
-fn fileExists(io: std.Io, path: []const u8) bool {
-    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
-    return true;
 }
 
 fn fail(allocator: std.mem.Allocator, detail: *?[]const u8, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {

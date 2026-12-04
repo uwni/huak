@@ -268,7 +268,7 @@ pub fn depthPatches(self: *Sheet, placed: []const Placed, fine: bool, out: []Dep
 /// How far a patch's corner values, interpolated bilinearly in its
 /// parameters as a PDF patch mesh paints them, stray from its samples at
 /// (i / 3, j / 3), index i * 4 + j.
-pub fn straying(samples: [16]f64) f64 {
+fn straying(samples: [16]f64) f64 {
     var most: f64 = 0;
     for (0..4) |i| for (0..4) |j| {
         const s = @as(f64, @floatFromInt(i)) / 3;

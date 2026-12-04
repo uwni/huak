@@ -68,8 +68,7 @@ pub fn typeOf(self: *Compiler, annotation: ast.Annotation) !Type {
     return self.fail(annotation.span, "unknown type '{s}'", .{annotation.name});
 }
 pub fn typeName(self: *const Compiler, kind: Type) []const u8 {
-    if (kind.recordIndex()) |index| if (index < self.build.records.items.len) return self.build.records.items[index].name;
-    return kind.name();
+    return bc.typeName(self.build.records.items, kind);
 }
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
     // An object handle may refer to a picture. The VM checks its concrete

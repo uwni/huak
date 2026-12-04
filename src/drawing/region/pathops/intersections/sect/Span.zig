@@ -114,7 +114,7 @@ fn hullCheck(self: *Span, other: *const Span, start: *bool, other_start: *bool) 
     }
     return if (common) 2 else 0;
 }
-pub fn onlyEndpointsInCommon(self: *const Span, other: *const Span, start: *bool, other_start: *bool, common: *bool) bool {
+fn onlyEndpointsInCommon(self: *const Span, other: *const Span, start: *bool, other_start: *bool, common: *bool) bool {
     if (other.part.first().eql(self.part.first())) {
         start.* = true;
         other_start.* = true;

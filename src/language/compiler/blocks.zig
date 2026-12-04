@@ -54,7 +54,7 @@ pub fn compileBlock(self: *Compiler, context: *Context, body: []const *ast.Stmt,
     return finishBlock(self, context, &block, !definitelyReturns(body), span);
 }
 
-pub fn finishBlock(self: *Compiler, context: *Context, block: *ReturnBlock, fallthrough: bool, span: Span) !Type {
+fn finishBlock(self: *Compiler, context: *Context, block: *ReturnBlock, fallthrough: bool, span: Span) !Type {
     _ = self;
     if (fallthrough) {
         block.kind = if (block.kind == null or block.kind == .unit) .unit else .any;

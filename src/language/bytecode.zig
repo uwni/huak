@@ -6,6 +6,7 @@ pub const Type = types.Type;
 pub const Value = types.Value;
 pub const Span = source.Span;
 pub const PrecedenceGroup = @import("precedence.zig").Group;
+const Bytecode = @This();
 
 pub const Op = enum {
     constant,
@@ -178,7 +179,7 @@ pub const Function = struct {
         return if (self.positional_count) |count| @min(count, fixed) else fixed;
     }
 
-    pub fn hasDefault(self: Function, index: usize) bool {
+    fn hasDefault(self: Function, index: usize) bool {
         return (index < self.defaults.len and self.defaults[index] != null) or
             (index < self.default_functions.len and self.default_functions[index] != null);
     }
@@ -254,7 +255,30 @@ pub const RecordField = struct { name: []const u8, kind: Type, span: Span, defau
 pub const Record = struct { name: []const u8, module: u32 = 0, fields: []const RecordField };
 /// slots[source index] identifies its destination parameter. Every destination
 /// must be supplied once, including defaults evaluated by compiler-emitted code.
-pub const ArgumentBinding = struct { slots: []const u32, parameter_count: u32 };
+pub const ArgumentBinding = struct {
+    slots: []const u32,
+    parameter_count: u32,
+
+    pub fn apply(self: ArgumentBinding, comptime T: type, allocator: std.mem.Allocator, args: []T) error{ OutOfMemory, InvalidBindingCount, InvalidBindingSlot }!void {
+        if (self.slots.len != args.len or self.parameter_count != args.len) return error.InvalidBindingCount;
+        const ordered = try allocator.alloc(T, args.len);
+        defer allocator.free(ordered);
+        const supplied = try allocator.alloc(bool, args.len);
+        defer allocator.free(supplied);
+        @memset(supplied, false);
+        for (args, self.slots) |arg, slot| {
+            if (slot >= args.len or supplied[slot]) return error.InvalidBindingSlot;
+            ordered[slot] = arg;
+            supplied[slot] = true;
+        }
+        @memcpy(args, ordered);
+    }
+};
+
+pub fn typeName(records: []const Record, kind: Type) []const u8 {
+    if (kind.recordIndex()) |index| if (index < records.len) return records[index].name;
+    return kind.name();
+}
 pub const Output = struct {
     /// The name of the output `export default` makes, which a host chooses
     /// where it names none.
@@ -294,6 +318,10 @@ pub const Program = struct {
         if (self.entry == index) return true;
         for (self.modules) |module| if (module.entry == index) return true;
         return false;
+    }
+
+    pub fn typeName(self: *const Program, kind: Type) []const u8 {
+        return Bytecode.typeName(self.records, kind);
     }
 
     pub fn deinit(self: *Program) void {

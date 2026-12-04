@@ -79,7 +79,7 @@ pub fn collectPrecedence(self: *Compiler) !void {
     }
 }
 
-pub fn linkPrecedenceRelations(self: *Compiler) !void {
+fn linkPrecedenceRelations(self: *Compiler) !void {
     const table = &self.build.precedence;
     const scratch = self.build.syntax_allocator;
     // A module can insert its groups into an established order, but must

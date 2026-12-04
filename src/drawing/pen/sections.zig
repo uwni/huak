@@ -41,7 +41,7 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
     settings.cap = pen.cap;
     settings.join = pen.join;
     settings.miter_limit = pen.miter_limit;
-    try outline.validateOptions(settings);
+    try settings.validate();
     if (ranges.len == 0) return allocator.alloc(Path, 0);
     if (!pen.paint.hasInk()) {
         const result = try allocator.alloc(Path, ranges.len);

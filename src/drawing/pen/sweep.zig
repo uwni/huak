@@ -25,7 +25,7 @@ pub fn radius(nib: Nib) !f64 {
 
 pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     try motion.validate();
-    try outline.validateOptions(options);
+    try options.validate();
     const r = try radius(nib);
     const b = motion.bounds();
     if (!std.math.isFinite(b.scale * r) or !std.math.isFinite(b.speed * r)) return error.PrecisionRange;

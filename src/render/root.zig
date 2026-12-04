@@ -33,7 +33,7 @@ pub const Format = enum {
     }
 };
 
-pub fn usesMesh(command: *const DisplayList.Command) bool {
+fn usesMesh(command: *const DisplayList.Command) bool {
     if (command.* != .path) return false;
     for ([_]DisplayList.Style.Component{ .fill, .stroke }) |component| {
         if (command.path.style.gradientFor(component)) |gradient| if (gradient.isMesh()) return true;

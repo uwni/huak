@@ -17,19 +17,24 @@ const source_roots = [_][]const u8{
     "libtypst/src",
     "libtypst/tests",
     "bench",
+    "editors",
+    "examples",
 };
 
 fn skippedDirectory(name: []const u8) bool {
     return std.mem.eql(u8, name, "target") or
         std.mem.eql(u8, name, ".zig-cache") or
         std.mem.eql(u8, name, "zig-out") or
-        std.mem.eql(u8, name, ".git");
+        std.mem.eql(u8, name, ".git") or
+        std.mem.eql(u8, name, "node_modules") or
+        std.mem.eql(u8, name, "dist") or
+        std.mem.eql(u8, name, ".test-data");
 }
 
 /// Matches `read_as_source` in `.githooks/pre-commit`.
 fn readAsSource(path: []const u8) bool {
     const ignored_extensions = [_][]const u8{
-        ".lock", ".svg", ".png", ".jpg", ".jpeg", ".otf", ".ttf", ".pdf", ".json", ".csv",
+        ".lock", ".svg", ".png", ".jpg", ".jpeg", ".otf", ".ttf", ".pdf", ".json", ".csv", ".vsix",
     };
     for (ignored_extensions) |ext| {
         if (std.mem.endsWith(u8, path, ext)) return false;

@@ -88,7 +88,7 @@ pub fn native(self: *const Module, library: *const api.Library) api.Error!*const
 }
 
 /// The text diagnostics raised inside the module's functions are located in.
-pub fn diagnosticSource(self: *const Module) diagnostics.Source {
+fn diagnosticSource(self: *const Module) diagnostics.Source {
     return .{ .name = self.name, .text = self.code, .origin = self.origin };
 }
 

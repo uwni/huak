@@ -104,7 +104,7 @@ pub fn collectImportedSymbols(self: *Compiler) !void {
     };
 }
 
-pub fn checkImportedFunction(self: *Compiler, id: Parser.ScopeId, name: []const u8, exposed: bc.Export, span: Span) !void {
+fn checkImportedFunction(self: *Compiler, id: Parser.ScopeId, name: []const u8, exposed: bc.Export, span: Span) !void {
     const callable = exposed.target == .function or exposed.target == .builtin or exposed.target == .record;
     if (callable and namedConstant(name) != null)
         return self.fail(span, "imported function '{s}' conflicts with a builtin", .{name});
@@ -165,7 +165,7 @@ pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span
     try self.exports.append(self.allocator, .{ .name = name, .target = target, .span = span, .mixfix = forms });
 }
 
-pub fn copyMixfix(self: *Compiler, form: ast.MixfixForm) !bc.MixfixForm {
+fn copyMixfix(self: *Compiler, form: ast.MixfixForm) !bc.MixfixForm {
     const group = try groups.groupNamed(self, form.group);
     const parts = try self.allocator.dupe(?[]const u8, form.parts);
     return .{ .head = form.head, .parts = parts, .group = group };

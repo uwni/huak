@@ -51,7 +51,7 @@ pub fn copyCommands(self: *DisplayList, other: *const DisplayList, transform: ?g
 /// Copy a validated command's geometry and paints into reserved storage.
 /// The caller validates ranges and reserves their combined segment count
 /// before copying; source and destination may share the segment allocation.
-pub fn copyCommand(self: *DisplayList, other: *const DisplayList, command: Command) Error!Command {
+fn copyCommand(self: *DisplayList, other: *const DisplayList, command: Command) Error!Command {
     return switch (command) {
         .path => |item| .{ .path = try self.storage.copyPath(other.geometry(), item, .independent) },
         .push => |scope| .{ .push = self.storage.copyScope(other.geometry(), scope) },

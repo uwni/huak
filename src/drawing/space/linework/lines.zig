@@ -218,7 +218,7 @@ pub fn drawArcs(self: *Work, drawn: Drawn) Model.Error!void {
 }
 
 /// Writes each piece as a line of its run.
-pub fn writeRuns(self: *Work, pieces: []const c.HuakPiece, runs: []const Run) Model.Error!void {
+fn writeRuns(self: *Work, pieces: []const c.HuakPiece, runs: []const Run) Model.Error!void {
     std.debug.assert(pieces.len == runs.len);
     if (pieces.len == 0) return;
     const approximated = try self.view.approximate(pieces, self.tolerance);

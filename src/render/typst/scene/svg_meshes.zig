@@ -264,7 +264,7 @@ pub fn svgColors(self: *Builder, path_: *const c.TypstPath, evenodd: bool, patch
 /// SVG has no mesh shading: each triangle becomes a path with its own
 /// linear gradient (svg/mesh.zig), in one labeled group clipped to the
 /// paint's path.
-pub fn svgTriangles(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: field.Colored, transform: g.Transform, id: u64) !void {
+fn svgTriangles(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: field.Colored, transform: g.Transform, id: u64) !void {
     const memory = self.arena.allocator();
     // Temporary C records for the triangles are consumed synchronously by
     // `childScene` below; keep them on a function-local arena so they do not
@@ -339,7 +339,7 @@ pub fn svgTriangles(self: *Builder, path_: *const c.TypstPath, evenodd: bool, me
 
 /// Typst clips with the nonzero rule. The region union of an even-odd
 /// path is a nonzero path covering the same area.
-pub fn nonzeroClip(self: *Builder, path_: *const c.TypstPath) !*const c.TypstPath {
+fn nonzeroClip(self: *Builder, path_: *const c.TypstPath) !*const c.TypstPath {
     const scratch = self.arena.child_allocator;
     var source = Path.init(scratch);
     defer source.deinit();

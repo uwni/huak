@@ -50,7 +50,7 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
 }
 
 /// Literals: numbers, quantities, booleans, strings, lists, dictionaries and vectors.
-pub fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
     const span = expression_.span;
     switch (expression_.value) {
         .integer => |value| {
@@ -112,7 +112,7 @@ pub fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
 }
 
 /// A name: a binding, a named constant, or a callable target as a function value.
-pub fn compileName(self: *Compiler, context: *Context, name: []const u8, span: Span) anyerror!Type {
+fn compileName(self: *Compiler, context: *Context, name: []const u8, span: Span) anyerror!Type {
     if (context.resolve(name, span)) |binding| {
         try context.load(binding, span);
         return binding.symbol.kind;
@@ -131,7 +131,7 @@ pub fn compileName(self: *Compiler, context: *Context, name: []const u8, span: S
 }
 
 /// Index, slice and member access.
-pub fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
     const span = expression_.span;
     switch (expression_.value) {
         .index => |index| {
@@ -188,7 +188,7 @@ pub fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr)
     }
 }
 
-pub fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
     var points: std.ArrayList(*ast.Expr) = .empty;
     defer points.deinit(self.build.syntax_allocator);
     var joins: std.ArrayList(ast.PathJoin) = .empty;
@@ -215,7 +215,7 @@ pub fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.
     };
 }
 
-pub fn collectPathLiteral(self: *Compiler, expression_: *ast.Expr, points: *std.ArrayList(*ast.Expr), joins: *std.ArrayList(ast.PathJoin), closed: *bool, depth: usize) anyerror!void {
+fn collectPathLiteral(self: *Compiler, expression_: *ast.Expr, points: *std.ArrayList(*ast.Expr), joins: *std.ArrayList(ast.PathJoin), closed: *bool, depth: usize) anyerror!void {
     if (depth > ast.max_depth) return self.fail(expression_.span, "path literal exceeds compilation depth {d}", .{ast.max_depth});
     switch (expression_.value) {
         .path_literal => |join| {

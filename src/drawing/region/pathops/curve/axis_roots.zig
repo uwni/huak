@@ -18,7 +18,7 @@ pub fn coefficients(self: curves.Cubic, axis: curves.Axis) [4]f64 {
     return .{ a, b, c, d };
 }
 
-pub fn findInflections(self: curves.Cubic, out: *[2]f64) usize {
+fn findInflections(self: curves.Cubic, out: *[2]f64) usize {
     const p = self.points;
     const ax = p[1].x - p[0].x;
     const ay = p[1].y - p[0].y;
@@ -89,7 +89,7 @@ pub fn binarySearch(self: curves.Cubic, min: f64, max: f64, intercept: f64, axis
     }
 }
 
-pub fn searchRoots(self: curves.Cubic, extremes: []const f64, intercept: f64, axis: curves.Axis, out: *[3]f64) usize {
+fn searchRoots(self: curves.Cubic, extremes: []const f64, intercept: f64, axis: curves.Axis, out: *[3]f64) usize {
     var ts: [6]f64 = undefined;
     @memcpy(ts[0..extremes.len], extremes);
     var inflections: [2]f64 = undefined;

@@ -44,13 +44,13 @@ pub const Unit = enum { mm, cm, m, in, pt, bp, texpt, rad, deg, turn };
 pub fn unitNamed(name: []const u8) ?Unit {
     return std.meta.stringToEnum(Unit, name);
 }
-pub fn unitDimension(unit: Unit) Dimension {
+fn unitDimension(unit: Unit) Dimension {
     return switch (unit) {
         .rad, .deg, .turn => .rotation,
         else => .distance,
     };
 }
-pub fn unitScale(unit: Unit) f64 {
+fn unitScale(unit: Unit) f64 {
     return switch (unit) {
         .mm => 1,
         .cm => 10,

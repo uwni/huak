@@ -20,7 +20,7 @@ pub fn compileStatements(self: *Compiler, context: *Context, statements_: []cons
     for (statements_) |statement| try compileStatement(self, context, statement);
 }
 
-pub fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, span: Span) !void {
+fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, span: Span) !void {
     const binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     if (binding.local and span.start < binding.declaration)
         return self.fail(span, "local variable assigned before its declaration", .{});
@@ -41,7 +41,7 @@ pub fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, v
     try context.store(binding, span);
 }
 
-pub fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
         .expression => |expression| {
@@ -71,7 +71,7 @@ pub fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stm
 }
 
 /// Assignments through a member or an index, and list appends.
-pub fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
         .set => |assignment| {
@@ -115,7 +115,7 @@ pub fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt
 }
 
 /// Declarations allowed only at script top level, and the default output.
-pub fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
         .expand_block => |definition| {

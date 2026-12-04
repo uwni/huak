@@ -29,7 +29,7 @@ const CallParameters = struct {
     native_defaults: bool = false,
 };
 
-pub fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
+fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     const target = imported_symbol.target;
     if (target == .global) {
         const kind = self.build.types.items[target.global];
@@ -57,19 +57,19 @@ pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, spa
     return .function;
 }
 
-pub fn dynamicCall(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) !Type {
+fn dynamicCall(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) !Type {
     for (call.args[skip..]) |arg| _ = try expressions.compileExpression(self, context, arg);
     _ = try context.emit(.call_value, try callNames(self, call.argument_names, skip, span), try self.narrow(call.args.len - skip, span), span);
     return .any;
 }
 
-pub fn callNames(self: *Compiler, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
+fn callNames(self: *Compiler, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
     if (names.len == 0) return 0;
     try self.build.argument_names.append(self.allocator, try self.allocator.dupe(?[]const u8, names[skip..]));
     return self.narrow(self.build.argument_names.items.len, span);
 }
 
-pub fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
+fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     switch (target) {
         inline .function, .builtin => |index, kind| {
             const callee = if (kind == .function) callFunction(self, index) else builtin.signature(index);
@@ -96,7 +96,7 @@ pub fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call:
     }
 }
 
-pub fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
+fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     const record = self.build.records.items[index];
     const names = try self.allocator.alloc([]const u8, record.fields.len);
     const kinds = try self.allocator.alloc(Type, record.fields.len);
@@ -180,7 +180,7 @@ pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldTyp
     return slots.items.len;
 }
 
-pub fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, offset: usize, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!void {
+fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, offset: usize, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!void {
     const count = args.len + offset;
     if (count < minimum or (variadic == null and count > fixed.len)) {
         if (variadic != null) return self.fail(span, "function '{s}' expects at least {d} arguments, found {d}", .{ name, minimum, count });

@@ -21,7 +21,12 @@ pub const rule = "[data-typst-label=\"" ++ label ++ "\"] path{shape-rendering:cr
 /// Vertex colors off a common line by more than this need PDF.
 const collinear_tolerance = 1e-9;
 
-pub const Linear = struct { start: g.Point, end: g.Point, colors: [2]Color };
+pub const Linear = struct {
+    start: g.Point,
+    end: g.Point,
+    colors: [2]Color,
+};
+
 pub const Paint = union(enum) {
     /// The triangle has no area.
     none,

@@ -111,7 +111,7 @@ pub fn parameter(self: *const Sheet, axis: usize, w: i64) f64 {
 }
 
 /// The cell at (i, j), wrapping around periodic parameters; null outside.
-pub fn cellAt(self: *const Sheet, i: i64, j: i64) ?usize {
+fn cellAt(self: *const Sheet, i: i64, j: i64) ?usize {
     const cu: i64 = @intCast(self.cu);
     const cv: i64 = @intCast(self.cv);
     const ci = if (self.period[0] > 0) @mod(i, cu) else i;

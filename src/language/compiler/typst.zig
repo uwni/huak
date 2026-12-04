@@ -71,7 +71,7 @@ fn passable(read: TypstRead, kind: Type) bool {
     };
 }
 
-pub fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{LanguageError} {
+fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{LanguageError} {
     return if (read.show)
         self.fail(read.span, unsupported_show, .{ read.name, self.typeName(kind) })
     else
@@ -81,7 +81,7 @@ pub fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{Languag
 /// Rejects a type already known to be unsupported. A binding whose type
 /// is still to be inferred is kept for the check after this body is
 /// compiled.
-pub fn recordTypstRead(self: *Compiler, context: *Context, read: TypstRead) !void {
+fn recordTypstRead(self: *Compiler, context: *Context, read: TypstRead) !void {
     if (!passable(read, read.binding.symbol.kind)) return failTypstRead(self, read, read.binding.symbol.kind);
     if (read.binding.symbol.inferable) try context.typst_reads.append(self.build.syntax_allocator, read);
 }
@@ -106,7 +106,7 @@ pub fn checkTypstReads(self: *Compiler, context: *Context) !void {
     }
 }
 
-pub fn countCapture(self: *Compiler, count: *u32, span: Span) !void {
+fn countCapture(self: *Compiler, count: *u32, span: Span) !void {
     if (count.* == std.math.maxInt(u32) / 2) return self.fail(span, "Typst code reads more Huak values than the bytecode stack holds", .{});
     count.* += 1;
 }
@@ -115,7 +115,7 @@ pub fn countCapture(self: *Compiler, count: *u32, span: Span) !void {
 /// in order of first use. When the code binds `huak` itself, a use may
 /// name that binding, so only names that are readable here and passable
 /// to Typst are captured.
-pub fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, count: *u32) !void {
+fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, count: *u32) !void {
     for (block.uses, 0..) |use, index| {
         // A block reads few names; an earlier use of this one captured it.
         const repeated = for (block.uses[0..index]) |earlier| {
@@ -183,13 +183,13 @@ fn samePath(a: []const ast.ExportName, b: []const ast.ExportName) bool {
 /// span: outer scopes first, each in source order, so the outermost
 /// applies outermost. Paths resolve at the typ block; a repeated path
 /// applies once, where it first appears.
-pub fn compileTypstShows(self: *Compiler, context: *Context, span: Span, count: *u32) !void {
+fn compileTypstShows(self: *Compiler, context: *Context, span: Span, count: *u32) !void {
     const unit = self.environment.unit;
     if (unit.headers.typst_declarations.len == 0) return;
     try compileScopeShows(self, context, unit.scopeAt(span.start), span, count);
 }
 
-pub fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.ScopeId, span: Span, count: *u32) !void {
+fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.ScopeId, span: Span, count: *u32) !void {
     const headers = self.environment.unit.headers;
     if (headers.scopes[scope].parent) |parent| try compileScopeShows(self, context, parent, span, count);
     for (headers.typst_declarations, 0..) |header, index| {
@@ -203,7 +203,7 @@ pub fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.Scope
 }
 
 /// Whether an enclosing scope, or this scope earlier, declares the same path.
-pub fn shownBefore(self: *const Compiler, scope: Parser.ScopeId, index: usize) bool {
+fn shownBefore(self: *const Compiler, scope: Parser.ScopeId, index: usize) bool {
     const headers = self.environment.unit.headers;
     const path = headers.typst_declarations[index].statement.value.typst_show;
     for (headers.typst_declarations, 0..) |other, other_index| {
@@ -221,7 +221,7 @@ pub fn shownBefore(self: *const Compiler, scope: Parser.ScopeId, index: usize) b
 /// The members after the path's Huak names, as ".a.b". The leading '.'
 /// marks a show pair; Huak names never start with one. A path written
 /// without spaces is borrowed from the module source.
-pub fn showMembers(self: *Compiler, path: []const ast.ExportName, taken: usize) ![]const u8 {
+fn showMembers(self: *Compiler, path: []const ast.ExportName, taken: usize) ![]const u8 {
     var length: usize = 0;
     for (path[taken..]) |segment| length += 1 + segment.name.len;
     const written = self.environment.unit.source_text[path[taken - 1].span.end..path[path.len - 1].span.end];
