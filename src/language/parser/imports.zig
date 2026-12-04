@@ -4,6 +4,7 @@ const Lexer = @import("../Lexer.zig");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
 const Parser = @import("../Parser.zig");
+const packages = @import("../module_graph/packages.zig");
 const expressions = @import("expressions.zig");
 const ungroup = ast.ungroup;
 
@@ -24,7 +25,12 @@ pub fn importStatement(self: *Parser) anyerror!*ast.Stmt {
         const literal = ungroup(expression_);
         if (literal.value != .string) return self.fail(expression_.span, "import path must be a string literal or module name", .{});
         finish = expression_.span;
-        break :path literal.value.string;
+        const text = literal.value.string;
+        if (packages.isPackage(text) and packages.parse(text) == null) {
+            var shown: [128]u8 = undefined;
+            return self.fail(literal.span, "package import '{s}' must be " ++ packages.path_form, .{source.Diagnostic.fitTail(text, &shown)});
+        }
+        break :path text;
     };
     var namespace_path: std.ArrayList([]const u8) = .empty;
     const form: ast.ImportForm = if (try self.accept(.dot)) form: {
@@ -82,12 +88,12 @@ fn importAlias(self: *Parser) !?Lexer.Token {
 }
 
 fn importNamespace(self: *Parser, path: []const u8, span: source.Span) ![]const u8 {
-    const name = std.Io.Dir.path.stem(path);
+    const name = if (packages.parse(path)) |package| package.name else std.Io.Dir.path.stem(path);
     var diagnostic: ?source.Diagnostic = null;
     var lexer: Lexer = .{ .source = name, .diagnostic = &diagnostic };
     const first = lexer.next() catch return self.fail(span, "import path needs an explicit namespace alias with 'as'", .{});
     const last = lexer.next() catch return self.fail(span, "import path needs an explicit namespace alias with 'as'", .{});
-    if (first.kind != .identifier or last.kind != .eof or first.span.end != name.len)
+    if (first.kind != .identifier or last.kind != .eof or first.span.start != 0 or first.span.end != name.len)
         return self.fail(span, "import path needs an explicit namespace alias with 'as'", .{});
     return name;
 }
@@ -146,11 +152,12 @@ test "module imports distinguish namespaces wildcards and selected local binding
 
 test "module import syntax rejects ambiguous or unusable local names" {
     const invalid = [_][]const u8{
-        "import",               "import 123",                  "import \"x.huak\"+\"y.huak\"", "import paint.",
-        "import paint.{}",      "import paint.{foo",           "import paint.{,foo}",          "import paint.{foo,,bar}",
-        "import paint.foo as",  "import paint.foo as default", "import paint.* as p",          "import paint.{foo} as p",
-        "import paint.default", "import paint.foo.",           "import \"dashed-name.huak\"",  "import \"fn.huak\"",
-        "import \"a.b.huak\"",  "import \".huak\"",
+        "import",                  "import 123",                  "import \"x.huak\"+\"y.huak\"", "import paint.",
+        "import paint.{}",         "import paint.{foo",           "import paint.{,foo}",          "import paint.{foo,,bar}",
+        "import paint.foo as",     "import paint.foo as default", "import paint.* as p",          "import paint.{foo} as p",
+        "import paint.default",    "import paint.foo.",           "import \"dashed-name.huak\"",  "import \"fn.huak\"",
+        "import \"a.b.huak\"",     "import \".huak\"",            "import \" spaced.huak\"",      "import \"\tspaced.huak\"",
+        "import \"@uwni/my-pkg\"", "import \"@uwni/2d\"",         "import \"@uwni/fn\"",
     };
     for (invalid) |input| {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -159,6 +166,18 @@ test "module import syntax rejects ambiguous or unusable local names" {
         var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
         try std.testing.expectError(error.LanguageError, parser.parse());
         try std.testing.expect(diagnostic != null);
+    }
+    const bad_packages = [_][]const u8{
+        "import \"@arrows\"",       "import \"@uwni/\"",    "import \"@uwni/a-b.huak\"",
+        "import \"@uwni/arrows/\"", "import \"@-/arrows\"", "import \"@uwni/--help\" as h",
+    };
+    for (bad_packages) |input| {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        var diagnostic: ?source.Diagnostic = null;
+        var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
+        try std.testing.expectError(error.LanguageError, parser.parse());
+        try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "must be '@namespace/name'") != null);
     }
 }
 

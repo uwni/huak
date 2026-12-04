@@ -241,3 +241,32 @@ test "formatter normalizes named parameter semicolons and keeps punning compact"
     defer t.allocator.free(again);
     try t.expectEqualStrings(formatted, again);
 }
+
+test "standalone formatter stdin resolves package imports from the working directory" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var temporary = t.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.createDirPath(t.io, "arrows");
+    try temporary.dir.createDirPath(t.io, "project");
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "arrows/huak.zon", .data = ".{ .name = \"arrows\" }\n" });
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "arrows/arrows.huak", .data = "export fn head()->int return 1 end\n" });
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "project/huak.zon", .data = ".{ .dependencies = .{ .{ .name = \"@uwni/arrows\", .path = \"../arrows\" } } }\n" });
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "stdin-input.huak", .data = "import \"@uwni/arrows\"\nx:=arrows.head()\n" });
+    const executable = try std.Io.Dir.cwd().realPathFileAlloc(t.io, options.formatter_path, a);
+    var project = try temporary.dir.openDir(t.io, "project", .{});
+    defer project.close(t.io);
+    const expected = "import \"@uwni/arrows\"\nx := arrows.head()\n";
+    for ([_][]const []const u8{
+        &.{ executable, "--stdin" },
+        &.{ executable, "--stdin", "--stdin-filepath", "./unsaved.huak" },
+        &.{ executable, "--stdin", "--stdin-filepath", "missing/unsaved.huak" },
+    }) |argv| {
+        const input = try temporary.dir.openFile(t.io, "stdin-input.huak", .{});
+        defer input.close(t.io);
+        const result = try harness.runWithInputInDir(a, argv, input, .{ .dir = project });
+        try t.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+        try t.expectEqualStrings(expected, result.stdout);
+    }
+}

@@ -100,6 +100,41 @@ pub const Diagnostic = struct {
         return self.origin orelse locate(self.span, source);
     }
 
+    /// Keep the leading UTF-8 code points of `input` within `buffer.len`, ending
+    /// with `...` when truncated.
+    pub fn fitHead(input: []const u8, buffer: []u8) []const u8 {
+        if (input.len <= buffer.len) return input;
+        if (buffer.len <= 3) return input[0..utf8BoundaryDown(input, buffer.len)];
+        const cut = utf8BoundaryDown(input, buffer.len - 3);
+        @memcpy(buffer[0..cut], input[0..cut]);
+        @memcpy(buffer[cut..][0..3], "...");
+        return buffer[0 .. cut + 3];
+    }
+
+    /// Keep the trailing UTF-8 code points of `input` within `buffer.len`,
+    /// starting with `...` when truncated.
+    pub fn fitTail(input: []const u8, buffer: []u8) []const u8 {
+        if (input.len <= buffer.len) return input;
+        if (buffer.len <= 3) return input[utf8BoundaryUp(input, input.len - buffer.len)..];
+        const start = utf8BoundaryUp(input, input.len - (buffer.len - 3));
+        @memcpy(buffer[0..3], "...");
+        const tail = input[start..];
+        @memcpy(buffer[3..][0..tail.len], tail);
+        return buffer[0 .. 3 + tail.len];
+    }
+
+    fn utf8BoundaryDown(input: []const u8, index: usize) usize {
+        var at = @min(index, input.len);
+        while (at > 0 and at < input.len and (input[at] & 0xC0) == 0x80) at -= 1;
+        return at;
+    }
+
+    fn utf8BoundaryUp(input: []const u8, index: usize) usize {
+        var at = @min(index, input.len);
+        while (at < input.len and (input[at] & 0xC0) == 0x80) at += 1;
+        return at;
+    }
+
     fn locate(span: Span, source: []const u8) Position {
         var line: usize = 1;
         var column: usize = 1;
@@ -160,4 +195,18 @@ test "source locations fall back to the caller source and can be rebound" {
     const next = Diagnostic.set(&slot, .{ .start = 0, .end = 0 }, "{s}", .{&long_message});
     try std.testing.expect(next.cause == null and next.fileName() == null and next.origin == null);
     try std.testing.expectEqualStrings("language diagnostic exceeds message capacity", next.text());
+}
+
+test "diagnostic text truncation keeps valid UTF-8 boundaries" {
+    var buf: [6]u8 = undefined;
+    try std.testing.expectEqualStrings("abc", Diagnostic.fitHead("abc", &buf));
+    try std.testing.expectEqualStrings("abc", Diagnostic.fitTail("abc", &buf));
+    try std.testing.expectEqualStrings("a...", Diagnostic.fitHead("a中文", &buf));
+    try std.testing.expectEqualStrings("...b", Diagnostic.fitTail("中文b", &buf));
+    var wide: [5]u8 = undefined;
+    try std.testing.expectEqualStrings("a...", Diagnostic.fitHead("a🙂z", &wide));
+    try std.testing.expectEqualStrings("...z", Diagnostic.fitTail("a🙂z", &wide));
+    var tiny: [2]u8 = undefined;
+    try std.testing.expectEqualStrings("", Diagnostic.fitHead("中", &tiny));
+    try std.testing.expectEqualStrings("", Diagnostic.fitTail("中", &tiny));
 }

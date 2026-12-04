@@ -26,7 +26,11 @@ pub fn expectSemanticRow(source: []const u8, data: []const u32, line: usize, exp
 }
 
 pub fn runWithInput(allocator: std.mem.Allocator, argv: []const []const u8, input: ?std.Io.File) !std.process.RunResult {
-    var child = try std.process.spawn(t.io, .{ .argv = argv, .stdin = if (input) |file| .{ .file = file } else .ignore, .stdout = .pipe, .stderr = .pipe });
+    return runWithInputInDir(allocator, argv, input, .inherit);
+}
+
+pub fn runWithInputInDir(allocator: std.mem.Allocator, argv: []const []const u8, input: ?std.Io.File, cwd: std.process.Child.Cwd) !std.process.RunResult {
+    var child = try std.process.spawn(t.io, .{ .argv = argv, .cwd = cwd, .stdin = if (input) |file| .{ .file = file } else .ignore, .stdout = .pipe, .stderr = .pipe });
     defer child.kill(t.io);
     var buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
     var reader: std.Io.File.MultiReader = undefined;

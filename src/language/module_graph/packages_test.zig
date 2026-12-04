@@ -35,6 +35,11 @@ const Host = struct {
             _ = source.Diagnostic.set(failure, .{ .start = 0, .end = 0 }, "not declared in huak.zon", .{});
             return error.PackageNotDeclared;
         }
+        if (std.mem.eql(u8, path, "@uwni/verbose")) {
+            const full: [380]u8 = @splat('r');
+            _ = source.Diagnostic.set(failure, .{ .start = 0, .end = 0 }, "{s}", .{&full});
+            return error.PackageManifestNotFound;
+        }
         return error.PackageNotDeclared;
     }
 
@@ -52,7 +57,13 @@ test "package paths reach the package resolver and default to the package's name
     try graph.root("/project/figure.huak",
         \\import "@uwni/arrows"
         \\import "@uwni/arrows" as tips
+        \\import "@uwni/arrows".{head as tip}
+        \\import "@uwni/arrows".*
         \\import "local.huak".tips as relayed
+        \\fn f()->int
+        \\    import "@uwni/arrows" as local_tips
+        \\    return local_tips.head()+tip()+head()
+        \\end
     );
     const unit = graph.units.items[0];
     const arrows = unit.resolver().namespace(0, "arrows").?;
@@ -60,9 +71,9 @@ test "package paths reach the package resolver and default to the package's name
     try std.testing.expectEqual(arrows, unit.resolver().namespace(0, "tips").?);
     try std.testing.expectEqual(arrows, unit.resolver().namespace(0, "relayed").?);
     try std.testing.expectEqual(@as(usize, 1), host.file_requests);
-    try std.testing.expectEqual(@as(usize, 3), host.package_requests);
+    try std.testing.expectEqual(@as(usize, 6), host.package_requests);
     // Each package import is looked up for the module that writes it.
-    try std.testing.expectEqualStrings("/project/local.huak", host.importer);
+    try std.testing.expectEqualStrings("/project/figure.huak", host.importer);
 }
 
 test "malformed package paths and unknown bare names never reach the host" {
@@ -70,6 +81,9 @@ test "malformed package paths and unknown bare names never reach the host" {
         .{ .input = "import \"@uwni/Arrows\" as tips", .message = "must be '@namespace/name'" },
         .{ .input = "import \"@uwni/arrows/heads.huak\" as heads", .message = "must be '@namespace/name'" },
         .{ .input = "import \"@arrows\" as tips", .message = "must be '@namespace/name'" },
+        .{ .input = "import \"@arrows\"", .message = "must be '@namespace/name'" },
+        .{ .input = "import \"@uwni/\"", .message = "must be '@namespace/name'" },
+        .{ .input = "import \"@-/--help\" as h", .message = "must be '@namespace/name'" },
         .{ .input = "import arrows", .message = "unknown standard library module 'arrows'" },
         .{ .input = "import local.*", .message = "unknown standard library module 'local'" },
     };
@@ -94,12 +108,19 @@ test "hosts without packages and failed package lookups are diagnosed at the imp
     var without = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, files_only, &diagnostic);
     try std.testing.expectError(error.LanguageError, without.root("/project/figure.huak", "import \"@uwni/arrows\""));
     try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "this host does not resolve packages") != null);
+    try std.testing.expectEqual(error.PackagesUnsupported, diagnostic.?.cause.?.module_import);
     // A host that gives no reason leaves its error's name.
     var undeclared = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, host.resolver(), &diagnostic);
     try std.testing.expectError(error.LanguageError, undeclared.root("/project/figure.huak", "import \"@uwni/plot\""));
     try std.testing.expectEqualStrings("cannot import '@uwni/plot': PackageNotDeclared", diagnostic.?.text());
     try std.testing.expectEqual(error.PackageNotDeclared, diagnostic.?.cause.?.module_import);
     try std.testing.expectEqual(@as(usize, 0), host.file_requests);
+    // A near-full host diagnostic truncates cleanly instead of collapsing to the capacity fallback.
+    var verbose = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, host.resolver(), &diagnostic);
+    try std.testing.expectError(error.LanguageError, verbose.root("/project/figure.huak", "import \"@uwni/verbose\""));
+    try std.testing.expect(std.mem.startsWith(u8, diagnostic.?.text(), "cannot import '@uwni/verbose': rrr"));
+    try std.testing.expect(std.mem.endsWith(u8, diagnostic.?.text(), "..."));
+    try std.testing.expectEqual(error.PackageManifestNotFound, diagnostic.?.cause.?.module_import);
 }
 
 test "a host's reason is reported in the file it names, or else at the import" {

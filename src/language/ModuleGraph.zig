@@ -18,6 +18,11 @@ pub const ImportResolver = struct {
         return self.vtable.resolve(self.ptr, allocator, importer, path);
     }
 
+    pub inline fn package(self: ImportResolver, allocator: std.mem.Allocator, importer: []const u8, path: []const u8, failure: *?source.Diagnostic) anyerror!ResolvedSource {
+        const resolvePackage = self.vtable.package orelse return error.PackagesUnsupported;
+        return resolvePackage(self.ptr, allocator, importer, path, failure);
+    }
+
     pub const VTable = struct {
         /// A quoted file path, relative to the importing module's name.
         resolve: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) anyerror!ResolvedSource,

@@ -168,4 +168,31 @@ pub fn run(context: *h.Harness) !void {
     _ = try absent.outcome("success");
     try (try context.svg("watch-created.svg")).viewBox("0 0 12 14");
     try absent.finish(.INT);
+
+    // Package manifests are watched, including missing nearer directories.
+    try context.temporary.dir.createDirPath(t.io, "pkg-a");
+    try context.temporary.dir.createDirPath(t.io, "pkg-b");
+    try context.temporary.dir.createDirPath(t.io, "pkg-proj");
+    try context.write("pkg-a/huak.zon", ".{ .name = \"box\" }\n");
+    try context.write("pkg-a/box.huak", "export size := 24\n");
+    try context.write("pkg-b/huak.zon", ".{ .name = \"box\" }\n");
+    try context.write("pkg-b/box.huak", "export size := 48\n");
+    try context.write("pkg-proj/huak.zon", ".{ .dependencies = .{ .{ .name = \"@uwni/box\", .path = \"../pkg-a\" } } }\n");
+    const pkg_script = try context.script("pkg-proj/figures/fig", "import paint.picture\nimport \"@uwni/box\"\ndefault picture(box.size, 10)\n");
+    var pkg_watch: Watch = undefined;
+    try pkg_watch.init(context, &.{ pkg_script, "--json", "--output", "watch-pkg.svg" });
+    defer pkg_watch.deinit();
+    _ = try pkg_watch.outcome("success");
+    try (try context.svg("watch-pkg.svg")).viewBox("0 0 24 10");
+    // A nearer manifest shadows the project manifest and triggers a rebuild.
+    try context.write("pkg-proj/figures/huak.zon", ".{}\n");
+    try h.contains((try pkg_watch.outcome("error")).message.?, "not declared in huak.zon");
+    try context.temporary.dir.deleteFile(t.io, "pkg-proj/figures/huak.zon");
+    _ = try pkg_watch.outcome("success");
+    try (try context.svg("watch-pkg.svg")).viewBox("0 0 24 10");
+    // Editing the project manifest to point to another package updates the output.
+    try context.write("pkg-proj/huak.zon", ".{ .dependencies = .{ .{ .name = \"@uwni/box\", .path = \"../pkg-b\" } } }\n");
+    _ = try pkg_watch.outcome("success");
+    try (try context.svg("watch-pkg.svg")).viewBox("0 0 48 10");
+    try pkg_watch.finish(.TERM);
 }

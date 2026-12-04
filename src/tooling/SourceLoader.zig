@@ -12,7 +12,13 @@ const SourceLoader = @This();
 pub fn canonicalPath(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![:0]const u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(io, path, allocator) catch |err| switch (err) {
         error.FileNotFound, error.NotDir => {
-            const lexical = try std.Io.Dir.path.resolveAlloc(allocator, &.{path});
+            const lexical = if (std.Io.Dir.path.isAbsolute(path))
+                try std.Io.Dir.path.resolveAlloc(allocator, &.{path})
+            else anchored: {
+                const cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
+                defer allocator.free(cwd);
+                break :anchored try std.Io.Dir.path.resolveAlloc(allocator, &.{ cwd, path });
+            };
             defer allocator.free(lexical);
             var parent = std.Io.Dir.path.dirname(lexical);
             while (parent) |directory| : (parent = std.Io.Dir.path.dirname(directory)) {
@@ -30,6 +36,7 @@ pub fn canonicalPath(io: std.Io, allocator: std.mem.Allocator, path: []const u8)
 }
 
 const CachedSource = struct { name: [:0]u8, source: []u8 };
+const CachedManifest = union(enum) { missing, loaded: Manifest };
 /// Hosts can observe paths attempted by the resolver, including missing
 /// imports. The callback borrows the path only for the duration of the call.
 pub const Observer = struct {
@@ -47,6 +54,8 @@ pub const Observer = struct {
 io: std.Io,
 allocator: std.mem.Allocator,
 sources: std.StringHashMapUnmanaged(CachedSource) = .{},
+manifests: std.StringHashMapUnmanaged(CachedManifest) = .{},
+manifest_arena: ?std.heap.ArenaAllocator = null,
 overlay: ?compiler.ImportResolver = null,
 observer: ?Observer = null,
 
@@ -57,6 +66,8 @@ pub fn deinit(self: *SourceLoader) void {
         self.allocator.free(cached.source);
     }
     self.sources.deinit(self.allocator);
+    self.manifests.deinit(self.allocator);
+    if (self.manifest_arena) |*arena| arena.deinit();
     self.* = undefined;
 }
 
@@ -98,6 +109,12 @@ pub fn resolve(context: *anyopaque, _: std.mem.Allocator, importer: []const u8, 
 pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []const u8, path: []const u8, failure: *?compiler.Diagnostic) !compiler.ResolvedSource {
     const self: *SourceLoader = @ptrCast(@alignCast(context));
     const name = (packages.parse(path) orelse return error.InvalidPackagePath).name;
+    if (self.overlay) |overlay| if (overlay.vtable.package != null) {
+        if (overlay.package(allocator, importer, path, failure)) |resolved| return resolved else |err| switch (err) {
+            error.FileNotFound => failure.* = null,
+            else => return err,
+        }
+    };
     var arena: std.heap.ArenaAllocator = .init(self.allocator);
     defer arena.deinit();
     const scratch = arena.allocator();
@@ -108,26 +125,57 @@ pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []co
         return error.ManifestNotFound;
     };
     const index = project.dependency(path) orelse {
-        atImport(failure, "not declared in {s}", .{try std.Io.Dir.path.relativeAlloc(scratch, start, null, start, project.path)});
+        var rel_buf: [160]u8 = undefined;
+        const relative = try std.Io.Dir.path.relativeAlloc(scratch, start, null, start, project.path);
+        atImport(failure, "not declared in {s}", .{compiler.Diagnostic.fitTail(relative, &rel_buf)});
         return error.PackageNotDeclared;
     };
     const declared = project.fields.dependencies[index];
     const at = project.dependencySpan(index, "path");
-    const directory = try std.Io.Dir.path.resolveAlloc(scratch, &.{ std.Io.Dir.path.dirname(project.path).?, declared.path });
-    const target = try self.readManifest(scratch, directory, failure) orelse {
-        project.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, declared.path });
+    var path_buf: [160]u8 = undefined;
+    const shown = compiler.Diagnostic.fitTail(declared.path, &path_buf);
+    const base = std.Io.Dir.path.dirname(project.path).?;
+    const joined = if (std.Io.Dir.path.isAbsolute(declared.path))
+        declared.path
+    else
+        try std.Io.Dir.path.join(scratch, &.{ base, declared.path });
+    const directory = std.Io.Dir.cwd().realPathFileAlloc(self.io, joined, scratch) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.FileNotFound, error.NotDir => fallback: {
+            if (self.overlay != null) break :fallback try canonicalPath(self.io, scratch, joined);
+            if (self.observer) |observer| try observer.observe(try std.Io.Dir.path.join(scratch, &.{ joined, Manifest.file_name }));
+            project.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, shown });
+            return error.PackageManifestNotFound;
+        },
+        else => {
+            project.report(failure, at, "cannot open '{s}': {s}", .{ shown, @errorName(err) });
+            return err;
+        },
+    };
+    if (self.observer) |observer| if (!std.mem.eql(u8, joined, directory))
+        try observer.observe(try std.Io.Dir.path.join(scratch, &.{ joined, Manifest.file_name }));
+    const target = (self.readManifest(scratch, directory, failure) catch |err| {
+        if (err != error.OutOfMemory and err != error.InvalidManifest)
+            project.report(failure, at, "cannot read {s} in '{s}': {s}", .{ Manifest.file_name, shown, @errorName(err) });
+        return err;
+    }) orelse {
+        project.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, shown });
         return error.PackageManifestNotFound;
     };
     if (!std.mem.eql(u8, target.fields.name orelse "", name)) {
         if (target.fields.name) |other|
-            project.report(failure, at, "'{s}' holds package '{s}', not '{s}'", .{ declared.path, other, name })
+            project.report(failure, at, "'{s}' holds package '{s}', not '{s}'", .{ shown, other, name })
         else
-            project.report(failure, at, "the {s} in '{s}' has no .name; expected '{s}'", .{ Manifest.file_name, declared.path, name });
+            project.report(failure, at, "the {s} in '{s}' has no .name; expected '{s}'", .{ Manifest.file_name, shown, name });
         return error.PackageNameMismatch;
     }
     const entry = try scratch.print("{s}.huak", .{name});
     return resolve(context, allocator, importer, try std.Io.Dir.path.join(scratch, &.{ directory, entry })) catch |err| {
-        if (err == error.FileNotFound) project.report(failure, at, "no {s} in '{s}'", .{ entry, declared.path });
+        if (err == error.FileNotFound) {
+            project.report(failure, at, "no {s} in '{s}'", .{ entry, shown });
+        } else if (err != error.OutOfMemory) {
+            project.report(failure, at, "cannot read {s} in '{s}': {s}", .{ entry, shown, @errorName(err) });
+        }
         return err;
     };
 }
@@ -137,25 +185,59 @@ fn atImport(failure: *?compiler.Diagnostic, comptime format: []const u8, args: a
     _ = compiler.Diagnostic.set(failure, .{ .start = 0, .end = 0 }, format, args);
 }
 
+fn manifestAllocator(self: *SourceLoader) std.mem.Allocator {
+    if (self.manifest_arena == null) self.manifest_arena = .init(self.allocator);
+    return self.manifest_arena.?.allocator();
+}
+
 /// The nearest manifest at or above `directory`. Each directory is probed,
 /// and observed, up to the first manifest, so one created nearer changes the
 /// answer.
 fn nearestManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
     var current: ?[]const u8 = directory;
     while (current) |probed| : (current = std.Io.Dir.path.dirname(probed)) {
-        if (try self.readManifest(scratch, probed, failure)) |manifest| return manifest;
+        const found = self.readManifest(scratch, probed, failure) catch |err| {
+            if (err != error.OutOfMemory and err != error.InvalidManifest) {
+                var path_buf: [160]u8 = undefined;
+                const manifest_path = try std.Io.Dir.path.join(scratch, &.{ probed, Manifest.file_name });
+                const relative = try std.Io.Dir.path.relativeAlloc(scratch, directory, null, directory, manifest_path);
+                atImport(failure, "cannot read {s}: {s}", .{ compiler.Diagnostic.fitTail(relative, &path_buf), @errorName(err) });
+            }
+            return err;
+        };
+        if (found) |manifest| return manifest;
     }
     return null;
 }
 
 fn readManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
+    if (self.manifests.get(directory)) |cached| return switch (cached) {
+        .missing => null,
+        .loaded => |manifest| manifest,
+    };
     const path = try std.Io.Dir.path.join(scratch, &.{ directory, Manifest.file_name });
     if (self.observer) |observer| try observer.observe(path);
-    const text = std.Io.Dir.cwd().readFileAllocOptions(self.io, path, scratch, .unlimited, .of(u8), 0) catch |err| switch (err) {
-        error.FileNotFound, error.NotDir => return null,
+    const memory = self.manifestAllocator();
+    const overlaid: ?[:0]const u8 = if (self.overlay) |overlay| overlay: {
+        if (overlay.resolve(scratch, path, path)) |resolved| {
+            if (resolved.source.len > Manifest.max_bytes) return error.StreamTooLong;
+            break :overlay try memory.dupeSentinel(u8, resolved.source, 0);
+        } else |err| switch (err) {
+            error.FileNotFound => break :overlay null,
+            else => return err,
+        }
+    } else null;
+    const text = overlaid orelse std.Io.Dir.cwd().readFileAllocOptions(self.io, path, memory, .limited(Manifest.max_bytes), .of(u8), 0) catch |err| switch (err) {
+        error.FileNotFound, error.NotDir => {
+            try self.manifests.put(self.allocator, try memory.dupe(u8, directory), .missing);
+            return null;
+        },
         else => return err,
     };
-    return try Manifest.parse(scratch, path, text, failure);
+    const stored_path = try memory.dupe(u8, path);
+    const manifest = try Manifest.parse(memory, stored_path, text, failure);
+    try self.manifests.put(self.allocator, try memory.dupe(u8, directory), .{ .loaded = manifest });
+    return manifest;
 }
 
 test {

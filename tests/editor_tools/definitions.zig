@@ -160,3 +160,58 @@ fn definitionRequest(allocator: std.mem.Allocator, writer: *std.Io.Writer, id: u
     const offset = std.mem.findLast(u8, source, query) orelse return error.MissingTestQuery;
     try tooling.lsp.writeMessage(allocator, writer, .{ .jsonrpc = "2.0", .id = id, .method = "textDocument/definition", .params = .{ .textDocument = .{ .uri = uri }, .position = tooling.position.at(source, offset) } });
 }
+
+test "language server navigates package imports and highlights manifest errors" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var temporary = t.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.createDirPath(t.io, "arrows");
+    try temporary.dir.createDirPath(t.io, "project");
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "arrows/huak.zon", .data = ".{ .name = \"arrows\" }\n" });
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "arrows/arrows.huak", .data = "export fn head()->int return 1 end\n" });
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "project/huak.zon", .data = ".{ .dependencies = .{ .{ .name = \"@uwni/arrows\", .path = \"../arrows\" } } }\n" });
+    const base = try temporary.dir.realPathFileAlloc(t.io, ".", a);
+    const fig_uri = try tooling.definition.uriForPath(a, try std.Io.Dir.path.join(a, &.{ base, "project/fig.huak" }));
+    const entry_uri = try tooling.definition.uriForPath(a, try std.Io.Dir.path.join(a, &.{ base, "arrows/arrows.huak" }));
+    const manifest_uri = try tooling.definition.uriForPath(a, try std.Io.Dir.path.join(a, &.{ base, "project/huak.zon" }));
+    const frontend: Frontend = .{ .allocator = t.allocator, .io = t.io };
+    var session: tooling.lsp.Session = .{ .frontend = &frontend, .initialized = true };
+    defer session.deinit();
+    var output: std.Io.Writer.Allocating = .init(t.allocator);
+    defer output.deinit();
+    const text = "import \"@uwni/arrows\"\nx := arrows.head()\n";
+    try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .method = "textDocument/didOpen", .params = .{ .textDocument = .{ .uri = fig_uri, .version = 1, .text = text } } }, .{}), &output.writer);
+    try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = 1, .method = "textDocument/definition", .params = .{ .textDocument = .{ .uri = fig_uri }, .position = tooling.position.at(text, std.mem.find(u8, text, "head").?) } }, .{}), &output.writer);
+    try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = 2, .method = "textDocument/definition", .params = .{ .textDocument = .{ .uri = fig_uri }, .position = tooling.position.at(text, std.mem.find(u8, text, "@uwni").?) } }, .{}), &output.writer);
+    // Corrupt the manifest and trigger recheck; relatedInformation underlines the offending token.
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "project/huak.zon", .data = ".{ .bogus = 1 }\n" });
+    try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .method = "textDocument/didChange", .params = .{ .textDocument = .{ .uri = fig_uri, .version = 2 }, .contentChanges = .{.{ .text = text }} } }, .{}), &output.writer);
+    var reader = std.Io.Reader.fixed(output.written());
+    var saw_member = false;
+    var saw_entry = false;
+    var saw_related = false;
+    while (try tooling.lsp.readMessage(a, &reader)) |body| {
+        const msg = (try std.json.parseFromSlice(std.json.Value, a, body, .{})).value.object;
+        if (msg.get("id")) |id| {
+            const loc = msg.get("result").?.object;
+            try t.expectEqualStrings(entry_uri, loc.get("uri").?.string);
+            if (id.integer == 1) saw_member = loc.get("range").?.object.get("start").?.object.get("character").?.integer == 10;
+            if (id.integer == 2) saw_entry = loc.get("range").?.object.get("start").?.object.get("character").?.integer == 0;
+        } else if (msg.get("params")) |params| {
+            const items = params.object.get("diagnostics").?.array.items;
+            if (items.len != 0) {
+                const rel = items[0].object.get("relatedInformation").?.array.items;
+                try t.expectEqual(@as(usize, 1), rel.len);
+                const place = rel[0].object.get("location").?.object;
+                try t.expectEqualStrings(manifest_uri, place.get("uri").?.string);
+                const range = place.get("range").?.object;
+                try t.expectEqual(@as(i64, 4), range.get("start").?.object.get("character").?.integer);
+                try t.expectEqual(@as(i64, 9), range.get("end").?.object.get("character").?.integer);
+                saw_related = true;
+            }
+        }
+    }
+    try t.expect(saw_member and saw_entry and saw_related);
+}

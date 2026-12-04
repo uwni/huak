@@ -88,17 +88,19 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
             const resolver = self.resolver orelse return self.fail(unit, statement.span, "import requires a source resolver", .{});
             // The host's own account of a failed lookup, when it gives one.
             var reason: ?source.Diagnostic = null;
-            const resolved = if (packages.isPackage(imported.path)) package: {
-                if (packages.parse(imported.path) == null)
-                    return self.fail(unit, statement.span, "package import '{s}' must be " ++ packages.path_form, .{imported.path});
-                const resolvePackage = resolver.vtable.package orelse
-                    return self.fail(unit, statement.span, "cannot import '{s}': this host does not resolve packages", .{imported.path});
-                break :package resolvePackage(resolver.ptr, self.syntax, name, imported.path, &reason);
-            } else resolver.resolve(self.syntax, name, imported.path);
+            const resolved = if (packages.isPackage(imported.path))
+                resolver.package(self.syntax, name, imported.path, &reason)
+            else
+                resolver.resolve(self.syntax, name, imported.path);
             break :hosted resolved catch |err| {
                 if (err == error.OutOfMemory) return err;
-                const why = if (reason) |*given| given.text() else @errorName(err);
-                const failure = self.fail(unit, statement.span, "cannot import '{s}': {s}", .{ imported.path, why });
+                var path_buf: [128]u8 = undefined;
+                const shown_path = source.Diagnostic.fitTail(imported.path, &path_buf);
+                const raw_why = if (reason) |*given| given.text() else if (err == error.PackagesUnsupported) "this host does not resolve packages" else @errorName(err);
+                var why_buf: @FieldType(source.Diagnostic, "storage") = undefined;
+                const prefix_len = "cannot import '': ".len + shown_path.len;
+                const why = source.Diagnostic.fitHead(raw_why, why_buf[0 .. why_buf.len - prefix_len]);
+                const failure = self.fail(unit, statement.span, "cannot import '{s}': {s}", .{ shown_path, why });
                 const detail = &self.diagnostic.*.?;
                 if (reason) |*given| if (given.fileName() != null) detail.setLocation(given);
                 detail.cause = .{ .module_import = err };
