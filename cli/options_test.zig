@@ -143,3 +143,24 @@ test "parallel output jobs reject invalid duplicate and non-run options" {
     try rejected(&.{ "check", "a.huak", "--jobs=2" }, "only valid with run");
     try rejected(&.{ "disassemble", "a.huak", "-j2" }, "only valid with run");
 }
+
+test "package commands parse add and fetch options" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?[]const u8 = null;
+    const add = try parse(arena.allocator(), &.{ "add", "https://github.com/uwni/reg", "arrows@0.1.0", "--as", "mine", "--global" }, test_engine, &diagnostic);
+    try std.testing.expectEqual(Command.add, add.command);
+    try std.testing.expectEqualStrings("https://github.com/uwni/reg", add.registry_url.?);
+    try std.testing.expectEqualStrings("arrows@0.1.0", add.package_spec.?);
+    try std.testing.expectEqualStrings("mine", add.alias.?);
+    try std.testing.expect(add.global);
+    const fetch = try parse(arena.allocator(), &.{ "fetch", "--global" }, test_engine, &diagnostic);
+    try std.testing.expectEqual(Command.fetch, fetch.command);
+    try std.testing.expect(fetch.global);
+
+    try rejected(&.{"add"}, "missing registry URL");
+    try rejected(&.{ "add", "https://example.com/reg" }, "missing package name");
+    try rejected(&.{ "add", "https://example.com/reg", "a", "--as", "--global" }, "missing value for '--as'");
+    try rejected(&.{ "fetch", "--as", "x" }, "only valid with add");
+    try rejected(&.{ "fetch", "extra" }, "unexpected positional");
+}

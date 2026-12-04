@@ -34,7 +34,7 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
     const animation_tests = b.step("test-animation", "Test animation encoding and native rendering");
     const region_tests = b.step("test-region-geometry", "Test curve regions with their drawing dependencies");
     const suites = [_]struct { source: []const u8, name: []const u8, imports: []const Import, native: bool = true, group: ?*std.Build.Step = null }{
-        .{ .source = "tests/cli.zig", .name = "test-cli", .imports = &.{ native, .{ .name = "test_options", .module = cli_options.createModule() }, modules.xml }, .group = language_tests },
+        .{ .source = "tests/cli.zig", .name = "test-cli", .imports = &.{ native, .{ .name = "test_options", .module = cli_options.createModule() }, modules.xml, modules.tooling }, .group = language_tests },
         .{ .source = "tests/native_binding.zig", .name = "test-native-binding", .imports = &.{ modules.binding, test_options } },
         .{ .source = "tests/typst.zig", .name = "test-typst", .imports = &.{ native, sample, loader_options } },
         .{ .source = "tests/language.zig", .name = "test-language-native", .imports = &.{ native, huak, test_options }, .group = language_tests },

@@ -2,7 +2,7 @@
 const std = @import("std");
 const clap = @import("clap");
 
-pub const Command = enum { run, watch, check, disassemble, help };
+pub const Command = enum { run, watch, check, disassemble, add, fetch, help };
 pub const Parameter = struct { name: []const u8, value: []const u8 };
 pub const Output = struct { name: []const u8, path: []const u8 };
 pub const Options = struct {
@@ -19,6 +19,11 @@ pub const Options = struct {
     jobs: ?usize = null,
     /// Watch events use JSON Lines on stdout; script prints remain on stderr.
     json: bool = false,
+    /// Package command fields (`add`, `fetch`).
+    registry_url: ?[]const u8 = null,
+    package_spec: ?[]const u8 = null,
+    alias: ?[]const u8 = null,
+    global: bool = false,
 };
 /// The events `watch --json` writes, one JSON object a line, each named by
 /// its `event` member.
@@ -27,7 +32,12 @@ pub const WatchEvent = enum { build_start, success, @"error" };
 // The same upstream declarations drive token recognition and help output.
 const main_params = clap.parseParamsComptime(
     \\--help       Display command usage.
-    \\<COMMAND>    run, watch, check, disassemble or help.
+    \\<COMMAND>    run, watch, check, disassemble, add, fetch or help.
+);
+const package_params = clap.parseParamsComptime(
+    \\--as <NAME>  Namespace short name for this registry (add only).
+    \\--global     Use the user-level global huak.zon.
+    \\<ARG>...     Registry URL and package[@version] (add only).
 );
 const params = clap.parseParamsComptime(
     \\--param <NAME=VALUE>...  Set a declared script parameter.
@@ -61,6 +71,8 @@ pub fn writeUsage(writer: *std.Io.Writer) !void {
         \\       huak watch FILE.huak [OPTIONS] [--json]
         \\       huak check FILE.huak [--libtypst PATH]
         \\       huak disassemble FILE.huak [--libtypst PATH]
+        \\       huak add REGISTRY_URL PACKAGE[@VERSION] [--as NAME] [--global]
+        \\       huak fetch [--global]
         \\       huak --help
         \\
         \\Commands and global options:
@@ -69,6 +81,8 @@ pub fn writeUsage(writer: *std.Io.Writer) !void {
     try clap.help(writer, clap.Help, &main_params, .{});
     try writer.writeAll("\nScript options (parameters, outputs, jobs and fonts require run or watch):\n");
     try clap.help(writer, clap.Help, &params, .{});
+    try writer.writeAll("\nPackage options (add / fetch):\n");
+    try clap.help(writer, clap.Help, &package_params, .{});
 }
 
 /// What the command line takes from the engine: the name of a script's
@@ -105,7 +119,7 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
     var detail: clap.Diagnostic = .{};
     var main_parser: clap.streaming.Clap(clap.Help, clap.args.SliceIterator) = .{ .params = &main_params, .iter = &iterator, .diagnostic = &detail };
     const first = (main_parser.next() catch |err| return clapFailure(allocator, diagnostic, detail, err)) orelse
-        return fail(allocator, diagnostic, "expected run, watch, check or disassemble", .{});
+        return fail(allocator, diagnostic, "expected run, watch, check, disassemble, add or fetch", .{});
     if (first.param.names.long != null) {
         if (args.len != 1) return fail(allocator, diagnostic, "help does not accept other arguments", .{});
         return .{ .command = .help };
@@ -118,6 +132,7 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
         if (args.len != 1) return fail(allocator, diagnostic, "help does not accept other arguments", .{});
         return .{ .command = .help };
     }
+    if (command == .add or command == .fetch) return parsePackageCommand(allocator, command, &iterator, &detail, diagnostic);
     var result: Options = .{ .command = command };
     var parameters: std.ArrayList(Parameter) = .empty;
     errdefer parameters.deinit(allocator);
@@ -212,6 +227,41 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
     result.font_dirs = try font_dirs.toOwnedSlice(allocator);
     errdefer allocator.free(result.font_dirs);
     result.outputs = try outputs.toOwnedSlice(allocator);
+    return result;
+}
+
+fn parsePackageCommand(allocator: std.mem.Allocator, command: Command, iterator: *clap.args.SliceIterator, detail: *clap.Diagnostic, diagnostic: *?[]const u8) !Options {
+    var result: Options = .{ .command = command };
+    var parser: clap.streaming.Clap(clap.Help, clap.args.SliceIterator) = .{ .params = &package_params, .iter = iterator, .diagnostic = detail };
+    while (true) {
+        const before = iterator.index;
+        const arg = (parser.next() catch |err| return clapFailure(allocator, diagnostic, detail.*, err)) orelse break;
+        const value = arg.value orelse "";
+        if (arg.param.names.long) |name| {
+            if (std.mem.eql(u8, name, "global")) {
+                if (result.global) return fail(allocator, diagnostic, "duplicate option '--global'", .{});
+                result.global = true;
+            } else if (std.mem.eql(u8, name, "as")) {
+                if (command != .add) return fail(allocator, diagnostic, "--as is only valid with add", .{});
+                if (iterator.index - before > 1 and std.mem.startsWith(u8, value, "--")) return fail(allocator, diagnostic, "missing value for '--as'", .{});
+                if (value.len == 0) return fail(allocator, diagnostic, "empty value for '--as'", .{});
+                if (result.alias != null) return fail(allocator, diagnostic, "duplicate option '--as'", .{});
+                result.alias = value;
+            }
+        } else if (command != .add) {
+            return fail(allocator, diagnostic, "unexpected positional argument '{s}'", .{value});
+        } else if (result.registry_url == null) {
+            if (value.len == 0) return fail(allocator, diagnostic, "registry URL must not be empty", .{});
+            result.registry_url = value;
+        } else if (result.package_spec == null) {
+            if (value.len == 0) return fail(allocator, diagnostic, "package name must not be empty", .{});
+            result.package_spec = value;
+        } else return fail(allocator, diagnostic, "unexpected positional argument '{s}'", .{value});
+    }
+    if (command == .add) {
+        if (result.registry_url == null) return fail(allocator, diagnostic, "missing registry URL", .{});
+        if (result.package_spec == null) return fail(allocator, diagnostic, "missing package name", .{});
+    }
     return result;
 }
 

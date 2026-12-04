@@ -33,7 +33,14 @@ fn run(init: std.process.Init) !bool {
     const path = result.args.libtypst orelse defaults.library_path;
     var backend = typst.Library.open(path);
     defer if (backend) |*library| library.deinit() else |_| {};
-    const frontend: tooling.Frontend = .{ .allocator = init.gpa, .io = init.io, .source_parser = if (backend) |*library| .init(library) else |err| err };
+    var package_paths = try tooling.packages.paths.resolve(init.gpa, init.minimal.environ);
+    defer package_paths.deinit(init.gpa);
+    const frontend: tooling.Frontend = .{
+        .allocator = init.gpa,
+        .io = init.io,
+        .source_parser = if (backend) |*library| .init(library) else |err| err,
+        .package_paths = package_paths,
+    };
     var session: tooling.lsp.Session = .{ .frontend = &frontend };
     defer session.deinit();
     var read_buffer: [8192]u8 = undefined;

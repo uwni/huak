@@ -7,6 +7,12 @@ test "watch rebuilds actual modules fonts and missing files without restarting" 
     try @import("cli/watch.zig").run(&context);
 }
 
+test "CLI package commands add, fetch, hash, cache and global manifest" {
+    var context = try Harness.init();
+    defer context.deinit();
+    try @import("cli/packages.zig").run(&context);
+}
+
 test "CLI processes preserve parameters visibility modules operators units and native exports" {
     var context = try Harness.init();
     defer context.deinit();

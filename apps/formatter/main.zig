@@ -43,7 +43,13 @@ fn run(init: std.process.Init) !u8 {
     if ((stdin and files.len != 0) or (stdout and files.len > 1) or (check and stdout)) return error.InvalidArguments;
     var backend = typst.Library.open(library_path);
     defer if (backend) |*library| library.deinit() else |_| {};
-    const frontend: tooling.Frontend = .{ .allocator = init.gpa, .io = init.io, .source_parser = if (backend) |*library| .init(library) else |err| err };
+    const package_paths = try tooling.packages.paths.resolve(a, init.minimal.environ);
+    const frontend: tooling.Frontend = .{
+        .allocator = init.gpa,
+        .io = init.io,
+        .source_parser = if (backend) |*library| .init(library) else |err| err,
+        .package_paths = package_paths,
+    };
     if (stdin or files.len == 0) {
         var reader_buffer: [8192]u8 = undefined;
         var reader = std.Io.File.stdin().readerStreaming(init.io, &reader_buffer);

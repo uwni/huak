@@ -1,0 +1,88 @@
+//! Deterministic content hash (`sha256-<64 lowercase hex>`) of an unpacked
+//! package directory, independent of archive container, timestamps, and order.
+const std = @import("std");
+const Sha256 = std.crypto.hash.sha2.Sha256;
+
+const prefix = "sha256-";
+pub const Formatted = [prefix.len + Sha256.digest_length * 2]u8;
+
+pub fn isValid(text: []const u8) bool {
+    if (text.len != @sizeOf(Formatted) or !std.mem.startsWith(u8, text, prefix)) return false;
+    for (text[prefix.len..]) |ch| switch (ch) {
+        '0'...'9', 'a'...'f' => {},
+        else => return false,
+    };
+    return true;
+}
+
+const Entry = struct { path: []u8, kind: enum { file, sym_link } };
+
+pub fn directory(io: std.Io, allocator: std.mem.Allocator, root: std.Io.Dir) !Formatted {
+    var entries: std.ArrayList(Entry) = .empty;
+    defer {
+        for (entries.items) |e| allocator.free(e.path);
+        entries.deinit(allocator);
+    }
+    var walker = try root.walk(allocator);
+    defer walker.deinit();
+    while (try walker.next(io)) |item| switch (item.kind) {
+        .directory => {},
+        .file, .sym_link => {
+            const p = try allocator.dupe(u8, item.path);
+            for (p) |*ch| if (ch.* == '\\') {
+                ch.* = '/';
+            };
+            try entries.append(allocator, .{ .path = p, .kind = if (item.kind == .file) .file else .sym_link });
+        },
+        else => return error.UnsupportedFileType,
+    };
+    std.mem.sort(Entry, entries.items, {}, struct {
+        fn lessThan(_: void, a: Entry, b: Entry) bool {
+            return std.mem.order(u8, a.path, b.path) == .lt;
+        }
+    }.lessThan);
+
+    var outer = Sha256.init(.{});
+    var buf: [16 * 1024]u8 = undefined;
+    var link_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    for (entries.items) |entry| switch (entry.kind) {
+        .file => {
+            var file = try root.openFile(io, entry.path, .{});
+            defer file.close(io);
+            const exec = ((try file.stat(io)).permissions.toMode() & 0o111) != 0;
+            var reader = file.reader(io, &.{});
+            var hashing: std.Io.Writer.Hashing(Sha256) = .init(&buf);
+            _ = reader.interface.streamRemaining(&hashing.writer) catch |err| switch (err) {
+                error.ReadFailed => return reader.err.?,
+                else => return err,
+            };
+            try hashing.writer.flush();
+            const digest = hashing.hasher.finalResult();
+            outer.update("F\x00");
+            outer.update(entry.path);
+            outer.update(if (exec) "\x001\x00" else "\x000\x00");
+            outer.update(&digest);
+        },
+        .sym_link => {
+            const target = link_buf[0..try root.readLink(io, entry.path, &link_buf)];
+            var inner = Sha256.init(.{});
+            inner.update(target);
+            const digest = inner.finalResult();
+            outer.update("L\x00");
+            outer.update(entry.path);
+            outer.update("\x00");
+            outer.update(&digest);
+        },
+    };
+    var out: Formatted = undefined;
+    @memcpy(out[0..prefix.len], prefix);
+    const hex = std.fmt.bytesToHex(outer.finalResult(), .lower);
+    @memcpy(out[prefix.len..], &hex);
+    return out;
+}
+
+pub fn directoryAt(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !Formatted {
+    var dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+    defer dir.close(io);
+    return directory(io, allocator, dir);
+}

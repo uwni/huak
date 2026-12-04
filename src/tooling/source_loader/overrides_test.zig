@@ -116,3 +116,60 @@ test "missing manifest and imported semantic errors preserve locations and root 
     try t.expectEqual(at, diagnostic.?.root_span.?.start);
     try t.expectEqual(at + "import \"@uwni/pkg\"".len, diagnostic.?.root_span.?.end);
 }
+
+test "cross-package registry URL identity unifies --as aliases and isolates distinct registries" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var temporary = t.tmpDir(.{});
+    defer temporary.cleanup();
+    const dir = temporary.dir;
+    const base = try dir.realPathFileAlloc(t.io, ".", a);
+
+    // Same registry URL mapped under `mine` in app and `uwni` in mid:
+    // app's @mine/leaf overrides mid's @uwni/leaf so struct S stays unified.
+    const leaf_src = "export struct S v: int end\nexport fn take(s: S) -> int\n    return s.v\nend\n";
+    try write(dir, "leaf-a/huak.zon", ".{ .name = \"leaf\" }\n");
+    try write(dir, "leaf-a/leaf.huak", leaf_src);
+    try write(dir, "leaf-b/huak.zon", ".{ .name = \"leaf\" }\n");
+    try write(dir, "leaf-b/leaf.huak", leaf_src);
+    try write(dir, "mid/huak.zon",
+        \\.{
+        \\    .name = "mid",
+        \\    .registries = .{ .{ .name = "uwni", .url = "https://github.com/uwni/reg" } },
+        \\    .dependencies = .{ .{ .name = "@uwni/leaf", .path = "../leaf-b" } },
+        \\}
+    );
+    try write(dir, "mid/mid.huak", "import \"@uwni/leaf\"\nexport fn make() -> leaf.S\n    return leaf.S(v: 3)\nend\n");
+    try write(dir, "app/huak.zon",
+        \\.{
+        \\    .registries = .{ .{ .name = "mine", .url = "https://GitHub.com/uwni/reg.git/" } },
+        \\    .dependencies = .{
+        \\        .{ .name = "@mine/mid", .path = "../mid" },
+        \\        .{ .name = "@mine/leaf", .path = "../leaf-a" },
+        \\    },
+        \\}
+    );
+    const frontend: Frontend = .{ .allocator = t.allocator, .io = t.io };
+    var diagnostic: ?compiler.Diagnostic = null;
+    const main_file = try std.Io.Dir.path.join(a, &.{ base, "app/main.huak" });
+    try frontend.check("import \"@mine/mid\"\nimport \"@mine/leaf\"\nx := leaf.take(mid.make())\n", main_file, &diagnostic);
+
+    // Different registry URLs sharing the same short name `uwni` must NOT collide:
+    // app's @uwni/leaf (other registry, different API) must NOT hijack mid's @uwni/leaf.
+    try write(dir, "other-leaf/huak.zon", ".{ .name = \"leaf\" }\n");
+    try write(dir, "other-leaf/leaf.huak", "export unrelated := 1\n");
+    try write(dir, "app/huak.zon",
+        \\.{
+        \\    .registries = .{
+        \\        .{ .name = "uwni", .url = "https://github.com/other/reg" },
+        \\        .{ .name = "orig", .url = "https://github.com/uwni/reg" },
+        \\    },
+        \\    .dependencies = .{
+        \\        .{ .name = "@orig/mid", .path = "../mid" },
+        \\        .{ .name = "@uwni/leaf", .path = "../other-leaf" },
+        \\    },
+        \\}
+    );
+    try frontend.check("import \"@orig/mid\"\nimport \"@uwni/leaf\"\nx := mid.make().v + leaf.unrelated\n", main_file, &diagnostic);
+}

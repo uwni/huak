@@ -18,8 +18,9 @@ library_path: []const u8,
 typesetter: typst.Error!typst.Library,
 projection: ?huak.Projection,
 options: flags.Options,
+package_paths: huak.tooling.SourceLoader.PackagePaths,
 
-pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options) Session {
+pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options, package_paths: huak.tooling.SourceLoader.PackagePaths) Session {
     const library_path = options.library orelse @import("host_options").library_path;
     const backend_name = switch (@import("builtin").os.tag) {
         .macos => "@rpath/libhuak_space.dylib",
@@ -37,6 +38,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options) Se
         .typesetter = typst.Library.open(library_path),
         .projection = projection,
         .options = options,
+        .package_paths = package_paths,
     };
 }
 
@@ -59,6 +61,7 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.Frontend.O
         .io = self.io,
         .source_parser = if (self.typesetter) |*library| .init(library) else |err| err,
         .dependency_observer = observer,
+        .package_paths = self.package_paths,
     };
     var diagnostic: ?huak.language.compiler.Diagnostic = null;
     if (self.options.command == .check) {
@@ -83,7 +86,7 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.Frontend.O
                 return;
             },
             .run, .watch => {},
-            .check, .help => unreachable,
+            .check, .add, .fetch, .help => unreachable,
         }
         for (program.modules) |mod| if (std.Io.Dir.path.isAbsolute(mod.name)) try output_paths.checkInput(self.io, &destinations, mod.name, report);
         for (self.options.fonts) |font| try output_paths.checkInput(self.io, &destinations, font, report);

@@ -19,6 +19,7 @@ source_parser: anyerror!?compiler.SourceParser = null,
 /// Borrowed during source requests, for example unsaved editor documents.
 overlay: ?compiler.ImportResolver = null,
 dependency_observer: ?Observer = null,
+package_paths: SourceLoader.PackagePaths = .{},
 
 pub fn sourceBlock(self: *const Frontend, source: []const u8) !usize {
     const parser = (try self.source_parser) orelse return error.MissingSourceParser;
@@ -52,7 +53,14 @@ pub fn graph(self: *const Frontend, arena: std.mem.Allocator, source: []const u8
 }
 
 fn sourceLoader(self: *const Frontend, root_path: []const u8) SourceLoader {
-    return .{ .io = self.io, .allocator = self.allocator, .root_path = root_path, .overlay = self.overlay, .observer = self.dependency_observer };
+    return .{
+        .io = self.io,
+        .allocator = self.allocator,
+        .root_path = root_path,
+        .package_paths = self.package_paths,
+        .overlay = self.overlay,
+        .observer = self.dependency_observer,
+    };
 }
 
 fn compileOptions(self: *const Frontend, files: *SourceLoader) compiler.CompileOptions {
