@@ -25,6 +25,9 @@ pub const Diagnostic = struct {
     file_storage: [4096]u8 = undefined,
     file_len: usize = 0,
     origin: ?Position = null,
+    /// When the diagnostic points to another file (such as `huak.zon` or an
+    /// imported module), the root document span that brought it in.
+    root_span: ?Span = null,
     pub const Position = struct { line: usize, column: usize };
 
     pub fn init(span: Span, comptime format: []const u8, args: anytype) Diagnostic {
@@ -191,10 +194,21 @@ test "source locations fall back to the caller source and can be rebound" {
     try std.testing.expectEqualStrings("two.huak", diagnostic.fileName().?);
     try std.testing.expectEqualDeep(Diagnostic.Position{ .line = 2, .column = 1 }, diagnostic.position(""));
     diagnostic.cause = .{ .module_import = error.FileNotFound };
+    diagnostic.root_span = .{ .start = 1, .end = 3 };
     const long_message: [400]u8 = @splat('a');
     const next = Diagnostic.set(&slot, .{ .start = 0, .end = 0 }, "{s}", .{&long_message});
-    try std.testing.expect(next.cause == null and next.fileName() == null and next.origin == null);
+    try std.testing.expect(next.cause == null and next.fileName() == null and next.origin == null and next.root_span == null);
     try std.testing.expectEqualStrings("language diagnostic exceeds message capacity", next.text());
+}
+
+test "setLocation retains the root import span" {
+    var detail = Diagnostic.init(.{ .start = 0, .end = 5 }, "cannot import", .{});
+    detail.root_span = .{ .start = 10, .end = 25 };
+    var remote = Diagnostic.init(.{ .start = 2, .end = 6 }, "bad manifest", .{});
+    remote.setSource("/project/huak.zon", ".{ .x = 1 }");
+    detail.setLocation(&remote);
+    try std.testing.expectEqualStrings("/project/huak.zon", detail.fileName().?);
+    try std.testing.expectEqual(Span{ .start = 10, .end = 25 }, detail.root_span.?);
 }
 
 test "diagnostic text truncation keeps valid UTF-8 boundaries" {

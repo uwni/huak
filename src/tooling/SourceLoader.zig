@@ -56,6 +56,10 @@ allocator: std.mem.Allocator,
 sources: std.StringHashMapUnmanaged(CachedSource) = .{},
 manifests: std.StringHashMapUnmanaged(CachedManifest) = .{},
 manifest_arena: ?std.heap.ArenaAllocator = null,
+/// Entry script of this compilation. When its nearest manifest declares the
+/// same `@namespace/name` dependency as an imported package's manifest, the
+/// root manifest's `.path` overrides it for relocation and diamond dedup.
+root_path: ?[]const u8 = null,
 overlay: ?compiler.ImportResolver = null,
 observer: ?Observer = null,
 
@@ -130,11 +134,27 @@ pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []co
         atImport(failure, "not declared in {s}", .{compiler.Diagnostic.fitTail(relative, &rel_buf)});
         return error.PackageNotDeclared;
     };
-    const declared = project.fields.dependencies[index];
-    const at = project.dependencySpan(index, "path");
+    var owner = project;
+    var chosen = index;
+    if (self.root_path) |root_path| {
+        const root_file = try canonicalPath(self.io, scratch, root_path);
+        const root_dir = std.Io.Dir.path.dirname(root_file) orelse root_file;
+        if (!std.mem.eql(u8, root_dir, start)) {
+            if (try self.nearestManifest(scratch, root_dir, failure)) |root_manifest| {
+                if (!std.mem.eql(u8, root_manifest.path, project.path)) {
+                    if (root_manifest.dependency(path)) |override| {
+                        owner = root_manifest;
+                        chosen = override;
+                    }
+                }
+            }
+        }
+    }
+    const declared = owner.fields.dependencies[chosen];
+    const at = owner.dependencySpan(chosen, "path");
     var path_buf: [160]u8 = undefined;
     const shown = compiler.Diagnostic.fitTail(declared.path, &path_buf);
-    const base = std.Io.Dir.path.dirname(project.path).?;
+    const base = std.Io.Dir.path.dirname(owner.path).?;
     const joined = if (std.Io.Dir.path.isAbsolute(declared.path))
         declared.path
     else
@@ -144,11 +164,11 @@ pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []co
         error.FileNotFound, error.NotDir => fallback: {
             if (self.overlay != null) break :fallback try canonicalPath(self.io, scratch, joined);
             if (self.observer) |observer| try observer.observe(try std.Io.Dir.path.join(scratch, &.{ joined, Manifest.file_name }));
-            project.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, shown });
+            owner.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, shown });
             return error.PackageManifestNotFound;
         },
         else => {
-            project.report(failure, at, "cannot open '{s}': {s}", .{ shown, @errorName(err) });
+            owner.report(failure, at, "cannot open '{s}': {s}", .{ shown, @errorName(err) });
             return err;
         },
     };
@@ -156,25 +176,25 @@ pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []co
         try observer.observe(try std.Io.Dir.path.join(scratch, &.{ joined, Manifest.file_name }));
     const target = (self.readManifest(scratch, directory, failure) catch |err| {
         if (err != error.OutOfMemory and err != error.InvalidManifest)
-            project.report(failure, at, "cannot read {s} in '{s}': {s}", .{ Manifest.file_name, shown, @errorName(err) });
+            owner.report(failure, at, "cannot read {s} in '{s}': {s}", .{ Manifest.file_name, shown, @errorName(err) });
         return err;
     }) orelse {
-        project.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, shown });
+        owner.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, shown });
         return error.PackageManifestNotFound;
     };
     if (!std.mem.eql(u8, target.fields.name orelse "", name)) {
         if (target.fields.name) |other|
-            project.report(failure, at, "'{s}' holds package '{s}', not '{s}'", .{ shown, other, name })
+            owner.report(failure, at, "'{s}' holds package '{s}', not '{s}'", .{ shown, other, name })
         else
-            project.report(failure, at, "the {s} in '{s}' has no .name; expected '{s}'", .{ Manifest.file_name, shown, name });
+            owner.report(failure, at, "the {s} in '{s}' has no .name; expected '{s}'", .{ Manifest.file_name, shown, name });
         return error.PackageNameMismatch;
     }
     const entry = try scratch.print("{s}.huak", .{name});
     return resolve(context, allocator, importer, try std.Io.Dir.path.join(scratch, &.{ directory, entry })) catch |err| {
         if (err == error.FileNotFound) {
-            project.report(failure, at, "no {s} in '{s}'", .{ entry, shown });
+            owner.report(failure, at, "no {s} in '{s}'", .{ entry, shown });
         } else if (err != error.OutOfMemory) {
-            project.report(failure, at, "cannot read {s} in '{s}': {s}", .{ entry, shown, @errorName(err) });
+            owner.report(failure, at, "cannot read {s} in '{s}': {s}", .{ entry, shown, @errorName(err) });
         }
         return err;
     };
@@ -243,4 +263,5 @@ fn readManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []co
 test {
     _ = Manifest;
     _ = @import("source_loader/packages_test.zig");
+    _ = @import("source_loader/overrides_test.zig");
 }

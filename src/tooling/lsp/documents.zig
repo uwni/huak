@@ -102,3 +102,12 @@ pub fn didClose(self: *Session, frontend: *const Frontend, params: Json, writer:
     try writeMessage(allocator, writer, .{ .jsonrpc = "2.0", .method = "textDocument/publishDiagnostics", .params = .{ .uri = uri, .diagnostics = [_]bool{} } });
     return publish.diagnoseAll(self, frontend, writer);
 }
+
+/// `workspace/didChangeWatchedFiles`: a watched file such as `huak.zon`
+/// changed on disk; recheck every open document against the updated files.
+pub fn didChangeWatchedFiles(self: *Session, frontend: *const Frontend, params: Json, writer: *std.Io.Writer) !void {
+    const changes = field(params, "changes") orelse return error.InvalidParams;
+    if (changes != .array) return error.InvalidParams;
+    if (changes.array.items.len == 0) return;
+    return publish.diagnoseAll(self, frontend, writer);
+}

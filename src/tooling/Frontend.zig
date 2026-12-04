@@ -26,13 +26,13 @@ pub fn sourceBlock(self: *const Frontend, source: []const u8) !usize {
 }
 
 pub fn compile(self: *const Frontend, source: []const u8, path: []const u8, diagnostic: *?compiler.Diagnostic) !bytecode.Program {
-    var files = self.sourceLoader();
+    var files = self.sourceLoader(path);
     defer files.deinit();
     return compiler.compile(self.allocator, source, path, self.compileOptions(&files), diagnostic);
 }
 
 pub fn check(self: *const Frontend, source: []const u8, path: []const u8, diagnostic: *?compiler.Diagnostic) !void {
-    var files = self.sourceLoader();
+    var files = self.sourceLoader(path);
     defer files.deinit();
     return compiler.check(self.allocator, source, path, self.compileOptions(&files), diagnostic);
 }
@@ -46,13 +46,13 @@ pub fn syntax(self: *const Frontend, arena: std.mem.Allocator, source: []const u
 /// The ordinary module graph retains lexical scopes and original exported
 /// identities for navigation. All graph storage belongs to the request arena.
 pub fn graph(self: *const Frontend, arena: std.mem.Allocator, source: []const u8, path: []const u8, diagnostic: *?compiler.Diagnostic) !ModuleGraph {
-    var files = self.sourceLoader();
+    var files = self.sourceLoader(path);
     defer files.deinit();
     return compiler.parseModules(arena, arena, source, path, self.compileOptions(&files), diagnostic);
 }
 
-fn sourceLoader(self: *const Frontend) SourceLoader {
-    return .{ .io = self.io, .allocator = self.allocator, .overlay = self.overlay, .observer = self.dependency_observer };
+fn sourceLoader(self: *const Frontend, root_path: []const u8) SourceLoader {
+    return .{ .io = self.io, .allocator = self.allocator, .root_path = root_path, .overlay = self.overlay, .observer = self.dependency_observer };
 }
 
 fn compileOptions(self: *const Frontend, files: *SourceLoader) compiler.CompileOptions {

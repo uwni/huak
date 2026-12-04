@@ -39,7 +39,7 @@ pub fn load(self: *ModuleGraph, resolved: ModuleGraph.ResolvedSource, depth: usi
     const scope_symbols = try self.syntax.alloc(lexical.Symbols, headers.scopes.len);
     @memset(scope_symbols, .{});
     const unit = try self.syntax.create(ModuleGraph.Unit);
-    unit.* = .{ .index = index, .name = name, .source_text = text, .script = .{ .statements = &.{} }, .headers = headers, .scopes = scope_symbols, .native_namespace = native };
+    unit.* = .{ .index = index, .name = name, .source_text = text, .script = .{ .statements = &.{} }, .headers = headers, .scopes = scope_symbols, .native_namespace = native, .root_import = self.active_root_import };
     try self.units.append(self.syntax, unit);
     try self.names.put(self.syntax, name, index);
     if (format) |data_format| {
@@ -71,6 +71,9 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
     for (headers.imports) |header| {
         const statement = header.statement;
         const imported = statement.value.imported;
+        const previous_root = self.active_root_import;
+        if (index == 0) self.active_root_import = statement.span;
+        defer self.active_root_import = previous_root;
         if (imported.path.len == 0 or std.mem.findScalar(u8, imported.path, 0) != null)
             return self.fail(unit, statement.span, "import path must be nonempty and contain no NUL bytes", .{});
         const imported_native = if (imported.bare) Namespace.parse(imported.path) else null;
@@ -102,7 +105,10 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
                 const why = source.Diagnostic.fitHead(raw_why, why_buf[0 .. why_buf.len - prefix_len]);
                 const failure = self.fail(unit, statement.span, "cannot import '{s}': {s}", .{ shown_path, why });
                 const detail = &self.diagnostic.*.?;
-                if (reason) |*given| if (given.fileName() != null) detail.setLocation(given);
+                if (reason) |*given| if (given.fileName() != null) {
+                    if (self.active_root_import) |root_span| detail.root_span = root_span;
+                    detail.setLocation(given);
+                };
                 detail.cause = .{ .module_import = err };
                 return failure;
             };
@@ -111,6 +117,9 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
             if (err == error.ReservedModuleIdentity) return self.fail(unit, statement.span, "source resolver cannot use reserved native module identity", .{});
             if (err == error.CyclicImport) return self.fail(unit, statement.span, "cyclic import: '{s}' -> '{s}'", .{ std.Io.Dir.path.basename(name), std.Io.Dir.path.basename(child_source.name) });
             if (err == error.ImportDepthExceeded or err == error.TooManyModules) return self.fail(unit, statement.span, "import graph exceeds limits: {s}", .{@errorName(err)});
+            if (self.active_root_import) |root_span| if (self.diagnostic.*) |*detail| if (detail.root_span == null) {
+                detail.root_span = root_span;
+            };
             return err;
         };
         const initializer = target;

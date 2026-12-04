@@ -6,13 +6,26 @@ const source = @import("../language/source.zig");
 const bytecode = @import("../language/bytecode.zig");
 const Machine = @import("../language/Machine.zig");
 
+pub const imported_here = "imported here";
+
 pub fn fromDiagnostic(allocator: std.mem.Allocator, path: []const u8, text: []const u8, detail: *const source.Diagnostic) !std.zig.ErrorBundle {
     var wip = try std.zig.ErrorBundle.Wip.init(allocator);
     defer wip.deinit();
+    const file = detail.fileName() orelse path;
+    const imported_from = if (detail.root_span != null and !std.mem.eql(u8, file, path)) detail.root_span else null;
     try wip.addRootErrorMessage(.{
         .msg = try addString(&wip, detail.text()),
         .src_loc = try diagnosticLocation(&wip, path, text, detail),
+        .notes_len = @intFromBool(imported_from != null),
     });
+    if (imported_from) |span| {
+        const notes = try wip.reserveNotes(1);
+        const note = try wip.addErrorMessage(.{
+            .msg = try addString(&wip, imported_here),
+            .src_loc = try location(&wip, path, text, span, null),
+        });
+        wip.extra.items[notes] = @backingInt(note);
+    }
     return wip.toOwnedBundle("");
 }
 
@@ -142,13 +155,25 @@ test "standard bundles own source snapshots and retain complete native notes" {
 test "import errors retain their location without borrowing a released module" {
     var detail = source.Diagnostic.init(.{ .start = 10, .end = 12 }, "unknown value", .{});
     detail.setSource("/project/dependency.huak", "first\n    missing");
-    var bundle = try fromDiagnostic(std.testing.allocator, "/project/root.huak", "import unrelated", &detail);
+    const root_text = "x := 1\nimport \"dependency.huak\"\n";
+    const start = std.mem.find(u8, root_text, "import").?;
+    detail.root_span = .{ .start = start, .end = start + "import \"dependency.huak\"".len };
+    var bundle = try fromDiagnostic(std.testing.allocator, "/project/root.huak", root_text, &detail);
     defer bundle.deinit(std.testing.allocator);
-    const loc = bundle.getSourceLocation(bundle.getErrorMessage(bundle.getMessages()[0]).src_loc);
+    const root = bundle.getMessages()[0];
+    const loc = bundle.getSourceLocation(bundle.getErrorMessage(root).src_loc);
     try std.testing.expectEqualStrings("/project/dependency.huak", bundle.nullTerminatedString(loc.src_path));
     try std.testing.expectEqual(@as(u32, 1), loc.line);
     try std.testing.expectEqual(@as(u32, 4), loc.column);
     try std.testing.expectEqual(@as(u32, 0), loc.source_line);
+    const notes = bundle.getNotes(root);
+    try std.testing.expectEqual(@as(usize, 1), notes.len);
+    const note = bundle.getErrorMessage(notes[0]);
+    try std.testing.expectEqualStrings(imported_here, bundle.nullTerminatedString(note.msg));
+    const note_loc = bundle.getSourceLocation(note.src_loc);
+    try std.testing.expectEqualStrings("/project/root.huak", bundle.nullTerminatedString(note_loc.src_path));
+    try std.testing.expectEqual(@as(u32, 1), note_loc.line);
+    try std.testing.expectEqual(@as(u32, 0), note_loc.column);
 }
 
 test "embedded NUL in native diagnostics does not truncate later text" {

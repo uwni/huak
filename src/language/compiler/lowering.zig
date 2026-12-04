@@ -188,6 +188,14 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
 pub fn lowerGraph(graph: *const ModuleGraph, memory: std.mem.Allocator, syntax: std.mem.Allocator) !Build {
     const count = graph.units.items.len;
     var build: Build = .{ .allocator = memory, .syntax_allocator = syntax, .graph = graph, .modules = try memory.alloc(bc.Module, count), .environments = try syntax.alloc(*Environment, count), .precedence = try precedence.Table.init(syntax) };
-    for (graph.order.items) |index| try compileUnit(&build, graph.units.items[index], index, graph.diagnostic);
+    for (graph.order.items) |index| {
+        const unit = graph.units.items[index];
+        compileUnit(&build, unit, index, graph.diagnostic) catch |err| {
+            if (index != 0) if (unit.root_import) |root_span| if (graph.diagnostic.*) |*detail| if (detail.root_span == null) {
+                detail.root_span = root_span;
+            };
+            return err;
+        };
+    }
     return build;
 }

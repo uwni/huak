@@ -181,17 +181,23 @@ test "language server navigates package imports and highlights manifest errors" 
     defer session.deinit();
     var output: std.Io.Writer.Allocating = .init(t.allocator);
     defer output.deinit();
-    const text = "import \"@uwni/arrows\"\nx := arrows.head()\n";
+    const text = "x := 1\nimport \"@uwni/arrows\"\ny := arrows.head()\n";
     try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .method = "textDocument/didOpen", .params = .{ .textDocument = .{ .uri = fig_uri, .version = 1, .text = text } } }, .{}), &output.writer);
     try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = 1, .method = "textDocument/definition", .params = .{ .textDocument = .{ .uri = fig_uri }, .position = tooling.position.at(text, std.mem.find(u8, text, "head").?) } }, .{}), &output.writer);
     try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = 2, .method = "textDocument/definition", .params = .{ .textDocument = .{ .uri = fig_uri }, .position = tooling.position.at(text, std.mem.find(u8, text, "@uwni").?) } }, .{}), &output.writer);
-    // Corrupt the manifest and trigger recheck; relatedInformation underlines the offending token.
+    // Corrupt the manifest and notify via didChangeWatchedFiles: range anchors on the import line,
+    // and relatedInformation underlines the offending token in huak.zon.
     try temporary.dir.writeFile(t.io, .{ .sub_path = "project/huak.zon", .data = ".{ .bogus = 1 }\n" });
-    try session.handle(try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .method = "textDocument/didChange", .params = .{ .textDocument = .{ .uri = fig_uri, .version = 2 }, .contentChanges = .{.{ .text = text }} } }, .{}), &output.writer);
+    const watched = try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .method = "workspace/didChangeWatchedFiles", .params = .{ .changes = .{.{ .uri = manifest_uri, .type = @as(u8, 2) }} } }, .{});
+    try session.handle(watched, &output.writer);
+    // Restore the manifest and notify again: diagnostics clear automatically without editing fig.huak.
+    try temporary.dir.writeFile(t.io, .{ .sub_path = "project/huak.zon", .data = ".{ .dependencies = .{ .{ .name = \"@uwni/arrows\", .path = \"../arrows\" } } }\n" });
+    try session.handle(watched, &output.writer);
     var reader = std.Io.Reader.fixed(output.written());
     var saw_member = false;
     var saw_entry = false;
     var saw_related = false;
+    var cleared_after_fix = false;
     while (try tooling.lsp.readMessage(a, &reader)) |body| {
         const msg = (try std.json.parseFromSlice(std.json.Value, a, body, .{})).value.object;
         if (msg.get("id")) |id| {
@@ -202,6 +208,10 @@ test "language server navigates package imports and highlights manifest errors" 
         } else if (msg.get("params")) |params| {
             const items = params.object.get("diagnostics").?.array.items;
             if (items.len != 0) {
+                const doc_range = items[0].object.get("range").?.object;
+                try t.expectEqual(@as(i64, 1), doc_range.get("start").?.object.get("line").?.integer);
+                try t.expectEqual(@as(i64, 0), doc_range.get("start").?.object.get("character").?.integer);
+                try t.expectEqual(@as(i64, 21), doc_range.get("end").?.object.get("character").?.integer);
                 const rel = items[0].object.get("relatedInformation").?.array.items;
                 try t.expectEqual(@as(usize, 1), rel.len);
                 const place = rel[0].object.get("location").?.object;
@@ -210,8 +220,10 @@ test "language server navigates package imports and highlights manifest errors" 
                 try t.expectEqual(@as(i64, 4), range.get("start").?.object.get("character").?.integer);
                 try t.expectEqual(@as(i64, 9), range.get("end").?.object.get("character").?.integer);
                 saw_related = true;
+            } else if (saw_related) {
+                cleared_after_fix = true;
             }
         }
     }
-    try t.expect(saw_member and saw_entry and saw_related);
+    try t.expect(saw_member and saw_entry and saw_related and cleared_after_fix);
 }

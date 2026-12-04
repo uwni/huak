@@ -40,6 +40,7 @@ const notification_handlers = .{
     .{ "textDocument/didOpen", documents.didOpen },
     .{ "textDocument/didChange", documents.didChange },
     .{ "textDocument/didClose", documents.didClose },
+    .{ "workspace/didChangeWatchedFiles", documents.didChangeWatchedFiles },
 };
 
 pub fn readMessage(allocator: std.mem.Allocator, reader: *std.Io.Reader) !?[]u8 {

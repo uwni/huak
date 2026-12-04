@@ -5,6 +5,7 @@ const { resolveServer } = require('./server');
 const { Preview } = require('./preview');
 let client;
 let preview;
+let manifestWatcher;
 let restarting = Promise.resolve();
 
 function restart() {
@@ -19,6 +20,7 @@ function restart() {
         const server = resolveServer(folder?.uri.fsPath, { serverPath: settings.get('serverPath'), libtypstPath: settings.get('libtypstPath') });
         client = new LanguageClient('huak', 'Huak Language Server', { ...server, transport: TransportKind.stdio }, {
             documentSelector: [{ scheme: 'file', language: 'huak' }, { scheme: 'huak-stdlib', language: 'huak' }],
+            synchronize: manifestWatcher ? { fileEvents: manifestWatcher } : undefined,
             workspaceFolder: folder
         });
         await client.start();
@@ -33,6 +35,8 @@ async function activate(context) {
         return client;
     }
     preview = new Preview(languageClient, context.extensionUri);
+    manifestWatcher = vscode.workspace.createFileSystemWatcher('**/huak.zon');
+    context.subscriptions.push(manifestWatcher);
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider('huak-stdlib', {
         async provideTextDocumentContent(uri, token) {
             const server = await languageClient();
@@ -63,6 +67,7 @@ async function deactivate() {
     await restarting.catch(() => {});
     if (client) await client.stop();
     client = undefined;
+    manifestWatcher = undefined;
 }
 
 module.exports = { activate, deactivate };

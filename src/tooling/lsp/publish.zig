@@ -61,11 +61,13 @@ pub fn publishBundle(self: *Session, uri: []const u8, document: *const Document,
         var body: std.Io.Writer.Allocating = .init(allocator);
         defer body.deinit();
         var range: locations.Range = .{ .start = .{ .line = 0, .character = 0 }, .end = .{ .line = 0, .character = 0 } };
+        var in_document = false;
         if (root.src_loc != .none) {
             const loc = bundle.getSourceLocation(root.src_loc);
             const path = bundle.nullTerminatedString(loc.src_path);
             if (std.mem.eql(u8, path, document.path)) {
                 range = locationRange(bundle, loc, document.text);
+                in_document = true;
             } else {
                 // An imported module's error belongs in relatedInformation,
                 // while retaining the existing root-document summary.
@@ -78,8 +80,17 @@ pub fn publishBundle(self: *Session, uri: []const u8, document: *const Document,
             const note = bundle.getErrorMessage(note_index);
             if (note.src_loc == .none) {
                 try body.writer.print("\n{s}", .{bundle.nullTerminatedString(note.msg)});
-            } else if (try relatedLocation(self, allocator, bundle, bundle.getSourceLocation(note.src_loc))) |location| {
-                try related.append(allocator, .{ .location = location, .message = bundle.nullTerminatedString(note.msg) });
+            } else {
+                const note_loc = bundle.getSourceLocation(note.src_loc);
+                const note_msg = bundle.nullTerminatedString(note.msg);
+                if (!in_document and std.mem.eql(u8, bundle.nullTerminatedString(note_loc.src_path), document.path)) {
+                    range = locationRange(bundle, note_loc, document.text);
+                    in_document = true;
+                    if (std.mem.eql(u8, note_msg, bundles.imported_here)) continue;
+                }
+                if (try relatedLocation(self, allocator, bundle, note_loc)) |location| {
+                    try related.append(allocator, .{ .location = location, .message = note_msg });
+                }
             }
         }
         try published.append(allocator, .{ .range = range, .message = try body.toOwnedSlice(), .relatedInformation = related.items });
@@ -144,4 +155,36 @@ test "ErrorBundle locations produce UTF-16 ranges and structured related informa
     const place = related[0].object.get("location").?.object;
     try std.testing.expectEqualStrings("file:///unavailable/figure%20file.huak", place.get("uri").?.string);
     try std.testing.expectEqual(primary.get("character").?.integer, place.get("range").?.object.get("start").?.object.get("character").?.integer);
+}
+
+test "external manifest errors anchor on the document's import statement" {
+    const allocator = std.testing.allocator;
+    const text = "x := 1\nimport \"@uwni/arrows\"\n";
+    const import_start = std.mem.find(u8, text, "import").?;
+    const manifest = ".{ .bogus = 1 }\n";
+    var detail = @import("../../language/source.zig").Diagnostic.init(.{ .start = 4, .end = 9 }, "cannot import '@uwni/arrows': unexpected field 'bogus'", .{});
+    detail.setSource("/project/huak.zon", manifest);
+    detail.root_span = .{ .start = import_start, .end = import_start + "import \"@uwni/arrows\"".len };
+    var bundle = try bundles.fromDiagnostic(allocator, "/project/fig.huak", text, &detail);
+    defer bundle.deinit(allocator);
+    var frontend: Frontend = .{ .allocator = allocator, .io = std.testing.io };
+    var session: Session = .{ .frontend = &frontend };
+    defer session.deinit();
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
+    const document: Document = .{ .text = @constCast(text), .path = "/project/fig.huak", .version = 1 };
+    try publishBundle(&session, "file:///project/fig.huak", &document, bundle, &output.writer);
+    var reader = std.Io.Reader.fixed(output.written());
+    const body = (try readMessage(allocator, &reader)).?;
+    defer allocator.free(body);
+    const parsed = try std.json.parseFromSlice(Json, allocator, body, .{});
+    defer parsed.deinit();
+    const item = parsed.value.object.get("params").?.object.get("diagnostics").?.array.items[0].object;
+    const range = item.get("range").?.object;
+    try std.testing.expectEqual(@as(i64, 1), range.get("start").?.object.get("line").?.integer);
+    try std.testing.expectEqual(@as(i64, 0), range.get("start").?.object.get("character").?.integer);
+    try std.testing.expectEqual(@as(i64, 21), range.get("end").?.object.get("character").?.integer);
+    const related = item.get("relatedInformation").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), related.len);
+    try std.testing.expectEqualStrings("file:///project/huak.zon", related[0].object.get("location").?.object.get("uri").?.string);
 }

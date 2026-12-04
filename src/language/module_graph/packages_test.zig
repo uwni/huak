@@ -129,10 +129,13 @@ test "a host's reason is reported in the file it names, or else at the import" {
     var host: Host = .{};
     var diagnostic: ?source.Diagnostic = null;
     var located = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, host.resolver(), &diagnostic);
-    try std.testing.expectError(error.LanguageError, located.root("/project/figure.huak", "value:=1\nimport \"@uwni/broken\""));
+    const broken_src = "value:=1\nimport \"@uwni/broken\"";
+    try std.testing.expectError(error.LanguageError, located.root("/project/figure.huak", broken_src));
     try std.testing.expectEqualStrings("cannot import '@uwni/broken': '../broken' holds package 'other', not 'broken'", diagnostic.?.text());
     try std.testing.expectEqualStrings("/project/huak.zon", diagnostic.?.fileName().?);
     try std.testing.expectEqual(source.Diagnostic.Position{ .line = 2, .column = 40 }, diagnostic.?.position(""));
+    const import_at = std.mem.find(u8, broken_src, "import").?;
+    try std.testing.expectEqual(source.Span{ .start = import_at, .end = broken_src.len }, diagnostic.?.root_span.?);
     try std.testing.expectEqual(error.PackageNameMismatch, diagnostic.?.cause.?.module_import);
     var unlocated = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, host.resolver(), &diagnostic);
     try std.testing.expectError(error.LanguageError, unlocated.root("/project/figure.huak", "value:=1\nimport \"@uwni/missing\""));

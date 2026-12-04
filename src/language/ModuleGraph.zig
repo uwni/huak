@@ -49,6 +49,7 @@ pub const Unit = struct {
     loading: bool = true,
     native_namespace: ?Namespace = null,
     data: ?@import("types.zig").Value = null,
+    root_import: ?source.Span = null,
 
     pub fn resolver(self: *const Unit) lexical.Resolver {
         return .{ .headers = &self.headers, .symbols = self.scopes };
@@ -94,6 +95,7 @@ diagnostic: *?source.Diagnostic,
 units: std.ArrayList(*Unit) = .empty,
 order: std.ArrayList(u32) = .empty,
 names: std.StringHashMapUnmanaged(u32) = .{},
+active_root_import: ?source.Span = null,
 
 pub fn init(allocator: std.mem.Allocator, syntax: std.mem.Allocator, options: Parser.Options, resolver: ?ImportResolver, diagnostic: *?source.Diagnostic) ModuleGraph {
     return .{ .allocator = allocator, .syntax = syntax, .options = options, .resolver = resolver, .diagnostic = diagnostic };
