@@ -2,7 +2,7 @@
 // sets parameters, and the combinators compose marks.
 import assertions.assert
 import color.rgb
-import math.{abs, sqrt}
+import math.{abs, sqrt, tan}
 import geometry.{circle, compound, region_union}
 import object.{bounds, region}
 import "../arrows.huak" as arrows
@@ -66,6 +66,29 @@ shape := made(arrows.inked(arrows.stealth, red), thin)
 painted:color := arrows.glyph(shape).children[0].fill
 assert(painted.r == 1 and painted.g == 0, "inked paints the mark with its own paint")
 assert(near(shape.back, 4.5pt), "inked keeps the line's width")
+
+// Asymptote's DefaultHead: arrowsize, 15 widths of the pen, long and its sides
+// turned 15deg about the tip; filled and stroked with the pen, its rounded tip
+// reaches the end and its ink runs one width beyond that length. It takes at
+// most half of its line, and an outlined head keeps its size.
+assert(near(arrows.arrowsize(2pt), 30pt), "Asymptote's arrowsize is 15 widths of the pen")
+asy := extent(arrows.asymptote(thin))
+side := 15pt*tan(15deg)+0.5pt
+assert(near(asy[1].x, 0pt) and near(asy[0].x, -16pt) and near(asy[1].y, side) and near(asy[0].y, -side), "an Asymptote head is arrowsize long and 15deg either side, inked by its stroke")
+assert(near(arrows.asymptote(thin).back, 16pt), "an Asymptote head's back is the length of its ink")
+short := extent(arrows.asymptote(arrows.Line(paint: black, thickness: 1pt, length: 10pt)))
+assert(near(short[0].x, -6pt) and near(short[1].x, 0pt), "an Asymptote head takes at most half of its line")
+shared := extent(arrows.asymptote(arrows.Line(paint: black, thickness: 1pt, length: 30pt, ends: 2)))
+assert(near(shared[0].x, -11pt), "with a head at each end, an Asymptote head takes at most a third of its line")
+pair := arrows.line((0pt, 0pt) -- (30pt, 0pt), pen(black, 1pt), tip: arrows.inked(arrows.asymptote, red), toe: arrows.inked(arrows.asymptote, red))
+for child in pair.children[1:] do
+    span := covering(child)
+    assert(near(span[1].x-span[0].x, 11pt), "line tells each of its two heads that the other end has one")
+end
+hollow := extent(made(arrows.asymptote.with(fill: false), thin))
+assert(near(hollow[0].x, asy[0].x) and near(hollow[1].y, asy[1].y), "an outlined Asymptote head keeps its size")
+backward := extent(made(arrows.asymptote.with(rev: true), thin))
+assert(near(backward[0].x, -16pt) and near(backward[1].x, 0pt), "a reversed Asymptote head spans the same length")
 
 // A toe points back from the start; a mark partway along is centred there.
 // Marks in a paint of their own are drawn apart from the line's path.

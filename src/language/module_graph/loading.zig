@@ -11,6 +11,7 @@ const ModuleGraph = @import("../ModuleGraph.zig");
 const symbols = @import("symbols.zig");
 const exports = @import("exports.zig");
 const MixfixContext = @import("MixfixContext.zig");
+const packages = @import("packages.zig");
 
 pub fn load(self: *ModuleGraph, resolved: ModuleGraph.ResolvedSource, depth: usize, native: ?Namespace) anyerror!u32 {
     if (self.names.get(resolved.name)) |existing| {
@@ -73,22 +74,34 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
         if (imported.path.len == 0 or std.mem.findScalar(u8, imported.path, 0) != null)
             return self.fail(unit, statement.span, "import path must be nonempty and contain no NUL bytes", .{});
         const imported_native = if (imported.bare) Namespace.parse(imported.path) else null;
-        const bundled = if (imported.bare or std.mem.startsWith(u8, imported.path, "std/")) @import("huak_std").resolve(imported.path) else null;
+        // Bare names and `std/` paths name only native and standard modules.
+        const standard = imported.bare or std.mem.startsWith(u8, imported.path, "std/");
+        const bundled = if (standard) @import("huak_std").resolve(imported.path) else null;
         const child_source: ModuleGraph.ResolvedSource = if (imported_native) |namespace| native: {
             const canonical = namespace.moduleName();
             const native_source = if (self.names.get(canonical)) |existing| self.units.items[existing].source_text else try nativeSource(self, namespace);
             break :native .{ .name = canonical, .source = native_source };
         } else if (bundled) |entry| builtin: {
             break :builtin .{ .name = entry.name, .source = entry.source };
-        } else local: {
-            if (std.mem.startsWith(u8, imported.path, "std/"))
-                return self.fail(unit, statement.span, "unknown standard library module '{s}'", .{imported.path});
+        } else hosted: {
+            if (standard) return self.fail(unit, statement.span, "unknown standard library module '{s}'", .{imported.path});
             const resolver = self.resolver orelse return self.fail(unit, statement.span, "import requires a source resolver", .{});
-            const path = if (imported.bare) try self.syntax.print("{s}.huak", .{imported.path}) else imported.path;
-            break :local resolver.resolve(self.syntax, name, path) catch |err| {
+            // The host's own account of a failed lookup, when it gives one.
+            var reason: ?source.Diagnostic = null;
+            const resolved = if (packages.isPackage(imported.path)) package: {
+                if (packages.parse(imported.path) == null)
+                    return self.fail(unit, statement.span, "package import '{s}' must be " ++ packages.path_form, .{imported.path});
+                const resolvePackage = resolver.vtable.package orelse
+                    return self.fail(unit, statement.span, "cannot import '{s}': this host does not resolve packages", .{imported.path});
+                break :package resolvePackage(resolver.ptr, self.syntax, name, imported.path, &reason);
+            } else resolver.resolve(self.syntax, name, imported.path);
+            break :hosted resolved catch |err| {
                 if (err == error.OutOfMemory) return err;
-                const failure = self.fail(unit, statement.span, "cannot import '{s}': {s}", .{ imported.path, @errorName(err) });
-                self.diagnostic.*.?.cause = .{ .module_import = err };
+                const why = if (reason) |*given| given.text() else @errorName(err);
+                const failure = self.fail(unit, statement.span, "cannot import '{s}': {s}", .{ imported.path, why });
+                const detail = &self.diagnostic.*.?;
+                if (reason) |*given| if (given.fileName() != null) detail.setLocation(given);
+                detail.cause = .{ .module_import = err };
                 return failure;
             };
         };

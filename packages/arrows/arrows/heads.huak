@@ -1,6 +1,6 @@
 // Marks that point along their line, with tiptoe's shapes and default sizes:
 // a fixed part plus a multiple of the line's width.
-import math.sqrt
+import math.{min, sqrt, tan}
 import geometry.{arc, bezier, joined, point_at}
 import transform.{compose, scale, transformed, translate}
 import assertions.assert
@@ -108,6 +108,45 @@ export fn hooks(line:Line, width:any = false, sweep:angle = 180deg, rev:bool = f
     // Two hooks hold the line's end between them; a single hook needs a stem.
     if side != "both" then pieces += [stem(point_at(upper, 0), line)] end
     return Mark(pieces: pieces, back: back)
+end
+
+// Asymptote's arrow constants (plain_arrows.asy): a head is arrowfactor
+// widths of its pen long, its sides turned arrowangle about the tip, and it
+// takes at most arrowsizelimit of its line, or arrow2sizelimit when the
+// line's other end carries a head too.
+arrowfactor := 15
+arrowangle := 15deg
+arrowsizelimit := 0.5
+arrow2sizelimit := 1/3
+
+// Asymptote's arrowsize: the length of a head on a pen `thickness` wide.
+export fn arrowsize(thickness:length) -> length
+    return arrowfactor*thickness
+end
+
+// Asymptote's DefaultHead: the line's end turned `angle` either way about the
+// tip, closed by a straight back across the line `length` behind the tip,
+// filled and then stroked with the line's pen (FillDraw), whose round joins
+// round its corners. As Asymptote's drawarrow and drawarrow2 do, the head
+// takes at most arrowsizelimit of its line, or arrow2sizelimit when both ends
+// carry a mark. The outline sits half the width behind the tip, so that the
+// rounded tip reaches it. On a curve the head bends with the line as the
+// heads above do; Asymptote turns the curve's own end about the tip, which is
+// the same on a straight line.
+export fn asymptote(line:Line, length:any = false, angle:angle = arrowangle, fill:any = true, rev:bool = false) -> Mark
+    s := line.thickness/2
+    l := size_or(length, arrowsize(line.thickness))
+    if line.length != false then
+        limit := arrowsizelimit
+        if line.ends > 1 then limit = arrow2sizelimit end
+        l = min(l, limit*line.length)
+    end
+    assert(l > 0pt and angle > 0deg and angle < 90deg, "an Asymptote head needs a positive length and an angle in (0deg, 90deg)")
+    h := l*tan(angle)
+    points := [(-s, 0pt), (-s-l, h), (-s-l, -h)]
+    full := l+2*s
+    if rev then points = reflected(points, full) end
+    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: full)
 end
 
 // The curved barbs of TikZ's `to` tip, the arrow of mathematics.

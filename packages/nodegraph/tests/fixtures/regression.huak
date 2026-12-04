@@ -13,7 +13,7 @@ import "../../nodegraph/edges.huak" as edges
 import "../../nodegraph/marks.huak" as marks
 import "../../nodegraph/model.huak" as model
 import "../../nodegraph/render.huak" as render
-import "../../../arrows/arrows.huak" as tips
+import "@uwni/arrows" as tips
 
 fn near(a:vec2, b:vec2)
     assert(norm(a-b) < 0.002pt, "coordinate mismatch")

@@ -3,6 +3,7 @@ import "../plot/breaks.huak" as cuts
 import "../plot/scales.huak" as scales
 import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
+import "@uwni/arrows" as tips
 import assertions.assert
 import object.{append, fill, bounds, region}
 import color.rgb
@@ -156,6 +157,26 @@ assert(math.abs(box[0].x-math.min(tip.x, back.x)) < 0.01pt and math.abs(box[1].x
 inward := math.unit(back-tip)
 assert(height_at(ink, tip+inward*5pt) > 3pt, "the head sits at the end of the spine, wider than its 2pt pen")
 assert(math.abs(height_at(ink, back-inward*2pt)-2pt) < 0.01pt, "the shaft keeps its 2pt pen at the break")
+
+// An arrow_head option draws the mark it names: the arrow's ink is the line
+// that the arrows package draws with that head, `arrow_size` long, between
+// the same page points.
+headed := figure(200pt, 200pt, {"margin": 0pt, "background": false})
+headed_axis := axis(headed)
+plotting headed_axis do
+    settings {"xlim": [0, 10], "ylim": [0, 10], "spines": [], "ticks_visible": false, "labels_visible": false}
+    +arrow from (1, 2) to (8, 7) styled {"arrow_head": tips.asymptote, "arrow_size": 9pt, "color": rgb(0, 0, 0), "width": 0.6pt}
+end
+headed_panels := stage.prepare(headed)
+placement.layout(headed, headed_panels)
+headed_view := headed_panels[0]
+arrow_inks := fills(render headed)
+assert(len(arrow_inks) == 1, "the arrow and its head are one filled path")
+from := stage.point(headed_view, 1, 2)
+to := stage.point(headed_view, 8, 7)
+expected := region(tips.line(path(from, to), pen(rgb(0, 0, 0), 0.6pt), tip: tips.rigid(tips.asymptote.with(length: 9pt))))
+drawn := region(arrow_inks[0])
+assert(len(geometry.region_difference(expected, geometry.offset(drawn, 0.01pt))) == 0 and len(geometry.region_difference(drawn, geometry.offset(expected, 0.01pt))) == 0, "the arrow is drawn with the head arrow_head names")
 
 // Equal data units on both axes, with a single physical gap reserved on x.
 square_units := figure(300pt, 180pt)

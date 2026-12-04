@@ -56,5 +56,5 @@ fn sourceLoader(self: *const Frontend) SourceLoader {
 }
 
 fn compileOptions(self: *const Frontend, files: *SourceLoader) compiler.CompileOptions {
-    return .{ .source_parser = self.source_parser, .import_resolver = .{ .ptr = files, .vtable = &.{ .resolve = SourceLoader.resolve } } };
+    return .{ .source_parser = self.source_parser, .import_resolver = .{ .ptr = files, .vtable = &.{ .resolve = SourceLoader.resolve, .package = SourceLoader.package } } };
 }

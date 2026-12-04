@@ -1,12 +1,13 @@
-// Arrowheads come from the arrows package: its open head, drawn together
-// with the line by one call, so that the line and its heads are one path
-// painted once. Work in page coordinates so scale transforms and the spacing
-// of samples do not stretch the arrowheads.
+// Arrowheads come from the arrows package: its open head, or the mark an
+// `arrow_head` option gives, drawn together with the line by one call, so
+// that the line and its heads are one path painted once. Work in page
+// coordinates so scale transforms and the spacing of samples do not stretch
+// the arrowheads.
 import assertions.assert
 import geometry.arclength
 import math.min
 import object.append
-import "../../arrows/arrows.huak" as arrows
+import "@uwni/arrows"
 
 export fn visible_ends(ends:string, first:bool, last:bool) -> string
     if ends == "both" then
@@ -19,10 +20,11 @@ export fn visible_ends(ends:string, first:bool, last:bool) -> string
     return ends
 end
 
-// A head takes at most half the line. Data lines are polylines, so a head
-// keeps its shape and points along the line's last stretch instead of
-// bending around a vertex.
-export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length)
+// A head is `head`, a mark of the arrows package that takes a `length`, or
+// false for its open head, `size` long and at most half the line. Data lines
+// are polylines, so a head keeps its shape and points along the line's last
+// stretch instead of bending around a vertex.
+export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length, head:any = false)
     assert(ends == "none" or ends == "start" or ends == "end" or ends == "both", "unknown arrow ends")
     assert(size > 0pt, "arrow size must be positive")
     if len(points) < 2 then return end
@@ -31,9 +33,11 @@ export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length)
     tip:any := false
     toe:any := false
     if ends != "none" and total > 0pt then
-        head := arrows.rigid(arrows.straight.with(length: min(size, total/2)))
-        if ends == "end" or ends == "both" then tip = head end
-        if ends == "start" or ends == "both" then toe = head end
+        mark:function := arrows.straight
+        if head != false then mark = head end
+        shape := arrows.rigid(mark.with(length: min(size, total/2)))
+        if ends == "end" or ends == "both" then tip = shape end
+        if ends == "start" or ends == "both" then toe = shape end
     end
     append(dst, arrows.line(shaft, ink, tip: tip, toe: toe))
 end

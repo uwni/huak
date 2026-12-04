@@ -1,6 +1,9 @@
-//! Filesystem policy for Huak imports. The compiler itself only uses a resolver.
+//! Filesystem policy for Huak imports: files by path and packages through
+//! `huak.zon` manifests. The compiler itself only uses a resolver.
 const std = @import("std");
 const compiler = @import("../language/compiler.zig");
+const packages = @import("../language/ModuleGraph.zig").packages;
+const Manifest = @import("source_loader/Manifest.zig");
 
 const SourceLoader = @This();
 
@@ -84,4 +87,78 @@ pub fn resolve(context: *anyopaque, _: std.mem.Allocator, importer: []const u8, 
     errdefer memory.free(bytes);
     try self.sources.put(memory, canonical, .{ .name = canonical, .source = bytes });
     return .{ .name = canonical, .source = bytes };
+}
+
+/// Resolve `@namespace/name` with the nearest `huak.zon` at or above the
+/// importing module. Its dependency of that name gives the package's
+/// directory, whose own manifest must carry the same package name and whose
+/// entry is `<name>.huak`. The entry then resolves as a file, so a package
+/// keeps one identity however it is reached. A failure is reported where it
+/// is written: in a manifest, at the dependency's path, or else at the import.
+pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []const u8, path: []const u8, failure: *?compiler.Diagnostic) !compiler.ResolvedSource {
+    const self: *SourceLoader = @ptrCast(@alignCast(context));
+    const name = (packages.parse(path) orelse return error.InvalidPackagePath).name;
+    var arena: std.heap.ArenaAllocator = .init(self.allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const file = try canonicalPath(self.io, scratch, importer);
+    const start = std.Io.Dir.path.dirname(file) orelse file;
+    const project = try self.nearestManifest(scratch, start, failure) orelse {
+        atImport(failure, "no {s} in this file's directory or above", .{Manifest.file_name});
+        return error.ManifestNotFound;
+    };
+    const index = project.dependency(path) orelse {
+        atImport(failure, "not declared in {s}", .{try std.Io.Dir.path.relativeAlloc(scratch, start, null, start, project.path)});
+        return error.PackageNotDeclared;
+    };
+    const declared = project.fields.dependencies[index];
+    const at = project.dependencySpan(index, "path");
+    const directory = try std.Io.Dir.path.resolveAlloc(scratch, &.{ std.Io.Dir.path.dirname(project.path).?, declared.path });
+    const target = try self.readManifest(scratch, directory, failure) orelse {
+        project.report(failure, at, "no {s} in '{s}'", .{ Manifest.file_name, declared.path });
+        return error.PackageManifestNotFound;
+    };
+    if (!std.mem.eql(u8, target.fields.name orelse "", name)) {
+        if (target.fields.name) |other|
+            project.report(failure, at, "'{s}' holds package '{s}', not '{s}'", .{ declared.path, other, name })
+        else
+            project.report(failure, at, "the {s} in '{s}' has no .name; expected '{s}'", .{ Manifest.file_name, declared.path, name });
+        return error.PackageNameMismatch;
+    }
+    const entry = try scratch.print("{s}.huak", .{name});
+    return resolve(context, allocator, importer, try std.Io.Dir.path.join(scratch, &.{ directory, entry })) catch |err| {
+        if (err == error.FileNotFound) project.report(failure, at, "no {s} in '{s}'", .{ entry, declared.path });
+        return err;
+    };
+}
+
+/// A failure of the import itself is reported at the import, so it names no file.
+fn atImport(failure: *?compiler.Diagnostic, comptime format: []const u8, args: anytype) void {
+    _ = compiler.Diagnostic.set(failure, .{ .start = 0, .end = 0 }, format, args);
+}
+
+/// The nearest manifest at or above `directory`. Each directory is probed,
+/// and observed, up to the first manifest, so one created nearer changes the
+/// answer.
+fn nearestManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
+    var current: ?[]const u8 = directory;
+    while (current) |probed| : (current = std.Io.Dir.path.dirname(probed)) {
+        if (try self.readManifest(scratch, probed, failure)) |manifest| return manifest;
+    }
+    return null;
+}
+
+fn readManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
+    const path = try std.Io.Dir.path.join(scratch, &.{ directory, Manifest.file_name });
+    if (self.observer) |observer| try observer.observe(path);
+    const text = std.Io.Dir.cwd().readFileAllocOptions(self.io, path, scratch, .unlimited, .of(u8), 0) catch |err| switch (err) {
+        error.FileNotFound, error.NotDir => return null,
+        else => return err,
+    };
+    return try Manifest.parse(scratch, path, text, failure);
+}
+
+test {
+    _ = Manifest;
+    _ = @import("source_loader/packages_test.zig");
 }

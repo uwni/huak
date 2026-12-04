@@ -1,0 +1,6 @@
+.{
+    .name = "plot",
+    .dependencies = .{
+        .{ .name = "@uwni/arrows", .path = "../arrows" },
+    },
+}

@@ -23,6 +23,8 @@ default render fig
 
 以上脚本放在 `examples/` 下。`in` 是 Huak 的保留词，轴构造使用 `axis of … at …`。图层构造及属性组合不加入坐标区，`+` 才执行加入；区块结束不隐式渲染。
 
+其他项目在自己的 `huak.zon` 的 `.dependencies` 里写 `.{ .name = "@uwni/plot", .path = "<到本目录的相对路径>" }`，再 `import "@uwni/plot".*`。plot 画箭头用的 arrows 已在本目录的 `huak.zon` 里声明，使用方不必再写。
+
 ## 图种与组成
 
 - 折线、散点、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形和热图。

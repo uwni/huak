@@ -9,7 +9,7 @@ import transform.{compose, scale, transformed, translate}
 import assertions.assert
 import "options.huak" as opt
 import "model.huak" as model
-import "../../arrows/arrows.huak" as tips
+import "@uwni/arrows" as tips
 
 // Fletcher mark geometry used by the bus shorthand.
 slash_size_ratio := 4.9/10

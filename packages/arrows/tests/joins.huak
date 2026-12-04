@@ -56,7 +56,8 @@ fn joined_well(name:string, curve:path, mark:function, thickness:length)
     // A hair-thin band around the shaft's square end lies inside the mark,
     // to within the region operations' tolerance of 0.001pt: a mark that
     // continues the line, such as a single hook, meets its edges exactly.
-    line := arrows.Line(paint: rgb(0, 0, 0), thickness: thickness)
+    // The mark is made for this line as `line` makes it, its length included.
+    line := arrows.Line(paint: rgb(0, 0, 0), thickness: thickness, length: arclength(curve))
     shape:arrows.Mark := red(line)
     sample := sample_at_length(curve, arclength(curve)-arrows.neck(shape, line))
     point:vec2 := sample[1]
@@ -92,6 +93,9 @@ marks := [
     ["hook", arrows.hooks.with(side: "left")],
     ["hook reversed on the right", arrows.hooks.with(rev: true, side: "right")],
     ["tikz", arrows.tikz],
+    ["asymptote", arrows.asymptote],
+    ["asymptote outlined", arrows.asymptote.with(fill: false)],
+    ["asymptote reversed", arrows.asymptote.with(rev: true)],
     ["bar", arrows.bar],
     ["bar at the end", arrows.bar.with(align: "end")],
     ["bracket", arrows.bracket],

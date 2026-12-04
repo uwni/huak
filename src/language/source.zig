@@ -84,6 +84,14 @@ pub const Diagnostic = struct {
         self.origin = locate(self.span, source);
     }
 
+    /// Take the location of `other`, which may be in another file.
+    pub fn setLocation(self: *Diagnostic, other: *const Diagnostic) void {
+        self.span = other.span;
+        @memcpy(self.file_storage[0..other.file_len], other.file_storage[0..other.file_len]);
+        self.file_len = other.file_len;
+        self.origin = other.origin;
+    }
+
     pub fn fileName(self: *const Diagnostic) ?[]const u8 {
         return if (self.file_len == 0) null else self.file_storage[0..self.file_len];
     }

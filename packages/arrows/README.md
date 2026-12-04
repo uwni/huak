@@ -1,11 +1,12 @@
 # Arrows for Huak
 
-Arrows 是独立的箭头包，模型照 Typst 的 [tiptoe](https://typst.app/universe/package/tiptoe/)：箭头头（mark）是线条的属性，一次调用画出线条和它的全部 mark。它不属于 huak 标准库，huak 不内嵌它，也不在 `catalog` 里注册。`packages/` 里的 plot 和 nodegraph 的箭头都由它画，暂以相对路径 `../../arrows/arrows.huak` 引用。
+Arrows 是独立的箭头包，模型照 Typst 的 [tiptoe](https://typst.app/universe/package/tiptoe/)：箭头头（mark）是线条的属性，一次调用画出线条和它的全部 mark。它不属于 huak 标准库，huak 不内嵌它，也不在 `catalog` 里注册。`packages/` 里的 plot 和 nodegraph 的箭头都由它画，以包路径 `"@uwni/arrows"` 导入。
 
 - 入口：`arrows.huak`
 - 模块：`arrows/`
 - 示例：`examples/`
 - 验收：在本目录运行 `zig run -OReleaseSafe tests/acceptance.zig -- ../../zig-out/bin/huak ../../libtypst/target/release/libtypst.dylib`
+- 依赖本包：在自己的 `huak.zon` 的 `.dependencies` 里写 `.{ .name = "@uwni/arrows", .path = "<到本目录的相对路径>" }`，再 `import "@uwni/arrows"`。本包的测试和示例用相对路径导入自己。
 
 ```huak
 import paint.{rgb, picture, append}
@@ -41,7 +42,7 @@ line(curve, pen, tip: false, toe: false, marks: [], strands: [0pt], decoration: 
 
 ## mark 是函数
 
-mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值，用 `.with(...)` 设置：`stealth.with(inset: 0.2)`、`disk.with(fill: false)`。`Line` 有两个字段：`paint` 和 `thickness`。mark 返回 `Mark`：
+mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值，用 `.with(...)` 设置：`stealth.with(inset: 0.2)`、`disk.with(fill: false)`。`Line` 有四个字段：`paint`、`thickness`、整条线的长度 `length`（`line` 总会给出；单独画一个 mark 时取 false），以及线的两端有几端带 mark 的 `ends`（默认 1）。mark 返回 `Mark`：
 
 | 字段 | 含义 |
 |---|---|
@@ -68,6 +69,7 @@ mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值�
 | `barb` | `width` 3pt+4.5t，`sweep` 180deg，`rev` |
 | `hooks` | 同 barb，另有 `side`："both"（默认）、"left" 或 "right" 只画一侧的钩，钩沿一段梗离开线 |
 | `tikz` | `width` 3pt+4.5t：TikZ `to` 的弯钩 |
+| `asymptote` | `length` 15t（`arrowsize`），`angle` 15deg，`fill`，`rev`：Asymptote 的 DefaultHead，见下 |
 | `bar` | `width` 2.4pt+3.6t，`align` "center" 或 "end" |
 | `bracket` | `width` 2.4pt+3.6t，`length` 0.3·width，`rev` |
 | `disk`、`square` | `length` 4t，`width` = length，`fill`，`align` |
@@ -75,6 +77,8 @@ mark 是第一个参数为 `line:Line` 的函数，其余参数都有默认值�
 | `rays` | `count` 4，`length` 2.8t，`phase`，`align` |
 
 `disk`、`square`、`diamond`、`rays` 居中在端点上，放置时不弯曲。
+
+`asymptote` 照 Asymptote 3.16 `plain_arrows.asy` 的 DefaultHead：线的末端绕尖端各转 `angle`（arrowangle），由距尖端 `length` 处与线垂直的直线封口，先用线的颜料填充，再用同一支笔描边（FillDraw，圆连接），所以转角被笔圆化，墨迹比 `length` 长一个线宽。默认长度是 Asymptote 的 `arrowsize`，即 arrowfactor 15 倍线宽，包里以 `arrowsize(thickness)` 给出；和 drawarrow、drawarrow2 一样，它最多占所在线长的 arrowsizelimit（一半），两端都带 mark 时最多 arrow2sizelimit（三分之一），所以要用 `Line` 的 `length` 与 `ends`。轮廓整体后移半个线宽，圆化的尖端正好落在线的端点。在曲线上它和其他箭头一样随线弯曲；Asymptote 是把曲线自身的末段绕尖端旋转，两者在直线上相同。
 
 组合子：
 

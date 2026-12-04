@@ -8,7 +8,7 @@ import "../../nodegraph/curves.huak" as curves
 import "../../nodegraph/render.huak" as render
 import "../../nodegraph/edges.huak" as edges
 import "../../nodegraph.huak" as nodegraph
-import "../../../arrows/arrows.huak" as tips
+import "@uwni/arrows" as tips
 
 ink := rgb(0.2, 0.4, 0.7)
 red := rgb(0.9, 0.1, 0.1)

@@ -41,6 +41,9 @@ export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list
     paint := pen.paint
     total := arclength(curve)
     assert(len(subpaths(curve)) == 1 and total > 0pt, "a line with marks must be one subpath of nonzero length")
+    ended := 0
+    if tip != false then ended = ended+1 end
+    if toe != false then ended = ended+1 end
     laid := []
     // How far from the start, and from the end, each strand runs clear.
     starts := []
@@ -53,7 +56,7 @@ export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list
     to:any := false
     if toe != false then
         outward := -frame(curve, total, 0pt)[1]
-        style := styled(pen, paint, outward)
+        style := styled(pen, paint, outward, total, ended)
         shape := drawn(toe, style)
         laid += placed(shape, style, curve, total, 0pt, true)
         extra := overshoot(pen, outward)
@@ -63,7 +66,7 @@ export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list
     end
     if tip != false then
         onward := frame(curve, total, total)[1]
-        style := styled(pen, paint, onward)
+        style := styled(pen, paint, onward, total, ended)
         shape := drawn(tip, style)
         laid += placed(shape, style, curve, total, total, false)
         extra := overshoot(pen, onward)
@@ -74,7 +77,7 @@ export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list
     for item in marks do
         placement:Along := item
         middle := placement.position*total
-        style := styled(pen, paint, frame(curve, total, middle)[1])
+        style := styled(pen, paint, frame(curve, total, middle)[1], total, ended)
         shape := drawn(placement.mark, style)
         laid += placed(shape, style, curve, total, middle-centre(shape), false)
     end
@@ -93,12 +96,13 @@ export fn line(curve:path, pen:pen, tip:any = false, toe:any = false, marks:list
 end
 
 // What a mark sees of the line where it runs along `direction`: the paint,
-// and the pen's width across that direction. The one place a Line is made.
-fn styled(brush:pen, paint:any, direction:vec2) -> Line
+// the pen's width across that direction, the line's length `total`, and how
+// many of its ends carry a mark. The one place a Line is made.
+fn styled(brush:pen, paint:any, direction:vec2, total:length, ended:int) -> Line
     right := (direction.y, -direction.x)
     width := dot(penoffset(brush, direction)-penoffset(brush, -direction), right)
     assert(width > 0pt, "the pen must have a width across the line")
-    return Line(paint: paint, thickness: width)
+    return Line(paint: paint, thickness: width, length: total, ends: ended)
 end
 
 fn drawn(mark:function, style:Line) -> Mark

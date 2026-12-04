@@ -14,6 +14,7 @@ pub const semantic_tokens = @import("tooling/semantic_tokens.zig");
 pub const editor_grammar = @import("tooling/editor_grammar.zig");
 
 test {
+    _ = SourceLoader;
     _ = format;
     _ = TextEdit;
     _ = lsp;

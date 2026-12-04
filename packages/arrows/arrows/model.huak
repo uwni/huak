@@ -6,10 +6,13 @@ import transform.{translate, transformed}
 import assertions.assert
 
 // What a mark knows of its line where it sits: the paint the line is drawn
-// with, and the line's width there.
+// with, the line's width there, how long the whole line is (false for a mark
+// drawn alone), and at how many of its two ends a mark sits.
 export struct Line
     paint:any
     thickness:length
+    length:any = false
+    ends:int = 1
 end
 
 // One piece of a mark's ink: a path in tip coordinates, filled with one
@@ -124,5 +127,5 @@ export fn inked(mark:function, paint:any) -> function
 end
 
 fn repainted(line:Line, mark:function, paint:any) -> Mark
-    return mark(Line(paint: paint, thickness: line.thickness))
+    return mark(Line(paint: paint, thickness: line.thickness, length: line.length, ends: line.ends))
 end

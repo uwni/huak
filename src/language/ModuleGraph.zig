@@ -7,6 +7,7 @@ const builtins = @import("builtin.zig");
 pub const lexical = @import("scope.zig");
 const Namespace = builtins.Namespace;
 const loading = @import("module_graph/loading.zig");
+pub const packages = @import("module_graph/packages.zig");
 
 pub const ResolvedSource = struct { name: []const u8, source: []const u8 };
 pub const ImportResolver = struct {
@@ -18,7 +19,13 @@ pub const ImportResolver = struct {
     }
 
     pub const VTable = struct {
+        /// A quoted file path, relative to the importing module's name.
         resolve: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) anyerror!ResolvedSource,
+        /// A package path, `@namespace/name`, for the importing module's name.
+        /// On failure the host may set the diagnostic to say why: one with a
+        /// source file is reported there, for instance at a manifest field,
+        /// and one without at the import. Hosts without packages leave it out.
+        package: ?*const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8, *?source.Diagnostic) anyerror!ResolvedSource = null,
     };
 };
 
@@ -205,6 +212,8 @@ test "namespace paths and exports release every partial allocation" {
 
 test {
     _ = @import("module_graph/loading.zig");
+    _ = packages;
+    _ = @import("module_graph/packages_test.zig");
     _ = @import("module_graph/symbols.zig");
     _ = @import("module_graph/exports.zig");
     _ = @import("module_graph/MixfixContext.zig");

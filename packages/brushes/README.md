@@ -19,6 +19,8 @@ drawing stamp do
 end
 ```
 
+其他项目在自己的 `huak.zon` 的 `.dependencies` 里写 `.{ .name = "@uwni/brushes", .path = "<到本目录的相对路径>" }`，再 `import "@uwni/brushes".seal_knife`。
+
 ## 刀路与参数
 
 | 入口 | 输入和返回值 |

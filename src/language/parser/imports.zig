@@ -85,10 +85,10 @@ fn importNamespace(self: *Parser, path: []const u8, span: source.Span) ![]const 
     const name = std.Io.Dir.path.stem(path);
     var diagnostic: ?source.Diagnostic = null;
     var lexer: Lexer = .{ .source = name, .diagnostic = &diagnostic };
-    const first = lexer.next() catch return self.fail(span, "import filename needs an explicit namespace alias with 'as'", .{});
-    const last = lexer.next() catch return self.fail(span, "import filename needs an explicit namespace alias with 'as'", .{});
+    const first = lexer.next() catch return self.fail(span, "import path needs an explicit namespace alias with 'as'", .{});
+    const last = lexer.next() catch return self.fail(span, "import path needs an explicit namespace alias with 'as'", .{});
     if (first.kind != .identifier or last.kind != .eof or first.span.end != name.len)
-        return self.fail(span, "import filename needs an explicit namespace alias with 'as'", .{});
+        return self.fail(span, "import path needs an explicit namespace alias with 'as'", .{});
     return name;
 }
 

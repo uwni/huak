@@ -15,7 +15,7 @@ import "marks.huak" as marks
 import "model.huak" as model
 import "layout.huak" as layout
 import "edges.huak" as edges
-import "../../arrows/arrows.huak" as tips
+import "@uwni/arrows" as tips
 
 // off_canvas marks an object that never sizes the canvas: a hidden floating
 // item or the debug overlay.

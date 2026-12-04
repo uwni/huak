@@ -8,7 +8,7 @@ import "../../nodegraph.huak".*
 import "../../nodegraph/marks.huak" as marks
 import "../../nodegraph/model.huak" as model
 import "../../nodegraph/render.huak" as render
-import "../../../arrows/arrows.huak" as tips
+import "@uwni/arrows" as tips
 
 black := rgb(0, 0, 0)
 line := tips.Line(paint: black, thickness: 1pt)

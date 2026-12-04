@@ -8,6 +8,10 @@ huak standard library: huak neither embeds it nor registers it in `catalog`.
 - examples: `examples/`
 - acceptance: `zig run -OReleaseSafe tests/acceptance.zig -- ../../zig-out/bin/huak ../../libtypst/target/release/libtypst.dylib` from this directory
 - [Executable examples and regression cases](tests/fixtures/)
+- depending on it: list `.{ .name = "@uwni/nodegraph", .path = "<relative path to this directory>" }`
+  under `.dependencies` in your `huak.zon`, then `import "@uwni/nodegraph"`. Nodegraph's
+  own `huak.zon` declares the arrows package it draws with; the package's tests and
+  examples import nodegraph by relative path.
 
 The `drawing`-block entry is a `scene` value. Save this script under `examples/`
 (the import path is relative to the script). `paint` exports its own `drawing`

@@ -31,13 +31,13 @@ fn retained(panel:Panel, p:vec2) -> bool
     return true
 end
 
-fn directed_stroke(dst:picture, panel:Panel, points:list, stroke:pen, ends:string, size:length)
+fn directed_stroke(dst:picture, panel:Panel, points:list, stroke:pen, ends:string, size:length, head:any)
     effective := ends
     if ends != "none" and len(points) > 1 and (panel.x_piece != false or panel.y_piece != false) then
         first := retained(panel, points[0]); last := retained(panel, points[len(points)-1])
         effective = arrows.visible_ends(ends, first, last)
     end
-    arrows.stroke(dst, points, stroke, effective, size)
+    arrows.stroke(dst, points, stroke, effective, size, head)
 end
 
 fn series(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
@@ -56,13 +56,14 @@ fn series(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
     if item.kind == "lines" then
         ends:string := get(item.options, "arrow", "none")
         head_size:length := get(item.options, "arrow_size", 6pt)
+        head:any := get(item.options, "arrow_head", false)
         for i in 0:len(item.x)-1 do
             if item.x[i] == false or item.y[i] == false then
-                directed_stroke(dst, panel, points, stroke, ends, head_size)
+                directed_stroke(dst, panel, points, stroke, ends, head_size, head)
                 points = []
             else points += [affine_point(panel, item.x[i], item.y[i])] end
         end
-        directed_stroke(dst, panel, points, stroke, ends, head_size)
+        directed_stroke(dst, panel, points, stroke, ends, head_size, head)
     end
     if symbol == false then return end
     for i in 0:len(item.x)-1 do
@@ -164,7 +165,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
         end
     elseif item.kind == "arrow" then
         endpoints := [affine_point(panel, item.x[0], item.y[0]), affine_point(panel, item.x[1], item.y[1])]
-        directed_stroke(dst, panel, endpoints, stroke, get(item.options, "arrow", "end"), get(item.options, "arrow_size", 6pt))
+        directed_stroke(dst, panel, endpoints, stroke, get(item.options, "arrow", "end"), get(item.options, "arrow_size", 6pt), get(item.options, "arrow_head", false))
     elseif item.kind == "hline" or item.kind == "vline" then
         a := panel.origin; b := panel.origin+panel.size
         piece:any := panel.x_piece; reversed := panel.x.reversed
@@ -184,7 +185,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
             if reversed then ends = arrows.visible_ends(ends, not piece.cut_after, not piece.cut_before)
             else ends = arrows.visible_ends(ends, not piece.cut_before, not piece.cut_after) end
         end
-        arrows.stroke(dst, endpoints, stroke, ends, get(item.options, "arrow_size", 6pt))
+        arrows.stroke(dst, endpoints, stroke, ends, get(item.options, "arrow_size", 6pt), get(item.options, "arrow_head", false))
     elseif item.kind == "annotation" then
         p := affine_point(panel, item.x[0], item.y[0])
         alignment:string := get(item.options, "align", "center")

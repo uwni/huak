@@ -190,6 +190,7 @@ test "standard module private functions and unknown modules remain diagnosed" {
             .{ .source = "import paint.minus", .message = "does not export 'minus'" },
             .{ .source = "import paint.timeline", .message = "does not export 'timeline'" },
             .{ .source = "import \"std/missing.huak\" as missing", .message = "unknown standard library module" },
+            .{ .source = "import missing", .message = "unknown standard library module 'missing'" },
             .{ .source = "import paint.{path, picture};rainbow(picture(640, 480),path((0,0),(10,0)),1mm,10)", .message = "unknown function 'rainbow'" },
             .{ .source = "import paint.*;p:=picture(transform:translate((0pt,0pt)))", .message = "unknown argument 'transform' for 'picture'" },
             .{ .source = "import paint.*;p:=picture(clip:rectangle((0pt,0pt),1pt,1pt))", .message = "unknown argument 'clip' for 'picture'" },
