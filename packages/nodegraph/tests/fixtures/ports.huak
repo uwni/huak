@@ -4,11 +4,11 @@ import object.bounds
 import assertions.assert
 import "../../nodegraph.huak" as nodegraph
 
-pin := nodegraph.Node(body: typ[], position: nodegraph.absolute((-40pt, 0pt)), name: "pin", shape: none)
-device := nodegraph.Node(body: typ[decoder], position: nodegraph.absolute((0pt, 0pt)), name: "device", width: 40pt, ports: nodegraph.Ports(pitch: 20pt, west: 4, east: 4))
-out := nodegraph.Node(body: typ[], position: nodegraph.absolute((40pt, 0pt)), name: "out", shape: none)
-first := nodegraph.Edge(first: pin, last: nodegraph.port("device", "west", 0), name: "first")
-last := nodegraph.Edge(first: nodegraph.port("device", "east", 3), last: out, name: "last")
+pin := nodegraph.Node(typ[], nodegraph.absolute((-40pt, 0pt)), name: "pin", shape: none)
+device := nodegraph.Node(typ[decoder], nodegraph.absolute((0pt, 0pt)), name: "device", width: 40pt, ports: nodegraph.Ports(pitch: 20pt, west: 4, east: 4))
+out := nodegraph.Node(typ[], nodegraph.absolute((40pt, 0pt)), name: "out", shape: none)
+first := nodegraph.Edge(pin, nodegraph.port("device", "west", 0), name: "first")
+last := nodegraph.Edge(nodegraph.port("device", "east", 3), out, name: "last")
 geometry := nodegraph.geometry([pin, device, out, first, last])
 heads := bounds(nodegraph.route(geometry, "first"))
 tails := bounds(nodegraph.route(geometry, "last"))

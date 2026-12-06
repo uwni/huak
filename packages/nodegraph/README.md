@@ -41,13 +41,13 @@ canvas. Grid,
 reach; `relative` endpoints and ports are exact anchors.
 
 Device-style nodes declare port columns, for example
-`Node(body: body, position: pos, ports: Ports(west: 4, east: 4, pitch: 20pt))`, and edges attach with
+`Node(body, pos, ports: Ports(west: 4, east: 4, pitch: 20pt))`, and edges attach with
 `port(name, "west" or "east", index)`, where index 0 is the topmost port.
 `bus_edge(first, last, rule, font_size, color, label)` returns an `Edge` for a
 circuit bus: a stroke 2.2 rules wide, a slash at the middle, a solid head and
 a label on the left.
 
-An edge's label leaves the edge whole. With `Edge(first: a, last: b, label_cut: true)` it clears its
+An edge's label leaves the edge whole. With `Edge(a, b, label_cut: true)` it clears its
 box, the text padded by `label_padding` (default 2pt), from its edge and from
 everything drawn beneath it, so the background shows through instead of being
 painted over; `label_fill` paints the box instead.
@@ -111,7 +111,7 @@ node's `fill` colors the glyph, and the shape's `style` field takes a
 `typ.module` whose `style` function is applied around it as `typ.show` would, so the
 caller's text settings, such as
 `set text(size: 14pt)`, give its stroke weight:
-`Node(body: body, position: pos, shape: Brace(dir: "bottom", style: theme))`.
+`Node(body, pos, shape: Brace(dir: "bottom", style: theme))`.
 `stretched_glyph(kind, extent, side, fill, style)` typesets the same glyph
 directly.
 
@@ -124,7 +124,7 @@ barb, `cross` and the slashes its rays, and `stealth`, `straight`, `square`,
 are drawn here with arrows' mark protocol. An edge, its strands and every mark
 in the edge's paint are one path filled once, so a translucent edge shows no
 darker joins. A custom mark is any arrows mark, given as `draw`:
-`Mark(kind: "star", draw: my_mark)`.
+`Mark("star", draw: my_mark)`.
 
 The shaft ends where arrows' one rule puts it, inside the mark's ink, and runs
 on unbroken under a mark partway along the edge. With `extrude` each strand is
@@ -132,9 +132,9 @@ one of arrows' parallel strands and ends inside the head where it meets it.
 tikz-cd draws a double line with the centres of its two lines 0.45ex apart
 (TikZ's `double equal sign distance`); the gallery's double line does the
 same with `ex := typ.metrics.x_height`, the x-height of the font its labels
-are set in: `Edge(first: a, last: b, extrude: [-0.225*ex, 0.225*ex])`. A mark that keeps its shape
+are set in: `Edge(a, b, extrude: [-0.225*ex, 0.225*ex])`. A mark that keeps its shape
 cannot end strands beside the route, so on an extruded edge give such a mark
-`Mark(kind: "circle", bend: true)`. Repeated marks such as `->>`
+`Mark("circle", bend: true)`. Repeated marks such as `->>`
 and `||` carry the line on through to the front copy, as Fletcher draws them.
 A decoration (wave, zigzag, coil) styles only the shaft between the end
 marks, which stand on the undecorated route. Its default size and its ends
@@ -150,7 +150,7 @@ as the pen draws the whole route.
 Arrowheads bend along smooth routes by default; `transform.bent` places them.
 Paths bend before stroking with the original pen, so bending does not stretch
 the line width of open heads or harpoons. With
-`Mark(kind: "solid", bend: false)` a head keeps its shape and lies
+`Mark("solid", bend: false)` a head keeps its shape and lies
 along the chord from where the shaft ends to the tip. Relationship symbols and
 custom marks keep their shape unless `bend: true` is requested.
 

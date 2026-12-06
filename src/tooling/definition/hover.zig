@@ -98,7 +98,16 @@ fn describeStatements(arena: std.mem.Allocator, body: []const *ast.Stmt, span: a
                     return try arena.print("{s}.{s}: {f}", .{ structure.name, field.name, field.annotation });
                 var text: std.Io.Writer.Allocating = .init(arena);
                 try text.writer.print("struct {s}", .{structure.name});
-                for (structure.fields) |field| try text.writer.print("\n    {s}: {f}{s}", .{ field.name, field.annotation, if (field.default != null) " = …" else "" });
+                if (structure.positional_count != 0) {
+                    try text.writer.writeByte('(');
+                    for (structure.fields[0..structure.positional_count], 0..) |field, index| {
+                        if (index != 0) try text.writer.writeAll(", ");
+                        try text.writer.print("{s}: {f}{s}", .{ field.name, field.annotation, if (field.default != null) " = …" else "" });
+                    }
+                    try text.writer.writeByte(')');
+                }
+                for (structure.fields[structure.positional_count..]) |field|
+                    try text.writer.print("\n    {s}: {f}{s}", .{ field.name, field.annotation, if (field.default != null) " = …" else "" });
                 try text.writer.writeAll("\nend");
                 return try text.toOwnedSlice();
             },

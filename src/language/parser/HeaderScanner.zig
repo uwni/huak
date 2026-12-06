@@ -244,6 +244,8 @@ pub fn defaultExpression(self: *HeaderScanner) !*ast.Expr {
 fn recordHeader(self: *HeaderScanner, exported: bool) !void {
     const start = (try self.parser.expect(.kw_struct, "expected 'struct'")).span;
     const name = try self.parser.expect(.identifier, "expected struct name");
+    var header_fields: std.ArrayList(ast.RecordField) = .empty;
+    const positional_count = try declarations.positionalStructFields(&self.parser, self, &header_fields);
     const parent = self.active;
     const depth = self.frames.items.len;
     const nesting = self.parser.lexer.nesting;
@@ -265,7 +267,7 @@ fn recordHeader(self: *HeaderScanner, exported: bool) !void {
     if (field) |scope| self.scopes.items[scope].value.body.end = self.parser.current.span.start;
     self.active = parent;
     const finish = try self.parser.expect(.kw_end, "expected 'end' for struct");
-    const declaration = try self.parser.createStmt(.join(start, finish.span), .{ .structure = .{ .name = self.parser.text(name), .fields = &.{}, .exported = exported } });
+    const declaration = try self.parser.createStmt(.join(start, finish.span), .{ .structure = .{ .name = self.parser.text(name), .fields = &.{}, .positional_count = positional_count, .exported = exported } });
     try self.records.append(self.allocator, .{ .scope = parent, .statement = declaration });
 }
 

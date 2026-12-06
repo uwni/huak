@@ -44,7 +44,7 @@ assert(len(m.geometry.objects) == 3)
 // Mixfix attributes and full struct constructors compose with the same + form.
 s2 := Scene(spacing: (10pt, 10pt), margin: 4pt)
 nodegraph.drawing s2 do
-    a := +Node(body: typ[E], position: grid(0, 0), fill: rgb(0.9, 0.95, 1))
+    a := +Node(typ[E], grid(0, 0), fill: rgb(0.9, 0.95, 1))
     b := +node typ[F] at grid(1, 0)
     +edge from a to b marked arrows("-|>")
 end

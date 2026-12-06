@@ -220,8 +220,12 @@ fn argumentTarget(self: Query, expr: *const ast.Expr, label: []const u8) ?Target
 fn parameterTarget(target: Target, label: []const u8) ?Target {
     if (target.native != null) return null;
     for (target.unit.script.statements) |statement| {
-        if (statement.value == .structure and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
-            return fieldTarget(.{ .unit = target.unit, .statement = statement }, label);
+        if (statement.value == .structure and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
+            const structure = statement.value.structure;
+            for (structure.fields[structure.positional_count..]) |field| if (std.mem.eql(u8, field.name, label))
+                return .{ .unit = target.unit, .span = .{ .start = field.span.start, .end = field.span.start + field.name.len } };
+            return null;
+        }
         if (statement.value == .function and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
             for (statement.value.function.params) |parameter| if (parameter.named and std.mem.eql(u8, parameter.name, label))
                 return .{ .unit = target.unit, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } };

@@ -4,8 +4,8 @@ import assertions.assert
 import math.{norm}
 import "../../nodegraph.huak".*
 
-target := Node(body: typ[Wide], position: absolute((0pt, 0pt)), name: "n", width: 80pt, height: 20pt)
-wire := Edge(first: absolute((-100pt, -100pt)), last: target, name: "e")
+target := Node(typ[Wide], absolute((0pt, 0pt)), name: "n", width: 80pt, height: 20pt)
+wire := Edge(absolute((-100pt, -100pt)), target, name: "e")
 a := geometry([target, wire], node_defocus: 0)
 b := geometry([target, wire], node_defocus: 1)
 pa := point_at(route(a, "e"), len(route(a, "e")))

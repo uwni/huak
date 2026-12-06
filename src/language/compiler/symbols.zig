@@ -110,7 +110,9 @@ pub fn declareRecords(self: *Compiler) !void {
                 return self.fail(field.span, "duplicate field '{s}'", .{field.name});
             destination.* = .{ .name = field.name, .kind = try self.typeOf(field.annotation), .span = field.span };
         }
-        self.build.records.items[self.environment.records.get(structure.name).?].fields = fields;
+        const record = &self.build.records.items[self.environment.records.get(structure.name).?];
+        record.fields = fields;
+        record.positional_count = structure.positional_count;
     }
 }
 

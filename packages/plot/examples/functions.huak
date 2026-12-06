@@ -19,7 +19,7 @@ end
 
 plotting response do
     title typ[Low-pass gain]
-    +Side(edge: "bottom", scale: "log10", decades: [1], format: "power10", label: typ[Frequency (Hz)])
+    +Side("bottom", scale: "log10", decades: [1], format: "power10", label: typ[Frequency (Hz)])
     breaks "bottom" over [[1000, 10000]] gap 16pt
     +side "left" named typ[Gain]
     +graph gain over [1, 100000]

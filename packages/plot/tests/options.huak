@@ -13,10 +13,10 @@ fn bare_axis(title_align:string = "center") -> Axis
 end
 
 fn note(align:string; auto_bounds:bool = false) -> picture
-    fig := Figure(width: 200pt, height: 200pt, background: none, auto_bounds:)
+    fig := Figure(200pt, 200pt, background: none, auto_bounds:)
     ax := add_axis(fig, bare_axis())
     plotting ax do
-        +Annotate(x: 0.5, y: 0.5, body: typ[note], align:)
+        +Annotate(0.5, 0.5, typ[note], align:)
     end
     return render fig
 end
@@ -32,10 +32,10 @@ assert(left[1].x > anchor+5pt and right[0].x < anchor-5pt, "aligned text must ex
 // With part, alignment applies to the labeled element of the text instead of
 // to the whole text: its center, or with align its left edge, sits on the anchor.
 fn note_part(part:string, align:string = "center") -> picture
-    fig := Figure(width: 200pt, height: 200pt, background: none)
+    fig := Figure(200pt, 200pt, background: none)
     ax := add_axis(fig, bare_axis())
     plotting ax do
-        +Annotate(x: 0.5, y: 0.5, body: typ[peak at #box[$x_0$] <x> here], align:, part:)
+        +Annotate(0.5, 0.5, typ[peak at #box[$x_0$] <x> here], align:, part:)
     end
     return render fig
 end
@@ -60,7 +60,7 @@ assert(cropped.width < 50pt and cropped.height < 30pt, "auto_bounds must crop to
 
 // The margin insets every panel on each side; the default is no margin.
 fn panel(margin:length = 0pt) -> stage.Panel
-    fig := Figure(width: 200pt, height: 200pt, margin:)
+    fig := Figure(200pt, 200pt, margin:)
     ax := add_axis(fig, bare_axis())
     plotting ax do
         +lines x [0, 1] y [0, 1]
@@ -76,12 +76,12 @@ assert(abs(inset.origin.x-flush.origin.x-20pt) < 0.001pt and abs(flush.size.x-in
 // legend_line=false keeps an entry's label but drops its line sample. The
 // acceptance driver counts each series color in both exports.
 fn legend(sample:bool) -> picture
-    fig := Figure(width: 200pt, height: 160pt, background: none)
+    fig := Figure(200pt, 160pt, background: none)
     ax := axis of fig at (0, 0)
     plotting ax do
         legend "top-left"
-        +Lines(x: [0, 1], y: [0, 1], color: rgb(1, 0, 0), label: typ[line], legend_line: sample)
-        +Errorbars(x: [0.5], y: [0.5], errors: [0.1], color: rgb(0, 0, 1), label: typ[error], legend_line: sample)
+        +Lines([0, 1], [0, 1], color: rgb(1, 0, 0), label: typ[line], legend_line: sample)
+        +Errorbars([0.5], [0.5], [0.1], color: rgb(0, 0, 1), label: typ[error], legend_line: sample)
     end
     return render fig
 end
@@ -91,7 +91,7 @@ export legend_bare := legend(false)
 // title_align anchors the title at the plot area's left edge, center or right
 // edge, at the same height.
 fn titled(align:string) -> list
-    fig := Figure(width: 200pt, height: 200pt, background: none)
+    fig := Figure(200pt, 200pt, background: none)
     ax := add_axis(fig, bare_axis(align))
     plotting ax do
         title typ[Panel title]
@@ -115,8 +115,8 @@ end
 // Side fields override axis fields, which override figure fields.
 mono := typ.module[#let style(body) = { set text(font: "DejaVu Sans Mono"); body }]
 serif := typ.module[#let style(body) = { set text(font: "Libertinus Serif"); body }]
-fn ticks(; fig_style:typ.module? = none, ax_style:typ.module? = none, bottom:Side = Side(edge: "bottom")) -> list
-    fig := Figure(width: 240pt, height: 200pt, tick_style: fig_style)
+fn ticks(; fig_style:typ.module? = none, ax_style:typ.module? = none, bottom:Side = Side("bottom")) -> list
+    fig := Figure(240pt, 200pt, tick_style: fig_style)
     ax := add_axis(fig, Axis(xticks: [0, 0.5, 1], yticks: [0, 0.5, 1], xlim: [0, 1], ylim: [0, 1], tick_style: ax_style))
     plotting ax do
         +bottom
@@ -133,6 +133,6 @@ whole := ticks(fig_style: mono)
 for i in 0:2 do assert(abs(whole[i]-unstyled[i]) > 0.1pt, "a figure tick style must reach every ruler and the colorbar") end
 on_axis := ticks(ax_style: mono)
 for i in 0:2 do assert(abs(on_axis[i]-whole[i]) < 0.001pt, "an axis tick style must apply like a figure one") end
-on_side := ticks(fig_style: mono, bottom: Side(edge: "bottom", tick_style: serif))
+on_side := ticks(fig_style: mono, bottom: Side("bottom", tick_style: serif))
 assert(abs(on_side[0]-unstyled[0]) < 0.001pt and abs(on_side[1]-whole[1]) < 0.001pt, "a side tick style must override the figure's")
 print("plot option checks passed")

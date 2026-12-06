@@ -214,7 +214,7 @@ pub const Stmt = struct {
         function: struct { name: []const u8, params: []const Parameter, result: ?Annotation, body: []const *Stmt, exported: bool = false },
         expand_block: struct { name: []const u8, params: []const Parameter, result: ?Annotation, body: []const *Stmt, exported: bool = false },
         insertion,
-        structure: struct { name: []const u8, fields: []const RecordField, exported: bool = false },
+        structure: struct { name: []const u8, fields: []const RecordField, positional_count: usize = 0, exported: bool = false },
         conditional: struct { branches: []const Branch, otherwise: []const *Stmt },
         while_loop: struct { condition: *Expr, body: []const *Stmt },
         for_loop: struct { name: []const u8, name_span: Span, iterable: Iterable, body: []const *Stmt },

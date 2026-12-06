@@ -37,7 +37,7 @@ for reverse in [false, true] do
     end
 end
 
-linked := Figure(width: 450pt, height: 360pt)
+linked := Figure(450pt, 360pt)
 a := axis(linked, (0, 0)); b := axis(linked, (1, 0))
 plotting a do
     xlim [0, 100]
@@ -56,7 +56,7 @@ assert(math.abs(stage.point(panels[0], 80, 1).x-stage.point(panels[0], 20, 1).x-
 // Check the exported scene's diagonal strokes against the data coordinates
 // of the four cut endpoints, including an asymmetric break on a reversed x.
 for spacing in [3pt, 13pt, 27pt] do
-    marks := Figure(width: 240pt, height: 200pt)
+    marks := Figure(240pt, 200pt)
     edge := add_axis(marks, Axis(xlim: [0, 100], ylim: [0, 100], xreverse: true, xticks: [10, 70], yticks: [8, 88], grid: false, labels_visible: false))
     plotting edge do
         breaks "bottom" over [[10, 70]] gap spacing
@@ -99,11 +99,11 @@ fn has_segment(paths:list, a:vec2, b:vec2) -> bool
     return false
 end
 
-direct := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+direct := Figure(200pt, 200pt, margin: 0pt, background: none)
 direct_axis := add_axis(direct, Axis(xside: "top", yside: "right", xlim: [0, 100], ylim: [0, 100], xreverse: true, spines: ["top", "right", "bottom", "left"], ticks_visible: false, labels_visible: false))
 plotting direct_axis do
-    +Side(edge: "top", ticks: [5], minorticks: [4], minorgrid: true, arrow: "end", pen: pen(rgb(0, 0, 0), 2pt, dash: [6pt, 3pt], dash_phase: 1pt))
-    +Side(edge: "right", ticks: [94], minorticks: [93], minorgrid: true)
+    +Side("top", ticks: [5], minorticks: [4], minorgrid: true, arrow: "end", pen: pen(rgb(0, 0, 0), 2pt, dash: [6pt, 3pt], dash_phase: 1pt))
+    +Side("right", ticks: [94], minorticks: [93], minorgrid: true)
     breaks "top" over [[10, 70]] gap 13pt
     breaks "right" over [[8, 88]] gap 17pt
 end
@@ -159,10 +159,10 @@ assert(math.abs(height_at(ink, back-inward*2pt)-2pt) < 0.01pt, "the shaft keeps 
 // An arrow_head option draws the mark it names: the arrow's ink is the line
 // that the arrows package draws with that head, `arrow_size` long, between
 // the same page points.
-headed := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+headed := Figure(200pt, 200pt, margin: 0pt, background: none)
 headed_axis := add_axis(headed, Axis(xlim: [0, 10], ylim: [0, 10], spines: [], ticks_visible: false, labels_visible: false))
 plotting headed_axis do
-    +Arrow(start: (1, 2), finish: (8, 7), arrow_head: tips.asymptote, arrow_size: 9pt, color: rgb(0, 0, 0), width: 0.6pt)
+    +Arrow((1, 2), (8, 7), arrow_head: tips.asymptote, arrow_size: 9pt, color: rgb(0, 0, 0), width: 0.6pt)
 end
 headed_panels := stage.prepare(headed)
 placement.layout(headed, headed_panels)
@@ -176,7 +176,7 @@ drawn := region(arrow_inks[0])
 assert(len(geometry.region_difference(expected, geometry.offset(drawn, 0.01pt))) == 0 and len(geometry.region_difference(drawn, geometry.offset(expected, 0.01pt))) == 0, "the arrow is drawn with the head arrow_head names")
 
 // Equal data units on both axes, with a single physical gap reserved on x.
-square_units := Figure(width: 300pt, height: 180pt)
+square_units := Figure(300pt, 180pt)
 square_axis := add_axis(square_units, Axis(equal: true, xlim: [0, 100], ylim: [0, 20]))
 plotting square_axis do
     breaks "bottom" over [[10, 90]] gap 13pt
@@ -190,7 +190,7 @@ assert(math.abs(stage.point(square, 90, 0).x-stage.point(square, 10, 0).x-13pt) 
 
 // Show the transparent chart on an orange page. A white cover would fail
 // the pixel check. Both breaks span pixels 93..110 before the PDF y flip.
-fig := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+fig := Figure(200pt, 200pt, margin: 0pt, background: none)
 ax := add_axis(fig, Axis(xlim: [0, 100], ylim: [0, 100], xticks: [10, 90], yticks: [10, 90], labels_visible: false, ticks_visible: false))
 plotting ax do
     +side "left" stroked pen(rgb(0, 0, 0), 2pt)
@@ -200,8 +200,8 @@ plotting ax do
     +band x [0, 100] lower [0, 0] upper [100, 100] filled rgb(0, 0, 1)
     +lines x [0, 100] y [10, 90] stroked pen(rgb(1, 1, 1), 2pt)
     +errorbars x [10] y [50] errors [40] stroked pen(rgb(0, 0.7, 0), 2pt)
-    +Scatter(x: [90], y: [10], marker: marker("square", size: 6pt), color: rgb(1, 0, 0), stroked: false)
-    +Scatter(x: [21], y: [10], marker: marker("square", size: 36pt), color: rgb(1, 0, 1), stroked: false)
+    +Scatter([90], [10], marker: marker("square", size: 6pt), color: rgb(1, 0, 0), stroked: false)
+    +Scatter([21], [10], marker: marker("square", size: 36pt), color: rgb(1, 0, 1), stroked: false)
 end
 chart := render fig
 page := picture(200pt, 200pt)

@@ -4,9 +4,9 @@ import object.bounds
 import assertions.assert
 import "../../nodegraph.huak" as nodegraph
 
-pin := nodegraph.Node(body: typ[A], position: nodegraph.absolute((0pt, 0pt)), name: "pin", shape: none)
-device := nodegraph.Node(body: typ[B], position: nodegraph.absolute((100pt, 0pt)), name: "device", width: 20pt, height: 20pt, snap: false)
-link := nodegraph.Edge(first: pin, last: nodegraph.relative(nodegraph.named("device", "west"), (0pt, 0pt)), name: "link")
+pin := nodegraph.Node(typ[A], nodegraph.absolute((0pt, 0pt)), name: "pin", shape: none)
+device := nodegraph.Node(typ[B], nodegraph.absolute((100pt, 0pt)), name: "device", width: 20pt, height: 20pt, snap: false)
+link := nodegraph.Edge(pin, nodegraph.relative(nodegraph.named("device", "west"), (0pt, 0pt)), name: "link")
 route := nodegraph.route(nodegraph.geometry([pin, device, link]), "link")
 box := bounds(route)
 assert(box[1].x-box[0].x > 50pt, "relative endpoint must keep the full route")

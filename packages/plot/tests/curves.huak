@@ -29,7 +29,7 @@ ink := rgb(0, 0, 0)
 // kernel is u(u-1/3)(u-2/3)(u-1), peaks at most about 1.75 times higher.
 linear := view(ax, scales.Scale(kind: "linear", low: 0, high: 12), scales.Scale(kind: "linear", low: -1, high: 1), (240pt, 160pt))
 drawn := picture()
-paint_layer(drawn, linear, Graph(f: wave, interval: [0, 12], tolerance: tolerance), ink, 1pt)
+paint_layer(drawn, linear, Graph(wave, [0, 12], tolerance: tolerance), ink, 1pt)
 assert(len(drawn.paths) == 1, "a graph is one path")
 traced := drawn.paths[0]
 pieces := len(measure(traced).curves)
@@ -45,7 +45,7 @@ end
 // Refinement goes where the curve bends: around a narrow peak the pieces
 // shrink, while the flat start keeps a whole grid piece of 240pt/32.
 spiked := picture()
-paint_layer(spiked, view(ax, scales.Scale(kind: "linear", low: 0, high: 12), scales.Scale(kind: "linear", low: 0, high: 1), (240pt, 160pt)), Graph(f: peak, interval: [0, 12], tolerance: tolerance), ink, 1pt)
+paint_layer(spiked, view(ax, scales.Scale(kind: "linear", low: 0, high: 12), scales.Scale(kind: "linear", low: 0, high: 1), (240pt, 160pt)), Graph(peak, [0, 12], tolerance: tolerance), ink, 1pt)
 spike := spiked.paths[0]
 narrowest := 240pt
 for i in 0:len(measure(spike).curves)-1 do
@@ -75,16 +75,16 @@ assert(abs(point_at(inside, 0).x-20pt) < 1e-9pt and abs(point_at(inside, len(mea
 
 // The points for the automatic range include both ends; a log10 x axis
 // spaces them in exponents.
-logged := statistics.prepare([Graph(f: square, interval: [1, 100], samples: 2)], "log10", none, [0])[0]
+logged := statistics.prepare([Graph(square, [1, 100], samples: 2)], "log10", none, [0])[0]
 assert(len(logged.x) == 3 and logged.x[0] == 1 and abs(logged.x[1]-10) < 1e-12 and logged.x[2] == 100, "log10 range points")
 assert(logged.y[0] == 1 and abs(logged.y[1]-100) < 1e-9 and logged.y[2] == 10000, "graph range values")
-plain := statistics.prepare([Graph(f: square, interval: [1, 100], samples: 2)], none, none, [0])[0]
+plain := statistics.prepare([Graph(square, [1, 100], samples: 2)], none, none, [0])[0]
 assert(plain.x[1] == 50.5, "linear range points")
 
 // A parametric circle stays within the tolerance of its radius.
 round := view(ax, scales.Scale(kind: "linear", low: -1, high: 1), scales.Scale(kind: "linear", low: -1, high: 1), (160pt, 160pt))
 ring := picture()
-paint_layer(ring, round, Parametric(c: circle, interval: [0, 6.283185307179586], tolerance: tolerance), ink, 1pt)
+paint_layer(ring, round, Parametric(circle, [0, 6.283185307179586], tolerance: tolerance), ink, 1pt)
 loop := ring.paths[0]
 count := len(measure(loop).curves)
 assert(count >= 32, "a parametric curve is cut into at least samples pieces")
@@ -99,7 +99,7 @@ end
 // the usual 5% margin, and the layers draw with a legend.
 plotting ax do
     +graph wave over [0, 12] named typ[wave]
-    +Parametric(c: circle, interval: [0, 6.283185307179586], samples: 64, label: typ[circle])
+    +Parametric(circle, [0, 6.283185307179586], samples: 64, label: typ[circle])
     legend "top-right"
 end
 panel:panels.Panel := panels.prepare(fig)[0]

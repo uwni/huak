@@ -21,7 +21,7 @@ end
 // 1. Single orthogonal crossing: semicircular arch upward in "auto", leaving
 //    the intersection clear of the upper wire while the lower wire stays whole.
 lower := path((50pt, 0pt), (50pt, 60pt))
-upper_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
+upper_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
 upper := edge_ink(upper_desc, [lower])
 upper_region := region(upper.content)
 assert(not has_ink(upper_region, circle((50pt, 30pt), 2pt)), "bridge must clear the crossing point")
@@ -30,34 +30,34 @@ assert(not has_ink(upper_region, circle((50pt, 24pt), 1pt)), "auto horizontal br
 assert(len(upper.clearance) == 0, "bridge alone must not emit crossing clearance")
 
 // 2. Default bridge_radius is 5 * thickness.
-default_r_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 2pt, bridge: true)]).objects[0]
+default_r_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 2pt, bridge: true)]).objects[0]
 default_r := region(edge_ink(default_r_desc, [lower]).content)
 assert(has_ink(default_r, circle((50pt, 40pt), 1.2pt)), "default bridge_radius must be 5 * thickness")
 
 // 3. Reversed horizontal edge and vertical edges in both directions keep
 //    consistent orientation in "auto" (horizontal -> +y, vertical -> -x).
-rtl_desc := geometry([Edge(first: absolute((100pt, 30pt)), last: absolute((0pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
+rtl_desc := geometry([Edge(absolute((100pt, 30pt)), absolute((0pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
 rtl := region(edge_ink(rtl_desc, [lower]).content)
 assert(has_ink(rtl, circle((50pt, 36pt), 1pt)), "right-to-left horizontal edge in auto mode must still arch upward")
 
 horiz := path((0pt, 30pt), (100pt, 30pt))
-up_desc := geometry([Edge(first: absolute((50pt, 0pt)), last: absolute((50pt, 60pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
-down_desc := geometry([Edge(first: absolute((50pt, 60pt)), last: absolute((50pt, 0pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
+up_desc := geometry([Edge(absolute((50pt, 0pt)), absolute((50pt, 60pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
+down_desc := geometry([Edge(absolute((50pt, 60pt)), absolute((50pt, 0pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt)]).objects[0]
 assert(has_ink(region(edge_ink(up_desc, [horiz]).content), circle((44pt, 30pt), 1pt)), "upward vertical edge in auto mode must arch leftward")
 assert(has_ink(region(edge_ink(down_desc, [horiz]).content), circle((44pt, 30pt), 1pt)), "downward vertical edge in auto mode must arch leftward")
 
 // 4. Explicit bridge_side values: left, right, up, down.
-right_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, bridge_side: "right")]).objects[0]
+right_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, bridge_side: "right")]).objects[0]
 assert(has_ink(region(edge_ink(right_desc, [lower]).content), circle((50pt, 24pt), 1pt)), "bridge_side right must arch to the right of travel")
-down_side_desc := geometry([Edge(first: absolute((100pt, 30pt)), last: absolute((0pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, bridge_side: "down")]).objects[0]
+down_side_desc := geometry([Edge(absolute((100pt, 30pt)), absolute((0pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, bridge_side: "down")]).objects[0]
 assert(has_ink(region(edge_ink(down_side_desc, [lower]).content), circle((50pt, 24pt), 1pt)), "bridge_side down must arch downward regardless of travel direction")
-up_side_desc := geometry([Edge(first: absolute((100pt, 30pt)), last: absolute((0pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, bridge_side: "up")]).objects[0]
+up_side_desc := geometry([Edge(absolute((100pt, 30pt)), absolute((0pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, bridge_side: "up")]).objects[0]
 assert(has_ink(region(edge_ink(up_side_desc, [lower]).content), circle((50pt, 36pt), 1pt)), "bridge_side up must arch upward")
 
 // 5. Dense crossings (< 2 * bridge_radius apart) merge into one flat-topped arch.
 bus1 := path((48pt, 0pt), (48pt, 60pt))
 bus2 := path((52pt, 0pt), (52pt, 60pt))
-merged_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 5pt)]).objects[0]
+merged_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 5pt)]).objects[0]
 merged := edge_ink(merged_desc, [bus1, bus2])
 merged_ink := region(merged.content)
 assert(len(subpaths(merged.strands[0])) == 1, "merged bridge must remain one continuous contour")
@@ -67,21 +67,21 @@ assert(has_ink(merged_ink, circle((50pt, 35pt), 0.8pt)), "merged bridge flat top
 assert(has_ink(merged_ink, circle((52pt, 35pt), 0.8pt)), "merged bridge flat top must pass above second wire")
 
 // 6. Bridge + crossing clears along the arched path, not the original line.
-both_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, crossing: true, crossing_width: 4pt)]).objects[0]
+both_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt, crossing: true, crossing_width: 4pt)]).objects[0]
 both := edge_ink(both_desc, [lower])
 assert(not has_ink(both.clearance, circle((50pt, 30pt), 1pt)), "bridge+crossing clearance must follow the arch, leaving the lower crossing center untouched")
 assert(has_ink(both.clearance, circle((50pt, 36pt), 1pt)), "bridge+crossing clearance must cover the arch apex")
 
 // 7. Layer ordering, hidden lower edges, shared endpoints, and node borders.
 layer_pic := diagram([
-    Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 1pt, stroke: rgb(1, 0, 0), bridge: true, bridge_radius: 6pt, layer: 1),
-    Edge(first: absolute((50pt, 0pt)), last: absolute((50pt, 60pt)), marks: [], thickness: 1pt, stroke: rgb(0, 0, 1), layer: 0),
+    Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 1pt, stroke: rgb(1, 0, 0), bridge: true, bridge_radius: 6pt, layer: 1),
+    Edge(absolute((50pt, 0pt)), absolute((50pt, 60pt)), marks: [], thickness: 1pt, stroke: rgb(0, 0, 1), layer: 0),
 ])
 assert(has_ink(region(layer_pic), circle((50pt, 36pt), 1pt)), "higher layer edge declared first must still bridge over lower layer edge")
 
 hidden_pic := diagram([
-    Edge(first: absolute((50pt, 0pt)), last: absolute((50pt, 60pt)), marks: [], thickness: 1pt, hidden: true),
-    Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt),
+    Edge(absolute((50pt, 0pt)), absolute((50pt, 60pt)), marks: [], thickness: 1pt, hidden: true),
+    Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), marks: [], thickness: 1pt, bridge: true, bridge_radius: 6pt),
 ])
 assert(has_ink(region(hidden_pic), circle((50pt, 30pt), 0.8pt)), "hidden lower edges must not trigger a bridge")
 
@@ -89,23 +89,23 @@ shared_end := curves.bridged(path((0pt, 0pt), (60pt, 0pt)), none, none, under: [
 assert(abs(arclength(shared_end)-60pt) < 0.01pt, "shared endpoints must not trigger a bridge")
 
 // 8. Curved crossing, end marks, extrude strands, decoration, and route() fidelity.
-curved_desc := geometry([Edge(first: absolute((0pt, 20pt)), last: absolute((100pt, 20pt)), bend: 20deg, head: "solid", thickness: 1pt, bridge: true, bridge_radius: 5pt)]).objects[0]
+curved_desc := geometry([Edge(absolute((0pt, 20pt)), absolute((100pt, 20pt)), bend: 20deg, head: "solid", thickness: 1pt, bridge: true, bridge_radius: 5pt)]).objects[0]
 curved_obj := edge_ink(curved_desc, [path((50pt, -10pt), (50pt, 60pt))])
 assert(len(subpaths(curved_obj.strands[0])) == 1, "curved bridged edge must stay a single contour")
 assert(len(subpaths(region_union(region(curved_obj.content), compound([])))) == 1, "bridged arrow must remain one connected filled shape")
 
 // Crossing inside the arrowhead keep-out zone leaves the head intact.
-near_tip_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), head: "solid", mark_size: 10pt, thickness: 1pt, bridge: true, bridge_radius: 5pt)]).objects[0]
+near_tip_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), head: "solid", mark_size: 10pt, thickness: 1pt, bridge: true, bridge_radius: 5pt)]).objects[0]
 near_tip := edge_ink(near_tip_desc, [path((96pt, 0pt), (96pt, 60pt))])
 assert(abs(arclength(near_tip.strands[0])-100pt) < 0.01pt, "crossings inside end marks must not deform the shaft")
 
 // Extruded double wire and decorated wire both compose cleanly with bridge.
-extruded_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), head: "solid", mark_size: 10pt, extrude: [-1.5pt, 1.5pt], thickness: 0.8pt, bridge: true, bridge_radius: 4pt)]).objects[0]
+extruded_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), head: "solid", mark_size: 10pt, extrude: [-1.5pt, 1.5pt], thickness: 0.8pt, bridge: true, bridge_radius: 4pt)]).objects[0]
 extruded := edge_ink(extruded_desc, [lower])
 assert(len(extruded.strands) == 2, "extruded bridged edge must bridge each strand")
 assert(arclength(extruded.strands[0]) > 100pt and arclength(extruded.strands[1]) > 100pt, "each extruded strand must arch over the lower wire")
 
-wavy_desc := geometry([Edge(first: absolute((0pt, 30pt)), last: absolute((100pt, 30pt)), head: "head", decoration: "wave", thickness: 0.8pt, bridge: true, bridge_radius: 5pt)]).objects[0]
+wavy_desc := geometry([Edge(absolute((0pt, 30pt)), absolute((100pt, 30pt)), head: "head", decoration: "wave", thickness: 0.8pt, bridge: true, bridge_radius: 5pt)]).objects[0]
 wavy := edge_ink(wavy_desc, [lower])
 assert(not has_ink(region(wavy.content), circle((50pt, 30pt), 1.5pt)), "decorated bridged edge must still clear the crossing")
 
@@ -118,19 +118,19 @@ nodegraph.drawing s do
     c := +node typ[$C$] at absolute((50pt, 0pt))
     d := +node typ[$D$] at absolute((50pt, 60pt))
     +edge from c to d marked []
-    e := +Edge(first: a, last: b, bridge: true, bridge_radius: 6pt, label: typ[$f$])
+    e := +Edge(a, b, bridge: true, bridge_radius: 6pt, label: typ[$f$])
     e_name = e.name
 end
 assert(abs(bounds(route(s, e_name))[1].y-30pt) < 0.01pt, "route() must report the original unbridged route")
 
 // Export a visual check combining bridge alone, merged bus bridge, and bridge+crossing.
 export demo := diagram([
-    Edge(first: absolute((40pt, 0pt)), last: absolute((40pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
-    Edge(first: absolute((95pt, 0pt)), last: absolute((95pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
-    Edge(first: absolute((101pt, 0pt)), last: absolute((101pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
-    Edge(first: absolute((140pt, 0pt)), last: absolute((140pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
-    Edge(first: absolute((125pt, 46pt)), last: absolute((155pt, 46pt)), marks: [], thickness: 2pt, stroke: rgb(0.2, 0.65, 0.35)),
-    Edge(first: absolute((0pt, 40pt)), last: absolute((175pt, 40pt)), head: "solid", thickness: 1.2pt, stroke: rgb(0.85, 0.2, 0.15), bridge: true, bridge_radius: 6pt, crossing: true, crossing_width: 5pt),
+    Edge(absolute((40pt, 0pt)), absolute((40pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
+    Edge(absolute((95pt, 0pt)), absolute((95pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
+    Edge(absolute((101pt, 0pt)), absolute((101pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
+    Edge(absolute((140pt, 0pt)), absolute((140pt, 80pt)), marks: [], thickness: 1.2pt, stroke: rgb(0.15, 0.45, 0.8)),
+    Edge(absolute((125pt, 46pt)), absolute((155pt, 46pt)), marks: [], thickness: 2pt, stroke: rgb(0.2, 0.65, 0.35)),
+    Edge(absolute((0pt, 40pt)), absolute((175pt, 40pt)), head: "solid", thickness: 1.2pt, stroke: rgb(0.85, 0.2, 0.15), bridge: true, bridge_radius: 6pt, crossing: true, crossing_width: 5pt),
 ], margin: 8pt)
 
 print("bridge checks passed")

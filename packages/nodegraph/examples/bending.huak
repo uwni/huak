@@ -12,8 +12,8 @@ fn panel(bend:bool) -> picture
         kind := kinds[i]
         origin := (35pt+(i%3)*75pt, 105pt-int(i/3)*75pt)
         guide := curves.arc(origin, 26pt, 0deg, 100deg)
-        items += Edge(first: absolute(point_at(guide, 0)), last: absolute(point_at(guide, len(guide))), curve: guide, stroke: ink, thickness: 1.2pt, marks: [Mark(kind: kind, size: 18pt, bend: bend)])
-        items += Node(body: typ[#huak.kind], position: absolute(origin+(8pt, -16pt)), name: kind, shape: none, snap: false)
+        items += Edge(absolute(point_at(guide, 0)), absolute(point_at(guide, len(guide))), curve: guide, stroke: ink, thickness: 1.2pt, marks: [Mark(kind, size: 18pt, bend: bend)])
+        items += Node(typ[#huak.kind], absolute(origin+(8pt, -16pt)), name: kind, shape: none, snap: false)
     end
     return diagram(items, margin: 12pt)
 end

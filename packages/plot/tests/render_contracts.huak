@@ -2,18 +2,18 @@ import "../plot.huak".*
 import color.rgb
 
 fn probe(kind:string) -> picture
-    fig := Figure(width: 200pt, height: 200pt, margin: 0pt)
+    fig := Figure(200pt, 200pt, margin: 0pt)
     ax := add_axis(fig, Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], ylim: [0, 1]))
     plotting ax do
         if kind == "logarithmic" then
             xscale "log10"
             xlim [1, 100]
-            +Lines(x: [0.1, 1000], y: [0.5, 0.5], color: rgb(1, 0, 0), width: 2pt)
-            +Scatter(x: [10], y: [0.75], marker: marker("square", size: 12pt), color: rgb(0, 0, 1), stroked: false)
+            +Lines([0.1, 1000], [0.5, 0.5], color: rgb(1, 0, 0), width: 2pt)
+            +Scatter([10], [0.75], marker: marker("square", size: 12pt), color: rgb(0, 0, 1), stroked: false)
         elseif kind == "linear" then
             xlim [0, 1]
-            +Lines(x: [-1, 2], y: [0.5, 0.5], color: rgb(1, 0, 0), width: 2pt)
-            +Scatter(x: [0.5], y: [0.75], marker: marker("square", size: 12pt), color: rgb(0, 0, 1), stroked: false)
+            +Lines([-1, 2], [0.5, 0.5], color: rgb(1, 0, 0), width: 2pt)
+            +Scatter([0.5], [0.75], marker: marker("square", size: 12pt), color: rgb(0, 0, 1), stroked: false)
         else
             // Bounds crossing in the middle: only the two side triangles
             // between the lines are filled.

@@ -6,9 +6,9 @@ import assertions.assert
 
 // Explicit UFCS scene construction and idempotent finish.
 f := Scene(spacing: (10pt, 10pt), margin: 5pt)
-a := f.insert(Node(body: typ[A], position: grid(0, 0)))
-b := f.insert(Node(body: typ[B], position: grid(1, 0)))
-e := f.insert(Edge(first: a, last: b))
+a := f.insert(Node(typ[A], grid(0, 0)))
+b := f.insert(Node(typ[B], grid(1, 0)))
+e := f.insert(Edge(a, b))
 p := finish(f)
 assert(f.finished, "finish must mark the scene")
 assert(finish(f) == p, "finish must be idempotent")
@@ -44,12 +44,12 @@ shapes := [
     Cylinder(),
 ]
 for i in 0:len(shapes)-1 do
-    n := Node(body: typ[], position: absolute((0pt, 0pt)), name: "s", shape: shapes[i], width: 30pt, height: 20pt)
+    n := Node(typ[], absolute((0pt, 0pt)), name: "s", shape: shapes[i], width: 30pt, height: 20pt)
     box := bounds(diagram([n]))
     assert(len(box) == 2, "shape must render")
 end
 
 // Hiding keeps layout; mark/extrude data stays local.
-hidden := hide(Node(body: typ[H], position: grid(0, 0), name: "h"))
+hidden := hide(Node(typ[H], grid(0, 0), name: "h"))
 assert(hidden.hidden == true and hidden.floating == false)
 print("api checks passed")

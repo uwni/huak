@@ -26,11 +26,11 @@ assert(panels[0].x.low == panels[1].x.low and panels[0].x.high == panels[1].x.hi
 assert(len(panels[0].xt) == len(panels[1].xt))
 assert(panels[0].y.high < 3)
 for i in 0:len(panels[0].xt)-1 do assert(panels[0].xt[i] == panels[1].xt[i]) end
-cells := heat.prepare(Heatmap(values: [[0, 1], [none, 3]], clim: [0, 3]))
+cells := heat.prepare(Heatmap([[0, 1], [none, 3]], clim: [0, 3]))
 assert(len(cells.x) == 3)
 assert(cells.x[0] == 0 and cells.y[0] == 0 and cells.x[2] == 1 and cells.y[2] == 1)
 assert(heat.normalized(cells, 0) == 0 and heat.normalized(cells, 3) == 1)
-constant_cells := heat.prepare(Heatmap(values: [[1e100]]))
+constant_cells := heat.prepare(Heatmap([[1e100]]))
 assert(math.abs(heat.normalized(constant_cells, 1e100)-0.5) < 1e-12)
 for magnitude in [1e-100, 1e-12, 1e12, 1e100] do
     scale := scales.resolve([magnitude, 2*magnitude], "linear")
@@ -42,15 +42,15 @@ plotting e do +lines x [] y []; +hist []; +scatter x [none] y [none] end
 blank := render empty
 assert(blank.width == 200pt and blank.height == 160pt)
 // A missing upper band sample contributes neither endpoint to auto limits.
-gaps := Figure(width: 240pt, height: 180pt)
+gaps := Figure(240pt, 180pt)
 gap_axis := axis(gaps)
 plotting gap_axis do +band x [0, 1, 2] lower [0, 100, 0] upper [1, none, 1] end
 assert(stage.prepare(gaps)[0].y.high < 2)
 // Exact category-cell edges stay attached to their category after sharing.
-categories := Figure(width: 480pt, height: 240pt)
+categories := Figure(480pt, 240pt)
 c1 := axis(categories, (0, 0)); c2 := axis(categories, (0, 1))
-plotting c1 do +Bar(x: ["A", "B"], y: [1, 2], bar_width: 1) end
-plotting c2 do +Boxplot(categories: ["B", "A"], samples: [[0, 1, 2], [1, 2, 3]], bar_width: 1) end
+plotting c1 do +Bar(["A", "B"], [1, 2], bar_width: 1) end
+plotting c2 do +Boxplot(["B", "A"], [[0, 1, 2], [1, 2, 3]], bar_width: 1) end
 link_x of categories axes [c1, c2]
 category_picture := render categories
 assert(category_picture.width == 480pt)

@@ -141,10 +141,47 @@ pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
     return .{ .name = self.text(name), .params = try params.toOwnedSlice(self.allocator), .result = result, .span = .join(start, if (result) |annotation| annotation.span else closing.span) };
 }
 
+pub fn positionalStructFields(self: *Parser, scanner: ?*HeaderScanner, fields: *std.ArrayList(ast.RecordField)) !usize {
+    if (!try self.accept(.lparen)) return 0;
+    if (self.current.kind == .rparen)
+        return self.fail(self.current.span, "expected at least one positional field inside '()'", .{});
+    var optional = false;
+    while (true) {
+        if (self.current.kind == .semicolon)
+            return self.fail(self.current.span, "named struct fields belong in the struct body, not after ';' in '()'", .{});
+        const field = try self.expect(.identifier, "expected a typed struct field");
+        const field_name = self.text(field);
+        for (fields.items) |earlier| if (std.mem.eql(u8, earlier.name, field_name))
+            return self.fail(field.span, "duplicate struct field '{s}'", .{earlier.name});
+        _ = try self.expect(.colon, "struct fields need an explicit type annotation");
+        const annotation = try parseAnnotation(self);
+        var finish = annotation.span;
+        const default = if (try self.accept(.assign)) value: {
+            optional = true;
+            const value = if (scanner) |headers| try headers.defaultExpression() else try expressions.expression(self, 0);
+            finish = value.span;
+            break :value value;
+        } else null;
+        if (optional and default == null)
+            return self.fail(field.span, "required positional fields cannot follow fields with defaults", .{});
+        try fields.append(self.allocator, .{ .name = field_name, .annotation = annotation, .default = default, .span = .join(field.span, finish) });
+        if (try self.accept(.comma)) {
+            if (self.current.kind == .rparen) break;
+            continue;
+        }
+        if (self.current.kind == .semicolon)
+            return self.fail(self.current.span, "named struct fields belong in the struct body, not after ';' in '()'", .{});
+        break;
+    }
+    _ = try self.expect(.rparen, "expected ')' after positional struct fields");
+    return fields.items.len;
+}
+
 pub fn structure(self: *Parser) !*ast.Stmt {
     const start = (try self.expect(.kw_struct, "expected 'struct'")).span;
     const name = try self.expect(.identifier, "expected struct name");
     var fields: std.ArrayList(ast.RecordField) = .empty;
+    const positional_count = try positionalStructFields(self, null, &fields);
     try self.separators();
     while (self.current.kind != .kw_end) {
         if (self.current.kind == .eof) return self.fail(self.current.span, "expected 'end' for struct", .{});
@@ -160,7 +197,7 @@ pub fn structure(self: *Parser) !*ast.Stmt {
         try self.separators();
     }
     const finish = try self.expect(.kw_end, "expected 'end' for struct");
-    return self.createStmt(.join(start, finish.span), .{ .structure = .{ .name = self.text(name), .fields = try fields.toOwnedSlice(self.allocator) } });
+    return self.createStmt(.join(start, finish.span), .{ .structure = .{ .name = self.text(name), .fields = try fields.toOwnedSlice(self.allocator), .positional_count = positional_count } });
 }
 
 pub fn parseAnnotation(self: *Parser) !ast.Annotation {

@@ -96,7 +96,7 @@ end
 export fn area(x:list, y:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:color? = none, clip:bool = true, xaxis:string? = none, yaxis:string? = none, legend_line:bool = true) -> Band
     lower := []
     for value in y do lower += [baseline] end
-    return Band(x: x, lower: lower, upper: y, label:, color:, filled:, fill:, clip:, xaxis:, yaxis:, legend_line:)
+    return Band(x, lower, y, label:, color:, filled:, fill:, clip:, xaxis:, yaxis:, legend_line:)
 end
 
 // band … where a > b fills only where a is above b. a and b are values on

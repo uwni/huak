@@ -64,7 +64,7 @@ pub fn main(init: std.process.Init) !void {
     }
     for (invalid.cases, 0..) |case, i| {
         const path = try check.fmt("target/acceptance/invalid-{d}.huak", .{i});
-        try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(width:400pt,height:300pt)\n{s}\n", .{case.source}) });
+        try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
     std.debug.print("Plot acceptance passed: 7 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });

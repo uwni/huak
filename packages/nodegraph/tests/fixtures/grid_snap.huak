@@ -5,18 +5,18 @@ import object.bounds
 import assertions.assert
 import "../../nodegraph.huak" as nodegraph
 
-a := nodegraph.Node(body: typ[A], position: nodegraph.grid(0, 0), name: "a", width: 20pt, height: 20pt)
-b := nodegraph.Node(body: typ[B], position: nodegraph.grid(1, 0), name: "b", width: 20pt, height: 20pt)
-link := nodegraph.Edge(first: nodegraph.grid(0, 0), last: nodegraph.grid(1, 0), name: "link")
+a := nodegraph.Node(typ[A], nodegraph.grid(0, 0), name: "a", width: 20pt, height: 20pt)
+b := nodegraph.Node(typ[B], nodegraph.grid(1, 0), name: "b", width: 20pt, height: 20pt)
+link := nodegraph.Edge(nodegraph.grid(0, 0), nodegraph.grid(1, 0), name: "link")
 cells := nodegraph.geometry([a, b, link])
 first := nodegraph.anchor(cells, "a")
 last := nodegraph.anchor(cells, "b")
 box := bounds(nodegraph.route(cells, "link"))
 assert(box[0].x > first.x+9pt and box[1].x < last.x-9pt, "grid endpoints must snap to node outlines")
 
-c := nodegraph.Node(body: typ[C], position: nodegraph.absolute((0pt, 0pt)), name: "c", width: 20pt, height: 20pt)
-d := nodegraph.Node(body: typ[D], position: nodegraph.absolute((100pt, 0pt)), name: "d", width: 20pt, height: 20pt)
-middle := nodegraph.Edge(first: nodegraph.between(c, d, 0), last: d, name: "middle")
+c := nodegraph.Node(typ[C], nodegraph.absolute((0pt, 0pt)), name: "c", width: 20pt, height: 20pt)
+d := nodegraph.Node(typ[D], nodegraph.absolute((100pt, 0pt)), name: "d", width: 20pt, height: 20pt)
+middle := nodegraph.Edge(nodegraph.between(c, d, 0), d, name: "middle")
 span := bounds(nodegraph.route(nodegraph.geometry([c, d, middle]), "middle"))
 assert(span[0].x > 9pt, "between endpoints must snap to node outlines")
 print("grid snap checks passed")

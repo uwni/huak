@@ -103,7 +103,8 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                 if (target.native) |native| {
                     if (native == .function) try appendBuiltinNamed(arena, &items, builtins.signature(native.function), call.argument_names);
                 } else if (recordAt(target)) |record| {
-                    for (record.statement.value.structure.fields) |field| if (!argumentSupplied(call.argument_names, field.name))
+                    const structure = record.statement.value.structure;
+                    for (structure.fields[structure.positional_count..]) |field| if (!argumentSupplied(call.argument_names, field.name))
                         try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }), .insertText = try arena.print("{s}: ", .{field.name}) });
                 } else for (target.unit.script.statements) |statement| if ((statement.value == .function or statement.value == .expand_block) and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
                     const params = if (statement.value == .function) statement.value.function.params else statement.value.expand_block.params;

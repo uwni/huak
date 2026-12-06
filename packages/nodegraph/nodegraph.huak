@@ -47,8 +47,8 @@ export fn bus_edge(first:any, last:any, rule:length, font_size:length, color:col
     mark_scale := 0.5
     solid_mark_size := 10
     return Edge(
-        first:,
-        last:,
+        first,
+        last,
         name:,
         via:,
         corner:,

@@ -62,12 +62,28 @@ test "record completions infer member receivers and offer unsupplied constructor
     try std.testing.expectEqual(@as(usize, 1), arguments.len);
     try std.testing.expectEqualStrings("height", arguments[0].label);
     try std.testing.expectEqualStrings("height: ", arguments[0].insertText.?);
-    // Struct constructors are named-only, so every unsupplied field is offered.
+    // Named-only struct offers every unsupplied field.
     const empty_call = prefix ++ "value:=Widget()";
     const all_fields = try complete(&frontend, arena.allocator(), empty_call, "/tmp/completion.huak", empty_call.len - 1);
     try std.testing.expectEqual(@as(usize, 2), all_fields.len);
     try std.testing.expectEqualStrings("width", all_fields[0].label);
     try std.testing.expectEqualStrings("height", all_fields[1].label);
+    // Positional header fields appear on member completion, hover, and definition,
+    // while constructor completion only offers body (named-only) fields.
+    const pos_src = "struct Box(width:int, height:int = 2)\n    label:string = \"\"\n    pad:int = 0\nend\nb := Box(4, label: \"hi\")\nw := b.width\n";
+    const pos_fixture: Fixture = .{ .source = pos_src };
+    try pos_fixture.expect("label: \"hi\"", "file:///tmp/definition.huak", pos_src, "label:string");
+    try pos_fixture.expect("width\n", "file:///tmp/definition.huak", pos_src, "width:int");
+    const box_hover = (try describe(&frontend, arena.allocator(), pos_src, pos_fixture.name, std.mem.find(u8, pos_src, "Box(4").?)).?;
+    try std.testing.expectEqualStrings("struct Box(width: int, height: int = …)\n    label: string = …\n    pad: int = …\nend", box_hover);
+    const pos_member = pos_src ++ "v := b.";
+    const pos_member_items = try complete(&frontend, arena.allocator(), pos_member, "/tmp/completion.huak", pos_member.len);
+    try std.testing.expectEqual(@as(usize, 4), pos_member_items.len);
+    const pos_call = pos_src ++ "c := Box(4, )";
+    const pos_call_items = try complete(&frontend, arena.allocator(), pos_call, "/tmp/completion.huak", pos_call.len - 1);
+    try std.testing.expectEqual(@as(usize, 2), pos_call_items.len);
+    try std.testing.expectEqualStrings("label", pos_call_items[0].label);
+    try std.testing.expectEqualStrings("pad", pos_call_items[1].label);
 }
 
 test "named function and expand_block services render semicolons filter completions and follow labels" {

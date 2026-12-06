@@ -208,6 +208,18 @@ test "record headers ignore fields and opaque Typst while retaining their contai
     var frontend = try Parser.init(arena.allocator(), input, options, &diagnostic);
     const script = try frontend.parse();
     try std.testing.expectEqualStrings("[end struct Bogus import fake typ.show field]", script.statements[0].value.structure.fields[1].default.?.value.typst.code);
+
+    const pos_input =
+        \\export struct Node(body:int = block; inner := 1; return inner; end, rank:int = 2)
+        \\    tag:int = block; other := 3; return other; end
+        \\end
+        \\outer := 4
+    ;
+    const pos_headers = try scanHeaders(arena.allocator(), pos_input, options, &diagnostic);
+    try std.testing.expectEqual(@as(usize, 1), pos_headers.records.len);
+    try std.testing.expectEqual(@as(usize, 2), pos_headers.records[0].statement.value.structure.positional_count);
+    try std.testing.expectEqual(@as(usize, 1), pos_headers.scopes[0].ordinary_names.len);
+    try std.testing.expectEqualStrings("outer", pos_headers.scopes[0].ordinary_names[0].name);
 }
 
 test "scanner scope ordering supports indexed lookup at every source byte" {

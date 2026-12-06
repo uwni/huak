@@ -23,15 +23,20 @@ test "required and optional named parameters work in any order with punning and 
         \\a := 6
         \\third := pure(a:)
         \\struct Pair; x:int; y:int = 9; end
-        \\mixfix(Pair) pair _ with _ in unary
+        \\struct Box(w:int, h:int = 5); pad:int = 1; tag:list = []; end
+        \\mixfix(Box) box _ by _ in unary
         \\x := 4; y := 8
         \\p := Pair(x:, y:)
-        \\p_mix := pair 2 with 3
+        \\pad := 2
+        \\b1 := Box(3, pad:)
+        \\b2 := Box(2, 7, pad: 4)
+        \\b_mix := box 6 by 1
+        \\b_ufcs := 3.Box(4, pad: 0)
         \\first_val := first[0]
         \\first_len := len(first)
         \\second_val := second[0]
         \\second_len := len(second)
-        \\pair_sum := p.x * 10 + p.y + p_mix.x * 100 + p_mix.y
+        \\pair_sum := p.x * 10 + p.y + b1.w + b1.h + b1.pad + b2.w + b2.h + b2.pad + b_mix.w + b_mix.h + b_mix.pad + b_ufcs.w + b_ufcs.h + len(b1.tag)
     ;
     for ([_]bool{ false, true }) |optimize| {
         var diagnostic: ?Diagnostic = null;
@@ -45,7 +50,7 @@ test "required and optional named parameters work in any order with punning and 
         try std.testing.expectEqual(@as(i64, 39), machine.getGlobal("second_val").?.int);
         try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("second_len").?.int);
         try std.testing.expectEqual(@as(i64, 67), machine.getGlobal("third").?.int);
-        try std.testing.expectEqual(@as(i64, 251), machine.getGlobal("pair_sum").?.int);
+        try std.testing.expectEqual(@as(i64, 86), machine.getGlobal("pair_sum").?.int);
         // First call evaluates explicit args before missing defaults (10 then 20);
         // second call evaluates mark(4) and skips defaults.
         const events = machine.getGlobal("events").?.list.items();
@@ -147,6 +152,12 @@ test "strict positional-only and named-only rules are enforced at compile time a
         .{ .input = "struct Pair; x:int; y:int = 9; end; p := Pair(1, 2)", .message = "too many positional arguments for 'Pair'" },
         .{ .input = "struct Pair; x:int; y:int = 9; end; p := Pair(1, y: 2)", .message = "too many positional arguments for 'Pair'" },
         .{ .input = "struct Pair; x:int; y:int = 9; end; p := 1.Pair(y: 2)", .message = "too many positional arguments for 'Pair'" },
+        .{ .input = "struct Pair; x:int; y:int = 9; end; mixfix(Pair) pair _ with _ in unary", .message = "mixfix struct 'Pair' has required named field 'x'" },
+        .{ .input = "struct Pair; x:int = 1; y:int = 9; end; mixfix(Pair) pair _ with _ in unary", .message = "mixfix struct 'Pair' does not accept 2 arguments" },
+        .{ .input = "struct Box(w:int, h:int = 5); pad:int = 1; end; b := Box(w: 1)", .message = "parameter 'w' of 'Box' is positional-only and cannot be passed by name" },
+        .{ .input = "struct Box(w:int, h:int = 5); pad:int = 1; end; b := Box(1, 2, 3)", .message = "too many positional arguments for 'Box'" },
+        .{ .input = "struct Box(w:int); pad:int; end; mixfix(Box) box _ in unary", .message = "mixfix struct 'Box' has required named field 'pad'" },
+        .{ .input = "struct Box(w:int); pad:int = 1; end; mixfix(Box) box _ by _ in unary", .message = "mixfix struct 'Box' does not accept 2 arguments" },
     };
     for (compile_errors) |case| {
         var diagnostic: ?Diagnostic = null;

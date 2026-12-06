@@ -187,9 +187,9 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
         painted := edge_object(visible)
         return PaintedObject(content: invisible(painted.content), clearance: clearance, layer: edge.layer, off_canvas: edge.floating and edge.hidden)
     end
-    descriptions:list := edge.marks ?? [model.Mark(kind: "head")]
+    descriptions:list := edge.marks ?? [model.Mark("head")]
     if edge.head != none or edge.tail != none then
-        descriptions = [model.Mark(kind: edge.tail ?? "none", position: 0, reverse: true), model.Mark(kind: edge.head ?? "head")]
+        descriptions = [model.Mark(edge.tail ?? "none", position: 0, reverse: true), model.Mark(edge.head ?? "head")]
     end
     ends := marks.ends(descriptions, ink, width, edge.mark_size ?? (7*width))
     strands:list := edge.extrude

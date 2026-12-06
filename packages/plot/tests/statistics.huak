@@ -17,7 +17,7 @@ assert(math.abs(density["values"][0]+3*density["values"][1]-1) < 1e-12)
 assert(stats.histogram([], bins: 2)["included"] == 0)
 assert(stats.histogram([5, 5, 5], bins: 2)["included"] == 3)
 assert(stats.histogram([1e100, 1e100], bins: 2)["included"] == 2)
-collision := stats.prepare([Bar(x: ["c"], y: [2], stack: "a:b"), Bar(x: ["b:c"], y: [3], stack: "a")])
+collision := stats.prepare([Bar(["c"], [2], stack: "a:b"), Bar(["b:c"], [3], stack: "a")])
 assert(collision[1].y[0] == 0)
 fig := figure with width 400pt height 300pt
 a := axis of fig at (0, 0)
@@ -36,7 +36,7 @@ assert(panels[0].layers[1].y1[0] == 6)
 assert(panels[0].layers[1].y1[1] == -8)
 assert(len(panels[0].x.categories) == 3 and len(panels[1].x.categories) == 3)
 assert(scales.coordinate(panels[0].x, "B") == scales.coordinate(panels[1].x, "B"))
-box := stats.prepare([Boxplot(categories: ["A"], samples: [[1, 2, 3, 4, 5, 12]])])
+box := stats.prepare([Boxplot(["A"], [[1, 2, 3, 4, 5, 12]])])
 assert(box[0].y[0] == 2.25 and box[0].y1[0] == 4.75)
 assert(len(box[2].y) == 1 and box[2].y[0] == 12)
 
@@ -48,7 +48,7 @@ fn on_line(q:vec2, a:vec2, b:vec2) -> bool
     return math.abs(((q.x-a.x)*d.y-(q.y-a.y)*d.x)/math.norm(d)) < 1e-6pt
 end
 fn check_where(lows:list, highs:list, above:bool, logarithmic:bool)
-    fig := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+    fig := Figure(200pt, 200pt, margin: 0pt, background: none)
     ax := add_axis(fig, Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [0, 1]))
     plotting ax do
         if logarithmic then

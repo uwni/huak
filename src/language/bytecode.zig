@@ -252,7 +252,32 @@ pub const Task = struct {
 /// A read binds to an earlier producer in this region, or to its entry snapshot.
 pub const TaskRegion = struct { function: u32, start: u32, end: u32, tasks: []const Task };
 pub const RecordField = struct { name: []const u8, kind: Type, span: Span, default_function: ?u32 = null };
-pub const Record = struct { name: []const u8, module: u32 = 0, fields: []const RecordField };
+pub const Record = struct {
+    name: []const u8,
+    module: u32 = 0,
+    fields: []const RecordField,
+    /// Leading fields declared inside `struct Name(...)` are positional-only;
+    /// fields in the struct body (`positional_count..fields.len`) are named-only.
+    positional_count: usize = 0,
+
+    pub fn requiredNamedField(self: Record) ?[]const u8 {
+        for (self.fields[self.positional_count..]) |field| if (field.default_function == null) return field.name;
+        return null;
+    }
+
+    pub fn requiredPositionalCount(self: Record) usize {
+        var count = self.positional_count;
+        while (count != 0 and self.fields[count - 1].default_function != null) count -= 1;
+        return count;
+    }
+
+    /// Whether a positional-only call (such as a mixfix template) with `count`
+    /// positional arguments can construct this struct.
+    pub fn acceptsPositionalCount(self: Record, count: usize) bool {
+        if (self.requiredNamedField() != null) return false;
+        return count >= self.requiredPositionalCount() and count <= self.positional_count;
+    }
+};
 /// slots[source index] identifies its destination parameter. Every destination
 /// must be supplied once, including defaults evaluated by compiler-emitted code.
 pub const ArgumentBinding = struct {

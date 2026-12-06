@@ -13,8 +13,7 @@ export struct Marker
     kind:string = "marker"
 end
 
-export struct Side
-    edge:string = ""
+export struct Side(edge:string = "")
     scale:string? = none
     limits:list? = none
     reverse:bool? = none
@@ -43,9 +42,7 @@ export struct Side
     kind:string = "side"
 end
 
-export struct Lines
-    x:list
-    y:list
+export struct Lines(x:list, y:list)
     label:text? = none
     color:color? = none
     pen:pen? = none
@@ -62,9 +59,7 @@ export struct Lines
     kind:string = "lines"
 end
 
-export struct Scatter
-    x:list
-    y:list
+export struct Scatter(x:list, y:list)
     label:text? = none
     color:color? = none
     filled:bool? = none
@@ -81,9 +76,7 @@ export struct Scatter
     kind:string = "scatter"
 end
 
-export struct Bar
-    x:list
-    y:list
+export struct Bar(x:list, y:list)
     label:text? = none
     color:color? = none
     filled:bool = true
@@ -101,8 +94,7 @@ export struct Bar
     kind:string = "bar"
 end
 
-export struct Hist
-    values:list
+export struct Hist(values:list)
     bins:int = 10
     normalization:string = "count"
     edges:list = []
@@ -118,10 +110,7 @@ export struct Hist
     kind:string = "hist"
 end
 
-export struct Errorbars
-    x:list
-    y:list
-    errors:list
+export struct Errorbars(x:list, y:list, errors:list)
     upper:list? = none
     cap_size:length = 5pt
     orientation:string = "vertical"
@@ -138,10 +127,7 @@ export struct Errorbars
     kind:string = "errorbars"
 end
 
-export struct Band
-    x:list
-    lower:list
-    upper:list
+export struct Band(x:list, lower:list, upper:list)
     where:list? = none
     label:text? = none
     color:color? = none
@@ -154,9 +140,7 @@ export struct Band
     kind:string = "band"
 end
 
-export struct Boxplot
-    categories:list
-    samples:list
+export struct Boxplot(categories:list, samples:list)
     orientation:string = "vertical"
     bar_width:float = 0.8
     label:text? = none
@@ -172,8 +156,7 @@ export struct Boxplot
     kind:string = "boxplot"
 end
 
-export struct Heatmap
-    values:list
+export struct Heatmap(values:list)
     xedges:list = []
     yedges:list = []
     colormap:list? = none
@@ -185,8 +168,7 @@ export struct Heatmap
     kind:string = "heatmap"
 end
 
-export struct HLine
-    value:float
+export struct HLine(value:float)
     label:text? = none
     color:color? = none
     pen:pen? = none
@@ -202,8 +184,7 @@ export struct HLine
     kind:string = "hline"
 end
 
-export struct VLine
-    value:float
+export struct VLine(value:float)
     label:text? = none
     color:color? = none
     pen:pen? = none
@@ -219,9 +200,7 @@ export struct VLine
     kind:string = "vline"
 end
 
-export struct Arrow
-    start:vec2
-    finish:vec2
+export struct Arrow(start:vec2, finish:vec2)
     label:text? = none
     color:color? = none
     pen:pen? = none
@@ -237,10 +216,7 @@ export struct Arrow
     kind:string = "arrow"
 end
 
-export struct Annotate
-    x:any
-    y:any
-    body:text
+export struct Annotate(x:any, y:any, body:text)
     align:string = "center"
     part:string = ""
     clip:bool = true
@@ -249,9 +225,7 @@ export struct Annotate
     kind:string = "annotation"
 end
 
-export struct Graph
-    f:function
-    interval:list
+export struct Graph(f:function, interval:list)
     tolerance:length? = none
     samples:int = 32
     label:text? = none
@@ -266,9 +240,7 @@ export struct Graph
     kind:string = "graph"
 end
 
-export struct Parametric
-    c:function
-    interval:list
+export struct Parametric(c:function, interval:list)
     tolerance:length? = none
     samples:int = 32
     label:text? = none
@@ -419,9 +391,7 @@ export struct Axis
     sides:dict = {}
 end
 
-export struct Figure
-    width:length = 400pt
-    height:length = 280pt
+export struct Figure(width:length = 400pt, height:length = 280pt)
     margin:length = 0pt
     gap:length = 16pt
     background:color? = rgb(1, 1, 1)
@@ -467,7 +437,7 @@ export fn merge_side(base:Side, over:Side) -> Side
     edge := over.edge
     if edge == "" then edge = base.edge end
     return Side(
-        edge: edge,
+        edge,
         scale: over.scale ?? base.scale,
         limits: over.limits ?? base.limits,
         reverse: over.reverse ?? base.reverse,
@@ -498,11 +468,11 @@ end
 
 export fn remap(ax:Axis, name:string, positions:list, labels:list)
     assert(len(positions) == len(labels), "tick positions and labels differ in length")
-    insert(ax, Side(edge: name, ticks: positions, labels: labels))
+    insert(ax, Side(name, ticks: positions, labels: labels))
 end
 
 export fn breaks(ax:Axis, name:string, ranges:list, gap:length = 8pt)
-    insert(ax, Side(edge: name, breaks: ranges, break_gap: gap))
+    insert(ax, Side(name, breaks: ranges, break_gap: gap))
 end
 
 export fn validate_layer(item:any)

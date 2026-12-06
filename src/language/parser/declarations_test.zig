@@ -241,3 +241,46 @@ test "named parameter declarations reject malformed semicolons ordering and dupl
         try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
     }
 }
+
+test "struct positional field headers parse defaults trailing commas and reject malformed headers" {
+    const input =
+        \\export struct Node(body:string, rank:int = 1,)
+        \\    label:string = ""
+        \\    width:length? = none
+        \\end
+        \\struct Point(x:int, y:int) end
+    ;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
+    const script = try parser.parse();
+    const node = script.statements[0].value.structure;
+    try std.testing.expect(node.exported);
+    try std.testing.expectEqual(@as(usize, 2), node.positional_count);
+    try std.testing.expectEqual(@as(usize, 4), node.fields.len);
+    try std.testing.expectEqualStrings("body", node.fields[0].name);
+    try std.testing.expect(node.fields[0].default == null);
+    try std.testing.expectEqualStrings("rank", node.fields[1].name);
+    try std.testing.expect(node.fields[1].default != null);
+    try std.testing.expectEqualStrings("label", node.fields[2].name);
+    const point = script.statements[1].value.structure;
+    try std.testing.expectEqual(@as(usize, 2), point.positional_count);
+    try std.testing.expectEqual(@as(usize, 2), point.fields.len);
+
+    const invalid = [_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "struct Empty() end", .message = "expected at least one positional field" },
+        .{ .input = "struct Semi(a:int; b:int) end", .message = "named struct fields belong in the struct body" },
+        .{ .input = "struct Order(a:int = 1, b:int) end", .message = "required positional fields cannot follow" },
+        .{ .input = "struct Dup(a:int)\n a:int\nend", .message = "duplicate struct field 'a'" },
+        .{ .input = "struct DupHead(a:int, a:int) end", .message = "duplicate struct field 'a'" },
+    };
+    for (invalid) |case| {
+        var err_arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer err_arena.deinit();
+        var err_diag: ?source.Diagnostic = null;
+        var bad = try Parser.init(err_arena.allocator(), case.input, .{}, &err_diag);
+        try std.testing.expectError(error.LanguageError, bad.parse());
+        try std.testing.expect(std.mem.find(u8, err_diag.?.text(), case.message) != null);
+    }
+}

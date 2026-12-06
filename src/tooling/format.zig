@@ -120,7 +120,7 @@ fn markDelimiters(allocator: std.mem.Allocator, tokens: []Token) !void {
         switch (token.kind orelse continue) {
             .lparen => {
                 const header = index >= 2 and tokens[index - 1].kind == .identifier and
-                    (tokens[index - 2].kind == .kw_fn or tokens[index - 2].kind == .kw_expand_block);
+                    (tokens[index - 2].kind == .kw_fn or tokens[index - 2].kind == .kw_expand_block or tokens[index - 2].kind == .kw_struct);
                 const callable = !header and index != 0 and tokens[index - 1].kind == .identifier;
                 try scopes.append(allocator, if (header) .header else if (callable) .call else .other);
             },

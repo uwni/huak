@@ -14,9 +14,9 @@ end
 
 plotting response do
     title typ[Two frequency windows]
-    +Side(edge: "bottom", scale: "log10", limits: [1, 10000], decades: [1], format: "power10", minorticks: true, label: typ[Frequency (Hz)])
+    +Side("bottom", scale: "log10", limits: [1, 10000], decades: [1], format: "power10", minorticks: true, label: typ[Frequency (Hz)])
     breaks "bottom" over [[10, 1000]] gap 16pt
-    +Side(edge: "left", limits: [0, 1], label: typ[Response])
+    +Side("left", limits: [0, 1], label: typ[Response])
     +lines x [1, 5, 9, 2000, 5000, 10000] y [0.1, 0.35, 0.3, 0.8, 0.7, 0.9] marked (marker "circle" sized 4pt)
     +hline 0.5 colored color.rgb(0.65, 0.3, 0.1) dashed [3pt, 2pt]
 end

@@ -26,7 +26,7 @@ assert(len(a.layers) == 2 and len(b.layers) == 1)
 assert(+2+3 == 5)
 block
     import "../plot.huak".{plotting as chart, Lines as curve, Figure as canvas, axis as coordinate}
-    other := canvas(width: 200pt, height: 160pt)
+    other := canvas(200pt, 160pt)
     target := axis of other at (0, 0)
     chart target do +lines x [0, 1] y [2, 3] named typ[Alias] end
     assert(len(target.layers) == 1 and target.layers[0].label != none)

@@ -16,7 +16,7 @@ kinds := ["head", "doublehead", "triplehead", "harpoon", "straight", "solid", "s
 
 // An edge along `guide` with its marks, as the edge renderer draws it.
 fn drawn(guide:path, marks:list, thickness:length) -> object
-    edge := edges.ResolvedEdge(name: "", first: false, last: false, source: nodegraph.Edge(first: false, last: false, marks: marks, stroke: ink, thickness: thickness), curve: guide, source_index: 0)
+    edge := edges.ResolvedEdge(name: "", first: false, last: false, source: nodegraph.Edge(false, false, marks: marks, stroke: ink, thickness: thickness), curve: guide, source_index: 0)
     return render.edge_object(edge).content
 end
 
@@ -30,8 +30,8 @@ guide := curves.arc((40pt, 40pt), 24pt, 0deg, 120deg)
 for kind in kinds do
     for position in 0.0:0.5:1.0 do
         reversed := position == 0
-        bending := ink_of(drawn(guide, [model.Mark(kind: kind, position: position, reverse: reversed, size: 10pt)], 1pt))
-        keeping := ink_of(drawn(guide, [model.Mark(kind: kind, position: position, reverse: reversed, size: 10pt, bend: false)], 1pt))
+        bending := ink_of(drawn(guide, [model.Mark(kind, position: position, reverse: reversed, size: 10pt)], 1pt))
+        keeping := ink_of(drawn(guide, [model.Mark(kind, position: position, reverse: reversed, size: 10pt, bend: false)], 1pt))
         assert(len(region_difference(keeping, bending)) > 0, "curved arrows must differ from rigid placement")
         if position != 0.5 then
             end_point := curves.position(guide, position).point
@@ -43,8 +43,8 @@ end
 fn wedge(line:tips.Line) -> tips.Mark
     return tips.Mark(pieces: [tips.Piece(path: path([(0pt, 0pt), (-8pt, 3pt), (-8pt, -3pt)], true), fill: line.paint)], back: 8pt, bend: false)
 end
-bending_wedge := ink_of(drawn(guide, [model.Mark(kind: "wedge", position: 1, reverse: false, draw: wedge, bend: true)], 1pt))
-keeping_wedge := ink_of(drawn(guide, [model.Mark(kind: "wedge", position: 1, reverse: false, draw: wedge)], 1pt))
+bending_wedge := ink_of(drawn(guide, [model.Mark("wedge", position: 1, reverse: false, draw: wedge, bend: true)], 1pt))
+keeping_wedge := ink_of(drawn(guide, [model.Mark("wedge", position: 1, reverse: false, draw: wedge)], 1pt))
 assert(len(region_difference(keeping_wedge, bending_wedge)) > 0, "a custom mark told to bend must bend")
 
 straight := path((0pt, 0pt), (100pt, 0pt))
@@ -60,7 +60,7 @@ guide = curves.arc((40pt, 40pt), 26pt, 0deg, 100deg)
 for kind in kinds do
     for enabled in 0:1 do
         for position in 0:1 do
-            content := drawn(guide, [model.Mark(kind: kind, position: position, reverse: position == 0, size: 18pt, bend: enabled == 1, stroke: red, fill: red)], 1.2pt)
+            content := drawn(guide, [model.Mark(kind, position: position, reverse: position == 0, size: 18pt, bend: enabled == 1, stroke: red, fill: red)], 1.2pt)
             parts := content.children[0].children
             shaft := ink_of(parts[0])
             regions := []
@@ -78,7 +78,7 @@ end
 
 // Shortening at the tail must not restart the dash pattern further along it.
 guide = path((0pt, 0pt), (100pt, 0pt))
-edge := edges.ResolvedEdge(name: "", first: false, last: false, source: nodegraph.Edge(first: false, last: false, marks: [model.Mark(kind: "solid", position: 0, reverse: true, size: 10pt)], dash: [5pt, 3pt], phase: 2pt), curve: guide, source_index: 0)
+edge := edges.ResolvedEdge(name: "", first: false, last: false, source: nodegraph.Edge(false, false, marks: [model.Mark("solid", position: 0, reverse: true, size: 10pt)], dash: [5pt, 3pt], phase: 2pt), curve: guide, source_index: 0)
 rendered := render.edge_object(edge)
 original := picture()
 object.append(original, draw(guide, pen(rgb(0, 0, 0), 0.6pt, cap: "butt", join: "round", miter_limit: 4, dash: [5pt, 3pt], dash_phase: 2pt)))
@@ -89,8 +89,8 @@ assert(len(region_xor(region_intersection(region(rendered.content), away), regio
 // coordinate expression: rounding it to 30pt hid the failing attachment query.
 origin := (35pt, 105pt-int(3/3)*75pt)
 guide = curves.arc(origin, 26pt, 0deg, 100deg)
-descriptor := model.Mark(kind: "latex", position: 1, reverse: false, size: 18pt, fill: rgb(0, 0.3, 0.8))
-objects := nodegraph.geometry([nodegraph.Edge(first: nodegraph.absolute(point_at(guide, 0)), last: nodegraph.absolute(point_at(guide, len(guide))), curve: guide, thickness: 1.2pt, stroke: rgb(1, 0, 0), marks: [descriptor])])
+descriptor := model.Mark("latex", position: 1, reverse: false, size: 18pt, fill: rgb(0, 0.3, 0.8))
+objects := nodegraph.geometry([nodegraph.Edge(nodegraph.absolute(point_at(guide, 0)), nodegraph.absolute(point_at(guide, len(guide))), curve: guide, thickness: 1.2pt, stroke: rgb(1, 0, 0), marks: [descriptor])])
 resolved := objects.objects[0]
 rendered = render.edge_object(resolved)
 parts := rendered.content.children[0].children

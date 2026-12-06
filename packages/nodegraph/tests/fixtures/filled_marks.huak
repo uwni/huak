@@ -7,9 +7,9 @@ import assertions.assert
 import "../../nodegraph.huak" as nodegraph
 
 solid := nodegraph.Edge(
-    first: nodegraph.absolute((0pt, 0pt)),
-    last: nodegraph.absolute((80pt, 0pt)),
-    marks: [nodegraph.Mark(kind: "solid")],
+    nodegraph.absolute((0pt, 0pt)),
+    nodegraph.absolute((80pt, 0pt)),
+    marks: [nodegraph.Mark("solid")],
     stroke: rgb(0.15, 0.47, 0.66),
     thickness: 0.8pt,
 )

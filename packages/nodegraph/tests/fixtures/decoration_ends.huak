@@ -45,7 +45,7 @@ end
 // plain one draws: the head on the route and the straight shaft into it.
 // The decoration's ink reaches half the 1pt line beyond its centre line.
 fn edge_ink(decoration:string, head:string) -> path
-    resolved := geometry([Edge(first: absolute((0pt, 0pt)), last: absolute((100pt, 0pt)), head: head, thickness: 1pt, mark_size: 9pt, decoration: decoration)]).objects[0]
+    resolved := geometry([Edge(absolute((0pt, 0pt)), absolute((100pt, 0pt)), head: head, thickness: 1pt, mark_size: 9pt, decoration: decoration)]).objects[0]
     return region_union(region(render.edge_object(resolved).content), compound([]))
 end
 window := rectangle((94.5pt, -10pt), 7pt, 20pt)

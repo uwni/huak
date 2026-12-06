@@ -105,12 +105,10 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
         kind.* = field.kind;
         default.* = field.default_function;
     }
-    // Struct constructors take only named arguments (`positional_count = 0`).
-    // Mixfix templates bound to a struct bind their holes to leading fields.
     const count = try compileBoundArguments(self, context, call, skip, 0, .{
         .names = names,
         .kinds = kinds,
-        .positional_count = if (call.mixed) record.fields.len else 0,
+        .positional_count = record.positional_count,
         .default_functions = defaults,
         .minimum = 0,
     }, span);

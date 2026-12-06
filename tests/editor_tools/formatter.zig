@@ -163,6 +163,12 @@ test "formatter preserves scoped mixfix declarations and call labels" {
     const again = try tooling.format.format(&frontend, formatted, "/tmp/mixfix-format.huak", &diagnostic);
     defer t.allocator.free(again);
     try t.expectEqualStrings(formatted, again);
+
+    const struct_input = "export struct Node(body:string,position:any)\nname:string=\"\"\nwidth:length?=none\nend\nn:=Node(\"A\",(0,0),name:\"a\",width:10pt)\n";
+    const struct_expected = "export struct Node(body:string, position:any)\n    name:string = \"\"\n    width:length? = none\nend\nn := Node(\"A\", (0, 0), name: \"a\", width: 10pt)\n";
+    const struct_formatted = try tooling.format.format(&frontend, struct_input, "/tmp/struct-format.huak", &diagnostic);
+    defer t.allocator.free(struct_formatted);
+    try t.expectEqualStrings(struct_expected, struct_formatted);
 }
 
 test "standalone formatter check stdin and invalid-file protection use the actual binary" {

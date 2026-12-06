@@ -26,17 +26,17 @@ fn ink(shape:tips.Mark) -> path
 end
 
 // sharpness and delta shape a head; stroke paints it.
-plain := tip_mark(model.Mark(kind: "head", position: 1, reverse: false, size: 8pt))
-sharp := tip_mark(model.Mark(kind: "head", position: 1, reverse: false, size: 8pt, sharpness: 30deg, delta: 40deg, stroke: rgb(1, 0, 0)))
+plain := tip_mark(model.Mark("head", position: 1, reverse: false, size: 8pt))
+sharp := tip_mark(model.Mark("head", position: 1, reverse: false, size: 8pt, sharpness: 30deg, delta: 40deg, stroke: rgb(1, 0, 0)))
 assert(len(region_difference(ink(sharp), ink(plain))) > 0, "sharpness and delta must shape a head")
 painted:color := sharp.pieces[0].stroke
 assert(painted.r == 1 and painted.g == 0, "stroke must paint a mark")
 print("mark properties checks passed")
 
 // A cross is two symmetric diagonals; a slash is one stroke rising at 60deg.
-cross := bounds(ink(tip_mark(model.Mark(kind: "cross", position: 1, reverse: false, size: 20pt))))
+cross := bounds(ink(tip_mark(model.Mark("cross", position: 1, reverse: false, size: 20pt))))
 assert(abs((cross[1].x-cross[0].x)-(cross[1].y-cross[0].y)) < 0.001pt, "cross mark must be symmetric")
-slash := ink(tip_mark(model.Mark(kind: "slash", position: 1, reverse: false, size: 20pt)))
+slash := ink(tip_mark(model.Mark("slash", position: 1, reverse: false, size: 20pt)))
 assert(len(bounds(region_intersection(slash, circle((5pt, 8.66pt), 0.2pt)))) == 2, "slash must rise to the right")
 assert(len(bounds(region_intersection(slash, circle((-5pt, 8.66pt), 0.2pt)))) == 0, "slash must not mirror into a cross")
 print("cross and slash checks passed")
@@ -56,19 +56,19 @@ end
 
 start := absolute((0pt, 0pt))
 stop := absolute((100pt, 0pt))
-for e in [Edge(first: start, last: stop, marks: [Mark(kind: "hook")], mark_size: 8pt), Edge(first: start, last: stop, head: "hook", mark_size: 8pt)] do
+for e in [Edge(start, stop, marks: [Mark("hook")], mark_size: 8pt), Edge(start, stop, head: "hook", mark_size: 8pt)] do
     hooked := edge_ink(e)
     box := bounds(hooked)
     assert(abs(box[1].x-100pt) < 0.01pt and box[0].x > -0.01pt, "nothing passes either end")
     assert(inked_near(hooked, (99.8pt, 4pt)) and len(region_intersection(hooked, rectangle((80pt, -10pt), 30pt, 9pt))) == 0, "a tip hook's apex meets the end, curling left")
     assert(len(subpaths(hooked)) == 1, "the edge runs on into its hook")
 end
-tail := edge_ink(Edge(first: start, last: stop, marks: arrows("hook->"), mark_size: 8pt))
+tail := edge_ink(Edge(start, stop, marks: arrows("hook->"), mark_size: 8pt))
 assert(bounds(tail)[0].x > -0.01pt, "nothing passes the start")
 assert(inked_near(tail, (0.2pt, 4pt)) and len(region_intersection(tail, rectangle((-10pt, -10pt), 20pt, 9pt))) == 0, "a tail hook's apex meets the start, curling left as in ↪")
 assert(len(subpaths(tail)) == 1, "the edge runs on into its tail hook")
-optioned := edge_ink(Edge(first: start, last: stop, tail: "hook", head: "none", mark_size: 8pt))
+optioned := edge_ink(Edge(start, stop, tail: "hook", head: "none", mark_size: 8pt))
 assert(inked_near(optioned, (0.2pt, 4pt)) and len(region_intersection(optioned, rectangle((-10pt, -10pt), 20pt, 9pt))) == 0, "a hook set through the tail option curls as in hook->")
-pair := edge_ink(Edge(first: start, last: stop, marks: [Mark(kind: "hooks")], mark_size: 8pt))
+pair := edge_ink(Edge(start, stop, marks: [Mark("hooks")], mark_size: 8pt))
 assert(inked_near(pair, (99.8pt, 4pt)) and inked_near(pair, (99.8pt, -4pt)), "hooks curl both ways")
 print("hook checks passed")

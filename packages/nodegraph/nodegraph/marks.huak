@@ -16,21 +16,21 @@ slash_angle := 60deg
 
 export fn arrows(spec:string) -> list
     if spec == "-" or spec == " " then return [] end
-    if spec == "->" then return [model.Mark(kind: "head")] end
-    if spec == "<-" then return [model.Mark(kind: "head", position: 0, reverse: true)] end
-    if spec == "<->" then return [model.Mark(kind: "head", position: 0, reverse: true), model.Mark(kind: "head")] end
-    if spec == "->>" then return [model.Mark(kind: "doublehead")] end
-    if spec == "<<-" then return [model.Mark(kind: "doublehead", position: 0, reverse: true)] end
-    if spec == "->>>" then return [model.Mark(kind: "triplehead")] end
-    if spec == "-|>" then return [model.Mark(kind: "solid")] end
-    if spec == "<|-" then return [model.Mark(kind: "solid", position: 0, reverse: true)] end
-    if spec == "<|-|>" then return [model.Mark(kind: "solid", position: 0, reverse: true), model.Mark(kind: "solid")] end
-    if spec == "-/-|>" then return [model.Mark(kind: "slash", position: 0.5, scale: slash_size_ratio), model.Mark(kind: "solid")]
+    if spec == "->" then return [model.Mark("head")] end
+    if spec == "<-" then return [model.Mark("head", position: 0, reverse: true)] end
+    if spec == "<->" then return [model.Mark("head", position: 0, reverse: true), model.Mark("head")] end
+    if spec == "->>" then return [model.Mark("doublehead")] end
+    if spec == "<<-" then return [model.Mark("doublehead", position: 0, reverse: true)] end
+    if spec == "->>>" then return [model.Mark("triplehead")] end
+    if spec == "-|>" then return [model.Mark("solid")] end
+    if spec == "<|-" then return [model.Mark("solid", position: 0, reverse: true)] end
+    if spec == "<|-|>" then return [model.Mark("solid", position: 0, reverse: true), model.Mark("solid")] end
+    if spec == "-/-|>" then return [model.Mark("slash", position: 0.5, scale: slash_size_ratio), model.Mark("solid")]
     end
-    if spec == "|->" then return [model.Mark(kind: "bar", position: 0), model.Mark(kind: "head")] end
+    if spec == "|->" then return [model.Mark("bar", position: 0), model.Mark("head")] end
     // A reversed tail hook curls back outside the edge, as in ↪.
-    if spec == "hook->" then return [model.Mark(kind: "hook", position: 0, reverse: true), model.Mark(kind: "head")] end
-    if spec == ">->" then return [model.Mark(kind: "head", position: 0), model.Mark(kind: "head")] end
+    if spec == "hook->" then return [model.Mark("hook", position: 0, reverse: true), model.Mark("head")] end
+    if spec == ">->" then return [model.Mark("head", position: 0), model.Mark("head")] end
     panic("unsupported arrow shorthand; use explicit mark descriptors: " + spec)
     return []
 end

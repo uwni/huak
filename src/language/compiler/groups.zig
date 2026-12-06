@@ -70,8 +70,10 @@ pub fn collectPrecedence(self: *Compiler) !void {
             },
             .record => |index| {
                 const declared = self.build.records.items[index];
-                if (arity > declared.fields.len) return self.fail(statement.span, "struct '{s}' does not accept {d} arguments", .{ name, arity });
-                for (declared.fields[arity..]) |field| if (field.default_function == null) return self.fail(statement.span, "struct '{s}' requires field '{s}'", .{ name, field.name });
+                if (declared.requiredNamedField()) |missing|
+                    return self.fail(statement.span, "mixfix struct '{s}' has required named field '{s}'", .{ name, missing });
+                if (!declared.acceptsPositionalCount(arity))
+                    return self.fail(statement.span, "mixfix struct '{s}' does not accept {d} arguments", .{ name, arity });
             },
             else => return self.fail(statement.span, "mixfix binding requires a callable function '{s}'", .{name}),
         }

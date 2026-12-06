@@ -71,9 +71,7 @@ export fn validate_ports(ports:Ports)
     assert((ports.padding ?? 0pt) >= 0pt, "node port padding must be nonnegative")
 end
 
-export struct Node
-    body:text
-    position:any
+export struct Node(body:text, position:any)
     name:string = ""
     shape:any = shapes.Rect()
     width:length? = none
@@ -98,9 +96,7 @@ export struct Node
     kind:string = "node"
 end
 
-export struct Enclosure
-    members:list
-    body:text
+export struct Enclosure(members:list, body:text)
     name:string = ""
     shape:any = shapes.Rect()
     width:length? = none
@@ -125,9 +121,7 @@ export struct Enclosure
     kind:string = "enclose"
 end
 
-export struct Edge
-    first:any
-    last:any
+export struct Edge(first:any, last:any)
     name:string = ""
     via:list = []
     curve:path? = none
@@ -178,8 +172,7 @@ end
 
 // A mark of a kind named here, or a custom mark of the arrows package given
 // as `draw`, which `kind` then only names.
-export struct Mark
-    kind:string
+export struct Mark(kind:string)
     position:float = 1
     reverse:bool = false
     size:length? = none
