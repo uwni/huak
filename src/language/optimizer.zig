@@ -117,7 +117,7 @@ fn refersToConstant(op: bc.Op) bool {
 }
 
 /// Finalize all linked functions together: intern immutable scalar/string
-/// values and remove unused constants. Arrays and native handles retain their
+/// values and remove unused constants. Lists and native handles retain their
 /// identities; floating keys preserve their exact bits, including signed zero.
 pub fn compactConstants(allocator: Allocator, functions: []bc.Function, constants: *std.ArrayList(Value)) Error!void {
     var temporary: std.heap.ArenaAllocator = .init(allocator);

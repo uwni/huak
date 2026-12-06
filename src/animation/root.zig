@@ -32,6 +32,15 @@ pub const Property = union(enum) {
     stroke_width: []const ScalarKey,
     path: []const PathKey,
     motion: Motion,
+
+    /// Whether a property animates a single path's paint or geometry directly
+    /// (and therefore cannot target a resolved physical-nib stroke).
+    pub fn targetsPath(tag: std.meta.Tag(Property)) bool {
+        return switch (tag) {
+            .fill, .stroke, .stroke_width, .path => true,
+            .translate, .rotate, .scale, .opacity, .motion => false,
+        };
+    }
 };
 pub const Track = struct {
     target: u64,
@@ -148,24 +157,7 @@ fn scalars(keys: []const ScalarKey) Error!void {
     for (keys) |key| if (!std.math.isFinite(key.value)) return error.NonFinite;
 }
 pub fn validatePath(segments: []const Path.Segment) Error!void {
-    if (segments.len == 0 or segments[0] != .move) return error.InvalidPath;
-    var active = false;
-    for (segments) |segment| switch (segment) {
-        .move => |point| {
-            if (!point.isFinite()) return error.NonFinite;
-            active = true;
-        },
-        .line => |point| {
-            if (!active or !point.isFinite()) return error.InvalidPath;
-        },
-        .cubic => |curve| {
-            if (!active or !curve.c1.isFinite() or !curve.c2.isFinite() or !curve.end.isFinite()) return error.InvalidPath;
-        },
-        .close => {
-            if (!active) return error.InvalidPath;
-            active = false;
-        },
-    };
+    return Path.validateSegments(segments, false);
 }
 pub fn sameTopology(a: []const Path.Segment, b: []const Path.Segment) bool {
     if (a.len != b.len) return false;

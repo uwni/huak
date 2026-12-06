@@ -140,10 +140,6 @@ pub const Type = union(enum) {
         };
     }
 
-    pub fn isRecord(self: Type) bool {
-        return self == .nominal;
-    }
-
     pub fn recordIndex(self: Type) ?u32 {
         return switch (self) {
             .nominal => |index| index,
@@ -273,6 +269,20 @@ pub const Type = union(enum) {
         };
     }
 
+    pub fn isTypstPassable(self: Type) bool {
+        return switch (self) {
+            .builtin => |b| b.isTypstPassable(),
+            .nominal, .optional => false,
+        };
+    }
+
+    pub fn isCliParameter(self: Type) bool {
+        return switch (self) {
+            .builtin => |b| b.isCliParameter(),
+            .nominal, .optional => false,
+        };
+    }
+
     pub fn scalarDimension(self: Type) ?units.Dimension {
         return switch (self) {
             .builtin => |b| b.scalarDimension(),
@@ -285,8 +295,7 @@ test "algebraic types separate builtins, nominal structs, and single-layer optio
     const first = Type.record(0);
     const second = Type.record(1);
     const opt_first = first.optionalOf().?;
-    try std.testing.expect(first.isRecord());
-    try std.testing.expect(!opt_first.isRecord());
+    try std.testing.expectEqual(@as(?u32, 0), first.recordIndex());
     try std.testing.expectEqual(@as(?u32, 1), second.recordIndex());
     try std.testing.expect(Type.int.recordIndex() == null);
     try std.testing.expect(opt_first.recordIndex() == null);

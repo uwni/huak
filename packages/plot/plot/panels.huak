@@ -44,6 +44,18 @@ export fn palette(fig:Figure) -> list
     return colors
 end
 
+export fn errorbar_upper(item:Layer) -> list
+    lower:list := item.data["errors"]
+    upper:list := get(item.options, "upper", lower)
+    assert(len(upper) == len(item.x), "upper errors length differs from data")
+    for i in 0:len(item.x)-1 do
+        if item.x[i] != false and item.y[i] != false and lower[i] != false and upper[i] != false then
+            assert(lower[i] >= 0 and upper[i] >= 0, "error magnitudes must be nonnegative")
+        end
+    end
+    return upper
+end
+
 fn collect(layers:list, axis:string) -> list
     result := []
     for item in layers do
@@ -57,6 +69,20 @@ fn collect(layers:list, axis:string) -> list
             if axis == "y" then result += item.y end
         elseif item.kind == "vline" then
             if axis == "x" then result += item.x end
+        elseif item.kind == "errorbars" then
+            upper := errorbar_upper(item)
+            horizontal := get(item.options, "orientation", "vertical") == "horizontal"
+            for i in 0:len(item.x)-1 do
+                present := item.x[i] != false and item.y[i] != false
+                if present then
+                    if axis == "x" then result += [item.x[i]] else result += [item.y[i]] end
+                    lower:any := item.data["errors"][i]
+                    if lower != false and upper[i] != false then
+                        if axis == "x" and horizontal then result += [item.x[i]-lower, item.x[i]+upper[i]] end
+                        if axis == "y" and not horizontal then result += [item.y[i]-lower, item.y[i]+upper[i]] end
+                    end
+                end
+            end
         else
             for i in 0:len(item.x)-1 do
                 present := item.x[i] != false and item.y[i] != false
@@ -68,16 +94,6 @@ fn collect(layers:list, axis:string) -> list
                     elseif item.kind == "band" then
                         upper:any := item.data["upper"][i]
                         if axis == "y" and upper != false then result += [upper] end
-                    elseif item.kind == "errorbars" then
-                        lower:any := item.data["errors"][i]
-                        upper:list := get(item.options, "upper", item.data["errors"])
-                        assert(len(upper) == len(item.x), "upper errors length differs from data")
-                        if lower != false and upper[i] != false then
-                            assert(lower >= 0 and upper[i] >= 0, "error magnitudes must be nonnegative")
-                            horizontal := get(item.options, "orientation", "vertical") == "horizontal"
-                            if axis == "x" and horizontal then result += [item.x[i]-lower, item.x[i]+upper[i]] end
-                            if axis == "y" and not horizontal then result += [item.y[i]-lower, item.y[i]+upper[i]] end
-                        end
                     end
                 end
             end

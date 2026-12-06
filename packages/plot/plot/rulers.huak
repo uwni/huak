@@ -153,16 +153,14 @@ end
 export fn spine(dst:picture, r:Ruler, start:vec2, ink:pen)
     tangent := (1, 0); normal := (0, 1)
     if not horizontal(r.side) then tangent = (0, 1); normal = (1, 0) end
-    ends := get(r.options, "arrow", "none")
-    size := get(r.options, "arrow_size", 6pt)
-    head := get(r.options, "arrow_head", false)
+    arrow := arrows.arrow_style(r.options)
     pieces := r.partition.pieces
     for i in 0:len(pieces)-1 do
         piece := pieces[i]
         low := start+tangent*piece.start; high := start+tangent*piece.stop
         points := [low, high]
         if r.scale.reversed then points = [high, low] end
-        arrows.stroke(dst, points, ink, arrows.visible_ends(ends, i == 0, i == len(pieces)-1), size, head)
+        arrows.stroke(dst, points, ink, arrows.visible_ends(arrow.ends, i == 0, i == len(pieces)-1), arrow.size, arrow.head)
     end
     // Center one fixed-size slash on each retained spine endpoint.
     slash := tangent*2pt+normal*4pt

@@ -25,7 +25,38 @@ pub const Segment = union(enum) {
 };
 
 pub const PathError = error{ InvalidPath, NonFinite, DisconnectedPath, InvalidParameter };
+/// Shared work limit for native path/region/pen/transform segment expansion.
+pub const max_segments: usize = 65536;
 pub const CurvePosition = struct { curve: Cubic, t: f64 };
+
+pub fn validateSegments(segments: []const Segment, closed: bool) error{ InvalidPath, NonFinite }!void {
+    var open = false;
+    var drawable = false;
+    for (segments) |segment| switch (segment) {
+        .move => |p| {
+            if (!p.isFinite()) return error.NonFinite;
+            if (closed and open) return error.InvalidPath;
+            open = true;
+        },
+        .line => |p| {
+            if (!open) return error.InvalidPath;
+            if (!p.isFinite()) return error.NonFinite;
+            drawable = true;
+        },
+        .cubic => |c| {
+            if (!open) return error.InvalidPath;
+            if (!c.c1.isFinite() or !c.c2.isFinite() or !c.end.isFinite()) return error.NonFinite;
+            drawable = true;
+        },
+        .close => {
+            if (!open) return error.InvalidPath;
+            open = false;
+        },
+    };
+    // A move-only path is valid editable source geometry. Clip regions still
+    // require a drawable, closed contour; empty drawing commands stay invalid.
+    if (segments.len == 0 or (closed and (!drawable or open))) return error.InvalidPath;
+}
 const CurveSelection = struct { position: CurvePosition, is_cubic: bool };
 
 const Path = @This();

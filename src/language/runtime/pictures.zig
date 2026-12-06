@@ -4,6 +4,7 @@ const g = @import("../../drawing/geometry.zig");
 const Path = @import("../../drawing/path/Path.zig");
 const DisplayList = @import("../../drawing/DisplayList.zig");
 const Scene = @import("../../drawing/Scene.zig");
+const anim = @import("../../animation/root.zig");
 const regions = @import("../../drawing/region/root.zig");
 const transparency = @import("../../drawing/transparency.zig");
 const types = @import("../types.zig");
@@ -63,10 +64,7 @@ fn checkStrokeAncestors(instance: Instance) !void {
         var tracks = owner.animation_state.iterator();
         while (tracks.next()) |track| {
             if (track.target != @as(u64, node.index) + 1) continue;
-            switch (track.property) {
-                .path, .stroke_width, .stroke, .fill => return error.UnsupportedResolvedStrokeAnimation,
-                else => {},
-            }
+            if (anim.Property.targetsPath(std.meta.activeTag(track.property))) return error.UnsupportedResolvedStrokeAnimation;
         }
     }
 }
@@ -173,7 +171,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const settings = try target.owner.scene.settings(target.index);
             const w = try lengthPoints(arg.width);
             const h = try lengthPoints(arg.height);
-            try validateCanvas(w, h);
+            try Scene.validateCanvas(.{ .x = w, .y = h });
             settings.size = .{ .x = w, .y = h };
             return .unit;
         },
@@ -221,7 +219,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         .picture => {
             if ((arg.width == null) != (arg.height == null)) return error.InvalidCanvas;
             const size: ?g.Point = if (arg.width) |width| .{ .x = try lengthPoints(width), .y = try lengthPoints(arg.height.?) } else null;
-            if (size) |value| try validateCanvas(value.x, value.y);
+            if (size) |value| try Scene.validateCanvas(value);
             const rasterize = if (arg.mesh_rasterize) |value| try boolean(value) else true;
             const dpi = if (arg.mesh_dpi) |value| try numeric(value) else Scene.SvgMesh.default_dpi;
             (Scene.SvgMesh{ .raster = dpi }).validate() catch |err| {
@@ -242,8 +240,4 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         },
         else => comptime unreachable,
     }
-}
-
-fn validateCanvas(w: f64, h: f64) !void {
-    if (w <= 0 or h <= 0 or !std.math.isFinite(w) or !std.math.isFinite(h)) return error.InvalidCanvas;
 }

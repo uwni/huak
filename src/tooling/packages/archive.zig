@@ -2,6 +2,7 @@
 //! `std.tar.extract`, verifying manifest `.name`, entry file, symlink bounds,
 //! and unpacked SHA-256 before atomic publication into `<cache>/packages/<hash>/`.
 const std = @import("std");
+const packages = @import("../../language/ModuleGraph.zig").packages;
 const Manifest = @import("../source_loader/Manifest.zig");
 const source = @import("../../language/source.zig");
 const hash_util = @import("hash.zig");
@@ -24,7 +25,7 @@ pub fn unpackAndCache(io: std.Io, allocator: std.mem.Allocator, tar_gz: []const 
     if (spec.subpath) |sub| if (!urls.validSubpath(sub)) return error.InvalidSubpath;
     if (tar_gz.len < 10) return fail(allocator, detail, error.InvalidArchive, "archive is too short to be a valid .tar.gz", .{});
 
-    const packages_root = try std.Io.Dir.path.join(allocator, &.{ spec.cache_dir, "packages" });
+    const packages_root = try paths.packagesDir(allocator, spec.cache_dir);
     defer allocator.free(packages_root);
     const tmp_root = try std.Io.Dir.path.join(allocator, &.{ spec.cache_dir, "tmp" });
     defer allocator.free(tmp_root);
@@ -33,7 +34,7 @@ pub fn unpackAndCache(io: std.Io, allocator: std.mem.Allocator, tar_gz: []const 
 
     const final_path = try paths.packageDir(allocator, spec.cache_dir, spec.expected_hash);
     defer allocator.free(final_path);
-    if (dirExists(io, final_path)) return;
+    if (try paths.isCached(io, allocator, spec.cache_dir, spec.expected_hash)) return;
 
     var rand: [12]u8 = undefined;
     io.random(&rand);
@@ -83,7 +84,14 @@ pub fn unpackAndCache(io: std.Io, allocator: std.mem.Allocator, tar_gz: []const 
     const src_path = if (pkg_rel.len == 0) try allocator.dupe(u8, raw_path) else try std.Io.Dir.path.join(allocator, &.{ raw_path, pkg_rel });
     defer allocator.free(src_path);
     std.Io.Dir.cwd().rename(src_path, std.Io.Dir.cwd(), final_path, io) catch |err| switch (err) {
-        error.DirNotEmpty => if (!dirExists(io, final_path)) return err,
+        error.DirNotEmpty => {
+            if (try paths.isCached(io, allocator, spec.cache_dir, spec.expected_hash)) return;
+            try std.Io.Dir.cwd().deleteTree(io, final_path);
+            std.Io.Dir.cwd().rename(src_path, std.Io.Dir.cwd(), final_path, io) catch |retry_err| switch (retry_err) {
+                error.DirNotEmpty => if (!try paths.isCached(io, allocator, spec.cache_dir, spec.expected_hash)) return retry_err,
+                else => return retry_err,
+            };
+        },
         else => return err,
     };
 }
@@ -138,16 +146,10 @@ fn verifyPackage(io: std.Io, allocator: std.mem.Allocator, pkg_dir: std.Io.Dir, 
         error.InvalidManifest => return fail(allocator, detail, err, "invalid {s} in archive: {s}", .{ Manifest.file_name, if (failure) |*d| d.text() else "invalid manifest" }),
         else => return err,
     };
-    if (!std.mem.eql(u8, manifest.fields.name orelse "", expected_name))
+    if (!manifest.matchesName(expected_name))
         return fail(allocator, detail, error.PackageNameMismatch, "archive holds package '{s}', expected '{s}'", .{ manifest.fields.name orelse "(unnamed)", expected_name });
-    const entry_name = try a.print("{s}.huak", .{expected_name});
+    const entry_name = try packages.entryFile(a, expected_name);
     if (!paths.accessOk(io, pkg_dir, entry_name)) return fail(allocator, detail, error.FileNotFound, "archive has no entry file '{s}'", .{entry_name});
-}
-
-fn dirExists(io: std.Io, path: []const u8) bool {
-    var d = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
-    d.close(io);
-    return true;
 }
 
 fn fail(allocator: std.mem.Allocator, detail: *?[]const u8, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {

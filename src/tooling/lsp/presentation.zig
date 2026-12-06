@@ -53,7 +53,7 @@ pub fn formatting(self: *Session, frontend: *const Frontend, params: Json, id: J
     const options = field(params, "options") orelse return error.InvalidParams;
     const tab_size = integer(field(options, "tabSize")) orelse return error.InvalidParams;
     const spaces = field(options, "insertSpaces") orelse return error.InvalidParams;
-    if (spaces != .bool or tab_size < 1 or tab_size > 16) return error.InvalidParams;
+    if (spaces != .bool or tab_size < formatter.Options.min_tab_size or tab_size > formatter.Options.max_tab_size) return error.InvalidParams;
     var diagnostic: ?compiler.Diagnostic = null;
     const formatted = formatter.formatWithOptions(frontend, document.text, document.path, &diagnostic, .{ .tab_size = @intCast(tab_size), .insert_spaces = spaces.bool }) catch |err| {
         if (err != error.OutOfMemory and diagnostic != null) {

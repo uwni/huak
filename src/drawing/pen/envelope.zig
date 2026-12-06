@@ -22,7 +22,7 @@ pub const Options = struct {
     /// Geometric tolerance for explicit ellipse nib approximation and dashes.
     /// Polygon envelopes retain the original centerline curves.
     tolerance: f64 = g.curve_tolerance,
-    max_segments: usize = 65536,
+    max_segments: usize = Path.max_segments,
     max_vertices: usize = 1048576,
     max_depth: usize = 24,
     cap: styles.Cap = .round,

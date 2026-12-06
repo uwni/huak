@@ -9,6 +9,7 @@ const std = @import("std");
 const Workers = @import("workers");
 const g = @import("../../drawing/geometry.zig");
 const Path = @import("../../drawing/path/Path.zig");
+const Scene = @import("../../drawing/Scene.zig");
 const style = @import("../../drawing/style.zig");
 const Gradient = style.Gradient;
 const clip_mask = @import("raster/clip.zig");
@@ -45,7 +46,7 @@ pub const Mesh = union(enum) {
 };
 
 pub const Options = struct {
-    dpi: f64 = 300,
+    dpi: f64 = Scene.SvgMesh.default_dpi,
     /// Net affine transform from mesh local coordinates to page points.
     placement: g.Transform = .{},
     evenodd: bool = false,
@@ -288,10 +289,7 @@ pub fn rasterize(
 
 fn isOpaqueMesh(mesh: Mesh) bool {
     return switch (mesh) {
-        .color_patches => |cp| blk: {
-            for (cp.colors) |quad| for (quad) |col| if (col.a != 1) break :blk false;
-            break :blk true;
-        },
+        .color_patches => |cp| cp.isOpaque(),
         .patches => |p| p.stops.isOpaque(),
         .conic => |co| co.stops.isOpaque(),
     };

@@ -78,14 +78,6 @@ pub const Paint = union(enum) {
         return self.palette()[0];
     }
 
-    /// The color it paints everywhere, if it is one color.
-    pub fn solid(self: Paint) ?Color {
-        return switch (self) {
-            .color => |color| color,
-            .gradient => null,
-        };
-    }
-
     pub fn hash(self: *const Paint, seed: u64) u64 {
         return switch (self.*) {
             .color => |*color| std.hash.Wyhash.hash(seed, bits(color)),
@@ -318,16 +310,6 @@ pub const Gradient = union(enum) {
         };
     }
 
-    pub fn hasInk(self: Gradient) bool {
-        for (self.palette()) |color| if (color.a > 0) return true;
-        return false;
-    }
-
-    /// Whether every color it paints is opaque.
-    pub fn isOpaque(self: Gradient) bool {
-        return allOpaque(self.palette());
-    }
-
     /// Whether it is a mesh of patches or wedges, which paints only them,
     /// not all of what it fills or strokes, and which outputs draw only as a
     /// fill: a stroke painted with a mesh is drawn as its footprint.
@@ -377,7 +359,7 @@ pub const Gradient = union(enum) {
     }
 };
 
-fn allOpaque(colors: []const Color) bool {
+pub fn allOpaque(colors: []const Color) bool {
     for (colors) |color| if (color.a != 1) return false;
     return true;
 }

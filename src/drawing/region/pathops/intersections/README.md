@@ -289,7 +289,7 @@ Injectivity rules out additional parameter pairs, including self-crossings.
 
 For a nonzero difference, near queries use the general intersection path to
 retain near-endpoint observations. Exact queries solve the scalar Bézier
-polynomial with `Quad.horizontalIntersect` or `Cubic.horizontalIntersect`.
+polynomial with `Cubic.horizontalIntersect`.
 Every control difference must be finite, with a zero TwoDiff low component,
 and must round-trip through power-of-two normalization. Nonmatching controls,
 a nonmonotone shared coordinate, or failed arithmetic checks defer to the

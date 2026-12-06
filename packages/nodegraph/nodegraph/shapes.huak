@@ -33,6 +33,29 @@ fn oriented(points:list, dir:string) -> list
     return result
 end
 
+export fn cylinder_rim(size:vec2, options:dict = {}) -> length
+    w := size.x/2
+    h := size.y/2
+    tilt:angle := opt.get(options, "tilt", 0deg)
+    r := min(h/4, w/4)
+    if tilt != 0deg then r = min(h/2, max(0.1pt, abs(w*sin(tilt)))) end
+    return r
+end
+
+export fn compass_direction(side:string, kind:string = "node") -> vec2
+    if side == "center" then return (0, 0) end
+    if side == "east" then return (1, 0) end
+    if side == "west" then return (-1, 0) end
+    if side == "north" then return (0, 1) end
+    if side == "south" then return (0, -1) end
+    if side == "north_east" or side == "north-east" or side == "ne" then return (1, 1) end
+    if side == "north_west" or side == "north-west" or side == "nw" then return (-1, 1) end
+    if side == "south_east" or side == "south-east" or side == "se" then return (1, -1) end
+    if side == "south_west" or side == "south-west" or side == "sw" then return (-1, -1) end
+    panic("unknown "+kind+" anchor: "+side)
+    return (0, 0)
+end
+
 export fn shape_outline(kind:string, center:vec2, size:vec2, radius:length = 0pt, options:dict = {}) -> path
     assert(size.x > 0pt and size.y > 0pt, "shape dimensions must be positive")
     w := size.x/2
@@ -101,9 +124,7 @@ export fn shape_outline(kind:string, center:vec2, size:vec2, radius:length = 0pt
         d := truncate*min(w, h)
         points = [(-w+d, -h), (w-d, -h), (w, -h+d), (w, h-d), (w-d, h), (-w+d, h), (-w, h-d), (-w, -h+d)]
     elseif kind == "cylinder" then
-        tilt:angle := opt.get(options, "tilt", 0deg)
-        r := min(h/4, w/4)
-        if tilt != 0deg then r = min(h/2, max(0.1pt, abs(w*sin(tilt)))) end
+        r := cylinder_rim(size, options)
         body := rectangle(center+(-w, -h+r), 2*w, 2*(h-r))
         top := ellipse_shape(center+(0pt, h-r), (2*w, 2*r))
         bottom := ellipse_shape(center+(0pt, -h+r), (2*w, 2*r))

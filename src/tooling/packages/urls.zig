@@ -75,7 +75,7 @@ pub fn filePathFromUrl(allocator: std.mem.Allocator, raw_url: []const u8) ![]u8 
     if (parsed.scheme != .file) return error.InvalidUrl;
     const decoded = try parsed.uri.path.toRawMaybeAlloc(allocator);
     defer if (parsed.uri.path == .percent_encoded and std.mem.findScalar(u8, parsed.uri.path.percent_encoded, '%') != null) allocator.free(decoded);
-    if (decoded.len == 0 or decoded[0] != '/' or std.mem.findScalar(u8, decoded, 0) != null) return error.InvalidUrl;
+    if (!std.Io.Dir.path.isAbsolute(decoded) or std.mem.findScalar(u8, decoded, 0) != null) return error.InvalidUrl;
     return allocator.dupe(u8, decoded);
 }
 
@@ -111,12 +111,37 @@ fn parseChecked(raw: []const u8, allow_query: bool) error{ InvalidUrl, InsecureU
     }
     if (std.ascii.eqlIgnoreCase(uri.scheme, "file")) {
         if (uri.query != null or uri.fragment != null) return error.InvalidUrl;
-        if (uri.host) |h| if (!h.isEmpty() and !std.ascii.eqlIgnoreCase(componentText(h), "localhost")) return error.InvalidUrl;
+        if (uri.host) |h| if (!h.isEmpty() and !isLocalhostComponent(h)) return error.InvalidUrl;
         const p = componentText(uri.path);
         if (p.len == 0 or p[0] != '/') return error.InvalidUrl;
         return .{ .scheme = .file, .uri = uri };
     }
     return error.InvalidUrl;
+}
+
+fn isLocalhostComponent(c: std.Uri.Component) bool {
+    var buf: [16]u8 = undefined;
+    const raw = switch (c) {
+        .raw => |s| s,
+        .percent_encoded => |s| blk: {
+            var len: usize = 0;
+            var i: usize = 0;
+            while (i < s.len) {
+                if (len == buf.len) return false;
+                if (s[i] == '%') {
+                    if (i + 2 >= s.len) return false;
+                    buf[len] = std.fmt.parseInt(u8, s[i + 1 .. i + 3], 16) catch return false;
+                    i += 3;
+                } else {
+                    buf[len] = s[i];
+                    i += 1;
+                }
+                len += 1;
+            }
+            break :blk buf[0..len];
+        },
+    };
+    return std.ascii.eqlIgnoreCase(raw, "localhost");
 }
 
 fn componentText(c: std.Uri.Component) []const u8 {

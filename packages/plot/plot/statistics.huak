@@ -3,7 +3,7 @@ import math.{min, max, floor, ceil}
 import collections.get
 import assertions.assert
 import "model.huak".{Layer, validate, LAYER_OPTIONS}
-import "scales.huak".{index}
+import "scales.huak".{index, degenerate_pad}
 import "heatmap.huak" as heat
 import "curves.huak" as curves
 
@@ -57,7 +57,7 @@ export fn histogram(values:list; bins:any = 10, normalization:string = "count", 
         count:int := bins
         assert(count > 0 and count <= 100000, "histogram bin count must be in 1..100000")
         if low == high then
-            pad := max(0.5, math.abs(low)*0.05)
+            pad := degenerate_pad(low)
             low = low-pad; high = high+pad
         end
         for i in 0:count do

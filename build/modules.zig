@@ -30,6 +30,7 @@ const EngineModules = struct {
     binding: Import,
     native: Import,
     huak: Import,
+    build_options: Import,
     workers: Import,
     standard_library: Import,
     csv: Import,
@@ -133,7 +134,8 @@ pub fn engineModules(
     });
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", @import("../build.zig.zon").version);
-    engine.module.addOptions("build_options", build_options);
+    const build_options_import: Import = .{ .name = "build_options", .module = build_options.createModule() };
+    engine.module.addImport(build_options_import.name, build_options_import.module);
     const projection: Translator = .init(b.dependency("translate_c", .{}), .{
         .c_source_file = b.path("src/drawing/space/projection.h"),
         .target = target,
@@ -144,6 +146,7 @@ pub fn engineModules(
         .binding = binding,
         .native = native,
         .huak = engine,
+        .build_options = build_options_import,
         .workers = workers,
         .standard_library = standard_library,
         .csv = csv,
@@ -184,7 +187,7 @@ pub fn addModules(b: *std.Build, config: Configuration) Modules {
         .target = config.target,
         .optimize = config.optimize,
         .link_libc = true,
-        .imports = &.{ engine.standard_library, engine.csv },
+        .imports = &.{ engine.standard_library, engine.csv, engine.build_options },
     });
 
     const defaults = b.addOptions();

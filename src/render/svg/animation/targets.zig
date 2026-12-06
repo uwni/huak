@@ -16,7 +16,12 @@ const animated_attributes = [_]struct { property: std.meta.Tag(a.Property), name
 
 pub const paint_properties = blk: {
     var properties: Properties = .empty;
-    for (animated_attributes) |rule| properties.insert(rule.property);
+    for (std.enums.values(std.meta.Tag(a.Property))) |tag| {
+        if (a.Property.targetsPath(tag)) properties.insert(tag);
+    }
+    var mapped: Properties = .empty;
+    for (animated_attributes) |rule| mapped.insert(rule.property);
+    if (!properties.eql(mapped)) @compileError("animated_attributes must match animation.Property.targetsPath");
     break :blk properties;
 };
 
@@ -222,7 +227,7 @@ fn drawable(name: []const u8) bool {
 }
 
 pub fn isPaint(property: std.meta.Tag(a.Property)) bool {
-    return paint_properties.contains(property);
+    return a.Property.targetsPath(property);
 }
 
 fn animatedAttribute(location: *const Location, attribute: []const u8) bool {

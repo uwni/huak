@@ -1,7 +1,8 @@
 //! SVG has no mesh shading. A mesh triangle whose three vertex colors lie on
 //! one line in RGBA space changes color along a single direction, so one
 //! two-stop linear gradient reproduces its Gouraud interpolation exactly.
-//! Other triangles have no such gradient and need PDF output.
+//! Other triangles have no such gradient in this fallback mode (default SVG
+//! export rasterizes meshes via `raster.zig`; otherwise PDF output is needed).
 //!
 //! The triangles of a mesh share edges and agree in color along them.
 //! Antialiasing each triangle on its own would let the background show
@@ -18,7 +19,7 @@ pub const label = "huak-mesh";
 /// The style rule of a document with mesh groups (`styles.zig` adds it).
 pub const rule = "[data-typst-label=\"" ++ label ++ "\"] path{shape-rendering:crispEdges}";
 
-/// Vertex colors off a common line by more than this need PDF.
+/// Vertex colors off a common line by more than this cannot use a linear triangle gradient.
 const collinear_tolerance = 1e-9;
 
 pub const Linear = struct {

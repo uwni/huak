@@ -73,9 +73,6 @@ pub const Real = struct {
     pub fn mulInto(a: *const Real, b: *const Real, out: *Real) void {
         out.value = a.value * b.value;
     }
-    pub fn scale(a: Real, k: f64) Real {
-        return .{ .value = a.value * k };
-    }
     pub fn scaleInto(a: *const Real, k: f64, out: *Real) void {
         out.value = a.value * k;
     }

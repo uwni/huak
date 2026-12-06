@@ -298,7 +298,7 @@ pub fn fmtType(records: []const Record, kind: Type) TypeFormatter {
     return .{ .records = records, .kind = kind };
 }
 pub const Output = struct {
-    /// The name of the output `export default` makes, which a host chooses
+    /// The name of the output `default` makes, which a host chooses
     /// where it names none.
     pub const default_name = "default";
 

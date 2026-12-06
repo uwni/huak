@@ -286,9 +286,7 @@ test "separation remains conservative across scales special values and degrees" 
         try std.testing.expect(!disjoint(translated, invalid));
     }
     const line: Curve = .{ .line = .{ .points = base.cubic.points[0..2].* } };
-    const quad: Curve = .{ .quad = .{ .points = base.cubic.points[0..3].* } };
     try std.testing.expect(!disjoint(base, line));
-    try std.testing.expect(!disjoint(quad, translated));
 }
 
 test "uniqueness certificate supports independent directions scales and mixed degrees" {
@@ -310,10 +308,8 @@ test "uniqueness certificate supports independent directions scales and mixed de
         try std.testing.expect(if (swapped == 0) atMostOne(a, b) else atMostOne(b, a));
     };
     const line: Curve = .{ .line = .{ .points = .{ .{ .x = 0, .y = 0 }, .{ .x = 3, .y = 3 } } } };
-    const quad: Curve = .{ .quad = .{ .points = .{ .{ .x = 0, .y = 3 }, .{ .x = 1.5, .y = 2 }, .{ .x = 3, .y = 0 } } } };
-    try std.testing.expect(atMostOne(line, quad));
-    try std.testing.expect(atMostOne(quad.reverse(), line));
-    try std.testing.expect(atMostOne(first, quad));
+    try std.testing.expect(atMostOne(line, second));
+    try std.testing.expect(atMostOne(second.reverse(), line));
 }
 
 test "uniqueness certificate rejects double intersections tangencies and unresolved bounds" {

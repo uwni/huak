@@ -13,6 +13,9 @@ on:
       - 'apps/formatter/**'
       - 'apps/language_server/**'
       - 'libtypst/include/**'
+      - 'libtypst/README.md'
+      - '.githooks/**'
+      - 'tests/repo_hygiene.zig'
       - 'tests/space_projection.cpp'
       - 'tests/space_contour_function.cpp'
       - 'tests/space_regions.cpp'
@@ -51,7 +54,7 @@ jobs:
             zig-occt-8.0.2-${{ matrix.runner }}-${{ runner.arch }}-
       - name: Build and test desktop tools and the OCCT projection library
         run: |
-          zig build tools space-backend test-backend test-cli-options test-space-cpp \
+          zig build tools space-backend lint test-hygiene test-backend test-cli-options test-space-cpp \
             -Doptimize=ReleaseSafe -Dcpu=baseline
           zig-out/bin/huak --help
       # Saved right after the build, so a later failing step does not discard it.

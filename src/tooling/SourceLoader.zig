@@ -10,6 +10,7 @@ const Manifest = @import("source_loader/Manifest.zig");
 
 const SourceLoader = @This();
 pub const PackagePaths = pkg_paths.PackagePaths;
+pub const manifest_file_name = Manifest.file_name;
 
 /// Physical path of an editor buffer or stdin input, resolving the nearest
 /// existing parent when the file has not been saved yet.
@@ -155,14 +156,14 @@ pub fn package(context: *anyopaque, allocator: std.mem.Allocator, importer: []co
         owner.report(failure, resolved_dir.at, "no {s} in '{s}'", .{ Manifest.file_name, resolved_dir.shown });
         return error.PackageManifestNotFound;
     };
-    if (!std.mem.eql(u8, target.fields.name orelse "", name)) {
+    if (!target.matchesName(name)) {
         if (target.fields.name) |other|
             owner.report(failure, resolved_dir.at, "'{s}' holds package '{s}', not '{s}'", .{ resolved_dir.shown, other, name })
         else
             owner.report(failure, resolved_dir.at, "the {s} in '{s}' has no .name; expected '{s}'", .{ Manifest.file_name, resolved_dir.shown, name });
         return error.PackageNameMismatch;
     }
-    const entry = try scratch.print("{s}.huak", .{name});
+    const entry = try packages.entryFile(scratch, name);
     return resolve(context, allocator, importer, try std.Io.Dir.path.join(scratch, &.{ resolved_dir.directory, entry })) catch |err| {
         if (err == error.FileNotFound) owner.report(failure, resolved_dir.at, "no {s} in '{s}'", .{ entry, resolved_dir.shown }) else if (err != error.OutOfMemory)
             owner.report(failure, resolved_dir.at, "cannot read {s} in '{s}': {s}", .{ entry, resolved_dir.shown, @errorName(err) });
@@ -202,7 +203,7 @@ fn resolvePackageDir(self: *SourceLoader, scratch: std.mem.Allocator, owner: *co
         return error.PackageNotCached;
     };
     const expected_dir = try pkg_paths.packageDir(scratch, cache_dir, digest);
-    if (self.observer) |observer| try observer.observe(try std.Io.Dir.path.join(scratch, &.{ expected_dir, Manifest.file_name }));
+    if (self.observer) |observer| try observer.observe(try pkg_paths.packageManifest(scratch, cache_dir, digest));
     const directory = std.Io.Dir.cwd().realPathFileAlloc(self.io, expected_dir, scratch) catch |err| switch (err) {
         error.OutOfMemory => return err,
         error.FileNotFound, error.NotDir => {
@@ -236,9 +237,9 @@ fn manifestAllocator(self: *SourceLoader) std.mem.Allocator {
 }
 
 fn nearestManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
-    var current: ?[]const u8 = directory;
-    while (current) |probed| : (current = std.Io.Dir.path.dirname(probed)) {
-        if (try self.probeManifest(scratch, directory, try std.Io.Dir.path.join(scratch, &.{ probed, Manifest.file_name }), failure)) |m| return m;
+    var walk = pkg_paths.ancestorManifests(directory);
+    while (try walk.next(scratch)) |candidate| {
+        if (try self.probeManifest(scratch, directory, candidate, failure)) |m| return m;
     }
     if (self.package_paths.global_manifest) |global_path| {
         return self.probeManifest(scratch, directory, try canonicalPath(self.io, scratch, global_path), failure);

@@ -140,14 +140,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         .parameter => |parameter| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
             const binding = self.environment.globals.get(parameter.name).?;
-            const cli_ok = switch (binding.kind) {
-                .builtin => |b| switch (b) {
-                    .int, .number, .boolean, .string, .length, .angle => true,
-                    else => false,
-                },
-                .nominal, .optional => false,
-            };
-            if (!cli_ok) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
+            if (!binding.kind.isCliParameter()) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
             const default = if (parameter.default) |expression| try evaluation.constantValue(self, expression, null) else null;
             if (default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
             if (self.environment.module_index != 0 and default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});

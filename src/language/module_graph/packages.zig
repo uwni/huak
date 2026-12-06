@@ -36,6 +36,11 @@ pub fn validName(text: []const u8) bool {
     return true;
 }
 
+/// Entry source filename of a package (`<name>.huak`).
+pub fn entryFile(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
+    return allocator.print("{s}.huak", .{name});
+}
+
 test "package paths name one namespace and one package" {
     const arrows = parse("@uwni/arrows").?;
     try std.testing.expectEqualStrings("uwni", arrows.namespace);

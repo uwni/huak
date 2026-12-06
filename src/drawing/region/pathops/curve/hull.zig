@@ -5,7 +5,6 @@ const std = @import("std");
 const n = @import("../numeric.zig");
 const Point = @import("../point.zig").Point;
 const curves = @import("../curve.zig");
-const Quad = @import("Quad.zig");
 
 pub fn convexHull(self: *const curves.Cubic, order: *[4]usize) usize {
     var y_min: usize = 0;
@@ -153,19 +152,15 @@ fn otherTwo(one: usize, two: usize) usize {
 
 test "upstream curve hull methods retain strict separation" {
     const cubic: curves.Cubic = .{ .points = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 3 }, .{ .x = 2, .y = -2 }, .{ .x = 4, .y = 0 } } };
-    const quad: Quad = .{ .points = .{ .{ .x = 0, .y = 2 }, .{ .x = 2, .y = -1 }, .{ .x = 4, .y = 2 } } };
-    const far: Quad = .{ .points = .{ .{ .x = 10, .y = 2 }, .{ .x = 12, .y = -1 }, .{ .x = 14, .y = 2 } } };
+    const far: curves.Cubic = .{ .points = .{ .{ .x = 10, .y = 2 }, .{ .x = 11, .y = -1 }, .{ .x = 13, .y = -1 }, .{ .x = 14, .y = 2 } } };
     var linear = false;
-    try std.testing.expect(!(curves.Curve{ .cubic = cubic }).hullIntersects(&.{ .quad = far }, &linear));
-    try std.testing.expect(!(curves.Curve{ .quad = far }).hullIntersects(&.{ .cubic = cubic }, &linear));
-    try std.testing.expect((curves.Curve{ .quad = quad }).hullIntersects(&.{ .cubic = cubic }, &linear));
-    try std.testing.expect(quad.hullIntersects(quad, &linear));
+    try std.testing.expect(!(curves.Curve{ .cubic = cubic }).hullIntersects(&.{ .cubic = far }, &linear));
+    try std.testing.expect(!(curves.Curve{ .cubic = far }).hullIntersects(&.{ .cubic = cubic }, &linear));
     try std.testing.expect(cubic.hullIntersects(cubic, &linear));
     try std.testing.expect(!(curves.Curve{ .cubic = cubic }).collapsed());
     try std.testing.expectEqual(@as(usize, 4), (curves.Curve{ .cubic = cubic }).pointCount());
     try std.testing.expect((curves.Curve{ .cubic = cubic }).point(3).eql(cubic.points[3]));
     _ = cubic.controlsInside();
-    _ = quad.controlsInside();
 }
 
 test "hull Y projection preserves original rotation bits and degeneracy" {

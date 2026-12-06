@@ -57,7 +57,7 @@ pub const Objects = struct {
 
     /// Wide enough for any usize; unused digits remain spaces.
     const length_width = 20;
-    pub const Stream = struct { length_at: usize, data_at: usize, length: usize = 0 };
+    pub const Stream = struct { length_at: usize, data_at: usize };
 
     pub fn begin(self: *Objects) std.Io.Writer.Error!void {
         self.offsets[self.count] = self.pdf.written().len;
@@ -101,8 +101,8 @@ pub const Objects = struct {
 
     pub fn endStream(self: *Objects, stream: *Stream) std.Io.Writer.Error!void {
         const written = self.pdf.written();
-        stream.length = written.len - stream.data_at;
-        _ = std.mem.print(written[stream.length_at..][0..length_width], "{d}", .{stream.length}) catch unreachable;
+        const length = written.len - stream.data_at;
+        _ = std.mem.print(written[stream.length_at..][0..length_width], "{d}", .{length}) catch unreachable;
         try self.pdf.writer.writeAll("\nendstream\nendobj\n\n");
     }
 

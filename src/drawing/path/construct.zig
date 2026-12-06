@@ -9,7 +9,7 @@ const hobby = @import("hobby.zig");
 pub const Join = enum { straight, smooth };
 pub const Options = struct {
     closed: bool = false,
-    max_segments: usize = 65536,
+    max_segments: usize = Path.max_segments,
 };
 pub const Error = hobby.Error || Path.PathError || error{ InvalidJoinCount, GeometryWorkLimit };
 

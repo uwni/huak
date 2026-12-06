@@ -80,6 +80,10 @@ pub const SvgMesh = union(enum) {
     }
 };
 
+pub fn validateCanvas(size: g.Point) error{InvalidCanvas}!void {
+    if (!size.isFinite() or size.x <= 0 or size.y <= 0) return error.InvalidCanvas;
+}
+
 /// Export properties belong to each composite, independently of storage ownership.
 pub const Settings = struct {
     size: ?g.Point = null,

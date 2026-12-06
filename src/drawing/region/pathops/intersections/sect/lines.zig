@@ -151,22 +151,16 @@ test "TSect failed ray recovery retains genuine cubic interior events" {
         var b: curves.Cubic = .{ .points = .{ .{ .x = 0, .y = 1 }, .{ .x = 1, .y = -1 }, .{ .x = 2, .y = -1 }, .{ .x = 3, .y = 1 } } };
         for (&a.points) |*point| point.* = .{ .x = std.math.ldexp(point.x, exponent), .y = std.math.ldexp(point.y, exponent) };
         for (&b.points) |*point| point.* = .{ .x = std.math.ldexp(point.x, exponent), .y = std.math.ldexp(point.y, exponent) };
-        // B is the degree elevation of this quadratic, scaled exactly.
-        var q: curves.Quad = .{ .points = .{ .{ .x = 0, .y = 1 }, .{ .x = 1.5, .y = -2 }, .{ .x = 3, .y = 1 } } };
-        for (&q.points) |*point| point.* = .{ .x = std.math.ldexp(point.x, exponent), .y = std.math.ldexp(point.y, exponent) };
         const source_a: Curve = .{ .cubic = a };
         const source_b: Curve = .{ .cubic = b };
-        const lowered_b: Curve = .{ .quad = q };
-        for ([_]Curve{ source_b, lowered_b }) |second| {
-            var result: Intersections = .{};
-            try std.testing.expectEqual(@as(usize, 2), try sect.intersect(std.testing.allocator, source_a, second, &result));
-            try std.testing.expectApproxEqAbs(@as(f64, 0.0917517095361369), result.parameters[0][0], 1e-12);
-            try std.testing.expectApproxEqAbs(@as(f64, 0.9082482904639391), result.parameters[0][1], 1e-12);
-            for (0..result.used) |index| {
-                try std.testing.expectApproxEqAbs(result.parameters[0][index], result.parameters[1][index], 1e-12);
-                try std.testing.expect(source_a.ptAtT(result.parameters[0][index]).distance(second.ptAtT(result.parameters[1][index])) < 1e-12);
-                try std.testing.expect(!result.isCoincident(index));
-            }
+        var result: Intersections = .{};
+        try std.testing.expectEqual(@as(usize, 2), try sect.intersect(std.testing.allocator, source_a, source_b, &result));
+        try std.testing.expectApproxEqAbs(@as(f64, 0.0917517095361369), result.parameters[0][0], 1e-12);
+        try std.testing.expectApproxEqAbs(@as(f64, 0.9082482904639391), result.parameters[0][1], 1e-12);
+        for (0..result.used) |index| {
+            try std.testing.expectApproxEqAbs(result.parameters[0][index], result.parameters[1][index], 1e-12);
+            try std.testing.expect(source_a.ptAtT(result.parameters[0][index]).distance(source_b.ptAtT(result.parameters[1][index])) < 1e-12);
+            try std.testing.expect(!result.isCoincident(index));
         }
     }
 }

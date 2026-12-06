@@ -4,6 +4,7 @@ const ast = @import("../../language/ast.zig");
 const ungroup = ast.ungroup;
 const ModuleGraph = @import("../../language/ModuleGraph.zig");
 const Lexer = @import("../../language/Lexer.zig");
+const parser_typst = @import("../../language/parser/typst.zig");
 const Frontend = @import("../Frontend.zig");
 const locations = @import("../position.zig");
 const definition = @import("../definition.zig");
@@ -26,7 +27,7 @@ pub fn tokenAt(frontend: *const Frontend, input: []const u8, byte_offset: usize,
         // Typst blocks name nothing in Huak; their `huak.name` reads are
         // found from the parsed uses. `typ.show` and a `typ.module`
         // annotation have no block.
-        if (token.kind == .kw_typ and typstBlockFollows(&scanner)) {
+        if (token.kind == .kw_typ and parser_typst.typstBlockFollows(&scanner)) {
             if (blocks) |ranges| {
                 if (ranges.len == 0) return null;
                 scanner.pos = ranges[0].end;
@@ -43,19 +44,6 @@ pub fn tokenAt(frontend: *const Frontend, input: []const u8, byte_offset: usize,
             if (byte_offset < scanner.pos) return null;
         }
     }
-}
-
-/// Whether a Typst block follows `typ`, directly or after `.module`; the
-/// scanner is left just before the block.
-fn typstBlockFollows(scanner: *Lexer) bool {
-    if (scanner.startsBlock('[')) return true;
-    if (!scanner.startsMember("module")) return false;
-    var ahead = scanner.*;
-    _ = ahead.next() catch return false;
-    _ = ahead.next() catch return false;
-    if (!ahead.startsBlock('[')) return false;
-    scanner.* = ahead;
-    return true;
 }
 
 /// The `huak.name` read in Typst code at the offset, if any.

@@ -54,6 +54,8 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         .{ .source = "build/rust.zig", .name = "test-rust-targets", .imports = &.{}, .native = false },
         .{ .source = "cli/options.zig", .name = "test-cli-options", .imports = &.{modules.clap}, .native = false },
         .{ .source = "bench/regions_compare.zig", .name = "test-region-benchmark", .imports = &.{modules.clap}, .native = false },
+        .{ .source = "bench/pen_compare/metapost.zig", .name = "test-metapost-benchmark", .imports = &.{modules.drawing}, .native = false },
+        .{ .source = "stdlib/catalog.zig", .name = "test-stdlib-catalog", .imports = &.{}, .native = false },
         .{ .source = "tests/region/regressions.zig", .name = "test-region", .imports = &.{fixtures.regions}, .native = false },
         .{ .source = "tests/region.zig", .name = "test-region-operations", .imports = &.{modules.drawing}, .native = false },
         .{ .source = "src/drawing/root.zig", .name = "test-geometry", .imports = &.{modules.workers}, .native = false, .group = region_tests },
@@ -95,6 +97,9 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
     const hygiene = module(b, config.target, config.optimize, "tests/repo_hygiene.zig", &.{});
     hygiene.addAnonymousImport("space_projection_h", .{ .root_source_file = b.path("src/drawing/space/projection.h") });
     hygiene.addAnonymousImport("space_readme", .{ .root_source_file = b.path("src/drawing/space/README.md") });
+    hygiene.addAnonymousImport("libtypst_h", .{ .root_source_file = b.path("libtypst/include/libtypst.h") });
+    hygiene.addAnonymousImport("libtypst_readme", .{ .root_source_file = b.path("libtypst/README.md") });
+    hygiene.addAnonymousImport("pre_commit_hook", .{ .root_source_file = b.path(".githooks/pre-commit") });
     const hygiene_tests = b.addRunArtifact(b.addTest(.{ .use_llvm = config.use_llvm, .root_module = hygiene }));
     hygiene_tests.has_side_effects = true;
     all_tests.dependOn(&hygiene_tests.step);

@@ -15,6 +15,10 @@ export fn index(values:list, value:any) -> int
     return -1
 end
 
+export fn degenerate_pad(value:float) -> float
+    return max(abs(value)*0.05, 0.5)
+end
+
 export fn resolve(values:list, kind:string, limits:any = false, reversed:bool = false) -> Scale
     assert(kind == "linear" or kind == "log10" or kind == "category", "unknown axis scale: "+kind)
     cats := []
@@ -39,7 +43,7 @@ export fn resolve(values:list, kind:string, limits:any = false, reversed:bool = 
     if kind == "category" then low = -0.5; high = max(0.5, float(len(cats))-0.5)
     elseif found then
         pad := (high-low)*0.05
-        if pad == 0 then pad = max(abs(low)*0.05, 0.5) end
+        if pad == 0 then pad = degenerate_pad(low) end
         low = low-pad
         high = high+pad
     end

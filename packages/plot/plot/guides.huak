@@ -12,7 +12,7 @@ import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
 import "panels.huak".{Panel, palette}
-import "layers.huak".{segment}
+import "layers.huak".{segment, series_color, default_line_width, series_pen, series_marker}
 
 export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
     opts := panel.source.options
@@ -76,15 +76,16 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
     for j in 0:len(panel.legends)-1 do
         i:int := panel.legends[j]
         item := panel.layers[i]
-        ink := get(item.options, "color", colors[get(item.options, "series_index", i)%len(colors)])
+        ink := series_color(item, i, colors)
         at := p+(4pt+(j%columns)*(size.x-8pt)/columns, size.y-4pt-(int(j/columns)+0.5)*height)
-        stroke := get(item.options, "pen", pen(ink, get(item.options, "width", get(fig.options, "line_width", 1.2pt)), dash: get(item.options, "dash", [])))
+        stroke := series_pen(item, ink, default_line_width(fig))
         // legend_line=false keeps only the marker and label of an entry.
         if get(item.options, "legend_line", true) then
             if item.kind == "arrow" or item.kind == "lines" or item.kind == "graph" or item.kind == "parametric" or item.kind == "hline" or item.kind == "vline" then
-                ends := "none"
-                if item.kind == "arrow" then ends = "end" end
-                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, get(item.options, "arrow", ends), get(item.options, "arrow_size", 6pt), get(item.options, "arrow_head", false))
+                default_ends := "none"
+                if item.kind == "arrow" then default_ends = "end" end
+                arrow := arrows.arrow_style(item.options, default_ends)
+                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, arrow.ends, arrow.size, arrow.head)
             elseif item.kind == "errorbars" then
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
                 if get(item.options, "orientation", "vertical") == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
@@ -96,9 +97,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
                 if get(item.options, "pen", false) != false then append(dst, draw(shape, stroke)) end
             end
         end
-        symbol:any := get(item.options, "marker", false)
-        if item.kind == "scatter" and symbol == false then symbol = markers.marker() end
-        if symbol != false then symbol = markers.inherited(symbol, item.options) end
+        symbol := series_marker(item)
         if symbol != false then markers.paint(dst, symbol, markers.prepare(symbol, ink), at+(12pt, 0pt), ink) end
         labels.place(dst, item.options["label"], at+(28pt, 0pt), (0, 0.5))
     end

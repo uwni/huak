@@ -61,7 +61,7 @@ pub fn submit(allocator: std.mem.Allocator, library: *typst.Library, picture: *c
 pub fn submitPicture(allocator: std.mem.Allocator, library: *typst.Library, picture: *const DisplayList, size: ?g.Point, options: SubmitOptions) !typst.Document {
     library.clearError();
     try options.svg_mesh.validate();
-    if (size) |p| if (!p.isFinite() or p.x <= 0 or p.y <= 0) return error.InvalidCanvas;
+    if (size) |p| try DrawingScene.validateCanvas(p);
     if (options.object_ids) |ids| {
         if (ids.len != picture.commands.items.len) return error.InvalidObjectIds;
         var seen: std.AutoHashMap(u64, void) = .init(allocator);
@@ -101,7 +101,7 @@ fn document(allocator: std.mem.Allocator, library: *typst.Library, picture: *con
         defer strokes.workspace.deinit();
         const box = (try picture.measuredBounds(FrameBounds{ .frames = builder.labels }, &strokes)) orelse return error.InvalidCanvas;
         const page = box.max.sub(box.min);
-        if (!page.isFinite() or page.x <= 0 or page.y <= 0) return error.InvalidCanvas;
+        try DrawingScene.validateCanvas(page);
         builder.size = .{ .x = page.x, .y = page.y };
         origin = box.min;
         break :fitted strokes.items.items;

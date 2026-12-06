@@ -117,8 +117,7 @@ caller's text settings, such as
 directly.
 
 Edges and their marks are drawn by the [arrows](../arrows/README.md) package,
-referenced by the relative path `../../arrows/arrows.huak` until packages can
-name each other. Fletcher's mark names map onto arrows' marks where it has the
+declared in `huak.zon` and imported as `"@uwni/arrows"`. Fletcher's mark names map onto arrows' marks where it has the
 shape: `solid` is its triangle, `circle` and `dot` its disk, `parenthesis` its
 barb, `cross` and the slashes its rays, and `stealth`, `straight`, `square`,
 `diamond`, `bar`, `bracket` and `hooks` are its own. The other Fletcher shapes,

@@ -5,14 +5,19 @@ const Lexer = @import("../language/Lexer.zig");
 const source = @import("../language/source.zig");
 const Frontend = @import("Frontend.zig");
 const Token = struct { span: source.Span, kind: ?Lexer.Kind, value_colon: bool = false, param_semicolon: bool = false };
-pub const Options = struct { tab_size: usize = 4, insert_spaces: bool = true };
+pub const Options = struct {
+    pub const min_tab_size: usize = 1;
+    pub const max_tab_size: usize = 16;
+    tab_size: usize = 4,
+    insert_spaces: bool = true,
+};
 
 pub fn format(frontend: *const Frontend, input: []const u8, path: []const u8, diagnostic: *?source.Diagnostic) ![]u8 {
     return formatWithOptions(frontend, input, path, diagnostic, .{});
 }
 
 pub fn formatWithOptions(frontend: *const Frontend, input: []const u8, path: []const u8, diagnostic: *?source.Diagnostic, options: Options) ![]u8 {
-    if (options.tab_size == 0 or options.tab_size > 16) return error.InvalidIndentation;
+    if (options.tab_size < Options.min_tab_size or options.tab_size > Options.max_tab_size) return error.InvalidIndentation;
     var arena = std.heap.ArenaAllocator.init(frontend.allocator);
     defer arena.deinit();
     const graph = try frontend.graph(arena.allocator(), input, path, diagnostic);

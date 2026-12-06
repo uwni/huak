@@ -41,7 +41,8 @@ actual output primitives before sampling or line parameterization.
 mkdir -p target/seam-comparison/precision
 zig run -OReleaseSafe --dep drawing \
   -Mroot=tests/fixtures/envelope-seams/precision.zig \
-  -OReleaseSafe -Mdrawing=src/drawing/root.zig \
+  -OReleaseSafe --dep workers -Mdrawing=src/drawing/root.zig \
+  -OReleaseSafe -Mworkers=src/concurrency/Workers.zig \
   >target/seam-comparison/precision-native.log \
   2>target/seam-comparison/precision-native.csv
 cd target/seam-comparison/precision

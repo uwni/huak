@@ -61,33 +61,7 @@ pub fn unary(op: bc.Op, operand: Value) ?Value {
             .int, .number, .quantity, .vec2, .vec3 => operand,
             else => null,
         },
-        .negate => switch (operand) {
-            .int => |v| .{ .int = numeric.integerNegate(v) catch return null },
-            .number => |v| .{ .number = -v },
-            .quantity => |v| .{ .quantity = v.negate() },
-            .vec2 => |v| .{ .vec2 = v.scale(-1) },
-            .vec3 => |v| .{ .vec3 = v.scale(-1) },
-            else => null,
-        },
-        else => null,
-    };
-}
-
-fn ordering(left: Value, right: Value) ?std.math.Order {
-    if (!scalarValid(left) or !scalarValid(right)) return null;
-    if (left == .quantity or right == .quantity) return units.compare(types.asQuantity(left) catch return null, types.asQuantity(right) catch return null) catch return null;
-    return switch (left) {
-        .int => |a| switch (right) {
-            .int => |b| std.math.order(a, b),
-            .number => |b| numeric.compareIntegerFloat(a, b),
-            else => null,
-        },
-        .number => |a| switch (right) {
-            .int => |b| numeric.reverseOrder(numeric.compareIntegerFloat(b, a)),
-            .number => |b| std.math.order(a, b),
-            else => null,
-        },
-        .string => |a| if (right == .string) std.mem.order(u8, a, right.string) else null,
+        .negate => numeric.negate(operand) catch null,
         else => null,
     };
 }
@@ -96,21 +70,11 @@ pub fn binary(op: bc.Op, left: Value, right: Value) ?Value {
     if (!scalarValid(left) or !scalarValid(right)) return null;
     switch (op) {
         .equal, .not_equal => {
-            const equal = if (left.valueType().isScalar() and right.valueType().isScalar())
-                (ordering(left, right) orelse return null) == .eq
-            else if (std.meta.activeTag(left) != std.meta.activeTag(right))
-                false
-            else switch (left) {
-                .unit, .none => true,
-                .boolean => |a| a == right.boolean,
-                .string => |a| std.mem.eql(u8, a, right.string),
-                inline .vec2, .vec3 => |v, tag| std.meta.eql(v, @field(right, @tagName(tag))),
-                else => return null,
-            };
+            const equal = (numeric.primitiveEqual(left, right) catch return null) orelse return null;
             return .{ .boolean = if (op == .equal) equal else !equal };
         },
         .less, .less_equal, .greater, .greater_equal => {
-            const order = ordering(left, right) orelse return null;
+            const order = numeric.compare(left, right) catch return null;
             return .{ .boolean = switch (op) {
                 .less => order == .lt,
                 .less_equal => order != .gt,

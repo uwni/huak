@@ -7,7 +7,6 @@ const std = @import("std");
 const n = @import("numeric.zig");
 const Point = @import("point.zig").Point;
 const Line = @import("curve.zig").Line;
-const Quad = @import("curve.zig").Quad;
 const Cubic = @import("curve.zig").Cubic;
 const Curve = @import("curve.zig").Curve;
 const line_curve = @import("intersections/line_curve.zig");
@@ -130,7 +129,7 @@ pub fn intersectRay(self: *Intersections, curve: Curve, line: Line) usize {
 pub fn intersectRayFrom(self: *Intersections, curve: Curve, origin: Point, direction: Point) usize {
     return switch (curve) {
         .line => |value| self.lineRayFrom(value, origin, direction),
-        inline .quad, .cubic => |value| line_curve.ray(self, value, origin, direction),
+        .cubic => |value| line_curve.ray(self, value, origin, direction),
     };
 }
 fn lineRayFrom(self: *Intersections, a: Line, origin: Point, b_length: Point) usize {
@@ -246,33 +245,20 @@ pub fn lineLine(self: *Intersections, a: Line, b: Line) usize {
 pub fn cubicLine(self: *Intersections, cubic: Cubic, line: Line) usize {
     return line_curve.intersect(Cubic, self, cubic, line);
 }
-pub fn quadLine(self: *Intersections, quad: Quad, line: Line) usize {
-    return line_curve.intersect(Quad, self, quad, line);
-}
 pub fn curveCurve(self: *Intersections, allocator: std.mem.Allocator, first: Curve, second: Curve) !usize {
     if (second == .line) return switch (first) {
         .line => |a| self.lineLine(a, second.line),
-        .quad => |a| self.quadLine(a, second.line),
         .cubic => |a| self.cubicLine(a, second.line),
     };
     if (first == .line) {
         const count = switch (second) {
             .line => unreachable,
-            .quad => |b| self.quadLine(b, first.line),
             .cubic => |b| self.cubicLine(b, first.line),
         };
         std.mem.swap([13]f64, &self.parameters[0], &self.parameters[1]);
         return count;
     }
     if (@import("intersections/shared_coordinate.zig").intersect(first, second, self)) return self.used;
-    // Match SkIntersections' cubic/quad overload: the higher degree
-    // curve owns TSect's capacity and the stored parameters are restored
-    // to the caller's operand order after subdivision.
-    if (first == .quad and second == .cubic) {
-        const count = try @import("intersections/sect.zig").intersect(allocator, second, first, self);
-        std.mem.swap([13]f64, &self.parameters[0], &self.parameters[1]);
-        return count;
-    }
     return @import("intersections/sect.zig").intersect(allocator, first, second, self);
 }
 

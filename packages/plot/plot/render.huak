@@ -7,7 +7,7 @@ import object.{append, fill, clip as clip_picture}
 import "model.huak".{Figure, Layer, primary}
 import "panels.huak".{palette, prepare}
 import "placement.huak".{layout}
-import "layers.huak".{paint_layer, paint_intervals}
+import "layers.huak".{paint_layer, paint_intervals, series_color, default_line_width}
 import "guides.huak".{decorations, legend, colorbar}
 
 export fn render(fig:Figure) -> picture
@@ -29,8 +29,8 @@ export fn render(fig:Figure) -> picture
             is_clipped:bool := get(item.options, "clip", true)
             xr := panel.rulers_by_side[get(item.options, "xaxis", primary(panel.source, "x"))]
             yr := panel.rulers_by_side[get(item.options, "yaxis", primary(panel.source, "y"))]
-            ink := get(item.options, "color", colors[get(item.options, "series_index", i)%len(colors)])
-            width:length := get(fig.options, "line_width", 1.2pt)
+            ink := series_color(item, i, colors)
+            width := default_line_width(fig)
             if len(xr.partition.gaps) > 0 or len(yr.partition.gaps) > 0 then
                 paint_intervals(dst, fig, panel, item, xr, yr, ink, width, is_clipped)
                 clipped_group = false

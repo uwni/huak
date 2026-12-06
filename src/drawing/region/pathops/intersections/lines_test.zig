@@ -3,9 +3,7 @@
 // BSD-style license: ../LICENSE.
 //! Tests of line and ray intersections.
 const std = @import("std");
-const Point = @import("../point.zig").Point;
 const Line = @import("../curve.zig").Line;
-const Quad = @import("../curve.zig").Quad;
 const Cubic = @import("../curve.zig").Cubic;
 const Intersections = @import("../Intersections.zig");
 
@@ -56,9 +54,8 @@ test "axis intersections preserve overlap and reversed second parameters" {
     try std.testing.expectEqual(@as(u16, 3), result.coincident);
 }
 
-test "quad and cubic line roots preserve tangent events and axis parameters" {
+test "cubic line roots preserve tangent events and axis parameters" {
     const cubic: Cubic = .{ .points = .{ .{ .x = 0, .y = -1 }, .{ .x = 1, .y = 1 }, .{ .x = 2, .y = -1 }, .{ .x = 3, .y = 1 } } };
-    const quad: Quad = .{ .points = .{ .{ .x = 0, .y = 1 }, .{ .x = 1, .y = -1 }, .{ .x = 2, .y = 1 } } };
     const line: Line = .{ .points = .{ .{ .x = 0, .y = 0 }, .{ .x = 3, .y = 0 } } };
     var result: Intersections = .{};
     try std.testing.expectEqual(@as(usize, 1), result.cubicLine(cubic, line));
@@ -66,13 +63,6 @@ test "quad and cubic line roots preserve tangent events and axis parameters" {
     try std.testing.expectApproxEqAbs(@as(f64, 0.5), result.parameters[1][0], 1e-14);
     result.reset();
     try std.testing.expectEqual(@as(usize, 1), result.cubicLine(cubic, .{ .points = .{ .{ .x = 1.5, .y = -2 }, .{ .x = 1.5, .y = 2 } } }));
-    try std.testing.expectEqual(@as(f64, 0.5), result.parameters[1][0]);
-    result.reset();
-    try std.testing.expectEqual(@as(usize, 1), result.quadLine(quad, line));
-    try std.testing.expectApproxEqAbs(@as(f64, 0.5), result.parameters[0][0], 1e-14);
-    try std.testing.expectApproxEqAbs(@as(f64, 1.0 / 3.0), result.parameters[1][0], 1e-14);
-    result.reset();
-    try std.testing.expectEqual(@as(usize, 1), result.quadLine(quad, .{ .points = .{ .{ .x = 2, .y = 0 }, Point.zero } }));
     try std.testing.expectEqual(@as(f64, 0.5), result.parameters[1][0]);
 }
 

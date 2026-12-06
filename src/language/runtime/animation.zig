@@ -4,6 +4,7 @@ const typst = @import("libtypst");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const AnimationState = @import("../AnimationState.zig");
+const anim = @import("../../animation/root.zig");
 const renderer = @import("../../render/root.zig");
 const testOwner = @import("testing.zig").testOwner;
 const Value = types.Value;
@@ -24,7 +25,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const settings = try target.owner.scene.settings(target.index);
             const duration = try numeric(arg.duration);
             const repeat = if (arg.repeat) |value| try boolean(value) else true;
-            try (@import("../../animation/root.zig").Animation{ .duration_seconds = duration, .repeat = repeat, .tracks = &.{} }).validate();
+            try (anim.Animation{ .duration_seconds = duration, .repeat = repeat, .tracks = &.{} }).validate();
             settings.duration = duration;
             settings.repeat = repeat;
             return .unit;
@@ -38,8 +39,10 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             };
             if (id == .animate) {
                 const property = try string(arg.property);
-                if ((std.mem.eql(u8, property, "path") or std.mem.eql(u8, property, "stroke_width") or std.mem.eql(u8, property, "stroke") or std.mem.eql(u8, property, "fill")) and target.hasResolvedStroke(instance.index)) return error.UnsupportedResolvedStrokeAnimation;
-                const curve: @import("../../animation/root.zig").Easing = if (arg.easing) |value| try AnimationState.easing(value) else .linear;
+                if (std.meta.stringToEnum(std.meta.Tag(anim.Property), property)) |tag| {
+                    if (anim.Property.targetsPath(tag) and target.hasResolvedStroke(instance.index)) return error.UnsupportedResolvedStrokeAnimation;
+                }
+                const curve: anim.Easing = if (arg.easing) |value| try AnimationState.easing(value) else .linear;
                 try target.animation_state.animate(instance.index, property, try sequence(arg.keys), curve, options, self);
             } else {
                 try target.animation_state.motion(instance.index, arg.curve, try sequence(arg.keys), if (arg.rotate) |value| try string(value) else "auto", options, self);

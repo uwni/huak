@@ -1,8 +1,10 @@
 //! Language Server Protocol 3.17 over stdio. JSON is handled by std.json;
 //! document checking and formatting share the ordinary language frontend.
 const std = @import("std");
+const build_options = @import("build_options");
 const Frontend = @import("Frontend.zig");
 const SourceLoader = @import("SourceLoader.zig");
+const urls = @import("packages/urls.zig");
 const locations = @import("position.zig");
 const definitions = @import("definition.zig");
 const semantic_tokens = @import("semantic_tokens.zig");
@@ -137,7 +139,7 @@ pub const Session = struct {
                     .inlayHintProvider = true,
                     .semanticTokensProvider = .{ .legend = semantic_tokens.legend, .full = true },
                 },
-                .serverInfo = .{ .name = "huak-lsp", .version = "0.1.0" },
+                .serverInfo = .{ .name = "huak-lsp", .version = build_options.version },
             });
         }
         if (!self.initialized) {
@@ -240,15 +242,11 @@ pub fn pathFromUri(io: std.Io, allocator: std.mem.Allocator, text: []const u8) !
         if (raw.len == 0 or raw[0] != '/' or standard.source(raw[1..]) == null) return error.InvalidUri;
         return allocator.dupeSentinel(u8, raw[1..], 0);
     }
-    if (!std.ascii.eqlIgnoreCase(uri.scheme, "file") or uri.query != null or uri.fragment != null) return error.InvalidUri;
-    if (uri.host) |host| {
-        const raw = try host.toRawMaybeAlloc(allocator);
-        defer if (host == .percent_encoded and std.mem.findScalar(u8, host.percent_encoded, '%') != null) allocator.free(raw);
-        if (raw.len != 0 and !std.ascii.eqlIgnoreCase(raw, "localhost")) return error.InvalidUri;
-    }
-    const raw = try uri.path.toRawMaybeAlloc(allocator);
-    defer if (uri.path == .percent_encoded and std.mem.findScalar(u8, uri.path.percent_encoded, '%') != null) allocator.free(raw);
-    if (!std.Io.Dir.path.isAbsolute(raw) or std.mem.findScalar(u8, raw, 0) != null) return error.InvalidUri;
+    const raw = urls.filePathFromUrl(allocator, text) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return error.InvalidUri,
+    };
+    defer allocator.free(raw);
     return SourceLoader.canonicalPath(io, allocator, raw);
 }
 

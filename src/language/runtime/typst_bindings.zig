@@ -19,7 +19,7 @@ pub fn encode(allocator: std.mem.Allocator, bindings: []const Machine.TypstBindi
     const values = try allocator.alloc(c.TypstValueInput, bindings.len);
     const members = try allocator.alloc(c.TypstBinding, bindings.len);
     for (bindings, values, members) |binding, *value, *member| {
-        if (binding.name.len == 0 or !std.unicode.utf8ValidateSlice(binding.name)) return error.InvalidTypstBinding;
+        if (binding.name.len == 0 or !std.unicode.utf8ValidateSlice(binding.name) or !binding.value.isTypstPassable()) return error.InvalidTypstBinding;
         value.* = std.mem.zeroes(c.TypstValueInput);
         switch (binding.value) {
             .int => |number| {
@@ -27,7 +27,6 @@ pub fn encode(allocator: std.mem.Allocator, bindings: []const Machine.TypstBindi
                 value.integer = number;
             },
             .number => |number| {
-                if (!std.math.isFinite(number)) return error.InvalidTypstBinding;
                 value.kind = c.TYPST_VALUE_FLOAT;
                 value.number = number;
             },
@@ -36,25 +35,23 @@ pub fn encode(allocator: std.mem.Allocator, bindings: []const Machine.TypstBindi
                 value.integer = @intFromBool(boolean);
             },
             .string => |string| {
-                if (!std.unicode.utf8ValidateSlice(string)) return error.InvalidTypstBinding;
                 value.kind = c.TYPST_VALUE_STRING;
                 value.text = .{ .data = string.ptr, .len = string.len };
             },
             .quantity => |quantity| {
-                if (!quantity.dimension.eql(.distance)) return error.InvalidTypstBinding;
                 value.kind = c.TYPST_VALUE_LENGTH;
                 value.number = try units.toPoints(quantity);
             },
             .handle => |handle| if (handle.kind == .typst_module) {
                 value.* = try moduleReference(handle.index, modules);
             } else {
-                if (handle.kind != .color or handle.index >= colors.len) return error.InvalidTypstBinding;
+                if (handle.index >= colors.len) return error.InvalidTypstBinding;
                 const color = colors[handle.index];
                 if (!color.valid()) return error.InvalidTypstBinding;
                 value.kind = c.TYPST_VALUE_COLOR;
                 value.color = .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
             },
-            else => return error.InvalidTypstBinding,
+            else => unreachable,
         }
         member.* = .{ .name = .{ .data = binding.name.ptr, .len = binding.name.len }, .value = value };
     }

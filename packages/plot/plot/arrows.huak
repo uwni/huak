@@ -4,10 +4,21 @@
 // coordinates so scale transforms and the spacing of samples do not stretch
 // the arrowheads.
 import assertions.assert
+import collections.get
 import geometry.arclength
 import math.min
 import object.append
 import "@uwni/arrows"
+
+export struct ArrowStyle
+    ends:string
+    size:length
+    head:any
+end
+
+export fn arrow_style(options:dict, default_ends:string = "none") -> ArrowStyle
+    return ArrowStyle(ends: get(options, "arrow", default_ends), size: get(options, "arrow_size", 6pt), head: get(options, "arrow_head", false))
+end
 
 export fn visible_ends(ends:string, first:bool, last:bool) -> string
     if ends == "both" then

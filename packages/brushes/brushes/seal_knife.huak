@@ -5,7 +5,7 @@ import color.rgb
 import pen.{makepen, stroke_outline, stroke_path}
 import pen_motion.along_normal
 import "seal_data.huak" as samples
-import "stroke_wander.huak".stroke_wander
+import "stroke_wander.huak".{stroke_wander, MAX_SEGMENTS}
 import "straight_sides.huak".{Flank, continuous, straight_sides, exterior_count, contour_boxes, same_contours}
 
 // Wrap the profile along the exposed edge. The two faces of this cutter
@@ -43,9 +43,9 @@ end
 fn apply_masks(base:path, masks:list, inward:bool, boxes:list, exteriors:int, tolerance:length) -> path
     if len(masks) == 0 then return base end
     cuts := compound(masks)
-    // The native region operator accepts at most 65536 input segments per
+    // The native region operator accepts at most MAX_SEGMENTS input segments per
     // operation. Split the same cuts before composition; never thin the sample.
-    if len(base) + len(cuts) <= 65536 or len(masks) == 1 then
+    if len(base) + len(cuts) <= MAX_SEGMENTS or len(masks) == 1 then
         result := base
         if inward then result = region_difference(base, cuts)
         else result = region_union(base, cuts) end

@@ -338,9 +338,8 @@ pub const Shading = struct {
         return result;
     }
 
-    /// The script's field at the nodes, in one batch. A singular node has
-    /// no normal to give it, and takes its value later, as its light, from a
-    /// point nearby.
+    /// The script's field at the nodes, in one batch. Singular nodes are
+    /// rejected before sampling (`nodes.zig` returns `error.UndefinedNormal`).
     pub fn sample(self: *const Shading, scratch: std.mem.Allocator, nodes: []Node) Error!void {
         const scalar = self.scalar orelse return;
         var points: std.ArrayList(Vec3) = .empty;

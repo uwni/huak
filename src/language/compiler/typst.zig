@@ -64,14 +64,8 @@ pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, 
 /// same check on their actual value when captured. Forward declarations
 /// need not be initialized yet.
 fn passable(read: TypstRead, kind: Type) bool {
-    return switch (kind) {
-        .builtin => |b| switch (b) {
-            .any, .typst_module => true,
-            .scalar, .quantity, .int, .number, .boolean, .string, .length, .color => !read.show,
-            else => false,
-        },
-        .nominal, .optional => false,
-    };
+    if (read.show) return kind.is(.any) or kind.is(.typst_module);
+    return kind.isTypstPassable();
 }
 
 fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{LanguageError} {

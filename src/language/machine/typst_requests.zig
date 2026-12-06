@@ -1,6 +1,5 @@
 //! Typst requests: capture operands, batching adjacent text assignments, and typ.module values.
 const std = @import("std");
-const units = @import("../../drawing/units.zig");
 const bytecode = @import("../bytecode.zig");
 const types = @import("../types.zig");
 const Value = types.Value;
@@ -44,19 +43,7 @@ fn captures(allocator: std.mem.Allocator, operands: []const Value) std.mem.Alloc
             shows += 1;
             continue;
         }
-        const valid = switch (value) {
-            .int, .boolean => true,
-            .number => |numeric_value| std.math.isFinite(numeric_value),
-            .string => |string| std.unicode.utf8ValidateSlice(string),
-            .quantity => |quantity| blk: {
-                if (!quantity.dimension.eql(.distance)) break :blk false;
-                _ = units.toPoints(quantity) catch break :blk false;
-                break :blk true;
-            },
-            .handle => |handle| handle.kind == .color or handle.kind == .typst_module,
-            else => false,
-        };
-        if (!valid) return null;
+        if (!value.isTypstPassable()) return null;
     }
     const bindings = try allocator.alloc(TypstBinding, operands.len / 2 - shows);
     errdefer allocator.free(bindings);

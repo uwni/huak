@@ -153,6 +153,21 @@ pub const Value = union(enum) {
         return null;
     }
 
+    pub fn isTypstPassable(self: Value) bool {
+        return switch (self) {
+            .int, .boolean => true,
+            .number => |numeric_value| std.math.isFinite(numeric_value),
+            .string => |string| std.unicode.utf8ValidateSlice(string),
+            .quantity => |quantity| blk: {
+                if (!quantity.dimension.eql(.distance)) break :blk false;
+                _ = units.toPoints(quantity) catch break :blk false;
+                break :blk true;
+            },
+            .handle => |handle| handle.kind == .color or handle.kind == .typst_module,
+            else => false,
+        };
+    }
+
     pub fn valueType(self: Value) Type {
         return switch (self) {
             .unit => .unit,

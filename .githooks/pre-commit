@@ -1,52 +1,82 @@
 #!/bin/sh
 # Refuses a commit that:
 # 1) stages build logs, packaged VSIX binaries, or disallowed script files
-#    (*.log, *.vsix, *.py, *.pl, *.awk, or *.js outside editors/vscode/ and apps/playground/);
+#    (*.log, *.vsix, *.py, *.pyw, *.pl, *.pm, *.awk, *.rb, *.php, *.lua,
+#    *.ts/*.mts/*.cts/*.mjs/*.cjs/*.jsx/*.tsx, or *.js outside
+#    editors/vscode/{src,media}/ and apps/playground/site/);
 # 2) adds or changes a source file over 5,000 tokens, about 20,000 bytes at four
 #    bytes a token: agents read whole files, and a file that large is to be split
 #    by what it does. Files that no one reads as source are not checked: lockfiles,
-#    the generated C header, fonts, images, PDFs, recorded data and license texts,
-#    which stay verbatim. Enable with:
+#    the generated C header, fonts, images, PDFs, recorded fixture/benchmark data
+#    and license texts, which stay verbatim. Enable with:
 # git config core.hooksPath .githooks
 limit=20000
 
+lower() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
 # Whether a path is disallowed from being committed.
 disallowed_path() {
-  case "$1" in
-    *.log | *.vsix | *.py | *.pl | *.awk) return 0 ;;
-    editors/vscode/*.js | apps/playground/*.js) return 1 ;;
+  low=$(lower "$1")
+  case "$low" in
+    *.log | *.vsix | *.py | *.pyw | *.pl | *.pm | *.awk | *.rb | *.php | *.lua) return 0 ;;
+    *.ts | *.mts | *.cts | *.mjs | *.cjs | *.jsx | *.tsx) return 0 ;;
+    editors/vscode/src/*.js | editors/vscode/media/*.js | apps/playground/site/*.js) return 1 ;;
     *.js) return 0 ;;
   esac
   return 1
 }
 
-# Whether a path is read as source, and so checked.
+# Whether a path is read as source, and so checked against $limit.
 read_as_source() {
-  case "$1" in
-    *.lock | *.svg | *.png | *.jpg | *.jpeg | *.otf | *.ttf | *.pdf | *.json | *.csv | libtypst/include/libtypst.h) return 1 ;;
-    *LICENSE* | */licenses/*) return 1 ;;
+  low=$(lower "$1")
+  case "$low" in
+    *.lock | *.svg | *.png | *.jpg | *.jpeg | *.otf | *.ttf | *.pdf | *.csv) return 1 ;;
+    */package-lock.json | bench/*/results/*.json | tests/fixtures/*.json | tests/fixtures/*/*.json) return 1 ;;
+    libtypst/include/libtypst.h) return 1 ;;
+    licenses/* | */licenses/* | license | */license | license.* | */license.* | license_* | */license_*) return 1 ;;
   esac
   return 0
 }
 
-staged=$(git diff --cached --name-only --diff-filter=ACMR)
+staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)
 banned=$(printf '%s\n' "$staged" | while IFS= read -r path; do
   [ -n "$path" ] && disallowed_path "$path" || continue
   echo "  $path"
 done)
 if [ -n "$banned" ]; then
-  echo "Commit refused: disallowed files staged (*.log, *.vsix, *.py, *.pl, *.awk, or *.js outside editors/vscode/ and apps/playground/):" >&2
+  echo "Commit refused: disallowed files staged (*.log, *.vsix, scripting/TS files, or *.js outside editors/vscode/{src,media}/ and apps/playground/site/):" >&2
   echo "$banned" >&2
   exit 1
 fi
 
+read_error=0
 over=$(printf '%s\n' "$staged" | while IFS= read -r path; do
   [ -n "$path" ] && read_as_source "$path" || continue
-  size=$(git cat-file -s ":$path")
+  obj_type=$(git cat-file -t ":$path" 2>/dev/null) || {
+    echo "ERROR:$path"
+    continue
+  }
+  [ "$obj_type" = "blob" ] || continue
+  size=$(git cat-file -s ":$path" 2>/dev/null) || {
+    echo "ERROR:$path"
+    continue
+  }
   if [ "$size" -gt "$limit" ]; then
     echo "  $path: $size bytes, about $((size / 4)) tokens"
   fi
 done)
+case "$over" in
+  ERROR:*) read_error=1 ;;
+  *"
+ERROR:"*) read_error=1 ;;
+esac
+if [ "$read_error" -ne 0 ]; then
+  echo "Commit refused: failed to read staged size for one or more files." >&2
+  echo "$over" >&2
+  exit 1
+fi
 if [ -n "$over" ]; then
   echo "Commit refused: these files are over 5,000 tokens ($limit bytes):" >&2
   echo "$over" >&2

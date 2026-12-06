@@ -1,8 +1,6 @@
 //! Tests of Typst captures, whole-huak use and typ.module snapshots.
 const std = @import("std");
 const units = @import("../../drawing/units.zig");
-const types = @import("../types.zig");
-const Type = types.Type;
 const Machine = @import("../Machine.zig");
 const testing = @import("testing.zig");
 const TypstBatchProbe = testing.TypstBatchProbe;

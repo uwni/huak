@@ -11,7 +11,6 @@ const numeric_ops = @import("../numeric.zig");
 const builtin = @import("../builtin.zig");
 const testOwner = @import("testing.zig").testOwner;
 const Value = types.Value;
-const Type = types.Type;
 const Model = @import("model.zig");
 const Runtime = @import("../Runtime.zig");
 const builtin_calls = @import("builtin_calls.zig");

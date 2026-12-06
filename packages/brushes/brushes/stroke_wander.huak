@@ -132,6 +132,9 @@ fn displaced(p:vec2, s:Span) -> vec2
     return sample[1]+(-direction.y, direction.x)*(shift*s.amount*fade*fade*(3-2*fade))
 end
 
+// Matches the native geometry segment limit (`Path.max_segments`).
+export MAX_SEGMENTS := 65536
+
 fn wave_piece(guide:path, edge:measure, available:length, waves:list, shortest:length, width:length, amount:float) -> path
     length := edge.length
     if available < 2*shortest or length == 0pt then return guide end
@@ -151,7 +154,7 @@ fn wave_piece(guide:path, edge:measure, available:length, waves:list, shortest:l
     if len(active) == 0 then return guide end
     context := Span(edge, dot(anchor, axis), dot(anchor, (-axis.y, axis.x))+across_offset, width, forward, active, amount)
     steps := int(max(2, ceil(4*length/shortest)))
-    assert(steps <= 65536, "seal spectrum exceeds the geometry segment limit")
+    assert(steps <= MAX_SEGMENTS, "seal spectrum exceeds the geometry segment limit")
     points := []
     for i in 0:steps do points += [(length*(i/steps), 0pt)] end
     return mapped(path(points), displaced, context, tolerance: min(width, shortest)*0.0005)

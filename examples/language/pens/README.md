@@ -3,6 +3,8 @@
 - `nibs.huak`：同一 Hobby 曲线使用圆、扁椭圆、方形、旋转方形和三角形笔尖；虚线表示相同的中心线。
 - `caps_joins.huak`：butt/round/square 端帽，bevel/round/miter 连接，以及尖角处的斜接限制。
 - `dashes.huak`：实线、长短虚线、圆点、倾斜椭圆笔尖虚线，以及相位 0/3/6 mm。
+- `crossing.huak`：曲线交叉处的透明避让切割，包含切割前后的独立导出。
+- `envelopes.huak`：同一条三次曲线配三种凸多边形笔尖的包络轮廓、叠加与虚线展示。
 
 从仓库根目录运行，输出目录须已存在：
 

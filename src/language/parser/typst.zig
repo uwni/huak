@@ -1,9 +1,34 @@
 //! Embedded Typst: block ranges from the native provider, huak members read inside them, typ.module and typ.show.
 const std = @import("std");
 const ast = @import("../ast.zig");
+const Lexer = @import("../Lexer.zig");
 const source = @import("../source.zig");
 const Parser = @import("../Parser.zig");
 const typst_namespace = Parser.typst_namespace;
+
+pub const Subform = struct { member: []const u8, has_block: bool };
+
+/// Members of `typ` that form compound syntax forms (`typ.module`, `typ.show`, `typ.metrics`).
+pub const subforms = [_]Subform{
+    .{ .member = "module", .has_block = true },
+    .{ .member = "show", .has_block = false },
+    .{ .member = "metrics", .has_block = false },
+};
+
+/// Whether a Typst `[...]` block follows `typ`, directly or after a
+/// block-taking `typ.<member>`; advances `scanner` past `.member` when present.
+pub fn typstBlockFollows(scanner: *Lexer) bool {
+    if (scanner.startsBlock('[')) return true;
+    for (subforms) |sub| if (sub.has_block and scanner.startsMember(sub.member)) {
+        var ahead = scanner.*;
+        _ = ahead.next() catch return false;
+        _ = ahead.next() catch return false;
+        if (!ahead.startsBlock('[')) return false;
+        scanner.* = ahead;
+        return true;
+    };
+    return false;
+}
 
 /// A block's Typst code with the places where it reads `huak` members. The
 /// native parser finds them; Huak reads no Typst syntax itself.

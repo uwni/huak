@@ -45,8 +45,10 @@ pub const Backend = struct {
     check: *Step,
     /// The compiled projection shared library.
     library: LazyPath,
-    /// The file name the CLI loads the library by, through its rpath.
+    /// The file name on disk in `lib/`.
     name: []const u8,
+    /// The name passed to `dlopen` by the CLI (`@rpath/...` on macOS).
+    runtime_name: []const u8,
 };
 
 pub fn build(
@@ -56,6 +58,7 @@ pub fn build(
 ) Backend {
     const step = b.step("space-backend", "Build and install the native OCCT projection library");
     const name = if (target.result.os.tag == .macos) "libhuak_space.dylib" else "libhuak_space.so";
+    const runtime_name = if (target.result.os.tag == .macos) b.fmt("@rpath/{s}", .{name}) else name;
     const occt = occt_build.build(b, target, optimize);
 
     const shared_mod = adapterModule(b, target, optimize, occt);
@@ -66,7 +69,7 @@ pub fn build(
     });
     library.link_gc_sections = true;
     if (target.result.os.tag == .macos) {
-        library.install_name = b.fmt("@rpath/{s}", .{name});
+        library.install_name = runtime_name;
     }
 
     const install = b.addInstallArtifact(library, .{});
@@ -137,6 +140,7 @@ pub fn build(
         .check = check,
         .library = library.getEmittedBin(),
         .name = name,
+        .runtime_name = runtime_name,
     };
 }
 

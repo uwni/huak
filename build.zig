@@ -50,6 +50,11 @@ pub fn build(b: *std.Build) void {
     };
 
     const modules = module_graph.addModules(b, config);
+    const backend = space_build.build(
+        b,
+        target,
+        optimize,
+    );
     const runtime_options = b.addOptions();
     const runtime_name = if (target.result.os.tag == .macos) b.fmt("@rpath/{s}", .{name}) else name;
 
@@ -62,15 +67,11 @@ pub fn build(b: *std.Build) void {
             "Override the installed tools' default libtypst name or path",
         ) orelse runtime_name,
     );
+    runtime_options.addOption([]const u8, "projection_library_path", backend.runtime_name);
     const desktop: Import = .{
         .name = "host_options",
         .module = runtime_options.createModule(),
     };
-    const backend = space_build.build(
-        b,
-        target,
-        optimize,
-    );
     const cli = executables.addCli(
         b,
         config,

@@ -16,10 +16,13 @@ pub fn addLint(b: *std.Build) void {
                 b.path("examples"),
                 b.path("bench"),
                 b.path("tests"),
-                b.path("packages/plot/bench"),
-                b.path("packages/plot/tests"),
-                b.path("packages/nodegraph/tests"),
-                b.path("packages/arrows/tests"),
+                b.path("packages"),
+            },
+            .exclude_dirs = &.{
+                b.path("packages/plot/target"),
+                b.path("packages/nodegraph/target"),
+                b.path("packages/arrows/target"),
+                b.path("packages/brushes/target"),
             },
         });
         builder.addRule(.{ .builtin = .field_naming }, .{

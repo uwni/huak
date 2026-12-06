@@ -110,9 +110,8 @@ fn fetchManifestDependencies(io: std.Io, allocator: std.mem.Allocator, environ_m
 fn ensureCachedRecursive(io: std.Io, allocator: std.mem.Allocator, environ_map: ?*const std.process.Environ.Map, cache_dir: []const u8, target: RemoteTarget, visited: *std.StringHashMapUnmanaged(void), stats: *FetchResult, detail: *?[]const u8) anyerror!void {
     if (visited.contains(target.hash)) return;
     try visited.put(allocator, try allocator.dupe(u8, target.hash), {});
-    const pkg_dir = try paths.packageDir(allocator, cache_dir, target.hash);
-    const pkg_manifest = try std.Io.Dir.path.join(allocator, &.{ pkg_dir, Manifest.file_name });
-    if (paths.accessOk(io, std.Io.Dir.cwd(), pkg_manifest)) {
+    const pkg_manifest = try paths.packageManifest(allocator, cache_dir, target.hash);
+    if (try paths.isCached(io, allocator, cache_dir, target.hash)) {
         stats.cached += 1;
     } else {
         const bytes = try fetchBytes(io, allocator, environ_map, target.url, archive.max_archive_bytes, detail);
@@ -209,9 +208,8 @@ fn resolveTargetManifest(io: std.Io, allocator: std.mem.Allocator, package_paths
         return allocator.dupe(u8, p);
     }
     const start = if (cwd_override) |dir| try SourceLoader.canonicalPath(io, allocator, dir) else try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-    var current: ?[]const u8 = start;
-    while (current) |dir| : (current = std.Io.Dir.path.dirname(dir)) {
-        const candidate = try std.Io.Dir.path.join(allocator, &.{ dir, Manifest.file_name });
+    var walk = paths.ancestorManifests(start);
+    while (try walk.next(allocator)) |candidate| {
         if (paths.accessOk(io, std.Io.Dir.cwd(), candidate)) return candidate;
     }
     if (allow_create) return std.Io.Dir.path.join(allocator, &.{ start, Manifest.file_name });

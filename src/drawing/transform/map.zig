@@ -11,7 +11,7 @@ pub const Options = struct {
     /// Bound source control-polygon steps, as in nonlinear drawing systems.
     /// Tolerance is additionally checked at interior parameter samples.
     max_step: f64 = 1,
-    max_segments: usize = 65536,
+    max_segments: usize = Path.max_segments,
     max_depth: usize = 24,
 
     pub fn validate(self: Options) !void {

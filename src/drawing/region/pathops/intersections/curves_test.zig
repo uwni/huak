@@ -65,9 +65,9 @@ test "curve dispatch returns exact coincident cubic endpoints under either near 
 }
 
 test "successive curve queries preserve the near policy and clear prior endpoint observations" {
-    const a: Curve = .{ .quad = .{ .points = .{ Point.zero, .{ .x = 1, .y = 0.5 }, .{ .x = 2, .y = 1 } } } };
+    const a: Curve = .{ .cubic = .{ .points = .{ Point.zero, .{ .x = 0.5, .y = 0.25 }, .{ .x = 1.5, .y = 0.75 }, .{ .x = 2, .y = 1 } } } };
     var b = a;
-    b.quad.points[2].y = std.math.nextAfter(f64, 1, 2);
+    b.cubic.points[3].y = std.math.nextAfter(f64, 1, 2);
     var exact: Intersections = .{ .allow_near = false };
     try std.testing.expectEqual(@as(usize, 1), try exact.curveCurve(std.testing.allocator, a, b));
     try std.testing.expectEqual(@as(f64, 0), exact.parameters[0][0]);

@@ -244,7 +244,6 @@ test "prepared guard evaluation preserves original DD coordinate and derivative 
         };
         for ([_]Curve{
             .{ .line = .{ .points = points[0..2].* } },
-            .{ .quad = .{ .points = points[0..3].* } },
             .{ .cubic = .{ .points = points } },
         }) |curve| {
             const prepared = PreparedCurve.init(curve);

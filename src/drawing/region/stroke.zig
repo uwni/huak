@@ -19,7 +19,7 @@ pub const Join = enum { square, bevel, round, miter };
 pub const Cap = pen_stroke.Cap;
 pub const Options = struct {
     tolerance: f64 = g.curve_tolerance,
-    max_segments: usize = 65536,
+    max_segments: usize = Path.max_segments,
     max_vertices: usize = 1048576,
     max_depth: usize = 24,
     /// A pen's default join; region joins add `square` to a pen's.

@@ -6,6 +6,7 @@
 //! while those files hold other patterns.
 const std = @import("std");
 const Lexer = @import("../language/Lexer.zig");
+const parser_typst = @import("../language/parser/typst.zig");
 const source = @import("../language/source.zig");
 const units = @import("../drawing/units.zig");
 const format = @import("format.zig");
@@ -18,8 +19,10 @@ pub const Entry = struct { path: []const []const u8, value: []const u8 };
 /// The TextMate grammar's patterns for the reserved words, for numbers with
 /// their units, and for operators. A number is written as the lexer reads it,
 /// and may be followed by `pi`, as the parser reads `2pi`.
-pub fn grammarEntries(allocator: Allocator) ![4]Entry {
+pub fn grammarEntries(allocator: Allocator) ![6]Entry {
     return .{
+        .{ .path = &.{ "repository", "typst", "patterns", "1", "begin" }, .value = try allocator.print("\\b(typ)[ \\t]*(\\.)[ \\t]*({s})(?=\\s*\\[)", .{try typSubforms(allocator, true)}) },
+        .{ .path = &.{ "repository", "typst", "patterns", "2", "match" }, .value = try allocator.print("\\b(typ)[ \\t]*(\\.)[ \\t]*({s})\\b", .{try typSubforms(allocator, false)}) },
         .{ .path = &.{ "repository", "keywords", "patterns", "0", "match" }, .value = try allocator.print("\\b(?:{s})\\b", .{try reserved(allocator, false)}) },
         .{ .path = &.{ "repository", "keywords", "patterns", "1", "match" }, .value = try allocator.print("\\b(?:{s})\\b", .{try reserved(allocator, true)}) },
         .{ .path = &.{ "repository", "numbers", "patterns", "0", "match" }, .value = try allocator.print("(?<![\\w.])(?:[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?:\\s*pi)?(?:\\s*(?:{s})\\b)?", .{try unitNames(allocator)}) },
@@ -93,6 +96,12 @@ fn reserved(allocator: Allocator, literals: bool) ![]const u8 {
     for (Lexer.keywords.keys(), Lexer.keywords.values()) |text, kind|
         if ((kind == .kw_true or kind == .kw_false or kind == .kw_none) == literals) try list.append(allocator, text);
     std.mem.sort([]const u8, list.items, {}, alphabetical);
+    return std.mem.join(allocator, "|", list.items);
+}
+
+fn typSubforms(allocator: Allocator, has_block: bool) ![]const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    for (parser_typst.subforms) |sub| if (sub.has_block == has_block) try list.append(allocator, sub.member);
     return std.mem.join(allocator, "|", list.items);
 }
 

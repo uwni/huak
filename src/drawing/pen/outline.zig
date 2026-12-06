@@ -60,7 +60,7 @@ fn meshEllipse(allocator: Allocator, transform: g.Transform, path: Path, options
     const half_step = std.math.acos(1 - @min(@as(f64, 1), ratio));
     if (half_step == 0 or !std.math.isFinite(half_step)) return error.StrokeWorkLimit;
     const count_float = @max(@as(f64, 4), @ceil(std.math.pi / half_step));
-    if (count_float > @as(f64, @floatFromInt(options.max_vertices)) or count_float > 65536) return error.StrokeWorkLimit;
+    if (count_float > @as(f64, @floatFromInt(options.max_vertices)) or count_float > @as(f64, @floatFromInt(Path.max_segments))) return error.StrokeWorkLimit;
     const count: usize = @intFromFloat(count_float);
     var points: std.ArrayList(g.Point) = .empty;
     defer points.deinit(allocator);

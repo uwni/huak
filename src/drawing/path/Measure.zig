@@ -7,7 +7,7 @@ const flattening = @import("flatten.zig");
 
 pub const Options = struct {
     tolerance: f64 = g.curve_tolerance,
-    max_segments: usize = 65536,
+    max_segments: usize = Path.max_segments,
     max_depth: usize = 24,
 };
 pub const Sample = struct {

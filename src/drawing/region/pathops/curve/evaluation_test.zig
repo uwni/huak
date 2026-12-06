@@ -6,7 +6,6 @@ const Point = @import("../point.zig").Point;
 const Bounds = @import("../point.zig").Bounds;
 const curves = @import("../curve.zig");
 const axis_roots = @import("axis_roots.zig");
-const Quad = @import("Quad.zig");
 
 test "cubic evaluation and coefficients preserve retained C++ fused rounding" {
     const rotated: curves.Cubic = .{ .points = .{
@@ -64,22 +63,8 @@ test "endpoint control hull bounds retain monotone and interior extrema at extre
         .{ .points = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 3 }, .{ .x = 2, .y = -2 }, .{ .x = 3, .y = 0 } } },
         .{ .points = .{ .{ .x = 0, .y = 0 }, .{ .x = 3, .y = 5 }, .{ .x = -3, .y = 5 }, .{ .x = 0, .y = 0 } } },
     };
-    const quads = [_]Quad{
-        .{ .points = .{ .{ .x = -4, .y = -3 }, .{ .x = 2, .y = 5 }, .{ .x = 8, .y = 9 } } },
-        .{ .points = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 2 }, .{ .x = 2, .y = 0 } } },
-    };
     for ([_]i32{ -500, -80, 0, 80, 500 }) |exponent| {
         for (cubics) |source| {
-            var curve = source;
-            for (&curve.points) |*point| {
-                point.x = std.math.ldexp(point.x, exponent);
-                point.y = std.math.ldexp(point.y, exponent);
-            }
-            try std.testing.expectEqualDeep(unconditionalExtremaBounds(curve), curve.bounds());
-            const reversed = curve.reverse();
-            try std.testing.expectEqualDeep(unconditionalExtremaBounds(reversed), reversed.bounds());
-        }
-        for (quads) |source| {
             var curve = source;
             for (&curve.points) |*point| {
                 point.x = std.math.ldexp(point.x, exponent);

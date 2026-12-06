@@ -92,6 +92,20 @@ pub const Builtin = enum(u8) {
         return self == .object or self == .picture;
     }
 
+    pub fn isTypstPassable(self: Builtin) bool {
+        return switch (self) {
+            .any, .scalar, .quantity, .int, .number, .boolean, .string, .length, .color, .typst_module => true,
+            else => false,
+        };
+    }
+
+    pub fn isCliParameter(self: Builtin) bool {
+        return switch (self) {
+            .int, .number, .boolean, .string, .length, .angle => true,
+            else => false,
+        };
+    }
+
     pub fn scalarDimension(self: Builtin) ?units.Dimension {
         return switch (self) {
             .int, .number => .scalar,
@@ -101,55 +115,105 @@ pub const Builtin = enum(u8) {
         };
     }
 
-    /// Read-only native fields shared by type checking and worker analysis.
-    pub fn fieldType(self: Builtin, field: []const u8) ?Type {
-        const Field = struct { owner: Builtin, name: []const u8, kind: Type };
-        const fields = [_]Field{
-            .{ .owner = .path, .name = "linear_axis", .kind = .any },
-            .{ .owner = .color, .name = "r", .kind = .number },
-            .{ .owner = .color, .name = "g", .kind = .number },
-            .{ .owner = .color, .name = "b", .kind = .number },
-            .{ .owner = .color, .name = "a", .kind = .number },
-            .{ .owner = .shape, .name = "kind", .kind = .string },
-            .{ .owner = .shape, .name = "arguments", .kind = .list },
-            .{ .owner = .vec2, .name = "x", .kind = .scalar },
-            .{ .owner = .vec2, .name = "y", .kind = .scalar },
-            .{ .owner = .vec3, .name = "x", .kind = .scalar },
-            .{ .owner = .vec3, .name = "y", .kind = .scalar },
-            .{ .owner = .vec3, .name = "z", .kind = .scalar },
-            .{ .owner = .text, .name = "width", .kind = .length },
-            .{ .owner = .text, .name = "height", .kind = .length },
-            .{ .owner = .text, .name = "baseline", .kind = .length },
-            .{ .owner = .text, .name = "anchors", .kind = .dict },
-            .{ .owner = .anchor, .name = "position", .kind = .vec2 },
-            .{ .owner = .anchor, .name = "min", .kind = .vec2 },
-            .{ .owner = .anchor, .name = "max", .kind = .vec2 },
-            .{ .owner = .anchor, .name = "center", .kind = .vec2 },
-            .{ .owner = .font_metrics, .name = "size", .kind = .length },
-            .{ .owner = .font_metrics, .name = "x_height", .kind = .length },
-            .{ .owner = .font_metrics, .name = "cap_height", .kind = .length },
-            .{ .owner = .font_metrics, .name = "ascender", .kind = .length },
-            .{ .owner = .font_metrics, .name = "descender", .kind = .length },
-            .{ .owner = .picture, .name = "width", .kind = .length },
-            .{ .owner = .picture, .name = "height", .kind = .length },
-            .{ .owner = .object, .name = "kind", .kind = .string },
-            .{ .owner = .object, .name = "paths", .kind = .list },
-            .{ .owner = .object, .name = "children", .kind = .list },
-            .{ .owner = .object, .name = "animated", .kind = .boolean },
-            .{ .owner = .object, .name = "visible", .kind = .boolean },
-            .{ .owner = .object, .name = "transform", .kind = .transform },
-            .{ .owner = .object, .name = "parent", .kind = .any },
-            .{ .owner = .object, .name = "fill", .kind = .any },
-            .{ .owner = .object, .name = "pen", .kind = .any },
-            .{ .owner = .pen, .name = "paint", .kind = .any },
-            .{ .owner = .solution, .name = "status", .kind = .string },
-            .{ .owner = .solution, .name = "rank", .kind = .int },
-            .{ .owner = .measure, .name = "length", .kind = .length },
-            .{ .owner = .measure, .name = "contours", .kind = .int },
-            .{ .owner = .measure, .name = "curves", .kind = .list },
+    pub const Field = enum {
+        path_linear_axis,
+        color_r,
+        color_g,
+        color_b,
+        color_a,
+        shape_kind,
+        shape_arguments,
+        vec2_x,
+        vec2_y,
+        vec3_x,
+        vec3_y,
+        vec3_z,
+        text_width,
+        text_height,
+        text_baseline,
+        text_anchors,
+        anchor_position,
+        anchor_min,
+        anchor_max,
+        anchor_center,
+        font_metrics_size,
+        font_metrics_x_height,
+        font_metrics_cap_height,
+        font_metrics_ascender,
+        font_metrics_descender,
+        picture_width,
+        picture_height,
+        object_kind,
+        object_paths,
+        object_children,
+        object_animated,
+        object_visible,
+        object_transform,
+        object_parent,
+        object_fill,
+        object_pen,
+        pen_paint,
+        solution_status,
+        solution_rank,
+        measure_length,
+        measure_contours,
+        measure_curves,
+    };
+
+    pub const FieldSpec = struct { id: Field, owner: Builtin, name: []const u8, kind: Type };
+
+    /// Read-only native fields shared by type checking, worker analysis, and runtime dispatch.
+    pub fn lookupField(self: Builtin, field: []const u8) ?FieldSpec {
+        const fields = [_]FieldSpec{
+            .{ .id = .path_linear_axis, .owner = .path, .name = "linear_axis", .kind = .any },
+            .{ .id = .color_r, .owner = .color, .name = "r", .kind = .number },
+            .{ .id = .color_g, .owner = .color, .name = "g", .kind = .number },
+            .{ .id = .color_b, .owner = .color, .name = "b", .kind = .number },
+            .{ .id = .color_a, .owner = .color, .name = "a", .kind = .number },
+            .{ .id = .shape_kind, .owner = .shape, .name = "kind", .kind = .string },
+            .{ .id = .shape_arguments, .owner = .shape, .name = "arguments", .kind = .list },
+            .{ .id = .vec2_x, .owner = .vec2, .name = "x", .kind = .scalar },
+            .{ .id = .vec2_y, .owner = .vec2, .name = "y", .kind = .scalar },
+            .{ .id = .vec3_x, .owner = .vec3, .name = "x", .kind = .scalar },
+            .{ .id = .vec3_y, .owner = .vec3, .name = "y", .kind = .scalar },
+            .{ .id = .vec3_z, .owner = .vec3, .name = "z", .kind = .scalar },
+            .{ .id = .text_width, .owner = .text, .name = "width", .kind = .length },
+            .{ .id = .text_height, .owner = .text, .name = "height", .kind = .length },
+            .{ .id = .text_baseline, .owner = .text, .name = "baseline", .kind = .length },
+            .{ .id = .text_anchors, .owner = .text, .name = "anchors", .kind = .dict },
+            .{ .id = .anchor_position, .owner = .anchor, .name = "position", .kind = .vec2 },
+            .{ .id = .anchor_min, .owner = .anchor, .name = "min", .kind = .vec2 },
+            .{ .id = .anchor_max, .owner = .anchor, .name = "max", .kind = .vec2 },
+            .{ .id = .anchor_center, .owner = .anchor, .name = "center", .kind = .vec2 },
+            .{ .id = .font_metrics_size, .owner = .font_metrics, .name = "size", .kind = .length },
+            .{ .id = .font_metrics_x_height, .owner = .font_metrics, .name = "x_height", .kind = .length },
+            .{ .id = .font_metrics_cap_height, .owner = .font_metrics, .name = "cap_height", .kind = .length },
+            .{ .id = .font_metrics_ascender, .owner = .font_metrics, .name = "ascender", .kind = .length },
+            .{ .id = .font_metrics_descender, .owner = .font_metrics, .name = "descender", .kind = .length },
+            .{ .id = .picture_width, .owner = .picture, .name = "width", .kind = .length },
+            .{ .id = .picture_height, .owner = .picture, .name = "height", .kind = .length },
+            .{ .id = .object_kind, .owner = .object, .name = "kind", .kind = .string },
+            .{ .id = .object_paths, .owner = .object, .name = "paths", .kind = .list },
+            .{ .id = .object_children, .owner = .object, .name = "children", .kind = .list },
+            .{ .id = .object_animated, .owner = .object, .name = "animated", .kind = .boolean },
+            .{ .id = .object_visible, .owner = .object, .name = "visible", .kind = .boolean },
+            .{ .id = .object_transform, .owner = .object, .name = "transform", .kind = .transform },
+            .{ .id = .object_parent, .owner = .object, .name = "parent", .kind = .any },
+            .{ .id = .object_fill, .owner = .object, .name = "fill", .kind = .any },
+            .{ .id = .object_pen, .owner = .object, .name = "pen", .kind = .any },
+            .{ .id = .pen_paint, .owner = .pen, .name = "paint", .kind = .any },
+            .{ .id = .solution_status, .owner = .solution, .name = "status", .kind = .string },
+            .{ .id = .solution_rank, .owner = .solution, .name = "rank", .kind = .int },
+            .{ .id = .measure_length, .owner = .measure, .name = "length", .kind = .length },
+            .{ .id = .measure_contours, .owner = .measure, .name = "contours", .kind = .int },
+            .{ .id = .measure_curves, .owner = .measure, .name = "curves", .kind = .list },
         };
-        for (fields) |entry| if ((self == entry.owner or (self == .picture and entry.owner == .object)) and std.mem.eql(u8, field, entry.name)) return entry.kind;
+        for (fields) |entry| if ((self == entry.owner or (self == .picture and entry.owner == .object)) and std.mem.eql(u8, field, entry.name)) return entry;
         return null;
+    }
+
+    pub fn fieldType(self: Builtin, field: []const u8) ?Type {
+        return if (self.lookupField(field)) |spec| spec.kind else null;
     }
 
     pub fn accepts(expected: Builtin, actual: Builtin) bool {

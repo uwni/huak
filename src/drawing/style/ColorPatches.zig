@@ -21,6 +21,10 @@ margin: f64 = 0,
 /// pool copies the arrays once.
 shared: ?*Shared = null,
 
+pub fn isOpaque(self: ColorPatches) bool {
+    return drawing_style.allOpaque(std.mem.bytesAsSlice(Color, std.mem.sliceAsBytes(self.colors)));
+}
+
 pub fn validate(self: ColorPatches) error{ InvalidStyle, InvalidColor, NonFinite }!void {
     if (self.points.len == 0 or self.points.len != self.colors.len) return error.InvalidStyle;
     if (!std.math.isFinite(self.margin) or !(self.margin >= 0)) return error.InvalidStyle;

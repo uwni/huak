@@ -13,7 +13,26 @@ import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
 import "curves.huak" as curves
-import "panels.huak".{Panel, affine_point, raw_point}
+import "panels.huak".{Panel, affine_point, raw_point, errorbar_upper}
+
+export fn series_color(item:Layer, index:int, colors:list) -> color
+    return get(item.options, "color", colors[get(item.options, "series_index", index)%len(colors)])
+end
+
+export fn default_line_width(fig:Figure) -> length
+    return get(fig.options, "line_width", 1.2pt)
+end
+
+export fn series_pen(item:Layer, ink:color, width:length) -> pen
+    return get(item.options, "pen", pen(ink, get(item.options, "width", width), dash: get(item.options, "dash", [])))
+end
+
+export fn series_marker(item:Layer) -> any
+    symbol:any := get(item.options, "marker", false)
+    if item.kind == "scatter" and symbol == false then symbol = markers.marker() end
+    if symbol != false then symbol = markers.inherited(symbol, item.options) end
+    return symbol
+end
 
 export fn segment(dst:picture, a:vec2, b:vec2, ink:pen)
     append(dst, draw(path(a, b), ink))
@@ -41,10 +60,8 @@ fn directed_stroke(dst:picture, panel:Panel, points:list, stroke:pen, ends:strin
 end
 
 fn series(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
-    stroke := get(item.options, "pen", pen(ink, get(item.options, "width", width), dash: get(item.options, "dash", [])))
-    symbol:any := get(item.options, "marker", false)
-    if item.kind == "scatter" and symbol == false then symbol = markers.marker() end
-    if symbol != false then symbol = markers.inherited(symbol, item.options) end
+    stroke := series_pen(item, ink, width)
+    symbol := series_marker(item)
     sizes:list := get(item.options, "sizes", [])
     colors:list := get(item.options, "colors", [])
     assert(len(sizes) == 0 or len(sizes) == len(item.x), "marker sizes length differs from data")
@@ -54,16 +71,14 @@ fn series(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
     points := []
     // Stroke first; markers stay above the line, including hollow symbols.
     if item.kind == "lines" then
-        ends:string := get(item.options, "arrow", "none")
-        head_size:length := get(item.options, "arrow_size", 6pt)
-        head:any := get(item.options, "arrow_head", false)
+        arrow := arrows.arrow_style(item.options)
         for i in 0:len(item.x)-1 do
             if item.x[i] == false or item.y[i] == false then
-                directed_stroke(dst, panel, points, stroke, ends, head_size, head)
+                directed_stroke(dst, panel, points, stroke, arrow.ends, arrow.size, arrow.head)
                 points = []
             else points += [affine_point(panel, item.x[i], item.y[i])] end
         end
-        directed_stroke(dst, panel, points, stroke, ends, head_size, head)
+        directed_stroke(dst, panel, points, stroke, arrow.ends, arrow.size, arrow.head)
     end
     if symbol == false then return end
     for i in 0:len(item.x)-1 do
@@ -109,7 +124,7 @@ end
 // curve. mapped refines each piece; the grid already bounds the step.
 fn curve(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
     assert(get(item.options, "marker", false) == false and get(item.options, "arrow", "none") == "none", item.kind+" layers take no markers or arrows")
-    stroke := get(item.options, "pen", pen(ink, get(item.options, "width", width), dash: get(item.options, "dash", [])))
+    stroke := series_pen(item, ink, width)
     context := {"panel": panel, "function": item.data["function"], "low": item.data["low"], "high": item.data["high"]}
     count := curves.samples(item)
     a := 0.0
@@ -140,7 +155,7 @@ end
 export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:length)
     if item.kind == "lines" or item.kind == "scatter" then series(dst, panel, item, ink, width); return end
     if item.kind == "graph" or item.kind == "parametric" then curve(dst, panel, item, ink, width); return end
-    stroke := get(item.options, "pen", pen(ink, get(item.options, "width", width), dash: get(item.options, "dash", [])))
+    stroke := series_pen(item, ink, width)
     interior:any := get(item.options, "fill", ink)
     if item.kind == "rectangles" or item.kind == "segments" or item.kind == "cells" then
         for i in 0:len(item.x)-1 do
@@ -165,7 +180,8 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
         end
     elseif item.kind == "arrow" then
         endpoints := [affine_point(panel, item.x[0], item.y[0]), affine_point(panel, item.x[1], item.y[1])]
-        directed_stroke(dst, panel, endpoints, stroke, get(item.options, "arrow", "end"), get(item.options, "arrow_size", 6pt), get(item.options, "arrow_head", false))
+        arrow := arrows.arrow_style(item.options, "end")
+        directed_stroke(dst, panel, endpoints, stroke, arrow.ends, arrow.size, arrow.head)
     elseif item.kind == "hline" or item.kind == "vline" then
         a := panel.origin; b := panel.origin+panel.size
         piece:any := panel.x_piece; reversed := panel.x.reversed
@@ -180,12 +196,13 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
         if not retained(panel, (a+b)/2) then return end
         endpoints := [a, b]
         if reversed then endpoints = [b, a] end
-        ends:string := get(item.options, "arrow", "none")
+        arrow := arrows.arrow_style(item.options)
+        ends := arrow.ends
         if piece != false then
             if reversed then ends = arrows.visible_ends(ends, not piece.cut_after, not piece.cut_before)
             else ends = arrows.visible_ends(ends, not piece.cut_before, not piece.cut_after) end
         end
-        arrows.stroke(dst, endpoints, stroke, ends, get(item.options, "arrow_size", 6pt), get(item.options, "arrow_head", false))
+        arrows.stroke(dst, endpoints, stroke, ends, arrow.size, arrow.head)
     elseif item.kind == "annotation" then
         p := affine_point(panel, item.x[0], item.y[0])
         alignment:string := get(item.options, "align", "center")
@@ -195,8 +212,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
         elseif alignment != "center" then panic("unknown annotation align: "+alignment) end
         if retained(panel, p) then labels.place(dst, item.data["body"], p, anchor, 0deg, get(item.options, "part", "")) end
     elseif item.kind == "errorbars" then
-        upper:list := get(item.options, "upper", item.data["errors"])
-        assert(len(upper) == len(item.x), "upper errors length differs from data")
+        upper := errorbar_upper(item)
         orientation:string := get(item.options, "orientation", "vertical")
         assert(orientation == "vertical" or orientation == "horizontal", "unknown errorbar orientation")
         cap:length := get(item.options, "cap_size", 5pt)
@@ -204,7 +220,6 @@ export fn paint_layer(dst:picture, panel:Panel, item:Layer, ink:color, width:len
         for i in 0:len(item.x)-1 do
             low:any := item.data["errors"][i]
             if item.x[i] != false and item.y[i] != false and low != false and upper[i] != false then
-                assert(low >= 0 and upper[i] >= 0, "error magnitudes must be nonnegative")
                 a := (0pt, 0pt); b := (0pt, 0pt); delta := (cap/2, 0pt)
                 if orientation == "vertical" then a = affine_point(panel, item.x[i], item.y[i]-low); b = affine_point(panel, item.x[i], item.y[i]+upper[i])
                 else a = affine_point(panel, item.x[i]-low, item.y[i]); b = affine_point(panel, item.x[i]+upper[i], item.y[i]); delta = (0pt, cap/2) end

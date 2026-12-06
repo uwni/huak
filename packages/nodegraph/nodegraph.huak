@@ -54,8 +54,10 @@ export fn bus_options(rule:length, font_size:length, color:color, label:text) ->
     }
 end
 
+DIAGRAM_OPTIONS := ["spacing", "cell_size", "axes", "margin", "node_options", "edge_options", "node_defocus", "debug", "debug_level"]
+
 export fn scene(options:dict = {}) -> Scene
-    opt.validate(options, ["spacing", "cell_size", "axes", "margin", "node_options", "edge_options", "node_defocus", "debug", "debug_level"])
+    opt.validate(options, DIAGRAM_OPTIONS)
     return Scene(options: options)
 end
 
@@ -129,7 +131,7 @@ end
 // Returns resolved geometry, useful for composing diagrams with other drawings.
 // Node positions and all text frames are retained; no text is outlined.
 export fn geometry(items:list, options:dict = {}) -> layout.Geometry
-    opt.validate(options, ["spacing", "cell_size", "axes", "margin", "node_options", "edge_options", "node_defocus", "debug", "debug_level"])
+    opt.validate(options, DIAGRAM_OPTIONS)
     descriptions := configured(items, options)
     prepared := layout.nodes(descriptions, options)
     connectors := edges.resolve(descriptions, prepared)

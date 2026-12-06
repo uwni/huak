@@ -5,7 +5,6 @@ const n = @import("numeric.zig");
 const roots = @import("roots.zig");
 pub const Point = @import("point.zig").Point;
 pub const Bounds = @import("point.zig").Bounds;
-pub const Quad = @import("curve/Quad.zig");
 const axis_roots = @import("curve/axis_roots.zig");
 const hull = @import("curve/hull.zig");
 pub const Axis = enum { x, y };
@@ -235,7 +234,6 @@ pub fn curveNearPoint(self: anytype, p: Point, opposite: Point) f64 {
 
 pub const Curve = union(enum) {
     line: Line,
-    quad: Quad,
     cubic: Cubic,
     pub fn ptAtT(self: Curve, t: f64) Point {
         return switch (self) {
@@ -250,14 +248,12 @@ pub const Curve = union(enum) {
     pub fn subDivide(self: Curve, t1: f64, t2: f64) Curve {
         return switch (self) {
             .line => |c| .{ .line = c.subDivide(t1, t2) },
-            .quad => |c| .{ .quad = c.subDivide(t1, t2) },
             .cubic => |c| .{ .cubic = c.subDivide(t1, t2) },
         };
     }
     pub fn reverse(self: Curve) Curve {
         return switch (self) {
             .line => |c| .{ .line = c.reverse() },
-            .quad => |c| .{ .quad = c.reverse() },
             .cubic => |c| .{ .cubic = c.reverse() },
         };
     }
@@ -279,14 +275,12 @@ pub const Curve = union(enum) {
     pub fn last(self: *const Curve) Point {
         return switch (self.*) {
             .line => |*c| c.points[1],
-            .quad => |*c| c.points[2],
             .cubic => |*c| c.points[3],
         };
     }
     pub fn degree(self: *const Curve) usize {
         return switch (self.*) {
             .line => 1,
-            .quad => 2,
             .cubic => 3,
         };
     }
@@ -304,30 +298,22 @@ pub const Curve = union(enum) {
     pub fn collapsed(self: Curve) bool {
         return switch (self) {
             .line => |c| c.points[0].approximatelyEqual(c.points[1]),
-            .quad => |c| c.collapsed(),
             .cubic => |c| c.collapsed(),
         };
     }
     pub fn controlsInside(self: Curve) bool {
         return switch (self) {
             .line => true,
-            .quad => |c| c.controlsInside(),
             .cubic => |c| c.controlsInside(),
         };
     }
-    /// SkTCurve's hull predicate applies to quadratic/cubic curve pairs.
+    /// SkTCurve's hull predicate applies to cubic curve pairs.
     /// Lines use their direct intersection routines instead of TSect.
     pub fn hullIntersects(self: *const Curve, other: *const Curve, is_linear: *bool) bool {
         return switch (self.*) {
             .line => unreachable,
-            .quad => |*c| switch (other.*) {
-                .line => unreachable,
-                .quad => |*q| c.hullIntersects(q, is_linear),
-                .cubic => |*q| c.hullIntersects(q, is_linear),
-            },
             .cubic => |*c| switch (other.*) {
                 .line => unreachable,
-                .quad => |*q| c.hullIntersects(q, is_linear),
                 .cubic => |*q| c.hullIntersects(q, is_linear),
             },
         };

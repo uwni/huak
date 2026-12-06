@@ -72,6 +72,7 @@ test "the extension asks the language server what it answers" {
         };
     }
     try t.expect(std.mem.find(u8, @embedFile("extension_main"), "'" ++ tooling.lsp.standard_scheme ++ "'") != null);
+    try t.expect(std.mem.find(u8, @embedFile("extension_main"), "'**/" ++ tooling.SourceLoader.manifest_file_name ++ "'") != null);
 }
 
 test "the extension names the default picture and the formats as the language and renderer do" {

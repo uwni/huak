@@ -6,6 +6,7 @@ const locations = @import("../position.zig");
 const definitions = @import("../definition.zig");
 const builtins = @import("../../language/builtin.zig");
 const Lexer = @import("../../language/Lexer.zig");
+const parser_typst = @import("../../language/parser/typst.zig");
 const Json = std.json.Value;
 const lsp = @import("../lsp.zig");
 const Session = lsp.Session;
@@ -45,12 +46,8 @@ pub fn completion(self: *Session, frontend: *const Frontend, params: Json, id: J
         } else false;
         if (!present) try items.append(arena.allocator(), .{ .label = signature.name, .kind = 3, .detail = try definitions.hover.builtinText(arena.allocator(), signature) });
     };
-    inline for (comptime std.meta.tags(Lexer.Kind)) |kind| {
-        const name = comptime @tagName(kind);
-        if (comptime std.mem.startsWith(u8, name, "kw_")) try items.append(arena.allocator(), .{ .label = name[3..], .kind = 14, .detail = "Huak keyword" });
-    }
-    // Members of the `typ` keyword form keywords of their own.
-    for ([_][]const u8{ "typ.module", "typ.show", "typ.metrics" }) |form| try items.append(arena.allocator(), .{ .label = form, .kind = 14, .detail = "Huak keyword" });
+    for (Lexer.keywords.keys()) |name| try items.append(arena.allocator(), .{ .label = name, .kind = 14, .detail = "Huak keyword" });
+    inline for (parser_typst.subforms) |sub| try items.append(arena.allocator(), .{ .label = "typ." ++ sub.member, .kind = 14, .detail = "Huak keyword" });
     return self.reply(writer, id, .{ .isIncomplete = false, .items = items.items });
 }
 

@@ -11,7 +11,7 @@ in the same visibility calculation. Source and face indices start at zero.
   With a 2D center the conic is an editable cubic `path`. With a 3D center it
   is a `shape` with an analytic conic in a plane parallel to XY. A negative arc
   sweep runs clockwise as seen from +Z. Hobby interpolation (`~~`) is planar.
-- `s.profile(path,plane)` places an existing 2D path in space, preserving its
+- `s.profile(path, plane: plane)` places an existing 2D path in space, preserving its
   lines and Bézier controls. A `Plane` maps `(x,y)` to `origin + x*u + y*v`.
   `s.face(contour)` makes a planar face. A compound path can supply the outer
   boundary followed by oppositely oriented holes. The adapter constructs OCCT
@@ -93,7 +93,7 @@ RGB `color_patches` mesh per face (`ShadingType 7`, no `/SMask`) before group
 opacity (`object.opacity`) or scene flattening. Cells crossing the contour keep
 their front part cut along `n·v = 0` with contour thirds projected onto
 `n·v = 0`; skirts extend contour and boundary sides past the outline tolerance.
-SVG subdivides patches into triangles (`src/drawing/patches.zig`).
+SVG rasterizes mesh fills at `mesh_dpi` (default 300 DPI, 2×2 SSAA in `src/render/svg/raster.zig`) clipped to the vector path, or subdivides into triangles (`src/drawing/patches.zig`) when `mesh_rasterize: false`.
 
 An open sheet may show its back, the side its normal points away from; which
 side a line of sight meets is the arrangement's to tell. A single-sided face

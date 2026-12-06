@@ -200,16 +200,7 @@ export fn anchor(nodes:Geometry, name:string, side:string = "center") -> vec2
     end
     center:vec2 := item.center
     if side == "center" then return center end
-    direction := (0, 0)
-    if side == "east" then direction = (1, 0)
-    elseif side == "west" then direction = (-1, 0)
-    elseif side == "north" then direction = (0, 1)
-    elseif side == "south" then direction = (0, -1)
-    elseif side == "north_east" or side == "north-east" or side == "ne" then direction = (1, 1)
-    elseif side == "north_west" or side == "north-west" or side == "nw" then direction = (-1, 1)
-    elseif side == "south_east" or side == "south-east" or side == "se" then direction = (1, -1)
-    elseif side == "south_west" or side == "south-west" or side == "sw" then direction = (-1, -1)
-    else panic("unknown node anchor: " + side) end
+    direction := shapes.compass_direction(side, "node")
     curve:path := item.snapping
     box := bounds(curve)
     reach := 2*norm(box[1]-box[0])

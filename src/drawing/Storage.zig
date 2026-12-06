@@ -231,32 +231,7 @@ fn validatePaint(paint: *const style.Paint) Error!void {
     }
 }
 pub fn validatePath(segments: []const Path.Segment, closed: bool) Error!void {
-    var open = false;
-    var drawable = false;
-    for (segments) |segment| switch (segment) {
-        .move => |p| {
-            if (!p.isFinite()) return error.NonFinite;
-            if (closed and open) return error.InvalidPath;
-            open = true;
-        },
-        .line => |p| {
-            if (!open) return error.InvalidPath;
-            if (!p.isFinite()) return error.NonFinite;
-            drawable = true;
-        },
-        .cubic => |c| {
-            if (!open) return error.InvalidPath;
-            if (!c.c1.isFinite() or !c.c2.isFinite() or !c.end.isFinite()) return error.NonFinite;
-            drawable = true;
-        },
-        .close => {
-            if (!open) return error.InvalidPath;
-            open = false;
-        },
-    };
-    // A move-only path is valid editable source geometry. Clip regions still
-    // require a drawable, closed contour; empty drawing commands stay invalid.
-    if (segments.len == 0 or (closed and (!drawable or open))) return error.InvalidPath;
+    return Path.validateSegments(segments, closed);
 }
 
 test "copying solved curves owns the knot data and rolls back failed allocations" {

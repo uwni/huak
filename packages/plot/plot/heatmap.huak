@@ -3,6 +3,7 @@ import math.{min, max, floor}
 import color.rgb
 import assertions.assert
 import "model.huak".{Layer, validate, LAYER_OPTIONS}
+import "scales.huak".degenerate_pad
 
 export fn heatmap(values:list; xedges:list = [], yedges:list = [], options:dict = {}) -> Layer
     validate(options, LAYER_OPTIONS)
@@ -55,7 +56,7 @@ export fn prepare(item:Layer) -> Layer
         end
     end
     if low == high then
-        pad := max(0.5, math.abs(low)*0.05)
+        pad := degenerate_pad(low)
         low = low-pad; high = high+pad
     end
     limits:list := get(item.options, "clim", [low, high])

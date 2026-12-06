@@ -181,6 +181,19 @@ test "archive unpacking supports wrapped monorepos and rejects unsafe or tampere
     }, &detail);
     try std.Io.Dir.cwd().access(t.io, try std.Io.Dir.path.join(a, &.{ cache_flat, "packages", &expected_hash, "arrows.huak" }), .{});
 
+    // Incomplete cache directory (no huak.zon) does not count as cached and is replaced.
+    const cache_incomplete = try std.Io.Dir.path.join(a, &.{ base, "cache_incomplete" });
+    try write(dir, try a.print("cache_incomplete/packages/{s}/stale.txt", .{&expected_hash}), "leftover");
+    try t.expect(!try paths.isCached(t.io, a, cache_incomplete, &expected_hash));
+    try archive.unpackAndCache(t.io, a, flat_mono, .{
+        .expected_name = "arrows",
+        .expected_hash = &expected_hash,
+        .subpath = "packages/arrows",
+        .cache_dir = cache_incomplete,
+    }, &detail);
+    try t.expect(try paths.isCached(t.io, a, cache_incomplete, &expected_hash));
+    try std.Io.Dir.cwd().access(t.io, try std.Io.Dir.path.join(a, &.{ cache_incomplete, "packages", &expected_hash, "arrows.huak" }), .{});
+
     // Hash mismatch leaves cache clean and reports both hashes.
     const wrong_hash = "sha256-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
     try t.expectError(error.HashMismatch, archive.unpackAndCache(t.io, a, monorepo, .{

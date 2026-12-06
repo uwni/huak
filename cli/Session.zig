@@ -22,11 +22,7 @@ package_paths: huak.tooling.SourceLoader.PackagePaths,
 
 pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options, package_paths: huak.tooling.SourceLoader.PackagePaths) Session {
     const library_path = options.library orelse @import("host_options").library_path;
-    const backend_name = switch (@import("builtin").os.tag) {
-        .macos => "@rpath/libhuak_space.dylib",
-        .linux => "libhuak_space.so",
-        else => unreachable,
-    };
+    const backend_name = @import("host_options").projection_library_path;
     const projection: ?huak.Projection = huak.Projection.open(backend_name) catch |err| unavailable_backend: {
         if (err != error.LibraryNotFound) std.debug.print("huak: incompatible 3D projection library '{s}'\n", .{backend_name});
         break :unavailable_backend null;

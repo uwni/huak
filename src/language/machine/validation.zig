@@ -12,18 +12,15 @@ const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
 
 pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []const u8) Error!Value {
-    const builtin_kind = switch (parameter.kind) {
-        .builtin => |b| b,
-        .nominal, .optional => return self.fail("parameter '{s}' has an unsupported CLI type", .{parameter.name}),
-    };
-    return switch (builtin_kind) {
+    if (!parameter.kind.isCliParameter()) return self.fail("parameter '{s}' has an unsupported CLI type", .{parameter.name});
+    return switch (parameter.kind.builtinKind().?) {
         .int => .{ .int = std.fmt.parseInt(i64, text, 10) catch return self.fail("parameter '{s}' must be int", .{parameter.name}) },
         .number => blk: {
             const numeric_value = std.fmt.parseFloat(f64, text) catch return self.fail("parameter '{s}' must be float", .{parameter.name});
             if (!std.math.isFinite(numeric_value)) return self.fail("parameter '{s}' must be finite", .{parameter.name});
             break :blk .{ .number = numeric_value };
         },
-        .length, .angle, .quantity => blk: {
+        .length, .angle => blk: {
             const value: Value = .{ .quantity = units.parseLiteral(text) catch return self.fail("parameter '{s}' requires a finite quantity with a unit", .{parameter.name}) };
             break :blk try coerce(self, value, parameter.kind);
         },
@@ -32,7 +29,7 @@ pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []con
             if (!std.unicode.utf8ValidateSlice(text)) return self.fail("parameter '{s}' must be valid UTF-8", .{parameter.name});
             break :blk .{ .string = try self.arena.allocator().dupe(u8, text) };
         },
-        else => return self.fail("parameter '{s}' has an unsupported CLI type", .{parameter.name}),
+        else => unreachable,
     };
 }
 

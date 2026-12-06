@@ -160,6 +160,10 @@ pub fn identity(self: *const Manifest, import_path: []const u8) Identity {
     return .{ .local = import_path };
 }
 
+pub fn matchesName(self: *const Manifest, expected: []const u8) bool {
+    return std.mem.eql(u8, self.fields.name orelse "", expected);
+}
+
 pub fn dependency(self: *const Manifest, path: []const u8) ?usize {
     for (self.fields.dependencies, 0..) |entry, index| if (std.mem.eql(u8, entry.name, path)) return index;
     return null;

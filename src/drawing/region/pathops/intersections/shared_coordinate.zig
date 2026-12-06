@@ -80,7 +80,6 @@ fn alongAxis(comptime axis: curves.Axis, first: Curve, second: Curve, result: *I
         var times: [3]f64 = undefined;
         const roots = switch (scalar) {
             .line => unreachable,
-            .quad => |curve| curve.horizontalIntersect(0, times[0..2]),
             .cubic => |curve| curve.horizontalIntersect(0, &times),
         };
         // Preserve the original coordinate acceptance and source-domain
@@ -90,7 +89,7 @@ fn alongAxis(comptime axis: curves.Axis, first: Curve, second: Curve, result: *I
             if (!first.ptAtT(time).approximatelyEqual(second.ptAtT(other))) return false;
         }
         result.reset();
-        result.setMax(if (first == .cubic) 13 else 8);
+        result.setMax(13);
         for (times[0..roots]) |time| _ = result.insert(time, if (reversed) 1 - time else time, first.ptAtT(time));
         return true;
     }

@@ -213,13 +213,7 @@ pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, compt
             var index: usize = 0;
             while (index < captures.len) : (index += 2) {
                 if (!captures[index].kind.unwrap().is(.string)) self.safe = false;
-                switch (captures[index + 1].kind.unwrap()) {
-                    .builtin => |b| switch (b) {
-                        .int, .number, .boolean, .string, .scalar, .length, .quantity, .color, .typst_module, .any => {},
-                        else => self.safe = false,
-                    },
-                    .nominal, .optional => self.safe = false,
-                }
+                if (!captures[index + 1].kind.unwrap().isTypstPassable()) self.safe = false;
             }
             state.stack.shrinkRetainingCapacity(state.stack.items.len - operands.len);
             const result: Type = switch (op) {
