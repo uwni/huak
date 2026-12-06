@@ -208,7 +208,10 @@ pub fn precedenceGroup(self: *Parser) !*ast.Stmt {
         const word = self.text(attribute);
         if (std.mem.eql(u8, word, "associativity")) {
             if (association_seen) return self.fail(attribute.span, "duplicate associativity declaration", .{});
-            const value = try self.expect(.identifier, "expected left, right, or none after associativity");
+            const value = self.current;
+            if (value.kind != .identifier and value.kind != .kw_none)
+                return self.fail(value.span, "expected left, right, or none after associativity", .{});
+            try self.advance();
             associativity = std.meta.stringToEnum(ast.Associativity, self.text(value)) orelse
                 return self.fail(value.span, "associativity must be left, right, or none", .{});
             association_seen = true;
@@ -236,7 +239,7 @@ pub fn operatorName(self: *Parser) !ast.OperatorName {
 
 fn startsOperand(kind: Lexer.Kind) bool {
     return Lexer.isOperator(kind) or switch (kind) {
-        .identifier, .integer, .float, .string, .kw_true, .kw_false, .kw_cycle, .minus, .plus, .kw_not, .lparen, .lbracket, .lbrace, .kw_typ, .kw_block => true,
+        .identifier, .integer, .float, .string, .kw_true, .kw_false, .kw_none, .kw_cycle, .minus, .plus, .kw_not, .lparen, .lbracket, .lbrace, .kw_typ, .kw_block => true,
         else => false,
     };
 }

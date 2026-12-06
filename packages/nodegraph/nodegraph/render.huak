@@ -1,9 +1,9 @@
 // Paint policy. Each output object is clipped at most once against later
 // clearances, avoiding a clip nesting depth proportional to diagram size.
 import math.{abs, atan2, cos, dot, floor, max, min, norm, sin, unit}
-import object.{append, draw, fill}
-import transform.{apply, compose, rotate, transformed, translate}
-import geometry.{compound, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}; import object.{bounds}
+import object.{append, bounds, draw, fill, region}
+import transform.{apply, bent, compose, rotate, transformed, translate}
+import geometry.{arclength, compound, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}
 import color.rgb
 import pen.stroke_outline
 import assertions.assert
@@ -24,6 +24,7 @@ export struct PaintedObject
     clearance:path
     layer:float
     off_canvas:bool
+    strands:list = []
 end
 
 // Floating keeps an item out of the grid. A hidden floating item takes no
@@ -157,17 +158,58 @@ fn label_position(curve:path, body:text, options:dict) -> LabelPlacement
     return LabelPlacement(point: point, angle: angle, mask: mask)
 end
 
+fn mark_reach(mark_fn:any, ink:color, width:length, total:length, ended:int) -> any
+    if mark_fn == false then return false end
+    style := tips.Line(paint: ink, thickness: width, length: total, ends: ended)
+    draw_fn:function := mark_fn
+    box := bounds(region(tips.glyph(draw_fn(style))))
+    if len(box) < 2 then return 0pt end
+    return -box[0].x
+end
+
+fn strand_to_start(curve:path, offset:length, distance:length) -> length
+    if offset == 0pt then return distance end
+    return arclength(bent(path((0pt, offset), (distance, offset)), curve))
+end
+
+fn strand_to_end(curve:path, total:length, offset:length, distance:length) -> length
+    if offset == 0pt then return total-distance end
+    return arclength(bent(path((distance, offset), (total, offset)), curve))
+end
+
+// Combines an optional shaft decoration with optional bridge hops over lower
+// edges, preserving both end-mark keep-out zones.
+fn reshape_strand(plain:path, from:any, to:any; kind:string, amplitude:length, wavelength:length, lead:length, bridge:bool, under:list, radius:length, side:string) -> path
+    result := plain
+    if kind != "none" then
+        total_before := arclength(result)
+        tail_keep:any := false
+        if to != false then tail_keep = total_before-to end
+        result = curves.decorated(result, from, to, kind:, amplitude:, wavelength:, lead:)
+        if tail_keep != false then to = arclength(result)-tail_keep end
+    end
+    if bridge and len(under) > 0 then
+        result = curves.bridged(result, from, to, under:, radius:, side:)
+    end
+    return result
+end
+
 // An edge drawn by the arrows package: its route, or each strand of it,
 // with the marks at its ends and along it, all in the edge's paint as one
 // path. A label leaves the edge whole unless `label_cut` asks it to clear
 // its box from the edge and from what lies beneath.
-export fn edge_object(item:edges.ResolvedEdge) -> PaintedObject
+export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:bool = false) -> PaintedObject
     options:dict := item.options
     clearance := compound([])
     curve:path := item.curve
     ink:color := opt.get(options, "stroke", rgb(0, 0, 0))
     width:length := opt.get(options, "thickness", 0.6pt)
     assert(width > 0pt, "edge thickness must be positive")
+    bridge:bool := opt.get(options, "bridge", false)
+    bridge_radius:length := opt.get(options, "bridge_radius", 5*width)
+    bridge_side:string := opt.get(options, "bridge_side", "auto")
+    assert(bridge_radius > 0pt, "bridge_radius must be positive")
+    assert(bridge_side == "auto" or bridge_side == "left" or bridge_side == "right" or bridge_side == "up" or bridge_side == "down", "bridge_side must be auto, left, right, up or down")
     if opt.get(options, "hidden", false) then
         visible := copy(item)
         visible.options = opt.setting(options, "hidden", false)
@@ -187,8 +229,14 @@ export fn edge_object(item:edges.ResolvedEdge) -> PaintedObject
     // end follow tikz-cd's squiggly arrows, in line widths: amplitude 1.9,
     // period 9.25, lead 6.
     kind:string := opt.get(options, "decoration", "none")
+    amplitude:length := opt.get(options, "amplitude", 1.9*width)
+    wavelength:length := opt.get(options, "wavelength", 9.25*width)
+    lead:length := 6*width
+    has_bridge := bridge and len(under) > 0
     decoration:any := false
-    if kind != "none" then decoration = curves.decorated.with(kind: kind, amplitude: opt.get(options, "amplitude", 1.9*width), wavelength: opt.get(options, "wavelength", 9.25*width), lead: 6*width) end
+    if kind != "none" or has_bridge then
+        decoration = reshape_strand.with(kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side)
+    end
     content:object := tips.line(curve, pen(ink, width, cap: "butt", join: "round", miter_limit: 4, dash:, dash_phase: phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
     below := []
     decorations := picture()
@@ -202,20 +250,48 @@ export fn edge_object(item:edges.ResolvedEdge) -> PaintedObject
             below += placement.mask
         end
     end
-    // A crossing edge clears a band around each strand of its route from
-    // what lies below.
-    if opt.get(options, "crossing", false) then
-        gap:length := opt.get(options, "crossing_width", 5*width)
-        assert(gap > 0pt, "crossing_width must be positive")
+    crossing:bool := opt.get(options, "crossing", false)
+    rendered_strands := []
+    if crossing or collect_strands then
+        total := arclength(curve)
+        ended := 0
+        if ends.tip != false then ended = ended+1 end
+        if ends.toe != false then ended = ended+1 end
+        from:any := false
+        to:any := false
+        if decoration != false then
+            from = mark_reach(ends.toe, ink, width, total, ended)
+            tip_reach := mark_reach(ends.tip, ink, width, total, ended)
+            if tip_reach != false then to = total-tip_reach end
+        end
+        gap := 5*width
+        if crossing then
+            gap = opt.get(options, "crossing_width", 5*width)
+            assert(gap > 0pt, "crossing_width must be positive")
+        end
         for offset in strands do
-            below += region_union(stroke_outline(tips.strand(curve, offset), pen(ink, gap, cap: "round", join: "round", miter_limit: 4, dash:, dash_phase: phase)), compound([]))
+            plain := tips.strand(curve, offset)
+            actual := plain
+            if has_bridge or (collect_strands and kind != "none") then
+                first_mark:any := false
+                if from != false then first_mark = strand_to_start(curve, offset, from) end
+                last_mark:any := false
+                if to != false then last_mark = arclength(plain)-strand_to_end(curve, total, offset, to) end
+                actual = reshape_strand(plain, first_mark, last_mark, kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side)
+            end
+            if collect_strands then rendered_strands += [actual] end
+            if crossing then
+                clearance_curve := plain
+                if has_bridge then clearance_curve = actual end
+                below += region_union(stroke_outline(clearance_curve, pen(ink, gap, cap: "round", join: "round", miter_limit: 4, dash:, dash_phase: phase)), compound([]))
+            end
         end
     end
     result := picture()
     append(result, content)
     append(result, decorations)
     if len(below) > 0 then clearance = compound(below) end
-    return PaintedObject(content: result, clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options))
+    return PaintedObject(content: result, clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options), strands: rendered_strands)
 end
 
 fn by_layer(objects:list) -> list
@@ -233,6 +309,59 @@ fn by_layer(objects:list) -> list
     result += left[a:]
     result += right[b:]
     return result
+end
+
+fn item_layer(item:any) -> float
+    return opt.get(item.options, "layer", 0)
+end
+
+fn order_items(items:list) -> list
+    if len(items) <= 1 then return items end
+    middle := int(floor(len(items)/2))
+    left := order_items(items[0:middle-1])
+    right := order_items(items[middle:])
+    result := []
+    a := 0
+    b := 0
+    while a < len(left) and b < len(right) do
+        if item_layer(left[a]) <= item_layer(right[b]) then result += [left[a]]; a = a+1
+        else result += [right[b]]; b = b+1 end
+    end
+    result += left[a:]
+    result += right[b:]
+    return result
+end
+
+// Paints resolved nodes and edges in layer order so any edge with `bridge`
+// arches over every visible edge drawn beneath it.
+export fn render_items(items:list, extras:list = [], margin:length = 0pt) -> picture
+    has_bridge := false
+    for item in items do
+        if item.kind == "edge" and not opt.get(item.options, "hidden", false) and opt.get(item.options, "bridge", false) then
+            has_bridge = true
+        end
+    end
+    pictures := []
+    if has_bridge then
+        ordered := order_items(items)
+        under := []
+        for item in ordered do
+            if item.kind == "edge" then
+                painted := edge_object(item, under, true)
+                pictures += [painted]
+                for strand in painted.strands do under += [strand] end
+            else
+                pictures += [node_object(item)]
+            end
+        end
+    else
+        for item in items do
+            if item.kind == "edge" then pictures += [edge_object(item)]
+            else pictures += [node_object(item)] end
+        end
+    end
+    for extra in extras do pictures += [extra] end
+    return compose_objects(pictures, margin)
 end
 
 export fn compose_objects(objects:list, margin:length = 0pt) -> picture

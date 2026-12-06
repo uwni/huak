@@ -20,7 +20,7 @@ pub fn compileStatements(self: *Compiler, context: *Context, statements_: []cons
     for (statements_) |statement| try compileStatement(self, context, statement);
 }
 
-fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, span: Span) !void {
+fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, declaration: bool, span: Span) !void {
     const binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     if (binding.local and span.start < binding.declaration)
         return self.fail(span, "local variable assigned before its declaration", .{});
@@ -39,6 +39,7 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value
         }
     } else try self.require(binding.symbol.kind, actual, value.span);
     try context.store(binding, span);
+    if (!declaration) try context.updateNarrowing(binding, actual);
 }
 
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
@@ -50,7 +51,7 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
         },
         .expand_block, .default_output, .exported, .parameter, .function, .structure, .precedence_group => try compileDeclaration(self, context, statement_),
         .insertion => try blocks.compileInsertion(self, context, span),
-        .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.value, span),
+        .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.value, assignment.declaration, span),
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
         .imported => {
             if (modules.importInitializer(self, span)) |module| _ = try context.emit(.import_module, module, 0, span);
@@ -100,7 +101,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
         .list_append => |append| {
             const binding = context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
             if (binding.symbol.readonly and binding.module == null) return self.fail(span, "cannot modify readonly parameter '{s}'", .{append.name});
-            try self.require(.list, binding.symbol.kind, span);
+            try self.require(.list, context.effectiveType(binding), span);
             try context.load(binding, span);
             _ = try expressions.compileExpression(self, context, append.value);
             _ = try context.emit(.list_append, 0, 0, span);
@@ -133,7 +134,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .exported => |exported| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
-            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, value, span);
+            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, value, true, span);
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {
@@ -170,6 +171,23 @@ pub fn definitelyReturns(statements: []const *ast.Stmt) bool {
             if (conditional.otherwise.len == 0 or !definitelyReturns(conditional.otherwise)) continue;
             var all = true;
             for (conditional.branches) |branch| if (!definitelyReturns(branch.body)) {
+                all = false;
+                break;
+            };
+            if (all) return true;
+        },
+        else => {},
+    };
+    return false;
+}
+
+pub fn definitelyExits(statements: []const *ast.Stmt) bool {
+    for (statements) |statement| switch (statement.value) {
+        .return_value, .break_loop, .continue_loop => return true,
+        .conditional => |conditional| {
+            if (conditional.otherwise.len == 0 or !definitelyExits(conditional.otherwise)) continue;
+            var all = true;
+            for (conditional.branches) |branch| if (!definitelyExits(branch.body)) {
                 all = false;
                 break;
             };

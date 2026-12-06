@@ -191,7 +191,8 @@ fn resolveAnnotation(self: Query, annotation_: ast.Annotation) ?Target {
     if (std.mem.findScalarLast(u8, annotation_.name, '.')) |dot| {
         const namespace = annotation_.name[0..dot];
         const id = self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(annotation_.span.start), namespace, annotation_.span.start) orelse return null;
-        if (self.token.span.end < annotation_.span.end)
+        const name_end = annotation_.span.end - @as(usize, @intFromBool(annotation_.optional));
+        if (self.token.span.end < name_end)
             return namespaceToken(self, namespace, annotation_.span.start);
         return self.public(id, annotation_.name[dot + 1 ..]);
     }

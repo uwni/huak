@@ -38,6 +38,8 @@ pub const Kind = enum {
     less_equal,
     greater,
     greater_equal,
+    question,
+    coalesce,
     kw_fn,
     kw_block,
     kw_expand_block,
@@ -65,6 +67,7 @@ pub const Kind = enum {
     kw_not,
     kw_true,
     kw_false,
+    kw_none,
     kw_typ,
     kw_cycle,
 };
@@ -76,13 +79,13 @@ pub const keywords = std.StaticStringMap(Kind).initComptime(.{
     .{ "expand_block", .kw_expand_block }, .{ "elseif", .kw_elseif }, .{ "else", .kw_else },     .{ "while", .kw_while },     .{ "for", .kw_for },
     .{ "then", .kw_then },                 .{ "do", .kw_do },         .{ "in", .kw_in },         .{ "break", .kw_break },     .{ "continue", .kw_continue },
     .{ "return", .kw_return },             .{ "and", .kw_and },       .{ "or", .kw_or },         .{ "not", .kw_not },         .{ "true", .kw_true },
-    .{ "false", .kw_false },               .{ "typ", .kw_typ },       .{ "export", .kw_export }, .{ "default", .kw_default }, .{ "import", .kw_import },
+    .{ "false", .kw_false },               .{ "none", .kw_none },     .{ "typ", .kw_typ },       .{ "export", .kw_export }, .{ "default", .kw_default }, .{ "import", .kw_import },
     .{ "precedence", .kw_precedence },     .{ "cycle", .kw_cycle },   .{ "mixfix", .kw_mixfix }, .{ "struct", .kw_struct },
 });
 
 pub fn isOperator(kind: Kind) bool {
     return switch (kind) {
-        .plus, .minus, .star, .slash, .percent, .caret, .ampersand, .arrow, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .straight_join, .smooth_join => true,
+        .plus, .minus, .star, .slash, .percent, .caret, .ampersand, .arrow, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .coalesce, .straight_join, .smooth_join => true,
         else => false,
     };
 }
@@ -148,6 +151,7 @@ pub fn next(self: *Lexer) error{LanguageError}!Token {
                 return self.fail(start, "expected '~~' for a smooth path connection");
             },
             ';' => return self.token(.semicolon, start),
+            '?' => return self.token(if (self.take('?')) .coalesce else .question, start),
             '+' => return self.token(if (self.take('=')) .plus_assign else .plus, start),
             '-' => return self.token(if (self.take('>')) .arrow else if (self.take('-')) .straight_join else .minus, start),
             '&' => return self.token(.ampersand, start),

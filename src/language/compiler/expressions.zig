@@ -36,7 +36,7 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
         .mixfix_call, .path_join => unreachable,
         .path_literal => return compilePathLiteral(self, context, expression_),
         .cycle => return self.fail(span, "cycle is only valid at the end of a path literal", .{}),
-        .integer, .float, .quantity, .boolean, .string, .list, .dict, .vector => return compileLiteral(self, context, expression_),
+        .integer, .float, .quantity, .boolean, .none, .string, .list, .dict, .vector => return compileLiteral(self, context, expression_),
         .name => |name| return compileName(self, context, name, span),
         .unary, .binary => return operators.compileOperator(self, context, expression_),
         .call => |call| return calls.compileCallExpression(self, context, call, span),
@@ -74,6 +74,10 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
         .boolean => |value| {
             try context.constant(.{ .boolean = value }, span);
             return .boolean;
+        },
+        .none => {
+            try context.constant(.none, span);
+            return .none;
         },
         .string => |value| {
             try context.constant(.{ .string = try self.allocator.dupe(u8, value) }, span);
@@ -115,7 +119,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
 fn compileName(self: *Compiler, context: *Context, name: []const u8, span: Span) anyerror!Type {
     if (context.resolve(name, span)) |binding| {
         try context.load(binding, span);
-        return binding.symbol.kind;
+        return context.effectiveType(binding);
     }
     if (modules.imported(self, name, span) != null) return self.fail(span, "module namespace '{s}' is not a readable value", .{name});
     if (namedConstant(name)) |value| {

@@ -119,3 +119,33 @@ test "named function and expand_block services render semicolons filter completi
     }
     try std.testing.expect(saw_cap);
 }
+
+test "optional annotations preserve hover types completions and qualified go-to-definition" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+    const library = "export struct Bridge\nradius:length? = none\nend\n";
+    const cross =
+        \\import "/tmp/bridge_lib.huak" as lib
+        \\b: lib.Bridge? := none
+    ;
+    const fixture: Fixture = .{ .source = cross, .files = &.{.{ .name = "/tmp/bridge_lib.huak", .source = library }} };
+    try fixture.expect("Bridge? := none", "file:///tmp/bridge_lib.huak", library, "Bridge");
+    const local =
+        \\struct Bridge
+        \\    radius: length? = none
+        \\end
+        \\fn make(; bridge: Bridge? = none) -> Bridge?
+        \\    return bridge
+        \\end
+        \\b: Bridge? := make(bridge: none)
+    ;
+    const fn_hover = (try describe(&frontend, a, local, fixture.name, std.mem.find(u8, local, "make(bridge").?)).?;
+    try std.testing.expectEqualStrings("fn make(; bridge: Bridge? = …) -> Bridge?", fn_hover);
+    const call_source = local ++ "\nc := make()";
+    const items = try complete(&frontend, a, call_source, fixture.name, call_source.len - 1);
+    try std.testing.expectEqual(@as(usize, 1), items.len);
+    try std.testing.expectEqualStrings("bridge", items[0].label);
+    try std.testing.expectEqualStrings("bridge: Bridge?", items[0].detail);
+}

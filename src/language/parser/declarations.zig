@@ -164,19 +164,43 @@ pub fn structure(self: *Parser) !*ast.Stmt {
 }
 
 pub fn parseAnnotation(self: *Parser) !ast.Annotation {
+    if (self.current.kind == .kw_none) {
+        const keyword = self.current;
+        try self.advance();
+        if (self.current.kind == .question or self.current.kind == .coalesce)
+            return self.fail(.join(keyword.span, self.current.span), "type 'none' cannot be optional", .{});
+        return self.fail(keyword.span, "'none' is a value, not a type; use 'T?' for an optional type", .{});
+    }
+    var name: []const u8 = undefined;
+    var start: source.Span = undefined;
+    var finish: source.Span = undefined;
     if (self.current.kind == .kw_typ) {
         const keyword = self.current;
         const member = try typst.acceptTypMember(self, "module") orelse return self.fail(keyword.span, "expected typ.module", .{});
         try self.advance();
-        return .{ .name = "typ.module", .span = .join(keyword.span, member) };
+        name = "typ.module";
+        start = keyword.span;
+        finish = member;
+    } else {
+        const first = try self.expect(.identifier, "expected a type name");
+        name = self.text(first);
+        start = first.span;
+        finish = first.span;
+        while (try self.accept(.dot)) {
+            const part = try self.expect(.identifier, "expected a type name after '.'");
+            name = try self.allocator.print("{s}.{s}", .{ name, self.text(part) });
+            finish = part.span;
+        }
     }
-    const first = try self.expect(.identifier, "expected a type name");
-    var name = self.text(first);
-    var finish = first.span;
-    while (try self.accept(.dot)) {
-        const part = try self.expect(.identifier, "expected a type name after '.'");
-        name = try self.allocator.print("{s}.{s}", .{ name, self.text(part) });
-        finish = part.span;
+    if (self.current.kind == .coalesce)
+        return self.fail(.join(start, self.current.span), "nested optional type is not allowed", .{});
+    var optional = false;
+    if (self.current.kind == .question) {
+        optional = true;
+        finish = self.current.span;
+        try self.advance();
+        if (self.current.kind == .question or self.current.kind == .coalesce)
+            return self.fail(.join(start, self.current.span), "nested optional type is not allowed", .{});
     }
-    return .{ .name = name, .span = .join(first.span, finish) };
+    return .{ .name = name, .span = .join(start, finish), .optional = optional };
 }

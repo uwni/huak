@@ -168,11 +168,7 @@ export fn diagram(items:list, options:dict = {}) -> picture
 end
 
 fn render_geometry(objects:layout.Geometry, options:dict) -> picture
-    pictures := []
-    for item in objects.objects do
-        if item.kind == "edge" then pictures += [render.edge_object(item)]
-        else pictures += [render.node_object(item)] end
-    end
+    extras := []
     level:int := opt.get(options, "debug_level", 0)
     if opt.get(options, "debug", false) or level >= 1 then
         debug := picture()
@@ -185,9 +181,9 @@ fn render_geometry(objects:layout.Geometry, options:dict) -> picture
                 end
             end
         end
-        pictures += [render.PaintedObject(content: debug, clearance: compound([]), layer: 1000000, off_canvas: true)]
+        extras += [render.PaintedObject(content: debug, clearance: compound([]), layer: 1000000, off_canvas: true)]
     end
-    return render.compose_objects(pictures, opt.get(options, "margin", 0pt))
+    return render.render_items(objects.objects, extras, opt.get(options, "margin", 0pt))
 end
 
 // Scene commands return handles so node identity is an ordinary Huak variable,

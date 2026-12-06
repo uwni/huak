@@ -52,6 +52,13 @@ pub fn narrow(self: *Compiler, value: usize, span: Span) !u32 {
     return std.math.cast(u32, value) orelse self.fail(span, "program exceeds bytecode index capacity", .{});
 }
 pub fn typeOf(self: *Compiler, annotation: ast.Annotation) !Type {
+    const base = try baseTypeOf(self, annotation);
+    if (!annotation.optional) return base;
+    if (base == .any or base == .unit or base == .none)
+        return self.fail(annotation.span, "type '{s}' cannot be optional", .{annotation.name});
+    return base.optional();
+}
+fn baseTypeOf(self: *Compiler, annotation: ast.Annotation) !Type {
     if (Type.parse(annotation.name)) |kind| return kind;
     if (std.mem.findScalarLast(u8, annotation.name, '.')) |dot| {
         const owner = modules.imported(self, annotation.name[0..dot], annotation.span) orelse return self.fail(annotation.span, "unknown type namespace '{s}'", .{annotation.name[0..dot]});
@@ -74,6 +81,7 @@ pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void 
     // An object handle may refer to a picture. The VM checks its concrete
     // kind when assigning the typed slot or entering the function.
     if (expected == .picture and actual == .object) return;
+    if (expected.isOptional() and expected.unwrap() == .picture and (actual == .object or (actual.isOptional() and actual.unwrap() == .object))) return;
     if (!Type.accepts(expected, actual)) return self.fail(span, "expected {s}, found {s}", .{ self.typeName(expected), self.typeName(actual) });
 }
 pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {

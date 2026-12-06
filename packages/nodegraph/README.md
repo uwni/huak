@@ -52,6 +52,23 @@ box, the text padded by `label_padding` (default 2pt), from its edge and from
 everything drawn beneath it, so the background shows through instead of being
 painted over; `label_fill` paints the box instead.
 
+Line crossings are controlled by two orthogonal edge options, evaluated in layer
+order (lower `layer` first, then declaration order):
+
+- `"crossing": true` cuts a transparent clearance band (`crossing_width`,
+  default `5 * thickness`) from everything drawn beneath the edge.
+- `"bridge": true` arches each strand of the edge over every visible lower edge
+  it crosses transversely, using a semicircle of `bridge_radius` (default
+  `5 * thickness`) and merging crossings closer than `2 * bridge_radius` into
+  one flat-topped arch. `bridge_side` chooses the arch side: `"auto"` (default:
+  upward for horizontal-ish edges, leftward for vertical-ish edges), `"left"`,
+  `"right"`, `"up"`, or `"down"`.
+
+Combining `"bridge": true` with `"crossing": true` clears along the arched path
+so the arch keeps its own clearance over oblique, thick, or third underlying
+strokes. `route(scene, edge)` and edge labels stay anchored to the unbridged
+route.
+
 Edges can reach into typeset content. Give an element a Typst label, such as
 `#box[$a$] <a>`, and `part(node, "a")` addresses it, with a scene handle or
 `named(name)` for the node. A part is an ordinary coordinate: `link` accepts it

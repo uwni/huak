@@ -153,6 +153,10 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
             try self.advance();
             return self.createExpr(token.span, .{ .boolean = token.kind == .kw_true });
         },
+        .kw_none => {
+            try self.advance();
+            return self.createExpr(token.span, .none);
+        },
         .kw_cycle => {
             try self.advance();
             return self.createExpr(token.span, .cycle);
@@ -252,6 +256,7 @@ fn binary(kind: Lexer.Kind) ?ast.Binary {
         .less_equal => .less_equal,
         .greater => .greater,
         .greater_equal => .greater_equal,
+        .coalesce => .coalesce,
         .plus => .add,
         .minus => .subtract,
         .star => .multiply,

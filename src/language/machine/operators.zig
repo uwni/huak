@@ -139,7 +139,7 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
         }
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
         switch (a) {
-            .unit => {},
+            .unit, .none => {},
             .omitted => unreachable,
             .int, .number, .quantity => unreachable,
             .boolean => |boolean_value| if (boolean_value != b.boolean) {

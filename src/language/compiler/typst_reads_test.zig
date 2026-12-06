@@ -24,7 +24,7 @@ test "Typst reads capture the names the code uses once each from their scopes" {
         \\    other:=2
         \\    alternate:=typ[#huak.other]
         \\end
-        \\none:=typ[#other.outer]
+        \\unused:=typ[#other.outer]
         \\fn make_caption(outer:int)->text
         \\    local_value:="local"
         \\    return typ[#huak.local_value $huak.outer$]

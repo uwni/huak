@@ -78,7 +78,7 @@ fn horizontal(byte: u8) bool {
 
 fn spaced(kind: ?Lexer.Kind) bool {
     return switch (kind orelse return false) {
-        .assign, .declare, .plus_assign, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => true,
+        .assign, .declare, .plus_assign, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .coalesce => true,
         else => false,
     };
 }
@@ -141,7 +141,7 @@ fn gap(output: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const 
     var whitespace: usize = 0;
     while (whitespace < input.len and horizontal(input[whitespace])) whitespace += 1;
     const comment = whitespace < input.len;
-    if (right == .comma or right == .colon or before_param_semicolon or ((left == .comma or after_value_colon) and Indentation.closes(right))) return;
+    if (right == .comma or right == .colon or right == .question or before_param_semicolon or ((left == .comma or after_value_colon) and Indentation.closes(right))) return;
     if ((after_value_colon or after_param_semicolon or left == .comma or spaced(left) or spaced(right)) and (!trailing or comment)) {
         try output.append(allocator, ' ');
         if (comment) try output.appendSlice(allocator, input[whitespace..]);
@@ -215,7 +215,7 @@ const Indentation = struct {
         // unlike multiplication it does not require a following operand.
         if (kind == .star and previous == .dot) return false;
         return switch (kind orelse return false) {
-            .assign, .declare, .plus_assign, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .plus, .minus, .star, .slash, .percent, .caret, .ampersand, .straight_join, .smooth_join, .kw_and, .kw_or, .comma => true,
+            .assign, .declare, .plus_assign, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .coalesce, .plus, .minus, .star, .slash, .percent, .caret, .ampersand, .straight_join, .smooth_join, .kw_and, .kw_or, .comma => true,
             else => false,
         };
     }
@@ -235,6 +235,7 @@ fn expectFormat(input: []const u8, expected: []const u8, options: Options) !void
 test "formatter normalizes assignment comparisons and comma gaps without changing expressions" {
     try expectFormat("param count:int=2\nfn f(a:int,b:int=3)->list\n xs := [a ,b]\nxs+=1\nif a>=b then return xs end\nreturn [1,2] // x = y,z   \nend\nx:=f(count,3)\n", "param count:int = 2\nfn f(a:int, b:int = 3)->list\n    xs := [a, b]\n    xs += 1\n    if a >= b then return xs end\n    return [1, 2] // x = y,z   \nend\nx := f(count, 3)\n", .{});
     try expectFormat("import math.PI as pi\ns:=\"a=b,c\"\nx:=-1\ny:=2*pi\na:=x!=y\nb:=x<y\nc:=x<=y\nd:=x>y\ne:=x==y", "import math.PI as pi\ns := \"a=b,c\"\nx := -1\ny := 2*pi\na := x != y\nb := x < y\nc := x <= y\nd := x > y\ne := x == y\n", .{});
+    try expectFormat("fn opt(x:length ? =none)->length ?\nreturn x??5pt\nend\nv:length?:=opt(none)\n", "fn opt(x:length? = none)->length?\n    return x ?? 5pt\nend\nv:length? := opt(none)\n", .{});
 }
 
 test "formatter retains semantic validation without executing the checked script" {

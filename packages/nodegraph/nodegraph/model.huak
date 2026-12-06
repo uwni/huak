@@ -173,7 +173,7 @@ export fn enclose(name:string, members:list, body:text, options:dict = {}) -> En
 end
 
 export fn edge(first:any, last:any, options:dict = {}) -> EdgeDescription
-    opt.validate(options, ["name", "via", "curve", "kind", "bend", "loop_angle", "loop_size", "corner", "corner_radius", "shift", "dodge", "snap", "stroke", "thickness", "dash", "phase", "extrude", "marks", "head", "tail", "mark_size", "label", "label_pos", "label_segment", "label_distance", "label_side", "label_sep", "label_angle", "label_tangent", "label_anchor", "label_offset", "label_fill", "label_cut", "label_padding", "crossing", "crossing_width", "decoration", "amplitude", "wavelength", "layer", "hidden", "floating"])
+    opt.validate(options, ["name", "via", "curve", "kind", "bend", "loop_angle", "loop_size", "corner", "corner_radius", "shift", "dodge", "snap", "stroke", "thickness", "dash", "phase", "extrude", "marks", "head", "tail", "mark_size", "label", "label_pos", "label_segment", "label_distance", "label_side", "label_sep", "label_angle", "label_tangent", "label_anchor", "label_offset", "label_fill", "label_cut", "label_padding", "crossing", "crossing_width", "bridge", "bridge_radius", "bridge_side", "decoration", "amplitude", "wavelength", "layer", "hidden", "floating"])
     return EdgeDescription(name: opt.get(options, "name", ""), first: first, last: last, options: options)
 end
 

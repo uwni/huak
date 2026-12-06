@@ -26,6 +26,7 @@ pub const Builtin = enum {
     logical_not,
     equality,
     comparison,
+    coalesce,
     path,
     addition,
     multiplication,
@@ -43,7 +44,7 @@ pub fn builtinNamed(name: []const u8) ?Id {
 /// How a built-in group associates: `not`, signs and powers from the right.
 pub fn builtinAssociativity(group: Builtin) ast.Associativity {
     return switch (group) {
-        .logical_not, .unary, .power => .right,
+        .logical_not, .coalesce, .unary, .power => .right,
         else => .left,
     };
 }
@@ -59,6 +60,7 @@ pub fn binaryBuiltin(op: ast.Binary) Builtin {
         .logical_and => .logical_and,
         .equal, .not_equal => .equality,
         .less, .less_equal, .greater, .greater_equal => .comparison,
+        .coalesce => .coalesce,
         .add, .subtract => .addition,
         .multiply, .divide, .remainder => .multiplication,
         .power => .power,

@@ -81,7 +81,7 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                 return items.toOwnedSlice(arena);
             }
             if (records.recordForExpression(query, object, 0)) |record| {
-                for (record.statement.value.structure.fields) |field| try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {s}", .{ field.name, field.annotation.name }) });
+                for (record.statement.value.structure.fields) |field| try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {s}{s}", .{ field.name, field.annotation.name, field.annotation.suffix() }) });
                 return items.toOwnedSlice(arena);
             }
             return items.toOwnedSlice(arena);
@@ -105,7 +105,7 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                     if (native == .function) try appendBuiltinNamed(arena, &items, builtins.signature(native.function), call.argument_names);
                 } else if (recordAt(target)) |record| {
                     for (record.statement.value.structure.fields, 0..) |field, index| if (index >= positional and !argumentSupplied(call.argument_names, field.name))
-                        try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {s}", .{ field.name, field.annotation.name }), .insertText = try arena.print("{s}: ", .{field.name}) });
+                        try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {s}{s}", .{ field.name, field.annotation.name, field.annotation.suffix() }), .insertText = try arena.print("{s}: ", .{field.name}) });
                 } else for (target.unit.script.statements) |statement| if ((statement.value == .function or statement.value == .expand_block) and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
                     const params = if (statement.value == .function) statement.value.function.params else statement.value.expand_block.params;
                     try appendAstNamed(arena, &items, params, call.argument_names);
@@ -155,7 +155,7 @@ fn appendBuiltinNamed(arena: std.mem.Allocator, items: *std.ArrayList(Completion
 
 fn appendAstNamed(arena: std.mem.Allocator, items: *std.ArrayList(Completion), params: []const ast.Parameter, supplied: []const ?[]const u8) !void {
     for (params) |parameter| if (parameter.named and !argumentSupplied(supplied, parameter.name))
-        try appendCompletion(arena, items, .{ .label = parameter.name, .kind = 6, .detail = try arena.print("{s}: {s}", .{ parameter.name, parameter.annotation.name }), .insertText = try arena.print("{s}: ", .{parameter.name}) });
+        try appendCompletion(arena, items, .{ .label = parameter.name, .kind = 6, .detail = try arena.print("{s}: {s}{s}", .{ parameter.name, parameter.annotation.name, parameter.annotation.suffix() }), .insertText = try arena.print("{s}: ", .{parameter.name}) });
 }
 
 /// Member completion returns only the resolved namespace/object's members.

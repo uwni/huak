@@ -18,10 +18,18 @@ const Expansion = blocks.Expansion;
 const TypstRead = typst.TypstRead;
 const Binding = symbols.Binding;
 
+pub const NarrowKey = packed struct(u64) {
+    index: u32,
+    local: bool,
+    _pad: u31 = 0,
+};
+pub const NarrowMap = std.AutoHashMapUnmanaged(NarrowKey, Type);
+
 compiler: *Compiler,
 code: std.ArrayList(bc.Instruction) = .empty,
 locals: std.AutoHashMapUnmanaged(usize, Symbol) = .{},
 local_types: std.ArrayList(Type) = .empty,
+narrowed: NarrowMap = .{},
 loops: std.ArrayList(*Loop) = .empty,
 entry: bool,
 result: Type,
@@ -44,7 +52,50 @@ pub fn emit(self: *Context, op: bc.Op, a: u32, b: u32, span: Span) !u32 {
     std.debug.assert(self.stack_depth >= effect.consumed);
     self.stack_depth = self.stack_depth - effect.consumed + effect.produced;
     try self.code.append(self.compiler.allocator, instruction);
+    if (op == .call or op == .call_value or op == .import_module) self.clearGlobalNarrowings();
     return index;
+}
+pub fn narrowKey(binding: Binding) NarrowKey {
+    return .{ .index = binding.symbol.index, .local = binding.local };
+}
+pub fn effectiveType(self: *const Context, binding: Binding) Type {
+    if (self.narrowed.get(narrowKey(binding))) |kind| return kind;
+    return binding.symbol.kind;
+}
+pub fn cloneNarrowings(self: *const Context) !NarrowMap {
+    return self.narrowed.clone(self.compiler.build.syntax_allocator);
+}
+pub fn clearGlobalNarrowings(self: *Context) void {
+    if (self.narrowed.count() == 0) return;
+    var iterator = self.narrowed.iterator();
+    while (iterator.next()) |entry| {
+        if (!entry.key_ptr.local) self.narrowed.removeByPtr(entry.key_ptr);
+    }
+}
+pub fn updateNarrowing(self: *Context, binding: Binding, actual: Type) !void {
+    const key = narrowKey(binding);
+    if (!binding.symbol.kind.isOptional()) {
+        _ = self.narrowed.remove(key);
+        return;
+    }
+    if (!actual.isOptional() and actual != .none and actual != .any) {
+        try self.narrowed.put(self.compiler.build.syntax_allocator, key, binding.symbol.kind.unwrap());
+    } else {
+        _ = self.narrowed.remove(key);
+    }
+}
+pub fn intersectNarrowings(self: *Context, maps: []const NarrowMap) !NarrowMap {
+    var result: NarrowMap = .{};
+    if (maps.len == 0) return result;
+    var iterator = maps[0].iterator();
+    outer: while (iterator.next()) |entry| {
+        for (maps[1..]) |other| {
+            const match = other.get(entry.key_ptr.*) orelse continue :outer;
+            if (match != entry.value_ptr.*) continue :outer;
+        }
+        try result.put(self.compiler.build.syntax_allocator, entry.key_ptr.*, entry.value_ptr.*);
+    }
+    return result;
 }
 pub fn patch(self: *Context, instruction: u32, destination: usize) !void {
     self.code.items[instruction].a = try self.compiler.narrow(destination, self.code.items[instruction].span);

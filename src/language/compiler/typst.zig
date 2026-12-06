@@ -82,7 +82,8 @@ fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{LanguageErr
 /// is still to be inferred is kept for the check after this body is
 /// compiled.
 fn recordTypstRead(self: *Compiler, context: *Context, read: TypstRead) !void {
-    if (!passable(read, read.binding.symbol.kind)) return failTypstRead(self, read, read.binding.symbol.kind);
+    const kind = context.effectiveType(read.binding);
+    if (!passable(read, kind)) return failTypstRead(self, read, kind);
     if (read.binding.symbol.inferable) try context.typst_reads.append(self.build.syntax_allocator, read);
 }
 
@@ -134,7 +135,7 @@ fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, count
         };
         if (block.rebound) {
             const binding = read.binding;
-            if (!passable(read, binding.symbol.kind) or (binding.local and use.span.start < binding.symbol.available_after)) continue;
+            if (!passable(read, context.effectiveType(binding)) or (binding.local and use.span.start < binding.symbol.available_after)) continue;
         }
         try recordTypstRead(self, context, read);
         try countCapture(self, count, use.span);

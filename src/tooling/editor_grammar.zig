@@ -86,12 +86,12 @@ fn stringAt(root: std.json.Value, path: []const []const u8) ?[]const u8 {
     return if (value == .string) value.string else null;
 }
 
-/// The reserved words that are the literals `true` and `false`, or the others,
-/// in alphabetical order.
+/// The reserved words that are the literals `true`, `false` and `none`, or the
+/// others, in alphabetical order.
 fn reserved(allocator: Allocator, literals: bool) ![]const u8 {
     var list: std.ArrayList([]const u8) = .empty;
     for (Lexer.keywords.keys(), Lexer.keywords.values()) |text, kind|
-        if ((kind == .kw_true or kind == .kw_false) == literals) try list.append(allocator, text);
+        if ((kind == .kw_true or kind == .kw_false or kind == .kw_none) == literals) try list.append(allocator, text);
     std.mem.sort([]const u8, list.items, {}, alphabetical);
     return std.mem.join(allocator, "|", list.items);
 }
@@ -169,7 +169,7 @@ fn longestFirst(_: void, a: []const u8, b: []const u8) bool {
 test "operators are the lexer's, longest first" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    try std.testing.expectEqualStrings("!=|\\+=|--|->|:=|<=|==|>=|~~|%|&|\\*|\\+|-|/|<|=|>|\\^", try operators(arena.allocator()));
+    try std.testing.expectEqualStrings("!=|\\+=|--|->|:=|<=|==|>=|\\?\\?|~~|%|&|\\*|\\+|-|/|<|=|>|\\^", try operators(arena.allocator()));
 }
 
 test "a rewrite replaces only the made strings" {

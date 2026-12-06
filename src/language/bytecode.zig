@@ -252,7 +252,7 @@ pub const Task = struct {
 /// A read binds to an earlier producer in this region, or to its entry snapshot.
 pub const TaskRegion = struct { function: u32, start: u32, end: u32, tasks: []const Task };
 pub const RecordField = struct { name: []const u8, kind: Type, span: Span, default_function: ?u32 = null };
-pub const Record = struct { name: []const u8, module: u32 = 0, fields: []const RecordField };
+pub const Record = struct { name: []const u8, optional_name: []const u8 = "", module: u32 = 0, fields: []const RecordField };
 /// slots[source index] identifies its destination parameter. Every destination
 /// must be supplied once, including defaults evaluated by compiler-emitted code.
 pub const ArgumentBinding = struct {
@@ -276,7 +276,12 @@ pub const ArgumentBinding = struct {
 };
 
 pub fn typeName(records: []const Record, kind: Type) []const u8 {
-    if (kind.recordIndex()) |index| if (index < records.len) return records[index].name;
+    if (kind.isOptional()) {
+        const inner = kind.unwrap();
+        if (inner.recordIndex()) |index| if (index < records.len) {
+            return if (records[index].optional_name.len != 0) records[index].optional_name else "struct?";
+        };
+    } else if (kind.recordIndex()) |index| if (index < records.len) return records[index].name;
     return kind.name();
 }
 pub const Output = struct {

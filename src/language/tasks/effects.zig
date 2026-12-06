@@ -78,8 +78,9 @@ pub const State = struct {
 };
 
 pub fn supportedType(kind: Type) bool {
-    return switch (kind) {
-        .any, .unit, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .path, .shape, .path_or_shape, .color, .gradient, .paint, .pen, .transform, .text, .typst_module, .font_metrics, .picture, .function, .measure, .anchor, .object => true,
+    const base = if (kind.isOptional()) kind.unwrap() else kind;
+    return switch (base) {
+        .any, .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .path, .shape, .path_or_shape, .color, .gradient, .paint, .pen, .transform, .text, .typst_module, .font_metrics, .picture, .function, .measure, .anchor, .object => true,
         else => false,
     };
 }

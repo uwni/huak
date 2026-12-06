@@ -7,7 +7,7 @@ const units = types.units;
 const Value = bc.Value;
 
 pub const Key = struct {
-    tag: enum { unit, int, number, quantity, boolean, string, vec2, vec3 },
+    tag: enum { unit, none, int, number, quantity, boolean, string, vec2, vec3 },
     a: u64 = 0,
     b: u64 = 0,
     c: u64 = 0,
@@ -31,6 +31,7 @@ pub const KeyContext = struct {
 pub fn keyOf(value: Value) ?Key {
     return switch (value) {
         .unit => .{ .tag = .unit },
+        .none => .{ .tag = .none },
         .int => |v| .{ .tag = .int, .a = @bitCast(v) },
         .number => |v| .{ .tag = .number, .a = @bitCast(v) },
         .quantity => |v| .{ .tag = .quantity, .a = @bitCast(v.value), .dimension = v.dimension },
@@ -44,7 +45,7 @@ pub fn keyOf(value: Value) ?Key {
 
 pub fn scalarValid(value: Value) bool {
     return switch (value) {
-        .unit, .int, .boolean, .string => true,
+        .unit, .none, .int, .boolean, .string => true,
         .number => |v| std.math.isFinite(v),
         .quantity => |v| std.math.isFinite(v.value),
         inline .vec2, .vec3 => |v| v.isFinite(),
@@ -100,7 +101,7 @@ pub fn binary(op: bc.Op, left: Value, right: Value) ?Value {
             else if (std.meta.activeTag(left) != std.meta.activeTag(right))
                 false
             else switch (left) {
-                .unit => true,
+                .unit, .none => true,
                 .boolean => |a| a == right.boolean,
                 .string => |a| std.mem.eql(u8, a, right.string),
                 inline .vec2, .vec3 => |v, tag| std.meta.eql(v, @field(right, @tagName(tag))),

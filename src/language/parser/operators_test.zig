@@ -16,10 +16,10 @@ test "precedence declarations use contextual attributes and qualified names" {
         \\end
         \\mixfix(scaled) _ scaled _ in transform
         \\mixfix(shifted) _ shifted _ in common.transform
-        \\left:=1;right:=2;none:=3;above:=4;below:=5;associativity:=6
+        \\left:=1;right:=2;above:=4;below:=5;associativity:=6
     , .{}, &diagnostic);
     const script = try parser.parse();
-    try std.testing.expectEqual(@as(usize, 9), script.statements.len);
+    try std.testing.expectEqual(@as(usize, 8), script.statements.len);
     const group = script.statements[0].value.precedence_group;
     try std.testing.expectEqualStrings("transform", group.name);
     try std.testing.expectEqual(ast.Associativity.left, group.associativity);
@@ -33,7 +33,7 @@ test "precedence declarations use contextual attributes and qualified names" {
     try std.testing.expectEqualStrings("addition", group.relations[1].target.name);
     try std.testing.expectEqualStrings("scaled", script.statements[1].value.mixfix_binding.target.name);
     try std.testing.expectEqualStrings("common", script.statements[2].value.mixfix_binding.form.group.namespace.?);
-    const contextual = [_][]const u8{ "left", "right", "none", "above", "below", "associativity" };
+    const contextual = [_][]const u8{ "left", "right", "above", "below", "associativity" };
     for (contextual, script.statements[3..]) |name, stmt| try std.testing.expectEqualStrings(name, stmt.value.assignment.name);
 }
 

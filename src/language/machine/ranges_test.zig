@@ -168,7 +168,7 @@ test "floating bounds normalize the first value and loop variables shadow outer 
         \\down:=0
         \\for descending in [3][0]:[-1][0]:[1][0] do; down=down+descending; end
         \\empty:=0
-        \\for none in [3][0]:[1][0] do; empty=empty+1; end
+        \\for skipped in [3][0]:[1][0] do; empty=empty+1; end
     , "floating-range.huak", .{}, &diagnostic);
     defer program.deinit();
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
@@ -180,7 +180,7 @@ test "floating bounds normalize the first value and loop variables shadow outer 
     try std.testing.expectEqual(@as(f64, 0), machine.getGlobal("typed").?.number);
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("down").?.int);
     try std.testing.expectEqual(@as(i64, 0), machine.getGlobal("empty").?.int);
-    try std.testing.expect(machine.getGlobal("none") == null);
+    try std.testing.expect(machine.getGlobal("skipped") == null);
 }
 
 test "range operands are evaluated once before normalization in their existing order" {

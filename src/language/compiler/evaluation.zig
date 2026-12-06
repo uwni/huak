@@ -31,6 +31,7 @@ pub fn constantValue(self: *Compiler, expression_: *ast.Expr, function_parameter
             break :blk numeric.valueArithmetic(op, try constantValue(self, binary.left, function_parameters), try constantValue(self, binary.right, function_parameters)) catch |err| return self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)});
         },
         .boolean => |value| .{ .boolean = value },
+        .none => .none,
         .list => |items| blk: {
             const values = try self.allocator.alloc(Value, items.len);
             for (items, values) |item, *value| value.* = try constantValue(self, item, function_parameters);

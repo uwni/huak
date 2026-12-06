@@ -1,7 +1,8 @@
 // Route construction and sampling policy. Subdivision, measurement, intersection
 // and trimming stay in Huak's native path implementation.
-import math.{abs, atan2, ceil, cos, floor, max, min, norm, sin, tan, unit, PI}
-import geometry.{arclength, bezier, compound, joined, sample_at_fraction, sample_at_length, sample_path, trimmed}
+import math.{abs, atan2, ceil, cos, dot, floor, max, min, norm, sin, tan, unit, PI}
+import geometry.{arclength, bezier, compound, intersection_times, joined, sample_at_fraction, sample_at_length, sample_path, tangent_at, trimmed}
+import object.bounds
 import assertions.assert
 
 export struct RoutePosition
@@ -149,5 +150,185 @@ export fn decorated(curve:path, from:any, to:any; kind:string, amplitude:length,
     result := path(points)
     if first > 0pt then result = joined(trimmed(curve, 0, distance_time(curve, first)), result) end
     if last > 0pt then result = joined(result, trimmed(curve, distance_time(curve, total-last), len(curve))) end
+    return result
+end
+
+QUARTER_KAPPA := 4/3*tan(22.5deg)
+
+fn boxes_overlap(a:list, b:list, pad:length) -> bool
+    if len(a) < 2 or len(b) < 2 then return false end
+    a0:vec2 := a[0]
+    a1:vec2 := a[1]
+    b0:vec2 := b[0]
+    b1:vec2 := b[1]
+    return a1.x+pad >= b0.x and b1.x+pad >= a0.x and a1.y+pad >= b0.y and b1.y+pad >= a0.y
+end
+
+fn sort_lengths(values:list) -> list
+    if len(values) <= 1 then return values end
+    middle := int(floor(len(values)/2))
+    left := sort_lengths(values[0:middle-1])
+    right := sort_lengths(values[middle:])
+    result := []
+    a := 0
+    b := 0
+    while a < len(left) and b < len(right) do
+        if left[a] <= right[b] then result += [left[a]]; a = a+1
+        else result += [right[b]]; b = b+1 end
+    end
+    result += left[a:]
+    result += right[b:]
+    return result
+end
+
+// Direction of a bridge arch relative to the curve's left normal: +1 arches
+// to the left of travel, -1 to the right. "auto" keeps horizontal-ish edges
+// arching upward (+y) and vertical-ish edges arching leftward (-x).
+fn bridge_sign(tangent:vec2, side:string) -> float
+    left := (-tangent.y, tangent.x)
+    if side == "left" then return 1 end
+    if side == "right" then return -1 end
+    if side == "up" then
+        if left.y > 1e-9 then return 1 end
+        if left.y < -1e-9 then return -1 end
+        if left.x <= 0 then return 1 else return -1 end
+    end
+    if side == "down" then
+        if left.y < -1e-9 then return 1 end
+        if left.y > 1e-9 then return -1 end
+        if left.x >= 0 then return 1 else return -1 end
+    end
+    if abs(tangent.x) >= abs(tangent.y) then
+        if left.y >= 0 then return 1 else return -1 end
+    end
+    if left.x <= 0 then return 1 else return -1 end
+end
+
+// Bridges a curve over every transverse crossing with paths in `under`,
+// inserting a semicircular hop of `radius` at isolated crossings and merging
+// closer crossings (< 2*radius apart) into one flat-topped arch. Crossings
+// whose arch would enter `[0, from]` or `[to, total]` are left untouched so
+// end marks remain undisturbed.
+export fn bridged(curve:path, from:any, to:any; under:list, radius:length, side:string = "auto") -> path
+    assert(radius > 0pt, "bridge_radius must be positive")
+    assert(side == "auto" or side == "left" or side == "right" or side == "up" or side == "down", "bridge_side must be auto, left, right, up or down")
+    if len(under) == 0 then return curve end
+    total := arclength(curve)
+    if total <= 2*radius then return curve end
+    safe_start := 0pt
+    if from != false then safe_start = max(0pt, from) end
+    safe_end := total
+    if to != false then safe_end = min(total, to) end
+    if safe_end-safe_start <= 2*radius then return curve end
+    my_box := bounds(curve)
+    curve_end := float(len(curve))
+    hits := []
+    for item in under do
+        other:path := item
+        if len(other) == 0 then continue end
+        if not boxes_overlap(my_box, bounds(other), 0.01pt) then continue end
+        other_end := float(len(other))
+        times := intersection_times(curve, other)
+        for j in 0:len(times)-1 do
+            hit:vec2 := times[j]
+            if hit.x <= 1e-6 or hit.x >= curve_end-1e-6 then continue end
+            if hit.y <= 1e-6 or hit.y >= other_end-1e-6 then continue end
+            t1 := tangent_at(curve, hit.x)
+            t2 := tangent_at(other, hit.y)
+            if norm(t1) <= 1e-9pt or norm(t2) <= 1e-9pt then continue end
+            u1 := unit(t1)
+            u2 := unit(t2)
+            // Ignore tangential touches or coincident runs.
+            if abs(u1.x*u2.y-u1.y*u2.x) <= 1e-3 then continue end
+            s := arclength(trimmed(curve, 0, hit.x))
+            if s-radius >= safe_start+0.001pt and s+radius <= safe_end-0.001pt then
+                hits += [s]
+            end
+        end
+    end
+    if len(hits) == 0 then return curve end
+    sorted := sort_lengths(hits)
+    spans := []
+    for i in 0:len(sorted)-1 do
+        a := sorted[i]-radius
+        b := sorted[i]+radius
+        if len(spans) == 0 then
+            spans += [[a, b]]
+        else
+            last:list := spans[len(spans)-1]
+            if a <= last[1]+0.01pt then
+                spans[len(spans)-1] = [last[0], max(last[1], b)]
+            else
+                spans += [[a, b]]
+            end
+        end
+    end
+    result:any := false
+    cursor := 0pt
+    cursor_time := 0.0
+    for i in 0:len(spans)-1 do
+        span:list := spans[i]
+        a:length := span[0]
+        b:length := span[1]
+        sa := sample_at_length(curve, a)
+        sb := sample_at_length(curve, b)
+        pa:vec2 := sa[1]
+        ta:vec2 := sa[2]
+        time_a:float := sa[3]
+        pb:vec2 := sb[1]
+        tb:vec2 := sb[2]
+        time_b:float := sb[3]
+        if norm(pb-pa) <= 0.01pt then continue end
+        if a > cursor+1e-6pt then
+            prefix := trimmed(curve, cursor_time, time_a)
+            if result == false then result = prefix else result = joined(result, prefix) end
+        end
+        arch:path := compound([])
+        if b-a <= 2*radius+0.02pt then
+            // Single crossing: exact semicircular arc connecting pa and pb.
+            chord := pb-pa
+            r_arc := norm(chord)/2
+            center := (pa+pb)/2
+            sign := bridge_sign(unit(chord), side)
+            start_angle := atan2(pa.y-center.y, pa.x-center.x)
+            arch = arc(center, r_arc, start_angle, -sign*180deg)
+        else
+            // Merged crossings: quarter-circle rise, parallel top over the
+            // interior crossings, and quarter-circle descent.
+            mid_sample := sample_at_length(curve, (a+b)/2)
+            sign := bridge_sign(mid_sample[2], side)
+            s1 := sample_at_length(curve, a+radius)
+            s2 := sample_at_length(curve, b-radius)
+            c1:vec2 := s1[1]
+            t1:vec2 := s1[2]
+            time_1:float := s1[3]
+            c2:vec2 := s2[1]
+            t2:vec2 := s2[2]
+            time_2:float := s2[3]
+            na := (-ta.y, ta.x)*sign
+            n1 := (-t1.y, t1.x)*sign
+            n2 := (-t2.y, t2.x)*sign
+            nb := (-tb.y, tb.x)*sign
+            top1 := c1+n1*radius
+            top2 := c2+n2*radius
+            rise := bezier(pa, pa+na*(QUARTER_KAPPA*radius), top1-t1*(QUARTER_KAPPA*radius), top1)
+            fall := bezier(top2, top2+t2*(QUARTER_KAPPA*radius), pb+nb*(QUARTER_KAPPA*radius), pb)
+            mid_curve := trimmed(curve, time_1, time_2)
+            mid_t:vec2 := mid_sample[2]
+            bridge_top:path := path(top1, top2)
+            if dot(t1, t2) < 0.999999 or dot(t1, mid_t) < 0.999999 or len(mid_curve) > 1 then
+                count := max(3, min(65, int(ceil(arclength(mid_curve)/1pt))+1))
+                bridge_top = parallel_route(mid_curve, sign*radius, count)
+            end
+            arch = joined(joined(rise, bridge_top), fall)
+        end
+        if result == false then result = arch else result = joined(result, arch) end
+        cursor = b
+        cursor_time = time_b
+    end
+    if result == false then return curve end
+    if cursor < total-1e-6pt then
+        result = joined(result, trimmed(curve, cursor_time, curve_end))
+    end
     return result
 end

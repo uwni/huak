@@ -101,8 +101,9 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
 }
 
 fn simpleType(kind: Type) bool {
-    return kind.isScalar() or switch (kind) {
-        .unit, .boolean, .string, .vec2, .vec3, .object, .picture => true,
+    const base = if (kind.isOptional()) kind.unwrap() else kind;
+    return base.isScalar() or switch (base) {
+        .unit, .none, .boolean, .string, .vec2, .vec3, .object, .picture => true,
         else => false,
     };
 }

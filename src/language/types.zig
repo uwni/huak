@@ -46,16 +46,32 @@ pub const Type = enum(u32) {
     paint,
     /// The metrics of the font that typ content starts in, from typ.metrics.
     font_metrics,
+    /// Absence of a value, written `none`, assignable to any optional type `T?`.
+    none,
     _,
 
     const record_base: u32 = 0x10000;
+    const optional_bit: u32 = 0x8000_0000;
+
+    pub fn optional(self: Type) Type {
+        std.debug.assert(!self.isOptional() and self != .any and self != .unit and self != .none);
+        return @fromBackingInt(@backingInt(self) | optional_bit);
+    }
+
+    pub fn isOptional(self: Type) bool {
+        return (@backingInt(self) & optional_bit) != 0;
+    }
+
+    pub fn unwrap(self: Type) Type {
+        return @fromBackingInt(@backingInt(self) & ~optional_bit);
+    }
 
     pub fn record(index: u32) Type {
         return @fromBackingInt(@intCast(record_base + index));
     }
 
     pub fn isRecord(self: Type) bool {
-        return @backingInt(self) >= record_base;
+        return !self.isOptional() and @backingInt(self) >= record_base;
     }
 
     pub fn recordIndex(self: Type) ?u32 {
@@ -63,6 +79,17 @@ pub const Type = enum(u32) {
     }
 
     pub fn name(self: Type) []const u8 {
+        if (self.isOptional()) {
+            const inner = self.unwrap();
+            if (inner == .path_or_shape) return "(path | shape)?";
+            if (inner == .paint) return "(color | gradient)?";
+            if (inner == .typst_module) return "typ.module?";
+            const info = @typeInfo(Type).@"enum";
+            inline for (info.field_names, info.field_values) |field_name, value| {
+                if (@backingInt(inner) == value) return field_name ++ "?";
+            }
+            return if (inner.isRecord()) "struct?" else "unknown?";
+        }
         if (self == .path_or_shape) return "path | shape";
         if (self == .paint) return "color | gradient";
         if (self == .typst_module) return "typ.module";
@@ -74,7 +101,7 @@ pub const Type = enum(u32) {
     }
 
     pub fn parse(text: []const u8) ?Type {
-        if (std.mem.eql(u8, text, "vector") or std.mem.eql(u8, text, "path_or_shape") or std.mem.eql(u8, text, "paint") or std.mem.eql(u8, text, "typst_module")) return null;
+        if (std.mem.eql(u8, text, "vector") or std.mem.eql(u8, text, "path_or_shape") or std.mem.eql(u8, text, "paint") or std.mem.eql(u8, text, "typst_module") or std.mem.eql(u8, text, "none")) return null;
         if (std.mem.eql(u8, text, "typ.module")) return .typst_module;
         if (std.mem.eql(u8, text, "float") or std.mem.eql(u8, text, "numeric")) return .number;
         if (std.mem.eql(u8, text, "bool")) return .boolean;
@@ -134,7 +161,13 @@ pub const Type = enum(u32) {
     }
 
     pub fn accepts(expected: Type, actual: Type) bool {
-        return expected == .any or actual == .any or expected == actual or
+        if (expected == .any or actual == .any) return true;
+        if (expected.isOptional()) {
+            if (actual == .none) return true;
+            return Type.accepts(expected.unwrap(), if (actual.isOptional()) actual.unwrap() else actual);
+        }
+        if (actual.isOptional() or actual == .none) return expected == .none and actual == .none;
+        return expected == actual or
             (expected == .vector and actual.isVector()) or
             (expected == .path_or_shape and (actual == .path or actual == .shape)) or
             (actual == .path_or_shape and (expected == .path or expected == .shape)) or
@@ -276,6 +309,7 @@ pub const Record = struct {
 };
 pub const Value = union(enum) {
     unit,
+    none,
     /// Compiler-only missing optional builtin slot. It must never escape into
     /// script data; unit remains an explicit, distinct argument value.
     omitted,
@@ -309,6 +343,7 @@ pub const Value = union(enum) {
     pub fn valueType(self: Value) Type {
         return switch (self) {
             .unit => .unit,
+            .none => .none,
             .omitted => .unit,
             .int => .int,
             .number => .number,

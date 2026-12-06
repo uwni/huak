@@ -17,7 +17,7 @@ fn combine(x:int, y:int)->int
     return x*10+y
 end
 fn contextual(above:int, below:int)->int
-    left := above; right := below; none := left+right; associativity := none
+    left := above; right := below; associativity := left+right
     return associativity
 end
 assert(contextual(2, 3) == 5)

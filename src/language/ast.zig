@@ -10,7 +10,7 @@ pub const Span = source.Span;
 pub const max_depth = 256;
 
 pub const Unary = enum { negate, positive, logical_not };
-pub const Binary = enum { add, subtract, multiply, divide, remainder, power, equal, not_equal, less, less_equal, greater, greater_equal, logical_and, logical_or };
+pub const Binary = enum { add, subtract, multiply, divide, remainder, power, equal, not_equal, less, less_equal, greater, greater_equal, logical_and, logical_or, coalesce };
 pub const PathJoin = enum { straight, smooth };
 pub const PathJoinExpr = struct { left: *Expr, right: *Expr, kind: PathJoin };
 pub const OperatorName = struct { namespace: ?[]const u8 = null, name: []const u8, span: Span, module: ?u32 = null };
@@ -78,6 +78,7 @@ pub const Expr = struct {
         float: f64,
         quantity: struct { operand: *Expr, unit: units.Unit },
         boolean: bool,
+        none: void,
         string: []const u8,
         name: []const u8,
         list: []const *Expr,
@@ -144,6 +145,11 @@ pub const DictEntry = struct {
 pub const Annotation = struct {
     name: []const u8,
     span: Span,
+    optional: bool = false,
+
+    pub fn suffix(self: Annotation) []const u8 {
+        return if (self.optional) "?" else "";
+    }
 };
 pub const Parameter = struct {
     name: []const u8,

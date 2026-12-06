@@ -63,6 +63,9 @@ test "aggregate runtime formatting marks mixed cycles and preserves dictionary o
     const rendered = try formatValue(a, .{ .dict = &dict });
     defer a.free(rendered);
     try std.testing.expectEqualStrings("{\"tag\": 1, \"cycle\": struct{{...}}}", rendered);
+    const none_text = try formatValue(a, .none);
+    defer a.free(none_text);
+    try std.testing.expectEqualStrings("none", none_text);
     try std.testing.expectError(error.InvalidValue, formatValue(a, .omitted));
     var escaped: types.Dict = .{};
     defer escaped.entries.deinit(a);
@@ -182,6 +185,7 @@ fn appendValue(a: std.mem.Allocator, output: *std.ArrayList(u8), value: Value, d
             try appendBytes(a, output, "}");
         },
         .unit => try appendBytes(a, output, "()"),
+        .none => try appendBytes(a, output, "none"),
         .omitted => return error.InvalidValue,
         .boolean => |x| try appendBytes(a, output, if (x) "true" else "false"),
         .string => |x| try appendBytes(a, output, x),

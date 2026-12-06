@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !void {
     try std.Io.Dir.cwd().createDirPath(init.io, "target/nodegraph/acceptance");
     const probe = try check.write("no-std-dependency.huak", "import \"std/nodegraph.huak\".*\n");
     try contains(try check.huak(&.{ "check", probe }, false), "unknown standard library module");
-    for ([_][]const u8{ "regression", "api", "filled_marks", "relative_snap", "grid_snap", "offset", "shapes", "shift", "mark_inherit", "defocus", "extrude", "cylinder", "brace_shape", "ports", "bus", "snap_priority", "mark_props", "label_anchor", "label_cut", "decoration_ends", "parts" }) |name| {
+    for ([_][]const u8{ "regression", "api", "filled_marks", "relative_snap", "grid_snap", "offset", "shapes", "shift", "mark_inherit", "defocus", "extrude", "cylinder", "brace_shape", "ports", "bus", "snap_priority", "mark_props", "label_anchor", "label_cut", "decoration_ends", "parts", "bridge" }) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/fixtures/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
@@ -122,6 +122,8 @@ pub fn main(init: std.process.Init) !void {
         .{ "part-label", "geometry([node(\"a\",grid(0,0),typ[#box[A] <x>]),edge(part(named(\"a\"),\"y\"),absolute((40pt,0pt)))])", "node a has no part labeled y" },
         .{ "part-repeated", "geometry([node(\"a\",grid(0,0),typ[#box[A] <x> #box[B] <x>]),edge(part(named(\"a\"),\"x\"),absolute((40pt,0pt)))])", "label <x> occurs more than once" },
         .{ "part-enclosed", "geometry([node(\"a\",grid(0,0),typ[#box[A] <x>#box[B] <y>]),edge(part(named(\"a\"),\"x\"),part(named(\"a\"),\"y\"))])", "fully enclosed by the nodes or parts it joins" },
+        .{ "bridge-radius", "diagram([edge(absolute((0pt,0pt)),absolute((40pt,0pt)),{\"bridge\": true, \"bridge_radius\": 0pt})])", "bridge_radius must be positive" },
+        .{ "bridge-side", "diagram([edge(absolute((0pt,0pt)),absolute((40pt,0pt)),{\"bridge\": true, \"bridge_side\": \"north\"})])", "bridge_side must be auto, left, right, up or down" },
     };
     for (negative_cases) |case| {
         const file = try check.write(try check.fmt("{s}.huak", .{case[0]}), try check.fmt("import paint.rgb\nimport math.*\nimport \"../../../nodegraph.huak\".*\n{s}\n", .{case[1]}));
