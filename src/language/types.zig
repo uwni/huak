@@ -53,8 +53,12 @@ pub const Type = enum(u32) {
     const record_base: u32 = 0x10000;
     const optional_bit: u32 = 0x8000_0000;
 
+    pub fn canBeOptional(self: Type) bool {
+        return !self.isOptional() and self != .any and self != .unit and self != .none;
+    }
+
     pub fn optional(self: Type) Type {
-        std.debug.assert(!self.isOptional() and self != .any and self != .unit and self != .none);
+        std.debug.assert(self.canBeOptional());
         return @fromBackingInt(@backingInt(self) | optional_bit);
     }
 
@@ -62,6 +66,7 @@ pub const Type = enum(u32) {
         return (@backingInt(self) & optional_bit) != 0;
     }
 
+    /// Strips the optional bit, returning non-optional types unchanged.
     pub fn unwrap(self: Type) Type {
         return @fromBackingInt(@backingInt(self) & ~optional_bit);
     }
@@ -79,25 +84,19 @@ pub const Type = enum(u32) {
     }
 
     pub fn name(self: Type) []const u8 {
-        if (self.isOptional()) {
-            const inner = self.unwrap();
-            if (inner == .path_or_shape) return "(path | shape)?";
-            if (inner == .paint) return "(color | gradient)?";
-            if (inner == .typst_module) return "typ.module?";
-            const info = @typeInfo(Type).@"enum";
-            inline for (info.field_names, info.field_values) |field_name, value| {
-                if (@backingInt(inner) == value) return field_name ++ "?";
-            }
-            return if (inner.isRecord()) "struct?" else "unknown?";
-        }
-        if (self == .path_or_shape) return "path | shape";
-        if (self == .paint) return "color | gradient";
-        if (self == .typst_module) return "typ.module";
+        return if (self.isOptional()) baseName(self.unwrap(), true) else baseName(self, false);
+    }
+
+    fn baseName(kind: Type, comptime is_optional: bool) []const u8 {
+        const suffix = if (is_optional) "?" else "";
+        if (kind == .path_or_shape) return if (is_optional) "(path | shape)?" else "path | shape";
+        if (kind == .paint) return if (is_optional) "(color | gradient)?" else "color | gradient";
+        if (kind == .typst_module) return "typ.module" ++ suffix;
         const info = @typeInfo(Type).@"enum";
         inline for (info.field_names, info.field_values) |field_name, value| {
-            if (@backingInt(self) == value) return field_name;
+            if (@backingInt(kind) == value) return field_name ++ suffix;
         }
-        return if (self.isRecord()) "struct" else "unknown";
+        return if (kind.isRecord()) "struct" ++ suffix else "unknown" ++ suffix;
     }
 
     pub fn parse(text: []const u8) ?Type {
@@ -164,7 +163,7 @@ pub const Type = enum(u32) {
         if (expected == .any or actual == .any) return true;
         if (expected.isOptional()) {
             if (actual == .none) return true;
-            return Type.accepts(expected.unwrap(), if (actual.isOptional()) actual.unwrap() else actual);
+            return Type.accepts(expected.unwrap(), actual.unwrap());
         }
         if (actual.isOptional() or actual == .none) return expected == .none and actual == .none;
         return expected == actual or
@@ -179,6 +178,30 @@ pub const Type = enum(u32) {
             (actual == .scalar and expected.isScalar()) or
             (expected == .quantity and (actual == .length or actual == .angle)) or
             ((expected == .length or expected == .angle) and (actual == .number or actual == .int));
+    }
+
+    /// Strictest shared non-optional supertype without unitless-to-quantity coercion.
+    pub fn commonBase(a: Type, b: Type) ?Type {
+        if (a == b) return a;
+        if ((a == .number and b == .int) or (a == .int and b == .number)) return .number;
+        if ((a == .object and b == .picture) or (a == .picture and b == .object)) return .object;
+        if (a == .path_or_shape and (b == .path or b == .shape)) return .path_or_shape;
+        if (b == .path_or_shape and (a == .path or a == .shape)) return .path_or_shape;
+        if (a == .paint and (b == .color or b == .gradient)) return .paint;
+        if (b == .paint and (a == .color or a == .gradient)) return .paint;
+        if (a == .quantity and (b == .length or b == .angle)) return .quantity;
+        if (b == .quantity and (a == .length or a == .angle)) return .quantity;
+        if (a == .scalar and b.isScalar()) return .scalar;
+        if (b == .scalar and a.isScalar()) return .scalar;
+        return null;
+    }
+
+    /// Whether storing a value of `actual` into a slot of `expected` converts its representation.
+    pub fn convertsOnStore(expected: Type, actual: Type) bool {
+        if (actual == .none) return false;
+        const target = expected.unwrap();
+        return (target == .number and actual == .int) or
+            ((target == .length or target == .angle) and (actual == .int or actual == .number));
     }
     pub fn isVector(self: Type) bool {
         return self == .vec2 or self == .vec3;

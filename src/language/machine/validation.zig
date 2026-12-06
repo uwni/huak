@@ -49,14 +49,11 @@ pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value
 }
 
 fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
-    if (value == .none) return value;
-    const target = if (expected.isOptional()) expected.unwrap() else expected;
-    if (target == .number and value == .int) return .{ .number = @floatFromInt(value.int) };
-    if ((target == .length or target == .angle) and (value == .int or value == .number)) {
-        const magnitude = try number(self, value);
-        return .{ .quantity = if (target == .length) units.fromPoints(magnitude) else .{ .value = magnitude, .dimension = .rotation } };
-    }
-    return value;
+    if (!expected.convertsOnStore(value.valueType())) return value;
+    const target = expected.unwrap();
+    if (target == .number) return .{ .number = @floatFromInt(value.int) };
+    const magnitude = try number(self, value);
+    return .{ .quantity = if (target == .length) units.fromPoints(magnitude) else .{ .value = magnitude, .dimension = .rotation } };
 }
 
 pub fn typeName(self: *const Machine, kind: Type) []const u8 {

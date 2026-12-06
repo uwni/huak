@@ -40,7 +40,7 @@ pub fn builtinResult(self: *Compiler, context: *Context, signature: builtin.Sign
 
 fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Type {
     const inner = ungroup(expression);
-    if (inner.value == .name) if (context.resolve(inner.value.name, inner.span)) |binding| return binding.symbol.kind;
+    if (inner.value == .name) if (context.resolve(inner.value.name, inner.span)) |binding| return context.effectiveType(binding);
     if (inner.value == .dict) return .dict;
     if (inner.value == .list) return .list;
     if (inner.value == .vector) return if (inner.value.vector.z == null) .vec2 else .vec3;

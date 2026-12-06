@@ -121,7 +121,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 _ = try context.emit(.equal, 0, 0, span);
                 const skip = try context.emit(.jump_if_false, 0, 0, span);
                 _ = try context.emit(.pop, 0, 0, span);
+                const saved = try context.cloneNarrowings();
                 const right = try expressions.compileExpression(self, context, binary_.right);
+                context.narrowed = try context.intersectNarrowings(&.{ saved, context.narrowed });
                 try context.patch(skip, context.code.items.len);
                 return coalesceType(self, left, right, span);
             }
@@ -135,7 +137,7 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 const left_facts = try extractFacts(self, context, binary_.left);
                 try applyFacts(context, if (binary_.op == .logical_and) left_facts.when_true else left_facts.when_false);
                 const right_kind = try expressions.compileExpression(self, context, binary_.right);
-                context.narrowed = saved;
+                context.narrowed = try context.intersectNarrowings(&.{ saved, context.narrowed });
                 try self.require(.boolean, right_kind, binary_.right.span);
                 try context.patch(skip, context.code.items.len);
                 return .boolean;
@@ -211,21 +213,6 @@ pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Typ
     return self.fail(span, "operator {s} does not accept {s} and {s}", .{ @tagName(operation), self.typeName(left), self.typeName(right) });
 }
 
-fn commonNonOptional(a: Type, b: Type) ?Type {
-    if (a == b) return a;
-    if ((a == .number and b == .int) or (a == .int and b == .number)) return .number;
-    if ((a == .object and b == .picture) or (a == .picture and b == .object)) return .object;
-    if (a == .path_or_shape and (b == .path or b == .shape)) return .path_or_shape;
-    if (b == .path_or_shape and (a == .path or a == .shape)) return .path_or_shape;
-    if (a == .paint and (b == .color or b == .gradient)) return .paint;
-    if (b == .paint and (a == .color or a == .gradient)) return .paint;
-    if (a == .quantity and (b == .length or b == .angle)) return .quantity;
-    if (b == .quantity and (a == .length or a == .angle)) return .quantity;
-    if (a == .scalar and b.isScalar()) return .scalar;
-    if (b == .scalar and a.isScalar()) return .scalar;
-    return null;
-}
-
 pub fn coalesceType(self: *Compiler, left: Type, right: Type, span: Span) !Type {
     if (!left.isOptional() and left != .none and left != .any)
         return self.fail(span, "operator '??' expects an optional left operand, found {s}", .{self.typeName(left)});
@@ -235,24 +222,22 @@ pub fn coalesceType(self: *Compiler, left: Type, right: Type, span: Span) !Type 
     if (right == .none) return left;
     const base_left = left.unwrap();
     if (right.isOptional()) {
-        const common = commonNonOptional(base_left, right.unwrap()) orelse
+        const common = Type.commonBase(base_left, right.unwrap()) orelse
             return self.fail(span, "operator '??' cannot combine {s} and {s}", .{ self.typeName(left), self.typeName(right) });
         return common.optional();
     }
-    return commonNonOptional(base_left, right) orelse
+    return Type.commonBase(base_left, right) orelse
         return self.fail(span, "operator '??' cannot combine {s} and {s}", .{ self.typeName(left), self.typeName(right) });
 }
 
 pub fn joinOptional(a: Type, b: Type) Type {
     if (a == b) return a;
     if (a == .any or b == .any) return .any;
-    if (a == .none) return if (b.isOptional() or b == .unit) b else b.optional();
-    if (b == .none) return if (a.isOptional() or a == .unit) a else a.optional();
+    if (a == .none) return if (b.isOptional()) b else if (b.canBeOptional()) b.optional() else .any;
+    if (b == .none) return if (a.isOptional()) a else if (a.canBeOptional()) a.optional() else .any;
     const optional = a.isOptional() or b.isOptional();
-    const left = if (a.isOptional()) a.unwrap() else a;
-    const right = if (b.isOptional()) b.unwrap() else b;
-    const common = commonNonOptional(left, right) orelse return .any;
-    return if (optional and common != .unit) common.optional() else common;
+    const common = Type.commonBase(a.unwrap(), b.unwrap()) orelse return .any;
+    return if (optional and common.canBeOptional()) common.optional() else common;
 }
 
 pub fn scalarDimension(kind: Type) ?units.Dimension {

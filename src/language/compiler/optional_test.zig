@@ -171,6 +171,20 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         \\    end
         \\    return total
         \\end
+        \\fn double_it(v: int) -> int; return v * 2; end
+        \\fn from_fn(f: function?, x: int) -> int
+        \\    if f != none then return f(x) end
+        \\    return x
+        \\end
+        \\fn from_copy(b: Box?) -> length
+        \\    if b != none then return copy(b).size end
+        \\    return 0pt
+        \\end
+        \\fn mixed_block(flag: bool) -> any
+        \\    return block
+        \\        if flag then return none else return end
+        \\    end
+        \\end
         \\g: length? := 8pt
         \\g_res := 0pt
         \\if g != none then g_res = g + 2pt end
@@ -186,6 +200,10 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         \\r10 := from_logical(none, -1pt)
         \\r11 := from_not(3pt)
         \\r12 := from_while(4)
+        \\r13 := from_fn(double_it, 7)
+        \\r14 := from_copy(Box(size: 4pt))
+        \\r15 := mixed_block(true) == none
+        \\r16 := mixed_block(false) != none
     ;
     for ([_]bool{ false, true }) |optimize| {
         var diagnostic: ?Diagnostic = null;
@@ -207,6 +225,10 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         try std.testing.expect(!machine.getGlobal("r10").?.boolean);
         try std.testing.expectApproxEqAbs(@as(f64, 8), try units.toPoints(machine.getGlobal("r11").?.quantity), 1e-9);
         try std.testing.expectEqual(@as(i64, 10), machine.getGlobal("r12").?.int);
+        try std.testing.expectEqual(@as(i64, 14), machine.getGlobal("r13").?.int);
+        try std.testing.expectApproxEqAbs(@as(f64, 4), try units.toPoints(machine.getGlobal("r14").?.quantity), 1e-9);
+        try std.testing.expect(machine.getGlobal("r15").?.boolean);
+        try std.testing.expect(machine.getGlobal("r16").?.boolean);
     }
 }
 
@@ -232,6 +254,9 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
         .{ .source = "x: int? := 1; if x != none then x = none; y := x + 1 end\n", .expected = "does not accept int? and int" },
         .{ .source = "g: int? := 1\nfn clear(); g = none; end\nif g != none then clear(); y := g + 1 end\n", .expected = "does not accept int? and int" },
         .{ .source = "x: int? := 1\nif x != none then\n    for i in 0:1 do\n        y := x + 1\n        x = none\n    end\nend\n", .expected = "does not accept int? and int" },
+        .{ .source = "g: int? := 1\nfn clear() -> bool; g = none; return true; end\nif g != none then _ := true and clear(); y := g + 1 end\n", .expected = "does not accept int? and int" },
+        .{ .source = "g: int? := 1\nfn clear() -> int; g = none; return 1; end\nif g != none then\n    for i in 0:clear() do _ := i end\n    y := g + 1\nend\n", .expected = "does not accept int? and int" },
+        .{ .source = "x: int? := 1\ny: int? := none\n_ := x ?? (block; y = 2; return 0; end)\nz := y + 1\n", .expected = "does not accept int? and int" },
     };
     for (cases) |case| {
         var diagnostic: ?Diagnostic = null;

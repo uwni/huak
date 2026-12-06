@@ -147,8 +147,9 @@ pub const Annotation = struct {
     span: Span,
     optional: bool = false,
 
-    pub fn suffix(self: Annotation) []const u8 {
-        return if (self.optional) "?" else "";
+    pub fn format(self: Annotation, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        try out.writeAll(self.name);
+        if (self.optional) try out.writeByte('?');
     }
 };
 pub const Parameter = struct {

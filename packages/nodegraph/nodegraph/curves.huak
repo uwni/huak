@@ -4,6 +4,7 @@ import math.{abs, atan2, ceil, cos, dot, floor, max, min, norm, sin, tan, unit, 
 import geometry.{arclength, bezier, compound, intersection_times, joined, sample_at_fraction, sample_at_length, sample_path, tangent_at, trimmed}
 import object.bounds
 import assertions.assert
+import "options.huak" as opt
 
 export struct RoutePosition
     point:vec2
@@ -164,21 +165,9 @@ fn boxes_overlap(a:list, b:list, pad:length) -> bool
     return a1.x+pad >= b0.x and b1.x+pad >= a0.x and a1.y+pad >= b0.y and b1.y+pad >= a0.y
 end
 
-fn sort_lengths(values:list) -> list
-    if len(values) <= 1 then return values end
-    middle := int(floor(len(values)/2))
-    left := sort_lengths(values[0:middle-1])
-    right := sort_lengths(values[middle:])
-    result := []
-    a := 0
-    b := 0
-    while a < len(left) and b < len(right) do
-        if left[a] <= right[b] then result += [left[a]]; a = a+1
-        else result += [right[b]]; b = b+1 end
-    end
-    result += left[a:]
-    result += right[b:]
-    return result
+export fn validate_bridge(radius:length, side:string)
+    assert(radius > 0pt, "bridge_radius must be positive")
+    assert(side == "auto" or side == "left" or side == "right" or side == "up" or side == "down", "bridge_side must be auto, left, right, up or down")
 end
 
 // Direction of a bridge arch relative to the curve's left normal: +1 arches
@@ -210,8 +199,7 @@ end
 // whose arch would enter `[0, from]` or `[to, total]` are left untouched so
 // end marks remain undisturbed.
 export fn bridged(curve:path, from:any, to:any; under:list, radius:length, side:string = "auto") -> path
-    assert(radius > 0pt, "bridge_radius must be positive")
-    assert(side == "auto" or side == "left" or side == "right" or side == "up" or side == "down", "bridge_side must be auto, left, right, up or down")
+    validate_bridge(radius, side)
     if len(under) == 0 then return curve end
     total := arclength(curve)
     if total <= 2*radius then return curve end
@@ -247,7 +235,7 @@ export fn bridged(curve:path, from:any, to:any; under:list, radius:length, side:
         end
     end
     if len(hits) == 0 then return curve end
-    sorted := sort_lengths(hits)
+    sorted := opt.sort_by(hits)
     spans := []
     for i in 0:len(sorted)-1 do
         a := sorted[i]-radius

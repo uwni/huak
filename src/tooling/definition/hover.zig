@@ -95,20 +95,26 @@ fn describeStatements(arena: std.mem.Allocator, body: []const *ast.Stmt, span: a
         switch (statement.value) {
             .structure => |structure| {
                 for (structure.fields) |field| if (field.span.start == span.start)
-                    return try arena.print("{s}.{s}: {s}{s}", .{ structure.name, field.name, field.annotation.name, field.annotation.suffix() });
+                    return try arena.print("{s}.{s}: {f}", .{ structure.name, field.name, field.annotation });
                 var text: std.Io.Writer.Allocating = .init(arena);
                 try text.writer.print("struct {s}", .{structure.name});
-                for (structure.fields) |field| try text.writer.print("\n    {s}: {s}{s}{s}", .{ field.name, field.annotation.name, field.annotation.suffix(), if (field.default != null) " = …" else "" });
+                for (structure.fields) |field| try text.writer.print("\n    {s}: {f}{s}", .{ field.name, field.annotation, if (field.default != null) " = …" else "" });
                 try text.writer.writeAll("\nend");
                 return try text.toOwnedSlice();
             },
             inline .function, .expand_block => |function| {
                 for (function.params) |parameter| if (parameter.span.start == span.start)
-                    return try arena.print("parameter {s}: {s}{s}", .{ parameter.name, parameter.annotation.name, parameter.annotation.suffix() });
+                    return try arena.print("parameter {s}: {f}", .{ parameter.name, parameter.annotation });
                 return try functionText(arena, statement);
             },
-            .assignment => |assignment| return try arena.print("{s}{s}{s}{s}", .{ assignment.name, if (assignment.annotation != null) ": " else "", if (assignment.annotation) |annotation_| annotation_.name else "", if (assignment.annotation) |annotation_| annotation_.suffix() else "" }),
-            .parameter => |parameter| return try arena.print("param {s}{s}{s}{s}", .{ parameter.name, if (parameter.annotation != null) ": " else "", if (parameter.annotation) |annotation_| annotation_.name else "", if (parameter.annotation) |annotation_| annotation_.suffix() else "" }),
+            .assignment => |assignment| return if (assignment.annotation) |annotation_|
+                try arena.print("{s}: {f}", .{ assignment.name, annotation_ })
+            else
+                try arena.dupe(u8, assignment.name),
+            .parameter => |parameter| return if (parameter.annotation) |annotation_|
+                try arena.print("param {s}: {f}", .{ parameter.name, annotation_ })
+            else
+                try arena.print("param {s}", .{parameter.name}),
             else => {},
         }
     }
@@ -130,8 +136,8 @@ pub fn functionText(arena: std.mem.Allocator, statement: *const ast.Stmt) ![]con
         } else if (index != 0) {
             try text.writer.writeAll(", ");
         }
-        try text.writer.print("{s}: {s}{s}{s}{s}", .{ parameter.name, parameter.annotation.name, parameter.annotation.suffix(), if (parameter.variadic) "..." else "", if (parameter.default != null) " = …" else "" });
+        try text.writer.print("{s}: {f}{s}{s}", .{ parameter.name, parameter.annotation, if (parameter.variadic) "..." else "", if (parameter.default != null) " = …" else "" });
     }
-    try text.writer.print(") -> {s}{s}", .{ if (function.result) |annotation_| annotation_.name else "unit", if (function.result) |annotation_| annotation_.suffix() else "" });
+    if (function.result) |annotation_| try text.writer.print(") -> {f}", .{annotation_}) else try text.writer.writeAll(") -> unit");
     return text.toOwnedSlice();
 }

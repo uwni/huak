@@ -41,7 +41,7 @@ pub fn builtinNamed(name: []const u8) ?Id {
     const group = std.meta.stringToEnum(Builtin, name) orelse return null;
     return builtinId(group);
 }
-/// How a built-in group associates: `not`, signs and powers from the right.
+/// How a built-in group associates: `not`, `??`, signs and powers from the right.
 pub fn builtinAssociativity(group: Builtin) ast.Associativity {
     return switch (group) {
         .logical_not, .coalesce, .unary, .power => .right,

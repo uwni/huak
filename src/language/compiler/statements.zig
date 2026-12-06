@@ -165,29 +165,21 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
 }
 
 pub fn definitelyReturns(statements: []const *ast.Stmt) bool {
-    for (statements) |statement| switch (statement.value) {
-        .return_value => return true,
-        .conditional => |conditional| {
-            if (conditional.otherwise.len == 0 or !definitelyReturns(conditional.otherwise)) continue;
-            var all = true;
-            for (conditional.branches) |branch| if (!definitelyReturns(branch.body)) {
-                all = false;
-                break;
-            };
-            if (all) return true;
-        },
-        else => {},
-    };
-    return false;
+    return definitelyLeaves(statements, false);
 }
 
 pub fn definitelyExits(statements: []const *ast.Stmt) bool {
+    return definitelyLeaves(statements, true);
+}
+
+fn definitelyLeaves(statements: []const *ast.Stmt, include_loop_exits: bool) bool {
     for (statements) |statement| switch (statement.value) {
-        .return_value, .break_loop, .continue_loop => return true,
+        .return_value => return true,
+        .break_loop, .continue_loop => if (include_loop_exits) return true,
         .conditional => |conditional| {
-            if (conditional.otherwise.len == 0 or !definitelyExits(conditional.otherwise)) continue;
+            if (conditional.otherwise.len == 0 or !definitelyLeaves(conditional.otherwise, include_loop_exits)) continue;
             var all = true;
-            for (conditional.branches) |branch| if (!definitelyExits(branch.body)) {
+            for (conditional.branches) |branch| if (!definitelyLeaves(branch.body, include_loop_exits)) {
                 all = false;
                 break;
             };

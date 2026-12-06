@@ -73,10 +73,9 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                 }
                 try exits.append(self.allocator, try context.emit(.jump, 0, 0, span));
                 try context.patch(skip, context.code.items.len);
-                fallthrough = after_cond;
-                context.narrowed = try fallthrough.clone(self.build.syntax_allocator);
+                context.narrowed = after_cond;
                 try operators.applyFacts(context, cond_facts.when_false);
-                fallthrough = try context.cloneNarrowings();
+                fallthrough = context.narrowed;
             }
             context.narrowed = fallthrough;
             if (conditional.otherwise.len != 0) {
@@ -94,7 +93,6 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try clearLoopNarrowings(self, context, while_loop.body);
             const loop = try newLoop(self, context);
             const head = context.code.items.len;
-            const before_cond = try context.cloneNarrowings();
             try self.require(.boolean, try expressions.compileExpression(self, context, while_loop.condition), while_loop.condition.span);
             const cond_facts = try operators.extractFacts(self, context, while_loop.condition);
             const exit = try context.emit(.jump_if_false, 0, 0, span);
@@ -104,7 +102,6 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             _ = try context.emit(.jump, try self.narrow(head, span), 0, span);
             try context.patch(exit, context.code.items.len);
             try finishLoop(self, context, loop, head);
-            _ = before_cond;
             context.narrowed = after_cond;
             if (loop.breaks.items.len == 0) {
                 try operators.applyFacts(context, cond_facts.when_false);
@@ -112,12 +109,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                 try clearLoopNarrowings(self, context, while_loop.body);
             }
         },
-        .for_loop => |for_loop| {
-            try clearLoopNarrowings(self, context, for_loop.body);
-            const before_loop = try context.cloneNarrowings();
-            try forLoop(self, context, for_loop, span);
-            context.narrowed = before_loop;
-        },
+        .for_loop => |for_loop| try forLoop(self, context, for_loop, span),
         else => unreachable,
     }
 }
@@ -199,6 +191,10 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     context.locals.getPtr(binding.declaration).?.kind = kind;
     context.locals.getPtr(binding.declaration).?.inferable = false;
     context.local_types.items[binding.symbol.index] = kind;
+    // Drop body-mutated narrowings after evaluating the iterable so calls in
+    // the iterable already invalidated globals before snapshotting `before_body`.
+    try clearLoopNarrowings(self, context, loop_.body);
+    const before_body = try context.cloneNarrowings();
     const loop = try newLoop(self, context);
     const head = context.code.items.len;
     _ = try context.emit(.load_local, current_slot, 0, span);
@@ -222,4 +218,5 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     context.stack_depth = loop.stack_depth + 1;
     _ = try context.emit(.pop, 0, 0, span);
     try finishLoop(self, context, loop, advance);
+    context.narrowed = before_body;
 }

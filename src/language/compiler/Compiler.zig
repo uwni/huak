@@ -54,7 +54,7 @@ pub fn narrow(self: *Compiler, value: usize, span: Span) !u32 {
 pub fn typeOf(self: *Compiler, annotation: ast.Annotation) !Type {
     const base = try baseTypeOf(self, annotation);
     if (!annotation.optional) return base;
-    if (base == .any or base == .unit or base == .none)
+    if (!base.canBeOptional())
         return self.fail(annotation.span, "type '{s}' cannot be optional", .{annotation.name});
     return base.optional();
 }
@@ -80,8 +80,7 @@ pub fn typeName(self: *const Compiler, kind: Type) []const u8 {
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
     // An object handle may refer to a picture. The VM checks its concrete
     // kind when assigning the typed slot or entering the function.
-    if (expected == .picture and actual == .object) return;
-    if (expected.isOptional() and expected.unwrap() == .picture and (actual == .object or (actual.isOptional() and actual.unwrap() == .object))) return;
+    if (expected.unwrap() == .picture and actual.unwrap() == .object and (expected.isOptional() or !actual.isOptional())) return;
     if (!Type.accepts(expected, actual)) return self.fail(span, "expected {s}, found {s}", .{ self.typeName(expected), self.typeName(actual) });
 }
 pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {

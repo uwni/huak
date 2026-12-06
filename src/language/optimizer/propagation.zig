@@ -47,10 +47,7 @@ pub fn preservedStore(kind: bc.Type, fact: Fact) Fact {
     const unknown: Fact = .{ .may_handle = if (kind == .any) fact.may_handle else mayHandle(kind) };
     const value = fact.value orelse return unknown;
     if (!values.scalarValid(value) or !bc.Type.accepts(kind, value.valueType())) return unknown;
-    if (value == .none) return Fact.literal(value);
-    const target = if (kind.isOptional()) kind.unwrap() else kind;
-    if (target == .number and value == .int) return unknown;
-    if ((target == .length or target == .angle) and (value == .int or value == .number)) return unknown;
+    if (kind.convertsOnStore(value.valueType())) return unknown;
     return Fact.literal(value);
 }
 
@@ -68,7 +65,7 @@ pub fn join(current: *Fact, incoming: Fact) bool {
 }
 
 pub fn mayHandle(kind: bc.Type) bool {
-    const base = if (kind.isOptional()) kind.unwrap() else kind;
+    const base = kind.unwrap();
     return switch (base) {
         .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .dict => false,
         else => !base.isRecord(),

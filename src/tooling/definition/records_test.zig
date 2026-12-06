@@ -129,9 +129,15 @@ test "optional annotations preserve hover types completions and qualified go-to-
     const cross =
         \\import "/tmp/bridge_lib.huak" as lib
         \\b: lib.Bridge? := none
+        \\c: lib.Bridge ? := none
     ;
     const fixture: Fixture = .{ .source = cross, .files = &.{.{ .name = "/tmp/bridge_lib.huak", .source = library }} };
     try fixture.expect("Bridge? := none", "file:///tmp/bridge_lib.huak", library, "Bridge");
+    try fixture.expect("Bridge ? := none", "file:///tmp/bridge_lib.huak", library, "Bridge");
+    const ns_loc = (try fixture.lookup(a, "lib.Bridge ?")).?;
+    try std.testing.expectEqualStrings("/tmp/bridge_lib.huak", ns_loc.path);
+    try std.testing.expectEqual(@as(usize, 0), ns_loc.range.start.line);
+    try std.testing.expectEqual(@as(usize, 0), ns_loc.range.start.character);
     const local =
         \\struct Bridge
         \\    radius: length? = none

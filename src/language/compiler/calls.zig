@@ -214,7 +214,8 @@ pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldTyp
     };
     const scoped_call = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), call.name);
     if (context.resolve(call.name, span)) |binding| {
-        if (binding.symbol.kind != .function and binding.symbol.kind != .any) return self.fail(span, "binding '{s}' is not callable", .{call.name});
+        const kind = context.effectiveType(binding);
+        if (kind != .function and kind != .any) return self.fail(span, "binding '{s}' is not callable", .{call.name});
         try context.load(binding, span);
         return dynamicCall(self, context, call, 0, span);
     }
