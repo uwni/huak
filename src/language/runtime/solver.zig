@@ -70,12 +70,12 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
 
 /// A variable reads as one term, held in `single` for the caller's use.
 fn expr(self: *Runtime, v: Value, single: *[1]constraints.Term) !Expr {
-    if (v.valueType() == .variable) {
+    if (v.valueType().is(.variable)) {
         const variable = self.variables.items[try checkedIndex(v, .variable, self.variables.items.len)];
         single[0] = .{ .variable = variable.id, .coefficient = 1 };
         return .{ .owner = variable.owner, .expression = .{ .terms = single } };
     }
-    if (v.valueType() == .linear) return self.expressions.items[try checkedIndex(v, .linear, self.expressions.items.len)];
+    if (v.valueType().is(.linear)) return self.expressions.items[try checkedIndex(v, .linear, self.expressions.items.len)];
     return .{ .owner = null, .expression = .number(try numeric(v)) };
 }
 

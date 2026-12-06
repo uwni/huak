@@ -22,16 +22,16 @@ pub fn builtinResult(self: *Compiler, context: *Context, signature: builtin.Sign
     switch (signature.id) {
         .rectangle, .circle, .ellipse, .arc, .bezier, .path => for (args) |arg| {
             if (expressionType(self, context, arg)) |kind| {
-                if (kind == .vec2) return .path;
-                if (kind == .vec3) return .shape;
+                if (kind.is(.vec2)) return .path;
+                if (kind.is(.vec3)) return .shape;
             }
         },
         .reverse, .closed => if (args.len == 1) return expressionType(self, context, args[0]) orelse signature.result,
         .joined, .region_union, .region_intersection, .region_difference => if (args.len >= 2) {
             const left = expressionType(self, context, args[0]);
             const right = expressionType(self, context, args[1]);
-            if (left == .shape or right == .shape) return .shape;
-            if (left == .path and right == .path) return .path;
+            if ((left != null and left.?.is(.shape)) or (right != null and right.?.is(.shape))) return .shape;
+            if (left != null and right != null and left.?.is(.path) and right.?.is(.path)) return .path;
         },
         else => {},
     }
@@ -40,7 +40,13 @@ pub fn builtinResult(self: *Compiler, context: *Context, signature: builtin.Sign
 
 fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Type {
     const inner = ungroup(expression);
-    if (inner.value == .name) if (context.resolve(inner.value.name, inner.span)) |binding| return context.effectiveType(binding);
+    if (inner.value == .none) return .none;
+    if (inner.value == .name) if (context.resolve(inner.value.name, inner.span)) |binding| return context.type_env.typeOf(binding);
+    if (inner.value == .binary and inner.value.binary.op == .coalesce) {
+        const left = expressionType(self, context, inner.value.binary.left) orelse return null;
+        const right = expressionType(self, context, inner.value.binary.right) orelse return null;
+        return Type.coalesce(left, right);
+    }
     if (inner.value == .dict) return .dict;
     if (inner.value == .list) return .list;
     if (inner.value == .vector) return if (inner.value.vector.z == null) .vec2 else .vec3;

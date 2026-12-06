@@ -24,7 +24,7 @@ const string = conversions.string;
 pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     switch (id) {
         .len => return .{ .int = @intCast(switch (arg.value) {
-            .handle => if (arg.value.valueType() == .path) (try self.path(arg.value)).segmentCount() else return error.TypeMismatch,
+            .handle => if (arg.value.valueType().is(.path)) (try self.path(arg.value)).segmentCount() else return error.TypeMismatch,
             else => return error.TypeMismatch,
         }) },
         .bezier, .rectangle, .circle, .ellipse, .arc, .smooth => return constructPath(self, id, arg),
@@ -33,7 +33,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
                 var result = Path.init(self.gpa);
                 errdefer result.deinit();
                 for (try sequence(arg.paths)) |item| {
-                    if (item.valueType() != .path) {
+                    if (!item.valueType().is(.path)) {
                         self.native_message = "compound requires path elements";
                         return error.TypeMismatch;
                     }
@@ -64,7 +64,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             return types.listView(values);
         },
         .reverse, .closed => {
-            if (arg.curve.valueType() == .shape)
+            if (arg.curve.valueType().is(.shape))
                 return conversions.modelResult(self, if (id == .reverse) .reverse else .closed, &.{arg.curve});
             if (id == .reverse) return self.pathResult(try (try self.path(arg.curve)).reverse(self.gpa));
             const closed = closed: {
@@ -76,7 +76,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             return self.pathResult(closed);
         },
         .joined => {
-            if (arg.first.valueType() == .shape or arg.second.valueType() == .shape)
+            if (arg.first.valueType().is(.shape) or arg.second.valueType().is(.shape))
                 return conversions.modelResult(self, .joined, &.{ arg.first, arg.second });
             const joined = joined: {
                 var result = try (try self.path(arg.first)).clone(self.gpa);

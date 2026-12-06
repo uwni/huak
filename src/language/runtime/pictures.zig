@@ -199,25 +199,24 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         },
         .object => {
             if (arg.source == .omitted) return error.InvalidArguments;
-            return switch (arg.source.valueType()) {
-                .path => result: {
+            if (arg.source.valueType().builtinKind()) |kind| switch (kind) {
+                .path => {
                     const curve = try self.path(arg.source);
                     const style: DisplayList.Style = .{
                         .fill = if (arg.fill) |fill| try conversions.paint(self, fill) else if (arg.pen != null) null else .black,
                         .pen = if (arg.pen) |pen| try conversions.penValue(self, pen) else null,
                     };
-                    break :result object_handles.pathObject(self, &curve, &style, .{});
+                    return object_handles.pathObject(self, &curve, &style, .{});
                 },
-                .text => result: {
+                .text => {
                     if (arg.fill != null or arg.pen != null) return error.InvalidStyle;
                     const reference = try checkedIndex(arg.source, .text, self.texts.items.len);
-                    break :result object_handles.labelObject(self, @intCast(reference), .zero, .{});
+                    return object_handles.labelObject(self, @intCast(reference), .zero, .{});
                 },
-                else => {
-                    self.native_message = "object source must be a path or text";
-                    return error.TypeMismatch;
-                },
+                else => {},
             };
+            self.native_message = "object source must be a path or text";
+            return error.TypeMismatch;
         },
         .picture => {
             if ((arg.width == null) != (arg.height == null)) return error.InvalidCanvas;

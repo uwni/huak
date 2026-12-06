@@ -60,7 +60,7 @@ pub fn add(self: *Graph, value: Value, depth: usize) anyerror!usize {
     var out = std.mem.zeroes(c.HuakModelShape);
     out.u[0] = 1;
     out.v[1] = 1;
-    if (value.valueType() == .path) {
+    if (value.valueType().is(.path)) {
         out.kind = c.HUAK_PROFILE;
         try profile(self.arena, &out, try self.rt.path(value));
     } else {
@@ -139,7 +139,7 @@ pub fn add(self: *Graph, value: Value, depth: usize) anyerror!usize {
                 out.origin = try coordinates(args[1], false);
                 out.u = try coordinates(args[2], true);
                 out.v = try coordinates(args[3], true);
-                if (args[0].valueType() == .path) {
+                if (args[0].valueType().is(.path)) {
                     try profile(self.arena, &out, try self.rt.path(args[0]));
                 } else {
                     const default_v: [3]f64 = if (node.kind == .revolve) .{ 0, 0, 1 } else .{ 0, 1, 0 };

@@ -37,7 +37,7 @@ pub fn outlinedLabel(self: *Runtime, reference: usize) !*const outline.Label {
 /// Preserve drawing data. Numeric region conversion belongs to the
 /// polygon adapter and must not be an implicit part of this snapshot.
 pub fn vectorPicture(self: *Runtime, allocator: std.mem.Allocator, object: Value, operation: builtin.Id) !DisplayList {
-    switch (object.valueType()) {
+    if (object.valueType().builtinKind()) |kind| switch (kind) {
         .path => return geometry_outline.extract(allocator, .{ .path = try self.path(object) }, self),
         .text => {
             const reference = try checkedIndex(object, .text, self.texts.items.len);
@@ -55,11 +55,10 @@ pub fn vectorPicture(self: *Runtime, allocator: std.mem.Allocator, object: Value
             defer selected.deinit();
             return geometry_outline.extract(allocator, .{ .picture = &selected.picture }, self);
         },
-        else => {
-            self.native_message = if (operation == .region) "region requires a path, text, or object" else "outlines requires a path, text, or object";
-            return error.TypeMismatch;
-        },
-    }
+        else => {},
+    };
+    self.native_message = if (operation == .region) "region requires a path, text, or object" else "outlines requires a path, text, or object";
+    return error.TypeMismatch;
 }
 
 pub fn extractOutlines(self: *Runtime, object: Value) !Value {

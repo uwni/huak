@@ -50,6 +50,10 @@ test "Typst reads reject unknown names functions and values Typst cannot receive
     try expectTypstFailure("if false then value:=typ[#huak.later] end\nlater:=[1]", "Typst code can read numeric, bool, string, length, color, and typ.module values from huak; huak.later has type list");
     try expectTypstFailure("value:=picture(640, 480)\ncaption:=typ[#huak.value]", "Typst code can read numeric, bool, string, length, color, and typ.module values from huak; huak.value has type picture");
     try expectTypstFailure("value:=1deg\ncaption:=typ[#huak.value]", "Typst code can read numeric, bool, string, length, color, and typ.module values from huak; huak.value has type angle");
+    try expectTypstFailure("s:string?:=\"hi\"\ncaption:=typ[#huak.s]", "Typst code can read numeric, bool, string, length, color, and typ.module values from huak; huak.s has type string?");
+    var narrowed = try typstCompile(std.testing.allocator, "s:string?:=\"hi\"\nif s != none then caption:=typ[#huak.s] end", false);
+    defer narrowed.deinit();
+    try expectTypstRequests(&narrowed, narrowed.functions[0], &.{.{ .names = &.{"s"} }});
     // Code that binds `huak` itself may read its own members, so only
     // readable values Typst can receive are captured.
     var rebound = try typstCompile(std.testing.allocator, "items:=[1]\ncount:=2\nvalue:=typ[#let huak = (items: 1); #huak.items #huak.unknown #huak.count]", false);

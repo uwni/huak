@@ -54,9 +54,7 @@ pub fn narrow(self: *Compiler, value: usize, span: Span) !u32 {
 pub fn typeOf(self: *Compiler, annotation: ast.Annotation) !Type {
     const base = try baseTypeOf(self, annotation);
     if (!annotation.optional) return base;
-    if (!base.canBeOptional())
-        return self.fail(annotation.span, "type '{s}' cannot be optional", .{annotation.name});
-    return base.optional();
+    return base.optionalOf() orelse self.fail(annotation.span, "type '{s}' cannot be optional", .{annotation.name});
 }
 fn baseTypeOf(self: *Compiler, annotation: ast.Annotation) !Type {
     if (Type.parse(annotation.name)) |kind| return kind;
@@ -74,14 +72,11 @@ fn baseTypeOf(self: *Compiler, annotation: ast.Annotation) !Type {
     }
     return self.fail(annotation.span, "unknown type '{s}'", .{annotation.name});
 }
-pub fn typeName(self: *const Compiler, kind: Type) []const u8 {
-    return bc.typeName(self.build.records.items, kind);
+pub fn fmtType(self: *const Compiler, kind: Type) bc.TypeFormatter {
+    return bc.fmtType(self.build.records.items, kind);
 }
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
-    // An object handle may refer to a picture. The VM checks its concrete
-    // kind when assigning the typed slot or entering the function.
-    if (expected.unwrap() == .picture and actual.unwrap() == .object and (expected.isOptional() or !actual.isOptional())) return;
-    if (!Type.accepts(expected, actual)) return self.fail(span, "expected {s}, found {s}", .{ self.typeName(expected), self.typeName(actual) });
+    if (!Type.acceptsStatic(expected, actual)) return self.fail(span, "expected {f}, found {f}", .{ self.fmtType(expected), self.fmtType(actual) });
 }
 pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {
     const index = try self.narrow(self.constants.items.len + self.constant_base, span);

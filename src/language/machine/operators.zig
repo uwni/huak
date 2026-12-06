@@ -25,9 +25,9 @@ pub fn positive(self: *Machine) Error!void {
     switch (value) {
         .int, .number, .quantity, .vec2, .vec3 => {},
         .handle => |handle| if (handle.kind != .variable and handle.kind != .linear) {
-            return self.fail("cannot apply unary + to {s}", .{validation.typeName(self, handle.kind)});
+            return self.fail("cannot apply unary + to {f}", .{validation.fmtType(self, types.Type.fromBuiltin(handle.kind))});
         },
-        else => return self.fail("cannot apply unary + to {s}", .{validation.typeName(self, value.valueType())}),
+        else => return self.fail("cannot apply unary + to {f}", .{validation.fmtType(self, value.valueType())}),
     }
     try validation.checkFinite(self, value);
     try self.push(value);
@@ -43,7 +43,7 @@ pub fn negate(self: *Machine) Error!void {
         .vec2 => |pair| .{ .vec2 = pair.scale(-1) },
         .vec3 => |pair| .{ .vec3 = pair.scale(-1) },
         .handle => try nativeBinary(self, .subtract, .{ .int = 0 }, value),
-        else => return self.fail("cannot negate {s}", .{validation.typeName(self, value.valueType())}),
+        else => return self.fail("cannot negate {f}", .{validation.fmtType(self, value.valueType())}),
     };
     try validation.checkFinite(self, result);
     try self.push(result);
@@ -120,7 +120,7 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
             continue;
         }
         if (a == .record) {
-            if (b != .record or a.record.kind != b.record.kind) return false;
+            if (b != .record or !a.record.kind.eql(b.record.kind)) return false;
             const pair: SequencePair = .{ .left = @intFromPtr(a.record), .right = @intFromPtr(b.record), .length = a.record.fields.len, .kind = .record };
             const visited = try seen.getOrPut(self.gpa, pair);
             if (visited.found_existing) continue;

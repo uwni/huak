@@ -119,7 +119,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
 fn compileName(self: *Compiler, context: *Context, name: []const u8, span: Span) anyerror!Type {
     if (context.resolve(name, span)) |binding| {
         try context.load(binding, span);
-        return context.effectiveType(binding);
+        return context.type_env.typeOf(binding);
     }
     if (modules.imported(self, name, span) != null) return self.fail(span, "module namespace '{s}' is not a readable value", .{name});
     if (namedConstant(name)) |value| {
@@ -140,15 +140,15 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr) any
     switch (expression_.value) {
         .index => |index| {
             const object = try compileExpression(self, context, index.object);
-            if (object != .list and object != .dict and object != .any) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
+            if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
             const key = try compileExpression(self, context, index.index);
-            if (object == .dict) try self.require(.string, key, index.index.span) else if (object == .list) try self.require(.int, key, index.index.span);
+            if (object.is(.dict)) try self.require(.string, key, index.index.span) else if (object.is(.list)) try self.require(.int, key, index.index.span);
             _ = try context.emit(.index, 0, 0, span);
             return .any;
         },
         .slice => |slice| {
             const object = try compileExpression(self, context, slice.object);
-            if (object != .list and object != .any) return self.fail(slice.object.span, "slicing requires a list", .{});
+            if (!object.is(.list) and !object.is(.any)) return self.fail(slice.object.span, "slicing requires a list", .{});
             try self.require(.int, try compileExpression(self, context, slice.range.start), slice.range.start.span);
             // Keep the established for-range operand order.
             if (slice.range.stop) |stop| {
@@ -183,8 +183,8 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr) any
                 _ = try context.emit(.field, try self.addConstant(.{ .string = member.name }, span), try self.narrow(index + 1, span), span);
                 return self.build.records.items[object.recordIndex().?].fields[index].kind;
             }
-            const result: Type = if (object == .any) .any else object.fieldType(member.name) orelse
-                return self.fail(span, "{s} has no member '{s}'", .{ self.typeName(object), member.name });
+            const result: Type = if (object.is(.any)) .any else object.fieldType(member.name) orelse
+                return self.fail(span, "{f} has no member '{s}'", .{ self.fmtType(object), member.name });
             _ = try context.emit(.field, try self.addConstant(.{ .string = member.name }, span), 0, span);
             return result;
         },
@@ -203,7 +203,7 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
     var dimension: Type = .any;
     for (points.items) |point_| {
         const actual = try compileExpression(self, context, point_);
-        try self.require(if (dimension == .any) .vector else dimension, actual, point_.span);
+        try self.require(if (dimension.is(.any)) .vector else dimension, actual, point_.span);
         if (actual.isVector()) dimension = actual;
     }
     _ = try context.emit(.make_list, try self.narrow(points.items.len, expression_.span), 0, expression_.span);
@@ -212,11 +212,7 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
     for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
     try context.constant(bc.types.listView(values), expression_.span);
     _ = try context.emit(.call_builtin, @backingInt(builtin.Id.path), 3, expression_.span);
-    return switch (dimension) {
-        .vec2 => .path,
-        .vec3 => .shape,
-        else => .any,
-    };
+    return if (dimension.is(.vec2)) .path else if (dimension.is(.vec3)) .shape else .any;
 }
 
 fn collectPathLiteral(self: *Compiler, expression_: *ast.Expr, points: *std.ArrayList(*ast.Expr), joins: *std.ArrayList(ast.PathJoin), closed: *bool, depth: usize) anyerror!void {

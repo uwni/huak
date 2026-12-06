@@ -126,7 +126,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         try symbols.collectLocals(&compiler, &context, function.body);
         try statements.compileStatements(&compiler, &context, function.body);
         try typst.checkTypstReads(&compiler, &context);
-        if (result != .unit and !definitelyReturns(function.body)) return compiler.fail(statement.span, "function '{s}' may finish without returning {s}", .{ function.name, compiler.typeName(result) });
+        if (!result.is(.unit) and !definitelyReturns(function.body)) return compiler.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, compiler.fmtType(result) });
         try context.constant(.unit, statement.span);
         _ = try context.emit(.return_value, 0, 0, statement.span);
         compiler.output.items[index].code = try context.code.toOwnedSlice(memory);

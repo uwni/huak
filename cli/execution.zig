@@ -65,8 +65,8 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, backends: language.Runt
             report.print(path, source, &detail);
             return error.Reported;
         };
-        if (target.valueType() != .picture) {
-            const detail = language.compiler.Diagnostic.init(output.span, "output '{s}' must be a picture, found {s}", .{ requested.name, program.typeName(target.valueType()) });
+        if (!target.valueType().is(.picture)) {
+            const detail = language.compiler.Diagnostic.init(output.span, "output '{s}' must be a picture, found {f}", .{ requested.name, program.fmtType(target.valueType()) });
             report.print(path, source, &detail);
             return error.Reported;
         }

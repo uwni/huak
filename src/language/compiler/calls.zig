@@ -33,7 +33,7 @@ fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: Call
     const target = imported_symbol.target;
     if (target == .global) {
         const kind = self.build.types.items[target.global];
-        if (kind != .function and kind != .any) return self.fail(span, "export '{s}' is not callable", .{call.name});
+        if (!kind.is(.function) and !kind.is(.any)) return self.fail(span, "export '{s}' is not callable", .{call.name});
         if (imported_symbol.module) |module| try context.checkImport(module, imported_symbol.initializer, span);
         _ = try context.emit(.load_global, target.global, 0, span);
         return dynamicCall(self, context, call, skip, span);
@@ -214,8 +214,8 @@ pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldTyp
     };
     const scoped_call = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), call.name);
     if (context.resolve(call.name, span)) |binding| {
-        const kind = context.effectiveType(binding);
-        if (kind != .function and kind != .any) return self.fail(span, "binding '{s}' is not callable", .{call.name});
+        const kind = context.type_env.typeOf(binding);
+        if (!kind.is(.function) and !kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
         try context.load(binding, span);
         return dynamicCall(self, context, call, 0, span);
     }

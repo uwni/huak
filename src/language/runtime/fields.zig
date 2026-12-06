@@ -20,26 +20,27 @@ const objectHandle = object_handles.objectHandle;
 pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name: []const u8) !Value {
     const self = from(ctx);
     if (self.outputs_taken) return error.InvalidState;
-    if (object.valueType() == .shape) {
+    const kind = object.valueType();
+    if (kind.is(.shape)) {
         const node = try self.model(object);
         if (std.mem.eql(u8, name, "kind")) return .{ .string = @tagName(node.kind) };
         if (std.mem.eql(u8, name, "arguments")) return types.listView(node.arguments);
-    } else if (object.valueType() == .path and std.mem.eql(u8, name, "linear_axis")) {
+    } else if (kind.is(.path) and std.mem.eql(u8, name, "linear_axis")) {
         const axis = Path.contours.linearAxis(try self.path(object)) orelse return .{ .boolean = false };
         return types.listView(try allocator.dupe(Value, &.{ .{ .vec2 = types.Vec2.fromPoint(axis[0]) }, .{ .vec2 = types.Vec2.fromPoint(axis[1]) } }));
-    } else if (object.valueType() == .color) {
+    } else if (kind.is(.color)) {
         const rgba = try conversions.color(self, object);
         inline for (.{ "r", "g", "b", "a" }) |channel|
             if (std.mem.eql(u8, name, channel)) return .{ .number = @field(rgba, channel) };
-    } else if (object.valueType() == .pen) {
+    } else if (kind.is(.pen)) {
         if (std.mem.eql(u8, name, "paint")) return conversions.paintResult(self, (try conversions.penValue(self, object)).paint);
-    } else if (object.valueType() == .text) {
+    } else if (kind.is(.text)) {
         const metrics = (try conversions.textValue(self, object)).metrics;
         if (std.mem.eql(u8, name, "width")) return lengthResult(metrics.width);
         if (std.mem.eql(u8, name, "height")) return lengthResult(metrics.height);
         if (std.mem.eql(u8, name, "baseline")) return lengthResult(metrics.baseline);
         if (std.mem.eql(u8, name, "anchors")) return typeset_text.textAnchors(self, object);
-    } else if (object.valueType() == .anchor) {
+    } else if (kind.is(.anchor)) {
         const anchor = self.anchors.items[try checkedIndex(object, .anchor, self.anchors.items.len)];
         const point_: g.Point = if (std.mem.eql(u8, name, "position"))
             anchor.position
@@ -52,18 +53,18 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
         else
             return error.UnknownField;
         return .{ .vec2 = types.Vec2.fromPoint(point_) };
-    } else if (object.valueType() == .font_metrics) {
+    } else if (kind.is(.font_metrics)) {
         const metrics = self.font_metrics.items[try checkedIndex(object, .font_metrics, self.font_metrics.items.len)];
         inline for (@typeInfo(@TypeOf(metrics)).@"struct".field_names) |metric|
             if (std.mem.eql(u8, name, metric)) return lengthResult(@field(metrics, metric));
         return error.UnknownField;
-    } else if (object.valueType() == .solution) {
+    } else if (kind.is(.solution)) {
         const solved = self.solutions.items[try checkedIndex(object, .solution, self.solutions.items.len)].solution;
         if (std.mem.eql(u8, name, "status")) return .{ .string = @tagName(solved.status) };
         if (std.mem.eql(u8, name, "rank")) return .{ .int = @intCast(solved.rank) };
     } else if (object == .object) {
         const instance = try object_handles.objectValue(self, object, false);
-        if (object.valueType() == .picture) {
+        if (kind.is(.picture)) {
             if (std.mem.eql(u8, name, "width") or std.mem.eql(u8, name, "height")) {
                 const settings = try instance.owner.scene.settings(instance.index);
                 const size = settings.size orelse size: {
@@ -104,7 +105,7 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
             .label => "text",
             .picture => "picture",
         } };
-    } else if (object.valueType() == .measure) {
+    } else if (kind.is(.measure)) {
         const measure = self.measures.items[try checkedIndex(object, .measure, self.measures.items.len)];
         if (std.mem.eql(u8, name, "length")) return lengthResult(measure.length);
         if (std.mem.eql(u8, name, "contours")) return .{ .int = @intCast(measure.contours.len) };

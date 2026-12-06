@@ -57,7 +57,7 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
             if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] != null and depths[end].? == 1) {
                 const global = function.code[end].a;
                 if (global < program.global_types.len and global < program.readonly_globals.len and
-                    (program.global_types[global] == .picture or program.global_types[global] == .object) and !program.readonly_globals[global])
+                    (program.global_types[global].is(.picture) or program.global_types[global].is(.object)) and !program.readonly_globals[global])
                 {
                     // Include read-set initialization and duplicate-writer
                     // checks, not only opcode visits, in the planning budget.
@@ -98,7 +98,7 @@ fn hasCandidate(program: *const bc.Program) bool {
 fn entryCallsBuilder(program: *const bc.Program, index: u32) bool {
     var count: usize = 0;
     for (program.functions[index].code) |instruction| {
-        if (instruction.op == .call and instruction.a < program.functions.len and (program.functions[instruction.a].result == .picture or program.functions[instruction.a].result == .object)) {
+        if (instruction.op == .call and instruction.a < program.functions.len and (program.functions[instruction.a].result.is(.picture) or program.functions[instruction.a].result.is(.object))) {
             count += 1;
             if (count == 2) return true;
         }

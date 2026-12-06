@@ -10,6 +10,7 @@ const statements = @import("statements.zig");
 const operators = @import("operators.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
+const TypeEnv = @import("TypeEnv.zig");
 const symbols = @import("symbols.zig");
 const Binding = symbols.Binding;
 
@@ -30,7 +31,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                 break :blk Type.unit;
             };
             if (context.return_block) |block| {
-                block.kind = if (block.kind) |previous| operators.joinOptional(previous, actual) else actual;
+                block.kind = if (block.kind) |previous| Type.join(previous, actual) else actual;
                 _ = try context.emit(.store_local, block.slot, 0, span);
 
                 const depth = context.stack_depth;
@@ -56,57 +57,59 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (statement_.value == .break_loop) try loop.breaks.append(self.allocator, instruction) else try loop.continues.append(self.allocator, instruction);
         },
         .conditional => |conditional| {
+            const alloc = self.build.syntax_allocator;
             var exits: std.ArrayList(u32) = .empty;
-            var surviving: std.ArrayList(Context.NarrowMap) = .empty;
-            var fallthrough = try context.cloneNarrowings();
+            var surviving: std.ArrayList(TypeEnv.Map) = .empty;
+            var fallthrough = try context.type_env.snapshot(alloc);
             for (conditional.branches) |branch| {
-                context.narrowed = try fallthrough.clone(self.build.syntax_allocator);
+                context.type_env.restore(try fallthrough.clone(alloc));
                 try self.require(.boolean, try expressions.compileExpression(self, context, branch.condition), branch.condition.span);
-                const cond_facts = try operators.extractFacts(self, context, branch.condition);
+                const cond_facts = try TypeEnv.extractFacts(self, context, branch.condition);
                 const skip = try context.emit(.jump_if_false, 0, 0, branch.condition.span);
                 // Preserve any global narrowings cleared during condition evaluation.
-                const after_cond = try context.cloneNarrowings();
-                try operators.applyFacts(context, cond_facts.when_true);
+                const after_cond = try context.type_env.snapshot(alloc);
+                try context.type_env.apply(alloc, cond_facts.when_true);
                 try statements.compileStatements(self, context, branch.body);
                 if (!statements.definitelyExits(branch.body)) {
-                    try surviving.append(self.build.syntax_allocator, try context.cloneNarrowings());
+                    try surviving.append(alloc, try context.type_env.snapshot(alloc));
                 }
                 try exits.append(self.allocator, try context.emit(.jump, 0, 0, span));
                 try context.patch(skip, context.code.items.len);
-                context.narrowed = after_cond;
-                try operators.applyFacts(context, cond_facts.when_false);
-                fallthrough = context.narrowed;
+                context.type_env.restore(after_cond);
+                try context.type_env.apply(alloc, cond_facts.when_false);
+                fallthrough = try context.type_env.snapshot(alloc);
             }
-            context.narrowed = fallthrough;
+            context.type_env.restore(fallthrough);
             if (conditional.otherwise.len != 0) {
                 try statements.compileStatements(self, context, conditional.otherwise);
                 if (!statements.definitelyExits(conditional.otherwise)) {
-                    try surviving.append(self.build.syntax_allocator, try context.cloneNarrowings());
+                    try surviving.append(alloc, try context.type_env.snapshot(alloc));
                 }
             } else {
-                try surviving.append(self.build.syntax_allocator, try context.cloneNarrowings());
+                try surviving.append(alloc, try context.type_env.snapshot(alloc));
             }
             for (exits.items) |exit| try context.patch(exit, context.code.items.len);
-            context.narrowed = try context.intersectNarrowings(surviving.items);
+            context.type_env.restore(try TypeEnv.intersect(alloc, surviving.items));
         },
         .while_loop => |while_loop| {
-            try clearLoopNarrowings(self, context, while_loop.body);
+            const alloc = self.build.syntax_allocator;
+            try context.type_env.invalidateLoop(context, while_loop.body);
             const loop = try newLoop(self, context);
             const head = context.code.items.len;
             try self.require(.boolean, try expressions.compileExpression(self, context, while_loop.condition), while_loop.condition.span);
-            const cond_facts = try operators.extractFacts(self, context, while_loop.condition);
+            const cond_facts = try TypeEnv.extractFacts(self, context, while_loop.condition);
             const exit = try context.emit(.jump_if_false, 0, 0, span);
-            const after_cond = try context.cloneNarrowings();
-            try operators.applyFacts(context, cond_facts.when_true);
+            const after_cond = try context.type_env.snapshot(alloc);
+            try context.type_env.apply(alloc, cond_facts.when_true);
             try statements.compileStatements(self, context, while_loop.body);
             _ = try context.emit(.jump, try self.narrow(head, span), 0, span);
             try context.patch(exit, context.code.items.len);
             try finishLoop(self, context, loop, head);
-            context.narrowed = after_cond;
+            context.type_env.restore(after_cond);
             if (loop.breaks.items.len == 0) {
-                try operators.applyFacts(context, cond_facts.when_false);
+                try context.type_env.apply(alloc, cond_facts.when_false);
             } else {
-                try clearLoopNarrowings(self, context, while_loop.body);
+                try context.type_env.invalidateLoop(context, while_loop.body);
             }
         },
         .for_loop => |for_loop| try forLoop(self, context, for_loop, span),
@@ -127,33 +130,6 @@ fn finishLoop(_: *Compiler, context: *Context, loop: *Loop, continue_target: usi
     _ = context.loops.pop();
 }
 
-/// Before entering a loop, drop narrowings for any binding assigned inside the
-/// body (and globals if the body contains calls) so back-edges stay sound.
-fn clearLoopNarrowings(_: *Compiler, context: *Context, body: []const *ast.Stmt) !void {
-    if (context.narrowed.count() == 0) return;
-    var visitor = struct {
-        ctx: *Context,
-        pub fn enter(self: *@This(), node: ast.Node) !bool {
-            switch (node) {
-                .statement => |stmt| switch (stmt.value) {
-                    .assignment => |assignment| if (!assignment.declaration) {
-                        if (self.ctx.resolve(assignment.name, stmt.span)) |binding| {
-                            _ = self.ctx.narrowed.remove(Context.narrowKey(binding));
-                        }
-                    },
-                    else => {},
-                },
-                .expression => |expr| switch (expr.value) {
-                    .call, .mixfix_call, .expansion => self.ctx.clearGlobalNarrowings(),
-                    else => {},
-                },
-            }
-            return true;
-        }
-    }{ .ctx = context };
-    try ast.walkStatements(&visitor, body);
-}
-
 fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.Stmt, "value"), "for_loop"), span: Span) anyerror!void {
     const binding: Binding = .{ .symbol = context.locals.get(loop_.name_span.start).?, .local = true, .declaration = loop_.name_span.start };
     const kind: Type = switch (loop_.iterable) {
@@ -169,12 +145,12 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
             try self.require(.scalar, step, span);
             _ = try operators.binaryType(self, .less_equal, first, stop, span);
             _ = try operators.binaryType(self, .add, first, step, span);
-            break :range_type if (first == .any or stop == .any or step == .any) .any else if (first == .int and stop == .int and step == .int) .int else if (first == stop and first == step) first else if (first == .int or first == .number) .number else .scalar;
+            break :range_type if (first.is(.any) or stop.is(.any) or step.is(.any)) .any else if (first.is(.int) and stop.is(.int) and step.is(.int)) .int else if (first.eql(stop) and first.eql(step)) first else if (first.is(.int) or first.is(.number)) .number else .scalar;
         },
         .collection => |expression| collection_type: {
             const collection = try expressions.compileExpression(self, context, expression);
-            if (collection != .list and collection != .any)
-                return self.fail(expression.span, "for requires a list or numeric range, found {s}", .{self.typeName(collection)});
+            if (!collection.is(.list) and !collection.is(.any))
+                return self.fail(expression.span, "for requires a list or numeric range, found {f}", .{self.fmtType(collection)});
             break :collection_type .any;
         },
     };
@@ -193,8 +169,8 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     context.local_types.items[binding.symbol.index] = kind;
     // Drop body-mutated narrowings after evaluating the iterable so calls in
     // the iterable already invalidated globals before snapshotting `before_body`.
-    try clearLoopNarrowings(self, context, loop_.body);
-    const before_body = try context.cloneNarrowings();
+    try context.type_env.invalidateLoop(context, loop_.body);
+    const before_body = try context.type_env.snapshot(self.build.syntax_allocator);
     const loop = try newLoop(self, context);
     const head = context.code.items.len;
     _ = try context.emit(.load_local, current_slot, 0, span);
@@ -218,5 +194,5 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     context.stack_depth = loop.stack_depth + 1;
     _ = try context.emit(.pop, 0, 0, span);
     try finishLoop(self, context, loop, advance);
-    context.narrowed = before_body;
+    context.type_env.restore(before_body);
 }

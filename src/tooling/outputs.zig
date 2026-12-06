@@ -44,7 +44,7 @@ fn isDefault(name: []const u8) bool {
 
 fn isPicture(program: *const bytecode.Program, output: bytecode.Output) bool {
     const kind = program.global_types[output.global];
-    return kind == .picture or kind == .any;
+    return kind.is(.picture) or kind.is(.any);
 }
 
 /// A default is a snapshot. It shares a named binding's final value only when

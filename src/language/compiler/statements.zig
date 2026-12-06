@@ -39,7 +39,7 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value
         }
     } else try self.require(binding.symbol.kind, actual, value.span);
     try context.store(binding, span);
-    if (!declaration) try context.updateNarrowing(binding, actual);
+    try context.type_env.onAssign(self.build.syntax_allocator, binding, actual, declaration);
 }
 
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
@@ -81,17 +81,17 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
                 .member => |member| {
                     const object = try expressions.compileExpression(self, context, member.object);
                     const field_index = try self.recordField(object, member.name, target.span);
-                    if (field_index == null and object != .any) return self.fail(target.span, "type {s} has no writable field '{s}'", .{ self.typeName(object), member.name });
+                    if (field_index == null and !object.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object), member.name });
                     const actual = try expressions.compileExpression(self, context, assignment.value);
                     if (field_index) |index| try self.require(self.build.records.items[object.recordIndex().?].fields[index].kind, actual, assignment.value.span);
                     _ = try context.emit(.set_field, try self.addConstant(.{ .string = member.name }, target.span), if (field_index) |index| try self.narrow(index + 1, target.span) else 0, span);
                 },
                 .index => |index| {
                     const object = try expressions.compileExpression(self, context, index.object);
-                    if (object != .list and object != .dict and object != .any) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
+                    if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
                     const key = try expressions.compileExpression(self, context, index.index);
-                    if (object == .list) try self.require(.int, key, index.index.span);
-                    if (object == .dict) try self.require(.string, key, index.index.span);
+                    if (object.is(.list)) try self.require(.int, key, index.index.span);
+                    if (object.is(.dict)) try self.require(.string, key, index.index.span);
                     _ = try expressions.compileExpression(self, context, assignment.value);
                     _ = try context.emit(.set_index, 0, 0, span);
                 },
@@ -101,7 +101,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
         .list_append => |append| {
             const binding = context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
             if (binding.symbol.readonly and binding.module == null) return self.fail(span, "cannot modify readonly parameter '{s}'", .{append.name});
-            try self.require(.list, context.effectiveType(binding), span);
+            try self.require(.list, context.type_env.typeOf(binding), span);
             try context.load(binding, span);
             _ = try expressions.compileExpression(self, context, append.value);
             _ = try context.emit(.list_append, 0, 0, span);
@@ -140,10 +140,14 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         .parameter => |parameter| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
             const binding = self.environment.globals.get(parameter.name).?;
-            switch (binding.kind) {
-                .int, .number, .boolean, .string, .length, .angle => {},
-                else => return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{}),
-            }
+            const cli_ok = switch (binding.kind) {
+                .builtin => |b| switch (b) {
+                    .int, .number, .boolean, .string, .length, .angle => true,
+                    else => false,
+                },
+                .nominal, .optional => false,
+            };
+            if (!cli_ok) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
             const default = if (parameter.default) |expression| try evaluation.constantValue(self, expression, null) else null;
             if (default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
             if (self.environment.module_index != 0 and default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});

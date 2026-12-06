@@ -138,7 +138,7 @@ test "typ.module values reach the host as snapshots of their reads and typ.show 
                 try std.testing.expectEqual(@as(usize, if (index < 2) 1 else 2), shows.len);
                 const paths = [_][]const u8{ "style", "page.style" };
                 for (shows, paths[0..shows.len], 0..) |show, path, position| {
-                    try std.testing.expectEqual(Type.typst_module, show.value.handle.kind);
+                    try std.testing.expectEqual(@import("../types.zig").Builtin.typst_module, show.value.handle.kind);
                     try std.testing.expectEqual(position, show.value.handle.index);
                     try std.testing.expectEqualStrings(path, show.path);
                 }
@@ -191,11 +191,11 @@ test "typ.metrics hands the host the shows a typ block there gets and ends a bat
         const shows = probe.metric_shows[0];
         try std.testing.expectEqual(@as(usize, 2), shows.len);
         for (shows, 0..) |show, position| {
-            try std.testing.expectEqual(Type.typst_module, show.value.handle.kind);
+            try std.testing.expectEqual(@import("../types.zig").Builtin.typst_module, show.value.handle.kind);
             try std.testing.expectEqual(position, show.value.handle.index);
             try std.testing.expectEqualStrings("style", show.path);
         }
-        try std.testing.expectEqual(Type.font_metrics, machine.getGlobal("m").?.handle.kind);
+        try std.testing.expectEqual(@import("../types.zig").Builtin.font_metrics, machine.getGlobal("m").?.handle.kind);
         // `a` is typeset alone before the query; `b` and `c` together after it.
         try std.testing.expectEqual(@as(usize, 1), probe.single_calls);
         try std.testing.expectEqualSlices(usize, &.{2}, probe.batch_sizes[0..probe.batch_count]);

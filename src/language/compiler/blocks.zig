@@ -57,7 +57,7 @@ pub fn compileBlock(self: *Compiler, context: *Context, body: []const *ast.Stmt,
 fn finishBlock(self: *Compiler, context: *Context, block: *ReturnBlock, fallthrough: bool, span: Span) !Type {
     _ = self;
     if (fallthrough) {
-        block.kind = if (block.kind == null or block.kind == .unit) .unit else .any;
+        block.kind = if (block.kind == null or block.kind.?.is(.unit)) .unit else .any;
         try context.constant(.unit, span);
         _ = try context.emit(.store_local, block.slot, 0, span);
     }

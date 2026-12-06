@@ -62,10 +62,10 @@ pub fn mapObject(self: *Runtime, machine: *Machine, args: []const Value) !Value 
     if (arg.tolerance) |value| options.tolerance = try lengthPoints(value);
     if (arg.max_step) |value| options.max_step = try lengthPoints(value);
     try options.validate();
-    const affine = if (function.valueType() == .transform) try conversions.transformValue(self, function) else null;
+    const affine = if (function.valueType().is(.transform)) try conversions.transformValue(self, function) else null;
     if (affine == null and function != .function) return error.TypeMismatch;
     const operator: @import("Mapping.zig") = .{ .machine = machine, .function = function, .context = context };
-    if (object.valueType() == .path) {
+    if (object.valueType().is(.path)) {
         const source = try self.path(object);
         return self.pathResult(if (affine) |t| try source.transformed(self.gpa, t) else try mapping.mapped(self.gpa, source, operator, options));
     }
@@ -140,16 +140,16 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else g.curve_tolerance;
             var bend = try transform_geometry.Bend.init(self.gpa, try self.path(arg.guide), offset, tolerance);
             defer bend.deinit();
-            if (arg.object.valueType() == .path) return self.pathResult(try bend.path(self.gpa, try self.path(arg.object)));
+            if (arg.object.valueType().is(.path)) return self.pathResult(try bend.path(self.gpa, try self.path(arg.object)));
             var source = try object_handles.objectSnapshot(self, arg.object, true);
             defer source.deinit();
             return object_handles.objectResult(self, try bend.picture(self.scene_allocator, &source.picture));
         },
         .transformed => {
-            if (arg.object.valueType() == .shape or (arg.object.valueType() == .path and (try self.affineValue(arg.transform)) == .spatial))
+            if (arg.object.valueType().is(.shape) or (arg.object.valueType().is(.path) and (try self.affineValue(arg.transform)) == .spatial))
                 return conversions.modelResult(self, .transformed, &.{ arg.object, arg.transform });
             const transform = try conversions.transformValue(self, arg.transform);
-            if (arg.object.valueType() == .pen) {
+            if (arg.object.valueType().is(.pen)) {
                 var value = try conversions.penValue(self, arg.object);
                 var retained = try (try value.fixedNib()).transformed(self.gpa, transform);
                 defer retained.deinit();

@@ -107,6 +107,10 @@ pub const Signature = struct {
     }
 };
 
+fn entryType(comptime value: anytype) Type {
+    return if (@TypeOf(value) == Type) value else Type.fromBuiltin(value);
+}
+
 fn buildSignature(comptime namespace: ?Namespace, comptime name: [:0]const u8) Signature {
     const entry = @field(table(namespace), name);
     const Parameters = struct {
@@ -119,12 +123,12 @@ fn buildSignature(comptime namespace: ?Namespace, comptime name: [:0]const u8) S
             var kinds: [total]Type = undefined;
             var names: [total][]const u8 = undefined;
             for (pos_fields, 0..) |parameter, i| {
-                kinds[i] = @field(entry.args, parameter);
+                kinds[i] = entryType(@field(entry.args, parameter));
                 names[i] = parameter;
             }
             if (has_named) {
                 for (named_fields, 0..) |parameter, i| {
-                    kinds[pos_fields.len + i] = @field(entry.named, parameter);
+                    kinds[pos_fields.len + i] = entryType(@field(entry.named, parameter));
                     names[pos_fields.len + i] = parameter;
                 }
             }
@@ -137,9 +141,9 @@ fn buildSignature(comptime namespace: ?Namespace, comptime name: [:0]const u8) S
         .args = &Parameters.data.kinds,
         .positional_count = Parameters.pos_fields.len,
         .minimum = entry.minimum,
-        .variadic = if (@hasField(@TypeOf(entry), "variadic")) entry.variadic else null,
+        .variadic = if (@hasField(@TypeOf(entry), "variadic")) entryType(entry.variadic) else null,
         .parameter_names = &Parameters.data.names,
-        .result = entry.result,
+        .result = entryType(entry.result),
         .namespace = namespace,
         .implicit = if (@hasField(@TypeOf(entry), "implicit")) entry.implicit else false,
     };

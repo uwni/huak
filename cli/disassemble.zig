@@ -5,11 +5,11 @@ const bc = @import("huak").language.bytecode;
 pub fn write(program: *const bc.Program, writer: *std.Io.Writer) !void {
     try writer.print("program {s}\n", .{program.name});
     for (program.parameters) |parameter| {
-        try writer.print("param {s}: {s} (global {d}){s}\n", .{ parameter.name, program.typeName(parameter.kind), parameter.global, if (parameter.default != null) " = default" else " required" });
+        try writer.print("param {s}: {f} (global {d}){s}\n", .{ parameter.name, program.fmtType(parameter.kind), parameter.global, if (parameter.default != null) " = default" else " required" });
     }
     for (program.records, 0..) |record, index| {
         try writer.print("struct {d} {s}\n", .{ index, record.name });
-        for (record.fields) |field| try writer.print("  {s}: {s}{s}\n", .{ field.name, program.typeName(field.kind), if (field.default_function != null) " = default" else "" });
+        for (record.fields) |field| try writer.print("  {s}: {f}{s}\n", .{ field.name, program.fmtType(field.kind), if (field.default_function != null) " = default" else "" });
     }
     for (program.groups, 0..) |group, index| {
         const module_name = if (group.module < program.modules.len) program.modules[group.module].name else "builtin";
@@ -34,7 +34,7 @@ pub fn write(program: *const bc.Program, writer: *std.Io.Writer) !void {
     }
     for (program.functions, 0..) |function, index| {
         const module_name = if (function.module < program.modules.len) program.modules[function.module].name else program.name;
-        try writer.print("\nfn {d} {s} -> {s} [{s}]\n", .{ index, function.name, program.typeName(function.result), module_name });
+        try writer.print("\nfn {d} {s} -> {f} [{s}]\n", .{ index, function.name, program.fmtType(function.result), module_name });
         for (function.code, 0..) |instruction, address| {
             const source_module = if (instruction.module == std.math.maxInt(u32)) function.module else instruction.module;
             const origin = if (source_module < program.modules.len) program.modules[source_module].source_text else program.source_text;

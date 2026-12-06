@@ -78,17 +78,18 @@ pub const State = struct {
 };
 
 pub fn supportedType(kind: Type) bool {
-    const base = kind.unwrap();
-    return switch (base) {
-        .any, .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .path, .shape, .path_or_shape, .color, .gradient, .paint, .pen, .transform, .text, .typst_module, .font_metrics, .picture, .function, .measure, .anchor, .object => true,
-        else => false,
+    return switch (kind.unwrap()) {
+        .builtin => |b| switch (b) {
+            .any, .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .path, .shape, .path_or_shape, .color, .gradient, .paint, .pen, .transform, .text, .typst_module, .font_metrics, .picture, .function, .measure, .anchor, .object => true,
+            else => false,
+        },
+        .nominal => false,
+        .optional => unreachable,
     };
 }
 
 pub fn joinType(a: Type, b: Type) Type {
-    if (a == b) return a;
-    if (a.isScalar() and b.isScalar()) return .scalar;
-    return .any;
+    return Type.join(a, b);
 }
 
 fn same(a: Summary, b: Summary) bool {
@@ -216,7 +217,7 @@ pub fn analyzeFunction(allocator: Allocator, scratch_allocator: Allocator, progr
             try propagate(&analysis, states, &pending, &cells, destination, &working);
         if (analysis.malformed) break;
     }
-    return analysis.finish(allocator, (function.result == .picture or function.result == .object or function.result == .any) and analysis.returned and analysis.all_returns_fresh);
+    return analysis.finish(allocator, (function.result.is(.picture) or function.result.is(.object) or function.result.is(.any)) and analysis.returned and analysis.all_returns_fresh);
 }
 
 fn propagate(analysis: *Analysis, states: []?State, pending: *std.ArrayList(usize), cells: *usize, ip: usize, incoming: *const State) !void {
@@ -260,7 +261,7 @@ pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *
         if (!analysis.safe or analysis.malformed) return null;
     }
     if (!analysis.saw_user_call or state.stack.items.len != 1 or !state.stack.items[0].fresh_owner) return null;
-    if (state.stack.items[0].kind != .picture and state.stack.items[0].kind != .object) return null;
+    if (!state.stack.items[0].kind.is(.picture) and !state.stack.items[0].kind.is(.object)) return null;
     return try analysis.finish(allocator, true);
 }
 

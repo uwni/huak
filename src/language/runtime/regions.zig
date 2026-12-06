@@ -50,8 +50,8 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             return self.pathResult(try region_geometry.extract(self.gpa, &vector_picture, options));
         },
         .region_union, .region_intersection, .region_difference, .region_xor => {
-            if (arg.first.valueType() == .shape or arg.second.valueType() == .shape) {
-                if (arg.tolerance != null or arg.fill_rule != null or arg.first.valueType() != .shape or arg.second.valueType() != .shape) return error.ExpectedTwoModelShapes;
+            if (arg.first.valueType().is(.shape) or arg.second.valueType().is(.shape)) {
+                if (arg.tolerance != null or arg.fill_rule != null or !arg.first.valueType().is(.shape) or !arg.second.valueType().is(.shape)) return error.ExpectedTwoModelShapes;
                 return conversions.modelResult(self, switch (id) {
                     .region_union => .fuse,
                     .region_intersection => .common,

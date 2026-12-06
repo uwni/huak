@@ -198,7 +198,7 @@ test "constant propagation treats dynamic handle arithmetic as an implicit host 
             const self: *@This() = @ptrCast(@alignCast(context.?));
             if (op != .add and op != .subtract) return error.UnexpectedOperator;
             if (op == .subtract) try std.testing.expect(left == .int and left.int == 0);
-            try std.testing.expect(right.valueType() == .path);
+            try std.testing.expect(right.valueType().is(.path));
             self.calls += 1;
             for (self.machine.?.program.global_names, 0..) |name, index| if (std.mem.eql(u8, name, "value")) {
                 self.machine.?.globals[index] = .{ .int = 9 };

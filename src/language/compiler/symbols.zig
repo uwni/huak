@@ -99,8 +99,7 @@ pub fn declareRecords(self: *Compiler) !void {
             return self.fail(statement.span, "duplicate or builtin type '{s}'", .{structure.name});
         const index = try self.narrow(self.build.records.items.len, statement.span);
         try self.environment.records.put(self.allocator, structure.name, index);
-        const optional_name = try self.allocator.print("{s}?", .{structure.name});
-        try self.build.records.append(self.allocator, .{ .name = structure.name, .optional_name = optional_name, .module = self.environment.module_index, .fields = &.{} });
+        try self.build.records.append(self.allocator, .{ .name = structure.name, .module = self.environment.module_index, .fields = &.{} });
     }
     for (self.environment.unit.script.statements) |statement| {
         if (statement.value != .structure) continue;

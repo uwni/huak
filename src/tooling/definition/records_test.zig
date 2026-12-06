@@ -154,4 +154,20 @@ test "optional annotations preserve hover types completions and qualified go-to-
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("bridge", items[0].label);
     try std.testing.expectEqualStrings("bridge: Bridge?", items[0].detail);
+    // Unnarrowed optional record bindings do not falsely complete member fields.
+    const unnarrowed = local ++ "\nx := b.";
+    const unnarrowed_items = try complete(&frontend, a, unnarrowed, fixture.name, unnarrowed.len);
+    try std.testing.expectEqual(@as(usize, 0), unnarrowed_items.len);
+    const none_coalesced = local ++ "\nx := (b ?? none).";
+    const none_items = try complete(&frontend, a, none_coalesced, fixture.name, none_coalesced.len);
+    try std.testing.expectEqual(@as(usize, 0), none_items.len);
+    // Coalescing an optional record with a concrete fallback restores field completion.
+    const coalesced_ctor = local ++ "\nx := (b ?? Bridge()).";
+    const ctor_items = try complete(&frontend, a, coalesced_ctor, fixture.name, coalesced_ctor.len);
+    try std.testing.expectEqual(@as(usize, 1), ctor_items.len);
+    try std.testing.expectEqualStrings("radius", ctor_items[0].label);
+    const coalesced_var = local ++ "\nd := Bridge()\nx := (b ?? d).";
+    const var_items = try complete(&frontend, a, coalesced_var, fixture.name, coalesced_var.len);
+    try std.testing.expectEqual(@as(usize, 1), var_items.len);
+    try std.testing.expectEqualStrings("radius", var_items[0].label);
 }

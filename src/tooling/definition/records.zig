@@ -19,6 +19,11 @@ fn recordNamed(self: Query, name: []const u8, offset: usize) ?RecordTarget {
     return recordAt(target);
 }
 
+fn recordForAnnotation(self: Query, annotation: ast.Annotation) ?RecordTarget {
+    if (annotation.optional) return null;
+    return recordNamed(self, annotation.name, annotation.span.start);
+}
+
 /// Navigation follows explicit annotations, aliases and declared function
 /// results. Unknown dynamic values deliberately have no fabricated fields.
 pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?RecordTarget {
@@ -31,7 +36,10 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
             if (recordAt(target)) |record| return record;
             for (target.unit.script.statements) |statement| if (statement.value == .function and
                 statement.span.start <= target.span.start and target.span.end <= statement.span.end)
-                if (statement.value.function.result) |annotation_| return recordNamed(self.inUnit(target.unit), annotation_.name, annotation_.span.start);
+                if (statement.value.function.result) |annotation_| return recordForAnnotation(self.inUnit(target.unit), annotation_);
+        },
+        .binary => |binary| {
+            if (binary.op == .coalesce) return recordForExpression(self, binary.right, depth + 1);
         },
         .name => |name| {
             const target = self.named(name, expr.span.start, .value) orelse return null;
@@ -46,7 +54,7 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
             }
             const parent = recordForExpression(self, member_.object, depth + 1) orelse return null;
             for (parent.statement.value.structure.fields) |field| if (std.mem.eql(u8, field.name, member_.name))
-                return recordNamed(self.inUnit(parent.unit), field.annotation.name, field.annotation.span.start);
+                return recordForAnnotation(self.inUnit(parent.unit), field.annotation);
         },
         else => {},
     }
@@ -57,17 +65,17 @@ fn recordForBinding(self: Query, span: ast.Span, depth: usize) ?RecordTarget {
     if (SyntaxAt.find(self.unit.script.statements, span).statement) |statement| {
         switch (statement.value) {
             .assignment => |assignment| {
-                if (assignment.annotation) |annotation_| return recordNamed(self, annotation_.name, annotation_.span.start);
+                if (assignment.annotation) |annotation_| return recordForAnnotation(self, annotation_);
                 return recordForExpression(self, assignment.value, depth + 1);
             },
             .exported => |exported| if (exported.value) |value| return recordForExpression(self, value, depth + 1),
             .parameter => |parameter| {
-                if (parameter.annotation) |annotation_| return recordNamed(self, annotation_.name, annotation_.span.start);
+                if (parameter.annotation) |annotation_| return recordForAnnotation(self, annotation_);
                 if (parameter.default) |value| return recordForExpression(self, value, depth + 1);
             },
             inline .function, .expand_block => |function| {
                 for (function.params) |parameter| if (parameter.span.start <= span.start and span.end <= parameter.span.end)
-                    return recordNamed(self, parameter.annotation.name, parameter.annotation.span.start);
+                    return recordForAnnotation(self, parameter.annotation);
             },
             else => {},
         }

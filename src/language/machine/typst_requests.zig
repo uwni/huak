@@ -182,8 +182,8 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame_index: usize, fu
     const store = function.code[position + 1];
     switch (store.op) {
         .store_global => if (store.a >= self.globals.len or store.a >= self.program.global_types.len or
-            self.program.readonly_globals[store.a] or self.program.global_types[store.a] != .text) return null,
-        .store_local => if (store.a >= function.local_types.len or function.local_types[store.a] != .text) return null,
+            self.program.readonly_globals[store.a] or !self.program.global_types[store.a].is(.text)) return null,
+        .store_local => if (store.a >= function.local_types.len or !function.local_types[store.a].is(.text)) return null,
         else => return null,
     }
     return .{ .begin = begin, .produce = position, .end = position + 2, .store = store, .request = .{ .source = self.program.constants[produce.a].string, .bindings = captured.bindings, .shows = captured.shows, .whole = produce.typstCaptures().whole } };

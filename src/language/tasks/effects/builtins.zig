@@ -29,7 +29,7 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
         .picture => result.fresh_owner = true,
         .object, .draw, .fill, .filldraw, .label => {
             result.fresh_owner = true;
-            if (id == .label or (id == .object and arguments.len != 0 and (arguments[0].kind == .text or arguments[0].kind == .any))) self.uses_typst = true;
+            if (id == .label or (id == .object and arguments.len != 0 and (arguments[0].kind.unwrap().is(.text) or arguments[0].kind.is(.any)))) self.uses_typst = true;
         },
         .append => {
             if (arguments.len < 2) {
@@ -40,10 +40,10 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
             if (!arguments[0].fresh_owner or !result.fresh_owner) self.safe = false;
         },
         .canvas, .timeline, .animate, .motion, .object_transform, .object_remove, .object_before, .object_style, .object_visible, .object_clip, .object_reset_clip, .object_opacity => {
-            if (arguments.len == 0 or !arguments[0].fresh_owner or (arguments[0].kind != .picture and arguments[0].kind != .object and arguments[0].kind != .any)) self.safe = false;
+            if (arguments.len == 0 or !arguments[0].fresh_owner or (!arguments[0].kind.unwrap().is(.picture) and !arguments[0].kind.unwrap().is(.object) and !arguments[0].kind.is(.any))) self.safe = false;
             // Animation ownership is currently published on the serial path.
             if (id == .animate or id == .motion) self.safe = false;
-            if (result.kind == .object and arguments.len != 0) result.fresh_owner = arguments[0].fresh_owner;
+            if (result.kind.is(.object) and arguments.len != 0) result.fresh_owner = arguments[0].fresh_owner;
             if (id == .object_before and (arguments.len < 2 or !arguments[1].fresh_owner)) self.safe = false;
         },
         // It reads animation tracks, which are published on the serial path.
@@ -70,28 +70,31 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
         },
         .outlines, .region, .snapshot, .flatten_transparency => {
             if (id != .region) result.fresh_owner = true;
-            if (arguments.len == 0) self.safe = false else switch (arguments[0].kind) {
-                .path, .path_or_shape => {},
-                .text, .object, .picture => self.uses_typst = true,
-                else => self.safe = false,
+            if (arguments.len == 0) self.safe = false else switch (arguments[0].kind.unwrap()) {
+                .builtin => |b| switch (b) {
+                    .path, .path_or_shape => {},
+                    .text, .object, .picture => self.uses_typst = true,
+                    else => self.safe = false,
+                },
+                .nominal, .optional => self.safe = false,
             }
         },
         .transformed => {
-            result.kind = if (arguments.len != 0) arguments[0].kind else .any;
+            result.kind = if (arguments.len != 0) arguments[0].kind.unwrap() else .any;
             result.fresh_owner = result.kind.isObject();
         },
         .mapped, .bent => {
             if (arguments.len < 2) self.safe = false else {
-                result.kind = arguments[0].kind;
+                result.kind = arguments[0].kind.unwrap();
                 // Any picture returned by a map is newly owned, including
                 // generic wrappers whose input type is checked at runtime.
-                result.fresh_owner = result.kind.isObject() or result.kind == .any;
-                if (result.kind != .path and result.kind != .path_or_shape and !result.kind.isObject() and result.kind != .any) self.safe = false;
+                result.fresh_owner = result.kind.isObject() or result.kind.is(.any);
+                if (!result.kind.is(.path) and !result.kind.is(.path_or_shape) and !result.kind.isObject() and !result.kind.is(.any)) self.safe = false;
                 if (id == .mapped) {
                     if (arguments[1].callable) |function| switch (function) {
                         .bytecode => |index| _ = self.mergeCall(index),
                         .native, .bound => self.safe = false,
-                    } else if (arguments[1].kind != .transform) self.safe = false;
+                    } else if (!arguments[1].kind.unwrap().is(.transform)) self.safe = false;
                 }
             }
         },
@@ -103,8 +106,11 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
 fn simpleType(kind: Type) bool {
     const base = kind.unwrap();
     return base.isScalar() or switch (base) {
-        .unit, .none, .boolean, .string, .vec2, .vec3, .object, .picture => true,
-        else => false,
+        .builtin => |b| switch (b) {
+            .unit, .none, .boolean, .string, .vec2, .vec3, .object, .picture => true,
+            else => false,
+        },
+        .nominal, .optional => false,
     };
 }
 
@@ -146,5 +152,6 @@ test "dictionary reads and shallow copies never create fresh picture provenance"
     _ = builtinResult(&analysis, &builtin.signature(.dict_remove), &.{ dictionary, key });
     try std.testing.expect(!analysis.safe);
     try std.testing.expect(!supportedType(Type.record(0)));
-    try std.testing.expect(!supportedType(@fromBackingInt(0xffff)));
+    try std.testing.expect(supportedType(Type.optionalOf(.int).?));
+    try std.testing.expect(!supportedType(Type.optionalOf(Type.record(0)).?));
 }

@@ -37,8 +37,8 @@ test "aggregate constructors run native color defaults and sparse builtin defaul
         try harness.execute(&machine);
         const style = machine.getGlobal("style").?.record;
         const another = machine.getGlobal("another").?.record;
-        try t.expectEqual(l.types.Type.color, style.fields[0].handle.kind);
-        try t.expectEqual(l.types.Type.color, another.fields[0].handle.kind);
+        try t.expectEqual(l.types.Builtin.color, style.fields[0].handle.kind);
+        try t.expectEqual(l.types.Builtin.color, another.fields[0].handle.kind);
         try t.expect(style.fields[0].handle.index != another.fields[0].handle.index);
         try t.expectEqual(@as(f64, 0.5), style.fields[1].quantity.value);
         try t.expectEqual(@as(f64, 1), another.fields[1].quantity.value);

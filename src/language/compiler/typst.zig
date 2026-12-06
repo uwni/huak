@@ -20,11 +20,11 @@ pub const TypstRead = struct { binding: Binding, environment: *Environment, name
 
 const unreadable_typst_value = "Typst code reads huak.{s}, which names no readable Huak value here";
 
-const unsupported_typst_value = "Typst code can read numeric, bool, string, length, color, and typ.module values from huak; huak.{s} has type {s}";
+const unsupported_typst_value = "Typst code can read numeric, bool, string, length, color, and typ.module values from huak; huak.{s} has type {f}";
 
 const unreadable_show = "typ.show needs a readable typ.module value, found '{s}'";
 
-const unsupported_show = "typ.show needs a typ.module value; '{s}' has type {s}";
+const unsupported_show = "typ.show needs a typ.module value; '{s}' has type {f}";
 
 /// A `typ[…]` block: its reads, the shows in scope and the Typst code.
 pub fn compileTypstBlock(self: *Compiler, context: *Context, block: ast.Typst, span: Span) anyerror!Type {
@@ -65,24 +65,27 @@ pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, 
 /// need not be initialized yet.
 fn passable(read: TypstRead, kind: Type) bool {
     return switch (kind) {
-        .any, .typst_module => true,
-        .scalar, .quantity, .int, .number, .boolean, .string, .length, .color => !read.show,
-        else => false,
+        .builtin => |b| switch (b) {
+            .any, .typst_module => true,
+            .scalar, .quantity, .int, .number, .boolean, .string, .length, .color => !read.show,
+            else => false,
+        },
+        .nominal, .optional => false,
     };
 }
 
 fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{LanguageError} {
     return if (read.show)
-        self.fail(read.span, unsupported_show, .{ read.name, self.typeName(kind) })
+        self.fail(read.span, unsupported_show, .{ read.name, self.fmtType(kind) })
     else
-        self.fail(read.span, unsupported_typst_value, .{ read.name, self.typeName(kind) });
+        self.fail(read.span, unsupported_typst_value, .{ read.name, self.fmtType(kind) });
 }
 
 /// Rejects a type already known to be unsupported. A binding whose type
 /// is still to be inferred is kept for the check after this body is
 /// compiled.
 fn recordTypstRead(self: *Compiler, context: *Context, read: TypstRead) !void {
-    const kind = context.effectiveType(read.binding);
+    const kind = context.type_env.typeOf(read.binding);
     if (!passable(read, kind)) return failTypstRead(self, read, kind);
     if (read.binding.symbol.inferable) try context.typst_reads.append(self.build.syntax_allocator, read);
 }
@@ -135,7 +138,7 @@ fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, count
         };
         if (block.rebound) {
             const binding = read.binding;
-            if (!passable(read, context.effectiveType(binding)) or (binding.local and use.span.start < binding.symbol.available_after)) continue;
+            if (!passable(read, context.type_env.typeOf(binding)) or (binding.local and use.span.start < binding.symbol.available_after)) continue;
         }
         try recordTypstRead(self, context, read);
         try countCapture(self, count, use.span);

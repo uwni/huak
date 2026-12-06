@@ -15,7 +15,7 @@ const lists = @import("lists.zig");
 const Error = Machine.Error;
 
 pub fn callValue(self: *Machine, value: Value, count: usize, span: Span) Error!void {
-    if (value != .function) return self.fail("expected function, received {s}", .{validation.typeName(self, value.valueType())});
+    if (value != .function) return self.fail("expected function, received {f}", .{validation.fmtType(self, value.valueType())});
     if (value.function == .bound) return applyFunction(self, value.function, count, &.{}, false, span);
     switch (value.function) {
         .bytecode => |index| {
@@ -176,7 +176,7 @@ pub fn enter(self: *Machine, function_index: u32, count: usize, call_span: Span)
     const function = self.program.functions[function_index];
     if (!function.acceptsCount(count) or function.parameters.len > function.local_types.len)
         return self.fail("invalid argument count for '{s}'", .{function.name});
-    if (function.variadic != null and (function.parameters.len == 0 or function.parameters[function.parameters.len - 1] != .list))
+    if (function.variadic != null and (function.parameters.len == 0 or !function.parameters[function.parameters.len - 1].is(.list)))
         return self.fail("invalid variadic parameter for '{s}'", .{function.name});
     const fixed = function.fixedCount();
     if (function.default_functions.len != 0 and function.default_functions.len != function.parameters.len) return self.fail("invalid function defaults", .{});

@@ -40,7 +40,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);
             var temporary: ?Measure = null;
             defer if (temporary) |*value| value.deinit();
-            const measure = if (arg.curve.valueType() == .measure) measured: {
+            const measure = if (arg.curve.valueType().is(.measure)) measured: {
                 if (arg.tolerance != null) return error.MeasurementToleranceIsFixed;
                 break :measured self.measures.items[try checkedIndex(arg.curve, .measure, self.measures.items.len)];
             } else measured: {
@@ -71,7 +71,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             }
         },
         .bounds => {
-            const box = switch (arg.object.valueType()) {
+            const box = switch (arg.object.valueType().builtinKind() orelse return error.TypeMismatch) {
                 .path => (try self.path(arg.object)).bounds(),
                 .object, .picture => value: {
                     var selected = try object_handles.objectSnapshot(self, arg.object, false);

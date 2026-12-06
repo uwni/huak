@@ -27,7 +27,7 @@ pub fn hasArgument(args: []const Value, index: usize) bool {
 }
 
 /// Appends a value whose memory, if any, the caller still releases on failure.
-pub fn store(self: *Runtime, comptime T: type, list: *std.ArrayList(T), value: T, kind: Type) !Value {
+pub fn store(self: *Runtime, comptime T: type, list: *std.ArrayList(T), value: T, kind: types.Builtin) !Value {
     const index = list.items.len;
     try list.append(self.gpa, value);
     return handle(kind, index);
@@ -117,11 +117,11 @@ pub fn pathResults(self: *Runtime, paths: []const Path, values: []Value) !void {
     }
 }
 
-pub fn handle(kind: Type, id: usize) Value {
+pub fn handle(kind: types.Builtin, id: usize) Value {
     return .{ .handle = .{ .kind = kind, .index = id } };
 }
 
-pub fn checkedIndex(v: Value, kind: Type, count: usize) !usize {
+pub fn checkedIndex(v: Value, kind: types.Builtin, count: usize) !usize {
     if (v != .handle or v.handle.kind != kind or v.handle.index >= count) return error.TypeMismatch;
     return v.handle.index;
 }

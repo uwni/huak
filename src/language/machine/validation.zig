@@ -12,7 +12,11 @@ const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
 
 pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []const u8) Error!Value {
-    return switch (parameter.kind) {
+    const builtin_kind = switch (parameter.kind) {
+        .builtin => |b| b,
+        .nominal, .optional => return self.fail("parameter '{s}' has an unsupported CLI type", .{parameter.name}),
+    };
+    return switch (builtin_kind) {
         .int => .{ .int = std.fmt.parseInt(i64, text, 10) catch return self.fail("parameter '{s}' must be int", .{parameter.name}) },
         .number => blk: {
             const numeric_value = std.fmt.parseFloat(f64, text) catch return self.fail("parameter '{s}' must be float", .{parameter.name});
@@ -35,7 +39,7 @@ pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []con
 pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
     const actual = value.valueType();
     if (!Type.accepts(expected, actual))
-        return self.fail("expected {s}, received {s}", .{ typeName(self, expected), typeName(self, actual) });
+        return self.fail("expected {f}, received {f}", .{ fmtType(self, expected), fmtType(self, actual) });
     try checkFinite(self, value);
     return convertValidated(self, value, expected);
 }
@@ -44,20 +48,20 @@ pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
 pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value {
     const actual = value.valueType();
     if (!Type.accepts(expected, actual))
-        return self.fail("expected {s}, received {s}", .{ typeName(self, expected), typeName(self, actual) });
+        return self.fail("expected {f}, received {f}", .{ fmtType(self, expected), fmtType(self, actual) });
     return convertValidated(self, value, expected);
 }
 
 fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
     if (!expected.convertsOnStore(value.valueType())) return value;
     const target = expected.unwrap();
-    if (target == .number) return .{ .number = @floatFromInt(value.int) };
+    if (target.is(.number)) return .{ .number = @floatFromInt(value.int) };
     const magnitude = try number(self, value);
-    return .{ .quantity = if (target == .length) units.fromPoints(magnitude) else .{ .value = magnitude, .dimension = .rotation } };
+    return .{ .quantity = if (target.is(.length)) units.fromPoints(magnitude) else .{ .value = magnitude, .dimension = .rotation } };
 }
 
-pub fn typeName(self: *const Machine, kind: Type) []const u8 {
-    return self.program.typeName(kind);
+pub fn fmtType(self: *const Machine, kind: Type) bytecode.TypeFormatter {
+    return self.program.fmtType(kind);
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
@@ -128,7 +132,7 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
             .record => |record_value| {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
                 for (descriptor.fields, record_value.fields) |field, field_value| {
-                    if (!Type.accepts(field.kind, field_value.valueType())) return self.fail("field '{s}' expects {s}, received {s}", .{ field.name, typeName(self, field.kind), typeName(self, field_value.valueType()) });
+                    if (!Type.accepts(field.kind, field_value.valueType())) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, fmtType(self, field.kind), fmtType(self, field_value.valueType()) });
                 }
                 try checkChildren(self, &pending, record_value.fields, external);
             },
@@ -166,7 +170,7 @@ pub fn number(self: *Machine, value: Value) Error!f64 {
     const result = switch (value) {
         .int => |integer| @as(f64, @floatFromInt(integer)),
         .number => |float| float,
-        else => return self.fail("expected a number, received {s}", .{typeName(self, value.valueType())}),
+        else => return self.fail("expected a number, received {f}", .{fmtType(self, value.valueType())}),
     };
     if (!std.math.isFinite(result)) return self.fail("number must be finite", .{});
     return result;

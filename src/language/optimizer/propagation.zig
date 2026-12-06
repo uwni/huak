@@ -44,7 +44,7 @@ pub const Block = struct {
 /// Match VM storage only when no coercion changes the immutable value. The
 /// VM remains the sole implementation of conversions and type diagnostics.
 pub fn preservedStore(kind: bc.Type, fact: Fact) Fact {
-    const unknown: Fact = .{ .may_handle = if (kind == .any) fact.may_handle else mayHandle(kind) };
+    const unknown: Fact = .{ .may_handle = if (kind.is(.any)) fact.may_handle else mayHandle(kind) };
     const value = fact.value orelse return unknown;
     if (!values.scalarValid(value) or !bc.Type.accepts(kind, value.valueType())) return unknown;
     if (kind.convertsOnStore(value.valueType())) return unknown;
@@ -65,10 +65,13 @@ pub fn join(current: *Fact, incoming: Fact) bool {
 }
 
 pub fn mayHandle(kind: bc.Type) bool {
-    const base = kind.unwrap();
-    return switch (base) {
-        .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .dict => false,
-        else => !base.isRecord(),
+    return switch (kind.unwrap()) {
+        .builtin => |b| switch (b) {
+            .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .dict => false,
+            else => true,
+        },
+        .nominal => false,
+        .optional => unreachable,
     };
 }
 

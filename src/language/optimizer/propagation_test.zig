@@ -101,7 +101,7 @@ test "propagation unknown handle arithmetic is a host barrier but numeric arithm
             try code.appendSlice(t.allocator, &.{ testing.ins(operation, 0), testing.ins(.pop, 0), testing.ins(.load_global, 0), testing.ins(.store_global, 2), testing.ins(.halt, 0) });
             const result = try propagation.rewrite(t.allocator, code.items, t.allocator, &constants, .{ .global_types = &.{ .int, kind, .int } });
             defer if (result) |output| t.allocator.free(output);
-            if (kind == .int) {
+            if (kind.is(.int)) {
                 try testing.expectInt(result.?, constants.items, code.items.len - 3, 7);
             } else try t.expect(result == null);
         }

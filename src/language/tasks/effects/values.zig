@@ -39,7 +39,7 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
         .store_local => {
             if (instruction_.a >= state.locals.len) return self.invalid();
             state.locals[instruction_.a] = state.pop(self);
-            if (self.local_types[instruction_.a] != .any) state.locals[instruction_.a].kind = self.local_types[instruction_.a];
+            if (!self.local_types[instruction_.a].is(.any)) state.locals[instruction_.a].kind = self.local_types[instruction_.a];
         },
         .pop => _ = state.pop(self),
         .duplicate => {
@@ -64,20 +64,26 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
             const left = state.pop(self);
             self.observe(left);
             self.observe(right);
-            const ordinary = (left.kind.isScalar() and right.kind.isScalar()) or
-                (left.kind.isVector() and (right.kind.isVector() or right.kind.isScalar())) or
-                (right.kind.isVector() and left.kind.isScalar()) or
-                (instruction_.op == .add and left.kind == .string and right.kind == .string);
+            const l = left.kind.unwrap();
+            const r = right.kind.unwrap();
+            const ordinary = (l.isScalar() and r.isScalar()) or
+                (l.isVector() and (r.isVector() or r.isScalar())) or
+                (r.isVector() and l.isScalar()) or
+                (instruction_.op == .add and l.is(.string) and r.is(.string));
             if (!ordinary) self.safe = false; // nativeBinary includes solver effects.
-            const kind: Type = if (left.kind.isVector()) left.kind else if (right.kind.isVector()) right.kind else if (left.kind == .string and right.kind == .string) .string else joinType(left.kind, right.kind);
+            const kind: Type = if (l.isVector()) l else if (r.isVector()) r else if (l.is(.string) and r.is(.string)) .string else joinType(l, r);
             try self.push(state, Value.ordinary(kind));
         },
         .positive, .negate, .logical_not => {
             var operand = state.pop(self);
             self.observe(operand);
+            const inner = operand.kind.unwrap();
             if (instruction_.op == .logical_not) {
                 operand = Value.ordinary(.boolean);
-            } else if (!operand.kind.isScalar() and !operand.kind.isVector()) self.safe = false;
+            } else {
+                if (!inner.isScalar() and !inner.isVector()) self.safe = false;
+                operand = Value.ordinary(inner);
+            }
             try self.push(state, operand);
         },
         .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => {
@@ -120,7 +126,7 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
         .make_vec2, .make_vec3 => {
             const is_three = instruction_.op == .make_vec3;
             for (0..@as(usize, if (is_three) 3 else 2)) |_| {
-                if (!state.pop(self).kind.isScalar()) self.safe = false;
+                if (!state.pop(self).kind.unwrap().isScalar()) self.safe = false;
             }
             try self.push(state, Value.ordinary(if (is_three) .vec3 else .vec2));
         },
@@ -150,7 +156,7 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
         .index => {
             const index = state.pop(self);
             const list = state.pop(self);
-            if (list.kind != .list or index.kind != .int) self.safe = false;
+            if (!list.kind.unwrap().is(.list) or !index.kind.unwrap().is(.int)) self.safe = false;
             // A list can contain aliases. Never promote its element to fresh.
             try self.push(state, Value.ordinary(.any));
         },
@@ -160,12 +166,12 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
             const start = state.pop(self);
             const list = state.pop(self);
             const end_matches = switch (instruction_.a) {
-                0 => stop.kind == .int,
-                1 => stop.kind == .unit,
+                0 => stop.kind.unwrap().is(.int),
+                1 => stop.kind.is(.unit),
                 else => false,
             };
-            if ((list.kind != .list and list.kind != .any) or start.kind != .int or
-                step.kind != .int or !end_matches) self.safe = false;
+            if ((!list.kind.unwrap().is(.list) and !list.kind.is(.any)) or !start.kind.unwrap().is(.int) or
+                !step.kind.unwrap().is(.int) or !end_matches) self.safe = false;
             // The container is new; its elements can still alias inputs.
             try self.push(state, Value.ordinary(.list));
         },
@@ -173,11 +179,12 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
             const object = state.pop(self);
             if (instruction_.a >= self.program.constants.len or self.program.constants[instruction_.a] != .string) return self.invalid();
             const name = self.program.constants[instruction_.a].string;
-            if (!object.kind.isVector() and object.kind != .text and object.kind != .picture and object.kind != .object and object.kind != .measure and object.kind != .anchor) self.safe = false;
-            if (object.kind == .text) self.uses_typst = true;
-            const raw_paths = object.kind.isObject() and std.mem.eql(u8, name, "paths");
+            const obj_kind = object.kind.unwrap();
+            if (!obj_kind.isVector() and !obj_kind.is(.text) and !obj_kind.is(.picture) and !obj_kind.is(.object) and !obj_kind.is(.measure) and !obj_kind.is(.anchor)) self.safe = false;
+            if (obj_kind.is(.text)) self.uses_typst = true;
+            const raw_paths = obj_kind.isObject() and std.mem.eql(u8, name, "paths");
             if (raw_paths) self.uses_typst = true;
-            const kind = object.kind.fieldType(name) orelse invalid: {
+            const kind = obj_kind.fieldType(name) orelse invalid: {
                 self.safe = false;
                 break :invalid Type.any;
             };
@@ -201,14 +208,17 @@ pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, compt
             const count = @as(u32, instruction_.typstCaptures().pairs) * 2 + @intFromBool(named);
             const operands = self.args(state, count);
             if (operands.len != count) return self.invalid();
-            if (named and operands[0].kind != .string) self.safe = false;
+            if (named and !operands[0].kind.unwrap().is(.string)) self.safe = false;
             const captures = operands[@intFromBool(named)..];
             var index: usize = 0;
             while (index < captures.len) : (index += 2) {
-                if (captures[index].kind != .string) self.safe = false;
-                switch (captures[index + 1].kind) {
-                    .int, .number, .boolean, .string, .scalar, .length, .quantity, .color, .typst_module, .any => {},
-                    else => self.safe = false,
+                if (!captures[index].kind.unwrap().is(.string)) self.safe = false;
+                switch (captures[index + 1].kind.unwrap()) {
+                    .builtin => |b| switch (b) {
+                        .int, .number, .boolean, .string, .scalar, .length, .quantity, .color, .typst_module, .any => {},
+                        else => self.safe = false,
+                    },
+                    .nominal, .optional => self.safe = false,
                 }
             }
             state.stack.shrinkRetainingCapacity(state.stack.items.len - operands.len);

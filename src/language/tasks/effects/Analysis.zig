@@ -82,13 +82,13 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             const stop = state.pop(self);
             const start = state.pop(self);
             for ([_]Value{ start, stop, step }) |value| {
-                if (!value.kind.isScalar() or !value.initialized) self.safe = false;
+                if (!value.kind.unwrap().isScalar() or !value.initialized) self.safe = false;
             }
-            const kind = joinType(joinType(start.kind, stop.kind), step.kind);
+            const kind = joinType(joinType(start.kind.unwrap(), stop.kind.unwrap()), step.kind.unwrap());
             switch (instruction_.op) {
                 .iterate_init => for (0..3) |_| try self.push(state, Value.ordinary(kind)),
                 .iterate_test => {
-                    try self.push(state, Value.ordinary(if (stop.kind == .list) .any else kind));
+                    try self.push(state, Value.ordinary(if (stop.kind.unwrap().is(.list)) .any else kind));
                     try self.push(state, Value.ordinary(.boolean));
                 },
                 .iterate_advance => {
@@ -103,7 +103,7 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             const value = state.pop(self);
             self.observe(value);
             self.returned = true;
-            self.all_returns_fresh = self.all_returns_fresh and value.fresh_owner and (value.kind == .picture or value.kind == .object or value.kind == .any);
+            self.all_returns_fresh = self.all_returns_fresh and value.fresh_owner and (value.kind.is(.picture) or value.kind.is(.object) or value.kind.is(.any));
             if (state.stack.items.len != 0) self.invalid();
         },
         // Import/observable effects and global writes cannot be

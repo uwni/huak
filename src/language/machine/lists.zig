@@ -103,7 +103,7 @@ pub fn appendList(self: *Machine, target: Value, input: Value) Error!void {
     // Import the complete graph once, retaining its internal aliases.
     const value = try templates.materialize(self, input);
     try validation.checkFinite(self, value);
-    if (value.valueType() == .list) {
+    if (value.valueType().is(.list)) {
         const other = types.sequence(value) orelse return self.fail("expected a list", .{});
         if (value.list == .owned and target.list.owned == value.list.owned) {
             const count = list.items.len;

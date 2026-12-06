@@ -3,6 +3,7 @@ const std = @import("std");
 const units = @import("../../drawing/units.zig");
 const source = @import("../source.zig");
 const compilation = @import("../compiler.zig");
+const effects = @import("../tasks/effects.zig");
 const Machine = @import("../Machine.zig");
 const Diagnostic = source.Diagnostic;
 const compile = compilation.compile;
@@ -180,6 +181,9 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         \\    if b != none then return copy(b).size end
         \\    return 0pt
         \\end
+        \\fn from_copy_coalesce(b: Box?) -> length
+        \\    return copy(b ?? Box(size: 2pt)).size
+        \\end
         \\fn mixed_block(flag: bool) -> any
         \\    return block
         \\        if flag then return none else return end
@@ -202,6 +206,8 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         \\r12 := from_while(4)
         \\r13 := from_fn(double_it, 7)
         \\r14 := from_copy(Box(size: 4pt))
+        \\r14b := from_copy_coalesce(none)
+        \\r14c := from_copy_coalesce(Box(size: 9pt))
         \\r15 := mixed_block(true) == none
         \\r16 := mixed_block(false) != none
     ;
@@ -227,6 +233,8 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         try std.testing.expectEqual(@as(i64, 10), machine.getGlobal("r12").?.int);
         try std.testing.expectEqual(@as(i64, 14), machine.getGlobal("r13").?.int);
         try std.testing.expectApproxEqAbs(@as(f64, 4), try units.toPoints(machine.getGlobal("r14").?.quantity), 1e-9);
+        try std.testing.expectApproxEqAbs(@as(f64, 2), try units.toPoints(machine.getGlobal("r14b").?.quantity), 1e-9);
+        try std.testing.expectApproxEqAbs(@as(f64, 9), try units.toPoints(machine.getGlobal("r14c").?.quantity), 1e-9);
         try std.testing.expect(machine.getGlobal("r15").?.boolean);
         try std.testing.expect(machine.getGlobal("r16").?.boolean);
     }
@@ -257,6 +265,8 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
         .{ .source = "g: int? := 1\nfn clear() -> bool; g = none; return true; end\nif g != none then _ := true and clear(); y := g + 1 end\n", .expected = "does not accept int? and int" },
         .{ .source = "g: int? := 1\nfn clear() -> int; g = none; return 1; end\nif g != none then\n    for i in 0:clear() do _ := i end\n    y := g + 1\nend\n", .expected = "does not accept int? and int" },
         .{ .source = "x: int? := 1\ny: int? := none\n_ := x ?? (block; y = 2; return 0; end)\nz := y + 1\n", .expected = "does not accept int? and int" },
+        .{ .source = "f: function? := none\ny := f(1)\n", .expected = "binding 'f' is not callable" },
+        .{ .source = "g: int? := 1\nfn clear() -> int; g = none; return 0; end\nx: int? := none\nif g != none then _ := x ?? clear(); y := g + 1 end\n", .expected = "does not accept int? and int" },
     };
     for (cases) |case| {
         var diagnostic: ?Diagnostic = null;
@@ -267,4 +277,34 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
             return error.TestExpectedEqual;
         }
     }
+}
+
+test "effect analysis proves picture builders using narrowed optional parameters worker-safe" {
+    const input =
+        \\import paint.circle
+        \\fn draw_dot(offset: length? = none) -> picture
+        \\    p := picture(100, 100)
+        \\    shift := offset ?? 4pt
+        \\    if offset != none then shift = offset + 1pt end
+        \\    object.append(p, object.draw(circle((shift, 20pt), 5pt)))
+        \\    return p
+        \\end
+        \\export a := draw_dot(none)
+        \\export b := draw_dot(10pt)
+    ;
+    var diagnostic: ?Diagnostic = null;
+    var program = try compile(std.testing.allocator, input, "optional-effects.huak", .{}, &diagnostic);
+    defer program.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const summaries = (try effects.analyze(arena.allocator(), std.testing.allocator, &program)).?;
+    var saw_safe = false;
+    for (program.functions, summaries) |function, summary| {
+        if (std.mem.eql(u8, function.name, "draw_dot")) {
+            try std.testing.expect(summary.safe);
+            saw_safe = true;
+        }
+    }
+    try std.testing.expect(saw_safe);
+    try std.testing.expect(program.task_regions.len >= 1);
 }

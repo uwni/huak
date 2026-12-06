@@ -84,7 +84,7 @@ fn execute(machine: *language.Machine) !void {
 
 fn metric(runtime: *const language.Runtime, machine: *const language.Machine, name: []const u8) !huak.core.DisplayList.Metrics {
     const value = machine.getGlobal(name) orelse return error.MissingExpectedGlobal;
-    try t.expect(value.valueType() == .text);
+    try t.expect(value.valueType().is(.text));
     return runtime.texts.items[value.handle.index].metrics;
 }
 
