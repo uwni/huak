@@ -4,10 +4,10 @@ fn insert(target:picture, source:object) -> void
     objects.append(target, source)
 end
 
-fn erase(target:picture, sweep:path, sources:list, brush:any = false) -> void
+fn erase(target:picture, sweep:path, sources:list, brush:pen? = none) -> void
     // A supplied pen sweeps a centerline. A ready-made footprint (such as a
     // width profile) already encloses the ink to remove.
-    if brush == false then
+    if brush == none then
         objects.exclude(target, sources, sweep)
     else
         objects.exclude(target, sources, sweep, brush)

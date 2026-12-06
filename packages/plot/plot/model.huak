@@ -1,140 +1,620 @@
-// Plot descriptions are ordinary Huak values. No renderer or global current axis.
+// Plot descriptions are ordinary Huak structs. No renderer or global current axis.
 import assertions.assert
-import collections.{get, merged}
+import color.rgb
 
 export struct Marker
     shape:path
-    options:dict = {}
+    size:length = 6pt
+    filled:bool? = none
+    fill:color? = none
+    stroked:bool? = none
+    pen:pen? = none
+    rotation:angle = 0deg
     kind:string = "marker"
 end
 
-export struct Layer
-    kind:string
-    x:list = []
-    y:list = []
-    data:dict = {}
-    options:dict = {}
+export struct Side
+    edge:string = ""
+    scale:string? = none
+    limits:list? = none
+    reverse:bool? = none
+    ticks:list? = none
+    labels:list? = none
+    step:float? = none
+    minorticks:any = none
+    decades:list? = none
+    format:string? = none
+    label:text? = none
+    pen:pen? = none
+    arrow:string? = none
+    arrow_size:length? = none
+    arrow_head:function? = none
+    grid:bool? = none
+    minorgrid:bool? = none
+    tick_direction:string? = none
+    tick_size:length? = none
+    tick_rotation:angle? = none
+    ticks_visible:bool? = none
+    labels_visible:bool? = none
+    font_size:length? = none
+    tick_style:typ.module? = none
+    breaks:list? = none
+    break_gap:length? = none
+    kind:string = "side"
+end
+
+export struct Lines
+    x:list
+    y:list
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    marker:Marker? = none
+    arrow:string = "none"
+    arrow_size:length = 6pt
+    arrow_head:function? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "lines"
+end
+
+export struct Scatter
+    x:list
+    y:list
+    label:text? = none
+    color:color? = none
+    filled:bool? = none
+    fill:color? = none
+    stroked:bool? = none
+    pen:pen? = none
+    marker:Marker? = none
+    sizes:list = []
+    colors:list = []
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "scatter"
+end
+
+export struct Bar
+    x:list
+    y:list
+    label:text? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    pen:pen? = none
+    orientation:string = "vertical"
+    bar_width:float = 0.8
+    baseline:float = 0.0
+    stack:string? = none
+    group:string? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "bar"
+end
+
+export struct Hist
+    values:list
+    bins:int = 10
+    normalization:string = "count"
+    edges:list = []
+    label:text? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    pen:pen? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "hist"
+end
+
+export struct Errorbars
+    x:list
+    y:list
+    errors:list
+    upper:list? = none
+    cap_size:length = 5pt
+    orientation:string = "vertical"
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    marker:Marker? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "errorbars"
+end
+
+export struct Band
+    x:list
+    lower:list
+    upper:list
+    where:list? = none
+    label:text? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "band"
+end
+
+export struct Boxplot
+    categories:list
+    samples:list
+    orientation:string = "vertical"
+    bar_width:float = 0.8
+    label:text? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    pen:pen? = none
+    marker:Marker? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "boxplot"
+end
+
+export struct Heatmap
+    values:list
+    xedges:list = []
+    yedges:list = []
+    colormap:list? = none
+    clim:list? = none
+    pen:pen? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    kind:string = "heatmap"
+end
+
+export struct HLine
+    value:float
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    arrow:string = "none"
+    arrow_size:length = 6pt
+    arrow_head:function? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "hline"
+end
+
+export struct VLine
+    value:float
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    arrow:string = "none"
+    arrow_size:length = 6pt
+    arrow_head:function? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "vline"
+end
+
+export struct Arrow
+    start:vec2
+    finish:vec2
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    arrow:string = "end"
+    arrow_size:length = 6pt
+    arrow_head:function? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "arrow"
+end
+
+export struct Annotate
+    x:any
+    y:any
+    body:text
+    align:string = "center"
+    part:string = ""
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    kind:string = "annotation"
+end
+
+export struct Graph
+    f:function
+    interval:list
+    tolerance:length? = none
+    samples:int = 32
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "graph"
+end
+
+export struct Parametric
+    c:function
+    interval:list
+    tolerance:length? = none
+    samples:int = 32
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "parametric"
+end
+
+// Internal prepared render primitives emitted by statistics, heatmap and curves.
+export struct Rectangles
+    x:list
+    y:list
+    x1:list
+    y1:list
+    categories:list = []
+    category_dimension:string = ""
+    category_indices:list = []
+    label:text? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    pen:pen? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "rectangles"
+end
+
+export struct Segments
+    x:list
+    y:list
+    x1:list
+    y1:list
+    categories:list = []
+    category_dimension:string = ""
+    category_indices:list = []
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    kind:string = "segments"
+end
+
+export struct RawScatter
+    x:list
+    y:list
+    categories:list = []
+    category_dimension:string = ""
+    category_indices:list = []
+    color:color? = none
+    filled:bool? = none
+    fill:color? = none
+    stroked:bool? = none
+    pen:pen? = none
+    marker:Marker? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    kind:string = "raw_scatter"
+end
+
+export struct Cells
+    x:list
+    y:list
+    x1:list
+    y1:list
+    z:list
+    clim:list
+    colormap:list
+    xextent:list
+    yextent:list
+    pen:pen? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    kind:string = "cells"
+end
+
+export struct SampledCurve
+    f:function
+    low:float
+    high:float
+    x:list
+    y:list
+    tolerance:length? = none
+    samples:int = 32
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "graph"
 end
 
 export struct Axis
-    cell:vec2
+    cell:vec2 = (0, 0)
+    title:text? = none
+    title_align:string = "center"
+    xlabel:text? = none
+    ylabel:text? = none
+    xscale:string? = none
+    yscale:string? = none
+    xlim:list? = none
+    ylim:list? = none
+    xreverse:bool = false
+    yreverse:bool = false
+    xticks:list? = none
+    yticks:list? = none
+    xlabels:list? = none
+    ylabels:list? = none
+    xstep:float? = none
+    ystep:float? = none
+    xminorticks:any = false
+    yminorticks:any = false
+    grid:bool = true
+    minorgrid:bool = false
+    legend:string = "none"
+    legend_columns:int = 1
+    spines:list? = none
+    xside:string = "bottom"
+    yside:string = "left"
+    tick_direction:string = "out"
+    tick_size:length = 3pt
+    tick_rotation:angle = 0deg
+    ticks_visible:bool = true
+    labels_visible:bool = true
+    equal:bool = false
+    colorbar:string? = none
+    font_size:length? = none
+    tick_style:typ.module? = none
+    xformat:string = "auto"
+    yformat:string = "auto"
     layers:list = []
-    options:dict = {}
     sides:dict = {}
 end
 
 export struct Figure
-    width:length
-    height:length
+    width:length = 400pt
+    height:length = 280pt
+    margin:length = 0pt
+    gap:length = 16pt
+    background:color? = rgb(1, 1, 1)
+    palette:list? = none
+    font_size:length = 9pt
+    tick_style:typ.module? = none
+    ink:color = rgb(0.15, 0.15, 0.15)
+    grid_color:color = rgb(0.88, 0.88, 0.88)
+    line_width:length = 1.2pt
+    auto_bounds:bool = false
     axes:list = []
     xlinks:list = []
     ylinks:list = []
-    options:dict = {}
 end
 
-export fn validate(options:dict, allowed:list)
-    for key in keys(options) do
-        found := false
-        for name in allowed do if name == key then found = true end end
-        assert(found, "unknown plot option: " + key)
-    end
-end
-
-export fn figure(width:length = 400pt, height:length = 280pt, options:dict = {}) -> Figure
-    assert(width > 0pt and height > 0pt, "figure dimensions must be positive")
-    validate(options, ["margin", "gap", "background", "palette", "font_size", "tick_style", "ink", "grid_color", "line_width", "auto_bounds"])
-    return Figure(width: width, height: height, options: copy(options))
-end
-
-export fn axis(fig:Figure, cell:vec2 = (0, 0), options:dict = {}) -> Axis
+export fn validate_cell(cell:vec2)
     assert(cell.x >= 0 and cell.y >= 0 and cell.x == int(cell.x) and cell.y == int(cell.y), "axis cell requires nonnegative integer row and column")
-    for existing in fig.axes do assert(existing.cell != cell, "axis cell is already occupied") end
-    validate(options, AXIS_OPTIONS)
-    result := Axis(cell: cell, options: copy(options))
-    fig.axes += [result]
-    return result
 end
 
-export AXIS_OPTIONS := ["title", "xlabel", "ylabel", "xscale", "yscale", "xlim", "ylim", "xreverse", "yreverse", "xticks", "yticks", "xlabels", "ylabels", "xstep", "ystep", "xminorticks", "yminorticks", "grid", "minorgrid", "legend", "legend_columns", "spines", "xside", "yside", "tick_direction", "tick_size", "tick_rotation", "ticks_visible", "labels_visible", "equal", "colorbar", "font_size", "tick_style", "xformat", "yformat", "title_align"]
-export LAYER_OPTIONS := ["label", "color", "fill", "pen", "width", "dash", "marker", "sizes", "colors", "orientation", "bar_width", "baseline", "stack", "group", "upper", "cap_size", "colormap", "clim", "clip", "xaxis", "yaxis", "arrow", "arrow_size", "arrow_head", "align", "part", "legend_line", "tolerance", "samples"]
+export fn add_axis(fig:Figure, ax:Axis) -> Axis
+    validate_cell(ax.cell)
+    for existing in fig.axes do assert(existing.cell != ax.cell, "axis cell is already occupied") end
+    fig.axes += [ax]
+    return ax
+end
 
-export fn horizontal(side:string) -> bool
-    if side == "top" or side == "bottom" then return true end
-    assert(side == "left" or side == "right", "unknown axis side: "+side)
+export fn axis(fig:Figure, cell:vec2 = (0, 0)) -> Axis
+    return add_axis(fig, Axis(cell: cell))
+end
+
+export fn horizontal(name:string) -> bool
+    if name == "top" or name == "bottom" then return true end
+    assert(name == "left" or name == "right", "unknown axis side: " + name)
     return false
 end
 
 export fn primary(ax:Axis, dimension:string) -> string
-    if dimension == "x" then return get(ax.options, "xside", "bottom") end
-    return get(ax.options, "yside", "left")
+    if dimension == "x" then return ax.xside end
+    return ax.yside
 end
 
-export fn side(ax:Axis, name:string, options:dict)
-    horizontal(name)
-    validate(options, ["scale", "limits", "reverse", "ticks", "labels", "step", "minorticks", "decades", "format", "label", "pen", "arrow", "arrow_size", "arrow_head", "grid", "minorgrid", "tick_direction", "tick_size", "tick_rotation", "ticks_visible", "labels_visible", "font_size", "tick_style", "breaks", "break_gap"])
-    ax.sides[name] = merged(get(ax.sides, name, {}), options)
+export fn merge_side(base:Side, over:Side) -> Side
+    edge := over.edge
+    if edge == "" then edge = base.edge end
+    return Side(
+        edge: edge,
+        scale: over.scale ?? base.scale,
+        limits: over.limits ?? base.limits,
+        reverse: over.reverse ?? base.reverse,
+        ticks: over.ticks ?? base.ticks,
+        labels: over.labels ?? base.labels,
+        step: over.step ?? base.step,
+        minorticks: over.minorticks ?? base.minorticks,
+        decades: over.decades ?? base.decades,
+        format: over.format ?? base.format,
+        label: over.label ?? base.label,
+        pen: over.pen ?? base.pen,
+        arrow: over.arrow ?? base.arrow,
+        arrow_size: over.arrow_size ?? base.arrow_size,
+        arrow_head: over.arrow_head ?? base.arrow_head,
+        grid: over.grid ?? base.grid,
+        minorgrid: over.minorgrid ?? base.minorgrid,
+        tick_direction: over.tick_direction ?? base.tick_direction,
+        tick_size: over.tick_size ?? base.tick_size,
+        tick_rotation: over.tick_rotation ?? base.tick_rotation,
+        ticks_visible: over.ticks_visible ?? base.ticks_visible,
+        labels_visible: over.labels_visible ?? base.labels_visible,
+        font_size: over.font_size ?? base.font_size,
+        tick_style: over.tick_style ?? base.tick_style,
+        breaks: over.breaks ?? base.breaks,
+        break_gap: over.break_gap ?? base.break_gap,
+    )
 end
 
 export fn remap(ax:Axis, name:string, positions:list, labels:list)
     assert(len(positions) == len(labels), "tick positions and labels differ in length")
-    side(ax, name, {"ticks": positions, "labels": labels})
+    insert(ax, Side(edge: name, ticks: positions, labels: labels))
 end
 
 export fn breaks(ax:Axis, name:string, ranges:list, gap:length = 8pt)
-    side(ax, name, {"breaks": ranges, "break_gap": gap})
+    insert(ax, Side(edge: name, breaks: ranges, break_gap: gap))
 end
 
-export fn on_axes(item:Layer, x:string, y:string) -> Layer
-    assert(horizontal(x) and not horizontal(y), "on_axes requires a horizontal x axis and a vertical y axis")
-    return styled(item, {"xaxis": x, "yaxis": y})
+export fn validate_layer(item:any)
+    kind:string := item.kind
+    if kind == "lines" or kind == "scatter" or kind == "bar" then
+        assert(len(item.x) == len(item.y), "x and y lengths differ")
+    elseif kind == "errorbars" then
+        assert(len(item.x) == len(item.y) and len(item.x) == len(item.errors), "errorbar data lengths differ")
+    elseif kind == "band" then
+        assert(len(item.x) == len(item.lower) and len(item.x) == len(item.upper), "band data lengths differ")
+    elseif kind == "boxplot" then
+        assert(len(item.categories) == len(item.samples), "boxplot category and sample lengths differ")
+    elseif kind == "graph" or kind == "parametric" then
+        assert(len(item.interval) == 2, kind + " requires an interval of two endpoints")
+        assert(float(item.interval[0]) < float(item.interval[1]), kind + " interval must be increasing")
+    end
 end
 
-export fn arrow(start:vec2, finish:vec2) -> Layer
-    return Layer(kind: "arrow", x: [start.x, finish.x], y: [start.y, finish.y])
-end
-
-export fn arrowed(item:Layer, ends:string) -> Layer
-    assert(item.kind == "lines" or item.kind == "arrow" or item.kind == "vline" or item.kind == "hline", "arrowed requires a line or arrow layer")
-    return styled(item, {"arrow": ends})
-end
-
-export fn configure(ax:Axis, options:dict) -> Axis
-    validate(options, AXIS_OPTIONS)
-    ax.options = merged(ax.options, options)
-    return ax
-end
-
-export fn styled(item:any, options:dict) -> any
-    if item.kind == "marker" then validate(options, ["size", "fill", "pen", "rotation"])
-    else validate(options, LAYER_OPTIONS) end
-    result := copy(item)
-    result.options = merged(item.options, options)
-    return result
-end
-
-export fn named(item:Layer, body:text) -> Layer
-    return styled(item, {"label": body})
-end
-export fn marked(item:Layer, symbol:Marker) -> Layer
-    return styled(item, {"marker": symbol})
-end
-export fn sized(symbol:Marker, size:length) -> Marker
-    assert(size > 0pt, "marker size must be positive")
-    return styled(symbol, {"size": size})
-end
-
-export fn insert(target:Axis, item:Layer)
+export fn insert(target:Axis, item:any)
+    if item.kind == "side" then
+        s:Side := item
+        horizontal(s.edge)
+        if dict_contains(target.sides, s.edge) then target.sides[s.edge] = merge_side(target.sides[s.edge], s)
+        else target.sides[s.edge] = copy(s) end
+        return
+    end
+    validate_layer(item)
     target.layers += [item]
 end
 
-export fn lines(x:list, y:list, options:dict = {}) -> Layer
-    assert(len(x) == len(y), "x and y lengths differ")
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "lines", x: x, y: y, options: copy(options))
+export fn on_axes(item:any, x:string, y:string) -> any
+    assert(horizontal(x) and not horizontal(y), "on_axes requires a horizontal x axis and a vertical y axis")
+    result := copy(item)
+    result.xaxis = x
+    result.yaxis = y
+    return result
 end
-export fn scatter(x:list, y:list, options:dict = {}) -> Layer
-    result := lines(x, y, options)
-    result.kind = "scatter"
+
+export fn arrowed(item:any, ends:string) -> any
+    kind:string := item.kind
+    assert(kind == "lines" or kind == "arrow" or kind == "vline" or kind == "hline" or kind == "side", "arrowed requires a line or arrow layer")
+    result := copy(item)
+    result.arrow = ends
+    return result
+end
+
+export fn named(item:any, body:text) -> any
+    kind:string := item.kind
+    assert(kind != "annotation" and kind != "heatmap", kind + " layers take no legend label")
+    result := copy(item)
+    result.label = body
+    return result
+end
+
+export fn marked(item:any, symbol:Marker) -> any
+    kind:string := item.kind
+    assert(kind == "lines" or kind == "scatter" or kind == "errorbars" or kind == "boxplot", kind + " layers take no markers or arrows")
+    result := copy(item)
+    result.marker = symbol
+    return result
+end
+
+export fn sized(symbol:Marker, size:length) -> Marker
+    assert(size > 0pt, "marker size must be positive")
+    result := copy(symbol)
+    result.size = size
+    return result
+end
+
+export fn colored(item:any, c:color) -> any
+    kind:string := item.kind
+    assert(kind != "annotation" and kind != "heatmap", kind + " layers take no series color")
+    result := copy(item)
+    result.color = c
+    return result
+end
+
+export fn filled(item:any, c:color) -> any
+    kind:string := item.kind
+    assert(kind == "marker" or kind == "scatter" or kind == "bar" or kind == "hist" or kind == "band" or kind == "boxplot", kind + " takes no fill color")
+    result := copy(item)
+    result.filled = true
+    result.fill = c
+    return result
+end
+
+export fn stroked(item:any, ink:pen) -> any
+    kind:string := item.kind
+    assert(kind != "band" and kind != "annotation", kind + " takes no stroke pen")
+    result := copy(item)
+    if kind == "marker" or kind == "scatter" then result.stroked = true end
+    result.pen = ink
+    return result
+end
+
+export fn dashed(item:any, pattern:list) -> any
+    kind:string := item.kind
+    assert(kind == "lines" or kind == "errorbars" or kind == "hline" or kind == "vline" or kind == "arrow" or kind == "graph" or kind == "parametric", kind + " takes no dash pattern")
+    result := copy(item)
+    result.dash = pattern
+    return result
+end
+
+export fn grouped(item:Bar, name:string) -> Bar
+    result := copy(item)
+    result.group = name
+    return result
+end
+
+export fn stacked(item:Bar, name:string) -> Bar
+    result := copy(item)
+    result.stack = name
     return result
 end
 
@@ -142,10 +622,12 @@ export fn link_x(fig:Figure, axes:list)
     check_members(fig, axes)
     fig.xlinks += [copy(axes)]
 end
+
 export fn link_y(fig:Figure, axes:list)
     check_members(fig, axes)
     fig.ylinks += [copy(axes)]
 end
+
 fn check_members(fig:Figure, axes:list)
     assert(len(axes) >= 2, "shared axes require at least two members")
     for ax in axes do

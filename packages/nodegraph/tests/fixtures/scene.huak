@@ -2,7 +2,7 @@ import paint.*
 import geometry.point_at
 import math.{abs, norm}
 import "../../nodegraph.huak" as nodegraph
-import "../../nodegraph.huak".{scene, geometry, anchor, place, link, group, part, anchor_node, route_edge, finish, grid, edge, arrows}
+import "../../nodegraph.huak".{Scene, Node, part, anchor_node, route_edge, grid, arrows}
 import assertions.assert
 
 fn near(a:vec2, b:vec2)
@@ -10,13 +10,13 @@ fn near(a:vec2, b:vec2)
 end
 
 // Drawing-block form: handles are ordinary local variables, never strings.
-s := scene({"spacing": (10pt, 10pt), "margin": 4pt})
+s := Scene(spacing: (10pt, 10pt), margin: 4pt)
 handles := []
 nodegraph.drawing s do
-    a := place typ[A] at grid(0, 0)
-    b := place typ[B] at grid(1, 0)
-    e := link a to b
-    group [a, b] containing typ[]
+    a := +node typ[A] at grid(0, 0)
+    b := +node typ[B] at grid(1, 0)
+    e := +edge from a to b
+    +enclose [a, b] containing typ[]
     handles += [a, b, e]
 end
 assert(s.finished, "drawing end must finish the scene")
@@ -33,32 +33,32 @@ near(point_at(p, len(p)), anchor_node(s, b, "west"))
 // Typst lays out the matrix; the scene links its labeled entries. The typ
 // block inside the template body reads the module like any other name.
 parts := typ.module[#let mark(name, body) = [#box($body$)#label(name)]]
-m := scene()
+m := Scene()
 nodegraph.drawing m do
-    square := place typ[$mat(column-gap: #3em, row-gap: #2em, huak.parts.mark("a", A), huak.parts.mark("b", B); huak.parts.mark("c", C), D)$] at grid(0, 0)
-    link part(square, "a") to part(square, "b")
-    link part(square, "a") to part(square, "c")
+    square := +node typ[$mat(column-gap: #3em, row-gap: #2em, huak.parts.mark("a", A), huak.parts.mark("b", B); huak.parts.mark("c", C), D)$] at grid(0, 0)
+    +edge from part(square, "a") to part(square, "b")
+    +edge from part(square, "a") to part(square, "c")
 end
 assert(len(m.geometry.objects) == 3)
 
-// Options use the same natural-language template as the optionless form.
-s2 := scene({"spacing": (10pt, 10pt), "margin": 4pt})
+// Mixfix attributes and full struct constructors compose with the same + form.
+s2 := Scene(spacing: (10pt, 10pt), margin: 4pt)
 nodegraph.drawing s2 do
-    a := place typ[E] at grid(0, 0) with {"fill": rgb(0.9, 0.95, 1)}
-    b := place typ[F] at grid(1, 0)
-    link a to b with {"marks": arrows("-|>")}
+    a := +Node(body: typ[E], position: grid(0, 0), fill: rgb(0.9, 0.95, 1))
+    b := +node typ[F] at grid(1, 0)
+    +edge from a to b marked arrows("-|>")
 end
 assert(s2.finished, "scene with options must finish")
 assert(len(s2.geometry.objects) == 3, "scene with options must resolve both nodes and the edge")
 
-debug_scene := scene({"debug": true})
+debug_scene := Scene(debug: true)
 nodegraph.drawing debug_scene do
-    place typ[D] at grid(0, 0)
+    +node typ[D] at grid(0, 0)
 end
 assert(len(bounds(debug_scene.picture)) == 2, "debug grid must keep content bounds")
-level_scene := scene({"debug_level": 1, "axes": [(0, 1), (1, 0)]})
+level_scene := Scene(debug_level: 1, axes: [(0, 1), (1, 0)])
 nodegraph.drawing level_scene do
-    place typ[L] at grid(0, 0)
+    +node typ[L] at grid(0, 0)
 end
 export debug_grid := level_scene.picture
 default s.picture

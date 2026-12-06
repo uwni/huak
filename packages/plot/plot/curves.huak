@@ -1,33 +1,23 @@
 // Layers drawn from script functions, in data coordinates: graph f over [a, b]
 // draws y = f(x), and parametric c over [t0, t1] draws the points c(t).
 // layers.huak paints them with transform.mapped, which refines each curve
-// adaptively within a tolerance on the page. This file describes the layers
-// and gives the points that set the automatic range.
+// adaptively within a tolerance on the page. This file validates intervals
+// and computes the range points that set the automatic range.
 import math.{log10, pow}
-import collections.get
 import assertions.assert
-import "model.huak".{Layer, validate, LAYER_OPTIONS}
+import "model.huak".{SampledCurve}
 
-export fn graph(f:function, interval:list, options:dict = {}) -> Layer
-    return described("graph", f, interval, options)
-end
-
-export fn parametric(c:function, interval:list, options:dict = {}) -> Layer
-    return described("parametric", c, interval, options)
-end
-
-fn described(kind:string, f:function, interval:list, options:dict) -> Layer
-    validate(options, LAYER_OPTIONS)
+export fn interval_bounds(kind:string, interval:list) -> list
     assert(len(interval) == 2, kind+" requires an interval of two endpoints")
     low := float(interval[0]); high := float(interval[1])
     assert(low < high, kind+" interval must be increasing")
-    return Layer(kind: kind, data: {"function": f, "low": low, "high": high}, options: copy(options))
+    return [low, high]
 end
 
 // The least number of equal pieces the interval is cut into: for the range
 // points, and as the coarsest step of the adaptive painting.
-export fn samples(item:Layer) -> int
-    count:int := get(item.options, "samples", 32)
+export fn samples(item:any) -> int
+    count:int := item.samples
     assert(count > 0, "samples must be positive")
     return count
 end
@@ -35,16 +25,20 @@ end
 // samples + 1 equally spaced points set the automatic range, as gnuplot and
 // pgfplots take it from their samples; on a log10 x axis a graph spaces
 // them in exponents. Painting samples the curve again, adaptively.
-export fn sampled(item:Layer, xscale:string) -> Layer
-    f:function := item.data["function"]
-    low:float := item.data["low"]
-    high:float := item.data["high"]
+export fn sampled(item:any, xscale:string) -> SampledCurve
+    kind:string := item.kind
+    bounds := interval_bounds(kind, item.interval)
+    low:float := bounds[0]
+    high:float := bounds[1]
+    func:function := block
+        if kind == "parametric" then return item.c end
+        return item.f
+    end
     count := samples(item)
-    logarithmic := item.kind == "graph" and xscale == "log10"
+    logarithmic := kind == "graph" and xscale == "log10"
     if logarithmic then assert(low > 0, "logarithmic axis requires positive data") end
-    result := copy(item)
-    result.x = []
-    result.y = []
+    xs := []
+    ys := []
     for i in 0:count do
         t := low
         if i == count then
@@ -54,15 +48,33 @@ export fn sampled(item:Layer, xscale:string) -> Layer
         elseif i > 0 then
             t = low+(high-low)*i/count
         end
-        if item.kind == "graph" then
-            y:float := f(t)
-            result.x += [t]
-            result.y += [y]
+        if kind == "graph" then
+            y:float := func(t)
+            xs += [t]
+            ys += [y]
         else
-            p:vec2 := f(t)
-            result.x += [p.x]
-            result.y += [p.y]
+            p:vec2 := func(t)
+            xs += [p.x]
+            ys += [p.y]
         end
     end
-    return result
+    return SampledCurve(
+        f: func,
+        low: low,
+        high: high,
+        x: xs,
+        y: ys,
+        tolerance: item.tolerance,
+        samples: count,
+        label: item.label,
+        color: item.color,
+        pen: item.pen,
+        width: item.width,
+        dash: item.dash,
+        clip: item.clip,
+        xaxis: item.xaxis,
+        yaxis: item.yaxis,
+        legend_line: item.legend_line,
+        kind: "sampled_"+kind,
+    )
 end

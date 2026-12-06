@@ -160,7 +160,7 @@ test "aggregate struct imports aliases and reexports retain one nominal identity
             \\struct First value:int end
             \\struct Second value:int end
             \\fn consume(value:First)->int return value.value end
-            \\bad:=consume(Second(1))
+            \\bad:=consume(Second(value:1))
         , &.{}, optimize, &diagnostic));
         try t.expect(std.mem.find(u8, diagnostic.?.text(), "First") != null);
         try t.expect(std.mem.find(u8, diagnostic.?.text(), "Second") != null);

@@ -7,7 +7,6 @@ import geometry.{arc, circle, closed, joined, point_at, reverse}
 import object.{bounds, region}
 import transform.{compose, scale, transformed, translate}
 import assertions.assert
-import "options.huak" as opt
 import "model.huak" as model
 import "@uwni/arrows" as tips
 
@@ -17,21 +16,21 @@ slash_angle := 60deg
 
 export fn arrows(spec:string) -> list
     if spec == "-" or spec == " " then return [] end
-    if spec == "->" then return [model.mark("head")] end
-    if spec == "<-" then return [model.mark("head", 0, true)] end
-    if spec == "<->" then return [model.mark("head", 0, true), model.mark("head")] end
-    if spec == "->>" then return [model.mark("doublehead")] end
-    if spec == "<<-" then return [model.mark("doublehead", 0, true)] end
-    if spec == "->>>" then return [model.mark("triplehead")] end
-    if spec == "-|>" then return [model.mark("solid")] end
-    if spec == "<|-" then return [model.mark("solid", 0, true)] end
-    if spec == "<|-|>" then return [model.mark("solid", 0, true), model.mark("solid")] end
-    if spec == "-/-|>" then return [model.mark("slash", 0.5, false, {"scale": slash_size_ratio}), model.mark("solid")]
+    if spec == "->" then return [model.Mark(kind: "head")] end
+    if spec == "<-" then return [model.Mark(kind: "head", position: 0, reverse: true)] end
+    if spec == "<->" then return [model.Mark(kind: "head", position: 0, reverse: true), model.Mark(kind: "head")] end
+    if spec == "->>" then return [model.Mark(kind: "doublehead")] end
+    if spec == "<<-" then return [model.Mark(kind: "doublehead", position: 0, reverse: true)] end
+    if spec == "->>>" then return [model.Mark(kind: "triplehead")] end
+    if spec == "-|>" then return [model.Mark(kind: "solid")] end
+    if spec == "<|-" then return [model.Mark(kind: "solid", position: 0, reverse: true)] end
+    if spec == "<|-|>" then return [model.Mark(kind: "solid", position: 0, reverse: true), model.Mark(kind: "solid")] end
+    if spec == "-/-|>" then return [model.Mark(kind: "slash", position: 0.5, scale: slash_size_ratio), model.Mark(kind: "solid")]
     end
-    if spec == "|->" then return [model.mark("bar", 0), model.mark("head")] end
+    if spec == "|->" then return [model.Mark(kind: "bar", position: 0), model.Mark(kind: "head")] end
     // A reversed tail hook curls back outside the edge, as in ↪.
-    if spec == "hook->" then return [model.mark("hook", 0, true), model.mark("head")] end
-    if spec == ">->" then return [model.mark("head", 0), model.mark("head")] end
+    if spec == "hook->" then return [model.Mark(kind: "hook", position: 0, reverse: true), model.Mark(kind: "head")] end
+    if spec == ">->" then return [model.Mark(kind: "head", position: 0), model.Mark(kind: "head")] end
     panic("unsupported arrow shorthand; use explicit mark descriptors: " + spec)
     return []
 end
@@ -46,8 +45,8 @@ end
 // one at its start, false where there is none, and those partway along it.
 // Several marks at one end stand one behind another.
 export struct Ends
-    tip:any
-    toe:any
+    tip:function? = none
+    toe:function? = none
     along:list
 end
 
@@ -56,9 +55,10 @@ export fn ends(descriptions:list, ink:color, width:length, default_size:length) 
     at_toe := []
     along := []
     for item in descriptions do
-        description:model.MarkDescription := item
+        description:model.Mark := item
+        assert(description.position >= 0 and description.position <= 1, "mark position must be in [0, 1]")
         drawn := made(description, ink, width, default_size)
-        if drawn != false then
+        if drawn != none then
             if description.position <= 0 then at_toe += [drawn]
             elseif description.position >= 1 then at_tip += [drawn]
             else along += [tips.along(drawn, description.position)] end
@@ -67,8 +67,8 @@ export fn ends(descriptions:list, ink:color, width:length, default_size:length) 
     return Ends(tip: lined_up(at_tip), toe: lined_up(at_toe), along: along)
 end
 
-fn lined_up(marks:list) -> any
-    if len(marks) == 0 then return false end
+fn lined_up(marks:list) -> function?
+    if len(marks) == 0 then return none end
     result:function := marks[0]
     for i in 1:len(marks)-1 do result = tips.combine(result, marks[i]) end
     return result
@@ -76,47 +76,47 @@ end
 
 // The arrows mark one description draws: its shape and size, and the way
 // it points. A custom mark is an arrows mark given as `draw`.
-fn made(description:model.MarkDescription, ink:color, width:length, default_size:length) -> any
-    options:dict := description.options
-    if opt.has(options, "draw") then
+fn made(description:model.Mark, ink:color, width:length, default_size:length) -> function?
+    custom := description.draw
+    if custom != none then
         assert(not description.reverse, "a custom mark points the way its own parameters say")
-        return finished(opt.get(options, "draw", false), options, ink, false, false)
+        return finished(custom, description, ink, false, false)
     end
-    raw:string := opt.get(options, "inherit", description.kind)
+    raw:string := description.inherit ?? description.kind
     kind := canonical(raw)
-    if kind == "none" then return false end
+    if kind == "none" then return none end
     // At the start of an edge arrows draws a mark pointing out of the edge;
     // a mark there that is not reversed points along the edge instead.
     reversed:bool := description.reverse
     if raw == "<" or raw == "<<" or raw == "<<<" or raw == "<|" or raw == "<{" or raw == "[" or raw == "(" then reversed = not reversed end
     if description.position <= 0 then reversed = not reversed end
-    size:length := opt.get(options, "size", default_size)*opt.get(options, "scale", 1)
+    size:length := (description.size ?? default_size)*description.scale
     assert(size > 0pt and width > 0pt, "mark size and stroke thickness must be positive")
     arrow := kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" or kind == "straight" or kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone"
     filled := kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone" or kind == "dot"
-    return finished(kind_shape(kind, size, width, reversed, opt.get(options, "flip", false), options), options, ink, arrow, filled)
+    return finished(kind_shape(kind, size, width, reversed, description.flip, description), description, ink, arrow, filled)
 end
 
 // A mark in its paint, `stroke` or for a filled one `fill`, bending with
 // the edge or keeping its shape. Arrowheads bend; symbols and custom marks
 // keep their shape unless told to bend.
-fn finished(shape:function, options:dict, ink:color, arrow:bool, filled:bool) -> function
-    paint:color := opt.get(options, "stroke", ink)
-    if filled then paint = opt.get(options, "fill", ink) end
+fn finished(shape:function, description:model.Mark, ink:color, arrow:bool, filled:bool) -> function
+    paint:color := description.stroke ?? ink
+    if filled then paint = description.fill ?? ink end
     result := shape
     if paint != ink then result = tips.inked(shape, paint) end
-    if opt.get(options, "bend", arrow) then return tips.bending(result) end
+    if description.bend ?? arrow then return tips.bending(result) end
     return tips.rigid(result)
 end
 
-fn kind_shape(kind:string, size:length, width:length, rev:bool, flip:bool, options:dict) -> function
+fn kind_shape(kind:string, size:length, width:length, rev:bool, flip:bool, description:model.Mark) -> function
     if kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" then
         side := "both"
         if kind == "harpoon" then
             side = "right"
             if flip then side = "left" end
         end
-        head := curved.with(size: size, sharpness: opt.get(options, "sharpness", 53.5deg), delta: opt.get(options, "delta", 61.2deg), rev: rev, side: side)
+        head := curved.with(size: size, sharpness: description.sharpness, delta: description.delta, rev: rev, side: side)
         if kind == "doublehead" then return repeated.with(mark: head, count: 2) end
         if kind == "triplehead" then return repeated.with(mark: head, count: 3) end
         return head

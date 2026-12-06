@@ -12,12 +12,10 @@ import "../arrows.huak" as arrows
 
 // Lifts a curve 3pt to its left between `from` and `to`, or between its
 // ends where there is no mark, ramping over 5pt.
-fn lifted(curve:path, from:any, to:any) -> path
+fn lifted(curve:path, from:length?, to:length?) -> path
     total := arclength(curve)
-    a := 0pt
-    if from != false then a = from end
-    b := total
-    if to != false then b = to end
+    a := from ?? 0pt
+    b := to ?? total
     return bent(path([(0pt, 0pt), (a, 0pt), (a+5pt, 3pt), (b-5pt, 3pt), (b, 0pt), (total, 0pt)]), curve)
 end
 

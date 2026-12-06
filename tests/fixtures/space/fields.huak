@@ -30,7 +30,7 @@ end
 fn farthest(faces:list, expected:float) -> float
     most := 0.0
     for face in faces do
-        assert(face.field != false and face.field.kind == "patches", "with a field every face has patches")
+        assert(face.field != none and face.field.kind == "patches", "with a field every face has patches")
         assert(len(face.field.values) == len(face.field.points), "one coefficient for each control point")
         for v in face.field.values do most = max(most, abs(v - expected)) end
     end
@@ -75,7 +75,7 @@ for dome in [transformed(s.revolve(meridian), translate((40pt, 0pt, 0pt))), tran
     seen := s.project([dome], view, light: sun, smooth: true)
     most := -1.0
     for face in seen.visible_faces do
-        assert(face.field != false, "every region of an open sheet has its light")
+        assert(face.field != none, "every region of an open sheet has its light")
         for d in face.field.diffuse do most = max(most, d) end
     end
     brightest += [most]

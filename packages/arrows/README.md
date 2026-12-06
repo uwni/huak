@@ -25,14 +25,14 @@ default pic
 ## 一次调用
 
 ```text
-line(curve, pen; tip: false, toe: false, marks: [], strands: [0pt], decoration: false) -> picture
+line(curve, pen; tip: none, toe: none, marks: [], strands: [0pt], decoration: none) -> picture
 ```
 
-- `tip` 画在路径终点，`toe` 画在起点并朝外，两者都取 false 或一个 mark。`marks` 放路径中途的 mark，例如 `along(stealth, 0.3)`：mark 的墨迹居中在弧长 30% 处，朝路径前进方向；要反向，用该 mark 的 `rev`。
+- `tip` 画在路径终点，`toe` 画在起点并朝外，两者都取 `none` 或一个 mark。`marks` 放路径中途的 mark，例如 `along(stealth, 0.3)`：mark 的墨迹居中在弧长 30% 处，朝路径前进方向；要反向，用该 mark 的 `rev`。
 - 没有 mark 时，`line` 就是用 `pen` 画出的原生描边，多股时每股一条。
 - 有 mark 时，箭杆和所有用这支笔颜料（`pen.paint`）画的 mark 合成一条路径，按非零规则只上一次色。重叠处不会重复上色，所以不会出现缝；半透明颜料也不会在重叠处变深，渐变从箭杆连续画进箭头头。
 - `strands` 是箭杆各股离路径的距离，正值在路径左侧，默认 `[0pt]` 即路径本身。多股时，路径的每一段沿法线平移（`transform.bent`），相邻两段在转角的角平分线上相接，和 Fletcher 接多股折线的做法一样：转弯内侧两段相交处截断，外侧沿各自末端的切线延长到相交（斜接，交点由 huak 的 solver 求出）。例如 `[-2pt, 2pt]` 画成双线，见下面的“接合”。
-- `decoration` 取 false 或一个函数，只改两端 mark 之间的箭杆，例如波浪线。`line` 调用它时给出路径、toe 的墨迹在路径上止于多远、tip 的墨迹从多远开始（没有 mark 的一端给 false）；它返回改过的路径，mark 所在的那两段必须保持原样。mark 和 neck 始终在原路径上计算，所以碰不到装饰的拐点。多股时每股先从原路径取出，再各自交给 decoration，和 Fletcher 对每条 extrude 线分别加装饰一样。
+- `decoration` 取 `none` 或一个函数，只改两端 mark 之间的箭杆，例如波浪线。`line` 调用它时给出路径、toe 的墨迹在路径上止于多远、tip 的墨迹从多远开始（没有 mark 的一端给 `none`）；它返回改过的路径，mark 所在的那两段必须保持原样。mark 和 neck 始终在原路径上计算，所以碰不到装饰的拐点。多股时每股先从原路径取出，再各自交给 decoration，和 Fletcher 对每条 extrude 线分别加装饰一样。
 - 箭杆每股的外形由 `pen.stroke_sections` 取得，虚线相位、连接和笔尖都和这支笔在整股上画出的一样，只是在两端 mark 的 neck 处截断。圆笔截出的是平口。扁笔尖截断处会留下笔尖的印子，所以截断点先往回退，退的距离是印子越过截断点的长度，使墨迹恰好止于 neck。中途的 mark 下面，箭杆不断开。
 - 颜料与线不同的部分不并进这条路径，各自单独画：
   - 双色 mark 的填充色（例如 `fill: rgb(1,1,1)`）画在线的路径下面，就像填充在自己的轮廓下面；
@@ -42,7 +42,7 @@ line(curve, pen; tip: false, toe: false, marks: [], strands: [0pt], decoration: 
 
 ## mark 是函数
 
-mark 是第一个（位置）参数为 `line:Line`、其余配置放在 `;` 后并带默认值的函数，用 `.with(...)` 设置：`stealth.with(inset: 0.2)`、`disk.with(fill: false)`。`Line` 有四个字段：`paint`、`thickness`、整条线的长度 `length`（`line` 总会给出；单独画一个 mark 时取 false），以及线的两端有几端带 mark 的 `ends`（默认 1）。mark 返回 `Mark`：
+mark 是第一个（位置）参数为 `line:Line`、其余配置放在 `;` 后并带默认值的函数，用 `.with(...)` 设置：`stealth.with(inset: 0.2)`、`disk.with(fill: false)`。`Line` 有四个字段：`paint`、`thickness`、整条线的长度 `length`（`line` 总会给出；单独画一个 mark 时取 `none`），以及线的两端有几端带 mark 的 `ends`（默认 1）。mark 返回 `Mark`：
 
 | 字段 | 含义 |
 |---|---|
@@ -57,7 +57,7 @@ mark 是第一个（位置）参数为 `line:Line`、其余配置放在 `;` 后�
 
 尺寸和 tiptoe 一样，是固定部分加若干倍线宽（下表 t 为线宽）。
 
-- 尺寸参数取 false 时用默认值，给长度则用该长度。
+- 尺寸参数取 `none` 时用默认值，给长度则用该长度。
 - `fill` 取 true 时用线的颜料填充，取 false 时只画轮廓，给颜料则用它填充、再用线的颜料描边。三种画法下 mark 的外形尺寸相同。
 
 | mark | 参数（默认） |

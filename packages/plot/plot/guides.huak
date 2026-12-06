@@ -1,10 +1,9 @@
 // What surrounds the data: axes and spines, the title, the legend and the colorbar.
 import math.{min, ceil}
-import collections.get
 import color.rgb
 import geometry.{rectangle}
 import object.{append, draw, fill}
-import "model.huak".{Figure, horizontal, primary}
+import "model.huak".{Figure, Side, horizontal, primary}
 import "rulers.huak" as rulers
 import "arrows.huak" as arrows
 import "scales.huak" as scales
@@ -12,18 +11,18 @@ import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
 import "panels.huak".{Panel, palette}
-import "layers.huak".{segment, series_color, default_line_width, series_pen, series_marker}
+import "layers.huak".{segment, series_color, series_pen, series_marker}
 
 export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
-    opts := panel.source.options
+    ax := panel.source
     o := panel.origin; s := panel.size
-    ink := pen(get(fig.options, "ink", rgb(0.15, 0.15, 0.15)), 0.6pt)
-    grid := pen(get(fig.options, "grid_color", rgb(0.88, 0.88, 0.88)), 0.4pt)
-    spines:list := get(opts, "spines", keys(panel.rulers_by_side))
+    ink := pen(fig.ink, 0.6pt)
+    grid := pen(fig.grid_color, 0.4pt)
+    spines := ax.spines ?? keys(panel.rulers_by_side)
     for side in keys(panel.rulers_by_side) do
         cross := "x"
         if horizontal(side) then cross = "y" end
-        pieces := panel.rulers_by_side[primary(panel.source, cross)].partition.pieces
+        pieces := panel.rulers_by_side[primary(ax, cross)].partition.pieces
         rulers.paint(dst, panel.rulers_by_side[side], o, s, ink, grid, foreground, scales.index(spines, side) >= 0, pieces)
     end
     if foreground then
@@ -35,29 +34,30 @@ export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
                 if not horizontal(side) then dim = "y" end
                 if side == "top" then start = o+(0pt, s.y) end
                 if side == "right" then start = o+(s.x, 0pt) end
-                frame := copy(panel.rulers_by_side[primary(panel.source, dim)])
+                frame := copy(panel.rulers_by_side[primary(ax, dim)])
                 frame.side = side
-                frame.options = {}
+                frame.spec = Side()
                 rulers.spine(dst, frame, start, ink)
             end
         end
-        if get(opts, "title", false) != false then
-            share := title_share(opts)
-            labels.place(dst, opts["title"], (o.x+s.x*share, o.y+s.y+panel.top-3pt), (share, 1))
+        heading := ax.title
+        if heading != none then
+            share := title_share(ax.title_align)
+            labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.top-3pt), (share, 1))
         end
     end
 end
 
 // An aligned title is anchored at this share of the plot area's width.
-fn title_share(opts:dict) -> float
-    align:string := get(opts, "title_align", "center")
+fn title_share(align:string) -> float
     if align == "left" then return 0.0 end
     if align == "right" then return 1.0 end
     return 0.5
 end
 
 export fn legend(dst:picture, panel:Panel, fig:Figure)
-    position:string := get(panel.source.options, "legend", "none")
+    ax := panel.source
+    position := ax.legend
     if position == "none" or len(panel.legends) == 0 then return end
     o := panel.origin; s := panel.size; size := panel.legend_size
     p := o+s-size-(5pt, 5pt)
@@ -66,49 +66,53 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
     if position == "bottom-right" then p = (o.x+s.x-size.x-5pt, o.y+5pt) end
     if position == "outside-right" then p = (o.x+s.x+panel.right-panel.legend_right, o.y+s.y-size.y) end
     if position == "outside-bottom" then p = (o.x, o.y-panel.bottom+2pt) end
-    if get(fig.options, "background", rgb(1, 1, 1)) != false then
+    if fig.background != none then
         append(dst, fill(rectangle(p, size.x, size.y), rgb(1, 1, 1, 0.94)))
     end
     colors := palette(fig)
-    columns:int := get(panel.source.options, "legend_columns", 1)
+    columns := ax.legend_columns
     rows := int(ceil(float(len(panel.legends))/columns))
     height := (size.y-8pt)/rows
     for j in 0:len(panel.legends)-1 do
         i:int := panel.legends[j]
-        item := panel.layers[i]
-        ink := series_color(item, i, colors)
+        item:any := panel.layers[i]
+        kind:string := item.kind
+        ink := series_color(item, panel.series_indices[i], colors)
         at := p+(4pt+(j%columns)*(size.x-8pt)/columns, size.y-4pt-(int(j/columns)+0.5)*height)
-        stroke := series_pen(item, ink, default_line_width(fig))
         // legend_line=false keeps only the marker and label of an entry.
-        if get(item.options, "legend_line", true) then
-            if item.kind == "arrow" or item.kind == "lines" or item.kind == "graph" or item.kind == "parametric" or item.kind == "hline" or item.kind == "vline" then
-                default_ends := "none"
-                if item.kind == "arrow" then default_ends = "end" end
-                arrow := arrows.arrow_style(item.options, default_ends)
-                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, arrow.ends, arrow.size, arrow.head)
-            elseif item.kind == "errorbars" then
+        if item.legend_line then
+            if kind == "arrow" or kind == "lines" or kind == "hline" or kind == "vline" then
+                stroke := series_pen(item, ink, fig.line_width)
+                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
+            elseif kind == "graph" or kind == "parametric" or kind == "sampled_graph" or kind == "sampled_parametric" then
+                stroke := series_pen(item, ink, fig.line_width)
+                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, "none", 6pt, none)
+            elseif kind == "errorbars" then
+                stroke := series_pen(item, ink, fig.line_width)
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
-                if get(item.options, "orientation", "vertical") == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
+                if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
                 segment(dst, a, b, stroke); segment(dst, a-cap, a+cap, stroke); segment(dst, b-cap, b+cap, stroke)
-            elseif item.kind != "scatter" and item.kind != "annotation" then
+            elseif kind == "rectangles" or kind == "band" then
                 shape := rectangle(at+(2pt, -3pt), 20pt, 6pt)
-                interior:any := get(item.options, "fill", ink)
-                if interior != false then append(dst, fill(shape, interior)) end
-                if get(item.options, "pen", false) != false then append(dst, draw(shape, stroke)) end
+                if item.filled then append(dst, fill(shape, item.fill ?? ink)) end
+                if kind == "rectangles" then
+                    outline:pen? := item.pen
+                    if outline != none then append(dst, draw(shape, outline)) end
+                end
             end
         end
         symbol := series_marker(item)
-        if symbol != false then markers.paint(dst, symbol, markers.prepare(symbol, ink), at+(12pt, 0pt), ink) end
-        labels.place(dst, item.options["label"], at+(28pt, 0pt), (0, 0.5))
+        if symbol != none then markers.paint(dst, symbol, markers.prepare(symbol, ink), at+(12pt, 0pt), ink) end
+        labels.place(dst, item.label, at+(28pt, 0pt), (0, 0.5))
     end
 end
 
 // A point centered in an omitted interval must not leave the edge of a
 // marker or a text label in a neighboring retained interval.
 export fn colorbar(dst:picture, panel:Panel)
-    if panel.color_layer == false then return end
     item := panel.color_layer
-    vertical := panel.source.options["colorbar"] == "right"
+    if item == none then return end
+    vertical := panel.source.colorbar == "right"
     origin := panel.origin+(panel.size.x+panel.right-panel.legend_right-panel.color_right+4pt, 0pt)
     size := (10pt, panel.size.y)
     if not vertical then origin = (panel.origin.x, panel.origin.y-panel.bottom+panel.legend_bottom+20pt); size = (panel.size.x, 10pt) end
@@ -120,7 +124,7 @@ export fn colorbar(dst:picture, panel:Panel)
             if vertical then extent = extent+(0pt, min(1pt, size.y*(127-i)/128))
             else extent = extent+(min(1pt, size.x*(127-i)/128), 0pt) end
         end
-        append(dst, fill(rectangle(p, extent.x, extent.y), heat.color_at(item.data["colormap"], float(i)/127)))
+        append(dst, fill(rectangle(p, extent.x, extent.y), heat.color_at(item.colormap, float(i)/127)))
     end
     stroke := pen(rgb(0.2, 0.2, 0.2), 0.5pt)
     for i in 0:len(panel.color_ticks)-1 do
@@ -136,4 +140,3 @@ export fn colorbar(dst:picture, panel:Panel)
         end
     end
 end
-

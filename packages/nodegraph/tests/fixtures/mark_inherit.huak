@@ -1,7 +1,7 @@
 import paint.bounds
 import assertions.assert
 import "../../nodegraph.huak".*
-e := edge(absolute((0pt, 0pt)), absolute((40pt, 0pt)), {"marks": [mark("alias", 1, false, {"inherit": "head"})]})
+e := Edge(first: absolute((0pt, 0pt)), last: absolute((40pt, 0pt)), marks: [Mark(kind: "alias", position: 1, reverse: false, inherit: "head")])
 p := diagram([e])
 assert(len(bounds(p)) == 2, "inherited mark must render")
 print("mark inherit checks passed")

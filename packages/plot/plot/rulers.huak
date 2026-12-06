@@ -1,10 +1,9 @@
 // A ruler owns the data scale, tick positions, native text and margin for one edge.
 import assertions.assert
-import collections.{get, merged}
 import math.{max, ceil}
 import color.rgb
 import object.{append, draw}
-import "model.huak".{Axis, horizontal, primary}
+import "model.huak".{Axis, Side, horizontal, primary, merge_side}
 import "scales.huak" as scales
 import "labels.huak" as labels
 import "arrows.huak" as arrows
@@ -13,7 +12,7 @@ import "breaks.huak" as cuts
 export struct Ruler
     side:string
     scale:scales.Scale
-    options:dict
+    spec:Side
     ticks:list = []
     bodies:list = []
     minors:list = []
@@ -22,50 +21,87 @@ export struct Ruler
     partition:cuts.Partition = cuts.Partition()
 end
 
-export fn options(ax:Axis, side:string) -> dict
+export fn resolve_side(ax:Axis, name:string) -> Side
+    is_x := horizontal(name)
     dim := "y"
-    if horizontal(side) then dim = "x" end
-    inherited := {}
-    if side == primary(ax, dim) then
-        for key in ["scale", "reverse", "ticks", "labels", "step", "minorticks", "format", "label"] do
-            if dict_contains(ax.options, dim+key) then inherited[key] = ax.options[dim+key] end
+    if is_x then dim = "x" end
+    base := Side(grid: false)
+    if name == primary(ax, dim) then
+        if is_x then
+            base = Side(
+                scale: ax.xscale,
+                limits: ax.xlim,
+                reverse: ax.xreverse,
+                ticks: ax.xticks,
+                labels: ax.xlabels,
+                step: ax.xstep,
+                minorticks: ax.xminorticks,
+                format: ax.xformat,
+                label: ax.xlabel,
+                grid: ax.grid,
+                minorgrid: ax.minorgrid,
+                tick_direction: ax.tick_direction,
+                tick_size: ax.tick_size,
+                tick_rotation: ax.tick_rotation,
+                ticks_visible: ax.ticks_visible,
+                labels_visible: ax.labels_visible,
+            )
+        else
+            base = Side(
+                scale: ax.yscale,
+                limits: ax.ylim,
+                reverse: ax.yreverse,
+                ticks: ax.yticks,
+                labels: ax.ylabels,
+                step: ax.ystep,
+                minorticks: ax.yminorticks,
+                format: ax.yformat,
+                label: ax.ylabel,
+                grid: ax.grid,
+                minorgrid: ax.minorgrid,
+                tick_direction: ax.tick_direction,
+                tick_size: ax.tick_size,
+                ticks_visible: ax.ticks_visible,
+                labels_visible: ax.labels_visible,
+            )
         end
-        if dict_contains(ax.options, dim+"lim") then inherited["limits"] = ax.options[dim+"lim"] end
-        for key in ["grid", "minorgrid", "tick_direction", "tick_size", "ticks_visible", "labels_visible"] do
-            if dict_contains(ax.options, key) then inherited[key] = ax.options[key] end
-        end
-        if dim == "x" and dict_contains(ax.options, "tick_rotation") then inherited["tick_rotation"] = ax.options["tick_rotation"] end
-    else inherited["grid"] = false end
-    return merged(inherited, get(ax.sides, side, {}))
+    end
+    if dict_contains(ax.sides, name) then
+        return merge_side(base, ax.sides[name])
+    end
+    return base
 end
 
-fn tick_text(r:Ruler, size:length, style:any) -> list
-    if get(r.options, "labels", false) != false then
-        supplied:list := r.options["labels"]
+fn tick_text(r:Ruler, size:length, style:typ.module?) -> list
+    supplied := r.spec.labels
+    if supplied != none then
         assert(len(supplied) == len(r.ticks), "tick positions and labels differ in length")
         return supplied
     end
     result := []
+    format := r.spec.format ?? "auto"
     for value in r.ticks do
         if r.scale.kind == "category" then result += [labels.literal(str(value), size, style)]
-        else result += [labels.number(value, size, get(r.options, "format", "auto"), style)] end
+        else result += [labels.number(value, size, format, style)] end
     end
     return result
 end
 
 fn automatic(r:Ruler, count:int, available:length) -> list
     result := []
+    decades := r.spec.decades
+    step := r.spec.step
+    omitted := r.spec.breaks ?? []
     for i in 0:len(r.partition.pieces)-1 do
         piece := r.partition.pieces[i]
-        if dict_contains(r.options, "decades") then
-            result += scales.decade_ticks(piece.scale, r.options["decades"])
+        if decades != none then
+            result += scales.decade_ticks(piece.scale, decades)
         else
             local_count := max(2, int(count*((piece.stop-piece.start)/available)))
-            ticks := scales.ticks(piece.scale, local_count, get(r.options, "step", false))
+            ticks := scales.ticks(piece.scale, local_count, step)
             // Label the lips of an automatic broken ruler so the reader can
             // see exactly which interval has been omitted.
-            if len(r.partition.gaps) > 0 and not dict_contains(r.options, "step") then
-                omitted := r.options["breaks"]
+            if len(r.partition.gaps) > 0 and step == none then
                 if i > 0 then
                     low := omitted[i-1][1]
                     if len(ticks) == 0 or ticks[0] != low then result += [low] end
@@ -81,25 +117,27 @@ fn automatic(r:Ruler, count:int, available:length) -> list
     return result
 end
 
-export fn measure(r:Ruler, available:length, font:length, tick_style:any, shared:any)
-    opts := r.options
+export fn measure(r:Ruler, available:length, font:length, tick_style:typ.module?, shared:list?)
+    spec := r.spec
     along_x := horizontal(r.side)
-    size:length := get(opts, "font_size", font)
-    style:any := get(opts, "tick_style", tick_style)
+    size := spec.font_size ?? font
+    style := spec.tick_style ?? tick_style
     assert(size > 0pt, "font size must be positive")
     estimate := 40pt
     if along_x then estimate = 65pt end
     count := max(2, int(available/estimate))
-    r.partition = cuts.split(r.scale, opts, available)
-    fixed := shared != false or dict_contains(opts, "ticks") or dict_contains(opts, "step") or dict_contains(opts, "decades") or dict_contains(opts, "labels")
-    if dict_contains(opts, "decades") then
-        assert(not dict_contains(opts, "ticks") and not dict_contains(opts, "step"), "decades conflicts with ticks or step")
+    r.partition = cuts.split(r.scale, spec.breaks ?? [], spec.break_gap ?? 8pt, available)
+    explicit_ticks := spec.ticks
+    decades := spec.decades
+    fixed := shared != none or explicit_ticks != none or spec.step != none or decades != none or spec.labels != none
+    if decades != none then
+        assert(explicit_ticks == none and spec.step == none, "decades conflicts with ticks or step")
         r.ticks = automatic(r, count, available)
-    elseif dict_contains(opts, "ticks") then r.ticks = opts["ticks"]
+    elseif explicit_ticks != none then r.ticks = explicit_ticks
     else r.ticks = automatic(r, count, available) end
-    if shared != false then r.ticks = shared end
+    if shared != none then r.ticks = shared end
     r.bodies = tick_text(r, size, style)
-    rotation:angle := get(opts, "tick_rotation", 0deg)
+    rotation := spec.tick_rotation ?? 0deg
     longest := 0pt
     for body in r.bodies do
         extent := labels.extent(body, rotation)
@@ -121,29 +159,33 @@ export fn measure(r:Ruler, available:length, font:length, tick_style:any, shared
         end
     end
     thickness := 0pt
-    if get(opts, "labels_visible", true) then
+    if spec.labels_visible ?? true then
         for body in r.bodies do
             extent := labels.extent(body, rotation)
             if along_x then thickness = max(thickness, extent.y) else thickness = max(thickness, extent.x) end
         end
     end
-    tick:length := get(opts, "tick_size", 3pt)
+    tick := spec.tick_size ?? 3pt
     assert(tick >= 0pt, "tick size must be nonnegative")
     r.depth = thickness+tick+10pt
     r.label_offset = r.depth+2pt
-    if get(opts, "label", false) != false then r.depth = r.depth+opts["label"].height+5pt end
-    setting:any := get(opts, "minorticks", false)
+    heading := spec.label
+    if heading != none then r.depth = r.depth+heading.height+5pt end
+    setting:any := spec.minorticks ?? false
     r.minors = []
     if setting == true then
         for piece in r.partition.pieces do
             local := []
-            for tick in r.ticks do
-                t := scales.coordinate(piece.scale, tick)
-                if t >= 0 and t <= 1 then local += [tick] end
+            for tick_val in r.ticks do
+                t := scales.coordinate(piece.scale, tick_val)
+                if t >= 0 and t <= 1 then local += [tick_val] end
             end
             r.minors += scales.minor_ticks(piece.scale, local)
         end
-    elseif setting != false then r.minors = setting end
+    elseif setting != false then
+        explicit:list := setting
+        r.minors = explicit
+    end
 end
 
 fn segment(dst:picture, a:vec2, b:vec2, stroke:pen)
@@ -153,14 +195,16 @@ end
 export fn spine(dst:picture, r:Ruler, start:vec2, ink:pen)
     tangent := (1, 0); normal := (0, 1)
     if not horizontal(r.side) then tangent = (0, 1); normal = (1, 0) end
-    arrow := arrows.arrow_style(r.options)
+    ends := r.spec.arrow ?? "none"
+    arrow_size := r.spec.arrow_size ?? 6pt
+    arrow_head := r.spec.arrow_head
     pieces := r.partition.pieces
     for i in 0:len(pieces)-1 do
         piece := pieces[i]
         low := start+tangent*piece.start; high := start+tangent*piece.stop
         points := [low, high]
         if r.scale.reversed then points = [high, low] end
-        arrows.stroke(dst, points, ink, arrows.visible_ends(arrow.ends, i == 0, i == len(pieces)-1), arrow.size, arrow.head)
+        arrows.stroke(dst, points, ink, arrows.visible_ends(ends, i == 0, i == len(pieces)-1), arrow_size, arrow_head)
     end
     // Center one fixed-size slash on each retained spine endpoint.
     slash := tangent*2pt+normal*4pt
@@ -180,7 +224,7 @@ fn break_endpoint(gaps:list, distance:length) -> bool
 end
 
 export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen, foreground:bool, show_spine:bool, cross_pieces:list)
-    opts := r.options
+    spec := r.spec
     along_x := horizontal(r.side)
     start := origin
     span := (size.x, 0pt)
@@ -193,33 +237,36 @@ export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen,
     end
     across := (0, 1)
     if not along_x then across = (1, 0) end
-    direction:string := get(opts, "tick_direction", "out")
+    direction := spec.tick_direction ?? "out"
     assert(direction == "out" or direction == "in" or direction == "both", "unknown tick direction")
-    tick:length := get(opts, "tick_size", 3pt)
+    tick := spec.tick_size ?? 3pt
     first := 0pt; last := tick
     if direction == "in" then last = -tick end
     if direction == "both" then first = -tick/2; last = tick/2 end
-    stroke:pen := get(opts, "pen", ink)
+    stroke := spec.pen ?? ink
+    show_ticks := spec.ticks_visible ?? true
+    show_labels := spec.labels_visible ?? true
+    rotation := spec.tick_rotation ?? 0deg
     for minor in [false, true] do
         points := r.ticks
         factor := 1.0
-        draw_grid := get(opts, "grid", true)
+        draw_grid := spec.grid ?? true
         grid_pen := grid
         if minor then
             points = r.minors; factor = 0.5
-            draw_grid = get(opts, "minorgrid", false); grid_pen = pen(rgb(0.94, 0.94, 0.94), 0.3pt)
+            draw_grid = spec.minorgrid ?? false; grid_pen = pen(rgb(0.94, 0.94, 0.94), 0.3pt)
         end
         for i in 0:len(points)-1 do
-            distance:any := cuts.position(r.partition.pieces, points[i])
-            if distance != false then
+            distance := cuts.position(r.partition.pieces, points[i])
+            if distance != none then
                 offset := (distance, 0pt)
                 if not along_x then offset = (0pt, distance) end
                 if foreground then
                     at := start+offset
                     has_slash := show_spine and break_endpoint(r.partition.gaps, distance)
-                    if get(opts, "ticks_visible", true) and not has_slash then segment(dst, at+normal*(first*factor), at+normal*(last*factor), stroke) end
-                    if not minor and get(opts, "labels_visible", true) then
-                        labels.place(dst, r.bodies[i], at+normal*(tick+3pt), anchor, get(opts, "tick_rotation", 0deg))
+                    if show_ticks and not has_slash then segment(dst, at+normal*(first*factor), at+normal*(last*factor), stroke) end
+                    if not minor and show_labels then
+                        labels.place(dst, r.bodies[i], at+normal*(tick+3pt), anchor, rotation)
                     end
                 elseif draw_grid then
                     base := origin+offset
@@ -231,9 +278,10 @@ export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen,
         end
     end
     if foreground and show_spine then spine(dst, r, start, stroke) end
-    if foreground and get(opts, "label", false) != false then
-        rotation := 0deg
-        if not along_x then rotation = 90deg end
-        labels.place(dst, opts["label"], start+span/2+normal*r.label_offset, anchor, rotation)
+    heading := spec.label
+    if foreground and heading != none then
+        title_rot := 0deg
+        if not along_x then title_rot = 90deg end
+        labels.place(dst, heading, start+span/2+normal*r.label_offset, anchor, title_rot)
     end
 end

@@ -1,16 +1,20 @@
 // Statistics operate on the original data, before display scales or clipping.
 import math.{min, max, floor, ceil}
-import collections.get
 import assertions.assert
-import "model.huak".{Layer, validate, LAYER_OPTIONS}
+import "model.huak".{Band, Bar, Boxplot, Hist, Rectangles, Segments, RawScatter, validate_layer}
 import "scales.huak".{index, degenerate_pad}
 import "heatmap.huak" as heat
 import "curves.huak" as curves
 
+export struct PreparedGroup
+    layers:list
+    indices:list
+end
+
 export fn sorted(values:list) -> list
     result := []
     for value in values do
-        if value != false then
+        if value != none then
             n:float := value
             result += [n]
         end
@@ -41,12 +45,12 @@ export fn quantile(sorted_values:list, probability:float) -> float
     return sorted_values[lower]*(1-position+lower)+sorted_values[upper]*(position-lower)
 end
 
-export fn histogram(values:list; bins:any = 10, normalization:string = "count", edges:list = []) -> dict
+export fn histogram(values:list; bins:int = 10, normalization:string = "count", edges:list = []) -> dict
     assert(normalization == "count" or normalization == "probability" or normalization == "density", "unknown histogram normalization")
     valid := []
     low := 0.0; high := 1.0
     for value in values do
-        if value != false then
+        if value != none then
             n:float := value
             if len(valid) == 0 then low = n; high = n else low = min(low, n); high = max(high, n) end
             valid += [n]
@@ -54,14 +58,13 @@ export fn histogram(values:list; bins:any = 10, normalization:string = "count", 
     end
     boundaries := copy(edges)
     if len(boundaries) == 0 then
-        count:int := bins
-        assert(count > 0 and count <= 100000, "histogram bin count must be in 1..100000")
+        assert(bins > 0 and bins <= 100000, "histogram bin count must be in 1..100000")
         if low == high then
             pad := degenerate_pad(low)
             low = low-pad; high = high+pad
         end
-        for i in 0:count do
-            fraction := float(i)/count
+        for i in 0:bins do
+            fraction := float(i)/bins
             boundaries += [low*(1-fraction)+high*fraction]
         end
     end
@@ -90,144 +93,133 @@ export fn histogram(values:list; bins:any = 10, normalization:string = "count", 
     return {"edges": boundaries, "values": counts, "included": included}
 end
 
-export fn bar(x:list, y:list, options:dict = {}) -> Layer
-    assert(len(x) == len(y), "x and y lengths differ")
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "bar", x: x, y: y, options: copy(options))
-end
-export fn hist(values:list; bins:int = 10, normalization:string = "count", edges:list = [], options:dict = {}) -> Layer
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "hist", y: values, data: {"bins": bins, "normalization": normalization, "edges": edges}, options: copy(options))
-end
-export fn errorbars(x:list, y:list, errors:list, options:dict = {}) -> Layer
-    assert(len(x) == len(y) and len(x) == len(errors), "errorbar data lengths differ")
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "errorbars", x: x, y: y, data: {"errors": errors}, options: copy(options))
-end
-export fn band(x:list, lower:list, upper:list, options:dict = {}) -> Layer
-    assert(len(x) == len(lower) and len(x) == len(upper), "band data lengths differ")
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "band", x: x, y: lower, data: {"upper": upper}, options: copy(options))
-end
-export fn area(x:list, y:list, baseline:float = 0, options:dict = {}) -> Layer
+export fn area(x:list, y:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:color? = none, clip:bool = true, xaxis:string? = none, yaxis:string? = none, legend_line:bool = true) -> Band
     lower := []
     for value in y do lower += [baseline] end
-    return band(x, lower, y, options)
-end
-// band … where a > b fills only where a is above b. a and b are values on
-// the band's y axis, as long as x; false in either leaves a gap.
-export fn where_above(layer:Layer, high:list, low:list) -> Layer
-    assert(layer.kind == "band", "where applies to band and area")
-    assert(len(high) == len(layer.x) and len(low) == len(layer.x), "where data lengths differ")
-    assert(not dict_contains(layer.data, "where"), "a band takes one where")
-    result := copy(layer)
-    result.data = copy(layer.data)
-    result.data["where"] = [high, low]
-    return result
-end
-// band … where a < b is where b > a.
-export fn where_below(layer:Layer, low:list, high:list) -> Layer
-    return where_above(layer, high, low)
-end
-export fn boxplot(categories:list, samples:list, options:dict = {}) -> Layer
-    assert(len(categories) == len(samples), "boxplot category and sample lengths differ")
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "boxplot", x: categories, y: samples, options: copy(options))
-end
-export fn hline(value:float, options:dict = {}) -> Layer
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "hline", y: [value], options: copy(options))
-end
-export fn vline(value:float, options:dict = {}) -> Layer
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "vline", x: [value], options: copy(options))
-end
-export fn annotate(x:any, y:any, body:text, options:dict = {}) -> Layer
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "annotation", x: [x], y: [y], data: {"body": body}, options: copy(options))
+    return Band(x: x, lower: lower, upper: y, label:, color:, filled:, fill:, clip:, xaxis:, yaxis:, legend_line:)
 end
 
-fn category_axis(item:Layer, options:dict) -> string
+// band … where a > b fills only where a is above b. a and b are values on
+// the band's y axis, as long as x; none in either leaves a gap.
+export fn where_above(layer:Band, high:list, low:list) -> Band
+    assert(len(high) == len(layer.x) and len(low) == len(layer.x), "where data lengths differ")
+    assert(layer.where == none, "a band takes one where")
+    result := copy(layer)
+    result.where = [high, low]
+    return result
+end
+
+// band … where a < b is where b > a.
+export fn where_below(layer:Band, low:list, high:list) -> Band
+    return where_above(layer, high, low)
+end
+
+fn category_axis(orientation:string, xscale:string?, yscale:string?) -> string
     dimension := "x"
-    if get(item.options, "orientation", "vertical") == "horizontal" then dimension = "y" end
-    if get(options, dimension+"scale", "category") != "category" then return "" end
+    scale := xscale
+    if orientation == "horizontal" then dimension = "y"; scale = yscale end
+    if (scale ?? "category") != "category" then return "" end
     return dimension
 end
 
 // Common category order and group/stack bookkeeping are resolved once per axis.
-export fn prepare(layers:list, options:dict, indices:list = []) -> list
+export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> PreparedGroup
     xc := []; yc := []
     for item in layers do
         if item.kind == "bar" or item.kind == "boxplot" then
-            dim := category_axis(item, options)
+            dim := category_axis(item.orientation, xscale, yscale)
             cats := xc
             if dim == "y" then cats = yc end
             if dim != "" then
-                for value in item.x do if value != false and index(cats, value) < 0 then cats += [value] end end
+                xs:list := block
+                    if item.kind == "boxplot" then return item.categories end
+                    return item.x
+                end
+                for value in xs do if value != none and index(cats, value) < 0 then cats += [value] end end
             end
         end
     end
-    result := []; stacks := []; stack_values := []
+    result := []; result_indices := []
+    stacks := []; stack_values := []
     for number in 0:len(layers)-1 do
-        item:Layer := layers[number]
-        opts := copy(item.options)
-        opts["series_index"] = number
-        if len(indices) > 0 then opts["series_index"] = indices[number] end
-        prepared := copy(item); prepared.options = opts
-        if item.kind == "heatmap" then result += [heat.prepare(prepared)]
-        elseif item.kind == "graph" or item.kind == "parametric" then result += [curves.sampled(prepared, get(options, "xscale", "linear"))]
+        item:any := layers[number]
+        validate_layer(item)
+        series_index := number
+        if len(indices) > 0 then series_index = indices[number] end
+        if item.kind == "heatmap" then
+            result += [heat.prepare(item)]
+            result_indices += [series_index]
+        elseif item.kind == "graph" or item.kind == "parametric" then
+            result += [curves.sampled(item, xscale ?? "linear")]
+            result_indices += [series_index]
         elseif item.kind == "hist" then
-            stat := histogram(item.y, bins: item.data["bins"], normalization: item.data["normalization"], edges: item.data["edges"])
+            h:Hist := item
+            stat := histogram(h.values, bins: h.bins, normalization: h.normalization, edges: h.edges)
             x := []; right := []; bottom := []
             for i in 0:len(stat["values"])-1 do x += [stat["edges"][i]]; right += [stat["edges"][i+1]]; bottom += [0.0] end
-            result += [Layer(kind: "rectangles", x: x, y: bottom, data: {"x1": right, "y1": stat["values"]}, options: opts)]
+            result += [Rectangles(x: x, y: bottom, x1: right, y1: stat["values"], label: h.label, color: h.color, filled: h.filled, fill: h.fill, pen: h.pen, clip: h.clip, xaxis: h.xaxis, yaxis: h.yaxis, legend_line: h.legend_line)]
+            result_indices += [series_index]
         elseif item.kind == "bar" or item.kind == "boxplot" then
-            dim := category_axis(item, options)
+            orientation:string := item.orientation
+            assert(orientation == "horizontal" or orientation == "vertical", "unknown orientation")
+            dim := category_axis(orientation, xscale, yscale)
             cats := xc
             if dim == "y" then cats = yc end
-            horizontal := get(opts, "orientation", "vertical") == "horizontal"
-            orientation:string := get(opts, "orientation", "vertical")
-            assert(orientation == "horizontal" or orientation == "vertical", "unknown orientation")
-            width:float := get(opts, "bar_width", 0.8)
+            is_horiz := orientation == "horizontal"
+            width:float := item.bar_width
             assert(width > 0 and (dim == "" or width <= 1), "invalid bar width")
-            group:any := get(opts, "group", false)
-            stack:any := get(opts, "stack", false)
-            assert(group == false or stack == false, "bar group and stack are mutually exclusive")
+            group:string? := none
+            stack:string? := none
+            if item.kind == "bar" then
+                b:Bar := item
+                group = b.group
+                stack = b.stack
+            end
+            assert(group == none or stack == none, "bar group and stack are mutually exclusive")
             groups := 1; rank := 0
-            if group != false then
+            if group != none then
                 groups = 0
                 for j in 0:len(layers)-1 do
-                    other := layers[j]
-                    if other.kind == "bar" and get(other.options, "group", false) == group and get(other.options, "orientation", "vertical") == orientation then
+                    other:any := layers[j]
+                    if other.kind == "bar" and other.group == group and other.orientation == orientation then
                         if j < number then rank = rank+1 end
                         groups = groups+1
                     end
                 end
             end
+            src_x:list := block
+                if item.kind == "boxplot" then return item.categories end
+                return item.x
+            end
+            src_y:list := block
+                if item.kind == "boxplot" then return item.samples end
+                return item.y
+            end
             x := []; y := []; x1 := []; y1 := []
             anchors := []; segment_anchors := []; outlier_anchors := []
             segments_x := []; segments_y := []; ends_x := []; ends_y := []
             outx := []; outy := []
-            for i in 0:len(item.x)-1 do
-                if item.x[i] != false and item.y[i] != false then
+            for i in 0:len(src_x)-1 do
+                if src_x[i] != none and src_y[i] != none then
                     center := 0.0
-                    if dim != "" then center = float(index(cats, item.x[i])) else center = float(item.x[i]) end
+                    if dim != "" then center = float(index(cats, src_x[i])) else center = float(src_x[i]) end
                     anchor := 0
                     if dim != "" then anchor = int(center) end
                     center = center-width/2+width*(rank+0.5)/groups
                     half := width/groups/2
                     if item.kind == "bar" then
-                        value:float := item.y[i]
-                        base:float := get(opts, "baseline", 0.0)
-                        if stack != false then
+                        b:Bar := item
+                        value:float := src_y[i]
+                        base := b.baseline
+                        if stack != none then
                             assert(base == 0, "stacked bars require zero baseline")
                             slot := -1
                             for k in 0:len(stacks)-1 do
                                 key := stacks[k]
-                                if key[0] == orientation and key[1] == stack and key[2] == item.x[i] and key[3] == (value >= 0) then slot = k end
+                                if key[0] == orientation and key[1] == stack and key[2] == src_x[i] and key[3] == (value >= 0) then slot = k end
                             end
                             if slot < 0 then
-                                stacks += [[orientation, stack, item.x[i], value >= 0]]
+                                stacks += [[orientation, stack, src_x[i], value >= 0]]
                                 stack_values += [0.0]; slot = len(stacks)-1
                             end
                             base = stack_values[slot]
@@ -236,7 +228,7 @@ export fn prepare(layers:list, options:dict, indices:list = []) -> list
                         x += [center-half]; x1 += [center+half]; y += [base]; y1 += [base+value]
                         anchors += [anchor]
                     else
-                        values := sorted(item.y[i])
+                        values := sorted(src_y[i])
                         if len(values) > 0 then
                             q1 := quantile(values, 0.25); q2 := quantile(values, 0.5); q3 := quantile(values, 0.75)
                             low := q1; high := q3
@@ -254,27 +246,31 @@ export fn prepare(layers:list, options:dict, indices:list = []) -> list
                     end
                 end
             end
-            data := {"x1": x1, "y1": y1, "categories": cats, "category_dimension": dim, "category_indices": anchors}
-            if horizontal then
-                data["x1"] = y1; data["y1"] = x1
-                result += [Layer(kind: "rectangles", x: y, y: x, data: data, options: opts)]
-            else result += [Layer(kind: "rectangles", x: x, y: y, data: data, options: opts)] end
-            if item.kind == "boxplot" then
-                extra := copy(opts)
-                dict_remove(extra, "label")
-                segments := {"x1": ends_x, "y1": ends_y, "categories": cats, "category_dimension": dim, "category_indices": segment_anchors}
-                outlier_data := copy(data)
-                outlier_data["category_indices"] = outlier_anchors
-                if horizontal then
-                    segments["x1"] = ends_y; segments["y1"] = ends_x
-                    result += [Layer(kind: "segments", x: segments_y, y: segments_x, data: segments, options: extra)]
-                    result += [Layer(kind: "raw_scatter", x: outy, y: outx, data: outlier_data, options: extra)]
-                else
-                    result += [Layer(kind: "segments", x: segments_x, y: segments_y, data: segments, options: extra)]
-                    result += [Layer(kind: "raw_scatter", x: outx, y: outy, data: outlier_data, options: extra)]
-                end
+            if is_horiz then
+                result += [Rectangles(x: y, y: x, x1: y1, y1: x1, categories: cats, category_dimension: dim, category_indices: anchors, label: item.label, color: item.color, filled: item.filled, fill: item.fill, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis, legend_line: item.legend_line)]
+            else
+                result += [Rectangles(x: x, y: y, x1: x1, y1: y1, categories: cats, category_dimension: dim, category_indices: anchors, label: item.label, color: item.color, filled: item.filled, fill: item.fill, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis, legend_line: item.legend_line)]
             end
-        else result += [prepared] end
+            result_indices += [series_index]
+            if item.kind == "boxplot" then
+                bp:Boxplot := item
+                if is_horiz then
+                    result += [Segments(x: segments_y, y: segments_x, x1: ends_y, y1: ends_x, categories: cats, category_dimension: dim, category_indices: segment_anchors, color: bp.color, pen: bp.pen, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
+                    result += [RawScatter(x: outy, y: outx, categories: cats, category_dimension: dim, category_indices: outlier_anchors, color: bp.color, fill: bp.fill, pen: bp.pen, marker: bp.marker, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
+                else
+                    result += [Segments(x: segments_x, y: segments_y, x1: ends_x, y1: ends_y, categories: cats, category_dimension: dim, category_indices: segment_anchors, color: bp.color, pen: bp.pen, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
+                    result += [RawScatter(x: outx, y: outy, categories: cats, category_dimension: dim, category_indices: outlier_anchors, color: bp.color, fill: bp.fill, pen: bp.pen, marker: bp.marker, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
+                end
+                result_indices += [series_index, series_index]
+            end
+        else
+            result += [item]
+            result_indices += [series_index]
+        end
     end
-    return result
+    return PreparedGroup(layers: result, indices: result_indices)
+end
+
+export fn prepare(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> list
+    return expand(layers, xscale, yscale, indices).layers
 end

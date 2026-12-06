@@ -4,7 +4,7 @@ import math.{abs, atan2, ceil, cos, dot, floor, max, min, norm, sin, tan, unit, 
 import geometry.{arclength, bezier, compound, intersection_times, joined, sample_at_fraction, sample_at_length, sample_path, tangent_at, trimmed}
 import object.bounds
 import assertions.assert
-import "options.huak" as opt
+import "model.huak".sort_by
 
 export struct RoutePosition
     point:vec2
@@ -113,14 +113,14 @@ end
 // either end, and never runs under a mark. A coil carries its last loop
 // forward past where it ends, so its period is the largest at which no
 // sample of its last period lands beyond the decorated stretch.
-export fn decorated(curve:path, from:any, to:any; kind:string, amplitude:length, wavelength:length, lead:length) -> path
+export fn decorated(curve:path, from:length?, to:length?; kind:string, amplitude:length, wavelength:length, lead:length) -> path
     assert(amplitude >= 0pt and wavelength > 0pt and lead >= 0pt, "invalid decoration amplitude, wavelength or lead")
     assert(kind == "wave" or kind == "zigzag" or kind == "coil", "unknown edge decoration: " + kind)
     total := arclength(curve)
     first := lead
-    if from != false then first = max(from, lead) end
+    if from != none then first = max(from, lead) end
     end_at := total-lead
-    if to != false then end_at = min(to, total-lead) end
+    if to != none then end_at = min(to, total-lead) end
     room := end_at-first
     assert(room > 0pt, "an edge decoration needs room between its marks")
     periods := max(1, int(ceil(room/wavelength)))
@@ -198,15 +198,15 @@ end
 // closer crossings (< 2*radius apart) into one flat-topped arch. Crossings
 // whose arch would enter `[0, from]` or `[to, total]` are left untouched so
 // end marks remain undisturbed.
-export fn bridged(curve:path, from:any, to:any; under:list, radius:length, side:string = "auto") -> path
+export fn bridged(curve:path, from:length?, to:length?; under:list, radius:length, side:string = "auto") -> path
     validate_bridge(radius, side)
     if len(under) == 0 then return curve end
     total := arclength(curve)
     if total <= 2*radius then return curve end
     safe_start := 0pt
-    if from != false then safe_start = max(0pt, from) end
+    if from != none then safe_start = max(0pt, from) end
     safe_end := total
-    if to != false then safe_end = min(total, to) end
+    if to != none then safe_end = min(total, to) end
     if safe_end-safe_start <= 2*radius then return curve end
     my_box := bounds(curve)
     curve_end := float(len(curve))
@@ -235,7 +235,7 @@ export fn bridged(curve:path, from:any, to:any; under:list, radius:length, side:
         end
     end
     if len(hits) == 0 then return curve end
-    sorted := opt.sort_by(hits)
+    sorted := sort_by(hits)
     spans := []
     for i in 0:len(sorted)-1 do
         a := sorted[i]-radius

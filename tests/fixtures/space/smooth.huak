@@ -14,7 +14,7 @@ kinds := {}
 fans := 0
 for face in view.visible_faces do
     field := face.field
-    assert(field != false, "every visible face has a field")
+    assert(field != none, "every visible face has a field")
     kinds[field.kind] = true
     if field.kind == "fan" then
         fans = fans + 1

@@ -86,12 +86,12 @@ export struct Camera
 end
 
 export fn orthographic(azimuth:angle = 35deg, elevation:angle = 30deg) -> Camera
-    return Camera(azimuth, elevation, 0pt)
+    return Camera(azimuth:, elevation:, focus: 0pt)
 end
 
 export fn perspective(azimuth:angle, elevation:angle, focus:length) -> Camera
     assert(focus > 0pt, "perspective focus must be positive")
-    return Camera(azimuth, elevation, focus)
+    return Camera(azimuth:, elevation:, focus:)
 end
 
 // The direction toward a light that keeps its place on the page whatever the
@@ -143,25 +143,31 @@ end
 // their samples (see `colored`). The samples judge the patches: a change
 // narrower than the step may go unseen. A field needs an orthographic
 // camera, and smooth light or none.
-export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:any = false, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:any = false, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
+export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:vec3? = none, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:function? = none, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
     lines := []
-    result := project_scene(shapes, view.azimuth, view.elevation, view.focus, tolerance, faces, light, spot, isophotes, smooth, field, field_tolerance, field_step)
+    light_arg:any := false
+    if light != none then light_arg = light end
+    field_arg:any := false
+    if field != none then field_arg = field end
+    result := project_scene(shapes, view.azimuth, view.elevation, view.focus, tolerance, faces, light_arg, spot, isophotes, smooth, field_arg, field_tolerance, field_step)
     layers := []
     count:int := result[2]
     for i in 0:count-1 do layers += [Layer()] end
     for row in result[0] do
-        line := Line(row[0], row[1], row[2], row[3] == 0, row[4])
+        line := Line(curve: row[0], source: row[1], kind: row[2], visible: row[3] == 0, other_source: row[4])
         lines += [line]
         if faces then layers[count-1-row[3]].lines += [line] end
     end
     for row in result[1] do
         shades := []
-        for band in row[4] do shades += [Shade(band[0], band[1])] end
-        fields:any := false
+        for band in row[4] do shades += [Shade(region: band[0], diffuse: band[1])] end
+        highlight:path? := none
+        if row[5] != false then highlight = row[5] end
+        fields:SmoothField? := none
         if row[7] != false then fields = smooth_field(row[7]) end
-        layers[count-1-row[3]].faces += [VisibleFace(row[0], row[1], row[2], shades, row[5], row[6], fields)]
+        layers[count-1-row[3]].faces += [VisibleFace(region: row[0], source: row[1], face: row[2], shades:, highlight:, lobes: row[6], field: fields)]
     end
     front := []
     if count > 0 then front = layers[count-1].faces end
-    return Projection(lines, front, layers)
+    return Projection(lines:, visible_faces: front, layers:)
 end

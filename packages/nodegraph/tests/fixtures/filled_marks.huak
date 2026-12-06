@@ -6,12 +6,14 @@ import geometry.region_intersection
 import assertions.assert
 import "../../nodegraph.huak" as nodegraph
 
-solid := nodegraph.edge(
-    nodegraph.absolute((0pt, 0pt)),
-    nodegraph.absolute((80pt, 0pt)),
-    {"marks": [nodegraph.mark("solid")], "stroke": rgb(0.15, 0.47, 0.66), "thickness": 0.8pt},
+solid := nodegraph.Edge(
+    first: nodegraph.absolute((0pt, 0pt)),
+    last: nodegraph.absolute((80pt, 0pt)),
+    marks: [nodegraph.Mark(kind: "solid")],
+    stroke: rgb(0.15, 0.47, 0.66),
+    thickness: 0.8pt,
 )
-pic := nodegraph.diagram([solid], {"margin": 0pt})
+pic := nodegraph.diagram([solid], margin: 0pt)
 ink := region(pic, tolerance: 0.01pt)
 box := bounds(pic)
 mid := (box[0].y+box[1].y)/2

@@ -6,12 +6,12 @@ import transform.{translate, transformed}
 import assertions.assert
 
 // What a mark knows of its line where it sits: the paint the line is drawn
-// with, the line's width there, how long the whole line is (false for a mark
+// with, the line's width there, how long the whole line is (`none` for a mark
 // drawn alone), and at how many of its two ends a mark sits.
 export struct Line
     paint:any
     thickness:length
-    length:any = false
+    length:length? = none
     ends:int = 1
 end
 
@@ -37,7 +37,7 @@ end
 export struct Mark
     pieces:list
     back:length
-    neck:any = false
+    neck:length? = none
     bend:bool = true
 end
 
@@ -50,12 +50,6 @@ end
 export fn along(mark:function, position:float = 0.5) -> Along
     assert(position >= 0 and position <= 1, "a mark's position along a line must be in [0, 1]")
     return Along(mark: mark, position: position)
-end
-
-// A size the caller gave, or the mark's default for this line.
-export fn size_or(given:any, fallback:length) -> length
-    if given == false then return fallback end
-    return given
 end
 
 // The piece with its path transformed.
@@ -76,14 +70,14 @@ end
 fn lined_up(line:Line; parts:list) -> Mark
     pieces := []
     position := 0pt
-    neck:any := false
+    neck:length? := none
     bend := true
     for part in parts do
         draw_part:function := part
         shape:Mark := draw_part(line)
         for piece in shape.pieces do pieces += [moved(piece, translate((-position, 0pt)))] end
-        neck = false
-        if shape.neck != false then neck = position+shape.neck end
+        shape_neck := shape.neck
+        if shape_neck != none then neck = position+shape_neck else neck = none end
         position = position+shape.back
         bend = bend and shape.bend
     end

@@ -148,14 +148,14 @@ end
 
 // What lies under, then `drawn` in order. Unless `translucent`, transparency
 // is flattened onto `paper`.
-fn composed(behind:any, drawn:list, paper:color, translucent:bool; mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
+fn composed(behind:object?, drawn:list, paper:color, translucent:bool; mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     result := block
         if mesh_rasterize != none and mesh_dpi != none then return picture(mesh_rasterize:, mesh_dpi:) end
         if mesh_rasterize != none then return picture(mesh_rasterize:) end
         if mesh_dpi != none then return picture(mesh_dpi:) end
         return picture()
     end
-    if behind != false then append(result, copy(behind)) end
+    if behind != none then append(result, copy(behind)) end
     for item in drawn do append(result, item) end
     if translucent then return result end
     return flatten_transparency(result, paper:)
@@ -172,14 +172,14 @@ end
 // default the result is flattened onto `paper` (see
 // `object.flatten_transparency`) and nothing in it is translucent; with
 // `translucent` the layers stay as they are and `paper` is not used.
-export fn toned(faces:list, inks:list, tones:Tones = Tones(); behind:any = false, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
+export fn toned(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
     return composed(behind, solids(faces, inks, "tones", tones), paper, translucent)
 end
 
 // Colors each face in one color: the average of the tones `toned` gives it,
 // by the area each takes on the page. `behind`, `paper` and `translucent`
 // work as in `toned`.
-export fn flat(faces:list, inks:list, tones:Tones = Tones(); behind:any = false, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
+export fn flat(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
     return composed(behind, solids(faces, inks, "faces", tones), paper, translucent)
 end
 
@@ -188,7 +188,7 @@ end
 // them. Project with a light. `inks`, `behind`, `paper` and `translucent`
 // work as in `toned`. `mesh_rasterize` and `mesh_dpi` configure SVG mesh fills
 // on the returned picture; PDF export always uses native patch shading.
-export fn shaded(faces:list, inks:list; behind:any = false, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
+export fn shaded(faces:list, inks:list; behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     return composed(behind, solids(faces, inks, "light"), paper, translucent, mesh_rasterize:, mesh_dpi:)
 end
 
@@ -207,32 +207,38 @@ end
 // tones an ink, with the highlight over them. `behind`, `paper` and
 // `translucent` work as in `toned`; `mesh_rasterize` and `mesh_dpi` work as
 // in `shaded`.
-export fn colored(faces:list, colors:list, levels:list; light:bool = false, behind:any = false, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
+export fn colored(faces:list, colors:list, levels:list; light:bool = false, behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     drawn := picture()
     alpha := uniform_alpha(colors)
     if alpha >= 0 then
         opaque := []
         for c in colors do opaque += [rgb(c.r, c.g, c.b)] end
         for face in faces do
-            assert(face.field != false and len(face.field.values) > 0, "colored needs a projection with a field")
-            field:SmoothField := face.field
-            if light then
-                piece := picture()
-                append(piece, fill(face.region, gradient.patches(field.points, field.values, opaque, levels, field.tolerance, margin: field.margin)))
-                append(piece, light_over(face))
-                append(drawn, flatten_transparency(piece, paper:))
-            else
-                append(drawn, fill(face.region, gradient.patches(field.points, field.values, opaque, levels, field.tolerance, margin: field.margin)))
+            field:SmoothField? := face.field
+            assert(field != none, "colored needs a projection with a field")
+            if field != none then
+                assert(len(field.values) > 0, "colored needs a projection with a field")
+                if light then
+                    piece := picture()
+                    append(piece, fill(face.region, gradient.patches(field.points, field.values, opaque, levels, field.tolerance, margin: field.margin)))
+                    append(piece, light_over(face))
+                    append(drawn, flatten_transparency(piece, paper:))
+                else
+                    append(drawn, fill(face.region, gradient.patches(field.points, field.values, opaque, levels, field.tolerance, margin: field.margin)))
+                end
             end
         end
         if alpha < 1 and len(drawn.children) > 0 then opacity(drawn, alpha) end
         return composed(behind, [drawn], paper, translucent, mesh_rasterize:, mesh_dpi:)
     end
     for face in faces do
-        assert(face.field != false and len(face.field.values) > 0, "colored needs a projection with a field")
-        field:SmoothField := face.field
-        append(drawn, fill(face.region, gradient.patches(field.points, field.values, colors, levels, field.tolerance, margin: field.margin)))
-        if light then append(drawn, light_over(face)) end
+        field:SmoothField? := face.field
+        assert(field != none, "colored needs a projection with a field")
+        if field != none then
+            assert(len(field.values) > 0, "colored needs a projection with a field")
+            append(drawn, fill(face.region, gradient.patches(field.points, field.values, colors, levels, field.tolerance, margin: field.margin)))
+            if light then append(drawn, light_over(face)) end
+        end
     end
     return composed(behind, [drawn], paper, translucent, mesh_rasterize:, mesh_dpi:)
 end

@@ -99,12 +99,11 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                     return items.toOwnedSlice(arena);
                 };
             };
-            const positional = positionalArguments(query, context);
             if (query.callTarget(context)) |target| {
                 if (target.native) |native| {
                     if (native == .function) try appendBuiltinNamed(arena, &items, builtins.signature(native.function), call.argument_names);
                 } else if (recordAt(target)) |record| {
-                    for (record.statement.value.structure.fields, 0..) |field, index| if (index >= positional and !argumentSupplied(call.argument_names, field.name))
+                    for (record.statement.value.structure.fields) |field| if (!argumentSupplied(call.argument_names, field.name))
                         try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }), .insertText = try arena.print("{s}: ", .{field.name}) });
                 } else for (target.unit.script.statements) |statement| if ((statement.value == .function or statement.value == .expand_block) and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
                     const params = if (statement.value == .function) statement.value.function.params else statement.value.expand_block.params;
@@ -165,21 +164,6 @@ pub fn memberRequest(input: []const u8, offset: usize) bool {
     while (index != 0 and (std.ascii.isAlphanumeric(input[index - 1]) or input[index - 1] == '_')) index -= 1;
     while (index != 0 and (input[index - 1] == ' ' or input[index - 1] == '\t')) index -= 1;
     return index != 0 and input[index - 1] == '.';
-}
-
-fn positionalArguments(query: Query, expression: *const ast.Expr) usize {
-    const call = expression.value.call;
-    var skip: usize = 0;
-    if (call.dot and call.args.len != 0) {
-        const object = ungroup(call.args[0]);
-        if (query.namespaceReceiver(object) != null or query.defaultNamespaceReceiver(object) != null) skip = 1;
-    }
-    var count: usize = 0;
-    for (skip..call.args.len) |index| {
-        if (call.argument_names.len != 0 and call.argument_names[index] != null) break;
-        count += 1;
-    }
-    return count;
 }
 
 fn argumentSupplied(names: []const ?[]const u8, name: []const u8) bool {

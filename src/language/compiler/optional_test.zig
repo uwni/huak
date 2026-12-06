@@ -253,7 +253,7 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
         .{ .source = "x: int? := 1; y: int := x\n", .expected = "expected int, found int?" },
         .{ .source = "x: length? := 1pt; y := x + 1pt\n", .expected = "does not accept length? and length" },
         .{ .source = "struct S; a: int; end\ns: S? := none; y := s.a\n", .expected = "S? has no member 'a'" },
-        .{ .source = "struct S; a: int?; end\ns := S()\n", .expected = "missing argument 'a'" },
+        .{ .source = "struct S; a: int?; end\ns := S()\n", .expected = "missing required named argument 'a'" },
         .{ .source = "fn f(x: int?) -> int; return x ?? 0; end\ny := f()\n", .expected = "expects" },
         .{ .source = "x := 5 ?? 1\n", .expected = "expects an optional left operand" },
         .{ .source = "x: int? := none; y := x ?? \"bad\"\n", .expected = "cannot combine int? and string" },

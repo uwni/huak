@@ -3,21 +3,25 @@ import geometry.{circle, compound}
 import object.draw
 import color.rgb
 import assertions.assert
-import "nodegraph/model.huak".{GridCoordinate, AbsoluteCoordinate, NamedCoordinate, RelativeCoordinate, BetweenCoordinate, AutomaticCoordinate, PortCoordinate, PartCoordinate, NodeDescription, EnclosureDescription, EdgeDescription, MarkDescription, grid, absolute, named, relative, polar, between, automatic, shift, node, enclose, edge, connect, hide, mark, port, part}
+import "nodegraph/model.huak".*
 import "nodegraph/marks.huak".arrows
-import "nodegraph/shapes.huak".{shape_outline, ellipse_shape, stretched_glyph}
-import "nodegraph/options.huak" as opt
+import "nodegraph/shapes.huak".{Rect, Circle, Pill, Ellipse, Diamond, Parallelogram, Trapezium, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, Brace, Bracket, Paren, shape_outline, ellipse_shape, stretched_glyph}
 import "nodegraph/layout.huak" as layout
 import "nodegraph/edges.huak" as edges
 import "nodegraph/render.huak" as render
 
-// A drawing block target. Commands append deferred descriptions; finish()
+// A drawing block target. Commands insert deferred entities; finish()
 // resolves layout once and leaves the resulting picture and geometry on the
-// scene. This is the Huak-native entry point; list-based composition remains
-// available through diagram(items).
+// scene. List-based composition remains available through diagram(items).
 export struct Scene
+    spacing:vec2 = (24pt, 24pt)
+    cell_size:vec2 = (0pt, 0pt)
+    axes:list = [(1, 0), (0, -1)]
+    margin:length = 0pt
+    node_defocus:float = 0.2
+    debug:bool = false
+    debug_level:int = 0
     items:list = []
-    options:dict = {}
     picture:picture = picture(640, 480)
     geometry:layout.Geometry = layout.Geometry(objects: [], by_name: {})
     finished:bool = false
@@ -25,7 +29,7 @@ export struct Scene
     kind:string = "scene"
 end
 
-// Handles returned by scene commands. The name is an internal identity; users
+// Handles returned by scene insertion. The name is an internal identity; users
 // bind handles to ordinary Huak variables and never spell names.
 export struct NodeHandle
     name:string
@@ -37,28 +41,29 @@ export struct EdgeHandle
     kind:string = "edge_handle"
 end
 
-export fn bus_options(rule:length, font_size:length, color:color, label:text) -> dict
-    // Fletcher's circuit bus: 2.2 rule stroke, 50% mark scale, 0.5em label gap.
+// Fletcher's circuit bus: 2.2 rule stroke, 50% mark scale, 0.5em label gap.
+export fn bus_edge(first:any, last:any, rule:length, font_size:length, color:color, label:text; name:string = "", via:list = [], corner:string = "none", bend:angle = 0deg, shift:length = 0pt, layer:float = 0) -> Edge
     bus_stroke := 2.2*rule
     mark_scale := 0.5
     solid_mark_size := 10
-    return {
-        "thickness": bus_stroke,
-        "marks": arrows("-/-|>"),
-        "mark_size": solid_mark_size*bus_stroke*mark_scale,
-        "stroke": color,
-        "label": label,
-        "label_side": "left",
-        "label_sep": 0.5*font_size,
-        "label_pos": 0.5,
-    }
-end
-
-DIAGRAM_OPTIONS := ["spacing", "cell_size", "axes", "margin", "node_options", "edge_options", "node_defocus", "debug", "debug_level"]
-
-export fn scene(options:dict = {}) -> Scene
-    opt.validate(options, DIAGRAM_OPTIONS)
-    return Scene(options: options)
+    return Edge(
+        first:,
+        last:,
+        name:,
+        via:,
+        corner:,
+        bend:,
+        shift:,
+        layer:,
+        thickness: bus_stroke,
+        marks: arrows("-/-|>"),
+        mark_size: solid_mark_size*bus_stroke*mark_scale,
+        stroke: color,
+        label: label,
+        label_side: "left",
+        label_sep: 0.5*font_size,
+        label_pos: 0.5,
+    )
 end
 
 fn debug_grid(dst:object, resolved:layout.Geometry)
@@ -86,28 +91,44 @@ fn debug_grid(dst:object, resolved:layout.Geometry)
     object.append(dst, draw(path((x0, y1), (x1, y1)), ink, basis))
 end
 
-fn configured(items:list, options:dict) -> list
+fn prepared_items(items:list, node_defocus:float) -> list
     result := []
     names := {}
     for i in 0:len(items)-1 do
         item:any := items[i]
         kind:string := item.kind
         assert(kind == "node" or kind == "edge" or kind == "enclose", "unknown diagram item")
-        fallback:dict := opt.get(options, "node_options", {})
-        if kind == "edge" then fallback = opt.get(options, "edge_options", {})
-        else fallback = opt.setting(fallback, "defocus", opt.get(options, "node_defocus", 0.2)) end
-        settings := opt.defaults(item.options, fallback)
-        name:string := item.name
-        if kind == "edge" then name = opt.get(settings, "name", name) end
-        if name != "" then
-            assert(not dict_contains(names, name), "duplicate diagram object name: " + name)
-            names[name] = true
-        else assert(kind == "edge", "nodes must have a nonempty name") end
-        if kind == "node" then result += [node(name, item.position, item.body, settings)]
-        elseif kind == "enclose" then result += [enclose(name, item.members, item.body, settings)]
+        if kind == "node" then
+            n:Node := copy(item)
+            assert(n.name != "", "nodes must have a nonempty name")
+            assert(not dict_contains(names, n.name), "duplicate diagram object name: " + n.name)
+            names[n.name] = true
+            ports := n.ports
+            if ports != none then validate_ports(ports) end
+            n.position = endpoint(n.position)
+            if n.defocus == none then n.defocus = node_defocus end
+            result += [n]
+        elseif kind == "enclose" then
+            enc:Enclosure := copy(item)
+            assert(enc.name != "", "nodes must have a nonempty name")
+            assert(not dict_contains(names, enc.name), "duplicate diagram object name: " + enc.name)
+            names[enc.name] = true
+            assert(len(enc.members) > 0, "enclose needs at least one node")
+            ports := enc.ports
+            if ports != none then validate_ports(ports) end
+            member_names := []
+            for m in enc.members do member_names += [member_name(m)] end
+            enc.members = member_names
+            if enc.defocus == none then enc.defocus = node_defocus end
+            result += [enc]
         else
-            first:any := item.first
-            last:any := item.last
+            e:Edge := copy(item)
+            if e.name != "" then
+                assert(not dict_contains(names, e.name), "duplicate diagram object name: " + e.name)
+                names[e.name] = true
+            end
+            first:any := endpoint(e.first)
+            last:any := endpoint(e.last)
             if first.kind == "auto" then
                 found := false
                 for j in i-1:-1:0 do
@@ -122,7 +143,12 @@ fn configured(items:list, options:dict) -> list
                 end
                 assert(found, "automatic edge end has no following node")
             end
-            result += [edge(first, last, settings)]
+            resolved_via := []
+            for v in e.via do resolved_via += [endpoint(v)] end
+            e.first = first
+            e.last = last
+            e.via = resolved_via
+            result += [e]
         end
     end
     return result
@@ -130,10 +156,9 @@ end
 
 // Returns resolved geometry, useful for composing diagrams with other drawings.
 // Node positions and all text frames are retained; no text is outlined.
-export fn geometry(items:list, options:dict = {}) -> layout.Geometry
-    opt.validate(options, DIAGRAM_OPTIONS)
-    descriptions := configured(items, options)
-    prepared := layout.nodes(descriptions, options)
+export fn geometry(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)], node_defocus:float = 0.2) -> layout.Geometry
+    descriptions := prepared_items(items, node_defocus)
+    prepared := layout.nodes(descriptions, spacing:, cell_size:, axes:)
     connectors := edges.resolve(descriptions, prepared)
     result := prepared.geometry
     result.objects = descriptions
@@ -165,71 +190,56 @@ export fn route(objects:any, name:string) -> path
     return item.curve
 end
 
-export fn diagram(items:list, options:dict = {}) -> picture
-    return render_geometry(geometry(items, options), options)
+export fn diagram(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)], margin:length = 0pt, node_defocus:float = 0.2, debug:bool = false, debug_level:int = 0) -> picture
+    return render_geometry(geometry(items, spacing:, cell_size:, axes:, node_defocus:), margin:, debug:, debug_level:)
 end
 
-fn render_geometry(objects:layout.Geometry, options:dict) -> picture
+fn render_geometry(objects:layout.Geometry; margin:length = 0pt, debug:bool = false, debug_level:int = 0) -> picture
     extras := []
-    level:int := opt.get(options, "debug_level", 0)
-    if opt.get(options, "debug", false) or level >= 1 then
-        debug := picture()
-        debug_grid(debug, objects)
-        if opt.get(options, "debug", false) or level >= 2 then
+    if debug or debug_level >= 1 then
+        overlay := picture()
+        debug_grid(overlay, objects)
+        if debug or debug_level >= 2 then
             for item in objects.objects do
                 if item.kind != "edge" then
                     center:vec2 := item.center
-                    object.append(debug, draw(circle(center, 2pt), pen(rgb(0.85, 0.2, 0.2), 0.5pt)))
+                    object.append(overlay, draw(circle(center, 2pt), pen(rgb(0.85, 0.2, 0.2), 0.5pt)))
                 end
             end
         end
-        extras += [render.PaintedObject(content: debug, clearance: compound([]), layer: 1000000, off_canvas: true)]
+        extras += [render.PaintedObject(content: overlay, clearance: compound([]), layer: 1000000, off_canvas: true)]
     end
-    return render.render_items(objects.objects, extras, opt.get(options, "margin", 0pt))
+    return render.render_items(objects.objects, extras, margin)
 end
 
-// Scene commands return handles so node identity is an ordinary Huak variable,
-// not a string label.
+// Scene insertion returns handles so node/edge identity is an ordinary Huak
+// variable, not a string label.
 fn fresh(target:Scene, prefix:string) -> string
     name := prefix+str(target.next)
     target.next = target.next + 1
     return name
 end
 
-export fn place(target:Scene, body:text, position:any, options:dict = {}) -> NodeHandle
-    name := fresh(target, "n")
-    target.items += [node(name, position, body, options)]
-    return NodeHandle(name: name)
-end
-
-// Each end is a node handle or a coordinate, such as part(node, label).
-fn endpoint(value:any) -> any
-    if value.kind == "node_handle" then return named(value.name) end
-    return value
-end
-
-export fn link(target:Scene, first:any, last:any, options:dict = {}) -> EdgeHandle
-    name := fresh(target, "e")
-    target.items += [edge(endpoint(first), endpoint(last), opt.setting(options, "name", name))]
-    return EdgeHandle(name: name)
-end
-
-export fn wire(target:Scene, first:any, last:any, options:dict = {}) -> EdgeHandle
-    name := fresh(target, "e")
-    target.items += [edge(first, last, opt.setting(options, "name", name))]
-    return EdgeHandle(name: name)
-end
-
-export fn group(target:Scene, members:list, body:text, options:dict = {}) -> NodeHandle
-    names := []
-    for i in 0:len(members)-1 do
-        member:any := members[i]
-        assert(member.kind == "node_handle", "group members must be node handles")
-        names += [member.name]
+export fn insert(target:Scene, item:any) -> any
+    kind:string := item.kind
+    if kind == "node" then
+        n:Node := copy(item)
+        if n.name == "" then n.name = fresh(target, "n") end
+        target.items += [n]
+        return NodeHandle(name: n.name)
+    elseif kind == "enclose" then
+        enc:Enclosure := copy(item)
+        if enc.name == "" then enc.name = fresh(target, "g") end
+        target.items += [enc]
+        return NodeHandle(name: enc.name)
+    elseif kind == "edge" then
+        e:Edge := copy(item)
+        if e.name == "" then e.name = fresh(target, "e") end
+        target.items += [e]
+        return EdgeHandle(name: e.name)
     end
-    name := fresh(target, "g")
-    target.items += [enclose(name, names, body, options)]
-    return NodeHandle(name: name)
+    panic("scene requires a Node, Enclosure, or Edge")
+    return NodeHandle(name: "")
 end
 
 export fn anchor_node(target:Scene, node:NodeHandle, side:string = "center") -> vec2
@@ -247,34 +257,28 @@ end
 // Resolve and render exactly once; usable inside a block or directly.
 export fn finish(target:Scene) -> picture
     if target.finished then return target.picture end
-    target.geometry = geometry(target.items, target.options)
-    target.picture = render_geometry(target.geometry, target.options)
+    target.geometry = geometry(target.items, spacing: target.spacing, cell_size: target.cell_size, axes: target.axes, node_defocus: target.node_defocus)
+    target.picture = render_geometry(target.geometry, margin: target.margin, debug: target.debug, debug_level: target.debug_level)
     target.finished = true
     return target.picture
 end
 
+precedence insertion
+    below attributes
+end
 
 export expand_block drawing(target:Scene)
-    place := place.with(target)
-    link := link.with(target)
-    wire := wire.with(target)
-    group := group.with(target)
-    // The trailing options are optional; omitting them uses the defaults.
-    mixfix(place) place _ at _ with _ in unary
-    mixfix(link) link _ to _ with _ in unary
-    mixfix(wire) wire _ to _ in unary
-    mixfix(group) group _ containing _ with _ in unary
+    import "nodegraph/model.huak".*
+    add := insert.with(target)
+    mixfix(add) + _ in insertion
     ...
     return finish(target)
 end
 
-mixfix(node) node named _ at _ containing _ in unary
-mixfix(connect) connect from _ to _ in unary
-mixfix(edge) edge from _ to _ with _ in unary
-mixfix(enclose) enclose named _ around _ containing _ in unary
 mixfix(diagram) diagram of _ in unary
-export GridCoordinate, AbsoluteCoordinate, NamedCoordinate, RelativeCoordinate, BetweenCoordinate, AutomaticCoordinate, PartCoordinate
-export NodeDescription, EnclosureDescription, EdgeDescription, MarkDescription
+export attributes
+export GridCoordinate, AbsoluteCoordinate, NamedCoordinate, RelativeCoordinate, BetweenCoordinate, AutomaticCoordinate, PortCoordinate, PartCoordinate
+export Ports, Node, Enclosure, Edge, Mark
+export Rect, Circle, Pill, Ellipse, Diamond, Parallelogram, Trapezium, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, Brace, Bracket, Paren
 export grid, absolute, named, relative, polar, between, automatic, shift, port, part
-export node, enclose, edge, connect, hide, mark, arrows
-export shape_outline, ellipse_shape, stretched_glyph
+export hide, called, shaped, labeled, marked, bent, routed_via, arrows, shape_outline, ellipse_shape, stretched_glyph

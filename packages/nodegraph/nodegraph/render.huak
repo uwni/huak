@@ -8,7 +8,6 @@ import color.rgb
 import pen.stroke_outline
 import assertions.assert
 import paint.cut
-import "options.huak" as opt
 import "shapes.huak" as shapes
 import "curves.huak" as curves
 import "marks.huak" as marks
@@ -27,13 +26,6 @@ export struct PaintedObject
     strands:list = []
 end
 
-// Floating keeps an item out of the grid. A hidden floating item takes no
-// room at all, but a visible one is still drawn, so it must stay on the
-// canvas rather than be cut off at its edge.
-fn stays_off_canvas(options:dict) -> bool
-    return opt.get(options, "floating", false) and opt.get(options, "hidden", false)
-end
-
 struct LabelPlacement
     point:vec2
     angle:angle
@@ -48,23 +40,24 @@ fn invisible(source:object) -> picture
 end
 
 export fn node_object(item:layout.ResolvedNode) -> PaintedObject
-    options:dict := item.options
+    node:any := item.source
     result := picture()
     center:vec2 := item.center
     outline:path := item.outline
-    ink:color := opt.get(options, "stroke", rgb(0, 0, 0))
-    width:length := opt.get(options, "thickness", 0pt)
+    ink:color := node.stroke
+    width:length := node.thickness
     assert(width >= 0pt, "node thickness must be nonnegative")
-    if not opt.get(options, "hidden", false) then
-        kind:string := opt.get(options, "shape", "rect")
+    if not node.hidden then
+        kind:string := shapes.shape_kind(node.shape)
         if kind == "brace" or kind == "bracket" or kind == "paren" then
-            shape_options:dict := opt.get(options, "shape_options", {})
-            side:string := opt.get(shape_options, "dir", "bottom")
-            sep:length := opt.get(shape_options, "sep", 0pt)
+            side:string := node.shape.dir
+            sep:length := node.shape.sep
             assert(sep >= 0pt, "node graph separator must be nonnegative")
             extent:length := item.size.x
             if side == "left" or side == "right" then extent = item.size.y end
-            glyph := shapes.stretched_glyph(kind, extent, side, opt.get(options, "fill", false), opt.get(shape_options, "style", false))
+            fill_opt:color? := node.fill
+            style_opt:typ.module? := node.shape.style
+            glyph := shapes.stretched_glyph(kind, extent, side, fill_opt, style_opt)
             glyph_center:vec2 := center
             if side == "bottom" then glyph_center = (center.x, center.y-item.size.y/2-sep-glyph.height/2) end
             if side == "top" then glyph_center = (center.x, center.y+item.size.y/2+sep+glyph.height/2) end
@@ -72,8 +65,9 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
             if side == "right" then glyph_center = (center.x+item.size.x/2+sep+glyph.width/2, center.y) end
             shapes.text_center(result, glyph, glyph_center)
         elseif kind != "none" then
-            object.append(result, fill(outline, opt.get(options, "fill", rgb(0, 0, 0, 0))))
-            extrude:list := opt.get(options, "extrude", [0pt])
+            fill_opt:color? := node.fill
+            object.append(result, fill(outline, fill_opt ?? rgb(0, 0, 0, 0)))
+            extrude:list := node.extrude
             if width > 0pt then
                 for i in 0:len(extrude)-1 do
                     stroke_path := outline
@@ -82,66 +76,69 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
                 end
                 if kind == "cylinder" then
                     size:vec2 := item.size
-                    shape_options:dict := opt.get(options, "shape_options", {})
-                    rim := shapes.cylinder_rim(size, shape_options)
+                    cyl:shapes.Cylinder := node.shape
+                    rim := shapes.cylinder_rim(size, cyl)
                     top := shapes.ellipse_shape((0pt, size.y/2-rim), (size.x, 2*rim))
-                    top = transformed(top, compose(rotate(opt.get(options, "rotate", 0deg)), translate(center)))
+                    top = transformed(top, compose(rotate(node.rotate), translate(center)))
                     object.append(result, draw(top, pen(ink, width)))
-                    rings:list := opt.get(shape_options, "rings", [])
-                    for i in 0:len(rings)-1 do
-                        ring_offset:length := rings[i]
+                    for i in 0:len(cyl.rings)-1 do
+                        ring_offset:length := cyl.rings[i]
                         ring := shapes.ellipse_shape((0pt, ring_offset), (size.x, 2*rim))
-                        ring = transformed(ring, compose(rotate(opt.get(options, "rotate", 0deg)), translate(center)))
+                        ring = transformed(ring, compose(rotate(node.rotate), translate(center)))
                         object.append(result, draw(ring, pen(ink, width)))
                     end
                 end
             end
         end
-        shapes.text_center(result, item.body, item.body_center, opt.get(options, "rotate", 0deg))
+        shapes.text_center(result, item.body, item.body_center, node.rotate)
     else
         visible := copy(item)
-        visible.options = opt.setting(options, "hidden", false)
+        shown := copy(node)
+        shown.hidden = false
+        visible.source = shown
         painted := node_object(visible)
         result = invisible(painted.content)
     end
-    return PaintedObject(content: result, clearance: compound([]), layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options))
+    return PaintedObject(content: result, clearance: compound([]), layer: node.layer, off_canvas: node.floating and node.hidden)
 end
 
-fn label_position(curve:path, body:text, options:dict) -> LabelPlacement
-    position := curves.position(curve, opt.get(options, "label_pos", 0.5))
-    if opt.has(options, "label_distance") then
-        sample := sample_at_length(curve, opt.get(options, "label_distance", 0pt))
+fn label_position(curve:path, body:text, edge:model.Edge) -> LabelPlacement
+    position := curves.position(curve, edge.label_pos)
+    label_distance := edge.label_distance
+    if label_distance != none then
+        sample := sample_at_length(curve, label_distance)
         sample_tangent:vec2 := sample[2]
         assert(norm(sample_tangent) > 0, "route position has zero tangent")
         position = curves.RoutePosition(point: sample[1], tangent: sample_tangent)
     end
-    if opt.has(options, "label_segment") then
-        time := opt.get(options, "label_segment", 0)+opt.get(options, "label_pos", 0.5)
+    label_segment := edge.label_segment
+    if label_segment != none then
+        time := label_segment+edge.label_pos
         assert(time >= 0 and time <= len(curve), "label segment position lies outside edge")
         position = curves.RoutePosition(point: point_at(curve, time), tangent: unit(tangent_at(curve, time)))
     end
     point:vec2 := position.point
     tangent:vec2 := position.tangent
     normal := (-tangent.y, tangent.x)
-    angle:angle := opt.get(options, "label_angle", 0deg)
-    if opt.get(options, "label_tangent", false) then angle = angle+atan2(tangent.y, tangent.x) end
-    side:string := opt.get(options, "label_side", "left")
+    angle:angle := edge.label_angle
+    if edge.label_tangent then angle = angle+atan2(tangent.y, tangent.x) end
+    side:string := edge.label_side
     assert(side == "left" or side == "right" or side == "center", "label_side must be left, right or center")
     extent := abs(dot(normal, (cos(angle), sin(angle))))*body.width/2+abs(dot(normal, (-sin(angle), cos(angle))))*body.height/2
-    separation:length := opt.get(options, "label_sep", 4pt)
+    separation:length := edge.label_sep
     if side == "left" then point = point+normal*(extent+separation) end
     if side == "right" then point = point-normal*(extent+separation) end
-    if opt.has(options, "label_anchor") then
-        anchor:string := opt.get(options, "label_anchor", "center")
-        dir := shapes.compass_direction(anchor, "label")
+    label_anchor := edge.label_anchor
+    if label_anchor != none then
+        dir := shapes.compass_direction(label_anchor, "label")
         offset := (dir.x*body.width/2, dir.y*body.height/2)
         point = position.point
         if side == "left" then point = point+normal*separation end
         if side == "right" then point = point-normal*separation end
         point = point-apply(rotate(angle), offset)
     end
-    point = point+opt.get(options, "label_offset", (0pt, 0pt))
-    padding:length := opt.get(options, "label_padding", 2pt)
+    point = point+edge.label_offset
+    padding:length := edge.label_padding
     assert(padding >= 0pt, "label padding must be nonnegative")
     mask := rectangle((-body.width/2-padding, -body.height/2-padding), body.width+2*padding, body.height+2*padding)
     mask = transformed(mask, compose(rotate(angle), translate(point)))
@@ -151,14 +148,14 @@ end
 // Combines an optional shaft decoration with optional bridge hops over lower
 // edges, preserving both end-mark keep-out zones, and records each reshaped
 // strand for downstream bridging and crossing clearance.
-fn reshape_strand(plain:path, from:any, to:any; kind:string, amplitude:length, wavelength:length, lead:length, bridge:bool, under:list, radius:length, side:string, recorded:list) -> path
+fn reshape_strand(plain:path, from:length?, to:length?; kind:string, amplitude:length, wavelength:length, lead:length, bridge:bool, under:list, radius:length, side:string, recorded:list) -> path
     result := plain
     if kind != "none" then
         total_before := arclength(result)
-        tail_keep:any := false
-        if to != false then tail_keep = total_before-to end
+        tail_keep:length? := none
+        if to != none then tail_keep = total_before-to end
         result = curves.decorated(result, from, to, kind:, amplitude:, wavelength:, lead:)
-        if tail_keep != false then to = arclength(result)-tail_keep end
+        if tail_keep != none then to = arclength(result)-tail_keep end
     end
     if bridge and len(under) > 0 then
         result = curves.bridged(result, from, to, under:, radius:, side:)
@@ -172,68 +169,71 @@ end
 // path. A label leaves the edge whole unless `label_cut` asks it to clear
 // its box from the edge and from what lies beneath.
 export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:bool = false) -> PaintedObject
-    options:dict := item.options
+    edge:model.Edge := item.source
     clearance := compound([])
     curve:path := item.curve
-    ink:color := opt.get(options, "stroke", rgb(0, 0, 0))
-    width:length := opt.get(options, "thickness", 0.6pt)
+    ink:color := edge.stroke
+    width:length := edge.thickness
     assert(width > 0pt, "edge thickness must be positive")
-    bridge:bool := opt.get(options, "bridge", false)
-    bridge_radius:length := opt.get(options, "bridge_radius", 5*width)
-    bridge_side:string := opt.get(options, "bridge_side", "auto")
+    bridge:bool := edge.bridge
+    bridge_radius:length := edge.bridge_radius ?? (5*width)
+    bridge_side:string := edge.bridge_side
     curves.validate_bridge(bridge_radius, bridge_side)
-    if opt.get(options, "hidden", false) then
+    if edge.hidden then
         visible := copy(item)
-        visible.options = opt.setting(options, "hidden", false)
+        shown := copy(edge)
+        shown.hidden = false
+        visible.source = shown
         painted := edge_object(visible)
-        return PaintedObject(content: invisible(painted.content), clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options))
+        return PaintedObject(content: invisible(painted.content), clearance: clearance, layer: edge.layer, off_canvas: edge.floating and edge.hidden)
     end
-    descriptions:list := opt.get(options, "marks", [model.mark("head")])
-    if opt.has(options, "head") or opt.has(options, "tail") then
-        descriptions = [model.mark(opt.get(options, "tail", "none"), 0, true), model.mark(opt.get(options, "head", "head"))]
+    descriptions:list := edge.marks ?? [model.Mark(kind: "head")]
+    if edge.head != none or edge.tail != none then
+        descriptions = [model.Mark(kind: edge.tail ?? "none", position: 0, reverse: true), model.Mark(kind: edge.head ?? "head")]
     end
-    ends := marks.ends(descriptions, ink, width, opt.get(options, "mark_size", 7*width))
-    strands:list := opt.get(options, "extrude", [0pt])
-    dash:list := opt.get(options, "dash", [])
-    phase:length := opt.get(options, "phase", 0pt)
+    ends := marks.ends(descriptions, ink, width, edge.mark_size ?? (7*width))
+    strands:list := edge.extrude
+    dash:list := edge.dash
+    phase:length := edge.phase
     // A decoration reshapes the shaft between the end marks; the marks stand
     // on the route itself. Its size and the straight lead it leaves at either
     // end follow tikz-cd's squiggly arrows, in line widths: amplitude 1.9,
     // period 9.25, lead 6.
-    kind:string := opt.get(options, "decoration", "none")
-    amplitude:length := opt.get(options, "amplitude", 1.9*width)
-    wavelength:length := opt.get(options, "wavelength", 9.25*width)
+    kind:string := edge.decoration
+    amplitude:length := edge.amplitude ?? (1.9*width)
+    wavelength:length := edge.wavelength ?? (9.25*width)
     lead:length := 6*width
     has_bridge := bridge and len(under) > 0
     reshaped := []
-    decoration:any := false
+    decoration:function? := none
     if kind != "none" or has_bridge then
         decoration = reshape_strand.with(kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side, recorded: reshaped)
     end
     content:object := tips.line(curve, pen(ink, width, cap: "butt", join: "round", miter_limit: 4, dash:, dash_phase: phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
     below := []
     decorations := picture()
-    if opt.has(options, "label") then
-        body:text := opt.get(options, "label", false)
-        placement := label_position(curve, body, options)
-        if opt.has(options, "label_fill") then object.append(decorations, fill(placement.mask, opt.get(options, "label_fill", rgb(0, 0, 0, 0)))) end
+    body := edge.label
+    if body != none then
+        placement := label_position(curve, body, edge)
+        label_fill := edge.label_fill
+        if label_fill != none then object.append(decorations, fill(placement.mask, label_fill)) end
         shapes.text_center(decorations, body, placement.point, placement.angle)
-        if opt.get(options, "label_cut", false) then
+        if edge.label_cut then
             content = cut(content, placement.mask)
             below += placement.mask
         end
     end
-    crossing:bool := opt.get(options, "crossing", false)
+    crossing:bool := edge.crossing
     rendered_strands := []
     plain_strands := []
-    if (collect_strands and decoration == false) or (crossing and not has_bridge) then
+    if (collect_strands and decoration == none) or (crossing and not has_bridge) then
         for offset in strands do plain_strands += [tips.strand(curve, offset)] end
     end
     if collect_strands then
-        if decoration != false then rendered_strands = reshaped else rendered_strands = plain_strands end
+        if decoration != none then rendered_strands = reshaped else rendered_strands = plain_strands end
     end
     if crossing then
-        gap:length := opt.get(options, "crossing_width", 5*width)
+        gap:length := edge.crossing_width ?? (5*width)
         assert(gap > 0pt, "crossing_width must be positive")
         clearance_curves := plain_strands
         if has_bridge then clearance_curves = reshaped end
@@ -245,7 +245,7 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     append(result, content)
     append(result, decorations)
     if len(below) > 0 then clearance = compound(below) end
-    return PaintedObject(content: result, clearance: clearance, layer: opt.get(options, "layer", 0), off_canvas: stays_off_canvas(options), strands: rendered_strands)
+    return PaintedObject(content: result, clearance: clearance, layer: edge.layer, off_canvas: edge.floating and edge.hidden, strands: rendered_strands)
 end
 
 fn object_layer(item:any) -> float
@@ -253,7 +253,7 @@ fn object_layer(item:any) -> float
 end
 
 fn item_layer(item:any) -> float
-    return opt.get(item.options, "layer", 0)
+    return item.source.layer
 end
 
 // Paints resolved nodes and edges in layer order so any edge with `bridge`
@@ -261,13 +261,16 @@ end
 export fn render_items(items:list, extras:list = [], margin:length = 0pt) -> picture
     has_bridge := false
     for item in items do
-        if item.kind == "edge" and not opt.get(item.options, "hidden", false) and opt.get(item.options, "bridge", false) then
-            has_bridge = true
+        if item.kind == "edge" then
+            e:model.Edge := item.source
+            if not e.hidden and e.bridge then
+                has_bridge = true
+            end
         end
     end
     pictures := []
     if has_bridge then
-        ordered := opt.sort_by(items, item_layer)
+        ordered := model.sort_by(items, item_layer)
         under := []
         for item in ordered do
             if item.kind == "edge" then
@@ -290,7 +293,7 @@ end
 
 export fn compose_objects(objects:list, margin:length = 0pt) -> picture
     assert(margin >= 0pt, "diagram margin must be nonnegative")
-    ordered := opt.sort_by(objects, object_layer)
+    ordered := model.sort_by(objects, object_layer)
     // The canvas covers every drawn object plus the margin. Hidden floating
     // items and the debug overlay never size it, and an empty diagram is
     // still a valid minimal canvas.

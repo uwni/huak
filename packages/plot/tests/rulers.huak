@@ -17,9 +17,9 @@ f := figure with width 550pt height 400pt
 a := axis of f at (0, 0)
 b := axis of f at (1, 0)
 plotting a do
-    side "bottom" with {"scale": "log10", "decades": [1], "format": "power10"}
+    +Side(edge: "bottom", scale: "log10", decades: [1], format: "power10")
     remap "top" ticks [1, 10] to [typ[one], typ[ten]]
-    side "right" with {"reverse": true}
+    +Side(edge: "right", reverse: true)
     +scatter x [1, 10] y [-3, -1]
     +errorbars x [1, 10] y [100, 200] errors [10, 20] on_axes x "bottom" y "right"
 end
@@ -40,31 +40,31 @@ assert(p.rulers_by_side["right"].scale.reversed)
 
 // Same stack name on different axes must not combine measurements. Also
 // check that partitioning for statistics preserves interleaved paint order.
-bars := figure(400pt, 240pt)
+bars := Figure(width: 400pt, height: 240pt)
 c := axis(bars)
 plotting c do
-    side "right" with {}
-    +bar categories ["A"] values [2] styled {"stack": "total"}
-    +bar categories ["A"] values [100] on_axes x "bottom" y "right" styled {"stack": "total"}
-    +bar categories ["A"] values [3] styled {"stack": "total"}
+    +side "right"
+    +bar categories ["A"] values [2] stacked "total"
+    +bar categories ["A"] values [100] on_axes x "bottom" y "right" stacked "total"
+    +bar categories ["A"] values [3] stacked "total"
 end
 primitives := stage.prepare(bars)[0].layers
-assert(primitives[0].data["y1"][0] == 2)
-assert(primitives[1].y[0] == 0 and primitives[1].data["y1"][0] == 100)
-assert(primitives[2].y[0] == 2 and primitives[2].data["y1"][0] == 5)
+assert(primitives[0].y1[0] == 2)
+assert(primitives[1].y[0] == 0 and primitives[1].y1[0] == 100)
+assert(primitives[2].y[0] == 2 and primitives[2].y1[0] == 5)
 
 // Export a page with unambiguous colors for independent pixel verification.
-probe := figure(200pt, 200pt, {"margin": 0pt})
+probe := Figure(width: 200pt, height: 200pt, margin: 0pt)
 ax := axis(probe)
 plotting ax do
-    for edge in ["bottom", "top", "left", "right"] do side edge with {"ticks": [], "grid": false} end
-    side "bottom" with {"limits": [0, 1]}
-    side "left" with {"limits": [0, 1]}
-    side "top" with {"scale": "log10", "limits": [1, 100]}
-    side "right" with {"limits": [0, 200], "reverse": true, "arrow": "end", "arrow_size": 12pt, "pen": pen(rgb(0, 0, 1), 1.5pt)}
-    +scatter x [10] y [50] on_axes x "top" y "right" marked (marker "square" sized 8pt) styled {"color": rgb(1, 0, 0), "pen": false}
-    +arrow from (2, 100) to (50, 100) on_axes x "top" y "right" styled {"pen": pen(rgb(0, 0.7, 0), 1.5pt), "arrow_size": 12pt}
-    +lines x [0.1, 0.25, 0.25, false, 0.6, 0.8, 0.8] y [0.25, 0.25, 0.25, false, 0.25, 0.25, 0.25] arrowed "end" styled {"pen": pen(rgb(1, 0, 1), 1.5pt), "arrow_size": 10pt}
+    for edge in ["bottom", "top", "left", "right"] do +Side(edge:, ticks: [], grid: false) end
+    +Side(edge: "bottom", limits: [0, 1])
+    +Side(edge: "left", limits: [0, 1])
+    +Side(edge: "top", scale: "log10", limits: [1, 100])
+    +Side(edge: "right", limits: [0, 200], reverse: true, arrow: "end", arrow_size: 12pt, pen: pen(rgb(0, 0, 1), 1.5pt))
+    +Scatter(x: [10], y: [50], xaxis: "top", yaxis: "right", marker: marker("square", size: 8pt), color: rgb(1, 0, 0), stroked: false)
+    +Arrow(start: (2, 100), finish: (50, 100), xaxis: "top", yaxis: "right", pen: pen(rgb(0, 0.7, 0), 1.5pt), arrow_size: 12pt)
+    +Lines(x: [0.1, 0.25, 0.25, none, 0.6, 0.8, 0.8], y: [0.25, 0.25, 0.25, none, 0.25, 0.25, 0.25], arrow: "end", pen: pen(rgb(1, 0, 1), 1.5pt), arrow_size: 10pt)
 end
 default render probe
 print("plot ruler checks passed")

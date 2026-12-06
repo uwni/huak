@@ -28,7 +28,7 @@ test "aggregate diagnostics reject bad keys fields named arguments and native at
             .{ .text = "container:={\"value\":picture(640, 480)}\ncontainer[\"value\"].width=1\nafter:=1", .expected = "cannot assign field 'width'" },
             .{ .text = "container:=[(1,2)]\ncontainer[0].x=3\nafter:=1", .expected = "cannot assign field 'x'" },
             .{ .text = "fn read(value:any)->any return value[1] end\ndata:={}\nvalue:=read(data)\nafter:=1", .expected = "dictionary key must be string" },
-            .{ .text = "struct Data value:int end\ncontainer:={\"value\":Data(1)}\ncontainer[\"value\"].value=\"bad\"\nafter:=1", .expected = "expected int, received string" },
+            .{ .text = "struct Data value:int end\ncontainer:={\"value\":Data(value:1)}\ncontainer[\"value\"].value=\"bad\"\nafter:=1", .expected = "expected int, received string" },
         };
         for (failures) |case| {
             var program = try harness.compileValid(&library, case.text, &.{}, optimize);

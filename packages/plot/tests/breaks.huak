@@ -10,17 +10,17 @@ import color.rgb
 
 // Three retained decades, each the same physical width after two omissions.
 s := scales.resolve([], "log10", [1, 100000], true)
-parts := cuts.split(s, {"breaks": [[10, 100], [1000, 10000]], "break_gap": 10pt}, 320pt).pieces
+parts := cuts.split(s, [[10, 100], [1000, 10000]], 10pt, 320pt).pieces
 assert(len(parts) == 3)
-assert(math.abs(cuts.position(parts, 1)-320pt) < 0.00001pt and math.abs(cuts.position(parts, 100000)) < 0.00001pt)
-assert(math.abs(cuts.position(parts, 10)-220pt) < 0.00001pt)
-assert(math.abs(cuts.position(parts, 100)-210pt) < 0.00001pt)
-assert(cuts.position(parts, 50) == false and cuts.position(parts, 5000) == false)
+assert(math.abs((cuts.position(parts, 1) ?? -1pt)-320pt) < 0.00001pt and math.abs(cuts.position(parts, 100000) ?? -1pt) < 0.00001pt)
+assert(math.abs((cuts.position(parts, 10) ?? -1pt)-220pt) < 0.00001pt)
+assert(math.abs((cuts.position(parts, 100) ?? -1pt)-210pt) < 0.00001pt)
+assert(cuts.position(parts, 50) == none and cuts.position(parts, 5000) == none)
 
 for reverse in [false, true] do
     scale := scales.resolve([], "log10", [1, 100000], reverse)
     for width in [3pt, 13pt, 27pt] do
-        partition := cuts.split(scale, {"breaks": [[10, 100], [1000, 10000]], "break_gap": width}, 320pt)
+        partition := cuts.split(scale, [[10, 100], [1000, 10000]], width, 320pt)
         pieces := partition.pieces
         assert(len(pieces) == 3 and len(partition.gaps) == 2)
         if reverse then assert(pieces[0].stop == 320pt and pieces[2].start == 0pt)
@@ -37,12 +37,12 @@ for reverse in [false, true] do
     end
 end
 
-linked := figure(450pt, 360pt)
+linked := Figure(width: 450pt, height: 360pt)
 a := axis(linked, (0, 0)); b := axis(linked, (1, 0))
 plotting a do
     xlim [0, 100]
     breaks "bottom" over [[20, 80]] gap 12pt
-    side "top" with {"label": typ[Mirror]}
+    +side "top" named typ[Mirror]
     +lines x [0, 100] y [1, 2]
 end
 link_x of linked axes [a, b]
@@ -56,10 +56,9 @@ assert(math.abs(stage.point(panels[0], 80, 1).x-stage.point(panels[0], 20, 1).x-
 // Check the exported scene's diagonal strokes against the data coordinates
 // of the four cut endpoints, including an asymmetric break on a reversed x.
 for spacing in [3pt, 13pt, 27pt] do
-    marks := figure(240pt, 200pt)
-    edge := axis(marks)
+    marks := Figure(width: 240pt, height: 200pt)
+    edge := add_axis(marks, Axis(xlim: [0, 100], ylim: [0, 100], xreverse: true, xticks: [10, 70], yticks: [8, 88], grid: false, labels_visible: false))
     plotting edge do
-        settings {"xlim": [0, 100], "ylim": [0, 100], "xreverse": true, "xticks": [10, 70], "yticks": [8, 88], "grid": false, "labels_visible": false}
         breaks "bottom" over [[10, 70]] gap spacing
         breaks "left" over [[8, 88]] gap spacing
     end
@@ -100,12 +99,11 @@ fn has_segment(paths:list, a:vec2, b:vec2) -> bool
     return false
 end
 
-direct := figure(200pt, 200pt, {"margin": 0pt, "background": false})
-direct_axis := axis(direct)
+direct := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+direct_axis := add_axis(direct, Axis(xside: "top", yside: "right", xlim: [0, 100], ylim: [0, 100], xreverse: true, spines: ["top", "right", "bottom", "left"], ticks_visible: false, labels_visible: false))
 plotting direct_axis do
-    settings {"xside": "top", "yside": "right", "xlim": [0, 100], "ylim": [0, 100], "xreverse": true, "spines": ["top", "right", "bottom", "left"], "ticks_visible": false, "labels_visible": false}
-    side "top" with {"ticks": [5], "minorticks": [4], "minorgrid": true, "arrow": "end", "pen": pen(rgb(0, 0, 0), 2pt, dash: [6pt, 3pt], dash_phase: 1pt)}
-    side "right" with {"ticks": [94], "minorticks": [93], "minorgrid": true}
+    +Side(edge: "top", ticks: [5], minorticks: [4], minorgrid: true, arrow: "end", pen: pen(rgb(0, 0, 0), 2pt, dash: [6pt, 3pt], dash_phase: 1pt))
+    +Side(edge: "right", ticks: [94], minorticks: [93], minorgrid: true)
     breaks "top" over [[10, 70]] gap 13pt
     breaks "right" over [[8, 88]] gap 17pt
 end
@@ -161,11 +159,10 @@ assert(math.abs(height_at(ink, back-inward*2pt)-2pt) < 0.01pt, "the shaft keeps 
 // An arrow_head option draws the mark it names: the arrow's ink is the line
 // that the arrows package draws with that head, `arrow_size` long, between
 // the same page points.
-headed := figure(200pt, 200pt, {"margin": 0pt, "background": false})
-headed_axis := axis(headed)
+headed := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+headed_axis := add_axis(headed, Axis(xlim: [0, 10], ylim: [0, 10], spines: [], ticks_visible: false, labels_visible: false))
 plotting headed_axis do
-    settings {"xlim": [0, 10], "ylim": [0, 10], "spines": [], "ticks_visible": false, "labels_visible": false}
-    +arrow from (1, 2) to (8, 7) styled {"arrow_head": tips.asymptote, "arrow_size": 9pt, "color": rgb(0, 0, 0), "width": 0.6pt}
+    +Arrow(start: (1, 2), finish: (8, 7), arrow_head: tips.asymptote, arrow_size: 9pt, color: rgb(0, 0, 0), width: 0.6pt)
 end
 headed_panels := stage.prepare(headed)
 placement.layout(headed, headed_panels)
@@ -179,10 +176,9 @@ drawn := region(arrow_inks[0])
 assert(len(geometry.region_difference(expected, geometry.offset(drawn, 0.01pt))) == 0 and len(geometry.region_difference(drawn, geometry.offset(expected, 0.01pt))) == 0, "the arrow is drawn with the head arrow_head names")
 
 // Equal data units on both axes, with a single physical gap reserved on x.
-square_units := figure(300pt, 180pt)
-square_axis := axis(square_units)
+square_units := Figure(width: 300pt, height: 180pt)
+square_axis := add_axis(square_units, Axis(equal: true, xlim: [0, 100], ylim: [0, 20]))
 plotting square_axis do
-    settings {"equal": true, "xlim": [0, 100], "ylim": [0, 20]}
     breaks "bottom" over [[10, 90]] gap 13pt
 end
 square_panels := stage.prepare(square_units)
@@ -194,19 +190,18 @@ assert(math.abs(stage.point(square, 90, 0).x-stage.point(square, 10, 0).x-13pt) 
 
 // Show the transparent chart on an orange page. A white cover would fail
 // the pixel check. Both breaks span pixels 93..110 before the PDF y flip.
-fig := figure(200pt, 200pt, {"margin": 0pt, "background": false})
-ax := axis(fig)
+fig := Figure(width: 200pt, height: 200pt, margin: 0pt, background: none)
+ax := add_axis(fig, Axis(xlim: [0, 100], ylim: [0, 100], xticks: [10, 90], yticks: [10, 90], labels_visible: false, ticks_visible: false))
 plotting ax do
-    settings {"xlim": [0, 100], "ylim": [0, 100], "xticks": [10, 90], "yticks": [10, 90], "labels_visible": false, "ticks_visible": false}
-    side "left" with {"pen": pen(rgb(0, 0, 0), 2pt)}
-    side "bottom" with {"pen": pen(rgb(0, 0, 0), 2pt)}
+    +side "left" stroked pen(rgb(0, 0, 0), 2pt)
+    +side "bottom" stroked pen(rgb(0, 0, 0), 2pt)
     breaks "bottom" over [[20, 80]] gap 17pt
     breaks "left" over [[20, 80]] gap 17pt
-    +band x [0, 100] lower [0, 0] upper [100, 100] styled {"fill": rgb(0, 0, 1)}
-    +lines x [0, 100] y [10, 90] styled {"pen": pen(rgb(1, 1, 1), 2pt)}
-    +errorbars x [10] y [50] errors [40] styled {"pen": pen(rgb(0, 0.7, 0), 2pt)}
-    +scatter x [90] y [10] marked (marker "square" sized 6pt) styled {"color": rgb(1, 0, 0), "pen": false}
-    +scatter x [21] y [10] marked (marker "square" sized 36pt) styled {"color": rgb(1, 0, 1), "pen": false}
+    +band x [0, 100] lower [0, 0] upper [100, 100] filled rgb(0, 0, 1)
+    +lines x [0, 100] y [10, 90] stroked pen(rgb(1, 1, 1), 2pt)
+    +errorbars x [10] y [50] errors [40] stroked pen(rgb(0, 0.7, 0), 2pt)
+    +Scatter(x: [90], y: [10], marker: marker("square", size: 6pt), color: rgb(1, 0, 0), stroked: false)
+    +Scatter(x: [21], y: [10], marker: marker("square", size: 36pt), color: rgb(1, 0, 1), stroked: false)
 end
 chart := render fig
 page := picture(200pt, 200pt)

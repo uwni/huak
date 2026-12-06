@@ -1,13 +1,11 @@
 // Renders a figure: prepare the panels, place them, then paint each panel's
 // decorations, layers, legend and colorbar.
-import collections.get
-import color.rgb
 import geometry.{rectangle}
 import object.{append, fill, clip as clip_picture}
-import "model.huak".{Figure, Layer, primary}
+import "model.huak".{Figure, primary}
 import "panels.huak".{palette, prepare}
 import "placement.huak".{layout}
-import "layers.huak".{paint_layer, paint_intervals, series_color, default_line_width}
+import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 
 export fn render(fig:Figure) -> picture
@@ -15,38 +13,39 @@ export fn render(fig:Figure) -> picture
     layout(fig, panels)
     // auto_bounds crops the output to the drawn content instead of the figure.
     dst := block
-        if get(fig.options, "auto_bounds", false) then return picture() end
+        if fig.auto_bounds then return picture() end
         return picture(fig.width, fig.height)
     end
-    background:any := get(fig.options, "background", rgb(1, 1, 1))
-    if background != false then append(dst, fill(rectangle((0pt, 0pt), fig.width, fig.height), background)) end
+    bg := fig.background
+    if bg != none then append(dst, fill(rectangle((0pt, 0pt), fig.width, fig.height), bg)) end
     colors := palette(fig)
     for panel in panels do
         decorations(dst, panel, fig, false)
-        clipped_group:any := false
+        clipped_group:picture? := none
         for i in 0:len(panel.layers)-1 do
-            item:Layer := panel.layers[i]
-            is_clipped:bool := get(item.options, "clip", true)
-            xr := panel.rulers_by_side[get(item.options, "xaxis", primary(panel.source, "x"))]
-            yr := panel.rulers_by_side[get(item.options, "yaxis", primary(panel.source, "y"))]
-            ink := series_color(item, i, colors)
-            width := default_line_width(fig)
+            item:any := panel.layers[i]
+            is_clipped:bool := item.clip
+            xr := panel.rulers_by_side[item.xaxis ?? primary(panel.source, "x")]
+            yr := panel.rulers_by_side[item.yaxis ?? primary(panel.source, "y")]
+            ink := series_color(item, panel.series_indices[i], colors)
+            width := fig.line_width
             if len(xr.partition.gaps) > 0 or len(yr.partition.gaps) > 0 then
                 paint_intervals(dst, fig, panel, item, xr, yr, ink, width, is_clipped)
-                clipped_group = false
+                clipped_group = none
                 continue
             end
             target := dst
             if is_clipped then
-                if clipped_group == false then
-                    clipped_group = picture()
-                    clip_picture(clipped_group, rectangle(panel.origin, panel.size.x, panel.size.y))
-                    append(dst, clipped_group)
+                if clipped_group == none then
+                    group := picture()
+                    clip_picture(group, rectangle(panel.origin, panel.size.x, panel.size.y))
+                    append(dst, group)
+                    clipped_group = group
                 end
                 target = clipped_group
-            else clipped_group = false end
+            else clipped_group = none end
             view := panel
-            if dict_contains(item.options, "xaxis") or dict_contains(item.options, "yaxis") then
+            if item.xaxis != none or item.yaxis != none then
                 view = copy(panel)
                 view.x = xr.scale
                 view.y = yr.scale

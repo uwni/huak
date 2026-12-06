@@ -14,7 +14,7 @@ struct Wave
 end
 
 fn make_wave(low:length, high:length, minus:length, plus:length) -> Wave
-    return Wave(low*pow(high/low, random()), random()*360deg, 0.12*(random()-0.5), minus, plus)
+    return Wave(period: low*pow(high/low, random()), phase: random()*360deg, skew: 0.12*(random()-0.5), minus:, plus:)
 end
 
 // A run can bend freely. Its canonical direction assigns the two edge spectra
@@ -61,7 +61,7 @@ fn cuts_on_contour(curves:list) -> list
         else
             // Small tangent changes are common in polygonal sweep output.
             corner := dot(previous, entry) < cos(30deg)
-            if corner or (initial > 0) != previous_forward then cuts += [Cut(i, corner)] end
+            if corner or (initial > 0) != previous_forward then cuts += [Cut(time: i, corner:)] end
         end
         // Split where the projected derivative reverses inside one cubic.
         // Its Bernstein coefficients are u, v, w. A double root does not reverse it.
@@ -82,7 +82,7 @@ fn cuts_on_contour(curves:list) -> list
                 end
             end
             for t in roots do
-                if t > 0 and t < 1 and i+t > i and i+t < i+1 then cuts += [Cut(i+t, false)] end
+                if t > 0 and t < 1 and i+t > i and i+t < i+1 then cuts += [Cut(time: i+t, corner: false)] end
             end
         end
         terminal := w
@@ -92,7 +92,7 @@ fn cuts_on_contour(curves:list) -> list
     end
     corner := dot(first, previous) < cos(30deg)
     if first_forward != previous_forward or corner then
-        from_seam := [Cut(0, corner)]
+        from_seam := [Cut(time: 0, corner:)]
         from_seam += cuts
         return from_seam
     end
@@ -152,7 +152,7 @@ fn wave_piece(guide:path, edge:measure, available:length, waves:list, shortest:l
         if 2*w.period <= available and ((forward and w.minus != 0pt) or (not forward and w.plus != 0pt)) then active += [w] end
     end
     if len(active) == 0 then return guide end
-    context := Span(edge, dot(anchor, axis), dot(anchor, (-axis.y, axis.x))+across_offset, width, forward, active, amount)
+    context := Span(edge:, origin: dot(anchor, axis), across: dot(anchor, (-axis.y, axis.x))+across_offset, width:, forward:, waves: active, amount:)
     steps := int(max(2, ceil(4*length/shortest)))
     assert(steps <= MAX_SEGMENTS, "seal spectrum exceeds the geometry segment limit")
     points := []

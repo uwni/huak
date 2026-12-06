@@ -6,8 +6,8 @@ import assertions.assert
 // A tick style module's `style` applies around tick text as typ.show applies
 // it around typ content. Without one the text is typeset plainly, with no rule
 // at all.
-export fn literal(value:string, size:length = 9pt, tick_style:any = false) -> text
-    if tick_style == false then
+export fn literal(value:string, size:length = 9pt, tick_style:typ.module? = none) -> text
+    if tick_style == none then
         return typ[#text(size:huak.size, huak.value)]
     else
         typ.show tick_style.style
@@ -15,7 +15,7 @@ export fn literal(value:string, size:length = 9pt, tick_style:any = false) -> te
     end
 end
 
-export fn number(value:float, size:length = 9pt, format:string = "auto", tick_style:any = false) -> text
+export fn number(value:float, size:length = 9pt, format:string = "auto", tick_style:typ.module? = none) -> text
     assert(format == "auto" or format == "scientific" or format == "fixed" or format == "power10", "unknown tick format")
     // A fixed form prints the value; a scaled form prints the mantissa times
     // a power of ten, and a power form only the power, for a unit mantissa.
@@ -35,7 +35,7 @@ export fn number(value:float, size:length = 9pt, format:string = "auto", tick_st
             mantissa = value/pow(10, exponent)
         end
     end
-    if tick_style == false then
+    if tick_style == none then
         return typ[#text(size:huak.size, if huak.form == "fixed" { str(calc.round(huak.value,digits:8)) } else if huak.form == "power" [$10^(#huak.exponent)$] else [$#calc.round(huak.mantissa,digits:5) times 10^(#huak.exponent)$])]
     else
         typ.show tick_style.style

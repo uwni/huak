@@ -1,10 +1,10 @@
-// Deferred diagram descriptions; no drawing or typography is performed here.
-import math.{cos, sin}
+// Deferred diagram entities; no drawing or typography is performed here.
+import math.{cos, floor, sin}
+import color.rgb
 import assertions.assert
-import "options.huak" as opt
+import "shapes.huak" as shapes
 
-// Coordinates have distinct, fixed fields. The existing kind dispatch remains
-// ordinary library code; Huak does not need a tagged-union language feature.
+// Coordinates have distinct, fixed fields.
 export struct GridCoordinate
     value:vec2
     kind:string = "grid"
@@ -53,49 +53,178 @@ export struct PartCoordinate
     kind:string = "part"
 end
 
-// The node is a scene handle or named(name).
-export fn part(node:any, label:string) -> PartCoordinate
-    kind:string := node.kind
-    assert(kind == "node_handle" or kind == "named", "part needs a node handle or named(name)")
+// A port column gives the number of evenly pitched pins on a west or east side.
+export struct Ports
+    pitch:length
+    west:int? = none
+    east:int? = none
+    padding:length? = none
+end
+
+export fn validate_ports(ports:Ports)
+    west := ports.west
+    east := ports.east
+    assert(west != none or east != none, "node ports need a west or east column")
+    if west != none then assert(west > 0, "node port counts must be positive") end
+    if east != none then assert(east > 0, "node port counts must be positive") end
+    assert(ports.pitch > 0pt, "node port pitch must be positive")
+    assert((ports.padding ?? 0pt) >= 0pt, "node port padding must be nonnegative")
+end
+
+export struct Node
+    body:text
+    position:any
+    name:string = ""
+    shape:any = shapes.Rect()
+    width:length? = none
+    height:length? = none
+    radius:length? = none
+    inset:length = 6pt
+    outset:length = 0pt
+    fill:color? = none
+    stroke:color = rgb(0, 0, 0)
+    thickness:length = 0pt
+    corner_radius:length = 0pt
+    extrude:list = [0pt]
+    rotate:angle = 0deg
+    layer:float = 0
+    hidden:bool = false
+    floating:bool = false
+    snap:bool = true
+    snap_priority:float = 0
+    outline:path? = none
+    defocus:float? = none
+    ports:Ports? = none
+    kind:string = "node"
+end
+
+export struct Enclosure
+    members:list
+    body:text
+    name:string = ""
+    shape:any = shapes.Rect()
+    width:length? = none
+    height:length? = none
+    radius:length? = none
+    inset:length = 6pt
+    outset:length = 0pt
+    fill:color? = none
+    stroke:color = rgb(0, 0, 0)
+    thickness:length = 0pt
+    corner_radius:length = 0pt
+    extrude:list = [0pt]
+    rotate:angle = 0deg
+    layer:float = 0
+    hidden:bool = false
+    floating:bool = false
+    snap:bool = true
+    snap_priority:float = 0
+    outline:path? = none
+    defocus:float? = none
+    ports:Ports? = none
+    kind:string = "enclose"
+end
+
+export struct Edge
+    first:any
+    last:any
+    name:string = ""
+    via:list = []
+    curve:path? = none
+    routing:string = "line"
+    bend:angle = 0deg
+    loop_angle:angle = 90deg
+    loop_size:length = 24pt
+    corner:string = "none"
+    corner_radius:length = 0pt
+    shift:length = 0pt
+    dodge:list = [0pt, 0pt]
+    snap:bool = true
+    stroke:color = rgb(0, 0, 0)
+    thickness:length = 0.6pt
+    dash:list = []
+    phase:length = 0pt
+    extrude:list = [0pt]
+    marks:list? = none
+    head:string? = none
+    tail:string? = none
+    mark_size:length? = none
+    label:text? = none
+    label_pos:float = 0.5
+    label_segment:int? = none
+    label_distance:length? = none
+    label_side:string = "left"
+    label_sep:length = 4pt
+    label_angle:angle = 0deg
+    label_tangent:bool = false
+    label_anchor:string? = none
+    label_offset:vec2 = (0pt, 0pt)
+    label_fill:color? = none
+    label_cut:bool = false
+    label_padding:length = 2pt
+    crossing:bool = false
+    crossing_width:length? = none
+    bridge:bool = false
+    bridge_radius:length? = none
+    bridge_side:string = "auto"
+    decoration:string = "none"
+    amplitude:length? = none
+    wavelength:length? = none
+    layer:float = 0
+    hidden:bool = false
+    floating:bool = false
+    kind:string = "edge"
+end
+
+// A mark of a kind named here, or a custom mark of the arrows package given
+// as `draw`, which `kind` then only names.
+export struct Mark
+    kind:string
+    position:float = 1
+    reverse:bool = false
+    size:length? = none
+    flip:bool = false
+    scale:float = 1
+    draw:function? = none
+    inherit:string? = none
+    sharpness:angle = 53.5deg
+    delta:angle = 61.2deg
+    fill:color? = none
+    stroke:color? = none
+    bend:bool? = none
+end
+
+// Resolve a Node, Enclosure, Edge, handle, or coordinate to a coordinate.
+export fn endpoint(value:any) -> any
+    kind:string := value.kind
+    if kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "edge" or kind == "edge_handle" then
+        assert(value.name != "", "referenced diagram object must have a nonempty name")
+        return named(value.name)
+    end
+    return value
+end
+
+// Extract a node/enclosure name from a Node, Enclosure, NodeHandle, or NamedCoordinate.
+export fn member_name(value:any) -> string
+    kind:string := value.kind
+    assert(kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "named", "enclosure members must be nodes, enclosures, handles, or named coordinates")
+    assert(value.name != "", "enclosure member must have a nonempty name")
+    return value.name
+end
+
+// The target is a node, enclosure, scene handle, or named(name).
+export fn part(target:any, label:string) -> PartCoordinate
+    kind:string := target.kind
+    assert(kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "named", "part needs a node, handle, or named(name)")
+    assert(target.name != "", "part target must have a nonempty name")
     assert(label != "", "part label must not be empty")
-    return PartCoordinate(name: node.name, label: label)
+    return PartCoordinate(name: target.name, label: label)
 end
 
 export fn port(name:string, side:string, index:int) -> PortCoordinate
     assert(side == "west" or side == "east", "port side must be west or east")
     assert(index >= 0, "port index must be nonnegative")
     return PortCoordinate(name: name, side: side, index: index)
-end
-
-export struct NodeDescription
-    name:string
-    position:any
-    body:text
-    options:dict = {}
-    kind:string = "node"
-end
-
-export struct EnclosureDescription
-    name:string
-    members:list
-    body:text
-    options:dict = {}
-    kind:string = "enclose"
-end
-
-export struct EdgeDescription
-    name:string
-    first:any
-    last:any
-    options:dict = {}
-    kind:string = "edge"
-end
-
-export struct MarkDescription
-    kind:string
-    position:float = 1
-    reverse:bool = false
-    options:dict = {}
 end
 
 export fn grid(x:float, y:float) -> GridCoordinate
@@ -112,7 +241,7 @@ export fn named(name:string, anchor:string = "center") -> NamedCoordinate
 end
 
 export fn relative(origin:any, delta:vec2) -> RelativeCoordinate
-    return RelativeCoordinate(origin: origin, delta: delta)
+    return RelativeCoordinate(origin: endpoint(origin), delta: delta)
 end
 
 export fn polar(origin:any, direction:angle, distance:length) -> RelativeCoordinate
@@ -120,11 +249,10 @@ export fn polar(origin:any, direction:angle, distance:length) -> RelativeCoordin
 end
 
 export fn between(first:any, last:any, position:float = 0.5) -> BetweenCoordinate
-    return BetweenCoordinate(first: first, last: last, position: position)
+    return BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
 end
-// Compass shorthand for relative offsets. Strings are finite tokens, not an
-// expression parser; arbitrary repetitions like "rrr" or comma lists remain
-// unavailable until Huak exposes string indexing/splitting.
+
+// Compass shorthand for relative offsets.
 export fn shift(origin:any, direction:string, distance:length = 6pt) -> RelativeCoordinate
     directions := {
         "u": (0, 1), "up": (0, 1), "north": (0, 1), "t": (0, 1), "top": (0, 1),
@@ -141,59 +269,95 @@ export fn shift(origin:any, direction:string, distance:length = 6pt) -> Relative
     return relative(origin, (delta.x*distance, delta.y*distance))
 end
 
-
 export fn automatic() -> AutomaticCoordinate
     return AutomaticCoordinate()
 end
 
-export fn node(name:string, position:any, body:text, options:dict = {}) -> NodeDescription
-    opt.validate(options, ["shape", "width", "height", "radius", "inset", "outset", "fill", "stroke", "thickness", "corner_radius", "extrude", "rotate", "layer", "hidden", "floating", "snap", "outline", "shape_options", "defocus", "ports", "port_pitch", "port_padding"])
-    shape_options:dict := opt.get(options, "shape_options", {})
-    opt.validate(shape_options, ["angle", "fit", "dir", "flip", "aspect", "truncate", "tilt", "rings", "scale", "sep", "style"])
-    if opt.has(options, "ports") then validate_ports(options) end
-    return NodeDescription(name: name, position: position, body: body, options: options)
-end
-
-// A port column gives the number of evenly pitched pins on a west or east side.
-fn validate_ports(options:dict)
-    ports:dict := opt.get(options, "ports", {})
-    assert(len(ports.keys()) > 0, "node ports need a west or east column")
-    for side in ports.keys() do
-        assert(side == "west" or side == "east", "node port side must be west or east: " + side)
-        assert(int(ports[side]) > 0, "node port counts must be positive")
-    end
-    assert(opt.get(options, "port_pitch", 0pt) > 0pt, "node port pitch must be positive")
-    assert(opt.get(options, "port_padding", 0pt) >= 0pt, "node port padding must be nonnegative")
-end
-
-export fn enclose(name:string, members:list, body:text, options:dict = {}) -> EnclosureDescription
-    assert(len(members) > 0, "enclose needs at least one node")
-    probe := node(name, absolute((0pt, 0pt)), body, options)
-    return EnclosureDescription(name: name, members: members, body: body, options: probe.options)
-end
-
-export fn edge(first:any, last:any, options:dict = {}) -> EdgeDescription
-    opt.validate(options, ["name", "via", "curve", "kind", "bend", "loop_angle", "loop_size", "corner", "corner_radius", "shift", "dodge", "snap", "stroke", "thickness", "dash", "phase", "extrude", "marks", "head", "tail", "mark_size", "label", "label_pos", "label_segment", "label_distance", "label_side", "label_sep", "label_angle", "label_tangent", "label_anchor", "label_offset", "label_fill", "label_cut", "label_padding", "crossing", "crossing_width", "bridge", "bridge_radius", "bridge_side", "decoration", "amplitude", "wavelength", "layer", "hidden", "floating"])
-    return EdgeDescription(name: opt.get(options, "name", ""), first: first, last: last, options: options)
-end
-
-export fn connect(first:string, last:string, options:dict = {}) -> EdgeDescription
-    return edge(named(first), named(last), options)
-end
-
-// Hiding keeps layout unless floating is also selected. Copy the nested options
-// before updating them: copy(record) alone would still share that dictionary.
+// Hiding keeps layout unless floating is also selected.
 export fn hide(item:any, floating:bool = false) -> any
     result := copy(item)
-    result.options = opt.setting(item.options, "hidden", true)
-    result.options["floating"] = floating
+    result.hidden = true
+    result.floating = floating
     return result
 end
 
-// A mark of a kind named here, or a custom mark of the arrows package given
-// as `draw`, which `kind` then only names.
-export fn mark(kind:string, position:float = 1, reverse:bool = false, options:dict = {}) -> MarkDescription
-    opt.validate(options, ["size", "flip", "scale", "draw", "inherit", "sharpness", "delta", "fill", "stroke", "bend"])
-    assert(position >= 0 and position <= 1, "mark position must be in [0, 1]")
-    return MarkDescription(kind: kind, position: position, reverse: reverse, options: options)
+export fn called(item:any, name:string) -> any
+    kind:string := item.kind
+    assert(kind == "node" or kind == "enclose" or kind == "edge", "called requires a Node, Enclosure, or Edge")
+    result := copy(item)
+    result.name = name
+    return result
+end
+
+export fn shaped(item:any, shape:any) -> any
+    kind:string := item.kind
+    assert(kind == "node" or kind == "enclose", "shaped requires a Node or Enclosure")
+    result := copy(item)
+    result.shape = shape
+    return result
+end
+
+export fn labeled(item:Edge, body:text) -> Edge
+    result := copy(item)
+    result.label = body
+    return result
+end
+
+export fn marked(item:Edge, marks:list) -> Edge
+    result := copy(item)
+    result.marks = marks
+    return result
+end
+
+export fn bent(item:Edge, angle:angle) -> Edge
+    result := copy(item)
+    result.bend = angle
+    return result
+end
+
+export fn routed_via(item:Edge, points:list) -> Edge
+    result := copy(item)
+    result.via = points
+    return result
+end
+
+precedence attributes
+    below logical_or
+    associativity left
+end
+export attributes
+
+mixfix(Node) node _ at _ in unary
+mixfix(Edge) edge from _ to _ in unary
+mixfix(Enclosure) enclose _ containing _ in unary
+mixfix(called) _ called _ in attributes
+mixfix(shaped) _ shaped _ in attributes
+mixfix(labeled) _ labeled _ in attributes
+mixfix(marked) _ marked _ in attributes
+mixfix(bent) _ bent _ in attributes
+mixfix(routed_via) _ via _ in attributes
+
+// Stable merge sort by an optional key function, preserving declaration order
+// for equal keys.
+export fn sort_by(items:list, key:function? = none) -> list
+    if len(items) <= 1 then return items end
+    middle := int(floor(len(items)/2))
+    left := sort_by(items[0:middle-1], key)
+    right := sort_by(items[middle:], key)
+    result := []
+    a := 0
+    b := 0
+    while a < len(left) and b < len(right) do
+        va := left[a]
+        vb := right[b]
+        if key != none then
+            va = key(va)
+            vb = key(vb)
+        end
+        if va <= vb then result += [left[a]]; a = a+1
+        else result += [right[b]]; b = b+1 end
+    end
+    result += left[a:]
+    result += right[b:]
+    return result
 end

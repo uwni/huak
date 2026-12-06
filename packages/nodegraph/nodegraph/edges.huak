@@ -1,7 +1,6 @@
 import math.{abs, atan2, cos, max, min, norm, pow, sin}
 import geometry.{arclength, intersection_times, point_at, samples_at_length, smooth, trimmed}; import object.{bounds}
 import assertions.assert
-import "options.huak" as opt
 import "layout.huak" as layout
 import "curves.huak" as curves
 import "model.huak" as model
@@ -10,21 +9,15 @@ export struct ResolvedEdge
     name:string
     first:any
     last:any
-    options:dict
+    source:model.Edge
     curve:path
     source_index:int
     kind:string = "edge"
 end
 
 struct PendingEdge
-    description:model.EdgeDescription
+    description:model.Edge
     source_index:int
-end
-
-fn snap_priority(value:any) -> float
-    if value == true then return 0 end
-    if value == false then return -1000000 end
-    return float(value)
 end
 
 fn snap_time(curve:path, outline:path, from_start:bool) -> float
@@ -43,18 +36,18 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
     if not from_start then endpoint = float(len(curve)) end
     if coordinate.kind == "named" then
         target := layout.find(objects, coordinate.name)
-        if target.kind == "edge" or coordinate.anchor != "center" or opt.get(target.options, "snap", true) == false then return endpoint end
+        if target.kind == "edge" or coordinate.anchor != "center" or not target.source.snap then return endpoint end
         return snap_time(curve, target.snapping, from_start)
     end
     if coordinate.kind == "part" then
-        if opt.get(layout.find(objects, coordinate.name).options, "snap", true) == false then return endpoint end
+        if not layout.find(objects, coordinate.name).source.snap then return endpoint end
         return snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start)
     end
     // Relative coordinates and ports are exact anchors (for example a device
     // pin); they never search nearby nodes.
     if coordinate.kind == "relative" or coordinate.kind == "port" then return endpoint end
     // Grid, between and absolute endpoints snap to nearby nodes. Highest
-    // numeric snap priority wins; false disables a node.
+    // numeric snap priority wins; snap: false disables a node.
     selected := endpoint
     best_distance := 1e300
     best_priority := -1e300
@@ -63,8 +56,8 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
     for i in 0:len(objects.objects)-1 do
         target := objects.objects[i]
         if target.kind != "node" then continue end
-        priority := snap_priority(opt.get(target.options, "snap", true))
-        if priority <= -1000000 then continue end
+        if not target.source.snap then continue end
+        priority:float := target.source.snap_priority
         box := bounds(target.snapping)
         dx := max(0pt, max(box[0].x-endpoint_point.x, endpoint_point.x-box[1].x))
         dy := max(0pt, max(box[0].y-endpoint_point.y, endpoint_point.y-box[1].y))
@@ -88,8 +81,9 @@ end
 fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, angle:angle) -> vec2
     if coordinate.kind != "named" then return point end
     node := layout.find(objects, coordinate.name)
-    if node.kind == "edge" or coordinate.anchor != "center" or not opt.get(node.options, "snap", true) then return point end
-    defocus:float := opt.get(node.options, "defocus", 0)
+    if node.kind == "edge" or coordinate.anchor != "center" or not node.source.snap then return point end
+    defocus_opt:float? := node.source.defocus
+    defocus:float := defocus_opt ?? 0
     if defocus == 0 then return point end
     size:vec2 := node.size
     aspect:float := size.x/size.y
@@ -99,17 +93,15 @@ fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, angle:angle) -
     return point+(dx, dy)
 end
 
-fn route(item:model.EdgeDescription, objects:layout.Geometry, cells:list, axes:list) -> path
+fn route(item:model.Edge, objects:layout.Geometry, cells:list, axes:list) -> path
     first := layout.resolve(item.first, objects, cells, axes)
     last := layout.resolve(item.last, objects, cells, axes)
     direction:angle := atan2(last.y-first.y, last.x-first.x)
     first = defocused(first, item.first, objects, direction)
     last = defocused(last, item.last, objects, direction+180deg)
-    options:dict := item.options
-    via:list := opt.get(options, "via", [])
     points := [first]
-    for i in 0:len(via)-1 do points += layout.resolve(via[i], objects, cells, axes) end
-    corner:string := opt.get(options, "corner", "none")
+    for i in 0:len(item.via)-1 do points += layout.resolve(item.via[i], objects, cells, axes) end
+    corner:string := item.corner
     assert(corner == "none" or corner == "horizontal" or corner == "vertical", "corner must be none, horizontal or vertical")
     if corner == "horizontal" then points += (last.x, first.y) end
     if corner == "vertical" then points += (first.x, last.y) end
@@ -118,31 +110,30 @@ fn route(item:model.EdgeDescription, objects:layout.Geometry, cells:list, axes:l
     for i in 1:len(points)-1 do
         if norm(points[i]-clean[len(clean)-1]) > 0pt then clean += points[i] end
     end
-    kind:string := opt.get(options, "kind", "line")
-    assert(kind == "line" or kind == "poly" or kind == "arc" or kind == "smooth", "unknown edge kind: " + kind)
+    routing:string := item.routing
+    assert(routing == "line" or routing == "poly" or routing == "arc" or routing == "smooth", "unknown edge routing: " + routing)
     curve := path(first, last)
-    bend:angle := opt.get(options, "bend", 0deg)
+    bend:angle := item.bend
     if len(clean) == 1 then
-        direction:angle := opt.get(options, "loop_angle", 90deg)
-        radius:length := opt.get(options, "loop_size", 24pt)
-        curve = curves.arc(first+(cos(direction), sin(direction))*radius, radius, direction+180deg, 360deg)
-    elseif kind == "smooth" then
+        loop_dir:angle := item.loop_angle
+        radius:length := item.loop_size
+        curve = curves.arc(first+(cos(loop_dir), sin(loop_dir))*radius, radius, loop_dir+180deg, 360deg)
+    elseif routing == "smooth" then
         curve = smooth(clean)
-    elseif len(clean) == 2 and (kind == "arc" or bend != 0deg) then
+    elseif len(clean) == 2 and (routing == "arc" or bend != 0deg) then
         curve = curves.bent(first, last, bend)
     else
-        curve = curves.rounded_route(clean, opt.get(options, "corner_radius", 0pt))
+        curve = curves.rounded_route(clean, item.corner_radius)
     end
-    if opt.has(options, "curve") then curve = opt.get(options, "curve", curve) end
-    shift:length := opt.get(options, "shift", 0pt)
-    curve = curves.parallel_route(curve, shift)
-    if opt.get(options, "snap", true) then
+    curve = item.curve ?? curve
+    curve = curves.parallel_route(curve, item.shift)
+    if item.snap then
         start := snapped(curve, item.first, objects, true)
         stop := snapped(curve, item.last, objects, false)
         assert(start < stop, "connector is fully enclosed by the nodes or parts it joins")
         curve = trimmed(curve, start, stop)
     end
-    dodge:list := opt.get(options, "dodge", [0pt, 0pt])
+    dodge:list := item.dodge
     assert(len(dodge) == 2, "dodge requires two lengths")
     total := arclength(curve)
     assert(dodge[0] >= 0pt and dodge[1] >= 0pt and dodge[0]+dodge[1] < total, "dodge leaves no visible connector")
@@ -165,13 +156,12 @@ export fn resolve(items:list, prepared:layout.LayoutResult) -> list
     while len(pending) > 0 do
         waiting := []
         for i in 0:len(pending)-1 do
-            item:model.EdgeDescription := pending[i].description
+            item:model.Edge := pending[i].description
             complete := layout.ready(item.first, objects) and layout.ready(item.last, objects)
-            via:list := opt.get(item.options, "via", [])
-            for j in 0:len(via)-1 do complete = complete and layout.ready(via[j], objects) end
+            for j in 0:len(item.via)-1 do complete = complete and layout.ready(item.via[j], objects) end
             if complete then
                 curve := route(item, objects, cells, axes)
-                resolved := ResolvedEdge(name: item.name, first: item.first, last: item.last, options: item.options, curve: curve, source_index: pending[i].source_index)
+                resolved := ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve: curve, source_index: pending[i].source_index)
                 result += [resolved]
                 if item.name != "" then
                     objects.objects += [resolved]

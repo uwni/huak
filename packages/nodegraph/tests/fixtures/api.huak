@@ -1,42 +1,55 @@
 import paint.*
 import math.{abs}
 import "../../nodegraph.huak" as nodegraph
-import "../../nodegraph.huak".{scene, geometry, diagram, place, link, wire, group, part, anchor_node, route_edge, finish, grid, absolute, node, edge, hide, mark}
+import "../../nodegraph.huak".{Scene, Node, Enclosure, Edge, Rect, Circle, Ellipse, Pill, Parallelogram, Trapezium, Diamond, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, diagram, insert, part, anchor_node, route_edge, finish, grid, absolute, hide}
 import assertions.assert
 
 // Explicit UFCS scene construction and idempotent finish.
-f := scene({"spacing": (10pt, 10pt), "margin": 5pt})
-a := f.place(typ[A], grid(0, 0))
-b := f.place(typ[B], grid(1, 0))
-e := f.link(a, b)
+f := Scene(spacing: (10pt, 10pt), margin: 5pt)
+a := f.insert(Node(body: typ[A], position: grid(0, 0)))
+b := f.insert(Node(body: typ[B], position: grid(1, 0)))
+e := f.insert(Edge(first: a, last: b))
 p := finish(f)
 assert(f.finished, "finish must mark the scene")
 assert(finish(f) == p, "finish must be idempotent")
 assert(anchor_node(f, a, "center").x < anchor_node(f, b, "center").x, "place order")
 assert(len(route_edge(f, e)) > 0, "link must resolve an edge handle")
 
-// Drawing-block commands, group and a link between parts of one node.
-g := scene()
+// Drawing-block DSL, group and a link between parts of one node.
+g := Scene()
 nodegraph.drawing g do
-    x := place typ[X] at grid(0, 0)
-    y := place typ[Y] at grid(1, 0)
-    group [x, y] containing typ[Pair]
-    wire absolute((0pt, 0pt)) to absolute((20pt, 20pt))
-    pair := place typ[#box[M] <m> and #box[N] <n>] at grid(2, 0)
-    link part(pair, "m") to part(pair, "n")
+    x := +node typ[X] at grid(0, 0)
+    y := +node typ[Y] at grid(1, 0)
+    +enclose [x, y] containing typ[Pair]
+    +edge from absolute((0pt, 0pt)) to absolute((20pt, 20pt))
+    pair := +node typ[#box[M] <m> and #box[N] <n>] at grid(2, 0)
+    +edge from part(pair, "m") to part(pair, "n")
 end
 assert(len(g.geometry.objects) == 6, "scene commands must all resolve")
 
 // Shapes and options are ordinary data; no callback or parser required.
-shapes := ["rect", "circle", "ellipse", "pill", "parallelogram", "trapezium", "diamond", "triangle", "house", "chevron", "hexagon", "octagon", "cylinder"]
+shapes := [
+    Rect(),
+    Circle(),
+    Ellipse(),
+    Pill(),
+    Parallelogram(fit: 0.7),
+    Trapezium(fit: 0.7),
+    Diamond(fit: 0.7),
+    Triangle(fit: 0.7),
+    House(),
+    Chevron(fit: 0.7),
+    Hexagon(fit: 0.7),
+    Octagon(),
+    Cylinder(),
+]
 for i in 0:len(shapes)-1 do
-    kind:string := shapes[i]
-    n := node("s", absolute((0pt, 0pt)), typ[], {"shape": kind, "width": 30pt, "height": 20pt, "shape_options": {"fit": 0.7}})
+    n := Node(body: typ[], position: absolute((0pt, 0pt)), name: "s", shape: shapes[i], width: 30pt, height: 20pt)
     box := bounds(diagram([n]))
     assert(len(box) == 2, "shape must render")
 end
 
 // Hiding keeps layout; mark/extrude data stays local.
-hidden := hide(node("h", grid(0, 0), typ[H]))
-assert(len(hidden.options) == 2 and hidden.options["hidden"] == true)
+hidden := hide(Node(body: typ[H], position: grid(0, 0), name: "h"))
+assert(hidden.hidden == true and hidden.floating == false)
 print("api checks passed")

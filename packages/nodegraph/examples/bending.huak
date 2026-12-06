@@ -1,7 +1,7 @@
 // The same local arrowheads, placed rigidly or bent along the guide.
 import paint.*
 import geometry.point_at
-import "../nodegraph.huak".{absolute, edge, mark, node, diagram}
+import "../nodegraph.huak".{absolute, Edge, Mark, Node, diagram}
 import "../nodegraph/curves.huak" as curves
 
 fn panel(bend:bool) -> picture
@@ -12,10 +12,10 @@ fn panel(bend:bool) -> picture
         kind := kinds[i]
         origin := (35pt+(i%3)*75pt, 105pt-int(i/3)*75pt)
         guide := curves.arc(origin, 26pt, 0deg, 100deg)
-        items += edge(absolute(point_at(guide, 0)), absolute(point_at(guide, len(guide))), {"curve": guide, "stroke": ink, "thickness": 1.2pt, "marks": [mark(kind, 1, false, {"size": 18pt, "bend": bend})]})
-        items += node(kind, absolute(origin+(8pt, -16pt)), typ[#huak.kind], {"shape": "none", "snap": false})
+        items += Edge(first: absolute(point_at(guide, 0)), last: absolute(point_at(guide, len(guide))), curve: guide, stroke: ink, thickness: 1.2pt, marks: [Mark(kind: kind, size: 18pt, bend: bend)])
+        items += Node(body: typ[#huak.kind], position: absolute(origin+(8pt, -16pt)), name: kind, shape: none, snap: false)
     end
-    return diagram(items, {"margin": 12pt})
+    return diagram(items, margin: 12pt)
 end
 
 export comparison := picture(500pt, 195pt)

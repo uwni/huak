@@ -1,15 +1,15 @@
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
-import "plot/model.huak".{Figure, Axis, Layer, Marker, figure, axis, lines, scatter, styled, named, marked, sized, configure, insert, link_x, link_y, side, remap, on_axes, arrow, arrowed, breaks}
+import "plot/model.huak".{Figure, Axis, Side, Marker, Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
-import "plot/statistics.huak".{bar, hist, errorbars, band, area, where_above, where_below, boxplot, hline, vline, annotate}
-import "plot/heatmap.huak".{heatmap, colormap}
-import "plot/curves.huak".{graph, parametric}
-export heatmap, colormap
-export graph, parametric
-export side, remap, on_axes, arrow, arrowed, breaks
-export bar, hist, errorbars, band, area, where_above, where_below, boxplot, hline, vline, annotate
-export Figure, Axis, Layer, Marker, figure, axis, lines, scatter, styled, named, marked, sized, configure, insert, link_x, link_y, marker, custom_marker, render
+import "plot/statistics.huak".{area, where_above, where_below}
+import "plot/heatmap.huak".{colormap}
+export Figure, Axis, Side, Marker
+export Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
+export add_axis, axis, area, where_above, where_below, colormap
+export remap, on_axes, arrowed, breaks
+export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked
+export insert, link_x, link_y, marker, custom_marker, render
 
 precedence attributes
     below logical_or
@@ -18,52 +18,56 @@ end
 precedence insertion
     below attributes
 end
-mixfix(figure) figure with width _ height _ in unary
+mixfix(Figure) figure with width _ height _ in unary
 mixfix(axis) axis of _ at _ in unary
-mixfix(lines) lines x _ y _ in unary
-mixfix(scatter) scatter x _ y _ in unary
-mixfix(graph) graph _ over _ in unary
-mixfix(parametric) parametric _ over _ in unary
-mixfix(bar) bar categories _ values _ in unary
-mixfix(hist) hist _ in unary
-mixfix(heatmap) heatmap _ in unary
+mixfix(Side) side _ in unary
+mixfix(Lines) lines x _ y _ in unary
+mixfix(Scatter) scatter x _ y _ in unary
+mixfix(Graph) graph _ over _ in unary
+mixfix(Parametric) parametric _ over _ in unary
+mixfix(Bar) bar categories _ values _ in unary
+mixfix(Hist) hist _ in unary
+mixfix(Heatmap) heatmap _ in unary
 mixfix(colormap) colormap _ in unary
-mixfix(errorbars) errorbars x _ y _ errors _ in unary
-mixfix(band) band x _ lower _ upper _ in unary
+mixfix(Errorbars) errorbars x _ y _ errors _ in unary
+mixfix(Band) band x _ lower _ upper _ in unary
 mixfix(area) area x _ y _ in unary
-mixfix(boxplot) boxplot categories _ samples _ in unary
-mixfix(hline) hline _ in unary
-mixfix(vline) vline _ in unary
-mixfix(annotate) annotate _ at _ text _ in unary
+mixfix(Boxplot) boxplot categories _ samples _ in unary
+mixfix(HLine) hline _ in unary
+mixfix(VLine) vline _ in unary
+mixfix(Annotate) annotate _ at _ text _ in unary
+mixfix(Arrow) arrow from _ to _ in unary
 mixfix(marker) marker _ in unary
 mixfix(custom_marker) custom_marker _ in unary
-mixfix(styled) _ styled _ in attributes
 mixfix(named) _ named _ in attributes
 mixfix(marked) _ marked _ in attributes
 mixfix(sized) _ sized _ in attributes
+mixfix(colored) _ colored _ in attributes
+mixfix(filled) _ filled _ in attributes
+mixfix(stroked) _ stroked _ in attributes
+mixfix(dashed) _ dashed _ in attributes
+mixfix(grouped) _ grouped _ in attributes
+mixfix(stacked) _ stacked _ in attributes
 mixfix(on_axes) _ on_axes x _ y _ in attributes
 mixfix(where_above) _ where _ > _ in attributes
 mixfix(where_below) _ where _ < _ in attributes
-mixfix(arrow) arrow from _ to _ in unary
 mixfix(arrowed) _ arrowed _ in attributes
 mixfix(render) render _ in unary
 mixfix(link_x) link_x of _ axes _ in unary
 mixfix(link_y) link_y of _ axes _ in unary
 
-fn set_title(target:Axis, value:text); configure(target, {"title": value}); end
-fn set_xlabel(target:Axis, value:text); configure(target, {"xlabel": value}); end
-fn set_ylabel(target:Axis, value:text); configure(target, {"ylabel": value}); end
-fn set_xscale(target:Axis, value:string); configure(target, {"xscale": value}); end
-fn set_yscale(target:Axis, value:string); configure(target, {"yscale": value}); end
-fn set_xlim(target:Axis, value:list); configure(target, {"xlim": value}); end
-fn set_ylim(target:Axis, value:list); configure(target, {"ylim": value}); end
-fn set_legend(target:Axis, value:string); configure(target, {"legend": value}); end
-fn set_colorbar(target:Axis, value:string); configure(target, {"colorbar": value}); end
+fn set_title(target:Axis, value:text); target.title = value; end
+fn set_xlabel(target:Axis, value:text); target.xlabel = value; end
+fn set_ylabel(target:Axis, value:text); target.ylabel = value; end
+fn set_xscale(target:Axis, value:string); target.xscale = value; end
+fn set_yscale(target:Axis, value:string); target.yscale = value; end
+fn set_xlim(target:Axis, value:list); target.xlim = value; end
+fn set_ylim(target:Axis, value:list); target.ylim = value; end
+fn set_legend(target:Axis, value:string); target.legend = value; end
+fn set_colorbar(target:Axis, value:string); target.colorbar = value; end
 
 export expand_block plotting(target:Axis)
     add := insert.with(target)
-    settings := configure.with(target)
-    side := side.with(target)
     remap := remap.with(target)
     breaks := breaks.with(target)
     title := set_title.with(target)
@@ -76,8 +80,6 @@ export expand_block plotting(target:Axis)
     legend := set_legend.with(target)
     colorbar := set_colorbar.with(target)
     mixfix(add) + _ in insertion
-    mixfix(settings) settings _ in logical_or
-    mixfix(side) side _ with _ in logical_or
     mixfix(remap) remap _ ticks _ to _ in logical_or
     mixfix(breaks) breaks _ over _ gap _ in logical_or
     mixfix(title) title _ in logical_or

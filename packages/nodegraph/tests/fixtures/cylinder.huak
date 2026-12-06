@@ -2,9 +2,9 @@ import paint.bounds
 import text.{width, height}
 import assertions.assert
 import "../../nodegraph.huak".*
-n := node("db", absolute((0pt, 0pt)), typ[DB], {"shape": "cylinder", "width": 60pt, "height": 40pt, "shape_options": {"rings": [-8pt, 8pt]}})
+n := Node(body: typ[DB], position: absolute((0pt, 0pt)), name: "db", shape: Cylinder(rings: [-8pt, 8pt]), width: 60pt, height: 40pt)
 p := diagram([n])
 assert(len(bounds(p)) == 2, "cylinder rings must render")
 print("cylinder checks passed")
-tilted := node("tilt", absolute((100pt, 0pt)), typ[DB], {"shape": "cylinder", "width": 60pt, "height": 40pt, "shape_options": {"tilt": 20deg}})
+tilted := Node(body: typ[DB], position: absolute((100pt, 0pt)), name: "tilt", shape: Cylinder(tilt: 20deg), width: 60pt, height: 40pt)
 assert(len(bounds(diagram([tilted]))) == 2, "tilted cylinder must render")

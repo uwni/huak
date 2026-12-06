@@ -62,13 +62,12 @@ test "record completions infer member receivers and offer unsupplied constructor
     try std.testing.expectEqual(@as(usize, 1), arguments.len);
     try std.testing.expectEqualStrings("height", arguments[0].label);
     try std.testing.expectEqualStrings("height: ", arguments[0].insertText.?);
-    const positional = prefix ++ "value:=Widget(math.abs(1),)";
-    const comma = std.mem.findScalarLast(u8, positional, ',').?;
-    for ([_]usize{ comma, comma + 1 }) |offset| {
-        const remaining = try complete(&frontend, arena.allocator(), positional, "/tmp/completion.huak", offset);
-        try std.testing.expectEqual(@as(usize, 1), remaining.len);
-        try std.testing.expectEqualStrings("height", remaining[0].label);
-    }
+    // Struct constructors are named-only, so every unsupplied field is offered.
+    const empty_call = prefix ++ "value:=Widget()";
+    const all_fields = try complete(&frontend, arena.allocator(), empty_call, "/tmp/completion.huak", empty_call.len - 1);
+    try std.testing.expectEqual(@as(usize, 2), all_fields.len);
+    try std.testing.expectEqualStrings("width", all_fields[0].label);
+    try std.testing.expectEqualStrings("height", all_fields[1].label);
 }
 
 test "named function and expand_block services render semicolons filter completions and follow labels" {

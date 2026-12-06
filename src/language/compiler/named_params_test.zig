@@ -23,14 +23,15 @@ test "required and optional named parameters work in any order with punning and 
         \\a := 6
         \\third := pure(a:)
         \\struct Pair; x:int; y:int = 9; end
+        \\mixfix(Pair) pair _ with _ in unary
         \\x := 4; y := 8
-        \\pair := Pair(x:, y:)
-        \\pair_pos := Pair(2, 3)
+        \\p := Pair(x:, y:)
+        \\p_mix := pair 2 with 3
         \\first_val := first[0]
         \\first_len := len(first)
         \\second_val := second[0]
         \\second_len := len(second)
-        \\pair_sum := pair.x * 10 + pair.y + pair_pos.x * 100 + pair_pos.y
+        \\pair_sum := p.x * 10 + p.y + p_mix.x * 100 + p_mix.y
     ;
     for ([_]bool{ false, true }) |optimize| {
         var diagnostic: ?Diagnostic = null;
@@ -143,6 +144,9 @@ test "strict positional-only and named-only rules are enforced at compile time a
         .{ .input = "fn f(; b:int) end; f(b:)", .message = "unknown name 'b'" },
         .{ .input = "p := picture(width: 10)", .message = "positional-only" },
         .{ .input = "import geometry.smooth; p := smooth([(0,0),(1,1)], true)", .message = "expects 1 arguments" },
+        .{ .input = "struct Pair; x:int; y:int = 9; end; p := Pair(1, 2)", .message = "too many positional arguments for 'Pair'" },
+        .{ .input = "struct Pair; x:int; y:int = 9; end; p := Pair(1, y: 2)", .message = "too many positional arguments for 'Pair'" },
+        .{ .input = "struct Pair; x:int; y:int = 9; end; p := 1.Pair(y: 2)", .message = "too many positional arguments for 'Pair'" },
     };
     for (compile_errors) |case| {
         var diagnostic: ?Diagnostic = null;

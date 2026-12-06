@@ -1,5 +1,4 @@
 import math.{min, max, abs, ceil, floor, log10, pow}
-import collections.get
 import assertions.assert
 
 export struct Scale
@@ -19,14 +18,14 @@ export fn degenerate_pad(value:float) -> float
     return max(abs(value)*0.05, 0.5)
 end
 
-export fn resolve(values:list, kind:string, limits:any = false, reversed:bool = false) -> Scale
+export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool = false) -> Scale
     assert(kind == "linear" or kind == "log10" or kind == "category", "unknown axis scale: "+kind)
     cats := []
     low := 0.0
     high := 1.0
     found := false
     for value in values do
-        if value != false then
+        if value != none then
             n := 0.0
             if kind == "category" then
                 i := index(cats, value)
@@ -47,7 +46,7 @@ export fn resolve(values:list, kind:string, limits:any = false, reversed:bool = 
         low = low-pad
         high = high+pad
     end
-    if limits != false then
+    if limits != none then
         assert(len(limits) == 2, "axis limits require two endpoints")
         low = float(limits[0]); high = float(limits[1])
         assert(low < high, "axis limits must be increasing")
@@ -92,12 +91,12 @@ export fn value_at(s:Scale, t:float) -> float
     return n
 end
 
-export fn ticks(s:Scale, count:int = 6, step:any = false) -> list
+export fn ticks(s:Scale, count:int = 6, step:float? = none) -> list
     result := []
     if s.kind == "category" then return copy(s.categories) end
     spacing := 1.0
-    if step != false then
-        spacing = float(step)
+    if step != none then
+        spacing = step
         assert(spacing > 0, "tick step must be positive")
     elseif s.kind == "linear" then
         raw := (s.high-s.low)/max(1, count-1)

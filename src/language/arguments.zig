@@ -37,7 +37,7 @@ pub fn bind(
     @memset(supplied, false);
     var rest_count: usize = 0;
     for (prior, prior_names) |value, name| {
-        const slot = if (name) |label| try resolveName(parameters, 0, false, label) else blk: {
+        const slot = if (name) |label| try resolveName(parameters, 0, label) else blk: {
             const index = parameters.len + rest_count;
             rest_count += 1;
             break :blk index;
@@ -48,7 +48,7 @@ pub fn bind(
     var positional: usize = 0;
     for (incoming, 0..) |value, i| {
         const name = if (names.len == 0) null else names[i];
-        const slot = if (name) |label| try resolveName(parameters, positional_count, true, label) else blk: {
+        const slot = if (name) |label| try resolveName(parameters, positional_count, label) else blk: {
             if (prior.len != 0) while (positional < positional_count and result[positional] != null) : (positional += 1) {};
             if (positional < positional_count) {
                 const index = positional;
@@ -69,11 +69,10 @@ pub fn bind(
 }
 
 /// Single source of truth for matching a named argument label against a
-/// parameter list. When `positional_only` is true, slots `0..positional_count`
-/// cannot be passed by name and return `error.PositionalOnlyArgument`.
-pub fn resolveName(names: []const []const u8, positional_count: usize, positional_only: bool, label: []const u8) error{ PositionalOnlyArgument, UnknownArgument }!usize {
-    const start = if (positional_only) positional_count else 0;
-    for (names[start..], start..) |name, i| if (std.mem.eql(u8, name, label)) return i;
-    if (positional_only) for (names[0..positional_count]) |name| if (std.mem.eql(u8, name, label)) return error.PositionalOnlyArgument;
+/// parameter list. Slots `0..positional_count` are positional-only and return
+/// `error.PositionalOnlyArgument`; slots `positional_count..` are named-only.
+pub fn resolveName(names: []const []const u8, positional_count: usize, label: []const u8) error{ PositionalOnlyArgument, UnknownArgument }!usize {
+    for (names[positional_count..], positional_count..) |name, i| if (std.mem.eql(u8, name, label)) return i;
+    for (names[0..positional_count]) |name| if (std.mem.eql(u8, name, label)) return error.PositionalOnlyArgument;
     return error.UnknownArgument;
 }

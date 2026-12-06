@@ -30,9 +30,9 @@ assert(abs(a.center.y-b.center.y) > 0.1pt, "the row needs entries of different h
 square := nodegraph.named("square")
 center := (10pt, 20pt)
 g := nodegraph.geometry([
-    nodegraph.node("square", nodegraph.absolute(center), body),
-    nodegraph.edge(nodegraph.part(square, "a"), nodegraph.part(square, "b"), {"name": "across"}),
-    nodegraph.edge(nodegraph.part(square, "a"), nodegraph.part(square, "c"), {"name": "down"}),
+    nodegraph.Node(body: body, position: nodegraph.absolute(center), name: "square"),
+    nodegraph.Edge(first: nodegraph.part(square, "a"), last: nodegraph.part(square, "b"), name: "across"),
+    nodegraph.Edge(first: nodegraph.part(square, "a"), last: nodegraph.part(square, "c"), name: "down"),
 ])
 across := nodegraph.route(g, "across")
 near(point_at(across, 0), placed(body, center, 0deg, (a.max.x+inset, row)), "a row edge leaves a's padded box level")
@@ -43,8 +43,8 @@ near(point_at(down, len(down)), placed(body, center, 0deg, (c.center.x, c.max.y+
 
 // Rotation turns the parts with the body.
 turned := nodegraph.geometry([
-    nodegraph.node("square", nodegraph.absolute((0pt, 0pt)), body, {"rotate": 90deg}),
-    nodegraph.edge(nodegraph.part(square, "a"), nodegraph.part(square, "b"), {"name": "across"}),
+    nodegraph.Node(body: body, position: nodegraph.absolute((0pt, 0pt)), name: "square", rotate: 90deg),
+    nodegraph.Edge(first: nodegraph.part(square, "a"), last: nodegraph.part(square, "b"), name: "across"),
 ])
 rotated := nodegraph.route(turned, "across")
 near(point_at(rotated, 0), placed(body, (0pt, 0pt), 90deg, (a.max.x+inset, row)), "rotated parts start where the rotated box ends")
@@ -53,34 +53,37 @@ near(point_at(rotated, len(rotated)), placed(body, (0pt, 0pt), 90deg, (b.min.x-i
 // Turning snapping off on the node keeps the aim points, and outset widens
 // the padded box as it widens the node's own outline.
 exact := nodegraph.geometry([
-    nodegraph.node("square", nodegraph.absolute((0pt, 0pt)), body, {"snap": false}),
-    nodegraph.edge(nodegraph.part(square, "a"), nodegraph.part(square, "c"), {"name": "down"}),
+    nodegraph.Node(body: body, position: nodegraph.absolute((0pt, 0pt)), name: "square", snap: false),
+    nodegraph.Edge(first: nodegraph.part(square, "a"), last: nodegraph.part(square, "c"), name: "down"),
 ])
 near(point_at(nodegraph.route(exact, "down"), 0), placed(body, (0pt, 0pt), 0deg, (a.center.x, row)), "an unsnapped part keeps its aim point")
 widened := nodegraph.geometry([
-    nodegraph.node("square", nodegraph.absolute((0pt, 0pt)), body, {"outset": 2pt}),
-    nodegraph.edge(nodegraph.part(square, "a"), nodegraph.part(square, "b"), {"name": "across"}),
+    nodegraph.Node(body: body, position: nodegraph.absolute((0pt, 0pt)), name: "square", outset: 2pt),
+    nodegraph.Edge(first: nodegraph.part(square, "a"), last: nodegraph.part(square, "b"), name: "across"),
 ])
 near(point_at(nodegraph.route(widened, "across"), 0), placed(body, (0pt, 0pt), 0deg, (a.max.x+inset+2pt, row)), "outset widens a part's box")
 
 // A group's title is its body too.
 title := typ[Group #box[title] <t>]
 t:anchor := title.anchors["t"]
-members := [nodegraph.node("x", nodegraph.absolute((0pt, 0pt)), typ[X]), nodegraph.enclose("box", ["x"], title)]
+x := nodegraph.Node(body: typ[X], position: nodegraph.absolute((0pt, 0pt)), name: "x")
+box := nodegraph.Enclosure(members: [x], body: title, name: "box")
+members := [x, box]
 heading:vec2 := nodegraph.geometry(members).by_name["box"].body_center
 aim := placed(title, heading, 0deg, t.center)
+note := nodegraph.Node(body: typ[note], position: nodegraph.absolute(aim+(0pt, 60pt)), name: "note", snap: false)
 members += [
-    nodegraph.node("note", nodegraph.absolute(aim+(0pt, 60pt)), typ[note], {"snap": false}),
-    nodegraph.edge(nodegraph.named("note"), nodegraph.part(nodegraph.named("box"), "t"), {"name": "title"}),
+    note,
+    nodegraph.Edge(first: note, last: nodegraph.part(box, "t"), name: "title"),
 ]
 titled := nodegraph.route(nodegraph.geometry(members), "title")
 near(point_at(titled, len(titled)), placed(title, heading, 0deg, (t.center.x, t.max.y+inset)), "an edge reaches a part of a group's title")
 
 // Scene handles name nodes for parts as well.
-s := nodegraph.scene()
+s := nodegraph.Scene()
 nodegraph.drawing s do
-    pair := place typ[#box[M] <m> #h(3em) #box[N] <n>] at nodegraph.grid(0, 0)
-    link nodegraph.part(pair, "m") to nodegraph.part(pair, "n")
+    pair := +node typ[#box[M] <m> #h(3em) #box[N] <n>] at grid(0, 0)
+    +edge from part(pair, "m") to part(pair, "n")
 end
 assert(len(s.geometry.objects) == 2, "a scene links two parts of one node")
 print("parts checks passed")

@@ -4,7 +4,7 @@ import math.{abs, atan2, ceil, dot, floor, lerp, max, min, norm, sqrt, unit}
 import geometry.{intersections, offset, point_at, rectangle, sample_path}; import object.{bounds}
 import transform.{apply, compose, rotate, transformed, translate}
 import assertions.assert
-import "options.huak" as opt
+import "model.huak" as model
 import "shapes.huak" as shapes
 
 export struct AxisExtent
@@ -23,7 +23,7 @@ export struct ResolvedNode
     center:vec2
     body_center:vec2
     body:text
-    options:dict
+    source:any
     snapping:path
     size:vec2
     outline:path
@@ -51,36 +51,36 @@ export fn node_size(item:any) -> vec2
     return size
 end
 
-// Size requested by a body, shape and options. Enclosures use it only as a
-// lower bound around their members, so it may be empty for them. Port options
-// are validated when the node is described.
+// Size requested by a body, shape and node fields. Enclosures use it only as a
+// lower bound around their members, so it may be empty for them.
 fn requested_size(item:any) -> vec2
     body:text := item.body
-    options:dict := item.options
-    inset:length := opt.get(options, "inset", 6pt)
+    inset:length := item.inset
     assert(inset >= 0pt, "node inset must be nonnegative")
     size := (body.width+2*inset, body.height+2*inset)
-    kind:string := opt.get(options, "shape", "rect")
+    kind:string := shapes.shape_kind(item.shape)
     if kind == "diamond" then size = size*2 end
     if kind == "triangle" then size = size*3 end
     if kind == "ellipse" then size = size*sqrt(2) end
-    if opt.has(options, "radius") then
-        radius:length := opt.get(options, "radius", 0pt)
+    radius:length? := item.radius
+    if radius != none then
         assert(radius > 0pt, "node radius must be positive")
         size = (2*radius, 2*radius)
     end
     // Ports sit at a fixed pitch centered on the node; padding keeps the
     // outermost ports off the corners of a port-sized node.
     reach := 0pt
-    if opt.has(options, "ports") then
-        ports:dict := opt.get(options, "ports", {})
-        rows:int := 0
-        for side in ports.keys() do rows = max(rows, int(ports[side])) end
-        pitch:length := opt.get(options, "port_pitch", 0pt)
+    ports:model.Ports? := item.ports
+    if ports != none then
+        model.validate_ports(ports)
+        rows:int := max(ports.west ?? 0, ports.east ?? 0)
+        pitch:length := ports.pitch
         reach = (rows-1)*pitch
-        size = (size.x, max(size.y, reach+2*opt.get(options, "port_padding", pitch/2)))
+        size = (size.x, max(size.y, reach+2*(ports.padding ?? (pitch/2))))
     end
-    size = (opt.get(options, "width", size.x), opt.get(options, "height", size.y))
+    width:length? := item.width
+    height:length? := item.height
+    size = (width ?? size.x, height ?? size.y)
     if reach > 0pt then assert(size.y >= reach, "node height must contain its ports") end
     if kind == "circle" then size = (max(size.x, size.y), max(size.x, size.y)) end
     return size
@@ -104,11 +104,10 @@ fn grid_points(coordinate:any) -> list
 end
 
 fn node_span(item:any, direction:vec2) -> length
-    options:dict := item.options
     size := node_size(item)
-    outline := shapes.shape_outline(opt.get(options, "shape", "rect"), (0pt, 0pt), size, opt.get(options, "corner_radius", 0pt), opt.get(options, "shape_options", {}))
-    if opt.has(options, "outline") then outline = opt.get(options, "outline", outline) end
-    transform := rotate(opt.get(options, "rotate", 0deg)-atan2(direction.y, direction.x))
+    custom:path? := item.outline
+    outline := custom ?? shapes.shape_outline(item.shape, (0pt, 0pt), size, item.corner_radius)
+    transform := rotate(item.rotate-atan2(direction.y, direction.x))
     frame_box := bounds(transformed(rectangle(-size/2, size.x, size.y), transform))
     shape_box := bounds(transformed(outline, transform))
     assert(len(shape_box) == 2, "node outline must be nonempty")
@@ -121,10 +120,10 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
         item:any := items[i]
         if item.kind == "node" then points += grid_points(item.position) end
         if item.kind == "edge" then
-            points += grid_points(item.first)
-            points += grid_points(item.last)
-            via:list := opt.get(item.options, "via", [])
-            for j in 0:len(via)-1 do points += grid_points(via[j]) end
+            e:model.Edge := item
+            points += grid_points(e.first)
+            points += grid_points(e.last)
+            for j in 0:len(e.via)-1 do points += grid_points(e.via[j]) end
         end
     end
     if len(points) == 0 then points += (0, 0) end
@@ -141,10 +140,11 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
     end
     for item in items do
         if item.kind == "node" then
-            coordinate:any := item.position
-            if coordinate.kind == "grid" and not opt.get(item.options, "floating", false) then
+            n:model.Node := item
+            coordinate:any := n.position
+            if coordinate.kind == "grid" and not n.floating then
                 value := axis_value(coordinate.value, axis)
-                span := node_span(item, direction)
+                span := node_span(n, direction)
                 left := floor(value)
                 cell:AxisCell := result[int(left)-low]
                 if value == left then
@@ -215,12 +215,18 @@ end
 
 fn port_point(nodes:Geometry, name:string, side:string, index:int) -> vec2
     item := find(nodes, name)
-    ports:dict := opt.get(item.options, "ports", {})
-    assert(dict_contains(ports, side), "node has no " + side + " ports")
-    count:int := int(ports[side])
+    ports:model.Ports? := item.source.ports
+    assert(ports != none, "node has no " + side + " ports")
+    count_opt:int? := none
+    pitch:length := 0pt
+    if ports != none then
+        pitch = ports.pitch
+        if side == "west" then count_opt = ports.west
+        elseif side == "east" then count_opt = ports.east end
+    end
+    assert(count_opt != none, "node has no " + side + " ports")
+    count:int := count_opt ?? 0
     assert(index >= 0 and index < count, "port index out of range")
-    // node() has validated the pitch of every port column.
-    pitch:length := opt.get(item.options, "port_pitch", 0pt)
     edge := anchor(nodes, name, side)
     offset := ((count-1)/2-index)*pitch
     return (edge.x, item.center.y+offset)
@@ -239,7 +245,7 @@ fn labeled(nodes:Geometry, name:string, label:string) -> anchor
 end
 
 fn body_placement(item:any) -> transform
-    return compose(translate(shapes.body_origin(item.body)), compose(rotate(opt.get(item.options, "rotate", 0deg)), translate(item.body_center)))
+    return compose(translate(shapes.body_origin(item.body)), compose(rotate(item.source.rotate), translate(item.body_center)))
 end
 
 // Edges aim at a part's center. Parts that start on one baseline, such as the
@@ -268,10 +274,10 @@ end
 export fn part_snapping(nodes:Geometry, name:string, label:string) -> path
     item := find(nodes, name)
     element := labeled(nodes, name, label)
-    inset:length := opt.get(item.options, "inset", 6pt)
+    inset:length := item.source.inset
     size := element.max-element.min+(2*inset, 2*inset)
     outline := transformed(rectangle(element.min-(inset, inset), size.x, size.y), body_placement(item))
-    outset:length := opt.get(item.options, "outset", 0pt)
+    outset:length := item.source.outset
     if outset > 0pt then return offset(outline, outset, join: "round") end
     return outline
 end
@@ -305,27 +311,22 @@ export fn resolve(coordinate:any, nodes:Geometry, cells:list, axes:list) -> vec2
 end
 
 export fn resolve_node(item:any, center:vec2, size:vec2) -> ResolvedNode
-    options:dict := item.options
-    kind:string := opt.get(options, "shape", "rect")
-    outline := shapes.shape_outline(kind, (0pt, 0pt), size, opt.get(options, "corner_radius", 0pt), opt.get(options, "shape_options", {}))
-    if opt.has(options, "outline") then outline = opt.get(options, "outline", outline) end
-    transform := compose(rotate(opt.get(options, "rotate", 0deg)), translate(center))
+    custom:path? := item.outline
+    outline := custom ?? shapes.shape_outline(item.shape, (0pt, 0pt), size, item.corner_radius)
+    transform := compose(rotate(item.rotate), translate(center))
     outline = transformed(outline, transform)
-    outset:length := opt.get(options, "outset", 0pt)
+    outset:length := item.outset
     assert(outset >= 0pt, "node outset must be nonnegative")
     snapping := outline
     if outset > 0pt then snapping = offset(outline, outset, join: "round") end
-    return ResolvedNode(name: item.name, center: center, body_center: center, body: item.body, options: options, snapping: snapping, size: size, outline: outline)
+    return ResolvedNode(name: item.name, center: center, body_center: center, body: item.body, source: item, snapping: snapping, size: size, outline: outline)
 end
 
-export fn nodes(items:list, options:dict) -> LayoutResult
-    spacing:vec2 := opt.get(options, "spacing", (24pt, 24pt))
-    minimum:vec2 := opt.get(options, "cell_size", (0pt, 0pt))
-    axes:list := opt.get(options, "axes", [(1, 0), (0, -1)])
+export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)]) -> LayoutResult
     assert(len(axes) == 2, "axes requires two unit vectors")
     assert(abs(norm(axes[0])-1) < 1e-12 and abs(norm(axes[1])-1) < 1e-12 and abs(dot(axes[0], axes[1])) < 1e-12, "axes must be orthogonal unit vectors")
-    assert(spacing.x >= 0pt and spacing.y >= 0pt and minimum.x >= 0pt and minimum.y >= 0pt, "grid spacing and cell size must be nonnegative")
-    cells := [axis_cells(items, 0, spacing.x, minimum.x, axes[0]), axis_cells(items, 1, spacing.y, minimum.y, axes[1])]
+    assert(spacing.x >= 0pt and spacing.y >= 0pt and cell_size.x >= 0pt and cell_size.y >= 0pt, "grid spacing and cell size must be nonnegative")
+    cells := [axis_cells(items, 0, spacing.x, cell_size.x, axes[0]), axis_cells(items, 1, spacing.y, cell_size.y, axes[1])]
     result := Geometry(cells: cells, axes: axes)
     pending := []
     for i in 0:len(items)-1 do
@@ -342,11 +343,12 @@ export fn nodes(items:list, options:dict) -> LayoutResult
                     result.by_name[resolved.name] = resolved
                 else waiting += [item] end
             else
-                members:list := item.members
+                enc:model.Enclosure := item
+                members:list := enc.members
                 complete := true
                 for j in 0:len(members)-1 do complete = complete and known(result, members[j]) end
                 if complete then
-                    angle:angle := opt.get(item.options, "rotate", 0deg)
+                    angle:angle := enc.rotate
                     local := rotate(-angle)
                     first := bounds(transformed(find(result, members[0]).snapping, local))
                     low:vec2 := first[0]
@@ -356,9 +358,9 @@ export fn nodes(items:list, options:dict) -> LayoutResult
                         low = (min(low.x, box[0].x), min(low.y, box[0].y))
                         high = (max(high.x, box[1].x), max(high.y, box[1].y))
                     end
-                    padding:length := opt.get(item.options, "inset", 6pt)
-                    requested := requested_size(item)
-                    body:text := item.body
+                    padding:length := enc.inset
+                    requested := requested_size(enc)
+                    body:text := enc.body
                     // Reserve a title row above the members in the group's
                     // local axes. Empty bodies preserve the member-only box.
                     header := 0pt
@@ -366,7 +368,7 @@ export fn nodes(items:list, options:dict) -> LayoutResult
                     size := (max(requested.x, max(high.x-low.x, body.width)+2*padding), max(requested.y, high.y-low.y+2*padding+header))
                     center := (low+high+(0pt, header))/2
                     rotation := rotate(angle)
-                    resolved := resolve_node(item, apply(rotation, center), size)
+                    resolved := resolve_node(enc, apply(rotation, center), size)
                     if header > 0pt then
                         resolved.body_center = apply(rotation, (center.x, high.y+padding+body.height/2))
                     end

@@ -1,7 +1,6 @@
 // Each retained interval is affine in the axis's transformed data space.
 // Piece and Gap endpoints are page distances measured from the left/bottom.
 import assertions.assert
-import collections.get
 import "scales.huak" as scales
 
 export struct Piece
@@ -22,11 +21,9 @@ export struct Partition
     gaps:list = []
 end
 
-export fn split(scale:scales.Scale, options:dict, span:length) -> Partition
-    omitted:list := get(options, "breaks", [])
+export fn split(scale:scales.Scale, omitted:list, gap:length, span:length) -> Partition
     if len(omitted) == 0 then return Partition(pieces: [Piece(scale: scale, start: 0pt, stop: span)]) end
     assert(scale.kind != "category", "axis breaks require a numeric scale")
-    gap:length := get(options, "break_gap", 8pt)
     assert(gap > 0pt and len(omitted)*gap < span, "axis break gaps must be positive and fit inside the axis")
     low := scale.low
     intervals := []
@@ -71,7 +68,7 @@ export fn split(scale:scales.Scale, options:dict, span:length) -> Partition
 end
 
 // Screen distance from the left/bottom end. An omitted value has no position.
-export fn position(parts:list, value:any) -> any
+export fn position(parts:list, value:any) -> length?
     for part in parts do
         t := scales.coordinate(part.scale, value)
         if t >= -1e-14 and t <= 1+1e-14 then
@@ -80,7 +77,7 @@ export fn position(parts:list, value:any) -> any
             return part.start+(part.stop-part.start)*t
         end
     end
-    return false
+    return none
 end
 
 export fn compatible(a:list, b:list) -> bool

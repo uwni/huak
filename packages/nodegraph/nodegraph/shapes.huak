@@ -1,10 +1,110 @@
-// Diagram shape policy; curves, transformations and offsets use native geometry.
-import math.{abs, atan2, max, min, sin, tan}
+// Diagram shapes and stretched glyphs; curves, transformations and offsets use native geometry.
+import math.{abs, max, min, sin, tan}
 import object.{append, label}
 import geometry.{circle, fillet, rectangle, region_union}
 import transform.{compose, rotate, scale, transformed, translate}
 import assertions.assert
-import "options.huak" as opt
+
+export struct Rect
+    kind:string = "rect"
+end
+
+export struct Circle
+    kind:string = "circle"
+end
+
+export struct Pill
+    kind:string = "pill"
+end
+
+export struct Ellipse
+    scale:float = 1
+    kind:string = "ellipse"
+end
+
+export struct Diamond
+    fit:float = 0.5
+    kind:string = "diamond"
+end
+
+export struct Parallelogram
+    angle:angle = 20deg
+    fit:float = 0.8
+    flip:bool = false
+    kind:string = "parallelogram"
+end
+
+export struct Trapezium
+    angle:angle = 20deg
+    fit:float = 0.8
+    flip:bool = false
+    dir:string = "top"
+    kind:string = "trapezium"
+end
+
+export struct Triangle
+    angle:angle? = none
+    aspect:float? = none
+    fit:float = 0.8
+    dir:string = "top"
+    kind:string = "triangle"
+end
+
+export struct House
+    angle:angle = 10deg
+    dir:string = "top"
+    kind:string = "house"
+end
+
+export struct Chevron
+    angle:angle = 30deg
+    fit:float = 0.8
+    dir:string = "right"
+    kind:string = "chevron"
+end
+
+export struct Hexagon
+    angle:angle = 30deg
+    fit:float = 0.8
+    kind:string = "hexagon"
+end
+
+export struct Octagon
+    truncate:float = 0.5
+    kind:string = "octagon"
+end
+
+export struct Cylinder
+    tilt:angle = 0deg
+    rings:list = []
+    kind:string = "cylinder"
+end
+
+export struct Brace
+    dir:string = "bottom"
+    sep:length = 0pt
+    style:typ.module? = none
+    kind:string = "brace"
+end
+
+export struct Bracket
+    dir:string = "bottom"
+    sep:length = 0pt
+    style:typ.module? = none
+    kind:string = "bracket"
+end
+
+export struct Paren
+    dir:string = "bottom"
+    sep:length = 0pt
+    style:typ.module? = none
+    kind:string = "paren"
+end
+
+export fn shape_kind(shape:any) -> string
+    if shape == none then return "none" end
+    return shape.kind
+end
 
 // Native fillet keeps exact cubic arcs. A radius of half the shorter side is
 // its own limit case: a pill, or a circle for a square.
@@ -33,10 +133,10 @@ fn oriented(points:list, dir:string) -> list
     return result
 end
 
-export fn cylinder_rim(size:vec2, options:dict = {}) -> length
+export fn cylinder_rim(size:vec2, shape:Cylinder = Cylinder()) -> length
     w := size.x/2
     h := size.y/2
-    tilt:angle := opt.get(options, "tilt", 0deg)
+    tilt:angle := shape.tilt
     r := min(h/4, w/4)
     if tilt != 0deg then r = min(h/2, max(0.1pt, abs(w*sin(tilt)))) end
     return r
@@ -56,80 +156,78 @@ export fn compass_direction(side:string, kind:string = "node") -> vec2
     return (0, 0)
 end
 
-export fn shape_outline(kind:string, center:vec2, size:vec2, radius:length = 0pt, options:dict = {}) -> path
+export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) -> path
     assert(size.x > 0pt and size.y > 0pt, "shape dimensions must be positive")
+    if shape == none then return rectangle(center-size/2, size.x, size.y) end
+    kind:string := shape.kind
     w := size.x/2
     h := size.y/2
-    fit:float := opt.get(options, "fit", 0.8)
-    angle:angle := opt.get(options, "angle", 20deg)
     if kind == "rect" then return rounded_box(center, size, radius) end
     if kind == "circle" then return circle(center, max(w, h)) end
-    if kind == "ellipse" then return ellipse_shape(center, size, opt.get(options, "scale", 1)) end
+    if kind == "ellipse" then return ellipse_shape(center, size, shape.scale) end
     if kind == "pill" then return rounded_box(center, size, min(w, h)) end
     points := []
     if kind == "diamond" then
-        x := w*(1+opt.get(options, "fit", 0.5))
-        y := h*(1+opt.get(options, "fit", 0.5))
+        x := w*(1+shape.fit)
+        y := h*(1+shape.fit)
         points = [(-x, 0pt), (0pt, -y), (x, 0pt), (0pt, y)]
     elseif kind == "parallelogram" then
-        if opt.get(options, "flip", false) then
+        if shape.flip then
             swap := w
             w = h
             h = swap
         end
-        d := h*tan(angle)
-        x := w + d*fit
+        d := h*tan(shape.angle)
+        x := w + d*shape.fit
         points = [(-x, -h), (x-d, -h), (x, h), (-x+d, h)]
     elseif kind == "trapezium" then
-        if opt.get(options, "flip", false) then
+        if shape.flip then
             swap := w
             w = h
             h = swap
         end
-        d := h*tan(angle)
-        x := w + d*fit
+        d := h*tan(shape.angle)
+        x := w + d*shape.fit
         points = [(-x, -h), (x, -h), (x-d, h), (-x+d, h)]
-        points = oriented(points, opt.get(options, "dir", "top"))
+        points = oriented(points, shape.dir)
     elseif kind == "triangle" then
-        aspect:float := opt.get(options, "aspect", w/h)
-        triangle_angle:angle := opt.get(options, "angle", 0deg)
-        if triangle_angle != 0deg then aspect = 2*tan(triangle_angle/2) end
-        a := aspect*h/2 + fit*w/2
-        b := (a + fit*w/2)/aspect
+        tri:Triangle := shape
+        aspect:float := tri.aspect ?? (w/h)
+        tri_angle := tri.angle
+        if tri_angle != none and tri_angle != 0deg then aspect = 2*tan(tri_angle/2) end
+        a := aspect*h/2 + tri.fit*w/2
+        b := (a + tri.fit*w/2)/aspect
         points = [(-a, -h), (a, -h), (0pt, b)]
-        points = oriented(points, opt.get(options, "dir", "top"))
+        points = oriented(points, tri.dir)
     elseif kind == "house" then
-        roof_angle:angle := opt.get(options, "angle", 10deg)
         x := w
         y := h
-        roof := h + w*tan(roof_angle)
+        roof := h + w*tan(shape.angle)
         points = [(-x, -y), (-x, y), (0pt, roof), (x, y), (x, -y)]
-        points = oriented(points, opt.get(options, "dir", "top"))
+        points = oriented(points, shape.dir)
     elseif kind == "chevron" then
-        chevron_angle:angle := opt.get(options, "angle", 30deg)
-        c := w*tan(chevron_angle)
+        c := w*tan(shape.angle)
         x := w
-        y := h + c*fit
+        y := h + c*shape.fit
         points = [(-x, y-c), (0pt, y), (x, y-c), (x, -y), (0pt, -y), (-x, -y)]
-        points = oriented(points, opt.get(options, "dir", "right"))
+        points = oriented(points, shape.dir)
     elseif kind == "hexagon" then
-        hex_angle:angle := opt.get(options, "angle", 30deg)
-        f := h*tan(hex_angle)*(1-fit)
+        f := h*tan(shape.angle)*(1-shape.fit)
         x := w - f
         y := h
-        z := y*tan(hex_angle)
+        z := y*tan(shape.angle)
         points = [(x, -y), (x+z, 0pt), (x, y), (-x, y), (-x-z, 0pt), (-x, -y)]
     elseif kind == "octagon" then
-        truncate:float := opt.get(options, "truncate", 0.5)
-        d := truncate*min(w, h)
+        d := shape.truncate*min(w, h)
         points = [(-w+d, -h), (w-d, -h), (w, -h+d), (w, h-d), (w-d, h), (-w+d, h), (-w, h-d), (-w, -h+d)]
     elseif kind == "cylinder" then
-        r := cylinder_rim(size, options)
+        cyl:Cylinder := shape
+        r := cylinder_rim(size, cyl)
         body := rectangle(center+(-w, -h+r), 2*w, 2*(h-r))
         top := ellipse_shape(center+(0pt, h-r), (2*w, 2*r))
         bottom := ellipse_shape(center+(0pt, -h+r), (2*w, 2*r))
         return region_union(region_union(body, top), bottom)
-    elseif kind == "brace" or kind == "bracket" or kind == "paren" or kind == "none" then
+    elseif kind == "brace" or kind == "bracket" or kind == "paren" then
         return rectangle(center-size/2, size.x, size.y)
     else
         panic("unsupported nodegraph shape: " + kind)
@@ -169,14 +267,16 @@ glyphs := typ.module[
 // The optional fill colors the glyph. The `style` member of a style module
 // applies around it as typ.show does, so the caller's text settings give its
 // stroke weight.
-export fn stretched_glyph(kind:string, extent:length, side:string = "bottom", fill:any = false, style:any = false) -> text
+export fn stretched_glyph(kind:string, extent:length, side:string = "bottom", fill:color? = none, style:typ.module? = none) -> text
     assert(extent > 0pt, "stretched glyph extent must be positive")
     assert(kind == "brace" or kind == "bracket" or kind == "paren", "unknown stretched glyph kind")
     assert(side == "bottom" or side == "top" or side == "left" or side == "right", "unknown glyph side")
-    if style == false then
-        return typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill)]
+    fill_arg:any := false
+    if fill != none then fill_arg = fill end
+    if style == none then
+        return typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill_arg)]
     else
         typ.show style.style
-        return typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill)]
+        return typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill_arg)]
     end
 end

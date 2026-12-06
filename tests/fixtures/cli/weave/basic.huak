@@ -106,7 +106,7 @@ end
 assert(len(covered.children) == 1)
 remote := path((20pt, 10pt), (30pt, 10pt))
 partial := weave(gap: 0pt) do
-    +draw compound([remote, short]) with false
+    +draw compound([remote, short]) with none
     +draw a with red
 end
 assert(len(partial.children) == 2)

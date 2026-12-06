@@ -32,10 +32,10 @@ export struct SmoothField
     kind:string
     diffuse:list
     glint:list
-    start:any = false
-    stop:any = false
+    start:vec2? = none
+    stop:vec2? = none
     positions:list = []
-    center:any = false
+    center:vec2? = none
     points:list = []
     accuracy:float = 0
     margin:length = 0pt
@@ -48,9 +48,9 @@ export struct VisibleFace
     source:int
     face:int
     shades:list = []
-    highlight:any = false
+    highlight:path? = none
     lobes:list = []
-    field:any = false
+    field:SmoothField? = none
 end
 
 // Palette choice is independent of the geometric light and gleam boundaries.
@@ -130,9 +130,8 @@ GLOW_STOPS := glow_stops()
 
 // A face in its continuous light: n·l in the ink's tones, the highlight's
 // whites over them on the same patches or rays.
-fn smooth_light(face:VisibleFace, ink:color) -> picture
+fn smooth_light(face:VisibleFace, field:SmoothField, ink:color) -> picture
     result := picture()
-    field:SmoothField := face.field
     assert(len(field.diffuse) > 0, "shaded needs a projection with a directional light")
     colors := shade_stops(ink)
     if field.kind == "patches" then
@@ -149,9 +148,13 @@ fn smooth_light(face:VisibleFace, ink:color) -> picture
         return result
     end
     if field.kind == "fan" then
-        append(result, fill(face.region, gradient.fan(field.center, field.points, field.diffuse, colors, SHADE_LEVELS, field.accuracy)))
-        if len(field.glint) > 0 then
-            append(result, fill(face.region, gradient.fan(field.center, field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy)))
+        center := field.center
+        assert(center != none, "fan field requires a center")
+        if center != none then
+            append(result, fill(face.region, gradient.fan(center, field.points, field.diffuse, colors, SHADE_LEVELS, field.accuracy)))
+            if len(field.glint) > 0 then
+                append(result, fill(face.region, gradient.fan(center, field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy)))
+            end
         end
         return result
     end
@@ -163,12 +166,17 @@ fn smooth_light(face:VisibleFace, ink:color) -> picture
         append(result, fill(face.region, ramp(colors, SHADE_LEVELS, field.diffuse[0])))
         if shine then append(result, fill(face.region, rgb(1, 1, 1, glows[0]))) end
     else
-        stops := profile_stops(field, colors, SHADE_LEVELS)
-        append(result, fill(face.region, gradient.linear(field.start, field.stop, stops[0], offsets: stops[1])))
-        if shine then
-            whites := []
-            for g in glows do whites += [rgb(1, 1, 1, g)] end
-            append(result, fill(face.region, gradient.linear(field.start, field.stop, whites, offsets: field.positions)))
+        start := field.start
+        stop := field.stop
+        assert(start != none and stop != none, "profile field requires start and stop")
+        if start != none and stop != none then
+            stops := profile_stops(field, colors, SHADE_LEVELS)
+            append(result, fill(face.region, gradient.linear(start, stop, stops[0], offsets: stops[1])))
+            if shine then
+                whites := []
+                for g in glows do whites += [rgb(1, 1, 1, g)] end
+                append(result, fill(face.region, gradient.linear(start, stop, whites, offsets: field.positions)))
+            end
         end
     end
     return result
@@ -177,15 +185,17 @@ end
 // A face in its light: continuous with smooth light, otherwise in the
 // isophote bands, with the highlight in white over them.
 export fn face_light(face:VisibleFace, ink:color) -> picture
-    if face.field != false then return smooth_light(face, ink) end
+    field := face.field
+    if field != none then return smooth_light(face, field, ink) end
     result := picture()
     assert(len(face.shades) > 0, "shaded needs a projection with a directional light")
     for shade in face.shades do
         append(result, fill(shade.region, tone(ink, DARKEST+0.91*shade.diffuse)))
     end
-    if face.highlight != false then
+    highlight := face.highlight
+    if highlight != none then
         if len(face.lobes) == 0 then
-            append(result, fill(face.highlight, tone(ink, 0.70)))
+            append(result, fill(highlight, tone(ink, 0.70)))
             return result
         end
         spots := picture()
@@ -197,7 +207,7 @@ export fn face_light(face:VisibleFace, ink:color) -> picture
             glint := fill(disk, gradient.radial((0pt, 0pt), 1pt, [rgb(1, 1, 1, 0.88), rgb(1, 1, 1, 0)]))
             append(spots, glint, matrix(u.x, u.y, v.x, v.y, center.x, center.y))
         end
-        append(result, clipped(spots, face.highlight))
+        append(result, clipped(spots, highlight))
     end
     return result
 end
@@ -207,7 +217,9 @@ end
 // as `shade_stops` tones one ink, and the highlight's whites over them.
 export fn light_over(face:VisibleFace) -> picture
     result := picture()
-    field:SmoothField := face.field
+    field := face.field
+    assert(field != none, "light needs a projection with a directional light")
+    if field == none then return result end
     assert(field.kind == "patches" and len(field.diffuse) > 0, "light needs a projection with a directional light")
     shadow := [rgb(0, 0, 0, -DARKEST), rgb(0, 0, 0, 0)]
     gleam := [rgb(1, 1, 1, 0), rgb(1, 1, 1, LIGHTEST)]
@@ -220,8 +232,8 @@ export fn light_over(face:VisibleFace) -> picture
 end
 
 export fn smooth_field(row:list) -> SmoothField
-    if row[0] == "constant" then return SmoothField("constant", [row[1]], [row[2]]) end
-    if row[0] == "profile" then return SmoothField("profile", row[4], row[5], start: row[1], stop: row[2], positions: row[3]) end
-    if row[0] == "fan" then return SmoothField("fan", row[3], row[4], center: row[1], points: row[2], accuracy: row[5]) end
-    return SmoothField("patches", row[2], row[3], points: row[1], accuracy: row[4], margin: row[5], values: row[6], tolerance: row[7])
+    if row[0] == "constant" then return SmoothField(kind: "constant", diffuse: [row[1]], glint: [row[2]]) end
+    if row[0] == "profile" then return SmoothField(kind: "profile", diffuse: row[4], glint: row[5], start: row[1], stop: row[2], positions: row[3]) end
+    if row[0] == "fan" then return SmoothField(kind: "fan", diffuse: row[3], glint: row[4], center: row[1], points: row[2], accuracy: row[5]) end
+    return SmoothField(kind: "patches", diffuse: row[2], glint: row[3], points: row[1], accuracy: row[4], margin: row[5], values: row[6], tolerance: row[7])
 end

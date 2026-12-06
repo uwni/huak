@@ -6,18 +6,18 @@ import assertions.assert
 import "../../nodegraph.huak".*
 import "../../nodegraph/render.huak" as render
 
-fn painted(options:dict) -> render.PaintedObject
-    return render.edge_object(geometry([edge(absolute((0pt, 0pt)), absolute((120pt, 0pt)), options)]).objects[0])
+fn painted(item:Edge) -> render.PaintedObject
+    return render.edge_object(geometry([item]).objects[0])
 end
 
 // The label sits 1pt above the line at 35% of it; its 2pt padding reaches
 // below the line there.
 below_label := rectangle((40pt, -0.2pt), 4pt, 0.4pt)
-labelled := {"label": typ[head], "label_pos": 0.35, "label_sep": 1pt}
+labelled := Edge(first: absolute((0pt, 0pt)), last: absolute((120pt, 0pt)), label: typ[head], label_pos: 0.35, label_sep: 1pt)
 whole := painted(labelled)
 assert(len(bounds(region_intersection(region(whole.content), below_label))) == 2, "a label must leave its edge whole by default")
 assert(len(whole.clearance) == 0, "a label must not clear what lies beneath by default")
-labelled["label_cut"] = true
+labelled.label_cut = true
 cut := painted(labelled)
 assert(len(bounds(region_intersection(region(cut.content), below_label))) == 0, "label_cut must cut the label's box out of the edge")
 assert(len(bounds(region_intersection(cut.clearance, below_label))) == 2, "label_cut must clear the label's box from what lies beneath")

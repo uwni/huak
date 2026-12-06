@@ -21,7 +21,6 @@ const CallParameters = struct {
     names: []const []const u8,
     kinds: []const Type,
     positional_count: usize,
-    positional_only: bool = true,
     defaults: []const ?Value = &.{},
     default_functions: []const ?u32 = &.{},
     minimum: usize,
@@ -106,7 +105,15 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
         kind.* = field.kind;
         default.* = field.default_function;
     }
-    const count = try compileBoundArguments(self, context, call, skip, 0, .{ .names = names, .kinds = kinds, .positional_count = record.fields.len, .positional_only = false, .default_functions = defaults, .minimum = 0 }, span);
+    // Struct constructors take only named arguments (`positional_count = 0`).
+    // Mixfix templates bound to a struct bind their holes to leading fields.
+    const count = try compileBoundArguments(self, context, call, skip, 0, .{
+        .names = names,
+        .kinds = kinds,
+        .positional_count = if (call.mixed) record.fields.len else 0,
+        .default_functions = defaults,
+        .minimum = 0,
+    }, span);
     _ = try context.emit(.make_record, index, try self.narrow(count, span), span);
     return Type.record(index);
 }
@@ -129,7 +136,7 @@ pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldTyp
     var highest_fixed = offset;
     for (args, 0..) |argument, source_index| {
         const label = if (labels.len == 0) null else labels[source_index];
-        const destination = if (label) |wanted| arguments.resolveName(parameters.names, parameters.positional_count, parameters.positional_only, wanted) catch |err| switch (err) {
+        const destination = if (label) |wanted| arguments.resolveName(parameters.names, parameters.positional_count, wanted) catch |err| switch (err) {
             error.PositionalOnlyArgument => return self.fail(argument.span, "parameter '{s}' of '{s}' is positional-only and cannot be passed by name", .{ wanted, call.name }),
             error.UnknownArgument => return self.fail(argument.span, "unknown argument '{s}' for '{s}'", .{ wanted, call.name }),
         } else if (positional < parameters.positional_count) blk: {
@@ -159,7 +166,7 @@ pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldTyp
             try context.constant(parameters.defaults[index].?, span);
         } else if (parameters.native_defaults and index >= parameters.minimum) {
             try context.constant(.omitted, span);
-        } else if (parameters.positional_only and index >= parameters.positional_count) {
+        } else if (index >= parameters.positional_count) {
             return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], call.name });
         } else return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], call.name });
         try slots.append(self.allocator, @intCast(index));

@@ -1,7 +1,7 @@
 import assertions.assert
 import "../../nodegraph.huak".*
-n := node("a", absolute((0pt, 0pt)), typ[A])
-p := node("p", shift(named("a"), "ne", 10pt), typ[P])
+n := node typ[A] at absolute((0pt, 0pt)) called "a"
+p := node typ[P] at shift(n, "ne", 10pt) called "p"
 g := geometry([n, p])
 assert(anchor(g, "p").x > anchor(g, "a").x and anchor(g, "p").y > anchor(g, "a").y, "shift ne")
 print("shift checks passed")

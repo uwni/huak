@@ -20,7 +20,7 @@ export struct Distribution
 end
 
 fn load(column:int) -> Distribution
-    hist := {"width_mm": Histogram([], 0), "corner_inner_mm": Histogram([], 0), "corner_outer_mm": Histogram([], 0)}
+    hist := {"width_mm": Histogram(bands: [], total: 0), "corner_inner_mm": Histogram(bands: [], total: 0), "corner_outer_mm": Histogram(bands: [], total: 0)}
     groups := {"grain": {}, "rock": {}, "qingtian": {}, "album": {}}
     for i in 1:len(rows)-1 do
         row := rows[i]
@@ -47,7 +47,7 @@ fn load(column:int) -> Distribution
             spectrum += [[float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])]]
         end
     end
-    return Distribution(hist["width_mm"], hist["corner_inner_mm"], hist["corner_outer_mm"], spectrum, groups["grain"], groups["rock"], groups["qingtian"], groups["album"])
+    return Distribution(widths: hist["width_mm"], inner: hist["corner_inner_mm"], outer: hist["corner_outer_mm"], spectrum:, grain: groups["grain"], rock: groups["rock"], qingtian: groups["qingtian"], album: groups["album"])
 end
 
 export laws := {"zhuwen": load(2), "baiwen": load(3)}

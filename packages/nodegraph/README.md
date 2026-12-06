@@ -13,7 +13,7 @@ huak standard library: huak neither embeds it nor registers it in `catalog`.
   own `huak.zon` declares the arrows package it draws with; the package's tests and
   examples import nodegraph by relative path.
 
-The `drawing`-block entry is a `scene` value. Save this script under `examples/`
+The `drawing`-block entry is a `Scene` struct. Save this script under `examples/`
 (the import path is relative to the script). `paint` exports its own `drawing`
 block for pictures, so select the nodegraph names you use and spell the scene
 block `nodegraph.drawing`:
@@ -21,13 +21,13 @@ block `nodegraph.drawing`:
 ```huak
 import paint.*
 import "../nodegraph.huak" as nodegraph
-import "../nodegraph.huak".{scene, place, link, grid}
+import "../nodegraph.huak".{Scene, grid}
 
-d := scene()
+d := Scene()
 nodegraph.drawing d do
-    a := place typ[$A$] at grid(0, 0)
-    b := place typ[$B$] at grid(1, 0)
-    link a to b
+    a := +node typ[$A$] at grid(0, 0)
+    b := +node typ[$B$] at grid(1, 0)
+    +edge from a to b
 end
 default d.picture
 ```
@@ -41,42 +41,41 @@ canvas. Grid,
 reach; `relative` endpoints and ports are exact anchors.
 
 Device-style nodes declare port columns, for example
-`{"ports": {"west": 4, "east": 4}, "port_pitch": 20pt}`, and edges attach with
+`Node(body: body, position: pos, ports: Ports(west: 4, east: 4, pitch: 20pt))`, and edges attach with
 `port(name, "west" or "east", index)`, where index 0 is the topmost port.
-`bus_options(rule, font_size, color, label)` returns the edge options of a
+`bus_edge(first, last, rule, font_size, color, label)` returns an `Edge` for a
 circuit bus: a stroke 2.2 rules wide, a slash at the middle, a solid head and
 a label on the left.
 
-An edge's label leaves the edge whole. With `"label_cut": true` it clears its
+An edge's label leaves the edge whole. With `Edge(first: a, last: b, label_cut: true)` it clears its
 box, the text padded by `label_padding` (default 2pt), from its edge and from
 everything drawn beneath it, so the background shows through instead of being
 painted over; `label_fill` paints the box instead.
 
-Line crossings are controlled by two orthogonal edge options, evaluated in layer
+Line crossings are controlled by two orthogonal `Edge` fields, evaluated in layer
 order (lower `layer` first, then declaration order):
 
-- `"crossing": true` cuts a transparent clearance band (`crossing_width`,
+- `crossing: true` cuts a transparent clearance band (`crossing_width`,
   default `5 * thickness`) from everything drawn beneath the edge.
-- `"bridge": true` arches each strand of the edge over every visible lower edge
+- `bridge: true` arches each strand of the edge over every visible lower edge
   it crosses transversely, using a semicircle of `bridge_radius` (default
   `5 * thickness`) and merging crossings closer than `2 * bridge_radius` into
   one flat-topped arch. `bridge_side` chooses the arch side: `"auto"` (default:
   upward for horizontal-ish edges, leftward for vertical-ish edges), `"left"`,
   `"right"`, `"up"`, or `"down"`.
 
-Combining `"bridge": true` with `"crossing": true` clears along the arched path
+Combining `bridge: true` with `crossing: true` clears along the arched path
 so the arch keeps its own clearance over oblique, thick, or third underlying
 strokes. `route(scene, edge)` and edge labels stay anchored to the unbridged
 route.
 
 Edges can reach into typeset content. Give an element a Typst label, such as
-`#box[$a$] <a>`, and `part(node, "a")` addresses it, with a scene handle or
-`named(name)` for the node. A part is an ordinary coordinate: `link` accepts it
-as well as node handles, and `edge`, `between` and `relative` take it like any
-other. An edge snaps to the element's box, padded by the node's `inset` and
-widened by its `outset` as the node's own outline is; `"snap": false` on the
-node keeps the exact aim point. Parts that start on one baseline, such as the
-entries of a matrix row, share the mean height of their centers, so edges
+`#box[$a$] <a>`, and `part(node, "a")` addresses it, with a node, handle or
+`named(name)`. A part is an ordinary coordinate: `Edge`, `between` and `relative`
+take it like any other. An edge snaps to the element's box, padded by the node's
+`inset` and widened by its `outset` as the node's own outline is; `snap: false`
+on the node keeps the exact aim point. Parts that start on one baseline, such as
+the entries of a matrix row, share the mean height of their centers, so edges
 along a row stay level however tall each entry is.
 
 Matrices are laid out by Typst: put the whole matrix in one node and link its
@@ -90,16 +89,16 @@ connector is fully enclosed and reported as an error.
 ```huak
 import paint.*
 import "../nodegraph.huak" as nodegraph
-import "../nodegraph.huak".{scene, place, link, grid, part}
+import "../nodegraph.huak".{Scene, grid, part}
 
 parts := typ.module[#let mark(name, body) = [#box($body$)#label(name)]]
-d := scene()
+d := Scene()
 nodegraph.drawing d do
-    m := place typ[$mat(delim: #none, column-gap: #4em, row-gap: #3em,
+    m := +node typ[$mat(delim: #none, column-gap: #4em, row-gap: #3em,
         huak.parts.mark("G", G), huak.parts.mark("im", "im"(f));
         huak.parts.mark("q", G / "ker"(f)), huak.parts.mark("H", H))$] at grid(0, 0)
-    link part(m, "G") to part(m, "im") with {"label": typ[$f$]}
-    link part(m, "q") to part(m, "H")
+    +edge from part(m, "G") to part(m, "im") labeled typ[$f$]
+    +edge from part(m, "q") to part(m, "H")
 end
 default d.picture
 ```
@@ -107,12 +106,12 @@ default d.picture
 [examples/diagrams.huak](examples/diagrams.huak) draws a commutative square
 this way.
 
-Brace, bracket and paren nodes stretch a Typst glyph over the node. The
-node's `fill` colors the glyph, and the `style` shape option takes a
+`Brace`, `Bracket` and `Paren` shapes stretch a Typst glyph over the node. The
+node's `fill` colors the glyph, and the shape's `style` field takes a
 `typ.module` whose `style` function is applied around it as `typ.show` would, so the
 caller's text settings, such as
 `set text(size: 14pt)`, give its stroke weight:
-`{"shape": "brace", "shape_options": {"dir": "bottom", "style": theme}}`.
+`Node(body: body, position: pos, shape: Brace(dir: "bottom", style: theme))`.
 `stretched_glyph(kind, extent, side, fill, style)` typesets the same glyph
 directly.
 
@@ -125,7 +124,7 @@ barb, `cross` and the slashes its rays, and `stealth`, `straight`, `square`,
 are drawn here with arrows' mark protocol. An edge, its strands and every mark
 in the edge's paint are one path filled once, so a translucent edge shows no
 darker joins. A custom mark is any arrows mark, given as `draw`:
-`mark("star", 1, false, {"draw": my_mark})`.
+`Mark(kind: "star", draw: my_mark)`.
 
 The shaft ends where arrows' one rule puts it, inside the mark's ink, and runs
 on unbroken under a mark partway along the edge. With `extrude` each strand is
@@ -133,9 +132,9 @@ one of arrows' parallel strands and ends inside the head where it meets it.
 tikz-cd draws a double line with the centres of its two lines 0.45ex apart
 (TikZ's `double equal sign distance`); the gallery's double line does the
 same with `ex := typ.metrics.x_height`, the x-height of the font its labels
-are set in: `"extrude": [-0.225*ex, 0.225*ex]`. A mark that keeps its shape
+are set in: `Edge(first: a, last: b, extrude: [-0.225*ex, 0.225*ex])`. A mark that keeps its shape
 cannot end strands beside the route, so on an extruded edge give such a mark
-`"bend": true`. Repeated marks such as `->>`
+`Mark(kind: "circle", bend: true)`. Repeated marks such as `->>`
 and `||` carry the line on through to the front copy, as Fletcher draws them.
 A decoration (wave, zigzag, coil) styles only the shaft between the end
 marks, which stand on the undecorated route. Its default size and its ends
@@ -151,9 +150,9 @@ as the pen draws the whole route.
 Arrowheads bend along smooth routes by default; `transform.bent` places them.
 Paths bend before stroking with the original pen, so bending does not stretch
 the line width of open heads or harpoons. With
-`mark("solid", 1, false, {"bend": false})` a head keeps its shape and lies
+`Mark(kind: "solid", bend: false)` a head keeps its shape and lies
 along the chord from where the shaft ends to the tip. Relationship symbols and
-custom marks keep their shape unless `"bend": true` is requested.
+custom marks keep their shape unless `bend: true` is requested.
 
 A hook curls to the left of the edge with its apex at the end, as Fletcher
 draws it, and leaves the line along a stem one width long. In `hook->` it sits

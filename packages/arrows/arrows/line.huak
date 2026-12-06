@@ -22,28 +22,28 @@ MITER := 64
 TOLERANCE := 0.001pt
 
 // `curve` drawn with `pen`, with `tip` at its end and `toe` at its start,
-// each false or a mark, and with the marks in `marks`, made by `along`,
+// each `none` or a mark, and with the marks in `marks`, made by `along`,
 // partway along it. The shaft is a strand at each distance in `strands` to
 // the left of the curve. The marks are painted with the pen's paint.
 //
-// A `decoration`, false or a function, reshapes the shaft between the end
+// A `decoration`, `none` or a function, reshapes the shaft between the end
 // marks, as a wave or a coil does. Called with the curve and how far along
-// it the toe's ink ends and the tip's ink begins, false where there is no
+// it the toe's ink ends and the tip's ink begins, `none` where there is no
 // mark, it returns the curve reshaped between those two places and left
 // itself where the marks lie. The marks stand on the curve itself.
-export fn line(curve:path, pen:pen; tip:any = false, toe:any = false, marks:list = [], strands:list = [0pt], decoration:any = false) -> picture
+export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, marks:list = [], strands:list = [0pt], decoration:function? = none) -> picture
     assert(len(strands) > 0, "a line needs at least one strand")
-    if tip == false and toe == false and len(marks) == 0 then
+    if tip == none and toe == none and len(marks) == 0 then
         result := picture()
-        for offset in strands do append(result, draw(shaped(strand(curve, offset), decoration, false, false), pen)) end
+        for offset in strands do append(result, draw(shaped(strand(curve, offset), decoration, none, none), pen)) end
         return result
     end
     paint := pen.paint
     total := arclength(curve)
     assert(len(subpaths(curve)) == 1 and total > 0pt, "a line with marks must be one subpath of nonzero length")
     ended := 0
-    if tip != false then ended = ended+1 end
-    if toe != false then ended = ended+1 end
+    if tip != none then ended = ended+1 end
+    if toe != none then ended = ended+1 end
     laid := []
     // How far from the start, and from the end, each strand runs clear.
     starts := []
@@ -52,9 +52,9 @@ export fn line(curve:path, pen:pen; tip:any = false, toe:any = false, marks:list
         starts += [0pt]
         backs += [0pt]
     end
-    from:any := false
-    to:any := false
-    if toe != false then
+    from:length? := none
+    to:length? := none
+    if toe != none then
         outward := -frame(curve, total, 0pt)[1]
         style := styled(pen, paint, outward, total, ended)
         shape := drawn(toe, style)
@@ -64,7 +64,7 @@ export fn line(curve:path, pen:pen; tip:any = false, toe:any = false, marks:list
         for i in 0:len(strands)-1 do starts[i] = ends[i]+extra end
         from = reach(shape)
     end
-    if tip != false then
+    if tip != none then
         onward := frame(curve, total, total)[1]
         style := styled(pen, paint, onward, total, ended)
         shape := drawn(tip, style)
@@ -111,10 +111,9 @@ end
 
 // The curve as a decoration reshapes it between `from` and `to`, or the
 // curve itself.
-fn shaped(curve:path, decoration:any, from:any, to:any) -> path
-    if decoration == false then return curve end
-    reshape:function := decoration
-    return reshape(curve, from, to)
+fn shaped(curve:path, decoration:function?, from:length?, to:length?) -> path
+    if decoration == none then return curve end
+    return decoration(curve, from, to)
 end
 
 // The strand `offset` to the left of the curve: the curve itself, or each
@@ -124,16 +123,16 @@ end
 export fn strand(curve:path, offset:length) -> path
     if offset == 0pt then return curve end
     assert(len(subpaths(curve)) == 1, "a line with several strands must be one subpath")
-    result:any := false
+    result:path? := none
     for k in 0:len(curve)-1 do
         segment := trimmed(curve, k, k+1)
         length := arclength(segment)
         if length > 0pt then
             piece := bent(path((0pt, offset), (length, offset)), segment)
-            if result == false then result = piece else result = mitred(result, piece) end
+            if result == none then result = piece else result = mitred(result, piece) end
         end
     end
-    return result
+    return result ?? curve
 end
 
 // Two pieces of a strand joined on the bisector of the angle between them.
@@ -171,8 +170,9 @@ end
 // meets its mark.
 fn necks(shape:Mark, style:Line, offsets:list) -> list
     result := []
-    if shape.neck != false then
-        for offset in offsets do result += [shape.neck] end
+    shape_neck := shape.neck
+    if shape_neck != none then
+        for offset in offsets do result += [shape_neck] end
         return result
     end
     // A mark that keeps its shape stays straight where the strands beside
@@ -250,13 +250,13 @@ end
 // across where it is cut short. A decoration leaves the strand itself where
 // the marks lie, so the strand is cut the same distance from either end,
 // decorated or not.
-fn shaft(curve:path, brush:pen, total:length, offset:length, start:length, stop:length, decoration:any, from:any, to:any) -> list
+fn shaft(curve:path, brush:pen, total:length, offset:length, start:length, stop:length, decoration:function?, from:length?, to:length?) -> list
     if stop <= start then return [] end
     plain := strand(curve, offset)
-    first_mark:any := false
-    if from != false then first_mark = to_start(curve, offset, from) end
-    last_mark:any := false
-    if to != false then last_mark = arclength(plain)-to_end(curve, total, offset, to) end
+    first_mark:length? := none
+    if from != none then first_mark = to_start(curve, offset, from) end
+    last_mark:length? := none
+    if to != none then last_mark = arclength(plain)-to_end(curve, total, offset, to) end
     line := shaped(plain, decoration, first_mark, last_mark)
     span:list := contour_ranges(line)[0]
     first := span[0]

@@ -1,14 +1,8 @@
-import collections.get
 import math.{min, max, floor}
 import color.rgb
 import assertions.assert
-import "model.huak".{Layer, validate, LAYER_OPTIONS}
+import "model.huak".{Heatmap, Cells}
 import "scales.huak".degenerate_pad
-
-export fn heatmap(values:list; xedges:list = [], yedges:list = [], options:dict = {}) -> Layer
-    validate(options, LAYER_OPTIONS)
-    return Layer(kind: "heatmap", data: {"values": values, "xedges": xedges, "yedges": yedges}, options: copy(options))
-end
 
 // RGB stops, interpolated in sRGB. Values are explicit and reproducible.
 export fn colormap(name:string = "sequential") -> list
@@ -35,19 +29,19 @@ fn edges(supplied:list, count:int) -> list
     return result
 end
 
-export fn prepare(item:Layer) -> Layer
-    values:list := item.data["values"]
+export fn prepare(item:Heatmap) -> Cells
+    values := item.values
     rows := len(values); columns := 0
     if rows > 0 then columns = len(values[0]) end
-    xs := edges(item.data["xedges"], columns)
-    ys := edges(item.data["yedges"], rows)
+    xs := edges(item.xedges, columns)
+    ys := edges(item.yedges, rows)
     x := []; y := []; x1 := []; y1 := []; z := []
     low := 0.0; high := 1.0
     for row in 0:rows-1 do
         assert(len(values[row]) == columns, "heatmap matrix must be rectangular")
         for column in 0:columns-1 do
             value:any := values[row][column]
-            if value != false then
+            if value != none then
                 n:float := value
                 if len(z) == 0 then low = n; high = n else low = min(low, n); high = max(high, n) end
                 x += [xs[column]]; x1 += [xs[column+1]]
@@ -59,18 +53,18 @@ export fn prepare(item:Layer) -> Layer
         pad := degenerate_pad(low)
         low = low-pad; high = high+pad
     end
-    limits:list := get(item.options, "clim", [low, high])
+    limits := item.clim ?? [low, high]
     assert(len(limits) == 2 and limits[0] < limits[1], "color limits must be increasing")
-    stops:list := get(item.options, "colormap", colormap())
+    stops := item.colormap ?? colormap()
     for stop in stops do
         assert(len(stop) == 3, "colormap stops require three channels")
         for channel in stop do assert(channel >= 0 and channel <= 1, "colormap channel must be in 0..1") end
     end
     assert(len(stops) >= 2, "colormap requires at least two stops")
-    return Layer(kind: "cells", x: x, y: y, data: {"x1": x1, "y1": y1, "z": z, "clim": limits, "colormap": stops, "xextent": xs, "yextent": ys}, options: item.options)
+    return Cells(x: x, y: y, x1: x1, y1: y1, z: z, clim: limits, colormap: stops, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis)
 end
 
-export fn normalized(item:Layer, value:float) -> float
-    limits := item.data["clim"]
+export fn normalized(item:Cells, value:float) -> float
+    limits := item.clim
     return (value/2-limits[0]/2)/(limits[1]/2-limits[0]/2)
 end
