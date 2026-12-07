@@ -235,8 +235,8 @@ Build and test the adapter directly with `zig build` (no CMake required):
 
 ```sh
 zig build space-backend
-zig build test-space-cpp
-zig build test-space
+zig build test -Dsuite=space_cpp
+zig build test -Dsuite=space
 ```
 
 Zig compiles OCCT and the C++ adapter with the same toolchain and links OCCT
@@ -277,7 +277,7 @@ and [toolchain pins](https://github.com/SecondMouseAU/OCCTSwift/blob/v4.0.0-kern
 | `wasi-sdk/` | Extract [WASI SDK 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34) for the build host here |
 
 ```sh
-zig build playground test-playground -Dwasm-occt=/path/to/toolkit --prefix target/playground-3d
+zig build playground test -Dsuite=playground -Dwasm-occt=/path/to/toolkit --prefix target/playground-3d
 ```
 
 This produces one Wasm module, using the same drawing adapter as the desktop. The check

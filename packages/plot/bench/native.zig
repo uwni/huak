@@ -1,5 +1,5 @@
 //! One fresh process per sample; compilation, construction, export and RSS
-//! are separate. Run from the repository root with zig build bench-plot.
+//! are separate. Run from the repository root with zig build bench -Dbench=plot.
 const std = @import("std");
 const huak = @import("huak");
 const typst = @import("libtypst");

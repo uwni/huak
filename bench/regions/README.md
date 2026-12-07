@@ -6,9 +6,9 @@ validated against independent source-curve coverage before timing. Fixture
 creation, verification and rendering are outside the timed intervals.
 
 ```sh
-zig build bench-regions -Doptimize=ReleaseFast
-zig build bench-regions -Doptimize=ReleaseFast -- --case near_coincident_1e-4 --repeats 10000 --trials 7
-zig build bench-regions -Doptimize=ReleaseFast -- --allocations
+zig build bench -Dbench=regions -Doptimize=ReleaseFast
+zig build bench -Dbench=regions -Doptimize=ReleaseFast -- --case near_coincident_1e-4 --repeats 10000 --trials 7
+zig build bench -Dbench=regions -Doptimize=ReleaseFast -- --allocations
 ```
 
 Without arguments, all 21 fixtures retain their original operation, tolerance,
@@ -23,7 +23,7 @@ The separate runner executes already-built benchmarks serially. It does not
 link, fetch or rebuild any reference implementation:
 
 ```sh
-zig build bench-regions-compare -Doptimize=ReleaseFast -- \
+zig build bench -Dbench=regions_compare -Doptimize=ReleaseFast -- \
   --cpp target/pathops-perf/cpp-reference \
   --before target/pathops-perf/zig-before \
   --after target/pathops-perf/zig-after \

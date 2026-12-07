@@ -13,8 +13,8 @@ regressions are in [tests/region/regressions.zig](../../tests/region/regressions
 and [bench/regions.zig](../regions.zig) measures the production implementation:
 
 ```sh
-zig build test-region -Doptimize=ReleaseSafe -j2
-zig build bench-regions -Doptimize=ReleaseFast -j2
+zig build test -Dsuite=region -Doptimize=ReleaseSafe -j2
+zig build bench -Dbench=regions -Doptimize=ReleaseFast -j2
 ```
 
 The archived results record observed statuses, original fill rules,

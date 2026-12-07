@@ -72,7 +72,7 @@ The public checks above exercise the supported behavior; they do not assert
 the retired implementation's internal representation or allocation pattern.
 
 ```sh
-zig build test-region test-region-operations test-region-geometry -Doptimize=ReleaseSafe -j2
+zig build test -Dsuite=region -Dsuite=region_operations -Dsuite=geometry -Doptimize=ReleaseSafe -j2
 ```
 
 Region benchmarks measure the current production region implementation. Old

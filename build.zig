@@ -13,12 +13,20 @@ const tests = @import("build/tests.zig");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    playground.addPlayground(b);
+    const test_step = b.step("test", "Run tests (filter with -Dsuite=..., -Dtest-filter=...)");
+    const suites = b.option([]const tests.Suite, "suite", "Test suites to run (repeatable)");
+    const test_filters = b.option([]const []const u8, "test-filter", "Filter unit test names (repeatable)") orelse &.{};
+    const playground_test = playground.addPlayground(b, test_filters);
+    if (tests.wantsOptIn(suites, .playground)) test_step.dependOn(playground_test);
     const name = switch (target.result.os.tag) {
         .macos => "libtypst.dylib",
         .linux => "libtypst.so",
         else => {
-            b.getInstallStep().dependOn(&b.addFail("huak desktop currently supports macOS and Linux").step);
+            const message = "huak desktop currently supports macOS and Linux";
+            b.getInstallStep().dependOn(&b.addFail(message).step);
+            if (!tests.onlyPlayground(suites)) {
+                test_step.dependOn(&b.addFail(message ++ "; pass -Dsuite=playground for Wasm tests").step);
+            }
             return;
         },
     };
@@ -123,6 +131,9 @@ pub fn build(b: *std.Build) void {
         fixtures,
         cli.artifact,
         editors,
+        test_step,
+        suites,
+        test_filters,
     );
     tests.addSpaceTests(
         b,
@@ -130,6 +141,8 @@ pub fn build(b: *std.Build) void {
         modules,
         cli.artifact,
         backend,
+        test_step,
+        suites,
     );
 
     lint.addLint(b);

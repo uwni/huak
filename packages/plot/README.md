@@ -62,7 +62,7 @@ zig build -Doptimize=ReleaseSafe \
 性能基准在根目录运行：
 
 ```sh
-zig build bench-plot -Doptimize=ReleaseSafe \
+zig build bench -Dbench=plot -Doptimize=ReleaseSafe \
   -Dlibtypst=libtypst/target/release/libtypst.dylib
 ```
 

@@ -42,7 +42,7 @@ const adapter_flags = [_][]const u8{
 
 pub const Backend = struct {
     install: *Step,
-    check: *Step,
+    checks: []const *Step,
     /// The compiled projection shared library.
     library: LazyPath,
     /// The file name on disk in `lib/`.
@@ -86,7 +86,7 @@ pub fn build(
         .root_module = adapterModule(b, target, optimize, occt),
     });
 
-    const check = b.step("test-space-cpp", "Run native OCCT C++ unit and loader tests");
+    var checks: std.ArrayList(*Step) = .empty;
     for ([_]struct { name: []const u8, source: []const u8 }{
         .{ .name = "space_projection_test", .source = "tests/space_projection.cpp" },
         .{ .name = "space_contour_function_test", .source = "tests/space_contour_function.cpp" },
@@ -110,7 +110,7 @@ pub fn build(
             .root_module = test_mod,
         });
         exe.link_gc_sections = true;
-        check.dependOn(&b.addRunArtifact(exe).step);
+        checks.append(b.allocator, &b.addRunArtifact(exe).step) catch @panic("OOM");
     }
 
     const loader_mod = b.createModule(.{
@@ -129,7 +129,7 @@ pub fn build(
     });
     const run_loader = b.addRunArtifact(loader);
     run_loader.addFileArg(library.getEmittedBin());
-    check.dependOn(&run_loader.step);
+    checks.append(b.allocator, &run_loader.step) catch @panic("OOM");
 
     const custom_loader = b.addRunArtifact(loader);
     custom_loader.addPassthruArgs();
@@ -137,7 +137,7 @@ pub fn build(
 
     return .{
         .install = step,
-        .check = check,
+        .checks = checks.items,
         .library = library.getEmittedBin(),
         .name = name,
         .runtime_name = runtime_name,

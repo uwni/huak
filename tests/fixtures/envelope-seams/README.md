@@ -4,7 +4,7 @@ The production engine prefers existing smooth knots. This directory retains
 the comparison inputs and native precision probe. The former Node comparison
 and report generators have been removed; previously generated data remains in
 `target/seam-comparison`. Current automated coverage runs through
-`zig build test-pen-envelope`.
+`zig build test -Dsuite=pen_envelope`.
 
 In the retained comparison, `inputs.json` supplied both generated scripts.
 The first MetaPost column is

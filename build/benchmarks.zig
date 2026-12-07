@@ -1,4 +1,4 @@
-//! Every benchmark step.
+//! Every benchmark under the top-level `bench` step, selected via `-Dbench=...`.
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
 const Import = std.Build.Module.Import;
@@ -8,51 +8,71 @@ const executables = @import("executables.zig");
 const Modules = module_graph.Modules;
 const Fixtures = module_graph.Fixtures;
 const module = module_graph.module;
-const program = executables.program;
-const Program = executables.Program;
+const runProgram = executables.runProgram;
 const desktopExecutable = executables.desktopExecutable;
 const runInstalled = executables.runInstalled;
 
+const Bench = enum { regions, regions_compare, compare, drawing, typst, language, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
+
+fn wants(selected: []const Bench, target: Bench) bool {
+    return std.mem.findScalar(Bench, selected, target) != null;
+}
+
 pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fixtures: Fixtures, cli: *std.Build.Step.InstallArtifact, backend: *std.Build.Step, desktop: Import) void {
+    const step = b.step("bench", "Run benchmarks (select with -Dbench=...)");
+    const selected = b.option([]const Bench, "bench", "Benchmarks to run (repeatable)") orelse {
+        step.dependOn(&b.addFail("select a benchmark with -Dbench=<name> (see zig build -h)").step);
+        return;
+    };
     const resources: Translator = .init(b.dependency("translate_c", .{}), .{ .c_source_file = b.path("bench/support/resources.h"), .target = config.target, .optimize = config.optimize });
     const metrics: Import = .{ .name = "metrics", .module = module(b, config.target, config.optimize, "bench/support/metrics.zig", &.{.{ .name = "resources", .module = resources.mod }}) };
-    _ = program(b, config, .{ .name = "bench-regions", .source = "bench/regions.zig", .step = "bench-regions", .description = "Measure validated f64 curve-region operations", .imports = &.{ fixtures.regions, metrics, modules.clap } });
-    _ = program(b, config, .{ .name = "bench-regions-compare", .source = "bench/regions_compare.zig", .step = "bench-regions-compare", .description = "Compare already-built region benchmarks in balanced serial rounds", .imports = &.{modules.clap} });
-    const programs = [_]Program{
-        .{ .name = "bench-compare", .source = "bench/compare.zig", .step = "bench-compare", .description = "Compare two CLI binaries with paired timing, RSS and output hashes", .imports = &.{} },
-        .{ .name = "bench-drawing", .source = "bench/drawing.zig", .step = "bench-drawing", .description = "Measure native drawing construction", .imports = &.{ modules.native, fixtures.drawing_workflow, modules.options, metrics } },
-        .{ .name = "bench-typst", .source = "bench/typst.zig", .step = "bench-typst", .description = "Measure in-memory Typst compilation", .imports = &.{ modules.native, fixtures.sample, fixtures.typst_workflow, modules.options, metrics } },
-        .{ .name = "bench-language", .source = "bench/language.zig", .step = "bench-language", .description = "Measure compilation, VM reuse and drawing", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
-        .{ .name = "bench-pen-motion", .source = "bench/pen_motion.zig", .step = "bench-pen-motion", .description = "Measure continuous moving nib envelopes", .imports = &.{modules.huak} },
-        .{ .name = "bench-brushes", .source = "bench/brushes.zig", .step = "bench-brushes", .description = "Investigate brushes compilation, construction and export phases", .imports = &.{ modules.native, modules.huak, metrics } },
-        .{ .name = "bench-plot", .source = "packages/plot/bench/native.zig", .step = "bench-plot", .description = "Measure independent plot package construction and vector export", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
-        .{ .name = "bench-brushes-process", .source = "bench/brushes_process.zig", .step = "bench-brushes-process", .description = "Measure brushes fresh CLI and watch processes", .imports = &.{metrics} },
-        .{ .name = "bench-workers", .source = "bench/workers.zig", .step = "bench-workers", .description = "Compare automatic construction workers with serial execution", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
-        .{ .name = "bench-typst-parallel", .source = "bench/typst_parallel.zig", .step = "bench-typst-parallel", .description = "Compare serial and batched native typography", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
-        .{ .name = "bench-outlines", .source = "bench/outlines.zig", .step = "bench-outlines", .description = "Measure native outline transfer", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
-        .{ .name = "bench-animation", .source = "bench/animation.zig", .step = "bench-animation", .description = "Measure continuous animation export", .imports = &.{ modules.native, modules.huak, fixtures.animation, modules.options, metrics } },
-        .{ .name = "bench-pen-envelope", .source = "bench/pen_envelope.zig", .step = "bench-pen-envelope", .description = "Measure convex-nib curve envelopes", .imports = &.{modules.huak} },
-        .{ .name = "bench-pen-compare", .source = "bench/pen_compare.zig", .step = "bench-pen-compare", .description = "Compare envelope speed and memory with MetaPost", .imports = &.{ modules.drawing, metrics } },
+    const programs = [_]struct { id: Bench, source: []const u8, imports: []const Import }{
+        .{ .id = .regions, .source = "bench/regions.zig", .imports = &.{ fixtures.regions, metrics, modules.clap } },
+        .{ .id = .regions_compare, .source = "bench/regions_compare.zig", .imports = &.{modules.clap} },
+        .{ .id = .compare, .source = "bench/compare.zig", .imports = &.{} },
+        .{ .id = .drawing, .source = "bench/drawing.zig", .imports = &.{ modules.native, fixtures.drawing_workflow, modules.options, metrics } },
+        .{ .id = .typst, .source = "bench/typst.zig", .imports = &.{ modules.native, fixtures.sample, fixtures.typst_workflow, modules.options, metrics } },
+        .{ .id = .language, .source = "bench/language.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .pen_motion, .source = "bench/pen_motion.zig", .imports = &.{modules.huak} },
+        .{ .id = .brushes, .source = "bench/brushes.zig", .imports = &.{ modules.native, modules.huak, metrics } },
+        .{ .id = .plot, .source = "packages/plot/bench/native.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .brushes_process, .source = "bench/brushes_process.zig", .imports = &.{metrics} },
+        .{ .id = .workers, .source = "bench/workers.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .typst_parallel, .source = "bench/typst_parallel.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .outlines, .source = "bench/outlines.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .animation, .source = "bench/animation.zig", .imports = &.{ modules.native, modules.huak, fixtures.animation, modules.options, metrics } },
+        .{ .id = .pen_envelope, .source = "bench/pen_envelope.zig", .imports = &.{modules.huak} },
+        .{ .id = .pen_compare, .source = "bench/pen_compare.zig", .imports = &.{ modules.drawing, metrics } },
     };
-    for (programs) |spec| _ = program(b, config, spec);
-    const copies = b.addInstallArtifact(desktopExecutable(b, config, "bench-copies", "bench/copies.zig", &.{ modules.native, modules.huak, desktop, metrics }), .{});
-    const copies_run = runInstalled(b, config, copies, null);
-    copies_run.addPassthruArgs();
-    b.step("bench-copies", "Measure copy and temporary-object elimination").dependOn(&copies_run.step);
-    b.step("build-bench-copies", "Build the copy-elimination benchmark").dependOn(&copies.step);
-    const batch = b.addExecutable(.{ .name = "bench-outputs", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "bench/outputs.zig", &.{}) });
-    const batch_run = b.addRunArtifact(batch);
-    config.typst.loadIn(batch_run);
-    batch_run.addArtifactArg(cli.artifact);
-    batch_run.addFileArg(config.typst.library);
-    batch_run.addPassthruArgs();
-    b.step("bench-outputs", "Compare serial and parallel multi-output CLI execution").dependOn(&batch_run.step);
-    const space_bench = b.addExecutable(.{ .name = "bench-space", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "bench/space.zig", &.{}) });
-    const space_run = b.addRunArtifact(space_bench);
-    space_run.addFileArg2(b.graph.path(.install_bin, cli.artifact.name), .{});
-    space_run.step.dependOn(&cli.step);
-    space_run.step.dependOn(config.typst.install);
-    space_run.step.dependOn(backend);
-    space_run.addPassthruArgs();
-    b.step("bench-space", "Measure 3D projection, smooth shading and Type 7/SVG mesh export").dependOn(&space_run.step);
+    for (programs) |spec| if (wants(selected, spec.id)) {
+        step.dependOn(&runProgram(b, config, b.fmt("bench-{s}", .{@tagName(spec.id)}), spec.source, spec.imports).step);
+    };
+    if (wants(selected, .copies) or wants(selected, .build_copies)) {
+        const copies = b.addInstallArtifact(desktopExecutable(b, config, "bench-copies", "bench/copies.zig", &.{ modules.native, modules.huak, desktop, metrics }), .{});
+        if (wants(selected, .build_copies)) step.dependOn(&copies.step);
+        if (wants(selected, .copies)) {
+            const copies_run = runInstalled(b, config, copies, null);
+            copies_run.addPassthruArgs();
+            step.dependOn(&copies_run.step);
+        }
+    }
+    if (wants(selected, .outputs)) {
+        const batch = b.addExecutable(.{ .name = "bench-outputs", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "bench/outputs.zig", &.{}) });
+        const batch_run = b.addRunArtifact(batch);
+        config.typst.loadIn(batch_run);
+        batch_run.addArtifactArg(cli.artifact);
+        batch_run.addFileArg(config.typst.library);
+        batch_run.addPassthruArgs();
+        step.dependOn(&batch_run.step);
+    }
+    if (wants(selected, .space)) {
+        const space_bench = b.addExecutable(.{ .name = "bench-space", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "bench/space.zig", &.{}) });
+        const space_run = b.addRunArtifact(space_bench);
+        space_run.addFileArg2(b.graph.path(.install_bin, cli.artifact.name), .{});
+        space_run.step.dependOn(&cli.step);
+        space_run.step.dependOn(config.typst.install);
+        space_run.step.dependOn(backend);
+        space_run.addPassthruArgs();
+        step.dependOn(&space_run.step);
+    }
 }

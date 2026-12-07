@@ -202,26 +202,31 @@ pub fn addExamples(
     }
 }
 
-pub fn program(b: *std.Build, config: Configuration, spec: Program) *std.Build.Step.Compile {
+pub fn runProgram(b: *std.Build, config: Configuration, name: []const u8, source: []const u8, imports: []const Import) *std.Build.Step.Run {
     const app = b.addExecutable(.{
-        .name = spec.name,
+        .name = name,
         .use_llvm = config.use_llvm,
         .root_module = module(
             b,
             config.target,
             config.optimize,
-            spec.source,
-            spec.imports,
+            source,
+            imports,
         ),
     });
 
     const command = b.addRunArtifact(app);
-    for (spec.imports) |dependency| if (std.mem.eql(u8, dependency.name, "host_options")) {
+    for (imports) |dependency| if (std.mem.eql(u8, dependency.name, "host_options")) {
         config.typst.loadIn(command);
         break;
     };
 
     command.addPassthruArgs();
+    return command;
+}
+
+pub fn program(b: *std.Build, config: Configuration, spec: Program) *std.Build.Step.Compile {
+    const command = runProgram(b, config, spec.name, spec.source, spec.imports);
     b.step(spec.step, spec.description).dependOn(&command.step);
-    return app;
+    return command.producer.?;
 }

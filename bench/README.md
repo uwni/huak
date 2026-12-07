@@ -3,7 +3,7 @@
 `bench-compare` 对两个已构建的 CLI 使用相同参数，每次启动独立进程：
 
 ```sh
-zig build bench-compare -Doptimize=ReleaseSafe -- ./huak-before ./huak-after cases.json > results.json
+zig build bench -Dbench=compare -Doptimize=ReleaseSafe -- ./huak-before ./huak-after cases.json > results.json
 ```
 
 `cases.json` 列出负载名称、完整 CLI 参数及需比较的生成文件。例如：
@@ -26,7 +26,7 @@ zig build bench-compare -Doptimize=ReleaseSafe -- ./huak-before ./huak-after cas
 
 ## 动态笔尖
 
-`zig build bench-pen-motion -Doptimize=ReleaseFast` 测量从连续扫掠到返回轮廓的耗时。中心线是一条横跨 100 pt 的三次 Bézier，圆笔直径按 2 → 12 → 1 pt 变化，7 × 3 pt 的矩形笔尖则按 `1 + t²` 横向缩放并旋转 2.2 rad。每个组合构造五次独立的轮廓，记录中位耗时与输出路径段数。计时不含解释器、原生排版或文件输出。最后一次构造完成后，对路径指令及其 binary64 坐标求哈希，供同平台构建比较。
+`zig build bench -Dbench=pen_motion -Doptimize=ReleaseFast` 测量从连续扫掠到返回轮廓的耗时。中心线是一条横跨 100 pt 的三次 Bézier，圆笔直径按 2 → 12 → 1 pt 变化，7 × 3 pt 的矩形笔尖则按 `1 + t²` 横向缩放并旋转 2.2 rad。每个组合构造五次独立的轮廓，记录中位耗时与输出路径段数。计时不含解释器、原生排版或文件输出。最后一次构造完成后，对路径指令及其 binary64 坐标求哈希，供同平台构建比较。
 
 局部区间内，笔尖的一条边和它的运动构成双线性映射。其雅可比行列式在参数方形内为一次式；零线映射成二次 Bézier，再升阶写入 Huak 的三次路径。相邻面上相抵的有向边先抵消，留下的候选边界一起按非零绕数整理。曲线中心线、椭圆笔尖及非线性运动各有空间误差预算。测试包含已知抛物线包络、增长圆盘公切线、整圈旋转、独立矩形包含判定与精度不足时报错。有关扫掠包络的奇异集合方法，可参阅[平面扫掠体与 Minkowski 和的代数构造](https://www.sciencedirect.com/science/article/abs/pii/S0167839622000437)。
 

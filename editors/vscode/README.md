@@ -45,10 +45,10 @@ Embedded `typ[…]` and `typ.module[…]` highlighting reuses the Typst grammar 
 ```sh
 code --install-extension huak-0.2.8.vsix
 # From the Huak repository:
-zig build test-tools
+zig build test -Dsuite=tools
 ```
 
 Configure the three Huak executable/library paths through VS Code settings.
-Run **Developer: Reload Window** after updating the extension. `zig build test-tools` exercises the native language server and formatter.
+Run **Developer: Reload Window** after updating the extension. `zig build test -Dsuite=tools` exercises the native language server and formatter.
 
 `huak/outputs` returns entries such as `{ "name": "default", "label": "chart", "default": true }`. `label` is display text; `name` always supplies the CLI selector, including webview restart commands. Older servers without `label` remain usable. If a later assignment changes a named binding, or the server cannot prove the alias, the default snapshot and named picture remain separate choices; the client never merges them by their names.

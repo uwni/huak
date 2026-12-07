@@ -35,7 +35,7 @@ jobs:
         with:
           version: "50.0.1"
       - name: Build and test Playground
-        run: zig build playground test-playground -Dtarget=wasm32-wasi
+        run: zig build playground test -Dsuite=playground -Dtarget=wasm32-wasi
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: zig-out/playground

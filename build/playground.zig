@@ -7,7 +7,7 @@ const engineModules = module_graph.engineModules;
 const module = module_graph.module;
 const editor_grammar = executables.editor_grammar;
 
-pub fn addPlayground(b: *std.Build) void {
+pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step {
     const step = b.step("playground", "Build the standalone browser Playground");
     const occt = b.option(
         []const u8,
@@ -65,8 +65,10 @@ pub fn addPlayground(b: *std.Build) void {
     app.root_module.addObjectFile(library);
 
     const tests = b.addTest(.{
+        .name = "playground",
         .root_module = app.root_module,
         .use_llvm = true,
+        .filters = filters,
     });
     tests.step.dependOn(&cargo.step);
     tests.stack_size = 8 * 1024 * 1024;
@@ -74,10 +76,6 @@ pub fn addPlayground(b: *std.Build) void {
     const check = b.addSystemCommand(&.{"wasmtime"});
     if (occt != null) check.addArg("-Wexceptions=y");
     check.addArtifactArg(tests);
-
-    b
-        .step("test-playground", "Test SVG and diagnostics through the Wasm entry points")
-        .dependOn(&check.step);
 
     app.root_module.export_symbol_names = &.{ "huak_input", "huak_set_files", "huak_render", "huak_result", "huak_result_len" };
     app.wasi_exec_model = .reactor;
@@ -128,6 +126,7 @@ pub fn addPlayground(b: *std.Build) void {
     }).step);
 
     step.dependOn(&b.addInstallFile(index, "playground/examples.json").step);
+    return &check.step;
 }
 
 fn installPlaygroundEditor(b: *std.Build, step: *std.Build.Step) void {
