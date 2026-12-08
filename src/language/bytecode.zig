@@ -372,3 +372,23 @@ pub const Program = struct {
         self.* = undefined;
     }
 };
+
+/// Marks the first instruction of every basic block: entry 0, jump targets,
+/// and instructions immediately following control-flow terminators.
+pub fn blockStarts(allocator: std.mem.Allocator, code: []const Instruction) std.mem.Allocator.Error![]bool {
+    const starts = try allocator.alloc(bool, code.len);
+    @memset(starts, false);
+    if (code.len == 0) return starts;
+    starts[0] = true;
+    for (code, 0..) |instruction, ip| switch (instruction.op) {
+        .jump, .jump_if_false => {
+            if (instruction.a < code.len) starts[instruction.a] = true;
+            if (ip + 1 < code.len) starts[ip + 1] = true;
+        },
+        .return_value, .halt => if (ip + 1 < code.len) {
+            starts[ip + 1] = true;
+        },
+        else => {},
+    };
+    return starts;
+}

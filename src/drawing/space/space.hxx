@@ -14,7 +14,6 @@
 #include <NCollection_DataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
-#include <NCollection_Map.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
@@ -31,7 +30,6 @@ namespace huak::space {
 using ShapeList = NCollection_List<TopoDS_Shape>;
 using ShapeIndex =
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
-using ShapeSet = NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>;
 
 // How far a curve may turn, in radians, between two points sampled along it.
 // It sets how finely curves are cut into the segments of the polylines that
@@ -72,6 +70,13 @@ void writeEdge(std::vector<HuakPathCommand> &, const TopoDS_Edge &,
                double tolerance, bool move = true);
 // Appends each wire of a planar face as a closed path.
 void writeFace(std::vector<HuakPathCommand> &, TopoDS_Face, double tolerance);
+// Snaps a closed loop's last endpoint to its start so independent evaluations
+// of the shared vertex do not leave a microscopic closing edge.
+inline void closeLoop(std::vector<HuakPathCommand> &commands, size_t start) {
+  auto &last = commands.back();
+  last.p[last.op == HUAK_BEZIER ? 2 : 0] = commands[start].p[0];
+  commands.push_back({HUAK_CLOSE, {}});
+}
 // The part of an image that an arc comes from: the image's index, and the
 // range of its curve along the arc.
 struct ToolPart {
@@ -126,10 +131,6 @@ std::vector<TopoDS_Edge> traceContours(TopoDS_Face, gp_Dir direction, double ang
 // The face's outline as the projector sees it: where the line of sight
 // grazes the face. A plane has none.
 Contours traceOutlines(const TopoDS_Face &, const HLRAlgo_Projector &);
-// The face's singular points: the vertices of its degenerated edges, where
-// its parametrization collapses to a point, as at a sphere's pole or a
-// cone's apex.
-std::vector<TopoDS_Vertex> singularPoints(const TopoDS_Face &);
 
 // Halves the parts between parameters that are marked.
 inline void halve(std::vector<double> &at, const std::vector<bool> &split) {

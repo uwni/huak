@@ -76,9 +76,6 @@ pub const Look = struct { x: f64, y: f64, depth: f64, normal: ?Vec3 };
 /// The derivatives along u and v of a face's unit normal.
 pub const Turn = struct { du: Vec3, dv: Vec3 };
 
-/// Where a line of sight meets a face: the depth and the face's parameters.
-pub const Sighting = struct { depth: f64, uv: g.Point };
-
 /// The geometry of a projected model's faces, from OCCT, in batches.
 pub const Surfaces = struct {
     ptr: *anyopaque,
@@ -90,7 +87,6 @@ pub const Surfaces = struct {
         look: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, face: Face, uv: []const g.Point, out: []Look) QueryError!void,
         turns: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, face: Face, uv: []const g.Point, out: []?Turn) QueryError!void,
         roots: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, face: Face, segments: []const [2]g.Point, direction: Vec3, value: f64, tolerance: f64, out: []?f64) QueryError!void,
-        sightings: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, face: Face, points: []const g.Point, offsets: []usize, out: *std.ArrayList(Sighting)) QueryError!void,
     };
 
     pub fn info(self: Surfaces, face: Face) QueryError!Info {
@@ -118,14 +114,6 @@ pub const Surfaces = struct {
         std.debug.assert(segments.len == out.len);
         if (segments.len == 0) return;
         return self.vtable.roots(self.ptr, allocator, face, segments, direction, value, tolerance, out);
-    }
-    /// Appends where the lines of sight through screen points meet the face
-    /// to `out`, which grows in `allocator`: those of point k at
-    /// offsets[k]..offsets[k + 1], counted from the list's length at the
-    /// call. `offsets` holds one more than `points`.
-    pub fn sightings(self: Surfaces, allocator: std.mem.Allocator, face: Face, points: []const g.Point, offsets: []usize, out: *std.ArrayList(Sighting)) QueryError!void {
-        std.debug.assert(offsets.len == points.len + 1);
-        return self.vtable.sightings(self.ptr, allocator, face, points, offsets, out);
     }
 };
 

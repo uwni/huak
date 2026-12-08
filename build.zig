@@ -18,9 +18,8 @@ pub fn build(b: *std.Build) void {
     const test_filters = b.option([]const []const u8, "test-filter", "Filter unit test names (repeatable)") orelse &.{};
     const playground_test = playground.addPlayground(b, test_filters);
     if (tests.wantsOptIn(suites, .playground)) test_step.dependOn(playground_test);
-    const name = switch (target.result.os.tag) {
-        .macos => "libtypst.dylib",
-        .linux => "libtypst.so",
+    switch (target.result.os.tag) {
+        .macos, .linux => {},
         else => {
             const message = "huak desktop currently supports macOS and Linux";
             b.getInstallStep().dependOn(&b.addFail(message).step);
@@ -29,7 +28,8 @@ pub fn build(b: *std.Build) void {
             }
             return;
         },
-    };
+    }
+    const name = Configuration.sharedLibraryName(target, "typst");
     const prebuilt = b.option(
         []const u8,
         "libtypst",
@@ -64,7 +64,7 @@ pub fn build(b: *std.Build) void {
         optimize,
     );
     const runtime_options = b.addOptions();
-    const runtime_name = if (target.result.os.tag == .macos) b.fmt("@rpath/{s}", .{name}) else name;
+    const runtime_name = Configuration.runtimeLibraryName(b, target, name);
 
     runtime_options.addOption(
         []const u8,

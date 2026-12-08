@@ -158,7 +158,7 @@ pub const DoubleDouble = struct {
         const p = a * b;
         return .{ .hi = p, .lo = @mulAdd(f64, a, b, -p) };
     }
-    pub fn neg(a: DoubleDouble) DoubleDouble {
+    fn neg(a: DoubleDouble) DoubleDouble {
         return .{ .hi = -a.hi, .lo = -a.lo };
     }
     pub fn add(a: DoubleDouble, b: DoubleDouble) DoubleDouble {

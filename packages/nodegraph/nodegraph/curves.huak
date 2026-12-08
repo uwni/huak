@@ -1,7 +1,7 @@
 // Route construction and sampling policy. Subdivision, measurement, intersection
 // and trimming stay in Huak's native path implementation.
 import math.{abs, atan2, ceil, cos, dot, floor, max, min, norm, sin, tan, unit, PI}
-import geometry.{arclength, bezier, compound, intersection_times, joined, sample_at_fraction, sample_at_length, sample_path, tangent_at, trimmed}
+import geometry.{arc as native_arc, arclength, bezier, compound, intersection_times, joined, sample_at_fraction, sample_at_length, sample_path, tangent_at, trimmed}
 import object.bounds
 import assertions.assert
 import "model.huak".sort_by
@@ -13,19 +13,7 @@ end
 
 export fn arc(center:vec2, radius:length, start:angle, sweep:angle) -> path
     assert(radius > 0pt and abs(sweep) > 0deg and abs(sweep) <= 360deg, "arc needs positive radius and sweep in (-360, 360]")
-    count := int(ceil(abs(sweep)/90deg))
-    delta := sweep/count
-    result := compound([])
-    for i in 0:count-1 do
-        a := start+i*delta
-        b := a+delta
-        factor := 4/3*tan(delta/4)
-        p := center+(cos(a), sin(a))*radius
-        q := center+(cos(b), sin(b))*radius
-        segment := bezier(p, p+(-sin(a), cos(a))*(radius*factor), q-(-sin(b), cos(b))*(radius*factor), q)
-        if i == 0 then result = segment else result = joined(result, segment) end
-    end
-    return result
+    return native_arc(center, radius, start, sweep)
 end
 
 export fn bent(first:vec2, last:vec2, bend:angle) -> path
@@ -107,7 +95,7 @@ end
 
 // The route with a wave, zigzag or coil along it: the decoration of an edge,
 // which arrows.line calls with how far along the route the toe's ink ends
-// and the tip's ink begins, false where there is no mark. As tikz-cd's
+// and the tip's ink begins, none where there is no mark. As tikz-cd's
 // squiggly arrows leave it (`pre length` and `post length` of six line
 // widths, drawn as straight lines), the route stays straight for `lead` at
 // either end, and never runs under a mark. A coil carries its last loop

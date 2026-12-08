@@ -48,6 +48,7 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
     cli_options.addOptionPath("executable_path", cli.getEmittedBin());
     cli_options.addOptionPathUntracked("library_path", config.typst.library);
     cli_options.addOption([]const u8, "huak_version", @import("../build.zig.zon").version);
+    const cli_options_mod = module(b, config.target, config.optimize, "cli/options.zig", &.{modules.clap});
     const suites = [_]struct { source: []const u8, id: Suite, imports: []const Import, native: bool = true, group: ?Suite = null }{
         .{ .source = "tests/cli.zig", .id = .cli, .imports = &.{ native, .{ .name = "test_options", .module = cli_options.createModule() }, modules.xml, modules.tooling }, .group = .language },
         .{ .source = "tests/native_binding.zig", .id = .native_binding, .imports = &.{ modules.binding, test_options } },
@@ -67,7 +68,6 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         .{ .source = "tests/animation.zig", .id = .animation_native, .imports = &.{ native, huak, test_options }, .group = .animation },
         .{ .source = "tests/abi.zig", .id = .abi, .imports = &.{ native, modules.binding, huak, test_options } },
         .{ .source = "build/rust.zig", .id = .rust_targets, .imports = &.{}, .native = false },
-        .{ .source = "cli/options.zig", .id = .cli_options, .imports = &.{modules.clap}, .native = false },
         .{ .source = "bench/regions_compare.zig", .id = .region_benchmark, .imports = &.{modules.clap}, .native = false },
         .{ .source = "bench/pen_compare/metapost.zig", .id = .metapost_benchmark, .imports = &.{modules.drawing}, .native = false },
         .{ .source = "stdlib/catalog.zig", .id = .stdlib_catalog, .imports = &.{}, .native = false },
@@ -85,6 +85,9 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
             all_tests.dependOn(&command.step);
         }
     }
+    if (wants(selected, &.{.cli_options})) {
+        all_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "cli_options", .root_module = cli_options_mod, .use_llvm = config.use_llvm, .filters = filters })).step);
+    }
     if (wants(selected, &.{ .backend, .language, .animation })) {
         const pure = b.addRunArtifact(b.addTest(.{ .name = "backend", .root_module = modules.huak.module, .use_llvm = config.use_llvm, .filters = filters }));
         all_tests.dependOn(&pure.step);
@@ -98,7 +101,7 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         config.typst.loadIn(editor_tests);
         all_tests.dependOn(&editor_tests.step);
         // The editor files against what the language and the tools define.
-        const command_line: Import = .{ .name = "cli_options", .module = module(b, config.target, config.optimize, "cli/options.zig", &.{modules.clap}) };
+        const command_line: Import = .{ .name = "cli_options", .module = cli_options_mod };
         const contract = module(b, config.target, config.optimize, "tests/editor_contract.zig", &.{ modules.huak, command_line });
         contract.addAnonymousImport("editor_grammar", .{ .root_source_file = b.path(editor_grammar) });
         contract.addAnonymousImport("editor_configuration", .{ .root_source_file = b.path(editor_configuration) });
@@ -114,6 +117,8 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         hygiene.addAnonymousImport("libtypst_h", .{ .root_source_file = b.path("libtypst/include/libtypst.h") });
         hygiene.addAnonymousImport("libtypst_readme", .{ .root_source_file = b.path("libtypst/README.md") });
         hygiene.addAnonymousImport("pre_commit_hook", .{ .root_source_file = b.path(".githooks/pre-commit") });
+        hygiene.addAnonymousImport("vscode_package_json", .{ .root_source_file = b.path("editors/vscode/package.json") });
+        hygiene.addAnonymousImport("vscode_readme", .{ .root_source_file = b.path("editors/vscode/README.md") });
         const hygiene_tests = b.addRunArtifact(b.addTest(.{ .name = "hygiene", .use_llvm = config.use_llvm, .filters = filters, .root_module = hygiene }));
         hygiene_tests.has_side_effects = true;
         all_tests.dependOn(&hygiene_tests.step);
@@ -137,13 +142,7 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
     const huak = tree.addCopyFile(cli.getEmittedBin(), b.fmt("bin/{s}", .{cli.name}));
     _ = tree.addCopyFile(backend.library, b.fmt("lib/{s}", .{backend.name}));
     for (space_contracts.names) |name| {
-        const projection = std.Build.Step.Run.create(b, b.fmt("run {s}", .{cli.name}));
-        projection.addFileArg2(huak, .{});
-        projection.addArg("run");
-        projection.addFileArg(b.path(b.fmt("tests/fixtures/space/{s}.huak", .{name})));
-        projection.addArg("--libtypst");
-        projection.addFileArg(config.typst.library);
-        config.typst.loadIn(projection);
+        const projection = runStagedCli(b, config, cli.name, huak, b.path(b.fmt("tests/fixtures/space/{s}.huak", .{name})));
         for ([_][]const u8{ "svg", "pdf" }) |extension| {
             projection.addArg("--output");
             const output = projection.addOutputFileArg2(b.fmt("{s}.{s}", .{ name, extension }), .{});
@@ -154,8 +153,6 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
                 all_tests.dependOn(&colors.step);
             }
         }
-        // Loading the adapter and its OCCT dependencies as installed is part of the test.
-        projection.has_side_effects = true;
         all_tests.dependOn(&projection.step);
     }
     const painter_check = b.addRunArtifact(b.addExecutable(.{ .name = "space-painter-pdf", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "tests/space_shading/painter_pdf.zig", &.{}) }));
@@ -165,20 +162,26 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
         .{ .name = "painter-colored-flat.pdf", .colored = "true", .translucent = "false" },
         .{ .name = "painter-colored-trans.pdf", .colored = "true", .translucent = "true" },
     }) |case| {
-        const run = std.Build.Step.Run.create(b, b.fmt("run {s}", .{cli.name}));
-        run.addFileArg2(huak, .{});
-        run.addArg("run");
-        run.addFileArg(b.path("tests/space_shading/painter.huak"));
+        const run = runStagedCli(b, config, cli.name, huak, b.path("tests/space_shading/painter.huak"));
         run.addArgs(&.{ "--param", b.fmt("colored={s}", .{case.colored}), "--param", b.fmt("translucent={s}", .{case.translucent}) });
-        run.addArg("--libtypst");
-        run.addFileArg(config.typst.library);
-        config.typst.loadIn(run);
         run.addArg("--output");
         const pdf = run.addOutputFileArg2(case.name, .{});
-        run.has_side_effects = true;
         painter_check.addFileArg2(pdf, .{});
     }
     all_tests.dependOn(&painter_check.step);
+}
+
+fn runStagedCli(b: *std.Build, config: Configuration, cli_name: []const u8, huak: std.Build.LazyPath, script: std.Build.LazyPath) *std.Build.Step.Run {
+    const run = std.Build.Step.Run.create(b, b.fmt("run {s}", .{cli_name}));
+    run.addFileArg2(huak, .{});
+    run.addArg("run");
+    run.addFileArg(script);
+    run.addArg("--libtypst");
+    run.addFileArg(config.typst.library);
+    config.typst.loadIn(run);
+    // Loading the adapter and its OCCT dependencies as installed is part of the test.
+    run.has_side_effects = true;
+    return run;
 }
 
 fn fixture(b: *std.Build, config: Configuration, name: []const u8, incompatible: bool) *std.Build.Step.Compile {

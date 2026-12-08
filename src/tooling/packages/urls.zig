@@ -70,13 +70,29 @@ pub fn entryUrl(allocator: std.mem.Allocator, canonical_registry: []const u8, pk
     return allocator.print("{s}/packages/{s}.zon", .{ canonical_registry, pkg_name });
 }
 
+pub const DecodedComponent = struct {
+    bytes: []const u8,
+    allocated: bool,
+
+    pub fn deinit(self: DecodedComponent, allocator: std.mem.Allocator) void {
+        if (self.allocated) allocator.free(self.bytes);
+    }
+};
+
+pub fn decodeComponent(allocator: std.mem.Allocator, component: std.Uri.Component) std.mem.Allocator.Error!DecodedComponent {
+    return .{
+        .bytes = try component.toRawMaybeAlloc(allocator),
+        .allocated = component == .percent_encoded and std.mem.findScalar(u8, component.percent_encoded, '%') != null,
+    };
+}
+
 pub fn filePathFromUrl(allocator: std.mem.Allocator, raw_url: []const u8) ![]u8 {
     const parsed = try parseChecked(raw_url, false);
     if (parsed.scheme != .file) return error.InvalidUrl;
-    const decoded = try parsed.uri.path.toRawMaybeAlloc(allocator);
-    defer if (parsed.uri.path == .percent_encoded and std.mem.findScalar(u8, parsed.uri.path.percent_encoded, '%') != null) allocator.free(decoded);
-    if (!std.Io.Dir.path.isAbsolute(decoded) or std.mem.findScalar(u8, decoded, 0) != null) return error.InvalidUrl;
-    return allocator.dupe(u8, decoded);
+    const decoded = try decodeComponent(allocator, parsed.uri.path);
+    defer decoded.deinit(allocator);
+    if (!std.Io.Dir.path.isAbsolute(decoded.bytes) or std.mem.findScalar(u8, decoded.bytes, 0) != null) return error.InvalidUrl;
+    return allocator.dupe(u8, decoded.bytes);
 }
 
 pub fn validSubpath(subpath: []const u8) bool {

@@ -18,7 +18,9 @@ pub fn run(context: *h.Harness) !void {
     try dir.createDirPath(t.io, "stage/box-v1.0.0");
     try context.write("stage/box-v1.0.0/huak.zon", ".{ .name = \"box\" }\n");
     try context.write("stage/box-v1.0.0/box.huak", "export width := 32\n");
-    const box_hash = try tooling.packages.hash.directoryAt(t.io, a, try context.path("stage/box-v1.0.0"));
+    var stage_dir = try dir.openDir(t.io, "stage/box-v1.0.0", .{ .iterate = true });
+    defer stage_dir.close(t.io);
+    const box_hash = try tooling.packages.hash.directoryChecked(t.io, a, stage_dir, null, null);
     try dir.createDirPath(t.io, "dist");
     _ = try context.runProcess(dir, &env, &.{ "tar", "-C", "stage", "-czf", "dist/box-1.0.0.tar.gz", "box-v1.0.0" }, true);
 

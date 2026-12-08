@@ -36,7 +36,7 @@ pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []con
 pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
     const actual = value.valueType();
     if (!Type.accepts(expected, actual))
-        return self.fail("expected {f}, received {f}", .{ fmtType(self, expected), fmtType(self, actual) });
+        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(actual) });
     try checkFinite(self, value);
     return convertValidated(self, value, expected);
 }
@@ -45,7 +45,7 @@ pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
 pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value {
     const actual = value.valueType();
     if (!Type.accepts(expected, actual))
-        return self.fail("expected {f}, received {f}", .{ fmtType(self, expected), fmtType(self, actual) });
+        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(actual) });
     return convertValidated(self, value, expected);
 }
 
@@ -55,10 +55,6 @@ fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
     if (target.is(.number)) return .{ .number = @floatFromInt(value.int) };
     const magnitude = try number(self, value);
     return .{ .quantity = if (target.is(.length)) units.fromPoints(magnitude) else .{ .value = magnitude, .dimension = .rotation } };
-}
-
-pub fn fmtType(self: *const Machine, kind: Type) bytecode.TypeFormatter {
-    return self.program.fmtType(kind);
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
@@ -108,16 +104,7 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
     defer seen.deinit(self.gpa);
     try pending.append(self.gpa, value);
     while (pending.pop()) |item| {
-        const key: SequenceKey = switch (item) {
-            .list => |list| switch (list) {
-                .view => |items| .{ .address = @intFromPtr(items.ptr), .length = items.len },
-                .owned => |storage| .{ .address = @intFromPtr(storage), .kind = .owned_list },
-            },
-            .dict => |dict| .{ .address = @intFromPtr(dict), .kind = .dict },
-            .record => |record_value| .{ .address = @intFromPtr(record_value), .kind = .record },
-            .function => |function| .{ .address = @intFromPtr(function.bound), .kind = .function },
-            else => unreachable,
-        };
+        const key = SequenceKey.of(item);
         const visited = try seen.getOrPut(self.gpa, key);
         if (visited.found_existing) continue;
         switch (item) {
@@ -129,7 +116,7 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
             .record => |record_value| {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
                 for (descriptor.fields, record_value.fields) |field, field_value| {
-                    if (!Type.accepts(field.kind, field_value.valueType())) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, fmtType(self, field.kind), fmtType(self, field_value.valueType()) });
+                    if (!Type.accepts(field.kind, field_value.valueType())) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(field_value.valueType()) });
                 }
                 try checkChildren(self, &pending, record_value.fields, external);
             },
@@ -167,7 +154,7 @@ pub fn number(self: *Machine, value: Value) Error!f64 {
     const result = switch (value) {
         .int => |integer| @as(f64, @floatFromInt(integer)),
         .number => |float| float,
-        else => return self.fail("expected a number, received {f}", .{fmtType(self, value.valueType())}),
+        else => return self.fail("expected a number, received {f}", .{self.program.fmtType(value.valueType())}),
     };
     if (!std.math.isFinite(result)) return self.fail("number must be finite", .{});
     return result;

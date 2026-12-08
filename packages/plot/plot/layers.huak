@@ -4,7 +4,7 @@ import assertions.assert
 import geometry.{rectangle}
 import object.{append, draw, fill, clip as clip_picture}
 import transform.mapped
-import "model.huak".{Figure, Marker, Lines, Scatter, Errorbars, Band, Arrow, Annotate, Rectangles, Segments, RawScatter, Cells, SampledCurve}
+import "model.huak".{Figure, Marker, Lines, Scatter, Errorbars, Band, Arrow, Annotate, Rectangles, Segments, RawScatter, Cells, SampledCurve, interval_bounds}
 import "rulers.huak" as rulers
 import "arrows.huak" as arrows
 import "scales.huak" as scales
@@ -44,10 +44,8 @@ export fn series_marker(item:any) -> Marker?
     return none
 end
 
-export fn segment(dst:picture, a:vec2, b:vec2, ink:pen)
-    append(dst, draw(path(a, b), ink))
-end
-
+// A point centered in an omitted interval must not leave the edge of a
+// marker or a text label in a neighboring retained interval.
 fn retained(panel:Panel, p:vec2) -> bool
     xp := panel.x_piece
     if xp != none then
@@ -83,7 +81,7 @@ fn series(dst:picture, panel:Panel, item:any, ink:color, width:length)
     assert(len(sizes) == 0 or len(sizes) == len(item.x), "marker sizes length differs from data")
     assert(len(colors) == 0 or len(colors) == len(item.x), "marker colors length differs from data")
     shape := path((0pt, 0pt), (1pt, 0pt))
-    if symbol != none then shape = markers.prepare(symbol, ink) end
+    if symbol != none then shape = markers.prepare(symbol) end
     points := []
     // Stroke first; markers stay above the line, including hollow symbols.
     if item.kind == "lines" then
@@ -107,7 +105,7 @@ fn series(dst:picture, panel:Panel, item:any, ink:color, width:length)
                 color := ink
                 if len(colors) > 0 then color = colors[i] end
                 geometry := shape
-                if len(sizes) > 0 then geometry = markers.prepare(symbol, color, sizes[i]) end
+                if len(sizes) > 0 then geometry = markers.prepare(symbol, sizes[i]) end
                 markers.paint(dst, symbol, geometry, p, color)
             end
         end
@@ -153,7 +151,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         for i in 0:len(s.x)-1 do
             a := raw_point(panel, s, s.x[i], s.y[i], i)
             b := raw_point(panel, s, s.x1[i], s.y1[i], i)
-            segment(dst, a, b, stroke)
+            rulers.segment(dst, a, b, stroke)
         end
     elseif kind == "cells" then
         c:Cells := item
@@ -169,7 +167,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         rs:RawScatter := item
         symbol := series_marker(rs)
         if symbol != none then
-            shape := markers.prepare(symbol, ink)
+            shape := markers.prepare(symbol)
             for i in 0:len(rs.x)-1 do
                 p := raw_point(panel, rs, rs.x[i], rs.y[i], i)
                 if retained(panel, p) then markers.paint(dst, symbol, shape, p, ink) end
@@ -224,7 +222,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
                 a := (0pt, 0pt); b := (0pt, 0pt); delta := (cap/2, 0pt)
                 if orientation == "vertical" then a = affine_point(panel, eb.x[i], eb.y[i]-low); b = affine_point(panel, eb.x[i], eb.y[i]+upper[i])
                 else a = affine_point(panel, eb.x[i]-low, eb.y[i]); b = affine_point(panel, eb.x[i]+upper[i], eb.y[i]); delta = (0pt, cap/2) end
-                segment(dst, a, b, stroke); segment(dst, a-delta, a+delta, stroke); segment(dst, b-delta, b+delta, stroke)
+                rulers.segment(dst, a, b, stroke); rulers.segment(dst, a-delta, a+delta, stroke); rulers.segment(dst, b-delta, b+delta, stroke)
             end
         end
         if eb.marker != none then
@@ -288,7 +286,7 @@ fn curve_painted(dst:picture, panel:Panel, item:any, ink:color, width:length)
         low = sc.low
         high = sc.high
     else
-        bounds := curves.interval_bounds(kind, item.interval)
+        bounds := interval_bounds(kind, item.interval)
         low = bounds[0]
         high = bounds[1]
         if kind == "graph" then func = item.f else func = item.c end

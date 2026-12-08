@@ -19,7 +19,7 @@ pub const Dimension = struct {
             .angle = std.math.cast(i8, @as(i16, a.angle) + sign * @as(i16, b.angle)) orelse return error.DimensionOverflow,
         };
     }
-    pub fn powered(self: Dimension, exponent: i64) Error!Dimension {
+    fn powered(self: Dimension, exponent: i64) Error!Dimension {
         const length = @mulWithOverflow(@as(i64, self.length), exponent);
         const angle = @mulWithOverflow(@as(i64, self.angle), exponent);
         if (length[1] != 0 or angle[1] != 0) return error.DimensionOverflow;
@@ -50,14 +50,17 @@ fn unitDimension(unit: Unit) Dimension {
         else => .distance,
     };
 }
+pub const points_per_inch = 72.0;
+const mm_per_inch = 25.4;
+
 fn unitScale(unit: Unit) f64 {
     return switch (unit) {
         .mm => 1,
         .cm => 10,
         .m => 1000,
-        .in => 25.4,
-        .pt, .bp => 25.4 / 72.0,
-        .texpt => 25.4 / 72.27,
+        .in => mm_per_inch,
+        .pt, .bp => mm_per_inch / points_per_inch,
+        .texpt => mm_per_inch / 72.27,
         .rad => 1,
         .deg => std.math.pi / 180.0,
         .turn => std.math.tau,
@@ -67,11 +70,11 @@ pub fn applyUnit(value: f64, unit: Unit) Error!Quantity {
     return (Quantity{ .value = value * unitScale(unit), .dimension = unitDimension(unit) }).checked();
 }
 pub fn fromPoints(points: f64) Quantity {
-    return .{ .value = points * (25.4 / 72.0), .dimension = .distance };
+    return .{ .value = points * (mm_per_inch / points_per_inch), .dimension = .distance };
 }
 pub fn toPoints(value: Quantity) Error!f64 {
     if (!value.dimension.eql(.distance)) return error.DimensionMismatch;
-    return finite(value.value * (72.0 / 25.4));
+    return finite(value.value * (points_per_inch / mm_per_inch));
 }
 pub const Arithmetic = enum { add, subtract, multiply, divide, remainder, power };
 pub fn arithmetic(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {

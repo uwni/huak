@@ -109,9 +109,6 @@ pub fn exportedNamespace(self: *const ModuleGraph, module: u32, name: []const u8
     const exported = self.units.items[module].public_names.get(name) orelse return null;
     return if (exported.identity.kind == .namespace) exported.identity.module else null;
 }
-pub fn resolveNamespace(self: *const ModuleGraph, unit: *const Unit, initial: Parser.ScopeId, name: []const u8) ?u32 {
-    return self.resolveNamespaceAt(unit, initial, name, std.math.maxInt(usize));
-}
 pub fn resolveNamespaceAt(self: *const ModuleGraph, unit: *const Unit, initial: Parser.ScopeId, name: []const u8, position: usize) ?u32 {
     var parts = std.mem.splitScalar(u8, name, '.');
     var target = unit.resolverAt(position).namespace(initial, parts.first()) orelse return null;
@@ -167,7 +164,7 @@ test "exported namespaces retain canonical identities through nested imports" {
     try std.testing.expect(lexical.sameIdentity(first, second));
     try std.testing.expectEqualStrings("tools.huak", first.name);
     try std.testing.expectEqual(first.module, unit.resolver().namespace(0, "first").?);
-    const numeric = graph.resolveNamespace(unit, 0, "first.numeric").?;
+    const numeric = graph.resolveNamespaceAt(unit, 0, "first.numeric", std.math.maxInt(usize)).?;
     try std.testing.expectEqual(Namespace.math, graph.units.items[numeric].native_namespace.?);
     try std.testing.expectEqual(numeric, graph.exportedNamespace(first.module, "numeric").?);
     try std.testing.expectEqual(numeric, unit.imports.items[2].target);
@@ -179,8 +176,8 @@ test "exported namespaces retain canonical identities through nested imports" {
     try std.testing.expectEqualStrings("package.tools", qualified.operator.namespace.?);
     const templated = unit.script.statements[8].value.assignment.value.value.mixfix_call;
     try std.testing.expectEqualStrings("package.tools", templated.operator.namespace.?);
-    try std.testing.expect(graph.resolveNamespace(unit, 0, "first.hidden") == null);
-    try std.testing.expect(graph.resolveNamespace(unit, 0, "first.wrap") == null);
+    try std.testing.expect(graph.resolveNamespaceAt(unit, 0, "first.hidden", std.math.maxInt(usize)) == null);
+    try std.testing.expect(graph.resolveNamespaceAt(unit, 0, "first.wrap", std.math.maxInt(usize)) == null);
 
     const invalid = [_][]const u8{
         "import \"package\".hidden.secret",
@@ -208,7 +205,7 @@ fn namespaceAllocationCase(allocator: std.mem.Allocator) !void {
     var diagnostic: ?source.Diagnostic = null;
     var graph = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, .{ .ptr = &context, .vtable = &.{ .resolve = Resolver.resolve } }, &diagnostic);
     try graph.root("root.huak", "import \"package\".numeric.{sin as sine, PI};import \"package\".numeric as numeric;export numeric");
-    try std.testing.expect(graph.resolveNamespace(graph.units.items[0], 0, "numeric") != null);
+    try std.testing.expect(graph.resolveNamespaceAt(graph.units.items[0], 0, "numeric", std.math.maxInt(usize)) != null);
 }
 
 test "namespace paths and exports release every partial allocation" {

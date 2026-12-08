@@ -54,7 +54,7 @@ test "standalone language server resolves standard module tree and nested native
                 const frontend: Frontend = .{ .allocator = a, .io = t.io, .source_parser = .init(&editor_library) };
                 var diagnostic: ?tooling.compiler.Diagnostic = null;
                 const graph = try frontend.graph(a, source, "/tmp/huak-standard-tree.huak", &diagnostic);
-                const std_module = graph.resolveNamespace(graph.units.items[0], 0, "std") orelse return error.TestUnexpectedResult;
+                const std_module = graph.resolveNamespaceAt(graph.units.items[0], 0, "std", std.math.maxInt(usize)) orelse return error.TestUnexpectedResult;
                 const expected = &graph.units.items[std_module].public_names;
                 try t.expect(expected.contains("weave"));
                 for (items) |item| {

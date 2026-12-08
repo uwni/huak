@@ -142,13 +142,8 @@ void writeFace(std::vector<HuakPathCommand> &commands, TopoDS_Face face,
     for (BRepTools_WireExplorer e(TopoDS::Wire(w.Current()), face); e.More();
          e.Next())
       writeEdge(commands, e.Current(), tolerance, commands.size() == start);
-    if (commands.size() > start) {
-      // Both ends of a wire share one vertex. Independent evaluations of
-      // the same point must not create an extra microscopic closing edge.
-      auto &last = commands.back();
-      last.p[last.op == HUAK_BEZIER ? 2 : 0] = commands[start].p[0];
-      commands.push_back({HUAK_CLOSE, {}});
-    }
+    if (commands.size() > start)
+      closeLoop(commands, start);
   }
 }
 } // namespace huak::space

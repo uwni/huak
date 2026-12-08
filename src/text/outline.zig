@@ -35,7 +35,7 @@ pub const Part = struct {
 
     /// Obtain independent geometry with placement already applied. The caller
     /// chooses paints when combining this with other geometry.
-    pub fn transformedPath(self: *const Part, allocator: std.mem.Allocator) !Path {
+    fn transformedPath(self: *const Part, allocator: std.mem.Allocator) !Path {
         return self.path.transformed(allocator, self.transform);
     }
 };

@@ -33,10 +33,9 @@ fn addExactSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: 
         },
         .cubic => |curve| {
             const previous = current orelse return error.InvalidPath;
-            const first = if (curve.c1.x != previous.x or curve.c1.y != previous.y) curve.c1.sub(previous) else if (curve.c2.x != previous.x or curve.c2.y != previous.y) curve.c2.sub(previous) else curve.end.sub(previous);
-            const last = if (curve.c2.x != curve.end.x or curve.c2.y != curve.end.y) curve.end.sub(curve.c2) else if (curve.c1.x != curve.end.x or curve.c1.y != curve.end.y) curve.end.sub(curve.c1) else curve.end.sub(previous);
-            try appendSupports(allocator, points, nib, first, limit);
-            try appendSupports(allocator, points, nib, last, limit);
+            const cubic: g.Cubic = .{ .p0 = previous, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
+            try appendSupports(allocator, points, nib, cubic.startTangent(), limit);
+            try appendSupports(allocator, points, nib, cubic.endTangent(), limit);
             current = curve.end;
         },
         .close => {

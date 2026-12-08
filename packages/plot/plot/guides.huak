@@ -11,7 +11,7 @@ import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
 import "panels.huak".{Panel, palette}
-import "layers.huak".{segment, series_color, series_pen, series_marker}
+import "layers.huak".{series_color, series_pen, series_marker}
 
 export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
     ax := panel.source
@@ -28,7 +28,6 @@ export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
     if foreground then
         // A spine can also be a bare frame edge without a scale or ticks.
         for side in spines do
-            horizontal(side)
             if not dict_contains(panel.rulers_by_side, side) then
                 dim := "x"; start := o
                 if not horizontal(side) then dim = "y" end
@@ -91,7 +90,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
                 stroke := series_pen(item, ink, fig.line_width)
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
                 if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
-                segment(dst, a, b, stroke); segment(dst, a-cap, a+cap, stroke); segment(dst, b-cap, b+cap, stroke)
+                rulers.segment(dst, a, b, stroke); rulers.segment(dst, a-cap, a+cap, stroke); rulers.segment(dst, b-cap, b+cap, stroke)
             elseif kind == "rectangles" or kind == "band" then
                 shape := rectangle(at+(2pt, -3pt), 20pt, 6pt)
                 if item.filled then append(dst, fill(shape, item.fill ?? ink)) end
@@ -102,13 +101,11 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
             end
         end
         symbol := series_marker(item)
-        if symbol != none then markers.paint(dst, symbol, markers.prepare(symbol, ink), at+(12pt, 0pt), ink) end
+        if symbol != none then markers.paint(dst, symbol, markers.prepare(symbol), at+(12pt, 0pt), ink) end
         labels.place(dst, item.label, at+(28pt, 0pt), (0, 0.5))
     end
 end
 
-// A point centered in an omitted interval must not leave the edge of a
-// marker or a text label in a neighboring retained interval.
 export fn colorbar(dst:picture, panel:Panel)
     item := panel.color_layer
     if item == none then return end
@@ -131,11 +128,11 @@ export fn colorbar(dst:picture, panel:Panel)
         t := heat.normalized(item, panel.color_ticks[i])
         if vertical then
             p := origin+(size.x, size.y*t)
-            segment(dst, p, p+(3pt, 0pt), stroke)
+            rulers.segment(dst, p, p+(3pt, 0pt), stroke)
             labels.place(dst, panel.color_labels[i], p+(5pt, 0pt), (0, 0.5))
         else
             p := origin+(size.x*t, 0pt)
-            segment(dst, p, p-(0pt, 3pt), stroke)
+            rulers.segment(dst, p, p-(0pt, 3pt), stroke)
             labels.place(dst, panel.color_labels[i], p-(0pt, 5pt), (0.5, 1))
         end
     end

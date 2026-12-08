@@ -188,7 +188,7 @@ export fn measure(r:Ruler, available:length, font:length, tick_style:typ.module?
     end
 end
 
-fn segment(dst:picture, a:vec2, b:vec2, stroke:pen)
+export fn segment(dst:picture, a:vec2, b:vec2, stroke:pen)
     append(dst, draw(path(a, b), stroke))
 end
 

@@ -9,7 +9,6 @@ const Budget = effects.Budget;
 const Value = effects.Value;
 const supportedType = effects.supportedType;
 const State = effects.State;
-const joinType = effects.joinType;
 const values = @import("values.zig");
 const calls = @import("calls.zig");
 
@@ -84,7 +83,7 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             for ([_]Value{ start, stop, step }) |value| {
                 if (!value.kind.unwrap().isScalar() or !value.initialized) self.safe = false;
             }
-            const kind = joinType(joinType(start.kind.unwrap(), stop.kind.unwrap()), step.kind.unwrap());
+            const kind = Type.join(Type.join(start.kind.unwrap(), stop.kind.unwrap()), step.kind.unwrap());
             switch (instruction_.op) {
                 .iterate_init => for (0..3) |_| try self.push(state, Value.ordinary(kind)),
                 .iterate_test => {

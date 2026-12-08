@@ -1,4 +1,4 @@
-//! Completion items: names in scope, native namespace members, module members, and constructor labels not yet supplied.
+//! Completion items: names in scope, native namespace members, module members, and unsupplied named parameter labels.
 const std = @import("std");
 const ast = @import("../../language/ast.zig");
 const ModuleGraph = @import("../../language/ModuleGraph.zig");
@@ -106,9 +106,9 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                     const structure = record.statement.value.structure;
                     for (structure.fields[structure.positional_count..]) |field| if (!argumentSupplied(call.argument_names, field.name))
                         try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }), .insertText = try arena.print("{s}: ", .{field.name}) });
-                } else for (target.unit.script.statements) |statement| if ((statement.value == .function or statement.value == .expand_block) and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
-                    const params = if (statement.value == .function) statement.value.function.params else statement.value.expand_block.params;
-                    try appendAstNamed(arena, &items, params, call.argument_names);
+                } else if (Query.statementForTarget(target)) |statement| switch (statement.value) {
+                    inline .function, .expand_block => |callable| try appendAstNamed(arena, &items, callable.params, call.argument_names),
+                    else => {},
                 };
             } else if (builtins.implicit(call.name)) |signature| {
                 try appendBuiltinNamed(arena, &items, signature, call.argument_names);

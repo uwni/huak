@@ -39,7 +39,7 @@ pub fn collect(self: *Work) Model.Error!void {
                 continue;
             }
             const divides = !(edge.faces == 1 and edge.closed != 0);
-            try self.features.append(s, .{ .source = source, .kind = kind, .curve = edge.curve, .faces = .{ known(edge.face[0]), known(edge.face[1]) }, .divides = divides });
+            try self.features.append(s, .{ .source = source, .kind = kind, .curve = edge.curve, .divides = divides });
         }
         // An outline along an edge of its face is that edge's curve: a
         // seam there is an outline and divides the plane; an edge already
@@ -47,10 +47,10 @@ pub fn collect(self: *Work) Model.Error!void {
         const first = self.features.items.len;
         rims: for (try self.view.rims(source)) |rim| {
             for (self.features.items[0..first]) |*f| if (f.source == source and f.curve == rim.curve) {
-                if (!f.divides) f.* = .{ .source = source, .kind = .outline, .curve = rim.curve, .faces = .{ rim.face, null } };
+                if (!f.divides) f.* = .{ .source = source, .kind = .outline, .curve = rim.curve };
                 continue :rims;
             };
-            try self.features.append(s, .{ .source = source, .kind = .outline, .curve = rim.curve, .faces = .{ rim.face, null } });
+            try self.features.append(s, .{ .source = source, .kind = .outline, .curve = rim.curve });
         }
     }
     if (shaded < 2) return;
@@ -58,7 +58,7 @@ pub fn collect(self: *Work) Model.Error!void {
         if (second.faces == 0) continue;
         for (self.model.shapes[0..j], 0..) |first, i| {
             if (first.faces == 0 or apart(first.box, second.box) or try self.model.same(i, j)) continue;
-            for (try self.view.sections(i, j)) |found| try self.features.append(s, .{ .source = i, .kind = .intersection, .curve = found.curve, .other = @intCast(j), .faces = .{ known(found.face[0]), known(found.face[1]) } });
+            for (try self.view.sections(i, j)) |found| try self.features.append(s, .{ .source = i, .kind = .intersection, .curve = found.curve, .other = @intCast(j) });
         }
     }
 }
@@ -94,7 +94,7 @@ pub fn drawLines(self: *Work) Model.Error!?Drawn {
                 try cut_pairs.append(s, .{ .first = f.curve, .second = owner });
                 try cut_tools.append(s, tools.items.len);
             };
-            try tools.append(s, .{ .image = image, .curve = f.curve, .source = f.source, .kind = f.kind, .other = f.other });
+            try tools.append(s, .{ .image = image, .source = f.source, .kind = f.kind, .other = f.other });
         };
     }
     if (tools.items.len == 0) return null;
@@ -166,8 +166,7 @@ fn isSingleLayer(drawn: Drawn, key: regions.Key, sides: @import("../shading.zig"
 
 /// A curve whose image divides the plane: an edge of a shape, a face's
 /// outline, where two shapes meet, a curve of a shape without faces, or a
-/// contour of a face's light; the faces it lies on, of `source` and then of
-/// `other`, where known.
+/// contour of a face's light.
 const Feature = struct {
     source: usize,
     /// The kind of line to draw; none for a contour of light, which only
@@ -175,7 +174,6 @@ const Feature = struct {
     kind: ?Kind,
     curve: usize,
     other: isize = -1,
-    faces: [2]?usize = .{ null, null },
     /// Whether the curve lies on a face, so that the layers in front may
     /// change across its image.
     on_face: bool = true,
@@ -184,18 +182,13 @@ const Feature = struct {
     divides: bool = true,
 };
 
-/// A feature's image, with the space curve and shape it shows.
+/// A feature's image and the shape it shows.
 const Tool = struct {
     image: usize,
-    curve: usize,
     source: usize,
     kind: ?Kind,
     other: isize = -1,
 };
-
-fn known(face: usize) ?usize {
-    return if (face == c.HUAK_NO_FACE) null else face;
-}
 
 /// A line written from pieces of an image.
 pub const Run = struct { source: usize, kind: Kind, other: isize, covering: usize };

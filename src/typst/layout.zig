@@ -3,6 +3,7 @@ const std = @import("std");
 const api = @import("library.zig");
 const binding = @import("typst_binding");
 const diagnostics = @import("diagnostic.zig");
+const syntax = @import("syntax.zig");
 const c = binding.c;
 const a = binding.allocator;
 
@@ -148,11 +149,7 @@ fn nativeOptions(library: *api.Library, request: api.LayoutRequest, templates: [
         (if (std.math.isFinite(region.height)) @as(u32, c.TYPST_BOUND_Y) else 0);
     config.width_pt = if (region.width == std.math.inf(f64)) 0 else region.width;
     config.height_pt = if (region.height == std.math.inf(f64)) 0 else region.height;
-    config.syntax = switch (request.syntax) {
-        .markup => c.TYPST_SYNTAX_MARKUP,
-        .code => c.TYPST_SYNTAX_CODE,
-        .math => c.TYPST_SYNTAX_MATH,
-    };
+    config.syntax = syntax.nativeMode(request.syntax);
     config.setup_code = binding.str(request.preamble);
     config.setup_source_name = binding.str("preamble");
     config.bindings = request.bindings.ptr;

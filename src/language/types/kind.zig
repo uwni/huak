@@ -22,14 +22,14 @@ pub const NonOptional = union(enum) {
         };
     }
 
-    pub fn asType(self: NonOptional) Type {
+    fn asType(self: NonOptional) Type {
         return switch (self) {
             .builtin => |b| .{ .builtin = b },
             .nominal => |index| .{ .nominal = index },
         };
     }
 
-    pub fn isOptionalable(self: NonOptional) bool {
+    fn isOptionalable(self: NonOptional) bool {
         return switch (self) {
             .builtin => |b| b != .any and b != .unit and b != .none,
             .nominal => true,
@@ -281,6 +281,13 @@ pub const Type = union(enum) {
             .builtin => |b| b.isCliParameter(),
             .nominal, .optional => false,
         };
+    }
+
+    pub fn fromDimension(dimension: units.Dimension) Type {
+        if (dimension.eql(.scalar)) return .number;
+        if (dimension.eql(.distance)) return .length;
+        if (dimension.eql(.rotation)) return .angle;
+        return .quantity;
     }
 
     pub fn scalarDimension(self: Type) ?units.Dimension {

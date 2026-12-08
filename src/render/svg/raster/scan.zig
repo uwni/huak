@@ -33,17 +33,7 @@ pub const FieldVertex = struct {
 
 /// Composites straight-alpha `src` over premultiplied `dst` in channel space.
 pub inline fn blendOver(dst: *[4]f32, src: Color) void {
-    const a: f32 = @floatCast(src.a);
-    if (a <= 0) return;
-    if (a >= 1) {
-        dst.* = .{ @floatCast(src.r), @floatCast(src.g), @floatCast(src.b), 1 };
-        return;
-    }
-    const inv = 1.0 - a;
-    dst[0] = @as(f32, @floatCast(src.r)) * a + dst[0] * inv;
-    dst[1] = @as(f32, @floatCast(src.g)) * a + dst[1] * inv;
-    dst[2] = @as(f32, @floatCast(src.b)) * a + dst[2] * inv;
-    dst[3] = a + dst[3] * inv;
+    blendRgba(dst, @floatCast(src.r), @floatCast(src.g), @floatCast(src.b), @floatCast(src.a));
 }
 
 inline fn blendRgba(dst: *[4]f32, r: f32, g_: f32, b: f32, a: f32) void {

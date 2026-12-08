@@ -64,7 +64,6 @@ fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
     for i in 0:24 do
         positions += float(i) / 24
     end
-    profile_positions := positions
     result := picture()
     clip(result, circle(center, radius))
     drawing result do
@@ -85,7 +84,7 @@ fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
                 end
                 widths += width
             end
-            +fill(profile_outline(curve, profile_positions, widths, cap: "round", join: "round"), ink)
+            +fill(profile_outline(curve, positions, widths, cap: "round", join: "round"), ink)
         end
 
     end

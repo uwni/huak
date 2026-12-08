@@ -5,7 +5,6 @@ const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
 const Type = bc.Type;
 const Span = source.Span;
-const units = @import("../../drawing/units.zig");
 const expressions = @import("expressions.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
@@ -110,8 +109,8 @@ pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Typ
             if (comparison) return .boolean;
             if (!a.eql(.scalar) or !b.eql(.scalar)) {
                 return switch (operation) {
-                    .add, .subtract, .remainder => dimensionType(a),
-                    .multiply, .divide => dimensionType(try a.combine(b, operation == .divide)),
+                    .add, .subtract, .remainder => Type.fromDimension(a),
+                    .multiply, .divide => Type.fromDimension(try a.combine(b, operation == .divide)),
                     .power => if (b.eql(.scalar)) .scalar else self.fail(span, "an exponent must be dimensionless", .{}),
                     else => unreachable,
                 };
@@ -139,15 +138,4 @@ pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Typ
     if ((operation == .add or operation == .subtract) and (left_linear or left_number) and (right_linear or right_number)) return .linear;
     if ((operation == .multiply and ((left_linear and right_number) or (left_number and right_linear))) or (operation == .divide and left_linear and right_number)) return .linear;
     return self.fail(span, "operator {s} does not accept {f} and {f}", .{ @tagName(operation), self.fmtType(left), self.fmtType(right) });
-}
-
-pub fn scalarDimension(kind: Type) ?units.Dimension {
-    return kind.scalarDimension();
-}
-
-fn dimensionType(dimension: units.Dimension) Type {
-    if (dimension.eql(.scalar)) return .number;
-    if (dimension.eql(.distance)) return .length;
-    if (dimension.eql(.rotation)) return .angle;
-    return .quantity;
 }

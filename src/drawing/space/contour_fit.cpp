@@ -328,7 +328,7 @@ Measured measure(const Deviation &deviation, const std::vector<Sample> &samples,
 // long. A span is halved at the contour point `locate` finds halfway along
 // the traced contour between its samples. A span shorter than OCCT tells
 // apart that is still to be halved is no contour that fitting can follow.
-Fit fitContour(std::vector<Sample> samples, const Handle(Geom_Surface) &, const OnContour &onContour,
+Fit fitContour(std::vector<Sample> samples, const OnContour &onContour,
                const std::function<Sample(double)> &locate) {
   for (;;) {
     Fit fit = interpolate(samples);
@@ -422,7 +422,7 @@ std::optional<Through> throughPoints(const std::vector<Sample> &points,
 // leaves the contour, and so does the contour between them, as `measure`
 // finds it from the curve on the face through the samples. Its tolerance is
 // the most measured, at least how far the samples stand from it.
-std::optional<Exact> exactCurve(const std::vector<Sample> &samples, const Handle(Geom_Surface) &,
+std::optional<Exact> exactCurve(const std::vector<Sample> &samples,
                                 const OnContour &onContour) {
   const auto allowed = [&](const Sample &sample) {
     const double blur = onContour.blur(sample.uv);

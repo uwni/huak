@@ -48,7 +48,7 @@ pub fn defaultNamespace(self: *const Compiler, context: *Context, name: []const 
     return if (self.environment.unit.resolverAt(span.start).readable(self.environment.unit.scopeAt(span.start), name) == null and context.resolve(name, span) == null) native else null;
 }
 
-pub fn prelude(self: *const Compiler, name: []const u8) ?builtin.Signature {
+fn prelude(self: *const Compiler, name: []const u8) ?builtin.Signature {
     if (self.environment.unit.native_namespace) |native| return builtin.namespaceLookup(native, name);
     return builtin.implicit(name);
 }

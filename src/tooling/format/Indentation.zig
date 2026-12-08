@@ -1,9 +1,11 @@
 //! Unified block-and-delimiter indentation tracker for token-driven formatting.
 const std = @import("std");
 const Lexer = @import("../../language/Lexer.zig");
+const format = @import("../format.zig");
 const structure = @import("structure.zig");
 
 const Token = structure.Token;
+const opensDelimiter = structure.opensDelimiter;
 const closesDelimiter = structure.closesDelimiter;
 const isOpensBlock = structure.isOpensBlock;
 const isLeadsOut = structure.isLeadsOut;
@@ -97,19 +99,16 @@ pub fn advance(self: *Indentation, allocator: std.mem.Allocator, line_tokens: []
             try self.scopes.append(allocator, .{ .block = base });
             continue;
         }
-        switch (kind) {
-            .kw_end => {
-                if (self.scopes.items.len != 0 and self.scopes.items[self.scopes.items.len - 1] == .block) {
-                    _ = self.scopes.pop();
-                }
-            },
-            .lbrace, .lbracket, .lparen => try self.scopes.append(allocator, .{ .delim = depth }),
-            .rbrace, .rbracket, .rparen => {
-                if (self.scopes.items.len != 0 and self.scopes.items[self.scopes.items.len - 1] == .delim) {
-                    _ = self.scopes.pop();
-                }
-            },
-            else => {},
+        if (kind == format.closes_block) {
+            if (self.scopes.items.len != 0 and self.scopes.items[self.scopes.items.len - 1] == .block) {
+                _ = self.scopes.pop();
+            }
+        } else if (opensDelimiter(kind)) {
+            try self.scopes.append(allocator, .{ .delim = depth });
+        } else if (closesDelimiter(kind)) {
+            if (self.scopes.items.len != 0 and self.scopes.items[self.scopes.items.len - 1] == .delim) {
+                _ = self.scopes.pop();
+            }
         }
     }
     if (last) |token| {

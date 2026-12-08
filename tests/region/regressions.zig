@@ -19,17 +19,7 @@ fn check(comptime name: []const u8) !void {
     defer data.deinit(allocator);
     const operations = [_]fixtures.Operation{ .difference, .intersection, .unite, .xor };
     for (operations) |operation| {
-        var actual = core.region.combine(allocator, data.a, data.b, switch (operation) {
-            .difference => .difference,
-            .intersection => .intersect,
-            .unite => .unite,
-            .xor => .xor,
-        }, .{
-            .tolerance = case.tolerance,
-            .fill_rule = if (case.fill == 1) .evenodd else .nonzero,
-            .max_segments = if (case.expanded_budget) 1048576 else 65536,
-            .max_vertices = if (case.expanded_budget) 4194304 else 1048576,
-        }) catch |err| {
+        var actual = core.region.combine(allocator, data.a, data.b, shared.operation(operation), shared.options(case)) catch |err| {
             std.debug.print("\nf64 region failed: {s} {s}, tolerance={e}: {s}\n", .{ case.name, @tagName(operation), case.tolerance, @errorName(err) });
             return err;
         };
@@ -63,66 +53,66 @@ fn check(comptime name: []const u8) !void {
     }
 }
 
-test "Skia f64: unchanged cubic remains cubic" {
+test "region f64: unchanged cubic remains cubic" {
     try check("cubic_unchanged");
 }
-test "Skia f64: intersecting cubic lens" {
+test "region f64: intersecting cubic lens" {
     try check("cubic_lens");
 }
-test "Skia f64: cubic and straight boundary" {
+test "region f64: cubic and straight boundary" {
     try check("cubic_half");
 }
-test "Skia f64: 256 curved holes at default budget" {
+test "region f64: 256 curved holes at default budget" {
     try check("256_curved_holes");
 }
-test "Skia f64: 256 curved holes at expanded budget" {
+test "region f64: 256 curved holes at expanded budget" {
     try check("256_holes_expanded_budget");
 }
-test "Skia f64: opposite raw winding" {
+test "region f64: opposite raw winding" {
     try check("opposite_raw_nonzero");
 }
-test "Skia f64: independent canonical winding" {
+test "region f64: independent canonical winding" {
     try check("independent_canonical");
 }
-test "Skia f64: evenodd ring" {
+test "region f64: evenodd ring" {
     try check("evenodd_ring");
 }
-test "Skia f64: self intersection" {
+test "region f64: self intersection" {
     try check("self_intersection_clip");
 }
-test "Skia f64: translated origin 1e12" {
+test "region f64: translated origin 1e12" {
     try check("large_origin_1e12");
 }
-test "Skia f64: translated origin 1e16" {
+test "region f64: translated origin 1e16" {
     try check("huge_origin_1e16");
 }
-test "Skia f64: span 1e8 retains 1e-3 hole" {
+test "region f64: span 1e8 retains 1e-3 hole" {
     try check("span_1e8_hole_1e-3");
 }
-test "Skia f64: span 1e6 retains 1e-3 hole" {
+test "region f64: span 1e6 retains 1e-3 hole" {
     try check("span_1e6_hole_1e-3");
 }
-test "Skia f64: span 1e5 retains 1e-3 hole" {
+test "region f64: span 1e5 retains 1e-3 hole" {
     try check("span_1e5_hole_1e-3");
 }
-test "Skia f64: tiny 1e-24 coordinates" {
+test "region f64: tiny 1e-24 coordinates" {
     try check("tiny_coordinates_1e-24");
 }
-test "Skia f64: near coincident curves" {
+test "region f64: near coincident curves" {
     try check("near_coincident_1e-4");
 }
-test "Skia f64: tangent circles" {
+test "region f64: tangent circles" {
     try check("tangent_circles");
 }
-test "Skia f64: shared rectangle edge" {
+test "region f64: shared rectangle edge" {
     try check("shared_edge_rectangles");
 }
-test "Skia f64: collinear and repeated vertices" {
+test "region f64: collinear and repeated vertices" {
     try check("collinear_zero_repeated");
 }
-test "Skia f64: coincident curves" {
+test "region f64: coincident curves" {
     try check("coincident_same_difference");
 }
-test "Skia f64: reversed coincident curves" {
+test "region f64: reversed coincident curves" {
     try check("coincident_reversed_difference");
 }

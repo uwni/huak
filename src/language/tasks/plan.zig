@@ -25,16 +25,7 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
     for (program.functions, 0..) |function, index| {
         if (!program.isEntry(index) or function.parameters.len != 0 or function.code.len == 0) continue;
         const depths = (try stackDepths(scratch, function)) orelse continue;
-        const boundary = try scratch.alloc(bool, function.code.len);
-        @memset(boundary, false);
-        boundary[0] = true;
-        for (function.code, 0..) |instruction, ip| switch (instruction.op) {
-            .jump, .jump_if_false => {
-                if (instruction.a < boundary.len) boundary[instruction.a] = true;
-                if (ip + 1 < boundary.len) boundary[ip + 1] = true;
-            },
-            else => {},
-        };
+        const boundary = try bc.blockStarts(scratch, function.code);
         var tasks: std.ArrayList(bc.Task) = .empty;
         var ip: usize = 0;
         while (ip < function.code.len) {

@@ -49,7 +49,7 @@ export fn marker(name:string = "circle"; size:length = 6pt, filled:bool? = none,
 end
 
 // Prepare once per series, then translate this local shape for each sample.
-export fn prepare(symbol:Marker, ink:color, size:length? = none) -> path
+export fn prepare(symbol:Marker, size:length? = none) -> path
     extent := size ?? symbol.size
     assert(extent > 0pt, "marker size must be positive")
     result := transformed(symbol.shape, scale(extent/1pt, extent/1pt))

@@ -21,9 +21,9 @@ pub fn positive(self: *Machine) Error!void {
     switch (value) {
         .int, .number, .quantity, .vec2, .vec3 => {},
         .handle => |handle| if (handle.kind != .variable and handle.kind != .linear) {
-            return self.fail("cannot apply unary + to {f}", .{validation.fmtType(self, types.Type.fromBuiltin(handle.kind))});
+            return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(types.Type.fromBuiltin(handle.kind))});
         },
-        else => return self.fail("cannot apply unary + to {f}", .{validation.fmtType(self, value.valueType())}),
+        else => return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(value.valueType())}),
     }
     try validation.checkFinite(self, value);
     try self.push(value);
@@ -36,7 +36,7 @@ pub fn negate(self: *Machine) Error!void {
         try nativeBinary(self, .subtract, .{ .int = 0 }, value)
     else
         numeric.negate(value) catch |err| return switch (err) {
-            error.TypeMismatch => self.fail("cannot negate {f}", .{validation.fmtType(self, value.valueType())}),
+            error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
             else => failures.numericFailure(self, err),
         };
     try validation.checkFinite(self, result);

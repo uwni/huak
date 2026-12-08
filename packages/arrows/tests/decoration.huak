@@ -1,5 +1,5 @@
 // A decoration reshapes the shaft between the end marks. It is told where
-// the toe's ink ends and the tip's ink begins, false where there is no
+// the toe's ink ends and the tip's ink begins, none where there is no
 // mark; the marks stand on the curve itself, and the shaft still ends
 // inside them.
 import assertions.assert

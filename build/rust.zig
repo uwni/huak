@@ -82,6 +82,15 @@ pub const Libtypst = struct {
     }
 };
 
+pub fn cargoCommand(b: *std.Build, args: []const []const u8) *std.Build.Step.Run {
+    const cargo = b.addSystemCommand(&.{"cargo"});
+    cargo.addArgs(args);
+    cargo.addArgs(&.{ "--locked", "--target-dir", "target" });
+    cargo.setCwd(b.path("libtypst"));
+    cargo.removeEnvironmentVariable("CARGO_BUILD_TARGET");
+    return cargo;
+}
+
 pub fn libtypst(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -92,9 +101,7 @@ pub fn libtypst(
     const step = b.step("libtypst", "Build and install the desktop Typst library and C header");
     var build: ?*std.Build.Step = null;
     const library = if (prebuilt) |path| b.graph.cwdRelativePath(path) else lib: {
-        const cargo = b.addSystemCommand(&.{ "cargo", "build", "--locked", "--lib", "--target-dir", "target" });
-        cargo.setCwd(b.path("libtypst"));
-        cargo.removeEnvironmentVariable("CARGO_BUILD_TARGET");
+        const cargo = cargoCommand(b, &.{ "build", "--lib" });
         const profile = if (optimize == .debug) "debug" else "release";
         if (optimize != .debug) cargo.addArg("--release");
         var dir = b.path("libtypst/target");

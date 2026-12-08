@@ -109,7 +109,6 @@ export fn where_above(layer:Band, high:list, low:list) -> Band
     return result
 end
 
-// band … where a < b is where b > a.
 export fn where_below(layer:Band, low:list, high:list) -> Band
     return where_above(layer, high, low)
 end

@@ -11,6 +11,7 @@ const g = @import("../../drawing/geometry.zig");
 const Path = @import("../../drawing/path/Path.zig");
 const Scene = @import("../../drawing/Scene.zig");
 const style = @import("../../drawing/style.zig");
+const units = @import("../../drawing/units.zig");
 const Gradient = style.Gradient;
 const clip_mask = @import("raster/clip.zig");
 const conic_raster = @import("raster/conic.zig");
@@ -20,7 +21,7 @@ const strips = @import("raster/strips.zig");
 
 const max_side: u32 = 1 << 14; // 16k
 const max_pixels: usize = 1 << 26; // 64 MP
-const points_per_inch: f64 = 72.0;
+const points_per_inch: f64 = units.points_per_inch;
 const max_chunks: usize = 32;
 const target_strip_subpixels: usize = 1 << 20; // 1M subpixels (2x2 SSAA)
 
@@ -315,7 +316,7 @@ fn tightBounds(mesh: Mesh, clip_box: g.BBox) ?g.BBox {
 }
 
 inline fn quantize(v: f32) u8 {
-    return @intFromFloat(@round(std.math.clamp(v, 0.0, 1.0) * 255.0));
+    return @intFromFloat(style.Color.level(std.math.clamp(@as(f64, v), 0.0, 1.0)));
 }
 
 fn downsampleStrip(

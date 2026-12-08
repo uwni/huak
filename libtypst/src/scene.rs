@@ -264,7 +264,7 @@ impl PathStyle<'_> {
 }
 
 #[derive(PartialEq)]
-pub struct GradientFrame {
+pub(crate) struct GradientFrame {
     origin: Point,
     size: Size,
 }

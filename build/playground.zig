@@ -51,9 +51,7 @@ pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step
         "playground/wasi/LICENSE-MIT",
     ).step);
 
-    const cargo = b.addSystemCommand(&.{ "cargo", "rustc", "--locked", "--release", "--lib", "--crate-type", "staticlib" });
-    cargo.setCwd(b.path("libtypst"));
-    cargo.addArgs(&.{ "--target-dir", "target" });
+    const cargo = rust.cargoCommand(b, &.{ "rustc", "--release", "--lib", "--crate-type", "staticlib" });
     app.step.dependOn(&cargo.step);
 
     const library = rust.setTarget(

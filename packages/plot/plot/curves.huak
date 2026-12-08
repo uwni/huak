@@ -5,14 +5,7 @@
 // and computes the range points that set the automatic range.
 import math.{log10, pow}
 import assertions.assert
-import "model.huak".{SampledCurve}
-
-export fn interval_bounds(kind:string, interval:list) -> list
-    assert(len(interval) == 2, kind+" requires an interval of two endpoints")
-    low := float(interval[0]); high := float(interval[1])
-    assert(low < high, kind+" interval must be increasing")
-    return [low, high]
-end
+import "model.huak".{SampledCurve, interval_bounds}
 
 // The least number of equal pieces the interval is cut into: for the range
 // points, and as the coarsest step of the adaptive painting.

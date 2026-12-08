@@ -7,17 +7,9 @@ const t = std.testing;
 
 const size_limit: u64 = 20_000;
 
-const root_sources = [_][]const u8{
-    "build.zig",
-    "build.zig.zon",
-    "README.md",
-    ".githooks/pre-commit",
-    "libtypst/README.md",
-    "libtypst/Cargo.toml",
-};
-
 const source_roots = [_][]const u8{
     ".github",
+    ".githooks",
     "src",
     "cli",
     "apps",
@@ -40,12 +32,26 @@ const zig_roots = [_][]const u8{
     "tests",
     "bench",
     "examples",
+    "stdlib",
+    "packages",
+};
+
+const banned_script_extensions = [_][]const u8{
+    ".py", ".pyw", ".pl", ".pm", ".awk", ".rb", ".php", ".lua",
+    ".ts", ".mts", ".cts", ".mjs", ".cjs", ".jsx", ".tsx",
+};
+
+const allowed_js_prefixes = [_][]const u8{
+    "editors/vscode/src/",
+    "editors/vscode/media/",
+    "apps/playground/site/",
 };
 
 fn skippedDirectory(name: []const u8) bool {
     return std.mem.eql(u8, name, "target") or
         std.mem.eql(u8, name, ".zig-cache") or
         std.mem.eql(u8, name, "zig-out") or
+        std.mem.eql(u8, name, "zig-pkg") or
         std.mem.eql(u8, name, ".git") or
         std.mem.eql(u8, name, "node_modules") or
         std.mem.eql(u8, name, "dist") or
@@ -59,18 +65,15 @@ fn endsWithIgnoreCase(path: []const u8, suffix: []const u8) bool {
 }
 
 fn isAllowedJs(path: []const u8) bool {
-    return std.mem.startsWith(u8, path, "editors/vscode/src/") or
-        std.mem.startsWith(u8, path, "editors/vscode/media/") or
-        std.mem.startsWith(u8, path, "apps/playground/site/");
+    for (allowed_js_prefixes) |prefix| {
+        if (std.ascii.startsWithIgnoreCase(path, prefix)) return true;
+    }
+    return false;
 }
 
 /// Matches the script/source ban in `.githooks/pre-commit`.
 fn disallowedScript(path: []const u8) bool {
-    const banned_extensions = [_][]const u8{
-        ".py", ".pyw", ".pl", ".pm", ".awk", ".rb", ".php", ".lua",
-        ".ts", ".mts", ".cts", ".mjs", ".cjs", ".jsx", ".tsx",
-    };
-    for (banned_extensions) |ext| {
+    for (banned_script_extensions) |ext| {
         if (endsWithIgnoreCase(path, ext)) return true;
     }
     if (endsWithIgnoreCase(path, ".js") and !isAllowedJs(path)) return true;
@@ -85,13 +88,13 @@ fn readAsSource(path: []const u8) bool {
     for (ignored_extensions) |ext| {
         if (endsWithIgnoreCase(path, ext)) return false;
     }
-    if (endsWithIgnoreCase(path, "/package-lock.json")) return false;
+    if (std.ascii.eqlIgnoreCase(path, "package-lock.json") or endsWithIgnoreCase(path, "/package-lock.json")) return false;
     if (endsWithIgnoreCase(path, ".json")) {
-        if (std.mem.startsWith(u8, path, "tests/fixtures/")) return false;
-        if (std.mem.startsWith(u8, path, "bench/") and std.mem.find(u8, path, "/results/") != null) return false;
+        if (std.ascii.startsWithIgnoreCase(path, "tests/fixtures/")) return false;
+        if (std.ascii.startsWithIgnoreCase(path, "bench/") and std.mem.find(u8, path, "/results/") != null) return false;
     }
-    if (std.mem.eql(u8, path, "libtypst/include/libtypst.h")) return false;
-    if (std.mem.startsWith(u8, path, "licenses/") or std.mem.find(u8, path, "/licenses/") != null) return false;
+    if (std.ascii.eqlIgnoreCase(path, "libtypst/include/libtypst.h")) return false;
+    if (std.ascii.startsWithIgnoreCase(path, "licenses/") or std.mem.find(u8, path, "/licenses/") != null) return false;
     const base = std.Io.Dir.path.basename(path);
     if (std.ascii.eqlIgnoreCase(base, "license") or
         std.ascii.startsWithIgnoreCase(base, "license.") or
@@ -165,14 +168,33 @@ fn parseDefineU32(header: []const u8, marker: []const u8) !u32 {
 
 test "source files stay within the 20,000-byte limit and ban script files" {
     var failures: usize = 0;
-    for (root_sources) |path| try checkFile(std.Io.Dir.cwd(), path, path, &failures);
+    var root_dir = try std.Io.Dir.cwd().openDir(t.io, ".", .{ .iterate = true });
+    defer root_dir.close(t.io);
+    var root_it = root_dir.iterate();
+    while (try root_it.next(t.io)) |entry| {
+        if (entry.kind == .file) try checkFile(root_dir, entry.name, entry.name, &failures);
+    }
+    for ([_][]const u8{ "libtypst/README.md", "libtypst/Cargo.toml" }) |path| {
+        try checkFile(std.Io.Dir.cwd(), path, path, &failures);
+    }
     for (source_roots) |root| {
         var dir = try std.Io.Dir.cwd().openDir(t.io, root, .{ .iterate = true });
         defer dir.close(t.io);
         try checkDirectory(t.allocator, dir, root, &failures);
     }
     try t.expectEqual(@as(usize, 0), failures);
-    try t.expect(std.mem.find(u8, @embedFile("pre_commit_hook"), "limit=20000") != null);
+
+    const hook = @embedFile("pre_commit_hook");
+    try t.expect(std.mem.find(u8, hook, "limit=20000") != null);
+    try t.expect(std.mem.find(u8, hook, "package-lock.json | */package-lock.json") != null);
+    for (banned_script_extensions) |ext| {
+        var pat: [16]u8 = undefined;
+        const needle = try std.mem.print(&pat, "*{s}", .{ext});
+        try t.expect(std.mem.find(u8, hook, needle) != null);
+    }
+    for (allowed_js_prefixes) |prefix| {
+        try t.expect(std.mem.find(u8, hook, prefix) != null);
+    }
 }
 
 test "tests and benchmarks do not import application entrypoints and Zig avoids legacy C imports" {
@@ -246,4 +268,109 @@ test "libtypst README matches TYPST_ABI_VERSION in libtypst.h" {
         std.debug.print("libtypst/README.md does not declare '{s}'\n", .{expected});
         return error.TestUnexpectedResult;
     }
+}
+
+test "libtypst header does not leak legacy libtypst_ symbols" {
+    const header = @embedFile("libtypst_h");
+    if (std.mem.find(u8, header, "libtypst_") != null) {
+        std.debug.print("libtypst/include/libtypst.h contains forbidden 'libtypst_' prefix\n", .{});
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "VS Code README matches editors/vscode/package.json version" {
+    const pkg = @embedFile("vscode_package_json");
+    const readme = @embedFile("vscode_readme");
+    const marker = "\"version\": \"";
+    const start = (std.mem.find(u8, pkg, marker) orelse return error.VersionNotFound) + marker.len;
+    const end = std.mem.findScalarPos(u8, pkg, start, '"') orelse return error.VersionNotFound;
+    var buf: [64]u8 = undefined;
+    const expected = try std.mem.print(&buf, "huak-{s}.vsix", .{pkg[start..end]});
+    if (std.mem.find(u8, readme, expected) == null) {
+        std.debug.print("editors/vscode/README.md does not reference '{s}'\n", .{expected});
+        return error.TestUnexpectedResult;
+    }
+}
+
+fn isHistoricalBenchDir(path: []const u8) bool {
+    return std.mem.eql(u8, path, "bench/pathops_compare") or std.mem.eql(u8, path, "bench/region_kernel");
+}
+
+fn targetEntersGitignoredDocs(path: []const u8) bool {
+    return std.mem.startsWith(u8, path, "docs/") or std.mem.eql(u8, path, "docs") or std.mem.find(u8, path, "/docs/") != null;
+}
+
+fn checkReadmeFile(allocator: std.mem.Allocator, full_path: []const u8, failures: *usize) !void {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(t.io, full_path, allocator, .limited(1024 * 1024));
+    defer allocator.free(bytes);
+
+    const parent = std.Io.Dir.path.dirname(full_path) orelse ".";
+    if (!isHistoricalBenchDir(parent)) {
+        for ([_][]const u8{ "zig build test-", "zig build bench-", "bench-plot", "-Docct" }) |retired| {
+            if (std.mem.find(u8, bytes, retired) != null) {
+                std.debug.print("retired build reference '{s}' in {s}\n", .{ retired, full_path });
+                failures.* += 1;
+            }
+        }
+    }
+
+    var in_fence = false;
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trimStart(u8, line, " \t");
+        if (std.mem.startsWith(u8, trimmed, "```")) {
+            in_fence = !in_fence;
+            continue;
+        }
+        if (in_fence) continue;
+        var pos: usize = 0;
+        while (std.mem.findPos(u8, line, pos, "](")) |mid| {
+            const target_start = mid + 2;
+            const target_end = std.mem.findScalarPos(u8, line, target_start, ')') orelse break;
+            pos = target_end + 1;
+            const raw = std.mem.trim(u8, line[target_start..target_end], " \t<>");
+            if (raw.len == 0 or raw[0] == '#' or std.mem.startsWith(u8, raw, "http://") or
+                std.mem.startsWith(u8, raw, "https://") or std.mem.startsWith(u8, raw, "mailto:")) continue;
+            const without_anchor = if (std.mem.findScalar(u8, raw, '#')) |hash| raw[0..hash] else raw;
+            const clean = std.mem.trimEnd(u8, without_anchor, "/");
+            if (clean.len == 0) continue;
+            const resolved = try std.Io.Dir.path.resolveAllocPosix(allocator, &.{ parent, clean });
+            defer allocator.free(resolved);
+            std.Io.Dir.cwd().access(t.io, resolved, .{}) catch {
+                if (targetEntersGitignoredDocs(resolved)) continue;
+                std.debug.print("broken link '{s}' (resolved '{s}') in {s}\n", .{ raw, resolved, full_path });
+                failures.* += 1;
+            };
+        }
+    }
+}
+
+fn scanReadmes(allocator: std.mem.Allocator, dir: std.Io.Dir, prefix: []const u8, failures: *usize) !void {
+    var iterator = dir.iterate();
+    while (try iterator.next(t.io)) |entry| {
+        if (entry.kind == .directory) {
+            if (skippedDirectory(entry.name)) continue;
+            const child_path = try allocator.print("{s}/{s}", .{ prefix, entry.name });
+            defer allocator.free(child_path);
+            var child = try dir.openDir(t.io, entry.name, .{ .iterate = true });
+            defer child.close(t.io);
+            try scanReadmes(allocator, child, child_path, failures);
+        } else if (entry.kind == .file and std.mem.eql(u8, entry.name, "README.md")) {
+            const full_path = try allocator.print("{s}/{s}", .{ prefix, entry.name });
+            defer allocator.free(full_path);
+            try checkReadmeFile(allocator, full_path, failures);
+        }
+    }
+}
+
+test "tracked READMEs have valid relative links and no retired build commands" {
+    var failures: usize = 0;
+    try checkReadmeFile(t.allocator, "README.md", &failures);
+    try checkReadmeFile(t.allocator, "libtypst/README.md", &failures);
+    for (source_roots) |root| {
+        var dir = try std.Io.Dir.cwd().openDir(t.io, root, .{ .iterate = true });
+        defer dir.close(t.io);
+        try scanReadmes(t.allocator, dir, root, &failures);
+    }
+    try t.expectEqual(@as(usize, 0), failures);
 }

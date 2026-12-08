@@ -65,6 +65,23 @@ pub const Point = extern struct {
     pub fn lerp(a: Point, b: Point, t: f64) Point {
         return a.scale(1 - t).add(b.scale(t));
     }
+    /// Exact-offset addition checking Knuth's TwoSum rounding residual against
+    /// `tolerance_ * 0.125`, so large origins with exact offsets still succeed.
+    pub fn offsetWithin(origin: Point, displacement: Point, tolerance_: f64) error{ NonFinite, PrecisionRange }!Point {
+        @setFloatMode(.strict);
+        var result: Point = undefined;
+        inline for (.{ "x", "y" }) |field| {
+            const a = @field(origin, field);
+            const b = @field(displacement, field);
+            const sum = a + b;
+            if (!std.math.isFinite(sum)) return error.NonFinite;
+            const virtual = sum - a;
+            const residual = (a - (sum - virtual)) + (b - virtual);
+            if (!std.math.isFinite(residual) or @abs(residual) > tolerance_ * 0.125) return error.PrecisionRange;
+            @field(result, field) = sum;
+        }
+        return result;
+    }
 };
 
 /// Column-vector affine transform: x'=a*x+c*y+e, y'=b*x+d*y+f.
@@ -211,6 +228,22 @@ pub const Cubic = struct {
     pub fn derivative(self: Cubic, t: f64) Point {
         const u = 1 - t;
         return self.p1.sub(self.p0).scale(3 * u * u).add(self.p2.sub(self.p1).scale(6 * u * t)).add(self.p3.sub(self.p2).scale(3 * t * t));
+    }
+    /// Limiting tangent vector at `t = 0` (first nonzero chord from `p0`), or `.zero` if stationary.
+    pub fn startTangent(self: Cubic) Point {
+        for ([_]Point{ self.p1, self.p2, self.p3 }) |point| {
+            const delta = point.sub(self.p0);
+            if (delta.x != 0 or delta.y != 0) return delta;
+        }
+        return .zero;
+    }
+    /// Limiting tangent vector at `t = 1` (first nonzero chord into `p3`), or `.zero` if stationary.
+    pub fn endTangent(self: Cubic) Point {
+        for ([_]Point{ self.p2, self.p1, self.p0 }) |point| {
+            const delta = self.p3.sub(point);
+            if (delta.x != 0 or delta.y != 0) return delta;
+        }
+        return .zero;
     }
     pub fn split(self: Cubic, t: f64) struct { left: Cubic, right: Cubic } {
         const a = self.p0.lerp(self.p1, t);

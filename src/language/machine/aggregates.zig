@@ -22,7 +22,7 @@ pub fn readField(self: *Machine, instruction: bytecode.Instruction) Error!void {
         const index = try recordField(self, object.record, name, instruction.b);
         try self.push(try templates.materialize(self, object.record.fields[index]));
     } else {
-        if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, validation.fmtType(self, object.valueType()) });
+        if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
         const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err);
         try validation.checkFiniteExternal(self, result);
         try self.push(try templates.materialize(self, result));

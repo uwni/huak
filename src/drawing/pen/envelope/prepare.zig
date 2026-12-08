@@ -150,16 +150,11 @@ pub fn stationary(curve: g.Cubic) bool {
 }
 
 fn startDirection(curve: g.Cubic) Error!Point {
-    for ([_]Point{ curve.p1, curve.p2, curve.p3 }) |point| {
-        const difference = point.sub(curve.p0);
-        if (!difference.isFinite()) return error.NonFinite;
-        if (!zero(difference)) return difference.normalized();
-    }
-    return error.ZeroVector;
+    return curve.startTangent().normalized();
 }
 
 fn endDirection(curve: g.Cubic) Error!Point {
-    return (try startDirection(curve.reversed())).scale(-1);
+    return curve.endTangent().normalized();
 }
 
 /// Half-open support sectors select the CCW end of a flat support face,

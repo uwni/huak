@@ -54,7 +54,7 @@ pub fn main(init: std.process.Init) !void {
         const released = std.Io.Clock.awake.now(io);
         // Validation runs between construction and release. Add only the two
         // measured lifecycle intervals, never its independent sampling work.
-        const first_us = microseconds(first_start, first_constructed) + microseconds(release_start, released);
+        const first_us = metrics.microseconds(first_start, first_constructed) + metrics.microseconds(release_start, released);
 
         var storage: [31]f64 = undefined;
         const times = storage[0..trials];
@@ -68,7 +68,7 @@ pub fn main(init: std.process.Init) !void {
                 checksum +%= result.segments.items.len;
                 std.mem.doNotOptimizeAway(result.segments.items.ptr);
             }
-            elapsed.* = microseconds(start, std.Io.Clock.awake.now(io)) / @as(f64, @floatFromInt(repeats));
+            elapsed.* = metrics.microseconds(start, std.Io.Clock.awake.now(io)) / @as(f64, @floatFromInt(repeats));
         }
         var ordered: [31]f64 = undefined;
         @memcpy(ordered[0..trials], times);
@@ -88,8 +88,4 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     if (!selected_case) return error.UnknownCase;
-}
-
-fn microseconds(start: std.Io.Timestamp, end: std.Io.Timestamp) f64 {
-    return metrics.milliseconds(start, end) * 1000;
 }

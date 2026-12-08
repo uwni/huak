@@ -8,9 +8,8 @@ const Indentation = @import("Indentation.zig");
 
 const Token = structure.Token;
 const Trivia = structure.Trivia;
-const opensDelimiter = structure.opensDelimiter;
+const Scope = structure.Scope;
 const closesDelimiter = structure.closesDelimiter;
-const isOpensBlock = structure.isOpensBlock;
 
 pub fn render(
     allocator: std.mem.Allocator,
@@ -32,11 +31,6 @@ pub fn render(
     return renderer.output.toOwnedSlice(allocator);
 }
 
-const Enclosing = union(enum) {
-    block,
-    delim: usize,
-};
-
 const Renderer = struct {
     allocator: std.mem.Allocator,
     input: []const u8,
@@ -46,7 +40,7 @@ const Renderer = struct {
     output: std.ArrayList(u8) = .empty,
     line_buf: std.ArrayList(u8) = .empty,
     line_tokens: std.ArrayList(Token) = .empty,
-    enclosing: std.ArrayList(Enclosing) = .empty,
+    enclosing: std.ArrayList(Scope) = .empty,
     indentation: Indentation = .{},
 
     fn deinit(self: *Renderer) void {
@@ -139,40 +133,21 @@ const Renderer = struct {
         try self.line_buf.appendSlice(self.allocator, self.input[token.span.start..token.span.end]);
         try self.line_tokens.append(self.allocator, token);
         const kind = token.kind orelse return;
-        if (opensDelimiter(kind)) {
-            try self.enclosing.append(self.allocator, .{ .delim = index });
-        } else if (closesDelimiter(kind)) {
-            if (self.enclosing.items.len != 0 and self.enclosing.items[self.enclosing.items.len - 1] == .delim) {
-                _ = self.enclosing.pop();
-            }
-        } else if (isOpensBlock(kind)) {
-            try self.enclosing.append(self.allocator, .block);
-        } else if (kind == format.closes_block) {
-            if (self.enclosing.items.len != 0 and self.enclosing.items[self.enclosing.items.len - 1] == .block) {
-                _ = self.enclosing.pop();
-            }
-        }
+        _ = try structure.stepScope(self.allocator, &self.enclosing, kind, index);
     }
 
     fn emitGap(self: *Renderer, left: Token, right: Token, left_index: usize, raw: []const u8) !void {
         if (self.enclosing.items.len != 0) switch (self.enclosing.items[self.enclosing.items.len - 1]) {
-            .delim => |open_index| {
-                const open_tok = self.tokens[open_index];
-                if (open_tok.role.isCommaList()) {
+            .delim => |active| {
+                const open_index = active.open;
+                if (structure.isCommaListBoundary(self.tokens, open_index, left_index)) {
+                    const open_tok = self.tokens[open_index];
                     const close_index = open_tok.pair orelse open_index;
-                    const is_boundary = left_index == open_index or
-                        left_index + 1 == close_index or
-                        left.kind == .comma or
-                        right.kind == .comma or
-                        left.param_semicolon or
-                        right.param_semicolon;
-                    if (is_boundary) {
-                        switch (open_tok.layout) {
-                            .compact => try self.emitCompactBoundary(left, right, left_index, open_index, close_index),
-                            .expanded => try self.emitExpandedBoundary(left, right, left_index, open_index, close_index, raw),
-                        }
-                        return;
+                    switch (open_tok.layout) {
+                        .compact => try self.emitCompactBoundary(left, right, left_index, open_index, close_index),
+                        .expanded => try self.emitExpandedBoundary(left, right, left_index, open_index, close_index, raw),
                     }
+                    return;
                 }
             },
             .block => {},

@@ -30,16 +30,20 @@ const controlBounds = paint_routes.controlBounds;
 const pathSegment = native_records.pathSegment;
 const nativeTransform = native_records.nativeTransform;
 
-fn decodeSegments(scratch: std.mem.Allocator, path_: *const c.TypstPath) ![]Path.Segment {
-    const segments = try scratch.alloc(Path.Segment, path_.segment_count);
-    errdefer scratch.free(segments);
-    for (path_.segments[0..path_.segment_count], segments) |segment, *out| out.* = switch (segment.kind) {
+fn decodeSegment(segment: c.TypstPathSegment) !Path.Segment {
+    return switch (segment.kind) {
         c.TYPST_SEGMENT_MOVE => .{ .move = pointOf(segment.p1) },
         c.TYPST_SEGMENT_LINE => .{ .line = pointOf(segment.p1) },
         c.TYPST_SEGMENT_CUBIC => .{ .cubic = .{ .c1 = pointOf(segment.p1), .c2 = pointOf(segment.p2), .end = pointOf(segment.p3) } },
         c.TYPST_SEGMENT_CLOSE => .close,
-        else => return error.InvalidPath,
+        else => error.InvalidPath,
     };
+}
+
+fn decodeSegments(scratch: std.mem.Allocator, path_: *const c.TypstPath) ![]Path.Segment {
+    const segments = try scratch.alloc(Path.Segment, path_.segment_count);
+    errdefer scratch.free(segments);
+    for (path_.segments[0..path_.segment_count], segments) |segment, *out| out.* = try decodeSegment(segment);
     return segments;
 }
 
@@ -343,12 +347,11 @@ fn nonzeroClip(self: *Builder, path_: *const c.TypstPath) !*const c.TypstPath {
     const scratch = self.arena.child_allocator;
     var source = Path.init(scratch);
     defer source.deinit();
-    for (path_.segments[0..path_.segment_count]) |segment| switch (segment.kind) {
-        c.TYPST_SEGMENT_MOVE => try source.moveTo(pointOf(segment.p1)),
-        c.TYPST_SEGMENT_LINE => try source.lineTo(pointOf(segment.p1)),
-        c.TYPST_SEGMENT_CUBIC => try source.cubicTo(pointOf(segment.p1), pointOf(segment.p2), pointOf(segment.p3)),
-        c.TYPST_SEGMENT_CLOSE => try source.close(),
-        else => return error.InvalidPath,
+    for (path_.segments[0..path_.segment_count]) |segment| switch (try decodeSegment(segment)) {
+        .move => |p| try source.moveTo(p),
+        .line => |p| try source.lineTo(p),
+        .cubic => |cubic| try source.cubicTo(cubic.c1, cubic.c2, cubic.end),
+        .close => try source.close(),
     };
     var empty = Path.init(scratch);
     defer empty.deinit();

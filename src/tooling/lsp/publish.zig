@@ -13,7 +13,7 @@ const writeMessage = lsp.writeMessage;
 const readMessage = lsp.readMessage;
 
 // Protocol payloads only; ErrorBundle remains the diagnostic owner.
-pub const RelatedInformation = struct {
+const RelatedInformation = struct {
     location: locations.Location,
     message: []const u8,
 };
@@ -32,7 +32,7 @@ pub fn diagnoseAll(self: *Session, frontend: *const Frontend, writer: *std.Io.Wr
     while (entries.next()) |entry| try diagnostics(self, frontend, entry.key_ptr.*, entry.value_ptr, writer);
 }
 
-pub fn diagnostics(self: *Session, frontend: *const Frontend, uri: []const u8, document: *const Document, writer: *std.Io.Writer) !void {
+fn diagnostics(self: *Session, frontend: *const Frontend, uri: []const u8, document: *const Document, writer: *std.Io.Writer) !void {
     var diagnostic: ?compiler.Diagnostic = null;
     frontend.check(document.text, document.path, &diagnostic) catch |err| {
         if (err != error.OutOfMemory and diagnostic != null) {

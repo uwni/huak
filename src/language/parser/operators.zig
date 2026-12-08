@@ -239,7 +239,7 @@ pub fn operatorName(self: *Parser) !ast.OperatorName {
 
 fn startsOperand(kind: Lexer.Kind) bool {
     return Lexer.isOperator(kind) or switch (kind) {
-        .identifier, .integer, .float, .string, .kw_true, .kw_false, .kw_none, .kw_cycle, .minus, .plus, .kw_not, .lparen, .lbracket, .lbrace, .kw_typ, .kw_block => true,
+        .identifier, .integer, .float, .string, .kw_true, .kw_false, .kw_none, .kw_cycle, .kw_not, .lparen, .lbracket, .lbrace, .kw_typ, .kw_block => true,
         else => false,
     };
 }

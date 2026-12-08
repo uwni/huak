@@ -33,7 +33,7 @@ read_as_source() {
   low=$(lower "$1")
   case "$low" in
     *.lock | *.svg | *.png | *.jpg | *.jpeg | *.otf | *.ttf | *.pdf | *.csv) return 1 ;;
-    */package-lock.json | bench/*/results/*.json | tests/fixtures/*.json | tests/fixtures/*/*.json) return 1 ;;
+    package-lock.json | */package-lock.json | bench/*/results/*.json | tests/fixtures/*.json) return 1 ;;
     libtypst/include/libtypst.h) return 1 ;;
     licenses/* | */licenses/* | license | */license | license.* | */license.* | license_* | */license_*) return 1 ;;
   esac

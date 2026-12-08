@@ -88,6 +88,24 @@ pub fn public(self: Query, id: u32, name: []const u8) ?Target {
     return self.targetIdentity(exposed.identity);
 }
 
+/// Resolves a qualified (`ns.Type`) or unqualified type name at `offset`.
+pub fn typeTarget(self: Query, name: []const u8, offset: usize) ?Target {
+    if (std.mem.findScalarLast(u8, name, '.')) |dot| {
+        const id = self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(offset), name[0..dot], offset) orelse return null;
+        return self.public(id, name[dot + 1 ..]);
+    }
+    return self.named(name, offset, .type_symbol);
+}
+
+/// Top-level declaration statement enclosing a non-native `target`.
+pub fn statementForTarget(target: Target) ?*const ast.Stmt {
+    if (target.native != null) return null;
+    for (target.unit.script.statements) |statement| {
+        if (statement.span.start <= target.span.start and target.span.end <= statement.span.end) return statement;
+    }
+    return null;
+}
+
 pub fn operatorTarget(self: Query, name: ast.OperatorName, role: Role) ?Target {
     if (name.namespace) |namespace| {
         if (self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(name.span.start), namespace, name.span.start)) |id| return self.public(id, name.name);

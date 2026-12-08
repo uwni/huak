@@ -30,23 +30,8 @@ fn check(self: *Builder, point: Point, count: usize) Error!void {
     if (count > self.options.max_vertices -| self.vertices) return error.StrokeWorkLimit;
     self.vertices += count;
 }
-fn addCoordinate(self: *const Builder, position: f64, displacement: f64) Error!f64 {
-    @setFloatMode(.strict);
-    const sum = position + displacement;
-    if (!std.math.isFinite(sum)) return error.NonFinite;
-    // Knuth's TwoSum recovers the actual addition error, rather than
-    // rejecting an exactly representable integer offset merely because
-    // its absolute origin is large. Keep the existing precision budget.
-    const virtual_displacement = sum - position;
-    const residual = (position - (sum - virtual_displacement)) + (displacement - virtual_displacement);
-    if (!std.math.isFinite(residual) or @abs(residual) > self.options.tolerance * 0.125) return error.PrecisionRange;
-    return sum;
-}
 pub fn offsetPoint(self: *const Builder, point: Point, displacement: Point) Error!Point {
-    return .{
-        .x = try self.addCoordinate(point.x, displacement.x),
-        .y = try self.addCoordinate(point.y, displacement.y),
-    };
+    return point.offsetWithin(displacement, self.options.tolerance);
 }
 pub fn move(self: *Builder, point: Point) Error!void {
     try self.check(point, 1);

@@ -41,4 +41,4 @@ class WatchProcess extends EventEmitter {
     }
 }
 
-module.exports = { WatchProcess, parseEvent };
+module.exports = { WatchProcess };

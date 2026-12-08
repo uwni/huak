@@ -11,7 +11,7 @@ pub const Axis = enum { x, y };
 pub fn coordinate(p: Point, axis: Axis) f64 {
     return if (axis == .x) p.x else p.y;
 }
-pub fn controlsWithinEndpoints(points: []const Point, axis: Axis) bool {
+fn controlsWithinEndpoints(points: []const Point, axis: Axis) bool {
     const start = coordinate(points[0], axis);
     const end = coordinate(points[points.len - 1], axis);
     const low = @min(start, end);
@@ -209,7 +209,7 @@ pub const Cubic = struct {
         return hull.hullIntersectsPoints(self, &other.points, is_linear);
     }
 };
-pub fn curveNearPoint(self: anytype, p: Point, opposite: Point) f64 {
+fn curveNearPoint(self: anytype, p: Point, opposite: Point) f64 {
     const bounds = self.hullBounds();
     if (!n.almostBetweenUlps(bounds.min.x, p.x, bounds.max.x) or !n.almostBetweenUlps(bounds.min.y, p.y, bounds.max.y)) return -1;
     const perp = Point{ .x = p.x + opposite.y - p.y, .y = p.y + p.x - opposite.x };

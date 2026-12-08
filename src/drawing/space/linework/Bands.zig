@@ -89,7 +89,7 @@ pub fn trace(self: *const Bands, work: *Work) Model.Error!void {
                 if (Level.same(earlier, level)) break true;
             } else false;
             if (traced) continue;
-            for (try work.view.contours(source, face, level.direction, std.math.acos(level.cosine))) |curve| try work.features.append(s, .{ .source = source, .kind = null, .curve = curve, .faces = .{ face, null } });
+            for (try work.view.contours(source, face, level.direction, std.math.acos(level.cosine))) |curve| try work.features.append(s, .{ .source = source, .kind = null, .curve = curve });
         }
     };
 }

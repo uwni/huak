@@ -42,7 +42,7 @@ export fn canonical(kind:string) -> string
 end
 
 // The marks of an edge as arrows draws them: the mark at its tip and the
-// one at its start, false where there is none, and those partway along it.
+// one at its start, none where there is no mark, and those partway along it.
 // Several marks at one end stand one behind another.
 export struct Ends
     tip:function? = none

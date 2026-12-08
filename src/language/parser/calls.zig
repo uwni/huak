@@ -59,8 +59,8 @@ pub fn parseCall(self: *Parser, left: *ast.Expr) anyerror!*ast.Expr {
     return self.createExpr(.join(left.span, finish.span), .{ .call = .{ .name = name, .args = try args.toOwnedSlice(self.allocator), .argument_names = if (named) try argument_names.toOwnedSlice(self.allocator) else &.{}, .dot = callee.value == .member } });
 }
 
-/// Consume a possible callable head using only its lexical cursor. A member such as
-/// Module member access belongs to the ordinary postfix parser.
+/// Consume a possible namespace-qualified callable head using only its lexical
+/// cursor; ordinary value member access belongs to the postfix parser.
 pub fn callHead(allocator: std.mem.Allocator, lexer: *Lexer, current: *Lexer.Token) !?ast.OperatorName {
     const first = current.*;
     var name = first;

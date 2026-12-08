@@ -7,8 +7,7 @@ const Gradient = @import("../../../drawing/style.zig").Gradient;
 const mesh_pdf = @import("../../pdf/mesh.zig");
 const fan_mesh = @import("../../../drawing/conic.zig");
 const color_patches = @import("../../../drawing/color_patches.zig");
-/// Triangles one patch paint may become for SVG, before and after its
-/// cuts at the stop levels: the bound on other generated geometry.
+/// Upper bound on PDF color patches emitted for a single mesh or conic paint.
 const geometry_limit = @import("../../../drawing/outline.zig").max_items;
 const typst_scene = @import("../scene.zig");
 const native_records = @import("native.zig");
@@ -74,7 +73,7 @@ pub fn pdfLayer(self: *Builder, first: usize) anyerror!usize {
 
 /// Passes over `contents` of a layer that shows nothing, and the pens of
 /// their paths. Returns `last`, the command that closes the layer.
-pub fn skip(self: *Builder, contents: []const DisplayList.Command, last: usize) usize {
+fn skip(self: *Builder, contents: []const DisplayList.Command, last: usize) usize {
     for (contents) |*command| if (command.* == .path) if (command.path.style.pen) |*pen| {
         if (pen.resolvesStroke()) self.stroke_index += 1;
     };

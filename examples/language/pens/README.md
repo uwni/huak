@@ -17,4 +17,4 @@ zig-out/bin/huak run examples/language/pens/dashes.huak \
   --output dashes.svg --output plate=dashes.pdf
 ```
 
-三个脚本均通过实际 SVG/PDF 导出及页面预览。PDF 中的说明文字保留为可复制文本，笔画为矢量图形。
+五个脚本均通过实际 SVG/PDF 导出及页面预览。PDF 中的说明文字保留为可复制文本，笔画为矢量图形。

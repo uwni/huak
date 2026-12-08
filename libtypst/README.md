@@ -54,7 +54,7 @@ The public C facade intentionally does not expose the entire Rust API or upstrea
 
 ## Ownership and errors
 
-Contexts, documents, layouts, scenes, outlines, modules, member-use queries, buffers and diagnostics are opaque owned handles. Each has matching `typst_*_retain` and `typst_*_release` functions. Every owned result or retained reference needs one release through the same library instance. Merely copying a pointer does not retain it. Null retain/release calls are allowed.
+Contexts, documents, layouts, scenes, outlines, modules, member-use queries, buffers and diagnostics are opaque owned handles. Each has a `typst_*_release` function, and all except `TypstMemberUses` also have a matching `typst_*_retain` function. Every owned result or retained reference needs one release through the same library instance. Merely copying a pointer does not retain it. Null retain/release calls are allowed.
 
 Layouts, documents and scenes retain the native owned frame or document graph required by their content and can outlive their context. They do not retain the context's entire font catalogue, library and input file collection. Scenes clone the native frame graph, so source layout and nested scene handles may be released after creation. Upstream caches manage their own references independently. Export buffers and outline snapshots likewise have independent owners. String, byte, diagnostic and outline views borrow their owning handle; they become invalid at its last release. Input arrays and strings generally need to live only until the call returns.
 

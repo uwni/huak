@@ -30,15 +30,7 @@ pub fn fold(allocator: Allocator, code: []const Instruction, pool_allocator: All
     defer temporary.deinit();
     const scratch = temporary.allocator();
     try pool_index.sync(constants.items);
-    const boundary = try scratch.alloc(bool, code.len);
-    @memset(boundary, false);
-    boundary[0] = true;
-    for (code, 0..) |instruction, index| {
-        if (isJump(instruction.op)) boundary[instruction.a] = true;
-        if (isJump(instruction.op) or instruction.op == .return_value or instruction.op == .halt) {
-            if (index + 1 < code.len) boundary[index + 1] = true;
-        }
-    }
+    const boundary = try bc.blockStarts(scratch, code);
     var rewritten: std.ArrayList(Instruction) = .empty;
     const old_to_new = try scratch.alloc(usize, code.len + 1);
     var block_start: usize = 0;

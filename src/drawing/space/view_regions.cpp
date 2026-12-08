@@ -170,11 +170,7 @@ void writeLoop(HuakView *view, std::vector<HuakPathCommand> &commands, const std
   const size_t start = commands.size();
   for (const auto &turned : loop)
     writeEdge(commands, edgeOf(view, turned), tolerance, commands.size() == start);
-  // Both ends of a loop are one point. Independent evaluations of it must
-  // not leave a microscopic closing edge.
-  auto &last = commands.back();
-  last.p[last.op == HUAK_BEZIER ? 2 : 0] = commands[start].p[0];
-  commands.push_back({HUAK_CLOSE, {}});
+  closeLoop(commands, start);
 }
 
 // How many times a loop turns about, as the arrangement tells it: along each

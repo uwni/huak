@@ -15,11 +15,11 @@ pub const requests = demo.requests;
 pub const width = demo.width;
 pub const height = demo.height;
 pub const duration: f64 = 2;
-pub const tolerance: f64 = 0.05;
+const tolerance: f64 = 0.05;
 pub const marker_id: u64 = 15;
-pub const curve_id: u64 = 6;
-pub const middle_box_id: u64 = 11;
-pub const middle_label_id: u64 = 12;
+const curve_id: u64 = 6;
+const middle_box_id: u64 = 11;
+const middle_label_id: u64 = 12;
 const blue: DisplayList.Color = .{ .r = 0.13, .g = 0.42, .b = 0.70 };
 const red: DisplayList.Color = .{ .r = 0.85, .g = 0.22, .b = 0.28 };
 const scales = [_]a.PointKey{
@@ -79,7 +79,7 @@ pub fn buildBase(allocator: std.mem.Allocator, measured: []const typst.Metrics) 
     try marker.lineTo(.{ .x = -5, .y = -4 });
     try marker.close();
     const marker_ref = result.picture.commands.items.len;
-    try result.picture.fill(marker, blue, .{});
+    try result.picture.fill(marker, .{ .color = blue }, .{});
     return .{ .picture = result.picture, .objects = result.objects, .marker = marker_ref };
 }
 

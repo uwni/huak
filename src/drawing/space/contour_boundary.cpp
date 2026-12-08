@@ -3,7 +3,11 @@
 // another end.
 #include "contours.hxx"
 
-namespace huak::space {
+namespace huak::space::contour {
+namespace {
+// The face's singular points: the vertices of its degenerated edges, where
+// its parametrization collapses to a point, as at a sphere's pole or a
+// cone's apex.
 std::vector<TopoDS_Vertex> singularPoints(const TopoDS_Face &face) {
   std::vector<TopoDS_Vertex> points;
   for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
@@ -17,9 +21,7 @@ std::vector<TopoDS_Vertex> singularPoints(const TopoDS_Face &face) {
   }
   return points;
 }
-} // namespace huak::space
-
-namespace huak::space::contour {
+} // namespace
 // The face's singular points, each with its degenerated edge's curve on
 // the face.
 std::vector<Singular> singularArcs(const TopoDS_Face &face) {

@@ -42,8 +42,7 @@
         "scopeName": "source.huak",
         "path": "./syntaxes/huak.tmLanguage.json",
         "embeddedLanguages": {
-          "meta.embedded.block.typst": "typst",
-          "meta.embedded.block.typst-code": "typst"
+          "meta.embedded.block.typst": "typst"
         }
       }
     ],

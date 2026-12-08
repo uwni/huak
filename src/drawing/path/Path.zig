@@ -160,8 +160,6 @@ pub fn fromCubics(allocator: std.mem.Allocator, curves: []const Cubic, closed: b
     if (closed) try result.close();
     return result;
 }
-/// Four cubic quarter-arcs, with the usual kappa approximation. This is
-/// editable geometry, not an exact rational representation of a circle.
 /// A closed rectangle from `origin` across `width` and `height`.
 pub fn rectangle(allocator: std.mem.Allocator, origin: Point, width: f64, height: f64) !Path {
     var result = Path.init(allocator);
@@ -174,6 +172,8 @@ pub fn rectangle(allocator: std.mem.Allocator, origin: Point, width: f64, height
     return result;
 }
 
+/// Four cubic quarter-arcs, with the usual kappa approximation. This is
+/// editable geometry, not an exact rational representation of a circle.
 pub fn circle(allocator: std.mem.Allocator, center: Point, radius: f64) !Path {
     if (!center.isFinite() or !std.math.isFinite(radius)) return error.NonFinite;
     if (radius <= 0) return error.InvalidParameter;

@@ -20,8 +20,8 @@ value: f64 = 0,
 raw: f64 = -1,
 /// On the contour or on a parameter bound of the face.
 place: u8 = 0,
-/// Without a normal: the facing comes from points nearby, and the light
-/// of a patch from a point toward its center.
+/// True when OCCT reported no defined surface normal at this node (causes
+/// `nodes.flush` to return `error.UndefinedNormal`).
 singular: bool = false,
 
 /// Node places: the contour, and the four parameter bounds of a face that is

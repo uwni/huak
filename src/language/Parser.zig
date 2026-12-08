@@ -1,4 +1,4 @@
-//! Keyword/end parser with native Typst content and code blocks.
+//! Keyword/end parser with native Typst blocks (`typ[…]`, `typ.module[…]`).
 const std = @import("std");
 const Lexer = @import("Lexer.zig");
 const ast = @import("ast.zig");

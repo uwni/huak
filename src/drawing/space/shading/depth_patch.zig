@@ -49,7 +49,7 @@ pub const NodePatch = struct {
         self.finalize(dp.sheet, 0);
     }
 
-    pub fn finalize(self: *NodePatch, sheet: u8, subdiv_depth: u8) void {
+    fn finalize(self: *NodePatch, sheet: u8, subdiv_depth: u8) void {
         const px = &self.px;
         const py = &self.py;
         const pz = &self.pz;

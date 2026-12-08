@@ -18,10 +18,6 @@ pub fn isValid(text: []const u8) bool {
 
 const Entry = struct { path: []u8, kind: enum { file, sym_link } };
 
-pub fn directory(io: std.Io, allocator: std.mem.Allocator, root: std.Io.Dir) !Formatted {
-    return directoryChecked(io, allocator, root, null, null);
-}
-
 pub fn directoryChecked(io: std.Io, allocator: std.mem.Allocator, root: std.Io.Dir, limits: ?Limits, detail: ?*?[]const u8) !Formatted {
     var entries: std.ArrayList(Entry) = .empty;
     defer {
@@ -100,12 +96,6 @@ pub fn directoryChecked(io: std.Io, allocator: std.mem.Allocator, root: std.Io.D
     const hex = std.fmt.bytesToHex(outer.finalResult(), .lower);
     @memcpy(out[prefix.len..], &hex);
     return out;
-}
-
-pub fn directoryAt(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !Formatted {
-    var dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
-    defer dir.close(io);
-    return directory(io, allocator, dir);
 }
 
 fn symlinkWithinRoot(link_rel_path: []const u8, target: []const u8) bool {

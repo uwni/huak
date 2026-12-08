@@ -132,9 +132,9 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         }
     }
     self.environment = caller;
-    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .minimum = minimum, .variadic = if (variadic) kinds[fixed] else null }, span);
+    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .minimum = minimum, .variadic = if (variadic) kinds[fixed] else null }, span);
     if (variadic) _ = try context.emit(.make_list, @intCast(count - fixed), 0, span);
-    // Validate/store parameters in slot order: positional, named, then variadic.
+    // Reverse bound values on the stack so `store_local` pops slots 0..params.len in order.
     if (params.len > 1) {
         const slots = try self.allocator.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);

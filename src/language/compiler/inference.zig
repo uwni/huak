@@ -13,8 +13,8 @@ const CallTarget = modules.CallTarget;
 
 pub fn builtinResult(self: *Compiler, context: *Context, signature: builtin.Signature, args: []const *ast.Expr) Type {
     if (signature.id == .unit or signature.id == .lerp or signature.id == .apply) {
-        // Both vector parameters of lerp must have the same dimension.
-        // Named calls can supply them in either order.
+        // Scan all arguments so `apply(transform, vec)` finds `args[1]` and
+        // `lerp(a, b, t)` still infers when one endpoint is dynamically typed.
         for (args) |arg| if (expressionType(self, context, arg)) |kind| {
             if (kind.isVector()) return kind;
         };

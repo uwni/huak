@@ -101,19 +101,7 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
 }
 
 fn makeBlocks(allocator: Allocator, code: []const bc.Instruction, owners: []usize) Allocator.Error![]Block {
-    const starts = try allocator.alloc(bool, code.len);
-    @memset(starts, false);
-    starts[0] = true;
-    for (code, 0..) |instruction, ip| switch (instruction.op) {
-        .jump, .jump_if_false => {
-            starts[instruction.a] = true;
-            if (ip + 1 < code.len) starts[ip + 1] = true;
-        },
-        .return_value, .halt => if (ip + 1 < code.len) {
-            starts[ip + 1] = true;
-        },
-        else => {},
-    };
+    const starts = try bc.blockStarts(allocator, code);
     var blocks: std.ArrayList(Block) = .empty;
     for (starts, 0..) |start, ip| {
         if (start) {

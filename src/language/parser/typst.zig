@@ -59,12 +59,12 @@ fn typstCode(self: *Parser, block: TypstBlock) anyerror!ast.Typst {
 
 const TypstBlock = struct { span: source.Span, code: []const u8, start: usize };
 
-pub fn typstBlock(self: *Parser, opening: u8) anyerror!TypstBlock {
+pub fn typstBlock(self: *Parser) anyerror!TypstBlock {
     const start = self.current.span;
     var beginning = self.lexer.pos;
     while (beginning < self.lexer.source.len and (self.lexer.source[beginning] == ' ' or self.lexer.source[beginning] == '\t' or self.lexer.source[beginning] == '\r')) beginning += 1;
-    if (beginning == self.lexer.source.len or self.lexer.source[beginning] != opening) {
-        return self.fail(start, "expected '{c}' after {s}", .{ opening, self.text(self.current) });
+    if (beginning == self.lexer.source.len or self.lexer.source[beginning] != '[') {
+        return self.fail(start, "expected '[' after {s}", .{self.text(self.current)});
     }
     const configured = self.options.source_parser catch |err| {
         const failure = self.fail(start, "cannot parse Typst block: {s}", .{@errorName(err)});
@@ -80,8 +80,7 @@ pub fn typstBlock(self: *Parser, opening: u8) anyerror!TypstBlock {
         self.diagnostic.*.?.cause = .{ .source_block = err };
         return failure;
     };
-    const closing: u8 = if (opening == '[') ']' else '}';
-    if (length < 2 or length > remaining.len or remaining[length - 1] != closing) {
+    if (length < 2 or length > remaining.len or remaining[length - 1] != ']') {
         return self.fail(start, "Typst source-block provider returned an invalid range", .{});
     }
     const finish = beginning + length;
@@ -109,7 +108,7 @@ pub fn typstExpression(self: *Parser) anyerror!*ast.Expr {
     }
     const module = try acceptTypMember(self, "module") != null;
     if (!module and self.lexer.startsMember("show")) return self.fail(keyword.span, "typ.show is a declaration, not an expression", .{});
-    const block = try typstBlock(self, '[');
+    const block = try typstBlock(self);
     const code = try typstCode(self, block);
     const span: source.Span = .join(keyword.span, block.span);
     return self.createExpr(span, if (module) .{ .typst_module = code } else .{ .typst = code });

@@ -174,7 +174,7 @@ pub fn addExamples(
             .source = "examples/outlines.zig",
             .step = "run-outlines",
             .description = "Edit laid-out glyph outlines",
-            .imports = &.{ modules.native, modules.huak, desktop },
+            .imports = &.{ modules.native, modules.huak, fixtures.drawing, desktop },
         },
         .{
             .name = "huak-animation",

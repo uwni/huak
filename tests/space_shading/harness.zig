@@ -14,7 +14,7 @@ pub const Counting = struct {
     inner: shading.Surfaces,
     counts: ?*Counts,
 
-    pub const vtable: shading.Surfaces.VTable = .{ .info = info, .look = look, .turns = turns, .roots = roots, .sightings = sightings };
+    pub const vtable: shading.Surfaces.VTable = .{ .info = info, .look = look, .turns = turns, .roots = roots };
 
     pub fn surfaces(self: *Counting) shading.Surfaces {
         return .{ .ptr = self, .vtable = &vtable };
@@ -41,10 +41,6 @@ pub const Counting = struct {
     fn roots(ptr: *anyopaque, a: std.mem.Allocator, face: shading.Face, segments: []const [2]g.Point, direction: shading.Vec3, value: f64, tolerance_: f64, out: []?f64) shading.Surfaces.QueryError!void {
         of(ptr).count(segments.len);
         return of(ptr).inner.roots(a, face, segments, direction, value, tolerance_, out);
-    }
-    fn sightings(ptr: *anyopaque, a: std.mem.Allocator, face: shading.Face, points: []const g.Point, offsets: []usize, out: *std.ArrayList(shading.Sighting)) shading.Surfaces.QueryError!void {
-        of(ptr).count(points.len);
-        return of(ptr).inner.sightings(a, face, points, offsets, out);
     }
 };
 

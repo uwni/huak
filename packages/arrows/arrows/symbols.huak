@@ -13,7 +13,6 @@ fn ahead(align:string, extent:length) -> length
     return 0pt
 end
 
-// A bar across the line.
 export fn bar(line:Line; width:length? = none, align:string = "center") -> Mark
     t := line.thickness
     w := width ?? (2.4pt+3.6*t)

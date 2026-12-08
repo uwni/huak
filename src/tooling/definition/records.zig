@@ -12,11 +12,7 @@ const Target = definition.Target;
 const RecordTarget = struct { unit: *const ModuleGraph.Unit, statement: *const ast.Stmt };
 
 fn recordNamed(self: Query, name: []const u8, offset: usize) ?RecordTarget {
-    const target = if (std.mem.findScalarLast(u8, name, '.')) |dot| blk: {
-        const id = self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(offset), name[0..dot], offset) orelse return null;
-        break :blk self.public(id, name[dot + 1 ..]) orelse return null;
-    } else self.named(name, offset, .type_symbol) orelse return null;
-    return recordAt(target);
+    return recordAt(self.typeTarget(name, offset) orelse return null);
 }
 
 fn recordForAnnotation(self: Query, annotation: ast.Annotation) ?RecordTarget {
@@ -34,8 +30,7 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
             const target = self.callTarget(expr) orelse return null;
             if (target.native != null) return null;
             if (recordAt(target)) |record| return record;
-            for (target.unit.script.statements) |statement| if (statement.value == .function and
-                statement.span.start <= target.span.start and target.span.end <= statement.span.end)
+            if (Query.statementForTarget(target)) |statement| if (statement.value == .function)
                 if (statement.value.function.result) |annotation_| return recordForAnnotation(self.inUnit(target.unit), annotation_);
         },
         .binary => |binary| {
@@ -84,11 +79,8 @@ fn recordForBinding(self: Query, span: ast.Span, depth: usize) ?RecordTarget {
 }
 
 pub fn recordAt(target: Target) ?RecordTarget {
-    if (target.native != null) return null;
-    for (target.unit.script.statements) |statement| if (statement.value == .structure and
-        statement.span.start <= target.span.start and target.span.end <= statement.span.end)
-        return .{ .unit = target.unit, .statement = statement };
-    return null;
+    const statement = Query.statementForTarget(target) orelse return null;
+    return if (statement.value == .structure) .{ .unit = target.unit, .statement = statement } else null;
 }
 
 pub fn fieldTarget(record: RecordTarget, name: []const u8) ?Target {

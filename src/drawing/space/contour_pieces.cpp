@@ -152,11 +152,11 @@ void GridTrace::trace(Piece piece, bool closed) {
   // A contour that a line or a circle stands for, as it is measured, is
   // that curve, as a sphere's outline is; any other is a spline. Each edge
   // has the tolerance measured.
-  if (const auto exact = exactCurve(samples, surface, onContour)) {
+  if (const auto exact = exactCurve(samples, onContour)) {
     built.add(exact->curve, exact->first, exact->last, start, end, exact->tolerance);
     return;
   }
-  const Fit fit = fitContour(samples, surface, onContour, locate);
+  const Fit fit = fitContour(samples, onContour, locate);
   built.add(fit.curve, fit.at.front(), fit.at.back(), start, end, fit.tolerance);
 }
 

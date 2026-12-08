@@ -29,6 +29,14 @@ pub fn sourceBlock(library: *api.Library, source: []const u8) api.Error!usize {
     }
 }
 
+pub fn nativeMode(syntax: api.Syntax) u32 {
+    return switch (syntax) {
+        .markup => c.TYPST_SYNTAX_MARKUP,
+        .code => c.TYPST_SYNTAX_CODE,
+        .math => c.TYPST_SYNTAX_MATH,
+    };
+}
+
 /// Where `source`, parsed in `syntax` mode, reads members of `name`, copied into
 /// `allocator`. The native parser finds them; no Typst syntax is read here.
 pub fn memberUses(library: *api.Library, allocator: std.mem.Allocator, source: []const u8, syntax: api.Syntax, name: []const u8) api.Error!api.MemberUses {
@@ -40,11 +48,7 @@ pub fn memberUses(library: *api.Library, allocator: std.mem.Allocator, source: [
     defer library.functions.member_uses_release(handle);
     var report: ?*c.TypstDiagnostics = null;
     defer library.functions.diagnostics_release(report);
-    const mode: u32 = switch (syntax) {
-        .markup => c.TYPST_SYNTAX_MARKUP,
-        .code => c.TYPST_SYNTAX_CODE,
-        .math => c.TYPST_SYNTAX_MATH,
-    };
+    const mode = nativeMode(syntax);
     try library.checkDiagnosed(library.functions.source_member_uses(binding.str(source), mode, binding.str(name), &handle, &report), report, &.{.{ .name = "source", .text = source }});
     var view: c.TypstMemberUseView = undefined;
     try library.check(library.functions.member_uses_view(handle, &view), null);

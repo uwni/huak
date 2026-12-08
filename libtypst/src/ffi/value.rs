@@ -19,51 +19,52 @@ struct Conversion<'a> {
     budget: usize,
 }
 
-impl Conversion<'_> {
-    unsafe fn bindings(
-        &mut self,
-        data: *const TypstBinding,
-        count: usize,
-        depth: usize,
-    ) -> Result<Dict, Error> {
-        if (count != 0 && depth > 64) || count > self.budget {
-            return Err(Error::invalid(
-                "binding value tree exceeds depth or node limit",
-            ));
-        }
-        let mut result = Dict::new();
-        for binding in unsafe { values(data, count, "bindings")? } {
-            let name = unsafe { text(binding.name, "binding name")? };
-            if result.contains(name) {
-                return Err(Error::invalid(format!("duplicate binding name: {name}")));
-            }
-            let input = unsafe { required(binding.value, "binding value")? };
-            let value = unsafe { self.value(input, depth)? };
-            result.insert(name.into(), value);
-        }
-        Ok(result)
+trait BindingTarget: Default {
+    fn contains_name(&self, name: &str) -> bool;
+    fn insert_binding(&mut self, name: &str, value: Value);
+}
+
+impl BindingTarget for Dict {
+    fn contains_name(&self, name: &str) -> bool {
+        self.contains(name)
     }
 
-    unsafe fn scope(
+    fn insert_binding(&mut self, name: &str, value: Value) {
+        self.insert(name.into(), value);
+    }
+}
+
+impl BindingTarget for Scope {
+    fn contains_name(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    fn insert_binding(&mut self, name: &str, value: Value) {
+        self.bind(name.into(), Binding::detached(value));
+    }
+}
+
+impl Conversion<'_> {
+    unsafe fn collect_bindings<T: BindingTarget>(
         &mut self,
         data: *const TypstBinding,
         count: usize,
         depth: usize,
-    ) -> Result<Scope, Error> {
+    ) -> Result<T, Error> {
         if (count != 0 && depth > 64) || count > self.budget {
             return Err(Error::invalid(
                 "binding value tree exceeds depth or node limit",
             ));
         }
-        let mut result = Scope::new();
+        let mut result = T::default();
         for binding in unsafe { values(data, count, "bindings")? } {
             let name = unsafe { text(binding.name, "binding name")? };
-            if result.get(name).is_some() {
+            if result.contains_name(name) {
                 return Err(Error::invalid(format!("duplicate binding name: {name}")));
             }
             let input = unsafe { required(binding.value, "binding value")? };
             let value = unsafe { self.value(input, depth)? };
-            result.bind(name.into(), Binding::detached(value));
+            result.insert_binding(name, value);
         }
         Ok(result)
     }
@@ -105,12 +106,12 @@ impl Conversion<'_> {
                 items.into_value()
             }
             TYPST_VALUE_DICT => {
-                unsafe { self.bindings(input.bindings, input.binding_count, depth + 1)? }
+                unsafe { self.collect_bindings::<Dict>(input.bindings, input.binding_count, depth + 1)? }
                     .into_value()
             }
             TYPST_VALUE_MODULE => {
                 let name = unsafe { text(input.text, "module name")? };
-                let scope = unsafe { self.scope(input.bindings, input.binding_count, depth + 1)? };
+                let scope = unsafe { self.collect_bindings::<Scope>(input.bindings, input.binding_count, depth + 1)? };
                 Value::Module(if name.is_empty() {
                     Module::anonymous(scope)
                 } else {
@@ -154,7 +155,7 @@ pub(super) unsafe fn bindings(
         references,
         budget: 1_000_000,
     };
-    unsafe { conversion.scope(data, count, 0) }
+    unsafe { conversion.collect_bindings(data, count, 0) }
 }
 #[cfg(test)]
 mod tests {

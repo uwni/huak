@@ -237,10 +237,10 @@ pub fn pathFromUri(io: std.Io, allocator: std.mem.Allocator, text: []const u8) !
     const uri = std.Uri.parse(text) catch return error.InvalidUri;
     if (std.ascii.eqlIgnoreCase(uri.scheme, definitions.standard_scheme)) {
         if (uri.host != null or uri.query != null or uri.fragment != null) return error.InvalidUri;
-        const raw = try uri.path.toRawMaybeAlloc(allocator);
-        defer if (uri.path == .percent_encoded and std.mem.findScalar(u8, uri.path.percent_encoded, '%') != null) allocator.free(raw);
-        if (raw.len == 0 or raw[0] != '/' or standard.source(raw[1..]) == null) return error.InvalidUri;
-        return allocator.dupeSentinel(u8, raw[1..], 0);
+        const raw = try urls.decodeComponent(allocator, uri.path);
+        defer raw.deinit(allocator);
+        if (raw.bytes.len == 0 or raw.bytes[0] != '/' or standard.source(raw.bytes[1..]) == null) return error.InvalidUri;
+        return allocator.dupeSentinel(u8, raw.bytes[1..], 0);
     }
     const raw = urls.filePathFromUrl(allocator, text) catch |err| switch (err) {
         error.OutOfMemory => return err,

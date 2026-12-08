@@ -3,13 +3,12 @@
 // by half the thickness, so that the stroke's outer edge is the nominal shape
 // again and the mark keeps its size whatever its style.
 import math.{dot, unit}
-import geometry.circle
-import transform.{compose, scale, transformed, translate}
+import geometry
 import "model.huak".{Line, Piece}
 
 // The polygon moved in by `distance`: each corner is where its two edges,
 // each moved in parallel, meet.
-export fn inset(points:list, distance:length) -> list
+fn inset(points:list, distance:length) -> list
     count := len(points)
     area := 0.0
     for i in 0:count-1 do
@@ -55,12 +54,8 @@ end
 // An ellipse with semi-axes `along` and `across`, inked as `polygon` inks.
 export fn ellipse(center:vec2, along:length, across:length, line:Line, fill_style:any) -> list
     half := line.thickness/2
-    if fill_style != true then return stroked(oval(center, along-half, across-half), line, fill_style, "miter") end
-    return [Piece(path: oval(center, along, across), fill: line.paint)]
-end
-
-fn oval(center:vec2, along:length, across:length) -> path
-    return transformed(circle((0pt, 0pt), along), compose(scale(1, across/along), translate(center)))
+    if fill_style != true then return stroked(geometry.ellipse(center, along-half, across-half), line, fill_style, "miter") end
+    return [Piece(path: geometry.ellipse(center, along, across), fill: line.paint)]
 end
 
 // A closed centre line stroked with the line's paint at its width and filled

@@ -52,8 +52,7 @@ export fn along(mark:function, position:float = 0.5) -> Along
     return Along(mark: mark, position: position)
 end
 
-// The piece with its path transformed.
-export fn moved(piece:Piece, change:transform) -> Piece
+fn moved(piece:Piece, change:transform) -> Piece
     result:Piece := copy(piece)
     result.path = transformed(piece.path, change)
     return result

@@ -71,7 +71,7 @@ fn scanToken(self: *HeaderScanner) anyerror!void {
             } else if (try typst.acceptTypMember(&self.parser, "metrics") != null) {
                 try self.parser.advance();
             } else if (try typst.acceptTypMember(&self.parser, "module") == null or self.parser.lexer.startsBlock('[')) {
-                _ = try typst.typstBlock(&self.parser, '[');
+                _ = try typst.typstBlock(&self.parser);
             } else try self.parser.advance();
             self.statement_start = false;
             return;

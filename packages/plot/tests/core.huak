@@ -33,7 +33,7 @@ block
 end
 for name in ["circle", "square", "diamond", "triangle_up", "triangle_down", "triangle_left", "triangle_right", "plus", "cross", "star"] do
     mark := marker name sized 8pt
-    bb := bounds(marks.prepare(mark, color.rgb(0, 0, 0)))
+    bb := bounds(marks.prepare(mark))
     assert(math.abs(math.max(bb[1].x-bb[0].x, bb[1].y-bb[0].y)-8pt) < 0.00001pt)
 end
 custom := custom_marker path((0pt, 0pt), (2pt, 4pt))

@@ -34,7 +34,7 @@ pub fn attribute(self: *SmilEncoder, name: []const u8, comptime format: []const 
 
 /// The normalized time at which playback starts a track. Base attributes
 /// show this state, as do viewers that do not animate.
-pub fn start(track: *const animation.Track, scene: *const animation.Animation) !f64 {
+fn start(track: *const animation.Track, scene: *const animation.Animation) !f64 {
     return evaluate.time(scene.*, track, 0);
 }
 

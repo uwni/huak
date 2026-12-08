@@ -66,7 +66,7 @@ order (lower `layer` first, then declaration order):
 
 Combining `bridge: true` with `crossing: true` clears along the arched path
 so the arch keeps its own clearance over oblique, thick, or third underlying
-strokes. `route(scene, edge)` and edge labels stay anchored to the unbridged
+strokes. `route(objects, name)`, `route_edge(scene, edge)`, and edge labels stay anchored to the unbridged
 route.
 
 Edges can reach into typeset content. Give an element a Typst label, such as

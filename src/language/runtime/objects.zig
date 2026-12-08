@@ -42,13 +42,10 @@ pub const Owner = struct {
         return false;
     }
 
-    pub fn validateTrack(self: *const Owner, track: core_animation.Track) !void {
-        switch (track.property) {
-            .path, .stroke_width, .stroke, .fill => {
-                const index = std.math.cast(Scene.Index, track.target - 1) orelse return error.InvalidAnimationTarget;
-                if (self.hasResolvedStroke(index)) return error.UnsupportedResolvedStrokeAnimation;
-            },
-            else => {},
+    fn validateTrack(self: *const Owner, track: core_animation.Track) !void {
+        if (core_animation.Property.targetsPath(std.meta.activeTag(track.property))) {
+            const index = std.math.cast(Scene.Index, track.target - 1) orelse return error.InvalidAnimationTarget;
+            if (self.hasResolvedStroke(index)) return error.UnsupportedResolvedStrokeAnimation;
         }
     }
 
@@ -206,9 +203,8 @@ pub const View = struct {
             if (try evaluate.transform(scratch, track, try evaluate.time(timing, track, seconds))) |value| try scene.applyTransform(try Locate.node(nodes, wrap, track), value);
         }
         // Paints are set before the opacity that scales them.
-        for (self.tracks.items) |*track| switch (track.property) {
-            .fill, .stroke, .stroke_width, .path => try paintStill(&scene, scratch, try Locate.node(nodes, wrap, track), track, try evaluate.time(timing, track, seconds)),
-            else => {},
+        for (self.tracks.items) |*track| if (core_animation.Property.targetsPath(std.meta.activeTag(track.property))) {
+            try paintStill(&scene, scratch, try Locate.node(nodes, wrap, track), track, try evaluate.time(timing, track, seconds));
         };
         for (self.tracks.items) |*track| if (track.property == .opacity) {
             try opacityStill(&scene, try Locate.node(nodes, wrap, track), evaluate.scalar(track.property.opacity, track.easing, try evaluate.time(timing, track, seconds)));

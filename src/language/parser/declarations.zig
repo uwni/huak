@@ -120,7 +120,6 @@ pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
             saw_variadic = true;
         }
         const default = if (try self.accept(.assign)) value: {
-            if (variadic) return self.fail(param.span, "a variadic parameter cannot have a default", .{});
             if (!named) optional = true;
             const value = if (scanner) |headers| try headers.defaultExpression() else try expressions.expression(self, 0);
             finish = value.span;

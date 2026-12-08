@@ -7,11 +7,6 @@ import assertions.assert
 import "model.huak" as model
 import "shapes.huak" as shapes
 
-export struct AxisExtent
-    index:float
-    projected:length
-end
-
 export struct AxisCell
     index:int
     center:length

@@ -49,7 +49,7 @@ fn inner(p: f64, q: f64, r: f64, s: f64) f64 {
 
 /// Tensor-product coefficients of samples at (i / 3, j / 3), index i * 4 + j.
 /// Each side's coefficients depend on that side's samples alone.
-pub fn coefficients(samples: [16]f64) [16]f64 {
+fn coefficients(samples: [16]f64) [16]f64 {
     var rows: [16]f64 = undefined;
     for (0..4) |j| {
         const column = bezier(samples[j], samples[4 + j], samples[8 + j], samples[12 + j]);
@@ -102,7 +102,7 @@ pub fn skirt(dp: DepthPatch, side: usize, tolerance: f64) ?SkirtPatch {
     return .{ .patch = result, .depth = depth_sum * 0.25 };
 }
 
-pub fn bilinear(c: [4]g.Point, s: f64, t: f64) g.Point {
+fn bilinear(c: [4]g.Point, s: f64, t: f64) g.Point {
     return c[0].scale((1 - s) * (1 - t)).add(c[1].scale(s * (1 - t))).add(c[2].scale(s * t)).add(c[3].scale((1 - s) * t));
 }
 

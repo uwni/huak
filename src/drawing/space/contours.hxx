@@ -91,7 +91,7 @@ struct Fit {
   std::vector<double> at;
   double tolerance = 0;
 };
-Fit fitContour(std::vector<Sample> samples, const Handle(Geom_Surface) & surface, const OnContour &onContour,
+Fit fitContour(std::vector<Sample> samples, const OnContour &onContour,
                const std::function<Sample(double)> &locate);
 
 // A contour as one of OCCT's lines or circles: the curve, the range over
@@ -101,7 +101,7 @@ struct Exact {
   Handle(Geom_Curve) curve;
   double first, last, tolerance;
 };
-std::optional<Exact> exactCurve(const std::vector<Sample> &samples, const Handle(Geom_Surface) & surface,
+std::optional<Exact> exactCurve(const std::vector<Sample> &samples,
                                 const OnContour &onContour);
 
 // Edges traced on one face, sharing vertices where they meet.

@@ -67,7 +67,7 @@ fn corner_masks(boundary:path, width:length, strength:float, law:samples.Distrib
     first:Flank := sides[0]
     last:Flank := sides[len(sides)-1]
     if last.finish == travel and first.begin == 0pt and continuous(last, first) then
-        sides[0] = Flank(a: last.a, b: first.b, direction: unit(first.b-last.a), begin: last.begin-travel, finish: first.finish, first: last.first, end_time: first.end_time)
+        sides[0] = Flank(a: last.a, b: first.b, direction: unit(first.b-last.a), begin: last.begin-travel, finish: first.finish)
         sides = sides[0:len(sides)-2]
     end
     arms := []

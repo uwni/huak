@@ -16,6 +16,12 @@ fn write(dir: std.Io.Dir, sub_path: []const u8, bytes: []const u8) !void {
     try dir.writeFile(t.io, .{ .sub_path = sub_path, .data = bytes });
 }
 
+fn hashDir(dir: std.Io.Dir, allocator: std.mem.Allocator, sub_path: []const u8) !hash_util.Formatted {
+    var sub = try dir.openDir(t.io, sub_path, .{ .iterate = true });
+    defer sub.close(t.io);
+    return hash_util.directoryChecked(t.io, allocator, sub, null, null);
+}
+
 const TarFile = struct {
     path: []const u8,
     bytes: []const u8 = "",
@@ -94,14 +100,14 @@ test "directory hashing is deterministic and sensitive to content and permission
     defer d1.close(t.io);
     var d2 = try dir.openDir(t.io, "two", .{ .iterate = true });
     defer d2.close(t.io);
-    const h1 = try hash_util.directory(t.io, t.allocator, d1);
-    const h2 = try hash_util.directory(t.io, t.allocator, d2);
+    const h1 = try hash_util.directoryChecked(t.io, t.allocator, d1, null, null);
+    const h2 = try hash_util.directoryChecked(t.io, t.allocator, d2, null, null);
     try t.expect(hash_util.isValid(&h1));
     try t.expectEqualStrings(&h1, &h2);
 
     // Modifying content changes the hash.
     try write(dir, "two/box.huak", "export x := 2\n");
-    const h3 = try hash_util.directory(t.io, t.allocator, d2);
+    const h3 = try hash_util.directoryChecked(t.io, t.allocator, d2, null, null);
     try t.expect(!std.mem.eql(u8, &h1, &h3));
 }
 
@@ -149,7 +155,7 @@ test "archive unpacking supports wrapped monorepos and rejects unsafe or tampere
     try write(dir, "ref/arrows.huak", "export fn head() -> int\n    return 5\nend\n");
     var ref_dir = try dir.openDir(t.io, "ref", .{ .iterate = true });
     defer ref_dir.close(t.io);
-    const expected_hash = try hash_util.directory(t.io, a, ref_dir);
+    const expected_hash = try hash_util.directoryChecked(t.io, a, ref_dir, null, null);
 
     // GitHub-style wrapped monorepo tarball with subpath `packages/arrows`.
     const monorepo = try buildTarGz(a, &.{
@@ -237,7 +243,7 @@ test "end-to-end add, transitive fetch, conflict --as, cold cache, and --global 
     // Prepare two registries: `regs/uwni` (hosting arrows & plot->arrows) and `regs/other/uwni` (name conflict).
     try write(dir, "src_arrows/huak.zon", ".{ .name = \"arrows\" }\n");
     try write(dir, "src_arrows/arrows.huak", "export fn tip() -> int\n    return 11\nend\n");
-    const arrows_hash = try hash_util.directoryAt(t.io, a, try std.Io.Dir.path.join(a, &.{ base, "src_arrows" }));
+    const arrows_hash = try hashDir(dir, a, "src_arrows");
     const arrows_tgz = try buildTarGz(a, &.{
         .{ .path = "arrows-0.1.0/huak.zon", .bytes = ".{ .name = \"arrows\" }\n" },
         .{ .path = "arrows-0.1.0/arrows.huak", .bytes = "export fn tip() -> int\n    return 11\nend\n" },
@@ -260,7 +266,7 @@ test "end-to-end add, transitive fetch, conflict --as, cold cache, and --global 
     const plot_huak = "import \"@uwni/arrows\"\nexport fn size() -> int\n    return arrows.tip() + 1\nend\n";
     try write(dir, "src_plot/huak.zon", plot_zon);
     try write(dir, "src_plot/plot.huak", plot_huak);
-    const plot_hash = try hash_util.directoryAt(t.io, a, try std.Io.Dir.path.join(a, &.{ base, "src_plot" }));
+    const plot_hash = try hashDir(dir, a, "src_plot");
     const plot_tgz = try buildTarGz(a, &.{
         .{ .path = "plot-0.2.0/huak.zon", .bytes = plot_zon },
         .{ .path = "plot-0.2.0/plot.huak", .bytes = plot_huak },
@@ -278,7 +284,7 @@ test "end-to-end add, transitive fetch, conflict --as, cold cache, and --global 
     // Conflicting registry with same derived short name `uwni`.
     try write(dir, "src_extra/huak.zon", ".{ .name = \"extra\" }\n");
     try write(dir, "src_extra/extra.huak", "export val := 99\n");
-    const extra_hash = try hash_util.directoryAt(t.io, a, try std.Io.Dir.path.join(a, &.{ base, "src_extra" }));
+    const extra_hash = try hashDir(dir, a, "src_extra");
     try write(dir, "tarballs/extra-1.0.0.tar.gz", try buildTarGz(a, &.{
         .{ .path = "huak.zon", .bytes = ".{ .name = \"extra\" }\n" },
         .{ .path = "extra.huak", .bytes = "export val := 99\n" },

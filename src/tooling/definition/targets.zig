@@ -189,18 +189,15 @@ pub fn expressionTarget(self: Query, expr: *const ast.Expr) ?Target {
 
 fn resolveAnnotation(self: Query, annotation_: ast.Annotation) ?Target {
     if (std.mem.findScalarLast(u8, annotation_.name, '.')) |dot| {
-        const namespace = annotation_.name[0..dot];
-        const id = self.graph.resolveNamespaceAt(self.unit, self.unit.scopeAt(annotation_.span.start), namespace, annotation_.span.start) orelse return null;
         var name_end = annotation_.span.end;
         if (annotation_.optional and name_end > annotation_.span.start and self.unit.source_text[name_end - 1] == '?') {
             name_end -= 1;
             while (name_end > annotation_.span.start and std.ascii.isWhitespace(self.unit.source_text[name_end - 1])) name_end -= 1;
         }
         if (self.token.span.end < name_end)
-            return namespaceToken(self, namespace, annotation_.span.start);
-        return self.public(id, annotation_.name[dot + 1 ..]);
+            return namespaceToken(self, annotation_.name[0..dot], annotation_.span.start);
     }
-    return self.named(annotation_.name, annotation_.span.start, .type_symbol);
+    return self.typeTarget(annotation_.name, annotation_.span.start);
 }
 
 fn argumentLabel(self: Query, args: []const *ast.Expr, names: []const ?[]const u8) ?[]const u8 {
@@ -218,20 +215,17 @@ fn argumentTarget(self: Query, expr: *const ast.Expr, label: []const u8) ?Target
 }
 
 fn parameterTarget(target: Target, label: []const u8) ?Target {
-    if (target.native != null) return null;
-    for (target.unit.script.statements) |statement| {
-        if (statement.value == .structure and statement.span.start <= target.span.start and target.span.end <= statement.span.end) {
-            const structure = statement.value.structure;
+    const statement = Query.statementForTarget(target) orelse return null;
+    switch (statement.value) {
+        .structure => |structure| {
             for (structure.fields[structure.positional_count..]) |field| if (std.mem.eql(u8, field.name, label))
                 return .{ .unit = target.unit, .span = .{ .start = field.span.start, .end = field.span.start + field.name.len } };
-            return null;
-        }
-        if (statement.value == .function and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
-            for (statement.value.function.params) |parameter| if (parameter.named and std.mem.eql(u8, parameter.name, label))
+        },
+        inline .function, .expand_block => |callable| {
+            for (callable.params) |parameter| if (parameter.named and std.mem.eql(u8, parameter.name, label))
                 return .{ .unit = target.unit, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } };
-        if (statement.value == .expand_block and statement.span.start <= target.span.start and target.span.end <= statement.span.end)
-            for (statement.value.expand_block.params) |parameter| if (parameter.named and std.mem.eql(u8, parameter.name, label))
-                return .{ .unit = target.unit, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } };
+        },
+        else => {},
     }
     return null;
 }

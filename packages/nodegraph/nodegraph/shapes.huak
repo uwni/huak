@@ -1,8 +1,8 @@
 // Diagram shapes and stretched glyphs; curves, transformations and offsets use native geometry.
 import math.{abs, max, min, sin, tan}
 import object.{append, label}
-import geometry.{circle, fillet, rectangle, region_union}
-import transform.{compose, rotate, scale, transformed, translate}
+import geometry.{circle, ellipse, fillet, rectangle, region_union}
+import transform.{compose, rotate, translate}
 import assertions.assert
 
 export struct Rect
@@ -117,7 +117,7 @@ end
 
 export fn ellipse_shape(center:vec2, size:vec2, factor:float = 1) -> path
     assert(size.x > 0pt and size.y > 0pt and factor > 0, "shape dimensions must be positive")
-    return transformed(circle((0pt, 0pt), 1pt), compose(scale(size.x*factor/2pt, size.y*factor/2pt), translate(center)))
+    return ellipse(center, size.x*factor/2, size.y*factor/2)
 end
 
 fn oriented(points:list, dir:string) -> list

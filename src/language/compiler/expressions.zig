@@ -17,7 +17,6 @@ const typst = @import("typst.zig");
 const modules = @import("modules.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
-const scalarDimension = operators.scalarDimension;
 
 pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
     self.expression_depth += 1;
@@ -101,7 +100,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
             for ([_]?*ast.Expr{ v.x, v.y, v.z }) |coordinate| if (coordinate) |expr| {
                 const kind = try compileExpression(self, context, expr);
                 try self.require(.scalar, kind, expr.span);
-                if (scalarDimension(kind)) |d| {
+                if (kind.scalarDimension()) |d| {
                     if (d.eql(.scalar) and zeroLiteral(expr)) continue;
                     if (dimension) |prior| if (!prior.eql(d))
                         return self.fail(span, "vector coordinates have incompatible dimensions", .{});

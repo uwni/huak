@@ -10,7 +10,6 @@ const Analysis = @import("Analysis.zig");
 const State = effects.State;
 const Value = effects.Value;
 const supportedType = effects.supportedType;
-const joinType = effects.joinType;
 
 /// Constants, loads and stores, stack shuffles and argument binding.
 pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
@@ -71,7 +70,7 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
                 (r.isVector() and l.isScalar()) or
                 (instruction_.op == .add and l.is(.string) and r.is(.string));
             if (!ordinary) self.safe = false; // nativeBinary includes solver effects.
-            const kind: Type = if (l.isVector()) l else if (r.isVector()) r else if (l.is(.string) and r.is(.string)) .string else joinType(l, r);
+            const kind: Type = if (l.isVector()) l else if (r.isVector()) r else if (l.is(.string) and r.is(.string)) .string else Type.join(l, r);
             try self.push(state, Value.ordinary(kind));
         },
         .positive, .negate, .logical_not => {

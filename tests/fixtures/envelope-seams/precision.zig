@@ -1,6 +1,7 @@
 //! Standalone evidence probe; no renderer or FFI. Run from the package root:
 //! zig run -OReleaseSafe --dep drawing -Mroot=tests/fixtures/envelope-seams/precision.zig \
-//!   -OReleaseSafe -Mdrawing=src/drawing/root.zig 2>target/seam-comparison/precision-native.csv
+//!   -OReleaseSafe --dep workers -Mdrawing=src/drawing/root.zig \
+//!   -OReleaseSafe -Mworkers=src/concurrency/Workers.zig 2>target/seam-comparison/precision-native.csv
 //!
 //! Input controls and square offsets are even integers, hence exactly
 //! representable at both origins. Normalize the actual path primitives before

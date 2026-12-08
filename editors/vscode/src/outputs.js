@@ -41,4 +41,4 @@ async function selectPicture(resource, languageClient, { name, choose, token }) 
     if (picture && !token.isCancellationRequested) return { uri, picture };
 }
 
-module.exports = { pictureLabel, pictureChoices, selectPicture };
+module.exports = { pictureLabel, selectPicture };

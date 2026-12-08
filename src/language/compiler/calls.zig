@@ -77,15 +77,14 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
             const minimum = if (kind == .function) callee.requiredPositionalCount() else callee.minimum;
             const names = if (kind == .function) callee.parameter_names[0..callee.fixedCount()] else callee.parameter_names;
             const args = call.args[skip..];
-            const offset: usize = 0;
             const needs_binding = call.argument_names.len != 0 or (kind == .function and callee.hasNamedParameters() and callee.variadic != null);
             const count = if (needs_binding)
-                try compileBoundArguments(self, context, call, skip, offset, .{ .names = names, .kinds = fixed, .positional_count = positional_count, .defaults = if (kind == .function) callee.defaults else &.{}, .default_functions = if (kind == .function) callee.default_functions else &.{}, .minimum = minimum, .variadic = callee.variadic, .native_defaults = kind == .builtin }, span)
+                try compileBoundArguments(self, context, call, skip, .{ .names = names, .kinds = fixed, .positional_count = positional_count, .defaults = if (kind == .function) callee.defaults else &.{}, .default_functions = if (kind == .function) callee.default_functions else &.{}, .minimum = minimum, .variadic = callee.variadic, .native_defaults = kind == .builtin }, span)
             else count: {
-                try compileArguments(self, context, call.name, args, offset, fixed[0..positional_count], minimum, callee.variadic, span);
+                try compileArguments(self, context, call.name, args, fixed[0..positional_count], minimum, callee.variadic, span);
                 if (kind == .function) if (callee.requiredNamedParameter()) |missing|
                     return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ missing, call.name });
-                break :count args.len + offset;
+                break :count args.len;
             };
             _ = try context.emit(if (kind == .function) .call else .call_builtin, if (kind == .function) index else @backingInt(index), try self.narrow(count, span), span);
             return if (kind == .builtin) inference.builtinResult(self, context, callee, args) else callee.result;
@@ -105,7 +104,7 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
         kind.* = field.kind;
         default.* = field.default_function;
     }
-    const count = try compileBoundArguments(self, context, call, skip, 0, .{
+    const count = try compileBoundArguments(self, context, call, skip, .{
         .names = names,
         .kinds = kinds,
         .positional_count = record.positional_count,
@@ -118,20 +117,15 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
 
 /// Evaluate explicit arguments once, in source order, then materialize only
 /// the missing defaults and permute the resulting values into parameter slots.
-pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, offset: usize, parameters: CallParameters, span: Span) anyerror!usize {
+pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: CallParameters, span: Span) anyerror!usize {
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
     const used = try self.allocator.alloc(bool, parameters.kinds.len);
     @memset(used, false);
     var slots: std.ArrayList(u32) = .empty;
-    for (0..offset) |index| {
-        if (index >= used.len) return self.fail(span, "too many implicit arguments", .{});
-        used[index] = true;
-        try slots.append(self.allocator, @intCast(index));
-    }
-    var positional = offset;
+    var positional: usize = 0;
     var rest_count: usize = 0;
-    var highest_fixed = offset;
+    var highest_fixed: usize = 0;
     for (args, 0..) |argument, source_index| {
         const label = if (labels.len == 0) null else labels[source_index];
         const destination = if (label) |wanted| arguments.resolveName(parameters.names, parameters.positional_count, wanted) catch |err| switch (err) {
@@ -185,15 +179,15 @@ pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldTyp
     return slots.items.len;
 }
 
-fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, offset: usize, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!void {
-    const count = args.len + offset;
+fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!void {
+    const count = args.len;
     if (count < minimum or (variadic == null and count > fixed.len)) {
         if (variadic != null) return self.fail(span, "function '{s}' expects at least {d} arguments, found {d}", .{ name, minimum, count });
         if (minimum == fixed.len) return self.fail(span, "function '{s}' expects {d} arguments, found {d}", .{ name, minimum, count });
         return self.fail(span, "function '{s}' expects {d}..{d} arguments, found {d}", .{ name, minimum, fixed.len, count });
     }
     for (args, 0..) |argument, i| {
-        const kind = if (i + offset < fixed.len) fixed[i + offset] else variadic.?;
+        const kind = if (i < fixed.len) fixed[i] else variadic.?;
         try self.require(kind, try expressions.compileExpression(self, context, argument), argument.span);
     }
 }

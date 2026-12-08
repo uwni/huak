@@ -65,7 +65,24 @@ pub fn finishGraph(self: *Machine, seen: *std.AutoHashMapUnmanaged(SequenceKey, 
     };
 }
 
-pub const SequenceKey = struct { address: usize, length: usize = 0, kind: enum { list, owned_list, dict, record, function } = .list };
+pub const SequenceKey = struct {
+    address: usize,
+    length: usize = 0,
+    kind: enum { list, owned_list, dict, record, function } = .list,
+
+    pub fn of(value: Value) SequenceKey {
+        return switch (value) {
+            .list => |list| switch (list) {
+                .view => |items| .{ .address = @intFromPtr(items.ptr), .length = items.len },
+                .owned => |storage| .{ .address = @intFromPtr(storage), .kind = .owned_list },
+            },
+            .dict => |dict| .{ .address = @intFromPtr(dict), .kind = .dict },
+            .record => |record_value| .{ .address = @intFromPtr(record_value), .kind = .record },
+            .function => |function| .{ .address = @intFromPtr(function.bound), .kind = .function },
+            else => unreachable,
+        };
+    }
+};
 
 fn isTemplate(value: Value) bool {
     return switch (value) {
@@ -82,16 +99,7 @@ fn isTemplate(value: Value) bool {
 
 pub fn materializeGraph(self: *Machine, value: Value, seen: *std.AutoHashMapUnmanaged(SequenceKey, Value), depth: usize) Error!Value {
     if (!isTemplate(value)) return value;
-    const key: SequenceKey = switch (value) {
-        .list => |list| switch (list) {
-            .view => |items| .{ .address = @intFromPtr(items.ptr), .length = items.len },
-            .owned => |storage| .{ .address = @intFromPtr(storage), .kind = .owned_list },
-        },
-        .dict => |dict| .{ .address = @intFromPtr(dict), .kind = .dict },
-        .record => |record_value| .{ .address = @intFromPtr(record_value), .kind = .record },
-        .function => |function| .{ .address = @intFromPtr(function.bound), .kind = .function },
-        else => unreachable,
-    };
+    const key = SequenceKey.of(value);
     if (seen.get(key)) |previous| return previous;
     if (depth > 256) return self.fail("native collection nesting exceeds 256", .{});
     switch (value) {

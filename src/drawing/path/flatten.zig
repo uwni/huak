@@ -83,21 +83,6 @@ fn distanceToSegment(point: g.Point, start: g.Point, end: g.Point) Error!f64 {
     return distance;
 }
 
-fn endpointDirection(curve: g.Cubic, last: bool) g.Point {
-    if (last) {
-        for ([_]g.Point{ curve.p2, curve.p1, curve.p0 }) |point| {
-            const delta = curve.p3.sub(point);
-            if (delta.x != 0 or delta.y != 0) return delta;
-        }
-    } else {
-        for ([_]g.Point{ curve.p1, curve.p2, curve.p3 }) |point| {
-            const delta = point.sub(curve.p0);
-            if (delta.x != 0 or delta.y != 0) return delta;
-        }
-    }
-    return .zero;
-}
-
 /// Shortest nonstationary contour of a flattened path.
 pub fn minimumContourLength(path: Path) !f64 {
     var current: ?g.Point = null;
@@ -171,8 +156,8 @@ fn flattenImpl(allocator: std.mem.Allocator, path: Path, options: Options, marks
         .cubic => |curve| {
             const previous = current orelse return error.InvalidPath;
             const cubic = g.Cubic{ .p0 = previous, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
-            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = endpointDirection(cubic, false);
-            const incoming = if (marks != null) endpointDirection(cubic, true) else g.Point.zero;
+            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = cubic.startTangent();
+            const incoming = if (marks != null) cubic.endTangent() else g.Point.zero;
             if (options.straight_as_line and @import("Direction.zig").monotoneLine(cubic)) {
                 try builder.line(cubic.p3, .{ .time = builder.time + 1, .incoming = incoming });
             } else try builder.cubic(cubic, budget, 0, true, incoming, builder.time, builder.time + 1);

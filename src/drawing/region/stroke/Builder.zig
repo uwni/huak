@@ -22,19 +22,7 @@ fn budget(self: *Builder, count: usize) !void {
     self.vertices += count;
 }
 pub fn point(self: *const Builder, origin: Point, displacement: Point) !Point {
-    @setFloatMode(.strict);
-    var result: Point = undefined;
-    inline for (.{ "x", "y" }) |field| {
-        const a = @field(origin, field);
-        const b = @field(displacement, field);
-        const value = a + b;
-        const virtual = value - a;
-        const residual = (a - (value - virtual)) + (b - virtual);
-        if (!std.math.isFinite(value) or !std.math.isFinite(residual)) return error.NonFinite;
-        if (@abs(residual) > self.options.tolerance * 0.125) return error.PrecisionRange;
-        @field(result, field) = value;
-    }
-    return result;
+    return origin.offsetWithin(displacement, self.options.tolerance);
 }
 pub fn polygon(self: *Builder, origin: Point, offsets: []const Point) !void {
     if (offsets.len < 3) return;

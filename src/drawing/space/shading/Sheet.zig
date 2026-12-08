@@ -336,12 +336,6 @@ fn addSkirt(self: *Sheet, cell: *Cell, sp: SkirtPatch) void {
     cell.bounds = if (cell.bounds) |bounds| bounds.unite(box) else box;
 }
 
-fn patchBounds(points: *const [16]g.Point) g.BBox {
-    var box: g.BBox = .fromPoint(points[0]);
-    for (points[1..]) |pt| box = box.include(pt);
-    return box;
-}
-
 /// Emits patches for each of `regions`. Non-self-occluding single-layer faces
 /// take the fast path with zero depth-ordering work; self-occluding or
 /// two-sided faces sort all patches overlapping each region strictly far to
@@ -409,12 +403,12 @@ pub fn regionFields(self: *Shading, sheets: []const Sheet, scratch: std.mem.Allo
             const bounds = cell.bounds orelse continue;
             if (!cell.front or !box.overlaps(bounds, 0)) continue;
             for (sheet.skirts.items[cell.skirt_start..][0..cell.skirt_len]) |*sp| {
-                if (box.overlaps(patchBounds(&sp.patch.points), 0)) try skirts_list.append(scratch, sp);
+                if (box.overlaps(g.BBox.fromSlice(&sp.patch.points), 0)) try skirts_list.append(scratch, sp);
             }
             var cur = cell.patch_head;
             while (cur != no_patch) {
                 const node = sheet.patch_nodes.items[cur];
-                if (box.overlaps(patchBounds(&node.dp.patch.points), 0)) try depth_list.append(scratch, node.dp);
+                if (box.overlaps(g.BBox.fromSlice(&node.dp.patch.points), 0)) try depth_list.append(scratch, node.dp);
                 cur = node.next;
             }
         };

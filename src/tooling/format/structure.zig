@@ -257,66 +257,77 @@ fn classifyPair(
     return .other;
 }
 
+pub const Scope = union(enum) {
+    block,
+    delim: struct {
+        open: usize,
+        has_top_comment: bool = false,
+    },
+};
+
+/// Advances a block/delimiter scope stack for `kind` at `index`.
+/// Returns the popped `.delim` scope when `kind` closes a matching delimiter.
+pub fn stepScope(allocator: std.mem.Allocator, scopes: *std.ArrayList(Scope), kind: Lexer.Kind, index: usize) !?Scope {
+    if (opensDelimiter(kind)) {
+        try scopes.append(allocator, .{ .delim = .{ .open = index } });
+    } else if (closesDelimiter(kind)) {
+        if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .delim) {
+            return scopes.pop();
+        }
+    } else if (isOpensBlock(kind)) {
+        try scopes.append(allocator, .block);
+    } else if (kind == format.closes_block) {
+        if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .block) {
+            _ = scopes.pop();
+        }
+    }
+    return null;
+}
+
+/// Whether the gap between `tokens[left_index]` and `tokens[left_index + 1]`
+/// is a top-level structural boundary of the comma-list opened at `open_index`.
+pub fn isCommaListBoundary(tokens: []const Token, open_index: usize, left_index: usize) bool {
+    const open_tok = tokens[open_index];
+    if (!open_tok.role.isCommaList()) return false;
+    const left = tokens[left_index];
+    const right_index = left_index + 1;
+    const right = tokens[right_index];
+    const is_right_param_semi = right.param_semicolon or (right.kind == .semicolon and open_tok.role == .param_list);
+    return left_index == open_index or
+        (open_tok.pair != null and right_index == open_tok.pair.?) or
+        left.kind == .comma or
+        right.kind == .comma or
+        left.param_semicolon or
+        is_right_param_semi;
+}
+
 fn markAndResolveLayouts(allocator: std.mem.Allocator, input: []const u8, tokens: []Token) !void {
-    const Active = union(enum) {
-        block,
-        delim: struct {
-            open: usize,
-            has_top_comment: bool = false,
-        },
-    };
-    var scopes: std.ArrayList(Active) = .empty;
+    var scopes: std.ArrayList(Scope) = .empty;
     defer scopes.deinit(allocator);
 
     for (tokens, 0..) |*token, index| {
-        const kind = token.kind;
         if (index != 0 and scopes.items.len != 0) {
             switch (scopes.items[scopes.items.len - 1]) {
                 .delim => |*active| {
-                    const open_tok = tokens[active.open];
-                    if (open_tok.role.isCommaList()) {
-                        const prev = tokens[index - 1];
-                        const is_param_semi = kind == .semicolon and open_tok.role == .param_list;
-                        const is_boundary = index - 1 == active.open or
-                            (open_tok.pair != null and index == open_tok.pair.?) or
-                            prev.kind == .comma or
-                            kind == .comma or
-                            prev.param_semicolon or
-                            is_param_semi;
-                        if (is_boundary and Trivia.hasComment(input[prev.span.end..token.span.start])) {
-                            active.has_top_comment = true;
-                        }
+                    if (isCommaListBoundary(tokens, active.open, index - 1) and
+                        Trivia.hasComment(input[tokens[index - 1].span.end..token.span.start]))
+                    {
+                        active.has_top_comment = true;
                     }
                 },
                 .block => {},
             }
         }
 
-        const unwrapped = kind orelse continue;
-        if (opensDelimiter(unwrapped)) {
-            try scopes.append(allocator, .{ .delim = .{ .open = index } });
-            continue;
-        }
-        if (closesDelimiter(unwrapped)) {
-            if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .delim) {
-                const active = scopes.pop().?.delim;
-                const open_tok = &tokens[active.open];
-                if (open_tok.role.isCommaList()) {
-                    const has_trailing_comma = index > active.open + 1 and tokens[index - 1].kind == .comma;
-                    const layout: ListLayout = if (has_trailing_comma or active.has_top_comment) .expanded else .compact;
-                    open_tok.layout = layout;
-                    token.layout = layout;
-                }
-            }
-            continue;
-        }
-        if (isOpensBlock(unwrapped)) {
-            try scopes.append(allocator, .block);
-            continue;
-        }
-        if (unwrapped == format.closes_block) {
-            if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .block) {
-                _ = scopes.pop();
+        const unwrapped = token.kind orelse continue;
+        if (try stepScope(allocator, &scopes, unwrapped, index)) |closed| {
+            const active = closed.delim;
+            const open_tok = &tokens[active.open];
+            if (open_tok.role.isCommaList()) {
+                const has_trailing_comma = index > active.open + 1 and tokens[index - 1].kind == .comma;
+                const layout: ListLayout = if (has_trailing_comma or active.has_top_comment) .expanded else .compact;
+                open_tok.layout = layout;
+                token.layout = layout;
             }
             continue;
         }

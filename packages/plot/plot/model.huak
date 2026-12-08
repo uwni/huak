@@ -475,6 +475,13 @@ export fn breaks(ax:Axis, name:string, ranges:list, gap:length = 8pt)
     insert(ax, Side(name, breaks: ranges, break_gap: gap))
 end
 
+export fn interval_bounds(kind:string, interval:list) -> list
+    assert(len(interval) == 2, kind+" requires an interval of two endpoints")
+    low := float(interval[0]); high := float(interval[1])
+    assert(low < high, kind+" interval must be increasing")
+    return [low, high]
+end
+
 export fn validate_layer(item:any)
     kind:string := item.kind
     if kind == "lines" or kind == "scatter" or kind == "bar" then
@@ -486,8 +493,7 @@ export fn validate_layer(item:any)
     elseif kind == "boxplot" then
         assert(len(item.categories) == len(item.samples), "boxplot category and sample lengths differ")
     elseif kind == "graph" or kind == "parametric" then
-        assert(len(item.interval) == 2, kind + " requires an interval of two endpoints")
-        assert(float(item.interval[0]) < float(item.interval[1]), kind + " interval must be increasing")
+        _ := interval_bounds(kind, item.interval)
     end
 end
 

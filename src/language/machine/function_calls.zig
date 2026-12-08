@@ -15,7 +15,7 @@ const lists = @import("lists.zig");
 const Error = Machine.Error;
 
 pub fn callValue(self: *Machine, value: Value, count: usize, span: Span) Error!void {
-    if (value != .function) return self.fail("expected function, received {f}", .{validation.fmtType(self, value.valueType())});
+    if (value != .function) return self.fail("expected function, received {f}", .{self.program.fmtType(value.valueType())});
     if (value.function == .bound) return applyFunction(self, value.function, count, &.{}, false, span);
     switch (value.function) {
         .bytecode => |index| {

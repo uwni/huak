@@ -70,4 +70,4 @@ zig build bench -Dbench=plot -Doptimize=ReleaseSafe \
 
 ## 目录
 
-`plot.huak` 为入口；`plot/` 为描述模型、尺度、统计、Marker、文字与渲染模块；`examples/` 为图集；`tests/` 为数值及真实 CLI 验收；`bench/` 为独立基准。根构建中的 `bench-plot` 是显式基准目标，普通 Huak 构建不会嵌入本包。
+`plot.huak` 为入口；`plot/` 为描述模型、尺度、统计、Marker、文字与渲染模块；`examples/` 为图集；`tests/` 为数值及真实 CLI 验收；`bench/` 为独立基准。根构建中的 `zig build bench -Dbench=plot` 是显式基准目标，普通 Huak 构建不会嵌入本包。

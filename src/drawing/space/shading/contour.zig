@@ -59,7 +59,7 @@ fn frontCount(self: *const Sheet, quad: Piece) usize {
 /// The point on each side where n·v vanishes, which OCCT finds along the
 /// straight side in the parameters from its lower node, all sides in one
 /// batch. A side is cut once and shared by both cells on it.
-pub fn cut(self: *Sheet, sides: []const [2]u32) Error!void {
+fn cut(self: *Sheet, sides: []const [2]u32) Error!void {
     if (sides.len == 0) return;
     const a = self.allocator;
     const segments = try a.alloc([2]g.Point, sides.len);
@@ -84,7 +84,7 @@ pub fn cut(self: *Sheet, sides: []const [2]u32) Error!void {
 /// The front parts of a quad: the whole quad, or, where it crosses the
 /// contour, the front parts of the two halves on either side of a
 /// diagonal.
-pub fn pieces(self: *Sheet, quad: Placed, out: *std.ArrayList(Placed)) !void {
+fn pieces(self: *Sheet, quad: Placed, out: *std.ArrayList(Placed)) !void {
     switch (frontCount(self, quad.piece)) {
         0 => return,
         4 => return out.append(self.allocator, quad),

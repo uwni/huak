@@ -197,21 +197,23 @@ export fn endpoint(value:any) -> any
     return value
 end
 
+fn named_target(value:any, kind_message:string, name_message:string) -> string
+    kind:string := value.kind
+    assert(kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "named", kind_message)
+    assert(value.name != "", name_message)
+    return value.name
+end
+
 // Extract a node/enclosure name from a Node, Enclosure, NodeHandle, or NamedCoordinate.
 export fn member_name(value:any) -> string
-    kind:string := value.kind
-    assert(kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "named", "enclosure members must be nodes, enclosures, handles, or named coordinates")
-    assert(value.name != "", "enclosure member must have a nonempty name")
-    return value.name
+    return named_target(value, "enclosure members must be nodes, enclosures, handles, or named coordinates", "enclosure member must have a nonempty name")
 end
 
 // The target is a node, enclosure, scene handle, or named(name).
 export fn part(target:any, label:string) -> PartCoordinate
-    kind:string := target.kind
-    assert(kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "named", "part needs a node, handle, or named(name)")
-    assert(target.name != "", "part target must have a nonempty name")
+    name := named_target(target, "part needs a node, handle, or named(name)", "part target must have a nonempty name")
     assert(label != "", "part label must not be empty")
-    return PartCoordinate(name: target.name, label: label)
+    return PartCoordinate(name: name, label: label)
 end
 
 export fn port(name:string, side:string, index:int) -> PortCoordinate
@@ -245,7 +247,6 @@ export fn between(first:any, last:any, position:float = 0.5) -> BetweenCoordinat
     return BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
 end
 
-// Compass shorthand for relative offsets.
 export fn shift(origin:any, direction:string, distance:length = 6pt) -> RelativeCoordinate
     directions := {
         "u": (0, 1), "up": (0, 1), "north": (0, 1), "t": (0, 1), "top": (0, 1),

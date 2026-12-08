@@ -1,10 +1,9 @@
 import drawing.drawing
-import math.{sin, min, max, norm}
+import math.{sin, min, max, norm, PI}
 import color.rgb
 import geometry.sample_path
 import pen.profile_outline
 import object.draw
-import math
 // Artistic policies composed from ordinary geometry builtins.
 // Widths passed to profile_outline are full widths, indexed by physical
 // normalized arc length on each contour. This module owns no renderer state.
@@ -21,7 +20,7 @@ fn tapered(curve:path, width:length, steps:int) -> path
         if i == 0 or i == steps then
             widths += 0pt
         else
-            widths += width * max(0, sin(math.PI * u))
+            widths += width * max(0, sin(PI * u))
         end
     end
     return profile_outline(curve, positions, widths, cap: "round", join: "round")

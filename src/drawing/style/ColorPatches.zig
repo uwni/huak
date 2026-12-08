@@ -32,80 +32,13 @@ pub fn validate(self: ColorPatches) error{ InvalidStyle, InvalidColor, NonFinite
     for (self.colors) |corners| for (corners) |color| if (!color.valid() or color.a != 1) return error.InvalidColor;
 }
 
-/// Immutable arrays referenced by pool entries. With a store they
-/// come from the store and are shared by its pools; without one they
-/// belong to the single pool that copied them.
-pub const Shared = struct {
-    references: std.atomic.Value(usize),
-    store: ?*Store,
-    allocator: std.mem.Allocator,
-    digest: u64,
-    /// The owned arrays; their own `shared` is null.
-    arrays: ColorPatches,
-
-    fn create(allocator: std.mem.Allocator, store: ?*Store, patches: ColorPatches) !*Shared {
-        const digest_ = patches.digest();
-        const heap = if (store) |owner| owner.allocator else allocator;
-        if (store) |owner| std.Io.Threaded.mutexLockUncancelable(&owner.mutex);
-        defer if (store) |owner| std.Io.Threaded.mutexUnlock(&owner.mutex);
-        const arrays = try patches.dupe(heap);
-        errdefer arrays.free(heap);
-        const shared = try heap.create(Shared);
-        shared.* = .{ .references = .init(1), .store = store, .allocator = heap, .digest = digest_, .arrays = arrays };
-        if (store) |owner| _ = owner.live.fetchAdd(1, .monotonic);
-        return shared;
-    }
-
-    /// Takes ownership of `patches` whose slices were already allocated from
-    /// `store.lockedAllocator()` (when `store != null`) or `allocator`.
-    /// On failure, `patches` remains owned by the caller.
-    pub fn adopt(allocator: std.mem.Allocator, store: ?*Store, patches: ColorPatches) !*Shared {
-        var owned = patches;
-        owned.shared = null;
-        const digest_ = owned.digest();
-        const heap = if (store) |owner| owner.allocator else allocator;
-        if (store) |owner| std.Io.Threaded.mutexLockUncancelable(&owner.mutex);
-        defer if (store) |owner| std.Io.Threaded.mutexUnlock(&owner.mutex);
-        const shared = try heap.create(Shared);
-        shared.* = .{ .references = .init(1), .store = store, .allocator = heap, .digest = digest_, .arrays = owned };
-        if (store) |owner| _ = owner.live.fetchAdd(1, .monotonic);
-        return shared;
-    }
-
-    pub fn view(self: *Shared) ColorPatches {
-        var patches = self.arrays;
-        patches.shared = self;
-        return patches;
-    }
-
-    pub fn release(self: *Shared) void {
-        if (self.references.fetchSub(1, .acq_rel) != 1) return;
-        const store = self.store;
-        const heap = self.allocator;
-        if (store) |owner| std.Io.Threaded.mutexLockUncancelable(&owner.mutex);
-        defer if (store) |owner| std.Io.Threaded.mutexUnlock(&owner.mutex);
-        self.arrays.free(heap);
-        heap.destroy(self);
-        if (store) |owner| _ = owner.live.fetchSub(1, .release);
-    }
-
-    /// Pool entries referencing these arrays, including the caller's.
-    pub fn referenceCount(self: *const Shared) usize {
-        return self.references.load(.acquire);
-    }
-};
+pub const Shared = Store.Shared(ColorPatches);
 
 /// The arrays for a pool attached to `store`, or to none: the same
 /// arrays when they already belong to that store, a fresh copy
 /// otherwise.
 pub fn pooled(self: ColorPatches, allocator: std.mem.Allocator, store: ?*Store) !ColorPatches {
-    if (self.shared) |shared| {
-        if (store != null and shared.store == store) {
-            _ = shared.references.fetchAdd(1, .monotonic);
-            return shared.view();
-        }
-    }
-    return (try Shared.create(allocator, store, self)).view();
+    return Shared.pooled(allocator, store, self);
 }
 
 /// Adopts arrays already allocated from `store.lockedAllocator()` or `allocator`.

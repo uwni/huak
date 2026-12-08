@@ -93,15 +93,7 @@ pub fn constantValue(self: *Compiler, expression_: *ast.Expr, function_parameter
             const operand = try constantValue(self, unary.operand, function_parameters);
             switch (unary.op) {
                 .positive => if (operand.valueType().isScalar()) break :blk operand,
-                .negate => switch (operand) {
-                    .int => |value| {
-                        const result = @subWithOverflow(@as(i64, 0), value);
-                        if (result[1] == 0) break :blk .{ .int = result[0] };
-                    },
-                    .number => |value| break :blk .{ .number = -value },
-                    .quantity => |value| break :blk .{ .quantity = value.negate() },
-                    else => {},
-                },
+                .negate => if (numeric.negate(operand)) |negated| break :blk negated else |_| {},
                 .logical_not => if (operand == .boolean) break :blk .{ .boolean = !operand.boolean },
             }
             return self.fail(expression_.span, "invalid constant parameter default", .{});

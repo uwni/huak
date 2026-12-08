@@ -6,7 +6,7 @@ const Element = @import("elements.zig").Element;
 const Inputs = @import("cases.zig").Inputs;
 const Case = @import("cases.zig").Case;
 const Operation = @import("cases.zig").Operation;
-pub fn coordinateCount(verb: u32) usize {
+fn coordinateCount(verb: u32) usize {
     return switch (verb) {
         0, 1 => 2,
         2, 3 => 4,
@@ -14,17 +14,14 @@ pub fn coordinateCount(verb: u32) usize {
         else => 0,
     };
 }
-pub const Normalization = struct {
+const Normalization = struct {
     origin: Point = .zero,
     scale: f64 = 1,
-    pub fn point(self: Normalization, p: Point) Point {
+    fn point(self: Normalization, p: Point) Point {
         return .{ .x = (p.x - self.origin.x) / self.scale, .y = (p.y - self.origin.y) / self.scale };
     }
-    pub fn restore(self: Normalization, p: Point) Point {
-        return .{ .x = p.x * self.scale + self.origin.x, .y = p.y * self.scale + self.origin.y };
-    }
 };
-pub fn normalization(a: []const Element, b: []const Element) Normalization {
+fn normalization(a: []const Element, b: []const Element) Normalization {
     var minimum: Point = .{ .x = std.math.inf(f64), .y = std.math.inf(f64) };
     var maximum: Point = .{ .x = -std.math.inf(f64), .y = -std.math.inf(f64) };
     for ([_][]const Element{ a, b }) |items| for (items) |element| {
@@ -113,9 +110,6 @@ fn truth(a: bool, b: bool, op: Operation) bool {
     };
 }
 pub const Verification = struct { grid_checked: usize = 0, grid_mismatch: usize = 0, special_checked: usize = 0, special_mismatch: usize = 0 };
-pub fn verify(allocator: std.mem.Allocator, data: Inputs, case: Case, actual: []const Element, fill: u32) !Verification {
-    return verifyImpl(allocator, data, case, actual, fill, false);
-}
 /// Reuse the same source coverage and special locations for another Boolean
 /// operation. Original-case probes retain their independent known answers;
 /// alternate operations derive expectations from the original input curves.

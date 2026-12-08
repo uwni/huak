@@ -181,12 +181,8 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
         },
         .kw_not => {
             try self.advance();
-            const operand = try expression(self, precedence.builtinLevel(if (token.kind == .kw_not) .logical_not else .unary));
-            return self.createExpr(.join(token.span, operand.span), .{ .unary = .{ .op = switch (token.kind) {
-                .minus => .negate,
-                .plus => .positive,
-                else => .logical_not,
-            }, .operand = operand } });
+            const operand = try expression(self, precedence.builtinLevel(.logical_not));
+            return self.createExpr(.join(token.span, operand.span), .{ .unary = .{ .op = .logical_not, .operand = operand } });
         },
         .lparen => {
             try self.advance();

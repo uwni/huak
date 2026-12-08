@@ -4,6 +4,17 @@ const zlinter = @import("zlinter");
 pub fn addLint(b: *std.Build) void {
     const lint_cmd = b.step("lint", "Lint source code.");
     lint_cmd.dependOn(step: {
+        var excludes: std.ArrayList(std.Build.LazyPath) = .empty;
+        if (b.root.root_dir.handle.openDir(b.graph.io, "packages", .{ .iterate = true })) |packages_dir| {
+            var dir = packages_dir;
+            defer dir.close(b.graph.io);
+            var it = dir.iterate();
+            while (it.next(b.graph.io) catch null) |entry| {
+                if (entry.kind != .directory) continue;
+                excludes.append(b.graph.arena, b.path(b.fmt("packages/{s}/target", .{entry.name}))) catch @panic("OOM");
+            }
+        } else |_| {}
+
         var builder = zlinter.builder(b, .{});
         builder.addPaths(.{
             .include_files = &.{b.path("build.zig")},
@@ -18,12 +29,7 @@ pub fn addLint(b: *std.Build) void {
                 b.path("tests"),
                 b.path("packages"),
             },
-            .exclude_dirs = &.{
-                b.path("packages/plot/target"),
-                b.path("packages/nodegraph/target"),
-                b.path("packages/arrows/target"),
-                b.path("packages/brushes/target"),
-            },
+            .exclude_dirs = excludes.items,
         });
         builder.addRule(.{ .builtin = .field_naming }, .{
             .error_field_min_len = .off,

@@ -55,7 +55,7 @@ pub const Value = struct {
     }
     fn join(self: *Value, other: Value) bool {
         const before = self.*;
-        self.kind = joinType(self.kind, other.kind);
+        self.kind = Type.join(self.kind, other.kind);
         self.initialized = self.initialized and other.initialized;
         self.fresh_owner = self.fresh_owner and other.fresh_owner;
         if (!std.meta.eql(self.callable, other.callable)) self.callable = null;
@@ -86,10 +86,6 @@ pub fn supportedType(kind: Type) bool {
         .nominal => false,
         .optional => unreachable,
     };
-}
-
-pub fn joinType(a: Type, b: Type) Type {
-    return Type.join(a, b);
 }
 
 fn same(a: Summary, b: Summary) bool {

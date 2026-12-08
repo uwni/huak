@@ -82,10 +82,7 @@ const Span = struct { curve: g.Cubic, first: Point, last: Point, cubic: bool };
 const Contour = struct { start: Point, first: usize, count: usize, closed: bool };
 
 fn direction(curve: g.Cubic, last: bool) !?Point {
-    const points = if (last) [_]Point{ curve.p2, curve.p1, curve.p0 } else [_]Point{ curve.p1, curve.p2, curve.p3 };
-    for (points) |point| {
-        const delta = if (last) curve.p3.sub(point) else point.sub(curve.p0);
-        if (delta.x != 0 or delta.y != 0) return try delta.normalized();
-    }
-    return null;
+    const delta = if (last) curve.endTangent() else curve.startTangent();
+    if (delta.x == 0 and delta.y == 0) return null;
+    return try delta.normalized();
 }

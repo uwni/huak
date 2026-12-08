@@ -48,8 +48,6 @@ export struct Flank
     direction:vec2
     begin:length
     finish:length
-    first:int
-    end_time:int
 end
 
 export fn continuous(a:Flank, b:Flank) -> bool
@@ -60,7 +58,6 @@ end
 export struct Outline
     sides:list
     travel:length
-    segments:int
 end
 
 // Normalized contours keep their Beziers. Collect straight supports, including
@@ -70,7 +67,7 @@ export fn straight_sides(boundary:path) -> Outline
     sides := []
     travel := 0pt
     curves := measure(boundary).curves
-    if len(curves) == 0 then return Outline(sides:, travel:, segments: 0) end
+    if len(curves) == 0 then return Outline(sides:, travel:) end
     for i in 0:len(curves)-1 do
         c := curves[i]
         start := travel
@@ -81,15 +78,15 @@ export fn straight_sides(boundary:path) -> Outline
         direction := unit(chord)
         normal := (-direction.y, direction.x)
         if max(abs(dot(c[1]-c[0], normal)), abs(dot(c[2]-c[0], normal))) > 0.0000001pt then continue end
-        side := Flank(a: c[0], b: c[3], direction:, begin: start, finish: travel, first: i, end_time: i+1)
+        side := Flank(a: c[0], b: c[3], direction:, begin: start, finish: travel)
         if len(sides) > 0 then
             prev:Flank := sides[len(sides)-1]
             if start == prev.finish and continuous(prev, side) then
-                sides[len(sides)-1] = Flank(a: prev.a, b: side.b, direction: unit(side.b-prev.a), begin: prev.begin, finish: travel, first: prev.first, end_time: i+1)
+                sides[len(sides)-1] = Flank(a: prev.a, b: side.b, direction: unit(side.b-prev.a), begin: prev.begin, finish: travel)
                 continue
             end
         end
         sides += side
     end
-    return Outline(sides:, travel:, segments: len(curves))
+    return Outline(sides:, travel:)
 end
