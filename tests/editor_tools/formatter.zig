@@ -276,3 +276,50 @@ test "standalone formatter stdin resolves package imports from the working direc
         try t.expectEqualStrings(expected, result.stdout);
     }
 }
+
+test "formatter expands and collapses trailing-comma params and calls around native Typst blocks" {
+    var editor_library = try typst.Library.open(options.library_path);
+    defer editor_library.deinit();
+    const frontend: Frontend = .{ .allocator = t.allocator, .io = t.io, .source_parser = .init(&editor_library) };
+    const native = "[\n  Keep = a,b\n]";
+    const input =
+        "export fn card(title:text, body:text; pad:length = 2pt,) -> list\n" ++
+        "return [title, body,]\n" ++
+        "end\n" ++
+        "fn collapsed(\n" ++
+        "    a:int,\n" ++
+        "    b:int\n" ++
+        ") -> int return a+b end\n" ++
+        "items := card(typ" ++ native ++ ", typ[Short], pad: 4pt,)\n" ++
+        "sum := collapsed(\n" ++
+        "    1,\n" ++
+        "    2\n" ++
+        ")\n";
+    const expected =
+        "export fn card(\n" ++
+        "    title:text,\n" ++
+        "    body:text;\n" ++
+        "    pad:length = 2pt,\n" ++
+        ") -> list\n" ++
+        "    return [\n" ++
+        "        title,\n" ++
+        "        body,\n" ++
+        "    ]\n" ++
+        "end\n" ++
+        "fn collapsed(a:int, b:int) -> int return a+b end\n" ++
+        "items := card(\n" ++
+        "    typ" ++ native ++ ",\n" ++
+        "    typ[Short],\n" ++
+        "    pad: 4pt,\n" ++
+        ")\n" ++
+        "sum := collapsed(1, 2)\n";
+    var diagnostic: ?tooling.compiler.Diagnostic = null;
+    const formatted = try tooling.format.format(&frontend, input, "/tmp/trailing-typst.huak", &diagnostic);
+    defer t.allocator.free(formatted);
+    try t.expectEqualStrings(expected, formatted);
+    const again = try tooling.format.format(&frontend, formatted, "/tmp/trailing-typst.huak", &diagnostic);
+    defer t.allocator.free(again);
+    try t.expectEqualStrings(formatted, again);
+    var program = try frontend.compile(formatted, "/tmp/trailing-typst.huak", &diagnostic);
+    defer program.deinit();
+}
