@@ -42,18 +42,29 @@ pub const Owner = struct {
         return false;
     }
 
-    fn validateTrack(self: *const Owner, track: core_animation.Track) !void {
-        if (core_animation.Property.targetsPath(std.meta.activeTag(track.property))) {
-            const index = std.math.cast(Scene.Index, track.target - 1) orelse return error.InvalidAnimationTarget;
-            if (self.hasResolvedStroke(index)) return error.UnsupportedResolvedStrokeAnimation;
+    fn validateEntry(entry: *const AnimationState.Entry) !void {
+        if (core_animation.Property.targetsPath(std.meta.activeTag(entry.track.property))) {
+            const target_owner = fromScene(entry.target_scene);
+            if (target_owner.hasResolvedStroke(entry.target_index)) return error.UnsupportedResolvedStrokeAnimation;
         }
     }
 
-    pub fn identifier(_: *const Owner, object_: Scene.Object) u64 {
-        const owner = fromScene(object_.scene);
-        const targets = owner.animation_state.targets.items;
-        return if (object_.index < targets.len and targets[object_.index]) owner.identity(object_.index) else 0;
-    }
+    const Identifier = struct {
+        root_owner: *const Owner,
+        root_index: Scene.Index,
+
+        pub fn identifier(self: @This(), object_: Scene.Object) u64 {
+            const target_owner = fromScene(object_.scene);
+            var cur: ?Scene.Object = object_;
+            while (cur) |node| {
+                const owner = fromScene(node.scene);
+                if (owner.animation_state.hasTarget(object_.scene, object_.index)) return target_owner.identity(object_.index);
+                if (owner == self.root_owner and node.index == self.root_index) break;
+                cur = node.scene.parentObject(node.index) catch break;
+            }
+            return 0;
+        }
+    };
 
     pub fn view(self: *Owner, allocator: std.mem.Allocator, index: Scene.Index) !View {
         return self.viewWithBounds(allocator, index, null);
@@ -61,8 +72,9 @@ pub const Owner = struct {
 
     pub fn viewWithBounds(self: *Owner, allocator: std.mem.Allocator, index: Scene.Index, labels: anytype) !View {
         const settings = (try self.scene.settings(index)).*;
+        const ids_ctx: Identifier = .{ .root_owner = self, .root_index = index };
         var result: View = .{
-            .snapshot = try Scene.snapshots.snapshotWithBounds(&self.scene, allocator, index, self, labels),
+            .snapshot = try Scene.snapshots.snapshotWithBounds(&self.scene, allocator, index, ids_ctx, labels),
             .settings = settings,
         };
         errdefer result.deinit();
@@ -78,15 +90,19 @@ pub const Owner = struct {
         }
         for (result.snapshot.owners.keys()) |scene| {
             const owner = fromScene(scene);
+            if (owner.animation_state.parallel_stack.items.len != 0) return error.UnbalancedAnimationGroup;
             var tracks = owner.animation_state.iterator();
-            while (tracks.next()) |track| {
-                const local = std.math.cast(Scene.Index, track.target - 1) orelse return error.InvalidAnimationTarget;
-                const target = ids.get(owner.identity(local)) orelse continue;
-                try owner.validateTrack(track.*);
-                var mapped = track.*;
+            var contributed = false;
+            while (tracks.next()) |entry| {
+                const target_owner = fromScene(entry.target_scene);
+                const target = ids.get(target_owner.identity(entry.target_index)) orelse continue;
+                try validateEntry(entry);
+                var mapped = entry.track;
                 mapped.target = target;
                 try result.tracks.append(allocator, mapped);
+                contributed = true;
             }
+            if (contributed) result.stage_count = @max(result.stage_count, owner.animation_state.stage_count);
         }
         return result;
     }
@@ -109,10 +125,12 @@ test "animation follows object placement across stores without ID collisions" {
         types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }),
         types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }),
     };
-    try first.animation_state.animate(left, "opacity", keys, .linear, .{}, null);
-    try second.animation_state.animate(right, "opacity", keys, .linear, .{}, null);
-    (try first.scene.settings(0)).duration = 2;
-    (try second.scene.settings(0)).* = .{ .duration = 3, .repeat = false };
+    var left_clip = try AnimationState.Clip.parseAnimate(t.allocator, .{ .owner = &first, .index = left }, "opacity", types.listView(keys), 2, .{}, null);
+    defer left_clip.deinit(t.allocator);
+    try first.animation_state.appendClip(&first.scene, left, &left_clip);
+    var right_clip = try AnimationState.Clip.parseAnimate(t.allocator, .{ .owner = &second, .index = right }, "opacity", types.listView(keys), 3, .{}, null);
+    defer right_clip.deinit(t.allocator);
+    try second.animation_state.appendClip(&second.scene, right, &right_clip);
     try Scene.placement.place(&first.scene, 0, second.scene.object(right), null);
     {
         var selected = try first.view(t.allocator, 0);
@@ -121,7 +139,8 @@ test "animation follows object placement across stores without ID collisions" {
         try t.expectEqual(@as(usize, 2), tracks.tracks.len);
         try t.expect(tracks.tracks[0].target != tracks.tracks[1].target);
         try t.expectEqualSlices(u64, &.{ 0, 2, 3, 0 }, selected.snapshot.ids.items);
-        try t.expectEqual(@as(f64, 2), tracks.duration_seconds);
+        try t.expectEqual(@as(f64, 2), tracks.tracks[0].duration_seconds);
+        try t.expectEqual(@as(f64, 3), tracks.tracks[1].duration_seconds);
     }
     try Scene.placement.remove(&second.scene, right);
     try Scene.placement.place(&second.scene, 0, second.scene.object(right), null);
@@ -130,8 +149,8 @@ test "animation follows object placement across stores without ID collisions" {
     const tracks = (try selected.animation()).?;
     try t.expectEqual(@as(usize, 1), tracks.tracks.len);
     try t.expectEqual(@as(u64, 2), tracks.tracks[0].target);
-    try t.expectEqual(@as(f64, 3), tracks.duration_seconds);
-    try t.expect(!tracks.repeat);
+    try t.expectEqual(@as(f64, 3), tracks.tracks[0].duration_seconds);
+    try t.expect(!tracks.tracks[0].repeat);
 }
 
 /// A rendering job owns references to these allocations, never a mutable VM.
@@ -149,6 +168,7 @@ pub const Storage = struct {
 pub const View = struct {
     snapshot: Scene.Snapshot,
     tracks: std.ArrayList(core_animation.Track) = .empty,
+    stage_count: u32 = 1,
     settings: Scene.Settings,
 
     pub fn deinit(self: *View) void {
@@ -162,14 +182,13 @@ pub const View = struct {
     pub fn animation(self: *const View) !?core_animation.Animation {
         if (self.tracks.items.len == 0) return null;
         return .{
-            .duration_seconds = self.settings.duration orelse return error.MissingTimeline,
-            .repeat = self.settings.repeat,
+            .stage_count = self.stage_count,
             .tracks = self.tracks.items,
         };
     }
 
-    /// A static, independently owned copy `seconds` into the timeline, as the
-    /// SVG export plays it. It keeps the canvas size but no tracks.
+    /// A static, independently owned copy `seconds` into stage 0, as the SVG
+    /// export plays it. It keeps the canvas size but no tracks.
     pub fn still(self: *const View, allocator: std.mem.Allocator, scratch: std.mem.Allocator, seconds: f64) !Scene {
         var copied = try self.snapshot.picture.copy(allocator);
         errdefer copied.deinit();
@@ -188,26 +207,47 @@ pub const View = struct {
         (try scene.settings(0)).* = .{ .size = self.settings.size, .svg_mesh = self.settings.svg_mesh };
         const timing = (try self.animation()) orelse return scene;
         try timing.validate();
+        const Key = struct { target: u64, property: std.meta.Tag(core_animation.Property) };
+        var channels: std.array_hash_map.Auto(Key, evaluate.Active) = .empty;
+        defer channels.deinit(scratch);
+        var group_tracks: std.ArrayList(*const core_animation.Track) = .empty;
+        defer group_tracks.deinit(scratch);
+        for (self.tracks.items) |*track| {
+            const key: Key = .{ .target = track.target, .property = std.meta.activeTag(track.property) };
+            if (channels.contains(key)) continue;
+            group_tracks.clearRetainingCapacity();
+            for (self.tracks.items) |*candidate| {
+                if (candidate.target == key.target and std.meta.activeTag(candidate.property) == key.property) {
+                    try group_tracks.append(scratch, candidate);
+                }
+            }
+            const active = (try evaluate.activeTrack(group_tracks.items, seconds)).?;
+            try channels.put(scratch, key, active);
+        }
         // Selection IDs are command positions plus one.
         const Locate = struct {
-            fn node(map: []const Scene.Index, offset: Scene.Index, track: *const core_animation.Track) !Scene.Index {
-                if (track.target == 0 or track.target > map.len) return error.InvalidAnimationTarget;
-                return offset + map[@intCast(track.target - 1)];
+            fn node(map: []const Scene.Index, offset: Scene.Index, target: u64) !Scene.Index {
+                if (target == 0 or target > map.len) return error.InvalidAnimationTarget;
+                return offset + map[@intCast(target - 1)];
             }
         };
+        const keys_list = channels.keys();
+        const values_list = channels.values();
         // Wrappers nest outermost first, so the innermost applies first.
-        var remaining = self.tracks.items.len;
+        var remaining = keys_list.len;
         while (remaining > 0) {
             remaining -= 1;
-            const track = &self.tracks.items[remaining];
-            if (try evaluate.transform(scratch, track, try evaluate.time(timing, track, seconds))) |value| try scene.applyTransform(try Locate.node(nodes, wrap, track), value);
+            const active = values_list[remaining];
+            if (try evaluate.transform(scratch, active.track, active.at)) |value| {
+                try scene.applyTransform(try Locate.node(nodes, wrap, keys_list[remaining].target), value);
+            }
         }
         // Paints are set before the opacity that scales them.
-        for (self.tracks.items) |*track| if (core_animation.Property.targetsPath(std.meta.activeTag(track.property))) {
-            try paintStill(&scene, scratch, try Locate.node(nodes, wrap, track), track, try evaluate.time(timing, track, seconds));
+        for (keys_list, values_list) |key, active| if (core_animation.Property.targetsPath(key.property)) {
+            try paintStill(&scene, scratch, try Locate.node(nodes, wrap, key.target), active.track, active.at);
         };
-        for (self.tracks.items) |*track| if (track.property == .opacity) {
-            try opacityStill(&scene, try Locate.node(nodes, wrap, track), evaluate.scalar(track.property.opacity, track.easing, try evaluate.time(timing, track, seconds)));
+        for (keys_list, values_list) |key, active| if (key.property == .opacity) {
+            try opacityStill(&scene, try Locate.node(nodes, wrap, key.target), evaluate.scalar(active.track.property.opacity, active.track.easing, active.at));
         };
         return scene;
     }

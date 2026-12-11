@@ -39,13 +39,13 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
             result = arguments[1];
             if (!arguments[0].fresh_owner or !result.fresh_owner) self.safe = false;
         },
-        .canvas, .timeline, .animate, .motion, .object_transform, .object_remove, .object_before, .object_style, .object_visible, .object_clip, .object_reset_clip, .object_opacity => {
+        .canvas, .object_transform, .object_remove, .object_before, .object_style, .object_visible, .object_clip, .object_reset_clip, .object_opacity => {
             if (arguments.len == 0 or !arguments[0].fresh_owner or (!arguments[0].kind.unwrap().is(.picture) and !arguments[0].kind.unwrap().is(.object) and !arguments[0].kind.is(.any))) self.safe = false;
-            // Animation ownership is currently published on the serial path.
-            if (id == .animate or id == .motion) self.safe = false;
             if (result.kind.is(.object) and arguments.len != 0) result.fresh_owner = arguments[0].fresh_owner;
             if (id == .object_before and (arguments.len < 2 or !arguments[1].fresh_owner)) self.safe = false;
         },
+        // Animation clips and timelines stay on the serial path.
+        .animate, .animate_prop, .motion, .eased, .animation_append, .animation_trigger, .animation_begin_parallel, .animation_end_parallel => self.safe = false,
         // It reads animation tracks, which are published on the serial path.
         .animation_snapshot => {
             self.safe = false;

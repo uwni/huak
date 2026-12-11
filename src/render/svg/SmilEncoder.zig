@@ -1,17 +1,30 @@
-//! SVG group and path attributes, and SMIL animation elements. XML syntax and
-//! escaping belong to zig-xml; these routines only format SVG attribute values
-//! from validated animation tracks. Numbers follow Typst's SVG policy, and SMIL
-//! defaults stay implicit.
+//! SVG group and path attributes, SMIL animation elements and stage trigger
+//! anchors. XML syntax and escaping belong to zig-xml; these routines only
+//! format SVG attribute values from validated animation tracks. Numbers follow
+//! Typst's SVG policy, and SMIL defaults stay implicit.
 const std = @import("std");
 const animation = @import("../../animation/root.zig");
 const evaluate = @import("../../animation/evaluate.zig");
 const Path = @import("../../drawing/path/Path.zig");
 const motion_geometry = @import("../../animation/motion.zig");
 const values = @import("values.zig");
+const smil_instant = @import("animation/smil_instant.zig");
 const XmlWriter = @import("xml_parser").Writer;
 const number = values.number;
 
 const SmilEncoder = @This();
+
+/// Document-hashed prefix of SMIL trigger anchors (`huak-e<hash>-s<stage>`).
+/// Only emitted when `Animation.stage_count > 1`.
+pub const AnchorPrefix = struct {
+    hash: u64,
+
+    pub fn format(self: AnchorPrefix, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        try out.writeAll("huak-e");
+        try out.printInt(self.hash, 36, .lower, .{});
+        try out.writeAll("-s");
+    }
+};
 
 xml: XmlWriter,
 value: *std.Io.Writer.Allocating,
@@ -32,10 +45,21 @@ pub fn attribute(self: *SmilEncoder, name: []const u8, comptime format: []const 
     try self.xml.attribute(name, self.value.written());
 }
 
-/// The normalized time at which playback starts a track. Base attributes
-/// show this state, as do viewers that do not animate.
-fn start(track: *const animation.Track, scene: *const animation.Animation) !f64 {
-    return evaluate.time(scene.*, track, 0);
+/// Emits one zero-paint `<set begin="indefinite">` anchor per trigger stage
+/// `1..stage_count-1`, in document order.
+pub fn writeStageAnchors(self: *SmilEncoder, stage_count: u32, prefix: AnchorPrefix) !void {
+    if (stage_count <= 1) return;
+    try self.xml.elementStart("g");
+    for (1..stage_count) |stage| {
+        try self.xml.elementStart("set");
+        try self.attribute("id", "{f}{d}", .{ prefix, stage });
+        try self.xml.attribute("attributeName", "visibility");
+        try self.xml.attribute("to", "inherit");
+        try self.xml.attribute("begin", "indefinite");
+        try self.xml.attribute("dur", "0.001s");
+        try self.xml.elementEndEmpty();
+    }
+    try self.xml.elementEnd();
 }
 
 /// animate and animateTransform default to linear interpolation between
@@ -43,8 +67,24 @@ fn start(track: *const animation.Track, scene: *const animation.Animation) !f64 
 /// keyPoints require explicit keyTimes.
 const Element = enum { animate, motion };
 
-fn common(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation, keys: anytype, element: Element) !void {
-    try self.playback(track, scene);
+pub fn beginAttribute(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix) !void {
+    const offset = number(track.startSeconds());
+    if (track.stage == 0) {
+        if (offset != 0) try self.attribute("begin", "{d}s", .{offset});
+        return;
+    }
+    const prefix = anchor.?;
+    if (offset == 0) {
+        try self.attribute("begin", "{f}{d}.begin", .{ prefix, track.stage });
+    } else if (offset > 0) {
+        try self.attribute("begin", "{f}{d}.begin+{d}s", .{ prefix, track.stage, offset });
+    } else {
+        try self.attribute("begin", "{f}{d}.begin{d}s", .{ prefix, track.stage, offset });
+    }
+}
+
+fn common(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, keys: anytype, element: Element) !void {
+    try self.playback(track, anchor);
     const linear = element == .animate and track.easing == .linear;
     if (!linear) try self.xml.attribute("calcMode", @tagName(track.easing));
     // Discrete keys end at time 1, while discrete SMIL's implicit spacing ends
@@ -69,22 +109,22 @@ fn common(self: *SmilEncoder, track: *const animation.Track, scene: *const anima
     try self.xml.elementEndEmpty();
 }
 
-/// Animations begin at time 0 by default; a phase moves the begin earlier,
-/// or later for a single run. A loop never ends, so only a single run needs
-/// `fill="freeze"` to hold its last value.
-fn playback(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation) !void {
-    const seconds = number(scene.duration_seconds);
-    try self.attribute("dur", "{d}s", .{if (seconds > 0) seconds else scene.duration_seconds});
-    const begin = number(track.startSeconds(scene));
-    if (begin != 0) try self.attribute("begin", "{d}s", .{begin});
-    if (scene.repeat) try self.xml.attribute("repeatCount", "indefinite") else try self.xml.attribute("fill", "freeze");
+/// Animations begin at time 0 by default; a delay or phase shifts begin, and a
+/// triggered stage syncs to its anchor's `.begin`. A loop never ends, so only a
+/// single run needs `fill="freeze"` to hold its last value.
+fn playback(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix) !void {
+    const seconds = number(track.duration_seconds);
+    try self.attribute("dur", "{d}s", .{if (seconds > 0) seconds else track.duration_seconds});
+    try self.beginAttribute(track, anchor);
+    if (track.repeat) try self.xml.attribute("repeatCount", "indefinite") else try self.xml.attribute("fill", "freeze");
 }
 
-/// Opens the group of a transform, opacity or motion track, with its state
-/// at playback start.
-pub fn wrapper(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation) !void {
+/// Opens the group of a transform, opacity or motion channel, with its state
+/// at document start.
+pub fn wrapper(self: *SmilEncoder, active: evaluate.Active) !void {
     try self.xml.elementStart("g");
-    const at = try start(track, scene);
+    const track = active.track;
+    const at = active.at;
     switch (track.property) {
         .translate, .scale => |keys| {
             const kind = if (track.property == .translate) "translate" else "scale";
@@ -110,11 +150,16 @@ pub fn wrapper(self: *SmilEncoder, track: *const animation.Track, scene: *const 
     }
 }
 
-/// SMIL children animating an open wrapper. A constant track needs none.
-pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation) !void {
+/// SMIL children animating an open wrapper.
+pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, solo_stage0: bool) !void {
+    if (track.duration_seconds == 0) {
+        if (track.stage == 0 and track.delay_seconds == 0) return;
+        try smil_instant.wrapper(self, track, anchor);
+        return;
+    }
     switch (track.property) {
         .translate, .scale => |keys| {
-            if (values.constant(keys)) return;
+            if (solo_stage0 and values.constant(keys)) return;
             try self.xml.elementStart("animateTransform");
             try self.xml.attribute("attributeName", "transform");
             try self.xml.attribute("type", if (track.property == .translate) "translate" else "scale");
@@ -124,10 +169,10 @@ pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, scene
                 try self.value.writer.print("{d} {d}", .{ number(key.value.x), number(key.value.y) });
             }
             try self.xml.attribute("values", self.value.written());
-            try self.common(track, scene, keys, .animate);
+            try self.common(track, anchor, keys, .animate);
         },
         .rotate => |rotation| {
-            if (values.constant(rotation.keys)) return;
+            if (solo_stage0 and values.constant(rotation.keys)) return;
             try self.xml.elementStart("animateTransform");
             try self.xml.attribute("attributeName", "transform");
             try self.xml.attribute("type", "rotate");
@@ -137,11 +182,11 @@ pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, scene
                 try self.value.writer.print("{d} {d} {d}", .{ number(try values.degrees(key.value)), number(rotation.center.x), number(rotation.center.y) });
             }
             try self.xml.attribute("values", self.value.written());
-            try self.common(track, scene, rotation.keys, .animate);
+            try self.common(track, anchor, rotation.keys, .animate);
         },
-        .opacity => |keys| if (!values.constant(keys)) try self.scalar(track, scene, "opacity", keys),
+        .opacity => |keys| if (!(solo_stage0 and values.constant(keys))) try self.scalar(track, anchor, "opacity", keys),
         .motion => |motion| {
-            if (values.constant(motion.keys)) return;
+            if (solo_stage0 and values.constant(motion.keys)) return;
             // Motion is supplemental; replace only our fallback transform
             // during playback, preserving the marked object's transform.
             try self.xml.elementStart("animateTransform");
@@ -150,7 +195,7 @@ pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, scene
             try self.xml.attribute("additive", "replace");
             try self.xml.attribute("values", "0 0;0 0");
             try self.xml.attribute("calcMode", "discrete");
-            try self.playback(track, scene);
+            try self.playback(track, anchor);
             try self.xml.elementEndEmpty();
             try self.xml.elementStart("animateMotion");
             self.value.clearRetainingCapacity();
@@ -167,13 +212,13 @@ pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, scene
                 try self.value.writer.print("{d}", .{number(key.value)});
             }
             try self.xml.attribute("keyPoints", self.value.written());
-            try self.common(track, scene, motion.keys, .motion);
+            try self.common(track, anchor, motion.keys, .motion);
         },
         else => unreachable,
     }
 }
 
-fn scalar(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation, name: []const u8, keys: []const animation.ScalarKey) !void {
+fn scalar(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, name: []const u8, keys: []const animation.ScalarKey) !void {
     try self.xml.elementStart("animate");
     try self.xml.attribute("attributeName", name);
     self.value.clearRetainingCapacity();
@@ -182,12 +227,13 @@ fn scalar(self: *SmilEncoder, track: *const animation.Track, scene: *const anima
         try self.value.writer.print("{d}", .{number(key.value)});
     }
     try self.xml.attribute("values", self.value.written());
-    try self.common(track, scene, keys, .animate);
+    try self.common(track, anchor, keys, .animate);
 }
 
-/// The path's paint or geometry attributes at playback start.
-pub fn basePaint(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation) !void {
-    const at = try start(track, scene);
+/// The path's paint or geometry attributes at document start.
+pub fn basePaint(self: *SmilEncoder, active: evaluate.Active) !void {
+    const track = active.track;
+    const at = active.at;
     switch (track.property) {
         .fill, .stroke => |keys| {
             const value = evaluate.color(keys, track.easing, at);
@@ -210,11 +256,18 @@ pub fn basePaint(self: *SmilEncoder, track: *const animation.Track, scene: *cons
 }
 
 /// SMIL children animating the path's paint or geometry.
-pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, scene: *const animation.Animation) !void {
+pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, solo_stage0: bool) !void {
+    if (track.duration_seconds == 0) {
+        if (track.stage == 0 and track.delay_seconds == 0) return;
+        try smil_instant.paint(self, track, anchor);
+        return;
+    }
     switch (track.property) {
         .fill, .stroke => |keys| {
             const changes = values.colorChanges(keys);
-            if (changes.rgb) {
+            const emit_rgb = !solo_stage0 or changes.rgb;
+            const emit_alpha = !solo_stage0 or changes.alpha;
+            if (emit_rgb) {
                 try self.xml.elementStart("animate");
                 try self.xml.attribute("attributeName", if (track.property == .fill) "fill" else "stroke");
                 self.value.clearRetainingCapacity();
@@ -223,9 +276,9 @@ pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, scene: 
                     try values.color(&self.value.writer, key.value);
                 }
                 try self.xml.attribute("values", self.value.written());
-                try self.common(track, scene, keys, .animate);
+                try self.common(track, anchor, keys, .animate);
             }
-            if (changes.alpha) {
+            if (emit_alpha) {
                 try self.xml.elementStart("animate");
                 try self.xml.attribute("attributeName", if (track.property == .fill) "fill-opacity" else "stroke-opacity");
                 self.value.clearRetainingCapacity();
@@ -234,12 +287,12 @@ pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, scene: 
                     try self.value.writer.print("{d}", .{number(key.value.a)});
                 }
                 try self.xml.attribute("values", self.value.written());
-                try self.common(track, scene, keys, .animate);
+                try self.common(track, anchor, keys, .animate);
             }
         },
-        .stroke_width => |keys| if (!values.constant(keys)) try self.scalar(track, scene, "stroke-width", keys),
+        .stroke_width => |keys| if (!(solo_stage0 and values.constant(keys))) try self.scalar(track, anchor, "stroke-width", keys),
         .path => |keys| {
-            if (values.pathConstant(keys)) return;
+            if (solo_stage0 and values.pathConstant(keys)) return;
             try self.xml.elementStart("animate");
             try self.xml.attribute("attributeName", "d");
             self.value.clearRetainingCapacity();
@@ -248,7 +301,7 @@ pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, scene: 
                 try values.pathData(&self.value.writer, key.value);
             }
             try self.xml.attribute("values", self.value.written());
-            try self.common(track, scene, keys, .animate);
+            try self.common(track, anchor, keys, .animate);
         },
         else => unreachable,
     }

@@ -27,6 +27,7 @@ pub const Lengths = struct {
     texts: usize = 0,
     anchors: usize = 0,
     font_metrics: usize = 0,
+    clips: usize = 0,
     typst_modules: usize = 0,
     layouts: usize = 0,
     frames: usize = 0,
@@ -123,7 +124,7 @@ pub fn adopt(parent: *Runtime, child: *Runtime, value: types.Value) !types.Value
     for (owners.keys()) |scene| {
         const owner = Runtime.SceneOwner.fromScene(scene);
         if (owner.owner_index < borrowed.lengths.scene_values or owner.owner_index >= child.scene_values.items.len or child.scene_values.items[owner.owner_index] != owner) return error.InvalidTaskResult;
-        if (owner.animation_state.tracks.first != null) return error.TaskAnimationNotSupported;
+        if (owner.animation_state.tracks.first != null or owner.animation_state.stage_count > 1 or owner.animation_state.parallel_stack.items.len != 0) return error.TaskAnimationNotSupported;
     }
     var temporary: std.heap.ArenaAllocator = .init(parent.gpa);
     defer temporary.deinit();

@@ -4,19 +4,19 @@
 //! the document.
 const std = @import("std");
 const a = @import("../../animation/root.zig");
+const evaluate = @import("../../animation/evaluate.zig");
 const Path = @import("../../drawing/path/Path.zig");
 const SmilEncoder = @import("SmilEncoder.zig");
 const CssEncoder = @import("CssEncoder.zig");
-const XmlWriter = @import("xml_parser").Writer;
 const target_index = @import("animation/targets.zig");
 const testing = @import("animation/testing.zig");
 const Range = target_index.Range;
 const bindTargets = target_index.bindTargets;
 const isPaint = target_index.isPaint;
 const paint_properties = target_index.paint_properties;
-const Properties = target_index.Properties;
 const encodeSmil = testing.encodeSmil;
 const fixture = testing.fixture;
+
 /// Native scene tag of a marked object's group, before its id. Typst writes
 /// it as `data-typst-label`.
 pub const object_label = "libtypst-object-";
@@ -67,13 +67,38 @@ comptime {
     std.debug.assert(@sizeOf(Edit) <= 40);
 }
 
+fn documentHash(static_svg: []const u8, animation: *const a.Animation) u64 {
+    var hasher = std.hash.XxHash64.init(0);
+    hasher.update(static_svg);
+    hasher.update(std.mem.asBytes(&animation.stage_count));
+    for (animation.tracks) |track| {
+        const tag: u8 = @intFromEnum(std.meta.activeTag(track.property));
+        const flags: u8 = (@as(u8, @intFromBool(track.repeat))) | (@as(u8, @intFromBool(track.smil)) << 1);
+        hasher.update(std.mem.asBytes(&track.target));
+        hasher.update(&[_]u8{ tag, flags });
+        hasher.update(std.mem.asBytes(&track.stage));
+        hasher.update(std.mem.asBytes(&track.delay_seconds));
+        hasher.update(std.mem.asBytes(&track.duration_seconds));
+        hasher.update(std.mem.asBytes(&track.phase));
+    }
+    return hasher.final();
+}
+
+fn channelUsesSmil(tracks: []const *const a.Track) bool {
+    for (tracks) |track| {
+        if (track.smil or track.stage > 0) return true;
+    }
+    return false;
+}
+
 /// Transform and motion tracks (including rotation centers) use each marked
 /// group's parent coordinates; huak supplies a y-up parent group. Path-morph
 /// keys and stroke widths use the actual instance path's local coordinates,
 /// before its preserved base/ancestor transforms. Typed angles are radians.
-/// Tracks play as CSS animations, which share keyframes between elements and
-/// stop for readers who prefer reduced motion. A track marked `smil` plays as
-/// SMIL instead, for browsers lacking a CSS property such as `d`.
+/// Stage-0 channels play as CSS animations, which share keyframes between
+/// elements and stop for readers who prefer reduced motion. Channels marked
+/// `smil` or containing triggered stages (`stage > 0`) play as SMIL instead,
+/// synced to one `<set begin="indefinite">` anchor per trigger stage.
 pub fn encodeAnimatedSvg(allocator: std.mem.Allocator, static_svg: []const u8, animation: *const a.Animation) ![]u8 {
     return encode(allocator, static_svg, animation) catch |err| switch (err) {
         // Both writer sinks are memory-only; WriteFailed can only be allocation failure.
@@ -97,7 +122,7 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
         defer value.deinit();
         var targets = try bindTargets(allocator, static_svg, animation);
         defer targets.deinit();
-        const group_edits = std.math.mul(usize, targets.locations.count(), 2) catch return error.OutOfMemory;
+        const group_edits = std.math.mul(usize, targets.index.locations.count(), 2) catch return error.OutOfMemory;
         const edit_count = std.math.add(usize, group_edits, targets.paths.items.len) catch return error.OutOfMemory;
         try edits.ensureTotalCapacity(allocator, edit_count);
         var groups: SmilEncoder = .init(allocator, &group_sink.writer, &value);
@@ -106,26 +131,36 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
         defer paint.deinit();
         var css: CssEncoder = .init(allocator);
         defer css.deinit();
+        var channel: std.ArrayList(*const a.Track) = .empty;
+        defer channel.deinit(allocator);
+        var css_paint: std.ArrayList(*const a.Track) = .empty;
+        defer css_paint.deinit(allocator);
+        const SmilPaintEntry = struct { track: *const a.Track, solo_stage0: bool };
+        var smil_paint: std.ArrayList(SmilPaintEntry) = .empty;
+        defer smil_paint.deinit(allocator);
+        const anchor: ?SmilEncoder.AnchorPrefix = if (animation.stage_count > 1) .{ .hash = documentHash(static_svg, animation) } else null;
         var groups_started = false;
         var paint_started = false;
-        for (targets.locations.values()) |*location| {
-            const track_indices = location.track_indices[0..location.properties.count()];
-            // Each group track wraps the object's own group, without IDs:
-            // several SVG files may share one page.
+        for (targets.index.locations.values()) |*location| {
+            const props = location.property_order[0..location.properties.count()];
+            // Each transform/opacity/motion property wraps the object's group
+            // once, without IDs: several SVG files may share one page.
             var wrappers: usize = 0;
-            for (track_indices) |track_index| {
-                const track = &animation.tracks[track_index];
-                if (isPaint(std.meta.activeTag(track.property))) continue;
+            for (props) |prop| {
+                if (isPaint(prop)) continue;
+                try targets.index.collectChannel(location, prop, animation.tracks, &channel, allocator);
+                const active = (try evaluate.activeTrack(channel.items, 0)).?;
                 if (!groups_started) {
                     try groups.xml.elementStart("g");
                     try groups.xml.embed("");
                     groups_started = true;
                 }
                 if (wrappers == 0) group_sink.clearRetainingCapacity();
-                try groups.wrapper(track, animation);
-                if (track.smil) {
-                    try groups.wrapperAnimation(track, animation);
-                } else if (try css.element(&.{track}, animation)) |class| {
+                try groups.wrapper(active);
+                if (channelUsesSmil(channel.items)) {
+                    const solo_stage0 = channel.items.len == 1 and channel.items[0].stage == 0 and channel.items[0].delay_seconds == 0;
+                    for (channel.items) |track| try groups.wrapperAnimation(track, anchor, solo_stage0);
+                } else if (try css.element(channel.items)) |class| {
                     try groups.attribute("class", "{f}", .{class});
                     if (css.style().len != 0) try groups.attribute("style", "{s}", .{css.style()});
                 }
@@ -154,27 +189,28 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
             fragment.clearRetainingCapacity();
             try paint.xml.elementStart("path");
             const attributes_start = fragment.written().len;
-            var styled: [Properties.len]*const a.Track = undefined;
-            var styled_count: usize = 0;
-            for (track_indices) |track_index| {
-                const track = &animation.tracks[track_index];
-                if (!isPaint(std.meta.activeTag(track.property))) continue;
-                try paint.basePaint(track, animation);
-                if (track.smil) continue;
-                styled[styled_count] = track;
-                styled_count += 1;
+            css_paint.clearRetainingCapacity();
+            smil_paint.clearRetainingCapacity();
+            for (props) |prop| {
+                if (!isPaint(prop)) continue;
+                try targets.index.collectChannel(location, prop, animation.tracks, &channel, allocator);
+                const active = (try evaluate.activeTrack(channel.items, 0)).?;
+                try paint.basePaint(active);
+                if (channelUsesSmil(channel.items)) {
+                    const solo_stage0 = channel.items.len == 1 and channel.items[0].stage == 0 and channel.items[0].delay_seconds == 0;
+                    for (channel.items) |track| try smil_paint.append(allocator, .{ .track = track, .solo_stage0 = solo_stage0 });
+                } else {
+                    try css_paint.appendSlice(allocator, channel.items);
+                }
             }
-            if (try css.element(styled[0..styled_count], animation)) |class| {
+            if (css_paint.items.len != 0) if (try css.element(css_paint.items)) |class| {
                 if (tag.styled) return error.StyledPathTarget;
                 try paint.attribute("class", "{f}", .{class});
                 if (css.style().len != 0) try paint.attribute("style", "{s}", .{css.style()});
-            }
+            };
             try paint.xml.embed("");
-            for (track_indices) |track_index| {
-                const track = &animation.tracks[track_index];
-                if (!isPaint(std.meta.activeTag(track.property))) continue;
-                if (!track.smil) continue;
-                try paint.paintAnimation(track, animation);
+            for (smil_paint.items) |entry| {
+                try paint.paintAnimation(entry.track, anchor, entry.solo_stage0);
             }
             const content_end = fragment.written().len;
             try paint.xml.elementEnd();
@@ -195,22 +231,25 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
             replacement.appendSliceAssumeCapacity(tail);
             edits.appendAssumeCapacity(.{ .replacement = .{ .source = .{ .start = tag.start, .end = tag.end }, .bytes = replacement.toOwnedSliceAssert() } });
         }
-        if (!css.empty()) {
-            // Classes apply wherever the stylesheet sits; it ends the root.
-            var text: std.Io.Writer.Allocating = .init(allocator);
-            defer text.deinit();
-            try css.stylesheet(&text.writer);
-            var sheet: std.Io.Writer.Allocating = .init(allocator);
-            defer sheet.deinit();
-            var style: XmlWriter = .init(allocator, &sheet.writer, .{ .namespace_aware = false });
-            defer style.deinit();
-            try style.elementStart("g");
-            try style.embed("");
-            sheet.clearRetainingCapacity();
-            try style.elementStart("style");
-            try style.text(text.written());
-            try style.elementEnd();
-            const bytes = try allocator.dupe(u8, sheet.written());
+        if (anchor != null or !css.empty()) {
+            // Stage trigger anchors and stylesheets sit before the root's close tag.
+            var tail_sink: std.Io.Writer.Allocating = .init(allocator);
+            defer tail_sink.deinit();
+            var tail_encoder: SmilEncoder = .init(allocator, &tail_sink.writer, &value);
+            defer tail_encoder.deinit();
+            try tail_encoder.xml.elementStart("g");
+            try tail_encoder.xml.embed("");
+            tail_sink.clearRetainingCapacity();
+            if (anchor) |prefix| try tail_encoder.writeStageAnchors(animation.stage_count, prefix);
+            if (!css.empty()) {
+                var text: std.Io.Writer.Allocating = .init(allocator);
+                defer text.deinit();
+                try css.stylesheet(&text.writer);
+                try tail_encoder.xml.elementStart("style");
+                try tail_encoder.xml.text(text.written());
+                try tail_encoder.xml.elementEnd();
+            }
+            const bytes = try allocator.dupe(u8, tail_sink.written());
             edits.append(allocator, .{ .opening = .{ .position = targets.root_close, .storage = bytes, .content_len = bytes.len } }) catch |err| {
                 allocator.free(bytes);
                 return err;
@@ -250,10 +289,10 @@ const t = std.testing;
 
 fn allocationFailures(allocator: std.mem.Allocator) !void {
     const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
-    const animation: a.Animation = .{ .duration_seconds = 1, .tracks = &.{
-        .{ .target = 7, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 9, .property = .{ .motion = .{ .path = &route } } },
+    const animation: a.Animation = .{ .stage_count = 2, .tracks = &.{
+        .{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
+        .{ .target = 7, .stage = 1, .duration_seconds = 0.8, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 9, .duration_seconds = 1, .property = .{ .motion = .{ .path = &route } } },
     } };
     const result = try encodeSmil(allocator, fixture, &animation);
     defer allocator.free(result);

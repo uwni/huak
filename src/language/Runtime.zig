@@ -25,6 +25,7 @@ const builtin_calls = @import("runtime/builtin_calls.zig");
 const fields = @import("runtime/fields.zig");
 const formatValue = formatting.formatValue;
 const Transform = @import("runtime/transforms.zig").Transform;
+const Clip = @import("AnimationState.zig").Clip;
 const Variable = solver.Variable;
 const Expr = solver.Expr;
 const Solved = solver.Solved;
@@ -128,6 +129,7 @@ texts: std.ArrayList(Text) = .empty,
 anchors: std.ArrayList(Anchor) = .empty,
 /// The values typ.metrics made, in points.
 font_metrics: std.ArrayList(typst.TextMetrics) = .empty,
+clips: std.ArrayList(Clip) = .empty,
 /// Individually allocated: an evaluated module refers to the modules it was
 /// made with, so their addresses stay fixed as the list grows.
 typst_modules: std.ArrayList(*TypstModule) = .empty,
@@ -196,6 +198,7 @@ pub fn deinit(self: *Runtime) void {
     }
     for (self.owned("expressions")) |value| gpa.free(value.expression.terms);
     for (self.owned("solutions")) |*value| value.solution.deinit();
+    for (self.owned("clips")) |*value| value.deinit(gpa);
     // A child forks with no cached anchors, so every cached dictionary
     // belongs to the runtime whose text entry holds it.
     for (self.texts.items) |*text| releaseText(gpa, text);

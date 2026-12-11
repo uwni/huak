@@ -32,9 +32,10 @@ pub fn objectHandle(object_: Scene.Object) Value {
 pub fn hasAnimation(self: *Runtime, object: Instance) bool {
     for (self.scene_values.items) |owner| {
         var tracks = owner.animation_state.iterator();
-        while (tracks.next()) |track| {
-            const index = std.math.cast(Scene.Index, track.target - 1) orelse continue;
-            if (owner.scene.contains(index, object.owner.scene.object(object.index)) or object.owner.scene.contains(object.index, owner.scene.object(index))) {
+        while (tracks.next()) |entry| {
+            if (entry.target_scene.contains(entry.target_index, object.owner.scene.object(object.index)) or
+                object.owner.scene.contains(object.index, entry.target_scene.object(entry.target_index)))
+            {
                 return true;
             }
         }

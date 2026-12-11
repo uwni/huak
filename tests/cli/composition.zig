@@ -87,11 +87,10 @@ pub fn run(ctx: *h.Harness) !void {
     const readonly = try ctx.script("composition/readonly", "import paint.picture;p:=picture(640, 480)\np.width=20pt\n");
     try h.contains((try ctx.command("check", readonly, &.{}, false)).stderr, "no writable field");
     const animated = try ctx.script("composition/animated",
-        \\import paint.*;import animation.{timeline, animate}
+        \\import paint.*;import animating.*
         \\source:=picture(100,80)
-        \\source.timeline(1)
         \\target:=object.append(source, object.fill(circle((25,25),5)))
-        \\animate(target,"opacity",[[0,0.3],[1,1]])
+        \\animating source do +animate target opacity [[0,0.3],[1,1]] over 1 end
         \\export result :=picture(100,80)
         \\default result
         \\append(result, copy(cut(source,circle((25,25),10))))
@@ -294,11 +293,10 @@ fn objectCutters(ctx: *h.Harness) !void {
     const object_type = try ctx.script("composition/outline-type", "import object.outlines;p:=outlines(42)\n");
     try h.contains((try ctx.command("run", object_type, &.{}, false)).stderr, "outlines requires a path, text, or object");
     const animated = try ctx.script("composition/animated-cutter",
-        \\import paint.*;import animation.{timeline, animate}
+        \\import paint.*;import animating.*
         \\cutter:=picture(100,80)
-        \\cutter.timeline(1)
         \\target:=object.append(cutter, object.fill(circle((25,25),5)))
-        \\animate(target,"opacity",[[0,0.3],[1,1]])
+        \\animating cutter do +animate target opacity [[0,0.3],[1,1]] over 1 end
         \\source:=picture(100,80)
         \\object.append(source, object.fill(rectangle((0,0),100,80)))
         \\export result :=picture(100,80)

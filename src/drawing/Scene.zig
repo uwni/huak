@@ -87,8 +87,6 @@ pub fn validateCanvas(size: g.Point) error{InvalidCanvas}!void {
 /// Export properties belong to each composite, independently of storage ownership.
 pub const Settings = struct {
     size: ?g.Point = null,
-    duration: ?f64 = null,
-    repeat: bool = true,
     svg_mesh: SvgMesh = .default,
 };
 

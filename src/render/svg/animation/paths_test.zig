@@ -11,12 +11,12 @@ test "paint and compatible d morph animate the instance path and establish stati
     const first = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } }, .close };
     const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close };
     const tracks = [_]a.Track{
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
-        .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1, .g = 1, .b = 1 } } } } },
-        .{ .target = 7, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 3 } } } },
-        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } },
+        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
+        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1, .g = 1, .b = 1 } } } } },
+        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 3 } } } },
+        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } },
     };
-    const result = try encodeSmil(t.allocator, fixture, &.{ .duration_seconds = 3, .tracks = &tracks, .repeat = false });
+    const result = try encodeSmil(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
     try t.expect(std.mem.find(u8, result, "fill='red'") == null);
     try t.expect(std.mem.find(u8, result, "fill=\"rgb(0,0,255)\" fill-opacity=\"0.4\"") != null);
@@ -32,10 +32,10 @@ test "paint and compatible d morph animate the instance path and establish stati
 
 test "constant tracks write base attributes without interpolation elements" {
     const tracks = [_]a.Track{
-        .{ .target = 7, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 20, .y = 30 } }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
+        .{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 20, .y = 30 } }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
+        .{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
     };
-    const result = try encodeSmil(t.allocator, fixture, &.{ .duration_seconds = 1, .tracks = &tracks });
+    const result = try encodeSmil(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
     try t.expect(std.mem.find(u8, result, "transform=\"translate(20 30)\"") != null);
     try t.expect(std.mem.find(u8, result, "fill=\"rgb(0,0,0)\"") != null);
@@ -46,7 +46,7 @@ test "path morph retains nonidentity base transforms and writes local d coordina
     const input = "<svg xmlns='http://www.w3.org/2000/svg'><g data-typst-label='libtypst-object-7' transform='matrix(2 0 0 3 11 13)'><path transform='translate(4 6)' d='M0 0L1 1'/></g></svg>";
     const first = [_]Path.Segment{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 4, .y = 5 } } };
     const last = [_]Path.Segment{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 6, .y = 7 } } };
-    const animation: a.Animation = .{ .duration_seconds = 1, .tracks = &.{.{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } }} };
     const result = try encodeSmil(t.allocator, input, &animation);
     defer t.allocator.free(result);
     try t.expect(std.mem.find(u8, result, "transform='matrix(2 0 0 3 11 13)'") != null);
@@ -55,9 +55,9 @@ test "path morph retains nonidentity base transforms and writes local d coordina
 }
 
 test "constant RGB and alpha components omit redundant animation while retaining first-key base paint" {
-    const animation: a.Animation = .{ .duration_seconds = 1, .tracks = &.{
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 1, .g = 0, .b = 0 } }, .{ .time = 1, .value = .{ .r = 0, .g = 0, .b = 1 } } } } },
-        .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .{ .a = 0.25 } }, .{ .time = 1, .value = .{ .a = 0.75 } } } } },
+    const animation: a.Animation = .{ .tracks = &.{
+        .{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 1, .g = 0, .b = 0 } }, .{ .time = 1, .value = .{ .r = 0, .g = 0, .b = 1 } } } } },
+        .{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .stroke = &.{ .{ .time = 0, .value = .{ .a = 0.25 } }, .{ .time = 1, .value = .{ .a = 0.75 } } } } },
     } };
     const result = try encodeSmil(t.allocator, fixture, &animation);
     defer t.allocator.free(result);
@@ -74,23 +74,23 @@ test "mixed glyph uses and one decoration path reject every paint and morph trac
     const first = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
     const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } };
     const tracks = [_]a.Track{
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 7, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 2 } } } },
-        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } },
+        .{ .target = 7, .duration_seconds = 1, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .duration_seconds = 1, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .duration_seconds = 1, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 2 } } } },
+        .{ .target = 7, .duration_seconds = 1, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } },
     };
     for (tracks) |track| {
-        try t.expectError(error.AmbiguousPathTarget, encodeSmil(t.allocator, input, &.{ .duration_seconds = 1, .tracks = &.{track} }));
+        try t.expectError(error.AmbiguousPathTarget, encodeSmil(t.allocator, input, &.{ .tracks = &.{track} }));
     }
 }
 
 test "parent paints reject nested object content while child paths and group transforms remain independent" {
     const input = "<svg xmlns='http://www.w3.org/2000/svg'><g data-typst-label='libtypst-object-8'><path d='M0 0L1 1'/><g data-typst-label='libtypst-object-7'><path d='M0 0L2 2'/></g></g></svg>";
-    var fill: a.Track = .{ .target = 8, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } };
-    try t.expectError(error.AmbiguousPathTarget, encodeSmil(t.allocator, input, &.{ .duration_seconds = 1, .tracks = &.{fill} }));
+    var fill: a.Track = .{ .target = 8, .duration_seconds = 1, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } };
+    try t.expectError(error.AmbiguousPathTarget, encodeSmil(t.allocator, input, &.{ .tracks = &.{fill} }));
     fill.target = 7;
-    const translate: a.Track = .{ .target = 8, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 5, .y = 6 } } } } };
-    const output = try encodeSmil(t.allocator, input, &.{ .duration_seconds = 1, .tracks = &.{ translate, fill } });
+    const translate: a.Track = .{ .target = 8, .duration_seconds = 1, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 5, .y = 6 } } } } };
+    const output = try encodeSmil(t.allocator, input, &.{ .tracks = &.{ translate, fill } });
     defer t.allocator.free(output);
     try t.expectEqual(@as(usize, 1), std.mem.count(u8, output, "attributeName=\"fill\""));
     try t.expect(std.mem.find(u8, output, "<path d='M0 0L1 1'/>") != null);
@@ -98,11 +98,11 @@ test "parent paints reject nested object content while child paths and group tra
 
 test "writer fragments preserve nonempty path content and untouched attributes" {
     const source = "<svg><g data-typst-label='libtypst-object-7'><path data-note='A&amp;B' d='M0 0L1 1' fill='red'><!--keep--><![CDATA[<>&]]></path></g></svg>";
-    const tracks = [_]a.Track{.{ .target = 7, .property = .{ .fill = &.{
+    const tracks = [_]a.Track{.{ .target = 7, .duration_seconds = 1, .property = .{ .fill = &.{
         .{ .time = 0, .value = .black },
         .{ .time = 1, .value = .black },
     } } }};
-    const output = try encodeSmil(t.allocator, source, &.{ .duration_seconds = 1, .tracks = &tracks });
+    const output = try encodeSmil(t.allocator, source, &.{ .tracks = &tracks });
     defer t.allocator.free(output);
     try t.expect(std.mem.find(u8, output, "data-note='A&amp;B' d='M0 0L1 1'") != null);
     try t.expect(std.mem.find(u8, output, "fill-opacity=\"1\"><!--keep--><![CDATA[<>&]]></path>") != null);
@@ -114,12 +114,12 @@ test "writer fragments preserve nonempty path content and untouched attributes" 
 
 test "interleaved target tracks preserve the original SVG byte order" {
     const tracks = [_]a.Track{
-        .{ .target = 7, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 2, .y = 3 } } } } },
-        .{ .target = 9, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 9, .property = .{ .scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 1 } }, .{ .time = 1, .value = .{ .x = 2, .y = 2 } } } } },
-        .{ .target = 7, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
-        .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .b = 1 } } } } },
+        .{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 2, .y = 3 } } } } },
+        .{ .target = 9, .duration_seconds = 2, .repeat = true, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 9, .duration_seconds = 2, .repeat = true, .property = .{ .scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 1 } }, .{ .time = 1, .value = .{ .x = 2, .y = 2 } } } } },
+        .{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
+        .{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .b = 1 } } } } },
     };
     const expected =
         "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'>" ++
@@ -148,7 +148,7 @@ test "interleaved target tracks preserve the original SVG byte order" {
         "</g>" ++
         "</g>" ++
         "</svg>";
-    const output = try encodeSmil(t.allocator, fixture, &.{ .duration_seconds = 2, .tracks = &tracks });
+    const output = try encodeSmil(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(output);
     try t.expectEqualStrings(expected, output);
 }
@@ -160,7 +160,7 @@ test "color constancy completion preserves every key and late validation" {
         .{ .time = 0.75, .value = .{ .g = 1, .a = 0.4 } },
         .{ .time = 1, .value = .{ .b = 1, .a = 0.8 } },
     };
-    const animation: a.Animation = .{ .duration_seconds = 1, .tracks = &.{.{ .target = 7, .property = .{ .fill = &keys } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .fill = &keys } }} };
     const result = try encodeSmil(t.allocator, fixture, &animation);
     defer t.allocator.free(result);
     try t.expect(std.mem.find(u8, result, "values=\"rgb(0,0,0);rgb(255,0,0);rgb(0,255,0);rgb(0,0,255)\"") != null);

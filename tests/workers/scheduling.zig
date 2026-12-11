@@ -204,12 +204,15 @@ test "object handles allow independent construction before continuous animation"
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     var program = try harness.compile(&library, harness.drawing ++
-        \\import paint.{rgb, pen, circle, draw, fill};import animation.{timeline, animate};export first := figure(1)
+        \\import paint.{rgb, pen, circle, draw, fill};import animating.*;export first := figure(1)
         \\export second := figure(2)
         \\id := object.append(first, object.fill(circle((20,20),6), rgb(0.8,0.1,0.2)))
-        \\first.timeline(2,false)
-        \\animate(id,"translate",[[0,(0,0)],[1,(40,0)]])
-        \\animate(id,"opacity",[[0,0.2],[1,1]])
+        \\animating first do
+        \\    together first do
+        \\        +animate id translate (40,0) over 2
+        \\        +animate id opacity [[0,0.2],[1,1]] over 2
+        \\    end
+        \\end
         \\object.append(second, object.draw((2,2)--(235,155), pen(rgb(0,0,0),2)))
         \\default first
     , true);

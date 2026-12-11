@@ -126,9 +126,8 @@ test "one picture container supports automatic extent nested export copies and i
         \\assert(copied.width==100pt and copied.height==80pt)
         \\assert(copied.children[0].kind=="picture" and copied.children[0]!=child)
         \\export child, fixed, copied
-        \\animation.timeline(page,3)
-        \\animation.timeline(child,2,false)
-        \\animation.animate(shape,"opacity",[[0,0],[1,1]])
+        \\animation.append(page, animation.animate(child,"translate",[[0,(0pt,0pt)],[1,(5pt,0pt)]],3,repeat:true))
+        \\animation.append(child, animation.animate(shape,"opacity",[[0,0],[1,1]],2))
     );
     defer program.deinit();
     var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});

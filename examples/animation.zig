@@ -39,7 +39,7 @@ pub fn main(init: std.process.Init) !void {
     var static_svg = try document.exportSvg(0);
     defer static_svg.deinit();
     const tracks = prepared.tracks();
-    const animation: a.Animation = .{ .duration_seconds = scene.duration, .tracks = &tracks };
+    const animation: a.Animation = .{ .tracks = &tracks };
     const output = try native_svg.encodeAnimatedSvg(init.gpa, static_svg.bytes(), &animation);
     defer init.gpa.free(output);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = output_path, .data = output });

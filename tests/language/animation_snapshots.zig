@@ -13,47 +13,59 @@ test "animation snapshots are static pictures of the playback state" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     const source =
-        \\import paint.{rgb, circle, rectangle, path, fill, filldraw, pen, label, picture, bounds};import animation.{timeline, animate, motion};import math.norm;import assertions.assert
+        \\import paint.{rgb, circle, rectangle, path, fill, filldraw, pen, label, picture, bounds};import animating.*;import math.norm;import assertions.assert
         \\// One second into a 4 s loop: phase 0.25.
-        \\pic:=picture(160pt,60pt); pic.timeline(4)
+        \\pic:=picture(160pt,60pt)
         \\faded:=object.append(pic, fill(circle((20pt,30pt),6pt),rgb(0.2,0.4,0.6)))
-        \\animate(faded,"opacity",[[0,0.2],[0.5,1],[1,0]])
         \\tinted:=object.append(pic, fill(rectangle((40pt,24pt),12pt,12pt),rgb(1,0,0)))
-        \\animate(tinted,"fill",[[0,rgb(1,0,0)],[1,rgb(0,0,1)]])
         \\held:=object.append(pic, fill(circle((80pt,30pt),6pt),rgb(0,0,0)))
-        \\animate(held,"opacity",[[0,1],[0.5,0],[1,1]],easing:"discrete")
         \\hidden:=object.append(pic, fill(circle((110pt,30pt),6pt),rgb(0,0,0)))
-        \\animate(hidden,"opacity",[[0,1],[0.2,0],[1,0]],easing:"discrete")
+        \\animating pic do
+        \\    together pic do
+        \\        +animate(faded,"opacity",[[0,0.2],[0.5,1],[1,0]],4,repeat:true)
+        \\        +animate(tinted,"fill",[[0,rgb(1,0,0)],[1,rgb(0,0,1)]],4,repeat:true)
+        \\        +animate(held,"opacity",[[0,1],[0.5,0],[1,1]],4,easing:"discrete",repeat:true)
+        \\        +animate(hidden,"opacity",[[0,1],[0.2,0],[1,0]],4,easing:"discrete",repeat:true)
+        \\    end
+        \\end
         \\still:=animation.snapshot(pic,1)
         \\expected:=picture(160pt,60pt)
         \\object.append(expected, fill(circle((20pt,30pt),6pt),rgb(0.2,0.4,0.6,0.6)))
         \\object.append(expected, fill(rectangle((40pt,24pt),12pt,12pt),rgb(0.75,0,0.25)))
         \\object.append(expected, fill(circle((80pt,30pt),6pt),rgb(0,0,0)))
         \\// A symmetric easing curve passes its midpoint at half time.
-        \\curved:=picture(40pt,40pt); curved.timeline(2)
+        \\curved:=picture(40pt,40pt)
         \\dot:=object.append(curved, fill(circle((20pt,20pt),6pt),rgb(0,0,0)))
-        \\animate(dot,"opacity",[[0,0],[1,1]],easing:[0.42,0,0.58,1])
+        \\animating curved do
+        \\    +animate(dot,"opacity",[[0,0],[1,1]],2,easing:[0.42,0,0.58,1],repeat:true)
+        \\end
         \\curved_still:=animation.snapshot(curved,1)
         \\curved_expected:=picture(40pt,40pt)
         \\object.append(curved_expected, fill(circle((20pt,20pt),6pt),rgb(0,0,0,0.5)))
         \\// A quarter cycle ahead, one second into four: halfway.
-        \\phased:=picture(40pt,40pt); phased.timeline(4)
+        \\phased:=picture(40pt,40pt)
         \\lit:=object.append(phased, fill(circle((20pt,20pt),6pt),rgb(0,0,0)))
-        \\animate(lit,"opacity",[[0,0],[1,1]],phase:0.25)
+        \\animating phased do
+        \\    +animate(lit,"opacity",[[0,0],[1,1]],4,phase:0.25,repeat:true)
+        \\end
         \\phased_still:=animation.snapshot(phased,1)
         \\phased_expected:=picture(40pt,40pt)
         \\object.append(phased_expected, fill(circle((20pt,20pt),6pt),rgb(0,0,0,0.5)))
         \\// Group opacity, as SVG plays it: a picture takes it on; a path with
         \\// two paints and a label each become a picture of their own.
-        \\layered:=picture(40pt,40pt); layered.timeline(1)
+        \\layered:=picture(40pt,40pt)
         \\group:=object.append(layered, picture())
         \\object.append(group, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))
-        \\animate(group,"opacity",[[0,0.5],[1,0.5]])
         \\ring:=object.append(layered, filldraw(circle((20pt,20pt),3pt),rgb(0,0,0),pen(rgb(1,0,0),1pt)))
-        \\animate(ring,"opacity",[[0,0.5],[1,1]])
         \\hi:=typ[Hi]
         \\words:=object.append(layered, label(hi,(5pt,30pt)))
-        \\animate(words,"opacity",[[0,0.25],[1,0.25]])
+        \\animating layered do
+        \\    together layered do
+        \\        +animate(group,"opacity",[[0,0.5],[1,0.5]],1,repeat:true)
+        \\        +animate(ring,"opacity",[[0,0.5],[1,1]],1,repeat:true)
+        \\        +animate(words,"opacity",[[0,0.25],[1,0.25]],1,repeat:true)
+        \\    end
+        \\end
         \\layered_still:=animation.snapshot(layered,0)
         \\layered_expected:=picture(40pt,40pt)
         \\expected_group:=object.append(layered_expected, picture())
@@ -65,27 +77,37 @@ test "animation snapshots are static pictures of the playback state" {
         \\expected_words:=object.append(layered_expected, picture())
         \\object.append(expected_words, label(hi,(5pt,30pt)))
         \\object.opacity(expected_words,0.25)
-        \\mixed:=picture(40pt,40pt); mixed.timeline(2)
+        \\mixed:=picture(40pt,40pt)
         \\kept:=object.append(mixed, fill(circle((20pt,20pt),6pt),rgb(0,0,0)))
-        \\animate(kept,"opacity",[[0,0],[1,1]],smil:true)
+        \\animating mixed do
+        \\    +animate(kept,"opacity",[[0,0],[1,1]],2,repeat:true,smil:true)
+        \\end
         \\// Wrappers nest in declaration order: translate outside scale.
-        \\moving:=picture(200pt,200pt); moving.timeline(2,false)
+        \\moving:=picture(200pt,200pt)
         \\square:=object.append(moving, fill(rectangle((0pt,0pt),10pt,10pt),rgb(0,0,0)))
-        \\animate(square,"translate",[[0,(0pt,0pt)],[1,(100pt,0pt)]])
-        \\animate(square,"scale",[[0,(1,1)],[1,(3,3)]])
+        \\animating moving do
+        \\    together moving do
+        \\        +animate square translate (100pt,0pt) over 2
+        \\        +animate square scale (3,3) over 2
+        \\    end
+        \\end
         \\half:=bounds(animation.snapshot(moving,1))
         \\assert(half[0]==(50pt,0pt) and half[1]==(70pt,20pt))
         \\// A single run holds its last keys after the end.
         \\frozen:=bounds(animation.snapshot(moving,9))
         \\assert(frozen[0]==(100pt,0pt) and frozen[1]==(130pt,30pt))
-        \\turning:=picture(200pt,200pt); turning.timeline(2)
+        \\turning:=picture(200pt,200pt)
         \\bar:=object.append(turning, fill(rectangle((10pt,0pt),10pt,10pt),rgb(0,0,0)))
-        \\animate(bar,"rotate",[[0,0deg],[1,180deg]])
+        \\animating turning do
+        \\    +animate(bar,"rotate",[[0,0deg],[1,180deg]],2,repeat:true)
+        \\end
         \\turned:=bounds(animation.snapshot(turning,1))
         \\assert(norm(turned[0]-(-10pt,10pt))<0.000001pt and norm(turned[1]-(0pt,20pt))<0.000001pt)
-        \\travel:=picture(200pt,200pt); travel.timeline(4)
+        \\travel:=picture(200pt,200pt)
         \\ball:=object.append(travel, fill(circle((0pt,0pt),2pt),rgb(0,0,0)))
-        \\motion(ball,path((0pt,0pt),(0pt,80pt)),[[0,0],[1,1]],rotate:"none")
+        \\animating travel do
+        \\    +motion(ball,path((0pt,0pt),(0pt,80pt)),4,rotate:"none",repeat:true)
+        \\end
         \\placed:=bounds(animation.snapshot(travel,1))
         \\assert(norm(placed[0]-(-2pt,18pt))<0.000001pt and norm(placed[1]-(2pt,22pt))<0.000001pt)
     ;
@@ -131,13 +153,12 @@ test "animation snapshots are static pictures of the playback state" {
         try t.expect(std.mem.find(u8, mixed.bytes(), "<style>") == null);
     }
     const failures = [_]struct { source: []const u8, message: []const u8 }{
-        .{ .source = "pic:=picture(40pt,40pt); pic.timeline(1)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"stroke\",[[0,rgb(0,0,0)],[1,rgb(1,0,0)]])\nstill:=animation.snapshot(pic,0.5)", .message = "already has a stroke" },
-        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]])\nstill:=animation.snapshot(pic,0)", .message = "MissingTimeline" },
-        .{ .source = "pic:=picture(40pt,40pt); pic.timeline(1)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]])\nstill:=animation.snapshot(pic,-1)", .message = "InvalidTiming" },
-        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimate(dot,\"opacity\",[[0,0],[1,1]],easing:[0.2,0,1.5,1])", .message = "InvalidEasing" },
+        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimating pic do +animate(dot,\"stroke\",[[0,rgb(0,0,0)],[1,rgb(1,0,0)]],1) end\nstill:=animation.snapshot(pic,0.5)", .message = "already has a stroke" },
+        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nanimating pic do +animate(dot,\"opacity\",[[0,0],[1,1]],1) end\nstill:=animation.snapshot(pic,-1)", .message = "InvalidTiming" },
+        .{ .source = "pic:=picture(40pt,40pt)\ndot:=object.append(pic, fill(circle((9pt,9pt),3pt),rgb(0,0,0)))\nc:=animate(dot,\"opacity\",[[0,0],[1,1]],1,easing:[0.2,0,1.5,1])", .message = "InvalidEasing" },
     };
     for (failures) |failure| {
-        const input = try std.mem.concat(t.allocator, u8, &.{ "import paint.{rgb, circle, fill, picture};import animation.{timeline, animate}\n", failure.source });
+        const input = try std.mem.concat(t.allocator, u8, &.{ "import paint.{rgb, circle, fill, picture};import animating.*\n", failure.source });
         defer t.allocator.free(input);
         var program = try compileModulesOptimized(&library, input, &.{}, false);
         defer program.deinit();

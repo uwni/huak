@@ -22,7 +22,6 @@ test "pictures keep dimensions children and stable aliases independent" {
     const host_value = runtime.host();
     try std.testing.expectEqual(@as(f64, 640), try lengthPoints(try host_value.field(a, first, "width")));
     try std.testing.expectEqual(@as(f64, 480), try lengthPoints(try host_value.field(a, first, "height")));
-    _ = try builtin_calls.invoke(&runtime, a, .timeline, &.{ first, .{ .number = 2 } });
     try std.testing.expect(!(try host_value.field(a, first, "animated")).boolean);
     try std.testing.expectError(error.UnknownField, host_value.field(a, first, "baseline"));
     try std.testing.expectError(error.UnknownField, host_value.field(a, first, "root"));
@@ -45,7 +44,7 @@ test "pictures keep dimensions children and stable aliases independent" {
     const alias = first;
     const second_object = try builtin_calls.invoke(&runtime, a, .append, &.{ alias, try builtin_calls.invoke(&runtime, a, .draw, &.{curve}) });
     try std.testing.expect(!std.meta.eql(first_object.object, second_object.object));
-    try std.testing.expectEqual(@as(usize, 0), first_target.animation_state.targets.items.len);
+    try std.testing.expectEqual(@as(usize, 0), first_target.animation_state.target_ids.count());
     try std.testing.expectEqual(@as(usize, 3), try testChildCount(first) + 1);
     try std.testing.expectEqual(@as(usize, 0), try testChildCount(second));
     // Growing the owner table cannot move a target that is already borrowed.
@@ -53,13 +52,17 @@ test "pictures keep dimensions children and stable aliases independent" {
     try std.testing.expectEqual(first_target, testOwner(first));
     _ = try builtin_calls.invoke(&runtime, a, .append, &.{ first, try builtin_calls.invoke(&runtime, a, .draw, &.{curve}) });
     const keys = types.listView(&.{ types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }), types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }) });
-    _ = try builtin_calls.invoke(&runtime, a, .animate, &.{ first_object, .{ .string = "opacity" }, keys });
-    _ = try builtin_calls.invoke(&runtime, a, .animate, &.{ second_object, .{ .string = "opacity" }, keys });
-    const state = &(try object_handles.objectValue(&runtime, first_object, false)).owner.animation_state;
+    const c1 = try builtin_calls.invoke(&runtime, a, .animate, &.{ first_object, .{ .string = "opacity" }, keys, .{ .int = 2 } });
+    const c2 = try builtin_calls.invoke(&runtime, a, .animate, &.{ second_object, .{ .string = "opacity" }, keys, .{ .int = 2 } });
+    _ = try builtin_calls.invoke(&runtime, a, .animation_begin_parallel, &.{first});
+    _ = try builtin_calls.invoke(&runtime, a, .animation_append, &.{ first, c1 });
+    _ = try builtin_calls.invoke(&runtime, a, .animation_append, &.{ first, c2 });
+    const state = &first_target.animation_state;
     var tracks = state.iterator();
-    try std.testing.expectEqual(@as(u64, first_object.object.index + 1), tracks.next().?.target);
-    try std.testing.expectEqual(@as(u64, second_object.object.index + 1), tracks.next().?.target);
-    try std.testing.expectError(error.ConflictingTracks, builtin_calls.invoke(&runtime, a, .animate, &.{ first_object, .{ .string = "opacity" }, keys }));
+    try std.testing.expectEqual(first_object.object.index, tracks.next().?.target_index);
+    try std.testing.expectEqual(second_object.object.index, tracks.next().?.target_index);
+    try std.testing.expectError(error.ConflictingTracks, builtin_calls.invoke(&runtime, a, .animation_append, &.{ first, c1 }));
+    _ = try builtin_calls.invoke(&runtime, a, .animation_end_parallel, &.{first});
     const invalid: Value = .{ .object = .{ .owner = first_target, .index = 999 } };
     // Target validation precedes malformed property/path and key diagnostics.
     try std.testing.expectError(error.InvalidObject, builtin_calls.invoke(&runtime, a, .animate, &.{ invalid, .{ .int = 0 }, .{ .int = 0 } }));
@@ -85,9 +88,8 @@ test "object placement preserves handles geometry and animation across canvases"
     const instance = try object_handles.objectValue(&runtime, item, false);
     const geometry = instance.owner.scene.storage.segments.items.ptr;
     const keys = types.listView(&.{ types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }), types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }) });
-    _ = try builtin_calls.invoke(&runtime, a, .animate, &.{ item, .{ .string = "opacity" }, keys });
-    _ = try builtin_calls.invoke(&runtime, a, .timeline, &.{ first, .{ .int = 2 } });
-    _ = try builtin_calls.invoke(&runtime, a, .timeline, &.{ second, .{ .int = 3 } });
+    const clip = try builtin_calls.invoke(&runtime, a, .animate, &.{ item, .{ .string = "opacity" }, keys, .{ .int = 3 } });
+    _ = try builtin_calls.invoke(&runtime, a, .animation_append, &.{ second, clip });
     try std.testing.expectEqualDeep(item, try builtin_calls.invoke(&runtime, a, .append, &.{ first, item }));
     try std.testing.expectEqualDeep(item, try builtin_calls.invoke(&runtime, a, .append, &.{ first, item }));
     try std.testing.expectEqual(@as(usize, 1), try testChildCount(first));
@@ -100,7 +102,7 @@ test "object placement preserves handles geometry and animation across canvases"
     defer moved.deinit();
     try std.testing.expectEqual(@as(usize, 0), old.tracks.items.len);
     try std.testing.expectEqual(@as(usize, 1), moved.tracks.items.len);
-    try std.testing.expectEqual(@as(f64, 3), (try moved.animation()).?.duration_seconds);
+    try std.testing.expectEqual(@as(f64, 3), (try moved.animation()).?.tracks[0].duration_seconds);
 }
 
 fn testChildCount(value: Value) !usize {

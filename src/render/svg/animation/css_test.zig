@@ -1,4 +1,4 @@
-//! Tests of the CSS encoding: shared keyframes, phases as delays, reduced motion, paint and motion classes beside SMIL tracks.
+//! Tests of the CSS encoding: shared keyframes, phases as delays, reduced motion, sequential stage-0 animations, paint and motion classes beside SMIL tracks.
 const std = @import("std");
 const a = @import("../../../animation/root.zig");
 const Path = @import("../../../drawing/path/Path.zig");
@@ -19,10 +19,10 @@ fn contains(svg: []const u8, comptime format: []const u8, args: anytype) !bool {
 test "CSS shares keyframes, writes phases as delays and keeps start states for reduced motion" {
     const pulse = [_]a.ScalarKey{ .{ .time = 0, .value = 0.2 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0.2 } };
     const tracks = [_]a.Track{
-        .{ .target = 7, .property = .{ .opacity = &pulse } },
-        .{ .target = 9, .property = .{ .opacity = &pulse }, .phase = 0.25 },
+        .{ .target = 7, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &pulse } },
+        .{ .target = 9, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &pulse }, .phase = 0.25 },
     };
-    const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .duration_seconds = 4, .tracks = &tracks });
+    const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
     // One keyframes and one class serve both; the second differs by its delay.
     const body = "0%{opacity:0.2}50%{opacity:1}100%{opacity:0.2}";
@@ -43,11 +43,11 @@ test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
     const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close };
     const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
     const tracks = [_]a.Track{
-        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
-        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } }, .smil = true },
-        .{ .target = 9, .property = .{ .motion = .{ .path = &route, .rotate = .auto } } },
+        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
+        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } }, .smil = true },
+        .{ .target = 9, .duration_seconds = 3, .repeat = false, .property = .{ .motion = .{ .path = &route, .rotate = .auto } } },
     };
-    const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .duration_seconds = 3, .repeat = false, .tracks = &tracks });
+    const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
     const fill_body = "0%{fill:rgb(0,0,255);fill-opacity:0.4}100%{fill:rgb(255,0,0);fill-opacity:1}";
     const fill_keyframes: CssEncoder.Name = .of(.keyframes, fill_body);
@@ -71,12 +71,25 @@ test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
     // inline, the distance keeps it there when a page removes the animation.
     var phased = tracks;
     phased[2].phase = 0.5;
-    const ahead = try encodeAnimatedSvg(t.allocator, fixture, &.{ .duration_seconds = 3, .repeat = false, .tracks = &phased });
+    const ahead = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &phased });
     defer t.allocator.free(ahead);
     try t.expect(try contains(ahead, "<g transform=\"translate(60 30) rotate(0)\" class=\"{f}\" style=\"animation-delay:-1.5s;offset-distance:50%\">", .{motion_class}));
     const styled = "<svg xmlns='http://www.w3.org/2000/svg'><g data-typst-label='libtypst-object-7'><path class='x' fill='red' d='M0 0L1 1'/></g></svg>";
     const fill: a.Track = tracks[0];
-    try t.expectError(error.StyledPathTarget, encodeAnimatedSvg(t.allocator, styled, &.{ .duration_seconds = 1, .tracks = &.{fill} }));
-    const kept = try encodeSmil(t.allocator, styled, &.{ .duration_seconds = 1, .tracks = &.{fill} });
+    try t.expectError(error.StyledPathTarget, encodeAnimatedSvg(t.allocator, styled, &.{ .tracks = &.{fill} }));
+    const kept = try encodeSmil(t.allocator, styled, &.{ .tracks = &.{fill} });
     t.allocator.free(kept);
+}
+
+test "CSS encodes sequential stage-0 tracks on one property with forwards continuation" {
+    const tracks = [_]a.Track{
+        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
+        .{ .target = 7, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 50, .y = 30 } } } } },
+    };
+    const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
+    defer t.allocator.free(result);
+    try t.expect(std.mem.find(u8, result, "0.5s linear both,huak-k") != null);
+    try t.expect(std.mem.find(u8, result, "0.5s linear forwards") != null);
+    try t.expect(std.mem.find(u8, result, "style=\"animation-delay:0s,0.5s\"") != null);
+    try t.expect(std.mem.find(u8, result, "<animate") == null);
 }

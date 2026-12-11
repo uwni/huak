@@ -9,16 +9,48 @@ const g = @import("../drawing/geometry.zig");
 const DisplayList = @import("../drawing/DisplayList.zig");
 const Path = @import("../drawing/path/Path.zig");
 
-/// Normalized time of a track `seconds` into its timeline. A loop restarts
-/// at every whole duration, shifted by the track's phase. A single run shows
-/// its first keys until a late start and holds its last keys after it ends.
-pub fn time(scene: animation.Animation, track: *const animation.Track, seconds: f64) error{InvalidTiming}!f64 {
-    scene.validateTiming() catch return error.InvalidTiming;
+/// Normalized time of a track `seconds` into its stage. A loop restarts at
+/// every whole duration, shifted by the track's phase. A single run shows its
+/// first keys until its start and holds its last keys after it ends. Zero
+/// duration switches to its final key at `delay_seconds`.
+pub fn time(track: *const animation.Track, seconds: f64) error{InvalidTiming}!f64 {
+    track.validateTiming() catch return error.InvalidTiming;
     if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
-    const cycles = (seconds - track.startSeconds(&scene)) / scene.duration_seconds;
+    if (track.duration_seconds == 0) return if (seconds < track.delay_seconds) 0 else 1;
+    const cycles = (seconds - track.startSeconds()) / track.duration_seconds;
     if (!std.math.isFinite(cycles)) return error.InvalidTiming;
-    if (!scene.repeat) return std.math.clamp(cycles, 0, 1);
+    if (!track.repeat) return std.math.clamp(cycles, 0, 1);
     return cycles - @floor(cycles);
+}
+
+pub const Active = struct {
+    track: *const animation.Track,
+    at: f64,
+};
+
+/// Select the track that determines one `(target, property)` channel's value at
+/// `seconds` into stage 0 (without external triggers). When every track waits
+/// for a later stage, returns the earliest track at its initial key (0).
+pub fn activeTrack(tracks: []const *const animation.Track, seconds: f64) error{InvalidTiming}!?Active {
+    if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
+    if (tracks.len == 0) return null;
+    var active_stage0: ?*const animation.Track = null;
+    var earliest_stage0: ?*const animation.Track = null;
+    var earliest_future: ?*const animation.Track = null;
+    for (tracks) |track| {
+        if (track.stage == 0) {
+            if (track.delay_seconds <= seconds) {
+                if (active_stage0 == null or track.delay_seconds >= active_stage0.?.delay_seconds) active_stage0 = track;
+            }
+            if (earliest_stage0 == null or track.delay_seconds < earliest_stage0.?.delay_seconds) earliest_stage0 = track;
+        } else {
+            if (earliest_future == null or track.stage < earliest_future.?.stage or (track.stage == earliest_future.?.stage and track.delay_seconds < earliest_future.?.delay_seconds))
+                earliest_future = track;
+        }
+    }
+    if (active_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
+    if (earliest_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
+    return .{ .track = earliest_future.?, .at = 0 };
 }
 
 /// The key interval containing `at` and the eased progress through it.
@@ -127,25 +159,45 @@ const t = std.testing;
 
 test "time loops at whole durations, follows phases and freezes a single run" {
     const keys = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
-    var track: animation.Track = .{ .target = 1, .property = .{ .opacity = &keys } };
-    const loop: animation.Animation = .{ .duration_seconds = 4, .tracks = &.{} };
-    try t.expectEqual(@as(f64, 0.25), try time(loop, &track, 1));
-    try t.expectEqual(@as(f64, 0), try time(loop, &track, 8));
-    try t.expectEqual(@as(f64, 0.5), try time(loop, &track, 10));
-    const once: animation.Animation = .{ .duration_seconds = 4, .repeat = false, .tracks = &.{} };
-    try t.expectEqual(@as(f64, 0.5), try time(once, &track, 2));
-    try t.expectEqual(@as(f64, 1), try time(once, &track, 9));
+    var loop: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &keys } };
+    try t.expectEqual(@as(f64, 0.25), try time(&loop, 1));
+    try t.expectEqual(@as(f64, 0), try time(&loop, 8));
+    try t.expectEqual(@as(f64, 0.5), try time(&loop, 10));
+    var once: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = false, .property = .{ .opacity = &keys } };
+    try t.expectEqual(@as(f64, 0.5), try time(&once, 2));
+    try t.expectEqual(@as(f64, 1), try time(&once, 9));
     // A loop runs ahead cyclically; a negative phase delays a single run.
-    track.phase = 0.5;
-    try t.expectEqual(@as(f64, 0.75), try time(loop, &track, 1));
-    try t.expectEqual(@as(f64, 0.75), try time(once, &track, 1));
-    track.phase = -0.25;
-    try t.expectEqual(@as(f64, 0.75), try time(loop, &track, 0));
-    try t.expectEqual(@as(f64, 0), try time(once, &track, 0.5));
-    try t.expectEqual(@as(f64, 0.25), try time(once, &track, 2));
-    try t.expectError(error.InvalidTiming, time(loop, &track, -1));
-    try t.expectError(error.InvalidTiming, time(loop, &track, std.math.inf(f64)));
-    try t.expectError(error.InvalidTiming, time(.{ .duration_seconds = 0, .tracks = &.{} }, &track, 1));
+    loop.phase = 0.5;
+    once.phase = 0.5;
+    try t.expectEqual(@as(f64, 0.75), try time(&loop, 1));
+    try t.expectEqual(@as(f64, 0.75), try time(&once, 1));
+    loop.phase = -0.25;
+    once.phase = -0.25;
+    try t.expectEqual(@as(f64, 0.75), try time(&loop, 0));
+    try t.expectEqual(@as(f64, 0), try time(&once, 0.5));
+    try t.expectEqual(@as(f64, 0.25), try time(&once, 2));
+    // Delays shift stage-local timing; zero duration flips at its delay.
+    var delayed: animation.Track = .{ .target = 1, .delay_seconds = 1, .duration_seconds = 2, .property = .{ .opacity = &keys } };
+    try t.expectEqual(@as(f64, 0), try time(&delayed, 0.5));
+    try t.expectEqual(@as(f64, 0.5), try time(&delayed, 2));
+    try t.expectEqual(@as(f64, 1), try time(&delayed, 4));
+    delayed.duration_seconds = 0;
+    try t.expectEqual(@as(f64, 0), try time(&delayed, 0.5));
+    try t.expectEqual(@as(f64, 1), try time(&delayed, 1));
+    try t.expectError(error.InvalidTiming, time(&loop, -1));
+    try t.expectError(error.InvalidTiming, time(&loop, std.math.inf(f64)));
+    var bad: animation.Track = .{ .target = 1, .duration_seconds = -1, .property = .{ .opacity = &keys } };
+    try t.expectError(error.InvalidTiming, time(&bad, 1));
+    // Channel selection follows sequential stage-0 tracks and holds stage>=1 pre-trigger.
+    const first: animation.Track = .{ .target = 1, .delay_seconds = 0, .duration_seconds = 1, .property = .{ .opacity = &keys } };
+    const second: animation.Track = .{ .target = 1, .delay_seconds = 1, .duration_seconds = 2, .property = .{ .opacity = &keys } };
+    const staged: animation.Track = .{ .target = 1, .stage = 1, .duration_seconds = 1, .property = .{ .opacity = &keys } };
+    const seq = [_]*const animation.Track{ &first, &second, &staged };
+    try t.expectEqual(@as(f64, 0.5), (try activeTrack(&seq, 0.5)).?.at);
+    try t.expectEqual(&second, (try activeTrack(&seq, 2)).?.track);
+    try t.expectEqual(@as(f64, 0.5), (try activeTrack(&seq, 2)).?.at);
+    const future = [_]*const animation.Track{&staged};
+    try t.expectEqual(@as(f64, 0), (try activeTrack(&future, 5)).?.at);
 }
 
 test "linear discrete and spline keys follow SMIL interpolation" {

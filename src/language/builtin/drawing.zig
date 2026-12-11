@@ -59,8 +59,13 @@ pub const text = .{
 };
 
 pub const animation = .{
-    .timeline = .{ .args = .{ .target = .picture, .duration = .number, .repeat = .boolean }, .minimum = 2, .result = .unit },
-    .animate = .{ .args = .{ .object = .object, .property = .string, .keys = .list }, .named = .{ .easing = .any, .phase = .number, .smil = .boolean }, .minimum = 3, .result = .unit },
-    .motion = .{ .args = .{ .object = .object, .curve = .path, .keys = .list }, .named = .{ .rotate = .string, .phase = .number, .smil = .boolean }, .minimum = 3, .result = .unit },
+    .animate = .{ .args = .{ .object = .object, .property = .string, .value = .any, .duration = .number }, .named = .{ .easing = .any, .center = .vec2, .phase = .number, .repeat = .boolean, .smil = .boolean }, .minimum = 3, .result = .clip },
+    .animate_prop = .{ .args = .{ .property = .string, .object = .object, .value = .any, .duration = .number }, .named = .{ .easing = .any, .center = .vec2, .phase = .number, .repeat = .boolean, .smil = .boolean }, .minimum = 3, .result = .clip },
+    .motion = .{ .args = .{ .object = .object, .curve = .path, .duration = .number }, .named = .{ .keys = .list, .rotate = .string, .easing = .any, .phase = .number, .repeat = .boolean, .smil = .boolean }, .minimum = 3, .result = .clip },
+    .eased = .{ .args = .{ .clip = .clip, .easing = .any }, .minimum = 2, .result = .clip },
+    .animation_append = .{ .name = "append", .args = .{ .target = .picture, .clip = .clip }, .minimum = 2, .result = .unit },
+    .animation_trigger = .{ .name = "trigger", .args = .{ .target = .picture }, .minimum = 1, .result = .unit },
+    .animation_begin_parallel = .{ .name = "begin_parallel", .args = .{ .target = .picture }, .minimum = 1, .result = .unit },
+    .animation_end_parallel = .{ .name = "end_parallel", .args = .{ .target = .picture }, .minimum = 1, .result = .unit },
     .animation_snapshot = .{ .name = "snapshot", .args = .{ .target = .picture, .time = .number }, .minimum = 2, .result = .picture },
 };

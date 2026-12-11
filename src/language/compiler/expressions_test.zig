@@ -85,7 +85,7 @@ test "drawing instances have a dedicated type and no last-object query" {
         "picture.object_id(picture(640, 480))",
         "import picture.object_id",
         "animation.animate(picture(640, 480),1,\"opacity\",[[0,0],[1,1]])",
-        "animation.motion(picture(640, 480),1,path((0,0),(10,0)),[[0,0],[1,1]])",
+        "animation.motion(picture(640, 480),1,path((0,0),(10,0)),1)",
         "p:=picture(640, 480); n:int:=object.append(p, object.draw(path((0,0),(10,0))))",
         "p:=picture(640, 480); o:=object.append(p, object.draw(path((0,0),(10,0)))); n:=o+1",
     };

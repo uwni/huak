@@ -48,7 +48,7 @@ pub fn main(init: std.process.Init) !void {
     defer static_svg.deinit();
     const exported_at = std.Io.Clock.awake.now(init.io);
     const tracks = prepared.tracks();
-    const animation: a.Animation = .{ .duration_seconds = scene.duration, .tracks = &tracks };
+    const animation: a.Animation = .{ .tracks = &tracks };
     const output = try native_svg.encodeAnimatedSvg(init.gpa, static_svg.bytes(), &animation);
     defer init.gpa.free(output);
     const animated_at = std.Io.Clock.awake.now(init.io);
@@ -62,16 +62,16 @@ pub fn main(init: std.process.Init) !void {
             "peak_rss_bytes={d}\n",
         .{ builtin.zig_version_string, @tagName(builtin.os.tag), @tagName(builtin.cpu.arch), @tagName(builtin.mode), library.version >> 16, library.version & 0xffff, scene.duration, tracks.len, prepared.samples.keys.len, prepared.samples.evaluations, prepared.samples.max_accepted_error, static_svg.bytes().len, output.len, output_path, milliseconds(started, initialized), milliseconds(initialized, measured_at), milliseconds(measured_at, geometry_at), milliseconds(geometry_at, exported_at), milliseconds(exported_at, animated_at), peakRssBytes() },
     );
-    try benchmarks(init, &prepared, &animation, static_svg.bytes());
+    try benchmarks(init, &prepared, static_svg.bytes());
 }
 
-fn benchmarks(init: std.process.Init, prepared: *const scene.Prepared, animation: *const a.Animation, static_svg: []const u8) !void {
+fn benchmarks(init: std.process.Init, prepared: *const scene.Prepared, static_svg: []const u8) !void {
     // CSS is the default; marking every track smil measures SMIL alongside.
     for ([_]bool{ false, true }) |smil| {
         const encoding = if (smil) "smil" else "css";
         var tracks = prepared.tracks();
         for (&tracks) |*track| track.smil = smil;
-        const marked: a.Animation = .{ .duration_seconds = animation.duration_seconds, .tracks = &tracks };
+        const marked: a.Animation = .{ .tracks = &tracks };
         const trials: usize = 100;
         const started = std.Io.Clock.awake.now(init.io);
         var consumed: usize = 0;
@@ -84,7 +84,7 @@ fn benchmarks(init: std.process.Init, prepared: *const scene.Prepared, animation
         // A changed animation parameter reuses the same static SVG and text.
         var changed_tracks = tracks;
         changed_tracks[4].property.scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 1 } }, .{ .time = 1, .value = .{ .x = 2, .y = 2 } } };
-        const changed = try native_svg.encodeAnimatedSvg(init.gpa, static_svg, &.{ .duration_seconds = scene.duration, .tracks = &changed_tracks });
+        const changed = try native_svg.encodeAnimatedSvg(init.gpa, static_svg, &.{ .tracks = &changed_tracks });
         init.gpa.free(changed);
         const incremental = std.Io.Clock.awake.now(init.io);
         std.debug.print("{s}_animated_svg_bytes={d}\n{s}_hot_encode_count={d}\n{s}_hot_encode_total_ms={d:.3}\n{s}_hot_encode_average_ms={d:.3}\n{s}_incremental_track_encode_ms={d:.3}\n", .{ encoding, consumed / trials, encoding, trials, encoding, milliseconds(started, packaged), encoding, milliseconds(started, packaged) / trials, encoding, milliseconds(packaged, incremental) });

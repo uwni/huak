@@ -73,9 +73,12 @@ test "task picture adoption moves geometry and supports continued drawing" {
         types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }),
         types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }),
     });
-    _ = try invoke(&parent, .animate, &.{ object, .{ .string = "opacity" }, keys });
-    var tracks = object_owner.animation_state.iterator();
-    try std.testing.expectEqual(@as(u64, object.object.index + 1), tracks.next().?.target);
+    const clip = try invoke(&parent, .animate, &.{ object, .{ .string = "opacity" }, keys, .{ .int = 1 } });
+    _ = try invoke(&parent, .animation_append, &.{ earlier, clip });
+    var tracks = testing.testOwner(earlier).animation_state.iterator();
+    const entry = tracks.next().?;
+    try std.testing.expectEqual(&object_owner.scene, entry.target_scene);
+    try std.testing.expectEqual(object.object.index, entry.target_index);
     var selected = try testing.testOwner(earlier).view(a, earlier.object.index);
     defer selected.deinit();
     try std.testing.expectEqual(@as(usize, 7), selected.snapshot.picture.commands.items.len);
@@ -182,7 +185,8 @@ test "task adoption rejects animation tracks without moving owners" {
         types.listView(&.{ .{ .int = 0 }, .{ .number = 0.25 } }),
         types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }),
     });
-    _ = try invoke(&child, .animate, &.{ token, .{ .string = "opacity" }, keys });
+    const clip = try invoke(&child, .animate, &.{ token, .{ .string = "opacity" }, keys, .{ .int = 1 } });
+    _ = try invoke(&child, .animation_append, &.{ picture, clip });
     try std.testing.expectError(error.TaskAnimationNotSupported, parent.adoptTask(&child, picture));
     try std.testing.expectEqual(marker, parent.checkpointTasks());
     try std.testing.expect(child.task_borrow.?.adopted == null);

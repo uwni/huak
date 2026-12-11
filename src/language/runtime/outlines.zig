@@ -175,12 +175,12 @@ test "raw vector paths borrow source paints without copying their storage and re
     try std.testing.expectEqual(@as(usize, 2), original.scene.nodes.items.len);
     try std.testing.expectEqual(@as(usize, 1), runtime.scene_values.items.len);
     try std.testing.expect(runtime.engine == null);
-    _ = try builtin_calls.invoke(&runtime, counted, .timeline, &.{ target, .{ .number = 2 } });
     const id: Value = .{ .object = .{ .owner = original, .index = drawn } };
-    _ = try builtin_calls.invoke(&runtime, counted, .animate, &.{ id, .{ .string = "opacity" }, types.listView(&.{
+    const clip = try builtin_calls.invoke(&runtime, counted, .animate, &.{ id, .{ .string = "opacity" }, types.listView(&.{
         types.listView(&.{ .{ .int = 0 }, .{ .number = 0 } }),
         types.listView(&.{ .{ .int = 1 }, .{ .number = 1 } }),
-    }) });
+    }), .{ .number = 2 } });
+    _ = try builtin_calls.invoke(&runtime, counted, .animation_append, &.{ target, clip });
     try std.testing.expectError(error.AnimatedPicture, host_value.field(counted, target, "paths"));
     try std.testing.expectEqualStrings("operation requires a static object (including its ancestors and descendants)", runtime.native_message);
 }

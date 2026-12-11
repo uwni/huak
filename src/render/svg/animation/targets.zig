@@ -25,17 +25,54 @@ pub const paint_properties = blk: {
     break :blk properties;
 };
 
-const Locations = std.array_hash_map.Auto(u64, Location);
+pub const Locations = std.array_hash_map.Auto(u64, Location);
 
-const Location = struct {
+pub const Channel = struct {
+    first: ?usize = null,
+    last: ?usize = null,
+    count: usize = 0,
+};
+
+pub const Location = struct {
     marker: ?[*]const u8 = null,
     end: usize = 0,
     path: ?*const PathEdit = null,
     path_count: usize = 0,
     drawable_count: usize = 0,
-    // A target can have each property only once. Preserve their input order.
-    track_indices: [Properties.len]usize = undefined,
+    /// Properties in first-appearance order for this target.
+    property_order: [Properties.len]std.meta.Tag(a.Property) = undefined,
+    channels: [Properties.len]Channel = @splat(.{}),
     properties: Properties = .empty,
+
+    pub fn channel(self: *const Location, property: std.meta.Tag(a.Property)) Channel {
+        return self.channels[@intFromEnum(property)];
+    }
+};
+
+pub const TrackIndex = struct {
+    locations: Locations = .empty,
+    next_track: []?usize = &.{},
+
+    pub fn deinit(self: *TrackIndex, allocator: std.mem.Allocator) void {
+        self.locations.deinit(allocator);
+        allocator.free(self.next_track);
+        self.* = undefined;
+    }
+
+    pub fn collectChannel(
+        self: *const TrackIndex,
+        location: *const Location,
+        property: std.meta.Tag(a.Property),
+        tracks: []const a.Track,
+        out: *std.ArrayList(*const a.Track),
+        allocator: std.mem.Allocator,
+    ) !void {
+        out.clearRetainingCapacity();
+        var cur = location.channel(property).first;
+        while (cur) |index| : (cur = self.next_track[index]) {
+            try out.append(allocator, &tracks[index]);
+        }
+    }
 };
 
 pub const Range = struct { start: usize, end: usize };
@@ -47,9 +84,9 @@ pub const PathEdit = struct { start: usize, end: usize, self_closing: bool, remo
 /// XML reader, tag or attribute storage is retained during SMIL generation.
 pub const Targets = struct {
     arena: std.heap.ArenaAllocator,
-    locations: Locations = .empty,
+    index: TrackIndex = .{},
     paths: std.ArrayList(PathEdit) = .empty,
-    /// Where the root element's closing tag starts, which a stylesheet precedes.
+    /// Where the root element's closing tag starts, which anchors/stylesheets precede.
     root_close: usize = 0,
     removals: std.ArrayList(Range) = .empty,
 
@@ -60,7 +97,7 @@ pub const Targets = struct {
     fn reserveMetadata(self: *Targets) !void {
         var path_count: usize = 0;
         var range_count: usize = 0;
-        for (self.locations.values()) |location| {
+        for (self.index.locations.values()) |location| {
             var paint = false;
             inline for (animated_attributes) |rule| {
                 if (location.properties.contains(rule.property)) {
@@ -81,7 +118,7 @@ const Element = struct { target: ?usize, object: bool, defs: bool };
 pub fn bindTargets(allocator: std.mem.Allocator, source: []const u8, animation: *const a.Animation) !Targets {
     var targets: Targets = .{ .arena = .init(allocator) };
     errdefer targets.deinit();
-    targets.locations = indexTracks(targets.arena.allocator(), animation) catch |err| {
+    targets.index = indexTracks(targets.arena.allocator(), animation) catch |err| {
         // Invalid animation keeps precedence over SVG and allocation errors.
         // For a valid animation, SVG validation precedes an index allocation
         // error, including malformed input that needs no allocation to reject.
@@ -97,8 +134,11 @@ pub fn bindTargets(allocator: std.mem.Allocator, source: []const u8, animation: 
     return targets;
 }
 
-pub fn indexTracks(allocator: std.mem.Allocator, animation: *const a.Animation) !Locations {
+pub fn indexTracks(allocator: std.mem.Allocator, animation: *const a.Animation) !TrackIndex {
     try animation.validateTiming();
+    const next_track = try allocator.alloc(?usize, animation.tracks.len);
+    errdefer allocator.free(next_track);
+    @memset(next_track, null);
     var locations: Locations = .empty;
     errdefer locations.deinit(allocator);
     // Every target requires at least one track. Reserve this input-derived
@@ -106,15 +146,26 @@ pub fn indexTracks(allocator: std.mem.Allocator, animation: *const a.Animation) 
     try locations.ensureTotalCapacity(allocator, animation.tracks.len);
     for (animation.tracks, 0..) |*track, index| {
         if (track.target == 0) return error.InvalidTarget;
+        if (track.stage >= animation.stage_count) return error.InvalidTiming;
+        try track.validateTiming();
         const entry = try locations.getOrPut(allocator, track.target);
         if (!entry.found_existing) entry.value_ptr.* = .{};
         const property = std.meta.activeTag(track.property);
-        if (entry.value_ptr.properties.contains(property)) return error.ConflictingTracks;
+        const chan = &entry.value_ptr.channels[@intFromEnum(property)];
+        var prev = chan.first;
+        while (prev) |prev_index| : (prev = next_track[prev_index]) {
+            if (a.tracksConflict(&animation.tracks[prev_index], track)) return error.ConflictingTracks;
+        }
         try track.validateProperties();
-        entry.value_ptr.track_indices[entry.value_ptr.properties.count()] = index;
-        entry.value_ptr.properties.insert(property);
+        if (!entry.value_ptr.properties.contains(property)) {
+            entry.value_ptr.property_order[entry.value_ptr.properties.count()] = property;
+            entry.value_ptr.properties.insert(property);
+        }
+        if (chan.last) |last| next_track[last] = index else chan.first = index;
+        chan.last = index;
+        chan.count += 1;
     }
-    return locations;
+    return .{ .locations = locations, .next_track = next_track };
 }
 
 pub fn locate(allocator: std.mem.Allocator, cursor: *xml.Cursor, targets: *Targets, source: []const u8) !void {
@@ -122,7 +173,7 @@ pub fn locate(allocator: std.mem.Allocator, cursor: *xml.Cursor, targets: *Targe
         while (try cursor.next()) |_| {}
         return err;
     };
-    const locations = targets.locations.values();
+    const locations = targets.index.locations.values();
     var stack: std.ArrayList(Element) = .empty;
     defer stack.deinit(allocator);
     var failure: ?error{ InvalidTarget, DuplicateTarget, OutOfMemory } = null;
@@ -148,7 +199,7 @@ pub fn locate(allocator: std.mem.Allocator, cursor: *xml.Cursor, targets: *Targe
                 break;
             };
             object = true;
-            if (targets.locations.getIndex(id)) |index| {
+            if (targets.index.locations.getIndex(id)) |index| {
                 if (defs) {
                     failure = error.InvalidTarget;
                     break;

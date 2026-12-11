@@ -159,20 +159,15 @@ test "output preparation validates animation before frame references without con
         types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }),
         types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }),
     };
-    try owner.animation_state.animate(1, "opacity", &keys, .linear, .{}, null);
+    var clip = try AnimationState.Clip.parseAnimate(t.allocator, .{ .owner = &owner, .index = 1 }, "opacity", types.listView(&keys), 2, .{}, null);
+    defer clip.deinit(t.allocator);
+    try owner.animation_state.appendClip(&owner.scene, 1, &clip);
     const settings = try owner.scene.settings(0);
     settings.size = .{ .x = 20, .y = 20 };
-    for ([_]struct { duration: ?f64, failure: anyerror }{
-        .{ .duration = null, .failure = error.MissingTimeline },
-        .{ .duration = 0, .failure = error.InvalidTiming },
-        .{ .duration = 2, .failure = error.InvalidFrameReference },
-    }) |case| {
-        settings.duration = case.duration;
-        try t.expectError(case.failure, OutputBatch.init(t.allocator, &library, &.{owner.scene.object(0)}, &.{}));
-        try t.expectEqual(@as(usize, 2), owner.scene.nodes.items.len);
-        try t.expectEqual(@as(usize, 1), owner.animation_state.tracks.len());
-        try t.expectEqual(@as(u32, 0), (try owner.scene.getNode(1)).label.reference);
-    }
+    try t.expectError(error.InvalidFrameReference, OutputBatch.init(t.allocator, &library, &.{owner.scene.object(0)}, &.{}));
+    try t.expectEqual(@as(usize, 2), owner.scene.nodes.items.len);
+    try t.expectEqual(@as(usize, 1), owner.animation_state.tracks.len());
+    try t.expectEqual(@as(u32, 0), (try owner.scene.getNode(1)).label.reference);
 }
 
 test "frame compaction preserves paint order across map growth and shared layout release" {
@@ -379,13 +374,16 @@ test "output jobs retain foreign animation keys after runtime and original outpu
             language.types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }),
             language.types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }),
         };
+        const to_owner: *Owner = @fieldParentPtr("scene", to.scene);
+        try to_owner.animation_state.beginParallel();
         for ([_]huak.core.Scene.Object{ from, to }) |canvas| {
             const item = try firstChild(canvas);
-            const owner: *Owner = @fieldParentPtr("scene", item.scene);
-            try owner.animation_state.animate(item.index, "opacity", keys, .linear, .{}, null);
+            const item_owner: *Owner = @fieldParentPtr("scene", item.scene);
+            var clip = try AnimationState.Clip.parseAnimate(t.allocator, .{ .owner = item_owner, .index = item.index }, "opacity", language.types.listView(keys), 2, .{}, null);
+            defer clip.deinit(t.allocator);
+            try to_owner.animation_state.appendClip(item.scene, item.index, &clip);
         }
-        (try to.scene.settings(to.index)).duration = 2;
-        (try to.scene.settings(to.index)).repeat = false;
+        try to_owner.animation_state.endParallel();
         try huak.core.Scene.placement.place(to.scene, to.index, try firstChild(from), null);
         break :result try runtime.takeOutputs(&.{ first, second });
     };

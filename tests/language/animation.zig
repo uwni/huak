@@ -1,4 +1,4 @@
-//! Animation targets and per-picture timeline state.
+//! Animation targets, per-picture timelines, mixfix blocks and staged SMIL triggers.
 const std = @import("std");
 const t = std.testing;
 const huak = @import("huak");
@@ -16,7 +16,7 @@ test "drawing returns typed instances and appended groups remain animation targe
     for ([_]bool{ false, true }) |optimize| {
         var diagnostic: ?l.compiler.Diagnostic = null;
         var program = try l.compiler.compile(t.allocator,
-            \\import paint.*;import animation.{timeline, animate};import assertions.assert
+            \\import paint.*;import animating.*;import assertions.assert
             \\fn mark(dst:object, x:number) -> object
             \\    result := fill(circle((x,20),3))
             \\    drawing dst do
@@ -43,12 +43,15 @@ test "drawing returns typed instances and appended groups remain animation targe
             \\empty:=pic.append(copy(picture()))
             \\assert(str(first)=="<object>")
             \\assert(saved[0]==first and saved[1]==second)
-            \\pic.timeline(2,false)
-            \\animate(saved[0],"opacity",[[0,0],[1,1]])
-            \\animate(group,"translate",[[0,(0,0)],[1,(10,0)]])
-            \\animate(left,"opacity",[[0,1],[1,0]])
-            \\animate(right,"opacity",[[0,0],[1,1]])
-            \\animate(empty,"opacity",[[0,0],[1,1]])
+            \\animating pic do
+            \\    together pic do
+            \\        +animate saved[0] opacity [[0,0],[1,1]] over 2
+            \\        +animate group translate (10,0) over 2
+            \\        +animate left opacity [[0,1],[1,0]] over 2
+            \\        +animate right opacity [[0,0],[1,1]] over 2
+            \\        +animate empty opacity [[0,0],[1,1]] over 2
+            \\    end
+            \\end
         , "object-handles.huak", .{ .optimize = optimize, .source_parser = .init(&library) }, &diagnostic);
         defer program.deinit();
         var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
@@ -80,15 +83,19 @@ test "script animation uses one retained frame and continuous native object trac
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     const source =
-        \\import paint.{rgb, circle, fill, label, picture};import animation.{timeline, animate};pic:=picture(200,100); pic.timeline(2.5,false)
+        \\import paint.{rgb, circle, fill, label, picture};import animating.*;pic:=picture(200,100)
         \\t:=typ[
         \\Move Ω
         \\]
         \\id:=object.append(pic, object.label(t, (10,30)))
-        \\animate(id,"translate",[[0,(0,0)],[0.37,(50,20)],[1,(100,0)]])
         \\ball:=object.append(pic, object.fill(circle((20,20),5), rgb(0,0,1)))
-        \\animate(ball,"fill",[[0,rgb(0,0,1)],[1,rgb(1,0,0)]])
-        \\animate(ball,"opacity",[[0,0.2],[1,1]])
+        \\animating pic do
+        \\    together pic do
+        \\        +animate id translate [[0,(0,0)],[0.37,(50,20)],[1,(100,0)]] over 2.5
+        \\        +animate ball fill rgb(1,0,0) over 2.5
+        \\        +animate ball opacity [[0,0.2],[1,1]] over 2.5
+        \\    end
+        \\end
     ;
     var program = try compile(&library, source);
     defer program.deinit();
@@ -116,15 +123,15 @@ test "animation and group state belong to each explicit picture" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     var program = try compile(&library,
-        \\import paint.{rgb, pen, translate, rectangle, circle, fill, filldraw, picture, append};import animation.{timeline, animate};animated:=picture(80,40); static:=picture(100,50)
+        \\import paint.{rgb, pen, translate, rectangle, circle, fill, filldraw, picture, append};import animating.*;animated:=picture(80,40); static:=picture(100,50)
         \\id:=object.append(animated, object.fill(circle((10,10),2), rgb(1,0,0)))
-        \\animated.timeline(1.25)
         \\group:=picture()
         \\object.transform(group, translate((10,5)))
         \\object.clip(group, rectangle((0,0),20,20))
         \\object.append(static, group)
         \\object.append(group, object.filldraw(rectangle((1,1),5,5), rgb(0,0,1), pen(rgb(0,0,0),1)))
-        \\static.append(copy(animated)); animate(id,"opacity",[[0,0],[1,1]])
+        \\static.append(copy(animated))
+        \\animating animated do +animate(id,"opacity",[[0,0],[1,1]],1.25,repeat:true) end
     );
     defer program.deinit();
     var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
@@ -142,4 +149,97 @@ test "animation and group state belong to each explicit picture" {
     try t.expect(std.mem.find(u8, animated.bytes(), " 1.25s ") != null);
     try t.expect(std.mem.find(u8, static.bytes(), "<style>") == null);
     try t.expect(std.mem.startsWith(u8, pdf.bytes(), "%PDF-"));
+}
+
+test "animating block with mixfix, together, eased and triggers emits staged SMIL anchors" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const source =
+        \\import paint.*
+        \\import animating.*
+        \\blue := rgb(0.16, 0.38, 0.75)
+        \\red  := rgb(0.85, 0.20, 0.35)
+        \\gray := rgb(0.55, 0.58, 0.65)
+        \\p0 := (30mm, 30mm) ~~ (90mm, 45mm) ~~ (150mm, 30mm)
+        \\p1 := (30mm, 30mm) ~~ (90mm, 85mm) ~~ (150mm, 30mm)
+        \\p2 := (30mm, 30mm) ~~ (90mm, 15mm) ~~ (150mm, 75mm)
+        \\pic := picture(180mm, 110mm)
+        \\axes  := draw((20mm, 20mm) -- (165mm, 20mm), pen(gray, 0.8pt))
+        \\curve := draw(p0, pen(blue, 1.6pt))
+        \\ball  := circle((30mm, 30mm), 3.5mm) filled blue
+        \\eq    := typ[$y = f(x, t)$] at (110mm, 92mm)
+        \\drawing pic do
+        \\    +axes; +curve; +ball; +eq
+        \\end
+        \\animating pic do
+        \\    +animate axes opacity 0
+        \\    +animate eq   opacity 0
+        \\    +animate axes opacity 1 over 0.4
+        \\    trigger()
+        \\    together pic do
+        \\        +animate ball  translate (120mm, 0mm) over 0.8 eased ease_out
+        \\        +animate ball  fill red over 0.8 eased ease_out
+        \\        +animate curve path p1 over 0.8 eased ease_out
+        \\    end
+        \\    trigger()
+        \\    together pic do
+        \\        +animate ball  translate (120mm, 45mm) over 0.7 eased ease_in_out
+        \\        +animate curve path p2 over 0.7 eased ease_in_out
+        \\    end
+        \\    +animate eq opacity 1 over 0.4 eased ease_out
+        \\end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?l.compiler.Diagnostic = null;
+        var program = try l.compiler.compile(t.allocator, source, "staged-slide.huak", .{ .optimize = optimize, .source_parser = .init(&library) }, &diagnostic);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try execute(&machine);
+        var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
+        defer svg.deinit();
+        const bytes = svg.bytes();
+        // Zero JS in SVG, two ordered W3C SMIL trigger anchors, no duplicate IDs.
+        try t.expect(std.mem.find(u8, bytes, "<script") == null);
+        try t.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, "begin=\"indefinite\""));
+        const needle = "<set id=\"";
+        const s1_start = (std.mem.find(u8, bytes, needle) orelse return error.TestUnexpectedResult) + needle.len;
+        const s1_end = std.mem.findScalarPos(u8, bytes, s1_start, '"').?;
+        const s1 = bytes[s1_start..s1_end];
+        const s2_start = (std.mem.findPos(u8, bytes, s1_end, needle) orelse return error.TestUnexpectedResult) + needle.len;
+        const s2_end = std.mem.findScalarPos(u8, bytes, s2_start, '"').?;
+        const s2 = bytes[s2_start..s2_end];
+        var buf: [256]u8 = undefined;
+        // Stage 1 parallel tracks sync to s1.begin with ease_out keySplines.
+        try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "dur=\"0.8s\" begin=\"{s}.begin\" fill=\"freeze\" calcMode=\"spline\" keyTimes=\"0;1\" keySplines=\"0 0 0.58 1\"/>", .{s1})) != null);
+        // Stage 2 parallel tracks sync to s2.begin and eq fades in sequentially at s2.begin+0.7s.
+        try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "dur=\"0.7s\" begin=\"{s}.begin\" fill=\"freeze\" calcMode=\"spline\" keyTimes=\"0;1\" keySplines=\"0.42 0 0.58 1\"/>", .{s2})) != null);
+        try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "<g opacity=\"0\"><animate attributeName=\"opacity\" values=\"0;1\" dur=\"0.4s\" begin=\"{s}.begin+0.7s\" fill=\"freeze\" calcMode=\"spline\" keyTimes=\"0;1\" keySplines=\"0 0 0.58 1\"/>", .{s2})) != null);
+        // Stage 0 axes fades in automatically (no trigger dependency) using CSS.
+        try t.expect(std.mem.find(u8, bytes, "0%{opacity:0}100%{opacity:1}") != null);
+        try t.expect(std.mem.find(u8, bytes, "0.4s linear both") != null);
+    }
+}
+
+test "trigger inside together fails explicitly" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var program = try compile(&library,
+        \\import paint.*;import animating.*
+        \\pic := picture(100, 100)
+        \\animating pic do
+        \\    together pic do
+        \\        trigger()
+        \\    end
+        \\end
+    );
+    defer program.deinit();
+    var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
+    try t.expect(std.mem.find(u8, machine.failure.?.text(), "TriggerInsideTogether") != null);
 }

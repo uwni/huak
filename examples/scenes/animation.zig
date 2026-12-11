@@ -57,12 +57,12 @@ pub const Prepared = struct {
     }
     pub fn tracks(self: *const Prepared) [6]a.Track {
         return .{
-            .{ .target = curve_id, .property = .{ .path = self.samples.keys } },
-            .{ .target = middle_box_id, .property = .{ .translate = self.translations } },
-            .{ .target = middle_label_id, .property = .{ .translate = self.translations } },
-            .{ .target = marker_id, .property = .{ .motion = .{ .path = self.orbit, .rotate = .auto } } },
-            .{ .target = marker_id, .property = .{ .scale = &scales } },
-            .{ .target = marker_id, .property = .{ .fill = &colors } },
+            .{ .target = curve_id, .duration_seconds = duration, .repeat = true, .property = .{ .path = self.samples.keys } },
+            .{ .target = middle_box_id, .duration_seconds = duration, .repeat = true, .property = .{ .translate = self.translations } },
+            .{ .target = middle_label_id, .duration_seconds = duration, .repeat = true, .property = .{ .translate = self.translations } },
+            .{ .target = marker_id, .duration_seconds = duration, .repeat = true, .property = .{ .motion = .{ .path = self.orbit, .rotate = .auto } } },
+            .{ .target = marker_id, .duration_seconds = duration, .repeat = true, .property = .{ .scale = &scales } },
+            .{ .target = marker_id, .duration_seconds = duration, .repeat = true, .property = .{ .fill = &colors } },
         };
     }
 };

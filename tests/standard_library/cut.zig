@@ -115,8 +115,8 @@ test "cut validates static input and tolerance without changing aliases" {
             .{ .call = "cut(source,hole,tolerance:-1pt)", .message = "cut tolerance must be positive" },
             .{ .call = "cut(source,42)", .message = "region requires a path, text, or object" },
             .{ .call = "region(source,tolerance:0pt)", .message = "region tolerance must be positive" },
-            .{ .setup = "import animation.{timeline, animate};source.timeline(2); animate(id,\"opacity\",[[0,0],[1,1]])", .call = "cut(source,hole)", .message = "cut requires a static object" },
-            .{ .setup = "import paint.{circle, fill, picture};import animation.{timeline, animate};cutter:=picture(640, 480); id=object.append(cutter, object.fill(circle((5pt,5pt),2pt))); cutter.timeline(2); animate(id,\"opacity\",[[0,0],[1,1]])", .call = "cut(source,cutter)", .message = "operation requires a static object" },
+            .{ .setup = "import animating.*;animating source do +animate id opacity [[0,0],[1,1]] over 2 end", .call = "cut(source,hole)", .message = "cut requires a static object" },
+            .{ .setup = "import paint.{circle, fill, picture};import animating.*;cutter:=picture(640, 480); id=object.append(cutter, object.fill(circle((5pt,5pt),2pt))); animating cutter do +animate id opacity [[0,0],[1,1]] over 2 end", .call = "cut(source,cutter)", .message = "operation requires a static object" },
         };
         for (cases) |fixture| {
             const input = try t.allocator.print(
@@ -145,10 +145,10 @@ test "cut validates static input and tolerance without changing aliases" {
         }
         var program = try compile(&library,
             \\import paint.*
-            \\import animation.timeline
+            \\import animation.trigger
             \\source:=picture(80pt,60pt)
             \\object.append(source, object.fill(rectangle((0pt,0pt),20pt,20pt)))
-            \\source.timeline(2)
+            \\source.trigger()
             \\result:=source cut rectangle((5pt,5pt),2pt,2pt)
         , optimize);
         defer program.deinit();

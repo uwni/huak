@@ -52,19 +52,20 @@ fn place(self: *Runtime, destination: Value, value: Value, transform: ?g.Transfo
     const source = try object_handles.objectValue(self, value, true);
     if (try source.owner.scene.parentObject(source.index)) |parent| _ = try object_handles.objectValue(self, objectHandle(parent), true);
     // A new descendant must satisfy the tracks on all destination ancestors.
-    if (source.owner.hasResolvedStroke(source.index)) try checkStrokeAncestors(target);
+    if (source.owner.hasResolvedStroke(source.index)) try checkStrokeAncestors(self, target);
     try Scene.placement.place(&target.owner.scene, target.index, source.owner.scene.object(source.index), transform);
     return value;
 }
 
-fn checkStrokeAncestors(instance: Instance) !void {
+fn checkStrokeAncestors(self: *Runtime, instance: Instance) !void {
     var ancestor: ?Scene.Object = instance.owner.scene.object(instance.index);
     while (ancestor) |node| : (ancestor = try node.scene.parentObject(node.index)) {
-        const owner: *SceneOwner = @fieldParentPtr("scene", node.scene);
-        var tracks = owner.animation_state.iterator();
-        while (tracks.next()) |track| {
-            if (track.target != @as(u64, node.index) + 1) continue;
-            if (anim.Property.targetsPath(std.meta.activeTag(track.property))) return error.UnsupportedResolvedStrokeAnimation;
+        for (self.scene_values.items) |owner| {
+            var tracks = owner.animation_state.iterator();
+            while (tracks.next()) |entry| {
+                if (entry.target_scene != node.scene or entry.target_index != node.index) continue;
+                if (anim.Property.targetsPath(std.meta.activeTag(entry.track.property))) return error.UnsupportedResolvedStrokeAnimation;
+            }
         }
     }
 }
@@ -84,7 +85,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                     var style = command.path.style.*;
                     if (arg.fill) |fill| style.fill = if (fill == .boolean and !fill.boolean) null else try conversions.paint(self, fill);
                     if (arg.pen) |pen| style.pen = if (pen == .boolean and !pen.boolean) null else try conversions.penValue(self, pen);
-                    if (style.pen) |stroke| if (stroke.resolvesStroke()) try checkStrokeAncestors(instance);
+                    if (style.pen) |stroke| if (stroke.resolvesStroke()) try checkStrokeAncestors(self, instance);
                     try instance.owner.scene.setStyle(instance.index, &style);
                 },
                 .object_transform => try instance.owner.scene.applyTransform(instance.index, try conversions.transformValue(self, arg.transform)),

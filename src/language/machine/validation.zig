@@ -143,7 +143,7 @@ pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
             return self.fail("arithmetic produced a non-finite vector", .{});
         },
         .handle => |handle| switch (handle.kind) {
-            .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .text, .measure, .typst_module, .anchor, .font_metrics => {},
+            .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .text, .measure, .typst_module, .anchor, .font_metrics, .clip => {},
             else => return self.fail("host returned an invalid native handle type", .{}),
         },
         else => {},

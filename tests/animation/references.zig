@@ -47,7 +47,7 @@ pub fn main(init: std.process.Init) !void {
     for ([_]bool{ false, true }) |smil| {
         var marked_tracks = tracks;
         for (&marked_tracks) |*track| track.smil = smil;
-        const output = try native_svg.encodeAnimatedSvg(init.gpa, static_svg.bytes(), &.{ .duration_seconds = scene.duration, .tracks = &marked_tracks });
+        const output = try native_svg.encodeAnimatedSvg(init.gpa, static_svg.bytes(), &.{ .tracks = &marked_tracks });
         defer init.gpa.free(output);
         const path = if (smil) try init.arena.allocator().print("{s}-smil.svg", .{output_path[0 .. output_path.len - ".svg".len]}) else output_path;
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = output });
@@ -57,17 +57,17 @@ pub fn main(init: std.process.Init) !void {
 }
 fn writePropertyFixture(init: std.process.Init, static_svg: []const u8) !void {
     const fixture_tracks = [_]a.Track{
-        .{ .target = marker_id, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 100, .y = 100 } }, .{ .time = 1, .value = .{ .x = 200, .y = 200 } } } }, .easing = .{ .spline = .{ .x1 = 0.42, .y1 = 0, .x2 = 0.58, .y2 = 1 } } },
-        .{ .target = marker_id, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
-        .{ .target = marker_id, .property = .{ .scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 2 } }, .{ .time = 1, .value = .{ .x = 2, .y = 1 } } } } },
-        .{ .target = marker_id, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = marker_id, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 5 } } } },
-        .{ .target = marker_id, .property = .{ .stroke = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } } },
+        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 100, .y = 100 } }, .{ .time = 1, .value = .{ .x = 200, .y = 200 } } } }, .easing = .{ .spline = .{ .x1 = 0.42, .y1 = 0, .x2 = 0.58, .y2 = 1 } } },
+        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
+        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 2 } }, .{ .time = 1, .value = .{ .x = 2, .y = 1 } } } } },
+        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 5 } } } },
+        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .stroke = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } } },
     };
     for ([_]bool{ false, true }) |smil| {
         var marked_tracks = fixture_tracks;
         for (&marked_tracks) |*track| track.smil = smil;
-        const output = try native_svg.encodeAnimatedSvg(init.gpa, static_svg, &.{ .duration_seconds = duration, .repeat = false, .tracks = &marked_tracks });
+        const output = try native_svg.encodeAnimatedSvg(init.gpa, static_svg, &.{ .tracks = &marked_tracks });
         defer init.gpa.free(output);
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = if (smil) "target/animation-properties-smil.svg" else "target/animation-properties.svg", .data = output });
     }

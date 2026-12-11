@@ -1,11 +1,10 @@
 import drawing.drawing
 import paint.{rgb, circle, fill, label, picture}
-import animation.{timeline, animate}
+import animating.*
 param seconds: float = 2.4
 export pic := picture(320, 160)
 default pic
 
-pic.timeline(seconds)
 theme := typ.module[
   #let style(body) = {
     set text(size:14pt)
@@ -17,10 +16,18 @@ caption := typ[
   Continuous SVG $x^2+y^2$
 ]
 
+label_id := label(caption, (15, 130))
+ball := fill(circle((25, 65), 12), rgb(0.2, 0.4, 0.8))
+
 drawing pic do
-    label_id := label(caption, (15, 130)); +label_id
-    ball := fill(circle((25, 65), 12), rgb(0.2, 0.4, 0.8)); +ball
-    animate(label_id, "opacity", [[0, 0.3], [0.5, 1], [1, 0.3]])
-    animate(ball, "translate", [[0, (0, 0)], [0.37, (110, 35)], [1, (250, 0)]])
-    animate(ball, "fill", [[0, rgb(0.2, 0.4, 0.8)], [1, rgb(0.85, 0.2, 0.35)]])
+    +label_id
+    +ball
+end
+
+animating pic do
+    together pic do
+        +animate(label_id, "opacity", [[0, 0.3], [0.5, 1], [1, 0.3]], seconds, repeat: true)
+        +animate(ball, "translate", [[0, (0, 0)], [0.37, (110, 35)], [1, (250, 0)]], seconds, repeat: true)
+        +animate(ball, "fill", [[0, rgb(0.2, 0.4, 0.8)], [1, rgb(0.85, 0.2, 0.35)]], seconds, repeat: true)
+    end
 end

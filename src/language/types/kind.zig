@@ -78,6 +78,7 @@ pub const Type = union(enum) {
     pub const gradient: Type = .{ .builtin = .gradient };
     pub const paint: Type = .{ .builtin = .paint };
     pub const font_metrics: Type = .{ .builtin = .font_metrics };
+    pub const clip: Type = .{ .builtin = .clip };
     pub const none: Type = .{ .builtin = .none };
 
     pub fn fromBuiltin(b: Builtin) Type {

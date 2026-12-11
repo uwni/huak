@@ -108,7 +108,7 @@ test "native drawing domains are available independently of source standard modu
         \\solver.equation(system,x,2)
         \\solution:=solver.solve(system)
         \\answer:=solver.value(solution,x)
-        \\animation.timeline(pic,1)
+        \\animation.trigger(pic)
     ;
     for ([_]bool{ false, true }) |optimize| {
         var program = try harness.compileValid(&library, text, &.{}, optimize);

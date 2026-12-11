@@ -46,6 +46,8 @@ pub const Builtin = enum(u8) {
     paint,
     /// The metrics of the font that typ content starts in, from typ.metrics.
     font_metrics,
+    /// An unplaced animation track value, committed to a picture's timeline.
+    clip,
     /// Absence of a value, written `none`, assignable to any optional type `T?`.
     none,
 

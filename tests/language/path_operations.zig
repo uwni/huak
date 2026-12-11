@@ -128,7 +128,7 @@ test "path queries clipping picture copies and animation motion reuse core opera
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     const source =
-        \\import math.norm;import paint.{rgb, translate, circle, path, joined, draw, fill, picture, append};import geometry.{point_at, tangent_at, intersections, clipped};import animation.{timeline, motion};import assertions.assert
+        \\import math.norm;import paint.{rgb, translate, circle, path, joined, draw, fill, picture, append};import geometry.{point_at, tangent_at, intersections, clipped};import animation;import assertions.assert
         \\pic:=picture(100,100)
         \\p:=path((0,0),(10,0)); q:=path((10,0),(20,0))
         \\joined_path:=joined(p,q)
@@ -139,7 +139,7 @@ test "path queries clipping picture copies and animation motion reuse core opera
         \\assert(len(cross)==1); assert(norm(cross[0]-(5pt,0))<0.00001pt)
         \\child:=picture(640, 480); object.append(child, object.draw(joined_path)); pic.append(copy(child)); pic.append(copy(child), translate((0,20)))
         \\ball:=object.append(pic, object.fill(circle((0,0),2), rgb(0,0,1)))
-        \\pic.timeline(1); motion(ball,joined_path,[[0,0],[1,1]],rotate:"none")
+        \\animation.append(pic, animation.motion(ball,joined_path,1,keys:[[0,0],[1,1]],rotate:"none"))
     ;
     var program = try compile(&library, source);
     defer program.deinit();

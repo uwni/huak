@@ -1,11 +1,10 @@
 //! CSS animations of SVG groups and paths. Tracks with the same keys share one
 //! @keyframes and elements with the same animations share one class, so an
-//! element writes inline only what is its own: the tracks' phases as its
-//! `animation-delay`, and a motion's start distance. The classes apply only
-//! to readers without a reduced motion preference; others see each element's
-//! start state, which the base attributes record. A page that pauses or
-//! removes the animations sees the same state. Numbers follow Typst's SVG
-//! policy.
+//! element writes inline only what is its own: the tracks' delays/phases as
+//! `animation-delay`, and a motion's start distance. The classes apply only to
+//! readers without a reduced motion preference; others see each element's start
+//! state, which the base attributes record. A page that pauses or removes the
+//! animations sees the same state. Numbers follow Typst's SVG policy.
 const std = @import("std");
 const animation = @import("../../animation/root.zig");
 const evaluate = @import("../../animation/evaluate.zig");
@@ -60,9 +59,10 @@ pub fn deinit(self: *CssEncoder) void {
     self.arena.deinit();
 }
 
-/// The class of an element's CSS animations, or null when every track is
-/// constant. Until the next call, style() holds the element's own declarations.
-pub fn element(self: *CssEncoder, tracks: []const *const animation.Track, scene: *const animation.Animation) !?Name {
+/// The class of an element's stage-0 CSS animations, or null when every track
+/// is constant or an initial instant setup. Until the next call, style() holds
+/// the element's own declarations.
+pub fn element(self: *CssEncoder, tracks: []const *const animation.Track) !?Name {
     const arena = self.arena.allocator();
     self.rule.clearRetainingCapacity();
     self.delays.clearRetainingCapacity();
@@ -70,9 +70,19 @@ pub fn element(self: *CssEncoder, tracks: []const *const animation.Track, scene:
     var delayed = false;
     var distance: f64 = 0;
     var count: usize = 0;
+    var prop_counts: std.EnumArray(std.meta.Tag(animation.Property), usize) = .initFill(0);
+    for (tracks) |track| prop_counts.getPtr(std.meta.activeTag(track.property)).* += 1;
+    var seen_props: std.EnumSet(std.meta.Tag(animation.Property)) = .empty;
     for (tracks) |track| {
+        const prop = std.meta.activeTag(track.property);
+        const solo_initial = prop_counts.get(prop) == 1 and track.delay_seconds == 0;
+        if (track.duration_seconds == 0 and track.delay_seconds == 0 and !seen_props.contains(prop)) continue;
         self.keyframe.clearRetainingCapacity();
-        if (!try writeKeyframes(&self.keyframe.writer, track)) continue;
+        if (track.duration_seconds == 0) {
+            try writeInstantKeyframes(&self.keyframe.writer, track);
+        } else if (!try writeKeyframes(&self.keyframe.writer, track, solo_initial)) {
+            continue;
+        }
         const keyframes = try self.keyframes.getOrPut(arena, self.keyframe.written());
         if (!keyframes.found_existing) {
             keyframes.key_ptr.* = try arena.dupe(u8, self.keyframe.written());
@@ -82,19 +92,34 @@ pub fn element(self: *CssEncoder, tracks: []const *const animation.Track, scene:
             if (track.property == .motion) {
                 const motion = track.property.motion;
                 try motionDeclarations(&self.rule.writer, motion);
-                distance = percent(evaluate.scalar(motion.keys, track.easing, try evaluate.time(scene.*, track, 0)));
+                const active = (try evaluate.activeTrack(tracks, 0)).?;
+                distance = percent(evaluate.scalar(active.track.property.motion.keys, active.track.easing, active.at));
             }
             try self.rule.writer.writeAll("animation:");
         } else {
             try self.rule.writer.writeByte(',');
             try self.delays.writer.writeByte(',');
         }
-        const seconds = number(scene.duration_seconds);
-        try self.rule.writer.print("{f} {d}s ", .{ keyframes.value_ptr.*, if (seconds > 0) seconds else scene.duration_seconds });
-        try timing(&self.rule.writer, track.easing);
-        // A single run holds its first keys until a late start, then its last.
-        try self.rule.writer.writeAll(if (scene.repeat) " infinite" else " both");
-        const begin = number(track.startSeconds(scene));
+        const seconds = number(track.duration_seconds);
+        const written_seconds = if (track.duration_seconds == 0) 0 else if (seconds > 0) seconds else track.duration_seconds;
+        try self.rule.writer.print("{f} {d}s ", .{ keyframes.value_ptr.*, written_seconds });
+        if (track.duration_seconds == 0) {
+            try self.rule.writer.writeAll("linear");
+        } else {
+            try timing(&self.rule.writer, track.easing);
+        }
+        // The first single run on a property uses `both` (holds first key until
+        // late start, then last). Subsequent sequential runs on the same
+        // property use `forwards` so they do not override earlier runs while waiting.
+        if (track.repeat) {
+            try self.rule.writer.writeAll(" infinite");
+        } else if (seen_props.contains(prop)) {
+            try self.rule.writer.writeAll(" forwards");
+        } else {
+            try self.rule.writer.writeAll(" both");
+        }
+        seen_props.insert(prop);
+        const begin = number(track.startSeconds());
         delayed = delayed or begin != 0;
         try self.delays.writer.print("{d}s", .{begin});
         count += 1;
@@ -136,12 +161,51 @@ fn percent(time: f64) f64 {
     return number(time * 100);
 }
 
-/// The keyframes of a track; false, writing nothing, when its keys are constant.
+fn writeInstantKeyframes(out: *std.Io.Writer, track: *const animation.Track) !void {
+    try out.writeAll("0%,100%{");
+    switch (track.property) {
+        .translate => |keys| {
+            const v = keys[keys.len - 1].value;
+            try out.print("transform:translate({d}px,{d}px)", .{ number(v.x), number(v.y) });
+        },
+        .scale => |keys| {
+            const v = keys[keys.len - 1].value;
+            try out.print("transform:scale({d},{d})", .{ number(v.x), number(v.y) });
+        },
+        .rotate => |rotation| {
+            const center = rotation.center;
+            const angle = number(try values.degrees(rotation.keys[rotation.keys.len - 1].value));
+            if (center.x == 0 and center.y == 0)
+                try out.print("transform:rotate({d}deg)", .{angle})
+            else
+                try out.print("transform:translate({d}px,{d}px) rotate({d}deg) translate({d}px,{d}px)", .{ number(center.x), number(center.y), angle, number(-center.x), number(-center.y) });
+        },
+        .opacity => |keys| try out.print("opacity:{d}", .{number(keys[keys.len - 1].value)}),
+        .motion => |motion| try out.print("offset-distance:{d}%", .{percent(motion.keys[motion.keys.len - 1].value)}),
+        .fill, .stroke => |keys| {
+            const v = keys[keys.len - 1].value;
+            const name = if (track.property == .fill) "fill" else "stroke";
+            try out.print("{s}:", .{name});
+            try values.color(out, v);
+            try out.print(";{s}-opacity:{d}", .{ name, number(v.a) });
+        },
+        .stroke_width => |keys| try out.print("stroke-width:{d}px", .{number(keys[keys.len - 1].value)}),
+        .path => |keys| {
+            try out.writeAll("d:path(\"");
+            try values.pathData(out, keys[keys.len - 1].value);
+            try out.writeAll("\")");
+        },
+    }
+    try out.writeByte('}');
+}
+
+/// The keyframes of a track; false, writing nothing, when its keys are constant
+/// and this is the element's sole stage-0 track for that property.
 /// Rotation centers and motion follow SVG: the group's own coordinates.
-fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track) !bool {
+fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, solo_initial: bool) !bool {
     switch (track.property) {
         .translate, .scale => |keys| {
-            if (values.constant(keys)) return false;
+            if (solo_initial and values.constant(keys)) return false;
             for (keys) |key| {
                 if (track.property == .translate)
                     try out.print("{d}%{{transform:translate({d}px,{d}px)}}", .{ percent(key.time), number(key.value.x), number(key.value.y) })
@@ -150,7 +214,7 @@ fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track) !bool {
             }
         },
         .rotate => |rotation| {
-            if (values.constant(rotation.keys)) return false;
+            if (solo_initial and values.constant(rotation.keys)) return false;
             const center = rotation.center;
             for (rotation.keys) |key| {
                 const angle = number(try values.degrees(key.value));
@@ -161,34 +225,36 @@ fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track) !bool {
             }
         },
         .opacity => |keys| {
-            if (values.constant(keys)) return false;
+            if (solo_initial and values.constant(keys)) return false;
             for (keys) |key| try out.print("{d}%{{opacity:{d}}}", .{ percent(key.time), number(key.value) });
         },
         .motion => |motion| {
-            if (values.constant(motion.keys)) return false;
+            if (solo_initial and values.constant(motion.keys)) return false;
             for (motion.keys) |key| try out.print("{d}%{{offset-distance:{d}%}}", .{ percent(key.time), percent(key.value) });
         },
         .fill, .stroke => |keys| {
             const changes = values.colorChanges(keys);
-            if (!changes.rgb and !changes.alpha) return false;
+            const emit_rgb = !solo_initial or changes.rgb;
+            const emit_alpha = !solo_initial or changes.alpha;
+            if (!emit_rgb and !emit_alpha) return false;
             const name = if (track.property == .fill) "fill" else "stroke";
             for (keys) |key| {
                 try out.print("{d}%{{", .{percent(key.time)});
-                if (changes.rgb) {
+                if (emit_rgb) {
                     try out.print("{s}:", .{name});
                     try values.color(out, key.value);
-                    if (changes.alpha) try out.writeByte(';');
+                    if (emit_alpha) try out.writeByte(';');
                 }
-                if (changes.alpha) try out.print("{s}-opacity:{d}", .{ name, number(key.value.a) });
+                if (emit_alpha) try out.print("{s}-opacity:{d}", .{ name, number(key.value.a) });
                 try out.writeByte('}');
             }
         },
         .stroke_width => |keys| {
-            if (values.constant(keys)) return false;
+            if (solo_initial and values.constant(keys)) return false;
             for (keys) |key| try out.print("{d}%{{stroke-width:{d}px}}", .{ percent(key.time), number(key.value) });
         },
         .path => |keys| {
-            if (values.pathConstant(keys)) return false;
+            if (solo_initial and values.pathConstant(keys)) return false;
             for (keys) |key| {
                 try out.print("{d}%{{d:path(\"", .{percent(key.time)});
                 try values.pathData(out, key.value);
@@ -224,17 +290,16 @@ test "identical keys share keyframes and classes while phases stay inline" {
     var css: CssEncoder = .init(std.testing.allocator);
     defer css.deinit();
     const keys = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.2 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0.2 } };
-    const scene: animation.Animation = .{ .duration_seconds = 4, .tracks = &.{} };
-    var first: animation.Track = .{ .target = 1, .property = .{ .opacity = &keys } };
+    var first: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &keys } };
     var second = first;
     second.phase = 0.25;
-    const class = (try css.element(&.{&first}, &scene)).?;
+    const class = (try css.element(&.{&first})).?;
     try std.testing.expectEqualStrings("", css.style());
-    try std.testing.expectEqual(class, (try css.element(&.{&second}, &scene)).?);
+    try std.testing.expectEqual(class, (try css.element(&.{&second})).?);
     try std.testing.expectEqualStrings("animation-delay:-1s", css.style());
     const constant = [_]animation.ScalarKey{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 1 } };
     first.property = .{ .opacity = &constant };
-    try std.testing.expectEqual(@as(?Name, null), try css.element(&.{&first}, &scene));
+    try std.testing.expectEqual(@as(?Name, null), try css.element(&.{&first}));
     try std.testing.expectEqualStrings("", css.style());
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
@@ -250,20 +315,19 @@ test "identical keys share keyframes and classes while phases stay inline" {
 }
 
 test "names follow the rules they name, not the document or its order" {
-    const scene: animation.Animation = .{ .duration_seconds = 4, .tracks = &.{} };
     const rising = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
     const falling = [_]animation.ScalarKey{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } };
-    const up: animation.Track = .{ .target = 1, .property = .{ .opacity = &rising } };
-    const down: animation.Track = .{ .target = 2, .property = .{ .opacity = &falling } };
+    const up: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &rising } };
+    const down: animation.Track = .{ .target = 2, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &falling } };
     // Two documents meet the same rules in opposite orders.
     var one: CssEncoder = .init(std.testing.allocator);
     defer one.deinit();
-    const up_one = (try one.element(&.{&up}, &scene)).?;
-    const down_one = (try one.element(&.{&down}, &scene)).?;
+    const up_one = (try one.element(&.{&up})).?;
+    const down_one = (try one.element(&.{&down})).?;
     var two: CssEncoder = .init(std.testing.allocator);
     defer two.deinit();
-    const down_two = (try two.element(&.{&down}, &scene)).?;
-    const up_two = (try two.element(&.{&up}, &scene)).?;
+    const down_two = (try two.element(&.{&down})).?;
+    const up_two = (try two.element(&.{&up})).?;
     try std.testing.expectEqual(up_one, up_two);
     try std.testing.expectEqual(down_one, down_two);
     try std.testing.expect(up_one.hash != down_one.hash);
@@ -278,16 +342,15 @@ test "a motion keeps its start distance inline for pages that stop the animation
     var css: CssEncoder = .init(std.testing.allocator);
     defer css.deinit();
     const line = [_]@import("../../drawing/path/Path.zig").Segment{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 100, .y = 0 } } };
-    const scene: animation.Animation = .{ .duration_seconds = 4, .tracks = &.{} };
     const from_start = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
-    var track: animation.Track = .{ .target = 1, .property = .{ .motion = .{ .path = &line, .keys = &from_start, .rotate = .none } } };
-    _ = try css.element(&.{&track}, &scene);
+    var track: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .motion = .{ .path = &line, .keys = &from_start, .rotate = .none } } };
+    _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("", css.style());
     track.phase = 0.5;
-    _ = try css.element(&.{&track}, &scene);
+    _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("animation-delay:-2s;offset-distance:50%", css.style());
     const late = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 0.75 } };
-    track = .{ .target = 1, .property = .{ .motion = .{ .path = &line, .keys = &late, .rotate = .none } } };
-    _ = try css.element(&.{&track}, &scene);
+    track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .motion = .{ .path = &line, .keys = &late, .rotate = .none } } };
+    _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("offset-distance:25%", css.style());
 }

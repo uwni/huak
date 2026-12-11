@@ -27,16 +27,15 @@ pub fn run(ctx: *h.Harness) !void {
         \\default pic
     );
     const script = try ctx.script("batch/main",
-        \\import paint.{label, picture};import animation.{timeline, animate};import "first.huak" as first
+        \\import paint.{label, picture};import animating.*;import "first.huak" as first
         \\import "second.huak" as second
         \\import "shared.huak" as shared
         \\export a := first.pic
         \\export alias := first.pic
         \\export b := second.pic
         \\export moving := picture(240,100)
-        \\moving.timeline(2,false)
         \\id:=object.append(moving, object.label(shared.caption, (12,35)))
-        \\animate(id,"translate",[[0,(0,0)],[1,(100,0)]])
+        \\animating moving do +animate id translate (100,0) over 2 end
     );
     _ = try ctx.command("run", script, &.{
         "--jobs=1",                                "--output=a=batch-serial-a.svg", "--output=alias=batch-serial-alias.svg",

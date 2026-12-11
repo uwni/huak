@@ -12,6 +12,7 @@ pub const modules = [_]Module{
     .{ .name = "std/space/solids.huak", .source = @embedFile("space/solids.huak") },
     .{ .name = "std/drawing.huak", .source = @embedFile("drawing.huak"), .aliases = &.{"drawing"} },
     .{ .name = "std/solving.huak", .source = @embedFile("solving.huak"), .aliases = &.{"solving"} },
+    .{ .name = "std/animating.huak", .source = @embedFile("animating.huak"), .aliases = &.{"animating"} },
     .{ .name = "std/brush.huak", .source = @embedFile("brush.huak"), .aliases = &.{"brush"} },
     .{ .name = "std/pen_motion.huak", .source = @embedFile("pen_motion.huak"), .aliases = &.{"pen_motion"} },
     .{ .name = "std/engraving.huak", .source = @embedFile("engraving.huak"), .aliases = &.{"engraving"} },

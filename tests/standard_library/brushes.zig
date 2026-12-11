@@ -67,7 +67,7 @@ test "standard drawing recipes return whole-object handles including empty strok
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     var program = try compile(&library,
-        \\import paint.*;import animation.{timeline, animate}
+        \\import paint.*;import animating.*
         \\import brush
         \\import engraving
         \\pic:=picture(100,100)
@@ -78,10 +78,13 @@ test "standard drawing recipes return whole-object handles including empty strok
         \\    object.append(pic, engraving.hatch(area,10pt,1pt,0deg,ink)),object.append(pic, engraving.hatch(area,10pt,0pt,0deg,ink)),
         \\    object.append(pic, engraving.dots(area,10pt,1pt,ink)),object.append(pic, engraving.sphere((30pt,30pt),5pt,ink,4)),
         \\    object.append(pic, engraving.tube(curve,3pt,ink,3,3))]
-        \\pic.timeline(1)
-        \\for i in 0:len(objects)-1 do
-        \\    obj:object:=objects[i]
-        \\    animate(obj,"opacity",[[0,0],[1,1]])
+        \\animating pic do
+        \\    together pic do
+        \\        for i in 0:len(objects)-1 do
+        \\            obj:object:=objects[i]
+        \\            +animate obj opacity [[0,0],[1,1]] over 1
+        \\        end
+        \\    end
         \\end
     , true);
     defer program.deinit();
