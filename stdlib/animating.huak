@@ -1,0 +1,55 @@
+import animation as core
+import animation.{animate, motion, eased, trigger, snapshot}
+
+export ease_in     := [0.42, 0.0, 1.0,  1.0]
+export ease_out    := [0.0,  0.0, 0.58, 1.0]
+export ease_in_out := [0.42, 0.0, 0.58, 1.0]
+
+precedence clip_action
+    below logical_or
+end
+
+precedence clip_mod
+    below clip_action
+    associativity left
+end
+
+precedence clip_insertion
+    below clip_mod
+end
+
+mixfix(eased)  _ eased _               in clip_mod
+mixfix(motion) motion _ along _ over _ in clip_action
+
+export animate, motion, eased, trigger, snapshot
+
+export expand_block animating(target:picture)
+    add     := core.append.with(target)
+    trigger := core.trigger.with(target)
+    a_tr    := core.animate_prop.with("translate")
+    a_rot   := core.animate_prop.with("rotate")
+    a_sc    := core.animate_prop.with("scale")
+    a_op    := core.animate_prop.with("opacity")
+    a_fill  := core.animate_prop.with("fill")
+    a_str   := core.animate_prop.with("stroke")
+    a_sw    := core.animate_prop.with("stroke_width")
+    a_path  := core.animate_prop.with("path")
+
+    mixfix(add)    + _                             in clip_insertion
+    mixfix(a_tr)   animate _ translate _ over _    in clip_action
+    mixfix(a_rot)  animate _ rotate _ over _       in clip_action
+    mixfix(a_sc)   animate _ scale _ over _        in clip_action
+    mixfix(a_op)   animate _ opacity _ over _      in clip_action
+    mixfix(a_fill) animate _ fill _ over _         in clip_action
+    mixfix(a_str)  animate _ stroke _ over _       in clip_action
+    mixfix(a_sw)   animate _ stroke_width _ over _ in clip_action
+    mixfix(a_path) animate _ path _ over _         in clip_action
+    ...
+    return target
+end
+
+export expand_block together(target:picture)
+    core.begin_parallel(target)
+    ...
+    core.end_parallel(target)
+end
