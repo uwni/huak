@@ -114,7 +114,7 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
 
     const property: core.Property = switch (clip.spec) {
         .keys => |prop| try Clip.dupeProperty(alloc, prop),
-        .to => |to_value| try self.resolveToProperty(target_scene, target_index, to_value, clip.duration_seconds == 0),
+        .to => |to_value| try self.resolveToProperty(target_scene, target_index, to_value, clip.duration_seconds == 0 and stage == 0 and start_t == 0),
     };
     const track: core.Track = .{
         .target = 1,
@@ -168,42 +168,42 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
     }
 }
 
-fn resolveToProperty(self: *AnimationState, target_scene: *const Scene, target_index: Scene.Index, to_value: TargetValue, instant: bool) !core.Property {
+fn resolveToProperty(self: *AnimationState, target_scene: *const Scene, target_index: Scene.Index, to_value: TargetValue, initial_setup: bool) !core.Property {
     const alloc = self.arena.allocator();
     const key: ChannelKey = .{ .scene = target_scene, .index = target_index, .property = to_value.propertyTag() };
-    const prev = if (instant) null else self.last_values.get(key);
+    const prev = if (initial_setup) null else self.last_values.get(key);
     return switch (to_value) {
         .translate => |dest| blk: {
-            const from = if (instant) dest else if (prev) |p| p.translate else geometry.Point.zero;
+            const from = if (initial_setup) dest else if (prev) |p| p.translate else geometry.Point.zero;
             break :blk .{ .translate = try alloc.dupe(core.PointKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .scale => |dest| blk: {
-            const from = if (instant) dest else if (prev) |p| p.scale else geometry.Point{ .x = 1, .y = 1 };
+            const from = if (initial_setup) dest else if (prev) |p| p.scale else geometry.Point{ .x = 1, .y = 1 };
             break :blk .{ .scale = try alloc.dupe(core.PointKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .rotate => |dest| blk: {
-            const from = if (instant) dest.angle else if (prev) |p| p.rotate.angle else 0;
+            const from = if (initial_setup) dest.angle else if (prev) |p| p.rotate.angle else 0;
             break :blk .{ .rotate = .{ .center = dest.center, .keys = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest.angle } }) } };
         },
         .opacity => |dest| blk: {
-            const from = if (instant) dest else if (prev) |p| p.opacity else 1;
+            const from = if (initial_setup) dest else if (prev) |p| p.opacity else 1;
             break :blk .{ .opacity = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .fill => |dest| blk: {
-            const from = if (instant) dest else if (prev) |p| p.fill else try baseFillColor(target_scene, target_index);
+            const from = if (initial_setup) dest else if (prev) |p| p.fill else try baseFillColor(target_scene, target_index);
             break :blk .{ .fill = try alloc.dupe(core.ColorKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .stroke => |dest| blk: {
-            const from = if (instant) dest else if (prev) |p| p.stroke else try baseStrokeColor(target_scene, target_index);
+            const from = if (initial_setup) dest else if (prev) |p| p.stroke else try baseStrokeColor(target_scene, target_index);
             break :blk .{ .stroke = try alloc.dupe(core.ColorKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .stroke_width => |dest| blk: {
-            const from = if (instant) dest else if (prev) |p| p.stroke_width else try baseStrokeWidth(target_scene, target_index);
+            const from = if (initial_setup) dest else if (prev) |p| p.stroke_width else try baseStrokeWidth(target_scene, target_index);
             break :blk .{ .stroke_width = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .path => |dest| blk: {
             const dest_copy = try alloc.dupe(Path.Segment, dest);
-            const from_copy = if (instant) dest_copy else if (prev) |p| p.path else try alloc.dupe(Path.Segment, try basePathSegments(target_scene, target_index));
+            const from_copy = if (initial_setup) dest_copy else if (prev) |p| p.path else try alloc.dupe(Path.Segment, try basePathSegments(target_scene, target_index));
             break :blk .{ .path = try alloc.dupe(core.PathKey, &.{ .{ .time = 0, .value = from_copy }, .{ .time = 1, .value = dest_copy } }) };
         },
     };

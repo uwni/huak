@@ -140,11 +140,11 @@ pub fn pictureAt(allocator: std.mem.Allocator, measured: []const typst.Metrics, 
     const color_fraction = if (time <= 0.5) time * 2 else (1 - time) * 2;
     const marker = &picture.picture.commands.items[picture.marker].path;
     var style = marker.style.*;
-    style.fill = .{
+    style.fill = .{ .color = .{
         .r = blue.r * (1 - color_fraction) + red.r * color_fraction,
         .g = blue.g * (1 - color_fraction) + red.g * color_fraction,
         .b = blue.b * (1 - color_fraction) + red.b * color_fraction,
-    };
+    } };
     marker.style = try picture.picture.storage.styles.replace(marker.style, &style);
     return picture;
 }

@@ -158,8 +158,8 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
                 if (wrappers == 0) group_sink.clearRetainingCapacity();
                 try groups.wrapper(active);
                 if (channelUsesSmil(channel.items)) {
-                    const solo_stage0 = channel.items.len == 1 and channel.items[0].stage == 0 and channel.items[0].delay_seconds == 0;
-                    for (channel.items) |track| try groups.wrapperAnimation(track, anchor, solo_stage0);
+                    const solo_channel = channel.items.len == 1;
+                    for (channel.items) |track| try groups.wrapperAnimation(track, anchor, solo_channel);
                 } else if (try css.element(channel.items)) |class| {
                     try groups.attribute("class", "{f}", .{class});
                     if (css.style().len != 0) try groups.attribute("style", "{s}", .{css.style()});
@@ -197,8 +197,8 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
                 const active = (try evaluate.activeTrack(channel.items, 0)).?;
                 try paint.basePaint(active);
                 if (channelUsesSmil(channel.items)) {
-                    const solo_stage0 = channel.items.len == 1 and channel.items[0].stage == 0 and channel.items[0].delay_seconds == 0;
-                    for (channel.items) |track| try smil_paint.append(allocator, .{ .track = track, .solo_stage0 = solo_stage0 });
+                    const solo_channel = channel.items.len == 1;
+                    for (channel.items) |track| try smil_paint.append(allocator, .{ .track = track, .solo_stage0 = solo_channel });
                 } else {
                     try css_paint.appendSlice(allocator, channel.items);
                 }

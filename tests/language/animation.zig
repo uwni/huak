@@ -220,7 +220,39 @@ test "animating block with mixfix, together, eased and triggers emits staged SMI
         // Stage 0 axes fades in automatically (no trigger dependency) using CSS.
         try t.expect(std.mem.find(u8, bytes, "0%{opacity:0}100%{opacity:1}") != null);
         try t.expect(std.mem.find(u8, bytes, "0.4s linear both") != null);
+        // Single-track opaque color change elides constant fill-opacity animation.
+        try t.expect(std.mem.find(u8, bytes, "attributeName=\"fill-opacity\"") == null);
     }
+}
+
+test "triggered instant set preserves initial state before the trigger fires" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var program = try compile(&library,
+        \\import paint.*;import animating.*
+        \\pic := picture(100, 100)
+        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
+        \\drawing pic do +dot end
+        \\animating pic do
+        \\    trigger()
+        \\    +animate dot opacity 0
+        \\end
+    );
+    defer program.deinit();
+    var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    try execute(&machine);
+    var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
+    defer svg.deinit();
+    const bytes = svg.bytes();
+    const needle = "<set id=\"";
+    const s1_start = (std.mem.find(u8, bytes, needle) orelse return error.TestUnexpectedResult) + needle.len;
+    const s1_end = std.mem.findScalarPos(u8, bytes, s1_start, '"').?;
+    const s1 = bytes[s1_start..s1_end];
+    var buf: [256]u8 = undefined;
+    try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "<g opacity=\"1\"><set attributeName=\"opacity\" to=\"0\" begin=\"{s}.begin\" fill=\"freeze\"/>", .{s1})) != null);
 }
 
 test "trigger inside together fails explicitly" {
