@@ -6,16 +6,21 @@ const animation = @import("../../animation/root.zig");
 const DisplayList = @import("../../drawing/DisplayList.zig");
 const Path = @import("../../drawing/path/Path.zig");
 
+/// Radix for base-36 content-hash identifiers (`huak-k…`, `huak-a…`, `huak-e…`).
+pub const id_radix = 36;
+
 /// Typst's SVG number policy: round to nine decimal places and print the
 /// shortest form, with -0 as 0. Values too large to scale keep their digits.
+const svg_decimal_scale: f64 = 1e9;
+
 pub fn number(value: f64) f64 {
-    const scaled = @round(value * 1e9) / 1e9;
+    const scaled = @round(value * svg_decimal_scale) / svg_decimal_scale;
     const rounded = if (std.math.isFinite(scaled)) scaled else value;
     return if (rounded == 0) 0 else rounded;
 }
 
 pub fn degrees(value: f64) !f64 {
-    const result = value * (180.0 / std.math.pi);
+    const result = std.math.radiansToDegrees(value);
     if (!std.math.isFinite(result)) return error.NonFinite;
     return result;
 }
@@ -55,10 +60,6 @@ pub const ChannelChanges = struct {
     }
 };
 
-fn baseKeyIndex(first: *const animation.Track, len: usize) usize {
-    return if (first.isStaticSetup()) len - 1 else 0;
-}
-
 fn metaEql(comptime T: type) fn (T, T) bool {
     return struct {
         fn eql(a: T, b: T) bool {
@@ -68,10 +69,8 @@ fn metaEql(comptime T: type) fn (T, T) bool {
 }
 
 fn trackKeysVary(comptime T: type, track: *const animation.Track, index: usize, keys: []const animation.Key(T), base: T, comptime equal: fn (T, T) bool) bool {
-    if (track.isStaticSetup() or (track.duration_seconds == 0 and index > 0)) {
-        return !equal(keys[keys.len - 1].value, base);
-    }
-    if (track.duration_seconds == 0) {
+    if (track.timing.duration_seconds == 0) {
+        if (index > 0) return !equal(keys[keys.len - 1].value, base);
         return !equal(keys[0].value, base) or !equal(keys[keys.len - 1].value, base);
     }
     for (keys) |key| if (!equal(key.value, base)) return true;
@@ -85,12 +84,8 @@ fn observeColorTrack(track: *const animation.Track, index: usize, keys: []const 
             out.alpha = out.alpha or c.a != ref.a;
         }
     }.sample;
-    if (track.isStaticSetup() or (track.duration_seconds == 0 and index > 0)) {
-        observe(keys[keys.len - 1].value, base, changes);
-        return;
-    }
-    if (track.duration_seconds == 0) {
-        observe(keys[0].value, base, changes);
+    if (track.timing.duration_seconds == 0) {
+        if (index == 0) observe(keys[0].value, base, changes);
         observe(keys[keys.len - 1].value, base, changes);
         return;
     }
@@ -108,7 +103,7 @@ pub fn channelChanges(tracks: []const *const animation.Track) ChannelChanges {
     switch (first.property) {
         inline .translate, .scale, .opacity, .stroke_width => |first_keys, tag| {
             const T = @FieldType(@TypeOf(first_keys[0]), "value");
-            const base = first_keys[baseKeyIndex(first, first_keys.len)].value;
+            const base = first_keys[0].value;
             for (tracks, 0..) |track, index| {
                 const keys = @field(track.property, @tagName(tag));
                 if (trackKeysVary(T, track, index, keys, base, metaEql(T))) return .{ .primary = true };
@@ -116,7 +111,7 @@ pub fn channelChanges(tracks: []const *const animation.Track) ChannelChanges {
             return .{};
         },
         .rotate => |first_rot| {
-            const base = first_rot.keys[baseKeyIndex(first, first_rot.keys.len)].value;
+            const base = first_rot.keys[0].value;
             for (tracks, 0..) |track, index| {
                 const rot = track.property.rotate;
                 if (!std.meta.eql(rot.center, first_rot.center)) return .{ .primary = true };
@@ -125,7 +120,7 @@ pub fn channelChanges(tracks: []const *const animation.Track) ChannelChanges {
             return .{};
         },
         .motion => |first_motion| {
-            const base = first_motion.keys[baseKeyIndex(first, first_motion.keys.len)].value;
+            const base = first_motion.keys[0].value;
             for (tracks, 0..) |track, index| {
                 const motion = track.property.motion;
                 if (motion.rotate != first_motion.rotate or !sameSegments(motion.path, first_motion.path)) return .{ .primary = true };
@@ -134,14 +129,14 @@ pub fn channelChanges(tracks: []const *const animation.Track) ChannelChanges {
             return .{};
         },
         .path => |first_keys| {
-            const base = first_keys[baseKeyIndex(first, first_keys.len)].value;
+            const base = first_keys[0].value;
             for (tracks, 0..) |track, index| {
                 if (trackKeysVary([]const Path.Segment, track, index, track.property.path, base, sameSegments)) return .{ .primary = true };
             }
             return .{};
         },
         inline .fill, .stroke => |first_keys, tag| {
-            const base = first_keys[baseKeyIndex(first, first_keys.len)].value;
+            const base = first_keys[0].value;
             var changes: ChannelChanges = .{};
             for (tracks, 0..) |track, index| {
                 const keys = @field(track.property, @tagName(tag));
@@ -186,13 +181,12 @@ fn hashSegments(hasher: *std.hash.XxHash64, segments: []const Path.Segment) void
 pub fn hashTrack(hasher: *std.hash.XxHash64, track: *const animation.Track) void {
     const prop_tag: u8 = @backingInt(std.meta.activeTag(track.property));
     const easing_tag: u8 = @backingInt(std.meta.activeTag(track.easing));
-    const flags: u8 = (@as(u8, @intFromBool(track.repeat))) | (@as(u8, @intFromBool(track.smil)) << 1);
     hasher.update(std.mem.asBytes(&track.target));
-    hasher.update(&[_]u8{ prop_tag, easing_tag, flags });
-    hasher.update(std.mem.asBytes(&track.stage));
-    hashFloat(hasher, track.delay_seconds);
-    hashFloat(hasher, track.duration_seconds);
-    hashFloat(hasher, track.phase);
+    hasher.update(&[_]u8{ prop_tag, easing_tag, @intFromBool(track.timing.repeat), @intFromBool(track.smil) });
+    hasher.update(std.mem.asBytes(&track.timing.stage));
+    hashFloat(hasher, track.timing.delay_seconds);
+    hashFloat(hasher, track.timing.duration_seconds);
+    hashFloat(hasher, track.timing.phase);
     if (track.easing == .spline) {
         const s = track.easing.spline;
         for ([_]f64{ s.x1, s.y1, s.x2, s.y2 }) |v| hashFloat(hasher, v);
@@ -263,9 +257,9 @@ test "channelChanges treats single and multi-track channels uniformly" {
     const t = std.testing;
     const same_op = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 0.5 } };
     const other_op = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.2 }, .{ .time = 1, .value = 0.2 } };
-    const t0: animation.Track = .{ .target = 1, .stage = 0, .duration_seconds = 1, .property = .{ .opacity = &same_op } };
-    const t1: animation.Track = .{ .target = 1, .stage = 1, .duration_seconds = 1, .property = .{ .opacity = &same_op } };
-    const t2: animation.Track = .{ .target = 1, .stage = 1, .duration_seconds = 1, .property = .{ .opacity = &other_op } };
+    const t0: animation.Track = .{ .target = 1, .timing = .{ .stage = 0, .duration_seconds = 1 }, .property = .{ .opacity = &same_op } };
+    const t1: animation.Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 1 }, .property = .{ .opacity = &same_op } };
+    const t2: animation.Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 1 }, .property = .{ .opacity = &other_op } };
     try t.expect(!channelChanges(&.{&t0}).any());
     try t.expect(!channelChanges(&.{ &t0, &t1 }).any());
     try t.expect(channelChanges(&.{ &t0, &t2 }).primary);
@@ -273,19 +267,19 @@ test "channelChanges treats single and multi-track channels uniformly" {
     // Multi-stage opaque fill varies RGB while keeping alpha constant across stages.
     const c0 = [_]animation.ColorKey{ .{ .time = 0, .value = .{ .b = 1 } }, .{ .time = 1, .value = .{ .r = 1 } } };
     const c1 = [_]animation.ColorKey{ .{ .time = 0, .value = .{ .r = 1 } }, .{ .time = 1, .value = .{ .g = 1 } } };
-    const f0: animation.Track = .{ .target = 1, .stage = 1, .duration_seconds = 1, .property = .{ .fill = &c0 } };
-    const f1: animation.Track = .{ .target = 1, .stage = 2, .duration_seconds = 1, .property = .{ .fill = &c1 } };
+    const f0: animation.Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 1 }, .property = .{ .fill = &c0 } };
+    const f1: animation.Track = .{ .target = 1, .timing = .{ .stage = 2, .duration_seconds = 1 }, .property = .{ .fill = &c1 } };
     try t.expectEqual(ChannelChanges{ .primary = true, .alpha = false }, channelChanges(&.{ &f0, &f1 }));
 
-    // Load-time static setup only exposes its final key; a constant continuation matching it stays static.
-    const setup_keys = [_]animation.ScalarKey{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0.5 } };
-    const setup: animation.Track = .{ .target = 1, .stage = 0, .delay_seconds = 0, .duration_seconds = 0, .property = .{ .opacity = &setup_keys } };
-    try t.expect(!channelChanges(&.{ &setup, &t1 }).any());
-    try t.expect(channelChanges(&.{ &setup, &t2 }).primary);
+    // Triggered instant `<set>` switching to the same value stays static; differing target varies.
+    const set_same: animation.Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &same_op } };
+    const set_diff: animation.Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 0.2 } } } };
+    try t.expect(!channelChanges(&.{&set_same}).any());
+    try t.expect(channelChanges(&.{&set_diff}).primary);
 
     // Different rotation centers across stages are not constant even with equal angles.
     const zero_angle = [_]animation.ScalarKey{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 1 } };
-    const r0: animation.Track = .{ .target = 1, .stage = 0, .duration_seconds = 1, .property = .{ .rotate = .{ .center = .zero, .keys = &zero_angle } } };
-    const r1: animation.Track = .{ .target = 1, .stage = 1, .duration_seconds = 1, .property = .{ .rotate = .{ .center = .{ .x = 10, .y = 0 }, .keys = &zero_angle } } };
+    const r0: animation.Track = .{ .target = 1, .timing = .{ .stage = 0, .duration_seconds = 1 }, .property = .{ .rotate = .{ .center = .zero, .keys = &zero_angle } } };
+    const r1: animation.Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 1 }, .property = .{ .rotate = .{ .center = .{ .x = 10, .y = 0 }, .keys = &zero_angle } } };
     try t.expect(channelChanges(&.{ &r0, &r1 }).primary);
 }

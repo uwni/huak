@@ -19,8 +19,8 @@ fn contains(svg: []const u8, comptime format: []const u8, args: anytype) !bool {
 test "CSS shares keyframes, writes phases as delays and keeps start states for reduced motion" {
     const pulse = [_]a.ScalarKey{ .{ .time = 0, .value = 0.2 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0.2 } };
     const tracks = [_]a.Track{
-        .{ .target = 7, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &pulse } },
-        .{ .target = 9, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &pulse }, .phase = 0.25 },
+        .{ .target = 7, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .opacity = &pulse } },
+        .{ .target = 9, .timing = .{ .duration_seconds = 4, .repeat = true, .phase = 0.25 }, .property = .{ .opacity = &pulse } },
     };
     const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
@@ -43,9 +43,9 @@ test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
     const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close };
     const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
     const tracks = [_]a.Track{
-        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
-        .{ .target = 7, .duration_seconds = 3, .repeat = false, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } }, .smil = true },
-        .{ .target = 9, .duration_seconds = 3, .repeat = false, .property = .{ .motion = .{ .path = &route, .rotate = .auto } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } }, .smil = true },
+        .{ .target = 9, .timing = .{ .duration_seconds = 3 }, .property = .{ .motion = .{ .path = &route, .rotate = .auto } } },
     };
     const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
@@ -70,7 +70,7 @@ test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
     // Half a run ahead, the start pose lies halfway along the route; written
     // inline, the distance keeps it there when a page removes the animation.
     var phased = tracks;
-    phased[2].phase = 0.5;
+    phased[2].timing.phase = 0.5;
     const ahead = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &phased });
     defer t.allocator.free(ahead);
     try t.expect(try contains(ahead, "<g transform=\"translate(60 30) rotate(0)\" class=\"{f}\" style=\"animation-delay:-1.5s;offset-distance:50%\">", .{motion_class}));
@@ -83,8 +83,8 @@ test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
 
 test "CSS encodes sequential stage-0 tracks on one property with forwards continuation" {
     const tracks = [_]a.Track{
-        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
-        .{ .target = 7, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 50, .y = 30 } } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 0, .duration_seconds = 0.5 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0.5 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 50, .y = 30 } } } } },
     };
     const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
@@ -94,7 +94,7 @@ test "CSS encodes sequential stage-0 tracks on one property with forwards contin
     try t.expect(std.mem.find(u8, result, "<animate") == null);
     // A delayed zero-duration set uses `forwards` so the start state holds until delay.
     const delayed_set = [_]a.Track{
-        .{ .target = 7, .delay_seconds = 1, .duration_seconds = 0, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 1, .duration_seconds = 0 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
     };
     const jumped = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &delayed_set });
     defer t.allocator.free(jumped);
@@ -106,29 +106,30 @@ test "CSS encodes sequential stage-0 tracks on one property with forwards contin
 test "CSS channels sort chronologically, elide channel-constant alpha and defer multi-path motion to SMIL" {
     // Unsorted stage-0 tracks still emit in chronological order (`0s` both before `0.5s` forwards).
     const unsorted = [_]a.Track{
-        .{ .target = 7, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 50, .y = 30 } } } } },
-        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0.5 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 50, .y = 30 } } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 0, .duration_seconds = 0.5 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
     };
     const ordered = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &unsorted });
     defer t.allocator.free(ordered);
     try t.expect(std.mem.find(u8, ordered, "style=\"animation-delay:0s,0.5s\"") != null);
     try t.expect(std.mem.find(u8, ordered, "0.5s linear both,huak-k") != null);
 
-    // Load-time static setup + delayed continuation keeps setup base and uses `forwards`.
-    const after_setup = [_]a.Track{
-        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
-        .{ .target = 7, .delay_seconds = 1, .duration_seconds = 0.5, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 1 } } } },
+    // Delayed continuation after a delayed set keeps `forwards` on both tracks.
+    const after_set = [_]a.Track{
+        .{ .target = 7, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 1, .duration_seconds = 0.5 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
     };
-    const held = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &after_setup });
+    const held = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &after_set });
     defer t.allocator.free(held);
-    try t.expect(std.mem.find(u8, held, "<g opacity=\"0\"") != null);
+    try t.expect(std.mem.find(u8, held, "<g opacity=\"1\"") != null);
+    try t.expect(std.mem.find(u8, held, "0s linear forwards,") != null);
     try t.expect(std.mem.find(u8, held, "0.5s linear forwards") != null);
     try t.expect(std.mem.find(u8, held, " both") == null);
 
     // Multi-track opaque fill elides constant fill-opacity across every track.
     const opaque_fills = [_]a.Track{
-        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .b = 1 } }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 7, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 1 } }, .{ .time = 1, .value = .{ .g = 1 } } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 0, .duration_seconds = 0.5 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .b = 1 } }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0.5 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 1 } }, .{ .time = 1, .value = .{ .g = 1 } } } } },
     };
     const filled = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &opaque_fills });
     defer t.allocator.free(filled);
@@ -138,8 +139,8 @@ test "CSS channels sort chronologically, elide channel-constant alpha and defer 
     const route_a = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } };
     const route_b = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 0 } }, .{ .line = .{ .x = 20, .y = 30 } } };
     const motions = [_]a.Track{
-        .{ .target = 9, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .motion = .{ .path = &route_a } } },
-        .{ .target = 9, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .motion = .{ .path = &route_b } } },
+        .{ .target = 9, .timing = .{ .delay_seconds = 0, .duration_seconds = 0.5 }, .property = .{ .motion = .{ .path = &route_a } } },
+        .{ .target = 9, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0.5 }, .property = .{ .motion = .{ .path = &route_b } } },
     };
     const moved = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &motions });
     defer t.allocator.free(moved);

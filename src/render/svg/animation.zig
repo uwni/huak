@@ -78,7 +78,7 @@ fn documentHash(static_svg: []const u8, animation: *const a.Animation) u64 {
 fn channelUsesSmil(tracks: []const *const a.Track) bool {
     var first_motion: ?a.Motion = null;
     for (tracks) |track| {
-        if (track.smil or track.stage > 0) return true;
+        if (track.smil or track.timing.stage > 0) return true;
         // CSS `offset-path`/`offset-rotate` is single-valued per element, so a
         // motion channel changing route or orientation across tracks uses SMIL.
         if (track.property == .motion) {
@@ -219,7 +219,7 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
             try paint.xml.elementEnd();
             const tail = fragment.written()[attributes_start..if (tag.self_closing) fragment.written().len else content_end];
             const removals = targets.removals.items[tag.removal_start..][0..tag.removal_count];
-            const tag_end = tag.end - (if (tag.self_closing) @as(usize, 2) else 1);
+            const tag_end = tag.end - (if (tag.self_closing) "/>".len else ">".len);
             var length = tag_end - tag.start;
             for (removals) |range| length -= range.end - range.start;
             length = std.math.add(usize, length, tail.len) catch return error.OutOfMemory;
@@ -293,9 +293,9 @@ const t = std.testing;
 fn allocationFailures(allocator: std.mem.Allocator) !void {
     const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
     const animation: a.Animation = .{ .stage_count = 2, .tracks = &.{
-        .{ .target = 7, .duration_seconds = 1, .repeat = true, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
-        .{ .target = 7, .stage = 1, .duration_seconds = 0.8, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 9, .duration_seconds = 1, .property = .{ .motion = .{ .path = &route } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 1, .repeat = true }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
+        .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0.8 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 9, .timing = .{ .duration_seconds = 1 }, .property = .{ .motion = .{ .path = &route } } },
     } };
     const result = try encodeSmil(allocator, fixture, &animation);
     defer allocator.free(result);

@@ -67,7 +67,7 @@ fn checkStrokePlacement(target: Instance, source: Instance) !void {
         if (owner.animation_state.tracks.first == null) continue;
         var tracks = owner.animation_state.iterator();
         while (tracks.next()) |entry| {
-            if (!anim.Property.targetsPath(std.meta.activeTag(entry.track.property))) continue;
+            if (!anim.Property.targetsPath(std.meta.activeTag(entry.property))) continue;
             if (entry.target_scene.contains(entry.target_index, target_obj)) {
                 const has_stroke = source_has_stroke orelse blk: {
                     const computed = source.owner.hasResolvedStroke(source.index);
@@ -93,7 +93,7 @@ fn checkStrokeAncestors(instance: Instance) !void {
         if (owner.animation_state.tracks.first == null) continue;
         var tracks = owner.animation_state.iterator();
         while (tracks.next()) |entry| {
-            if (!anim.Property.targetsPath(std.meta.activeTag(entry.track.property))) continue;
+            if (!anim.Property.targetsPath(std.meta.activeTag(entry.property))) continue;
             if (entry.target_scene.contains(entry.target_index, target_obj)) return error.UnsupportedResolvedStrokeAnimation;
         }
     }

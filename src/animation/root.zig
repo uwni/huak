@@ -53,6 +53,15 @@ pub const Property = union(enum) {
         };
     }
 
+    /// Whether a property has a native SMIL `<set>` representation and
+    /// therefore supports zero-duration instant transitions after load.
+    pub fn supportsInstant(tag: std.meta.Tag(Property)) bool {
+        return switch (tag) {
+            .opacity, .fill, .stroke, .stroke_width, .path => true,
+            .translate, .rotate, .scale, .motion => false,
+        };
+    }
+
     pub fn validate(self: Property) Error!void {
         switch (self) {
             .translate, .scale => |keys| {
@@ -90,9 +99,7 @@ pub const Property = union(enum) {
         }
     }
 };
-pub const Track = struct {
-    target: u64,
-    property: Property,
+pub const Timing = struct {
     /// 0 plays at document start; 1..stage_count-1 wait for that trigger.
     stage: u32 = 0,
     /// Seconds after this track's stage starts.
@@ -100,30 +107,10 @@ pub const Track = struct {
     /// Duration in seconds. Zero sets the value immediately at start time.
     duration_seconds: f64 = 1,
     repeat: bool = false,
-    easing: Easing = .linear,
     /// Share of a cycle, in [-1, 1], by which the track runs ahead of its own
     /// start. A loop shifts cyclically. A single run with a negative phase
     /// starts late and shows its first keys until then.
     phase: f64 = 0,
-    /// An SVG output hint: write this track as SMIL even when stage == 0
-    /// (for browsers lacking a CSS property such as `d`).
-    smil: bool = false,
-
-    /// Whether this track only establishes a static value at document load
-    /// (stage 0, zero delay, zero duration) and therefore needs no animation
-    /// element once its final key is written into the base attribute.
-    pub fn isStaticSetup(self: *const Track) bool {
-        return self.stage == 0 and self.delay_seconds == 0 and self.duration_seconds == 0;
-    }
-
-    /// Seconds after this track's stage starts at which the first cycle begins,
-    /// negative when the track starts partway through a cycle. This is SMIL's
-    /// stage-relative `begin` offset and CSS's `animation-delay`.
-    pub fn startSeconds(self: *const Track) f64 {
-        const ahead = if (self.repeat) self.phase - @floor(self.phase) else self.phase;
-        const shift = if (ahead == 0) 0 else -ahead * self.duration_seconds;
-        return self.delay_seconds + shift;
-    }
 
     pub const Window = struct {
         /// Effective stage-local start time (>= 0) accounting for delay and phase.
@@ -132,9 +119,18 @@ pub const Track = struct {
         end: f64,
     };
 
-    /// Stage-local active interval `[start, end)` occupied by this track for
-    /// `t >= 0`, accounting for both `delay_seconds` and `phase`.
-    pub fn activeWindow(self: *const Track) Window {
+    /// Seconds after this track's stage starts at which the first cycle begins,
+    /// negative when the track starts partway through a cycle. This is SMIL's
+    /// stage-relative `begin` offset and CSS's `animation-delay`.
+    pub fn startSeconds(self: Timing) f64 {
+        const ahead = if (self.repeat) self.phase - @floor(self.phase) else self.phase;
+        const shift = if (ahead == 0) 0 else -ahead * self.duration_seconds;
+        return self.delay_seconds + shift;
+    }
+
+    /// Stage-local active interval `[start, end)` occupied for `t >= 0`,
+    /// accounting for both `delay_seconds` and `phase`.
+    pub fn activeWindow(self: Timing) Window {
         if (self.duration_seconds == 0) return .{ .start = self.delay_seconds, .end = self.delay_seconds };
         const begin = self.startSeconds();
         const start = @max(0.0, begin);
@@ -142,29 +138,23 @@ pub const Track = struct {
         return .{ .start = start, .end = @max(start, begin + self.duration_seconds) };
     }
 
-    pub fn validateTiming(self: *const Track) Error!void {
-        return (Timing{
-            .delay_seconds = self.delay_seconds,
-            .duration_seconds = self.duration_seconds,
-            .repeat = self.repeat,
-            .phase = self.phase,
-        }).validate();
+    /// Whether two validated timings occupy overlapping active time within the
+    /// same trigger stage. Sequential touching intervals and tracks in
+    /// different stages do not conflict.
+    pub fn conflicts(a: Timing, b: Timing) bool {
+        if (a.stage != b.stage) return false;
+        const wa = a.activeWindow();
+        const wb = b.activeWindow();
+        const a_instant = wa.start == wa.end;
+        const b_instant = wb.start == wb.end;
+        if (a_instant and b_instant) return wa.start == wb.start;
+        if (a_instant) return wa.start >= wb.start and wa.start < wb.end;
+        if (b_instant) return wb.start >= wa.start and wb.start < wa.end;
+        return wa.start < wb.end and wb.start < wa.end;
     }
 
-    /// Validate timing, easing and keyframe values after collection-level target checks.
-    pub fn validateProperties(self: *const Track) Error!void {
-        try self.validateTiming();
-        try self.easing.validate();
-        try self.property.validate();
-    }
-};
-
-pub const Timing = struct {
-    delay_seconds: f64 = 0,
-    duration_seconds: f64 = 1,
-    repeat: bool = false,
-    phase: f64 = 0,
-
+    /// Whether this timing is valid for an unplaced clip (before its final
+    /// stage and delay are fixed on a timeline).
     pub fn validate(self: Timing) Error!void {
         if (!std.math.isFinite(self.duration_seconds) or self.duration_seconds < 0) return error.InvalidTiming;
         if (!std.math.isFinite(self.delay_seconds) or self.delay_seconds < 0) return error.InvalidTiming;
@@ -172,22 +162,41 @@ pub const Timing = struct {
         if (!std.math.isFinite(self.phase) or self.phase < -1 or self.phase > 1) return error.InvalidPhase;
         if (self.duration_seconds == 0 and self.phase != 0) return error.InvalidPhase;
     }
+
+    /// Validate a placed track's timing against its property: zero-duration
+    /// `<set>` is only valid for `<set>`-capable attributes and only after
+    /// document load (`stage > 0` or `delay_seconds > 0`).
+    pub fn validateFor(self: Timing, property: std.meta.Tag(Property)) Error!void {
+        try self.validate();
+        if (self.duration_seconds == 0) {
+            if (!Property.supportsInstant(property)) return error.InvalidTiming;
+            if (self.stage == 0 and self.delay_seconds == 0) return error.InvalidTiming;
+        }
+    }
+};
+pub const Track = struct {
+    target: u64,
+    property: Property,
+    timing: Timing = .{},
+    easing: Easing = .linear,
+    /// An SVG output hint: write this track as SMIL even when stage == 0
+    /// (for browsers lacking a CSS property such as `d`).
+    smil: bool = false,
+
+    /// Validate timing, easing and keyframe values after collection-level target checks.
+    pub fn validateProperties(self: *const Track) Error!void {
+        try self.timing.validateFor(std.meta.activeTag(self.property));
+        try self.easing.validate();
+        try self.property.validate();
+    }
 };
 
 /// Whether two validated tracks occupy overlapping active time within the same
-/// target, property and trigger stage. Sequential touching intervals and tracks
-/// in different stages do not conflict.
+/// target, property and trigger stage.
 pub fn tracksConflict(a: *const Track, b: *const Track) bool {
-    if (a.target != b.target or a.stage != b.stage) return false;
+    if (a.target != b.target) return false;
     if (std.meta.activeTag(a.property) != std.meta.activeTag(b.property)) return false;
-    const wa = a.activeWindow();
-    const wb = b.activeWindow();
-    const a_instant = wa.start == wa.end;
-    const b_instant = wb.start == wb.end;
-    if (a_instant and b_instant) return wa.start == wb.start;
-    if (a_instant) return wa.start >= wb.start and wa.start < wb.end;
-    if (b_instant) return wb.start >= wa.start and wb.start < wa.end;
-    return wa.start < wb.end and wb.start < wa.end;
+    return Timing.conflicts(a.timing, b.timing);
 }
 
 pub const Animation = struct {
@@ -200,8 +209,8 @@ pub const Animation = struct {
 
     pub fn validateTrackHeader(self: Animation, track: *const Track) Error!void {
         if (track.target == 0) return error.InvalidTarget;
-        if (track.stage >= self.stage_count) return error.InvalidTiming;
-        try track.validateTiming();
+        if (track.timing.stage >= self.stage_count) return error.InvalidTiming;
+        try track.timing.validateFor(std.meta.activeTag(track.property));
     }
 
     pub fn validate(self: Animation) Error!void {
@@ -264,109 +273,6 @@ pub fn sameTopology(a: []const Path.Segment, b: []const Path.Segment) bool {
     return true;
 }
 
-test "animation retains typed object tracks with continuous times and radian angles" {
-    const tracks = [_]Track{
-        .{ .target = 1, .duration_seconds = 2, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 100, .y = 30 } } } } },
-        .{ .target = 1, .duration_seconds = 2, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } }, .easing = .{ .spline = .{ .x1 = 0.4, .y1 = 0, .x2 = 0.6, .y2 = 1 } } },
-    };
-    try (Animation{ .tracks = &tracks }).validate();
-}
-
-test "invalid keys conflicts opacity easing stages and path topology fail explicitly" {
-    var track: Track = .{ .target = 1, .duration_seconds = 2, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } };
-    var animation: Animation = .{ .tracks = &.{track} };
-    try animation.validate();
-    animation.tracks = &.{ track, track };
-    try std.testing.expectError(error.ConflictingTracks, animation.validate());
-    // Sequential touching tracks and tracks in different stages do not conflict.
-    var next_seq = track;
-    next_seq.delay_seconds = 2;
-    try (Animation{ .tracks = &.{ track, next_seq } }).validate();
-    var next_stage = track;
-    next_stage.stage = 1;
-    try (Animation{ .stage_count = 2, .tracks = &.{ track, next_stage } }).validate();
-    try std.testing.expectError(error.InvalidTiming, (Animation{ .stage_count = 1, .tracks = &.{next_stage} }).validate());
-    track.property.opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 } };
-    animation.tracks = &.{track};
-    try std.testing.expectError(error.InvalidKeys, animation.validate());
-    track.property.opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 2 } };
-    animation.tracks = &.{track};
-    try std.testing.expectError(error.InvalidOpacity, animation.validate());
-    const a = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 5, .y = 5 } } };
-    const b = [_]Path.Segment{ .{ .move = .zero }, .{ .cubic = .{ .c1 = .zero, .c2 = .zero, .end = .{ .x = 5, .y = 5 } } } };
-    animation.tracks = &.{.{ .target = 2, .property = .{ .path = &.{ .{ .time = 0, .value = &a }, .{ .time = 1, .value = &b } } } }};
-    try std.testing.expectError(error.IncompatiblePaths, animation.validate());
-}
-
-fn expectValidationError(expected: Error, animation: Animation) !void {
-    try std.testing.expectError(expected, animation.validate());
-}
-
-test "animation validation preserves diagnostic source order" {
-    const valid: Track = .{ .target = 1, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } };
-    const invalid_keys: Track = .{ .target = 2, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 } } } };
-    try expectValidationError(error.InvalidTiming, .{ .stage_count = 0, .tracks = &.{invalid_keys} });
-    var bad_dur = valid;
-    bad_dur.duration_seconds = -1;
-    try expectValidationError(error.InvalidTiming, .{ .tracks = &.{bad_dur} });
-    bad_dur.duration_seconds = std.math.nan(f64);
-    try expectValidationError(error.InvalidTiming, .{ .tracks = &.{bad_dur} });
-    bad_dur.duration_seconds = 0;
-    bad_dur.repeat = true;
-    try expectValidationError(error.InvalidTiming, .{ .tracks = &.{bad_dur} });
-    var invalid = invalid_keys;
-    invalid.target = 0;
-    try expectValidationError(error.InvalidTarget, .{ .tracks = &.{invalid} });
-    try expectValidationError(error.InvalidKeys, .{ .tracks = &.{ valid, invalid_keys } });
-    invalid.target = 1;
-    try expectValidationError(error.ConflictingTracks, .{ .tracks = &.{ valid, invalid } });
-    try expectValidationError(error.InvalidKeys, .{ .tracks = &.{ invalid_keys, invalid_keys } });
-    invalid.easing = .{ .spline = .{ .x1 = -1, .y1 = 0, .x2 = 1, .y2 = 1 } };
-    try expectValidationError(error.InvalidEasing, .{ .tracks = &.{invalid} });
-    const cases = [_]struct { property: Property, expected: Error }{
-        .{ .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = std.math.inf(f64), .y = 0 } } } }, .expected = error.NonFinite },
-        .{ .property = .{ .scale = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 0, .y = std.math.nan(f64) } } } }, .expected = error.NonFinite },
-        .{ .property = .{ .rotate = .{ .center = .{ .x = std.math.nan(f64), .y = 0 }, .keys = &.{} } }, .expected = error.NonFinite },
-        .{ .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 2 } } }, .expected = error.InvalidOpacity },
-        .{ .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = -1 } } }, .expected = error.InvalidWidth },
-        .{ .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 2 } } } }, .expected = error.InvalidColor },
-        .{ .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .a = std.math.nan(f64) } } } }, .expected = error.InvalidColor },
-        .{ .property = .{ .path = &.{ .{ .time = 0, .value = &.{} }, .{ .time = 1, .value = &.{} } } }, .expected = error.InvalidPath },
-        .{ .property = .{ .path = &.{ .{ .time = 0, .value = &.{.{ .move = .zero }} }, .{ .time = 1, .value = &.{ .{ .move = .zero }, .close } } } }, .expected = error.IncompatiblePaths },
-        .{ .property = .{ .motion = .{ .path = &.{} } }, .expected = error.InvalidPath },
-        .{ .property = .{ .motion = .{ .path = &.{.{ .move = .zero }}, .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 2 } } } }, .expected = error.InvalidMotion },
-    };
-    for (cases) |case| try expectValidationError(case.expected, .{ .tracks = &.{.{ .target = 1, .property = case.property }} });
-}
-
-test "phases start tracks partway through a loop or late in a single run" {
-    const keys = [_]ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
-    var loop: Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &keys }, .phase = 0.25 };
-    var once: Track = .{ .target = 1, .duration_seconds = 4, .repeat = false, .property = .{ .opacity = &keys }, .phase = 0.25 };
-    try std.testing.expectEqual(@as(f64, -1), loop.startSeconds());
-    try std.testing.expectEqual(@as(f64, -1), once.startSeconds());
-    // A loop shifts cyclically; a single run starts a quarter cycle late.
-    loop.phase = -0.25;
-    once.phase = -0.25;
-    try std.testing.expectEqual(@as(f64, -3), loop.startSeconds());
-    try std.testing.expectEqual(@as(f64, 1), once.startSeconds());
-    once.delay_seconds = 2;
-    try std.testing.expectEqual(@as(f64, 3), once.startSeconds());
-    loop.phase = 1;
-    once.phase = 1;
-    once.delay_seconds = 0;
-    try std.testing.expectEqual(@as(f64, 0), loop.startSeconds());
-    try std.testing.expectEqual(@as(f64, -4), once.startSeconds());
-    try loop.validateProperties();
-    for ([_]f64{ 1.5, -1.01, std.math.nan(f64), std.math.inf(f64) }) |phase| {
-        loop.phase = phase;
-        try std.testing.expectError(error.InvalidPhase, loop.validateProperties());
-    }
-    // Single-run phase shifts the active conflict window `[start, end)`.
-    const late: Track = .{ .target = 1, .delay_seconds = 0, .duration_seconds = 4, .phase = -0.25, .property = .{ .opacity = &keys } }; // [1, 5)
-    const early_ok: Track = .{ .target = 1, .delay_seconds = 0, .duration_seconds = 1, .property = .{ .opacity = &keys } }; // [0, 1)
-    const overlap: Track = .{ .target = 1, .delay_seconds = 4, .duration_seconds = 2, .property = .{ .opacity = &keys } }; // [4, 6)
-    const after_ok: Track = .{ .target = 1, .delay_seconds = 5, .duration_seconds = 2, .property = .{ .opacity = &keys } }; // [5, 7)
-    try (Animation{ .tracks = &.{ early_ok, late, after_ok } }).validate();
-    try std.testing.expectError(error.ConflictingTracks, (Animation{ .tracks = &.{ late, overlap } }).validate());
+test {
+    _ = @import("root_test.zig");
 }

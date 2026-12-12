@@ -87,8 +87,8 @@ test "animation snapshots are static pictures of the playback state" {
         \\square:=object.append(moving, fill(rectangle((0pt,0pt),10pt,10pt),rgb(0,0,0)))
         \\animating moving do
         \\    together moving do
-        \\        +animate square translate (100pt,0pt) over 2
-        \\        +animate square scale (3,3) over 2
+        \\        +animate square translate to (100pt,0pt) over 2
+        \\        +animate square scale to (3,3) over 2
         \\    end
         \\end
         \\half:=bounds(animation.snapshot(moving,1))

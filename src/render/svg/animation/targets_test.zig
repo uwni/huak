@@ -16,15 +16,15 @@ const locate = target_index.locate;
 const Properties = target_index.Properties;
 
 test "missing duplicate ambiguous definition and overflowing angle targets fail" {
-    const opacity = a.Track{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } };
+    const opacity = a.Track{ .target = 7, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } };
     const animation = a.Animation{ .tracks = &.{opacity} };
     try t.expectError(error.MissingTarget, encodeSmil(t.allocator, "<svg/>", &animation));
     try t.expectError(error.DuplicateTarget, encodeSmil(t.allocator, "<svg><g data-typst-label='libtypst-object-7'/><g data-typst-label='libtypst-object-7'/></svg>", &animation));
     try t.expectError(error.InvalidTarget, encodeSmil(t.allocator, "<svg><defs><g data-typst-label='libtypst-object-7'/></defs></svg>", &animation));
     try t.expectError(error.InvalidTarget, encodeSmil(t.allocator, "<svg xmlns:s='http://www.w3.org/2000/svg'><s:defs><g data-typst-label='libtypst-object-7'/></s:defs></svg>", &animation));
-    const paint: a.Animation = .{ .tracks = &.{.{ .target = 9, .duration_seconds = 1, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 2 } } } }} };
+    const paint: a.Animation = .{ .tracks = &.{.{ .target = 9, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 2 } } } }} };
     try t.expectError(error.AmbiguousPathTarget, encodeSmil(t.allocator, fixture, &paint));
-    const rotation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1e308 } } } } }} };
+    const rotation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1e308 } } } } }} };
     try t.expectError(error.NonFinite, encodeSmil(t.allocator, fixture, &rotation));
 }
 
@@ -51,8 +51,8 @@ test "input has one static SVG root with only whitespace declaration and comment
 
 fn targetAllocationFailures(allocator: std.mem.Allocator) !void {
     const tracks = [_]a.Track{
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.2 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.2 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
     };
     for (tracks) |track| {
         const result = try encodeSmil(allocator, fixture, &.{ .tracks = &.{track} });
@@ -67,7 +67,7 @@ test "target index survives every allocation failure" {
 
 test "target index lookup skips unrelated objects and retains marked path" {
     const source = "<svg><g data-typst-label='libtypst-object-9'/><g data-typst-label='libtypst-object-7'><path d='M0 0L1 1'/></g><g data-typst-label='libtypst-object-8'/></svg>";
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .path = &.{
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .path = &.{
         .{ .time = 0, .value = &.{ .{ .move = .zero }, .{ .line = .{ .x = 1, .y = 1 } } } },
         .{ .time = 1, .value = &.{ .{ .move = .zero }, .{ .line = .{ .x = 2, .y = 2 } } } },
     } } }} };
@@ -87,7 +87,7 @@ test "target index lookup skips unrelated objects and retains marked path" {
 }
 
 test "complete XML validation precedes streamed binding diagnostics" {
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } }} };
     try t.expectError(error.InvalidSvg, encodeSmil(t.allocator, "<svg><g data-typst-label='libtypst-object-01'/><g></svg>", &animation));
     try t.expectError(error.InvalidSvg, encodeSmil(t.allocator, "<svg><g data-typst-label='libtypst-object-7'/><g data-typst-label='libtypst-object-7'/><g></svg>", &animation));
     try t.expectError(error.UnsupportedSvg, encodeSmil(t.allocator, "<svg><g data-typst-label='libtypst-object-01'/><style/></svg>", &animation));
@@ -97,7 +97,7 @@ test "complete XML validation precedes streamed binding diagnostics" {
 test "metadata arena allocation failure still finishes XML validation" {
     const source = "<svg><g data-typst-label='libtypst-object-7'><path fill='black'/></g><style/></svg>";
     const colors = [_]a.ColorKey{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } };
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .fill = &colors } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .fill = &colors } }} };
     var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0, .resize_fail_index = 0 });
     var targets: Targets = .{ .arena = .init(failing.allocator()) };
     defer targets.deinit();
@@ -114,7 +114,7 @@ test "metadata arena allocation failure still finishes XML validation" {
 
 test "binding stack allocation failure still finishes XML validation" {
     const source = "<svg><g data-typst-label='libtypst-object-7'><path fill='black'/></g><style/></svg>";
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } }} };
     var targets: Targets = .{ .arena = .init(t.allocator) };
     defer targets.deinit();
     targets.index = try indexTracks(targets.arena.allocator(), &animation);
@@ -127,7 +127,7 @@ test "binding stack allocation failure still finishes XML validation" {
 }
 
 test "animation semantic errors precede SVG parsing and allocation failure" {
-    const invalid: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 } } } }} };
+    const invalid: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 } } } }} };
     try t.expectError(error.InvalidKeys, encodeSmil(t.allocator, "<svg><script/></svg>", &invalid));
     try t.expectError(error.InvalidKeys, encodeSmil(t.failing_allocator, fixture, &invalid));
 }
@@ -136,7 +136,6 @@ test "late animation errors survive XML and target index allocation failures" {
     var tracks: [40]a.Track = undefined;
     for (&tracks, 0..) |*track, index| track.* = .{
         .target = index + 1,
-        .duration_seconds = 1,
         .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } },
     };
     tracks[tracks.len - 1].property.opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 } };
@@ -154,7 +153,6 @@ fn indexAllocationFailures(allocator: std.mem.Allocator) !void {
     var tracks: [64]a.Track = undefined;
     for (&tracks, 0..) |*track, index| track.* = .{
         .target = index + 1,
-        .duration_seconds = 1,
         .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } },
     };
     var index = try indexTracks(allocator, &.{ .tracks = &tracks });
@@ -168,23 +166,23 @@ test "target index growth releases partial storage at every allocation failure" 
 }
 
 test "SVG parse errors precede target index allocation errors for valid animation" {
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } }} };
     try t.expectError(error.InvalidSvg, encodeSmil(t.failing_allocator, "", &animation));
 }
 
 test "one ordered target index stores every property, allows multi-stage relays and rejects overlaps before invalid keys" {
     const route = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } } };
     const tracks = [_]a.Track{
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .zero } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 0 } } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .scale = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .zero } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .path = &.{ .{ .time = 0, .value = &route }, .{ .time = 1, .value = &route } } } },
-        .{ .target = 7, .duration_seconds = 1, .property = .{ .motion = .{ .path = &route } } },
-        .{ .target = 7, .stage = 1, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
+        .{ .target = 7, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .zero } } } },
+        .{ .target = 7, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 0 } } } } },
+        .{ .target = 7, .property = .{ .scale = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .zero } } } },
+        .{ .target = 7, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
+        .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
+        .{ .target = 7, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &route }, .{ .time = 1, .value = &route } } } },
+        .{ .target = 7, .property = .{ .motion = .{ .path = &route } } },
+        .{ .target = 7, .timing = .{ .stage = 1 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
     };
     var index = try indexTracks(t.allocator, &.{ .stage_count = 2, .tracks = &tracks });
     defer index.deinit(t.allocator);
@@ -192,6 +190,6 @@ test "one ordered target index stores every property, allows multi-stage relays 
     const location = &index.locations.values()[0];
     try t.expectEqual(@as(usize, Properties.len), location.properties.count());
     try t.expectEqual(@as(usize, 2), location.channel(.opacity).count);
-    const duplicate = tracks ++ [_]a.Track{.{ .target = 7, .duration_seconds = 1, .property = .{ .opacity = &.{} } }};
+    const duplicate = tracks ++ [_]a.Track{.{ .target = 7, .property = .{ .opacity = &.{} } }};
     try t.expectError(error.ConflictingTracks, indexTracks(t.allocator, &.{ .stage_count = 2, .tracks = &duplicate }));
 }

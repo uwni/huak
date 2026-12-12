@@ -32,8 +32,9 @@ fn requirePicture(self: *Runtime, value: Value, mutable: bool) !object_handles.I
     return instance;
 }
 
-fn parseOptions(arg: anytype, center: ?g.Point) !Clip.Options {
+fn parseOptions(arg: anytype, from: ?Value, center: ?g.Point) !Clip.Options {
     return .{
+        .from = from,
         .easing = if (arg.easing) |value| try Clip.parseEasing(value) else .linear,
         .center = center,
         .phase = if (arg.phase) |value| try numeric(value) else 0,
@@ -50,7 +51,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const property = try string(arg.property);
             const duration = if (arg.duration) |value| try numeric(value) else 0;
             const center: ?g.Point = if (arg.center) |value| try point(value) else null;
-            const options = try parseOptions(arg, center);
+            const options = try parseOptions(arg, arg.from, center);
             const clip = try Clip.parseAnimate(self.gpa, arg.object.object, property, arg.value, duration, options, self);
             return storeClip(self, clip);
         },
@@ -59,7 +60,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const duration = try numeric(arg.duration);
             const keys = if (arg.keys) |value| try sequence(value) else null;
             const rotate = if (arg.rotate) |value| try string(value) else "auto";
-            const options = try parseOptions(arg, null);
+            const options = try parseOptions(arg, null, null);
             const clip = try Clip.parseMotion(self.gpa, arg.object.object, arg.curve, duration, keys, rotate, options, self);
             return storeClip(self, clip);
         },

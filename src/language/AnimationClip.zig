@@ -49,6 +49,7 @@ pub const ClipSpec = union(enum) {
 };
 
 pub const Options = struct {
+    from: ?Value = null,
     easing: core.Easing = .linear,
     center: ?geometry.Point = null,
     phase: f64 = 0,
@@ -58,10 +59,8 @@ pub const Options = struct {
 
 target: types.Object,
 spec: ClipSpec,
-duration_seconds: f64,
-repeat: bool = false,
+timing: core.Timing = .{},
 easing: core.Easing = .linear,
-phase: f64 = 0,
 smil: bool = false,
 
 pub fn propertyTag(self: *const AnimationClip) std.meta.Tag(core.Property) {
@@ -100,12 +99,19 @@ pub fn parseAnimate(
     const name = std.meta.stringToEnum(std.meta.Tag(core.Property), property) orelse return error.UnknownAnimationProperty;
     if (name == .motion) return error.UseMotionBuiltin;
     if (options.center != null and name != .rotate) return error.InvalidArguments;
-    try (core.Timing{ .duration_seconds = duration_seconds, .repeat = options.repeat, .phase = options.phase }).validate();
+    const timing: core.Timing = .{
+        .duration_seconds = duration_seconds,
+        .repeat = options.repeat,
+        .phase = options.phase,
+    };
+    try timing.validate();
+    if (timing.duration_seconds == 0 and !core.Property.supportsInstant(name)) return error.InvalidTiming;
     try options.easing.validate();
     const center = options.center orelse geometry.Point.zero;
     if (!center.isFinite()) return error.NonFinite;
 
     const spec: ClipSpec = if (types.sequence(value)) |keys| blk: {
+        if (options.from != null) return error.InvalidArguments;
         const prop: core.Property = switch (name) {
             .translate => .{ .translate = try parseKeys(allocator, geometry.Point, keys, resolver, .distance) },
             .scale => .{ .scale = try parseKeys(allocator, geometry.Point, keys, resolver, .scalar) },
@@ -120,41 +126,70 @@ pub fn parseAnimate(
         errdefer freeProperty(allocator, prop);
         try prop.validate();
         break :blk .{ .keys = prop };
-    } else blk: {
-        const target_value: TargetValue = switch (name) {
-            .translate => .{ .translate = try parsePointValue(value, .distance) },
-            .scale => .{ .scale = try parsePointValue(value, .scalar) },
-            .rotate => .{ .rotate = .{ .center = center, .angle = try dimensioned(value, .rotation) } },
-            .opacity => opacity: {
-                const v = try numeric(value);
-                try core.validateOpacity(v);
-                break :opacity .{ .opacity = v };
-            },
-            .stroke_width => width: {
-                const v = try dimensioned(value, .distance);
-                try core.validateWidth(v);
-                break :width .{ .stroke_width = v };
-            },
-            .fill => .{ .fill = try parseColorValue(value, resolver) },
-            .stroke => .{ .stroke = try parseColorValue(value, resolver) },
-            .path => path_blk: {
-                const segments = try parsePathValue(allocator, value, resolver);
-                errdefer allocator.free(segments);
-                try core.validatePath(segments);
-                break :path_blk .{ .path = segments };
-            },
-            .motion => unreachable,
-        };
-        break :blk .{ .to = target_value };
-    };
+    } else if (options.from) |start_raw| blk: {
+        var owns_endpoints = true;
+        const start = try parseTargetValue(allocator, name, start_raw, center, resolver);
+        errdefer if (owns_endpoints and start == .path) allocator.free(start.path);
+        const finish = try parseTargetValue(allocator, name, value, center, resolver);
+        errdefer if (owns_endpoints and finish == .path) allocator.free(finish.path);
+        const prop = try buildRangeProperty(allocator, start, finish);
+        owns_endpoints = false;
+        errdefer freeProperty(allocator, prop);
+        try prop.validate();
+        break :blk .{ .keys = prop };
+    } else .{ .to = try parseTargetValue(allocator, name, value, center, resolver) };
     return .{
         .target = target,
         .spec = spec,
-        .duration_seconds = duration_seconds,
-        .repeat = options.repeat,
+        .timing = timing,
         .easing = options.easing,
-        .phase = options.phase,
         .smil = options.smil,
+    };
+}
+
+fn parseTargetValue(
+    allocator: std.mem.Allocator,
+    name: std.meta.Tag(core.Property),
+    value: Value,
+    center: geometry.Point,
+    resolver: anytype,
+) !TargetValue {
+    return switch (name) {
+        .translate => .{ .translate = try parsePointValue(value, .distance) },
+        .scale => .{ .scale = try parsePointValue(value, .scalar) },
+        .rotate => .{ .rotate = .{ .center = center, .angle = try dimensioned(value, .rotation) } },
+        .opacity => blk: {
+            const v = try numeric(value);
+            try core.validateOpacity(v);
+            break :blk .{ .opacity = v };
+        },
+        .stroke_width => blk: {
+            const v = try dimensioned(value, .distance);
+            try core.validateWidth(v);
+            break :blk .{ .stroke_width = v };
+        },
+        .fill => .{ .fill = try parseColorValue(value, resolver) },
+        .stroke => .{ .stroke = try parseColorValue(value, resolver) },
+        .path => blk: {
+            const segments = try parsePathValue(allocator, value, resolver);
+            errdefer allocator.free(segments);
+            try core.validatePath(segments);
+            break :blk .{ .path = segments };
+        },
+        .motion => unreachable,
+    };
+}
+
+fn buildRangeProperty(allocator: std.mem.Allocator, start: TargetValue, finish: TargetValue) !core.Property {
+    return switch (start) {
+        .translate => |s| .{ .translate = try allocator.dupe(core.PointKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.translate } }) },
+        .scale => |s| .{ .scale = try allocator.dupe(core.PointKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.scale } }) },
+        .rotate => |s| .{ .rotate = .{ .center = s.center, .keys = try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = s.angle }, .{ .time = 1, .value = finish.rotate.angle } }) } },
+        .opacity => |s| .{ .opacity = try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.opacity } }) },
+        .stroke_width => |s| .{ .stroke_width = try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.stroke_width } }) },
+        .fill => |s| .{ .fill = try allocator.dupe(core.ColorKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.fill } }) },
+        .stroke => |s| .{ .stroke = try allocator.dupe(core.ColorKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.stroke } }) },
+        .path => |s| .{ .path = try allocator.dupe(core.PathKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.path } }) },
     };
 }
 
@@ -169,6 +204,14 @@ pub fn parseMotion(
     resolver: anytype,
 ) !AnimationClip {
     const rotation = std.meta.stringToEnum(@FieldType(core.Motion, "rotate"), rotate) orelse return error.UnknownMotionRotation;
+    const timing: core.Timing = .{
+        .duration_seconds = duration_seconds,
+        .repeat = options.repeat,
+        .phase = options.phase,
+    };
+    try timing.validate();
+    if (timing.duration_seconds == 0) return error.InvalidTiming;
+    try options.easing.validate();
     const segments = try parsePathValue(allocator, curve, resolver);
     errdefer allocator.free(segments);
     const keys = if (keys_opt) |raw|
@@ -177,16 +220,12 @@ pub fn parseMotion(
         try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } });
     errdefer allocator.free(keys);
     const prop: core.Property = .{ .motion = .{ .path = segments, .rotate = rotation, .keys = keys } };
-    try (core.Timing{ .duration_seconds = duration_seconds, .repeat = options.repeat, .phase = options.phase }).validate();
-    try options.easing.validate();
     try prop.validate();
     return .{
         .target = target,
         .spec = .{ .keys = prop },
-        .duration_seconds = duration_seconds,
-        .repeat = options.repeat,
+        .timing = timing,
         .easing = options.easing,
-        .phase = options.phase,
         .smil = options.smil,
     };
 }

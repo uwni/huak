@@ -25,7 +25,7 @@ pub const Owner = struct {
     /// IDs are generated only for animated objects and are unique across stores.
     /// Worker adoption updates owner_index before any output is selected.
     pub fn identity(self: *const Owner, index: u32) u64 {
-        return (@as(u64, self.owner_index) << 32) | (@as(u64, index) + 1);
+        return (@as(u64, self.owner_index) << @bitSizeOf(u32)) | (@as(u64, index) + 1);
     }
 
     pub fn hasResolvedStroke(self: *const Owner, index: Scene.Index) bool {
@@ -43,7 +43,7 @@ pub const Owner = struct {
     }
 
     fn validateEntry(entry: *const AnimationState.Entry) !void {
-        if (core_animation.Property.targetsPath(std.meta.activeTag(entry.track.property))) {
+        if (core_animation.Property.targetsPath(std.meta.activeTag(entry.property))) {
             const target_owner = fromScene(entry.target_scene);
             if (target_owner.hasResolvedStroke(entry.target_index)) return error.UnsupportedResolvedStrokeAnimation;
         }
@@ -97,9 +97,7 @@ pub const Owner = struct {
                 const target_owner = fromScene(entry.target_scene);
                 const target = ids.get(target_owner.identity(entry.target_index)) orelse continue;
                 try validateEntry(entry);
-                var mapped = entry.track;
-                mapped.target = target;
-                try result.tracks.append(allocator, mapped);
+                try result.tracks.append(allocator, entry.toTrack(target));
                 contributed = true;
             }
             if (contributed) result.stage_count = @max(result.stage_count, owner.animation_state.stage_count);
@@ -139,8 +137,8 @@ test "animation follows object placement across stores without ID collisions" {
         try t.expectEqual(@as(usize, 2), tracks.tracks.len);
         try t.expect(tracks.tracks[0].target != tracks.tracks[1].target);
         try t.expectEqualSlices(u64, &.{ 0, 2, 3, 0 }, selected.snapshot.ids.items);
-        try t.expectEqual(@as(f64, 2), tracks.tracks[0].duration_seconds);
-        try t.expectEqual(@as(f64, 3), tracks.tracks[1].duration_seconds);
+        try t.expectEqual(@as(f64, 2), tracks.tracks[0].timing.duration_seconds);
+        try t.expectEqual(@as(f64, 3), tracks.tracks[1].timing.duration_seconds);
     }
     try Scene.placement.remove(&second.scene, right);
     try Scene.placement.place(&second.scene, 0, second.scene.object(right), null);
@@ -149,8 +147,8 @@ test "animation follows object placement across stores without ID collisions" {
     const tracks = (try selected.animation()).?;
     try t.expectEqual(@as(usize, 1), tracks.tracks.len);
     try t.expectEqual(@as(u64, 2), tracks.tracks[0].target);
-    try t.expectEqual(@as(f64, 3), tracks.tracks[0].duration_seconds);
-    try t.expect(!tracks.tracks[0].repeat);
+    try t.expectEqual(@as(f64, 3), tracks.tracks[0].timing.duration_seconds);
+    try t.expect(!tracks.tracks[0].timing.repeat);
 }
 
 /// A rendering job owns references to these allocations, never a mutable VM.

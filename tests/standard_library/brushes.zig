@@ -82,7 +82,7 @@ test "standard drawing recipes return whole-object handles including empty strok
         \\    together pic do
         \\        for i in 0:len(objects)-1 do
         \\            obj:object:=objects[i]
-        \\            +animate obj opacity [[0,0],[1,1]] over 1
+        \\            +animate obj opacity keys [[0,0],[1,1]] over 1
         \\        end
         \\    end
         \\end

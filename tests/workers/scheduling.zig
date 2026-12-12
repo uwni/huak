@@ -209,8 +209,8 @@ test "object handles allow independent construction before continuous animation"
         \\id := object.append(first, object.fill(circle((20,20),6), rgb(0.8,0.1,0.2)))
         \\animating first do
         \\    together first do
-        \\        +animate id translate (40,0) over 2
-        \\        +animate id opacity [[0,0.2],[1,1]] over 2
+        \\        +animate id translate to (40,0) over 2
+        \\        +animate id opacity keys [[0,0.2],[1,1]] over 2
         \\    end
         \\end
         \\object.append(second, object.draw((2,2)--(235,155), pen(rgb(0,0,0),2)))

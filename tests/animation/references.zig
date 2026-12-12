@@ -56,13 +56,14 @@ pub fn main(init: std.process.Init) !void {
     try writePropertyFixture(init, static_svg.bytes());
 }
 fn writePropertyFixture(init: std.process.Init, static_svg: []const u8) !void {
+    const timing: a.Timing = .{ .duration_seconds = duration };
     const fixture_tracks = [_]a.Track{
-        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 100, .y = 100 } }, .{ .time = 1, .value = .{ .x = 200, .y = 200 } } } }, .easing = .{ .spline = .{ .x1 = 0.42, .y1 = 0, .x2 = 0.58, .y2 = 1 } } },
-        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
-        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 2 } }, .{ .time = 1, .value = .{ .x = 2, .y = 1 } } } } },
-        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 5 } } } },
-        .{ .target = marker_id, .duration_seconds = duration, .property = .{ .stroke = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } } },
+        .{ .target = marker_id, .timing = timing, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 100, .y = 100 } }, .{ .time = 1, .value = .{ .x = 200, .y = 200 } } } }, .easing = .{ .spline = .{ .x1 = 0.42, .y1 = 0, .x2 = 0.58, .y2 = 1 } } },
+        .{ .target = marker_id, .timing = timing, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
+        .{ .target = marker_id, .timing = timing, .property = .{ .scale = &.{ .{ .time = 0, .value = .{ .x = 1, .y = 2 } }, .{ .time = 1, .value = .{ .x = 2, .y = 1 } } } } },
+        .{ .target = marker_id, .timing = timing, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = marker_id, .timing = timing, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 5 } } } },
+        .{ .target = marker_id, .timing = timing, .property = .{ .stroke = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } } },
     };
     for ([_]bool{ false, true }) |smil| {
         var marked_tracks = fixture_tracks;

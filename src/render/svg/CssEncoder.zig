@@ -33,7 +33,7 @@ pub const Name = struct {
             .keyframes => "huak-k",
             .class => "huak-a",
         });
-        try out.printInt(self.hash, 36, .lower, .{});
+        try out.printInt(self.hash, values.id_radix, .lower, .{});
     }
 };
 
@@ -78,9 +78,9 @@ pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !v
     if (!changes.any()) return;
     const arena = self.arena.allocator();
     for (channel, 0..) |track, index| {
-        if (track.isStaticSetup()) continue;
+        const track_timing = track.timing;
         self.keyframe.clearRetainingCapacity();
-        if (track.duration_seconds == 0) {
+        if (track_timing.duration_seconds == 0) {
             try writeInstantKeyframes(&self.keyframe.writer, track, changes);
         } else {
             try writeKeyframes(&self.keyframe.writer, track, changes);
@@ -101,10 +101,10 @@ pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !v
             try self.rule.writer.writeByte(',');
             try self.delays.writer.writeByte(',');
         }
-        const seconds = number(track.duration_seconds);
-        const written_seconds = if (track.duration_seconds == 0) 0 else if (seconds > 0) seconds else track.duration_seconds;
+        const seconds = number(track_timing.duration_seconds);
+        const written_seconds = if (track_timing.duration_seconds == 0) 0 else if (seconds > 0) seconds else track_timing.duration_seconds;
         try self.rule.writer.print("{f} {d}s ", .{ keyframes.value_ptr.*, written_seconds });
-        if (track.duration_seconds == 0) {
+        if (track_timing.duration_seconds == 0) {
             try self.rule.writer.writeAll("linear");
         } else {
             try timing(&self.rule.writer, track.easing);
@@ -113,14 +113,14 @@ pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !v
         // first key until a late start, then its last). Subsequent runs and
         // zero-duration sets use `forwards` so they do not override an earlier
         // run or the static start state while waiting.
-        if (track.repeat) {
+        if (track_timing.repeat) {
             try self.rule.writer.writeAll(" infinite");
-        } else if (track.duration_seconds == 0 or index > 0) {
+        } else if (track_timing.duration_seconds == 0 or index > 0) {
             try self.rule.writer.writeAll(" forwards");
         } else {
             try self.rule.writer.writeAll(" both");
         }
-        const begin = number(track.startSeconds());
+        const begin = number(track_timing.startSeconds());
         self.delayed = self.delayed or begin != 0;
         try self.delays.writer.print("{d}s", .{begin});
         self.count += 1;
@@ -270,9 +270,9 @@ test "identical keys share keyframes and classes while phases stay inline" {
     var css: CssEncoder = .init(std.testing.allocator);
     defer css.deinit();
     const keys = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.2 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0.2 } };
-    var first: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &keys } };
+    var first: animation.Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .opacity = &keys } };
     var second = first;
-    second.phase = 0.25;
+    second.timing.phase = 0.25;
     const class = (try css.element(&.{&first})).?;
     try std.testing.expectEqualStrings("", css.style());
     try std.testing.expectEqual(class, (try css.element(&.{&second})).?);
@@ -297,8 +297,8 @@ test "identical keys share keyframes and classes while phases stay inline" {
 test "names follow the rules they name, not the document or its order" {
     const rising = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
     const falling = [_]animation.ScalarKey{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } };
-    const up: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &rising } };
-    const down: animation.Track = .{ .target = 2, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &falling } };
+    const up: animation.Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .opacity = &rising } };
+    const down: animation.Track = .{ .target = 2, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .opacity = &falling } };
     // Two documents meet the same rules in opposite orders.
     var one: CssEncoder = .init(std.testing.allocator);
     defer one.deinit();
@@ -323,14 +323,14 @@ test "a motion keeps its start distance inline for pages that stop the animation
     defer css.deinit();
     const line = [_]@import("../../drawing/path/Path.zig").Segment{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 100, .y = 0 } } };
     const from_start = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
-    var track: animation.Track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .motion = .{ .path = &line, .keys = &from_start, .rotate = .none } } };
+    var track: animation.Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = &line, .keys = &from_start, .rotate = .none } } };
     _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("", css.style());
-    track.phase = 0.5;
+    track.timing.phase = 0.5;
     _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("animation-delay:-2s;offset-distance:50%", css.style());
     const late = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 0.75 } };
-    track = .{ .target = 1, .duration_seconds = 4, .repeat = true, .property = .{ .motion = .{ .path = &line, .keys = &late, .rotate = .none } } };
+    track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = &line, .keys = &late, .rotate = .none } } };
     _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("offset-distance:25%", css.style());
 }

@@ -107,7 +107,7 @@ test "object placement preserves handles geometry and animation across canvases"
     defer moved.deinit();
     try std.testing.expectEqual(@as(usize, 0), old.tracks.items.len);
     try std.testing.expectEqual(@as(usize, 1), moved.tracks.items.len);
-    try std.testing.expectEqual(@as(f64, 3), (try moved.animation()).?.tracks[0].duration_seconds);
+    try std.testing.expectEqual(@as(f64, 3), (try moved.animation()).?.tracks[0].timing.duration_seconds);
 }
 
 fn testChildCount(value: Value) !usize {

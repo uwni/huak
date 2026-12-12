@@ -74,7 +74,7 @@ pub const TrackIndex = struct {
         }
         std.mem.sort(*const a.Track, out.items, {}, struct {
             fn less(_: void, left: *const a.Track, right: *const a.Track) bool {
-                return left.stage < right.stage or (left.stage == right.stage and left.activeWindow().start < right.activeWindow().start);
+                return left.timing.stage < right.timing.stage or (left.timing.stage == right.timing.stage and left.timing.activeWindow().start < right.timing.activeWindow().start);
             }
         }.less);
     }

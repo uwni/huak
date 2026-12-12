@@ -90,7 +90,7 @@ pub fn run(ctx: *h.Harness) !void {
         \\import paint.*;import animating.*
         \\source:=picture(100,80)
         \\target:=object.append(source, object.fill(circle((25,25),5)))
-        \\animating source do +animate target opacity [[0,0.3],[1,1]] over 1 end
+        \\animating source do +animate target opacity keys [[0,0.3],[1,1]] over 1 end
         \\export result :=picture(100,80)
         \\default result
         \\append(result, copy(cut(source,circle((25,25),10))))
@@ -296,7 +296,7 @@ fn objectCutters(ctx: *h.Harness) !void {
         \\import paint.*;import animating.*
         \\cutter:=picture(100,80)
         \\target:=object.append(cutter, object.fill(circle((25,25),5)))
-        \\animating cutter do +animate target opacity [[0,0.3],[1,1]] over 1 end
+        \\animating cutter do +animate target opacity keys [[0,0.3],[1,1]] over 1 end
         \\source:=picture(100,80)
         \\object.append(source, object.fill(rectangle((0,0),100,80)))
         \\export result :=picture(100,80)

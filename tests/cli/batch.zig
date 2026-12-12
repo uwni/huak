@@ -35,7 +35,7 @@ pub fn run(ctx: *h.Harness) !void {
         \\export b := second.pic
         \\export moving := picture(240,100)
         \\id:=object.append(moving, object.label(shared.caption, (12,35)))
-        \\animating moving do +animate id translate (100,0) over 2 end
+        \\animating moving do +animate id translate to (100,0) over 2 end
     );
     _ = try ctx.command("run", script, &.{
         "--jobs=1",                                "--output=a=batch-serial-a.svg", "--output=alias=batch-serial-alias.svg",

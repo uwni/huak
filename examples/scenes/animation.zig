@@ -56,13 +56,14 @@ pub const Prepared = struct {
         self.* = undefined;
     }
     pub fn tracks(self: *const Prepared) [6]a.Track {
+        const loop: a.Timing = .{ .duration_seconds = duration, .repeat = true };
         return .{
-            .{ .target = curve_id, .duration_seconds = duration, .repeat = true, .property = .{ .path = self.samples.keys } },
-            .{ .target = middle_box_id, .duration_seconds = duration, .repeat = true, .property = .{ .translate = self.translations } },
-            .{ .target = middle_label_id, .duration_seconds = duration, .repeat = true, .property = .{ .translate = self.translations } },
-            .{ .target = marker_id, .duration_seconds = duration, .repeat = true, .property = .{ .motion = .{ .path = self.orbit, .rotate = .auto } } },
-            .{ .target = marker_id, .duration_seconds = duration, .repeat = true, .property = .{ .scale = &scales } },
-            .{ .target = marker_id, .duration_seconds = duration, .repeat = true, .property = .{ .fill = &colors } },
+            .{ .target = curve_id, .timing = loop, .property = .{ .path = self.samples.keys } },
+            .{ .target = middle_box_id, .timing = loop, .property = .{ .translate = self.translations } },
+            .{ .target = middle_label_id, .timing = loop, .property = .{ .translate = self.translations } },
+            .{ .target = marker_id, .timing = loop, .property = .{ .motion = .{ .path = self.orbit, .rotate = .auto } } },
+            .{ .target = marker_id, .timing = loop, .property = .{ .scale = &scales } },
+            .{ .target = marker_id, .timing = loop, .property = .{ .fill = &colors } },
         };
     }
 };

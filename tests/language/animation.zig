@@ -45,11 +45,11 @@ test "drawing returns typed instances and appended groups remain animation targe
             \\assert(saved[0]==first and saved[1]==second)
             \\animating pic do
             \\    together pic do
-            \\        +animate saved[0] opacity [[0,0],[1,1]] over 2
-            \\        +animate group translate (10,0) over 2
-            \\        +animate left opacity [[0,1],[1,0]] over 2
-            \\        +animate right opacity [[0,0],[1,1]] over 2
-            \\        +animate empty opacity [[0,0],[1,1]] over 2
+            \\        +animate saved[0] opacity keys [[0,0],[1,1]] over 2
+            \\        +animate group translate to (10,0) over 2
+            \\        +animate left opacity keys [[0,1],[1,0]] over 2
+            \\        +animate right opacity keys [[0,0],[1,1]] over 2
+            \\        +animate empty opacity keys [[0,0],[1,1]] over 2
             \\    end
             \\end
         , "object-handles.huak", .{ .optimize = optimize, .source_parser = .init(&library) }, &diagnostic);
@@ -91,9 +91,9 @@ test "script animation uses one retained frame and continuous native object trac
         \\ball:=object.append(pic, object.fill(circle((20,20),5), rgb(0,0,1)))
         \\animating pic do
         \\    together pic do
-        \\        +animate id translate [[0,(0,0)],[0.37,(50,20)],[1,(100,0)]] over 2.5
-        \\        +animate ball fill rgb(1,0,0) over 2.5
-        \\        +animate ball opacity [[0,0.2],[1,1]] over 2.5
+        \\        +animate id translate keys [[0,(0,0)],[0.37,(50,20)],[1,(100,0)]] over 2.5
+        \\        +animate ball fill to rgb(1,0,0) over 2.5
+        \\        +animate ball opacity keys [[0,0.2],[1,1]] over 2.5
         \\    end
         \\end
     ;
@@ -172,21 +172,19 @@ test "animating block with mixfix, together, eased and triggers emits staged SMI
         \\    +axes; +curve; +ball; +eq
         \\end
         \\animating pic do
-        \\    +animate axes opacity 0
-        \\    +animate eq   opacity 0
-        \\    +animate axes opacity 1 over 0.4
+        \\    +animate axes opacity from 0 to 1 over 0.4
         \\    trigger()
         \\    together pic do
-        \\        +animate ball  translate (120mm, 0mm) over 0.8 eased ease_out
-        \\        +animate ball  fill red over 0.8 eased ease_out
-        \\        +animate curve path p1 over 0.8 eased ease_out
+        \\        +animate ball  translate to (120mm, 0mm) over 0.8 eased ease_out
+        \\        +animate ball  fill to red over 0.8 eased ease_out
+        \\        +animate curve path to p1 over 0.8 eased ease_out
         \\    end
         \\    trigger()
         \\    together pic do
-        \\        +animate ball  translate (120mm, 45mm) over 0.7 eased ease_in_out
-        \\        +animate curve path p2 over 0.7 eased ease_in_out
+        \\        +animate ball  translate to (120mm, 45mm) over 0.7 eased ease_in_out
+        \\        +animate curve path to p2 over 0.7 eased ease_in_out
         \\    end
-        \\    +animate eq opacity 1 over 0.4 eased ease_out
+        \\    +animate eq opacity from 0 to 1 over 0.4 eased ease_out
         \\end
     ;
     for ([_]bool{ false, true }) |optimize| {
@@ -201,9 +199,10 @@ test "animating block with mixfix, together, eased and triggers emits staged SMI
         var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
         defer svg.deinit();
         const bytes = svg.bytes();
-        // Zero JS in SVG, two ordered W3C SMIL trigger anchors, no duplicate IDs.
+        // Zero JS in SVG, two ordered W3C SMIL trigger anchors (implicit indefinite dur), no duplicate IDs.
         try t.expect(std.mem.find(u8, bytes, "<script") == null);
-        try t.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, "begin=\"indefinite\""));
+        try t.expect(std.mem.find(u8, bytes, "0.001s") == null);
+        try t.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, "begin=\"indefinite\"/>"));
         const needle = "<set id=\"";
         const s1_start = (std.mem.find(u8, bytes, needle) orelse return error.TestUnexpectedResult) + needle.len;
         const s1_end = std.mem.findScalarPos(u8, bytes, s1_start, '"').?;
@@ -235,7 +234,7 @@ test "triggered instant set preserves initial state before the trigger fires" {
         \\drawing pic do +dot end
         \\animating pic do
         \\    trigger()
-        \\    +animate dot opacity 0
+        \\    +set dot opacity 0
         \\end
     );
     defer program.deinit();
@@ -252,7 +251,7 @@ test "triggered instant set preserves initial state before the trigger fires" {
     const s1_end = std.mem.findScalarPos(u8, bytes, s1_start, '"').?;
     const s1 = bytes[s1_start..s1_end];
     var buf: [256]u8 = undefined;
-    try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "<g opacity=\"1\"><set attributeName=\"opacity\" to=\"0\" begin=\"{s}.begin\" fill=\"freeze\"/>", .{s1})) != null);
+    try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "<g opacity=\"1\"><set attributeName=\"opacity\" to=\"0\" begin=\"{s}.begin\"/>", .{s1})) != null);
 }
 
 test "trigger inside together fails explicitly" {
@@ -274,4 +273,39 @@ test "trigger inside together fails explicitly" {
     defer machine.deinit();
     try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
     try t.expect(std.mem.find(u8, machine.failure.?.text(), "TriggerInsideTogether") != null);
+}
+
+test "zero-duration set rejects document load and transform or motion tracks" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const cases = [_][]const u8{
+        \\import paint.*;import animating.*
+        \\pic := picture(100, 100)
+        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
+        \\drawing pic do +dot end
+        \\animating pic do +set dot opacity 0 end
+        ,
+        \\import paint.*;import animating.*
+        \\pic := picture(100, 100)
+        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
+        \\drawing pic do +dot end
+        \\animating pic do trigger(); +animate dot translate to (10, 0) over 0 end
+        ,
+        \\import paint.*;import animating.*
+        \\pic := picture(100, 100)
+        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
+        \\drawing pic do +dot end
+        \\animating pic do trigger(); +motion dot along path((0, 0), (10, 0)) over 0 end
+        ,
+    };
+    for (cases) |source| {
+        var program = try compile(&library, source);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
+        try t.expect(std.mem.find(u8, machine.failure.?.text(), "InvalidTiming") != null);
+    }
 }

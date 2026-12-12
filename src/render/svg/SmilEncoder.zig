@@ -7,14 +7,10 @@ const animation = @import("../../animation/root.zig");
 const evaluate = @import("../../animation/evaluate.zig");
 const Path = @import("../../drawing/path/Path.zig");
 const values = @import("values.zig");
-const smil_instant = @import("animation/smil_instant.zig");
 const XmlWriter = @import("xml_parser").Writer;
 const number = values.number;
 
 const SmilEncoder = @This();
-
-/// Minimal non-zero SMIL duration used by trigger anchors and instant transforms.
-pub const instant_duration = "0.001s";
 
 /// Document-hashed prefix of SMIL trigger anchors (`huak-e<hash>-s<stage>`).
 /// Only emitted when `Animation.stage_count > 1`.
@@ -23,7 +19,7 @@ pub const AnchorPrefix = struct {
 
     pub fn format(self: AnchorPrefix, out: *std.Io.Writer) std.Io.Writer.Error!void {
         try out.writeAll("huak-e");
-        try out.printInt(self.hash, 36, .lower, .{});
+        try out.printInt(self.hash, values.id_radix, .lower, .{});
         try out.writeAll("-s");
     }
 };
@@ -58,7 +54,6 @@ pub fn writeStageAnchors(self: *SmilEncoder, stage_count: u32, prefix: AnchorPre
         try self.xml.attribute("attributeName", "visibility");
         try self.xml.attribute("to", "inherit");
         try self.xml.attribute("begin", "indefinite");
-        try self.xml.attribute("dur", instant_duration);
         try self.xml.elementEndEmpty();
     }
     try self.xml.elementEnd();
@@ -69,20 +64,34 @@ pub fn writeStageAnchors(self: *SmilEncoder, stage_count: u32, prefix: AnchorPre
 /// keyPoints require explicit keyTimes.
 const Element = enum { animate, motion };
 
-pub fn beginAttribute(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix) !void {
-    const offset = number(track.startSeconds());
-    if (track.stage == 0) {
+fn beginAttribute(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix) !void {
+    const offset = number(track.timing.startSeconds());
+    if (track.timing.stage == 0) {
         if (offset != 0) try self.attribute("begin", "{d}s", .{offset});
         return;
     }
     const prefix = anchor.?;
     if (offset == 0) {
-        try self.attribute("begin", "{f}{d}.begin", .{ prefix, track.stage });
+        try self.attribute("begin", "{f}{d}.begin", .{ prefix, track.timing.stage });
     } else if (offset > 0) {
-        try self.attribute("begin", "{f}{d}.begin+{d}s", .{ prefix, track.stage, offset });
+        try self.attribute("begin", "{f}{d}.begin+{d}s", .{ prefix, track.timing.stage, offset });
     } else {
-        try self.attribute("begin", "{f}{d}.begin{d}s", .{ prefix, track.stage, offset });
+        try self.attribute("begin", "{f}{d}.begin{d}s", .{ prefix, track.timing.stage, offset });
     }
+}
+
+fn writeSet(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, attr_name: []const u8, to_value: []const u8) !void {
+    try self.xml.elementStart("set");
+    try self.xml.attribute("attributeName", attr_name);
+    try self.xml.attribute("to", to_value);
+    try self.beginAttribute(track, anchor);
+    try self.xml.elementEndEmpty();
+}
+
+fn writeSetScalar(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, attr_name: []const u8, value: f64) !void {
+    self.value.clearRetainingCapacity();
+    try self.value.writer.print("{d}", .{number(value)});
+    try self.writeSet(track, anchor, attr_name, self.value.written());
 }
 
 fn common(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, keys: anytype, element: Element) !void {
@@ -115,10 +124,10 @@ fn common(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPref
 /// triggered stage syncs to its anchor's `.begin`. A loop never ends, so only a
 /// single run needs `fill="freeze"` to hold its last value.
 fn playback(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix) !void {
-    const seconds = number(track.duration_seconds);
-    try self.attribute("dur", "{d}s", .{if (seconds > 0) seconds else track.duration_seconds});
+    const seconds = number(track.timing.duration_seconds);
+    try self.attribute("dur", "{d}s", .{if (seconds > 0) seconds else track.timing.duration_seconds});
     try self.beginAttribute(track, anchor);
-    if (track.repeat) try self.xml.attribute("repeatCount", "indefinite") else try self.xml.attribute("fill", "freeze");
+    if (track.timing.repeat) try self.xml.attribute("repeatCount", "indefinite") else try self.xml.attribute("fill", "freeze");
 }
 
 /// Opens the group of a transform, opacity or motion channel, with its state
@@ -148,7 +157,7 @@ pub fn wrapper(self: *SmilEncoder, active: evaluate.Active) !void {
 
 /// Replaces our static fallback transform while `animateMotion` runs,
 /// preserving the marked object's own transform.
-pub fn startMotionFallback(self: *SmilEncoder) !void {
+fn startMotionFallback(self: *SmilEncoder) !void {
     try self.xml.elementStart("animateTransform");
     try self.xml.attribute("attributeName", "transform");
     try self.xml.attribute("type", "translate");
@@ -157,7 +166,7 @@ pub fn startMotionFallback(self: *SmilEncoder) !void {
     try self.xml.attribute("calcMode", "discrete");
 }
 
-pub fn startAnimateMotion(self: *SmilEncoder, motion: animation.Motion) !void {
+fn startAnimateMotion(self: *SmilEncoder, motion: animation.Motion) !void {
     try self.xml.elementStart("animateMotion");
     self.value.clearRetainingCapacity();
     try values.pathData(&self.value.writer, motion.path);
@@ -171,10 +180,9 @@ pub fn startAnimateMotion(self: *SmilEncoder, motion: animation.Motion) !void {
 
 /// SMIL children animating an open wrapper for a varying channel.
 pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix) !void {
-    if (track.isStaticSetup()) return;
-    if (track.duration_seconds == 0) {
-        try smil_instant.wrapper(self, track, anchor);
-        return;
+    if (track.timing.duration_seconds == 0) {
+        const keys = track.property.opacity;
+        return self.writeSetScalar(track, anchor, "opacity", keys[keys.len - 1].value);
     }
     switch (track.property) {
         .translate, .scale => |keys| {
@@ -256,13 +264,33 @@ pub fn basePaint(self: *SmilEncoder, active: evaluate.Active) !void {
     }
 }
 
+fn paintSet(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, changes: values.ChannelChanges) !void {
+    switch (track.property) {
+        .fill, .stroke => |keys| {
+            const final = keys[keys.len - 1].value;
+            if (changes.primary) {
+                self.value.clearRetainingCapacity();
+                try values.color(&self.value.writer, final);
+                try self.writeSet(track, anchor, if (track.property == .fill) "fill" else "stroke", self.value.written());
+            }
+            if (changes.alpha) {
+                try self.writeSetScalar(track, anchor, if (track.property == .fill) "fill-opacity" else "stroke-opacity", final.a);
+            }
+        },
+        .stroke_width => |keys| try self.writeSetScalar(track, anchor, "stroke-width", keys[keys.len - 1].value),
+        .path => |keys| {
+            self.value.clearRetainingCapacity();
+            try values.pathData(&self.value.writer, keys[keys.len - 1].value);
+            try self.writeSet(track, anchor, "d", self.value.written());
+        },
+        else => unreachable,
+    }
+}
+
 /// SMIL children animating the path's paint or geometry for a varying channel.
 pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPrefix, changes: values.ChannelChanges) !void {
-    if (!changes.any() or track.isStaticSetup()) return;
-    if (track.duration_seconds == 0) {
-        try smil_instant.paint(self, track, anchor, changes);
-        return;
-    }
+    if (!changes.any()) return;
+    if (track.timing.duration_seconds == 0) return self.paintSet(track, anchor, changes);
     switch (track.property) {
         .fill, .stroke => |keys| {
             if (changes.primary) {

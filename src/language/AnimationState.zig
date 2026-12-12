@@ -33,7 +33,20 @@ pub const Entry = struct {
     node: std.SinglyLinkedList.Node = .{},
     target_scene: *const Scene,
     target_index: Scene.Index,
-    track: core.Track,
+    property: core.Property,
+    timing: core.Timing,
+    easing: core.Easing,
+    smil: bool,
+
+    pub fn toTrack(self: *const Entry, target: u64) core.Track {
+        return .{
+            .target = target,
+            .property = self.property,
+            .timing = self.timing,
+            .easing = self.easing,
+            .smil = self.smil,
+        };
+    }
 };
 
 pub const Iterator = struct {
@@ -64,9 +77,10 @@ pub fn deinit(self: *AnimationState) void {
 }
 
 pub fn allocatedBytes(self: *const AnimationState) usize {
+    const metadata_bytes = @sizeOf(std.meta.Child(@TypeOf(self.target_ids.metadata.?)));
     return self.arena.queryCapacity() +
-        self.target_ids.capacity() * (@sizeOf(TargetKey) + 1) +
-        self.last_values.capacity() * (@sizeOf(ChannelKey) + @sizeOf(TargetValue) + 1) +
+        self.target_ids.capacity() * (@sizeOf(TargetKey) + metadata_bytes) +
+        self.last_values.capacity() * (@sizeOf(ChannelKey) + @sizeOf(TargetValue) + metadata_bytes) +
         self.parallel_stack.capacity * @sizeOf(ParallelFrame);
 }
 
@@ -111,51 +125,43 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
     else
         self.cursor;
 
-    var track: core.Track = .{
-        .target = 1,
-        .property = undefined,
-        .stage = stage,
-        .delay_seconds = start_t,
-        .duration_seconds = clip.duration_seconds,
-        .repeat = clip.repeat,
-        .easing = clip.easing,
-        .phase = clip.phase,
-        .smil = clip.smil,
-    };
-    track.property = switch (clip.spec) {
+    var timing = clip.timing;
+    timing.stage = stage;
+    timing.delay_seconds = start_t;
+    try timing.validateFor(prop_tag);
+    try clip.easing.validate();
+    const property = switch (clip.spec) {
         .keys => |prop| try Clip.dupeProperty(alloc, prop),
-        .to => |to_value| try self.resolveToProperty(target_scene, target_index, to_value, track.isStaticSetup()),
+        .to => |to_value| try self.resolveToProperty(target_scene, target_index, to_value),
     };
-    try track.validateProperties();
+    try property.validate();
 
-    var replaceable: ?*Entry = null;
     var cur = self.tracks.first;
     while (cur) |node| : (cur = node.next) {
         const entry: *Entry = @alignCast(@fieldParentPtr("node", node));
         if (entry.target_scene != target_scene or entry.target_index != target_index) continue;
-        if (std.meta.activeTag(entry.track.property) != prop_tag) continue;
-        if (entry.track.isStaticSetup() and stage == 0 and start_t == 0) {
-            replaceable = entry;
-            continue;
-        }
-        if (core.tracksConflict(&entry.track, &track)) return error.ConflictingTracks;
+        if (std.meta.activeTag(entry.property) != prop_tag) continue;
+        if (core.Timing.conflicts(entry.timing, timing)) return error.ConflictingTracks;
     }
 
     try self.target_ids.put(gpa, .{ .scene = target_scene, .index = target_index }, {});
-    if (endValue(track.property)) |final| {
+    if (endValue(property)) |final| {
         try self.last_values.put(gpa, .{ .scene = target_scene, .index = target_index, .property = prop_tag }, final);
     }
-    if (replaceable) |entry| {
-        entry.track = track;
-    } else {
-        const entry = try alloc.create(Entry);
-        entry.* = .{ .target_scene = target_scene, .target_index = target_index, .track = track };
-        if (self.last) |last| last.insertAfter(&entry.node) else self.tracks.prepend(&entry.node);
-        self.last = &entry.node;
-    }
+    const entry = try alloc.create(Entry);
+    entry.* = .{
+        .target_scene = target_scene,
+        .target_index = target_index,
+        .property = property,
+        .timing = timing,
+        .easing = clip.easing,
+        .smil = clip.smil,
+    };
+    if (self.last) |last| last.insertAfter(&entry.node) else self.tracks.prepend(&entry.node);
+    self.last = &entry.node;
 
-    if (!clip.repeat) {
-        const end_t = start_t + clip.duration_seconds;
+    if (!clip.timing.repeat) {
+        const end_t = start_t + clip.timing.duration_seconds;
         if (self.parallel_stack.items.len != 0) {
             const top = &self.parallel_stack.items[self.parallel_stack.items.len - 1];
             top.max_end = @max(top.max_end, end_t);
@@ -165,42 +171,42 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
     }
 }
 
-fn resolveToProperty(self: *AnimationState, target_scene: *const Scene, target_index: Scene.Index, to_value: TargetValue, initial_setup: bool) !core.Property {
+fn resolveToProperty(self: *AnimationState, target_scene: *const Scene, target_index: Scene.Index, to_value: TargetValue) !core.Property {
     const alloc = self.arena.allocator();
     const key: ChannelKey = .{ .scene = target_scene, .index = target_index, .property = to_value.propertyTag() };
-    const prev = if (initial_setup) null else self.last_values.get(key);
+    const prev = self.last_values.get(key);
     return switch (to_value) {
         .translate => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.translate else geometry.Point.zero;
+            const from = if (prev) |p| p.translate else geometry.Point.zero;
             break :blk .{ .translate = try alloc.dupe(core.PointKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .scale => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.scale else geometry.Point{ .x = 1, .y = 1 };
+            const from = if (prev) |p| p.scale else geometry.Point{ .x = 1, .y = 1 };
             break :blk .{ .scale = try alloc.dupe(core.PointKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .rotate => |dest| blk: {
-            const from = if (initial_setup) dest.angle else if (prev) |p| p.rotate.angle else 0;
+            const from = if (prev) |p| p.rotate.angle else 0;
             break :blk .{ .rotate = .{ .center = dest.center, .keys = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest.angle } }) } };
         },
         .opacity => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.opacity else 1;
+            const from = if (prev) |p| p.opacity else 1;
             break :blk .{ .opacity = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .fill => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.fill else try solidColor((try basePath(target_scene, target_index)).path.style.fill);
+            const from = if (prev) |p| p.fill else try solidColor((try basePath(target_scene, target_index)).path.style.fill);
             break :blk .{ .fill = try alloc.dupe(core.ColorKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .stroke => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.stroke else try solidColor(if ((try basePath(target_scene, target_index)).path.style.pen) |pen| pen.paint else null);
+            const from = if (prev) |p| p.stroke else try solidColor(if ((try basePath(target_scene, target_index)).path.style.pen) |pen| pen.paint else null);
             break :blk .{ .stroke = try alloc.dupe(core.ColorKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .stroke_width => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.stroke_width else ((try basePath(target_scene, target_index)).path.style.pen orelse return error.InvalidWidth).width;
+            const from = if (prev) |p| p.stroke_width else ((try basePath(target_scene, target_index)).path.style.pen orelse return error.InvalidWidth).width;
             break :blk .{ .stroke_width = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .path => |dest| blk: {
             const dest_copy = try alloc.dupe(Path.Segment, dest);
-            const from_copy = if (initial_setup) dest_copy else if (prev) |p| p.path else blk_base: {
+            const from_copy = if (prev) |p| p.path else blk_base: {
                 const resolved = try basePath(target_scene, target_index);
                 const ref = resolved.path.path;
                 break :blk_base try alloc.dupe(Path.Segment, resolved.scene.storage.segments.items[ref.first..][0..ref.count]);
@@ -254,11 +260,14 @@ test "staged animation adapter chains targets, groups parallel clips and rejects
     var state = AnimationState.init(t.allocator);
     defer state.deinit();
 
-    // Instant initial opacity 0 followed immediately by fade-in collapses cleanly.
-    var c0 = try Clip.parseAnimate(t.allocator, obj, "opacity", .{ .int = 0 }, 0, .{}, null);
-    defer c0.deinit(t.allocator);
-    try state.appendClip(&scene, id, &c0);
-    var c1 = try Clip.parseAnimate(t.allocator, obj, "opacity", .{ .int = 1 }, 0.4, .{}, null);
+    // Zero-duration `<set>` is rejected at document load and on transform properties.
+    var load_set = try Clip.parseAnimate(t.allocator, obj, "opacity", .{ .int = 0 }, 0, .{}, null);
+    defer load_set.deinit(t.allocator);
+    try t.expectError(error.InvalidTiming, state.appendClip(&scene, id, &load_set));
+    try t.expectError(error.InvalidTiming, Clip.parseAnimate(t.allocator, obj, "translate", .{ .vec2 = .{ .x = 10, .y = 0 } }, 0, .{}, null));
+
+    // Explicit `from` sets start state directly without a zero-duration track.
+    var c1 = try Clip.parseAnimate(t.allocator, obj, "opacity", .{ .int = 1 }, 0.4, .{ .from = .{ .int = 0 } }, null);
     defer c1.deinit(t.allocator);
     try state.appendClip(&scene, id, &c1);
     try t.expectEqual(@as(usize, 1), state.tracks.len());
@@ -285,17 +294,17 @@ test "staged animation adapter chains targets, groups parallel clips and rejects
     try state.appendClip(&scene, id, &c4);
 
     var it = state.iterator();
-    const t0 = it.next().?.track;
-    try t.expectEqual(@as(u32, 0), t0.stage);
+    const t0 = it.next().?;
+    try t.expectEqual(@as(u32, 0), t0.timing.stage);
     try t.expectEqual(@as(f64, 0), t0.property.opacity[0].value);
     try t.expectEqual(@as(f64, 1), t0.property.opacity[1].value);
-    const t1 = it.next().?.track;
-    try t.expectEqual(@as(f64, 0.4), t1.delay_seconds);
+    const t1 = it.next().?;
+    try t.expectEqual(@as(f64, 0.4), t1.timing.delay_seconds);
     try t.expectEqual(@as(f64, 10), t1.property.translate[1].value.x);
     _ = it.next().?; // scale
-    const t3 = it.next().?.track;
-    try t.expectEqual(@as(u32, 1), t3.stage);
-    try t.expectEqual(@as(f64, 0), t3.delay_seconds);
+    const t3 = it.next().?;
+    try t.expectEqual(@as(u32, 1), t3.timing.stage);
+    try t.expectEqual(@as(f64, 0), t3.timing.delay_seconds);
     try t.expectEqual(@as(f64, 10), t3.property.translate[0].value.x);
     try t.expectEqual(@as(f64, 30), t3.property.translate[1].value.x);
     try t.expect(it.next() == null);
@@ -321,6 +330,6 @@ test "staged animation adapter chains targets, groups parallel clips and rejects
     var it2 = state.iterator();
     var last_entry: *const Entry = undefined;
     while (it2.next()) |e| last_entry = e;
-    try t.expectEqual(DisplayList.Color{ .b = 1 }, last_entry.track.property.fill[0].value);
-    try t.expectEqual(DisplayList.Color{ .r = 1 }, last_entry.track.property.fill[1].value);
+    try t.expectEqual(DisplayList.Color{ .b = 1 }, last_entry.property.fill[0].value);
+    try t.expectEqual(DisplayList.Color{ .r = 1 }, last_entry.property.fill[1].value);
 }

@@ -11,9 +11,9 @@ const fixture = testing.fixture;
 
 test "parametric transforms are nested continuously and shared glyph definitions stay unchanged" {
     const tracks = [_]a.Track{
-        .{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 10, .y = 20 } }, .{ .time = 1, .value = .{ .x = 50, .y = 60 } } } } },
-        .{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
-        .{ .target = 9, .duration_seconds = 2, .repeat = true, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.2 }, .{ .time = 1, .value = 1 } } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 10, .y = 20 } }, .{ .time = 1, .value = .{ .x = 50, .y = 60 } } } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = std.math.pi } } } } },
+        .{ .target = 9, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.2 }, .{ .time = 1, .value = 1 } } } },
     };
     const result = try encodeSmil(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
@@ -30,14 +30,14 @@ test "parametric transforms are nested continuously and shared glyph definitions
 
 test "native motion uses exact fallback pose without double translation and constant motion stays static" {
     const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
-    const dynamic: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 2, .repeat = false, .property = .{ .motion = .{ .path = &route, .keys = &.{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 0.75 } } } } }} };
+    const dynamic: a.Animation = .{ .tracks = &.{.{ .target = 7, .timing = .{ .duration_seconds = 2 }, .property = .{ .motion = .{ .path = &route, .keys = &.{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 0.75 } } } } }} };
     const result = try encodeSmil(t.allocator, fixture, &dynamic);
     defer t.allocator.free(result);
     try expectMotionPose(result, 40, 30, 0);
     try t.expect(std.mem.find(u8, result, "<animateTransform attributeName=\"transform\" type=\"translate\" additive=\"replace\" values=\"0 0;0 0\" calcMode=\"discrete\"") != null);
     try t.expect(std.mem.find(u8, result, "<set") == null);
     try t.expect(std.mem.find(u8, result, "<animateMotion path=\"M 20 30 L 100 30 \" rotate=\"0\" keyPoints=\"0.25;0.75\"") != null);
-    const fixed: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .motion = .{ .path = &route, .rotate = .auto_reverse, .keys = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 0.5 } } } } }} };
+    const fixed: a.Animation = .{ .tracks = &.{.{ .target = 7, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .motion = .{ .path = &route, .rotate = .auto_reverse, .keys = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 0.5 } } } } }} };
     const still = try encodeSmil(t.allocator, fixture, &fixed);
     defer t.allocator.free(still);
     try expectMotionPose(still, 60, 30, 180);
@@ -49,7 +49,7 @@ test "motion fallbacks match SVG at exact corners subpath jumps and move-only pa
     const corner = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } }, .{ .line = .{ .x = 10, .y = 10 } } };
     const jump = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } }, .{ .move = .{ .x = 1000, .y = 1000 } }, .{ .line = .{ .x = 1000, .y = 1010 } } };
     for ([_][]const Path.Segment{ &corner, &jump }) |route| {
-        const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .motion = .{
+        const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .motion = .{
             .path = route,
             .rotate = .auto,
             .keys = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 1 } },
@@ -59,7 +59,7 @@ test "motion fallbacks match SVG at exact corners subpath jumps and move-only pa
         try expectMotionPose(output, 10, 0, 0);
     }
     const moves = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .move = .{ .x = 50, .y = 60 } } };
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .duration_seconds = 2, .repeat = true, .property = .{ .motion = .{ .path = &moves, .rotate = .auto } } }} };
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .motion = .{ .path = &moves, .rotate = .auto } } }} };
     const output = try encodeSmil(t.allocator, fixture, &animation);
     defer t.allocator.free(output);
     try expectMotionPose(output, 50, 60, 0);
@@ -82,7 +82,7 @@ test "SMIL timing omits defaults and numbers follow Typst's SVG precision" {
     // an endless loop are all SMIL defaults.
     var keys: [26]a.ScalarKey = undefined;
     for (&keys, 0..) |*key, index| key.* = .{ .time = @as(f64, @floatFromInt(index)) / 25.0, .value = if (index % 2 == 0) 0.30974058379240427 else 0.1 };
-    const looped = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{.{ .target = 9, .duration_seconds = 60, .repeat = true, .property = .{ .opacity = &keys } }} });
+    const looped = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{.{ .target = 9, .timing = .{ .duration_seconds = 60, .repeat = true }, .property = .{ .opacity = &keys } }} });
     defer t.allocator.free(looped);
     try t.expect(std.mem.find(u8, looped, "<g opacity=\"0.309740584\"><animate attributeName=\"opacity\" values=\"0.309740584;0.1;0.309740584;") != null);
     try t.expect(std.mem.find(u8, looped, ";0.1\" dur=\"60s\" repeatCount=\"indefinite\"/>") != null);
@@ -91,9 +91,9 @@ test "SMIL timing omits defaults and numbers follow Typst's SVG precision" {
     // a single run.
     const route = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
     const explicit = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{
-        .{ .target = 7, .duration_seconds = 2, .repeat = false, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 0.37, .value = .{ .x = 1, .y = 0 } }, .{ .time = 1, .value = .{ .x = 2, .y = 0 } } } } },
-        .{ .target = 9, .duration_seconds = 2, .repeat = false, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0 } } }, .easing = .discrete },
-        .{ .target = 9, .duration_seconds = 2, .repeat = false, .property = .{ .motion = .{ .path = &route } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 2 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 0.37, .value = .{ .x = 1, .y = 0 } }, .{ .time = 1, .value = .{ .x = 2, .y = 0 } } } } },
+        .{ .target = 9, .timing = .{ .duration_seconds = 2 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0 } } }, .easing = .discrete },
+        .{ .target = 9, .timing = .{ .duration_seconds = 2 }, .property = .{ .motion = .{ .path = &route } } },
     } });
     defer t.allocator.free(explicit);
     try t.expect(std.mem.find(u8, explicit, "values=\"0 0;1 0;2 0\" dur=\"2s\" fill=\"freeze\" keyTimes=\"0;0.37;1\"/>") != null);
@@ -106,11 +106,11 @@ test "SMIL timing omits defaults and numbers follow Typst's SVG precision" {
 test "SMIL writes phases as begin offsets over evaluated start states" {
     const pulse = [_]a.ScalarKey{ .{ .time = 0, .value = 0.2 }, .{ .time = 0.5, .value = 1 }, .{ .time = 1, .value = 0.2 } };
     // A loop runs three quarters ahead, starting on the falling half.
-    const looped = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{.{ .target = 9, .duration_seconds = 4, .repeat = true, .property = .{ .opacity = &pulse }, .phase = -0.25 }} });
+    const looped = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{.{ .target = 9, .timing = .{ .duration_seconds = 4, .repeat = true, .phase = -0.25 }, .property = .{ .opacity = &pulse } }} });
     defer t.allocator.free(looped);
     try t.expect(std.mem.find(u8, looped, "<g opacity=\"0.6\"><animate attributeName=\"opacity\" values=\"0.2;1;0.2\" dur=\"4s\" begin=\"-3s\" repeatCount=\"indefinite\"/>") != null);
     // A single run starts a quarter cycle late and holds its first key.
-    const late = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{.{ .target = 9, .duration_seconds = 4, .repeat = false, .property = .{ .opacity = &pulse }, .phase = -0.25 }} });
+    const late = try encodeSmil(t.allocator, fixture, &.{ .tracks = &.{.{ .target = 9, .timing = .{ .duration_seconds = 4, .phase = -0.25 }, .property = .{ .opacity = &pulse } }} });
     defer t.allocator.free(late);
     try t.expect(std.mem.find(u8, late, "<g opacity=\"0.2\"><animate attributeName=\"opacity\" values=\"0.2;1;0.2\" dur=\"4s\" begin=\"1s\" fill=\"freeze\"/>") != null);
 }
@@ -118,19 +118,18 @@ test "SMIL writes phases as begin offsets over evaluated start states" {
 test "triggered stages emit one indefinite SMIL anchor per trigger and sync stage tracks" {
     const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
     const tracks = [_]a.Track{
-        // Stage 0 instant setup (no SMIL element, sets static base opacity=0).
-        .{ .target = 9, .stage = 0, .delay_seconds = 0, .duration_seconds = 0, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 0 } } } },
-        // Stage 1: translate + delayed opacity.
-        .{ .target = 7, .stage = 1, .delay_seconds = 0, .duration_seconds = 0.8, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
-        .{ .target = 9, .stage = 1, .delay_seconds = 0.3, .duration_seconds = 0.4, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
+        // Stage 1: translate + delayed opacity (base opacity=0 comes from the track's start key).
+        .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0.8 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
+        .{ .target = 9, .timing = .{ .stage = 1, .delay_seconds = 0.3, .duration_seconds = 0.4 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
         // Stage 2: relay translate on same wrapper + motion with synced fallback.
-        .{ .target = 7, .stage = 2, .delay_seconds = 0, .duration_seconds = 0.6, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 100, .y = 20 } } } } },
-        .{ .target = 9, .stage = 2, .delay_seconds = 0, .duration_seconds = 1.0, .property = .{ .motion = .{ .path = &route } } },
+        .{ .target = 7, .timing = .{ .stage = 2, .duration_seconds = 0.6 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 100, .y = 20 } } } } },
+        .{ .target = 9, .timing = .{ .stage = 2, .duration_seconds = 1.0 }, .property = .{ .motion = .{ .path = &route } } },
     };
     const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .stage_count = 3, .tracks = &tracks });
     defer t.allocator.free(result);
-    // Exactly two indefinite trigger anchors (stage 1 and stage 2).
-    try t.expectEqual(@as(usize, 2), std.mem.count(u8, result, "begin=\"indefinite\""));
+    // Exactly two indefinite trigger anchors (stage 1 and stage 2) with no synthetic dur.
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, result, "begin=\"indefinite\"/>"));
+    try t.expect(std.mem.find(u8, result, "0.001s") == null);
     const anchor_prefix = "<set id=\"";
     const s1_start = (std.mem.find(u8, result, anchor_prefix) orelse return error.TestUnexpectedResult) + anchor_prefix.len;
     const s1_end = std.mem.findScalarPos(u8, result, s1_start, '"').?;
@@ -151,10 +150,37 @@ test "triggered stages emit one indefinite SMIL anchor per trigger and sync stag
     try t.expect(std.mem.find(u8, result, "<style>") == null);
     // Different keyframe values or easing on the same static SVG get distinct trigger IDs.
     var alt = tracks;
-    alt[1].property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 99, .y = 0 } } } };
+    alt[0].property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 99, .y = 0 } } } };
     const other = try encodeAnimatedSvg(t.allocator, fixture, &.{ .stage_count = 3, .tracks = &alt });
     defer t.allocator.free(other);
     const o1_start = (std.mem.find(u8, other, anchor_prefix) orelse return error.TestUnexpectedResult) + anchor_prefix.len;
     const o1_end = std.mem.findScalarPos(u8, other, o1_start, '"').?;
     try t.expect(!std.mem.eql(u8, s1_id, other[o1_start..o1_end]));
+}
+
+test "zero-duration triggered attributes emit native SMIL set and reject transform or motion" {
+    const p0 = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
+    const p1 = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 0 } } };
+    const tracks = [_]a.Track{
+        .{ .target = 9, .timing = .{ .stage = 1, .delay_seconds = 0.25, .duration_seconds = 0 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
+        .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 4 } } } },
+        .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .path = &.{ .{ .time = 0, .value = &p0 }, .{ .time = 1, .value = &p1 } } } },
+    };
+    const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .stage_count = 2, .tracks = &tracks });
+    defer t.allocator.free(result);
+    try t.expect(std.mem.find(u8, result, "dur=") == null);
+    try t.expect(std.mem.find(u8, result, "fill=\"freeze\"") == null);
+    const anchor_prefix = "<set id=\"";
+    const s1_start = (std.mem.find(u8, result, anchor_prefix) orelse return error.TestUnexpectedResult) + anchor_prefix.len;
+    const s1_end = std.mem.findScalarPos(u8, result, s1_start, '"').?;
+    const s1 = result[s1_start..s1_end];
+    var buf: [256]u8 = undefined;
+    try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<g opacity=\"1\"><set attributeName=\"opacity\" to=\"0\" begin=\"{s}.begin+0.25s\"/>", .{s1})) != null);
+    try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"fill\" to=\"rgb(255,0,0)\" begin=\"{s}.begin\"/>", .{s1})) != null);
+    try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"stroke-width\" to=\"4\" begin=\"{s}.begin\"/>", .{s1})) != null);
+    try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"d\" to=\"M 0 0 L 30 0 \" begin=\"{s}.begin\"/>", .{s1})) != null);
+    // Transform and motion do not have a native SMIL `<set>` and fail explicitly at duration 0.
+    const bad_tr = [_]a.Track{.{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 40, .y = 10 } } } } }};
+    try t.expectError(error.InvalidTiming, encodeAnimatedSvg(t.allocator, fixture, &.{ .stage_count = 2, .tracks = &bad_tr }));
 }

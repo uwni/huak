@@ -33,8 +33,8 @@ const Fixture = struct {
     const end = [_]Path.Segment{ .{ .move = .{ .x = 10, .y = 10 } }, .{ .cubic = .{ .c1 = .{ .x = 30, .y = 70 }, .c2 = .{ .x = 70, .y = 70 }, .end = .{ .x = 90, .y = 10 } } } };
     const path_keys = [_]a.PathKey{ .{ .time = 0, .value = &start }, .{ .time = 1, .value = &end } };
     const tracks = [_]a.Track{
-        .{ .target = curve_id, .duration_seconds = 2, .repeat = true, .property = .{ .path = &path_keys } },
-        .{ .target = curve_id, .duration_seconds = 2, .repeat = true, .property = .{ .motion = .{ .path = &start } } },
+        .{ .target = curve_id, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .path = &path_keys } },
+        .{ .target = curve_id, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .motion = .{ .path = &start } } },
     };
 
     picture: DisplayList,
@@ -121,11 +121,11 @@ test "animation bytes outlive native owners and unknown objects fail explicitly"
     defer static.deinit();
     document.deinit();
     const opacity = [_]a.ScalarKey{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 1 } };
-    const tracks = [_]a.Track{.{ .target = Fixture.label_id, .duration_seconds = 1, .property = .{ .opacity = &opacity }, .smil = true }};
+    const tracks = [_]a.Track{.{ .target = Fixture.label_id, .property = .{ .opacity = &opacity }, .smil = true }};
     const output = try native_svg.encodeAnimatedSvg(std.testing.allocator, static.bytes(), &.{ .tracks = &tracks });
     defer std.testing.allocator.free(output);
     try std.testing.expect(std.mem.find(u8, output, "attributeName=\"opacity\"") != null);
-    const invalid = [_]a.Track{.{ .target = 999, .duration_seconds = 1, .property = .{ .opacity = &opacity } }};
+    const invalid = [_]a.Track{.{ .target = 999, .property = .{ .opacity = &opacity } }};
     try std.testing.expectError(error.MissingTarget, native_svg.encodeAnimatedSvg(std.testing.allocator, static.bytes(), &.{ .tracks = &invalid }));
 }
 
@@ -148,7 +148,7 @@ test "real formula combining glyph instances and a fraction bar rejects partial 
     const colors = [_]a.ColorKey{ .{ .time = 0, .value = .{ .r = 1 } }, .{ .time = 1, .value = .{ .b = 1 } } };
     const widths = [_]a.ScalarKey{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 2 } };
     for ([_]a.Property{ .{ .fill = &colors }, .{ .stroke = &colors }, .{ .stroke_width = &widths }, .{ .path = &Fixture.path_keys } }) |property| {
-        const tracks = [_]a.Track{.{ .target = Fixture.formula_id, .duration_seconds = 1, .property = property }};
+        const tracks = [_]a.Track{.{ .target = Fixture.formula_id, .property = property }};
         try std.testing.expectError(error.AmbiguousPathTarget, native_svg.encodeAnimatedSvg(std.testing.allocator, svg.bytes(), &.{ .tracks = &tracks }));
     }
 }

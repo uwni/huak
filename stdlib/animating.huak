@@ -1,6 +1,7 @@
 import animation as core
 import animation.{animate, motion, eased, trigger, snapshot}
 
+// W3C CSS Easing Functions Level 1 standard cubic-bezier control points.
 export ease_in     := [0.42, 0.0, 1.0,  1.0]
 export ease_out    := [0.0,  0.0, 0.58, 1.0]
 export ease_in_out := [0.42, 0.0, 0.58, 1.0]
@@ -23,8 +24,16 @@ mixfix(motion) motion _ along _ over _ in clip_action
 
 export animate, motion, eased, trigger, snapshot
 
-fn animate_prop(property:string, obj:object, value:any, duration:number = 0) -> clip
+fn animate_prop(property:string, obj:object, value:any, duration:number) -> clip
     return core.animate(obj, property, value, duration)
+end
+
+fn animate_range(property:string, obj:object, start:any, finish:any, duration:number) -> clip
+    return core.animate(obj, property, finish, duration, from: start)
+end
+
+fn set_prop(property:string, obj:object, value:any) -> clip
+    return core.animate(obj, property, value, 0)
 end
 
 export expand_block animating(target:picture)
@@ -38,16 +47,50 @@ export expand_block animating(target:picture)
     a_str   := animate_prop.with("stroke")
     a_sw    := animate_prop.with("stroke_width")
     a_path  := animate_prop.with("path")
+    f_tr    := animate_range.with("translate")
+    f_rot   := animate_range.with("rotate")
+    f_sc    := animate_range.with("scale")
+    f_op    := animate_range.with("opacity")
+    f_fill  := animate_range.with("fill")
+    f_str   := animate_range.with("stroke")
+    f_sw    := animate_range.with("stroke_width")
+    f_path  := animate_range.with("path")
+    s_op    := set_prop.with("opacity")
+    s_fill  := set_prop.with("fill")
+    s_str   := set_prop.with("stroke")
+    s_sw    := set_prop.with("stroke_width")
+    s_path  := set_prop.with("path")
 
-    mixfix(add)    + _                             in clip_insertion
-    mixfix(a_tr)   animate _ translate _ over _    in clip_action
-    mixfix(a_rot)  animate _ rotate _ over _       in clip_action
-    mixfix(a_sc)   animate _ scale _ over _        in clip_action
-    mixfix(a_op)   animate _ opacity _ over _      in clip_action
-    mixfix(a_fill) animate _ fill _ over _         in clip_action
-    mixfix(a_str)  animate _ stroke _ over _       in clip_action
-    mixfix(a_sw)   animate _ stroke_width _ over _ in clip_action
-    mixfix(a_path) animate _ path _ over _         in clip_action
+    mixfix(add)    + _                                      in clip_insertion
+    mixfix(a_tr)   animate _ translate to _ over _          in clip_action
+    mixfix(f_tr)   animate _ translate from _ to _ over _   in clip_action
+    mixfix(a_tr)   animate _ translate keys _ over _        in clip_action
+    mixfix(a_rot)  animate _ rotate to _ over _             in clip_action
+    mixfix(f_rot)  animate _ rotate from _ to _ over _      in clip_action
+    mixfix(a_rot)  animate _ rotate keys _ over _           in clip_action
+    mixfix(a_sc)   animate _ scale to _ over _              in clip_action
+    mixfix(f_sc)   animate _ scale from _ to _ over _       in clip_action
+    mixfix(a_sc)   animate _ scale keys _ over _            in clip_action
+    mixfix(a_op)   animate _ opacity to _ over _            in clip_action
+    mixfix(f_op)   animate _ opacity from _ to _ over _     in clip_action
+    mixfix(a_op)   animate _ opacity keys _ over _          in clip_action
+    mixfix(a_fill) animate _ fill to _ over _               in clip_action
+    mixfix(f_fill) animate _ fill from _ to _ over _        in clip_action
+    mixfix(a_fill) animate _ fill keys _ over _             in clip_action
+    mixfix(a_str)  animate _ stroke to _ over _             in clip_action
+    mixfix(f_str)  animate _ stroke from _ to _ over _      in clip_action
+    mixfix(a_str)  animate _ stroke keys _ over _           in clip_action
+    mixfix(a_sw)   animate _ stroke_width to _ over _       in clip_action
+    mixfix(f_sw)   animate _ stroke_width from _ to _ over _ in clip_action
+    mixfix(a_sw)   animate _ stroke_width keys _ over _     in clip_action
+    mixfix(a_path) animate _ path to _ over _               in clip_action
+    mixfix(f_path) animate _ path from _ to _ over _        in clip_action
+    mixfix(a_path) animate _ path keys _ over _             in clip_action
+    mixfix(s_op)   set _ opacity _                          in clip_action
+    mixfix(s_fill) set _ fill _                             in clip_action
+    mixfix(s_str)  set _ stroke _                           in clip_action
+    mixfix(s_sw)   set _ stroke_width _                     in clip_action
+    mixfix(s_path) set _ path _                             in clip_action
     ...
     return target
 end
