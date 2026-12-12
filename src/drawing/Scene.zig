@@ -20,7 +20,12 @@ pub const cloning = @import("scene/cloning.zig");
 pub const ownership = @import("scene/ownership.zig");
 
 /// Retained drawing objects have no render-stream enter/leave markers.
-pub const Node = union(enum) { path: Storage.PathCommand, label: Storage.Label, picture: Storage.Scope };
+pub const Node = union(enum) {
+    path: Storage.PathCommand,
+    label: Storage.Label,
+    picture: Storage.Scope,
+};
+
 pub const Index = u32;
 pub const none: Index = std.math.maxInt(Index);
 pub const Object = struct {
@@ -373,6 +378,29 @@ pub fn attach(parent: Object, item: Object) void {
     if (parent.container().last.resolve(parent.scene)) |last| last.link().next = Reference.to(last.scene, item) else parent.container().first = Reference.to(parent.scene, item);
     parent.container().last = Reference.to(parent.scene, item);
     item.link().parent = Reference.to(item.scene, parent);
+}
+
+/// The single path node represented by `index`: the node itself if it is a
+/// path, or the sole path drawable inside a picture subtree (matching SVG
+/// paint/morph target resolution). Cross-owner children are traversed safely.
+pub fn uniquePath(self: *const Scene, index: Index) error{ InvalidObject, AmbiguousPathTarget }!Object {
+    if ((try self.getNode(index)).* == .path) return .{ .scene = @constCast(self), .index = index };
+    var found: ?Object = null;
+    if (!try onlyPath(self, index, &found)) return error.AmbiguousPathTarget;
+    return found orelse error.AmbiguousPathTarget;
+}
+
+fn onlyPath(scene: *const Scene, index: Index, found: *?Object) error{InvalidObject}!bool {
+    var iter = try scene.children(index);
+    while (iter.next()) |child| switch ((try child.scene.getNode(child.index)).*) {
+        .path => {
+            if (found.* != null) return false;
+            found.* = child;
+        },
+        .label => return false,
+        .picture => if (!try onlyPath(child.scene, child.index, found)) return false,
+    };
+    return true;
 }
 
 test {

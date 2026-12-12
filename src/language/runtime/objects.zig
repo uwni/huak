@@ -207,22 +207,20 @@ pub const View = struct {
         (try scene.settings(0)).* = .{ .size = self.settings.size, .svg_mesh = self.settings.svg_mesh };
         const timing = (try self.animation()) orelse return scene;
         try timing.validate();
+        if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
         const Key = struct { target: u64, property: std.meta.Tag(core_animation.Property) };
-        var channels: std.array_hash_map.Auto(Key, evaluate.Active) = .empty;
-        defer channels.deinit(scratch);
-        var group_tracks: std.ArrayList(*const core_animation.Track) = .empty;
-        defer group_tracks.deinit(scratch);
+        var selectors: std.array_hash_map.Auto(Key, evaluate.ChannelSelector) = .empty;
+        defer selectors.deinit(scratch);
         for (self.tracks.items) |*track| {
             const key: Key = .{ .target = track.target, .property = std.meta.activeTag(track.property) };
-            if (channels.contains(key)) continue;
-            group_tracks.clearRetainingCapacity();
-            for (self.tracks.items) |*candidate| {
-                if (candidate.target == key.target and std.meta.activeTag(candidate.property) == key.property) {
-                    try group_tracks.append(scratch, candidate);
-                }
-            }
-            const active = (try evaluate.activeTrack(group_tracks.items, seconds)).?;
-            try channels.put(scratch, key, active);
+            const entry = try selectors.getOrPut(scratch, key);
+            if (!entry.found_existing) entry.value_ptr.* = .{};
+            entry.value_ptr.observe(track, seconds);
+        }
+        const actives = try scratch.alloc(evaluate.Active, selectors.count());
+        defer scratch.free(actives);
+        for (selectors.values(), actives) |selector, *active| {
+            active.* = (try selector.finish(seconds)).?;
         }
         // Selection IDs are command positions plus one.
         const Locate = struct {
@@ -231,22 +229,21 @@ pub const View = struct {
                 return offset + map[@intCast(target - 1)];
             }
         };
-        const keys_list = channels.keys();
-        const values_list = channels.values();
+        const keys_list = selectors.keys();
         // Wrappers nest outermost first, so the innermost applies first.
         var remaining = keys_list.len;
         while (remaining > 0) {
             remaining -= 1;
-            const active = values_list[remaining];
+            const active = actives[remaining];
             if (try evaluate.transform(scratch, active.track, active.at)) |value| {
                 try scene.applyTransform(try Locate.node(nodes, wrap, keys_list[remaining].target), value);
             }
         }
         // Paints are set before the opacity that scales them.
-        for (keys_list, values_list) |key, active| if (core_animation.Property.targetsPath(key.property)) {
+        for (keys_list, actives) |key, active| if (core_animation.Property.targetsPath(key.property)) {
             try paintStill(&scene, scratch, try Locate.node(nodes, wrap, key.target), active.track, active.at);
         };
-        for (keys_list, values_list) |key, active| if (key.property == .opacity) {
+        for (keys_list, actives) |key, active| if (key.property == .opacity) {
             try opacityStill(&scene, try Locate.node(nodes, wrap, key.target), evaluate.scalar(active.track.property.opacity, active.track.easing, active.at));
         };
         return scene;
@@ -254,7 +251,7 @@ pub const View = struct {
 };
 
 fn paintStill(scene: *Scene, scratch: std.mem.Allocator, index: Scene.Index, track: *const core_animation.Track, at: f64) !void {
-    const target = try instancePath(scene, index);
+    const target = (try scene.uniquePath(index)).index;
     if (track.property == .path) {
         var shape = Path.init(scratch);
         defer shape.deinit();
@@ -277,28 +274,6 @@ fn paintStill(scene: *Scene, scratch: std.mem.Allocator, index: Scene.Index, tra
         else => unreachable,
     }
     try scene.setStyle(target, &style);
-}
-
-/// The one path a paint track addresses: the target itself, or the only
-/// drawable inside a target group, as the SVG export requires.
-fn instancePath(scene: *const Scene, index: Scene.Index) !Scene.Index {
-    if ((try scene.getNode(index)).* == .path) return index;
-    var found: ?Scene.Index = null;
-    if (!try onlyPath(scene, index, &found)) return error.AmbiguousPathTarget;
-    return found orelse error.AmbiguousPathTarget;
-}
-
-fn onlyPath(scene: *const Scene, index: Scene.Index, found: *?Scene.Index) !bool {
-    var children = try scene.children(index);
-    while (children.next()) |child| switch ((try scene.getNode(child.index)).*) {
-        .path => {
-            if (found.* != null) return false;
-            found.* = child.index;
-        },
-        .label => return false,
-        .picture => if (!try onlyPath(scene, child.index, found)) return false,
-    };
-    return true;
 }
 
 /// Opacity 0 hides the object and 1 leaves it unchanged. Any other value is

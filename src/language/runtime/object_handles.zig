@@ -29,22 +29,52 @@ pub fn objectHandle(object_: Scene.Object) Value {
     return .{ .object = .{ .owner = owner, .index = object_.index, .kind = if (owner.scene.nodes.items[object_.index] == .picture) .picture else .object } };
 }
 
-pub fn hasAnimation(self: *Runtime, object: Instance) bool {
-    for (self.scene_values.items) |owner| {
-        var tracks = owner.animation_state.iterator();
-        while (tracks.next()) |entry| {
-            if (entry.target_scene.contains(entry.target_index, object.owner.scene.object(object.index)) or
-                object.owner.scene.contains(object.index, entry.target_scene.object(entry.target_index)))
-            {
-                return true;
-            }
+fn ownerAnimatesObject(owner: *const SceneOwner, object: Scene.Object) bool {
+    var tracks = owner.animation_state.iterator();
+    while (tracks.next()) |entry| {
+        if (entry.target_scene.contains(entry.target_index, object) or
+            object.scene.contains(object.index, entry.target_scene.object(entry.target_index)))
+        {
+            return true;
         }
     }
     return false;
 }
 
+fn subtreeHasAnimation(root: Scene.Object, node: Scene.Object) bool {
+    const owner = SceneOwner.fromScene(node.scene);
+    if (owner.animation_state.tracks.first != null) {
+        var tracks = owner.animation_state.iterator();
+        while (tracks.next()) |entry| {
+            if (root.scene.contains(root.index, entry.target_scene.object(entry.target_index))) return true;
+        }
+    }
+    var children = node.scene.children(node.index) catch return false;
+    while (children.next()) |child| {
+        if (subtreeHasAnimation(root, child)) return true;
+    }
+    return false;
+}
+
+/// Whether `object` (including its ancestors and descendants) is animated by
+/// any timeline attached to its own scene tree, matching `Owner.viewWithBounds`.
+pub fn hasAnimation(object: Instance) bool {
+    const target = object.owner.scene.object(object.index);
+    var ancestor: ?Scene.Object = target;
+    while (ancestor) |node| {
+        const owner = SceneOwner.fromScene(node.scene);
+        if (owner.animation_state.tracks.first != null and ownerAnimatesObject(owner, target)) return true;
+        ancestor = node.scene.parentObject(node.index) catch break;
+    }
+    var children = target.scene.children(target.index) catch return false;
+    while (children.next()) |child| {
+        if (subtreeHasAnimation(target, child)) return true;
+    }
+    return false;
+}
+
 pub fn requireStatic(self: *Runtime, object: Instance) !void {
-    if (hasAnimation(self, object)) {
+    if (hasAnimation(object)) {
         self.native_message = "operation requires a static object (including its ancestors and descendants)";
         return error.AnimatedPicture;
     }

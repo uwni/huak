@@ -51,21 +51,50 @@ fn place(self: *Runtime, destination: Value, value: Value, transform: ?g.Transfo
     const target = try object_handles.objectValue(self, destination, true);
     const source = try object_handles.objectValue(self, value, true);
     if (try source.owner.scene.parentObject(source.index)) |parent| _ = try object_handles.objectValue(self, objectHandle(parent), true);
-    // A new descendant must satisfy the tracks on all destination ancestors.
-    if (source.owner.hasResolvedStroke(source.index)) try checkStrokeAncestors(self, target);
+    // A new descendant must satisfy path-targeting tracks on destination ancestors.
+    try checkStrokePlacement(target, source);
     try Scene.placement.place(&target.owner.scene, target.index, source.owner.scene.object(source.index), transform);
     return value;
 }
 
-fn checkStrokeAncestors(self: *Runtime, instance: Instance) !void {
-    var ancestor: ?Scene.Object = instance.owner.scene.object(instance.index);
+fn checkStrokePlacement(target: Instance, source: Instance) !void {
+    const target_obj = target.owner.scene.object(target.index);
+    const source_obj = source.owner.scene.object(source.index);
+    var source_has_stroke: ?bool = null;
+    var ancestor: ?Scene.Object = target_obj;
     while (ancestor) |node| : (ancestor = try node.scene.parentObject(node.index)) {
-        for (self.scene_values.items) |owner| {
-            var tracks = owner.animation_state.iterator();
-            while (tracks.next()) |entry| {
-                if (entry.target_scene != node.scene or entry.target_index != node.index) continue;
-                if (anim.Property.targetsPath(std.meta.activeTag(entry.track.property))) return error.UnsupportedResolvedStrokeAnimation;
+        const owner = SceneOwner.fromScene(node.scene);
+        if (owner.animation_state.tracks.first == null) continue;
+        var tracks = owner.animation_state.iterator();
+        while (tracks.next()) |entry| {
+            if (!anim.Property.targetsPath(std.meta.activeTag(entry.track.property))) continue;
+            if (entry.target_scene.contains(entry.target_index, target_obj)) {
+                const has_stroke = source_has_stroke orelse blk: {
+                    const computed = source.owner.hasResolvedStroke(source.index);
+                    source_has_stroke = computed;
+                    break :blk computed;
+                };
+                if (has_stroke) return error.UnsupportedResolvedStrokeAnimation;
             }
+            if (source_obj.scene.contains(source_obj.index, entry.target_scene.object(entry.target_index)) and
+                SceneOwner.fromScene(entry.target_scene).hasResolvedStroke(entry.target_index))
+            {
+                return error.UnsupportedResolvedStrokeAnimation;
+            }
+        }
+    }
+}
+
+fn checkStrokeAncestors(instance: Instance) !void {
+    const target_obj = instance.owner.scene.object(instance.index);
+    var ancestor: ?Scene.Object = target_obj;
+    while (ancestor) |node| : (ancestor = try node.scene.parentObject(node.index)) {
+        const owner = SceneOwner.fromScene(node.scene);
+        if (owner.animation_state.tracks.first == null) continue;
+        var tracks = owner.animation_state.iterator();
+        while (tracks.next()) |entry| {
+            if (!anim.Property.targetsPath(std.meta.activeTag(entry.track.property))) continue;
+            if (entry.target_scene.contains(entry.target_index, target_obj)) return error.UnsupportedResolvedStrokeAnimation;
         }
     }
 }
@@ -85,7 +114,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                     var style = command.path.style.*;
                     if (arg.fill) |fill| style.fill = if (fill == .boolean and !fill.boolean) null else try conversions.paint(self, fill);
                     if (arg.pen) |pen| style.pen = if (pen == .boolean and !pen.boolean) null else try conversions.penValue(self, pen);
-                    if (style.pen) |stroke| if (stroke.resolvesStroke()) try checkStrokeAncestors(self, instance);
+                    if (style.pen) |stroke| if (stroke.resolvesStroke()) try checkStrokeAncestors(instance);
                     try instance.owner.scene.setStyle(instance.index, &style);
                 },
                 .object_transform => try instance.owner.scene.applyTransform(instance.index, try conversions.transformValue(self, arg.transform)),

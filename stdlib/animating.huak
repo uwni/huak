@@ -23,17 +23,21 @@ mixfix(motion) motion _ along _ over _ in clip_action
 
 export animate, motion, eased, trigger, snapshot
 
+fn animate_prop(property:string, obj:object, value:any, duration:number = 0) -> clip
+    return core.animate(obj, property, value, duration)
+end
+
 export expand_block animating(target:picture)
     add     := core.append.with(target)
     trigger := core.trigger.with(target)
-    a_tr    := core.animate_prop.with("translate")
-    a_rot   := core.animate_prop.with("rotate")
-    a_sc    := core.animate_prop.with("scale")
-    a_op    := core.animate_prop.with("opacity")
-    a_fill  := core.animate_prop.with("fill")
-    a_str   := core.animate_prop.with("stroke")
-    a_sw    := core.animate_prop.with("stroke_width")
-    a_path  := core.animate_prop.with("path")
+    a_tr    := animate_prop.with("translate")
+    a_rot   := animate_prop.with("rotate")
+    a_sc    := animate_prop.with("scale")
+    a_op    := animate_prop.with("opacity")
+    a_fill  := animate_prop.with("fill")
+    a_str   := animate_prop.with("stroke")
+    a_sw    := animate_prop.with("stroke_width")
+    a_path  := animate_prop.with("path")
 
     mixfix(add)    + _                             in clip_insertion
     mixfix(a_tr)   animate _ translate _ over _    in clip_action

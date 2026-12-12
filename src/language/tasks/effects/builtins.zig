@@ -45,7 +45,7 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
             if (id == .object_before and (arguments.len < 2 or !arguments[1].fresh_owner)) self.safe = false;
         },
         // Animation clips and timelines stay on the serial path.
-        .animate, .animate_prop, .motion, .eased, .animation_append, .animation_trigger, .animation_begin_parallel, .animation_end_parallel => self.safe = false,
+        .animate, .motion, .eased, .animation_append, .animation_trigger, .animation_begin_parallel, .animation_end_parallel => self.safe = false,
         // It reads animation tracks, which are published on the serial path.
         .animation_snapshot => {
             self.safe = false;

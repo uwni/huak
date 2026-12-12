@@ -168,3 +168,27 @@ test "color constancy completion preserves every key and late validation" {
     keys[3].value.r = std.math.nan(f64);
     try t.expectError(error.InvalidColor, encodeSmil(t.allocator, fixture, &animation));
 }
+
+test "multi-stage channels elide channel-constant attributes while keeping differing stage constants" {
+    const tracks = [_]a.Track{
+        // Opaque fill across three stages (including instant set): alpha stays 1 everywhere.
+        .{ .target = 7, .stage = 1, .duration_seconds = 0.5, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .b = 1 } }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .stage = 2, .duration_seconds = 0.5, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 1 } }, .{ .time = 1, .value = .{ .g = 1 } } } } },
+        .{ .target = 7, .stage = 3, .duration_seconds = 0, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .g = 1 } }, .{ .time = 1, .value = .black } } } },
+        // Stroke width changes at stage 0, then holds a differing constant in stage 1 -> stage 1 must remain.
+        .{ .target = 7, .stage = 0, .duration_seconds = 1, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 3 } } } },
+        .{ .target = 7, .stage = 1, .duration_seconds = 1, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 2 }, .{ .time = 1, .value = 2 } } } },
+        // Opacity stays 0.5 in both stages -> whole channel stays static with zero animations.
+        .{ .target = 9, .stage = 0, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 0.5 } } } },
+        .{ .target = 9, .stage = 1, .duration_seconds = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 0.5 } } } },
+    };
+    const result = try encodeSmil(t.allocator, fixture, &.{ .stage_count = 4, .tracks = &tracks });
+    defer t.allocator.free(result);
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, result, "<animate attributeName=\"fill\""));
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, result, "<set attributeName=\"fill\" to=\"rgb(0,0,0)\""));
+    try t.expectEqual(@as(usize, 0), std.mem.count(u8, result, "attributeName=\"fill-opacity\""));
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, result, "<animate attributeName=\"stroke-width\""));
+    try t.expect(std.mem.find(u8, result, "values=\"2;2\"") != null);
+    try t.expect(std.mem.find(u8, result, "<g opacity=\"0.5\">") != null);
+    try t.expectEqual(@as(usize, 0), std.mem.count(u8, result, "attributeName=\"opacity\""));
+}

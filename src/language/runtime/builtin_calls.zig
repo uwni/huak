@@ -61,7 +61,7 @@ fn invokeNamed(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, ar
         .measure, .point_at, .tangent_at, .arclength, .signed_area, .sample_path, .sample_at_length, .sample_at_fraction, .samples_at_length, .bounds, .intersections, .intersection_times, .path_crossings => return path_queries.invoke(self, a, id, arg),
         .profile_outline, .region, .region_union, .region_intersection, .region_difference, .region_xor, .offset, .stroke_path, .clip_region, .clip_lines => return region_builtins.invoke(self, id, arg),
         .object_transform, .object_remove, .object_before, .object_style, .object_visible, .object_clip, .object_reset_clip, .object_opacity, .copy, .object_exclude, .snapshot, .flatten_transparency, .canvas, .append, .draw, .fill, .filldraw, .label, .object, .picture => return pictures.invoke(self, id, arg),
-        .animate, .animate_prop, .motion, .eased, .animation_append, .animation_trigger, .animation_begin_parallel, .animation_end_parallel, .animation_snapshot => return animation.invoke(self, id, arg),
+        .animate, .motion, .eased, .animation_append, .animation_trigger, .animation_begin_parallel, .animation_end_parallel, .animation_snapshot => return animation.invoke(self, id, arg),
         .anchors, .width, .height, .baseline => return typeset_text.invoke(self, id, arg),
         .solver, .unknown, .equation, .solve, .value => return solver.invoke(self, id, arg),
     }

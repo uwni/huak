@@ -100,20 +100,8 @@ pub fn parseAnimate(
     const name = std.meta.stringToEnum(std.meta.Tag(core.Property), property) orelse return error.UnknownAnimationProperty;
     if (name == .motion) return error.UseMotionBuiltin;
     if (options.center != null and name != .rotate) return error.InvalidArguments;
-    var timing_check: core.Track = .{
-        .target = 1,
-        .property = .{ .opacity = &.{} },
-        .duration_seconds = duration_seconds,
-        .repeat = options.repeat,
-        .easing = options.easing,
-        .phase = options.phase,
-        .smil = options.smil,
-    };
-    try timing_check.validateTiming();
-    if (options.easing == .spline) {
-        const s = options.easing.spline;
-        for ([_]f64{ s.x1, s.y1, s.x2, s.y2 }) |v| if (!std.math.isFinite(v) or v < 0 or v > 1) return error.InvalidEasing;
-    }
+    try (core.Timing{ .duration_seconds = duration_seconds, .repeat = options.repeat, .phase = options.phase }).validate();
+    try options.easing.validate();
     const center = options.center orelse geometry.Point.zero;
     if (!center.isFinite()) return error.NonFinite;
 
@@ -130,8 +118,7 @@ pub fn parseAnimate(
             .motion => unreachable,
         };
         errdefer freeProperty(allocator, prop);
-        timing_check.property = prop;
-        try timing_check.validateProperties();
+        try prop.validate();
         break :blk .{ .keys = prop };
     } else blk: {
         const target_value: TargetValue = switch (name) {
@@ -140,12 +127,12 @@ pub fn parseAnimate(
             .rotate => .{ .rotate = .{ .center = center, .angle = try dimensioned(value, .rotation) } },
             .opacity => opacity: {
                 const v = try numeric(value);
-                if (v < 0 or v > 1) return error.InvalidOpacity;
+                try core.validateOpacity(v);
                 break :opacity .{ .opacity = v };
             },
             .stroke_width => width: {
                 const v = try dimensioned(value, .distance);
-                if (v < 0) return error.InvalidWidth;
+                try core.validateWidth(v);
                 break :width .{ .stroke_width = v };
             },
             .fill => .{ .fill = try parseColorValue(value, resolver) },
@@ -190,16 +177,9 @@ pub fn parseMotion(
         try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } });
     errdefer allocator.free(keys);
     const prop: core.Property = .{ .motion = .{ .path = segments, .rotate = rotation, .keys = keys } };
-    const check: core.Track = .{
-        .target = 1,
-        .property = prop,
-        .duration_seconds = duration_seconds,
-        .repeat = options.repeat,
-        .easing = options.easing,
-        .phase = options.phase,
-        .smil = options.smil,
-    };
-    try check.validateProperties();
+    try (core.Timing{ .duration_seconds = duration_seconds, .repeat = options.repeat, .phase = options.phase }).validate();
+    try options.easing.validate();
+    try prop.validate();
     return .{
         .target = target,
         .spec = .{ .keys = prop },
@@ -223,8 +203,9 @@ pub fn parseEasing(value: Value) !core.Easing {
     if (controls.len != 4) return error.InvalidEasing;
     var spline: [4]f64 = undefined;
     for (controls, &spline) |control, *component| component.* = try numeric(control);
-    for (spline) |v| if (v < 0 or v > 1) return error.InvalidEasing;
-    return .{ .spline = .{ .x1 = spline[0], .y1 = spline[1], .x2 = spline[2], .y2 = spline[3] } };
+    const curve: core.Easing = .{ .spline = .{ .x1 = spline[0], .y1 = spline[1], .x2 = spline[2], .y2 = spline[3] } };
+    try curve.validate();
+    return curve;
 }
 
 pub fn dupeProperty(allocator: std.mem.Allocator, prop: core.Property) !core.Property {

@@ -14,7 +14,18 @@ pub const PointKey = Key(g.Point);
 pub const ColorKey = Key(DisplayList.Color);
 pub const PathKey = Key([]const Path.Segment);
 pub const Spline = struct { x1: f64, y1: f64, x2: f64, y2: f64 };
-pub const Easing = union(enum) { linear, discrete, spline: Spline };
+pub const Easing = union(enum) {
+    linear,
+    discrete,
+    spline: Spline,
+
+    pub fn validate(self: Easing) Error!void {
+        if (self == .spline) {
+            const s = self.spline;
+            for ([_]f64{ s.x1, s.y1, s.x2, s.y2 }) |value| if (!std.math.isFinite(value) or value < 0 or value > 1) return error.InvalidEasing;
+        }
+    }
+};
 pub const Rotation = struct { center: g.Point = .zero, keys: []const ScalarKey };
 pub const Motion = struct {
     path: []const Path.Segment,
@@ -41,51 +52,9 @@ pub const Property = union(enum) {
             .translate, .rotate, .scale, .opacity, .motion => false,
         };
     }
-};
-pub const Track = struct {
-    target: u64,
-    property: Property,
-    /// 0 plays at document start; 1..stage_count-1 wait for that trigger.
-    stage: u32 = 0,
-    /// Seconds after this track's stage starts.
-    delay_seconds: f64 = 0,
-    /// Duration in seconds. Zero sets the value immediately at start time.
-    duration_seconds: f64 = 1,
-    repeat: bool = false,
-    easing: Easing = .linear,
-    /// Share of a cycle, in [-1, 1], by which the track runs ahead of its own
-    /// start. A loop shifts cyclically. A single run with a negative phase
-    /// starts late and shows its first keys until then.
-    phase: f64 = 0,
-    /// An SVG output hint: write this track as SMIL even when stage_count == 1
-    /// (for browsers lacking a CSS property such as `d`).
-    smil: bool = false,
 
-    /// Seconds after this track's stage starts at which the first cycle begins,
-    /// negative when the track starts partway through a cycle. This is SMIL's
-    /// stage-relative `begin` offset and CSS's `animation-delay`.
-    pub fn startSeconds(self: *const Track) f64 {
-        const ahead = if (self.repeat) self.phase - @floor(self.phase) else self.phase;
-        const shift = if (ahead == 0) 0 else -ahead * self.duration_seconds;
-        return self.delay_seconds + shift;
-    }
-
-    pub fn validateTiming(self: *const Track) Error!void {
-        if (!std.math.isFinite(self.duration_seconds) or self.duration_seconds < 0) return error.InvalidTiming;
-        if (!std.math.isFinite(self.delay_seconds) or self.delay_seconds < 0) return error.InvalidTiming;
-        if (self.repeat and self.duration_seconds <= 0) return error.InvalidTiming;
-        if (!std.math.isFinite(self.phase) or self.phase < -1 or self.phase > 1) return error.InvalidPhase;
-        if (self.duration_seconds == 0 and self.phase != 0) return error.InvalidPhase;
-    }
-
-    /// Validate timing, easing and keyframe values after collection-level target checks.
-    pub fn validateProperties(self: *const Track) Error!void {
-        try self.validateTiming();
-        if (self.easing == .spline) {
-            const s = self.easing.spline;
-            for ([_]f64{ s.x1, s.y1, s.x2, s.y2 }) |value| if (!std.math.isFinite(value) or value < 0 or value > 1) return error.InvalidEasing;
-        }
-        switch (self.property) {
+    pub fn validate(self: Property) Error!void {
+        switch (self) {
             .translate, .scale => |keys| {
                 try times(g.Point, keys);
                 for (keys) |key| if (!key.value.isFinite()) return error.NonFinite;
@@ -96,11 +65,11 @@ pub const Track = struct {
             },
             .opacity => |keys| {
                 try scalars(keys);
-                for (keys) |key| if (key.value < 0 or key.value > 1) return error.InvalidOpacity;
+                for (keys) |key| try validateOpacity(key.value);
             },
             .stroke_width => |keys| {
                 try scalars(keys);
-                for (keys) |key| if (key.value < 0) return error.InvalidWidth;
+                for (keys) |key| try validateWidth(key.value);
             },
             .fill, .stroke => |keys| {
                 try times(DisplayList.Color, keys);
@@ -121,21 +90,104 @@ pub const Track = struct {
         }
     }
 };
+pub const Track = struct {
+    target: u64,
+    property: Property,
+    /// 0 plays at document start; 1..stage_count-1 wait for that trigger.
+    stage: u32 = 0,
+    /// Seconds after this track's stage starts.
+    delay_seconds: f64 = 0,
+    /// Duration in seconds. Zero sets the value immediately at start time.
+    duration_seconds: f64 = 1,
+    repeat: bool = false,
+    easing: Easing = .linear,
+    /// Share of a cycle, in [-1, 1], by which the track runs ahead of its own
+    /// start. A loop shifts cyclically. A single run with a negative phase
+    /// starts late and shows its first keys until then.
+    phase: f64 = 0,
+    /// An SVG output hint: write this track as SMIL even when stage == 0
+    /// (for browsers lacking a CSS property such as `d`).
+    smil: bool = false,
 
-/// Whether two validated tracks occupy overlapping time within the same target,
-/// property and trigger stage. Sequential touching intervals and tracks in
-/// different stages do not conflict.
+    /// Whether this track only establishes a static value at document load
+    /// (stage 0, zero delay, zero duration) and therefore needs no animation
+    /// element once its final key is written into the base attribute.
+    pub fn isStaticSetup(self: *const Track) bool {
+        return self.stage == 0 and self.delay_seconds == 0 and self.duration_seconds == 0;
+    }
+
+    /// Seconds after this track's stage starts at which the first cycle begins,
+    /// negative when the track starts partway through a cycle. This is SMIL's
+    /// stage-relative `begin` offset and CSS's `animation-delay`.
+    pub fn startSeconds(self: *const Track) f64 {
+        const ahead = if (self.repeat) self.phase - @floor(self.phase) else self.phase;
+        const shift = if (ahead == 0) 0 else -ahead * self.duration_seconds;
+        return self.delay_seconds + shift;
+    }
+
+    pub const Window = struct {
+        /// Effective stage-local start time (>= 0) accounting for delay and phase.
+        start: f64,
+        /// Effective stage-local end time (`+inf` when `repeat`).
+        end: f64,
+    };
+
+    /// Stage-local active interval `[start, end)` occupied by this track for
+    /// `t >= 0`, accounting for both `delay_seconds` and `phase`.
+    pub fn activeWindow(self: *const Track) Window {
+        if (self.duration_seconds == 0) return .{ .start = self.delay_seconds, .end = self.delay_seconds };
+        const begin = self.startSeconds();
+        const start = @max(0.0, begin);
+        if (self.repeat) return .{ .start = start, .end = std.math.inf(f64) };
+        return .{ .start = start, .end = @max(start, begin + self.duration_seconds) };
+    }
+
+    pub fn validateTiming(self: *const Track) Error!void {
+        return (Timing{
+            .delay_seconds = self.delay_seconds,
+            .duration_seconds = self.duration_seconds,
+            .repeat = self.repeat,
+            .phase = self.phase,
+        }).validate();
+    }
+
+    /// Validate timing, easing and keyframe values after collection-level target checks.
+    pub fn validateProperties(self: *const Track) Error!void {
+        try self.validateTiming();
+        try self.easing.validate();
+        try self.property.validate();
+    }
+};
+
+pub const Timing = struct {
+    delay_seconds: f64 = 0,
+    duration_seconds: f64 = 1,
+    repeat: bool = false,
+    phase: f64 = 0,
+
+    pub fn validate(self: Timing) Error!void {
+        if (!std.math.isFinite(self.duration_seconds) or self.duration_seconds < 0) return error.InvalidTiming;
+        if (!std.math.isFinite(self.delay_seconds) or self.delay_seconds < 0) return error.InvalidTiming;
+        if (self.repeat and self.duration_seconds <= 0) return error.InvalidTiming;
+        if (!std.math.isFinite(self.phase) or self.phase < -1 or self.phase > 1) return error.InvalidPhase;
+        if (self.duration_seconds == 0 and self.phase != 0) return error.InvalidPhase;
+    }
+};
+
+/// Whether two validated tracks occupy overlapping active time within the same
+/// target, property and trigger stage. Sequential touching intervals and tracks
+/// in different stages do not conflict.
 pub fn tracksConflict(a: *const Track, b: *const Track) bool {
     if (a.target != b.target or a.stage != b.stage) return false;
     if (std.meta.activeTag(a.property) != std.meta.activeTag(b.property)) return false;
-    const a_start = a.delay_seconds;
-    const b_start = b.delay_seconds;
-    if (a.duration_seconds == 0 and b.duration_seconds == 0) return a_start == b_start;
-    const a_end = if (a.repeat) std.math.inf(f64) else a_start + a.duration_seconds;
-    const b_end = if (b.repeat) std.math.inf(f64) else b_start + b.duration_seconds;
-    if (a.duration_seconds == 0) return a_start >= b_start and a_start < b_end;
-    if (b.duration_seconds == 0) return b_start >= a_start and b_start < a_end;
-    return a_start < b_end and b_start < a_end;
+    const wa = a.activeWindow();
+    const wb = b.activeWindow();
+    const a_instant = wa.start == wa.end;
+    const b_instant = wb.start == wb.end;
+    if (a_instant and b_instant) return wa.start == wb.start;
+    if (a_instant) return wa.start >= wb.start and wa.start < wb.end;
+    if (b_instant) return wb.start >= wa.start and wb.start < wa.end;
+    return wa.start < wb.end and wb.start < wa.end;
 }
 
 pub const Animation = struct {
@@ -146,12 +198,16 @@ pub const Animation = struct {
     /// order their properties first appear in this array.
     tracks: []const Track,
 
+    pub fn validateTrackHeader(self: Animation, track: *const Track) Error!void {
+        if (track.target == 0) return error.InvalidTarget;
+        if (track.stage >= self.stage_count) return error.InvalidTiming;
+        try track.validateTiming();
+    }
+
     pub fn validate(self: Animation) Error!void {
         try self.validateTiming();
         for (self.tracks, 0..) |*track, index| {
-            if (track.target == 0) return error.InvalidTarget;
-            if (track.stage >= self.stage_count) return error.InvalidTiming;
-            try track.validateTiming();
+            try self.validateTrackHeader(track);
             for (self.tracks[0..index]) |*previous| {
                 if (tracksConflict(previous, track)) return error.ConflictingTracks;
             }
@@ -190,6 +246,14 @@ fn times(comptime T: type, keys: []const Key(T)) Error!void {
 fn scalars(keys: []const ScalarKey) Error!void {
     try times(f64, keys);
     for (keys) |key| if (!std.math.isFinite(key.value)) return error.NonFinite;
+}
+pub fn validateOpacity(value: f64) Error!void {
+    if (!std.math.isFinite(value)) return error.NonFinite;
+    if (value < 0 or value > 1) return error.InvalidOpacity;
+}
+pub fn validateWidth(value: f64) Error!void {
+    if (!std.math.isFinite(value)) return error.NonFinite;
+    if (value < 0) return error.InvalidWidth;
 }
 pub fn validatePath(segments: []const Path.Segment) Error!void {
     return Path.validateSegments(segments, false);
@@ -298,4 +362,11 @@ test "phases start tracks partway through a loop or late in a single run" {
         loop.phase = phase;
         try std.testing.expectError(error.InvalidPhase, loop.validateProperties());
     }
+    // Single-run phase shifts the active conflict window `[start, end)`.
+    const late: Track = .{ .target = 1, .delay_seconds = 0, .duration_seconds = 4, .phase = -0.25, .property = .{ .opacity = &keys } }; // [1, 5)
+    const early_ok: Track = .{ .target = 1, .delay_seconds = 0, .duration_seconds = 1, .property = .{ .opacity = &keys } }; // [0, 1)
+    const overlap: Track = .{ .target = 1, .delay_seconds = 4, .duration_seconds = 2, .property = .{ .opacity = &keys } }; // [4, 6)
+    const after_ok: Track = .{ .target = 1, .delay_seconds = 5, .duration_seconds = 2, .property = .{ .opacity = &keys } }; // [5, 7)
+    try (Animation{ .tracks = &.{ early_ok, late, after_ok } }).validate();
+    try std.testing.expectError(error.ConflictingTracks, (Animation{ .tracks = &.{ late, overlap } }).validate());
 }

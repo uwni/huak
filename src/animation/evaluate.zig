@@ -28,29 +28,47 @@ pub const Active = struct {
     at: f64,
 };
 
+/// Streaming selector choosing the track that governs one `(target, property)`
+/// channel at `seconds` into stage 0 (without external triggers).
+pub const ChannelSelector = struct {
+    active_stage0: ?*const animation.Track = null,
+    earliest_stage0: ?*const animation.Track = null,
+    earliest_future: ?*const animation.Track = null,
+
+    pub fn observe(self: *ChannelSelector, track: *const animation.Track, seconds: f64) void {
+        const start = track.activeWindow().start;
+        if (track.stage == 0) {
+            if (start <= seconds) {
+                if (self.active_stage0 == null or start >= self.active_stage0.?.activeWindow().start) self.active_stage0 = track;
+            }
+            if (self.earliest_stage0 == null or start < self.earliest_stage0.?.activeWindow().start) self.earliest_stage0 = track;
+        } else {
+            if (self.earliest_future) |prev| {
+                if (track.stage < prev.stage or (track.stage == prev.stage and start < prev.activeWindow().start))
+                    self.earliest_future = track;
+            } else {
+                self.earliest_future = track;
+            }
+        }
+    }
+
+    pub fn finish(self: ChannelSelector, seconds: f64) error{InvalidTiming}!?Active {
+        if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
+        if (self.active_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
+        if (self.earliest_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
+        if (self.earliest_future) |chosen| return .{ .track = chosen, .at = 0 };
+        return null;
+    }
+};
+
 /// Select the track that determines one `(target, property)` channel's value at
 /// `seconds` into stage 0 (without external triggers). When every track waits
 /// for a later stage, returns the earliest track at its initial key (0).
 pub fn activeTrack(tracks: []const *const animation.Track, seconds: f64) error{InvalidTiming}!?Active {
     if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
-    if (tracks.len == 0) return null;
-    var active_stage0: ?*const animation.Track = null;
-    var earliest_stage0: ?*const animation.Track = null;
-    var earliest_future: ?*const animation.Track = null;
-    for (tracks) |track| {
-        if (track.stage == 0) {
-            if (track.delay_seconds <= seconds) {
-                if (active_stage0 == null or track.delay_seconds >= active_stage0.?.delay_seconds) active_stage0 = track;
-            }
-            if (earliest_stage0 == null or track.delay_seconds < earliest_stage0.?.delay_seconds) earliest_stage0 = track;
-        } else {
-            if (earliest_future == null or track.stage < earliest_future.?.stage or (track.stage == earliest_future.?.stage and track.delay_seconds < earliest_future.?.delay_seconds))
-                earliest_future = track;
-        }
-    }
-    if (active_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
-    if (earliest_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
-    return .{ .track = earliest_future.?, .at = 0 };
+    var selector: ChannelSelector = .{};
+    for (tracks) |track| selector.observe(track, seconds);
+    return selector.finish(seconds);
 }
 
 /// The key interval containing `at` and the eased progress through it.
@@ -125,6 +143,18 @@ pub fn path(out: *Path, keys: []const animation.PathKey, easing: animation.Easin
     });
 }
 
+/// Motion position and resolved rotation angle in radians at `at`.
+pub fn motionPose(allocator: std.mem.Allocator, route: animation.Motion, easing: animation.Easing, at: f64) motion.Error!motion.Pose {
+    const pose = try motion.motionPose(allocator, route.path, scalar(route.keys, easing, at));
+    const angle: f64 = switch (route.rotate) {
+        .none => 0,
+        .auto => pose.angle,
+        .auto_reverse => pose.angle + std.math.pi,
+    };
+    if (!pose.position.isFinite() or !std.math.isFinite(angle)) return error.NonFinite;
+    return .{ .position = pose.position, .angle = angle };
+}
+
 /// The wrapper transform of a translate, rotate, scale or motion track at
 /// `at`, in its parent's coordinates. Other properties return null.
 pub fn transform(allocator: std.mem.Allocator, track: *const animation.Track, at: f64) motion.Error!?g.Transform {
@@ -143,13 +173,8 @@ pub fn transform(allocator: std.mem.Allocator, track: *const animation.Track, at
             return g.Transform.translation(-center.x, -center.y).then(g.Transform.rotation(angle)).then(g.Transform.translation(center.x, center.y));
         },
         .motion => |route| {
-            const pose = try motion.motionPose(allocator, route.path, scalar(route.keys, track.easing, at));
-            const angle: f64 = switch (route.rotate) {
-                .none => 0,
-                .auto => pose.angle,
-                .auto_reverse => pose.angle + std.math.pi,
-            };
-            return g.Transform.rotation(angle).then(g.Transform.translation(pose.position.x, pose.position.y));
+            const pose = try motionPose(allocator, route, track.easing, at);
+            return g.Transform.rotation(pose.angle).then(g.Transform.translation(pose.position.x, pose.position.y));
         },
         else => return null,
     }
@@ -198,6 +223,10 @@ test "time loops at whole durations, follows phases and freezes a single run" {
     try t.expectEqual(@as(f64, 0.5), (try activeTrack(&seq, 2)).?.at);
     const future = [_]*const animation.Track{&staged};
     try t.expectEqual(@as(f64, 0), (try activeTrack(&future, 5)).?.at);
+    // Active track selection follows the phase-shifted active window.
+    const lead: animation.Track = .{ .target = 1, .delay_seconds = 2, .duration_seconds = 4, .phase = 0.5, .property = .{ .opacity = &keys } };
+    const early_lead = (try activeTrack(&.{&lead}, 1)).?;
+    try t.expectEqual(@as(f64, 0.25), early_lead.at);
 }
 
 test "linear discrete and spline keys follow SMIL interpolation" {

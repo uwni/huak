@@ -9,16 +9,13 @@ const Path = @import("../drawing/path/Path.zig");
 const Scene = @import("../drawing/Scene.zig");
 const types = @import("types.zig");
 pub const Clip = @import("AnimationClip.zig");
-pub const TargetValue = Clip.TargetValue;
-pub const ClipSpec = Clip.ClipSpec;
-pub const Options = Clip.Options;
-pub const easing = Clip.parseEasing;
+const TargetValue = Clip.TargetValue;
 
 const AnimationState = @This();
 
-pub const TargetKey = struct { scene: *const Scene, index: Scene.Index };
-pub const ChannelKey = struct { scene: *const Scene, index: Scene.Index, property: std.meta.Tag(core.Property) };
-pub const ParallelFrame = struct { start: f64, max_end: f64 };
+const TargetKey = struct { scene: *const Scene, index: Scene.Index };
+const ChannelKey = struct { scene: *const Scene, index: Scene.Index, property: std.meta.Tag(core.Property) };
+const ParallelFrame = struct { start: f64, max_end: f64 };
 
 /// Tracks and keys are immutable and share their owner's lifetime.
 arena: std.heap.ArenaAllocator,
@@ -68,6 +65,8 @@ pub fn deinit(self: *AnimationState) void {
 
 pub fn allocatedBytes(self: *const AnimationState) usize {
     return self.arena.queryCapacity() +
+        self.target_ids.capacity() * (@sizeOf(TargetKey) + 1) +
+        self.last_values.capacity() * (@sizeOf(ChannelKey) + @sizeOf(TargetValue) + 1) +
         self.parallel_stack.capacity * @sizeOf(ParallelFrame);
 }
 
@@ -112,13 +111,9 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
     else
         self.cursor;
 
-    const property: core.Property = switch (clip.spec) {
-        .keys => |prop| try Clip.dupeProperty(alloc, prop),
-        .to => |to_value| try self.resolveToProperty(target_scene, target_index, to_value, clip.duration_seconds == 0 and stage == 0 and start_t == 0),
-    };
-    const track: core.Track = .{
+    var track: core.Track = .{
         .target = 1,
-        .property = property,
+        .property = undefined,
         .stage = stage,
         .delay_seconds = start_t,
         .duration_seconds = clip.duration_seconds,
@@ -126,6 +121,10 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
         .easing = clip.easing,
         .phase = clip.phase,
         .smil = clip.smil,
+    };
+    track.property = switch (clip.spec) {
+        .keys => |prop| try Clip.dupeProperty(alloc, prop),
+        .to => |to_value| try self.resolveToProperty(target_scene, target_index, to_value, track.isStaticSetup()),
     };
     try track.validateProperties();
 
@@ -135,17 +134,15 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
         const entry: *Entry = @alignCast(@fieldParentPtr("node", node));
         if (entry.target_scene != target_scene or entry.target_index != target_index) continue;
         if (std.meta.activeTag(entry.track.property) != prop_tag) continue;
-        if (entry.track.stage == stage and entry.track.delay_seconds == start_t and entry.track.duration_seconds == 0) {
+        if (entry.track.isStaticSetup() and stage == 0 and start_t == 0) {
             replaceable = entry;
             continue;
         }
-        var existing = entry.track;
-        existing.target = 1;
-        if (core.tracksConflict(&existing, &track)) return error.ConflictingTracks;
+        if (core.tracksConflict(&entry.track, &track)) return error.ConflictingTracks;
     }
 
     try self.target_ids.put(gpa, .{ .scene = target_scene, .index = target_index }, {});
-    if (endValue(property)) |final| {
+    if (endValue(track.property)) |final| {
         try self.last_values.put(gpa, .{ .scene = target_scene, .index = target_index, .property = prop_tag }, final);
     }
     if (replaceable) |entry| {
@@ -190,57 +187,45 @@ fn resolveToProperty(self: *AnimationState, target_scene: *const Scene, target_i
             break :blk .{ .opacity = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .fill => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.fill else try baseFillColor(target_scene, target_index);
+            const from = if (initial_setup) dest else if (prev) |p| p.fill else try solidColor((try basePath(target_scene, target_index)).path.style.fill);
             break :blk .{ .fill = try alloc.dupe(core.ColorKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .stroke => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.stroke else try baseStrokeColor(target_scene, target_index);
+            const from = if (initial_setup) dest else if (prev) |p| p.stroke else try solidColor(if ((try basePath(target_scene, target_index)).path.style.pen) |pen| pen.paint else null);
             break :blk .{ .stroke = try alloc.dupe(core.ColorKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .stroke_width => |dest| blk: {
-            const from = if (initial_setup) dest else if (prev) |p| p.stroke_width else try baseStrokeWidth(target_scene, target_index);
+            const from = if (initial_setup) dest else if (prev) |p| p.stroke_width else ((try basePath(target_scene, target_index)).path.style.pen orelse return error.InvalidWidth).width;
             break :blk .{ .stroke_width = try alloc.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = from }, .{ .time = 1, .value = dest } }) };
         },
         .path => |dest| blk: {
             const dest_copy = try alloc.dupe(Path.Segment, dest);
-            const from_copy = if (initial_setup) dest_copy else if (prev) |p| p.path else try alloc.dupe(Path.Segment, try basePathSegments(target_scene, target_index));
+            const from_copy = if (initial_setup) dest_copy else if (prev) |p| p.path else blk_base: {
+                const resolved = try basePath(target_scene, target_index);
+                const ref = resolved.path.path;
+                break :blk_base try alloc.dupe(Path.Segment, resolved.scene.storage.segments.items[ref.first..][0..ref.count]);
+            };
             break :blk .{ .path = try alloc.dupe(core.PathKey, &.{ .{ .time = 0, .value = from_copy }, .{ .time = 1, .value = dest_copy } }) };
         },
     };
 }
 
-fn baseFillColor(scene: *const Scene, index: Scene.Index) !DisplayList.Color {
-    const node = try scene.getNode(index);
-    if (node.* != .path) return error.ExpectedPathObject;
-    const paint = node.path.style.fill orelse return error.InvalidColor;
-    return switch (paint) {
+const ResolvedPath = struct {
+    scene: *const Scene,
+    path: @FieldType(Scene.Node, "path"),
+};
+
+fn basePath(scene: *const Scene, index: Scene.Index) !ResolvedPath {
+    const target = try scene.uniquePath(index);
+    return .{ .scene = target.scene, .path = (try target.scene.getNode(target.index)).path };
+}
+
+fn solidColor(paint: ?DisplayList.Paint) !DisplayList.Color {
+    const value = paint orelse return error.InvalidColor;
+    return switch (value) {
         .color => |c| c,
         .gradient => error.InvalidColor,
     };
-}
-
-fn baseStrokeColor(scene: *const Scene, index: Scene.Index) !DisplayList.Color {
-    const node = try scene.getNode(index);
-    if (node.* != .path) return error.ExpectedPathObject;
-    const pen = node.path.style.pen orelse return error.InvalidColor;
-    return switch (pen.paint) {
-        .color => |c| c,
-        .gradient => error.InvalidColor,
-    };
-}
-
-fn baseStrokeWidth(scene: *const Scene, index: Scene.Index) !f64 {
-    const node = try scene.getNode(index);
-    if (node.* != .path) return error.ExpectedPathObject;
-    const pen = node.path.style.pen orelse return error.InvalidWidth;
-    return pen.width;
-}
-
-fn basePathSegments(scene: *const Scene, index: Scene.Index) ![]const Path.Segment {
-    const node = try scene.getNode(index);
-    if (node.* != .path) return error.ExpectedPathObject;
-    const ref = node.path.path;
-    return scene.storage.segments.items[ref.first..][0..ref.count];
 }
 
 fn endValue(property: core.Property) ?TargetValue {
@@ -314,4 +299,28 @@ test "staged animation adapter chains targets, groups parallel clips and rejects
     try t.expectEqual(@as(f64, 10), t3.property.translate[0].value.x);
     try t.expectEqual(@as(f64, 30), t3.property.translate[1].value.x);
     try t.expect(it.next() == null);
+    try t.expect(state.allocatedBytes() > 0);
+
+    // Single-target paint clip resolves base style through a single-path group across owners.
+    var wrapper = try Scene.init(t.allocator);
+    defer wrapper.deinit();
+    var leaf = try Scene.init(t.allocator);
+    defer leaf.deinit();
+    const leaf_id = try leaf.addPath(null, &curve, &.{ .fill = .{ .color = .{ .b = 1 } } }, .{});
+    try Scene.placement.place(&wrapper, 0, leaf.object(leaf_id), null);
+    var group_fill = try Clip.parseAnimate(t.allocator, .{ .owner = &wrapper, .index = 0 }, "fill", .{ .int = 0 }, 0.5, .{}, struct {
+        pub fn animationColor(_: @This(), _: types.Value) !DisplayList.Color {
+            return .{ .r = 1 };
+        }
+        pub fn animationPath(_: @This(), _: types.Value) ![]const Path.Segment {
+            return error.InvalidPath;
+        }
+    }{});
+    defer group_fill.deinit(t.allocator);
+    try state.appendClip(&wrapper, 0, &group_fill);
+    var it2 = state.iterator();
+    var last_entry: *const Entry = undefined;
+    while (it2.next()) |e| last_entry = e;
+    try t.expectEqual(DisplayList.Color{ .b = 1 }, last_entry.track.property.fill[0].value);
+    try t.expectEqual(DisplayList.Color{ .r = 1 }, last_entry.track.property.fill[1].value);
 }

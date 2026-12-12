@@ -45,7 +45,7 @@ pub const Location = struct {
     properties: Properties = .empty,
 
     pub fn channel(self: *const Location, property: std.meta.Tag(a.Property)) Channel {
-        return self.channels[@intFromEnum(property)];
+        return self.channels[@backingInt(property)];
     }
 };
 
@@ -72,6 +72,11 @@ pub const TrackIndex = struct {
         while (cur) |index| : (cur = self.next_track[index]) {
             try out.append(allocator, &tracks[index]);
         }
+        std.mem.sort(*const a.Track, out.items, {}, struct {
+            fn less(_: void, left: *const a.Track, right: *const a.Track) bool {
+                return left.stage < right.stage or (left.stage == right.stage and left.activeWindow().start < right.activeWindow().start);
+            }
+        }.less);
     }
 };
 
@@ -145,13 +150,11 @@ pub fn indexTracks(allocator: std.mem.Allocator, animation: *const a.Animation) 
     // upper bound once instead of retaining grown tables in the arena.
     try locations.ensureTotalCapacity(allocator, animation.tracks.len);
     for (animation.tracks, 0..) |*track, index| {
-        if (track.target == 0) return error.InvalidTarget;
-        if (track.stage >= animation.stage_count) return error.InvalidTiming;
-        try track.validateTiming();
+        try animation.validateTrackHeader(track);
         const entry = try locations.getOrPut(allocator, track.target);
         if (!entry.found_existing) entry.value_ptr.* = .{};
         const property = std.meta.activeTag(track.property);
-        const chan = &entry.value_ptr.channels[@intFromEnum(property)];
+        const chan = &entry.value_ptr.channels[@backingInt(property)];
         var prev = chan.first;
         while (prev) |prev_index| : (prev = next_track[prev_index]) {
             if (a.tracksConflict(&animation.tracks[prev_index], track)) return error.ConflictingTracks;
@@ -275,10 +278,6 @@ fn drawable(name: []const u8) bool {
         if (std.mem.eql(u8, name, candidate)) return true;
     }
     return false;
-}
-
-pub fn isPaint(property: std.meta.Tag(a.Property)) bool {
-    return a.Property.targetsPath(property);
 }
 
 fn animatedAttribute(location: *const Location, attribute: []const u8) bool {

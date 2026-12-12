@@ -93,7 +93,12 @@ test "object placement preserves handles geometry and animation across canvases"
     try std.testing.expectEqualDeep(item, try builtin_calls.invoke(&runtime, a, .append, &.{ first, item }));
     try std.testing.expectEqualDeep(item, try builtin_calls.invoke(&runtime, a, .append, &.{ first, item }));
     try std.testing.expectEqual(@as(usize, 1), try testChildCount(first));
+    // While `item` lives in `first`, an unrelated animation on `second` does not mark `first` animated.
+    try std.testing.expect(!object_handles.hasAnimation(try object_handles.objectValue(&runtime, first, false)));
+    try std.testing.expect(!object_handles.hasAnimation(try object_handles.objectValue(&runtime, item, false)));
     _ = try builtin_calls.invoke(&runtime, a, .append, &.{ second, item });
+    try std.testing.expect(object_handles.hasAnimation(try object_handles.objectValue(&runtime, second, false)));
+    try std.testing.expect(object_handles.hasAnimation(try object_handles.objectValue(&runtime, item, false)));
     try std.testing.expectEqual(geometry, instance.owner.scene.storage.segments.items.ptr);
     try std.testing.expectEqual(@as(usize, 0), try testChildCount(first));
     var old = try testOwner(first).view(a, first.object.index);

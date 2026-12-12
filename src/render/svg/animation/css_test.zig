@@ -92,4 +92,57 @@ test "CSS encodes sequential stage-0 tracks on one property with forwards contin
     try t.expect(std.mem.find(u8, result, "0.5s linear forwards") != null);
     try t.expect(std.mem.find(u8, result, "style=\"animation-delay:0s,0.5s\"") != null);
     try t.expect(std.mem.find(u8, result, "<animate") == null);
+    // A delayed zero-duration set uses `forwards` so the start state holds until delay.
+    const delayed_set = [_]a.Track{
+        .{ .target = 7, .delay_seconds = 1, .duration_seconds = 0, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
+    };
+    const jumped = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &delayed_set });
+    defer t.allocator.free(jumped);
+    try t.expect(std.mem.find(u8, jumped, "<g opacity=\"1\"") != null);
+    try t.expect(std.mem.find(u8, jumped, "0s linear forwards") != null);
+    try t.expect(std.mem.find(u8, jumped, "style=\"animation-delay:1s\"") != null);
+}
+
+test "CSS channels sort chronologically, elide channel-constant alpha and defer multi-path motion to SMIL" {
+    // Unsorted stage-0 tracks still emit in chronological order (`0s` both before `0.5s` forwards).
+    const unsorted = [_]a.Track{
+        .{ .target = 7, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 50, .y = 0 } }, .{ .time = 1, .value = .{ .x = 50, .y = 30 } } } } },
+        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 50, .y = 0 } } } } },
+    };
+    const ordered = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &unsorted });
+    defer t.allocator.free(ordered);
+    try t.expect(std.mem.find(u8, ordered, "style=\"animation-delay:0s,0.5s\"") != null);
+    try t.expect(std.mem.find(u8, ordered, "0.5s linear both,huak-k") != null);
+
+    // Load-time static setup + delayed continuation keeps setup base and uses `forwards`.
+    const after_setup = [_]a.Track{
+        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
+        .{ .target = 7, .delay_seconds = 1, .duration_seconds = 0.5, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0.5 }, .{ .time = 1, .value = 1 } } } },
+    };
+    const held = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &after_setup });
+    defer t.allocator.free(held);
+    try t.expect(std.mem.find(u8, held, "<g opacity=\"0\"") != null);
+    try t.expect(std.mem.find(u8, held, "0.5s linear forwards") != null);
+    try t.expect(std.mem.find(u8, held, " both") == null);
+
+    // Multi-track opaque fill elides constant fill-opacity across every track.
+    const opaque_fills = [_]a.Track{
+        .{ .target = 7, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .b = 1 } }, .{ .time = 1, .value = .{ .r = 1 } } } } },
+        .{ .target = 7, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 1 } }, .{ .time = 1, .value = .{ .g = 1 } } } } },
+    };
+    const filled = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &opaque_fills });
+    defer t.allocator.free(filled);
+    try t.expect(std.mem.find(u8, filled, "fill-opacity:") == null);
+
+    // Sequential stage-0 motions on distinct routes use SMIL so both routes animate.
+    const route_a = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } };
+    const route_b = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 0 } }, .{ .line = .{ .x = 20, .y = 30 } } };
+    const motions = [_]a.Track{
+        .{ .target = 9, .delay_seconds = 0, .duration_seconds = 0.5, .property = .{ .motion = .{ .path = &route_a } } },
+        .{ .target = 9, .delay_seconds = 0.5, .duration_seconds = 0.5, .property = .{ .motion = .{ .path = &route_b } } },
+    };
+    const moved = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &motions });
+    defer t.allocator.free(moved);
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, moved, "<animateMotion "));
+    try t.expect(std.mem.find(u8, moved, "offset-path:") == null);
 }

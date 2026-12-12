@@ -164,6 +164,9 @@ test "output preparation validates animation before frame references without con
     try owner.animation_state.appendClip(&owner.scene, 1, &clip);
     const settings = try owner.scene.settings(0);
     settings.size = .{ .x = 20, .y = 20 };
+    try owner.animation_state.beginParallel();
+    try t.expectError(error.UnbalancedAnimationGroup, OutputBatch.init(t.allocator, &library, &.{owner.scene.object(0)}, &.{}));
+    try owner.animation_state.endParallel();
     try t.expectError(error.InvalidFrameReference, OutputBatch.init(t.allocator, &library, &.{owner.scene.object(0)}, &.{}));
     try t.expectEqual(@as(usize, 2), owner.scene.nodes.items.len);
     try t.expectEqual(@as(usize, 1), owner.animation_state.tracks.len());

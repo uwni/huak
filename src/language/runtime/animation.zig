@@ -4,8 +4,7 @@ const typst = @import("libtypst");
 const g = @import("../../drawing/geometry.zig");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
-const AnimationState = @import("../AnimationState.zig");
-const Clip = AnimationState.Clip;
+const Clip = @import("../AnimationClip.zig");
 const anim = @import("../../animation/root.zig");
 const renderer = @import("../../render/root.zig");
 const testOwner = @import("testing.zig").testOwner;
@@ -33,23 +32,26 @@ fn requirePicture(self: *Runtime, value: Value, mutable: bool) !object_handles.I
     return instance;
 }
 
+fn parseOptions(arg: anytype, center: ?g.Point) !Clip.Options {
+    return .{
+        .easing = if (arg.easing) |value| try Clip.parseEasing(value) else .linear,
+        .center = center,
+        .phase = if (arg.phase) |value| try numeric(value) else 0,
+        .repeat = if (arg.repeat) |value| try boolean(value) else false,
+        .smil = if (arg.smil) |value| try boolean(value) else false,
+    };
+}
+
 /// Animation clips, staged timeline builder operations and snapshots.
 pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     switch (id) {
-        .animate, .animate_prop => {
-            const instance = try object_handles.objectValue(self, arg.object, false);
+        .animate => {
+            _ = try object_handles.objectValue(self, arg.object, false);
             const property = try string(arg.property);
             const duration = if (arg.duration) |value| try numeric(value) else 0;
             const center: ?g.Point = if (arg.center) |value| try point(value) else null;
-            const options: AnimationState.Options = .{
-                .easing = if (arg.easing) |value| try AnimationState.easing(value) else .linear,
-                .center = center,
-                .phase = if (arg.phase) |value| try numeric(value) else 0,
-                .repeat = if (arg.repeat) |value| try boolean(value) else false,
-                .smil = if (arg.smil) |value| try boolean(value) else false,
-            };
+            const options = try parseOptions(arg, center);
             const clip = try Clip.parseAnimate(self.gpa, arg.object.object, property, arg.value, duration, options, self);
-            _ = instance;
             return storeClip(self, clip);
         },
         .motion => {
@@ -57,18 +59,13 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const duration = try numeric(arg.duration);
             const keys = if (arg.keys) |value| try sequence(value) else null;
             const rotate = if (arg.rotate) |value| try string(value) else "auto";
-            const options: AnimationState.Options = .{
-                .easing = if (arg.easing) |value| try AnimationState.easing(value) else .linear,
-                .phase = if (arg.phase) |value| try numeric(value) else 0,
-                .repeat = if (arg.repeat) |value| try boolean(value) else false,
-                .smil = if (arg.smil) |value| try boolean(value) else false,
-            };
+            const options = try parseOptions(arg, null);
             const clip = try Clip.parseMotion(self.gpa, arg.object.object, arg.curve, duration, keys, rotate, options, self);
             return storeClip(self, clip);
         },
         .eased => {
             const idx = try checkedIndex(arg.clip, .clip, self.clips.items.len);
-            const curve = try AnimationState.easing(arg.easing);
+            const curve = try Clip.parseEasing(arg.easing);
             var copy = try self.clips.items[idx].clone(self.gpa);
             copy.easing = curve;
             return storeClip(self, copy);

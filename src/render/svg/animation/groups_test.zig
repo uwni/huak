@@ -18,7 +18,7 @@ test "parametric transforms are nested continuously and shared glyph definitions
     const result = try encodeSmil(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
     try t.expect(std.mem.find(u8, result, "<g transform=\"translate(10 20)\"><animateTransform") != null);
-    // Wrappers carry no IDs when there are no trigger stages.
+    // Wrappers never carry IDs.
     try t.expect(std.mem.find(u8, result, " id=\"") == null);
     try t.expect(std.mem.find(u8, result, "values=\"10 20;50 60\"") != null);
     try t.expect(std.mem.find(u8, result, "values=\"0 0 0;180 0 0\"") != null);
@@ -149,4 +149,12 @@ test "triggered stages emit one indefinite SMIL anchor per trigger and sync stag
     // Motion fallback clear and animateMotion both sync to stage 2.
     try t.expectEqual(@as(usize, 2), std.mem.count(u8, result, try std.mem.print(&buf, "dur=\"1s\" begin=\"{s}.begin\" fill=\"freeze\"", .{s2_id})));
     try t.expect(std.mem.find(u8, result, "<style>") == null);
+    // Different keyframe values or easing on the same static SVG get distinct trigger IDs.
+    var alt = tracks;
+    alt[1].property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 99, .y = 0 } } } };
+    const other = try encodeAnimatedSvg(t.allocator, fixture, &.{ .stage_count = 3, .tracks = &alt });
+    defer t.allocator.free(other);
+    const o1_start = (std.mem.find(u8, other, anchor_prefix) orelse return error.TestUnexpectedResult) + anchor_prefix.len;
+    const o1_end = std.mem.findScalarPos(u8, other, o1_start, '"').?;
+    try t.expect(!std.mem.eql(u8, s1_id, other[o1_start..o1_end]));
 }

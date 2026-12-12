@@ -124,7 +124,7 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
             if (spec.id == .object_fill) return if (command.path.style.fill) |value| conversions.paintResult(self, value) else .{ .boolean = false };
             return pen.storePen(self, command.path.style.pen orelse return .{ .boolean = false });
         },
-        .object_animated => .{ .boolean = object_handles.hasAnimation(self, try object_handles.objectValue(self, object, false)) },
+        .object_animated => .{ .boolean = object_handles.hasAnimation(try object_handles.objectValue(self, object, false)) },
         .object_kind => {
             const instance = try object_handles.objectValue(self, object, false);
             return .{ .string = switch ((try instance.owner.scene.getNode(instance.index)).*) {

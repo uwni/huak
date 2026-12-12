@@ -46,6 +46,9 @@ rule: std.Io.Writer.Allocating,
 delays: std.Io.Writer.Allocating,
 /// The last element's style attribute.
 declarations: std.Io.Writer.Allocating,
+delayed: bool = false,
+distance: f64 = 0,
+count: usize = 0,
 
 pub fn init(allocator: std.mem.Allocator) CssEncoder {
     return .{ .arena = .init(allocator), .keyframe = .init(allocator), .rule = .init(allocator), .delays = .init(allocator), .declarations = .init(allocator) };
@@ -59,41 +62,39 @@ pub fn deinit(self: *CssEncoder) void {
     self.arena.deinit();
 }
 
-/// The class of an element's stage-0 CSS animations, or null when every track
-/// is constant or an initial instant setup. Until the next call, style() holds
-/// the element's own declarations.
-pub fn element(self: *CssEncoder, tracks: []const *const animation.Track) !?Name {
-    const arena = self.arena.allocator();
+pub fn beginElement(self: *CssEncoder) void {
     self.rule.clearRetainingCapacity();
     self.delays.clearRetainingCapacity();
     self.declarations.clearRetainingCapacity();
-    var delayed = false;
-    var distance: f64 = 0;
-    var count: usize = 0;
-    var prop_counts: std.EnumArray(std.meta.Tag(animation.Property), usize) = .initFill(0);
-    for (tracks) |track| prop_counts.getPtr(std.meta.activeTag(track.property)).* += 1;
-    var seen_props: std.EnumSet(std.meta.Tag(animation.Property)) = .empty;
-    for (tracks) |track| {
-        const prop = std.meta.activeTag(track.property);
-        const solo_initial = prop_counts.get(prop) == 1 and track.delay_seconds == 0;
-        if (track.duration_seconds == 0 and track.delay_seconds == 0 and !seen_props.contains(prop)) continue;
+    self.delayed = false;
+    self.distance = 0;
+    self.count = 0;
+}
+
+/// Appends one chronologically ordered stage-0 `(target, property)` channel
+/// onto the element currently being built. Constant channels add nothing.
+pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !void {
+    const changes = values.channelChanges(channel);
+    if (!changes.any()) return;
+    const arena = self.arena.allocator();
+    for (channel, 0..) |track, index| {
+        if (track.isStaticSetup()) continue;
         self.keyframe.clearRetainingCapacity();
         if (track.duration_seconds == 0) {
-            try writeInstantKeyframes(&self.keyframe.writer, track);
-        } else if (!try writeKeyframes(&self.keyframe.writer, track, solo_initial)) {
-            continue;
+            try writeInstantKeyframes(&self.keyframe.writer, track, changes);
+        } else {
+            try writeKeyframes(&self.keyframe.writer, track, changes);
         }
         const keyframes = try self.keyframes.getOrPut(arena, self.keyframe.written());
         if (!keyframes.found_existing) {
             keyframes.key_ptr.* = try arena.dupe(u8, self.keyframe.written());
             keyframes.value_ptr.* = .of(.keyframes, keyframes.key_ptr.*);
         }
-        if (count == 0) {
+        if (self.count == 0) {
             if (track.property == .motion) {
-                const motion = track.property.motion;
-                try motionDeclarations(&self.rule.writer, motion);
-                const active = (try evaluate.activeTrack(tracks, 0)).?;
-                distance = percent(evaluate.scalar(active.track.property.motion.keys, active.track.easing, active.at));
+                try motionDeclarations(&self.rule.writer, track.property.motion);
+                const active = (try evaluate.activeTrack(channel, 0)).?;
+                self.distance = percent(evaluate.scalar(active.track.property.motion.keys, active.track.easing, active.at));
             }
             try self.rule.writer.writeAll("animation:");
         } else {
@@ -108,36 +109,49 @@ pub fn element(self: *CssEncoder, tracks: []const *const animation.Track) !?Name
         } else {
             try timing(&self.rule.writer, track.easing);
         }
-        // The first single run on a property uses `both` (holds first key until
-        // late start, then last). Subsequent sequential runs on the same
-        // property use `forwards` so they do not override earlier runs while waiting.
+        // Only the channel's first non-zero single run uses `both` (holding its
+        // first key until a late start, then its last). Subsequent runs and
+        // zero-duration sets use `forwards` so they do not override an earlier
+        // run or the static start state while waiting.
         if (track.repeat) {
             try self.rule.writer.writeAll(" infinite");
-        } else if (seen_props.contains(prop)) {
+        } else if (track.duration_seconds == 0 or index > 0) {
             try self.rule.writer.writeAll(" forwards");
         } else {
             try self.rule.writer.writeAll(" both");
         }
-        seen_props.insert(prop);
         const begin = number(track.startSeconds());
-        delayed = delayed or begin != 0;
+        self.delayed = self.delayed or begin != 0;
         try self.delays.writer.print("{d}s", .{begin});
-        count += 1;
+        self.count += 1;
     }
-    if (count == 0) return null;
-    if (delayed) try self.declarations.writer.print("animation-delay:{s}", .{self.delays.written()});
+}
+
+/// Finalizes the element's class rule, or null when no channel varied. Until
+/// the next element, style() holds the element's own inline declarations.
+pub fn finishElement(self: *CssEncoder) !?Name {
+    if (self.count == 0) return null;
+    if (self.delayed) try self.declarations.writer.print("animation-delay:{s}", .{self.delays.written()});
     // The class places a motion on its path, at the default distance 0 while
     // no animation runs; this keeps it at its start pose.
-    if (distance != 0) {
-        if (delayed) try self.declarations.writer.writeByte(';');
-        try self.declarations.writer.print("offset-distance:{d}%", .{distance});
+    if (self.distance != 0) {
+        if (self.delayed) try self.declarations.writer.writeByte(';');
+        try self.declarations.writer.print("offset-distance:{d}%", .{self.distance});
     }
+    const arena = self.arena.allocator();
     const class = try self.rules.getOrPut(arena, self.rule.written());
     if (!class.found_existing) {
         class.key_ptr.* = try arena.dupe(u8, self.rule.written());
         class.value_ptr.* = .of(.class, class.key_ptr.*);
     }
     return class.value_ptr.*;
+}
+
+/// Encodes a single-channel element (such as a wrapper group).
+pub fn element(self: *CssEncoder, channel: []const *const animation.Track) !?Name {
+    self.beginElement();
+    try self.addChannel(channel);
+    return self.finishElement();
 }
 
 /// The last element's style attribute; empty when it needs none.
@@ -161,108 +175,74 @@ fn percent(time: f64) f64 {
     return number(time * 100);
 }
 
-fn writeInstantKeyframes(out: *std.Io.Writer, track: *const animation.Track) !void {
-    try out.writeAll("0%,100%{");
-    switch (track.property) {
+fn writeKeyDeclaration(out: *std.Io.Writer, property: animation.Property, index: usize, emit_rgb: bool, emit_alpha: bool) !void {
+    switch (property) {
         .translate => |keys| {
-            const v = keys[keys.len - 1].value;
+            const v = keys[index].value;
             try out.print("transform:translate({d}px,{d}px)", .{ number(v.x), number(v.y) });
         },
         .scale => |keys| {
-            const v = keys[keys.len - 1].value;
+            const v = keys[index].value;
             try out.print("transform:scale({d},{d})", .{ number(v.x), number(v.y) });
         },
         .rotate => |rotation| {
             const center = rotation.center;
-            const angle = number(try values.degrees(rotation.keys[rotation.keys.len - 1].value));
+            const angle = number(try values.degrees(rotation.keys[index].value));
             if (center.x == 0 and center.y == 0)
                 try out.print("transform:rotate({d}deg)", .{angle})
             else
                 try out.print("transform:translate({d}px,{d}px) rotate({d}deg) translate({d}px,{d}px)", .{ number(center.x), number(center.y), angle, number(-center.x), number(-center.y) });
         },
-        .opacity => |keys| try out.print("opacity:{d}", .{number(keys[keys.len - 1].value)}),
-        .motion => |motion| try out.print("offset-distance:{d}%", .{percent(motion.keys[motion.keys.len - 1].value)}),
+        .opacity => |keys| try out.print("opacity:{d}", .{number(keys[index].value)}),
+        .motion => |motion| try out.print("offset-distance:{d}%", .{percent(motion.keys[index].value)}),
         .fill, .stroke => |keys| {
-            const v = keys[keys.len - 1].value;
-            const name = if (track.property == .fill) "fill" else "stroke";
-            try out.print("{s}:", .{name});
-            try values.color(out, v);
-            try out.print(";{s}-opacity:{d}", .{ name, number(v.a) });
+            const v = keys[index].value;
+            const name = if (property == .fill) "fill" else "stroke";
+            if (emit_rgb) {
+                try out.print("{s}:", .{name});
+                try values.color(out, v);
+                if (emit_alpha) try out.writeByte(';');
+            }
+            if (emit_alpha) try out.print("{s}-opacity:{d}", .{ name, number(v.a) });
         },
-        .stroke_width => |keys| try out.print("stroke-width:{d}px", .{number(keys[keys.len - 1].value)}),
+        .stroke_width => |keys| try out.print("stroke-width:{d}px", .{number(keys[index].value)}),
         .path => |keys| {
             try out.writeAll("d:path(\"");
-            try values.pathData(out, keys[keys.len - 1].value);
+            try values.pathData(out, keys[index].value);
             try out.writeAll("\")");
         },
     }
+}
+
+fn writeInstantKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: values.ChannelChanges) !void {
+    const last_index = switch (track.property) {
+        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width, .path => |keys| keys.len - 1,
+        inline .rotate, .motion => |payload| payload.keys.len - 1,
+    };
+    try out.writeAll("0%,100%{");
+    try writeKeyDeclaration(out, track.property, last_index, changes.primary, changes.alpha);
     try out.writeByte('}');
 }
 
-/// The keyframes of a track; false, writing nothing, when its keys are constant
-/// and this is the element's sole stage-0 track for that property.
+/// Keyframes for a track belonging to a varying channel.
 /// Rotation centers and motion follow SVG: the group's own coordinates.
-fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, solo_initial: bool) !bool {
+fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: values.ChannelChanges) !void {
     switch (track.property) {
-        .translate, .scale => |keys| {
-            if (solo_initial and values.constant(keys)) return false;
-            for (keys) |key| {
-                if (track.property == .translate)
-                    try out.print("{d}%{{transform:translate({d}px,{d}px)}}", .{ percent(key.time), number(key.value.x), number(key.value.y) })
-                else
-                    try out.print("{d}%{{transform:scale({d},{d})}}", .{ percent(key.time), number(key.value.x), number(key.value.y) });
-            }
-        },
-        .rotate => |rotation| {
-            if (solo_initial and values.constant(rotation.keys)) return false;
-            const center = rotation.center;
-            for (rotation.keys) |key| {
-                const angle = number(try values.degrees(key.value));
-                if (center.x == 0 and center.y == 0)
-                    try out.print("{d}%{{transform:rotate({d}deg)}}", .{ percent(key.time), angle })
-                else
-                    try out.print("{d}%{{transform:translate({d}px,{d}px) rotate({d}deg) translate({d}px,{d}px)}}", .{ percent(key.time), number(center.x), number(center.y), angle, number(-center.x), number(-center.y) });
-            }
-        },
-        .opacity => |keys| {
-            if (solo_initial and values.constant(keys)) return false;
-            for (keys) |key| try out.print("{d}%{{opacity:{d}}}", .{ percent(key.time), number(key.value) });
-        },
-        .motion => |motion| {
-            if (solo_initial and values.constant(motion.keys)) return false;
-            for (motion.keys) |key| try out.print("{d}%{{offset-distance:{d}%}}", .{ percent(key.time), percent(key.value) });
-        },
-        .fill, .stroke => |keys| {
-            const changes = values.colorChanges(keys);
-            const emit_rgb = !solo_initial or changes.rgb;
-            const emit_alpha = !solo_initial or changes.alpha;
-            if (!emit_rgb and !emit_alpha) return false;
-            const name = if (track.property == .fill) "fill" else "stroke";
-            for (keys) |key| {
+        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width, .path => |keys| {
+            for (keys, 0..) |key, i| {
                 try out.print("{d}%{{", .{percent(key.time)});
-                if (emit_rgb) {
-                    try out.print("{s}:", .{name});
-                    try values.color(out, key.value);
-                    if (emit_alpha) try out.writeByte(';');
-                }
-                if (emit_alpha) try out.print("{s}-opacity:{d}", .{ name, number(key.value.a) });
+                try writeKeyDeclaration(out, track.property, i, changes.primary, changes.alpha);
                 try out.writeByte('}');
             }
         },
-        .stroke_width => |keys| {
-            if (solo_initial and values.constant(keys)) return false;
-            for (keys) |key| try out.print("{d}%{{stroke-width:{d}px}}", .{ percent(key.time), number(key.value) });
-        },
-        .path => |keys| {
-            if (solo_initial and values.pathConstant(keys)) return false;
-            for (keys) |key| {
-                try out.print("{d}%{{d:path(\"", .{percent(key.time)});
-                try values.pathData(out, key.value);
-                try out.writeAll("\")}");
+        inline .rotate, .motion => |payload| {
+            for (payload.keys, 0..) |key, i| {
+                try out.print("{d}%{{", .{percent(key.time)});
+                try writeKeyDeclaration(out, track.property, i, changes.primary, changes.alpha);
+                try out.writeByte('}');
             }
         },
     }
-    return true;
 }
 
 /// Motion replaces the group's start pose, its base transform, with a place
