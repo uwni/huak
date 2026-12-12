@@ -32,32 +32,42 @@ pub const Active = struct {
 /// Streaming selector choosing the track that governs one `(target, property)`
 /// channel at `seconds` into stage 0 (without external triggers).
 pub const ChannelSelector = struct {
-    active_stage0: ?*const animation.Track = null,
-    earliest_stage0: ?*const animation.Track = null,
-    earliest_future: ?*const animation.Track = null,
+    const Candidate = struct {
+        track: *const animation.Track,
+        start: f64,
+    };
+
+    active_stage0: ?Candidate = null,
+    earliest_stage0: ?Candidate = null,
+    earliest_future: ?Candidate = null,
 
     pub fn observe(self: *ChannelSelector, track: *const animation.Track, seconds: f64) void {
         const start = track.timing.activeWindow().start;
         if (track.timing.stage == 0) {
             if (start <= seconds) {
-                if (self.active_stage0 == null or start >= self.active_stage0.?.timing.activeWindow().start) self.active_stage0 = track;
+                if (self.active_stage0 == null or start >= self.active_stage0.?.start)
+                    self.active_stage0 = .{ .track = track, .start = start };
             }
-            if (self.earliest_stage0 == null or start < self.earliest_stage0.?.timing.activeWindow().start) self.earliest_stage0 = track;
+            if (self.earliest_stage0 == null or start < self.earliest_stage0.?.start)
+                self.earliest_stage0 = .{ .track = track, .start = start };
         } else {
             if (self.earliest_future) |prev| {
-                if (track.timing.stage < prev.timing.stage or (track.timing.stage == prev.timing.stage and start < prev.timing.activeWindow().start))
-                    self.earliest_future = track;
+                if (track.timing.stage < prev.track.timing.stage or (track.timing.stage == prev.track.timing.stage and start < prev.start))
+                    self.earliest_future = .{ .track = track, .start = start };
             } else {
-                self.earliest_future = track;
+                self.earliest_future = .{ .track = track, .start = start };
             }
         }
     }
 
     pub fn finish(self: ChannelSelector, seconds: f64) error{InvalidTiming}!?Active {
         if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
-        if (self.active_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
-        if (self.earliest_stage0) |chosen| return .{ .track = chosen, .at = try time(chosen, seconds) };
-        if (self.earliest_future) |chosen| return .{ .track = chosen, .at = 0 };
+        if (self.active_stage0) |chosen| return .{ .track = chosen.track, .at = try time(chosen.track, seconds) };
+        if (self.earliest_stage0) |chosen| return .{ .track = chosen.track, .at = try time(chosen.track, seconds) };
+        if (self.earliest_future) |chosen| {
+            chosen.track.timing.validateFor(std.meta.activeTag(chosen.track.property)) catch return error.InvalidTiming;
+            return .{ .track = chosen.track, .at = 0 };
+        }
         return null;
     }
 };
@@ -66,7 +76,6 @@ pub const ChannelSelector = struct {
 /// `seconds` into stage 0 (without external triggers). When every track waits
 /// for a later stage, returns the earliest track at its initial key (0).
 pub fn activeTrack(tracks: []const *const animation.Track, seconds: f64) error{InvalidTiming}!?Active {
-    if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
     var selector: ChannelSelector = .{};
     for (tracks) |track| selector.observe(track, seconds);
     return selector.finish(seconds);

@@ -9,12 +9,14 @@ const Path = @import("../drawing/path/Path.zig");
 const types = @import("types.zig");
 const Value = types.Value;
 const units = @import("../drawing/units.zig");
+const Runtime = @import("Runtime.zig");
+const conversions = @import("runtime/conversions.zig");
 
 const AnimationClip = @This();
 
 pub const TargetValue = union(enum) {
     translate: geometry.Point,
-    rotate: struct { center: geometry.Point = .zero, angle: f64 },
+    rotate: struct { center: ?geometry.Point = null, angle: f64 },
     scale: geometry.Point,
     opacity: f64,
     fill: DisplayList.Color,
@@ -24,14 +26,7 @@ pub const TargetValue = union(enum) {
 
     pub fn propertyTag(self: TargetValue) std.meta.Tag(core.Property) {
         return switch (self) {
-            .translate => .translate,
-            .rotate => .rotate,
-            .scale => .scale,
-            .opacity => .opacity,
-            .fill => .fill,
-            .stroke => .stroke,
-            .stroke_width => .stroke_width,
-            .path => .path,
+            inline else => |_, tag| @field(std.meta.Tag(core.Property), @tagName(tag)),
         };
     }
 };
@@ -46,6 +41,13 @@ pub const ClipSpec = union(enum) {
             .to => |val| val.propertyTag(),
         };
     }
+};
+
+pub const MotionOptions = struct {
+    easing: core.Easing = .linear,
+    phase: f64 = 0,
+    repeat: bool = false,
+    smil: bool = false,
 };
 
 pub const Options = struct {
@@ -94,7 +96,7 @@ pub fn parseAnimate(
     value: Value,
     duration_seconds: f64,
     options: Options,
-    resolver: anytype,
+    runtime: ?*Runtime,
 ) !AnimationClip {
     const name = std.meta.stringToEnum(std.meta.Tag(core.Property), property) orelse return error.UnknownAnimationProperty;
     if (name == .motion) return error.UseMotionBuiltin;
@@ -104,40 +106,45 @@ pub fn parseAnimate(
         .repeat = options.repeat,
         .phase = options.phase,
     };
-    try timing.validate();
-    if (timing.duration_seconds == 0 and !core.Property.supportsInstant(name)) return error.InvalidTiming;
-    try options.easing.validate();
-    const center = options.center orelse geometry.Point.zero;
-    if (!center.isFinite()) return error.NonFinite;
+    try timing.validateForClip(name);
+    const instant = timing.duration_seconds == 0;
+    try options.easing.validateFor(instant);
+    if (options.center) |c| if (!c.isFinite()) return error.NonFinite;
 
     const spec: ClipSpec = if (types.sequence(value)) |keys| blk: {
-        if (options.from != null) return error.InvalidArguments;
+        if (instant or options.from != null) return error.InvalidArguments;
+        const center = options.center orelse geometry.Point.zero;
         const prop: core.Property = switch (name) {
-            .translate => .{ .translate = try parseKeys(allocator, geometry.Point, keys, resolver, .distance) },
-            .scale => .{ .scale = try parseKeys(allocator, geometry.Point, keys, resolver, .scalar) },
-            .rotate => .{ .rotate = .{ .center = center, .keys = try parseKeys(allocator, f64, keys, resolver, .rotation) } },
-            .opacity => .{ .opacity = try parseKeys(allocator, f64, keys, resolver, .scalar) },
-            .stroke_width => .{ .stroke_width = try parseKeys(allocator, f64, keys, resolver, .distance) },
-            .fill => .{ .fill = try parseKeys(allocator, DisplayList.Color, keys, resolver, .scalar) },
-            .stroke => .{ .stroke = try parseKeys(allocator, DisplayList.Color, keys, resolver, .scalar) },
-            .path => .{ .path = try parseKeys(allocator, []const Path.Segment, keys, resolver, .scalar) },
+            .translate => .{ .translate = try parseKeys(allocator, geometry.Point, keys, runtime, .distance) },
+            .scale => .{ .scale = try parseKeys(allocator, geometry.Point, keys, runtime, .scalar) },
+            .rotate => .{ .rotate = .{ .center = center, .keys = try parseKeys(allocator, f64, keys, runtime, .rotation) } },
+            .opacity => .{ .opacity = try parseKeys(allocator, f64, keys, runtime, .scalar) },
+            .stroke_width => .{ .stroke_width = try parseKeys(allocator, f64, keys, runtime, .distance) },
+            .fill => .{ .fill = try parseKeys(allocator, DisplayList.Color, keys, runtime, .scalar) },
+            .stroke => .{ .stroke = try parseKeys(allocator, DisplayList.Color, keys, runtime, .scalar) },
+            .path => .{ .path = try parseKeys(allocator, []const Path.Segment, keys, runtime, .scalar) },
             .motion => unreachable,
         };
         errdefer freeProperty(allocator, prop);
-        try prop.validate();
+        try prop.validate(false);
         break :blk .{ .keys = prop };
     } else if (options.from) |start_raw| blk: {
-        var owns_endpoints = true;
-        const start = try parseTargetValue(allocator, name, start_raw, center, resolver);
-        errdefer if (owns_endpoints and start == .path) allocator.free(start.path);
-        const finish = try parseTargetValue(allocator, name, value, center, resolver);
-        errdefer if (owns_endpoints and finish == .path) allocator.free(finish.path);
-        const prop = try buildRangeProperty(allocator, start, finish);
-        owns_endpoints = false;
+        if (instant) return error.InvalidArguments;
+        const center = options.center orelse geometry.Point.zero;
+        const start = try parseTargetValue(allocator, name, start_raw, center, runtime);
+        const finish = parseTargetValue(allocator, name, value, center, runtime) catch |err| {
+            if (start == .path) allocator.free(start.path);
+            return err;
+        };
+        const prop = buildRangeProperty(allocator, start, finish) catch |err| {
+            if (start == .path) allocator.free(start.path);
+            if (finish == .path) allocator.free(finish.path);
+            return err;
+        };
         errdefer freeProperty(allocator, prop);
-        try prop.validate();
+        try prop.validate(false);
         break :blk .{ .keys = prop };
-    } else .{ .to = try parseTargetValue(allocator, name, value, center, resolver) };
+    } else .{ .to = try parseTargetValue(allocator, name, value, options.center, runtime) };
     return .{
         .target = target,
         .spec = spec,
@@ -151,45 +158,54 @@ fn parseTargetValue(
     allocator: std.mem.Allocator,
     name: std.meta.Tag(core.Property),
     value: Value,
-    center: geometry.Point,
-    resolver: anytype,
+    center: ?geometry.Point,
+    runtime: ?*Runtime,
 ) !TargetValue {
     return switch (name) {
         .translate => .{ .translate = try parsePointValue(value, .distance) },
         .scale => .{ .scale = try parsePointValue(value, .scalar) },
-        .rotate => .{ .rotate = .{ .center = center, .angle = try dimensioned(value, .rotation) } },
+        .rotate => .{ .rotate = .{ .center = center, .angle = try parseScalarValue(value, .rotation) } },
         .opacity => blk: {
-            const v = try numeric(value);
+            const v = try finiteNumeric(value);
             try core.validateOpacity(v);
             break :blk .{ .opacity = v };
         },
         .stroke_width => blk: {
-            const v = try dimensioned(value, .distance);
+            const v = try parseScalarValue(value, .distance);
             try core.validateWidth(v);
             break :blk .{ .stroke_width = v };
         },
-        .fill => .{ .fill = try parseColorValue(value, resolver) },
-        .stroke => .{ .stroke = try parseColorValue(value, resolver) },
+        .fill => .{ .fill = try parseColorValue(value, runtime) },
+        .stroke => .{ .stroke = try parseColorValue(value, runtime) },
         .path => blk: {
-            const segments = try parsePathValue(allocator, value, resolver);
+            const segments = try parsePathValue(allocator, value, runtime);
             errdefer allocator.free(segments);
-            try core.validatePath(segments);
+            try Path.validateSegments(segments, false);
             break :blk .{ .path = segments };
         },
         .motion => unreachable,
     };
 }
 
-fn buildRangeProperty(allocator: std.mem.Allocator, start: TargetValue, finish: TargetValue) !core.Property {
+/// Build a two-key `[0 => start, 1 => finish]` property from matching target
+/// values. Path endpoint slices are stored without re-copying.
+pub fn buildRangeProperty(allocator: std.mem.Allocator, start: TargetValue, finish: TargetValue) !core.Property {
     return switch (start) {
-        .translate => |s| .{ .translate = try allocator.dupe(core.PointKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.translate } }) },
-        .scale => |s| .{ .scale = try allocator.dupe(core.PointKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.scale } }) },
-        .rotate => |s| .{ .rotate = .{ .center = s.center, .keys = try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = s.angle }, .{ .time = 1, .value = finish.rotate.angle } }) } },
-        .opacity => |s| .{ .opacity = try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.opacity } }) },
-        .stroke_width => |s| .{ .stroke_width = try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.stroke_width } }) },
-        .fill => |s| .{ .fill = try allocator.dupe(core.ColorKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.fill } }) },
-        .stroke => |s| .{ .stroke = try allocator.dupe(core.ColorKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.stroke } }) },
-        .path => |s| .{ .path = try allocator.dupe(core.PathKey, &.{ .{ .time = 0, .value = s }, .{ .time = 1, .value = finish.path } }) },
+        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width, .path => |s, tag| @unionInit(
+            core.Property,
+            @tagName(tag),
+            try allocator.dupe(core.Key(@TypeOf(s)), &.{
+                .{ .time = 0, .value = s },
+                .{ .time = 1, .value = @field(finish, @tagName(tag)) },
+            }),
+        ),
+        .rotate => |s| .{ .rotate = .{
+            .center = s.center orelse .zero,
+            .keys = try allocator.dupe(core.ScalarKey, &.{
+                .{ .time = 0, .value = s.angle },
+                .{ .time = 1, .value = finish.rotate.angle },
+            }),
+        } },
     };
 }
 
@@ -200,8 +216,8 @@ pub fn parseMotion(
     duration_seconds: f64,
     keys_opt: ?[]const Value,
     rotate: []const u8,
-    options: Options,
-    resolver: anytype,
+    options: MotionOptions,
+    runtime: ?*Runtime,
 ) !AnimationClip {
     const rotation = std.meta.stringToEnum(@FieldType(core.Motion, "rotate"), rotate) orelse return error.UnknownMotionRotation;
     const timing: core.Timing = .{
@@ -209,18 +225,17 @@ pub fn parseMotion(
         .repeat = options.repeat,
         .phase = options.phase,
     };
-    try timing.validate();
-    if (timing.duration_seconds == 0) return error.InvalidTiming;
-    try options.easing.validate();
-    const segments = try parsePathValue(allocator, curve, resolver);
+    try timing.validateForClip(.motion);
+    try options.easing.validateFor(false);
+    const segments = try parsePathValue(allocator, curve, runtime);
     errdefer allocator.free(segments);
     const keys = if (keys_opt) |raw|
-        try parseKeys(allocator, f64, raw, resolver, .scalar)
+        try parseKeys(allocator, f64, raw, runtime, .scalar)
     else
         try allocator.dupe(core.ScalarKey, &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } });
     errdefer allocator.free(keys);
     const prop: core.Property = .{ .motion = .{ .path = segments, .rotate = rotation, .keys = keys } };
-    try prop.validate();
+    try prop.validate(false);
     return .{
         .target = target,
         .spec = .{ .keys = prop },
@@ -241,7 +256,7 @@ pub fn parseEasing(value: Value) !core.Easing {
     const controls = types.sequence(value) orelse return error.UnknownAnimationEasing;
     if (controls.len != 4) return error.InvalidEasing;
     var spline: [4]f64 = undefined;
-    for (controls, &spline) |control, *component| component.* = try numeric(control);
+    for (controls, &spline) |control, *component| component.* = try finiteNumeric(control);
     const curve: core.Easing = .{ .spline = .{ .x1 = spline[0], .y1 = spline[1], .x2 = spline[2], .y2 = spline[3] } };
     try curve.validate();
     return curve;
@@ -249,13 +264,12 @@ pub fn parseEasing(value: Value) !core.Easing {
 
 pub fn dupeProperty(allocator: std.mem.Allocator, prop: core.Property) !core.Property {
     return switch (prop) {
-        .translate => |k| .{ .translate = try allocator.dupe(core.PointKey, k) },
-        .scale => |k| .{ .scale = try allocator.dupe(core.PointKey, k) },
+        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width => |k, tag| @unionInit(
+            core.Property,
+            @tagName(tag),
+            try allocator.dupe(std.meta.Elem(@TypeOf(k)), k),
+        ),
         .rotate => |r| .{ .rotate = .{ .center = r.center, .keys = try allocator.dupe(core.ScalarKey, r.keys) } },
-        .opacity => |k| .{ .opacity = try allocator.dupe(core.ScalarKey, k) },
-        .stroke_width => |k| .{ .stroke_width = try allocator.dupe(core.ScalarKey, k) },
-        .fill => |k| .{ .fill = try allocator.dupe(core.ColorKey, k) },
-        .stroke => |k| .{ .stroke = try allocator.dupe(core.ColorKey, k) },
         .path => |keys| blk: {
             const out = try allocator.alloc(core.PathKey, keys.len);
             var copied: usize = 0;
@@ -280,10 +294,8 @@ pub fn dupeProperty(allocator: std.mem.Allocator, prop: core.Property) !core.Pro
 
 pub fn freeProperty(allocator: std.mem.Allocator, prop: core.Property) void {
     switch (prop) {
-        .translate, .scale => |k| allocator.free(k),
+        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width => |k| allocator.free(k),
         .rotate => |r| allocator.free(r.keys),
-        .opacity, .stroke_width => |k| allocator.free(k),
-        .fill, .stroke => |k| allocator.free(k),
         .path => |keys| {
             for (keys) |item| allocator.free(item.value);
             allocator.free(keys);
@@ -296,26 +308,26 @@ pub fn freeProperty(allocator: std.mem.Allocator, prop: core.Property) void {
 }
 
 fn parsePointValue(raw: Value, comptime dimension: units.Dimension) !geometry.Point {
-    if (raw != .vec2) return error.AnimationKeyRequiresPair;
-    if (dimension.eql(.distance)) return try raw.vec2.nativePoint();
+    if (dimension.eql(.distance)) return conversions.point(raw);
+    if (raw != .vec2) return error.TypeMismatch;
     if (!raw.vec2.dimension.eql(.scalar)) return error.DimensionMismatch;
     if (!raw.vec2.isFinite()) return error.NonFinite;
     return .{ .x = raw.vec2.x, .y = raw.vec2.y };
 }
 
-fn parseColorValue(raw: Value, resolver: anytype) !DisplayList.Color {
-    if (comptime @TypeOf(resolver) == @TypeOf(null)) return error.ColorResolverRequired;
-    const c = try resolver.animationColor(raw);
+fn parseColorValue(raw: Value, runtime: ?*Runtime) !DisplayList.Color {
+    const rt = runtime orelse return error.TypeMismatch;
+    const c = try conversions.color(rt, raw);
     if (!c.valid()) return error.InvalidColor;
     return c;
 }
 
-fn parsePathValue(allocator: std.mem.Allocator, raw: Value, resolver: anytype) ![]Path.Segment {
-    if (comptime @TypeOf(resolver) == @TypeOf(null)) return error.PathResolverRequired;
-    return allocator.dupe(Path.Segment, try resolver.animationPath(raw));
+fn parsePathValue(allocator: std.mem.Allocator, raw: Value, runtime: ?*Runtime) ![]Path.Segment {
+    const rt = runtime orelse return error.TypeMismatch;
+    return allocator.dupe(Path.Segment, (try rt.path(raw)).segments.items);
 }
 
-fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Value, resolver: anytype, comptime dimension: units.Dimension) ![]const core.Key(T) {
+fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Value, runtime: ?*Runtime, comptime dimension: units.Dimension) ![]const core.Key(T) {
     const result = try allocator.alloc(core.Key(T), input.len);
     var built: usize = 0;
     errdefer {
@@ -327,16 +339,16 @@ fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Valu
     for (input, result) |entry, *key| {
         const values = types.sequence(entry) orelse return error.InvalidAnimationKey;
         if (values.len != 2) return error.InvalidAnimationKey;
-        const time = try numeric(values[0]);
+        const time = try finiteNumeric(values[0]);
         const raw = values[1];
         const value: T = if (T == f64)
-            try dimensioned(raw, dimension)
+            try parseScalarValue(raw, dimension)
         else if (T == geometry.Point)
             try parsePointValue(raw, dimension)
         else if (T == DisplayList.Color)
-            try parseColorValue(raw, resolver)
+            try parseColorValue(raw, runtime)
         else if (T == []const Path.Segment)
-            try parsePathValue(allocator, raw, resolver)
+            try parsePathValue(allocator, raw, runtime)
         else
             @compileError("unsupported animation key type");
         key.* = .{ .time = time, .value = value };
@@ -345,21 +357,19 @@ fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Valu
     return result;
 }
 
-fn numeric(value: Value) !f64 {
-    const result = switch (value) {
-        .int => |integer| @as(f64, @floatFromInt(integer)),
-        .number => |number| number,
-        else => return error.AnimationKeyRequiresNumber,
-    };
+fn finiteNumeric(value: Value) !f64 {
+    const result = try conversions.numeric(value);
     if (!std.math.isFinite(result)) return error.NonFinite;
     return result;
 }
 
-fn dimensioned(value: Value, dimension: units.Dimension) !f64 {
-    if (value == .quantity) {
-        if (!value.quantity.dimension.eql(dimension)) return error.DimensionMismatch;
-        _ = try value.quantity.checked();
-        return if (dimension.eql(.distance)) units.toPoints(value.quantity) else value.quantity.value;
-    }
-    return numeric(value);
+fn parseScalarValue(value: Value, comptime dimension: units.Dimension) !f64 {
+    const result = if (dimension.eql(.distance))
+        try conversions.lengthPoints(value)
+    else if (dimension.eql(.rotation))
+        try conversions.angular(value)
+    else
+        try conversions.numeric(value);
+    if (!std.math.isFinite(result)) return error.NonFinite;
+    return result;
 }

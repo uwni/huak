@@ -109,6 +109,150 @@ pub fn encodeAnimatedSvg(allocator: std.mem.Allocator, static_svg: []const u8, a
     };
 }
 
+const SmilPaintEntry = struct { track: *const a.Track, changes: values.ChannelChanges };
+
+fn encodeWrappers(
+    allocator: std.mem.Allocator,
+    static_svg: []const u8,
+    animation: *const a.Animation,
+    index: *const target_index.TrackIndex,
+    location: *const target_index.Location,
+    anchor: ?SmilEncoder.AnchorPrefix,
+    groups: *SmilEncoder,
+    group_sink: *std.Io.Writer.Allocating,
+    css: *CssEncoder,
+    channel: *std.ArrayList(*const a.Track),
+    edits: *std.ArrayList(Edit),
+) !void {
+    const props = location.property_order[0..location.properties.count()];
+    // Each transform/opacity/motion property wraps the object's group
+    // once, without IDs: several SVG files may share one page.
+    var wrappers: usize = 0;
+    for (props) |prop| {
+        if (a.Property.targetsPath(prop)) continue;
+        try index.collectChannel(location, prop, animation.tracks, channel, allocator);
+        const active = (try evaluate.activeTrack(channel.items, 0)).?;
+        try groups.primeFragment();
+        if (wrappers == 0) group_sink.clearRetainingCapacity();
+        try groups.wrapper(active);
+        if (channelUsesSmil(channel.items)) {
+            if (values.channelChanges(channel.items).any()) {
+                for (channel.items) |track| try groups.wrapperAnimation(track, anchor);
+            }
+        } else if (try css.element(channel.items)) |class| {
+            try groups.attribute("class", "{f}", .{class});
+            if (css.style().len != 0) try groups.attribute("style", "{s}", .{css.style()});
+        }
+        wrappers += 1;
+    }
+    if (wrappers == 0) return;
+    try groups.xml.embed("");
+    const opening_end = group_sink.written().len;
+    for (0..wrappers) |_| try groups.xml.elementEnd();
+    const group = try allocator.dupe(u8, group_sink.written());
+    const marker = @intFromPtr(location.marker.?) - @intFromPtr(static_svg.ptr);
+    // Reuse serialization scratch; edits retain only their exact bytes.
+    // The closing edit borrows its owner tail across sorting.
+    edits.appendAssumeCapacity(.{ .opening = .{ .position = marker, .storage = group, .content_len = opening_end } });
+    edits.appendAssumeCapacity(.{ .closing = .{ .position = location.end, .bytes = group[opening_end..] } });
+}
+
+fn encodePaintPath(
+    allocator: std.mem.Allocator,
+    static_svg: []const u8,
+    animation: *const a.Animation,
+    targets: *const target_index.Targets,
+    location: *const target_index.Location,
+    anchor: ?SmilEncoder.AnchorPrefix,
+    paint: *SmilEncoder,
+    fragment: *std.Io.Writer.Allocating,
+    css: *CssEncoder,
+    channel: *std.ArrayList(*const a.Track),
+    smil_paint: *std.ArrayList(SmilPaintEntry),
+    edits: *std.ArrayList(Edit),
+) !void {
+    if (location.properties.intersectWith(paint_properties).count() == 0) return;
+    if (location.path_count != 1 or location.drawable_count != 1) return error.AmbiguousPathTarget;
+    const tag = location.path.?;
+    try paint.primeFragment();
+    fragment.clearRetainingCapacity();
+    try paint.xml.elementStart("path");
+    const attributes_start = fragment.written().len;
+    css.beginElement();
+    smil_paint.clearRetainingCapacity();
+    for (location.property_order[0..location.properties.count()]) |prop| {
+        if (!a.Property.targetsPath(prop)) continue;
+        try targets.index.collectChannel(location, prop, animation.tracks, channel, allocator);
+        const active = (try evaluate.activeTrack(channel.items, 0)).?;
+        try paint.basePaint(active);
+        if (channelUsesSmil(channel.items)) {
+            const changes = values.channelChanges(channel.items);
+            if (changes.any()) {
+                for (channel.items) |track| try smil_paint.append(allocator, .{ .track = track, .changes = changes });
+            }
+        } else {
+            try css.addChannel(channel.items);
+        }
+    }
+    if (try css.finishElement()) |class| {
+        if (tag.styled) return error.StyledPathTarget;
+        try paint.attribute("class", "{f}", .{class});
+        if (css.style().len != 0) try paint.attribute("style", "{s}", .{css.style()});
+    }
+    try paint.xml.embed("");
+    for (smil_paint.items) |entry| {
+        try paint.paintAnimation(entry.track, anchor, entry.changes);
+    }
+    const content_end = fragment.written().len;
+    try paint.xml.elementEnd();
+    const tail = fragment.written()[attributes_start..if (tag.self_closing) fragment.written().len else content_end];
+    const removals = targets.removals.items[tag.removal_start..][0..tag.removal_count];
+    const tag_end = tag.end - (if (tag.self_closing) "/>".len else ">".len);
+    var length = tag_end - tag.start;
+    for (removals) |range| length -= range.end - range.start;
+    length = std.math.add(usize, length, tail.len) catch return error.OutOfMemory;
+    var replacement = try Buffer.initCapacity(allocator, length);
+    defer replacement.deinit(allocator);
+    var copied = tag.start;
+    for (removals) |range| {
+        replacement.appendSliceAssumeCapacity(static_svg[copied..range.start]);
+        copied = range.end;
+    }
+    replacement.appendSliceAssumeCapacity(static_svg[copied..tag_end]);
+    replacement.appendSliceAssumeCapacity(tail);
+    edits.appendAssumeCapacity(.{ .replacement = .{ .source = .{ .start = tag.start, .end = tag.end }, .bytes = replacement.toOwnedSliceAssert() } });
+}
+
+fn applyEdits(allocator: std.mem.Allocator, static_svg: []const u8, edits: []Edit) ![]u8 {
+    std.mem.sort(Edit, edits, {}, struct {
+        fn less(_: void, left: Edit, right: Edit) bool {
+            const left_start = left.start();
+            const right_start = right.start();
+            return left_start < right_start or (left_start == right_start and left.order() < right.order());
+        }
+    }.less);
+    var length: usize = 0;
+    var copied: usize = 0;
+    for (edits) |*edit| {
+        const edit_start = edit.start();
+        const edit_end = edit.end();
+        if (edit_start < copied or edit_end < edit_start or edit_end > static_svg.len) return error.InvalidSvg;
+        length = std.math.add(usize, length, edit_start - copied) catch return error.OutOfMemory;
+        length = std.math.add(usize, length, edit.bytes().len) catch return error.OutOfMemory;
+        copied = edit_end;
+    }
+    length = std.math.add(usize, length, static_svg.len - copied) catch return error.OutOfMemory;
+    var output = try Buffer.initCapacity(allocator, length);
+    copied = 0;
+    for (edits) |*edit| {
+        output.appendSliceAssumeCapacity(static_svg[copied..edit.start()]);
+        output.appendSliceAssumeCapacity(edit.bytes());
+        copied = edit.end();
+    }
+    output.appendSliceAssumeCapacity(static_svg[copied..]);
+    return output.toOwnedSliceAssert();
+}
+
 fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *const a.Animation) ![]u8 {
     var edits: std.ArrayList(Edit) = .empty;
     defer {
@@ -125,7 +269,8 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
         var targets = try bindTargets(allocator, static_svg, animation);
         defer targets.deinit();
         const group_edits = std.math.mul(usize, targets.index.locations.count(), 2) catch return error.OutOfMemory;
-        const edit_count = std.math.add(usize, group_edits, targets.paths.items.len) catch return error.OutOfMemory;
+        const target_edits = std.math.add(usize, group_edits, targets.paths.items.len) catch return error.OutOfMemory;
+        const edit_count = std.math.add(usize, target_edits, 1) catch return error.OutOfMemory;
         try edits.ensureTotalCapacity(allocator, edit_count);
         var groups: SmilEncoder = .init(allocator, &group_sink.writer, &value);
         defer groups.deinit();
@@ -135,157 +280,31 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
         defer css.deinit();
         var channel: std.ArrayList(*const a.Track) = .empty;
         defer channel.deinit(allocator);
-        const SmilPaintEntry = struct { track: *const a.Track, changes: values.ChannelChanges };
         var smil_paint: std.ArrayList(SmilPaintEntry) = .empty;
         defer smil_paint.deinit(allocator);
         const anchor: ?SmilEncoder.AnchorPrefix = if (animation.stage_count > 1) .{ .hash = documentHash(static_svg, animation) } else null;
-        var groups_started = false;
-        var paint_started = false;
         for (targets.index.locations.values()) |*location| {
-            const props = location.property_order[0..location.properties.count()];
-            // Each transform/opacity/motion property wraps the object's group
-            // once, without IDs: several SVG files may share one page.
-            var wrappers: usize = 0;
-            for (props) |prop| {
-                if (a.Property.targetsPath(prop)) continue;
-                try targets.index.collectChannel(location, prop, animation.tracks, &channel, allocator);
-                const active = (try evaluate.activeTrack(channel.items, 0)).?;
-                if (!groups_started) {
-                    try groups.xml.elementStart("g");
-                    try groups.xml.embed("");
-                    groups_started = true;
-                }
-                if (wrappers == 0) group_sink.clearRetainingCapacity();
-                try groups.wrapper(active);
-                if (channelUsesSmil(channel.items)) {
-                    if (values.channelChanges(channel.items).any()) {
-                        for (channel.items) |track| try groups.wrapperAnimation(track, anchor);
-                    }
-                } else if (try css.element(channel.items)) |class| {
-                    try groups.attribute("class", "{f}", .{class});
-                    if (css.style().len != 0) try groups.attribute("style", "{s}", .{css.style()});
-                }
-                wrappers += 1;
-            }
-            if (wrappers != 0) {
-                try groups.xml.embed("");
-                const opening_end = group_sink.written().len;
-                for (0..wrappers) |_| try groups.xml.elementEnd();
-                const group = try allocator.dupe(u8, group_sink.written());
-                const marker = @intFromPtr(location.marker.?) - @intFromPtr(static_svg.ptr);
-                // Reuse serialization scratch; edits retain only their exact bytes.
-                // The closing edit borrows its owner tail across sorting.
-                edits.appendAssumeCapacity(.{ .opening = .{ .position = marker, .storage = group, .content_len = opening_end } });
-                edits.appendAssumeCapacity(.{ .closing = .{ .position = location.end, .bytes = group[opening_end..] } });
-            }
-
-            if (location.properties.intersectWith(paint_properties).count() == 0) continue;
-            if (location.path_count != 1 or location.drawable_count != 1) return error.AmbiguousPathTarget;
-            const tag = location.path.?;
-            if (!paint_started) {
-                try paint.xml.elementStart("g");
-                try paint.xml.embed("");
-                paint_started = true;
-            }
-            fragment.clearRetainingCapacity();
-            try paint.xml.elementStart("path");
-            const attributes_start = fragment.written().len;
-            css.beginElement();
-            smil_paint.clearRetainingCapacity();
-            for (props) |prop| {
-                if (!a.Property.targetsPath(prop)) continue;
-                try targets.index.collectChannel(location, prop, animation.tracks, &channel, allocator);
-                const active = (try evaluate.activeTrack(channel.items, 0)).?;
-                try paint.basePaint(active);
-                if (channelUsesSmil(channel.items)) {
-                    const changes = values.channelChanges(channel.items);
-                    if (changes.any()) {
-                        for (channel.items) |track| try smil_paint.append(allocator, .{ .track = track, .changes = changes });
-                    }
-                } else {
-                    try css.addChannel(channel.items);
-                }
-            }
-            if (try css.finishElement()) |class| {
-                if (tag.styled) return error.StyledPathTarget;
-                try paint.attribute("class", "{f}", .{class});
-                if (css.style().len != 0) try paint.attribute("style", "{s}", .{css.style()});
-            }
-            try paint.xml.embed("");
-            for (smil_paint.items) |entry| {
-                try paint.paintAnimation(entry.track, anchor, entry.changes);
-            }
-            const content_end = fragment.written().len;
-            try paint.xml.elementEnd();
-            const tail = fragment.written()[attributes_start..if (tag.self_closing) fragment.written().len else content_end];
-            const removals = targets.removals.items[tag.removal_start..][0..tag.removal_count];
-            const tag_end = tag.end - (if (tag.self_closing) "/>".len else ">".len);
-            var length = tag_end - tag.start;
-            for (removals) |range| length -= range.end - range.start;
-            length = std.math.add(usize, length, tail.len) catch return error.OutOfMemory;
-            var replacement = try Buffer.initCapacity(allocator, length);
-            defer replacement.deinit(allocator);
-            var copied = tag.start;
-            for (removals) |range| {
-                replacement.appendSliceAssumeCapacity(static_svg[copied..range.start]);
-                copied = range.end;
-            }
-            replacement.appendSliceAssumeCapacity(static_svg[copied..tag_end]);
-            replacement.appendSliceAssumeCapacity(tail);
-            edits.appendAssumeCapacity(.{ .replacement = .{ .source = .{ .start = tag.start, .end = tag.end }, .bytes = replacement.toOwnedSliceAssert() } });
+            try encodeWrappers(allocator, static_svg, animation, &targets.index, location, anchor, &groups, &group_sink, &css, &channel, &edits);
+            try encodePaintPath(allocator, static_svg, animation, &targets, location, anchor, &paint, &fragment, &css, &channel, &smil_paint, &edits);
         }
         if (anchor != null or !css.empty()) {
             // Stage trigger anchors and stylesheets sit before the root's close tag.
-            var tail_sink: std.Io.Writer.Allocating = .init(allocator);
-            defer tail_sink.deinit();
-            var tail_encoder: SmilEncoder = .init(allocator, &tail_sink.writer, &value);
-            defer tail_encoder.deinit();
-            try tail_encoder.xml.elementStart("g");
-            try tail_encoder.xml.embed("");
-            tail_sink.clearRetainingCapacity();
-            if (anchor) |prefix| try tail_encoder.writeStageAnchors(animation.stage_count, prefix);
+            try groups.primeFragment();
+            group_sink.clearRetainingCapacity();
+            if (anchor) |prefix| try groups.writeStageAnchors(animation.stage_count, prefix);
             if (!css.empty()) {
                 var text: std.Io.Writer.Allocating = .init(allocator);
                 defer text.deinit();
                 try css.stylesheet(&text.writer);
-                try tail_encoder.xml.elementStart("style");
-                try tail_encoder.xml.text(text.written());
-                try tail_encoder.xml.elementEnd();
+                try groups.xml.elementStart("style");
+                try groups.xml.text(text.written());
+                try groups.xml.elementEnd();
             }
-            const bytes = try allocator.dupe(u8, tail_sink.written());
-            edits.append(allocator, .{ .opening = .{ .position = targets.root_close, .storage = bytes, .content_len = bytes.len } }) catch |err| {
-                allocator.free(bytes);
-                return err;
-            };
+            const bytes = try allocator.dupe(u8, group_sink.written());
+            edits.appendAssumeCapacity(.{ .opening = .{ .position = targets.root_close, .storage = bytes, .content_len = bytes.len } });
         }
     }
-    std.mem.sort(Edit, edits.items, {}, struct {
-        fn less(_: void, left: Edit, right: Edit) bool {
-            const left_start = left.start();
-            const right_start = right.start();
-            return left_start < right_start or (left_start == right_start and left.order() < right.order());
-        }
-    }.less);
-    var length: usize = 0;
-    var copied: usize = 0;
-    for (edits.items) |*edit| {
-        const edit_start = edit.start();
-        const edit_end = edit.end();
-        if (edit_start < copied or edit_end < edit_start or edit_end > static_svg.len) return error.InvalidSvg;
-        length = std.math.add(usize, length, edit_start - copied) catch return error.OutOfMemory;
-        length = std.math.add(usize, length, edit.bytes().len) catch return error.OutOfMemory;
-        copied = edit_end;
-    }
-    length = std.math.add(usize, length, static_svg.len - copied) catch return error.OutOfMemory;
-    var output = try Buffer.initCapacity(allocator, length);
-    copied = 0;
-    for (edits.items) |*edit| {
-        output.appendSliceAssumeCapacity(static_svg[copied..edit.start()]);
-        output.appendSliceAssumeCapacity(edit.bytes());
-        copied = edit.end();
-    }
-    output.appendSliceAssumeCapacity(static_svg[copied..]);
-    return output.toOwnedSliceAssert();
+    return applyEdits(allocator, static_svg, edits.items);
 }
 
 const t = std.testing;

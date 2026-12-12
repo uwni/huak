@@ -224,17 +224,19 @@ test "animating block with mixfix, together, eased and triggers emits staged SMI
     }
 }
 
-test "triggered instant set preserves initial state before the trigger fires" {
+test "triggered instant set preserves initial state and switches cross-topology paths" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     var program = try compile(&library,
         \\import paint.*;import animating.*
         \\pic := picture(100, 100)
         \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
+        \\tri := (10, 10) -- (40, 10) -- (25, 35) -- cycle
         \\drawing pic do +dot end
         \\animating pic do
         \\    trigger()
         \\    +set dot opacity 0
+        \\    +set dot path tri
         \\end
     );
     defer program.deinit();
@@ -252,6 +254,46 @@ test "triggered instant set preserves initial state before the trigger fires" {
     const s1 = bytes[s1_start..s1_end];
     var buf: [256]u8 = undefined;
     try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "<g opacity=\"1\"><set attributeName=\"opacity\" to=\"0\" begin=\"{s}.begin\"/>", .{s1})) != null);
+    try t.expect(std.mem.find(u8, bytes, try std.mem.print(&buf, "<set attributeName=\"d\" to=\"M 10 10 L 40 10 L 25 35 Z \" begin=\"{s}.begin\"/>", .{s1})) != null);
+
+    // Delayed stage-0 cross-topology path set switches cleanly in snapshots and CSS.
+    var delayed = try compile(&library,
+        \\import paint.*;import animating.*
+        \\pic := picture(100, 100)
+        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
+        \\tri := (10, 10) -- (40, 10) -- (25, 35) -- cycle
+        \\drawing pic do +dot end
+        \\animating pic do
+        \\    +animate dot opacity to 0.5 over 1
+        \\    +set dot path tri
+        \\end
+        \\before := snapshot(pic, 0.5)
+        \\after := snapshot(pic, 1)
+        \\expected_before := picture(100, 100)
+        \\drawing expected_before do +circle((50, 50), 10) filled rgb(0, 0, 1, 0.75) end
+        \\expected_after := picture(100, 100)
+        \\drawing expected_after do +tri filled rgb(0, 0, 1, 0.5) end
+    );
+    defer delayed.deinit();
+    var delayed_rt = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer delayed_rt.deinit();
+    var delayed_vm = try l.Machine.init(t.allocator, &delayed, delayed_rt.host(), .{});
+    defer delayed_vm.deinit();
+    try execute(&delayed_vm);
+    var delayed_svg = try delayed_rt.render(delayed_vm.getGlobal("pic").?, .svg);
+    defer delayed_svg.deinit();
+    try t.expect(std.mem.find(u8, delayed_svg.bytes(), "0%,100%{d:path(\"M 10 10 L 40 10 L 25 35 Z \")}") != null);
+    try t.expect(std.mem.find(u8, delayed_svg.bytes(), "0s linear forwards") != null);
+    var before_svg = try delayed_rt.render(delayed_vm.getGlobal("before").?, .svg);
+    defer before_svg.deinit();
+    var expected_before = try delayed_rt.render(delayed_vm.getGlobal("expected_before").?, .svg);
+    defer expected_before.deinit();
+    try t.expectEqualSlices(u8, expected_before.bytes(), before_svg.bytes());
+    var after_svg = try delayed_rt.render(delayed_vm.getGlobal("after").?, .svg);
+    defer after_svg.deinit();
+    var expected_after = try delayed_rt.render(delayed_vm.getGlobal("expected_after").?, .svg);
+    defer expected_after.deinit();
+    try t.expectEqualSlices(u8, expected_after.bytes(), after_svg.bytes());
 }
 
 test "trigger inside together fails explicitly" {
@@ -275,30 +317,28 @@ test "trigger inside together fails explicitly" {
     try t.expect(std.mem.find(u8, machine.failure.?.text(), "TriggerInsideTogether") != null);
 }
 
-test "zero-duration set rejects document load and transform or motion tracks" {
+test "zero-duration set rejects invalid timing, easing, ranges, keys and omitted duration" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
-    const cases = [_][]const u8{
+    const preamble =
         \\import paint.*;import animating.*
         \\pic := picture(100, 100)
         \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
         \\drawing pic do +dot end
-        \\animating pic do +set dot opacity 0 end
-        ,
-        \\import paint.*;import animating.*
-        \\pic := picture(100, 100)
-        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
-        \\drawing pic do +dot end
-        \\animating pic do trigger(); +animate dot translate to (10, 0) over 0 end
-        ,
-        \\import paint.*;import animating.*
-        \\pic := picture(100, 100)
-        \\dot := circle((50, 50), 10) filled rgb(0, 0, 1)
-        \\drawing pic do +dot end
-        \\animating pic do trigger(); +motion dot along path((0, 0), (10, 0)) over 0 end
-        ,
+        \\
+    ;
+    const cases = [_]struct { tail: []const u8, err: []const u8 }{
+        .{ .tail = "animating pic do +set dot opacity 0 end", .err = "InvalidTiming" },
+        .{ .tail = "animating pic do trigger(); +animate dot translate to (10, 0) over 0 end", .err = "InvalidTiming" },
+        .{ .tail = "animating pic do trigger(); +motion dot along path((0, 0), (10, 0)) over 0 end", .err = "InvalidTiming" },
+        .{ .tail = "animating pic do trigger(); +set dot opacity [[0, 1], [1, 0]] end", .err = "InvalidArguments" },
+        .{ .tail = "animating pic do trigger(); +animate dot opacity from 1 to 0 over 0 end", .err = "InvalidArguments" },
+        .{ .tail = "animating pic do trigger(); +(set dot opacity 0) eased ease_in end", .err = "InvalidEasing" },
+        .{ .tail = "animating pic do trigger(); +animate(dot, \"opacity\", 0, 0, easing: \"discrete\") end", .err = "InvalidEasing" },
     };
-    for (cases) |source| {
+    for (cases) |case| {
+        const source = try std.mem.concat(t.allocator, u8, &.{ preamble, case.tail });
+        defer t.allocator.free(source);
         var program = try compile(&library, source);
         defer program.deinit();
         var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
@@ -306,6 +346,9 @@ test "zero-duration set rejects document load and transform or motion tracks" {
         var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
         defer machine.deinit();
         try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
-        try t.expect(std.mem.find(u8, machine.failure.?.text(), "InvalidTiming") != null);
+        try t.expect(std.mem.find(u8, machine.failure.?.text(), case.err) != null);
     }
+    var diagnostic: ?l.compiler.Diagnostic = null;
+    try t.expectError(error.LanguageError, l.compiler.compile(t.allocator, preamble ++ "c := animate(dot, \"opacity\", 0)", "missing-duration.huak", .{ .source_parser = .init(&library) }, &diagnostic));
+    try t.expect(diagnostic != null);
 }

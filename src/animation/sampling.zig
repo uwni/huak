@@ -47,7 +47,7 @@ pub fn samplePaths(allocator: std.mem.Allocator, context: anytype, comptime eval
             var result = try evaluate(self.allocator, self.context, time);
             errdefer result.deinit();
             self.evaluations += 1;
-            try animation.validatePath(result.segments.items);
+            try Path.validateSegments(result.segments.items, false);
             return result;
         }
         fn append(self: *Self, time: f64, segments: []const Path.Segment) !void {

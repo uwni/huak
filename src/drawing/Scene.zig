@@ -384,7 +384,7 @@ pub fn attach(parent: Object, item: Object) void {
 /// path, or the sole path drawable inside a picture subtree (matching SVG
 /// paint/morph target resolution). Cross-owner children are traversed safely.
 pub fn uniquePath(self: *const Scene, index: Index) error{ InvalidObject, AmbiguousPathTarget }!Object {
-    if ((try self.getNode(index)).* == .path) return .{ .scene = @constCast(self), .index = index };
+    if ((try self.getNode(index)).* == .path) return self.object(index);
     var found: ?Object = null;
     if (!try onlyPath(self, index, &found)) return error.AmbiguousPathTarget;
     return found orelse error.AmbiguousPathTarget;

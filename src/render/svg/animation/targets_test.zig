@@ -189,7 +189,10 @@ test "one ordered target index stores every property, allows multi-stage relays 
     try t.expectEqual(@as(usize, 1), index.locations.count());
     const location = &index.locations.values()[0];
     try t.expectEqual(@as(usize, Properties.len), location.properties.count());
-    try t.expectEqual(@as(usize, 2), location.channel(.opacity).count);
+    var collected: std.ArrayList(*const a.Track) = .empty;
+    defer collected.deinit(t.allocator);
+    try index.collectChannel(location, .opacity, &tracks, &collected, t.allocator);
+    try t.expectEqual(@as(usize, 2), collected.items.len);
     const duplicate = tracks ++ [_]a.Track{.{ .target = 7, .property = .{ .opacity = &.{} } }};
     try t.expectError(error.ConflictingTracks, indexTracks(t.allocator, &.{ .stage_count = 2, .tracks = &duplicate }));
 }

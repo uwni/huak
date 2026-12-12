@@ -160,7 +160,7 @@ test "triggered stages emit one indefinite SMIL anchor per trigger and sync stag
 
 test "zero-duration triggered attributes emit native SMIL set and reject transform or motion" {
     const p0 = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
-    const p1 = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 0 } } };
+    const p1 = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 0 } }, .{ .line = .{ .x = 15, .y = 20 } }, .close };
     const tracks = [_]a.Track{
         .{ .target = 9, .timing = .{ .stage = 1, .delay_seconds = 0.25, .duration_seconds = 0 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
         .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
@@ -179,7 +179,7 @@ test "zero-duration triggered attributes emit native SMIL set and reject transfo
     try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<g opacity=\"1\"><set attributeName=\"opacity\" to=\"0\" begin=\"{s}.begin+0.25s\"/>", .{s1})) != null);
     try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"fill\" to=\"rgb(255,0,0)\" begin=\"{s}.begin\"/>", .{s1})) != null);
     try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"stroke-width\" to=\"4\" begin=\"{s}.begin\"/>", .{s1})) != null);
-    try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"d\" to=\"M 0 0 L 30 0 \" begin=\"{s}.begin\"/>", .{s1})) != null);
+    try t.expect(std.mem.find(u8, result, try std.mem.print(&buf, "<set attributeName=\"d\" to=\"M 0 0 L 30 0 L 15 20 Z \" begin=\"{s}.begin\"/>", .{s1})) != null);
     // Transform and motion do not have a native SMIL `<set>` and fail explicitly at duration 0.
     const bad_tr = [_]a.Track{.{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 40, .y = 10 } } } } }};
     try t.expectError(error.InvalidTiming, encodeAnimatedSvg(t.allocator, fixture, &.{ .stage_count = 2, .tracks = &bad_tr }));

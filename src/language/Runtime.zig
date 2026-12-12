@@ -261,7 +261,7 @@ pub fn render(self: *Runtime, value: Value, format: Format) !Output {
     const target = try object_handles.objectValue(self, value, false);
     var selected = try target.owner.viewWithBounds(self.gpa, target.index, renderer.FrameBounds{ .frames = self.frames.items });
     defer selected.deinit();
-    const tracks = try selected.animation();
+    const tracks = selected.animation();
     if (tracks) |animation_| try animation_.validate();
     const scene: renderer.Scene = .{
         .picture = &selected.snapshot.picture,
@@ -342,13 +342,6 @@ pub fn resolveOutline(self: *Runtime, allocator: std.mem.Allocator, reference: u
     // label transform expects original frame-local y-down coordinates.
     try label.addToPicture(&result, .{ .d = -1, .f = label.metrics.baseline });
     return result;
-}
-pub fn animationPath(self: *Runtime, value: Value) ![]const Path.Segment {
-    return (try self.path(value)).segments.items;
-}
-
-pub fn animationColor(self: *Runtime, value: Value) !DisplayList.Color {
-    return conversions.color(self, value);
 }
 
 test {

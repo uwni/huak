@@ -65,7 +65,7 @@ test "pictures keep dimensions children and stable aliases independent" {
     _ = try builtin_calls.invoke(&runtime, a, .animation_end_parallel, &.{first});
     const invalid: Value = .{ .object = .{ .owner = first_target, .index = 999 } };
     // Target validation precedes malformed property/path and key diagnostics.
-    try std.testing.expectError(error.InvalidObject, builtin_calls.invoke(&runtime, a, .animate, &.{ invalid, .{ .int = 0 }, .{ .int = 0 } }));
+    try std.testing.expectError(error.InvalidObject, builtin_calls.invoke(&runtime, a, .animate, &.{ invalid, .{ .int = 0 }, .{ .int = 0 }, .{ .int = 1 } }));
     try std.testing.expectError(error.InvalidObject, builtin_calls.invoke(&runtime, a, .motion, &.{ invalid, .{ .int = 0 }, .{ .int = 0 } }));
     try std.testing.expectEqual(@as(usize, 4), try testChildCount(first) + 1);
     try std.testing.expectEqual(@as(usize, 0), try testChildCount(second));
@@ -107,7 +107,7 @@ test "object placement preserves handles geometry and animation across canvases"
     defer moved.deinit();
     try std.testing.expectEqual(@as(usize, 0), old.tracks.items.len);
     try std.testing.expectEqual(@as(usize, 1), moved.tracks.items.len);
-    try std.testing.expectEqual(@as(f64, 3), (try moved.animation()).?.tracks[0].timing.duration_seconds);
+    try std.testing.expectEqual(@as(f64, 3), moved.animation().?.tracks[0].timing.duration_seconds);
 }
 
 fn testChildCount(value: Value) !usize {

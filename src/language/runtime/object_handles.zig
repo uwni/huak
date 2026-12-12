@@ -25,7 +25,7 @@ pub fn objectValue(self: *Runtime, value: Value, mutable: bool) !Instance {
 }
 
 pub fn objectHandle(object_: Scene.Object) Value {
-    const owner: *SceneOwner = @fieldParentPtr("scene", object_.scene);
+    const owner = SceneOwner.fromScene(object_.scene);
     return .{ .object = .{ .owner = owner, .index = object_.index, .kind = if (owner.scene.nodes.items[object_.index] == .picture) .picture else .object } };
 }
 
@@ -41,9 +41,9 @@ fn ownerAnimatesObject(owner: *const SceneOwner, object: Scene.Object) bool {
     return false;
 }
 
-fn subtreeHasAnimation(root: Scene.Object, node: Scene.Object) bool {
+fn subtreeHasAnimation(root: Scene.Object, node: Scene.Object, parent_owner: *const SceneOwner) bool {
     const owner = SceneOwner.fromScene(node.scene);
-    if (owner.animation_state.tracks.first != null) {
+    if (owner != parent_owner) {
         var tracks = owner.animation_state.iterator();
         while (tracks.next()) |entry| {
             if (root.scene.contains(root.index, entry.target_scene.object(entry.target_index))) return true;
@@ -51,7 +51,7 @@ fn subtreeHasAnimation(root: Scene.Object, node: Scene.Object) bool {
     }
     var children = node.scene.children(node.index) catch return false;
     while (children.next()) |child| {
-        if (subtreeHasAnimation(root, child)) return true;
+        if (subtreeHasAnimation(root, child, owner)) return true;
     }
     return false;
 }
@@ -61,14 +61,16 @@ fn subtreeHasAnimation(root: Scene.Object, node: Scene.Object) bool {
 pub fn hasAnimation(object: Instance) bool {
     const target = object.owner.scene.object(object.index);
     var ancestor: ?Scene.Object = target;
+    var prev_owner: ?*const SceneOwner = null;
     while (ancestor) |node| {
         const owner = SceneOwner.fromScene(node.scene);
-        if (owner.animation_state.tracks.first != null and ownerAnimatesObject(owner, target)) return true;
+        if (owner != prev_owner and ownerAnimatesObject(owner, target)) return true;
+        prev_owner = owner;
         ancestor = node.scene.parentObject(node.index) catch break;
     }
     var children = target.scene.children(target.index) catch return false;
     while (children.next()) |child| {
-        if (subtreeHasAnimation(target, child)) return true;
+        if (subtreeHasAnimation(target, child, object.owner)) return true;
     }
     return false;
 }

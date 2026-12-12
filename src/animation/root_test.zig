@@ -104,10 +104,10 @@ test "phases start tracks partway through a loop or late in a single run" {
     once.timing.delay_seconds = 0;
     try std.testing.expectEqual(@as(f64, 0), loop.timing.startSeconds());
     try std.testing.expectEqual(@as(f64, -4), once.timing.startSeconds());
-    try loop.validateProperties();
+    try loop.timing.validateFor(.opacity);
     for ([_]f64{ 1.5, -1.01, std.math.nan(f64), std.math.inf(f64) }) |phase| {
         loop.timing.phase = phase;
-        try std.testing.expectError(error.InvalidPhase, loop.validateProperties());
+        try std.testing.expectError(error.InvalidPhase, loop.timing.validateFor(.opacity));
     }
     // Single-run phase shifts the active conflict window `[start, end)`.
     const late: Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .phase = -0.25 }, .property = .{ .opacity = &keys } }; // [1, 5)
@@ -123,6 +123,17 @@ test "phases start tracks partway through a loop or late in a single run" {
     try (Animation{ .tracks = &.{delayed_set} }).validate();
     const staged_set: Track = .{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &keys } };
     try (Animation{ .stage_count = 2, .tracks = &.{staged_set} }).validate();
+    // Zero-duration `<set>` rejects intermediate keys and non-linear easing,
+    // and allows switching between paths of different topology.
+    const three_keys = [_]ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 0.5, .value = 0.5 }, .{ .time = 1, .value = 1 } };
+    try expectValidationError(error.InvalidKeys, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &three_keys } }} });
+    try expectValidationError(error.InvalidEasing, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &keys }, .easing = .discrete }} });
+    try expectValidationError(error.InvalidEasing, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &keys }, .easing = .{ .spline = .{ .x1 = 0.4, .y1 = 0, .x2 = 0.6, .y2 = 1 } } }} });
+    const line_path = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
+    const triangle_path = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } }, .{ .line = .{ .x = 5, .y = 8 } }, .close };
+    const diff_path_keys = [_]a.PathKey{ .{ .time = 0, .value = &line_path }, .{ .time = 1, .value = &triangle_path } };
+    try (Animation{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .path = &diff_path_keys } }} }).validate();
+    try expectValidationError(error.IncompatiblePaths, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 1 }, .property = .{ .path = &diff_path_keys } }} });
     const route = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
     const point_keys = [_]PointKey{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 10, .y = 0 } } };
     for ([_]Property{

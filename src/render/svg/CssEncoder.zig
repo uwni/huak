@@ -101,9 +101,7 @@ pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !v
             try self.rule.writer.writeByte(',');
             try self.delays.writer.writeByte(',');
         }
-        const seconds = number(track_timing.duration_seconds);
-        const written_seconds = if (track_timing.duration_seconds == 0) 0 else if (seconds > 0) seconds else track_timing.duration_seconds;
-        try self.rule.writer.print("{f} {d}s ", .{ keyframes.value_ptr.*, written_seconds });
+        try self.rule.writer.print("{f} {d}s ", .{ keyframes.value_ptr.*, values.duration(track_timing.duration_seconds) });
         if (track_timing.duration_seconds == 0) {
             try self.rule.writer.writeAll("linear");
         } else {
@@ -175,70 +173,58 @@ fn percent(time: f64) f64 {
     return number(time * 100);
 }
 
-fn writeKeyDeclaration(out: *std.Io.Writer, property: animation.Property, index: usize, emit_rgb: bool, emit_alpha: bool) !void {
-    switch (property) {
-        .translate => |keys| {
-            const v = keys[index].value;
-            try out.print("transform:translate({d}px,{d}px)", .{ number(v.x), number(v.y) });
-        },
-        .scale => |keys| {
-            const v = keys[index].value;
-            try out.print("transform:scale({d},{d})", .{ number(v.x), number(v.y) });
-        },
-        .rotate => |rotation| {
-            const center = rotation.center;
-            const angle = number(try values.degrees(rotation.keys[index].value));
+fn writeKeyDeclaration(out: *std.Io.Writer, comptime tag: std.meta.Tag(animation.Property), property: animation.Property, value: anytype, changes: values.ChannelChanges) !void {
+    switch (tag) {
+        .translate => try out.print("transform:translate({d}px,{d}px)", .{ number(value.x), number(value.y) }),
+        .scale => try out.print("transform:scale({d},{d})", .{ number(value.x), number(value.y) }),
+        .rotate => {
+            const center = property.rotate.center;
+            const angle = number(try values.degrees(value));
             if (center.x == 0 and center.y == 0)
                 try out.print("transform:rotate({d}deg)", .{angle})
             else
                 try out.print("transform:translate({d}px,{d}px) rotate({d}deg) translate({d}px,{d}px)", .{ number(center.x), number(center.y), angle, number(-center.x), number(-center.y) });
         },
-        .opacity => |keys| try out.print("opacity:{d}", .{number(keys[index].value)}),
-        .motion => |motion| try out.print("offset-distance:{d}%", .{percent(motion.keys[index].value)}),
-        .fill, .stroke => |keys| {
-            const v = keys[index].value;
-            const name = if (property == .fill) "fill" else "stroke";
-            if (emit_rgb) {
+        .opacity => try out.print("opacity:{d}", .{number(value)}),
+        .motion => try out.print("offset-distance:{d}%", .{percent(value)}),
+        .fill, .stroke => {
+            const name = if (tag == .fill) "fill" else "stroke";
+            if (changes.primary) {
                 try out.print("{s}:", .{name});
-                try values.color(out, v);
-                if (emit_alpha) try out.writeByte(';');
+                try values.color(out, value);
+                if (changes.alpha) try out.writeByte(';');
             }
-            if (emit_alpha) try out.print("{s}-opacity:{d}", .{ name, number(v.a) });
+            if (changes.alpha) try out.print("{s}-opacity:{d}", .{ name, number(value.a) });
         },
-        .stroke_width => |keys| try out.print("stroke-width:{d}px", .{number(keys[index].value)}),
-        .path => |keys| {
+        .stroke_width => try out.print("stroke-width:{d}px", .{number(value)}),
+        .path => {
             try out.writeAll("d:path(\"");
-            try values.pathData(out, keys[index].value);
+            try values.pathData(out, value);
             try out.writeAll("\")");
         },
     }
 }
 
 fn writeInstantKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: values.ChannelChanges) !void {
-    const last_index = switch (track.property) {
-        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width, .path => |keys| keys.len - 1,
-        inline .rotate, .motion => |payload| payload.keys.len - 1,
-    };
-    try out.writeAll("0%,100%{");
-    try writeKeyDeclaration(out, track.property, last_index, changes.primary, changes.alpha);
-    try out.writeByte('}');
+    switch (track.property) {
+        inline .opacity, .fill, .stroke, .stroke_width, .path => |keys, tag| {
+            try out.writeAll("0%,100%{");
+            try writeKeyDeclaration(out, tag, track.property, keys[keys.len - 1].value, changes);
+            try out.writeByte('}');
+        },
+        .translate, .scale, .rotate, .motion => unreachable,
+    }
 }
 
 /// Keyframes for a track belonging to a varying channel.
 /// Rotation centers and motion follow SVG: the group's own coordinates.
 fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: values.ChannelChanges) !void {
     switch (track.property) {
-        inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width, .path => |keys| {
-            for (keys, 0..) |key, i| {
+        inline else => |payload, tag| {
+            const keys = if (tag == .rotate or tag == .motion) payload.keys else payload;
+            for (keys) |key| {
                 try out.print("{d}%{{", .{percent(key.time)});
-                try writeKeyDeclaration(out, track.property, i, changes.primary, changes.alpha);
-                try out.writeByte('}');
-            }
-        },
-        inline .rotate, .motion => |payload| {
-            for (payload.keys, 0..) |key, i| {
-                try out.print("{d}%{{", .{percent(key.time)});
-                try writeKeyDeclaration(out, track.property, i, changes.primary, changes.alpha);
+                try writeKeyDeclaration(out, tag, track.property, key.value, changes);
                 try out.writeByte('}');
             }
         },

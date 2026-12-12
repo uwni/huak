@@ -30,7 +30,6 @@ pub const Locations = std.array_hash_map.Auto(u64, Location);
 pub const Channel = struct {
     first: ?usize = null,
     last: ?usize = null,
-    count: usize = 0,
 };
 
 pub const Location = struct {
@@ -43,10 +42,6 @@ pub const Location = struct {
     property_order: [Properties.len]std.meta.Tag(a.Property) = undefined,
     channels: [Properties.len]Channel = @splat(.{}),
     properties: Properties = .empty,
-
-    pub fn channel(self: *const Location, property: std.meta.Tag(a.Property)) Channel {
-        return self.channels[@backingInt(property)];
-    }
 };
 
 pub const TrackIndex = struct {
@@ -68,13 +63,13 @@ pub const TrackIndex = struct {
         allocator: std.mem.Allocator,
     ) !void {
         out.clearRetainingCapacity();
-        var cur = location.channel(property).first;
+        var cur = location.channels[@backingInt(property)].first;
         while (cur) |index| : (cur = self.next_track[index]) {
             try out.append(allocator, &tracks[index]);
         }
         std.mem.sort(*const a.Track, out.items, {}, struct {
             fn less(_: void, left: *const a.Track, right: *const a.Track) bool {
-                return left.timing.stage < right.timing.stage or (left.timing.stage == right.timing.stage and left.timing.activeWindow().start < right.timing.activeWindow().start);
+                return a.Timing.precedes(left.timing, right.timing);
             }
         }.less);
     }
@@ -140,7 +135,7 @@ pub fn bindTargets(allocator: std.mem.Allocator, source: []const u8, animation: 
 }
 
 pub fn indexTracks(allocator: std.mem.Allocator, animation: *const a.Animation) !TrackIndex {
-    try animation.validateTiming();
+    if (animation.stage_count == 0) return error.InvalidTiming;
     const next_track = try allocator.alloc(?usize, animation.tracks.len);
     errdefer allocator.free(next_track);
     @memset(next_track, null);
@@ -157,16 +152,15 @@ pub fn indexTracks(allocator: std.mem.Allocator, animation: *const a.Animation) 
         const chan = &entry.value_ptr.channels[@backingInt(property)];
         var prev = chan.first;
         while (prev) |prev_index| : (prev = next_track[prev_index]) {
-            if (a.tracksConflict(&animation.tracks[prev_index], track)) return error.ConflictingTracks;
+            if (a.Timing.conflicts(animation.tracks[prev_index].timing, track.timing)) return error.ConflictingTracks;
         }
-        try track.validateProperties();
+        try track.validateBody();
         if (!entry.value_ptr.properties.contains(property)) {
             entry.value_ptr.property_order[entry.value_ptr.properties.count()] = property;
             entry.value_ptr.properties.insert(property);
         }
         if (chan.last) |last| next_track[last] = index else chan.first = index;
         chan.last = index;
-        chan.count += 1;
     }
     return .{ .locations = locations, .next_track = next_track };
 }

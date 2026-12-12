@@ -37,12 +37,12 @@ const Target = struct {
     geometry: []*Geometry = &.{},
     references: std.atomic.Value(usize) = .init(1),
 
-    fn scene(self: *const Target) !renderer.Scene {
+    fn scene(self: *const Target) renderer.Scene {
         return .{
             .picture = &self.view.snapshot.picture,
             .size = self.view.settings.size,
             .frames = self.frames,
-            .tracks = try self.view.animation(),
+            .tracks = self.view.animation(),
             .object_ids = if (self.view.tracks.items.len != 0) self.view.snapshot.ids.items else null,
             .svg_mesh = self.view.settings.svg_mesh,
         };
@@ -108,7 +108,7 @@ pub fn init(allocator: std.mem.Allocator, library: *typst.Library, sources: []co
         const target = target: {
             var view = try objects.Owner.fromScene(source.scene).viewWithBounds(allocator, source.index, renderer.FrameBounds{ .frames = frames });
             errdefer view.deinit();
-            if (try view.animation()) |animation| try animation.validate();
+            if (view.animation()) |animation| try animation.validate();
             try targets.ensureUnusedCapacity(scratch, 1);
             const result = try allocator.create(Target);
             result.* = .{ .allocator = allocator, .view = view };
@@ -177,12 +177,12 @@ pub fn len(self: *const OutputBatch) usize {
 
 pub fn validate(self: *const OutputBatch, index: usize, format: renderer.Format) !void {
     const target = self.entries[index] orelse return error.ReleasedOutput;
-    try format.validate((try target.view.animation()) != null);
+    try format.validate(target.view.animation() != null);
 }
 
 pub fn render(self: *const OutputBatch, allocator: std.mem.Allocator, index: usize, format: renderer.Format, workers: Workers, diagnostic: *?typst.Buffer) !renderer.Output {
     const target = self.entries[index] orelse return error.ReleasedOutput;
-    var scene = try target.scene();
+    var scene = target.scene();
     scene.workers = workers;
     return scene.render(allocator, self.library, format, diagnostic);
 }

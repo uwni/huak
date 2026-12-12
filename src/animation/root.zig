@@ -25,6 +25,11 @@ pub const Easing = union(enum) {
             for ([_]f64{ s.x1, s.y1, s.x2, s.y2 }) |value| if (!std.math.isFinite(value) or value < 0 or value > 1) return error.InvalidEasing;
         }
     }
+
+    pub fn validateFor(self: Easing, instant: bool) Error!void {
+        try self.validate();
+        if (instant and self != .linear) return error.InvalidEasing;
+    }
 };
 pub const Rotation = struct { center: g.Point = .zero, keys: []const ScalarKey };
 pub const Motion = struct {
@@ -53,8 +58,8 @@ pub const Property = union(enum) {
         };
     }
 
-    /// Whether a property has a native SMIL `<set>` representation and
-    /// therefore supports zero-duration instant transitions after load.
+    /// Whether a property supports zero-duration instant transitions after load
+    /// (encoded as SMIL `<set>` or CSS `0s linear forwards`).
     pub fn supportsInstant(tag: std.meta.Tag(Property)) bool {
         return switch (tag) {
             .opacity, .fill, .stroke, .stroke_width, .path => true,
@@ -62,38 +67,38 @@ pub const Property = union(enum) {
         };
     }
 
-    pub fn validate(self: Property) Error!void {
+    pub fn validate(self: Property, instant: bool) Error!void {
         switch (self) {
             .translate, .scale => |keys| {
-                try times(g.Point, keys);
+                try times(g.Point, keys, instant);
                 for (keys) |key| if (!key.value.isFinite()) return error.NonFinite;
             },
             .rotate => |rotation| {
                 if (!rotation.center.isFinite()) return error.NonFinite;
-                try scalars(rotation.keys);
+                try scalars(rotation.keys, instant);
             },
             .opacity => |keys| {
-                try scalars(keys);
+                try scalars(keys, instant);
                 for (keys) |key| try validateOpacity(key.value);
             },
             .stroke_width => |keys| {
-                try scalars(keys);
+                try scalars(keys, instant);
                 for (keys) |key| try validateWidth(key.value);
             },
             .fill, .stroke => |keys| {
-                try times(DisplayList.Color, keys);
+                try times(DisplayList.Color, keys, instant);
                 for (keys) |key| if (!key.value.valid()) return error.InvalidColor;
             },
             .path => |keys| {
-                try times([]const Path.Segment, keys);
+                try times([]const Path.Segment, keys, instant);
                 for (keys) |key| {
-                    try validatePath(key.value);
-                    if (!sameTopology(keys[0].value, key.value)) return error.IncompatiblePaths;
+                    try Path.validateSegments(key.value, false);
+                    if (!instant and !sameTopology(keys[0].value, key.value)) return error.IncompatiblePaths;
                 }
             },
             .motion => |motion| {
-                try validatePath(motion.path);
-                try scalars(motion.keys);
+                try Path.validateSegments(motion.path, false);
+                try scalars(motion.keys, instant);
                 for (motion.keys) |key| if (key.value < 0 or key.value > 1) return error.InvalidMotion;
             },
         }
@@ -153,25 +158,30 @@ pub const Timing = struct {
         return wa.start < wb.end and wb.start < wa.end;
     }
 
-    /// Whether this timing is valid for an unplaced clip (before its final
-    /// stage and delay are fixed on a timeline).
-    pub fn validate(self: Timing) Error!void {
+    /// Chronological order by trigger stage, then effective stage-local start.
+    pub fn precedes(a: Timing, b: Timing) bool {
+        return a.stage < b.stage or (a.stage == b.stage and a.activeWindow().start < b.activeWindow().start);
+    }
+
+    /// Validate an unplaced clip's timing against its property (before its
+    /// final stage and delay are fixed on a timeline).
+    pub fn validateForClip(self: Timing, property: std.meta.Tag(Property)) Error!void {
         if (!std.math.isFinite(self.duration_seconds) or self.duration_seconds < 0) return error.InvalidTiming;
         if (!std.math.isFinite(self.delay_seconds) or self.delay_seconds < 0) return error.InvalidTiming;
         if (self.repeat and self.duration_seconds <= 0) return error.InvalidTiming;
         if (!std.math.isFinite(self.phase) or self.phase < -1 or self.phase > 1) return error.InvalidPhase;
-        if (self.duration_seconds == 0 and self.phase != 0) return error.InvalidPhase;
+        if (self.duration_seconds == 0) {
+            if (self.phase != 0) return error.InvalidPhase;
+            if (!Property.supportsInstant(property)) return error.InvalidTiming;
+        }
     }
 
     /// Validate a placed track's timing against its property: zero-duration
-    /// `<set>` is only valid for `<set>`-capable attributes and only after
-    /// document load (`stage > 0` or `delay_seconds > 0`).
+    /// instant transitions are only valid after document load (`stage > 0` or
+    /// `delay_seconds > 0`).
     pub fn validateFor(self: Timing, property: std.meta.Tag(Property)) Error!void {
-        try self.validate();
-        if (self.duration_seconds == 0) {
-            if (!Property.supportsInstant(property)) return error.InvalidTiming;
-            if (self.stage == 0 and self.delay_seconds == 0) return error.InvalidTiming;
-        }
+        try self.validateForClip(property);
+        if (self.duration_seconds == 0 and self.stage == 0 and self.delay_seconds == 0) return error.InvalidTiming;
     }
 };
 pub const Track = struct {
@@ -183,11 +193,11 @@ pub const Track = struct {
     /// (for browsers lacking a CSS property such as `d`).
     smil: bool = false,
 
-    /// Validate timing, easing and keyframe values after collection-level target checks.
-    pub fn validateProperties(self: *const Track) Error!void {
-        try self.timing.validateFor(std.meta.activeTag(self.property));
-        try self.easing.validate();
-        try self.property.validate();
+    /// Validate easing and keyframe values after header and conflict checks.
+    pub fn validateBody(self: *const Track) Error!void {
+        const instant = self.timing.duration_seconds == 0;
+        try self.easing.validateFor(instant);
+        try self.property.validate(instant);
     }
 };
 
@@ -214,18 +224,14 @@ pub const Animation = struct {
     }
 
     pub fn validate(self: Animation) Error!void {
-        try self.validateTiming();
+        if (self.stage_count == 0) return error.InvalidTiming;
         for (self.tracks, 0..) |*track, index| {
             try self.validateTrackHeader(track);
             for (self.tracks[0..index]) |*previous| {
                 if (tracksConflict(previous, track)) return error.ConflictingTracks;
             }
-            try track.validateProperties();
+            try track.validateBody();
         }
-    }
-
-    pub fn validateTiming(self: Animation) Error!void {
-        if (self.stage_count == 0) return error.InvalidTiming;
     }
 };
 
@@ -245,15 +251,15 @@ pub const Error = error{
     IncompatiblePaths,
 };
 
-fn times(comptime T: type, keys: []const Key(T)) Error!void {
-    if (keys.len < 2 or keys[0].time != 0 or keys[keys.len - 1].time != 1) return error.InvalidKeys;
+fn times(comptime T: type, keys: []const Key(T), instant: bool) Error!void {
+    if (keys.len < 2 or (instant and keys.len != 2) or keys[0].time != 0 or keys[keys.len - 1].time != 1) return error.InvalidKeys;
     for (keys, 0..) |key, index| {
         if (!std.math.isFinite(key.time) or key.time < 0 or key.time > 1) return error.InvalidKeys;
         if (index > 0 and keys[index - 1].time >= key.time) return error.InvalidKeys;
     }
 }
-fn scalars(keys: []const ScalarKey) Error!void {
-    try times(f64, keys);
+fn scalars(keys: []const ScalarKey, instant: bool) Error!void {
+    try times(f64, keys, instant);
     for (keys) |key| if (!std.math.isFinite(key.value)) return error.NonFinite;
 }
 pub fn validateOpacity(value: f64) Error!void {
@@ -263,9 +269,6 @@ pub fn validateOpacity(value: f64) Error!void {
 pub fn validateWidth(value: f64) Error!void {
     if (!std.math.isFinite(value)) return error.NonFinite;
     if (value < 0) return error.InvalidWidth;
-}
-pub fn validatePath(segments: []const Path.Segment) Error!void {
-    return Path.validateSegments(segments, false);
 }
 pub fn sameTopology(a: []const Path.Segment, b: []const Path.Segment) bool {
     if (a.len != b.len) return false;

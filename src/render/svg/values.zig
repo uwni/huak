@@ -3,6 +3,7 @@
 //! attributes stay static without single-track special cases.
 const std = @import("std");
 const animation = @import("../../animation/root.zig");
+const g = @import("../../drawing/geometry.zig");
 const DisplayList = @import("../../drawing/DisplayList.zig");
 const Path = @import("../../drawing/path/Path.zig");
 
@@ -17,6 +18,12 @@ pub fn number(value: f64) f64 {
     const scaled = @round(value * svg_decimal_scale) / svg_decimal_scale;
     const rounded = if (std.math.isFinite(scaled)) scaled else value;
     return if (rounded == 0) 0 else rounded;
+}
+
+/// Formats a non-negative duration without rounding tiny positive values down to 0.
+pub fn duration(seconds: f64) f64 {
+    const rounded = number(seconds);
+    return if (rounded > 0) rounded else seconds;
 }
 
 pub fn degrees(value: f64) !f64 {
@@ -60,24 +67,17 @@ pub const ChannelChanges = struct {
     }
 };
 
-fn metaEql(comptime T: type) fn (T, T) bool {
-    return struct {
-        fn eql(a: T, b: T) bool {
-            return std.meta.eql(a, b);
-        }
-    }.eql;
+fn valuesEqual(comptime T: type, a: T, b: T) bool {
+    return if (T == []const Path.Segment) sameSegments(a, b) else std.meta.eql(a, b);
 }
 
-fn trackKeysVary(comptime T: type, track: *const animation.Track, index: usize, keys: []const animation.Key(T), base: T, comptime equal: fn (T, T) bool) bool {
-    if (track.timing.duration_seconds == 0) {
-        if (index > 0) return !equal(keys[keys.len - 1].value, base);
-        return !equal(keys[0].value, base) or !equal(keys[keys.len - 1].value, base);
-    }
-    for (keys) |key| if (!equal(key.value, base)) return true;
+fn trackKeysVary(comptime T: type, track: *const animation.Track, keys: []const animation.Key(T), base: T) bool {
+    if (track.timing.duration_seconds == 0) return !valuesEqual(T, keys[keys.len - 1].value, base);
+    for (keys) |key| if (!valuesEqual(T, key.value, base)) return true;
     return false;
 }
 
-fn observeColorTrack(track: *const animation.Track, index: usize, keys: []const animation.ColorKey, base: DisplayList.Color, changes: *ChannelChanges) void {
+fn observeColorTrack(track: *const animation.Track, keys: []const animation.ColorKey, base: DisplayList.Color, changes: *ChannelChanges) void {
     const observe = struct {
         fn sample(c: DisplayList.Color, ref: DisplayList.Color, out: *ChannelChanges) void {
             out.primary = out.primary or channel(c.r) != channel(ref.r) or channel(c.g) != channel(ref.g) or channel(c.b) != channel(ref.b);
@@ -85,7 +85,6 @@ fn observeColorTrack(track: *const animation.Track, index: usize, keys: []const 
         }
     }.sample;
     if (track.timing.duration_seconds == 0) {
-        if (index == 0) observe(keys[0].value, base, changes);
         observe(keys[keys.len - 1].value, base, changes);
         return;
     }
@@ -101,46 +100,39 @@ pub fn channelChanges(tracks: []const *const animation.Track) ChannelChanges {
     if (tracks.len == 0) return .{};
     const first = tracks[0];
     switch (first.property) {
-        inline .translate, .scale, .opacity, .stroke_width => |first_keys, tag| {
+        inline .translate, .scale, .opacity, .stroke_width, .path => |first_keys, tag| {
             const T = @FieldType(@TypeOf(first_keys[0]), "value");
             const base = first_keys[0].value;
-            for (tracks, 0..) |track, index| {
+            for (tracks) |track| {
                 const keys = @field(track.property, @tagName(tag));
-                if (trackKeysVary(T, track, index, keys, base, metaEql(T))) return .{ .primary = true };
+                if (trackKeysVary(T, track, keys, base)) return .{ .primary = true };
             }
             return .{};
         },
         .rotate => |first_rot| {
             const base = first_rot.keys[0].value;
-            for (tracks, 0..) |track, index| {
+            for (tracks) |track| {
                 const rot = track.property.rotate;
                 if (!std.meta.eql(rot.center, first_rot.center)) return .{ .primary = true };
-                if (trackKeysVary(f64, track, index, rot.keys, base, metaEql(f64))) return .{ .primary = true };
+                if (trackKeysVary(f64, track, rot.keys, base)) return .{ .primary = true };
             }
             return .{};
         },
         .motion => |first_motion| {
             const base = first_motion.keys[0].value;
-            for (tracks, 0..) |track, index| {
+            for (tracks) |track| {
                 const motion = track.property.motion;
                 if (motion.rotate != first_motion.rotate or !sameSegments(motion.path, first_motion.path)) return .{ .primary = true };
-                if (trackKeysVary(f64, track, index, motion.keys, base, metaEql(f64))) return .{ .primary = true };
-            }
-            return .{};
-        },
-        .path => |first_keys| {
-            const base = first_keys[0].value;
-            for (tracks, 0..) |track, index| {
-                if (trackKeysVary([]const Path.Segment, track, index, track.property.path, base, sameSegments)) return .{ .primary = true };
+                if (trackKeysVary(f64, track, motion.keys, base)) return .{ .primary = true };
             }
             return .{};
         },
         inline .fill, .stroke => |first_keys, tag| {
             const base = first_keys[0].value;
             var changes: ChannelChanges = .{};
-            for (tracks, 0..) |track, index| {
+            for (tracks) |track| {
                 const keys = @field(track.property, @tagName(tag));
-                observeColorTrack(track, index, keys, base, &changes);
+                observeColorTrack(track, keys, base, &changes);
                 if (changes.primary and changes.alpha) break;
             }
             return changes;
@@ -176,6 +168,28 @@ fn hashSegments(hasher: *std.hash.XxHash64, segments: []const Path.Segment) void
     }
 }
 
+fn hashKeys(hasher: *std.hash.XxHash64, keys: anytype) void {
+    hasher.update(std.mem.asBytes(&keys.len));
+    for (keys) |key| {
+        hashFloat(hasher, key.time);
+        switch (@TypeOf(key.value)) {
+            f64 => hashFloat(hasher, key.value),
+            g.Point => {
+                hashFloat(hasher, key.value.x);
+                hashFloat(hasher, key.value.y);
+            },
+            DisplayList.Color => {
+                hashFloat(hasher, key.value.r);
+                hashFloat(hasher, key.value.g);
+                hashFloat(hasher, key.value.b);
+                hashFloat(hasher, key.value.a);
+            },
+            []const Path.Segment => hashSegments(hasher, key.value),
+            else => @compileError("unsupported key value type"),
+        }
+    }
+}
+
 /// Hashes every semantic field of a track (timing, easing, keys and payloads)
 /// so trigger anchor IDs stay collision-free across inline SVGs.
 pub fn hashTrack(hasher: *std.hash.XxHash64, track: *const animation.Track) void {
@@ -192,56 +206,17 @@ pub fn hashTrack(hasher: *std.hash.XxHash64, track: *const animation.Track) void
         for ([_]f64{ s.x1, s.y1, s.x2, s.y2 }) |v| hashFloat(hasher, v);
     }
     switch (track.property) {
-        .translate, .scale => |keys| {
-            hasher.update(std.mem.asBytes(&keys.len));
-            for (keys) |key| {
-                hashFloat(hasher, key.time);
-                hashFloat(hasher, key.value.x);
-                hashFloat(hasher, key.value.y);
-            }
-        },
+        inline .translate, .scale, .opacity, .stroke_width, .fill, .stroke, .path => |keys| hashKeys(hasher, keys),
         .rotate => |rot| {
             hashFloat(hasher, rot.center.x);
             hashFloat(hasher, rot.center.y);
-            hasher.update(std.mem.asBytes(&rot.keys.len));
-            for (rot.keys) |key| {
-                hashFloat(hasher, key.time);
-                hashFloat(hasher, key.value);
-            }
-        },
-        .opacity, .stroke_width => |keys| {
-            hasher.update(std.mem.asBytes(&keys.len));
-            for (keys) |key| {
-                hashFloat(hasher, key.time);
-                hashFloat(hasher, key.value);
-            }
-        },
-        .fill, .stroke => |keys| {
-            hasher.update(std.mem.asBytes(&keys.len));
-            for (keys) |key| {
-                hashFloat(hasher, key.time);
-                hashFloat(hasher, key.value.r);
-                hashFloat(hasher, key.value.g);
-                hashFloat(hasher, key.value.b);
-                hashFloat(hasher, key.value.a);
-            }
-        },
-        .path => |keys| {
-            hasher.update(std.mem.asBytes(&keys.len));
-            for (keys) |key| {
-                hashFloat(hasher, key.time);
-                hashSegments(hasher, key.value);
-            }
+            hashKeys(hasher, rot.keys);
         },
         .motion => |motion| {
             const rot_tag: u8 = @backingInt(motion.rotate);
             hasher.update(&[_]u8{rot_tag});
             hashSegments(hasher, motion.path);
-            hasher.update(std.mem.asBytes(&motion.keys.len));
-            for (motion.keys) |key| {
-                hashFloat(hasher, key.time);
-                hashFloat(hasher, key.value);
-            }
+            hashKeys(hasher, motion.keys);
         },
     }
 }

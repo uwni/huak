@@ -1,11 +1,9 @@
 //! Builtins for animation clips, staged timelines and snapshots.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../../drawing/geometry.zig");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const Clip = @import("../AnimationClip.zig");
-const anim = @import("../../animation/root.zig");
 const renderer = @import("../../render/root.zig");
 const testOwner = @import("testing.zig").testOwner;
 const Value = types.Value;
@@ -32,11 +30,9 @@ fn requirePicture(self: *Runtime, value: Value, mutable: bool) !object_handles.I
     return instance;
 }
 
-fn parseOptions(arg: anytype, from: ?Value, center: ?g.Point) !Clip.Options {
+fn parseMotionOptions(arg: anytype) !Clip.MotionOptions {
     return .{
-        .from = from,
         .easing = if (arg.easing) |value| try Clip.parseEasing(value) else .linear,
-        .center = center,
         .phase = if (arg.phase) |value| try numeric(value) else 0,
         .repeat = if (arg.repeat) |value| try boolean(value) else false,
         .smil = if (arg.smil) |value| try boolean(value) else false,
@@ -49,9 +45,16 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         .animate => {
             _ = try object_handles.objectValue(self, arg.object, false);
             const property = try string(arg.property);
-            const duration = if (arg.duration) |value| try numeric(value) else 0;
-            const center: ?g.Point = if (arg.center) |value| try point(value) else null;
-            const options = try parseOptions(arg, arg.from, center);
+            const duration = try numeric(arg.duration);
+            const common = try parseMotionOptions(arg);
+            const options: Clip.Options = .{
+                .from = arg.from,
+                .easing = common.easing,
+                .center = if (arg.center) |value| try point(value) else null,
+                .phase = common.phase,
+                .repeat = common.repeat,
+                .smil = common.smil,
+            };
             const clip = try Clip.parseAnimate(self.gpa, arg.object.object, property, arg.value, duration, options, self);
             return storeClip(self, clip);
         },
@@ -60,13 +63,14 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const duration = try numeric(arg.duration);
             const keys = if (arg.keys) |value| try sequence(value) else null;
             const rotate = if (arg.rotate) |value| try string(value) else "auto";
-            const options = try parseOptions(arg, null, null);
+            const options = try parseMotionOptions(arg);
             const clip = try Clip.parseMotion(self.gpa, arg.object.object, arg.curve, duration, keys, rotate, options, self);
             return storeClip(self, clip);
         },
         .eased => {
             const idx = try checkedIndex(arg.clip, .clip, self.clips.items.len);
             const curve = try Clip.parseEasing(arg.easing);
+            try curve.validateFor(self.clips.items[idx].timing.duration_seconds == 0);
             var copy = try self.clips.items[idx].clone(self.gpa);
             copy.easing = curve;
             return storeClip(self, copy);
@@ -76,9 +80,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const idx = try checkedIndex(arg.clip, .clip, self.clips.items.len);
             const clip = &self.clips.items[idx];
             const instance = try object_handles.objectValue(self, .{ .object = clip.target }, false);
-            if (anim.Property.targetsPath(clip.propertyTag()) and instance.owner.hasResolvedStroke(instance.index)) {
-                return error.UnsupportedResolvedStrokeAnimation;
-            }
+            try instance.owner.requirePathAnimationTarget(instance.index, clip.propertyTag());
             try target.owner.animation_state.appendClip(&instance.owner.scene, instance.index, clip);
             return .unit;
         },

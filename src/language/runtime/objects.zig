@@ -42,10 +42,41 @@ pub const Owner = struct {
         return false;
     }
 
-    fn validateEntry(entry: *const AnimationState.Entry) !void {
-        if (core_animation.Property.targetsPath(std.meta.activeTag(entry.property))) {
-            const target_owner = fromScene(entry.target_scene);
-            if (target_owner.hasResolvedStroke(entry.target_index)) return error.UnsupportedResolvedStrokeAnimation;
+    /// Reject path-targeting animations on targets containing a resolved physical-nib stroke.
+    pub fn requirePathAnimationTarget(self: *const Owner, index: Scene.Index, property: std.meta.Tag(core_animation.Property)) !void {
+        if (core_animation.Property.targetsPath(property) and self.hasResolvedStroke(index)) {
+            return error.UnsupportedResolvedStrokeAnimation;
+        }
+    }
+
+    /// Reject placing `source` under `target` (or adding a resolved stroke to
+    /// `target` when `source == null`) if any ancestor timeline has a
+    /// path-targeting track that would cover a resolved physical-nib stroke.
+    pub fn checkPathAnimationStroke(target: Scene.Object, source: ?Scene.Object) !void {
+        var source_has_stroke: ?bool = if (source == null) true else null;
+        var ancestor: ?Scene.Object = target;
+        while (ancestor) |node| : (ancestor = try node.scene.parentObject(node.index)) {
+            const owner = fromScene(node.scene);
+            var tracks = owner.animation_state.iterator();
+            while (tracks.next()) |entry| {
+                if (!core_animation.Property.targetsPath(std.meta.activeTag(entry.property))) continue;
+                if (entry.target_scene.contains(entry.target_index, target)) {
+                    const has_stroke = source_has_stroke orelse blk: {
+                        const s = source.?;
+                        const computed = fromScene(s.scene).hasResolvedStroke(s.index);
+                        source_has_stroke = computed;
+                        break :blk computed;
+                    };
+                    if (has_stroke) return error.UnsupportedResolvedStrokeAnimation;
+                }
+                if (source) |src| {
+                    if (src.scene.contains(src.index, entry.target_scene.object(entry.target_index)) and
+                        fromScene(entry.target_scene).hasResolvedStroke(entry.target_index))
+                    {
+                        return error.UnsupportedResolvedStrokeAnimation;
+                    }
+                }
+            }
         }
     }
 
@@ -96,7 +127,7 @@ pub const Owner = struct {
             while (tracks.next()) |entry| {
                 const target_owner = fromScene(entry.target_scene);
                 const target = ids.get(target_owner.identity(entry.target_index)) orelse continue;
-                try validateEntry(entry);
+                try target_owner.requirePathAnimationTarget(entry.target_index, std.meta.activeTag(entry.property));
                 try result.tracks.append(allocator, entry.toTrack(target));
                 contributed = true;
             }
@@ -133,7 +164,7 @@ test "animation follows object placement across stores without ID collisions" {
     {
         var selected = try first.view(t.allocator, 0);
         defer selected.deinit();
-        const tracks = (try selected.animation()).?;
+        const tracks = selected.animation().?;
         try t.expectEqual(@as(usize, 2), tracks.tracks.len);
         try t.expect(tracks.tracks[0].target != tracks.tracks[1].target);
         try t.expectEqualSlices(u64, &.{ 0, 2, 3, 0 }, selected.snapshot.ids.items);
@@ -144,7 +175,7 @@ test "animation follows object placement across stores without ID collisions" {
     try Scene.placement.place(&second.scene, 0, second.scene.object(right), null);
     var selected = try second.view(t.allocator, 0);
     defer selected.deinit();
-    const tracks = (try selected.animation()).?;
+    const tracks = selected.animation().?;
     try t.expectEqual(@as(usize, 1), tracks.tracks.len);
     try t.expectEqual(@as(u64, 2), tracks.tracks[0].target);
     try t.expectEqual(@as(f64, 3), tracks.tracks[0].timing.duration_seconds);
@@ -177,7 +208,7 @@ pub const View = struct {
 
     /// Borrow the selected tracks. Validate them when preparing an output,
     /// before publication; reading an immutable view does not revalidate it.
-    pub fn animation(self: *const View) !?core_animation.Animation {
+    pub fn animation(self: *const View) ?core_animation.Animation {
         if (self.tracks.items.len == 0) return null;
         return .{
             .stage_count = self.stage_count,
@@ -203,7 +234,7 @@ pub const View = struct {
         // A root wrapper, when added, precedes every converted command.
         const wrap = @as(Scene.Index, @intCast(scene.nodes.items.len)) - count;
         (try scene.settings(0)).* = .{ .size = self.settings.size, .svg_mesh = self.settings.svg_mesh };
-        const timing = (try self.animation()) orelse return scene;
+        const timing = self.animation() orelse return scene;
         try timing.validate();
         if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidTiming;
         const Key = struct { target: u64, property: std.meta.Tag(core_animation.Property) };
