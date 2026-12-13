@@ -1,9 +1,9 @@
-//! Loading units through the host resolver: deduplication, limits, reserved native identities, single-value files and scripts, import resolution, and parsing each script with its unit's lookups.
+//! Loading units through the host resolver: deduplication, limits, reserved native identities, data files and scripts, import resolution, and parsing each script with its unit's lookups.
 const std = @import("std");
 const Parser = @import("../Parser.zig");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
-const FileFormat = @import("../data.zig").Format;
+const DataFormat = @import("../data.zig").Format;
 const builtins = @import("../builtin.zig");
 const lexical = @import("../scope.zig");
 const Namespace = builtins.Namespace;
@@ -26,7 +26,7 @@ pub fn load(self: *ModuleGraph, resolved: ModuleGraph.ResolvedSource, depth: usi
     if (self.units.items.len >= 1024) return error.TooManyModules;
     const name = try self.allocator.dupe(u8, resolved.name);
     const text = try self.allocator.dupe(u8, resolved.source);
-    const format = if (depth != 0 and native == null) FileFormat.fromPath(name) else null;
+    const format = if (depth != 0 and native == null) DataFormat.fromPath(name) else null;
     const headers: Parser.Headers = if (format != null) .{
         .scopes = &.{.{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 0 }, .ordinary_names = &.{} }},
         .imports = &.{},
@@ -42,11 +42,11 @@ pub fn load(self: *ModuleGraph, resolved: ModuleGraph.ResolvedSource, depth: usi
     unit.* = .{ .index = index, .name = name, .source_text = text, .script = .{ .statements = &.{} }, .headers = headers, .scopes = scope_symbols, .native_namespace = native, .root_import = self.active_root_import };
     try self.units.append(self.syntax, unit);
     try self.names.put(self.syntax, name, index);
-    if (format) |file_format| {
+    if (format) |data_format| {
         var offset: usize = 0;
-        unit.file_value = file_format.decode(self.allocator, text, &offset) catch |err| {
+        unit.data = data_format.decode(self.allocator, text, &offset) catch |err| {
             if (err == error.OutOfMemory) return err;
-            return self.fail(unit, .{ .start = offset, .end = @min(offset + 1, text.len) }, "invalid {s} data: {s}", .{ @tagName(file_format), @errorName(err) });
+            return self.fail(unit, .{ .start = offset, .end = @min(offset + 1, text.len) }, "invalid {s} data: {s}", .{ @tagName(data_format), @errorName(err) });
         };
     } else try parseScript(self, unit, depth);
     unit.loading = false;
@@ -123,13 +123,9 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
             return err;
         };
         const initializer = target;
-        const file_value = self.units.items[target].file_value;
-        if (file_value) |value| {
-            if (imported.form != .namespace or imported.namespace_path.len != 0) return switch (value) {
-                .constant => self.fail(unit, statement.span, "a data file imports as one value; use an alias and index its contents", .{}),
-                .typst_module => self.fail(unit, statement.span, "a .typ file imports as one typ.module value; select its members inside Typst", .{}),
-            };
-        }
+        const is_data = self.units.items[target].data != null;
+        if (is_data and (imported.form != .namespace or imported.namespace_path.len != 0))
+            return self.fail(unit, statement.span, "a data file imports as one value; use an alias and index its contents", .{});
         for (imported.namespace_path) |part| {
             const exposed = self.units.items[target].public_names.get(part) orelse
                 return self.fail(unit, statement.span, "module '{s}' does not export '{s}'", .{ self.units.items[target].name, part });
@@ -149,9 +145,9 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
         }
         try unit.imports.append(self.syntax, .{ .scope = header.scope, .form = imported.form, .initializer = initializer, .target = target, .span = statement.span });
         switch (imported.form) {
-            .namespace => |alias| if (file_value != null) {
-                const member: ModuleGraph.PublicSymbol = .{ .identity = .{ .module = target, .name = ModuleGraph.Unit.value_export, .kind = .value } };
-                try symbols.bindMember(self, unit, header.scope, alias, target, initializer, member.identity.name, member, statement.span);
+            .namespace => |alias| if (is_data) {
+                const member: ModuleGraph.PublicSymbol = .{ .identity = .{ .module = target, .name = ModuleGraph.Unit.data_export, .kind = .value } };
+                try symbols.bindMember(self, unit, header.scope, alias, target, initializer, ModuleGraph.Unit.data_export, member, statement.span);
             } else try symbols.bindNamespace(self, unit, header.scope, alias, target, initializer, statement.span),
             .all => {
                 var exported = self.units.items[target].public_names.iterator();

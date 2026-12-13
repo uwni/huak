@@ -94,15 +94,11 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     try groups.collectPrecedence(&compiler);
     try symbols.collectGlobals(&compiler, unit.script.statements);
     var entry = Context.init(&compiler, true, .unit);
-    if (unit.file_value) |value| {
+    if (unit.data) |data| {
         const span: Span = .{ .start = 0, .end = unit.source_text.len };
-        const name = ModuleGraph.Unit.value_export;
-        try symbols.declareGlobal(&compiler, name, value.valueType(), false, false, span);
-        switch (value) {
-            .constant => |data| try entry.constant(data, span),
-            // A standalone file has its own scope, independent of where it is imported.
-            .typst_module => |code| _ = try typst.compileTypstModule(&compiler, &entry, .{ .code = code }, span, std.Io.Dir.path.stem(unit.name)),
-        }
+        const name = ModuleGraph.Unit.data_export;
+        try symbols.declareGlobal(&compiler, name, data.valueType(), false, false, span);
+        try entry.constant(data, span);
         _ = try entry.emit(.store_global, compiler.environment.globals.get(name).?.index, 0, span);
         try modules.exportName(&compiler, name, span, span, .value);
     }

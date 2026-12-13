@@ -9,19 +9,6 @@ const Fixture = testing.Fixture;
 const describe = hover.describe;
 const complete = completion.complete;
 
-test "typ.show resolves an imported typ.module to the Typst file" {
-    const input = "import \"/tmp/styles.typ\" as theme\ntyp.show theme.style";
-    const fixture: Fixture = .{ .source = input, .files = &.{.{ .name = "/tmp/styles.typ", .source = "#let style(body) = strong(body)" }} };
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io, .overlay = .{ .ptr = @constCast(&fixture), .vtable = &.{ .resolve = Fixture.resolve } } };
-    const target = (try fixture.lookup(arena.allocator(), "theme.style")).?;
-    try std.testing.expectEqualStrings("/tmp/styles.typ", target.path);
-    try std.testing.expectEqualDeep(locations.Position{ .line = 0, .character = 0 }, target.range.start);
-    const detail = (try describe(&frontend, arena.allocator(), input, fixture.name, std.mem.find(u8, input, "theme.style").?)).?;
-    try std.testing.expectEqualStrings("/tmp/styles.typ: typ.module", detail);
-}
-
 test "nested exported namespaces retain definitions types and module identities" {
     const library = "export struct Widget\nwidth:int\nend\nexport fn increment(value:int)->int return value+1 end\n";
     const facade = "import \"/tmp/nested-library.huak\" as tools\nexport tools\n";

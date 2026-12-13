@@ -70,7 +70,7 @@ pub fn targetIdentity(self: Query, identity: ModuleGraph.lexical.Identity) ?Targ
     };
     if (identity.kind != .builtin and identity.module < self.graph.units.items.len) {
         const unit = self.graph.units.items[identity.module];
-        if (unit.file_value != null) return moduleStart(unit);
+        if (unit.data != null) return moduleStart(unit);
         const role: Role = switch (identity.kind) {
             .function, .block => .callable,
             .record => .type_symbol,

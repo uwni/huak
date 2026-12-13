@@ -37,7 +37,7 @@ pub const ImportResolver = struct {
 pub const Import = struct { scope: Parser.ScopeId, form: ast.ImportForm, initializer: u32, target: u32, span: source.Span };
 pub const PublicSymbol = struct { identity: lexical.Identity, mixfix: lexical.Forms = .{ &.{}, &.{} } };
 pub const Unit = struct {
-    pub const value_export = "value";
+    pub const data_export = "value";
     index: u32,
     name: []const u8,
     source_text: []const u8,
@@ -48,7 +48,7 @@ pub const Unit = struct {
     public_names: std.StringHashMapUnmanaged(PublicSymbol) = .{},
     loading: bool = true,
     native_namespace: ?Namespace = null,
-    file_value: ?@import("data.zig").FileValue = null,
+    data: ?@import("types.zig").Value = null,
     root_import: ?source.Span = null,
 
     pub fn resolver(self: *const Unit) lexical.Resolver {

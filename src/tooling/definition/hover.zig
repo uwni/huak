@@ -26,7 +26,7 @@ fn describeTarget(arena: std.mem.Allocator, target: Target) !?[]const u8 {
         .function => |id| try nativeFunctionText(arena, builtins.signature(id)),
         .constant => |constant| try nativeConstantText(arena, constant),
     };
-    if (target.unit.file_value) |value| return try arena.print("{s}: {s}", .{ target.unit.name, value.valueType().name() });
+    if (target.unit.data) |data| return try arena.print("{s}: {s}", .{ target.unit.name, data.valueType().name() });
     if (target.module_start) return try arena.print("module {s}", .{target.unit.name});
     if (try describeStatements(arena, target.unit.script.statements, target.span)) |detail| return detail;
     if (builtins.lookup(target.unit.source_text[target.span.start..target.span.end])) |signature| return try builtinText(arena, signature);

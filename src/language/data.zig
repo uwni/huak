@@ -1,34 +1,21 @@
-//! Files imported as a single value. Data is decoded at compile time, while
-//! Typst source borrows the Program's buffer until the module initializer runs.
+//! Data imports produce ordinary Program constants. Strings borrow the Program's
+//! source buffer unless decoding escapes requires a separate allocation.
 const std = @import("std");
 const csvzero = @import("csvzero");
 const types = @import("types.zig");
 const Value = types.Value;
 const Allocator = std.mem.Allocator;
 
-pub const FileValue = union(enum) {
-    constant: Value,
-    typst_module: []const u8,
-
-    pub fn valueType(self: FileValue) types.Type {
-        return switch (self) {
-            .constant => |value| value.valueType(),
-            .typst_module => .typst_module,
-        };
-    }
-};
-
 pub const Format = enum {
     json,
     csv,
-    typ,
 
     pub fn fromPath(path: []const u8) ?Format {
         const ext = std.Io.Dir.path.extension(path);
         return if (ext.len > 1) std.meta.stringToEnum(Format, ext[1..]) else null;
     }
 
-    pub fn decode(format: Format, memory: Allocator, source: []const u8, offset: *usize) !FileValue {
+    pub fn decode(format: Format, memory: Allocator, source: []const u8, offset: *usize) !Value {
         const bom = "\xef\xbb\xbf";
         const start: usize = if (std.mem.startsWith(u8, source, bom)) bom.len else 0;
         defer offset.* += start;
@@ -40,13 +27,9 @@ pub const Format = enum {
                 defer offset.* = scanner.cursor;
                 const value = try jsonValue(memory, &scanner, try jsonToken(memory, &scanner), 0);
                 if (try jsonToken(memory, &scanner) != .end_of_document) return error.SyntaxError;
-                return .{ .constant = value };
+                return value;
             },
-            .csv => return .{ .constant = try csvRows(memory, contents, offset) },
-            .typ => {
-                if (!std.unicode.utf8ValidateSlice(contents)) return error.InvalidUtf8;
-                return .{ .typst_module = contents };
-            },
+            .csv => return csvRows(memory, contents, offset),
         }
     }
 };

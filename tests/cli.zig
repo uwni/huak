@@ -1,12 +1,6 @@
 //! Acceptance through the actual CLI, native DSO, SVG parser and PDF tools.
 const std = @import("std");
 const Harness = @import("cli/harness.zig").Harness;
-test "CLI imports .typ files as typ.module values and reports errors in the original file" {
-    var context = try Harness.init();
-    defer context.deinit();
-    try @import("cli/modules.zig").typstImports(&context);
-}
-
 test "watch rebuilds actual modules fonts and missing files without restarting" {
     var context = try Harness.init();
     defer context.deinit();

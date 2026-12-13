@@ -89,38 +89,6 @@ pub fn run(ctx: *h.Harness) !void {
     try ctx.absent("function.svg");
 }
 
-pub fn typstImports(ctx: *h.Harness) !void {
-    const script = try ctx.script("typst/main",
-        \\import "my-style.typ" as theme
-        \\caption := typ[#import huak.theme: mark;#mark[Hello]]
-        \\page := picture(160, 40)
-        \\object.append(page, object.label(caption, (5, 20)))
-        \\default page
-    );
-    const path = "typst/my-style.typ";
-    try ctx.write(path, "\xef\xbb\xbf#let mark(body) = [From Typst: #body]");
-    _ = try ctx.command("check", script, &.{}, true);
-    _ = try ctx.command("run", script, &.{ "--output", "caption.pdf" }, true);
-    try h.contains(try ctx.pdfText("caption.pdf", false), "From Typst: Hello");
-
-    for ([_][]const u8{ ".*", ".mark", ".{mark}", ".inner.mark" }) |suffix| {
-        const bad = try ctx.script("typst/selected", try ctx.fmt("import \"my-style.typ\"{s}", .{suffix}));
-        try h.contains((try ctx.command("check", bad, &.{}, false)).stderr, "one typ.module value");
-    }
-
-    // Check never executes a module. Evaluation failures and errors in a
-    // later call should both point into the imported file.
-    try ctx.write(path, "// module\n#let x = missing");
-    _ = try ctx.command("check", script, &.{}, true);
-    const early = try ctx.command("run", script, &.{}, false);
-    try h.contains(early.stderr, "my-style.typ:2:10: unknown variable: missing");
-    try ctx.write(path, "// module\n#let mark(body) = panic(\"in mark\")");
-    const late = try ctx.command("run", script, &.{}, false);
-    try h.contains(late.stderr, "my-style.typ:2:19: panicked with: in mark");
-    try ctx.write(path, "\xff");
-    try h.contains((try ctx.command("check", script, &.{}, false)).stderr, "InvalidUtf8");
-}
-
 fn dataImports(ctx: *h.Harness) !void {
     _ = try ctx.script("data/lib/config", "import \"plot.json\" as settings; export settings");
     try ctx.write("data/lib/plot.json", "{\"width\":81,\"values\":[1.5,true,null],\"title\":\"A\\u03a9\"}");
