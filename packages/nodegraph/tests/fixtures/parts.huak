@@ -5,7 +5,7 @@
 import paint.*
 import math.{abs, norm}
 import geometry.point_at
-import transform.{apply, compose, rotate, translate}
+import transform.{apply, compose, matrix, rotate, translate}
 import assertions.assert
 import "../../nodegraph.huak" as nodegraph
 
@@ -43,7 +43,7 @@ near(point_at(down, len(down)), placed(body, center, 0deg, (c.center.x, c.max.y+
 
 // Rotation turns the parts with the body.
 turned := nodegraph.geometry([
-    nodegraph.Node(body, nodegraph.absolute((0pt, 0pt)), name: "square", rotate: 90deg),
+    nodegraph.Node(body, nodegraph.absolute((0pt, 0pt)), name: "square", transform: rotate(90deg)),
     nodegraph.Edge(nodegraph.part(square, "a"), nodegraph.part(square, "b"), name: "across"),
 ])
 rotated := nodegraph.route(turned, "across")
@@ -62,6 +62,18 @@ widened := nodegraph.geometry([
     nodegraph.Edge(nodegraph.part(square, "a"), nodegraph.part(square, "b"), name: "across"),
 ])
 near(point_at(nodegraph.route(widened, "across"), 0), placed(body, (0pt, 0pt), 0deg, (a.max.x+inset+2pt, row)), "outset widens a part's box")
+
+// A reflected, sheared matrix keeps the part margin and typeset row in
+// local coordinates. Both endpoints must transform with the entire body.
+affine := matrix(-1.75, 0.35, 0.4, 0.6, 13pt, 2pt)
+mapped_square := nodegraph.geometry([
+    nodegraph.Node(body, nodegraph.absolute(center), name: "square", transform: affine, outset: 2pt),
+    nodegraph.Edge(nodegraph.part(square, "a"), nodegraph.part(square, "b"), name: "across"),
+])
+local_route := nodegraph.route(widened, "across")
+world_route := nodegraph.route(mapped_square, "across")
+near(point_at(world_route, 0), center+apply(affine, point_at(local_route, 0)), "a part's starting outline follows its node")
+near(point_at(world_route, len(world_route)), center+apply(affine, point_at(local_route, len(local_route))), "a part's ending outline follows its node")
 
 // A group's title is its body too.
 title := typ[Group #box[title] <t>]

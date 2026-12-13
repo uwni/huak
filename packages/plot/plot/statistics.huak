@@ -1,7 +1,7 @@
 // Statistics operate on the original data, before display scales or clipping.
 import math.{min, max, floor, ceil}
 import assertions.assert
-import "model.huak".{Band, Bar, Boxplot, Hist, Rectangles, Segments, RawScatter, validate_layer}
+import "model.huak".{Band, Bar, BarCaptions, BarDatum, Boxplot, Hist, Rectangles, Segments, RawScatter, validate_layer}
 import "scales.huak".{index, degenerate_pad}
 import "heatmap.huak" as heat
 import "curves.huak" as curves
@@ -169,10 +169,16 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             assert(width > 0 and (dim == "" or width <= 1), "invalid bar width")
             group:string? := none
             stack:string? := none
+            captions:BarCaptions? := none
             if item.kind == "bar" then
                 b:Bar := item
                 group = b.group
                 stack = b.stack
+                spec := b.labels
+                if spec != none then
+                    captions = BarCaptions(spec: copy(spec), horizontal: is_horiz)
+                    if stack != none and spec.position == "auto" then captions.spec.position = "center" end
+                end
             end
             assert(group == none or stack == none, "bar group and stack are mutually exclusive")
             groups := 1; rank := 0
@@ -210,9 +216,9 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                         b:Bar := item
                         value:float := src_y[i]
                         base := b.baseline
+                        slot := -1
                         if stack != none then
                             assert(base == 0, "stacked bars require zero baseline")
-                            slot := -1
                             for k in 0:len(stacks)-1 do
                                 key := stacks[k]
                                 if key[0] == orientation and key[1] == stack and key[2] == src_x[i] and key[3] == (value >= 0) then slot = k end
@@ -222,9 +228,13 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                                 stack_values += [0.0]; slot = len(stacks)-1
                             end
                             base = stack_values[slot]
-                            stack_values[slot] = base+value
                         end
-                        x += [center-half]; x1 += [center+half]; y += [base]; y1 += [base+value]
+                        tip := base+value
+                        if slot >= 0 then stack_values[slot] = tip end
+                        x += [center-half]; x1 += [center+half]; y += [base]; y1 += [tip]
+                        if captions != none then
+                            captions.data += [BarDatum(index: i, category: src_x[i], value:, base:, tip:)]
+                        end
                         anchors += [anchor]
                     else
                         values := sorted(src_y[i])
@@ -245,11 +255,30 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                     end
                 end
             end
+            rects := Rectangles(
+                x:,
+                y:,
+                x1:,
+                y1:,
+                captions:,
+                categories: cats,
+                category_dimension: dim,
+                category_indices: anchors,
+                label: item.label,
+                color: item.color,
+                filled: item.filled,
+                fill: item.fill,
+                pen: item.pen,
+                clip: item.clip,
+                xaxis: item.xaxis,
+                yaxis: item.yaxis,
+                legend_line: item.legend_line,
+            )
             if is_horiz then
-                result += [Rectangles(x: y, y: x, x1: y1, y1: x1, categories: cats, category_dimension: dim, category_indices: anchors, label: item.label, color: item.color, filled: item.filled, fill: item.fill, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis, legend_line: item.legend_line)]
-            else
-                result += [Rectangles(x: x, y: y, x1: x1, y1: y1, categories: cats, category_dimension: dim, category_indices: anchors, label: item.label, color: item.color, filled: item.filled, fill: item.fill, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis, legend_line: item.legend_line)]
+                rects.x = y; rects.y = x
+                rects.x1 = y1; rects.y1 = x1
             end
+            result += [rects]
             result_indices += [series_index]
             if item.kind == "boxplot" then
                 bp:Boxplot := item

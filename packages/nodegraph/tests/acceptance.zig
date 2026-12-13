@@ -16,13 +16,22 @@ pub fn main(init: std.process.Init) !void {
     try std.Io.Dir.cwd().createDirPath(init.io, "target/nodegraph/acceptance");
     const probe = try check.write("no-std-dependency.huak", "import \"std/nodegraph.huak\".*\n");
     try contains(try check.huak(&.{ "check", probe }, false), "unknown standard library module");
-    for ([_][]const u8{ "regression", "api", "filled_marks", "relative_snap", "grid_snap", "offset", "shapes", "shift", "mark_inherit", "defocus", "extrude", "cylinder", "brace_shape", "ports", "bus", "snap_priority", "mark_props", "label_anchor", "label_cut", "decoration_ends", "parts", "bridge" }) |name| {
+    for ([_][]const u8{ "regression", "api", "filled_marks", "relative_snap", "grid_snap", "offset", "shapes", "shift", "mark_inherit", "defocus", "extrude", "cylinder", "brace_shape", "ports", "bus", "snap_priority", "mark_props", "label_anchor", "label_cut", "decoration_ends", "parts", "bridge", "affine" }) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/fixtures/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
     try contains(try check.huak(&.{ "run", "tests/fixtures/brace_color.huak", "--output=target/nodegraph/acceptance/brace-color.svg" }, true), "brace color checks passed");
     const brace_color = try check.read(try check.path("brace-color.svg"));
     for ([_][]const u8{ "#008000", "#0000ff", "#ff8000" }) |color| try contains(brace_color, color);
+    try contains(try check.huak(&.{ "run", "tests/fixtures/junction.huak", "--output=target/nodegraph/acceptance/junction.svg" }, true), "junction checks passed");
+    try contains(try check.read(try check.path("junction.svg")), "fill=\"#0080ff\"");
+    _ = try check.tool(&.{ "rsvg-convert", "-w", "400", "-o", try check.path("junction.png"), try check.path("junction.svg") });
+    // The filled disk stays whole under crossing clearance. At this scale
+    // its radius is about 39 pixels, between the two diagonal probes.
+    try check.alpha("junction.png", 200, 200, 1);
+    try check.alpha("junction.png", 200, 235, 1);
+    try check.alpha("junction.png", 225, 225, 1);
+    try check.alpha("junction.png", 230, 230, 0);
     try contains(try check.huak(&.{ "run", "tests/fixtures/scene.huak", "--output=target/nodegraph/acceptance/scene.svg", "--output=debug_grid=target/nodegraph/acceptance/debug-grid.svg" }, true), "scene checks passed");
     const grid = try check.read(try check.path("debug-grid.svg"));
     if (std.mem.count(u8, grid, "stroke=\"#8c9ebf\"") != 4) return error.MissingGridEdges;
@@ -43,7 +52,8 @@ pub fn main(init: std.process.Init) !void {
     const before_gallery = check.exports;
     for ([_]struct { script: []const u8, names: []const []const u8 }{
         .{ .script = "examples/bending.huak", .names = &.{"comparison"} },
-        .{ .script = "examples/diagrams.huak", .names = &.{ "commutative", "flowchart", "state_machine", "groups", "transparent_crossings" } },
+        .{ .script = "examples/hairs.huak", .names = &.{"hairs"} },
+        .{ .script = "examples/diagrams.huak", .names = &.{ "commutative", "flowchart", "state_machine", "groups", "transparent_crossings", "junctions" } },
         .{ .script = "examples/catalog.huak", .names = &.{ "shapes", "marks", "decorations", "stretched" } },
     }) |program| {
         _ = try check.huak(&.{ "check", program.script }, true);
@@ -92,7 +102,7 @@ pub fn main(init: std.process.Init) !void {
 
     // Same invalid inputs and diagnostics as the former external driver.
     const negative_cases = [_][3][]const u8{
-        .{ "positional-on-named-struct", "Ports(2, 10pt)", "too many positional arguments for 'Ports'" },
+        .{ "positional-on-named-struct", "Rect(2)", "too many positional arguments for 'Rect'" },
         .{ "named-on-positional-field", "Node(body: typ[A], position: grid(0,0))", "parameter 'body' of 'Node' is positional-only and cannot be passed by name" },
         .{ "duplicate-name", "geometry([Node(typ[A], grid(0,0), name: \"a\"),Node(typ[B], grid(1,0), name: \"a\")])", "duplicate diagram object name" },
         .{ "unknown-option", "Node(typ[A], grid(0,0), name: \"a\", raduis: 10pt)", "unknown argument 'raduis' for 'Node'" },
@@ -106,6 +116,8 @@ pub fn main(init: std.process.Init) !void {
         .{ "missing-auto", "geometry([Edge(automatic(), absolute((1pt,0pt)))])", "no preceding node" },
         .{ "axes", "geometry([],axes: [(1,0),(1,0)])", "orthogonal unit vectors" },
         .{ "size", "geometry([Node(typ[A], grid(0,0), name: \"a\", width: -1pt)])", "dimensions must be positive" },
+        .{ "singular-node", "geometry([Node(typ[],grid(0,0),name: \"a\",transform: transform.scale(1,0))])", "SingularTransform" },
+        .{ "singular-enclosure", "a:=Node(typ[],grid(0,0),name: \"a\"); geometry([a,Enclosure([a],typ[],name: \"g\",transform: transform.scale(0))])", "SingularTransform" },
         .{ "huge-grid", "geometry([Node(typ[A], grid(0,0), name: \"a\"),Node(typ[B], grid(5000,0), name: \"b\")])", "exceeds 4096" },
         .{ "dodge", "geometry([Edge(absolute((0pt,0pt)), absolute((10pt,0pt)), dodge: [6pt,6pt])])", "dodge leaves no visible connector" },
         .{ "unknown-mark", "diagram([Edge(absolute((0pt,0pt)), absolute((10pt,0pt)), head: \"not_a_mark\")])", "unknown arrow mark" },
@@ -115,12 +127,13 @@ pub fn main(init: std.process.Init) !void {
         .{ "label-position", "diagram([Edge(absolute((0pt,0pt)), absolute((100pt,0pt)), label: typ[bad], label_pos: 2)])", "position must be in" },
         .{ "gap-string-index", "source:=\"hook->\"; character:=source[0]", "index" },
         .{ "gap-gradient", "paint:=gradient(rgb(1,0,0),rgb(0,0,1))", "unknown function" },
-        .{ "port-side", "Node(typ[A], grid(0,0), name: \"a\", ports: Ports(north: 3, pitch: 10pt))", "unknown argument 'north' for 'Ports'" },
-        .{ "port-empty", "geometry([Node(typ[A], grid(0,0), name: \"a\", ports: Ports(pitch: 10pt))])", "node ports need a west or east column" },
-        .{ "port-pitch-required", "Ports(west: 3)", "missing required named argument 'pitch' for 'Ports'" },
-        .{ "port-pitch", "geometry([Node(typ[A], grid(0,0), name: \"a\", ports: Ports(west: 3, pitch: 0pt))])", "node port pitch must be positive" },
-        .{ "port-height", "geometry([Node(typ[A], grid(0,0), name: \"a\", ports: Ports(west: 4, pitch: 10pt), height: 20pt)])", "node height must contain its ports" },
-        .{ "port-index", "geometry([Node(typ[A], absolute((0pt,0pt)), name: \"a\", ports: Ports(west: 2, pitch: 10pt)),Edge(port(\"a\",\"west\",5), absolute((-40pt,0pt)))])", "port index out of range" },
+        .{ "anchor-empty", "geometry([Node(typ[], grid(0,0), name: \"a\", anchors: [Anchor(\"\",(1pt,0pt))])])", "anchor name must not be empty" },
+        .{ "anchor-reserved", "geometry([Node(typ[], grid(0,0), name: \"a\", anchors: [Anchor(\"west\",(1pt,0pt))])])", "reserved node anchor: west" },
+        .{ "anchor-duplicate", "geometry([Node(typ[], grid(0,0), name: \"a\", anchors: linear_anchors([\"B\",\"B\"], (1pt,0pt), (0pt,2pt)))])", "duplicate anchor: B" },
+        .{ "port-empty", "port(named(\"a\"),\"\")", "port name must not be empty" },
+        .{ "port-unknown", "a:=Node(typ[], grid(0,0), name: \"a\"); geometry([a,Edge(port(a,\"B\"),grid(1,0))])", "node a has no port named B" },
+        .{ "port-internal", "a:=Node(typ[], grid(0,0), name: \"a\", anchors: [Anchor(\"bar\",(1pt,0pt))]); geometry([a,Edge(port(a,\"bar\"),grid(1,0))])", "anchor bar on a is not a port" },
+        .{ "port-edge", "geometry([Edge(grid(0,0),grid(1,0),name: \"e\"),Edge(port(named(\"e\"),\"start\"),grid(1,1))])", "edges have no ports: e" },
         .{ "part-target", "part(Edge(absolute((0pt,0pt)), absolute((10pt,0pt)), name: \"e\"),\"x\")", "part needs a node, handle, or named(name)" },
         .{ "part-edge", "geometry([Node(typ[#box[A] <x>], grid(0,0), name: \"a\"),Edge(part(named(\"a\"),\"x\"), absolute((40pt,0pt)), name: \"e\"),Edge(part(named(\"e\"),\"x\"), absolute((0pt,40pt)))])", "edges have no parts: e" },
         .{ "part-label", "geometry([Node(typ[#box[A] <x>], grid(0,0), name: \"a\"),Edge(part(named(\"a\"),\"y\"), absolute((40pt,0pt)))])", "node a has no part labeled y" },
@@ -128,6 +141,7 @@ pub fn main(init: std.process.Init) !void {
         .{ "part-enclosed", "geometry([Node(typ[#box[A] <x>#box[B] <y>], grid(0,0), name: \"a\"),Edge(part(named(\"a\"),\"x\"), part(named(\"a\"),\"y\"))])", "fully enclosed by the nodes or parts it joins" },
         .{ "bridge-radius", "diagram([Edge(absolute((0pt,0pt)), absolute((40pt,0pt)), bridge: true, bridge_radius: 0pt)])", "bridge_radius must be positive" },
         .{ "bridge-side", "diagram([Edge(absolute((0pt,0pt)), absolute((40pt,0pt)), bridge: true, bridge_side: \"north\")])", "bridge_side must be auto, left, right, up or down" },
+        .{ "junction-radius", "diagram([junction(grid(0,0), name: \"j\", radius: 0pt)])", "node radius must be positive" },
     };
     for (negative_cases) |case| {
         const file = try check.write(try check.fmt("{s}.huak", .{case[0]}), try check.fmt("import paint.rgb\nimport math.*\nimport \"../../../nodegraph.huak\".*\n{s}\n", .{case[1]}));

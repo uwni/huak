@@ -44,6 +44,8 @@ test "mapped callbacks are reentrant snapshot source pictures and preserve diagn
         .{ .source = "fn wrong(p:vec2)->int return 1 end; result:=transform.mapped(path((0,0)),wrong)", .message = "PointMappingMustReturnVec2" },
         .{ .source = "fn same(p:vec2)->vec2 return p end; result:=transform.mapped(path((0,0),(1,0)),same,max_step:0pt)", .message = "InvalidTolerance" },
         .{ .source = "f:=math.sin; result:=f()", .message = "invalid argument count" },
+        .{ .source = "result:=transform.inverse(transform.scale(0,1))", .message = "SingularTransform" },
+        .{ .source = "result:=transform.inverse(transform.translate((1pt,2pt,3pt)))", .message = "ExpectedPlanarTransform" },
         .{ .source = "import transform.bent; result:=bent(path((0,0)),path((0,0)))", .message = "InvalidBendGuide" },
         .{ .source = "import transform.bent; result:=bent(path((0,0)),geometry.compound([path((0,0),(1,1)),path((2,2),(3,3))]))", .message = "InvalidBendGuide" },
         .{ .source = "import transform.bent; p:=picture(); object.append(p, object.label(typ[A], (0,0))); result:=bent(p,geometry.bezier((0,0),(1,0),(2,1),(2,2)))", .message = "LabelResolverRequired" },
@@ -60,6 +62,26 @@ test "mapped callbacks are reentrant snapshot source pictures and preserve diagn
         try t.expect(std.mem.find(u8, diagnostic.text(), failure.message) != null or
             std.mem.find(u8, diagnostic.native_message, failure.message) != null);
     }
+}
+
+test "planar inverse undoes placement, shear, reflection and uniform scale" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const source =
+        \\import transform.{apply, compose, inverse, matrix, scale}
+        \\import assertions.assert
+        \\m := compose(matrix(-2,0,0.5,3,7pt,-4pt), scale(2))
+        \\p := (13pt, -5pt)
+        \\assert(math.norm(apply(inverse(m),apply(m,p))-p)<1e-9pt)
+        \\assert(apply(inverse(scale(2)),(4pt,6pt,8pt))==(2pt,3pt,4pt))
+    ;
+    var program = try compileModules(&library, source, &.{});
+    defer program.deinit();
+    var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    try execute(&machine);
 }
 
 test "mapped max_step bounds the source step of every reconstructed cubic" {

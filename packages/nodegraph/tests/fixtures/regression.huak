@@ -49,7 +49,7 @@ near(anchor(g, "mid"), lerp(anchor(g, "a"), anchor(g, "b"), 0.25))
 near(anchor(g, "polar"), (100pt, 60pt))
 
 // Orthogonal axis exchange plus rotation-aware cell sizes.
-rotated := Node(typ[], grid(0, 0), name: "rotated", width: 40pt, height: 10pt, rotate: 90deg)
+rotated := Node(typ[], grid(0, 0), name: "rotated", width: 40pt, height: 10pt, transform: rotate(90deg))
 next := Node(typ[], grid(1, 0), name: "next", width: 20pt, height: 10pt)
 g = geometry([rotated, next], spacing: (10pt, 10pt))
 near(anchor(g, "next")-anchor(g, "rotated"), (25pt, 0pt))
@@ -69,7 +69,7 @@ near(outer_box[1], box[1]+(7pt, 7pt))
 // Long text expands the box, including when a smaller width was requested.
 title := typ[A long title above both members]
 for angle in [0deg, 30deg, 90deg] do
-    inner = Enclosure([a, b], title, name: "inner", inset: 5pt, width: 1pt, rotate: angle)
+    inner = Enclosure([a, b], title, name: "inner", inset: 5pt, width: 1pt, transform: rotate(angle))
     outer = Enclosure([inner], typ[Outer], name: "outer", inset: 7pt)
     g = geometry([outer, inner, a, b])
     resolved := layout.find(g, "inner")

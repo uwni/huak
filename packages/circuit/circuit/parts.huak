@@ -1,0 +1,118 @@
+// Reusable local artwork. The parent supplies the placement, terminals,
+// external leads and any extra contacts or annotations.
+import assertions.assert
+import geometry.{arc, circle, joined}
+import math.{atan2, floor}
+import object.{append, fill}
+import transform.{compose, rotate, transformed, translate}
+import "@uwni/arrows" as tips
+import "common.huak".{Style, check_spacing, round_style, schematic_step, trace, triangle_tip}
+
+// The external connection point follows the far edge of the inversion bubble.
+export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2
+    diameter := 6*schematic_step(style)
+    check_spacing(diameter, style)
+    d := (side*diameter, 0pt)
+    trace(art, circle(at+d/2, diameter/2), style)
+    return at+d
+end
+
+// Build each half once. Repeatedly appending to an ever longer path
+// would copy the prefix for every turn.
+fn repeat_turn(turn:path, chord:length, n:int) -> path
+    if n == 1 then return turn end
+    half := int(floor(n/2))
+    group := repeat_turn(turn, chord, half)
+    coil := joined(group, transformed(group, translate((half*chord, 0pt))))
+    if n%2 == 1 then
+        coil = joined(coil, transformed(turn, translate(((n-1)*chord, 0pt))))
+    end
+    return coil
+end
+
+// A turn spans one chord, including the shallow arcs in Device:L.
+export fn winding(chord:length; turns:int = 4, sagitta:length? = none) -> path
+    rise := sagitta ?? chord/2
+    assert(turns > 0, "winding needs at least one turn")
+    assert(chord > 0pt and rise > 0pt, "winding chord and sagitta must be positive")
+    half := chord/2
+    r := (rise+half*(half/rise))/2
+    angle := atan2(half, r-rise)
+    turn := arc(((1-turns)*half, rise-r), r, 90deg+angle, -2*angle)
+    return repeat_turn(turn, chord, turns)
+end
+
+// A half-step at each end meets the straight leads on the centreline.
+export fn zigzag(width:length, height:length; bends:int = 6, first_up:bool = true) -> path
+    assert(bends > 0 and width > 0pt and height > 0pt, "zigzag needs positive dimensions and bend count")
+    points := [(-width/2, 0pt)]
+    rise := height/2
+    if not first_up then rise = -rise end
+    for i in 0:bends-1 do
+        points += [((2*i+1-bends)*width/(2*bends), (1-2*(i%2))*rise)]
+    end
+    points += [(width/2, 0pt)]
+    return path(points)
+end
+
+// The cathode can be replaced independently, e.g. by a Zener's bent bar.
+export fn diode_body(width:length, height:length; cathode:path? = none, style:Style = Style()) -> picture
+    assert(width > 0pt and height > 0pt, "diode dimensions must be positive")
+    x := width/2
+    h := height/2
+    junction := path([(-x, h), (x, 0pt), (-x, -h)], true)
+    art := picture()
+    if round_style(style) then
+        trace(art, junction, style)
+    else
+        append(art, fill(junction, style.stroke))
+    end
+    trace(art, cathode ?? path((x, -h), (x, h)), style)
+    return art
+end
+
+// AutoCAD Electrical Q020901. In the local frame the shaft and the head
+// each span half a ray. The midpoint between the two head bases is (0,0).
+// Rotate the entire pair so the separation stays normal to both shafts.
+export fn light_rays(length:length? = none; direction:angle = -45deg, style:Style = Style()) -> picture
+    half := (length ?? 12*style.thickness)/2
+    assert(half > 0pt, "ray length must be positive")
+    ray := picture()
+    trace(ray, path((-half, 0pt), (0pt, 0pt)), style)
+    line := tips.Line(paint: style.stroke, thickness: style.thickness)
+    append(ray, tips.glyph(triangle_tip(line, length: half)), translate((half, 0pt)))
+    pair := picture()
+    for y in [half/2, -half/2] do
+        append(pair, copy(ray), compose(translate((0pt, y)), rotate(direction)))
+    end
+    return pair
+end
+
+export fn plates(gap:length, height:length; second:length? = none, style:Style = Style()) -> picture
+    h := second ?? height
+    assert(gap > 0pt and height > 0pt and h > 0pt, "plate dimensions must be positive")
+    art := picture()
+    trace(art, path((-gap/2, -height/2), (-gap/2, height/2)), style)
+    trace(art, path((gap/2, -h/2), (gap/2, h/2)), style)
+    return art
+end
+
+export fn polarity(size:length; positive:bool = true, style:Style = Style()) -> picture
+    assert(size > 0pt, "polarity size must be positive")
+    art := picture()
+    trace(art, path((-size/2, 0pt), (size/2, 0pt)), style)
+    if positive then trace(art, path((0pt, -size/2), (0pt, size/2)), style) end
+    return art
+end
+
+// The lead joins the middle of the first bar, at the local origin.
+export fn ground_bars(step:length; count:int = 3, style:Style = Style()) -> picture
+    assert(step > 0pt and count > 0, "ground needs positive spacing and bar count")
+    art := picture()
+    for i in 0:count-1 do
+        w := (count-i)*step
+        y := -i*step
+        trace(art, path((-w, y), (w, y)), style)
+    end
+    return art
+end

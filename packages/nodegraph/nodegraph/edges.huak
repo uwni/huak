@@ -1,6 +1,7 @@
 import math.{abs, atan2, cos, max, min, norm, pow, sin}
 import geometry.{arclength, intersection_times, point_at, samples_at_length, smooth, trimmed}; import object.{bounds}
 import assertions.assert
+import transform.apply
 import "layout.huak" as layout
 import "curves.huak" as curves
 import "model.huak" as model
@@ -43,9 +44,8 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
         if not layout.find(objects, coordinate.name).source.snap then return endpoint end
         return snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start)
     end
-    // Relative coordinates and ports are exact anchors (for example a device
-    // pin); they never search nearby nodes.
-    if coordinate.kind == "relative" or coordinate.kind == "port" then return endpoint end
+    // Relative endpoints keep their exact positions even near other nodes.
+    if coordinate.kind == "relative" then return endpoint end
     // Grid, between and absolute endpoints snap to nearby nodes. Highest
     // numeric snap priority wins; snap: false disables a node.
     selected := endpoint
@@ -58,9 +58,12 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
         if target.kind != "node" then continue end
         if not target.source.snap then continue end
         priority:float := target.source.snap_priority
-        box := bounds(target.snapping)
-        dx := max(0pt, max(box[0].x-endpoint_point.x, endpoint_point.x-box[1].x))
-        dy := max(0pt, max(box[0].y-endpoint_point.y, endpoint_point.y-box[1].y))
+        // Test proximity in the node's own frame so a shear or stretch
+        // cannot bring a distant endpoint into its snapping range.
+        local:vec2 := apply(target.to_local, endpoint_point)
+        box := bounds(target.local_snapping)
+        dx := max(0pt, max(box[0].x-local.x, local.x-box[1].x))
+        dy := max(0pt, max(box[0].y-local.y, local.y-box[1].y))
         reach := max(target.size.x, target.size.y)
         if dx*dx+dy*dy > reach*reach then continue end
         hit_times := intersection_times(curve, target.snapping)
@@ -78,27 +81,31 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
     return selected
 end
 
-fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, angle:angle) -> vec2
+fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, other:vec2) -> vec2
     if coordinate.kind != "named" then return point end
     node := layout.find(objects, coordinate.name)
     if node.kind == "edge" or coordinate.anchor != "center" or not node.source.snap then return point end
     defocus_opt:float? := node.source.defocus
     defocus:float := defocus_opt ?? 0
-    if defocus == 0 then return point end
+    if defocus == 0 or point == other then return point end
     size:vec2 := node.size
     aspect:float := size.x/size.y
+    if aspect == 1 then return point end
+    // Aim in the same local frame in which the node's aspect is measured.
+    local:vec2 := apply(node.to_local, other)
+    angle := atan2(local.y, local.x)
     mu := pow(aspect, defocus)
     dx := max(0pt, size.x/2*(1-1/mu))*cos(angle)
     dy := max(0pt, size.y/2*(1-mu))*sin(angle)
-    return point+(dx, dy)
+    return apply(node.placement, (dx, dy))
 end
 
 fn route(item:model.Edge, objects:layout.Geometry, cells:list, axes:list) -> path
     first := layout.resolve(item.first, objects, cells, axes)
     last := layout.resolve(item.last, objects, cells, axes)
-    direction:angle := atan2(last.y-first.y, last.x-first.x)
-    first = defocused(first, item.first, objects, direction)
-    last = defocused(last, item.last, objects, direction+180deg)
+    start_center := first
+    first = defocused(first, item.first, objects, last)
+    last = defocused(last, item.last, objects, start_center)
     points := [first]
     for i in 0:len(item.via)-1 do points += layout.resolve(item.via[i], objects, cells, axes) end
     corner:string := item.corner

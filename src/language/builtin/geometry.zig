@@ -49,6 +49,7 @@ pub const transform = .{
     .scale = .{ .args = .{ .x = .number, .y = .number, .z = .number }, .minimum = 1, .result = .transform },
     .rotate = .{ .args = .{ .angle = .angle }, .named = .{ .axis = .vec3 }, .minimum = 1, .result = .transform },
     .compose = .{ .args = .{ .first = .transform, .second = .transform }, .minimum = 2, .result = .transform },
+    .inverse = .{ .args = .{ .transform = .transform }, .minimum = 1, .result = .transform },
     .apply = .{ .args = .{ .transform = .transform, .point = .vector }, .minimum = 2, .result = .any },
     .transformed = .{ .args = .{ .object = .any, .transform = .transform }, .minimum = 2, .result = .any },
     .mapped = .{ .args = .{ .object = .any, .mapping = .any, .context = .any }, .named = .{ .tolerance = .length, .max_step = .length }, .minimum = 2, .result = .any },

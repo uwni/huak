@@ -1,14 +1,14 @@
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
-import "plot/model.huak".{Figure, Axis, Side, Marker, Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
+import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
 import "plot/statistics.huak".{area, where_above, where_below}
 import "plot/heatmap.huak".{colormap}
-export Figure, Axis, Side, Marker
+export Figure, Axis, Side, Marker, BarLabels, BarDatum
 export Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
 export add_axis, axis, area, where_above, where_below, colormap
 export remap, on_axes, arrowed, breaks
-export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked
+export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels
 export insert, link_x, link_y, marker, custom_marker, render
 
 precedence attributes
@@ -48,6 +48,7 @@ mixfix(stroked) _ stroked _ in attributes
 mixfix(dashed) _ dashed _ in attributes
 mixfix(grouped) _ grouped _ in attributes
 mixfix(stacked) _ stacked _ in attributes
+mixfix(with_labels) _ with labels _ in attributes
 mixfix(on_axes) _ on_axes x _ y _ in attributes
 mixfix(where_above) _ where _ > _ in attributes
 mixfix(where_below) _ where _ < _ in attributes

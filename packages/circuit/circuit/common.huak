@@ -1,0 +1,152 @@
+import assertions.assert
+import color.rgb
+import math.max
+import object.{append, draw}
+import transform.{compose, scale, transformed, translate}
+import "@uwni/arrows" as tips
+import "@uwni/nodegraph".{Edge, Node, linear_anchors, text_center}
+
+// The IEC preset targets one fixed database snapshot. These page numbers
+// identify the constructions with a supported grid, not every related entry.
+export iec_edition := "IEC 60617:2020-12 DS"
+grid_pages := {"S00583": 521, "S00842": 692, "S00206": 195, "S00205": 194, "S00965": 807}
+
+export fn iec_grid_page(id:string) -> int?
+    if dict_contains(grid_pages, id) then return grid_pages[id] end
+    return none
+end
+
+// One physical length sets the scale of the whole device.
+export default_thickness := 0.25mm
+
+export struct Style
+    standard:string = "schematic"
+    stroke:color = rgb(0, 0, 0)
+    thickness:length = default_thickness
+    fill:color? = none
+end
+
+// Drawing families. An IEC symbol uses the same round ends and corners
+// on the internal artwork, the Node outline and the wires (IEC TS 63064 §7).
+export fn round_style(style:Style) -> bool
+    assert(style.standard == "schematic" or style.standard == "iec" or style.standard == "ansi", "circuit standard must be schematic, iec or ansi")
+    assert(style.thickness > 0pt, "circuit stroke width must be positive")
+    return style.standard != "ansi"
+end
+
+export fn modulus(style:Style) -> length
+    // IEC TS 63064 §§5.1, 7.2.
+    return 10*style.thickness
+end
+
+// Preserve the original schematic and ANSI layout ratios exactly.
+// One former drawing step per nominal stroke was (25.4/72)/0.25 = 127/90.
+export fn schematic_step(style:Style) -> length
+    assert(style.thickness > 0pt, "circuit stroke width must be positive")
+    return style.thickness*(127/90)
+end
+
+export fn pin_pitch(pitch:length?, style:Style) -> length
+    return pitch ?? 14*schematic_step(style)
+end
+
+// Scale the complete Typst frame, including math and custom IC lettering.
+export fn legend(art:picture, body:text, center:vec2, style:Style)
+    frame := picture()
+    text_center(frame, body, (0pt, 0pt))
+    append(art, frame, compose(scale(style.thickness/default_thickness), translate(center)))
+end
+
+fn cap(style:Style) -> string
+    if round_style(style) then return "round" end
+    return "butt"
+end
+
+fn join(style:Style) -> string
+    if round_style(style) then return "round" end
+    return "miter"
+end
+
+fn brush(style:Style, factor:float = 1) -> pen
+    return pen(style.stroke, factor*style.thickness, cap: cap(style), join: join(style))
+end
+
+// Distance is measured between centerlines. Two equal strokes occupy
+// one stroke width between them, leaving the rest as clear space.
+export fn check_spacing(distance:length, style:Style)
+    if round_style(style) then
+        assert(distance >= 3*style.thickness, "parallel lines need two stroke widths of clear space")
+    else
+        assert(distance > style.thickness, "parallel strokes overlap")
+    end
+end
+
+export fn wire(first:any, last:any; via:list = [], style:Style = Style()) -> Edge
+    return Edge(first, last, marks: [], via:, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+end
+
+// Compute the local frame once. Nodegraph applies the instance transform to
+// the outline, artwork, text and anchors together when the node is placed.
+export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none, grid_reference:string? = none) -> Node
+    // Explicitly opt a construction in only when the reference fixes its
+    // dimensions. An unsupported part must never fall back to a sketch.
+    if style.standard == "iec" then
+        assert(iec_grid_page(grid_reference ?? "") != none, "IEC proportions unavailable for this component in "+iec_edition)
+    end
+    item := Node(typ[], at, width: size.x, height: size.y, anchors:, outline:, content:, fill: style.fill, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+    if outline == none then item.shape = none end
+    return item
+end
+
+export fn trace(art:picture, curve:path, style:Style; factor:float = 1)
+    append(art, draw(curve, brush(style, factor)))
+end
+
+// The solid circuit mark has a 3:2 head, including the rays in Q020901.
+export fn triangle_tip(line:tips.Line; length:length) -> tips.Mark
+    return tips.triangle(line, length:, width: length*2/3)
+end
+
+export fn arrow(art:picture, curve:path, style:Style; length:length? = none, middle:bool = false)
+    // arrows.line expands the pen to a filled contour. Construct that
+    // contour in one reference frame so its tessellation scales too.
+    k := style.thickness/default_thickness
+    axis := transformed(curve, scale(1/k))
+    ink := brush(style, 1/k)
+    size := (length ?? 6*schematic_step(style))/k
+    if middle then
+        head := tips.straight.with(length: size, width: size)
+        append(art, tips.line(axis, ink, marks: [tips.along(head)]), scale(k))
+        return
+    end
+    tip := triangle_tip.with(length: size)
+    append(art, tips.line(axis, ink, tip:), scale(k))
+end
+
+export fn numbered(prefix:string, count:int; start:int = 0) -> list
+    assert(count >= 0, "pin count must be nonnegative")
+    names := []
+    for i in 0:count-1 do names += [prefix+str(start+i)] end
+    return names
+end
+
+fn span(count:int, pitch:length) -> length
+    assert(pitch > 0pt, "pin pitch must be positive")
+    if count == 0 then return 0pt end
+    return (count-1)*pitch
+end
+
+// The outermost pins leave at least nine steps to each end of the side.
+export fn extent(count:int, pitch:length, minimum:length, style:Style) -> length
+    size := span(count, pitch)
+    if count > 1 then check_spacing(pitch, style) end
+    return max(minimum, size+18*schematic_step(style))
+end
+
+// Vertical banks run top to bottom, horizontal ones left to right.
+export fn bank(names:list, center:vec2, pitch:length; horizontal:bool = false) -> list
+    axis := (0, -1)
+    if horizontal then axis = (1, 0) end
+    first := center-axis*span(len(names), pitch)/2
+    return linear_anchors(names, first, axis*pitch, port: true)
+end

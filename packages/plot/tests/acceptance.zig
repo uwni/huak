@@ -12,7 +12,7 @@ pub fn main(init: std.process.Init) !void {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "statistical", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions" };
+    const examples = [_][]const u8{ "basic", "axes", "statistical", "bar_labels", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);
@@ -31,7 +31,11 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, name, "four_sides")) {
             for ([_][]const u8{ "Frequency band", "Frequency (Hz)", "Gain (dB)", "Phase (degrees)" }) |label| try contains(text, label);
         }
+        if (std.mem.eql(u8, name, "bar_labels")) {
+            for ([_][]const u8{ "42", "1.2×", "+14%", "−5%", "58" }) |label| try contains(text, label);
+        }
     }
+    try verifyBarLabels(check);
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
     _ = try check.huak(&.{ "run", "tests/render_contracts.huak", "--output=linear=target/acceptance/probe-linear.pdf", "--output=logarithmic=target/acceptance/probe-logarithmic.pdf", "--output=crossing=target/acceptance/probe-crossing.pdf" }, true);
@@ -67,7 +71,31 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 7 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: 8 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+}
+
+fn verifyBarLabels(check: Check) !void {
+    const log = try check.huak(&.{
+        "run",
+        "tests/bar_labels.huak",
+        "--output=tracked=target/acceptance/bar-tracked.pdf",
+        "--output=proof_labels=target/acceptance/bar-proof.pdf",
+        "--output=proof_labels=target/acceptance/bar-proof.svg",
+    }, true);
+    try contains(log, "plot bar label checks passed");
+    const tracked = try check.process(&.{ "pdftotext", "target/acceptance/bar-tracked.pdf", "-" }, true);
+    for ([_][]const u8{ "row0", "row2" }) |label| {
+        if (std.mem.count(u8, tracked, label) != 1) return error.WrongStackedLabel;
+    }
+    if (std.mem.count(u8, tracked, "row") != 2) return error.UnexpectedBarLabel;
+    const proof = try check.process(&.{ "pdftotext", "target/acceptance/bar-proof.pdf", "-" }, true);
+    for ([_][]const u8{ "S315", "S#literal", "Slast", "Series" }) |label| {
+        if (std.mem.count(u8, proof, label) != 1) return error.WrongBarLabel;
+    }
+    for ([_][]const u8{ "missing", "omitted" }) |label| {
+        if (std.mem.find(u8, proof, label) != null) return error.UnexpectedBarLabel;
+    }
+    try contains(try check.read("target/acceptance/bar-proof.svg"), "fill=\"#ff0000\"");
 }
 
 const Check = struct {

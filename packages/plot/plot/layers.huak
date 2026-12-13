@@ -10,6 +10,7 @@ import "arrows.huak" as arrows
 import "scales.huak" as scales
 import "markers.huak" as markers
 import "labels.huak" as labels
+import "bar_labels.huak" as bar_labels
 import "heatmap.huak" as heat
 import "curves.huak" as curves
 import "panels.huak".{Panel, affine_point, raw_point, errorbar_upper}
@@ -137,6 +138,8 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
     if kind == "graph" or kind == "parametric" or kind == "sampled_graph" or kind == "sampled_parametric" then curve_painted(dst, panel, item, ink, width); return end
     if kind == "rectangles" then
         r:Rectangles := item
+        captions := r.captions
+        overlay:picture? := none
         for i in 0:len(r.x)-1 do
             a := raw_point(panel, r, r.x[i], r.y[i], i)
             b := raw_point(panel, r, r.x1[i], r.y1[i], i)
@@ -144,7 +147,18 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
             if r.filled then append(dst, fill(shape, r.fill ?? ink)) end
             outline := r.pen
             if outline != none then append(dst, draw(shape, outline)) end
+            if captions != none then
+                body:text? := captions.bodies[i]
+                if body != none then
+                    p := bar_labels.anchor(captions, a, b)
+                    if retained(panel, p) then
+                        if overlay == none then overlay = picture() end
+                        bar_labels.paint(overlay, panel, captions, body, p, a, b)
+                    end
+                end
+            end
         end
+        if overlay != none then append(dst, overlay) end
     elseif kind == "segments" then
         s:Segments := item
         stroke := series_pen(s, ink, width)

@@ -111,4 +111,5 @@ export page := drawing picture(50pt,32pt) do +draw guide with ink end
 - [选择性擦除](examples/language/erase.huak)对照展示点划线、异形笔尖、变宽圆笔和旋转笔尖。
 - Plot 提供折线图、误差棒和热图的 [SVG 图集](packages/plot/gallery/) 和[绘图脚本](packages/plot/examples/)。
 - [Nodegraph](packages/nodegraph/README.md) 用节点和箭头绘制关系图。
+- [Circuit](packages/circuit/README.md) 用具名端口连接电子元件，附[元件图集](packages/circuit/gallery/catalog.svg)和 [RC 滤波器示例](packages/circuit/examples/filter.huak)。
 - [画笔包](packages/brushes/README.md) 的随机篆刻刀支持朱文与白文，可分别调节缺口大小和密度。

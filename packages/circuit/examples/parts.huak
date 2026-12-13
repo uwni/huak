@@ -1,0 +1,37 @@
+// Same scale in every cell. Orange dots are the actual named ports.
+import color.rgb
+import math.floor
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Node, Scene, absolute, insert, junction, port, relative}
+import "../circuit.huak" as c
+
+ink := c.Style(stroke: rgb(0.055, 0.16, 0.22))
+accent := rgb(0.89, 0.30, 0.09)
+devices := [
+    ["3 turns", c.inductor(turns: 3, style: ink)],
+    ["7 turns", c.inductor(turns: 7, style: ink)],
+    ["6 and 3 turns", c.transformer(primary_turns: 6, secondary_turns: 3, style: ink)],
+    ["Named taps", c.transformer(primary_turns: 6, primary_taps: {"CT": 3}, secondary_taps: {"Sx": 1, "Sy": 3}, style: ink)],
+    ["Diode", c.diode(style: ink)],
+    ["Zener", c.zener(style: ink)],
+    ["LED", c.led(style: ink)],
+    ["Photodiode", c.photodiode(style: ink)],
+    ["Capacitor", c.capacitor(style: ink)],
+    ["Polarized", c.polarized_capacitor(style: ink)],
+    ["Cell", c.battery(style: ink)],
+    ["Battery", c.battery(style: c.Style(standard: "ansi", stroke: ink.stroke, thickness: ink.thickness))],
+]
+scene := Scene(margin: 14pt)
+for i in 0:len(devices)-1 do
+    name:string := devices[i][0]
+    node:Node := devices[i][1]
+    at := absolute(((i%4)*105pt, -floor(i/4)*90pt))
+    node.position = at
+    handle := scene.insert(node)
+    for a in node.anchors do
+        if a.port then scene.insert(junction(handle.port(a.name), radius: 1.75pt, color: accent)) end
+    end
+    caption := typ[#text(font: "Libertinus Sans", size: 10pt, fill: rgb("#244A60"), huak.name)]
+    scene.insert(Node(caption, relative(at, (0pt, -38pt)), shape: none))
+end
+default ng.finish(scene)

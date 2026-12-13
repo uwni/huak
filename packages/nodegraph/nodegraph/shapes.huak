@@ -142,7 +142,7 @@ export fn cylinder_rim(size:vec2, shape:Cylinder = Cylinder()) -> length
     return r
 end
 
-export fn compass_direction(side:string, kind:string = "node") -> vec2
+export fn compass_vector(side:string) -> vec2?
     if side == "center" then return (0, 0) end
     if side == "east" then return (1, 0) end
     if side == "west" then return (-1, 0) end
@@ -152,6 +152,12 @@ export fn compass_direction(side:string, kind:string = "node") -> vec2
     if side == "north_west" or side == "north-west" or side == "nw" then return (-1, 1) end
     if side == "south_east" or side == "south-east" or side == "se" then return (1, -1) end
     if side == "south_west" or side == "south-west" or side == "sw" then return (-1, -1) end
+    return none
+end
+
+export fn compass_direction(side:string, kind:string = "node") -> vec2
+    direction := compass_vector(side)
+    if direction != none then return direction end
     panic("unknown "+kind+" anchor: "+side)
     return (0, 0)
 end

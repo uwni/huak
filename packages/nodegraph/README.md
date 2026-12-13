@@ -40,9 +40,105 @@ canvas. Grid,
 `between` and absolute edge endpoints snap to the outline of the node they
 reach; `relative` endpoints and ports are exact anchors.
 
-Device-style nodes declare port columns, for example
-`Node(body, pos, ports: Ports(west: 4, east: 4, pitch: 20pt))`, and edges attach with
-`port(name, "west" or "east", index)`, where index 0 is the topmost port.
+### Named anchors and ports
+
+`Node` and `Enclosure` take one list of `anchors`. Each `Anchor(name, point)`
+places a point relative to the component center, with positive y upward.
+The point follows the component's affine transform. It can lie inside, on, or
+outside the outline and has no effect on layout. Choose distinct, nonempty
+names other than `center` and the built-in compass names.
+
+Set `port: true` on an anchor to expose it for wiring. For example, a
+guide and two connection points can share one list.
+
+```huak
+import "../nodegraph.huak" as ng
+import "../nodegraph.huak".{Scene, Node, Anchor, grid, relative, port}
+
+d := Scene(margin: 4pt)
+ng.drawing d do
+    box := +Node(
+        typ[Stage],
+        grid(0, 0),
+        width: 52pt,
+        height: 36pt,
+        thickness: 1pt,
+        anchors: [
+            Anchor("guide", (4pt, 10pt)),
+            Anchor("in", (-26pt, 6pt), port: true),
+            Anchor("out", (10pt, -18pt), port: true),
+        ],
+    )
+    p := box.port("out")
+    +edge from p to relative(p, (0pt, -20pt))
+end
+default d.picture
+```
+
+`port(box, "out")` and `box.port("out")` give the same exact coordinate.
+The target can be a handle, a named node or enclosure, or `named("stage")`.
+`port` checks that the anchor is a port. Query a construction point with
+`anchor_node(d, box, "guide")`. For an explicitly named node, use
+`named("stage", "guide")` or `anchor(geometry, "stage", "guide")`.
+
+`linear_anchors(["A", "B"], (-20pt, 8pt), (0pt, -16pt), port: true)`
+generates a list from a starting point and a step vector. Set the node's
+size or outline independently. The [Circuit package](../circuit/README.md)
+combines rows with individual anchors for MUX, DEMUX and ALU symbols.
+[Hairs](examples/hairs.huak) samples irregularly spaced roots on a circle.
+
+### Component transforms
+
+`Node` and `Enclosure` accept a single invertible planar `transform`,
+defaulting to the identity. Use `transform: rotate(30deg)` in place of
+the old `rotate: 30deg`. For example, this node scales about its center,
+then turns 30 degrees, then moves to its grid position.
+
+```huak
+import "../nodegraph.huak" as ng
+import "../nodegraph.huak".{Scene, Node, Anchor, grid, relative, port}
+import transform.{compose, rotate, scale}
+
+d := Scene(margin: 4pt)
+ng.drawing d do
+    chip := +Node(
+        typ[Q],
+        grid(0, 0),
+        width: 40pt,
+        height: 24pt,
+        thickness: 1pt,
+        anchors: [Anchor("out", (20pt, 0pt), port: true)],
+        transform: compose(scale(1.5, 1), rotate(30deg)),
+    )
+    p := chip.port("out")
+    +edge from p to relative(p, (36pt, 0pt))
+end
+default d.picture
+```
+
+The outline, stroke, text, `part` boxes, anchors and optional `content`
+share one placement. Supply a picture or drawing object in `content` for
+internal artwork in local coordinates. Each instance draws its own copy.
+Set `width`, `height`, `radius` or `outline` to define the local geometry.
+Use `transform` to resize the whole component. External wires and their
+labels stay in diagram coordinates. Compass names such as `east` still
+select the corresponding side in the diagram.
+
+Grid cells use the transformed spans. A translation in the matrix shifts
+the node relative to its cell. An enclosure fits around its existing
+members in its local axes and then applies any translation to the frame.
+The members retain their own placements.
+
+Use `text_center(content, body, point)` to center text in local artwork.
+The `affine` export in [components.huak](../circuit/examples/components.huak)
+shows a transistor under nonuniform scale, reflection, and shear with rotation.
+
+### Wires and crossings
+
+`Node`, `Enclosure` and `Edge` accept the same `cap` and `join` settings
+as a Huak pen. Line ends default to `"butt"`. Joins default to `"miter"`
+on outlines and `"round"` on edges.
+
 `bus_edge(first, last, rule, font_size, color, label)` returns an `Edge` for a
 circuit bus: a stroke 2.2 rules wide, a slash at the middle, a solid head and
 a label on the left.
@@ -68,6 +164,32 @@ Combining `bridge: true` with `crossing: true` clears along the arched path
 so the arch keeps its own clearance over oblique, thick, or third underlying
 strokes. `route(objects, name)`, `route_edge(scene, edge)`, and edge labels stay anchored to the unbridged
 route.
+
+Use `junction at …` for a filled dot where wires connect. Give each wire
+the same endpoint handle. In this T junction, `marked []` omits the default
+arrowheads.
+
+```huak
+import "../nodegraph.huak" as nodegraph
+import "../nodegraph.huak".{Scene, grid}
+
+d := Scene()
+nodegraph.drawing d do
+    j := +junction at grid(1, 0)
+    +edge from grid(0, 0) to j marked []
+    +edge from j to grid(2, 0) marked []
+    +edge from j to grid(1, 1) marked []
+end
+default d.picture
+```
+
+`junction(position; name, radius, color, layer)` returns a floating circular
+`Node`. It keeps the grid spacing unchanged and wires snap to its rim.
+The default dot is black with a radius of `2pt` on layer `1`, above the
+clearance cut by layer-`0` wires. For a list passed to `diagram`, give it
+a name as in `junction(grid(1, 0), name: "tap", radius: 3pt, color: rgb(0, 0.5, 1))`.
+The `junctions` export in [diagrams.huak](examples/diagrams.huak) shows a
+three-way and a four-way connection with a bridge between them.
 
 Edges can reach into typeset content. Give an element a Typst label, such as
 `#box[$a$] <a>`, and `part(node, "a")` addresses it, with a node, handle or

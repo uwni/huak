@@ -1,0 +1,34 @@
+// RC low-pass filter. Rotate the capacitor and connect both plates by name.
+import color.rgb
+import transform.rotate
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Scene, absolute, port}
+import "../circuit.huak" as c
+
+ink := c.Style(stroke: rgb(0.06, 0.20, 0.32))
+net := c.Style(stroke: rgb(0.02, 0.45, 0.46))
+wire := c.wire.with(style: net)
+cap := c.capacitor(absolute((116pt, 0pt)), style: ink)
+cap.transform = rotate(-90deg)
+
+d := Scene(margin: 8pt)
+ng.drawing d do
+    v := +c.voltage_source(absolute((0pt, 0pt)), style: ink)
+    r := +c.resistor(absolute((58pt, 46pt)), style: ink)
+    k := +cap
+    g := +c.ground(absolute((116pt, -74pt)), style: ink)
+    out := +junction(absolute((116pt, 46pt)), color: net.stroke)
+    common := +junction(absolute((116pt, -46pt)), color: net.stroke)
+    +wire(v.port("+"), r.port("A"), via: [absolute((0pt, 46pt))])
+    +wire(r.port("B"), out)
+    +wire(out, k.port("A"))
+    +wire(k.port("B"), common)
+    +wire(common, g.port("GND"))
+    +wire(v.port("-"), common, via: [absolute((0pt, -46pt))])
+    +wire(out, absolute((156pt, 46pt)))
+    +Node(typ[$V_"in"$], absolute((-32pt, 0pt)), shape: none)
+    +Node(typ[$R$], absolute((58pt, 62pt)), shape: none)
+    +Node(typ[$C$], absolute((137pt, 0pt)), shape: none)
+    +Node(typ[$V_"out"$], absolute((174pt, 46pt)), shape: none)
+end
+default d.picture

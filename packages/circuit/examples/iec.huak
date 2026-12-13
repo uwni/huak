@@ -1,0 +1,30 @@
+// Only constructions whose geometry is determined by the IEC grid.
+// The captions and spacing between symbols are separate from the artwork.
+import assertions.assert
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Node, absolute, insert, relative}
+import "../circuit.huak" as c
+
+style := c.Style(standard: "iec")
+parts := [
+    [c.inductor, "S00583"],
+    [c.transformer, "S00842"],
+    [c.voltage_source, "S00206"],
+    [c.current_source, "S00205"],
+    [c.lamp, "S00965"],
+]
+d := ng.Scene(margin: 8pt)
+edition := c.iec_edition
+pitch := 70pt
+d.insert(Node(typ[*#huak.edition*], absolute(((len(parts)-1)*pitch/2, 32pt)), shape: none))
+for i in 0:len(parts)-1 do
+    make:function := parts[i][0]
+    id:string := parts[i][1]
+    page := c.iec_grid_page(id)
+    assert(page != none)
+    caption := id+" p."+str(page ?? 0)
+    at := absolute((i*pitch, 0pt))
+    d.insert(make(at, style:))
+    d.insert(Node(typ[#text(size: 9pt)[#huak.caption]], relative(at, (0pt, -28pt)), shape: none))
+end
+default ng.finish(d)

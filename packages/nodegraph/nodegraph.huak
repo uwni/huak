@@ -5,7 +5,7 @@ import color.rgb
 import assertions.assert
 import "nodegraph/model.huak".*
 import "nodegraph/marks.huak".arrows
-import "nodegraph/shapes.huak".{Rect, Circle, Pill, Ellipse, Diamond, Parallelogram, Trapezium, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, Brace, Bracket, Paren, shape_outline, ellipse_shape, stretched_glyph}
+import "nodegraph/shapes.huak".{Rect, Circle, Pill, Ellipse, Diamond, Parallelogram, Trapezium, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, Brace, Bracket, Paren, shape_outline, ellipse_shape, stretched_glyph, text_center}
 import "nodegraph/layout.huak" as layout
 import "nodegraph/edges.huak" as edges
 import "nodegraph/render.huak" as render
@@ -103,8 +103,6 @@ fn prepared_items(items:list, node_defocus:float) -> list
             assert(n.name != "", "nodes must have a nonempty name")
             assert(not dict_contains(names, n.name), "duplicate diagram object name: " + n.name)
             names[n.name] = true
-            ports := n.ports
-            if ports != none then validate_ports(ports) end
             n.position = endpoint(n.position)
             if n.defocus == none then n.defocus = node_defocus end
             result += [n]
@@ -114,8 +112,6 @@ fn prepared_items(items:list, node_defocus:float) -> list
             assert(not dict_contains(names, enc.name), "duplicate diagram object name: " + enc.name)
             names[enc.name] = true
             assert(len(enc.members) > 0, "enclose needs at least one node")
-            ports := enc.ports
-            if ports != none then validate_ports(ports) end
             member_names := []
             for m in enc.members do member_names += [member_name(m)] end
             enc.members = member_names
@@ -172,12 +168,12 @@ export fn geometry(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0p
     return result
 end
 
-export fn anchor(objects:any, name:string, side:string = "center") -> vec2
+export fn anchor(objects:any, name:string, key:string = "center") -> vec2
     if objects.kind == "scene" then
         finish(objects)
-        return layout.anchor(objects.geometry, name, side)
+        return layout.anchor(objects.geometry, name, key)
     end
-    return layout.anchor(objects, name, side)
+    return layout.anchor(objects, name, key)
 end
 
 export fn route(objects:any, name:string) -> path
@@ -242,9 +238,9 @@ export fn insert(target:Scene, item:any) -> any
     return NodeHandle(name: "")
 end
 
-export fn anchor_node(target:Scene, node:NodeHandle, side:string = "center") -> vec2
+export fn anchor_node(target:Scene, node:NodeHandle, key:string = "center") -> vec2
     finish(target)
-    return layout.anchor(target.geometry, node.name, side)
+    return layout.anchor(target.geometry, node.name, key)
 end
 
 export fn route_edge(target:Scene, edge:EdgeHandle) -> path
@@ -277,8 +273,8 @@ end
 
 mixfix(diagram) diagram of _ in unary
 export attributes
-export GridCoordinate, AbsoluteCoordinate, NamedCoordinate, RelativeCoordinate, BetweenCoordinate, AutomaticCoordinate, PortCoordinate, PartCoordinate
-export Ports, Node, Enclosure, Edge, Mark
+export GridCoordinate, AbsoluteCoordinate, NamedCoordinate, RelativeCoordinate, BetweenCoordinate, AutomaticCoordinate, PartCoordinate
+export Anchor, Node, junction, Enclosure, Edge, Mark
 export Rect, Circle, Pill, Ellipse, Diamond, Parallelogram, Trapezium, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, Brace, Bracket, Paren
-export grid, absolute, named, relative, polar, between, automatic, shift, port, part
-export hide, called, shaped, labeled, marked, bent, routed_via, arrows, shape_outline, ellipse_shape, stretched_glyph
+export grid, absolute, named, relative, polar, between, automatic, shift, linear_anchors, port, part
+export hide, called, shaped, labeled, marked, bent, routed_via, arrows, shape_outline, ellipse_shape, stretched_glyph, text_center

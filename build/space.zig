@@ -54,12 +54,11 @@ pub fn build(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
+    occt: occt_build.Library,
 ) Backend {
     const step = b.step("space-backend", "Build and install the native OCCT projection library");
     const name = Configuration.sharedLibraryName(target, "huak_space");
     const runtime_name = Configuration.runtimeLibraryName(b, target, name);
-    const occt = occt_build.build(b, target, optimize);
-
     const shared_mod = adapterModule(b, target, optimize, occt);
     const library = b.addLibrary(.{
         .name = "huak_space",

@@ -42,8 +42,7 @@ end
 export fn node_object(item:layout.ResolvedNode) -> PaintedObject
     node:any := item.source
     result := picture()
-    center:vec2 := item.center
-    outline:path := item.outline
+    outline := item.local_outline
     ink:color := node.stroke
     width:length := node.thickness
     assert(width >= 0pt, "node thickness must be nonnegative")
@@ -58,39 +57,41 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
             fill_opt:color? := node.fill
             style_opt:typ.module? := node.shape.style
             glyph := shapes.stretched_glyph(kind, extent, side, fill_opt, style_opt)
-            glyph_center:vec2 := center
-            if side == "bottom" then glyph_center = (center.x, center.y-item.size.y/2-sep-glyph.height/2) end
-            if side == "top" then glyph_center = (center.x, center.y+item.size.y/2+sep+glyph.height/2) end
-            if side == "left" then glyph_center = (center.x-item.size.x/2-sep-glyph.width/2, center.y) end
-            if side == "right" then glyph_center = (center.x+item.size.x/2+sep+glyph.width/2, center.y) end
+            glyph_center := (0pt, 0pt)
+            if side == "bottom" then glyph_center = (0pt, -item.size.y/2-sep-glyph.height/2) end
+            if side == "top" then glyph_center = (0pt, item.size.y/2+sep+glyph.height/2) end
+            if side == "left" then glyph_center = (-item.size.x/2-sep-glyph.width/2, 0pt) end
+            if side == "right" then glyph_center = (item.size.x/2+sep+glyph.width/2, 0pt) end
             shapes.text_center(result, glyph, glyph_center)
         elseif kind != "none" then
             fill_opt:color? := node.fill
             object.append(result, fill(outline, fill_opt ?? rgb(0, 0, 0, 0)))
             extrude:list := node.extrude
             if width > 0pt then
+                brush := pen(ink, width, cap: node.cap, join: node.join)
                 for i in 0:len(extrude)-1 do
                     stroke_path := outline
                     if extrude[i] != 0pt then stroke_path = offset(outline, extrude[i], join: "round") end
-                    if len(stroke_path) > 0 then object.append(result, draw(stroke_path, pen(ink, width))) end
+                    if len(stroke_path) > 0 then object.append(result, draw(stroke_path, brush)) end
                 end
                 if kind == "cylinder" then
                     size:vec2 := item.size
                     cyl:shapes.Cylinder := node.shape
                     rim := shapes.cylinder_rim(size, cyl)
                     top := shapes.ellipse_shape((0pt, size.y/2-rim), (size.x, 2*rim))
-                    top = transformed(top, compose(rotate(node.rotate), translate(center)))
-                    object.append(result, draw(top, pen(ink, width)))
+                    object.append(result, draw(top, brush))
                     for i in 0:len(cyl.rings)-1 do
                         ring_offset:length := cyl.rings[i]
                         ring := shapes.ellipse_shape((0pt, ring_offset), (size.x, 2*rim))
-                        ring = transformed(ring, compose(rotate(node.rotate), translate(center)))
-                        object.append(result, draw(ring, pen(ink, width)))
+                        object.append(result, draw(ring, brush))
                     end
                 end
             end
         end
-        shapes.text_center(result, item.body, item.body_center, node.rotate)
+        content:object? := node.content
+        if content != none then append(result, copy(content)) end
+        shapes.text_center(result, item.body, item.body_offset)
+        object.transform(result, item.placement)
     else
         visible := copy(item)
         shown := copy(node)
@@ -209,7 +210,7 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     if kind != "none" or has_bridge then
         decoration = reshape_strand.with(kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side, recorded: reshaped)
     end
-    content:object := tips.line(curve, pen(ink, width, cap: "butt", join: "round", miter_limit: 4, dash:, dash_phase: phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
+    content:object := tips.line(curve, pen(ink, width, cap: edge.cap, join: edge.join, miter_limit: 4, dash:, dash_phase: phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
     below := []
     decorations := picture()
     body := edge.label

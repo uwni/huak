@@ -1,0 +1,90 @@
+// The local drawing, its physical connection points and its layout all use
+// the same affine placement, even for a transform with a negative determinant.
+import assertions.assert
+import geometry.point_at
+import object.{bounds, fill, outlines}
+import math.norm
+import transform.{apply, compose, inverse, matrix, scale, transformed, translate}
+import "../../nodegraph.huak" as ng
+import "../../nodegraph.huak".{Anchor, Node, Enclosure, Edge, absolute, grid, port}
+import "../../nodegraph/render.huak" as render
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.001pt, "affine placement mismatch")
+end
+
+t := matrix(-2, 0.5, 0.5, 1, 4pt, -7pt)
+at := (80pt, -10pt)
+world := compose(t, translate(at))
+pin := Anchor("Q", (20pt, 6pt), port: true)
+art := fill(path([pin.point, (12pt, 2pt), (12pt, 10pt)], true))
+component := Node(typ[A], absolute(at), name: "n", width: 40pt, height: 20pt, anchors: [pin], content: art, transform: t, outset: 2pt)
+wire := Edge(component.port("Q"), absolute((0pt, 0pt)), name: "e")
+g := ng.geometry([component, wire])
+near(ng.anchor(g, "n"), (84pt, -17pt))
+near(ng.anchor(g, "n", "Q"), (47pt, -1pt))
+near(ng.anchor(g, "e", "start"), (47pt, -1pt))
+near(point_at(g.by_name["n"].outline, 0), apply(world, (-20pt, -10pt)))
+// The snap margin is applied in the local frame before the reflection.
+local := inverse(world)
+box := bounds(transformed(g.by_name["n"].snapping, local))
+near(box[0], (-22pt, -12pt))
+near(box[1], (22pt, 12pt))
+
+// Inspect actual paths including glyphs, cylinder rings, braces, extruded
+// strokes and a shared user object. The source must stay reusable.
+for shape in [ng.Rect(), ng.Cylinder(rings: [-3pt, 4pt]), ng.Brace(dir: "bottom")] do
+    n := copy(component)
+    n.shape = shape
+    n.thickness = 1pt
+    n.extrude = [0pt, 2pt]
+    a := ng.geometry([n]).objects[0]
+    n.position = absolute((0pt, 0pt))
+    n.transform = scale(1)
+    b := ng.geometry([n]).objects[0]
+    actual := outlines(render.node_object(a).content).paths
+    original := outlines(render.node_object(b).content).paths
+    assert(len(actual) == len(original) and len(actual) > 2)
+    for i in 0:len(original)-1 do
+        expected := transformed(original[i], world)
+        near(bounds(actual[i])[0], bounds(expected)[0])
+        near(bounds(actual[i])[1], bounds(expected)[1])
+    end
+end
+assert(art.parent == false, "drawing a component must not adopt its source artwork")
+near(point_at(art.paths[0], 0), pin.point)
+
+// The two projected spans are 90pt and 40pt. The shift moves the component
+// relative to its grid cell without changing those spans.
+n := copy(component)
+n.position = grid(0, 0)
+g = ng.geometry([n])
+near((g.cells[0][0].width, g.cells[1][0].width), (90pt, 40pt))
+near(ng.anchor(g, "n"), (49pt, -27pt))
+
+// Repeating the same connection in local and world coordinates must give
+// the same defocused aim and intersection with the snapping outline.
+fn connection(m:transform) -> vec2
+    node := Node(typ[], absolute((0pt, 0pt)), name: "target", width: 60pt, height: 20pt, transform: m)
+    line := Edge(node, absolute(apply(m, (90pt, 80pt))), name: "wire")
+    return ng.anchor(ng.geometry([node, line]), "wire", "start")
+end
+near(connection(t), apply(t, connection(scale(1))))
+
+// Fit in the enclosure's own axes, then place its title and anchors once.
+member := Node(typ[], absolute(at), name: "item", width: 30pt, height: 18pt)
+title := typ[#box[Title] <word>]
+fit := matrix(-2, 0.5, 0.5, 1, 0pt, 0pt)
+outer := Enclosure([member], title, name: "frame", inset: 5pt, transform: fit, anchors: [pin])
+g = ng.geometry([outer, member])
+frame := g.by_name["frame"]
+member_box := bounds(transformed(g.by_name["item"].outline, frame.to_local))
+assert(member_box[0].x >= -frame.size.x/2+5pt-0.001pt and member_box[1].x <= frame.size.x/2-5pt+0.001pt)
+near((0pt, member_box[0].y), (0pt, -frame.size.y/2+5pt))
+near(apply(frame.to_local, frame.body_center), (0pt, member_box[1].y+5pt+title.height/2))
+near(ng.anchor(g, "frame", "Q"), apply(frame.placement, pin.point))
+outer.transform = t
+moved := ng.geometry([outer, member])
+near(ng.anchor(moved, "frame", "Q"), ng.anchor(g, "frame", "Q")+(4pt, -7pt))
+near(ng.anchor(moved, "item"), at)
+print("affine checks passed")

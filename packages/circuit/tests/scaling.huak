@@ -1,0 +1,54 @@
+// Compare the local geometry before Nodegraph applies a user's transform.
+import assertions.assert
+import geometry.point_at
+import math.norm
+import object.bounds
+import "@uwni/nodegraph".Node
+
+fn near(a:vec2, b:vec2)
+    assert(norm(a-b) < 0.00001mm, "drawing does not scale with stroke width")
+end
+
+fn check_path(a:path, b:path, k:float)
+    assert(len(a) == len(b))
+    for i in 0:2*len(a) do
+        near(point_at(a, i/2)*k, point_at(b, i/2))
+    end
+end
+
+export fn check_art(a:object, b:object, k:float)
+    first := a.paths
+    second := b.paths
+    assert(len(first) == len(second))
+    for i in 0:len(first)-1 do check_path(first[i], second[i], k) end
+    // Each individual label or stroke must also stay in proportion.
+    one := a.children
+    two := b.children
+    assert(len(one) == len(two))
+    for i in 0:len(one)-1 do
+        x := bounds(one[i])
+        y := bounds(two[i])
+        assert(len(x) == len(y))
+        for j in 0:len(x)-1 do near(x[j]*k, y[j]) end
+    end
+end
+
+export fn check_scale(a:Node, b:Node, k:float)
+    near((a.width ?? 0pt, a.height ?? 0pt)*k, (b.width ?? 0pt, b.height ?? 0pt))
+    near((a.thickness*k, 0pt), (b.thickness, 0pt))
+    assert(len(a.anchors) == len(b.anchors))
+    for i in 0:len(a.anchors)-1 do
+        x := a.anchors[i]
+        y := b.anchors[i]
+        assert(x.name == y.name and x.port == y.port)
+        near(x.point*k, y.point)
+    end
+    first := a.outline
+    second := b.outline
+    if first != none and second != none then
+        check_path(first, second, k)
+    else
+        assert(first == none and second == none)
+    end
+    check_art(a.content ?? picture(), b.content ?? picture(), k)
+end

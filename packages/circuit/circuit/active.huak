@@ -1,0 +1,112 @@
+import geometry.{circle, rectangle}
+import object.append
+import transform.translate
+import "parts.huak".{bubble, polarity}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "common.huak".{Style, arrow, check_spacing, legend, round_style, schematic_step, symbol, trace}
+
+// The base bar is a construction anchor. Only the three terminals are ports.
+fn bipolar(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    u := schematic_step(style)
+    base := Anchor("B", (-25*u, 0pt), port: true)
+    collector := Anchor("C", (15*u, 20*u), port: true)
+    emitter := Anchor("E", (15*u, -20*u), port: true)
+    bar := Anchor("bar", (-7*u, 0pt))
+    art := picture()
+    outline:path? := circle((0pt, 0pt), 25*u)
+    weight := 2.2
+    offset := (0pt, 4*u)
+    if round_style(style) then
+        base.point = (-24*u, 0pt)
+        collector.point = (24*u, 24*u)
+        emitter.point = (24*u, -24*u)
+        bar.point = (0pt, 0pt)
+        outline = none
+        weight = 1
+        offset = (0pt, 6*u)
+    end
+    trace(art, path(bar.point+(0pt, 12*u), bar.point-(0pt, 12*u)), style, factor: weight)
+    trace(art, path(base.point, bar.point), style)
+    trace(art, path(bar.point+offset, collector.point), style)
+    branch := path(bar.point-offset, emitter.point)
+    if p_type then branch = geometry.reverse(branch) end
+    arrow(art, branch, style, length: 8*u, middle: round_style(style))
+    return symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, outline:, content: art)
+end
+
+export npn := bipolar.with(false)
+export pnp := bipolar.with(true)
+
+// S00673 / S00674, enhancement mode with no external substrate terminal.
+fn enhancement(p_type:bool, at:any, style:Style) -> Node
+    u := schematic_step(style)
+    check_spacing(5*u, style)
+    y := 12*u
+    if p_type then y = -y end
+    pins := [
+        Anchor("G", (-24*u, -y), port: true),
+        Anchor("D", (24*u, y), port: true),
+        Anchor("S", (24*u, -y), port: true),
+    ]
+    art := picture()
+    trace(art, path([pins[0].point, (-5*u, -y), (-5*u, y)]), style)
+    for level in [-12*u, 0pt, 12*u] do
+        trace(art, path((0pt, level-3*u), (0pt, level+3*u)), style)
+    end
+    for pin in [pins[1], pins[2]] do
+        trace(art, path((0pt, pin.point.y), pin.point), style)
+    end
+    branch := path((14*u, 0pt), (0pt, 0pt))
+    if p_type then branch = geometry.reverse(branch) end
+    arrow(art, branch, style, length: 9*u, middle: true)
+    return symbol(at, (48*u, 30*u), pins, style, content: art)
+end
+
+fn mos(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    u := schematic_step(style)
+    if round_style(style) then return enhancement(p_type, at, style) end
+    check_spacing(4*u, style)
+    gate := Anchor("G", (-22*u, 0pt), port: true)
+    y := 22*u
+    if p_type then y = -y end
+    drain := Anchor("D", (10*u, y), port: true)
+    source := Anchor("S", (10*u, -y), port: true)
+    art := picture()
+    x := -6*u
+    if p_type then
+        x = bubble(art, (x, 0pt), style, side: -1).x
+    end
+    trace(art, path(gate.point, (x, 0pt)), style)
+    trace(art, path((-6*u, 10*u), (-6*u, -10*u)), style)
+    trace(art, path([drain.point, (10*u, y/2), (-2*u, y/2), (-2*u, -y/2), (10*u, -y/2), source.point]), style)
+    return symbol(at, (44*u, 44*u), [gate, drain, source], style, content: art)
+end
+
+export nmos := mos.with(false)
+export pmos := mos.with(true)
+
+export fn op_amp(at:any = grid(0, 0); power:bool = false, style:Style = Style()) -> Node
+    u := schematic_step(style)
+    plus := Anchor("+", (-24*u, 10*u), port: true)
+    minus := Anchor("-", (-24*u, -10*u), port: true)
+    output := Anchor("out", (24*u, 0pt), port: true)
+    outline := path([(-24*u, 24*u), output.point, (-24*u, -24*u)], true)
+    art := picture()
+    supply := 12*u
+    if round_style(style) then
+        supply = 24*u
+        outline = rectangle((-24*u, -24*u), 48*u, 48*u)
+        plus.point = (-24*u, -14*u)
+        minus.point = (-24*u, 0pt)
+        output.point = (24*u, -14*u)
+        trace(art, path([(-12*u, 19*u), (-4*u, 14*u), (-12*u, 9*u)], true), style)
+        legend(art, typ[∞], (6*u, 14*u), style)
+    end
+    pins := [plus, minus, output]
+    if power then
+        pins += [Anchor("V+", (0pt, supply), port: true), Anchor("V-", (0pt, -supply), port: true)]
+    end
+    append(art, polarity(6*u, style:), translate(plus.point+(8*u, 0pt)))
+    append(art, polarity(6*u, positive: false, style:), translate(minus.point+(8*u, 0pt)))
+    return symbol(at, (48*u, 48*u), pins, style, outline:, content: art)
+end

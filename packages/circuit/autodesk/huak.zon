@@ -1,0 +1,8 @@
+.{
+    .name = "autodesk",
+    .dependencies = .{
+        .{ .name = "@uwni/circuit", .path = ".." },
+        .{ .name = "@uwni/nodegraph", .path = "../../nodegraph" },
+        .{ .name = "@uwni/arrows", .path = "../../arrows" },
+    },
+}

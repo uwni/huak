@@ -11,6 +11,49 @@ const compile = harness.compile;
 const execute = harness.execute;
 const compileModulesOptimized = harness.compileModulesOptimized;
 
+test "importing a .typ file creates one typ.module per run, shared by aliases and re-exports" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const files = [_]ModuleSource{
+        .{ .name = "/native/lib/theme.typ", .source =
+        \\#let size = 30pt
+        \\#let style(body) = text(size: size, body)
+        },
+        .{ .name = "/native/lib/styles.huak", .source = "import \"theme.typ\"\nexport theme" },
+        .{ .name = "/native/unused.typ", .source = "#panic(\"unreached import\")" },
+    };
+    const source =
+        \\if false then
+        \\    import "unused.typ"
+        \\end
+        \\import "lib/styles.huak".theme
+        \\import "lib/./theme.typ" as large
+        \\selected: typ.module := theme
+        \\plain := typ[Hello]
+        \\shown := block
+        \\    typ.show large.style
+        \\    return typ[Hello]
+        \\end
+        \\direct := typ[#assert(huak.selected.size == 30pt);#huak.theme.style[Hello]]
+        \\ratio := shown.width / plain.width
+        \\same := shown.width == direct.width
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compileModulesOptimized(&library, source, &files, optimize);
+        defer program.deinit();
+        const module = try harness.linkedModule(&program, files[0].name);
+        try t.expectEqualStrings(files[0].source, module.source_text);
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try execute(&machine);
+        try t.expectEqual(1, runtime.typst_modules.items.len);
+        try t.expect(machine.getGlobal("ratio").?.number > 2);
+        try t.expect(machine.getGlobal("same").?.boolean);
+    }
+}
+
 test "huak data typ.module and typ.show each need a library with the matching capability" {
     const cases = [_]struct { capability: u64, source: []const u8, message: []const u8 }{
         .{ .capability = typst.c.TYPST_CAP_BINDING_MODULES, .source = "x:=1\nread:=typ[#huak.x]", .message = "module bindings" },

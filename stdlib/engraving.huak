@@ -1,5 +1,5 @@
 import drawing.drawing
-import math.{sin, cos, sqrt, max, norm}
+import math.{sin, cos, sqrt, max, norm, dot, ceil}
 import geometry.{circle, sample_path}
 import object.bounds
 import pen.profile_outline
@@ -8,7 +8,7 @@ import object.{clip, draw, fill}
 // geometry mechanisms; density, lighting and mark placement are policies here.
 import assertions.assert
 
-fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color) -> object
+fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color; origin:vec2? = none) -> object
     assert(spacing > 0pt, "hatch spacing must be positive")
     assert(width >= 0pt, "hatch width must be nonnegative")
     if width == 0pt then return picture() end
@@ -18,14 +18,20 @@ fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color) -> o
     radius := norm(box[1] - box[0]) / 2
     direction := (cos(angle), sin(angle))
     normal := (-direction.y, direction.x)
+    // Align the family with a line through origin, independently of the
+    // clipping boundary. Without an origin the first line hugs the box.
+    first := -radius
+    if origin != none then
+        phase := dot(origin-center, normal)
+        first = phase+ceil((first-phase)/spacing)*spacing
+    end
     result := picture()
     clip(result, region)
     drawing result do
-        for distance in -radius:spacing:radius do
+        for distance in first:spacing:radius do
             midpoint := center + normal * distance
             +draw(path(midpoint - direction * radius, midpoint + direction * radius), pen(ink, width))
         end
-
     end
 
     return result

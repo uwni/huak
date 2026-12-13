@@ -1,0 +1,64 @@
+import assertions.assert
+import geometry.point_at
+import math.norm
+import object.bounds
+import transform.{apply, matrix}
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{absolute, port}
+import "../circuit.huak" as c
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.001pt, "component geometry mismatch")
+end
+
+origin := absolute((0pt, 0pt))
+for example in [[2, 44pt], [3, 46pt], [4, 60pt], [8, 116pt], [16, 228pt]] do
+    count:int := example[0]
+    height:length := example[1]
+    m := c.mux(count, origin)
+    m.name = "m"
+    assert(len(m.anchors) == count+2)
+    g := ng.geometry([m])
+    frame := g.by_name["m"]
+    near(frame.size, (52pt, height))
+    near(bounds(frame.outline)[1], frame.size/2)
+    for i in 0:count-1 do
+        near(ng.anchor(g, "m", "D"+str(i)), (-26pt, (count-1-2*i)*7pt))
+    end
+    near(ng.anchor(g, "m", "S"), point_at(frame.outline, 0.5))
+    near(ng.anchor(g, "m", "S"), (0pt, -height/2))
+    near(ng.anchor(g, "m", "Y"), (26pt, 0pt))
+    other := c.mux(count, origin, style: c.Style(standard: "ansi"))
+    side := ng.geometry([ng.called(other, "us")])
+    near(ng.anchor(side, "us", "S"), (0pt, -height/2+6.5pt))
+    near(ng.anchor(side, "us", "S"), point_at(side.by_name["us"].outline, 2.5))
+end
+
+// The default placement uses the node's actual footprint in the grid.
+g := ng.geometry([ng.called(c.mux(8), "mux")])
+near((g.cells[0][0].width, g.cells[1][0].width), (52pt, 116pt))
+assert(c.numbered("X", 0) == [])
+assert(c.numbered("X", 3, start: 1) == ["X1", "X2", "X3"])
+part := c.ic(typ[IO], origin, left: ["B", "A"], right: c.numbered("Y", 5), top: c.numbered("T", 4), bottom: ["EN"], pitch: 12pt)
+part.name = "ic"
+g = ng.geometry([part])
+near(g.by_name["ic"].size, (54pt, 66pt))
+near(ng.anchor(g, "ic", "B"), (-27pt, 6pt))
+near(ng.anchor(g, "ic", "Y4"), (27pt, -24pt))
+near(ng.anchor(g, "ic", "T0"), (-18pt, 33pt))
+near(ng.anchor(g, "ic", "EN"), (0pt, -33pt))
+
+// A routed wire ends at the transformed port, including a reflected device.
+t := matrix(-1, 0.5, 0, 1.5, 5pt, -3pt)
+device := c.demux(5, origin, pitch: 11pt)
+device.transform = t
+d := ng.Scene()
+ng.drawing d do
+    m := +device
+    a := +c.alu(absolute((-120pt, 0pt)))
+    +c.wire(m.port("Y4"), a.port("F"))
+end
+curve := d.geometry.objects[2].curve
+near(point_at(curve, 0), apply(t, (26pt, -22pt)))
+near(point_at(curve, len(curve)), (-93pt, 0pt))
+print("blocks checks passed")

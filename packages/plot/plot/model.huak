@@ -76,8 +76,30 @@ export struct Scatter(x:list, y:list)
     kind:string = "scatter"
 end
 
+export struct BarLabels
+    values:list? = none
+    texts:list? = none
+    formatter:function? = none
+    position:string = "auto"
+    gap:length = 3pt
+    rotation:angle = 0deg
+    font_size:length? = none
+    color:color? = none
+    style:typ.module? = none
+end
+
+// The original input row and the endpoints of this segment after stacking.
+export struct BarDatum
+    index:int
+    category:any
+    value:float
+    base:float
+    tip:float
+end
+
 export struct Bar(x:list, y:list)
     label:text? = none
+    labels:BarLabels? = none
     color:color? = none
     filled:bool = true
     fill:color? = none
@@ -256,7 +278,15 @@ export struct Parametric(c:function, interval:list)
 end
 
 // Internal prepared render primitives emitted by statistics, heatmap and curves.
+export struct BarCaptions
+    spec:BarLabels
+    horizontal:bool
+    data:list = []
+    bodies:list = []
+end
+
 export struct Rectangles
+    captions:BarCaptions? = none
     x:list
     y:list
     x1:list
@@ -482,10 +512,29 @@ export fn interval_bounds(kind:string, interval:list) -> list
     return [low, high]
 end
 
+fn validate_bar_labels(spec:BarLabels, count:int)
+    values := spec.values
+    texts := spec.texts
+    supplied := values != none or texts != none
+    assert(not (values != none and texts != none) and not (supplied and spec.formatter != none), "bar labels accept only one of values, texts or formatter")
+    if texts != none then
+        assert(len(texts) == count, "bar label texts must match the data length")
+        assert(spec.font_size == none and spec.color == none and spec.style == none, "bar label texts already have their own style")
+    elseif values != none then
+        assert(len(values) == count, "bar label values must match the data length")
+    end
+    p := spec.position
+    assert(p == "auto" or p == "outside" or p == "inside" or p == "center", "unknown bar label position: "+p)
+    assert(spec.gap >= 0pt, "bar label gap must be nonnegative")
+    size := spec.font_size
+    assert(size == none or size > 0pt, "bar label font size must be positive")
+end
+
 export fn validate_layer(item:any)
     kind:string := item.kind
     if kind == "lines" or kind == "scatter" or kind == "bar" then
         assert(len(item.x) == len(item.y), "x and y lengths differ")
+        if kind == "bar" and item.labels != none then validate_bar_labels(item.labels, len(item.y)) end
     elseif kind == "errorbars" then
         assert(len(item.x) == len(item.y) and len(item.x) == len(item.errors), "errorbar data lengths differ")
     elseif kind == "band" then
@@ -579,6 +628,12 @@ export fn dashed(item:any, pattern:list) -> any
     assert(kind == "lines" or kind == "errorbars" or kind == "hline" or kind == "vline" or kind == "arrow" or kind == "graph" or kind == "parametric", kind + " takes no dash pattern")
     result := copy(item)
     result.dash = pattern
+    return result
+end
+
+export fn with_labels(item:Bar, labels:BarLabels) -> Bar
+    result := copy(item)
+    result.labels = labels
     return result
 end
 

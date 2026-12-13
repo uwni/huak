@@ -124,6 +124,14 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                 return transformResult(self, first.plane.xy.then(second.plane.xy), first.plane.z_scale * second.plane.z_scale);
             return spatialTransform(self, first.matrix3().then(second.matrix3()));
         },
+        .inverse => {
+            const t = switch (try self.affineValue(arg.transform)) {
+                .plane => |p| p,
+                .spatial => return error.ExpectedPlanarTransform,
+            };
+            if (t.z_scale == 0) return error.SingularTransform;
+            return transformResult(self, try t.xy.inverse(), 1 / t.z_scale);
+        },
         .apply => {
             if (arg.point == .vec3) {
                 const p = arg.point.vec3;

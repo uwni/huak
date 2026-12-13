@@ -1,0 +1,92 @@
+// One body per retained source row. The panel may later project the same
+// rectangles into several tiles, but formatting is independent of projection.
+import "model.huak".{Axis, Figure, BarCaptions, BarDatum, BarLabels}
+import "panels.huak".Panel
+import "labels.huak" as labels
+
+fn theme_for(spec:BarLabels, fig:Figure, size:length) -> typ.module
+    ink := spec.color ?? fig.ink
+    theme := spec.style
+    if theme == none then return typ.module[#let style(body) = text(fill: huak.ink, body)] end
+    // A user style may override the figure ink. An explicit label color
+    // belongs to the text itself, inside that style.
+    explicit := spec.color != none
+    return typ.module[
+        #let style(body) = {
+            set text(size: huak.size, fill: huak.ink)
+            huak.theme.style(if huak.explicit { text(fill: huak.ink, body) } else { body })
+        }
+    ]
+end
+
+fn caption(spec:BarLabels, d:BarDatum, size:length, theme:typ.module) -> text?
+    values := spec.values
+    if values != none then
+        value:any := values[d.index]
+        if value == none then return none end
+        typ.show theme.style
+        return typ[#{
+            assert(type(huak.value) in (int, float, str), message: "bar label values require numbers or strings")
+            text(size: huak.size)[#huak.value]
+        }]
+    end
+    fmt := spec.formatter
+    if fmt != none then
+        literal:string? := fmt(d)
+        if literal == none then return none end
+        return labels.literal(literal, size, theme)
+    end
+    return labels.number(d.value, size, "auto", theme)
+end
+
+export fn prepare(batch:BarCaptions, fig:Figure, ax:Axis)
+    spec := batch.spec
+    texts := spec.texts
+    if texts != none then
+        for d in batch.data do
+            body:text? := texts[d.index]
+            batch.bodies += [body]
+        end
+        return
+    end
+    size := spec.font_size ?? ax.font_size ?? fig.font_size
+    theme := theme_for(spec, fig, size)
+    for d in batch.data do batch.bodies += [caption(spec, d, size, theme)] end
+end
+
+// a and b are opposite projected corners, ordered from base to tip.
+export fn anchor(batch:BarCaptions, a:vec2, b:vec2) -> vec2
+    center := (a+b)/2
+    if batch.spec.position == "center" then return center end
+    if batch.horizontal then return (b.x, center.y) end
+    return (center.x, b.y)
+end
+
+export fn paint(dst:picture, panel:Panel, batch:BarCaptions, body:text, p:vec2, a:vec2, b:vec2)
+    spec := batch.spec
+    if spec.position == "center" then
+        labels.place(dst, body, p, (0.5, 0.5), spec.rotation)
+        return
+    end
+    delta := b.y-a.y
+    reversed := panel.y.reversed
+    if batch.horizontal then delta = b.x-a.x; reversed = panel.x.reversed end
+    sign := 1
+    if delta < 0pt or (delta == 0pt and reversed) then sign = -1 end
+    if spec.position == "auto" then
+        size := labels.extent(body, spec.rotation)
+        needed := size.y+spec.gap
+        available := p.y-panel.origin.y
+        span := panel.size.y
+        if batch.horizontal then
+            needed = size.x+spec.gap
+            available = p.x-panel.origin.x
+            span = panel.size.x
+        end
+        if sign > 0 then available = span-available end
+        if available >= 0pt and available < needed and needed <= math.abs(delta) then sign = -sign end
+    elseif spec.position == "inside" then sign = -sign end
+    direction:vec2 := (0, sign)
+    if batch.horizontal then direction = (sign, 0) end
+    labels.place(dst, body, p+direction*spec.gap, ((1, 1)-direction)/2, spec.rotation)
+end

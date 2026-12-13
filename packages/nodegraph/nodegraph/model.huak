@@ -1,6 +1,7 @@
 // Deferred diagram entities; no drawing or typography is performed here.
 import math.{cos, floor, sin}
 import color.rgb
+import transform.scale
 import assertions.assert
 import "shapes.huak" as shapes
 
@@ -18,6 +19,7 @@ end
 export struct NamedCoordinate
     name:string
     anchor:string = "center"
+    require_port:bool = false
     kind:string = "named"
 end
 
@@ -38,11 +40,10 @@ export struct AutomaticCoordinate
     kind:string = "auto"
 end
 
-export struct PortCoordinate
-    name:string
-    side:string
-    index:int
-    kind:string = "port"
+// A port is a named anchor exposed for wiring. Its location is local to
+// the component, with the same origin and axes as its outline.
+export struct Anchor(name:string, point:vec2)
+    port:bool = false
 end
 
 // An element of a node's body that carries a Typst label, such as
@@ -53,22 +54,13 @@ export struct PartCoordinate
     kind:string = "part"
 end
 
-// A port column gives the number of evenly pitched pins on a west or east side.
-export struct Ports
-    pitch:length
-    west:int? = none
-    east:int? = none
-    padding:length? = none
-end
-
-export fn validate_ports(ports:Ports)
-    west := ports.west
-    east := ports.east
-    assert(west != none or east != none, "node ports need a west or east column")
-    if west != none then assert(west > 0, "node port counts must be positive") end
-    if east != none then assert(east > 0, "node port counts must be positive") end
-    assert(ports.pitch > 0pt, "node port pitch must be positive")
-    assert((ports.padding ?? 0pt) >= 0pt, "node port padding must be nonnegative")
+// Generate ordinary anchors along any vector, including diagonals.
+export fn linear_anchors(names:list, first:vec2, step:vec2; port:bool = false) -> list
+    points := []
+    for i in 0:len(names)-1 do
+        points += [Anchor(names[i], first+step*i, port:)]
+    end
+    return points
 end
 
 export struct Node(body:text, position:any)
@@ -82,9 +74,12 @@ export struct Node(body:text, position:any)
     fill:color? = none
     stroke:color = rgb(0, 0, 0)
     thickness:length = 0pt
+    cap:string = "butt"
+    join:string = "miter"
     corner_radius:length = 0pt
     extrude:list = [0pt]
-    rotate:angle = 0deg
+    transform:transform = scale(1)
+    content:object? = none
     layer:float = 0
     hidden:bool = false
     floating:bool = false
@@ -92,8 +87,14 @@ export struct Node(body:text, position:any)
     snap_priority:float = 0
     outline:path? = none
     defocus:float? = none
-    ports:Ports? = none
+    anchors:list = []
     kind:string = "node"
+end
+
+// A shared wire endpoint. Keep the grid pitch unchanged and draw the dot
+// above ordinary wires, including those that cut crossing clearance.
+export fn junction(position:any; name:string = "", radius:length = 2pt, color:color = rgb(0, 0, 0), layer:float = 1) -> Node
+    return Node(typ[], position, name:, shape: shapes.Circle(), radius:, fill: color, floating: true, layer:)
 end
 
 export struct Enclosure(members:list, body:text)
@@ -107,9 +108,12 @@ export struct Enclosure(members:list, body:text)
     fill:color? = none
     stroke:color = rgb(0, 0, 0)
     thickness:length = 0pt
+    cap:string = "butt"
+    join:string = "miter"
     corner_radius:length = 0pt
     extrude:list = [0pt]
-    rotate:angle = 0deg
+    transform:transform = scale(1)
+    content:object? = none
     layer:float = 0
     hidden:bool = false
     floating:bool = false
@@ -117,7 +121,7 @@ export struct Enclosure(members:list, body:text)
     snap_priority:float = 0
     outline:path? = none
     defocus:float? = none
-    ports:Ports? = none
+    anchors:list = []
     kind:string = "enclose"
 end
 
@@ -136,6 +140,8 @@ export struct Edge(first:any, last:any)
     snap:bool = true
     stroke:color = rgb(0, 0, 0)
     thickness:length = 0.6pt
+    cap:string = "butt"
+    join:string = "round"
     dash:list = []
     phase:length = 0pt
     extrude:list = [0pt]
@@ -216,10 +222,10 @@ export fn part(target:any, label:string) -> PartCoordinate
     return PartCoordinate(name: name, label: label)
 end
 
-export fn port(name:string, side:string, index:int) -> PortCoordinate
-    assert(side == "west" or side == "east", "port side must be west or east")
-    assert(index >= 0, "port index must be nonnegative")
-    return PortCoordinate(name: name, side: side, index: index)
+export fn port(target:any, label:string) -> NamedCoordinate
+    name := named_target(target, "port needs a node, handle, or named(name)", "port target must have a nonempty name")
+    assert(label != "", "port name must not be empty")
+    return NamedCoordinate(name:, anchor: label, require_port: true)
 end
 
 export fn grid(x:float, y:float) -> GridCoordinate
@@ -322,6 +328,7 @@ end
 export attributes
 
 mixfix(Node) node _ at _ in unary
+mixfix(junction) junction at _ in unary
 mixfix(Edge) edge from _ to _ in unary
 mixfix(Enclosure) enclose _ containing _ in unary
 mixfix(called) _ called _ in attributes

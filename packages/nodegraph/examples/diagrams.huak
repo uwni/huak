@@ -91,3 +91,18 @@ crossings := [
     Edge(absolute((0pt, 40pt)), absolute((160pt, 40pt)), head: "head", label: typ[Native text], label_side: "center", layer: 1),
 ]
 export transparent_crossings := diagram(crossings)
+
+// The horizontal wire branches at the two dots and jumps the middle wire.
+tee := junction at grid(1, 1) called "tee"
+hub := junction at grid(3, 1) called "hub"
+export junctions := diagram([
+    tee,
+    hub,
+    Edge(grid(2, 0), grid(2, 2), marks: [], stroke: rgb(0.15, 0.45, 0.8)),
+    edge from grid(0, 1) to tee marked [],
+    Edge(tee, hub, marks: [], bridge: true),
+    edge from hub to grid(4, 1) marked [],
+    edge from tee to grid(1, 2) marked [],
+    edge from grid(3, 0) to hub marked [],
+    edge from hub to grid(3, 2) marked [],
+], margin: 4pt)

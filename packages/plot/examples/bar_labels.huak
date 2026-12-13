@@ -1,0 +1,62 @@
+import "../plot.huak".*
+import color.rgb
+
+ink := rgb(0.10, 0.17, 0.23)
+blue := rgb(0.12, 0.32, 0.56)
+teal := rgb(0.02, 0.46, 0.44)
+rust := rgb(0.73, 0.31, 0.16)
+white := rgb(1, 1, 1)
+bold := typ.module[#let style(body) = strong(body)]
+
+// The input values here are whole percentage points.
+fn change(d:BarDatum) -> string?
+    if d.value == 0 then return none end
+    if d.value > 0 then return "+"+str(int(d.value))+"%" end
+    return "−"+str(int(-d.value))+"%"
+end
+
+fig := Figure(540pt, 360pt, margin: 12pt, gap: 24pt, ink:)
+a := axis(fig, (0, 0))
+b := axis(fig, (0, 1))
+c := axis(fig, (1, 0))
+d := axis(fig, (1, 1))
+for ax in [a, b, c, d] do
+    ax.grid = false
+    ax.title_align = "left"
+    ax.spines = ["bottom", "left"]
+end
+
+xs := ["A", "B", "C"]
+ys := [24, 42, 34]
+plotting a do
+    title typ[*Original values*]
+    ylim [0, 50]
+    +Bar(xs, ys, fill: blue, labels: BarLabels())
+end
+plotting b do
+    title typ[*Multiples of 20*]
+    ylim [0, 50]
+    multiples := BarLabels(
+        values: ["1.2×", "2.1×", "1.7×"],
+        position: "center",
+        font_size: 11pt,
+        color: white,
+        style: bold,
+    )
+    +Bar(xs, ys, fill: teal, labels: multiples)
+end
+plotting c do
+    title typ[*Change by group*]
+    ylim [-10, 20]
+    changes := BarLabels(formatter: change, position: "outside", style: bold)
+    +bar categories xs values [9, -4, 12] grouped "g" filled blue with labels changes
+    +bar categories xs values [14, 6, -5] grouped "g" filled rust with labels changes
+end
+plotting d do
+    title typ[*Values per segment*]
+    xlim [0, 100]
+    labels := BarLabels(color: white, style: bold)
+    +Bar(xs, [32, 48, 57], orientation: "horizontal", stack: "s", fill: blue, labels:)
+    +Bar(xs, [58, 29, 38], orientation: "horizontal", stack: "s", fill: teal, labels:)
+end
+default render fig

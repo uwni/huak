@@ -1,0 +1,32 @@
+// Each hair begins on the same curve that draws the disk. Sample at
+// irregular intervals and let the lengths and bends vary independently.
+import color.rgb
+import geometry.{circle, point_at}
+import math.{sin, unit}
+import "../nodegraph.huak" as ng
+import "../nodegraph.huak".{Anchor, Node, Scene, Edge, absolute, relative, port}
+
+radius := 32pt
+rim := circle((0pt, 0pt), radius)
+count := 84
+roots := []
+for i in 0:count-1 do
+    t := (i+0.5+0.25*sin(i*103deg))/count
+    root := point_at(rim, t*len(rim))
+    roots += [Anchor("hair"+str(i), root, port: true)]
+end
+
+ink := rgb(0.08, 0.28, 0.39)
+d := Scene(margin: 4pt)
+ng.drawing d do
+    disk := +Node(typ[], absolute((0pt, 0pt)), radius:, outline: rim, anchors: roots, stroke: ink, thickness: 1pt, fill: rgb(0.88, 0.96, 0.95))
+    for i in 0:len(roots)-1 do
+        a:Anchor := roots[i]
+        root := disk.port(a.name)
+        reach := 11pt+3pt*sin(i*51deg)+2pt*sin(i*17deg)
+        tip := relative(root, unit(a.point)*reach)
+        +Edge(root, tip, bend: 14deg+16deg*sin(i*19deg), marks: [], stroke: ink, thickness: 0.65pt)
+    end
+end
+export hairs := d.picture
+default hairs

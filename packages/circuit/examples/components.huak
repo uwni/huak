@@ -1,0 +1,81 @@
+// Named anchors on a transistor, a multiplexer, a demultiplexer and an ALU.
+// Run with --output=components.svg from the package directory.
+import color.rgb
+import transform.{apply, compose, matrix, rotate, scale}
+import math.unit
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{NamedCoordinate, Node, Scene, absolute, insert, port, relative}
+import "../circuit.huak" as c
+
+chip_style := c.Style(stroke: rgb(0.10, 0.22, 0.34), fill: rgb(0.93, 0.96, 1))
+wire_style := c.Style(stroke: rgb(0.03, 0.45, 0.48))
+
+fn lead(d:Scene, pin:NamedCoordinate, label:text, direction:vec2)
+    d.insert(c.wire(pin, relative(pin, 14pt*direction), style: wire_style))
+    d.insert(Node(label, relative(pin, 23pt*direction), shape: none, floating: true))
+end
+
+fn transistor(d:Scene, at:any; transform:transform = scale(1))
+    device := c.npn(at, style: chip_style)
+    device.transform = transform
+    q := d.insert(device)
+    lead(d, q.port("B"), typ[$B$], unit(apply(transform, (-1, 0))))
+    lead(d, q.port("C"), typ[$C$], unit(apply(transform, (0, 1))))
+    lead(d, q.port("E"), typ[$E$], unit(apply(transform, (0, -1))))
+end
+
+fn selector(d:Scene, at:any, n:int; demux:bool = false)
+    if demux then
+        chip := d.insert(c.demux(n, at, style: chip_style))
+        for i in 0:n-1 do
+            lead(d, chip.port("Y"+str(i)), typ[$Y_(#huak.i)$], (1, 0))
+        end
+        lead(d, chip.port("D"), typ[$D$], (-1, 0))
+        lead(d, chip.port("S"), typ[$S$], (0, -1))
+    else
+        chip := d.insert(c.mux(n, at, style: chip_style))
+        for i in 0:n-1 do
+            lead(d, chip.port("D"+str(i)), typ[$D_(#huak.i)$], (-1, 0))
+        end
+        lead(d, chip.port("Y"), typ[$Y$], (1, 0))
+        lead(d, chip.port("S"), typ[$S$], (0, -1))
+    end
+end
+
+fn alu(d:Scene, at:any)
+    chip := d.insert(c.alu(at, style: chip_style))
+    lead(d, chip.port("A"), typ[$A$], (-1, 0))
+    lead(d, chip.port("B"), typ[$B$], (-1, 0))
+    lead(d, chip.port("F"), typ[$F$], (1, 0))
+    lead(d, chip.port("op"), typ[$"op"$], (0, 1))
+    lead(d, chip.port("Cin"), typ[$C_"in"$], (0, -1))
+    lead(d, chip.port("Cout"), typ[$C_"out"$], (0, -1))
+end
+
+d := Scene(margin: 8pt)
+transistor(d, absolute((0pt, 0pt)))
+selector(d, absolute((102pt, 0pt)), 4)
+selector(d, absolute((230pt, 0pt)), 4, demux: true)
+alu(d, absolute((358pt, 0pt)))
+export components := ng.finish(d)
+default components
+
+sizes := Scene(margin: 8pt)
+for i in 0:2 do
+    n:int := [2, 4, 8][i]
+    selector(sizes, absolute((i*130pt, 0pt)), n)
+end
+export multiplexers := ng.finish(sizes)
+
+// The symbol and its three terminals share one local transform. The labels
+// on the external leads stay upright, even when the component is mirrored.
+variants := Scene(margin: 8pt)
+maps := [scale(1), scale(1.45, 0.8), scale(-1, 1), compose(matrix(1, 0, 0.5, 1, 0pt, 0pt), rotate(24deg))]
+captions := [typ[Original], typ[Scale], typ[Reflect], typ[Shear and rotate]]
+for i in 0:len(maps)-1 do
+    t:transform := maps[i]
+    position := absolute((i*123pt, 0pt))
+    transistor(variants, position, transform: t)
+    variants.insert(Node(captions[i], relative(position, (0pt, -66pt)), shape: none))
+end
+export affine := ng.finish(variants)

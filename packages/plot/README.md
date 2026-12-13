@@ -35,6 +35,26 @@ default render fig
 
 完整参数和数据语义见 [API 文档](docs/plot.md)；示例及真实 SVG/PDF 见 [图集](docs/gallery.md)。实际运行记录及限制见 [验证记录](docs/verification.md)。
 
+## 柱上标签
+
+在 `plotting` 块里写 `+Bar(xs, ys, labels: BarLabels())` 即可显示每根柱的数值。`label` 为图例文字，`labels` 控制柱上标签。下面的柱高为 24、42、34，柱内显示各自相对于 20 的倍数。
+
+```huak
+captions := BarLabels(
+    position: "center",
+    values: ["1.2×", "2.1×", "1.7×"],
+    font_size: 11pt,
+    color: color.rgb(1, 1, 1),
+)
+plotting ax do
+    +bar categories ["A", "B", "C"] values [24, 42, 34] with labels captions
+end
+```
+
+位置可选 `"outside"`（末端外侧）、`"inside"`（末端内侧）、`"center"`（中央）或默认的 `"auto"`。也可用 `formatter` 按行生成字符串，或用 `texts` 传入排好版的公式。见[柱状图示例](examples/bar_labels.huak)和[效果图](gallery/bar_labels.svg)。
+
+## 断轴
+
 在 `plotting` 块中，`breaks "left" over [[8,88]] gap 13pt` 省略左轴上的开区间 (8, 88)。轴线与网格直接分段绘制，8 和 88 两个端点之间恰好相隔 13pt。更多写法见 [断轴示例](examples/broken_axes.huak) 和 [四边轴示例](examples/four_sides.huak)。
 
 ## 运行与验收

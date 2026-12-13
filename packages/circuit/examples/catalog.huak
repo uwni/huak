@@ -1,0 +1,69 @@
+// Orange dots mark the actual public ports. They belong to the catalog only.
+import color.rgb
+import math.floor
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Node, Scene, absolute, insert, junction, port, relative}
+import "../circuit.huak" as c
+
+terminal := rgb(0.89, 0.34, 0.12)
+parts := [
+    ["Resistor", c.resistor],
+    ["Potentiometer", c.potentiometer],
+    ["Capacitor", c.capacitor],
+    ["Polarized capacitor", c.polarized_capacitor],
+    ["Inductor", c.inductor],
+    ["Transformer", c.transformer],
+    ["Voltage source", c.voltage_source],
+    ["Current source", c.current_source],
+    ["Battery", c.battery],
+    ["Ground", c.ground],
+    ["Switch", c.switch],
+    ["SPDT", c.spdt],
+    ["Lamp", c.lamp],
+    ["Fuse", c.fuse],
+    ["Diode", c.diode],
+    ["Zener", c.zener],
+    ["LED", c.led],
+    ["Photodiode", c.photodiode],
+    ["NPN", c.npn],
+    ["PNP", c.pnp],
+    ["NMOS", c.nmos],
+    ["PMOS", c.pmos],
+    ["Op amp", c.op_amp.with(power: true)],
+    ["D flip-flop", c.d_flip_flop],
+    ["Buffer", c.buffer],
+    ["Inverter", c.inverter],
+    ["AND", c.and_gate.with(2)],
+    ["NAND", c.nand_gate.with(2)],
+    ["OR", c.or_gate.with(2)],
+    ["NOR", c.nor_gate.with(2)],
+    ["XOR", c.xor_gate.with(2)],
+    ["XNOR", c.xnor_gate.with(2)],
+    ["4 to 1", c.mux.with(4)],
+    ["1 to 4", c.demux.with(4)],
+    ["ALU", c.alu],
+    ["Custom IC", c.ic.with(typ[*IC*], left: c.numbered("D", 4), right: ["Q", "R"], top: ["VCC"], bottom: ["GND"])],
+]
+
+fn draw_catalog(standard:string) -> picture
+    ink := c.Style(standard:, stroke: rgb(0.07, 0.18, 0.28), fill: rgb(0.90, 0.95, 0.98))
+    d := Scene(margin: 12pt)
+    for i in 0:len(parts)-1 do
+        name:string := parts[i][0]
+        make:function := parts[i][1]
+        row := int(floor(i/6))
+        at := absolute(((i%6)*92pt, -row*84pt))
+        device:Node := make(at, style: ink)
+        handle := d.insert(device)
+        for a in device.anchors do
+            if a.port then d.insert(junction(handle.port(a.name), radius: 1.8pt, color: terminal)) end
+        end
+        caption := typ[#text(size: 9pt, fill: rgb("#244A60"))[#huak.name]]
+        offset:length := [31pt, 36pt, 30pt, 37pt, 30pt, 43pt][row]
+        d.insert(Node(caption, relative(at, (0pt, -offset)), shape: none))
+    end
+    return ng.finish(d)
+end
+export catalog := draw_catalog("schematic")
+export ansi := draw_catalog("ansi")
+default catalog

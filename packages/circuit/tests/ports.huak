@@ -1,0 +1,116 @@
+// Exercise the public wiring contract through the actual layout engine.
+import assertions.assert
+import geometry.{point_at, subpaths}
+import math.norm
+import transform.{apply, matrix, rotate}
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Node, absolute, port, relative}
+import "../circuit.huak" as c
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.001pt, "wire missed terminal")
+end
+
+fn check(device:Node, expected:list)
+    device.name = "part"
+    device.position = absolute((0pt, 0pt))
+    device.transform = matrix(-1, 0.25, 0.5, 2, 4pt, 8pt)
+    pins := {}
+    for a in device.anchors do
+        if a.port then pins[a.name] = a.point end
+    end
+    assert(len(pins) == len(expected))
+    items := [device]
+    for name in expected do
+        p := device.port(name)
+        wire := c.wire(p, relative(p, (30pt, 0pt)))
+        assert(wire.marks == [])
+        items += [wire]
+    end
+    g := ng.geometry(items)
+    for i in 0:len(expected)-1 do
+        curve := g.objects[i+1].curve
+        start := apply(device.transform, pins[expected[i]])
+        near(point_at(curve, 0), start)
+        near(point_at(curve, len(curve)), start+(30pt, 0pt))
+    end
+end
+
+for make in [c.resistor, c.capacitor, c.inductor, c.switch, c.fuse, c.lamp] do
+    check(make(), ["A", "B"])
+end
+check(c.switch(closed: true), ["A", "B"])
+check(c.spdt(switched: true), ["COM", "NC", "NO"])
+check(c.potentiometer(), ["A", "B", "W"])
+check(c.transformer(), ["P1", "P2", "S1", "S2"])
+check(c.transformer(primary_turns: 6, primary_taps: {"CT": 3}, secondary_taps: {"low": 3, "high": 1}), ["P1", "P2", "CT", "S1", "S2", "low", "high"])
+for make in [c.polarized_capacitor, c.voltage_source, c.battery] do
+    check(make(), ["+", "-"])
+end
+check(c.current_source(), ["in", "out"])
+check(c.ground(), ["GND"])
+for make in [c.diode, c.led, c.zener, c.photodiode] do
+    check(make(), ["A", "K"])
+end
+for make in [c.npn, c.pnp] do
+    check(make(), ["B", "C", "E"])
+end
+for make in [c.nmos, c.pmos] do
+    check(make(), ["G", "S", "D"])
+end
+check(c.op_amp(), ["+", "-", "out"])
+check(c.op_amp(power: true), ["+", "-", "out", "V+", "V-"])
+check(c.d_flip_flop(), ["D", "CLK", "Q", "Qbar"])
+for make in [c.buffer, c.inverter] do
+    check(make(), ["A", "Y"])
+end
+for make in [c.and_gate, c.nand_gate, c.or_gate, c.nor_gate, c.xor_gate, c.xnor_gate] do
+    check(make(), ["A0", "A1", "Y"])
+    check(make(3, pitch: 16pt), ["A0", "A1", "A2", "Y"])
+end
+check(c.ic(typ[IO], left: ["a", "b"], right: ["y"], bottom: ["clock"]), ["a", "b", "y", "clock"])
+check(c.alu(), ["A", "B", "F", "Cin", "Cout", "op"])
+check(c.mux(3), ["D0", "D1", "D2", "Y", "S"])
+check(c.demux(3), ["D", "Y0", "Y1", "Y2", "S"])
+
+// Separate butt caps leave wedges at the two bends into the leads.
+fn check_conductor(device:Node, first:int, last:int)
+    art := device.content ?? picture()
+    connected := 0
+    for curve in art.paths do
+        if len(subpaths(curve)) == 1 and norm(point_at(curve, 0)-device.anchors[first].point) < 0.001pt then
+            near(point_at(curve, len(curve)), device.anchors[last].point)
+            connected = connected+1
+        end
+    end
+    assert(connected == 1, "expected a single continuous stroke between terminals")
+end
+for make in [c.resistor, c.potentiometer] do
+    check_conductor(make(style: c.Style(standard: "ansi", thickness: 2pt)), 0, 1)
+end
+for family in ["schematic", "ansi", "iec"] do
+    ink := c.Style(standard: family)
+    check_conductor(c.inductor(style: ink), 0, 1)
+    if family != "iec" then check_conductor(c.fuse(style: ink), 0, 1) end
+    transformer := c.transformer(style: ink)
+    check_conductor(transformer, 0, 1)
+    check_conductor(transformer, 2, 3)
+end
+for make in [c.diode, c.zener, c.led, c.photodiode] do
+    check_conductor(make(), 0, 1)
+end
+for part in ["Device:R", "Device:R_US", "Device:C", "Device:L"] do
+    check(c.kicad(part), ["A", "B"])
+end
+check_conductor(c.kicad("Device:R_US"), 0, 1)
+check_conductor(c.kicad("Device:L"), 0, 1)
+
+// Changing one instance must leave subsequent instances unchanged.
+cap := c.capacitor()
+cap.transform = rotate(-90deg)
+cap.anchors[0].name = "input"
+next := c.capacitor()
+assert(next.anchors[0].name == "A")
+near(apply(next.transform, next.anchors[0].point), (-24pt, 0pt))
+near(apply(cap.transform, cap.anchors[0].point), (0pt, 24pt))
+print("ports checks passed")

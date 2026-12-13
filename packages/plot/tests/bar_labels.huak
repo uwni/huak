@@ -1,0 +1,179 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as panels
+import "../plot/placement.huak" as placement
+import object.bounds
+import assertions.assert
+import math.abs
+
+// Leave exactly one label as the only ink in the picture. Measure the
+// rendered text against the panel geometry, independently of its font.
+fn bare() -> Axis
+    return Axis(xticks: [], yticks: [], ticks_visible: false, labels_visible: false, grid: false, spines: [])
+end
+
+fn measured(ax:Axis, bars:Bar) -> list
+    fig := Figure(240pt, 180pt, background: none)
+    add_axis(fig, ax)
+    insert(ax, bars)
+    views := panels.prepare(fig)
+    placement.layout(fig, views)
+    panel := views[0]
+    box := bounds(render(fig))
+    assert(len(box) == 2, "missing bar label")
+    return [box[0]-panel.origin, box[1]-panel.origin, panel.size]
+end
+
+fn near(actual:length, expected:length)
+    assert(abs(actual-expected) < 0.01pt, "incorrect bar label anchor or gap")
+end
+
+fn single(value:float, spec:BarLabels) -> Bar
+    return Bar(["A"], [value], filled: false, clip: false, labels: spec)
+end
+
+for reversed in [false, true] do
+    for value in [-2, 0, 2] do
+        for pos in ["outside", "inside"] do
+            ax := bare()
+            ax.ylim = [-4, 4]
+            ax.yreverse = reversed
+            box := measured(ax, single(value, BarLabels(position: pos, gap: 5pt, rotation: 30deg)))
+            span := box[2]
+            tip := (value+4)/8
+            up := value >= 0
+            if reversed then tip = 1-tip; up = not up end
+            if pos == "inside" then up = not up end
+            near((box[0].x+box[1].x)/2, span.x/2)
+            if up then near(box[0].y, span.y*tip+5pt)
+            else near(box[1].y, span.y*tip-5pt) end
+        end
+    end
+end
+
+// Outside at 5, flipped just inside at 10. The text is wider than it is tall.
+for value in [5, 10] do
+    ax := bare()
+    ax.xlim = [0, 10]
+    bars := single(value, BarLabels(values: ["Wide label"], gap: 4pt))
+    bars.orientation = "horizontal"
+    box := measured(ax, bars)
+    near((box[0].y+box[1].y)/2, box[2].y/2)
+    if value == 5 then near(box[0].x, box[2].x/2+4pt)
+    else near(box[1].x, box[2].x-4pt) end
+end
+
+// On a log axis the midpoint from 1 to 100 is 10. The height is still 99.
+log_ax := bare()
+log_ax.yscale = "log10"
+log_ax.ylim = [1, 1000]
+logged := single(99, BarLabels(position: "center", texts: [typ[$10^2$]]))
+logged.baseline = 1
+log_box := measured(log_ax, logged)
+near((log_box[0].y+log_box[1].y)/2, log_box[2].y/3)
+
+// The second grouped bar occupies [0.5, 0.9] of its category cell.
+group_ax := bare()
+group_ax.ylim = [0, 10]
+plain := Bar(["A"], [3], group: "g", filled: false, clip: false)
+insert(group_ax, plain)
+second := plain with labels BarLabels(position: "center")
+assert(plain.labels == none)
+group_box := measured(group_ax, second)
+near((group_box[0].x+group_box[1].x)/2, group_box[2].x*0.7)
+
+// B is the second shared category even though it comes first locally.
+// Its right axis runs downwards. No other layer contributes any ink.
+linked := Figure(420pt, 210pt, background: none)
+lhs := add_axis(linked, bare())
+rhs := bare()
+rhs.cell = (0, 1)
+add_axis(linked, rhs)
+insert(lhs, Bar(["A", "B"], [1, 1], filled: false, clip: false))
+plotting rhs do
+    +Side("right", limits: [0, 20], reverse: true, ticks: [], grid: false)
+    +Bar(["B", "A"], [5, 1], yaxis: "right", labels: BarLabels(values: ["B", none], position: "outside"), filled: false, clip: false)
+end
+link_x of linked axes [lhs, rhs]
+linked_panels := panels.prepare(linked)
+placement.layout(linked, linked_panels)
+right := linked_panels[1]
+linked_box := bounds(render(linked))
+near((linked_box[0].x+linked_box[1].x)/2, right.origin.x+right.size.x*0.75)
+near(linked_box[1].y, right.origin.y+right.size.y*0.75-3pt)
+
+// The stack occupies [0, 2] and [2, 6]. Auto centers the second value
+// at 4 without replacing it with the cumulative endpoint.
+stack_ax := bare()
+stack_ax.xlim = [0, 10]
+insert(stack_ax, Bar(["A"], [2], stack: "s", orientation: "horizontal", clip: false, filled: false))
+segment := single(4, BarLabels())
+segment.orientation = "horizontal"
+segment.stack = "s"
+stack_box := measured(stack_ax, segment)
+near((stack_box[0].x+stack_box[1].x)/2, stack_box[2].x*0.4)
+
+// Figure, axis and explicit label size apply in order, while a pre-laid
+// text keeps its own size. Compare the bounds of the same glyph.
+fn label_height(axis_size:length?, spec:BarLabels) -> length
+    f := Figure(200pt, 180pt, background: none, font_size: 8pt)
+    target := add_axis(f, bare())
+    target.font_size = axis_size
+    target.ylim = [0, 16]
+    insert(target, single(8, spec))
+    box := bounds(render(f))
+    return box[1].y-box[0].y
+end
+small := label_height(none, BarLabels())
+near(label_height(16pt, BarLabels()), small*2)
+near(label_height(16pt, BarLabels(font_size: 8pt, values: ["8"])), small)
+near(label_height(16pt, BarLabels(texts: [typ[#text(size: 8pt)[8]]])), small)
+
+// The two signs stack separately. In horizontal mode d.category is still
+// the original x entry. Formatting runs once per row, even across breaks.
+seen := []
+fn track(d:BarDatum) -> string?
+    seen += [d]
+    if d.value == 0 then return none end
+    return "row"+str(d.index)
+end
+
+fig := Figure(440pt, 280pt)
+ax := axis(fig)
+xs := ["A", "B", "C", "D"]
+ys := [4, none, -2, 0]
+shared := BarLabels(formatter: track)
+plotting ax do
+    xlim [-10, 10]
+    breaks "bottom" over [[7, 8]] gap 8pt
+    +Bar(xs, [2, 3, -3, 4], stack: "s", orientation: "horizontal")
+    +Bar(xs, ys, stack: "s", orientation: "horizontal", labels: shared)
+end
+first := render fig
+assert(len(seen) == 3 and shared.position == "auto")
+assert(seen[0].index == 0 and seen[0].category == "A" and seen[0].base == 2 and seen[0].tip == 6)
+assert(seen[1].index == 2 and seen[1].category == "C" and seen[1].value == -2 and seen[1].base == -3 and seen[1].tip == -5)
+assert(seen[2].index == 3 and seen[2].value == 0)
+ys[0] = 3
+export tracked := render fig
+assert(len(seen) == 6 and seen[3].tip == 5 and seen[3].value == 3)
+assert(len(ax.layers) == 2)
+
+// Use the source index even after filtering missing rows. The omitted
+// interval owns no anchor, and a none label has no effect on the bar.
+proof := Figure(420pt, 240pt)
+p := axis(proof)
+red := color.rgb(1, 0, 0)
+face := typ.module[#let style(body) = [S#body]]
+plotting p do
+    ylim [0, 100]
+    breaks "left" over [[10, 90]] gap 10pt
+    +Bar(
+        ["A", "B", "C", "D", "E", "F"],
+        [3, none, 5, 50, 94, 6],
+        labels: BarLabels(values: [315, "missing", none, "omitted", "#literal", "last"], style: face, color: red),
+        label: typ[Series],
+    )
+    legend "outside-bottom"
+end
+export proof_labels := render proof
+print("plot bar label checks passed")

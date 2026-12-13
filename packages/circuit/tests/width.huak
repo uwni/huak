@@ -1,0 +1,30 @@
+import assertions.assert
+import math.norm
+import "../circuit.huak" as c
+import "scaling.huak".{check_scale, check_art}
+
+devices := [
+    c.resistor, c.potentiometer, c.capacitor, c.polarized_capacitor,
+    c.inductor.with(turns: 5), c.transformer.with(primary_turns: 6, primary_taps: {"CT": 3}),
+    c.switch, c.spdt, c.lamp, c.fuse, c.ground, c.battery, c.voltage_source, c.current_source,
+    c.led, c.photodiode, c.diode, c.zener, c.npn, c.pnp, c.nmos, c.pmos, c.op_amp.with(power: true),
+    c.buffer, c.inverter, c.d_flip_flop, c.and_gate, c.nand_gate, c.or_gate, c.nor_gate,
+    c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
+    c.ic.with(typ[*Controller*], left: ["A", "B"], top: ["Clock", "VCC"]),
+]
+for k in [0.5, 2.0] do
+    for family in ["schematic", "ansi"] do
+        a := c.Style(standard: family)
+        b := c.Style(standard: family, thickness: k*a.thickness)
+        for make in devices do check_scale(make(style: a), make(style: b), k) end
+        check_art(c.light_rays(style: a), c.light_rays(style: b), k)
+        // Only explicitly requested lengths are physical overrides.
+        pins := c.mux(4, pitch: 4mm, style: b).anchors
+        assert(math.abs(norm(pins[0].point-pins[1].point)-4mm) < 0.00001mm)
+    end
+    for id in ["Device:R", "Device:R_US", "Device:C", "Device:L"] do
+        src := c.kicad(id)
+        check_scale(src, c.kicad(id, thickness: k*src.thickness), k)
+    end
+end
+print("stroke scaling checks passed")

@@ -113,6 +113,10 @@ test "standard brushes avoid pen-up bridges and zero-width PDF hairlines" {
         \\curve:=path((0,0),(10,0))
         \\object.append(pic, brush.rainbow(curve,0pt,10))
         \\object.append(pic, engraving.hatch(rectangle((0,0),20,20),2,0pt,0deg,ink))
+        \\import assertions.assert;import geometry.point_at;import math.abs
+        \\aligned:=engraving.hatch(rectangle((0pt,0pt),8pt,6pt),3pt,1pt,0deg,ink,origin:(100pt,31pt))
+        \\assert(len(aligned.paths)==4)
+        \\assert(abs(point_at(aligned.paths[0],0).y+2pt) < 1e-9pt and abs(point_at(aligned.paths[1],0).y-1pt) < 1e-9pt)
         \\closed:=brush.tapered(circle((50,50),10),2pt,20)
         \\compound:=clipped(path([(-10,0),(10,0),(10,10),(-10,10)]),(0,-1),(5,11))
         \\gap:=picture(640, 480); object.append(gap, brush.rainbow(compound,1pt,5))

@@ -1,0 +1,32 @@
+import assertions.assert
+import color.rgb
+import geometry.point_at
+import math.norm
+import "../../nodegraph.huak" as nodegraph
+import "../../nodegraph.huak".{Scene, Edge, grid, absolute, anchor_node, route_edge}
+
+// A T on the grid. The dot must not move the wires when it is inserted.
+scene := Scene()
+handles := []
+nodegraph.drawing scene do
+    j := +junction at grid(1, 0)
+    left := +edge from grid(0, 0) to j marked []
+    right := +edge from j to grid(2, 0) marked []
+    branch := +edge from j to grid(1, 1) marked []
+    handles += [j, left, right, branch]
+end
+center := anchor_node(scene, handles[0])
+assert(norm(center-(24pt, 0pt)) < 0.001pt, "junction must keep the grid spacing")
+incoming := route_edge(scene, handles[1])
+assert(norm(point_at(incoming, len(incoming))-(center-(2pt, 0pt))) < 0.001pt, "incoming wire must reach the west rim")
+assert(norm(point_at(route_edge(scene, handles[2]), 0)-(center+(2pt, 0pt))) < 0.001pt, "right wire must start at the east rim")
+assert(norm(point_at(route_edge(scene, handles[3]), 0)-(center-(0pt, 2pt))) < 0.001pt, "branch must start at the south rim")
+
+// All four wires share one named dot, including a wire that clears below it.
+hub := nodegraph.junction(absolute((0pt, 0pt)), name: "hub", radius: 4pt, color: rgb(0, 0.5, 1))
+wires := [hub]
+for end_point in [(20pt, 0pt), (0pt, 20pt), (-20pt, 0pt), (0pt, -20pt)] do
+    wires += [Edge(hub, absolute(end_point), marks: [], crossing: true)]
+end
+default nodegraph.diagram(wires)
+print("junction checks passed")

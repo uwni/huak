@@ -1,0 +1,103 @@
+// Page 0 is a selection. Pages 1 onward follow the DWG index in file order.
+// Fit a separate instance to each cell without changing the CAD geometry.
+import "autodesk.huak" as ad
+import assertions.assert
+import color.rgb
+import math.{ceil, floor, max, min}
+import geometry.{circle, rectangle}
+import object.{append, bounds, draw, fill, label}
+import transform.{apply, compose, scale, translate}
+
+param page:int = 0
+param ports:bool = true
+all := ad.ids()
+columns := 5
+rows := 8
+per_page := columns*rows
+pages := int(ceil(len(all)/per_page))
+assert(page >= 0 and page <= pages, "unknown catalog page")
+ids := [
+    "HRE1B", "HCA1", "HCA1EL", "HFU1", "HBA1",
+    "HDI1", "HLR1", "HVR1", "HCB1", "HAN1B8",
+    "HXF1", "HXF1T1", "1-/HXF1T1_1-", "HMO1M3M", "HGND1",
+    "HDV1_S00406", "HPW1_S00905", "HDV1_S01212", "HAM1", "HVM1",
+]
+section := "Selected blocks"
+if page == 0 then
+    rows = 4
+else
+    first := (page-1)*per_page
+    ids = all[first:min(first+per_page, len(all))-1]
+    section = str(first+1)+" – "+str(first+len(ids))+"   /   "+str(len(all))
+end
+ink := rgb(0.055, 0.16, 0.22)
+muted := rgb(0.22, 0.35, 0.42)
+rule := pen(rgb(0.82, 0.87, 0.88), 0.45pt)
+accent := rgb(0.015, 0.43, 0.40)
+pin := rgb(0.89, 0.30, 0.09)
+w := 112pt
+h := 92pt
+if page == 0 then h = 112pt end
+width := w*columns+52pt
+height := h*rows+108pt
+result := picture(width, height)
+append(result, fill(rectangle((0pt, 0pt), width, height), rgb(1, 1, 1)))
+fn heading(value:string, size:length, paint:color) -> text
+    return typ[#text(font: "Libertinus Sans", size: huak.size, fill: huak.paint, weight: "bold", huak.value)]
+end
+fn caption(value:string, size:length) -> text
+    return typ[#text(font: "Libertinus Sans", size: huak.size, fill: huak.muted, huak.value)]
+end
+append(result, label(heading("AUTOCAD ELECTRICAL    /    2027", 8pt, accent), (26pt, height-24pt)))
+append(result, label(heading("IEC 60617", 20pt, ink), (26pt, height-51pt)))
+right := caption(section, 10pt)
+append(result, label(right, (width-26pt-right.width, height-49pt)))
+top := height-65pt
+for row in 0:rows do
+    y := top-h*row
+    append(result, draw(path((26pt, y), (width-26pt, y)), rule))
+end
+for i in 0:len(ids)-1 do
+    id:string := ids[i]
+    device := ad.symbol(id, stroke: ink)
+    art := device.content ?? picture()
+    center := (26pt+w*(i%columns+0.5), top-h*(floor(i/columns)+0.5)+8pt)
+    box := bounds(art)
+    low := (0pt, 0pt)
+    high := low
+    if len(box) > 0 then
+        low = box[0]
+        high = box[1]
+    end
+    for a in device.anchors do
+        if a.port then
+            low = (min(low.x, a.point.x), min(low.y, a.point.y))
+            high = (max(high.x, a.point.x), max(high.y, a.point.y))
+        end
+    end
+    factor := min(2, min((w-26pt)/max(1pt, high.x-low.x), (h-38pt)/max(1pt, high.y-low.y)))
+    place := compose(scale(factor), translate(center-(high+low)*factor/2))
+    if len(box) > 0 then
+        append(result, art, place)
+    else
+        note := "Attributes"
+        if ad.kind(id) == "spacer" then note = "Spacer" end
+        info := caption(note, 7pt)
+        append(result, label(info, center-(info.width/2, 12pt)))
+    end
+    if ports then
+        for a in device.anchors do
+            if a.port then append(result, fill(circle(apply(place, a.point), 1.45pt), pin)) end
+        end
+    end
+    title := caption(id, 8pt)
+    k := min(1, (w-5pt)/title.width)
+    append(result, label(title, (0pt, 0pt)), compose(scale(k), translate(center-(title.width*k/2, h/2-5pt))))
+end
+if ports then
+    append(result, fill(circle((28pt, 21pt), 2pt), pin))
+    append(result, label(caption("Wire connection", 8pt), (35pt, 18pt)))
+end
+footer := caption("Rendered by Huak  ·  Scale varies by block", 8pt)
+append(result, label(footer, (width-26pt-footer.width, 18pt)))
+default result

@@ -1,17 +1,71 @@
-// A port-column node sizes itself from Ports.pitch and exposes edge anchors.
-import paint.*
-import object.bounds
+// Anchors belong to local geometry. Ports expose a selection as exact endpoints.
 import assertions.assert
-import "../../nodegraph.huak" as nodegraph
+import geometry.point_at
+import transform.{rotate, scale}
+import math.{cos, norm, sin}
+import "../../nodegraph.huak" as ng
+import "../../nodegraph.huak".{Scene, Node, Edge, Anchor, Circle, Enclosure, absolute, named, relative, between, port, linear_anchors, anchor_node, route_edge}
 
-pin := nodegraph.Node(typ[], nodegraph.absolute((-40pt, 0pt)), name: "pin", shape: none)
-device := nodegraph.Node(typ[decoder], nodegraph.absolute((0pt, 0pt)), name: "device", width: 40pt, ports: nodegraph.Ports(pitch: 20pt, west: 4, east: 4))
-out := nodegraph.Node(typ[], nodegraph.absolute((40pt, 0pt)), name: "out", shape: none)
-first := nodegraph.Edge(pin, nodegraph.port("device", "west", 0), name: "first")
-last := nodegraph.Edge(nodegraph.port("device", "east", 3), out, name: "last")
-geometry := nodegraph.geometry([pin, device, out, first, last])
-heads := bounds(nodegraph.route(geometry, "first"))
-tails := bounds(nodegraph.route(geometry, "last"))
-assert(heads[1].y > 20pt, "first west port must sit above the node center")
-assert(tails[0].y < -20pt, "last east port must sit below the node center")
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.001pt, "named anchor position mismatch")
+end
+
+// Two instances share their definition, including a construction point that
+// isn't a port. Even the pin inside the outline keeps its exact position.
+points := [
+    Anchor("B", (-21pt, 3pt), port: true),
+    Anchor("C", (9pt, 16pt), port: true),
+    Anchor("E", (7pt, -19pt), port: true),
+    Anchor("axis", (2pt, 1pt)),
+]
+q := Node(typ[], absolute((10pt, 20pt)), name: "q", anchors: points, width: 30pt, height: 40pt, outset: 2pt, transform: rotate(90deg))
+r := copy(q)
+r.name = "r"
+r.position = absolute((100pt, 20pt))
+r.transform = scale(1)
+wire := Edge(port(named("q"), "E"), r.port("B"), name: "wire", marks: [])
+probe := Node(typ[], between(port(q, "C"), port(r, "C")), name: "mid")
+g := ng.geometry([wire, probe, q, r])
+near(ng.anchor(g, "q", "E"), (29pt, 27pt))
+near(ng.anchor(g, "q", "axis"), (9pt, 22pt))
+near(ng.anchor(g, "mid"), (51.5pt, 32.5pt))
+near(ng.anchor(g, "wire", "start"), (29pt, 27pt))
+near(ng.anchor(g, "wire", "end"), (79pt, 23pt))
+near(points[2].point, (7pt, -19pt))
+
+// Neither the direction nor the pitch of an anchor sequence is prescribed.
+row := linear_anchors(["A", "B", "C"], (-9pt, 2pt), (3pt, -4pt), port: true)
+near(row[2].point, (-3pt, -6pt))
+member := Node(typ[], absolute((5pt, 7pt)), name: "member")
+group := Enclosure([member], typ[], name: "box", anchors: row, transform: rotate(90deg))
+g = ng.geometry([member, group, Edge(group.port("C"), named("box", "north"), name: "link")])
+near(ng.anchor(g, "link", "start"), (11pt, 4pt))
+near(ng.anchor(g, "link", "end"), ng.anchor(g, "box", "north"))
+
+// Nonuniform angular samples on a circle, connected by scene handle. No
+// port or custom anchor changes the component's outline or grid footprint.
+roots := []
+for angle in [6deg, 19deg, 78deg, 211deg] do
+    roots += [Anchor(str(angle), 17pt*(cos(angle), sin(angle)), port: true)]
+end
+d := Scene()
+handles := []
+ng.drawing d do
+    disk := +Node(typ[], absolute((20pt, 40pt)), shape: Circle(), radius: 17pt, anchors: roots)
+    handles += [disk]
+    for a in roots do
+        root := disk.port(a.name)
+        hair := +Edge(root, relative(root, a.point/2), marks: [])
+        handles += [hair]
+    end
+end
+near(d.geometry.objects[0].size, (34pt, 34pt))
+for i in 0:len(roots)-1 do
+    a:Anchor := roots[i]
+    start := (20pt, 40pt)+a.point
+    near(anchor_node(d, handles[0], a.name), start)
+    curve := route_edge(d, handles[i+1])
+    near(point_at(curve, 0), start)
+    near(point_at(curve, len(curve)), start+a.point/2)
+end
 print("ports checks passed")

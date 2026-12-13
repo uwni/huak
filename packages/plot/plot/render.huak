@@ -7,6 +7,7 @@ import "panels.huak".{palette, prepare}
 import "placement.huak".{layout}
 import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
+import "bar_labels.huak" as bar_labels
 
 export fn render(fig:Figure) -> picture
     panels := prepare(fig)
@@ -24,6 +25,10 @@ export fn render(fig:Figure) -> picture
         clipped_group:picture? := none
         for i in 0:len(panel.layers)-1 do
             item:any := panel.layers[i]
+            // A broken axis paints the same prepared layer in several tiles.
+            if item.kind == "rectangles" and item.captions != none then
+                bar_labels.prepare(item.captions, fig, panel.source)
+            end
             is_clipped:bool := item.clip
             xr := panel.rulers_by_side[item.xaxis ?? primary(panel.source, "x")]
             yr := panel.rulers_by_side[item.yaxis ?? primary(panel.source, "y")]

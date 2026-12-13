@@ -4,6 +4,15 @@
 pub const Case = struct { source: []const u8, expected: []const u8 };
 
 pub const cases = [_]Case{
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(position: \"top\")))", .expected = "unknown bar label position" },
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(gap: -1pt)))", .expected = "bar label gap must be nonnegative" },
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(font_size: 0pt)))", .expected = "bar label font size must be positive" },
+    .{ .source = "insert(axis(f), Bar([1,2],[none,2], labels: BarLabels(values: [2])))", .expected = "bar label values must match" },
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(texts: [])))", .expected = "bar label texts must match" },
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(texts: [typ[A]], font_size: 10pt)))", .expected = "already have their own style" },
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(values: [2], texts: [typ[A]])))", .expected = "only one of values, texts or formatter" },
+    .{ .source = "fn fmt(d:BarDatum)->string return \"abc\" end; insert(axis(f), Bar([1],[2], labels: BarLabels(values: [2], formatter: fmt)))", .expected = "only one of values, texts or formatter" },
+    .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(values: [true]))); render(f)", .expected = "bar label values require numbers or strings" },
     .{ .source = "a:=axis(f); plotting a do xlim [0,10]; breaks \"bottom\" over [[2,6],[5,8]] end; render(f)", .expected = "ordered, disjoint" },
     .{ .source = "a:=axis(f); plotting a do xlim [0,10]; breaks \"bottom\" over [[2,6]] gap 400pt end; render(f)", .expected = "fit inside" },
     .{ .source = "a:=axis(f); plotting a do +bar categories [\"A\"] values [1]; breaks \"bottom\" over [[0,1]] end; render(f)", .expected = "require a numeric scale" },

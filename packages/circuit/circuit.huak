@@ -1,0 +1,17 @@
+// Schematic symbols are ordinary nodegraph nodes with named local anchors.
+import "circuit/common.huak".{Style, default_thickness, iec_edition, iec_grid_page, numbered, wire}
+import "circuit/blocks.huak".{ic, mux, demux, alu}
+import "circuit/active.huak".{npn, pnp, nmos, pmos, op_amp}
+import "circuit/discrete.huak".*
+import "circuit/logic.huak".*
+import "circuit/kicad.huak".kicad
+import "circuit/parts.huak".{winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars}
+export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars
+export kicad
+export Style, default_thickness, iec_edition, iec_grid_page, numbered, wire
+export ic, mux, demux, alu
+export npn, pnp, nmos, pmos, op_amp
+export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
+export switch, spdt, fuse, lamp
+export diode, zener, led, photodiode, battery, voltage_source, current_source, ground
+export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop

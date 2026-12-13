@@ -1,0 +1,7 @@
+.{
+    .name = "circuit",
+    .dependencies = .{
+        .{ .name = "@uwni/nodegraph", .path = "../nodegraph" },
+        .{ .name = "@uwni/arrows", .path = "../arrows" },
+    },
+}

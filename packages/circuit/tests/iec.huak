@@ -1,0 +1,74 @@
+// The oracle is the symbolic grid, independent of the SVG or snapshot
+// raster resolution. Check all defining points at three print scales.
+import assertions.assert
+import geometry.point_at
+import math.{abs, norm}
+import object.bounds
+import "@uwni/nodegraph".Node
+import "../circuit.huak" as c
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.000001mm, "IEC grid coordinate mismatch")
+end
+
+fn curves(node:Node) -> list
+    return (node.content ?? picture()).paths
+end
+
+fn check_circle(node:Node, m:length)
+    box := bounds(node.outline ?? path([]))
+    near(box[0], (-m, -m))
+    near(box[1], (m, m))
+end
+
+assert(c.iec_edition == "IEC 60617:2020-12 DS")
+assert(c.iec_grid_page("S00583") == 521)
+assert(c.iec_grid_page("S00555") == none)
+assert(c.iec_grid_page("Device:L") == none)
+assert(c.Style(standard: "iec").thickness == 0.25mm)
+for factor in [0.5, 1, 3] do
+    m := factor*2.5mm
+    style := c.Style(standard: "iec", thickness: factor*0.25mm)
+    coil := c.inductor(style:)
+    near(coil.anchors[0].point, (-2*m, 0pt))
+    near(coil.anchors[1].point, (2*m, 0pt))
+    winding:path := curves(coil)[0]
+    assert(len(winding) == 8)
+    transformer := c.transformer(style:)
+    sides := curves(transformer)
+    assert(len(sides) == 2)
+    for i in 0:8 do
+        x := (i-4)*m/2
+        y := (i%2)*m/2
+        near(point_at(winding, i), (x, y))
+        near(point_at(sides[0], i+1), (-m+y, -x))
+        near(point_at(sides[1], i+1), (m-y, -x))
+    end
+    corners := [(-3*m, 2*m), (-3*m, -2*m), (3*m, 2*m), (3*m, -2*m)]
+    for i in 0:3 do
+        near(transformer.anchors[i].point, corners[i])
+    end
+    lamp := c.lamp(style:)
+    check_circle(lamp, m)
+    near(lamp.anchors[0].point, (-m, 0pt))
+    near(lamp.anchors[1].point, (m, 0pt))
+    for line in curves(lamp) do
+        tip := point_at(line, 1)
+        near(point_at(line, 0), -tip)
+        assert(abs(norm(tip)-m) < 0.000001mm and abs(tip.x) == abs(tip.y))
+    end
+    for make in [c.current_source, c.voltage_source] do
+        source := make(style:)
+        check_circle(source, m)
+        near(source.anchors[0].point, (0pt, 2*m))
+        near(source.anchors[1].point, (0pt, -2*m))
+        lines := curves(source)
+        near(point_at(lines[0], 1), (0pt, m))
+        near(point_at(lines[1], 1), (0pt, -m))
+        end_point := (m, 0pt)
+        if source.anchors[0].name == "+" then end_point = (0pt, m) end
+        near(point_at(lines[2], 0), -end_point)
+        near(point_at(lines[2], 1), end_point)
+    end
+end
+print("IEC grid checks passed")
