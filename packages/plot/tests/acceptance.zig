@@ -42,6 +42,13 @@ pub fn main(init: std.process.Init) !void {
     }
     try verifyBarLabels(check);
     try verifyDumbbell(check);
+    try contains(try check.huak(&.{ "run", "tests/marker_gap.huak", "--output=target/acceptance/marker-gap.pdf", "--output=dashed=target/acceptance/marker-dashes.svg" }, true), "plot marker gap checks passed");
+    const dashed = try check.read("target/acceptance/marker-dashes.svg");
+    // Two continuous dashed strokes, clipped once each for the data and
+    // legend sample, plus the plot area's own rectangular clip.
+    if (std.mem.count(u8, dashed, "stroke-dasharray=\"7 1\"") != 2 or std.mem.count(u8, dashed, "<clipPath") != 3) return error.WrongDashedMarkerGap;
+    _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/marker-gap.pdf", "target/acceptance/marker-gap" }, true);
+    try verifyMarkerGap(try check.read("target/acceptance/marker-gap.ppm"));
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
     _ = try check.huak(&.{ "run", "tests/render_contracts.huak", "--output=linear=target/acceptance/probe-linear.pdf", "--output=logarithmic=target/acceptance/probe-logarithmic.pdf", "--output=crossing=target/acceptance/probe-crossing.pdf" }, true);
@@ -77,7 +84,7 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 9 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/dumbbell/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: 10 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/marker-gap/dumbbell/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
 }
 
 fn verifyDumbbell(check: Check) !void {
@@ -88,19 +95,23 @@ fn verifyDumbbell(check: Check) !void {
     if (std.mem.count(u8, key, "stroke-dasharray=\"3 2\"") != 2) return error.WrongDumbbellStroke;
     _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/dumbbell.pdf", "target/acceptance/dumbbell" }, true);
     const pixels = try probePixels(try check.read("target/acceptance/dumbbell.ppm"));
-    // Centers are at x = 48.4 and 154.6. Row two swaps the symbols.
-    // The row with a missing value should be completely blank.
+    // Centers are at x = 48.4 and 154.6. In row one the gaps reveal a
+    // green guide. Row two swaps the symbols and has a white background.
     const red = [3]u8{ 255, 0, 0 };
     const blue = [3]u8{ 0, 0, 255 };
     const green = [3]u8{ 0, 255, 0 };
     const white = [3]u8{ 255, 255, 255 };
     const black = [3]u8{ 0, 0, 0 };
     for ([_]usize{ 54, 98, 143 }, [_][5][3]u8{
-        .{ green, blue, black, red, green },
-        .{ white, red, black, blue, white },
+        .{ blue, green, black, green, red },
+        .{ red, white, black, white, blue },
         .{ white, white, white, white, white },
-    }) |y, colors| {
-        for (colors, [_]usize{ 40, 48, 101, 154, 162 }) |color, x| {
+    }, [_][5]usize{
+        .{ 48, 52, 101, 147, 154 },
+        .{ 48, 55, 101, 150, 154 },
+        .{ 48, 55, 101, 150, 154 },
+    }) |y, colors, columns| {
+        for (colors, columns) |color, x| {
             if (!std.mem.eql(u8, pixels[(y * 200 + x) * 3 ..][0..3], &color)) return error.WrongDumbbellPixels;
         }
     }
@@ -221,6 +232,25 @@ fn probePixels(ppm: []const u8) ![]const u8 {
     const header = "P6\n200 200\n255\n";
     if (!std.mem.startsWith(u8, ppm, header) or ppm.len != header.len + 200 * 200 * 3) return error.UnexpectedRaster;
     return ppm[header.len..];
+}
+
+fn verifyMarkerGap(ppm: []const u8) !void {
+    const pixels = try probePixels(ppm);
+    // The center is (101.5, 98.5). Sample away from antialiased boundaries.
+    for (87..116) |x| {
+        const distance = @max(x, 101) - @min(x, 101);
+        if (distance == 6 or distance == 11) continue;
+        const actual = pixels[(98 * 200 + x) * 3 ..][0..3];
+        const expected: [3]u8 = if (distance < 6)
+            .{ 0, 0, 255 } // marker
+        else if (distance > 11)
+            .{ 255, 0, 0 } // its line
+        else if (x < 101)
+            .{ 0, 255, 0 } // earlier layer
+        else
+            .{ 255, 204, 0 }; // page behind the figure
+        if (!std.mem.eql(u8, actual, &expected)) return error.WrongMarkerGap;
+    }
 }
 
 // Bounds crossing in the middle of the plot area make the band a bowtie

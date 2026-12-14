@@ -71,46 +71,43 @@ fn directed_stroke(dst:picture, panel:Panel, points:list, stroke:pen, ends:strin
     arrows.stroke(dst, points, stroke, effective, size, head)
 end
 
-fn series(dst:picture, panel:Panel, item:any, ink:color, width:length)
-    symbol := series_marker(item)
-    sizes := []
-    colors := []
-    if item.kind == "scatter" then
-        s:Scatter := item
-        sizes = s.sizes
-        colors = s.colors
-    end
-    assert(len(sizes) == 0 or len(sizes) == len(item.x), "marker sizes length differs from data")
-    assert(len(colors) == 0 or len(colors) == len(item.x), "marker colors length differs from data")
-    shape := path((0pt, 0pt), (1pt, 0pt))
-    if symbol != none then shape = markers.prepare(symbol) end
+fn lines(dst:picture, panel:Panel, item:Lines, ink:color, width:length)
+    symbol := item.marker
+    strokes := markers.underlay(dst, symbol)
+    stroke := series_pen(item, ink, width)
     points := []
-    // Stroke first; markers stay above the line, including hollow symbols.
-    if item.kind == "lines" then
-        l:Lines := item
-        stroke := series_pen(l, ink, width)
-        for i in 0:len(l.x)-1 do
-            if l.x[i] == none or l.y[i] == none then
-                directed_stroke(dst, panel, points, stroke, l.arrow, l.arrow_size, l.arrow_head)
-                points = []
-            else points += [affine_point(panel, l.x[i], l.y[i])] end
-        end
-        directed_stroke(dst, panel, points, stroke, l.arrow, l.arrow_size, l.arrow_head)
-    end
-    if symbol == none then return end
+    positions := []
     for i in 0:len(item.x)-1 do
         if item.x[i] == none or item.y[i] == none then
-            // Explicit missing samples do not create marker instances.
+            directed_stroke(strokes, panel, points, stroke, item.arrow, item.arrow_size, item.arrow_head)
+            points = []
         else
             p := affine_point(panel, item.x[i], item.y[i])
-            if (panel.x_piece == none and panel.y_piece == none) or retained(panel, p) then
-                color := ink
-                if len(colors) > 0 then color = colors[i] end
-                geometry := shape
-                if len(sizes) > 0 then geometry = markers.prepare(symbol, sizes[i]) end
-                markers.paint(dst, symbol, geometry, p, color)
-            end
+            points += [p]
+            if symbol != none and retained(panel, p) then positions += [p] end
         end
+    end
+    directed_stroke(strokes, panel, points, stroke, item.arrow, item.arrow_size, item.arrow_head)
+    markers.finish(dst, strokes, symbol, positions, ink)
+end
+
+fn scatter(dst:picture, panel:Panel, item:Scatter, ink:color)
+    symbol := series_marker(item)
+    if symbol == none then return end
+    sizes := item.sizes
+    colors := item.colors
+    assert(len(sizes) == 0 or len(sizes) == len(item.x), "marker sizes length differs from data")
+    assert(len(colors) == 0 or len(colors) == len(item.x), "marker colors length differs from data")
+    shape := markers.prepare(symbol)
+    for i in 0:len(item.x)-1 do
+        if item.x[i] == none or item.y[i] == none then continue end
+        p := affine_point(panel, item.x[i], item.y[i])
+        if not retained(panel, p) then continue end
+        color := ink
+        if len(colors) > 0 then color = colors[i] end
+        geometry := shape
+        if len(sizes) > 0 then geometry = markers.prepare(symbol, sizes[i]) end
+        markers.paint(dst, symbol, geometry, p, color)
     end
 end
 
@@ -135,7 +132,8 @@ end
 
 export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:length)
     kind:string := item.kind
-    if kind == "lines" or kind == "scatter" then series(dst, panel, item, ink, width); return end
+    if kind == "lines" then lines(dst, panel, item, ink, width); return end
+    if kind == "scatter" then scatter(dst, panel, item, ink); return end
     if kind == "graph" or kind == "parametric" or kind == "sampled_graph" or kind == "sampled_parametric" then curve_painted(dst, panel, item, ink, width); return end
     if kind == "rectangles" then
         r:Rectangles := item
@@ -164,17 +162,19 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         s:Segments := item
         stroke := series_pen(s, ink, width)
         ends := s.ends
+        strokes := dst
         starts := []; finishes := []
+        if ends != none then strokes = markers.underlay(dst, ends.start.marker, ends.finish.marker) end
         for i in 0:len(s.x)-1 do
             a := raw_point(panel, s, s.x[i], s.y[i], i)
             b := raw_point(panel, s, s.x1[i], s.y1[i], i)
-            if ends == none or a != b then rulers.segment(dst, a, b, stroke) end
+            if ends == none or a != b then rulers.segment(strokes, a, b, stroke) end
             if ends != none then
                 if retained(panel, a) then starts += [a] end
                 if retained(panel, b) then finishes += [b] end
             end
         end
-        if ends != none then markers.endpoints(dst, ends, starts, finishes, ink) end
+        if ends != none then markers.endpoints(dst, strokes, ends, starts, finishes, ink) end
     elseif kind == "cells" then
         c:Cells := item
         for i in 0:len(c.x)-1 do
@@ -232,6 +232,8 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         if retained(panel, p) then labels.place(dst, note.body, p, anchor, 0deg, note.part) end
     elseif kind == "errorbars" then
         eb:Errorbars := item
+        strokes := markers.underlay(dst, eb.marker)
+        positions := []
         stroke := series_pen(eb, ink, width)
         upper := errorbar_upper(eb)
         orientation := eb.orientation
@@ -239,18 +241,20 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         cap := eb.cap_size
         assert(cap >= 0pt, "error cap size must be nonnegative")
         for i in 0:len(eb.x)-1 do
+            if eb.x[i] == none or eb.y[i] == none then continue end
+            if eb.marker != none then
+                p := affine_point(panel, eb.x[i], eb.y[i])
+                if retained(panel, p) then positions += [p] end
+            end
             low:any := eb.errors[i]
-            if eb.x[i] != none and eb.y[i] != none and low != none and upper[i] != none then
+            if low != none and upper[i] != none then
                 a := (0pt, 0pt); b := (0pt, 0pt); delta := (cap/2, 0pt)
                 if orientation == "vertical" then a = affine_point(panel, eb.x[i], eb.y[i]-low); b = affine_point(panel, eb.x[i], eb.y[i]+upper[i])
                 else a = affine_point(panel, eb.x[i]-low, eb.y[i]); b = affine_point(panel, eb.x[i]+upper[i], eb.y[i]); delta = (0pt, cap/2) end
-                rulers.segment(dst, a, b, stroke); rulers.segment(dst, a-delta, a+delta, stroke); rulers.segment(dst, b-delta, b+delta, stroke)
+                rulers.segment(strokes, a, b, stroke); rulers.segment(strokes, a-delta, a+delta, stroke); rulers.segment(strokes, b-delta, b+delta, stroke)
             end
         end
-        if eb.marker != none then
-            centers := Scatter(eb.x, eb.y, marker: eb.marker)
-            series(dst, panel, centers, ink, width)
-        end
+        markers.finish(dst, strokes, eb.marker, positions, ink)
     elseif kind == "band" then
         // Bounds may cross: the outline pinches at each crossing, and its
         // nonzero fill covers exactly the region between the two lines.

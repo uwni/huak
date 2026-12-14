@@ -82,6 +82,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
         ink := series_color(item, panel.series_indices[i], colors)
         at := p+(4pt+(j%columns)*(size.x-8pt)/columns, size.y-4pt-(int(j/columns)+0.5)*height)
         symbol := series_marker(item)
+        strokes := dst
         endpoint := entry.endpoint
         // legend_line=false keeps only the marker and label of an entry.
         if endpoint != none then
@@ -92,13 +93,17 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
             ends := s.ends
             if ends != none then
                 a := at+(3pt, 0pt); b := at+(21pt, 0pt)
-                if s.legend_line then rulers.segment(dst, a, b, series_pen(s, ink, fig.line_width)) end
-                markers.endpoints(dst, ends, [a], [b], ink)
+                if s.legend_line then
+                    strokes = markers.underlay(dst, ends.start.marker, ends.finish.marker)
+                    rulers.segment(strokes, a, b, series_pen(s, ink, fig.line_width))
+                end
+                markers.endpoints(dst, strokes, ends, [a], [b], ink)
             end
         elseif item.legend_line then
+            if kind == "lines" or kind == "errorbars" then strokes = markers.underlay(dst, symbol) end
             if kind == "arrow" or kind == "lines" or kind == "hline" or kind == "vline" then
                 stroke := series_pen(item, ink, fig.line_width)
-                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
+                arrows.stroke(strokes, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
             elseif kind == "graph" or kind == "parametric" or kind == "sampled_graph" or kind == "sampled_parametric" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, "none", 6pt, none)
@@ -106,7 +111,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
                 stroke := series_pen(item, ink, fig.line_width)
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
                 if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
-                rulers.segment(dst, a, b, stroke); rulers.segment(dst, a-cap, a+cap, stroke); rulers.segment(dst, b-cap, b+cap, stroke)
+                rulers.segment(strokes, a, b, stroke); rulers.segment(strokes, a-cap, a+cap, stroke); rulers.segment(strokes, b-cap, b+cap, stroke)
             elseif kind == "rectangles" or kind == "band" then
                 shape := rectangle(at+(2pt, -3pt), 20pt, 6pt)
                 if item.filled then append(dst, fill(shape, item.fill ?? ink)) end
@@ -116,7 +121,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
                 end
             end
         end
-        if symbol != none then markers.paint(dst, symbol, markers.prepare(symbol), at+(12pt, 0pt), ink) end
+        markers.finish(dst, strokes, symbol, [at+(12pt, 0pt)], ink)
         labels.place(dst, entry.label, at+(28pt, 0pt), (0, 0.5))
     end
 end

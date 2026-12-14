@@ -74,6 +74,16 @@ end
 
 也可以写 `+dumbbell categories rows from before to after`。默认横向，`orientation: "vertical"` 改为纵向。用 `marker` 统一两端的标记，或用 `start_marker`、`finish_marker` 分别指定。两端颜色和图例文字也可独立设置。若每行另有阈值，可叠加一层带短竖线标记的散点，见[示例](examples/dumbbell.huak)和[效果图](gallery/dumbbell.svg)。
 
+## 标记与线条之间留白
+
+在 `plotting` 块中给标记设置 `gap`，折线就会在标记外缘前断开。下面的实心圆和折线之间留出 1pt，间隙里可以看到网格和下方的图层。
+
+```huak
++lines x [0, 1, 2] y [1, 2, 1] marked marker("circle", size: 6pt, gap: 1pt)
+```
+
+`gap` 从描边外缘量起，默认 `0pt`，也适用于 `custom_marker`、哑铃图、误差棒和图例中的线条。见[标记示例](examples/markers.huak)和[效果图](gallery/markers.svg)。
+
 ## 柱上标签
 
 在 `plotting` 块里写 `+Bar(xs, ys, labels: BarLabels())` 即可显示每根柱的数值。`label` 为图例文字，`labels` 控制柱上标签。下面的柱高为 24、42、34，柱内显示各自相对于 20 的倍数。

@@ -1,0 +1,119 @@
+import assertions.assert
+import color.rgb
+import geometry.{intersections, point_at, rectangle, region_intersection}
+import object.{append, bounds, fill, region}
+import pen.pensquare
+import "../plot.huak".*
+import "../plot/panels.huak" as stage
+import "../plot/placement.huak" as placement
+
+fn bare() -> Axis
+    return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [1, 100], xscale: "log10", xreverse: true, ylim: [0, 1])
+end
+
+fn center(fig:Figure) -> vec2
+    panels := stage.prepare(fig)
+    placement.layout(fig, panels)
+    return stage.point(panels[0], 10, 0.5)
+end
+
+// Probe a narrow strip along the line, measuring both ends from the center
+// on a reversed log axis. The expected radius includes any visible stroke.
+fn check(symbol:Marker, radius:length; hollow:bool = false, errors:bool = false)
+    fig := Figure(200pt, 140pt, background: none)
+    ax := add_axis(fig, bare())
+    plotting ax do
+        if errors then
+            +Errorbars([10], [0.5], [8], upper: [70], orientation: "horizontal", marker: symbol)
+        else
+            +Lines([2, 10, 80], [0.5, 0.5, 0.5], marker: symbol)
+        end
+    end
+    p := center(fig)
+    ink := region(render fig)
+    if hollow then
+        assert(len(region_intersection(ink, rectangle(p-(1pt, 1pt), 2pt, 2pt))) == 0, "a line shows inside the hollow marker")
+    end
+    for direction in [-1, 1] do
+        boundary := radius+symbol.gap
+        mid := p+(direction*(radius+symbol.gap/2), 0pt)
+        start := mid-(0pt, 0.02pt)
+        if direction < 0 then start = start-(20pt, 0pt) end
+        box := bounds(region_intersection(ink, rectangle(start, 20pt, 0.04pt)))
+        assert(len(box) == 2, "the line disappeared beyond the gap")
+        edge := box[0].x
+        if direction < 0 then edge = box[1].x end
+        assert(math.abs(direction*(edge-p.x)-boundary) < 0.01pt, "wrong distance from the marker to the line")
+    end
+end
+
+assert(marker().gap == 0pt)
+check(marker("circle", size: 6pt, gap: 1pt), 3.35pt)
+check(marker("circle", size: 10pt, gap: 2pt, stroked: false), 5pt)
+check(marker("circle", size: 6pt, gap: 1pt, filled: false), 3.35pt, hollow: true)
+check(marker("circle", size: 8pt, gap: 1pt, pen: pen(rgb(0, 0, 0), 2pt)), 5pt)
+check(marker("square", size: 8pt, gap: 1pt, pen: pen(rgb(0, 0, 0), 2pt)), 5pt, errors: true)
+check(marker("plus", size: 6pt, gap: 1pt), 3pt)
+// Scale 8x4 to 12x6, rotate, then add half of the 2pt pen on each side.
+bar := custom_marker(rectangle((2pt, 3pt), 8pt, 4pt), rotation: 90deg, gap: 2pt, pen: pen(rgb(0, 0, 0), 2pt))
+check(bar sized 12pt, 4pt)
+
+// Equal bounds, different distances along the 45-degree ray. At the
+// square's corner a scaled copy would add sqrt(2) times the requested gap.
+fn diagonal(name:string, radius:length; brush:pen? = none)
+    fig := Figure(200pt, 200pt, background: none)
+    ax := add_axis(fig, Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [0, 1], ylim: [0, 1], equal: true))
+    plotting ax do
+        +Lines([0.1, 0.5, 0.9], [0.1, 0.5, 0.9], marker: marker(name, size: 12pt, gap: 2pt, stroked: brush != none, pen: brush), width: 2pt)
+    end
+    result := render fig
+    p := point_at(result.paths[0], 1)
+    hits := intersections(path(p, p+(14pt, 14pt)), region(result))
+    assert(len(hits) == 2, "expected the marker edge and the start of the line")
+    a := math.norm(hits[0]-p)
+    b := math.norm(hits[1]-p)
+    assert(math.abs(math.min(a, b)-radius) < 0.001pt, "wrong diagonal marker radius")
+    assert(math.abs(math.abs(b-a)-2pt) < 0.001pt, "wrong diagonal gap")
+end
+diagonal("circle", 6pt)
+diagonal("diamond", 6pt/math.sqrt(2))
+diagonal("square", 6pt*math.sqrt(2))
+// Both strokes extend 1pt on the axes. Only the round pen stays circular.
+diagonal("circle", 7pt, brush: pen(rgb(0, 0, 0), 2pt))
+diagonal("circle", 6pt+math.sqrt(2)*1pt, brush: pensquare(2pt))
+
+// Both clearances reach the midpoint. No shaft should remain between them.
+nearby := Figure(200pt, 140pt, background: none)
+pair := add_axis(nearby, bare())
+plotting pair do
+    +Lines([9, 100/9], [0.5, 0.5], marker: marker("circle", size: 4pt, gap: 3pt))
+end
+assert(len(region_intersection(region(render nearby), rectangle(center(nearby)-(1pt, 1pt), 2pt, 2pt))) == 0, "overlapping gaps exposed the line")
+
+// Repeating a complex clearance contour used to exhaust the geometry
+// budget even on this short series. Keep the source dash phase intact
+// and put the same gap in the legend sample.
+dense := Figure(800pt, 140pt, background: none)
+row := add_axis(dense, Axis(xlim: [-1, 50], ylim: [0, 1], grid: false, legend: "top-left", spines: [], ticks_visible: false, labels_visible: false))
+xs := []; ys := []
+for i in 0:49 do xs += [i]; ys += [0.3] end
+dot := marker("circle", size: 6pt, gap: 1pt, pen: pen(rgb(0, 0, 0), 1pt))
+plotting row do
+    +Lines(xs, ys, marker: dot, dash: [7pt, 1pt], label: typ[Samples])
+end
+export dashed := render dense
+assert(len(dashed.paths[0]) == 49, "the marker gap split a dashed path")
+
+// A green line lies under the left gap. The right gap exposes the orange
+// page behind the transparent plot. Verify both on the exported PDF.
+fig := Figure(200pt, 200pt, background: none)
+ax := add_axis(fig, bare())
+plotting ax do
+    +Lines([100, 10], [0.5, 0.5], width: 6pt, color: rgb(0, 1, 0))
+    +Lines([80, 10, 2], [0.5, 0.5, 0.5], width: 4pt, color: rgb(1, 0, 0), marker: marker("circle", size: 12pt, gap: 5pt, stroked: false, fill: rgb(0, 0, 1)))
+end
+page := picture(200pt, 200pt)
+append(page, fill(rectangle((0pt, 0pt), 200pt, 200pt), rgb(1, 0.8, 0)))
+append(page, render fig)
+default page
+print("plot marker gap checks passed")

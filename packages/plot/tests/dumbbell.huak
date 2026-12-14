@@ -12,7 +12,7 @@ fig := Figure(420pt, 210pt)
 ax := axis(fig)
 values := [9, none, 4, -100, 6]
 pair := dumbbell categories ["A", "B", "C", none, "D"] from values to [2, 100, 4, 1, none]
-symbol := marker("square", size: 7pt)
+symbol := marker("square", size: 7pt, gap: 1pt)
 plotting ax do
     +pair marked symbol dashed [3pt, 2pt] named typ[Pair]
     legend "outside-right"
@@ -34,7 +34,7 @@ fn bare() -> Axis
     return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [])
 end
 
-// A per-end marker overrides the shared marker in the legend too.
+// A gap on just one side must not trim the other end of the shaft.
 mixed := Figure(240pt, 140pt, background: none)
 one := add_axis(mixed, bare())
 hollow := marker("square", size: 10pt, filled: false)
@@ -46,6 +46,11 @@ single := stage.prepare(mixed)
 placement.layout(mixed, single)
 panel := single[0]
 assert(len(panel.legends) == 2 and panel.legends[0].endpoint.marker == hollow and panel.legends[1].endpoint.marker == symbol)
+stroke := region(render mixed)
+start := stage.point(panel, 2, "A")
+finish := stage.point(panel, 8, "A")
+assert(len(region_intersection(stroke, rectangle(start+(1pt, -1pt), 2pt, 2pt))) > 0)
+assert(len(region_intersection(stroke, rectangle(finish-(4.7pt, 0.5pt), 0.5pt, 1pt))) == 0)
 
 // Shared categories reorder the second panel. On its reversed log axis,
 // the connector must still start at the first observation.
@@ -108,8 +113,8 @@ plotting rows do
         color: rgb(0, 0, 0),
         start_color: rgb(1, 0, 0),
         finish_color: rgb(0, 0, 1),
-        start_marker: marker("square", size: 10pt, stroked: false),
-        finish_marker: marker("circle", size: 6pt, stroked: false),
+        start_marker: marker("square", size: 10pt, gap: 4pt, stroked: false),
+        finish_marker: marker("circle", size: 6pt, gap: 2pt, stroked: false),
     )
 end
 default render probe

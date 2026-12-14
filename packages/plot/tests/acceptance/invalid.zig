@@ -33,6 +33,8 @@ pub const cases = [_]Case{
     .{ .source = "a:=axis(f); plotting a do +lines x [1] y [1,2] end", .expected = "lengths differ" },
     .{ .source = "marker(\"bogus\")", .expected = "unknown marker" },
     .{ .source = "marker(\"circle\") sized -1pt", .expected = "positive" },
+    .{ .source = "marker(\"circle\", gap: -1pt)", .expected = "marker gap must be nonnegative" },
+    .{ .source = "a:=axis(f); insert(a, Lines([0,1],[0,1],marker:Marker(shape:marker().shape,gap:-1pt))); render(f)", .expected = "marker gap must be nonnegative" },
     .{ .source = "a:=axis(f); plotting a do xscale \"log10\"; +lines x [0,1] y [1,2] end; render(f)", .expected = "positive data" },
     .{ .source = "a:=axis(f); plotting a do xlim [2,1] end; render(f)", .expected = "increasing" },
     .{ .source = "a:=axis(f); plotting a do +errorbars x [1] y [2] errors [-1] end; render(f)", .expected = "nonnegative" },

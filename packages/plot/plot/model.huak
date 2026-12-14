@@ -5,6 +5,7 @@ import theme
 export struct Marker
     shape:path
     size:length = 6pt
+    gap:length = 0pt
     filled:bool? = none
     fill:color? = none
     stroked:bool? = none

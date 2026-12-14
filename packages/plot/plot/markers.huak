@@ -1,25 +1,28 @@
-import geometry.{circle, rectangle, compound}
-import object.{bounds, draw, fill, filldraw, append}
+import geometry.{circle, rectangle, compound, offset, signed_area, subpaths}
+import object.{bounds, draw, fill, filldraw, append, region, exclude}
 import transform.{transformed, translate, scale, rotate}
 import math.{sin, cos, max}
 import assertions.assert
-import "model.huak".{Marker, Endpoint, Endpoints}
+import "model.huak".{Marker, Endpoints}
 
-export fn custom_marker(shape:path; size:length = 6pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
+fn validate_gap(gap:length)
+    assert(gap >= 0pt, "marker gap must be nonnegative")
+end
+
+export fn custom_marker(shape:path; size:length = 6pt, gap:length = 0pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
+    validate_gap(gap)
     box := bounds(shape)
     assert(len(box) == 2, "marker path must not be empty")
     span := max(box[1].x-box[0].x, box[1].y-box[0].y)
     assert(span > 0pt, "marker path must have a positive extent")
     normalized := transformed(transformed(shape, translate(-(box[0]+box[1])/2)), scale(1pt/span, 1pt/span))
-    return Marker(shape: normalized, size:, filled:, fill:, stroked:, pen:, rotation:)
+    return Marker(shape: normalized, size:, gap:, filled:, fill:, stroked:, pen:, rotation:)
 end
 
-export fn marker(name:string = "circle"; size:length = 6pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
+export fn marker(name:string = "circle"; size:length = 6pt, gap:length = 0pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
     shape := circle((0pt, 0pt), 0.5pt)
     open := false
-    if name == "circle" then
-        shape = circle((0pt, 0pt), 0.5pt)
-    elseif name == "square" then shape = rectangle((-0.5pt, -0.5pt), 1pt, 1pt)
+    if name == "square" then shape = rectangle((-0.5pt, -0.5pt), 1pt, 1pt)
     elseif name == "diamond" then shape = path([(0pt, 0.5pt), (0.5pt, 0pt), (0pt, -0.5pt), (-0.5pt, 0pt)], true)
     elseif name == "plus" or name == "cross" then
         shape = compound([path((-0.5pt, 0pt), (0.5pt, 0pt)), path((0pt, -0.5pt), (0pt, 0.5pt))])
@@ -34,7 +37,7 @@ export fn marker(name:string = "circle"; size:length = 6pt, filled:bool? = none,
             points += [(r*cos(a), r*sin(a))]
         end
         shape = path(points, true)
-    else
+    elseif name != "circle" then
         assert(name == "triangle_up" or name == "triangle_down" or name == "triangle_left" or name == "triangle_right", "unknown marker: "+name)
         shape = path([(0pt, 0.5pt), (-0.5pt, -0.5pt), (0.5pt, -0.5pt)], true)
         a := 0deg
@@ -45,11 +48,12 @@ export fn marker(name:string = "circle"; size:length = 6pt, filled:bool? = none,
     end
     effective_filled := filled
     if open and effective_filled == none and fill == none then effective_filled = false end
-    return custom_marker(shape, size:, filled: effective_filled, fill:, stroked:, pen:, rotation:)
+    return custom_marker(shape, size:, gap:, filled: effective_filled, fill:, stroked:, pen:, rotation:)
 end
 
 // Prepare once per series, then translate this local shape for each sample.
 export fn prepare(symbol:Marker, size:length? = none) -> path
+    validate_gap(symbol.gap)
     extent := size ?? symbol.size
     assert(extent > 0pt, "marker size must be positive")
     result := transformed(symbol.shape, scale(extent/1pt, extent/1pt))
@@ -68,14 +72,43 @@ export fn paint(dst:picture, symbol:Marker, shape:path, position:vec2, ink:color
     else append(dst, filldraw(shifted, interior, stroke)) end
 end
 
-fn paint_end(dst:picture, endpoint:Endpoint, positions:list, ink:color)
-    shape := prepare(endpoint.marker)
-    for p in positions do paint(dst, endpoint.marker, shape, p, endpoint.color ?? ink) end
+// Isolate only the strokes belonging to this series. With no gap the caller
+// keeps drawing directly into its original destination.
+export fn underlay(dst:picture, symbol:Marker?, other:Marker? = none) -> picture
+    if (symbol == none or symbol.gap <= 0pt) and (other == none or other.gap <= 0pt) then return dst end
+    strokes := picture()
+    append(dst, strokes)
+    return strokes
 end
 
-export fn endpoints(dst:picture, ends:Endpoints, starts:list, finishes:list, ink:color)
-    paint_end(dst, ends.start, starts, ink)
-    paint_end(dst, ends.finish, finishes, ink)
+// The nonzero region has positive outer contours and negative holes. Clear
+// the interior as well, including the center of a hollow marker.
+fn clearance(symbol:Marker, shape:path, ink:color) -> path
+    sample := picture()
+    paint(sample, symbol, shape, (0pt, 0pt), ink)
+    outer := []
+    for contour in subpaths(region(sample)) do
+        if signed_area(contour) > 0 then outer += [contour] end
+    end
+    return offset(compound(outer), symbol.gap, join: "round")
+end
+
+// Cut all positions of a symbol at once, keeping the original dash phase.
+export fn finish(dst:picture, strokes:picture, symbol:Marker?, positions:list, ink:color)
+    if symbol == none then return end
+    shape := prepare(symbol)
+    if strokes != dst and symbol.gap > 0pt and len(positions) > 0 then
+        mask := clearance(symbol, shape, ink)
+        holes := []
+        for p in positions do holes += [transformed(mask, translate(p))] end
+        exclude(dst, [strokes], compound(holes))
+    end
+    for p in positions do paint(dst, symbol, shape, p, ink) end
+end
+
+export fn endpoints(dst:picture, strokes:picture, ends:Endpoints, starts:list, finishes:list, ink:color)
+    finish(dst, strokes, ends.start.marker, starts, ends.start.color ?? ink)
+    finish(dst, strokes, ends.finish.marker, finishes, ends.finish.color ?? ink)
 end
 
 export fn inherited(symbol:Marker; filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none) -> Marker
