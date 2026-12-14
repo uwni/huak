@@ -227,3 +227,17 @@ test "standalone path and text objects need no drawing container" {
         try t.expectEqual(@as(usize, 1), std.mem.count(u8, text, "Standalone objects"));
     }
 }
+
+test "paint.connect fits the actual boundaries of independent stroke objects" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(&library, @embedFile("connect.huak"), optimize);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try execute(&machine);
+    }
+}

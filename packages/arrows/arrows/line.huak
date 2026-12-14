@@ -3,20 +3,23 @@
 // the line's own paint, shaft and marks alike, is one path filled once, so
 // that where they overlap nothing is painted twice: no seam shows, and a
 // translucent or graded paint runs on unbroken.
-import math.{atan2, max, min, norm, unit}
-import geometry.{arclength, compound, contour_ranges, intersection_times, joined, point_at, region_union, reverse, sample_at_length, signed_area, subpaths, tangent_at, trimmed}
+import math.{atan2, dot, max, min, norm, unit}
+import geometry.{arclength, compound, contour_ranges, intersection_times, joined, point_at, rectangle, region_difference, region_union, reverse, sample_at_length, signed_area, subpaths, tangent_at, trimmed}
 import object.{append, bounds, draw, fill, filldraw, region}
 import transform.{bent, compose, rotate, scale, transformed, translate}
-import pen.stroke_sections
+import pen.{penoffset, stroke_sections}
 import solver.{unknown, value}
 import solving.solving
 import assertions.assert
 import "model.huak".{Line, Mark, Along, Piece}
-import "contact.huak".{Contact, TOLERANCE, seat, shaft_ink, width_across}
 
 // A miter limit high enough that mitred joins reach the nominal corners,
 // however sharp.
 MITER := 64
+
+// The default tolerance of the region operations: stretches shorter than
+// this cannot be told from none.
+TOLERANCE := 0.001pt
 
 // `curve` drawn with `pen`, with `tip` at its end and `toe` at its start,
 // each `none` or a mark, and with the marks in `marks`, made by `along`,
@@ -28,21 +31,16 @@ MITER := 64
 // it the toe's ink ends and the tip's ink begins, `none` where there is no
 // mark, it returns the curve reshaped between those two places and left
 // itself where the marks lie. The marks stand on the curve itself.
-// An unmarked end of a solid, butt-ended line can meet a contact without
-// changing the route or any mark's position.
-export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, marks:list = [], strands:list = [0pt], decoration:function? = none, start_contact:Contact? = none, end_contact:Contact? = none) -> picture
+export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, marks:list = [], strands:list = [0pt], decoration:function? = none) -> picture
     assert(len(strands) > 0, "a line needs at least one strand")
-    if toe != none then start_contact = none end
-    if tip != none then end_contact = none end
-    unmarked := tip == none and toe == none and len(marks) == 0
-    if unmarked and ((start_contact == none and end_contact == none) or len(subpaths(curve)) != 1 or arclength(curve) == 0pt) then
+    if tip == none and toe == none and len(marks) == 0 then
         result := picture()
         for offset in strands do append(result, draw(shaped(strand(curve, offset), decoration, none, none), pen)) end
         return result
     end
     paint := pen.paint
     total := arclength(curve)
-    assert(len(subpaths(curve)) == 1 and total > 0pt, "a line with marks or contacts must be one subpath of nonzero length")
+    assert(len(subpaths(curve)) == 1 and total > 0pt, "a line with marks must be one subpath of nonzero length")
     ended := 0
     if tip != none then ended = ended+1 end
     if toe != none then ended = ended+1 end
@@ -86,9 +84,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
     // Each strand is taken from the curve itself and then decorated between
     // the marks, as Fletcher decorates each extruded stroke on its own.
     own := []
-    for i in 0:len(strands)-1 do
-        own += shaft(curve, pen, total, strands[i], starts[i], total-backs[i], decoration, from, to, start_contact, end_contact)
-    end
+    for i in 0:len(strands)-1 do own += shaft(curve, pen, total, strands[i], starts[i], total-backs[i], decoration, from, to) end
     under := []
     over := []
     for item in laid do sort(item, paint, own, under, over) end
@@ -103,7 +99,10 @@ end
 // the pen's width across that direction, the line's length `total`, and how
 // many of its ends carry a mark. The one place a Line is made.
 fn styled(brush:pen, paint:any, direction:vec2, total:length, ended:int) -> Line
-    return Line(paint: paint, thickness: width_across(brush, direction), length: total, ends: ended)
+    right := (direction.y, -direction.x)
+    width := dot(penoffset(brush, direction)-penoffset(brush, -direction), right)
+    assert(width > 0pt, "the pen must have a width across the line")
+    return Line(paint: paint, thickness: width, length: total, ends: ended)
 end
 
 fn drawn(mark:function, style:Line) -> Mark
@@ -185,11 +184,7 @@ fn necks(shape:Mark, style:Line, offsets:list) -> list
     ink := covering(shape, style.paint)
     box := bounds(ink)
     assert(len(box) == 2, "a mark that names no neck needs ink for the shaft to end in")
-    for offset in offsets do
-        at := seat(ink, box, style.thickness, offset)
-        if at == none then panic("a strand "+str(offset)+" off the axis has nowhere to end inside the mark")
-        else result += [-at] end
-    end
+    for offset in offsets do result += [inside(ink, box, style.thickness, offset)] end
     return result
 end
 
@@ -197,6 +192,42 @@ end
 // axis, on a line drawn with `line`.
 export fn neck(shape:Mark, line:Line, offset:length = 0pt) -> length
     return necks(shape, line, [offset])[0]
+end
+
+// The middle of the first stretch, coming from behind, along which a band
+// `width` wide, centred `offset` left of the axis, lies whole inside `ink`,
+// as a distance behind the tip.
+fn inside(ink:path, box:list, width:length, offset:length) -> length
+    low:vec2 := box[0]
+    high:vec2 := box[1]
+    rear := low.x-width
+    front := high.x+width
+    band := rectangle((rear, offset-width/2), front-rear, width)
+    // The spans along the axis over which some of the band is bare.
+    spans := []
+    for contour in subpaths(region_difference(band, ink)) do
+        extent := bounds(contour)
+        if len(extent) == 2 then spans += [[extent[0].x, extent[1].x]] end
+    end
+    // From behind, pass every bare span that reaches the stretch's start;
+    // the stretch runs on to the next bare span.
+    start := rear
+    passing := true
+    while passing do
+        passing = false
+        for span in spans do
+            if span[0] <= start+TOLERANCE and span[1] > start then
+                start = span[1]
+                passing = true
+            end
+        end
+    end
+    stop := front
+    for span in spans do
+        if span[0] > start and span[0] < stop then stop = span[0] end
+    end
+    assert(stop-start > TOLERANCE, "a strand "+str(offset)+" off the axis has nowhere to end inside the mark")
+    return -(start+stop)/2
 end
 
 // The ink of a mark that hides a strand's end: all of it but a fill that
@@ -219,7 +250,7 @@ end
 // across where it is cut short. A decoration leaves the strand itself where
 // the marks lie, so the strand is cut the same distance from either end,
 // decorated or not.
-fn shaft(curve:path, brush:pen, total:length, offset:length, start:length, stop:length, decoration:function?, from:length?, to:length?, start_contact:Contact?, end_contact:Contact?) -> list
+fn shaft(curve:path, brush:pen, total:length, offset:length, start:length, stop:length, decoration:function?, from:length?, to:length?) -> list
     if stop <= start then return [] end
     plain := strand(curve, offset)
     first_mark:length? := none
@@ -232,7 +263,7 @@ fn shaft(curve:path, brush:pen, total:length, offset:length, start:length, stop:
     last := span[1]
     if start > 0pt then first = time_at(line, to_start(curve, offset, start)) end
     if stop < total then last = time_at(line, arclength(line)-to_end(curve, total, offset, stop)) end
-    return shaft_ink(curve, line, brush, first, last, start_contact, end_contact)
+    return stroke_sections(line, brush, [[0, first, last]])
 end
 
 // How far along the strand `offset` to the left of the curve the point
@@ -329,7 +360,7 @@ fn placed(shape:Mark, style:Line, curve:path, total:length, distance:length, bac
     chord:vec2 := tip[0]-end_point[0]
     if backward then chord = end_point[0]-tip[0] end
     direction:vec2 := tip[1]
-    if norm(chord) > TOLERANCE then direction = unit(chord) end
+    if norm(chord) > 0.001pt then direction = unit(chord) end
     rigid := compose(flip, compose(rotate(atan2(direction.y, direction.x)), translate(tip[0])))
     for item in shape.pieces do
         piece:Piece := copy(item)

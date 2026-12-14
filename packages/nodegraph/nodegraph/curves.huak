@@ -144,7 +144,7 @@ end
 
 QUARTER_KAPPA := 4/3*tan(22.5deg)
 
-fn boxes_overlap(a:list, b:list, pad:length) -> bool
+export fn boxes_overlap(a:list, b:list, pad:length) -> bool
     if len(a) < 2 or len(b) < 2 then return false end
     a0:vec2 := a[0]
     a1:vec2 := a[1]

@@ -1,70 +1,25 @@
-// Contacts change the shaft's two faces independently, after all mark
-// positions have been measured. Verify the resulting ink, not just bounds.
+// The bare end of a line is a normal draw object. The arrow package
+// never extends it or draws a second copy of the target.
 import assertions.assert
 import color.rgb
-import geometry.{arc, circle, compound, joined, offset, region_difference, region_intersection, region_union, reverse}
-import object.{draw, region}
+import geometry.{circle, offset, region_difference}
+import object.{draw, fill, region}
+import paint.connect
 import "../arrows.huak" as arrows
-import "../arrows/contact.huak".TOLERANCE
 
-fn same_ink(actual:path, expected:path, why:string)
-    assert(len(region_difference(actual, offset(expected, TOLERANCE))) == 0, why+" gained ink")
-    assert(len(region_difference(expected, offset(actual, TOLERANCE))) == 0, why+" lost ink")
-end
-
-paint := rgb(0, 0, 0)
-brush := pen(paint, 1pt, cap: "butt")
-tail := (0pt, 0pt)
-head := (60pt, 0pt)
+black := rgb(0, 0, 0)
+brush := pen(black, 1pt)
+center := (0pt, 0pt)
 radius := 5pt
-rim := (radius, 0pt)
-route := path(tail+rim, head-rim)
-a := circle(tail, radius)
-b := reverse(circle(head, radius))
-start := arrows.Contact(outline: a)
-finish := arrows.Contact(outline: b)
-
-// Neither the centre strand nor its parallel neighbours stop at the
-// axial hit. Each fills its own strip between opposite-winding outlines.
-strands := [-2pt, 0pt, 2pt]
-fitted := arrows.line(route, brush, strands:, start_contact: start, end_contact: finish)
-full := arrows.line(path(tail, head), brush, strands:)
-same_ink(region(fitted), region_difference(region(full), compound([a, b])), "parallel contacts")
-
-// The toe wins at the start. An opaque node covers the bare end. The
-// midpoint mark stays at the nominal midpoint despite the extra ink.
-finish.covered = true
-middle := [arrows.along(arrows.disk)]
-reference := arrows.line(route, brush, toe: arrows.asymptote, marks: middle)
-linked := arrows.line(route, brush, toe: arrows.asymptote, marks: middle, start_contact: start, end_contact: finish)
-extension := region(draw(path(head-rim, head), brush))
-same_ink(region(linked), region_union(region(reference), extension), "toe and midpoint")
-
-// At an oblique entry, the inside of a curved shaft can reach across the
-// outline before its centreline does.
-turn := arc((0pt, -10pt), 10pt, 180deg, -90deg)
-sloping := path([(-5pt, -5pt), (5pt, 5pt), (10pt, 5pt), (10pt, -5pt)], true)
-curved := arrows.line(turn, pen(paint, 2pt, cap: "butt"), end_contact: arrows.Contact(outline: sloping))
-assert(len(region_intersection(region(curved), offset(sloping, -TOLERANCE))) == 0, "curved shaft enters node")
-
-// Only the adjacent face may cut the shaft, even when the same route
-// passes across the same shape elsewhere.
-up := (0pt, radius/2)
-returning := path([rim, head, head+up, up-rim])
-back := arrows.line(returning, brush, start_contact: start)
-crossing := region(draw(path(up+rim, up-rim), brush))
-assert(len(region_difference(crossing, region(back))) == 0, "remote crossing was clipped")
-
-// A later crossing through the first node's centre buries the extended
-// start face inside the shaft. Only this end must revert to its plain cap.
-rise := (0pt, 2*radius)
-loop := path([rim, 2*rim, 2*rim+rise, rise, -rise, head-rise, head-rise/2])
-expected := region(draw(joined(loop, path(head-rise/2, head)), brush))
-same_ink(region(arrows.line(loop, brush, start_contact: start, end_contact: finish)), expected, "start fallback")
-same_ink(region(arrows.line(reverse(loop), brush, start_contact: finish, end_contact: start)), expected, "end fallback")
-
-// An unmarked compound path remains a native stroke.
-split := compound([path(tail+rim, head/2-rim), path(head/2+rim, head-rim)])
-plain := arrows.line(split, brush, start_contact: start, end_contact: finish)
-same_ink(region(plain), region(draw(split, brush)), "compound path")
+end_point := (60pt, 0pt)
+rim := circle(center, radius)
+source := arrows.line(path((radius, 0pt), end_point), brush)
+wire := source.children[0]
+linked := connect(wire, fill(rim, black))
+expected := region_difference(region(draw(path(center, end_point), brush)), rim)
+actual := region(linked.children[0])
+tolerance := 0.001pt
+assert(len(region_difference(actual, offset(expected, tolerance))) == 0, "wire entered target")
+assert(len(region_difference(expected, offset(actual, tolerance))) == 0, "wire left a gap")
+assert(wire.parent == source, "joining a wire changed the arrow picture")
 print("contact checks passed")

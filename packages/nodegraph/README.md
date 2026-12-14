@@ -192,9 +192,9 @@ The `junctions` export in [diagrams.huak](examples/diagrams.huak) shows a
 three-way and a four-way connection with a bridge between them.
 
 When a solid line with a flat cap snaps to a visible node, its unmarked end
-follows the local outline across the width of the stroke. An opaque fill
-painted over the line can hide an overlap. This leaves the route, labels
-and arrowheads in place. Exact anchors, deliberate gaps, dashed lines and
+follows the local ink boundary across the width of the stroke. The same
+trim and extend operation as `paint.connect` preserves the route, labels
+and arrowheads. Exact anchors, deliberate gaps, dashed lines and
 round or square caps keep their original ends. If the outline folds back
 or cannot span the stroke, the original end is preserved.
 

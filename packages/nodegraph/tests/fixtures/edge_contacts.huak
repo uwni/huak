@@ -1,11 +1,11 @@
 // Check the ink of each edge in scene coordinates, before a node can hide it.
 import assertions.assert
 import color.rgb
-import geometry.{offset, point_at, region_difference, region_intersection}
+import geometry.{offset, point_at, region_difference, region_intersection, region_union}
 import math.{abs, norm}
 import object.{bounds, draw, region}
 import transform.{matrix, rotate}
-import "../../nodegraph.huak".{Node, Circle, Edge, Mark, absolute, geometry, junction, named, route}
+import "../../nodegraph.huak".{Node, Circle, Edge, Mark, absolute, diagram, geometry, junction, named, route}
 import "../../nodegraph/render.huak" as render
 import "@uwni/arrows" as tips
 
@@ -20,16 +20,15 @@ fn ink(item:any) -> path
 end
 
 // All wires here run straight from the origin. Their whole width must be
-// visible outside the node, on the half nearest the joint. Only an opaque
-// node painted over the wire can safely hide an overlap.
-fn contact(item:any, body:path, toward:vec2, covered:bool)
+// visible up to the actual outline, independent of fill opacity and order.
+fn contact(item:any, body:path, toward:vec2)
     painted := ink(item)
     width:length := item.source.thickness
     strip := region(draw(path(origin, toward/2), pen(black, width, cap: "butt")))
     exposed := region_difference(strip, offset(body, tolerance))
     assert(len(region_difference(exposed, painted)) == 0, "unpainted wedge at "+item.name)
     overlap := region_intersection(painted, offset(body, -tolerance))
-    assert((len(overlap) > 0) == covered, "incorrect overlap at "+item.name)
+    assert(len(overlap) == 0, "incorrect overlap at "+item.name)
 end
 
 // A T with two ordinary wires and the bare end of an Asymptote arrow.
@@ -47,31 +46,33 @@ radius := hub.radius ?? 0pt
 assert(abs(norm(point_at(signal, 0))-radius) < tolerance, "route starts at the rim")
 assert(abs(bounds(ink(g.by_name["signal"]))[1].x-(east.x-radius)) < tolerance, "tip stays at the opposite rim")
 rim := g.by_name["hub"].outline
-contact(g.by_name["in"], rim, up, true)
-contact(g.by_name["out"], rim, -up, true)
-contact(g.by_name["signal"], rim, east, true)
+contact(g.by_name["in"], rim, up)
+contact(g.by_name["out"], rim, -up)
+contact(g.by_name["signal"], rim, east)
 
-fn check(node:Node, covered:bool)
+fn check(node:Node)
     wire := Edge(node, absolute(east), name: node.name+" wire", marks: [], thickness: 2pt)
     scene := geometry([node, wire], node_defocus: 0)
-    contact(scene.objects[1], scene.objects[0].outline, east, covered)
+    // A wire ending outside a ring does not cross its central hole.
+    body := region_union(scene.objects[0].outline, region(render.node_object(scene.objects[0]).content))
+    contact(scene.objects[1], body, east)
 end
 
 // A sloped side must meet both corners of the line. Matching paint colours
 // alone do not permit overlap when the wire is drawn on top.
 side := Node(typ[], absolute(origin), name: "sloped", width: 16pt, height: 16pt, transform: rotate(30deg), fill: black)
-check(side, false)
+check(side)
 // The same layer in the opposite order. The absolute endpoint must retain
 // the hit selected by automatic snapping even without an explicit handle.
 auto_hit := geometry([Edge(absolute(origin), absolute(east), name: "automatic", marks: []), side])
-contact(auto_hit.objects[0], auto_hit.objects[1].outline, east, true)
+contact(auto_hit.objects[0], auto_hit.objects[1].outline, east)
 disk := Node(typ[], absolute(origin), name: "ellipse", shape: Circle(), radius: 6pt, transform: matrix(2, 0, 1, 1, 0pt, 0pt), layer: 1, fill: black)
-check(disk, true)
+check(disk)
 disk.fill = rgb(0, 0, 1, 0.5)
-check(disk, false)
+check(disk)
 disk.fill = none
 disk.thickness = 1pt
-check(disk, false)
+check(disk)
 
 // The control is a plain stroke of the public route. No expected boundary
 // coordinates depend on the shape or on the contact algorithm.
@@ -100,4 +101,86 @@ unchanged(caption, Edge(caption, to, marks: []), "invisible text box")
 tongue := path([(-4pt, -4pt), (4pt, -4pt), (4pt, -0.5pt), (8pt, -0.5pt), (8pt, 0.5pt), (4pt, 0.5pt), (4pt, 4pt), (-4pt, 4pt)], true)
 step := Node(typ[], absolute(origin), name: "step", outline: tongue, fill: black, layer: 1)
 unchanged(step, Edge(step, to, marks: [], thickness: 2pt), "no full-width contact on the adjacent face")
+
+// Scene composition merges connected same-color opaque objects into one
+// filled silhouette to avoid antialiasing seams, while keeping different
+// colors, translucent paints, multi-color nodes, text labels, crossing
+// clearances and overlapping layers separate.
+red := rgb(1, 0, 0)
+white := rgb(1, 1, 1)
+semi := rgb(0, 0, 0, 0.5)
+
+// Same-color opaque T junction (two plain wires + one arrowed wire) merges to one object.
+merged_t := diagram([
+    hub,
+    Edge(absolute(up), hub, name: "t_in", marks: [], stroke: black),
+    Edge(hub, absolute(-up), name: "t_out", marks: [], stroke: black),
+    Edge(hub, absolute(east), name: "t_sig", marks: [Mark("custom", draw: tips.asymptote)], stroke: black, thickness: 1pt),
+])
+assert(len(merged_t.children[0].children) == 1, "same-color opaque junction must merge into one fill")
+
+// Same-color opaque stroked ring + wire merges to one object and keeps its central hole.
+ring := Node(typ[], absolute(origin), name: "ring", shape: Circle(), radius: 6pt, fill: none, stroke: black, thickness: 2pt)
+merged_ring := diagram([ring, Edge(ring, absolute(east), marks: [], stroke: black, thickness: 2pt)])
+assert(len(merged_ring.children[0].children) == 1, "same-color opaque stroked ring must merge with wire")
+ring_box := bounds(merged_ring)
+ring_center := (ring_box[0].x+7pt, (ring_box[0].y+ring_box[1].y)/2)
+center_probe := region(draw(path(ring_center-(1pt, 0pt), ring_center+(1pt, 0pt)), pen(black, 2pt)))
+assert(len(region_intersection(region(merged_ring), center_probe)) == 0, "merged ring must keep its hole")
+
+// An intervening different-color node at the other end of a wire must not
+// block merging at the same-color end or bleed colors.
+hub0 := junction(absolute(origin), name: "hub0", color: black, layer: 0)
+red_end := Node(typ[], absolute(east), name: "red_end", shape: Circle(), radius: 6pt, fill: red, layer: 0)
+mixed_wire := Edge(hub0, red_end, marks: [], stroke: black, thickness: 2pt, layer: 0)
+mixed_pic := diagram([hub0, red_end, mixed_wire])
+assert(len(mixed_pic.children[0].children) == 2, "same-color end must merge while different-color end stays separate")
+
+// Different-color joint stays separate (no color bleed).
+red_hub := junction(absolute(origin), name: "red_hub", color: red)
+diff_pic := diagram([red_hub, Edge(red_hub, absolute(east), marks: [], stroke: black)])
+assert(len(diff_pic.children[0].children) == 2, "different-color joint must stay separate")
+
+// Translucent (alpha < 1) same-color joint stays separate.
+semi_hub := junction(absolute(origin), name: "semi_hub", color: semi)
+semi_pic := diagram([semi_hub, Edge(semi_hub, absolute(east), marks: [], stroke: semi)])
+assert(len(semi_pic.children[0].children) == 2, "translucent joint must stay separate")
+
+// Multi-color node (white fill + black stroke) stays separate so its fill is preserved.
+hollow := Node(typ[], absolute(origin), name: "hollow", shape: Circle(), radius: 6pt, fill: white, stroke: black, thickness: 1pt)
+hollow_pic := diagram([hollow, Edge(hollow, absolute(east), marks: [], stroke: black)])
+assert(len(hollow_pic.children[0].children) == 2, "multi-color node must not merge")
+
+// Stroked node with text stays separate so native text is preserved.
+labeled := Node(typ[A], absolute(origin), name: "labeled", shape: Circle(), radius: 8pt, fill: none, stroke: black, thickness: 1pt)
+labeled_pic := diagram([labeled, Edge(labeled, absolute(east), marks: [], stroke: black)])
+assert(len(labeled_pic.children[0].children) == 2, "labeled node must not merge")
+
+// An intervening overlapping different-color node blocks reordering across layers.
+mid_red := Node(typ[], absolute((30pt, 0pt)), name: "mid_red", width: 10pt, height: 10pt, fill: red, layer: 0)
+over_wire := Edge(hub0, absolute(east), marks: [], stroke: black, thickness: 2pt, layer: 0)
+blocked_pic := diagram([hub0, mid_red, over_wire])
+assert(len(blocked_pic.children[0].children) == 3, "overlapping different-color object must block merge across z-order")
+
+// An intervening crossing clearance blocks merging across it.
+cut_wire := Edge(absolute((30pt, -20pt)), absolute((30pt, 20pt)), marks: [], stroke: red, crossing: true, layer: 0)
+clear_pic := diagram([hub0, cut_wire, over_wire])
+assert(len(clear_pic.children[0].children) == 3, "clearance barrier must block merge across z-order")
+
+// A non-uniform mark (different fill/stroke paint) stays separate from a same-color node.
+red_head := Edge(hub, absolute(east), marks: [Mark("solid", fill: red)], stroke: black)
+assert(len(diagram([hub, red_head]).children[0].children) == 2, "edge with differently colored mark must stay separate")
+hollow_head := Edge(hub, absolute(east), marks: [Mark("custom", draw: tips.disk.with(fill: white))], stroke: black)
+assert(len(diagram([hub, hollow_head]).children[0].children) == 2, "edge with two-color custom mark must stay separate")
+
+// Merging an upper junction into a lower crossing wire keeps the wire's clearance on lower objects.
+under_wire := Edge(absolute((30pt, -20pt)), absolute((30pt, 20pt)), marks: [], stroke: red, layer: -1)
+cross_wire := Edge(hub, absolute(east), marks: [], stroke: black, crossing: true, layer: 0)
+cross_pic := diagram([under_wire, cross_wire, hub])
+assert(len(cross_pic.children[0].children) == 2, "upper junction merges into crossing wire")
+// The red under-wire must still be cleared where cross_wire crosses it.
+cross_box := bounds(cross_pic)
+cross_probe := region(draw(path((cross_box[0].x+32pt, (cross_box[0].y+cross_box[1].y)/2-0.5pt), (cross_box[0].x+32pt, (cross_box[0].y+cross_box[1].y)/2+0.5pt)), pen(red, 1pt)))
+assert(len(region_intersection(region(cross_pic.children[0].children[0]), cross_probe)) == 0, "crossing wire clearance must remain active after merge")
+
 print("edge contact checks passed")

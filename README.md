@@ -100,6 +100,26 @@ end
 
 `color.mix(a, b, t)`、`palette.sample` 和 `palette.steps` 默认在 sRGB 通道上插值，可选 `space: "oklab"`。透明度始终独立线性插值。Oklab 和 OKLCH 颜色转回 sRGB 后逐通道截到 0 至 1。渐变渲染仍使用原有插值规则。
 
+## 让线端贴合另一条描边
+
+`paint.connect(a, b, …)` 接收至少两个静态路径对象，按参数顺序返回一张新 `picture`，原对象保持不变。下面的线段左端恰好碰到圆环外缘，右端伸到了另一个圆环的中心线上。两端分别延伸和裁切，沿圆弧收口。
+
+```huak
+import paint.*
+
+radius := 6pt
+width := 4pt
+distance := 40pt
+rim := pen(rgb(0.2, 0.3, 0.6), width)
+wire := pen(rgb(0, 0, 0), 2pt)
+left := draw(circle((0pt, 0pt), radius), rim)
+right := draw(circle((distance, 0pt), radius), rim)
+link := draw(path((radius+width/2, 0pt), (distance-radius, 0pt)), wire)
+default connect(left, link, right)
+```
+
+只有开路径的平头端面参与调整。函数检查各对象原有的墨迹轮廓，保留线条中途的交叉与两端原有的间隙。圆头、方头或无法横跨整个端面的边界保持原样。若多个目标同时符合条件，按传入顺序取第一个能完成调整的目标。调整后的描边以原画笔的颜料填充。
+
 ## 沿路径改变笔尖
 
 `moving()` 中的 `t` 从 0 到 1，表示当前子路径的弧长比例。下例使用同一支笔绘制曲线和擦除指定对象。方笔的横向尺寸随 `t²` 增长，纵向尺寸减半，同时旋转 135°。

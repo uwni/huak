@@ -43,28 +43,42 @@ end
 
 // The marks of an edge as arrows draws them: the mark at its tip and the
 // one at its start, none where there is no mark, and those partway along it.
-// Several marks at one end stand one behind another.
+// Several marks at one end stand one behind another. `uniform` is true iff
+// every mark paints exclusively with the edge's own ink.
 export struct Ends
     tip:function? = none
     toe:function? = none
     along:list
+    uniform:bool = true
+end
+
+fn uses_ink(mark:function, ink:color, width:length) -> bool
+    shape:tips.Mark := mark(tips.Line(paint: ink, thickness: width))
+    for item in shape.pieces do
+        piece:tips.Piece := item
+        if piece.fill != false and piece.fill != ink then return false end
+        if piece.stroke != false and piece.stroke != ink then return false end
+    end
+    return true
 end
 
 export fn ends(descriptions:list, ink:color, width:length, default_size:length) -> Ends
     at_tip := []
     at_toe := []
     along := []
+    uniform := true
     for item in descriptions do
         description:model.Mark := item
         assert(description.position >= 0 and description.position <= 1, "mark position must be in [0, 1]")
         drawn := made(description, ink, width, default_size)
         if drawn != none then
+            if uniform then uniform = uses_ink(drawn, ink, width) end
             if description.position <= 0 then at_toe += [drawn]
             elseif description.position >= 1 then at_tip += [drawn]
             else along += [tips.along(drawn, description.position)] end
         end
     end
-    return Ends(tip: lined_up(at_tip), toe: lined_up(at_toe), along: along)
+    return Ends(tip: lined_up(at_tip), toe: lined_up(at_toe), along: along, uniform: uniform)
 end
 
 fn lined_up(marks:list) -> function?

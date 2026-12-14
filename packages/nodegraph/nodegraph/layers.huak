@@ -1,0 +1,142 @@
+// Layer ordering, clearance masks and the final canvas.
+import assertions.assert
+import geometry.{compound, region_intersection, region_union}
+import math.{max, min}
+import object.{append, bounds, fill, region}
+import paint.cut
+import transform.translate
+import "curves.huak".boxes_overlap
+import "model.huak" as model
+
+// off_canvas marks an object that never sizes the canvas: a hidden floating
+// item or the debug overlay.
+export struct PaintedObject
+    content:object
+    clearance:path
+    layer:float
+    off_canvas:bool
+    strands:list = []
+    solid:color? = none
+    joins:list = []
+end
+
+fn object_layer(item:any) -> float
+    return item.layer
+end
+
+// The default geometric tolerance of region().
+tolerance := 0.001pt
+
+export fn same_color(a:color, b:color) -> bool
+    return a.r == b.r and a.g == b.g and a.b == b.b and a.a == b.a
+end
+
+// Adjacent opaque fills rasterised separately can leave an antialiasing
+// seam on a shared boundary. Paint a connected, single-colour silhouette
+// once. Never move ink past an intervening mask or overlapping object.
+fn common_join(a:list, b:list) -> bool
+    for x in a do
+        for y in b do
+            if x == y then return true end
+        end
+    end
+    return false
+end
+
+fn can_merge(upper:PaintedObject, lower:PaintedObject, upper_box:list, lower_box:list) -> bool
+    paint := upper.solid
+    other := lower.solid
+    if paint == none or other == none then return false end
+    if paint.a != 1 or not same_color(paint, other) then return false end
+    if not common_join(upper.joins, lower.joins) then return false end
+    return boxes_overlap(upper_box, lower_box, tolerance)
+end
+
+// Nearest lower partner without crossing a clearance barrier. A clearance on
+// the partner itself only cuts objects strictly below it, never an upper
+// object merging into it.
+fn find_partner(ordered:list, boxes:list, upper_index:int) -> int?
+    upper:PaintedObject := ordered[upper_index]
+    for j in upper_index-1:-1:0 do
+        if ordered[j] == none then continue end
+        lower:PaintedObject := ordered[j]
+        if can_merge(upper, lower, boxes[upper_index], boxes[j]) then return j end
+        if len(lower.clearance) > 0 then return none end
+    end
+    return none
+end
+
+// Under the painter's algorithm, `upper` may move down to `target` iff its
+// ink is disjoint from every intervening object in `(target, upper)`.
+fn commutes_below(ordered:list, boxes:list, upper_index:int, target_index:int, upper_ink:path) -> bool
+    if target_index+1 > upper_index-1 then return true end
+    for k in target_index+1:upper_index-1 do
+        if ordered[k] == none then continue end
+        if not boxes_overlap(boxes[upper_index], boxes[k], 0pt) then continue end
+        if len(region_intersection(upper_ink, region(ordered[k].content))) > 0 then return false end
+    end
+    return true
+end
+
+fn unite(ordered:list, boxes:list)
+    for i in len(ordered)-1:-1:1 do
+        upper:PaintedObject := ordered[i]
+        paint := upper.solid
+        if paint == none or paint.a != 1 or len(upper.clearance) > 0 or len(upper.joins) == 0 then continue end
+        target := find_partner(ordered, boxes, i)
+        if target == none then continue end
+        j:int := target
+        upper_ink := region(upper.content)
+        if not commutes_below(ordered, boxes, i, j, upper_ink) then continue end
+        lower:PaintedObject := ordered[j]
+        merged := copy(lower)
+        merged.content = fill(region_union(region(lower.content), upper_ink), paint)
+        merged.joins = copy(lower.joins)
+        merged.joins += upper.joins
+        ordered[j] = merged
+        boxes[j] = bounds(merged.content)
+        ordered[i] = none
+    end
+end
+
+export fn compose_objects(objects:list, margin:length = 0pt) -> picture
+    assert(margin >= 0pt, "diagram margin must be nonnegative")
+    ordered := model.sort_by(objects, object_layer)
+    // The canvas covers every drawn object plus the margin. Hidden floating
+    // items and the debug overlay never size it, and an empty diagram is
+    // still a valid minimal canvas.
+    has_bounds := false
+    low := (0pt, 0pt)
+    high := (0pt, 0pt)
+    boxes := []
+    for i in 0:len(ordered)-1 do
+        box := bounds(ordered[i].content)
+        boxes += [box]
+        if not ordered[i].off_canvas then
+            if len(box) > 0 then
+                if not has_bounds then low = box[0]; high = box[1]; has_bounds = true
+                else
+                    low = (min(low.x, box[0].x), min(low.y, box[0].y))
+                    high = (max(high.x, box[1].x), max(high.y, box[1].y))
+                end
+            end
+        end
+    end
+    unite(ordered, boxes)
+    // Objects keep their layout coordinates; one placement moves them all
+    // onto the canvas instead of one per object.
+    content := picture()
+    for i in 0:len(ordered)-1 do
+        if ordered[i] == none then continue end
+        source:object := ordered[i].content
+        holes := []
+        for j in i+1:len(ordered)-1 do
+            if ordered[j] != none and len(ordered[j].clearance) > 0 then holes += ordered[j].clearance end
+        end
+        if len(holes) > 0 then source = cut(source, compound(holes)) end
+        append(content, copy(source))
+    end
+    result := picture(max(1pt, high.x-low.x+2*margin), max(1pt, high.y-low.y+2*margin))
+    append(result, content, translate((margin, margin)-low))
+    return result
+end

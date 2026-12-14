@@ -10,6 +10,7 @@ pub const modules = [_]Module{
     .{ .name = "std/palette/maps.huak", .source = @embedFile("palette/maps.huak") },
     .{ .name = "std/theme.huak", .source = @embedFile("theme.huak"), .aliases = &.{"theme"} },
     .{ .name = "std/paint.huak", .source = @embedFile("paint.huak"), .aliases = &.{"paint"} },
+    .{ .name = "std/paint/connect.huak", .source = @embedFile("paint/connect.huak") },
     .{ .name = "std/regions.huak", .source = @embedFile("regions.huak"), .aliases = &.{"regions"} },
     .{ .name = "std/space.huak", .source = @embedFile("space.huak"), .aliases = &.{"space"} },
     .{ .name = "std/space/light.huak", .source = @embedFile("space/light.huak") },
