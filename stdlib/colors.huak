@@ -20,6 +20,18 @@ export brown := hex("a52a2a")
 export teal := hex("008080")
 export navy := hex("000080")
 
+// Huak's sRGB interpretations of mineral pigments. The two whites give
+// cool and warm tints respectively, without changing opacity.
+export ultramarine := hex("3157a4") // 群青
+export cinnabar := hex("d4442c")    // 朱砂
+export malachite := hex("148565")   // 石绿
+export azurite := hex("187aa5")     // 石青
+export orpiment := hex("f4c637")    // 雌黄
+export ochre := hex("ad641e")       // 黄赭石
+export graphite := hex("212121")    // 石墨
+export muscovite := hex("edf2f4")   // 白云母粉
+export chalk := hex("faf5e9")       // 白垩
+
 export fn alpha(ink:color, opacity:float) -> color
     return rgb(ink.r, ink.g, ink.b, opacity)
 end

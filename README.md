@@ -66,6 +66,10 @@ zig build playground
 
 用 `theme.light()`、`theme.dark()` 或 `theme.monochrome()` 为一幅图选择背景、墨色、主体色、辅助色和强调色。每次调用都返回独立的主题，可以在同一个脚本里并排绘制。见[三种主题和常用色板](examples/language/palettes.huak)。
 
+`palette.huak()` 默认依次使用群青、朱砂、石绿、粉紫、赭黄和浅石青。粉紫由朱砂和群青调入白垩，赭黄由黄赭石调入雌黄，浅石青由石青调入白云母粉。深色主题将同一组六色调亮，保留系列顺序。浅色主题的 `primary`、`secondary`、`accent` 分别是群青、石绿和朱砂。
+
+这些色值是矿物颜料的 sRGB 近似色。可直接使用 `colors.ultramarine`、`colors.cinnabar`、`colors.malachite`、`colors.azurite`、`colors.orpiment`、`colors.ochre`、`colors.graphite`、`colors.muscovite` 和 `colors.chalk`。例如 `color.mix(colors.azurite, colors.muscovite, 0.5)` 可以得到不透明的浅蓝色。
+
 ```huak
 import paint.*
 import palette
@@ -73,7 +77,6 @@ import theme
 import colors.alpha
 
 t := theme.light()
-t.accent = color.hex("#e25423")
 values := [-2, -1, 0, 2, 4, 6, 8]
 error_color := palette.sample.with([t.primary, t.grid, t.accent], levels: [-2, 0, 8])
 default drawing picture(80mm, 24mm) do

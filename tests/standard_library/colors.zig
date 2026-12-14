@@ -51,8 +51,7 @@ test "colors, sampled palettes and theme roles compose with native gradients and
             \\assert(palette.viridis()[0].r == 68/255)
             \\t := theme.light()
             \\t.series[0] = color.white
-            \\assert(theme.light().series[0].r == 0)
-            \\assert(theme.dark().ink.r > theme.dark().paper.r)
+            \\assert(theme.light().series[0] == color.ultramarine)
             \\mono := theme.monochrome()
             \\for stop in mono.series do assert(stop.r == stop.g and stop.g == stop.b) end
             \\pic := picture(90mm, 30mm)
@@ -74,6 +73,51 @@ test "colors, sampled palettes and theme roles compose with native gradients and
         var pdf = try runtime.render(machine.getGlobal("pic").?, .pdf);
         defer pdf.deinit();
         try t.expect(std.mem.find(u8, pdf.bytes(), "/ToUnicode") != null);
+    }
+}
+
+test "Huak series and heatmaps share mineral colors and opaque tints" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try harness.compile(&library,
+            \\import assertions.assert
+            \\import std.{theme, palette}
+            \\light := theme.Theme()
+            \\dark := theme.dark()
+            \\import colors
+            \\assert(light.paper == colors.chalk and light.ink == colors.graphite)
+            \\assert(light.primary == colors.ultramarine and light.accent == colors.cinnabar)
+            \\assert(light.secondary == colors.malachite)
+            \\assert(dark.paper == colors.graphite and dark.ink == colors.chalk)
+            \\for t in [light, dark] do
+            \\    assert(len(t.series) == 6)
+            \\    assert(t.series[0] == t.primary and t.series[1] == t.accent and t.series[2] == t.secondary)
+            \\end
+            \\for i in 0:5 do
+            \\    a := light.series[i]
+            \\    b := dark.series[i]
+            \\    assert(a.a == 1 and b.a == 1)
+            \\    assert(b.r > a.r and b.g > a.g and b.b > a.b)
+            \\end
+            \\diverging := palette.diverging()
+            \\assert(diverging[0] == light.primary and diverging[1] == colors.chalk and diverging[2] == light.accent)
+            \\assert(palette.sample(diverging, 0.5).g == colors.chalk.g)
+            \\fn luma(c:color) -> float
+            \\    return 0.2126*c.r + 0.7152*c.g + 0.0722*c.b
+            \\end
+            \\ramp := palette.steps(palette.sequential(), 32)
+            \\for i in 1:len(ramp)-1 do
+            \\    assert(luma(ramp[i]) > luma(ramp[i-1]) and ramp[i].a == 1)
+            \\end
+            \\assert(palette.huak()[0] == light.primary)
+        , optimize);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try harness.execute(&machine);
     }
 }
 

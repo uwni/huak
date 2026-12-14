@@ -2,11 +2,13 @@
 import paint.*
 import palette
 import theme
-import colors.{hex, alpha}
+import colors.{alpha, graphite, chalk, muscovite, mix}
 import brush
 
-ink := hex("172b3b")
-muted := hex("536778")
+light := theme.light()
+dark := theme.dark()
+ink := graphite
+muted := light.muted
 
 fn caption(name:string, tint:color, size:length) -> text
     return typ[#text(font: "Libertinus Serif", size: huak.size, fill: huak.tint, huak.name)]
@@ -48,22 +50,25 @@ fn band(dst:picture, name:string, colors:list, y:length)
     end
 end
 
-export sheet := picture(542pt, 442pt)
+export sheet := picture(542pt, 508pt)
 default sheet
 drawing sheet do
-    +rectangle((0pt, 0pt), 542pt, 442pt) filled hex("f2f4f5")
-    +caption("Color in huak", ink, 24pt) at (24pt, 398pt)
-    +brush.spectrum((334pt, 405pt)~~(389pt, 415pt)~~(453pt, 397pt)~~(516pt, 410pt), 4pt, palette.viridis(), 140)
-    +diagram(theme.light(), "Light") shifted (24pt, 272pt)
-    +diagram(theme.dark(), "Dark") shifted (192pt, 272pt)
-    +diagram(theme.monochrome(), "Monochrome") shifted (360pt, 272pt)
-    +caption("Series", muted, 14pt) at (24pt, 243pt)
-    +caption("Continuous scales", muted, 14pt) at (24pt, 144pt)
+    +rectangle((0pt, 0pt), 542pt, 508pt) filled mix(chalk, muscovite, 0.5)
+    +caption("Color in huak", ink, 24pt) at (24pt, 464pt)
+    +brush.spectrum((334pt, 471pt)~~(389pt, 481pt)~~(453pt, 463pt)~~(516pt, 476pt), 4pt, palette.sequential(), 140)
+    +diagram(light, "Light") shifted (24pt, 338pt)
+    +diagram(dark, "Dark") shifted (192pt, 338pt)
+    +diagram(theme.monochrome(), "Monochrome") shifted (360pt, 338pt)
+    +caption("Series", muted, 14pt) at (24pt, 309pt)
+    +caption("Continuous scales", muted, 14pt) at (24pt, 188pt)
 end
 
-swatches(sheet, "Huak", palette.huak(), 215pt)
-swatches(sheet, "Okabe–Ito", palette.okabe_ito(), 193pt)
-swatches(sheet, "Tableau 10", palette.tableau10(), 171pt)
+swatches(sheet, "Huak", palette.huak(), 281pt)
+swatches(sheet, "Huak (dark)", dark.series, 259pt)
+swatches(sheet, "Okabe–Ito", palette.okabe_ito(), 237pt)
+swatches(sheet, "Tableau 10", palette.tableau10(), 215pt)
+band(sheet, "Sequential", palette.sequential(), 160pt)
+band(sheet, "Diverging", palette.diverging(), 138pt)
 band(sheet, "Viridis", palette.viridis(), 116pt)
 band(sheet, "Magma", palette.magma(), 94pt)
 band(sheet, "Cividis", palette.cividis(), 72pt)

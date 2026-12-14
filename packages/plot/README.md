@@ -37,7 +37,7 @@ default render fig
 
 ## 配色
 
-`Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。前者在各系列间循环使用，后者按 `clim` 在色标间插值，并与色条共用取色规则。
+`Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。系列默认循环使用 `palette.huak()` 的群青、朱砂、石绿、粉紫、赭黄和浅石青。热图默认用 `palette.sequential()`，按 `clim` 在色标间插值，并与色条共用取色规则。`palette.diverging()` 从群青经过白垩过渡到朱砂。
 
 ```huak
 import "../plot.huak".*
