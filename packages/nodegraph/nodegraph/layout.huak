@@ -15,6 +15,7 @@ end
 
 export struct ResolvedNode
     name:string
+    source_index:int
     placement:transform
     to_local:transform
     center:vec2
@@ -292,7 +293,7 @@ export fn resolve(coordinate:any, nodes:Geometry, cells:list, axes:list) -> vec2
     return (0pt, 0pt)
 end
 
-export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt)) -> ResolvedNode
+export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt); source_index:int = 0) -> ResolvedNode
     local := local_outline(item, size)
     placement := compose(item.transform, translate(position))
     outline := transformed(local, placement)
@@ -302,6 +303,7 @@ export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0
     if outset != 0pt then snapping = transformed(local_snapping, placement) end
     result := ResolvedNode(
         name: item.name,
+        source_index:,
         placement:,
         to_local: inverse(placement),
         center: apply(placement, (0pt, 0pt)),
@@ -336,18 +338,18 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
     result := Geometry(cells: cells, axes: axes)
     pending := []
     for i in 0:len(items)-1 do
-        if items[i].kind != "edge" then pending += [items[i]] end
+        if items[i].kind != "edge" then pending += [i] end
     end
     while len(pending) > 0 do
         waiting := []
-        for i in 0:len(pending)-1 do
-            item:any := pending[i]
+        for source_index in pending do
+            item:any := items[source_index]
             if item.kind == "node" then
                 if ready(item.position, result) then
-                    resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item))
+                    resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item), source_index:)
                     result.objects += [resolved]
                     result.by_name[resolved.name] = resolved
-                else waiting += [item] end
+                else waiting += [source_index] end
             else
                 enc:model.Enclosure := item
                 members:list := enc.members
@@ -377,10 +379,10 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
                     center := (low+high+(0pt, header))/2
                     heading := (0pt, 0pt)
                     if header > 0pt then heading = (0pt, high.y+padding+body.height/2-center.y) end
-                    resolved := resolve_node(enc, apply(axes_transform, center), size, heading)
+                    resolved := resolve_node(enc, apply(axes_transform, center), size, heading, source_index:)
                     result.objects += [resolved]
                     result.by_name[resolved.name] = resolved
-                else waiting += [item] end
+                else waiting += [source_index] end
             end
         end
         assert(len(waiting) < len(pending), "cyclic or unknown node coordinate/enclosure dependency")

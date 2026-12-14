@@ -184,12 +184,19 @@ default d.picture
 ```
 
 `junction(position; name, radius, color, layer)` returns a floating circular
-`Node`. It keeps the grid spacing unchanged and wires snap to its rim.
+`Node`. It keeps the grid spacing unchanged. The route ends at the rim.
 The default dot is black with a radius of `2pt` on layer `1`, above the
 clearance cut by layer-`0` wires. For a list passed to `diagram`, give it
 a name as in `junction(grid(1, 0), name: "tap", radius: 3pt, color: rgb(0, 0.5, 1))`.
 The `junctions` export in [diagrams.huak](examples/diagrams.huak) shows a
 three-way and a four-way connection with a bridge between them.
+
+When a solid line with a flat cap snaps to a visible node, its unmarked end
+follows the local outline across the width of the stroke. An opaque fill
+painted over the line can hide an overlap. This leaves the route, labels
+and arrowheads in place. Exact anchors, deliberate gaps, dashed lines and
+round or square caps keep their original ends. If the outline folds back
+or cannot span the stroke, the original end is preserved.
 
 Edges can reach into typeset content. Give an element a Typst label, such as
 `#box[$a$] <a>`, and `part(node, "a")` addresses it, with a node, handle or

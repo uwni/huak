@@ -13,12 +13,15 @@ export struct ResolvedEdge
     source:model.Edge
     curve:path
     source_index:int
+    start_target:layout.ResolvedNode? = none
+    end_target:layout.ResolvedNode? = none
     kind:string = "edge"
 end
 
-struct PendingEdge
-    description:model.Edge
-    source_index:int
+// Preserve the actual winner of a snap, including automatic grid hits.
+// Exact anchors and text parts have no painted node boundary at the cut.
+struct Snap(time:float)
+    target:layout.ResolvedNode? = none
 end
 
 fn snap_time(curve:path, outline:path, from_start:bool) -> float
@@ -32,26 +35,25 @@ fn snap_time(curve:path, outline:path, from_start:bool) -> float
     return selected
 end
 
-fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool) -> float
+fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool) -> Snap
     endpoint:float := 0
     if not from_start then endpoint = float(len(curve)) end
     if coordinate.kind == "named" then
         target := layout.find(objects, coordinate.name)
-        if target.kind == "edge" or coordinate.anchor != "center" or not target.source.snap then return endpoint end
-        return snap_time(curve, target.snapping, from_start)
+        if target.kind == "edge" or coordinate.anchor != "center" or not target.source.snap then return Snap(endpoint) end
+        return Snap(snap_time(curve, target.snapping, from_start), target:)
     end
     if coordinate.kind == "part" then
-        if not layout.find(objects, coordinate.name).source.snap then return endpoint end
-        return snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start)
+        if not layout.find(objects, coordinate.name).source.snap then return Snap(endpoint) end
+        return Snap(snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start))
     end
     // Relative endpoints keep their exact positions even near other nodes.
-    if coordinate.kind == "relative" then return endpoint end
+    if coordinate.kind == "relative" then return Snap(endpoint) end
     // Grid, between and absolute endpoints snap to nearby nodes. Highest
     // numeric snap priority wins; snap: false disables a node.
-    selected := endpoint
+    selected := Snap(endpoint)
     best_distance := 1e300
     best_priority := -1e300
-    found := false
     endpoint_point := point_at(curve, endpoint)
     for i in 0:len(objects.objects)-1 do
         target := objects.objects[i]
@@ -70,11 +72,10 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
         for j in 0:len(hit_times)-1 do
             time := hit_times[j].x
             distance := abs(time-endpoint)
-            if not found or distance < best_distance - 1e-12 or (abs(distance-best_distance) <= 1e-12 and priority > best_priority) then
-                selected = time
+            if selected.target == none or distance < best_distance - 1e-12 or (abs(distance-best_distance) <= 1e-12 and priority > best_priority) then
+                selected = Snap(time, target:)
                 best_distance = distance
                 best_priority = priority
-                found = true
             end
         end
     end
@@ -100,7 +101,9 @@ fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, other:vec2) ->
     return apply(node.placement, (dx, dy))
 end
 
-fn route(item:model.Edge, objects:layout.Geometry, cells:list, axes:list) -> path
+fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> ResolvedEdge
+    cells := objects.cells
+    axes := objects.axes
     first := layout.resolve(item.first, objects, cells, axes)
     last := layout.resolve(item.last, objects, cells, axes)
     start_center := first
@@ -134,11 +137,15 @@ fn route(item:model.Edge, objects:layout.Geometry, cells:list, axes:list) -> pat
     end
     curve = item.curve ?? curve
     curve = curves.parallel_route(curve, item.shift)
+    start_target:layout.ResolvedNode? := none
+    end_target:layout.ResolvedNode? := none
     if item.snap then
         start := snapped(curve, item.first, objects, true)
         stop := snapped(curve, item.last, objects, false)
-        assert(start < stop, "connector is fully enclosed by the nodes or parts it joins")
-        curve = trimmed(curve, start, stop)
+        assert(start.time < stop.time, "connector is fully enclosed by the nodes or parts it joins")
+        curve = trimmed(curve, start.time, stop.time)
+        start_target = start.target
+        end_target = stop.target
     end
     dodge:list := item.dodge
     assert(len(dodge) == 2, "dodge requires two lengths")
@@ -147,34 +154,33 @@ fn route(item:model.Edge, objects:layout.Geometry, cells:list, axes:list) -> pat
     if dodge[0] > 0pt or dodge[1] > 0pt then
         ends := samples_at_length(curve, [dodge[0], total-dodge[1]])
         curve = trimmed(curve, ends[0][3], ends[1][3])
+        if dodge[0] > 0pt then start_target = none end
+        if dodge[1] > 0pt then end_target = none end
     end
-    return curve
+    return ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve:, source_index:, start_target:, end_target:)
 end
 
 export fn resolve(items:list, prepared:layout.LayoutResult) -> list
     objects := layout.Geometry(objects: copy(prepared.geometry.objects), by_name: copy(prepared.geometry.by_name), cells: prepared.cells, axes: prepared.axes)
-    cells:list := prepared.cells
-    axes:list := prepared.axes
     result := []
     pending := []
     for i in 0:len(items)-1 do
-        if items[i].kind == "edge" then pending += [PendingEdge(description: items[i], source_index: i)] end
+        if items[i].kind == "edge" then pending += [i] end
     end
     while len(pending) > 0 do
         waiting := []
-        for i in 0:len(pending)-1 do
-            item:model.Edge := pending[i].description
+        for source_index in pending do
+            item:model.Edge := items[source_index]
             complete := layout.ready(item.first, objects) and layout.ready(item.last, objects)
             for j in 0:len(item.via)-1 do complete = complete and layout.ready(item.via[j], objects) end
             if complete then
-                curve := route(item, objects, cells, axes)
-                resolved := ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve: curve, source_index: pending[i].source_index)
+                resolved := route(item, source_index, objects)
                 result += [resolved]
                 if item.name != "" then
                     objects.objects += [resolved]
                     objects.by_name[item.name] = resolved
                 end
-            else waiting += [pending[i]] end
+            else waiting += [source_index] end
         end
         assert(len(waiting) < len(pending), "cyclic or unknown edge coordinate dependency")
         pending = waiting

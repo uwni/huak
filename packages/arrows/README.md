@@ -25,11 +25,13 @@ default pic
 ## 一次调用
 
 ```text
-line(curve, pen; tip: none, toe: none, marks: [], strands: [0pt], decoration: none) -> picture
+line(curve, pen; tip: none, toe: none, marks: [], strands: [0pt], decoration: none,
+     start_contact: none, end_contact: none) -> picture
 ```
 
 - `tip` 画在路径终点，`toe` 画在起点并朝外，两者都取 `none` 或一个 mark。`marks` 放路径中途的 mark，例如 `along(stealth, 0.3)`：mark 的墨迹居中在弧长 30% 处，朝路径前进方向；要反向，用该 mark 的 `rev`。
-- 没有 mark 时，`line` 就是用 `pen` 画出的原生描边，多股时每股一条。
+- 没有 mark 和接合轮廓时，`line` 用 `pen` 画原生描边，多股时每股一条。
+- `start_contact` 和 `end_contact` 供调用方把平头实线接到闭合轮廓上。路径端点应已落在轮廓上。`Contact(outline: 边界)` 使每股笔画沿接触处的边界收口。只有后画的不透明填充能够盖住线端时才用 `covered: true`，允许笔画伸到填充下方。带端标的一侧忽略接合轮廓。若局部边界无法承接整个线宽，保留原线端。
 - 有 mark 时，箭杆和所有用这支笔颜料（`pen.paint`）画的 mark 合成一条路径，按非零规则只上一次色。重叠处不会重复上色，所以不会出现缝；半透明颜料也不会在重叠处变深，渐变从箭杆连续画进箭头头。
 - `strands` 是箭杆各股离路径的距离，正值在路径左侧，默认 `[0pt]` 即路径本身。多股时，路径的每一段沿法线平移（`transform.bent`），相邻两段在转角的角平分线上相接，和 Fletcher 接多股折线的做法一样：转弯内侧两段相交处截断，外侧沿各自末端的切线延长到相交（斜接，交点由 huak 的 solver 求出）。例如 `[-2pt, 2pt]` 画成双线，见下面的“接合”。
 - `decoration` 取 `none` 或一个函数，只改两端 mark 之间的箭杆，例如波浪线。`line` 调用它时给出路径、toe 的墨迹在路径上止于多远、tip 的墨迹从多远开始（没有 mark 的一端给 `none`）；它返回改过的路径，mark 所在的那两段必须保持原样。mark 和 neck 始终在原路径上计算，所以碰不到装饰的拐点。多股时每股先从原路径取出，再各自交给 decoration，和 Fletcher 对每条 extrude 线分别加装饰一样。

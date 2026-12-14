@@ -3,7 +3,7 @@
 import math.{abs, atan2, cos, dot, max, min, norm, sin, unit}
 import object.{append, bounds, draw, fill}
 import transform.{apply, compose, rotate, transformed, translate}
-import geometry.{arclength, compound, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}
+import geometry.{arclength, compound, contour_ranges, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}
 import color.rgb
 import pen.stroke_outline
 import assertions.assert
@@ -48,7 +48,7 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
     assert(width >= 0pt, "node thickness must be nonnegative")
     if not node.hidden then
         kind:string := shapes.shape_kind(node.shape)
-        if kind == "brace" or kind == "bracket" or kind == "paren" then
+        if shapes.is_glyph(kind) then
             side:string := node.shape.dir
             sep:length := node.shape.sep
             assert(sep >= 0pt, "node graph separator must be nonnegative")
@@ -165,6 +165,28 @@ fn reshape_strand(plain:path, from:length?, to:length?; kind:string, amplitude:l
     return result
 end
 
+// A layout box or a deliberate gap has no ink to join. Only an opaque
+// fill painted after the edge can conceal the end of a shaft inside it.
+fn contact(item:edges.ResolvedEdge, target:layout.ResolvedNode?) -> tips.Contact?
+    if target == none then return none end
+    node:any := target.source
+    if node.hidden or node.outset > 0pt then return none end
+    kind := shapes.shape_kind(node.shape)
+    if kind == "none" or shapes.is_glyph(kind) then return none end
+    ink:color? := node.fill
+    alpha := 0.0
+    if ink != none then alpha = ink.a end
+    if alpha == 0 and (node.thickness == 0pt or node.stroke.a == 0 or len(node.extrude) == 0) then return none end
+    if node.outline != none then
+        for span in contour_ranges(target.outline) do
+            if not span[2] then return none end
+        end
+    end
+    layer := item.source.layer
+    above := node.layer > layer or (node.layer == layer and target.source_index > item.source_index)
+    return tips.Contact(outline: target.outline, covered: above and alpha == 1)
+end
+
 // An edge drawn by the arrows package: its route, or each strand of it,
 // with the marks at its ends and along it, all in the edge's paint as one
 // path. A label leaves the edge whole unless `label_cut` asks it to clear
@@ -210,7 +232,14 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     if kind != "none" or has_bridge then
         decoration = reshape_strand.with(kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side, recorded: reshaped)
     end
-    content:object := tips.line(curve, pen(ink, width, cap: edge.cap, join: edge.join, miter_limit: 4, dash:, dash_phase: phase), tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
+    start_contact:tips.Contact? := none
+    end_contact:tips.Contact? := none
+    if edge.cap == "butt" and len(dash) == 0 then
+        start_contact = contact(item, item.start_target)
+        end_contact = contact(item, item.end_target)
+    end
+    brush := pen(ink, width, cap: edge.cap, join: edge.join, miter_limit: 4, dash:, dash_phase: phase)
+    content:object := tips.line(curve, brush, tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:, start_contact:, end_contact:)
     below := []
     decorations := picture()
     body := edge.label

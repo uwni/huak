@@ -1,0 +1,103 @@
+// Check the ink of each edge in scene coordinates, before a node can hide it.
+import assertions.assert
+import color.rgb
+import geometry.{offset, point_at, region_difference, region_intersection}
+import math.{abs, norm}
+import object.{bounds, draw, region}
+import transform.{matrix, rotate}
+import "../../nodegraph.huak".{Node, Circle, Edge, Mark, absolute, geometry, junction, named, route}
+import "../../nodegraph/render.huak" as render
+import "@uwni/arrows" as tips
+
+origin := (0pt, 0pt)
+east := (60pt, 0pt)
+up := (0pt, 60pt)
+black := rgb(0, 0, 0)
+tolerance := 0.001pt // Native region tolerance.
+
+fn ink(item:any) -> path
+    return region(render.edge_object(item).content)
+end
+
+// All wires here run straight from the origin. Their whole width must be
+// visible outside the node, on the half nearest the joint. Only an opaque
+// node painted over the wire can safely hide an overlap.
+fn contact(item:any, body:path, toward:vec2, covered:bool)
+    painted := ink(item)
+    width:length := item.source.thickness
+    strip := region(draw(path(origin, toward/2), pen(black, width, cap: "butt")))
+    exposed := region_difference(strip, offset(body, tolerance))
+    assert(len(region_difference(exposed, painted)) == 0, "unpainted wedge at "+item.name)
+    overlap := region_intersection(painted, offset(body, -tolerance))
+    assert((len(overlap) > 0) == covered, "incorrect overlap at "+item.name)
+end
+
+// A T with two ordinary wires and the bare end of an Asymptote arrow.
+hub := junction(absolute(origin), name: "hub")
+sink := junction(absolute(east), name: "sink")
+g := geometry([
+    hub,
+    sink,
+    Edge(absolute(up), hub, name: "in", marks: []),
+    Edge(hub, absolute(-up), name: "out", marks: []),
+    Edge(hub, sink, name: "signal", marks: [Mark("custom", draw: tips.asymptote)], thickness: 1pt),
+])
+signal := route(g, "signal")
+radius := hub.radius ?? 0pt
+assert(abs(norm(point_at(signal, 0))-radius) < tolerance, "route starts at the rim")
+assert(abs(bounds(ink(g.by_name["signal"]))[1].x-(east.x-radius)) < tolerance, "tip stays at the opposite rim")
+rim := g.by_name["hub"].outline
+contact(g.by_name["in"], rim, up, true)
+contact(g.by_name["out"], rim, -up, true)
+contact(g.by_name["signal"], rim, east, true)
+
+fn check(node:Node, covered:bool)
+    wire := Edge(node, absolute(east), name: node.name+" wire", marks: [], thickness: 2pt)
+    scene := geometry([node, wire], node_defocus: 0)
+    contact(scene.objects[1], scene.objects[0].outline, east, covered)
+end
+
+// A sloped side must meet both corners of the line. Matching paint colours
+// alone do not permit overlap when the wire is drawn on top.
+side := Node(typ[], absolute(origin), name: "sloped", width: 16pt, height: 16pt, transform: rotate(30deg), fill: black)
+check(side, false)
+// The same layer in the opposite order. The absolute endpoint must retain
+// the hit selected by automatic snapping even without an explicit handle.
+auto_hit := geometry([Edge(absolute(origin), absolute(east), name: "automatic", marks: []), side])
+contact(auto_hit.objects[0], auto_hit.objects[1].outline, east, true)
+disk := Node(typ[], absolute(origin), name: "ellipse", shape: Circle(), radius: 6pt, transform: matrix(2, 0, 1, 1, 0pt, 0pt), layer: 1, fill: black)
+check(disk, true)
+disk.fill = rgb(0, 0, 1, 0.5)
+check(disk, false)
+disk.fill = none
+disk.thickness = 1pt
+check(disk, false)
+
+// The control is a plain stroke of the public route. No expected boundary
+// coordinates depend on the shape or on the contact algorithm.
+fn unchanged(node:Node, wire:Edge, why:string)
+    item := geometry([node, wire]).objects[1]
+    actual := ink(item)
+    expected := region(draw(item.curve, pen(wire.stroke, wire.thickness, cap: wire.cap, dash: wire.dash)))
+    assert(len(region_difference(actual, offset(expected, tolerance))) == 0, why+" gained ink")
+    assert(len(region_difference(expected, offset(actual, tolerance))) == 0, why+" lost ink")
+end
+
+to := absolute(east)
+unchanged(hub, Edge(hub, to, marks: [], thickness: 3*radius), "wire wider than the dot")
+unchanged(hub, Edge(hub, to, marks: [], dodge: [radius, 0pt]), "deliberate gap")
+unchanged(hub, Edge(named("hub", "east"), to, marks: []), "exact compass anchor")
+unchanged(hub, Edge(hub, to, marks: [], snap: false), "disabled snapping")
+unchanged(hub, Edge(hub, to, marks: [], dash: [radius, radius]), "dash phase")
+unchanged(hub, Edge(hub, to, marks: [], cap: "round"), "explicit end cap")
+side.outset = radius
+unchanged(side, Edge(side, to, marks: []), "intentional margin")
+caption := Node(typ[D], absolute(origin), name: "label", shape: none, thickness: 1pt, transform: rotate(30deg))
+unchanged(caption, Edge(caption, to, marks: []), "invisible text box")
+
+// A narrow tongue crosses the centreline. The wider face further back
+// must never attract the wire across the two re-entrant corners.
+tongue := path([(-4pt, -4pt), (4pt, -4pt), (4pt, -0.5pt), (8pt, -0.5pt), (8pt, 0.5pt), (4pt, 0.5pt), (4pt, 4pt), (-4pt, 4pt)], true)
+step := Node(typ[], absolute(origin), name: "step", outline: tongue, fill: black, layer: 1)
+unchanged(step, Edge(step, to, marks: [], thickness: 2pt), "no full-width contact on the adjacent face")
+print("edge contact checks passed")
