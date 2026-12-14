@@ -1,6 +1,6 @@
 // Layer ordering, clearance masks and the final canvas.
 import assertions.assert
-import geometry.{compound, region_intersection, region_union}
+import geometry.{compound, offset, region_intersection, region_union}
 import math.{max, min}
 import object.{append, bounds, fill, region}
 import paint.cut
@@ -67,13 +67,15 @@ fn find_partner(ordered:list, boxes:list, upper_index:int) -> int?
 end
 
 // Under the painter's algorithm, `upper` may move down to `target` iff its
-// ink is disjoint from every intervening object in `(target, upper)`.
+// ink is disjoint from every intervening object in `(target, upper)` beyond
+// the region engine's boundary tolerance.
 fn commutes_below(ordered:list, boxes:list, upper_index:int, target_index:int, upper_ink:path) -> bool
     if target_index+1 > upper_index-1 then return true end
     for k in target_index+1:upper_index-1 do
         if ordered[k] == none then continue end
         if not boxes_overlap(boxes[upper_index], boxes[k], 0pt) then continue end
-        if len(region_intersection(upper_ink, region(ordered[k].content))) > 0 then return false end
+        overlap := region_intersection(upper_ink, region(ordered[k].content))
+        if len(overlap) > 0 and len(offset(overlap, -tolerance)) > 0 then return false end
     end
     return true
 end

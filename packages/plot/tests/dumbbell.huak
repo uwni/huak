@@ -91,7 +91,7 @@ assert(len(region_intersection(ink, rectangle((lip.x+1pt, 0pt), 10pt, 200pt))) =
 
 // The PDF probe uses a numeric row axis like a chart with inline captions.
 // Reversing both axes and swapping the two columns must preserve colors.
-probe := Figure(200pt, 200pt)
+probe := Figure(200pt, 200pt, background: rgb(1, 1, 1))
 rows := add_axis(probe, bare())
 rows.xreverse = true
 rows.yreverse = true
