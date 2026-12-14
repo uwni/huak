@@ -347,6 +347,7 @@ pub fn resolveOutline(self: *Runtime, allocator: std.mem.Allocator, reference: u
 test {
     _ = @import("runtime/conversions.zig");
     _ = @import("runtime/formatting.zig");
+    _ = @import("runtime/paints.zig");
     _ = @import("runtime/pen.zig");
     _ = @import("runtime/paths_test.zig");
     _ = @import("runtime/path_queries.zig");
