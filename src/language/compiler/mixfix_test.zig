@@ -78,9 +78,9 @@ test "mixfix uses ordinary bytecode and evaluates argument slots once in order" 
         _ = try machine.execute(&.{});
         try std.testing.expectEqual(@as(i64, 123), machine.getGlobal("answer").?.int);
         const calls = @import("../types.zig").sequence(machine.getGlobal("calls").?).?;
-        try std.testing.expectEqual(@as(usize, 2), calls.len);
-        try std.testing.expectEqual(@as(i64, 1), calls[0].int);
-        try std.testing.expectEqual(@as(i64, 2), calls[1].int);
+        try std.testing.expectEqual(@as(usize, 2), calls.len());
+        try std.testing.expectEqual(@as(i64, 1), calls.get(0).int);
+        try std.testing.expectEqual(@as(i64, 2), calls.get(1).int);
     }
 }
 
@@ -156,7 +156,7 @@ test "mixfix imported native calls check module initialization before argument e
     defer machine.deinit();
     try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "not initialized") != null);
-    try std.testing.expectEqual(@as(usize, 0), @import("../types.zig").sequence(machine.getGlobal("calls").?).?.len);
+    try std.testing.expectEqual(@as(usize, 0), @import("../types.zig").sequence(machine.getGlobal("calls").?).?.len());
 }
 
 test "mixfix declarations validate callable arity groups and unused branches" {

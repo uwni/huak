@@ -54,11 +54,11 @@ test "aggregates collections helpers preserve order shallow references and their
         try t.expectEqual(shared.list.owned, machine.getGlobal("fallback").?.list.owned);
         try t.expect(!machine.getGlobal("kept").?.boolean);
         const initial_values = l.types.sequence(machine.getGlobal("initial_values").?).?;
-        try t.expectEqual(@as(usize, 3), initial_values.len);
-        try t.expectEqual(shared.list.owned, initial_values[0].list.owned);
-        try harness.expectInts(initial_values[0], &.{ 1, 2 });
-        try t.expect(!initial_values[1].boolean);
-        try t.expectEqual(input.entries.get("last").?.dict, initial_values[2].dict);
+        try t.expectEqual(@as(usize, 3), initial_values.len());
+        try t.expectEqual(shared.list.owned, initial_values.get(0).list.owned);
+        try harness.expectInts(initial_values.get(0), &.{ 1, 2 });
+        try t.expect(!initial_values.get(1).boolean);
+        try t.expectEqual(input.entries.get("last").?.dict, initial_values.get(2).dict);
         try harness.expectInts(machine.getGlobal("empty_values").?, &.{});
         try harness.expectStrings(machine.getGlobal("input_keys").?, &.{ "first", "preserved", "last" });
         try harness.expectStrings(machine.getGlobal("second_keys").?, &.{ "preserved", "added", "last" });

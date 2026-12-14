@@ -155,7 +155,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         },
         .transformed => {
             if (arg.object.valueType().is(.shape) or (arg.object.valueType().is(.path) and (try self.affineValue(arg.transform)) == .spatial))
-                return conversions.modelResult(self, .transformed, &.{ arg.object, arg.transform });
+                return conversions.modelResult(self, .transformed, .{ .view = &.{ arg.object, arg.transform } });
             const transform = try conversions.transformValue(self, arg.transform);
             if (arg.object.valueType().is(.pen)) {
                 var value = try conversions.penValue(self, arg.object);

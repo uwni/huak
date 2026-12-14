@@ -53,9 +53,9 @@ test "required and optional named parameters work in any order with punning and 
         try std.testing.expectEqual(@as(i64, 86), machine.getGlobal("pair_sum").?.int);
         // First call evaluates explicit args before missing defaults (10 then 20);
         // second call evaluates mark(4) and skips defaults.
-        const events = machine.getGlobal("events").?.list.items();
-        try std.testing.expectEqual(@as(usize, 3), events.len);
-        for (events, [_]i64{ 10, 20, 4 }) |item, expected| try std.testing.expectEqual(expected, item.int);
+        const events = machine.getGlobal("events").?.list;
+        try std.testing.expectEqual(@as(usize, 3), events.len());
+        for (0..events.len(), [_]i64{ 10, 20, 4 }) |i, expected| try std.testing.expectEqual(expected, events.get(i).int);
     }
 }
 
@@ -98,9 +98,9 @@ test "variadic positional parameters coexist with named parameters across calls 
         inline for (.{ "a", "b", "c", "d", "e", "f", "g", "h", "i", "j" }, .{ 7, 12, 58, 31, 0, 30, 60, 23, 71, 12 }) |name, expected|
             try std.testing.expectEqual(@as(i64, expected), machine.getGlobal(name).?.int);
         // a calls log(5), b calls log(5), c evaluates 2, 3, 7, 10 left-to-right (skipping default log(5)).
-        const events = machine.getGlobal("events").?.list.items();
-        try std.testing.expectEqual(@as(usize, 6), events.len);
-        for (events, [_]i64{ 5, 5, 2, 3, 7, 10 }) |item, expected| try std.testing.expectEqual(expected, item.int);
+        const events = machine.getGlobal("events").?.list;
+        try std.testing.expectEqual(@as(usize, 6), events.len());
+        for (0..events.len(), [_]i64{ 5, 5, 2, 3, 7, 10 }) |i, expected| try std.testing.expectEqual(expected, events.get(i).int);
     }
 }
 

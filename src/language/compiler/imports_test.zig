@@ -219,6 +219,6 @@ test "nested namespace access checks the facade before argument effects even whe
         defer machine.deinit();
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
         try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "not initialized") != null);
-        try std.testing.expectEqual(@as(i64, 0), machine.getGlobal("events").?.list.items()[0].int);
+        try std.testing.expectEqual(@as(i64, 0), machine.getGlobal("events").?.list.get(0).int);
     };
 }

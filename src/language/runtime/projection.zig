@@ -68,8 +68,8 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
     const scratch = arena.allocator();
     const input = types.sequence(arg.shapes) orelse return error.TypeMismatch;
     var graph: Graph = .{ .rt = rt, .arena = scratch };
-    const roots = try scratch.alloc(usize, input.len);
-    for (input, roots) |v, *id| id.* = try graph.add(v, 0);
+    const roots = try scratch.alloc(usize, input.len());
+    for (roots, 0..) |*id, i| id.* = try graph.add(input.get(i), 0);
     const camera: linework.Camera = .{ .azimuth = try convert.angular(arg.azimuth), .elevation = try convert.angular(arg.elevation), .focus = try convert.lengthPoints(arg.focus) };
     const tolerance = try convert.lengthPoints(arg.tolerance);
     if (camera.focus < 0 or tolerance <= 0) return error.InvalidProjection;
@@ -93,10 +93,10 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
         const scale = @max(@abs(d[0]), @abs(d[1]), @abs(d[2]));
         if (scale == 0) return error.InvalidLightDirection;
         const levels = types.sequence(arg.isophotes) orelse return error.TypeMismatch;
-        if (levels.len == 0) return error.InvalidIsophotes;
-        const thresholds = try scratch.alloc(f64, levels.len);
-        for (levels, thresholds, 0..) |value, *threshold, i| {
-            threshold.* = try convert.numeric(value);
+        if (levels.len() == 0) return error.InvalidIsophotes;
+        const thresholds = try scratch.alloc(f64, levels.len());
+        for (thresholds, 0..) |*threshold, i| {
+            threshold.* = try convert.numeric(levels.get(i));
             if (!(threshold.* >= 0 and threshold.* < 1) or
                 (if (i == 0) threshold.* != 0 else threshold.* <= thresholds[i - 1])) return error.InvalidIsophotes;
         }

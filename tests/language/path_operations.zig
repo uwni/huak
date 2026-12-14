@@ -59,9 +59,9 @@ test "subpaths preserve contour chains through namespaces UFCS lists and native 
         const original = runtime.path_values.items[machine.getGlobal("multi").?.handle.index];
         const rejoined = runtime.path_values.items[machine.getGlobal("rejoined").?.handle.index];
         try t.expect(original.segments.eql(rejoined.segments.view()));
-        const loops = machine.getGlobal("loops").?.list.items();
-        const outside = runtime.path_values.items[loops[0].handle.index];
-        const inside = runtime.path_values.items[loops[1].handle.index];
+        const loops = machine.getGlobal("loops").?.list;
+        const outside = runtime.path_values.items[loops.get(0).handle.index];
+        const inside = runtime.path_values.items[loops.get(1).handle.index];
         try t.expect(outside.signedArea() * inside.signedArea() < 0);
         try t.expect(!outside.open and !inside.open);
         const letter = runtime.path_values.items[machine.getGlobal("letter").?.handle.index];

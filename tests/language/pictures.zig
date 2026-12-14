@@ -85,7 +85,7 @@ test "removing an object changes containment without invalidating aliases or des
     var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
     defer machine.deinit();
     try execute(&machine);
-    try t.expectEqual(@as(usize, 0), l.types.sequence(machine.getGlobal("children").?).?.len);
+    try t.expectEqual(@as(usize, 0), l.types.sequence(machine.getGlobal("children").?).?.len());
     try t.expect(!machine.getGlobal("detached").?.boolean);
     try t.expect(!machine.getGlobal("visible").?.boolean);
     try t.expectEqual(machine.getGlobal("child").?.object, machine.getGlobal("owner").?.object);

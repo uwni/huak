@@ -214,7 +214,7 @@ pub fn parseMotion(
     target: types.Object,
     curve: Value,
     duration_seconds: f64,
-    keys_opt: ?[]const Value,
+    keys_opt: ?types.List,
     rotate: []const u8,
     options: MotionOptions,
     runtime: ?*Runtime,
@@ -254,9 +254,9 @@ pub fn parseEasing(value: Value) !core.Easing {
         return error.UnknownAnimationEasing;
     }
     const controls = types.sequence(value) orelse return error.UnknownAnimationEasing;
-    if (controls.len != 4) return error.InvalidEasing;
+    if (controls.len() != 4) return error.InvalidEasing;
     var spline: [4]f64 = undefined;
-    for (controls, &spline) |control, *component| component.* = try finiteNumeric(control);
+    for (&spline, 0..) |*component, i| component.* = try finiteNumeric(controls.get(i));
     const curve: core.Easing = .{ .spline = .{ .x1 = spline[0], .y1 = spline[1], .x2 = spline[2], .y2 = spline[3] } };
     try curve.validate();
     return curve;
@@ -327,8 +327,8 @@ fn parsePathValue(allocator: std.mem.Allocator, raw: Value, runtime: ?*Runtime) 
     return (try rt.path(raw)).segments.view().dupe(allocator);
 }
 
-fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Value, runtime: ?*Runtime, comptime dimension: units.Dimension) ![]const core.Key(T) {
-    const result = try allocator.alloc(core.Key(T), input.len);
+fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: types.List, runtime: ?*Runtime, comptime dimension: units.Dimension) ![]const core.Key(T) {
+    const result = try allocator.alloc(core.Key(T), input.len());
     var built: usize = 0;
     errdefer {
         if (T == Path.View) {
@@ -336,11 +336,11 @@ fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Valu
         }
         allocator.free(result);
     }
-    for (input, result) |entry, *key| {
-        const values = types.sequence(entry) orelse return error.InvalidAnimationKey;
-        if (values.len != 2) return error.InvalidAnimationKey;
-        const time = try finiteNumeric(values[0]);
-        const raw = values[1];
+    for (result, 0..) |*key, i| {
+        const values = types.sequence(input.get(i)) orelse return error.InvalidAnimationKey;
+        if (values.len() != 2) return error.InvalidAnimationKey;
+        const time = try finiteNumeric(values.get(0));
+        const raw = values.get(1);
         const value: T = if (T == f64)
             try parseScalarValue(raw, dimension)
         else if (T == geometry.Point)

@@ -31,15 +31,15 @@ test "aggregate VM dictionary aliases insertion order and shallow copy" {
     try std.testing.expect(original.dict != copied.dict);
     try std.testing.expectEqual(@as(i64, 3), original.dict.entries.get("b").?.int);
     try lists.appendList(&machine, child, .{ .int = 4 });
-    try std.testing.expectEqual(@as(usize, 2), copied.dict.entries.get("a").?.list.items().len);
+    try std.testing.expectEqual(@as(usize, 2), copied.dict.entries.get("a").?.list.len());
     try aggregates.setIndex(&machine, copied, .{ .string = "c" }, .{ .int = 5 });
     try std.testing.expect(!original.dict.entries.contains("c"));
     try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .dict_remove, &.{ alias, .{ .string = "a" } })).?.boolean);
     try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .dict_remove, &.{ alias, .{ .string = "a" } })).?.boolean);
     try aggregates.setIndex(&machine, alias, .{ .string = "a" }, child);
-    const keys = (try builtin_calls.coreBuiltin(&machine, .dict_keys, &.{original})).?.list.items();
-    try std.testing.expectEqualStrings("b", keys[0].string);
-    try std.testing.expectEqualStrings("a", keys[1].string);
+    const keys = (try builtin_calls.coreBuiltin(&machine, .dict_keys, &.{original})).?.list;
+    try std.testing.expectEqualStrings("b", keys.get(0).string);
+    try std.testing.expectEqualStrings("a", keys.get(1).string);
     try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .dict_contains, &.{ original, .{ .string = "b" } })).?.boolean);
     try std.testing.expectEqual(@as(i64, 2), (try builtin_calls.coreBuiltin(&machine, .len, &.{original})).?.int);
 }
@@ -57,11 +57,11 @@ fn copyListExercise(allocator: std.mem.Allocator, program: *const bytecode.Progr
     const copied = try aggregates.copyValue(&machine, original);
     try std.testing.expect(copied.list.owned != original.list.owned);
     try std.testing.expectEqual(machine.identity, copied.list.owned.owner.?);
-    try std.testing.expect(copied.list.items()[0].list.owned == child.list.owned);
-    try std.testing.expect(copied.list.items()[0].list.owned == copied.list.items()[1].list.owned);
-    try std.testing.expect(copied.list.items()[2].list.owned == original.list.owned);
+    try std.testing.expect(copied.list.get(0).list.owned == child.list.owned);
+    try std.testing.expect(copied.list.get(0).list.owned == copied.list.get(1).list.owned);
+    try std.testing.expect(copied.list.get(2).list.owned == original.list.owned);
     try lists.appendList(&machine, copied, .{ .int = 9 });
-    try std.testing.expectEqual(@as(usize, 3), original.list.items().len);
+    try std.testing.expectEqual(@as(usize, 3), original.list.len());
 }
 
 test "aggregate VM shallow list copy validates once and preserves cycles through allocation failures" {
@@ -87,7 +87,7 @@ test "aggregate VM shallow list copy validates once and preserves cycles through
     try std.testing.expect(one_validation > 0);
     _ = try aggregates.copyValue(&machine, original);
     try std.testing.expectEqual(one_validation * 2, counter.allocations);
-    child.list.owned.values.items[0] = .{ .number = std.math.nan(f64) };
+    try child.list.owned.values.set(machine.arena.allocator(), 0, .{ .number = std.math.nan(f64) });
     try std.testing.expectError(error.RuntimeFailed, aggregates.copyValue(&machine, original));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "non-finite") != null);
 }
@@ -157,7 +157,7 @@ test "aggregate VM owner checks reject foreign dictionaries lists and structs" {
     var list_borrower = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer list_borrower.deinit();
     try std.testing.expectError(error.RuntimeFailed, aggregates.setIndex(&list_borrower, list, .{ .int = 0 }, .{ .int = 1 }));
-    try std.testing.expectEqual(Value.unit, list.list.items()[0]);
+    try std.testing.expectEqual(Value.unit, list.list.get(0));
     const copied = try aggregates.copyValue(&owner, dict);
     try std.testing.expectEqual(owner.identity, copied.dict.owner.?);
     const record_value = try aggregates.makeRecord(&owner, 0, &.{.{ .int = 0 }});

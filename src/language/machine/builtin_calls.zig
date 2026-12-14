@@ -9,7 +9,6 @@ const Machine = @import("../Machine.zig");
 const validation = @import("validation.zig");
 const failures = @import("failures.zig");
 const templates = @import("templates.zig");
-const lists = @import("lists.zig");
 const aggregates = @import("aggregates.zig");
 const testing = @import("testing.zig");
 const Error = Machine.Error;
@@ -64,7 +63,7 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
         },
         .len => switch (builtin.arguments(.len, args).value) {
             .string => |text| return .{ .int = @intCast(std.unicode.utf8CountCodepoints(text) catch return self.fail("len requires valid UTF-8", .{})) },
-            .list => |list| return .{ .int = @intCast(list.items().len) },
+            .list => |list| return .{ .int = @intCast(list.len()) },
             .dict => |dict| return .{ .int = @intCast(dict.entries.count()) },
             else => {},
         },
@@ -83,8 +82,10 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
         .dict_keys => {
             const dictionary = builtin.arguments(.dict_keys, args).dictionary;
             if (dictionary != .dict) return self.fail("keys requires dictionary", .{});
-            const value = try lists.makeList(self, &.{});
-            for (dictionary.dict.entries.keys()) |key| try value.list.owned.values.append(self.arena.allocator(), .{ .string = key });
+            const arena = self.arena.allocator();
+            const keys = try arena.dupe([]const u8, dictionary.dict.entries.keys());
+            const value = try types.ownedList(arena, .string, keys);
+            value.list.owned.owner = self.identity;
             return value;
         },
         .copy => {
@@ -127,14 +128,14 @@ test "host builtin claims fresh ownerless lists in place and checks leaves inlin
     const Probe = struct {
         poison: bool = false,
         inner: ?*types.List.Owned = null,
-        items_ptr: ?[*]Value = null,
+        items_ptr: ?[*]f64 = null,
         fn call(context: ?*anyopaque, allocator: std.mem.Allocator, _: builtin.Id, _: []const Value, _: ?*Machine) !Value {
             const self: *@This() = @ptrCast(@alignCast(context.?));
-            const items = try allocator.alloc(Value, 256);
-            for (items, 0..) |*slot, i| slot.* = .{ .number = @floatFromInt(i) };
-            if (self.poison) items[200] = .{ .number = std.math.nan(f64) };
+            const items = try allocator.alloc(f64, 256);
+            for (items, 0..) |*slot, i| slot.* = @floatFromInt(i);
+            if (self.poison) items[200] = std.math.nan(f64);
             const inner = try allocator.create(types.List.Owned);
-            inner.* = .{ .values = .fromOwnedSlice(items) };
+            inner.* = .{ .values = .fromOwnedSlice(.number, items) };
             self.inner = inner;
             self.items_ptr = items.ptr;
             return types.listView(try allocator.dupe(Value, &.{.{ .list = .{ .owned = inner } }}));
@@ -154,9 +155,9 @@ test "host builtin claims fresh ownerless lists in place and checks leaves inlin
     _ = try machine.execute(&.{});
     const result = machine.getGlobal("result").?;
     try std.testing.expectEqual(machine.identity, result.list.owned.owner.?);
-    const child = result.list.items()[0];
+    const child = result.list.get(0);
     try std.testing.expectEqual(probe.inner.?, child.list.owned);
-    try std.testing.expectEqual(probe.items_ptr.?, child.list.owned.values.items.ptr);
+    try std.testing.expectEqual(probe.items_ptr.?, child.list.owned.values.column.number.items.ptr);
     try std.testing.expectEqual(machine.identity, child.list.owned.owner.?);
 
     var bad_probe: Probe = .{ .poison = true };

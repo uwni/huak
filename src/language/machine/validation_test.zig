@@ -78,7 +78,7 @@ test "aggregate VM external validation ignores forged owners and template clones
             .dictionary_key => .{ .dict = &dict },
             .native_handle => .{ .handle = .{ .kind = .dict, .index = 0 } },
         };
-        try forged.values.appendSlice(std.testing.allocator, &.{ bad, .{ .list = .{ .owned = &forged } } });
+        try forged.values.appendList(std.testing.allocator, .{ .view = &.{ bad, .{ .list = .{ .owned = &forged } } } });
         const value: Value = .{ .list = .{ .owned = &forged } };
         if (template) {
             try std.testing.expectError(error.RuntimeFailed, templates.materialize(&machine, types.listView(&.{value})));
@@ -106,7 +106,7 @@ test "aggregate VM borrowed nodes retain complete finite and nominal field valid
         try validation.checkFinite(&borrower, value);
         // Simulate changed foreign storage to prove that a borrowed owner is
         // never cached. Production task parents stay frozen until join.
-        if (record_case) value.record.fields[0] = .{ .string = "wrong" } else value.list.owned.values.items[0] = .{ .number = std.math.nan(f64) };
+        if (record_case) value.record.fields[0] = .{ .string = "wrong" } else try value.list.owned.values.set(owner.arena.allocator(), 0, .{ .number = std.math.nan(f64) });
         try std.testing.expectError(error.RuntimeFailed, validation.checkFinite(&borrower, value));
         try std.testing.expect(std.mem.find(u8, borrower.failure.?.text(), if (record_case) "expects int" else "non-finite") != null);
     }

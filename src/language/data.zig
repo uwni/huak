@@ -50,10 +50,11 @@ fn jsonValue(memory: Allocator, scanner: *std.json.Scanner, token: std.json.Toke
         },
         .array_begin => {
             if (depth > 256) return error.NestingTooDeep;
-            var items: std.ArrayList(Value) = .empty;
+            var items: types.List.Storage = .{};
+            errdefer items.deinit(memory);
             while (true) {
                 const next = try jsonToken(memory, scanner);
-                if (next == .array_end) return types.listView(try items.toOwnedSlice(memory));
+                if (next == .array_end) return types.templateList(memory, items);
                 try items.append(memory, try jsonValue(memory, scanner, next, depth + 1));
             }
         },
@@ -79,21 +80,25 @@ fn jsonValue(memory: Allocator, scanner: *std.json.Scanner, token: std.json.Toke
 fn csvRows(memory: Allocator, source: []const u8, offset: *usize) !Value {
     var reader = std.Io.Reader.fixed(source);
     var iterator = csvzero.Iterator.init(&reader);
-    var rows: std.ArrayList(Value) = .empty;
-    var row: std.ArrayList(Value) = .empty;
+    var rows: std.ArrayList(types.List) = .empty;
+    var row: std.ArrayList([]const u8) = .empty;
     while (reader.seek < source.len) {
         offset.* = reader.seek;
         const field = try iterator.next();
         const text = try csvText(memory, field, source[offset.*..reader.seek]);
-        try row.append(memory, .{ .string = text });
-        if (field.last_column) try rows.append(memory, types.listView(try row.toOwnedSlice(memory)));
+        try row.append(memory, text);
+        if (field.last_column) {
+            const entry = try types.templateList(memory, .fromOwnedSlice(.string, try row.toOwnedSlice(memory)));
+            try rows.append(memory, entry.list);
+        }
     }
     // A delimiter at EOF introduces a final empty field.
     if (row.items.len != 0) {
-        try row.append(memory, .{ .string = "" });
-        try rows.append(memory, types.listView(try row.toOwnedSlice(memory)));
+        try row.append(memory, "");
+        const entry = try types.templateList(memory, .fromOwnedSlice(.string, try row.toOwnedSlice(memory)));
+        try rows.append(memory, entry.list);
     }
-    return types.listView(try rows.toOwnedSlice(memory));
+    return types.templateList(memory, .fromOwnedSlice(.list, try rows.toOwnedSlice(memory)));
 }
 
 fn csvText(memory: Allocator, parsed: csvzero.Iterator.Field, consumed: []const u8) ![]const u8 {
@@ -112,4 +117,107 @@ fn csvText(memory: Allocator, parsed: csvzero.Iterator.Field, consumed: []const 
     if (!std.unicode.utf8ValidateSlice(field.data)) return error.InvalidUtf8;
     if (field.needs_unescape) field.data = try memory.dupe(u8, field.data);
     return field.unescaped();
+}
+
+test "JSON and CSV data imports decode into immutable homogeneous template columns" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var offset: usize = 0;
+
+    const floats = try Format.json.decode(memory, "[1.5, 2.5, 3.5]", &offset);
+    try std.testing.expect(floats == .list and floats.list == .template);
+    try std.testing.expect(floats.list.template.column == .number);
+    try std.testing.expectEqualSlices(f64, &.{ 1.5, 2.5, 3.5 }, floats.list.template.column.number.items);
+
+    const ints = try Format.json.decode(memory, "[1, 2, 3]", &offset);
+    try std.testing.expect(ints.list == .template and ints.list.template.column == .int);
+
+    const bools = try Format.json.decode(memory, "[true, false, true]", &offset);
+    try std.testing.expect(bools.list == .template and bools.list.template.column == .boolean);
+
+    const nulls = try Format.json.decode(memory, "[null, null]", &offset);
+    try std.testing.expect(nulls.list == .template and nulls.list.template.column == .unit and nulls.list.len() == 2);
+
+    const mixed = try Format.json.decode(memory, "[1, 2.5, \"x\"]", &offset);
+    try std.testing.expect(mixed.list == .template and mixed.list.template.column == .mixed and mixed.list.len() == 3);
+
+    const empty = try Format.json.decode(memory, "[]", &offset);
+    try std.testing.expectEqual(@as(usize, 0), empty.list.len());
+
+    const nested = try Format.json.decode(memory, "[[1, 2], [3, 4]]", &offset);
+    try std.testing.expect(nested.list == .template and nested.list.template.column == .list);
+    try std.testing.expect(nested.list.get(0).list == .template and nested.list.get(0).list.template.column == .int);
+
+    const csv = try Format.csv.decode(memory, "\xef\xbb\xbfa,b\r\n1,\"two,\"\"2\"\"\"\r\n3,", &offset);
+    try std.testing.expect(csv.list == .template and csv.list.template.column == .list and csv.list.len() == 3);
+    for (0..3) |r| {
+        const row = csv.list.get(r).list;
+        try std.testing.expect(row == .template and row.template.column == .string and row.len() == 2);
+    }
+    try std.testing.expectEqualStrings("two,\"2\"", csv.list.get(1).list.get(1).string);
+    try std.testing.expectEqualStrings("", csv.list.get(2).list.get(1).string);
+}
+
+test "imported JSON and CSV template constants materialize independently across executions" {
+    const compiler = @import("compiler.zig");
+    const Machine = @import("Machine.zig");
+    const ModuleGraph = @import("ModuleGraph.zig");
+    const source = @import("source.zig");
+    const Resolver = struct {
+        fn resolve(_: *anyopaque, _: Allocator, _: []const u8, path: []const u8) !ModuleGraph.ResolvedSource {
+            if (std.mem.eql(u8, path, "nums.json")) return .{ .name = "nums.json", .source = "[1.5, 2.5, 3.5]" };
+            if (std.mem.eql(u8, path, "rows.csv")) return .{ .name = "rows.csv", .source = "k,v\nalpha,10\nbeta,20" };
+            return error.MissingModule;
+        }
+    };
+    var context: u8 = 0;
+    var diagnostic: ?source.Diagnostic = null;
+    var program = try compiler.compile(std.testing.allocator,
+        \\import "nums.json" as nums
+        \\import "rows.csv" as rows
+        \\initial_len:=len(nums)
+        \\nums+="promoted"
+        \\rows[0]+="extra"
+        \\saved_nums:=nums
+        \\saved_rows:=rows
+        \\after_len:=len(nums)
+        \\row_len:=len(rows[0])
+    , "data-import-test.huak", .{ .import_resolver = .{ .ptr = &context, .vtable = &.{ .resolve = Resolver.resolve } } }, &diagnostic);
+    defer program.deinit();
+
+    // Execute twice on the same Program: mutations in run 1 must not leak into run 2.
+    for (0..2) |_| {
+        var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try std.testing.expectEqual(@as(i64, 3), machine.getGlobal("initial_len").?.int);
+        try std.testing.expectEqual(@as(i64, 4), machine.getGlobal("after_len").?.int);
+        try std.testing.expectEqual(@as(i64, 3), machine.getGlobal("row_len").?.int);
+        try std.testing.expect(machine.getGlobal("saved_nums").?.list.owned.values.column == .mixed);
+        try std.testing.expect(machine.getGlobal("saved_rows").?.list.get(1).list.owned.values.column == .string);
+    }
+    // Verify Program constants remain immutable templates.
+    var saw_template = false;
+    for (program.constants) |constant| if (constant == .list and constant.list == .template) {
+        saw_template = true;
+    };
+    try std.testing.expect(saw_template);
+
+    // Parallel task planning accepts imported template constants.
+    var task_program = try compiler.compile(std.testing.allocator,
+        \\import "nums.json" as nums
+        \\import "rows.csv" as rows
+        \\import paint.{picture, draw}
+        \\fn plot(scale:float)->picture
+        \\    p:=picture(40,40)
+        \\    first_val:float:=nums[0]
+        \\    object.append(p, draw((0,0)--(first_val*scale,len(rows)*1.0)))
+        \\    return p
+        \\end
+        \\export first:=plot(1.0)
+        \\export second:=plot(2.0)
+    , "data-import-tasks.huak", .{ .import_resolver = .{ .ptr = &context, .vtable = &.{ .resolve = Resolver.resolve } } }, &diagnostic);
+    defer task_program.deinit();
+    try std.testing.expect(task_program.task_regions.len > 0);
 }

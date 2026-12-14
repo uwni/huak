@@ -143,16 +143,15 @@ fn appendValue(a: std.mem.Allocator, output: *std.ArrayList(u8), value: Value, d
     var buffer: [4096]u8 = undefined;
     switch (value) {
         .list => |list| {
-            const items = list.items();
             for (ancestors[0..depth]) |previous| if (previous) |identity| {
-                if (identity.kind == .list and identity.address == @intFromPtr(items.ptr) and identity.len == items.len) return appendBytes(a, output, "[...]");
+                if (identity.kind == .list and identity.address == list.address() and identity.len == list.len()) return appendBytes(a, output, "[...]");
             };
-            ancestors[depth] = .{ .address = @intFromPtr(items.ptr), .len = items.len };
+            ancestors[depth] = .{ .address = list.address(), .len = list.len() };
             defer ancestors[depth] = null;
             try appendBytes(a, output, "[");
-            for (items, 0..) |item, index| {
+            for (0..list.len()) |index| {
                 if (index != 0) try appendBytes(a, output, ", ");
-                try appendValue(a, output, item, depth + 1, remaining, ancestors);
+                try appendValue(a, output, list.get(index), depth + 1, remaining, ancestors);
             }
             try appendBytes(a, output, "]");
         },

@@ -154,7 +154,7 @@ pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
             .make_list => {
                 const args = try self.arguments(instruction.a);
                 try lists.prepareListItems(self, args);
-                const value = try lists.allocateList(self, args);
+                const value = try lists.allocateList(self, .{ .view = args });
                 value.list.owned.owner = self.identity;
                 self.stack.items.len -= instruction.a;
                 try self.push(value);

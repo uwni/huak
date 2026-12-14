@@ -91,21 +91,51 @@ pub const Function = union(enum) {
 };
 /// Stable VM ownership identity. The byte gives each allocation a distinct address.
 pub const Ownership = struct { marker: u8 = 0 };
-/// One list value. Read-only views borrow their contents; mutable storage has
-/// a stable execution owner and is shared by reference when the value is copied.
+/// One list value. Read-only views borrow slices of Values; read-only
+/// templates hold immutable columnar storage; mutable storage has a stable
+/// execution owner and is shared by reference when the value is copied.
 pub const List = union(enum) {
     view: []const Value,
+    template: *const Storage,
     owned: *Owned,
 
+    pub const Storage = @import("types/ListStorage.zig");
     pub const Owned = struct {
         owner: ?*const Ownership = null,
-        values: std.ArrayList(Value) = .empty,
+        values: Storage = .{},
     };
 
-    pub fn items(self: List) []const Value {
+    pub fn len(self: List) usize {
         return switch (self) {
-            .view => |values| values,
-            .owned => |storage| storage.values.items,
+            .view => |values| values.len,
+            .template => |stored| stored.len(),
+            .owned => |owned| owned.values.len(),
+        };
+    }
+
+    pub fn get(self: List, index: usize) Value {
+        return switch (self) {
+            .view => |values| values[index],
+            .template => |stored| stored.get(index),
+            .owned => |owned| owned.values.get(index),
+        };
+    }
+
+    /// Borrow columnar storage when this list is backed by `List.Storage`.
+    pub fn storage(self: List) ?*const Storage {
+        return switch (self) {
+            .view => null,
+            .template => |stored| stored,
+            .owned => |owned| &owned.values,
+        };
+    }
+
+    /// Graph identity is independent of growth and representation changes.
+    pub fn address(self: List) usize {
+        return switch (self) {
+            .view => |values| @intFromPtr(values.ptr),
+            .template => |stored| @intFromPtr(stored),
+            .owned => |owned| @intFromPtr(owned),
         };
     }
 };
@@ -193,10 +223,10 @@ pub const Value = union(enum) {
     }
 };
 
-/// Borrowed contiguous contents for native adapters and read-only consumers.
-pub fn sequence(value: Value) ?[]const Value {
+/// Read the underlying list directly, including homogeneous storage.
+pub fn sequence(value: Value) ?List {
     return switch (value) {
-        .list => |list| list.items(),
+        .list => |list| list,
         else => null,
     };
 }
@@ -205,6 +235,27 @@ pub fn sequence(value: Value) ?[]const Value {
 /// the VM gives the list execution-owned storage at a script ownership boundary.
 pub fn listView(items: []const Value) Value {
     return .{ .list = .{ .view = items } };
+}
+
+/// Store immutable columnar list storage in a Program arena. The VM clones
+/// templates at script ownership boundaries and never mutates them in place.
+pub fn templateList(arena: std.mem.Allocator, values: List.Storage) !Value {
+    var copy = values;
+    if (copy.len() == 0) {
+        copy.deinit(arena);
+        return listView(&.{});
+    }
+    const stored = try arena.create(List.Storage);
+    stored.* = copy;
+    return .{ .list = .{ .template = stored } };
+}
+
+/// Transfer a fresh allocation in the Host result arena to a list node.
+/// The VM claims this storage after validating the complete graph.
+pub fn ownedList(arena: std.mem.Allocator, comptime tag: ?std.meta.Tag(Value), items: []List.Storage.Payload(tag)) !Value {
+    const list = try arena.create(List.Owned);
+    list.* = .{ .values = .fromOwnedSlice(tag, items) };
+    return .{ .list = .{ .owned = list } };
 }
 
 pub fn fromQuantity(quantity: units.Quantity) Value {
@@ -220,6 +271,7 @@ pub fn asQuantity(value: Value) error{TypeMismatch}!units.Quantity {
 }
 
 test "list storage fits the existing geometry value payload" {
+    _ = List.Storage;
     try std.testing.expect(@sizeOf(Object) <= @sizeOf(Vec2));
     try std.testing.expect(@sizeOf(List) <= @sizeOf(Vec2));
     try std.testing.expect(@sizeOf(*Dict) <= @sizeOf(Vec2));

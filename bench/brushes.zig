@@ -52,7 +52,7 @@ const Profile = struct {
         defer self.builtins[@backingInt(id)].finish(self.io, start, 1);
         const result = try self.base.callBuiltin(a, id, args, machine);
         if (id == .profile_outline and self.outline_count < self.outlines.len) {
-            self.outlines[self.outline_count] = .{ .knots = l.types.sequence(args[1]).?.len, .elapsed = ms(start, std.Io.Clock.awake.now(self.io)) };
+            self.outlines[self.outline_count] = .{ .knots = l.types.sequence(args[1]).?.len(), .elapsed = ms(start, std.Io.Clock.awake.now(self.io)) };
             self.outline_count += 1;
         }
         return result;

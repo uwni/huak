@@ -314,6 +314,7 @@ test {
     _ = @import("machine/builtin_calls.zig");
     _ = @import("machine/templates.zig");
     _ = @import("machine/operators.zig");
+    _ = @import("machine/equality_test.zig");
     _ = @import("machine/iteration.zig");
     _ = @import("machine/aggregates_test.zig");
     _ = @import("machine/validation_test.zig");

@@ -48,19 +48,19 @@ fn subpathsAllocationExercise(a: std.mem.Allocator) !void {
     const closed = try builtin_calls.invoke(&runtime, out, .rectangle, &.{ .{ .vec2 = .zero }, .{ .number = 5 }, .{ .number = 8 } });
     const combined = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(&.{ open, closed, open })});
     const parts = try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{combined}));
-    try std.testing.expectEqual(@as(usize, 3), parts.len);
-    for (parts, [_]Value{ open, closed, open }) |part, source| {
-        const actual = try runtime.path(part);
+    try std.testing.expectEqual(@as(usize, 3), parts.len());
+    for (0..parts.len(), [_]Value{ open, closed, open }) |i, source| {
+        const actual = try runtime.path(parts.get(i));
         const expected = try runtime.path(source);
         try std.testing.expect(expected.segments.eql(actual.segments.view()));
         try std.testing.expectEqual(expected.open, actual.open);
         try std.testing.expect(!actual.segments.overlaps(expected.segments.view()));
     }
-    try std.testing.expect(!(try runtime.path(parts[0])).segments.overlaps((try runtime.path(parts[2])).segments.view()));
-    const joined = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(parts)});
+    try std.testing.expect(!(try runtime.path(parts.get(0))).segments.overlaps((try runtime.path(parts.get(2))).segments.view()));
+    const joined = try builtin_calls.invoke(&runtime, out, .compound, &.{.{ .list = parts }});
     try std.testing.expect((try runtime.path(combined)).segments.eql((try runtime.path(joined)).segments.view()));
     const empty = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(&.{})});
-    try std.testing.expectEqual(@as(usize, 0), (try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{empty}))).len);
+    try std.testing.expectEqual(@as(usize, 0), (try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{empty}))).len());
     try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, out, .subpaths, &.{.{ .int = 1 }}));
     try std.testing.expect(runtime.engine == null);
 }

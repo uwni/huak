@@ -97,9 +97,9 @@ fn outlineAllocationExercise(a: std.mem.Allocator) !void {
     try std.testing.expectEqual(Type.object, result.valueType());
     const host_value = runtime.host();
     const items = try sequence(try host_value.field(a, result, "paths"));
-    defer a.free(items);
-    try std.testing.expectEqual(@as(usize, 1), items.len);
-    const path_ = try runtime.path(items[0]);
+    defer a.free(items.view);
+    try std.testing.expectEqual(@as(usize, 1), items.len());
+    const path_ = try runtime.path(items.get(0));
     try std.testing.expectApproxEqAbs(@as(f64, 5), path_.bounds().?.max.x, 1e-10);
     try std.testing.expectApproxEqAbs(@as(f64, 8), path_.bounds().?.max.y, 1e-10);
     try std.testing.expect(runtime.engine == null);
@@ -133,9 +133,9 @@ test "outline snapshots preserve original cubic controls styles and independent 
     try std.testing.expect(!source.segments.overlaps(picture.scene.storage.segments.view()));
     const host_value = runtime.host();
     const entries = try sequence(try host_value.field(a, snapshot, "paths"));
-    defer a.free(entries);
-    try std.testing.expectEqual(@as(usize, 1), entries.len);
-    const returned = try runtime.path(entries[0]);
+    defer a.free(entries.view);
+    try std.testing.expectEqual(@as(usize, 1), entries.len());
+    const returned = try runtime.path(entries.get(0));
     try std.testing.expect(source.segments.eql(returned.segments.view()));
     try std.testing.expectEqual(@as(usize, 1), returned.segmentCount());
     const marker = try builtin_calls.invoke(&runtime, a, .path, &.{.{ .vec2 = .{ .x = 4, .y = -2 } }});
@@ -164,12 +164,12 @@ test "raw vector paths borrow source paints without copying their storage and re
     const before = tracking.allocated_bytes;
     const host_value = runtime.host();
     const entries = try sequence(try host_value.field(counted, target, "paths"));
-    defer counted.free(entries);
+    defer counted.free(entries.view);
     // Reading one short curve must not allocate another copy of its much
     // larger paint data. The bound allows normal path/list/arena overhead.
     try std.testing.expect(tracking.allocated_bytes - before < @sizeOf(@TypeOf(dashes)));
-    try std.testing.expectEqual(@as(usize, 1), entries.len);
-    const returned = try runtime.path(entries[0]);
+    try std.testing.expectEqual(@as(usize, 1), entries.len());
+    const returned = try runtime.path(entries.get(0));
     try std.testing.expect(curve.segments.eql(returned.segments.view()));
     try std.testing.expect(!returned.segments.overlaps(original.scene.storage.segments.view()));
     try std.testing.expectEqual(@as(usize, 2), original.scene.nodes.items.len);

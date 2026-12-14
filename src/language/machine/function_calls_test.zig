@@ -40,9 +40,9 @@ test "aggregate VM default mixed graphs clone cycles and aliases freshly per cal
         try std.testing.expect(a != b);
         try std.testing.expectEqual(a, a.entries.get("self").?.dict);
         try std.testing.expectEqual(a, a.entries.get("record").?.record.fields[0].dict);
-        const list = a.entries.get("list").?.list.items();
-        try std.testing.expectEqual(a, list[0].dict);
-        try std.testing.expectEqual(a.entries.get("record").?.record, list[1].record);
+        const list = a.entries.get("list").?.list;
+        try std.testing.expectEqual(a, list.get(0).dict);
+        try std.testing.expectEqual(a.entries.get("record").?.record, list.get(1).record);
         try std.testing.expect(try operators.valuesEqual(machine, .{ .dict = a }, .{ .dict = b }));
         try aggregates.setIndex(machine, .{ .dict = a }, .{ .string = "extra" }, .{ .int = 1 });
         try std.testing.expect(!b.entries.contains("extra"));
@@ -79,9 +79,9 @@ test "aggregate VM argument binding reorders only already evaluated operands" {
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqualSlices(i64, &.{ 11, 22 }, &log.values);
-    const result = machine.getGlobal("result").?.list.items();
-    try std.testing.expectEqual(@as(i64, 22), result[0].int);
-    try std.testing.expectEqual(@as(i64, 11), result[1].int);
+    const result = machine.getGlobal("result").?.list;
+    try std.testing.expectEqual(@as(i64, 22), result.get(0).int);
+    try std.testing.expectEqual(@as(i64, 11), result.get(1).int);
     try std.testing.expectEqual(@as(usize, 2), log.count);
 }
 
@@ -106,11 +106,11 @@ test "variadic calls pack and coerce every remaining argument into a fresh list"
     defer machine.deinit();
     _ = try machine.execute(&.{});
     const many = machine.getGlobal("many").?.list.owned;
-    try std.testing.expectEqual(@as(usize, 32), many.values.items.len);
-    for (many.values.items) |item| try std.testing.expectEqualDeep(Value{ .number = 2 }, item);
+    try std.testing.expectEqual(@as(usize, 32), many.values.len());
+    for (0..many.values.len()) |i| try std.testing.expectEqualDeep(Value{ .number = 2 }, many.values.get(i));
     const empty = machine.getGlobal("empty").?.list.owned;
     const another = machine.getGlobal("another").?.list.owned;
-    try std.testing.expectEqual(@as(usize, 0), empty.values.items.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.values.len());
     try std.testing.expect(empty != another);
     try std.testing.expectEqual(@as(i64, 2), program.constants[1].int);
 }

@@ -33,12 +33,12 @@ pub fn execute(machine: *l.Machine) !void {
 
 pub fn expectInts(value: Value, expected: []const i64) !void {
     const items = l.types.sequence(value) orelse return error.ExpectedList;
-    try t.expectEqual(expected.len, items.len);
-    for (items, expected) |item, integer| try t.expectEqualDeep(Value{ .int = integer }, item);
+    try t.expectEqual(expected.len, items.len());
+    for (0..items.len(), expected) |i, integer| try t.expectEqualDeep(Value{ .int = integer }, items.get(i));
 }
 
 pub fn expectStrings(value: Value, expected: []const []const u8) !void {
     const items = l.types.sequence(value) orelse return error.ExpectedList;
-    try t.expectEqual(expected.len, items.len);
-    for (items, expected) |item, text| try t.expectEqualStrings(text, item.string);
+    try t.expectEqual(expected.len, items.len());
+    for (0..items.len(), expected) |i, text| try t.expectEqualStrings(text, items.get(i).string);
 }

@@ -99,12 +99,12 @@ test "dynamic integer ranges preserve precision endpoints and independent iterat
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("sum").?.int);
-    try std.testing.expectEqual(@as(i64, 9007199254740993), types.sequence(machine.getGlobal("observed").?).?[0].int);
+    try std.testing.expectEqual(@as(i64, 9007199254740993), types.sequence(machine.getGlobal("observed").?).?.get(0).int);
     try std.testing.expectEqual(@as(i64, 3), machine.getGlobal("visits").?.int);
     try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("hi_count").?.int);
     try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("lo_count").?.int);
-    try std.testing.expectEqual(std.math.maxInt(i64), types.sequence(machine.getGlobal("observed").?).?[1].int);
-    try std.testing.expectEqual(std.math.minInt(i64), types.sequence(machine.getGlobal("observed").?).?[2].int);
+    try std.testing.expectEqual(std.math.maxInt(i64), types.sequence(machine.getGlobal("observed").?).?.get(1).int);
+    try std.testing.expectEqual(std.math.minInt(i64), types.sequence(machine.getGlobal("observed").?).?.get(2).int);
     try std.testing.expectEqual(@as(i64, 8), machine.getGlobal("selected").?.int);
     try std.testing.expect(machine.getGlobal("changed") == null);
 }
@@ -137,21 +137,21 @@ test "one compiled dynamic range normalizes actual types separately for each exe
         defer machine.deinit();
         _ = try machine.execute(&.{.{ .name = "floating", .value = if (floating) "true" else "false" }});
         const result = types.sequence(machine.getGlobal("result").?).?;
-        try std.testing.expectEqual(@as(i64, 3), result[2].int);
+        try std.testing.expectEqual(@as(i64, 3), result.get(2).int);
         if (floating) {
-            try std.testing.expectEqual(@as(f64, 1), result[0].number);
-            try std.testing.expectEqual(@as(f64, 3), result[1].number);
+            try std.testing.expectEqual(@as(f64, 1), result.get(0).number);
+            try std.testing.expectEqual(@as(f64, 3), result.get(1).number);
         } else {
-            try std.testing.expectEqual(@as(i64, 1), result[0].int);
-            try std.testing.expectEqual(@as(i64, 3), result[1].int);
+            try std.testing.expectEqual(@as(i64, 1), result.get(0).int);
+            try std.testing.expectEqual(@as(i64, 3), result.get(1).int);
         }
         const from_start = types.sequence(machine.getGlobal("from_start").?).?;
-        try std.testing.expectEqual(@as(f64, 1), from_start[0].number);
-        try std.testing.expectEqual(@as(f64, 3), from_start[1].number);
+        try std.testing.expectEqual(@as(f64, 1), from_start.get(0).number);
+        try std.testing.expectEqual(@as(f64, 3), from_start.get(1).number);
         const from_step = types.sequence(machine.getGlobal("from_step").?).?;
-        try std.testing.expectEqual(@as(f64, 1), from_step[0].number);
-        try std.testing.expectEqual(@as(f64, 2), from_step[1].number);
-        try std.testing.expectEqual(@as(i64, 3), from_step[2].int);
+        try std.testing.expectEqual(@as(f64, 1), from_step.get(0).number);
+        try std.testing.expectEqual(@as(f64, 2), from_step.get(1).number);
+        try std.testing.expectEqual(@as(i64, 3), from_step.get(2).int);
     }
 }
 
@@ -174,8 +174,9 @@ test "floating bounds normalize the first value and loop variables shadow outer 
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer machine.deinit();
     _ = try machine.execute(&.{});
-    for (types.sequence(machine.getGlobal("observed").?).?) |value| {
-        try std.testing.expectEqual(@as(f64, 1), value.number);
+    const observed = machine.getGlobal("observed").?.list;
+    for (0..observed.len()) |i| {
+        try std.testing.expectEqual(@as(f64, 1), observed.get(i).number);
     }
     try std.testing.expectEqual(@as(f64, 0), machine.getGlobal("typed").?.number);
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("down").?.int);

@@ -45,7 +45,11 @@ test "literal append uses one instruction with identical scheduled and serial bu
         } else |err| try std.testing.expectError(err, scheduled.execute(&.{}));
         try std.testing.expectEqual(serial.steps, scheduled.steps);
         try std.testing.expectEqualDeep(serial.initialized, scheduled.initialized);
-        if (serial.getGlobal("items")) |value| try std.testing.expectEqualDeep(value.list.items(), scheduled.getGlobal("items").?.list.items());
+        if (serial.getGlobal("items")) |value| {
+            const other = scheduled.getGlobal("items").?.list;
+            try std.testing.expectEqual(value.list.len(), other.len());
+            for (0..other.len()) |i| try std.testing.expectEqualDeep(value.list.get(i), other.get(i));
+        }
         if (serial.failure) |failure| {
             try std.testing.expectEqualDeep(failure.diagnostic.span, scheduled.failure.?.diagnostic.span);
             try std.testing.expectEqualStrings(failure.text(), scheduled.failure.?.text());
@@ -65,13 +69,13 @@ test "literal append validates its items once with or without a scheduler" {
     defer program.deinit();
     var owner = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer owner.deinit();
-    const borrowed = try lists.makeList(&owner, &.{.{ .int = 7 }});
+    const borrowed = try lists.makeList(&owner, &.{ .{ .int = 7 }, .{ .number = 1.5 } });
     for ([_]bool{ false, true }) |with_scheduler| {
         var counter = std.testing.FailingAllocator.init(std.testing.allocator, .{});
         var machine = try Machine.init(counter.allocator(), &program, .{ .tasks = if (with_scheduler) .{ .vtable = &.{ .dispatch = Scheduler.unexpected } } else null }, .{});
         defer machine.deinit();
         const target = try lists.makeList(&machine, &.{});
-        try target.list.owned.values.ensureUnusedCapacity(machine.arena.allocator(), 1);
+        target.list.owned.values = try .initCapacity(machine.arena.allocator(), .list, 1);
         try function_calls.enter(&machine, 0, 0);
         try machine.stack.appendSlice(machine.gpa, &.{ target, borrowed });
         var one = [_]Value{borrowed};
@@ -82,7 +86,7 @@ test "literal append validates its items once with or without a scheduler" {
         const before_execution = counter.allocations;
         _ = try machine.run(null);
         try std.testing.expectEqual(one_preparation, counter.allocations - before_execution);
-        try std.testing.expect(target.list.items()[0].list.owned == borrowed.list.owned);
+        try std.testing.expect(target.list.get(0).list.owned == borrowed.list.owned);
         try std.testing.expectEqual(@as(u64, code.len), machine.steps);
     }
 }
@@ -100,7 +104,7 @@ test "literal append validates jump entries and respects task suspension and sch
     try suspended.stack.appendSlice(suspended.gpa, &.{ untouched, .{ .int = 7 } });
     const result = try suspended.run(1);
     try std.testing.expectEqual(@as(i64, 7), result.int);
-    try std.testing.expectEqual(@as(usize, 0), untouched.list.items().len);
+    try std.testing.expectEqual(@as(usize, 0), untouched.list.len());
     try std.testing.expectEqual(@as(usize, 1), suspended.frames.items[0].ip);
     try std.testing.expectEqual(@as(u64, 1), suspended.steps);
 
@@ -123,7 +127,7 @@ test "literal append validates jump entries and respects task suspension and sch
         try machine.stack.appendSlice(machine.gpa, &.{ target, if (with_scheduler) Value{ .int = 7 } else Value{ .number = std.math.nan(f64) } });
         try std.testing.expectError(error.RuntimeFailed, machine.run(null));
         try std.testing.expectEqual(@as(usize, if (with_scheduler) 1 else 0), scheduler.calls);
-        try std.testing.expectEqual(@as(usize, 0), target.list.items().len);
+        try std.testing.expectEqual(@as(usize, 0), target.list.len());
         try std.testing.expectEqual(@as(usize, 10), machine.failure.?.diagnostic.span.start);
         try std.testing.expectEqual(@as(u64, 2), machine.steps);
     }
@@ -156,12 +160,12 @@ test "list item opcodes validate standalone inputs and retain construction befor
         @memset(machine.initialized, true);
         if (bad_input) {
             try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
-            try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.items().len);
+            try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.len());
         } else {
             _ = try machine.execute(&.{});
-            const nested = machine.globals[0].list.items()[0].list.owned;
+            const nested = machine.globals[0].list.get(0).list.owned;
             try std.testing.expectEqual(machine.identity, nested.owner);
-            try std.testing.expectEqual(@as(i64, 7), nested.values.items[0].int);
+            try std.testing.expectEqual(@as(i64, 7), nested.values.get(0).int);
             try std.testing.expect(machine.globals[1].list == .view);
         }
     }
@@ -204,6 +208,6 @@ test "list item preparation materializes every item before validating an earlier
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
         try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "omitted argument marker") != null);
         try std.testing.expectEqual(@as(usize, 10), machine.failure.?.diagnostic.span.start);
-        try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.items().len);
+        try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.len());
     }
 }

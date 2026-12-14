@@ -110,10 +110,10 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             }
             const parent = try object_handles.objectValue(self, arg.parent, true);
             const values = try sequence(arg.targets);
-            const targets = try self.gpa.alloc(Scene.Object, values.len);
+            const targets = try self.gpa.alloc(Scene.Object, values.len());
             defer self.gpa.free(targets);
-            for (values, targets) |value, *object| {
-                const target = try object_handles.objectValue(self, value, true);
+            for (targets, 0..) |*object, i| {
+                const target = try object_handles.objectValue(self, values.get(i), true);
                 object.* = target.owner.scene.object(target.index);
             }
             Scene.placement.exclude(&parent.owner.scene, parent.index, targets, painted orelse sweep) catch |err| {

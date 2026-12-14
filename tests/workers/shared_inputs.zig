@@ -159,8 +159,8 @@ test "list writes remain ordered when pictures share a captured collection" {
             _ = try machine.execute(&.{});
             try t.expectEqual(@as(usize, 0), executor.stats.tasks);
             const items = l.types.sequence(machine.getGlobal("values").?).?;
-            try t.expectEqual(@as(usize, 3), items.len);
-            for (items, 0..) |value, index| try t.expectEqual(@as(i64, @intCast(index)), value.int);
+            try t.expectEqual(@as(usize, 3), items.len());
+            for (0..items.len()) |index| try t.expectEqual(@as(i64, @intCast(index)), items.get(index).int);
         }
     }
 }
@@ -201,8 +201,8 @@ test "task snapshots borrow list identity and reject writes to the parent owner"
         .global = store.a,
         .reads = &.{},
     }));
-    try t.expectEqual(@as(usize, 2), original.values.items.len);
-    try t.expectEqual(@as(i64, 2), original.values.items[1].int);
+    try t.expectEqual(@as(usize, 2), original.values.len());
+    try t.expectEqual(@as(i64, 2), original.values.get(1).int);
 }
 
 test "directional envelope keeps captured paths pens and builder results safe for automatic workers" {

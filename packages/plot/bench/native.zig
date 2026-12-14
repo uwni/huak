@@ -62,7 +62,11 @@ fn sample(init: std.process.Init, library_path: []const u8, kind: []const u8, co
             if (machine.failure) |failure| std.debug.print("{s}: {s}\n", .{ failure.text(), failure.native_message });
             return err;
         };
-        break :blk try runtime.takeOutputs(machine.getGlobal("plots").?.list.items());
+        const plots = machine.getGlobal("plots").?.list;
+        const targets = try a.alloc(l.types.Value, plots.len());
+        defer a.free(targets);
+        for (targets, 0..) |*slot, i| slot.* = plots.get(i);
+        break :blk try runtime.takeOutputs(targets);
     };
     defer outputs.deinit();
     const constructed = std.Io.Clock.awake.now(io);

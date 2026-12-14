@@ -114,16 +114,16 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             const values = try sequence(arg.ranges);
             var options: pen_geometry.StrokeOptions = .{};
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);
-            if (values.len > options.max_segments) return error.GeometryWorkLimit;
-            const ranges = try self.gpa.alloc(pen_geometry.sections.Range, values.len);
+            if (values.len() > options.max_segments) return error.GeometryWorkLimit;
+            const ranges = try self.gpa.alloc(pen_geometry.sections.Range, values.len());
             defer self.gpa.free(ranges);
-            for (ranges, values) |*range, value| {
-                const fields = try sequence(value);
-                if (fields.len != 3 or fields[0] != .int) return error.TypeMismatch;
+            for (ranges, 0..) |*range, i| {
+                const fields = try sequence(values.get(i));
+                if (fields.len() != 3 or fields.get(0) != .int) return error.TypeMismatch;
                 range.* = .{
-                    .contour = std.math.cast(usize, fields[0].int) orelse return error.InvalidParameter,
-                    .begin = try numeric(fields[1]),
-                    .end = try numeric(fields[2]),
+                    .contour = std.math.cast(usize, fields.get(0).int) orelse return error.InvalidParameter,
+                    .begin = try numeric(fields.get(1)),
+                    .end = try numeric(fields.get(2)),
                 };
             }
             const sections = try pen_geometry.sections.extract(self.gpa, try self.path(arg.curve), try conversions.penValue(self, arg.pen), ranges, options);
@@ -143,7 +143,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
 fn readMotion(a: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) !*const pen_geometry.Motion {
     const Motion = pen_geometry.Motion;
     const values = try sequence(input);
-    const tracks = try a.alloc(Motion.Track, if (legacy) 1 else values.len);
+    const tracks = try a.alloc(Motion.Track, if (legacy) 1 else values.len());
     var keys: std.ArrayList(Motion.Key) = .empty;
     var visits: usize = 0;
     var corner: ?Motion.Corner = null;
@@ -151,34 +151,34 @@ fn readMotion(a: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) 
         var stops = values;
         var kind: Motion.Kind = .scale;
         if (!legacy) {
-            const op = try sequence(values[i]);
-            if (op.len == 0) return error.InvalidMotion;
-            kind = std.meta.stringToEnum(Motion.Kind, try string(op[0])) orelse return error.InvalidMotion;
+            const op = try sequence(values.get(i));
+            if (op.len() == 0) return error.InvalidMotion;
+            kind = std.meta.stringToEnum(Motion.Kind, try string(op.get(0))) orelse return error.InvalidMotion;
             if (kind == .path_frame) {
-                if (op.len > 2) return error.InvalidMotion;
-                const mode: Motion.Corner = if (op.len == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op[1])) orelse return error.InvalidFrameCorner;
+                if (op.len() > 2) return error.InvalidMotion;
+                const mode: Motion.Corner = if (op.len() == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op.get(1))) orelse return error.InvalidFrameCorner;
                 if (corner != null and corner.? != mode) return error.ConflictingFrameCorners;
                 corner = mode;
                 track.* = .{ .kind = kind, .first = keys.items.len, .len = 0 };
                 continue;
             }
-            if (op.len != 2) return error.InvalidMotion;
-            const operand = op[1];
+            if (op.len() != 2) return error.InvalidMotion;
+            const operand = op.get(1);
             const list = types.sequence(operand);
-            if (list == null or (list.?.len > 0 and list.?[0] == .string)) {
+            if (list == null or (list.?.len() > 0 and list.?.get(0) == .string)) {
                 const polynomial = try @import("PenPolynomial.zig").read(operand, 0, &visits);
                 track.* = try polynomial.append(kind, a, &keys);
                 continue;
             }
             stops = list.?;
         }
-        track.* = .{ .kind = kind, .first = keys.items.len, .len = stops.len };
-        try keys.ensureUnusedCapacity(a, stops.len);
-        for (stops) |stop| {
-            const pair = try sequence(stop);
-            if (pair.len != 2) return error.InvalidMotion;
-            const v = if (legacy) try lengthPoints(pair[1]) else if (kind == .rotate) try angular(pair[1]) else try numeric(pair[1]);
-            keys.appendAssumeCapacity(.{ .t = try numeric(pair[0]), .value = v });
+        track.* = .{ .kind = kind, .first = keys.items.len, .len = stops.len() };
+        try keys.ensureUnusedCapacity(a, stops.len());
+        for (0..stops.len()) |j| {
+            const pair = try sequence(stops.get(j));
+            if (pair.len() != 2) return error.InvalidMotion;
+            const v = if (legacy) try lengthPoints(pair.get(1)) else if (kind == .rotate) try angular(pair.get(1)) else try numeric(pair.get(1));
+            keys.appendAssumeCapacity(.{ .t = try numeric(pair.get(0)), .value = v });
         }
     }
     const motion = try a.create(Motion);

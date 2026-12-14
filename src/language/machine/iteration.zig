@@ -22,7 +22,7 @@ pub fn iterateInit(self: *Machine, instruction: bytecode.Instruction) Error!void
     } else collection: {
         const value = try self.pop();
         if (value != .list) return self.fail("for requires a list or numeric range", .{});
-        break :collection .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.items().len)) } };
+        break :collection .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.len())) } };
     };
     for (values) |value| try self.push(value);
 }
@@ -34,7 +34,7 @@ pub fn iterateTest(self: *Machine) Error!void {
     const current = try self.pop();
     const more = if (stop == .list) try listIterationTest(self, current, stop, step) else try rangeTest(self, current, stop, step);
     const value: Value = if (!more) .unit else switch (stop) {
-        .list => |list| try templates.materialize(self, list.items()[@intCast(current.int)]),
+        .list => |list| try templates.materialize(self, list.get(@intCast(current.int))),
         else => current,
     };
     try self.push(value);
@@ -57,8 +57,8 @@ pub fn iterateAdvance(self: *Machine) Error!void {
 
 fn listIterationTest(self: *Machine, current: Value, collection: Value, step: Value) Error!bool {
     if (current != .int or current.int < 0 or step != .int) return self.fail("invalid iterator state", .{});
-    if (collection.list.items().len != @as(u64, @bitCast(step.int))) return self.fail("collection structure changed during iteration", .{});
-    const length = collection.list.items().len;
+    if (collection.list.len() != @as(u64, @bitCast(step.int))) return self.fail("collection structure changed during iteration", .{});
+    const length = collection.list.len();
     return @as(u64, @intCast(current.int)) < length;
 }
 
@@ -160,15 +160,15 @@ test "list iteration and dictionary key snapshots share loop control and evaluat
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         _ = try machine.execute(&.{});
-        try std.testing.expectEqual(@as(usize, 1), machine.getGlobal("calls").?.list.items().len);
+        try std.testing.expectEqual(@as(usize, 1), machine.getGlobal("calls").?.list.len());
         try std.testing.expectEqual(@as(i64, 4), machine.getGlobal("sum").?.int);
         try std.testing.expectEqual(@as(i64, 0), machine.getGlobal("empty").?.int);
         try std.testing.expectEqual(@as(i64, 13), machine.getGlobal("updated").?.int);
         try std.testing.expectEqual(@as(i64, 10), machine.getGlobal("nested").?.int);
-        const seen = machine.getGlobal("seen").?.list.items();
-        try std.testing.expectEqual(@as(usize, 2), seen.len);
-        try std.testing.expectEqualStrings("first", seen[0].string);
-        try std.testing.expectEqualStrings("second", seen[1].string);
+        const seen = machine.getGlobal("seen").?.list;
+        try std.testing.expectEqual(@as(usize, 2), seen.len());
+        try std.testing.expectEqualStrings("first", seen.get(0).string);
+        try std.testing.expectEqualStrings("second", seen.get(1).string);
         try std.testing.expectEqual(@as(usize, 1), machine.getGlobal("dict").?.dict.entries.count());
     }
     for ([_][]const u8{ "items:=[1];for x in items do items+=2 end", "values:=[{}];for x in values[0] do end" }) |invalid| {

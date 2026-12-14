@@ -270,7 +270,7 @@ test "anonymous drawing expressions return targets and unwind unfinished operand
         var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
         defer machine.deinit();
         try execute(&machine);
-        try t.expectEqual(@as(usize, 1), machine.getGlobal("calls").?.list.items().len);
+        try t.expectEqual(@as(usize, 1), machine.getGlobal("calls").?.list.len());
         try t.expectEqual(@as(i64, 42), machine.getGlobal("answer").?.int);
         try t.expectEqual(@as(usize, 3), try scene.childCount(machine.getGlobal("other").?));
         try t.expectEqual(@as(usize, 1), try scene.childCount(machine.getGlobal("card").?.record.fields[0]));

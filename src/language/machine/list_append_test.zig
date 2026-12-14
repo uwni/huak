@@ -12,15 +12,15 @@ fn listAppendAllocationExercise(allocator: std.mem.Allocator, program: *const by
     _ = try machine.execute(&.{});
     const before = types.sequence(machine.getGlobal("before").?).?;
     const after = types.sequence(machine.getGlobal("after").?).?;
-    try std.testing.expectEqual(@as(usize, 12), before.len);
-    try std.testing.expectEqual(@as(usize, 26), after.len);
+    try std.testing.expectEqual(@as(usize, 12), before.len());
+    try std.testing.expectEqual(@as(usize, 26), after.len());
     try std.testing.expectEqual(@as(i64, 26), machine.getGlobal("alias_count").?.int);
-    try std.testing.expectEqualSlices(u8, "tail", after[25].string);
-    try std.testing.expectEqual(@as(usize, 2), types.sequence(after[24]).?.len);
-    for (after[0..12], after[12..24]) |first, second| try std.testing.expectEqualDeep(first, second);
+    try std.testing.expectEqualSlices(u8, "tail", after.get(25).string);
+    try std.testing.expectEqual(@as(usize, 2), types.sequence(after.get(24)).?.len());
+    for (0..12) |i| try std.testing.expectEqualDeep(after.get(i), after.get(i + 12));
     const source_values = types.sequence(machine.getGlobal("source").?).?;
-    try std.testing.expectEqual(@as(usize, 2), source_values.len);
-    try std.testing.expectEqual(@as(i64, 3), source_values[0].int);
+    try std.testing.expectEqual(@as(usize, 2), source_values.len());
+    try std.testing.expectEqual(@as(i64, 3), source_values.get(0).int);
 }
 
 test "list append preserves aliases snapshots and self append through allocation failures" {
@@ -65,14 +65,14 @@ fn listItemsAllocationExercise(allocator: std.mem.Allocator, program: *const byt
     _ = try machine.execute(&.{});
     const items = machine.getGlobal("items").?.list.owned;
     const nested = machine.getGlobal("nested").?.list.owned;
-    try std.testing.expectEqual(@as(usize, 5), items.values.items.len);
+    try std.testing.expectEqual(@as(usize, 5), items.values.len());
     try std.testing.expect(items == machine.getGlobal("alias").?.list.owned);
-    try std.testing.expectEqual(@as(i64, 1), items.values.items[0].int);
-    try std.testing.expectEqual(@as(i64, 2), items.values.items[1].int);
-    try std.testing.expect(items.values.items[2].list.owned == nested);
-    try std.testing.expect(items.values.items[3].record.fields[0].list.owned == nested);
-    try std.testing.expect(items.values.items[4].list.owned == items);
-    try std.testing.expectEqual(@as(usize, 2), nested.values.items.len);
+    try std.testing.expectEqual(@as(i64, 1), items.values.get(0).int);
+    try std.testing.expectEqual(@as(i64, 2), items.values.get(1).int);
+    try std.testing.expect(items.values.get(2).list.owned == nested);
+    try std.testing.expect(items.values.get(3).record.fields[0].list.owned == nested);
+    try std.testing.expect(items.values.get(4).list.owned == items);
+    try std.testing.expectEqual(@as(usize, 2), nested.values.len());
 }
 
 test "list literal append retains empty multi-item nested any and self aliases through allocation failures" {
@@ -131,9 +131,9 @@ test "compiled literal append handles branches loops and grouped span fallback" 
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer machine.deinit();
     _ = try machine.execute(&.{});
-    const items = machine.getGlobal("items").?.list.items();
-    try std.testing.expectEqual(@as(usize, 4), items.len);
-    for (items, 2..) |item, expected| try std.testing.expectEqual(@as(i64, @intCast(expected)), item.int);
+    const items = machine.getGlobal("items").?.list;
+    try std.testing.expectEqual(@as(usize, 4), items.len());
+    for (0..items.len(), 2..) |i, expected| try std.testing.expectEqual(@as(i64, @intCast(expected)), items.get(i).int);
 }
 
 test "list append resolves handles after RHS growth and preserves preceding RHS effects" {
@@ -159,8 +159,8 @@ test "list append resolves handles after RHS growth and preserves preceding RHS 
         defer machine.deinit();
         _ = try machine.execute(&.{});
         const snapshot = types.sequence(machine.getGlobal("snapshot").?).?;
-        try std.testing.expectEqual(@as(usize, 4), snapshot.len);
-        for (snapshot, 1..) |value, expected| try std.testing.expectEqual(@as(i64, @intCast(expected)), value.int);
+        try std.testing.expectEqual(@as(usize, 4), snapshot.len());
+        for (0..snapshot.len(), 1..) |i, expected| try std.testing.expectEqual(@as(i64, @intCast(expected)), snapshot.get(i).int);
 
         var failing_program = try compiler.compile(std.testing.allocator,
             \\values:=[1]
@@ -175,8 +175,53 @@ test "list append resolves handles after RHS growth and preserves preceding RHS 
         defer failing.deinit();
         try std.testing.expectError(error.RuntimeFailed, failing.execute(&.{}));
         const remaining = try lists.mutableList(&failing, failing.getGlobal("values").?);
-        try std.testing.expectEqual(@as(usize, 2), remaining.items.len);
-        try std.testing.expectEqual(@as(i64, 2), remaining.items[1].int);
+        try std.testing.expectEqual(@as(usize, 2), remaining.len());
+        try std.testing.expectEqual(@as(i64, 2), remaining.get(1).int);
         try std.testing.expect(std.mem.find(u8, failing.failure.?.text(), "division by zero") != null);
     }
+}
+
+test "shared mutable aliases survive heterogeneous promotion and borrowed task lists reject writes" {
+    const compiler = @import("../compiler.zig");
+    const aggregates = @import("aggregates.zig");
+    var diagnostic: ?source.Diagnostic = null;
+    var program = try compiler.compile(std.testing.allocator,
+        \\a:=[1.0,2.0,3.0]
+        \\b:=a
+        \\b+="promoted"
+        \\a[0]=9.5
+        \\ok:=a==b and a==[9.5,2.0,3.0,"promoted"]
+    , "alias-promotion.huak", .{}, &diagnostic);
+    defer program.deinit();
+    var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer machine.deinit();
+    _ = try machine.execute(&.{});
+    try std.testing.expect(machine.getGlobal("ok").?.boolean);
+    try std.testing.expectEqual(machine.getGlobal("a").?.list.owned, machine.getGlobal("b").?.list.owned);
+    try std.testing.expect(machine.getGlobal("a").?.list.owned.values.column == .mixed);
+
+    // Cross-task freeze: worker reads/slices borrowed homogeneous list but cannot append or promote it.
+    var parent_program = try compiler.compile(std.testing.allocator, "xs:=[1.0,2.0,3.0]", "task-freeze.huak", .{}, &diagnostic);
+    defer parent_program.deinit();
+    var parent = try Machine.init(std.testing.allocator, &parent_program, .{}, .{});
+    defer parent.deinit();
+    _ = try parent.execute(&.{});
+    const shared = parent.getGlobal("xs").?;
+    try std.testing.expect(shared.list.owned.values.column == .number);
+
+    var worker = try Machine.init(std.testing.allocator, &parent_program, .{}, .{});
+    defer worker.deinit();
+    try worker.inherit(&parent);
+    const borrowed = worker.getGlobal("xs").?;
+    try std.testing.expectEqual(shared.list.owned, borrowed.list.owned);
+
+    const sliced = try lists.sliceList(&worker, borrowed, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
+    try std.testing.expect(sliced.list.owned.values.column == .number and sliced.list.len() == 2);
+    try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, borrowed, .{ .number = 4.0 }));
+    try std.testing.expect(std.mem.find(u8, worker.failure.?.text(), "cannot modify a borrowed task list") != null);
+    worker.failure = null;
+    try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, borrowed, .{ .string = "promote" }));
+    worker.failure = null;
+    try std.testing.expectError(error.RuntimeFailed, aggregates.setIndex(&worker, borrowed, .{ .int = 0 }, .{ .string = "x" }));
+    try std.testing.expect(shared.list.owned.values.column == .number and shared.list.len() == 3);
 }

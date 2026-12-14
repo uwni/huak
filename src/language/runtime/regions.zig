@@ -25,10 +25,10 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         .profile_outline => {
             const position_values = try sequence(arg.left);
             const width_values = try sequence(arg.right);
-            if (position_values.len != width_values.len) return error.InvalidProfile;
-            const positions = try self.gpa.alloc(f64, position_values.len);
+            if (position_values.len() != width_values.len()) return error.InvalidProfile;
+            const positions = try self.gpa.alloc(f64, position_values.len());
             defer self.gpa.free(positions);
-            for (positions, position_values) |*out, value| out.* = try numeric(value);
+            for (positions, 0..) |*out, i| out.* = try numeric(position_values.get(i));
             const widths = try lengths(self.gpa, width_values);
             defer self.gpa.free(widths);
             var options: regions.Options = .{};
@@ -57,7 +57,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                     .region_intersection => .common,
                     .region_difference => .cut,
                     else => return error.UnsupportedModelOperation,
-                }, &.{ arg.first, arg.second });
+                }, .{ .view = &.{ arg.first, arg.second } });
             }
             var options: regions.Options = .{};
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);
