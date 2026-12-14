@@ -59,7 +59,6 @@ pub fn build(b: *std.Build) void {
 
     const modules = module_graph.addModules(b, config);
     const occt = @import("build/occt.zig").build(b, target, optimize);
-    @import("build/circuit.zig").addImporter(b, target, optimize, occt);
     const backend = space_build.build(
         b,
         target,

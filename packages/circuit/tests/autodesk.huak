@@ -1,4 +1,4 @@
-// Optional full-library acceptance, after circuit-import.
+// Optional full-library acceptance against the local catalog.
 import assertions.assert
 import geometry.{arc, intersections, point_at, subpaths}
 import math.norm

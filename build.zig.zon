@@ -76,7 +76,6 @@
         "packages/circuit/huak.zon",
         "packages/circuit/circuit.huak",
         "packages/circuit/circuit",
-        "packages/circuit/autodesk/importer",
         "packages/circuit/autodesk/huak.zon",
         "packages/circuit/autodesk/autodesk.huak",
         "packages/circuit/autodesk/catalog.huak",

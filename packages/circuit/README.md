@@ -143,7 +143,7 @@ Names must be distinct within one node and follow Nodegraph's anchor rules.
 ![Windings, diodes and plate pairs at the same scale](gallery/parts.svg)
 
 The [examples](examples/parts.huak) use the same [parts](circuit/parts.huak)
-as the KiCad and Autodesk importers. A part has local geometry. Its parent
+as the KiCad and Autodesk libraries. A part has local geometry. Its parent
 adds the leads, named ports and final transform.
 
 ```huak

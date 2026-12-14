@@ -1,9 +1,9 @@
 # AutoCAD Electrical blocks for Huak
 
-This optional [Circuit](../README.md) package reads a local catalog generated
-from AutoCAD Electrical 2027's `iec-60617.zip`. It returns ordinary Nodegraph
-nodes. AutoCAD is only needed to export drawings. The catalog, DXF files and
-previews stay under `autodesk/target/`, outside version control and the Zig
+This optional [Circuit](../README.md) package reads a pre-imported local
+catalog (`autodesk/target/iec-60617.json`) derived from AutoCAD Electrical
+2027's `iec-60617.zip` and returns ordinary Nodegraph nodes. The catalog data
+and previews stay under `autodesk/target/`, outside version control and the Zig
 source package. The base Circuit package works without them.
 
 ## Draw a circuit
@@ -73,39 +73,34 @@ Some DWGs only supply fields or spacing. They gain no invented artwork.
   Huak uses round caps and joins for strokes and Typst lettering at the
   stored positions. Fonts, plot styles, exact dash phases and ink gaps can
   differ from AutoCAD. The IEC database preset is documented [separately](../STANDARDS.md).
-- The importer handles the entity types present in this release, including
-  arcs, bulged and tapered polylines, solid and patterned hatches, nested
-  inserts and cubic B-splines. OCCT splits the splines into Bézier spans.
+- The catalog covers arcs, bulged and tapered polylines, solid and patterned
+  hatches, nested inserts and cubic Bézier spans converted from CAD splines.
   Dynamic AutoCAD Electrical project behaviour is outside this drawing API.
 
 ## Shared circuit artwork
 
-The [importer](importer/parts.zig) recognizes complete assemblies by their
-coordinates and connectivity. The [renderer](drawing.huak) calls Circuit's
-[shared parts](../circuit/parts.huak) with the dimensions of each match.
+The [renderer](drawing.huak) calls Circuit's
+[shared parts](../circuit/parts.huak) with the recorded dimensions of each
+recognized assembly.
 `HRT1` and both windings of `HXF1` share one four-turn definition.
 `HXF1CT` uses two turns. Lead lengths, taps, field text and terminal anchors
 stay with their parent block. Diode bodies, zigzags, plate pairs, crosses
 and ground bars follow the same rule. Unmatched geometry is retained.
 
-`Q020901` supplies the independent `light_rays` mark. The importer checks
-both head corners, shaft endpoints and the displacement between parallel
-axes before grouping a pair. This preserves the block's orientation and
-placement, including the insertion offset in `Q020901` itself. In this
-catalog 191 blocks contain 283 such pairs. Opposed arrows, such as those
-in `HAN1B8`, remain separate.
+`Q020901` supplies the independent `light_rays` mark. Parallel arrow pairs
+preserve the block's orientation and placement, including the insertion offset
+in `Q020901` itself; in this catalog 191 blocks contain 283 such pairs, while
+opposed arrows such as `HAN1B8` remain separate.
 
-When a source arc ends at an arrow tip, the importer uses the original
-base segment to identify the matching head. It stores the full arc and
+When a source arc ends at an arrow tip, the catalog stores the full arc and
 head dimensions together. `arrows.line` rotates the rigid triangle about
 its tip until the midpoint of its base lies on the arc. This preserves
 the tip, radius, head length and width. The two base corners rotate with
 the head. This applies to 38 arrows in 34 beacon and selector blocks.
 
-In 28 blocks the source draws θ using eleven overlaid ovals, a crossbar
-and two serifs. The [letter recognizer](importer/lettering.zig) matches
-the whole construction. Typst places a searchable italic Greek θ inside
-its original extent. Hiding attribute defaults leaves this letter visible.
+In 28 blocks the catalog records searchable italic Greek θ placed by Typst
+inside its original extent; hiding attribute defaults leaves this letter
+visible.
 The reactive current ammeters `HAM1` and `VAM1` show A above the Typst
 formula `$I sin phi$`, as in IEC 60617 S00914. The diagonal stroke before
 sin represents the italic capital I for current. The power-factor meters
@@ -114,55 +109,17 @@ frame scaled uniformly to fit the original CAD annotation.
 
 The catalog stores geometry once in `elements`. Ordered placements in
 `blocks` provide position, rotation and optional scaling for solid marks
-and lettering. Arrowheads use
-`@uwni/arrows`. Pattern fills use `engraving.hatch` with the source phase,
-direction and perpendicular spacing. Simple outlines use native circles,
-arcs and rectangles. An elliptical polyline is converted only when every
-vertex agrees with the same uniform angular construction within OCCT's
-model tolerance. Regular polygons remain polygons.
-
-Rebuild Huak with the current standard library for the hatch `origin:`
-option. Regenerate older local catalogs with the command below.
-
-## Rebuild the catalog
-
-The source is the English Win64 AutoCAD Electrical 2027 content archive,
-`x64/acadecontent-ca/PF/Root/Acade/LibZips/iec-60617.zip`.
-Its SHA-256 is `952a270affef0dd747f680e33f3511658f74bdfc6cc944f47a8b41d919b9f255`.
-Keep the original DWGs and generated files local.
-
-For individual exports, unpack the library and use AutoCAD's `DXFOUT`
-(ASCII, precision 16) for each DWG, preserving its relative path under a
-second directory. From the Huak repository root run the following command.
-
-```sh
-zig build circuit-import -p /tmp/huak-cad -Doptimize=ReleaseSafe -- \
-    /path/to/iec-60617 /path/to/dxf packages/circuit/autodesk/target
-```
-
-The local `autodesk/target/dxf.zip` also provides a faster rebuild using
-the 18 batch exports and 130 individual exports from this import. Batch
-definitions use `HUAK_` followed by the original ID with `@` for `/`.
-Each block is read in its own coordinate system. The importer requires
-individual exports for nested blocks and named non-continuous line types
-to avoid sharing definitions across drawings. Individual files take priority.
-The DWG tree determines the mandatory set of IDs. Missing IDs, unexpected
-drawings and unsupported entities stop conversion.
-
-```sh
-data=packages/circuit/autodesk/target
-scratch=$(mktemp -d)
-unzip -q "$data/dxf.zip" -d "$scratch"
-zig build circuit-import -p "$scratch/bin" -Doptimize=ReleaseSafe -- \
-    /path/to/iec-60617 "$scratch/isolated" "$data" "$scratch/work"
-```
+and lettering. Arrowheads use `@uwni/arrows`. Pattern fills use
+`engraving.hatch` with the source phase, direction and perpendicular spacing.
+Simple outlines use native circles, arcs, ellipses and rectangles. Regular
+polygons remain polygons.
 
 ## Verify
 
 The [Circuit acceptance suite](../README.md#verification) runs
-[full-library checks](../tests/autodesk.huak) automatically when the JSON
-file exists. It constructs every block, applies an affine transform and
-checks 8,953 named port instances in 3,201 blocks. It also checks source
-coordinates, hidden metadata, attribute overrides and wiring. Render
-`autodesk/catalog.huak` with `--param page=0` for selected blocks, or
-`--param page=1` through `--param page=89` for the full index.
+[full-library checks](../tests/autodesk.huak) automatically when
+`autodesk/target/iec-60617.json` is present. It constructs every block, applies
+an affine transform and checks 8,953 named port instances in 3,201 blocks. It
+also checks source coordinates, hidden metadata, attribute overrides and
+wiring. Render `autodesk/catalog.huak` with `--param page=0` for selected
+blocks, or `--param page=1` through `--param page=89` for the full index.
