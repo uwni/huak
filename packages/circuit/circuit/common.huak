@@ -16,14 +16,24 @@ export fn iec_grid_page(id:string) -> int?
     return none
 end
 
-// One physical length sets the scale of the whole device.
+// Stroke width and drawing unit length are independent. Both default to
+// the IEC module's tenth (M = 2.5 mm, w = 0.25 mm).
 export default_thickness := 0.25mm
+export default_unit_length := 0.25mm
 
 export struct Style
     standard:string = "schematic"
     stroke:color = rgb(0, 0, 0)
     thickness:length = default_thickness
+    unit_length:length = default_unit_length
     fill:color? = none
+end
+
+// Validate both dimensions and return the drawing unit used by geometry.
+export fn unit(style:Style) -> length
+    assert(style.thickness > 0pt, "circuit stroke width must be positive")
+    assert(style.unit_length > 0pt, "circuit unit length must be positive")
+    return style.unit_length
 end
 
 // Drawing families. An IEC symbol uses the same round ends and corners
@@ -31,19 +41,19 @@ end
 export fn round_style(style:Style) -> bool
     assert(style.standard == "schematic" or style.standard == "iec" or style.standard == "ansi", "circuit standard must be schematic, iec or ansi")
     assert(style.thickness > 0pt, "circuit stroke width must be positive")
+    assert(style.unit_length > 0pt, "circuit unit length must be positive")
     return style.standard != "ansi"
 end
 
 export fn modulus(style:Style) -> length
     // IEC TS 63064 §§5.1, 7.2.
-    return 10*style.thickness
+    return 10*unit(style)
 end
 
 // Preserve the original schematic and ANSI layout ratios exactly.
-// One former drawing step per nominal stroke was (25.4/72)/0.25 = 127/90.
+// One former drawing step per unit length was (25.4/72)/0.25 = 127/90.
 export fn schematic_step(style:Style) -> length
-    assert(style.thickness > 0pt, "circuit stroke width must be positive")
-    return style.thickness*(127/90)
+    return unit(style)*(127/90)
 end
 
 export fn pin_pitch(pitch:length?, style:Style) -> length
@@ -54,7 +64,7 @@ end
 export fn legend(art:picture, body:text, center:vec2, style:Style)
     frame := picture()
     text_center(frame, body, (0pt, 0pt))
-    append(art, frame, compose(scale(style.thickness/default_thickness), translate(center)))
+    append(art, frame, compose(scale(unit(style)/default_unit_length), translate(center)))
 end
 
 fn cap(style:Style) -> string
@@ -110,7 +120,7 @@ end
 export fn arrow(art:picture, curve:path, style:Style; length:length? = none, middle:bool = false)
     // arrows.line expands the pen to a filled contour. Construct that
     // contour in one reference frame so its tessellation scales too.
-    k := style.thickness/default_thickness
+    k := unit(style)/default_unit_length
     axis := transformed(curve, scale(1/k))
     ink := brush(style, 1/k)
     size := (length ?? 6*schematic_step(style))/k

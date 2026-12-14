@@ -12,24 +12,34 @@ fn art(node:Node) -> object
     return node.content ?? picture()
 end
 
-fn check_gap(first:object, second:object, width:length)
+fn ink_gap(first:object, second:object) -> length
     a := bounds(region(first))
     b := bounds(region(second))
-    gap := b[0].x-a[1].x
-    assert(abs(gap-(6pt*(width/c.default_thickness)-width)) < 0.001pt, "unexpected clear gap")
-    assert(gap+0.001pt >= 2*width, "insufficient clear gap")
+    return b[0].x-a[1].x
 end
 
-for width in [1.2pt, 2pt] do
-    style := c.Style(thickness: width)
-    for make in [c.capacitor, c.polarized_capacitor, c.battery] do
-        pieces := art(make(style:)).children
-        check_gap(pieces[0], pieces[1], width)
+reference_style := c.Style()
+for make in [c.capacitor, c.polarized_capacitor, c.battery] do
+    reference := art(make(style: reference_style)).children
+    center := ink_gap(reference[0], reference[1])+reference_style.thickness
+    for width in [1.2pt, 2pt] do
+        pieces := art(make(style: c.Style(thickness: width))).children
+        gap := ink_gap(pieces[0], pieces[1])
+        assert(abs(gap-(center-width)) < 0.001pt, "unexpected clear gap")
+        assert(gap+0.001pt >= 2*width, "insufficient clear gap")
     end
-    coils := art(c.transformer(style:)).children
-    assert(len(coils) == 3)
-    check_gap(coils[1], coils[0], width)
-    check_gap(coils[0], coils[2], width)
+end
+reference := art(c.transformer(style: reference_style)).children
+assert(len(reference) == 3)
+left_center := ink_gap(reference[1], reference[0])+reference_style.thickness
+right_center := ink_gap(reference[0], reference[2])+reference_style.thickness
+for width in [1.2pt, 2pt] do
+    coils := art(c.transformer(style: c.Style(thickness: width))).children
+    left_gap := ink_gap(coils[1], coils[0])
+    right_gap := ink_gap(coils[0], coils[2])
+    assert(abs(left_gap-(left_center-width)) < 0.001pt, "unexpected clear gap")
+    assert(abs(right_gap-(right_center-width)) < 0.001pt, "unexpected clear gap")
+    assert(left_gap+0.001pt >= 2*width and right_gap+0.001pt >= 2*width, "insufficient clear gap")
 end
 
 fn ink_at(node:Node, spot:vec2) -> bool

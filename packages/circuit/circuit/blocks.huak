@@ -2,13 +2,13 @@ import assertions.assert
 import geometry.rectangle
 import math.{lerp, max}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, bank, default_thickness, extent, legend, pin_pitch, round_style, numbered, schematic_step, symbol}
+import "common.huak".{Style, bank, default_unit_length, extent, legend, pin_pitch, round_style, numbered, schematic_step, symbol, unit}
 
 // Independent banks share a pitch. The longer bank determines each dimension.
 export fn ic(body:text, at:any = grid(0, 0); left:list = [], right:list = [], top:list = [], bottom:list = [], pitch:length? = none, style:Style = Style()) -> Node
     u := schematic_step(style)
     spacing := pin_pitch(pitch, style)
-    factor := style.thickness/default_thickness
+    factor := unit(style)/default_unit_length
     width := extent(max(len(top), len(bottom)), spacing, max(44*u, body.width*factor+16*u), style)
     height := extent(max(len(left), len(right)), spacing, max(32*u, body.height*factor+16*u), style)
     pins := bank(left, (-width/2, 0pt), spacing)

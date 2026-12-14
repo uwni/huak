@@ -1,7 +1,10 @@
 import assertions.assert
-import math.norm
+import math.{abs, norm}
+import object.{bounds, region}
+import "@uwni/nodegraph".{grid}
 import "../circuit.huak" as c
-import "scaling.huak".{check_scale, check_art}
+import "../circuit/common.huak" as common
+import "scaling.huak".{check_scale, check_shape, check_geometry, check_art, check_paths, check_anchors, check_outline, check_frame, check_direct_paths, check_nonpaths}
 
 devices := [
     c.resistor, c.potentiometer, c.capacitor, c.polarized_capacitor,
@@ -12,19 +15,116 @@ devices := [
     c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
     c.ic.with(typ[*Controller*], left: ["A", "B"], top: ["Clock", "VCC"]),
 ]
+direct_devices := [
+    c.resistor, c.capacitor, c.polarized_capacitor,
+    c.inductor.with(turns: 5), c.transformer.with(primary_turns: 6, primary_taps: {"CT": 3}),
+    c.switch, c.spdt, c.lamp, c.fuse, c.ground, c.battery, c.voltage_source,
+    c.diode, c.zener, c.op_amp.with(power: true),
+    c.buffer, c.inverter, c.d_flip_flop, c.and_gate, c.nand_gate, c.or_gate, c.nor_gate,
+    c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
+    c.ic.with(typ[*Controller*], left: ["A", "B"], top: ["Clock", "VCC"]),
+]
+arrow_devices := [c.potentiometer, c.current_source, c.npn, c.pnp, c.nmos, c.pmos]
+optical_devices := [c.led, c.photodiode]
+
 for k in [0.5, 2.0] do
     for family in ["schematic", "ansi"] do
-        a := c.Style(standard: family)
-        b := c.Style(standard: family, thickness: k*a.thickness)
-        for make in devices do check_scale(make(style: a), make(style: b), k) end
-        check_art(c.light_rays(style: a), c.light_rays(style: b), k)
+        base := c.Style(standard: family)
+        uniform := c.Style(standard: family, thickness: k*base.thickness, unit_length: k*base.unit_length)
+        for make in devices do check_scale(make(style: base), make(style: uniform), k) end
+        check_art(c.light_rays(style: base), c.light_rays(style: uniform), k)
+
+        resized := c.Style(standard: family, unit_length: k*base.unit_length)
+        for make in direct_devices do check_geometry(make(style: base), make(style: resized), k) end
+        for make in arrow_devices do
+            first := make(style: base)
+            second := make(style: resized)
+            check_frame(first, second, k)
+            check_direct_paths(first, second, k)
+            check_nonpaths(first.content ?? picture(), second.content ?? picture(), k)
+        end
+        for make in optical_devices do
+            first := make(style: base)
+            second := make(style: resized)
+            check_anchors(first, second, k)
+            check_outline(first, second, k)
+            check_paths(first.content ?? picture(), second.content ?? picture(), k)
+            check_nonpaths(first.content ?? picture(), second.content ?? picture(), k)
+        end
+        check_paths(c.light_rays(style: base), c.light_rays(style: resized), k)
         // Only explicitly requested lengths are physical overrides.
-        pins := c.mux(4, pitch: 4mm, style: b).anchors
-        assert(math.abs(norm(pins[0].point-pins[1].point)-4mm) < 0.00001mm)
+        pins := c.mux(4, pitch: 4mm, style: resized).anchors
+        assert(abs(norm(pins[0].point-pins[1].point)-4mm) < 0.00001mm)
+
+        weighted := c.Style(standard: family, thickness: k*base.thickness)
+        for make in direct_devices do
+            first := make(style: base)
+            second := make(style: weighted)
+            check_shape(first, second, 1)
+            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
+        end
+        for make in arrow_devices do
+            first := make(style: base)
+            second := make(style: weighted)
+            check_frame(first, second, 1)
+            check_direct_paths(first, second, 1)
+            check_nonpaths(first.content ?? picture(), second.content ?? picture(), 1)
+            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
+        end
+        for make in optical_devices do
+            first := make(style: base)
+            second := make(style: weighted)
+            check_anchors(first, second, 1)
+            check_outline(first, second, 1)
+            check_paths(first.content ?? picture(), second.content ?? picture(), 1)
+            check_nonpaths(first.content ?? picture(), second.content ?? picture(), 1)
+            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
+        end
+        check_paths(c.light_rays(style: base), c.light_rays(style: weighted), 1)
+        wire := c.wire(grid(0, 0), grid(1, 0), style: weighted)
+        assert(abs(wire.thickness-k*base.thickness) < 0.00001pt)
     end
     for id in ["Device:R", "Device:R_US", "Device:C", "Device:L"] do
         src := c.kicad(id)
         check_scale(src, c.kicad(id, thickness: k*src.thickness), k)
     end
 end
-print("stroke scaling checks passed")
+
+// Arrowheads follow the drawing unit, while the shaft follows thickness.
+fn box_of(style:c.Style) -> list
+    art := picture()
+    common.arrow(art, path((0pt, 0pt), (20pt, 0pt)), style)
+    return bounds(region(art))
+end
+base_style := c.Style()
+wide_style := c.Style(unit_length: 2*base_style.unit_length)
+heavy_style := c.Style(thickness: 2*base_style.thickness)
+base_box := box_of(base_style)
+wide_box := box_of(wide_style)
+heavy_box := box_of(heavy_style)
+assert(abs((wide_box[1].y-wide_box[0].y)-2*(base_box[1].y-base_box[0].y)) < 0.001pt)
+assert(abs((heavy_box[1].y-heavy_box[0].y)-(base_box[1].y-base_box[0].y)) < 0.001pt)
+assert(abs(wide_box[0].x-base_box[0].x) < 0.001pt)
+assert(abs((base_box[0].x-heavy_box[0].x)-(heavy_style.thickness-base_style.thickness)/2) < 0.001pt)
+
+// Reused artwork must take its pen width from thickness, not unit_length.
+step := 4pt
+count := 3
+expected_span := (count-1)*step
+for family in ["schematic", "ansi"] do
+    base := c.Style(standard: family)
+    thick := c.Style(standard: family, thickness: 2*base.thickness)
+    large := c.Style(standard: family, unit_length: 2*base.unit_length)
+    thin_bars := c.ground_bars(step, count: count, style: base)
+    thick_bars := c.ground_bars(step, count: count, style: thick)
+    large_bars := c.ground_bars(step, count: count, style: large)
+    check_paths(thin_bars, thick_bars, 1)
+    check_paths(thin_bars, large_bars, 1)
+    thin_box := bounds(region(thin_bars))
+    thick_box := bounds(region(thick_bars))
+    large_box := bounds(region(large_bars))
+    assert(abs((thin_box[1].y-thin_box[0].y)-(expected_span+base.thickness)) < 0.001pt)
+    assert(abs((thick_box[1].y-thick_box[0].y)-(expected_span+thick.thickness)) < 0.001pt)
+    assert(abs((large_box[1].y-large_box[0].y)-(expected_span+base.thickness)) < 0.001pt)
+end
+print("stroke and drawing scale checks passed")

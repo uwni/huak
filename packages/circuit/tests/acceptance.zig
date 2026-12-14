@@ -98,6 +98,7 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.and_gate(1)", "at least two inputs" },
         .{ "c.numbered(\"D\", -1)", "pin count must be nonnegative" },
         .{ "c.alu(style: c.Style(thickness: 0pt))", "stroke width must be positive" },
+        .{ "c.alu(style: c.Style(unit_length: 0pt))", "unit length must be positive" },
         .{ "c.resistor(style: c.Style(standard: \"unknown\"))", "standard must be schematic, iec or ansi" },
         .{ "c.kicad(\"Device:C\", thickness: 0pt)", "stroke width must be positive" },
         .{ "c.mux(4, pitch: 3pt, style: c.Style(thickness: 1.2pt))", "two stroke widths of clear space" },

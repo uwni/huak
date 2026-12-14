@@ -6,7 +6,7 @@ import math.{atan2, floor}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/arrows" as tips
-import "common.huak".{Style, check_spacing, round_style, schematic_step, trace, triangle_tip}
+import "common.huak".{Style, check_spacing, round_style, schematic_step, trace, triangle_tip, unit}
 
 // The external connection point follows the far edge of the inversion bubble.
 export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2
@@ -75,7 +75,7 @@ end
 // each span half a ray. The midpoint between the two head bases is (0,0).
 // Rotate the entire pair so the separation stays normal to both shafts.
 export fn light_rays(length:length? = none; direction:angle = -45deg, style:Style = Style()) -> picture
-    half := (length ?? 12*style.thickness)/2
+    half := (length ?? 12*unit(style))/2
     assert(half > 0pt, "ray length must be positive")
     ray := picture()
     trace(ray, path((-half, 0pt), (0pt, 0pt)), style)

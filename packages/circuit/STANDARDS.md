@@ -13,7 +13,7 @@
 图形依据来自上面的快照。模数和线宽采用 IEC TS 63064:2018 的设计规则，见
 [§5.1](https://preview.sist.si/sist-preview/23412/4e30edb3f1bc4568a23b28d969824421/IEC-TS-63064-2018.pdf#page=10)
 和[点阵用途说明](https://cdn.standards.iteh.ai/samples/23412/4e30edb3f1bc4568a23b28d969824421/IEC-TS-63064-2018.pdf#page=11)，
-以符号标出的格点和几何关系定义局部坐标。默认 M = 2.5 mm，线宽 w = M/10。调整 w 时，所有尺寸按 M = 10w 联动。
+以符号标出的格点和几何关系定义局部坐标。默认绘图单位长度和线宽均为 0.25 mm，对应 M = 2.5 mm、w = M/10。`unit_length` 决定模数（M = 10 × unit_length），`thickness` 决定线宽；需按 IEC 比例缩放时，两者取同一值以保持 M = 10w。
 
 | 条目 | 构造约束，单位 M |
 | --- | --- |

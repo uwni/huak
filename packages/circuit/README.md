@@ -10,15 +10,23 @@ show the connection points. The examples add these dots explicitly.
 
 ## Set the drawing scale
 
-The base length is the stroke width `w`. Use `c.Style(thickness: 0.5mm)`
-to double the default `c.default_thickness` of 0.25 mm. Body geometry,
-lead lengths, taps, arrowheads, gaps, lettering, default pin pitch and
-named anchors all double. The insertion point stays fixed. Apply the same
-style to connecting wires for a matching stroke.
+Symbol geometry is measured in the drawing unit, set by
+`c.Style(unit_length: 0.5mm)`. The default is `c.default_unit_length`
+of 0.25 mm. Body geometry, lead lengths, taps, arrowheads, gaps,
+lettering, default pin pitch and named anchors all scale with the unit
+length. The insertion point stays fixed.
 
-Explicit lengths such as `pitch: 4mm` or a chord passed to `winding` keep
-the specified length. The scene controls page margins and distances
-between devices. The node's affine transform acts on the finished device.
+Stroke width is independent, set by `c.Style(thickness: 0.5mm)`, with
+the default `c.default_thickness` of 0.25 mm. Changing `thickness`
+changes the line weight of the symbol and its internal artwork without
+resizing the symbol. Apply the same style to connecting wires for a
+matching stroke.
+
+Pass both `thickness` and `unit_length` to scale a symbol and its line
+weight together. Explicit lengths such as `pitch: 4mm` or a chord passed
+to `winding` keep the specified length. The scene controls page margins
+and distances between devices. The node's affine transform acts on the
+finished device.
 
 ## Choose a drawing family
 
@@ -43,8 +51,9 @@ Use `c.inductor(style: c.Style(standard: "iec"))` to select this preset.
 This option supports only
 `inductor`, `transformer`, `lamp`, `current_source` and `voltage_source`.
 Other constructors report missing IEC proportions. The default module is
-2.5 mm. Changing the IEC stroke width scales all dimensions with it. Use
-uniform scaling to preserve proportions.
+2.5 mm and the default line width is 0.25 mm. Use the same value for
+`thickness` and `unit_length` when scaling an IEC symbol so M = 10w stays
+proportional.
 
 Use `c.kicad("Device:R")` for the rectangle from KiCad 10.0.6, or replace
 the ID with `"Device:R_US"`, `"Device:C"` or `"Device:L"`. These
@@ -105,16 +114,16 @@ two junctions. These are drawing primitives with no electrical simulation.
 `D(n-1)` at the bottom. `demux(n, at)` puts the numbered outputs on the
 right. Both expose the whole select bus as `S` at the midpoint of the lower
 edge, horizontal in the default style and sloped in ANSI. In
-[the comparison](examples/components.huak), at the default stroke, 2, 4 and 8 inputs
-give heights of 44, 60 and 116 pt.
+[the comparison](examples/components.huak), at the default unit length, 2, 4
+and 8 inputs give heights of 44, 60 and 116 pt.
 
 ![Two, four and eight inputs at the same pitch](gallery/multiplexers.svg)
 
-The layout step is `u = (127/90) w`, preserving the original footprint
-at the default stroke. The default pitch is `14u`. The MUX height is
-`max(44u, (n-1)*pitch + 18u)`. Additional space is split equally above
-and below the pins. The width, slope, lettering and stroke stay fixed.
-Use `c.mux(8, pitch: 10pt)` for a denser bank.
+The layout step is `u = (127/90) × unit_length`, preserving the original
+footprint at the default unit length. The default pitch is `14u`. The
+MUX height is `max(44u, (n-1)*pitch + 18u)`. Additional space is split
+equally above and below the pins. The width, slope, lettering and stroke
+stay fixed. Use `c.mux(8, pitch: 10pt)` for a denser bank.
 
 `c.ic` combines independently named groups. Left and right run downwards,
 top and bottom run left to right. Each group is centered. The longer of
@@ -172,7 +181,7 @@ retain four turns per winding and no taps.
 | `winding(chord, turns: 4, sagitta: none)` | One path for inductors and transformer windings |
 | `zigzag(width, height, bends: 6, first_up: true)` | One path with half steps for attaching resistor leads |
 | `diode_body(width, height, cathode: none)` | Junction and replaceable cathode bar for diodes, LEDs and photodiodes |
-| `light_rays(length = none, direction: -45deg)` | Two parallel light arrows of default length `12w`, centered between their head bases |
+| `light_rays(length = none, direction: -45deg)` | Two parallel light arrows of default length `12 × unit_length`, centered between their head bases |
 | `plates(gap, height, second: none)` | Two plates with optional unequal heights for capacitors and cells |
 | `polarity(size, positive: true)` | Plus or minus mark for polarized devices, sources and amplifier inputs |
 | `ground_bars(step, count: 3)` | Decreasing bars with the first connection at the origin |
@@ -189,9 +198,10 @@ position of the pair on `led()` and `photodiode()` independently.
 
 ## Port reference
 
-The constructors below accept `style: c.Style(stroke: ink, thickness: 0.25mm, fill: paper)`.
-The defaults are black ink, a 0.25 mm stroke and transparent fill. Fill applies
-to closed bodies. Pass a style at construction so it also reaches internal
+The constructors below accept
+`style: c.Style(stroke: ink, thickness: 0.25mm, unit_length: 0.25mm, fill: paper)`.
+The defaults are black ink, a 0.25 mm stroke, a 0.25 mm drawing unit
+length and transparent fill. Fill applies to closed bodies. Pass a style at construction so it also reaches internal
 paths. Typst controls the lettering.
 
 | Constructor | Port names |

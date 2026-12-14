@@ -6,7 +6,7 @@ import object.bounds
 import "@uwni/nodegraph".Node
 
 fn near(a:vec2, b:vec2)
-    assert(norm(a-b) < 0.00001mm, "drawing does not scale with stroke width")
+    assert(norm(a-b) < 0.00001mm, "drawing geometry mismatch")
 end
 
 fn check_path(a:path, b:path, k:float)
@@ -16,11 +16,81 @@ fn check_path(a:path, b:path, k:float)
     end
 end
 
-export fn check_art(a:object, b:object, k:float)
+export fn check_paths(a:object, b:object, k:float)
     first := a.paths
     second := b.paths
     assert(len(first) == len(second))
     for i in 0:len(first)-1 do check_path(first[i], second[i], k) end
+end
+
+export fn check_anchors(a:Node, b:Node, k:float)
+    assert(len(a.anchors) == len(b.anchors))
+    for i in 0:len(a.anchors)-1 do
+        x := a.anchors[i]
+        y := b.anchors[i]
+        assert(x.name == y.name and x.port == y.port)
+        near(x.point*k, y.point)
+    end
+end
+
+export fn check_outline(a:Node, b:Node, k:float)
+    first := a.outline
+    second := b.outline
+    if first != none and second != none then
+        check_path(first, second, k)
+    else
+        assert(first == none and second == none)
+    end
+end
+
+export fn check_frame(a:Node, b:Node, k:float)
+    near((a.width ?? 0pt, a.height ?? 0pt)*k, (b.width ?? 0pt, b.height ?? 0pt))
+    check_anchors(a, b, k)
+    check_outline(a, b, k)
+end
+
+// Compare path children without descending into nested artwork whose
+// filled outline may change with the pen width (for example arrowheads).
+export fn check_direct_paths(a:Node, b:Node, k:float)
+    one := (a.content ?? picture()).children
+    two := (b.content ?? picture()).children
+    assert(len(one) == len(two))
+    for i in 0:len(one)-1 do
+        assert(one[i].kind == two[i].kind)
+        if one[i].kind == "path" then check_paths(one[i], two[i], k) end
+    end
+end
+
+// Text and other path-free artwork scale with the drawing unit, not the pen.
+export fn check_nonpaths(a:object, b:object, k:float)
+    one := a.children
+    two := b.children
+    assert(len(one) == len(two))
+    for i in 0:len(one)-1 do
+        if one[i].kind != "path" and len(one[i].paths) == 0 then
+            x := bounds(one[i])
+            y := bounds(two[i])
+            assert(len(x) == len(y))
+            for j in 0:len(x)-1 do near(x[j]*k, y[j]) end
+        end
+    end
+end
+
+export fn check_shape(a:Node, b:Node, k:float)
+    check_frame(a, b, k)
+    first := a.content ?? picture()
+    second := b.content ?? picture()
+    check_paths(first, second, k)
+    check_nonpaths(first, second, k)
+end
+
+export fn check_geometry(a:Node, b:Node, k:float)
+    check_shape(a, b, k)
+    near((a.thickness, 0pt), (b.thickness, 0pt))
+end
+
+export fn check_art(a:object, b:object, k:float)
+    check_paths(a, b, k)
     // Each individual label or stroke must also stay in proportion.
     one := a.children
     two := b.children
@@ -34,21 +104,7 @@ export fn check_art(a:object, b:object, k:float)
 end
 
 export fn check_scale(a:Node, b:Node, k:float)
-    near((a.width ?? 0pt, a.height ?? 0pt)*k, (b.width ?? 0pt, b.height ?? 0pt))
+    check_frame(a, b, k)
     near((a.thickness*k, 0pt), (b.thickness, 0pt))
-    assert(len(a.anchors) == len(b.anchors))
-    for i in 0:len(a.anchors)-1 do
-        x := a.anchors[i]
-        y := b.anchors[i]
-        assert(x.name == y.name and x.port == y.port)
-        near(x.point*k, y.point)
-    end
-    first := a.outline
-    second := b.outline
-    if first != none and second != none then
-        check_path(first, second, k)
-    else
-        assert(first == none and second == none)
-    end
     check_art(a.content ?? picture(), b.content ?? picture(), k)
 end
