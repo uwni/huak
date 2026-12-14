@@ -68,8 +68,8 @@ test "target index survives every allocation failure" {
 test "target index lookup skips unrelated objects and retains marked path" {
     const source = "<svg><g data-typst-label='libtypst-object-9'/><g data-typst-label='libtypst-object-7'><path d='M0 0L1 1'/></g><g data-typst-label='libtypst-object-8'/></svg>";
     const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .property = .{ .path = &.{
-        .{ .time = 0, .value = &.{ .{ .move = .zero }, .{ .line = .{ .x = 1, .y = 1 } } } },
-        .{ .time = 1, .value = &.{ .{ .move = .zero }, .{ .line = .{ .x = 2, .y = 2 } } } },
+        .{ .time = 0, .value = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 1, .y = 1 } } }) },
+        .{ .time = 1, .value = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 2, .y = 2 } } }) },
     } } }} };
     var targets = try bindTargets(t.allocator, source, &animation);
     defer targets.deinit();
@@ -171,7 +171,7 @@ test "SVG parse errors precede target index allocation errors for valid animatio
 }
 
 test "one ordered target index stores every property, allows multi-stage relays and rejects overlaps before invalid keys" {
-    const route = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } } };
+    const route = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } } });
     const tracks = [_]a.Track{
         .{ .target = 7, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .zero } } } },
         .{ .target = 7, .property = .{ .rotate = .{ .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 0 } } } } },
@@ -180,8 +180,8 @@ test "one ordered target index stores every property, allows multi-stage relays 
         .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
         .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .black } } } },
         .{ .target = 7, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } },
-        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &route }, .{ .time = 1, .value = &route } } } },
-        .{ .target = 7, .property = .{ .motion = .{ .path = &route } } },
+        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = route }, .{ .time = 1, .value = route } } } },
+        .{ .target = 7, .property = .{ .motion = .{ .path = route } } },
         .{ .target = 7, .timing = .{ .stage = 1 }, .property = .{ .opacity = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 0 } } } },
     };
     var index = try indexTracks(t.allocator, &.{ .stage_count = 2, .tracks = &tracks });

@@ -39,13 +39,13 @@ test "CSS shares keyframes, writes phases as delays and keeps start states for r
 }
 
 test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
-    const first = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } }, .close };
-    const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close };
-    const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
+    const first = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } }, .close });
+    const last = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close });
+    const route = Path.View.literal(&.{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } });
     const tracks = [_]a.Track{
         .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
-        .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } }, .smil = true },
-        .{ .target = 9, .timing = .{ .duration_seconds = 3 }, .property = .{ .motion = .{ .path = &route, .rotate = .auto } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .path = &.{ .{ .time = 0, .value = first }, .{ .time = 1, .value = last } } }, .smil = true },
+        .{ .target = 9, .timing = .{ .duration_seconds = 3 }, .property = .{ .motion = .{ .path = route, .rotate = .auto } } },
     };
     const result = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
@@ -136,11 +136,11 @@ test "CSS channels sort chronologically, elide channel-constant alpha and defer 
     try t.expect(std.mem.find(u8, filled, "fill-opacity:") == null);
 
     // Sequential stage-0 motions on distinct routes use SMIL so both routes animate.
-    const route_a = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } };
-    const route_b = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 0 } }, .{ .line = .{ .x = 20, .y = 30 } } };
+    const route_a = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } });
+    const route_b = Path.View.literal(&.{ .{ .move = .{ .x = 20, .y = 0 } }, .{ .line = .{ .x = 20, .y = 30 } } });
     const motions = [_]a.Track{
-        .{ .target = 9, .timing = .{ .delay_seconds = 0, .duration_seconds = 0.5 }, .property = .{ .motion = .{ .path = &route_a } } },
-        .{ .target = 9, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0.5 }, .property = .{ .motion = .{ .path = &route_b } } },
+        .{ .target = 9, .timing = .{ .delay_seconds = 0, .duration_seconds = 0.5 }, .property = .{ .motion = .{ .path = route_a } } },
+        .{ .target = 9, .timing = .{ .delay_seconds = 0.5, .duration_seconds = 0.5 }, .property = .{ .motion = .{ .path = route_b } } },
     };
     const moved = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &motions });
     defer t.allocator.free(moved);

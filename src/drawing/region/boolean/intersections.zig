@@ -184,8 +184,7 @@ pub const Builder = struct {
         } else if (straight1 or straight2) {
             try lines.addCurveLineIntersections(self, if (flip) b else a, if (flip) a else b, if (flip) c2 else c1, if (flip) c1 else c2, flip);
         } else {
-            var calls: usize = 0;
-            try clipping.addCurveIntersections(self, a.*, b.*, c1, c2, false, 0, &calls, 0, 1, 0, 1);
+            try clipping.addCurveIntersections(self, c1, c2);
         }
         if (!straight or self.events.items.len == before) {
             const endpoints = [_]struct { point: Point, other: geometry.BBox, time: f64, second: bool }{
@@ -252,9 +251,28 @@ test "an event joins only locations where both curves pass through one point" {
     defer builder.deinit();
     const loop = curve.selfIntersectionTimes(&sources[0].cubic) orelse return error.TestUnexpectedResult;
     try builder.addLocation(0, loop[0], 0, loop[1], false);
-    var calls: usize = 0;
-    try clipping.addCurveIntersections(&builder, sources[1].cubic, sources[2].cubic, 1, 2, false, 0, &calls, 0, 1, 0, 1);
+    try clipping.addCurveIntersections(&builder, 1, 2);
     try t.expectEqual(@as(usize, 0), builder.events.items.len);
+}
+
+test "shared tangent at a common endpoint does not hide a later crossing" {
+    const t = std.testing;
+    // x = 3t on both. Their ordinates 3t² and 6t²(1-t) agree at the
+    // double root t = 0 and cross transversely again at t = 1/2.
+    const sources = [_]Source{
+        .{ .cubic = .{ .p0 = .zero, .p1 = .{ .x = 1, .y = 0 }, .p2 = .{ .x = 2, .y = 1 }, .p3 = .{ .x = 3, .y = 3 } }, .next = 0, .contour = 0, .operand = 0 },
+        .{ .cubic = .{ .p0 = .zero, .p1 = .{ .x = 1, .y = 0 }, .p2 = .{ .x = 2, .y = 2 }, .p3 = .{ .x = 3, .y = 0 } }, .next = 1, .contour = 1, .operand = 1 },
+    };
+    for (0..2) |index| {
+        var builder: Builder = .{ .allocator = t.allocator, .scratch = t.allocator, .sources = &sources, .epsilon = 1e-10 };
+        defer builder.deinit();
+        try builder.pair(index, 1 - index);
+        try t.expectEqual(@as(usize, 2), builder.events.items.len);
+        for (builder.events.items, [_]f64{ 0, 0.5 }) |event, expected| {
+            try t.expectApproxEqAbs(expected, event.first.location.time, 1e-9);
+            try t.expectApproxEqAbs(expected, event.second.location.time, 1e-9);
+        }
+    }
 }
 
 test {

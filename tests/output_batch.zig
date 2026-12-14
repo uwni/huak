@@ -74,43 +74,8 @@ fn render(batch: *const OutputBatch, index: usize, format: huak.render.Format) !
     };
 }
 
-test "object storage rolls over before growth and isolates oversized geometry" {
-    var library = try typst.Library.open(options.library_path);
-    defer library.deinit();
-    var diagnostic: ?language.compiler.Diagnostic = null;
-    var program = try language.compiler.compile(t.allocator,
-        \\prefix := []
-        \\for i in 0:600 do prefix += (i,0) end
-        \\plain := object.draw(path(prefix))
-        \\knots := []
-        \\for i in 0:256 do knots += (i,i%7) end
-        \\framed := object.draw(geometry.smooth(knots))
-        \\curve := geometry.circle((0,0), 5)
-        \\for i in 1:500 do
-        \\    item := object.fill(curve)
-        \\end
-        \\points := []
-        \\for i in 1:1600 do
-        \\    points += (i,0)
-        \\end
-        \\large := object.draw(path(points))
-        \\small := object.fill(curve)
-    , "storage-budget.huak", .{}, &diagnostic);
-    defer program.deinit();
-    var runtime = try language.Runtime.init(t.allocator, t.allocator, &library, .{});
-    defer runtime.deinit();
-    var machine = try language.Machine.init(t.allocator, &program, runtime.host(), .{});
-    defer machine.deinit();
-    try execute(&machine);
-    try t.expect(runtime.scene_values.items.len > 2);
-    try t.expect(machine.getGlobal("plain").?.object.owner != machine.getGlobal("framed").?.object.owner);
-    for (runtime.scene_values.items) |owner| {
-        // Large individual paths are allowed, but must not retain unrelated
-        // objects in the same page. Normal pages keep the existing 64 KiB bound.
-        if (owner.scene.allocatedBytes() > 64 * 1024)
-            try t.expectEqual(@as(usize, 1), owner.scene.nodes.items.len);
-    }
-    try t.expect(machine.getGlobal("large").?.object.owner != machine.getGlobal("small").?.object.owner);
+test {
+    _ = @import("output_batch/storage.zig");
 }
 
 test "detached outputs retain shared native text after VM runtime and engine destruction" {
@@ -236,6 +201,8 @@ test "last output alias releases picture geometry before the batch is destroyed"
         for (0..8192) |index| try path.lineTo(.{ .x = @floatFromInt(index % 200), .y = @floatFromInt(index % 100) });
         try picture.draw(path, .{}, .{});
     }
+    const geometry_bytes = picture.storage.segments.allocatedBytes();
+    try t.expect(geometry_bytes >= 8192 * @sizeOf(Path.Point));
     try picture.endScope();
     var owner: Owner = .{
         .scene = try huak.core.Scene.ownership.fromDisplayList(&picture),
@@ -258,7 +225,7 @@ test "last output alias releases picture geometry before the batch is destroyed"
     try t.expectEqual(retained, tracked.allocated_bytes - tracked.freed_bytes);
     batch.release(1);
     // Geometry dwarfs the small entries table which intentionally stays alive.
-    try t.expect(retained - (tracked.allocated_bytes - tracked.freed_bytes) >= 8192 * @sizeOf(huak.core.Path.Segment));
+    try t.expect(retained - (tracked.allocated_bytes - tracked.freed_bytes) >= geometry_bytes);
     batch.deinit();
     alive = false;
     try t.expectEqual(@as(usize, 0), tracked.allocated_bytes - tracked.freed_bytes);

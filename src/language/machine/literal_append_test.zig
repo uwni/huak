@@ -12,6 +12,16 @@ const Error = Machine.Error;
 const ins = testing.ins;
 const testProgram = testing.testProgram;
 
+fn appendLocations(comptime prefix: usize, optimized: bool) bytecode.SourceMap {
+    const empty: [prefix]bytecode.Location = @splat(.{});
+    const rhs: bytecode.Location = .{ .span = .{ .start = 10, .end = 20 } };
+    const append: bytecode.Location = .{ .span = .{ .start = 5, .end = 20 } };
+    return if (optimized)
+        .{ .wide = &(empty ++ [_]bytecode.Location{ append, .{} }) }
+    else
+        .{ .wide = &(empty ++ [_]bytecode.Location{ rhs, append, .{} }) };
+}
+
 test "literal append uses one instruction with identical scheduled and serial budget prefixes" {
     const Scheduler = struct {
         fn unchanged(_: ?*anyopaque, _: *Machine, _: *const bytecode.TaskRegion) Error!bool {
@@ -19,10 +29,10 @@ test "literal append uses one instruction with identical scheduled and serial bu
         }
     };
     const code = [_]I{
-        ins(.make_list, 0),                                                                 ins(.store_global, 0), ins(.load_global, 0), ins(.constant, 0), ins(.constant, 1),
-        .{ .op = .list_append_items, .a = 2, .b = 10, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0),
+        ins(.make_list, 0),                             ins(.store_global, 0), ins(.load_global, 0), ins(.constant, 0), ins(.constant, 1),
+        .{ .op = .list_append_items, .a = 2, .b = 10 }, ins(.halt, 0),
     };
-    var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{"items"}, &.{.list});
+    var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = appendLocations(5, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{"items"}, &.{.list});
     defer program.deinit();
     program.task_regions = &.{.{ .function = 0, .start = 5, .end = 6, .tasks = &.{} }};
     for (0..code.len + 1) |limit| {
@@ -35,7 +45,11 @@ test "literal append uses one instruction with identical scheduled and serial bu
         } else |err| try std.testing.expectError(err, scheduled.execute(&.{}));
         try std.testing.expectEqual(serial.steps, scheduled.steps);
         try std.testing.expectEqualDeep(serial.initialized, scheduled.initialized);
-        if (serial.getGlobal("items")) |value| try std.testing.expectEqualDeep(value.list.items(), scheduled.getGlobal("items").?.list.items());
+        if (serial.getGlobal("items")) |value| {
+            const other = scheduled.getGlobal("items").?.list;
+            try std.testing.expectEqual(value.list.len(), other.len());
+            for (0..other.len()) |i| try std.testing.expectEqualDeep(value.list.get(i), other.get(i));
+        }
         if (serial.failure) |failure| {
             try std.testing.expectEqualDeep(failure.diagnostic.span, scheduled.failure.?.diagnostic.span);
             try std.testing.expectEqualStrings(failure.text(), scheduled.failure.?.text());
@@ -55,14 +69,14 @@ test "literal append validates its items once with or without a scheduler" {
     defer program.deinit();
     var owner = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer owner.deinit();
-    const borrowed = try lists.makeList(&owner, &.{.{ .int = 7 }});
+    const borrowed = try lists.makeList(&owner, &.{ .{ .int = 7 }, .{ .number = 1.5 } });
     for ([_]bool{ false, true }) |with_scheduler| {
         var counter = std.testing.FailingAllocator.init(std.testing.allocator, .{});
         var machine = try Machine.init(counter.allocator(), &program, .{ .tasks = if (with_scheduler) .{ .vtable = &.{ .dispatch = Scheduler.unexpected } } else null }, .{});
         defer machine.deinit();
         const target = try lists.makeList(&machine, &.{});
-        try target.list.owned.values.ensureUnusedCapacity(machine.arena.allocator(), 1);
-        try function_calls.enter(&machine, 0, 0, .{ .start = 0, .end = 0 });
+        target.list.owned.values = try .initCapacity(machine.arena.allocator(), .list, 1);
+        try function_calls.enter(&machine, 0, 0);
         try machine.stack.appendSlice(machine.gpa, &.{ target, borrowed });
         var one = [_]Value{borrowed};
         const before_reference = counter.allocations;
@@ -72,25 +86,25 @@ test "literal append validates its items once with or without a scheduler" {
         const before_execution = counter.allocations;
         _ = try machine.run(null);
         try std.testing.expectEqual(one_preparation, counter.allocations - before_execution);
-        try std.testing.expect(target.list.items()[0].list.owned == borrowed.list.owned);
+        try std.testing.expect(target.list.get(0).list.owned == borrowed.list.owned);
         try std.testing.expectEqual(@as(u64, code.len), machine.steps);
     }
 }
 
 test "literal append validates jump entries and respects task suspension and scheduler boundaries" {
     const code = [_]I{
-        ins(.jump, 1), .{ .op = .list_append_items, .a = 1, .b = 10, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0),
+        ins(.jump, 1), .{ .op = .list_append_items, .a = 1, .b = 10 }, ins(.halt, 0),
     };
-    var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = appendLocations(1, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
     defer program.deinit();
     var suspended = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer suspended.deinit();
     const untouched = try lists.makeList(&suspended, &.{});
-    try function_calls.enter(&suspended, 0, 0, .{ .start = 0, .end = 0 });
+    try function_calls.enter(&suspended, 0, 0);
     try suspended.stack.appendSlice(suspended.gpa, &.{ untouched, .{ .int = 7 } });
     const result = try suspended.run(1);
     try std.testing.expectEqual(@as(i64, 7), result.int);
-    try std.testing.expectEqual(@as(usize, 0), untouched.list.items().len);
+    try std.testing.expectEqual(@as(usize, 0), untouched.list.len());
     try std.testing.expectEqual(@as(usize, 1), suspended.frames.items[0].ip);
     try std.testing.expectEqual(@as(u64, 1), suspended.steps);
 
@@ -109,11 +123,11 @@ test "literal append validates jump entries and respects task suspension and sch
         var machine = try Machine.init(std.testing.allocator, &program, .{ .tasks = if (with_scheduler) .{ .ptr = &scheduler, .vtable = &.{ .dispatch = Scheduler.mutate } } else null }, .{});
         defer machine.deinit();
         const target = try lists.makeList(&machine, &.{});
-        try function_calls.enter(&machine, 0, 0, .{ .start = 0, .end = 0 });
+        try function_calls.enter(&machine, 0, 0);
         try machine.stack.appendSlice(machine.gpa, &.{ target, if (with_scheduler) Value{ .int = 7 } else Value{ .number = std.math.nan(f64) } });
         try std.testing.expectError(error.RuntimeFailed, machine.run(null));
         try std.testing.expectEqual(@as(usize, if (with_scheduler) 1 else 0), scheduler.calls);
-        try std.testing.expectEqual(@as(usize, 0), target.list.items().len);
+        try std.testing.expectEqual(@as(usize, 0), target.list.len());
         try std.testing.expectEqual(@as(usize, 10), machine.failure.?.diagnostic.span.start);
         try std.testing.expectEqual(@as(u64, 2), machine.steps);
     }
@@ -121,9 +135,9 @@ test "literal append validates jump entries and respects task suspension and sch
 
 test "list item opcodes validate standalone inputs and retain construction before target errors" {
     for ([_]bool{ false, true }) |optimized| for ([_]bool{ false, true }) |bad_input| {
-        const original = [_]I{ ins(.load_global, 0), ins(.load_global, 1), .{ .op = .make_list, .a = 1, .span = .{ .start = 10, .end = 20 } }, .{ .op = .list_append, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0) };
-        const combined = [_]I{ ins(.load_global, 0), ins(.load_global, 1), .{ .op = .list_append_items, .a = 1, .b = 10, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0) };
-        var program = try testProgram(&.{.{ .name = "script", .code = if (optimized) &combined else &original, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{ "target", "input" }, &.{ .any, .any });
+        const original = [_]I{ ins(.load_global, 0), ins(.load_global, 1), .{ .op = .make_list, .a = 1 }, .{ .op = .list_append }, ins(.halt, 0) };
+        const combined = [_]I{ ins(.load_global, 0), ins(.load_global, 1), .{ .op = .list_append_items, .a = 1, .b = 10 }, ins(.halt, 0) };
+        var program = try testProgram(&.{.{ .name = "script", .code = if (optimized) &combined else &original, .locations = appendLocations(2, optimized), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{ "target", "input" }, &.{ .any, .any });
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
@@ -146,12 +160,12 @@ test "list item opcodes validate standalone inputs and retain construction befor
         @memset(machine.initialized, true);
         if (bad_input) {
             try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
-            try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.items().len);
+            try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.len());
         } else {
             _ = try machine.execute(&.{});
-            const nested = machine.globals[0].list.items()[0].list.owned;
+            const nested = machine.globals[0].list.get(0).list.owned;
             try std.testing.expectEqual(machine.identity, nested.owner);
-            try std.testing.expectEqual(@as(i64, 7), nested.values.items[0].int);
+            try std.testing.expectEqual(@as(i64, 7), nested.values.get(0).int);
             try std.testing.expect(machine.globals[1].list == .view);
         }
     }
@@ -165,12 +179,12 @@ test "literal append reports item underflow and validation before missing target
         .{ .count = 2, .values = &.{.{ .int = 7 }}, .start = 10 },
     };
     for (cases) |case| {
-        const code = [_]I{ .{ .op = .list_append_items, .a = case.count, .b = 10, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0) };
-        var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+        const code = [_]I{ .{ .op = .list_append_items, .a = case.count, .b = 10 }, ins(.halt, 0) };
+        var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = appendLocations(0, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
-        try function_calls.enter(&machine, 0, 0, .{ .start = 0, .end = 0 });
+        try function_calls.enter(&machine, 0, 0);
         try machine.stack.appendSlice(machine.gpa, case.values);
         try std.testing.expectError(error.RuntimeFailed, machine.run(null));
         try std.testing.expectEqual(case.start, machine.failure.?.diagnostic.span.start);
@@ -181,9 +195,9 @@ test "literal append reports item underflow and validation before missing target
 
 test "list item preparation materializes every item before validating an earlier scalar" {
     for ([_]bool{ false, true }) |optimized| {
-        const original = [_]I{ ins(.load_global, 0), ins(.load_global, 1), ins(.load_global, 2), .{ .op = .make_list, .a = 2, .span = .{ .start = 10, .end = 20 } }, .{ .op = .list_append, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0) };
-        const combined = [_]I{ ins(.load_global, 0), ins(.load_global, 1), ins(.load_global, 2), .{ .op = .list_append_items, .a = 2, .b = 10, .span = .{ .start = 5, .end = 20 } }, ins(.halt, 0) };
-        var program = try testProgram(&.{.{ .name = "script", .code = if (optimized) &combined else &original, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{ "target", "first", "second" }, &.{ .any, .any, .any });
+        const original = [_]I{ ins(.load_global, 0), ins(.load_global, 1), ins(.load_global, 2), .{ .op = .make_list, .a = 2 }, .{ .op = .list_append }, ins(.halt, 0) };
+        const combined = [_]I{ ins(.load_global, 0), ins(.load_global, 1), ins(.load_global, 2), .{ .op = .list_append_items, .a = 2, .b = 10 }, ins(.halt, 0) };
+        var program = try testProgram(&.{.{ .name = "script", .code = if (optimized) &combined else &original, .locations = appendLocations(3, optimized), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{ "target", "first", "second" }, &.{ .any, .any, .any });
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
@@ -194,6 +208,6 @@ test "list item preparation materializes every item before validating an earlier
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
         try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "omitted argument marker") != null);
         try std.testing.expectEqual(@as(usize, 10), machine.failure.?.diagnostic.span.start);
-        try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.items().len);
+        try std.testing.expectEqual(@as(usize, 0), machine.globals[0].list.len());
     }
 }

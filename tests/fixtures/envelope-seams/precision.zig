@@ -29,7 +29,7 @@ fn printRow(name: []const u8, index: usize, kind: []const u8, p0: Point, p1: Poi
 fn emit(name: []const u8, path: Path, origin: Point) void {
     var current: Point = .zero;
     var start: Point = .zero;
-    for (path.segments.items, 0..) |segment, index| switch (segment) {
+    for (0..path.segments.len) |index| switch (path.segments.get(index)) {
         .move => |point| {
             current = point.sub(origin);
             start = current;
@@ -39,6 +39,10 @@ fn emit(name: []const u8, path: Path, origin: Point) void {
             const end = point.sub(origin);
             printRow(name, index, "line", current, current, end, end);
             current = end;
+        },
+        .arc => |arc| {
+            printRow(name, index, "arc", current, arc.center.sub(origin), arc.u, arc.end.sub(origin));
+            current = arc.end.sub(origin);
         },
         .cubic => |curve| {
             const end = curve.end.sub(origin);
@@ -52,17 +56,6 @@ fn emit(name: []const u8, path: Path, origin: Point) void {
     };
 }
 
-fn normalize(path: *Path, origin: Point) void {
-    for (path.segments.items) |*segment| switch (segment.*) {
-        .move => |point| segment.move = point.sub(origin),
-        .line => |point| segment.line = point.sub(origin),
-        .cubic => |curve| segment.cubic = .{ .c1 = curve.c1.sub(origin), .c2 = curve.c2.sub(origin), .end = curve.end.sub(origin) },
-        .close => {},
-    };
-    if (path.current) |point| path.current = point.sub(origin);
-    if (path.start) |point| path.start = point.sub(origin);
-}
-
 const Difference = struct {
     max_control_coordinate: f64 = 0,
     max_same_parameter_sample: f64 = 0,
@@ -74,11 +67,13 @@ const Difference = struct {
 };
 
 fn compare(first: Path, second: Path) !Difference {
-    if (first.segments.items.len != second.segments.items.len) return error.DifferentPrimitivePartition;
+    if (first.segments.len != second.segments.len) return error.DifferentPrimitivePartition;
     var result: Difference = .{};
     var first_current: Point = .zero;
     var second_current: Point = .zero;
-    for (first.segments.items, second.segments.items) |a, b| {
+    for (0..first.segments.len) |i| {
+        const a = first.segments.get(i);
+        const b = second.segments.get(i);
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return error.DifferentPrimitivePartition;
         switch (a) {
             .move => |point| {
@@ -90,6 +85,14 @@ fn compare(first: Path, second: Path) !Difference {
                 first_current = point;
                 second_current = b.line;
                 result.point(point, b.line);
+            },
+            .arc => |arc| {
+                first_current = arc.end;
+                second_current = b.arc.end;
+                result.point(arc.center, b.arc.center);
+                result.point(arc.u, b.arc.u);
+                result.point(arc.v, b.arc.v);
+                result.point(arc.end, b.arc.end);
             },
             .cubic => |curve| {
                 const actual = b.cubic;
@@ -135,7 +138,7 @@ pub fn main(init: std.process.Init) !void {
         try path.close();
         var result = try drawing.pen.strokeOutline(init.gpa, .{ .polygon = &vertices }, path, .{ .tolerance = 1e-3, .cap = .round, .join = .round });
         defer result.deinit();
-        normalize(&result, case.origin);
+        try result.transform(.translation(-case.origin.x, -case.origin.y));
         emit(case.name, result, .zero);
         if (unit) |baseline| {
             const difference = try compare(baseline, result);

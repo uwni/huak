@@ -12,7 +12,7 @@ const Allocator = std.mem.Allocator;
 const Point = g.Point;
 pub const Error = Allocator.Error || error{ NonFinite, ZeroVector, StrokeWorkLimit, InvalidNib, InvalidParameter };
 
-pub const Piece = struct { curve: g.Cubic, cubic: bool };
+pub const Piece = @import("Piece.zig");
 pub const Span = struct {
     curve: g.Cubic,
     cubic: bool,
@@ -28,10 +28,10 @@ pub const Limits = struct { max_segments: usize, max_vertices: usize, max_depth:
 /// mp.w keeps derivative coefficients independently of position subdivision.
 /// A narrow interval can have meaningful tangent changes even when subtracting
 /// its translated position controls would erase their small differences.
-const Derivative = struct {
+pub const Derivative = struct {
     controls: [3]Point,
 
-    fn init(curve: g.Cubic) Error!Derivative {
+    pub fn init(curve: g.Cubic) Error!Derivative {
         var controls = [_]Point{ curve.p1.sub(curve.p0), curve.p2.sub(curve.p1), curve.p3.sub(curve.p2) };
         var scale: f64 = 0;
         for (controls) |value| {
@@ -43,7 +43,7 @@ const Derivative = struct {
         };
         return .{ .controls = controls };
     }
-    fn split(self: Derivative, time: f64) struct { left: Derivative, right: Derivative } {
+    pub fn split(self: Derivative, time: f64) struct { left: Derivative, right: Derivative } {
         const first = self.controls[0].lerp(self.controls[1], time);
         const last = self.controls[1].lerp(self.controls[2], time);
         const at = first.lerp(last, time);

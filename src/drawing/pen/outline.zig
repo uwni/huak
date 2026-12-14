@@ -1,5 +1,5 @@
-//! Convex-nib outline adapter. Polygon envelopes retain original cubic
-//! segments; only explicit ellipse outlines approximate the nib perimeter.
+//! Convex-nib outline adapter. Use cubic parallels for a disk on regular
+//! curves, and the polygon support tracer for other explicit envelopes.
 //! Native nonsingular ellipse rendering remains a backend stroke operation.
 const std = @import("std");
 const g = @import("../geometry.zig");
@@ -21,7 +21,8 @@ fn appendSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: ni
 fn addExactSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: nibs.Nib, path: Path, limit: usize) Error!void {
     var current: ?g.Point = null;
     var start: ?g.Point = null;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             current = point;
             start = point;
@@ -37,6 +38,11 @@ fn addExactSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: 
             try appendSupports(allocator, points, nib, cubic.startTangent(), limit);
             try appendSupports(allocator, points, nib, cubic.endTangent(), limit);
             current = curve.end;
+        },
+        .arc => |arc| {
+            try appendSupports(allocator, points, nib, arc.derivative(0), limit);
+            try appendSupports(allocator, points, nib, arc.derivative(1), limit);
+            current = arc.end;
         },
         .close => {
             const previous = current orelse return error.InvalidPath;
@@ -83,17 +89,39 @@ pub fn nibVertices(allocator: Allocator, nib: nibs.Nib, path: Path, options: Opt
     };
 }
 
+/// A similarity about the nib origin leaves a disk. Use its continuous
+/// normal field when it is resolved on every cubic. For singular or
+/// unresolved turns, retain the polygon tracer's support-root splits.
+pub fn prepare(allocator: Allocator, nib: nibs.Nib, path: Path, options: Options) Error!envelope.Tip {
+    if (nib == .ellipse) {
+        const t = nib.ellipse;
+        try nib.validate();
+        if (t.e == 0 and t.f == 0 and ((t.a == t.d and t.b == -t.c) or (t.a == -t.d and t.b == t.c))) {
+            const radius = std.math.hypot(t.a * 0.5, t.b * 0.5);
+            if (radius > 0 and try envelope.disk.regular(path, options)) return .{ .disk = radius };
+        }
+    }
+    return .{ .polygon = try nibVertices(allocator, nib, path, options) };
+}
+
+pub fn release(allocator: Allocator, nib: nibs.Nib, tip: envelope.Tip) void {
+    if (nib == .ellipse and tip == .polygon) allocator.free(tip.polygon);
+}
+
 /// Returns a closed compound path for one nonzero-rule fill. Closed
-/// centerlines connect both directed sides at an internal construction cut,
-/// including the interior boundary and the cut's pen sweep.
+/// centerlines retain a full pen sweep at their construction cut. Native
+/// circles traced with a disk have exact outer and optional inner loops.
 /// Like MetaPost's envelope this is a curve tracing, not a Boolean-normalized
 /// polygon: self intersections and retraced internal edges can remain.
 /// The result owns its storage; the centerline and nib remain borrowed.
 pub fn strokeOutline(allocator: Allocator, nib: nibs.Nib, path: Path, options: Options) Error!Path {
     try options.validate();
-    const vertices = try nibVertices(allocator, nib, path, options);
-    defer if (nib == .ellipse) allocator.free(vertices);
-    return envelope.stroke(allocator, vertices, path, options);
+    const tip = try prepare(allocator, nib, path, options);
+    defer release(allocator, nib, tip);
+    return switch (tip) {
+        .disk => |radius| envelope.diskStroke(allocator, radius, path, options),
+        .polygon => |vertices| envelope.stroke(allocator, vertices, path, options),
+    };
 }
 
 test "square nib envelope retains straight stroke area and one open contour" {
@@ -108,11 +136,7 @@ test "square nib envelope retains straight stroke area and one open contour" {
     try std.testing.expectEqual(@as(f64, -0.5), box.min.x);
     try std.testing.expectEqual(@as(f64, 10.5), box.max.y);
     try std.testing.expectApproxEqAbs(@as(f64, 21), result.signedArea(), 1e-9);
-    var moves: usize = 0;
-    for (result.segments.items) |segment| if (segment == .move) {
-        moves += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 1), moves);
+    try std.testing.expectEqual(@as(usize, 1), result.segments.count(.move));
 }
 
 test "closed swept path retains a clockwise hole with no filled interior" {
@@ -132,11 +156,7 @@ test "closed swept path retains a clockwise hole with no filled interior" {
     var region = try @import("../region/root.zig").combine(std.testing.allocator, result, empty, .unite, .{ .tolerance = 1e-8 });
     defer region.deinit();
     try std.testing.expectApproxEqAbs(@as(f64, 40), region.signedArea(), 1e-9);
-    var contours: usize = 0;
-    for (result.segments.items) |segment| if (segment == .move) {
-        contours += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 1), contours);
+    try std.testing.expectEqual(@as(usize, 1), result.segments.count(.move));
     // A line through the hole intersects exactly four true boundary edges.
     var across = try rectangleTestLine(std.testing.allocator);
     defer across.deinit();
@@ -175,7 +195,7 @@ test "singular line nibs sweep nonzero area without matrix inversion" {
     try std.testing.expectApproxEqAbs(@as(f64, 32), result.signedArea(), 0.004);
     var empty = try strokeOutline(std.testing.allocator, .{ .ellipse = g.Transform.scaling(0, 0) }, centerline, .{});
     defer empty.deinit();
-    try std.testing.expectEqual(@as(usize, 0), empty.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.segments.len);
 }
 
 test "invalid tolerance and unrepresentable offsets fail while thin outlines retain precision" {
@@ -215,7 +235,7 @@ fn styledAllocationExercise(allocator: Allocator) !void {
     try path.lineTo(.{ .x = 2, .y = 2 });
     var result = try strokeOutline(allocator, nibs.Nib.square(), path, .{ .cap = .square, .join = .miter });
     defer result.deinit();
-    try std.testing.expect(result.segments.items.len != 0);
+    try std.testing.expect(result.segments.len != 0);
 }
 test "styled envelope allocation failures release all geometry" {
     var moving = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
@@ -237,7 +257,7 @@ test "polygon outlines borrow nib vertices and retain validation order" {
     var outline = try strokeOutline(failing.allocator(), .{ .polygon = &vertices }, empty, .{});
     defer outline.deinit();
     try std.testing.expectEqual(@as(usize, 0), failing.allocations);
-    try std.testing.expectEqual(@as(usize, 0), outline.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), outline.segments.len);
     try std.testing.expectEqualSlices(u8, std.mem.asBytes(&snapshot), std.mem.asBytes(&vertices));
     try std.testing.expectError(error.StrokeWorkLimit, strokeOutline(std.testing.allocator, .{ .polygon = &vertices }, empty, .{ .max_vertices = 3 }));
     vertices[0].x = std.math.nan(f64);
@@ -246,5 +266,6 @@ test "polygon outlines borrow nib vertices and retain validation order" {
 }
 
 test {
+    _ = @import("envelope/disk_test.zig");
     _ = @import("outline/styles_test.zig");
 }

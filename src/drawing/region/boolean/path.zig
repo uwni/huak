@@ -117,7 +117,7 @@ fn appendNode(nodes: *std.ArrayList(Node), segment: Path.Segment, mapping: Mappi
             start.outgoing = first.sub(start.point);
             nodes.appendAssumeCapacity(.{ .point = end, .incoming = second.sub(end) });
         },
-        .close => unreachable,
+        .arc, .close => unreachable,
     }
 }
 
@@ -126,7 +126,8 @@ fn validate(input: Path, bounds: *?geometry.BBox) !struct { vertices: usize, max
     var vertices: usize = 0;
     var nodes: usize = 0;
     var max_nodes: usize = 0;
-    for (input.segments.items) |segment| {
+    var input_iter = input.segments.iterator();
+    while (input_iter.next()) |segment| {
         const points: []const Point = switch (segment) {
             .move => |*p| value: {
                 if (active) return error.OpenPath;
@@ -139,6 +140,7 @@ fn validate(input: Path, bounds: *?geometry.BBox) !struct { vertices: usize, max
                 nodes += 1;
                 break :value @as([*]const Point, @ptrCast(p))[0..1];
             },
+            .arc => return error.InvalidPath,
             .cubic => |*c| value: {
                 if (!active) return error.InvalidPath;
                 nodes += 1;
@@ -161,6 +163,10 @@ fn validate(input: Path, bounds: *?geometry.BBox) !struct { vertices: usize, max
     return .{ .vertices = vertices, .max_nodes = max_nodes };
 }
 
+pub fn checkPrecision(magnitude: f64, tolerance: f64) !void {
+    if (magnitude * std.math.floatEps(f64) > tolerance * 0.25) return error.PrecisionRange;
+}
+
 /// Borrowed inputs are validated, mapped into request-tolerance units and
 /// reduced with upstream rules. No input coordinate or segment is modified.
 pub fn init(allocator: Allocator, scratch: Allocator, a: Path, b: Path, options: Options) !Input {
@@ -175,7 +181,7 @@ pub fn init(allocator: Allocator, scratch: Allocator, a: Path, b: Path, options:
     var mapping: Mapping = .{ .scale = std.math.ldexp(@as(f64, 1), std.math.frexp(options.tolerance).exponent - 1) };
     if (bounds) |box| {
         const magnitude = @max(@abs(box.min.x), @abs(box.max.x), @abs(box.min.y), @abs(box.max.y));
-        if (magnitude * std.math.floatEps(f64) > options.tolerance * 0.25) return error.PrecisionRange;
+        try checkPrecision(magnitude, options.tolerance);
         mapping.origin = box.min.scale(0.5).add(box.max.scale(0.5));
     }
     var sources: std.ArrayList(types.Source) = .empty;
@@ -185,31 +191,36 @@ pub fn init(allocator: Allocator, scratch: Allocator, a: Path, b: Path, options:
     defer nodes.deinit(scratch);
     try nodes.ensureTotalCapacityPrecise(scratch, @max(first.max_nodes, second.max_nodes));
     var contour: usize = 0;
-    for ([_]*const Path{ &a, &b }, 0..) |input, operand| for (input.segments.items) |segment| {
-        if (segment == .close) {
-            finishContour(&nodes, &sources, &contour, @intCast(operand));
-        } else try appendNode(&nodes, segment, mapping);
-    };
+    for ([_]*const Path{ &a, &b }, 0..) |input, operand| {
+        var iter = input.segments.iterator();
+        while (iter.next()) |segment| {
+            if (segment == .close) {
+                finishContour(&nodes, &sources, &contour, @intCast(operand));
+            } else try appendNode(&nodes, segment, mapping);
+        }
+    }
     return .{ .sources = try sources.toOwnedSlice(allocator), .mapping = mapping };
 }
 
 /// Paper Path.reduce({ simplify: true }) in the current coordinate space.
 /// Reduces an owned output in its existing storage. Each closed contour is
-/// read before it is rewritten, and reduction never increases its segment count.
+/// read before it is rewritten. Reduction removes nodes and their handles,
+/// so neither the command nor the payload cursor can overtake unread data.
 pub fn reduce(allocator: Allocator, output: *Path) !void {
-    const segments = output.segments.items;
-    output.segments.items.len = 0;
+    const segments = output.segments.view();
+    output.segments.clearRetainingCapacity();
     output.current = null;
     output.start = null;
     output.open = false;
     var nodes: std.ArrayList(Node) = .empty;
     defer nodes.deinit(allocator);
     var start: usize = 0;
-    for (segments, 0..) |segment, end| {
-        if (segment != .close) continue;
-        const contour = segments[start..end];
+    for (0..segments.len) |end| {
+        if (segments.tag(end) != .close) continue;
+        const contour = segments.slice(start, end);
         try nodes.ensureTotalCapacityPrecise(allocator, contour.len);
-        for (contour) |part| try appendNode(&nodes, part, .{ .scale = 1 });
+        var iter = contour.iterator();
+        while (iter.next()) |part| try appendNode(&nodes, part, .{ .scale = 1 });
         start = end + 1;
         reduceNodes(&nodes);
         if (nodes.items.len != 0) {
@@ -234,7 +245,7 @@ test "input preparation preserves closed links, cubic handles and borrowed contr
     try a.moveTo(.{ .x = 0, .y = 0 });
     try a.cubicTo(.{ .x = 3, .y = 4 }, .{ .x = -3, .y = 4 }, .{ .x = 0, .y = 0 });
     try a.close();
-    var b = try Path.circle(t.allocator, .{ .x = 20, .y = 20 }, 5);
+    var b = try Path.cubicCircle(t.allocator, .{ .x = 20, .y = 20 }, 5);
     defer b.deinit();
     var input = prepared: {
         var workspace = std.heap.ArenaAllocator.init(t.allocator);
@@ -256,7 +267,7 @@ test "input preparation preserves closed links, cubic handles and borrowed contr
     }
     const v = input.sources[0].cubic;
     try t.expectEqual(Point{ .x = 3, .y = 4 }, try input.mapping.restore(v.p1));
-    try t.expectEqual(Point{ .x = 3, .y = 4 }, a.segments.items[1].cubic.c1);
+    try t.expectEqual(Point{ .x = 3, .y = 4 }, a.segments.get(1).cubic.c1);
 }
 
 test "input preparation preserves original invalid input and resource diagnostics" {
@@ -277,7 +288,7 @@ test "input preparation preserves original invalid input and resource diagnostic
 
 test "input preparation preserves zero and releases every partial allocation" {
     const t = std.testing;
-    var a = try Path.circle(t.allocator, .zero, 1e-24);
+    var a = try Path.cubicCircle(t.allocator, .zero, 1e-24);
     defer a.deinit();
     const b = Path.init(t.allocator);
     const Exercise = struct {
@@ -303,7 +314,7 @@ test "output reduction merges the six edges of adjacent rectangles and preserves
     defer reduced.deinit();
     try reduce(t.allocator, &reduced);
     try t.expectEqual(@as(usize, 4), reduced.segmentCount());
-    try t.expectEqual(@as(usize, 5), reduced.segments.items.len);
+    try t.expectEqual(@as(usize, 5), reduced.segments.len);
     try t.expectEqual(@as(f64, 200), reduced.signedArea());
     try t.expectEqual(@as(usize, 6), joined.segmentCount());
 
@@ -315,12 +326,12 @@ test "output reduction merges the six edges of adjacent rectangles and preserves
     var retained = try loop.clone(t.allocator);
     defer retained.deinit();
     try reduce(t.allocator, &retained);
-    try t.expectEqualSlices(Path.Segment, loop.segments.items, retained.segments.items);
+    try t.expect(loop.segments.eql(retained.segments.view()));
 }
 
 test "output reduction releases every partial allocation" {
     const t = std.testing;
-    var input = try Path.circle(t.allocator, .zero, 10);
+    var input = try Path.cubicCircle(t.allocator, .zero, 10);
     defer input.deinit();
     const Exercise = struct {
         fn run(allocator: Allocator, path: Path) !void {

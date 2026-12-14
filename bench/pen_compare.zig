@@ -28,7 +28,7 @@ fn native(init: std.process.Init, case: inputs.Case, repeats: usize) !void {
         };
         result.deinit();
         result = next;
-        std.mem.doNotOptimizeAway(result.segments.items.ptr);
+        std.mem.doNotOptimizeAway(&result.segments);
     }
     const done = std.Io.Clock.awake.now(init.io);
     const loop_rss = metrics.peakRssBytes();
@@ -39,7 +39,8 @@ fn native(init: std.process.Init, case: inputs.Case, repeats: usize) !void {
     var first: inputs.Point = .zero;
     var checksum: f64 = 0;
     var count: usize = 0;
-    for (result.segments.items) |segment| {
+    var it = result.segments.iterator();
+    while (it.next()) |segment| {
         const curve: inputs.Cubic = switch (segment) {
             .move => |point| {
                 current = point;
@@ -47,6 +48,7 @@ fn native(init: std.process.Init, case: inputs.Case, repeats: usize) !void {
                 continue;
             },
             .line => |point| .line(current, point),
+            .arc => |arc| arc.cubic(),
             .cubic => |value| .{ .p0 = current, .p1 = value.c1, .p2 = value.c2, .p3 = value.end },
             .close => if (current.x == first.x and current.y == first.y) continue else .line(current, first),
         };

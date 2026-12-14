@@ -6,20 +6,16 @@ const DisplayList = @import("DisplayList.zig");
 const Path = @import("path/Path.zig");
 const regions = @import("region/root.zig");
 
-pub const Scope = struct { start: usize, stop: usize, hole: []const Path.Segment };
+pub const Scope = struct { start: usize, stop: usize, hole: Path.View };
 
-pub fn borrowed(allocator: std.mem.Allocator, segments: []const Path.Segment) Path {
-    return .{ .allocator = allocator, .segments = .fromOwnedSlice(@constCast(segments)) };
-}
-
-pub fn resolve(picture: *DisplayList, ids: []const u64, scopes: []const Scope, generated: *std.ArrayList(Path.Segment), labels: anytype) !void {
+pub fn resolve(picture: *DisplayList, ids: []const u64, scopes: []const Scope, generated: *Path.Segments, labels: anytype) !void {
     if (scopes.len == 0) return;
     const allocator = picture.storage.allocator;
     const bank = std.math.cast(u32, picture.sources.items.len + 1) orelse return error.TooManyObjects;
     try picture.sources.append(allocator, .{});
     // Innermost scopes close first, so bounds can use their resolved clips.
     for (scopes) |scope| {
-        const hole = borrowed(allocator, scope.hole);
+        const hole = Path.borrowed(allocator, scope.hole);
         const hole_box = hole.bounds() orelse continue;
         if (ids.len != 0) {
             for (ids[scope.start + 1 .. scope.stop]) |id| if (id != 0) return error.AnimatedExclusion;
@@ -40,14 +36,14 @@ pub fn resolve(picture: *DisplayList, ids: []const u64, scopes: []const Scope, g
         defer keep.deinit();
         // SVG and PDF both honor an explicit closed, zero-area contour.
         // A clip with no drawing operators can be dropped by a PDF exporter.
-        if (keep.segments.items.len == 0) {
+        if (keep.segments.len == 0) {
             try keep.moveTo(domain.min);
             try keep.lineTo(domain.min);
             try keep.close();
         }
-        const first = generated.items.len;
-        try generated.appendSlice(allocator, keep.segments.items);
-        picture.sources.items[bank - 1].segments = generated.items;
-        picture.commands.items[scope.start].push.clip = .{ .first = first, .count = keep.segments.items.len, .source = bank };
+        const first = generated.len;
+        try generated.appendView(allocator, keep.segments.view());
+        picture.sources.items[bank - 1].segments = generated.view();
+        picture.commands.items[scope.start].push.clip = .{ .first = first, .count = keep.segments.len, .source = bank };
     }
 }

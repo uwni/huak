@@ -28,19 +28,6 @@ fn precisionLoop(origin: Point, start: usize) !Path {
     return path;
 }
 
-fn normalizePrimitives(path: *Path, origin: Point) void {
-    // Normalize the actual representation first. Converting a world-space
-    // line into interpolated cubic controls can itself introduce fake error.
-    for (path.segments.items) |*segment| switch (segment.*) {
-        .move => |point| segment.move = point.sub(origin),
-        .line => |point| segment.line = point.sub(origin),
-        .cubic => |curve| segment.cubic = .{ .c1 = curve.c1.sub(origin), .c2 = curve.c2.sub(origin), .end = curve.end.sub(origin) },
-        .close => {},
-    };
-    if (path.current) |point| path.current = point.sub(origin);
-    if (path.start) |point| path.start = point.sub(origin);
-}
-
 test "existing smooth knots retain complete controls and coverage at origin 1e16" {
     const square = [_]Point{ .{ .x = -4, .y = -4 }, .{ .x = 4, .y = -4 }, .{ .x = 4, .y = 4 }, .{ .x = -4, .y = 4 } };
     var source = try precisionLoop(.zero, 0);
@@ -59,12 +46,10 @@ test "existing smooth knots retain complete controls and coverage at origin 1e16
         defer moved_path.deinit();
         var moved = try pens.strokeOutline(t.allocator, .{ .polygon = &square }, moved_path, .{ .tolerance = 1e-3 });
         defer moved.deinit();
-        normalizePrimitives(&moved, origin);
-        try t.expectEqualDeep(unit.segments.items, moved.segments.items);
-        var cubic_count: usize = 0;
-        for (moved.segments.items) |segment| if (segment == .cubic) {
-            cubic_count += 1;
-        };
+        // Normalize primitives before sampling or converting lines to cubics.
+        try moved.transform(.translation(-origin.x, -origin.y));
+        try t.expect(unit.segments.eql(moved.segments.view()));
+        const cubic_count = moved.segments.count(.cubic);
         // Four original quarters, once on each side: no new subdivision.
         try t.expectEqual(@as(usize, 8), cubic_count);
         const actual_curves = try harness.curves(t.allocator, moved);

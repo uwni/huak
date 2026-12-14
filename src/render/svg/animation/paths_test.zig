@@ -8,13 +8,13 @@ const encodeSmil = testing.encodeSmil;
 const fixture = testing.fixture;
 
 test "paint and compatible d morph animate the instance path and establish static first-key values" {
-    const first = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } }, .close };
-    const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close };
+    const first = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } }, .close });
+    const last = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close });
     const tracks = [_]a.Track{
         .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .{ .r = 0, .g = 0, .b = 1, .a = 0.4 } }, .{ .time = 1, .value = .{ .r = 1, .g = 0, .b = 0 } } } }, .easing = .{ .spline = .{ .x1 = 0.3, .y1 = 0, .x2 = 0.7, .y2 = 1 } } },
         .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1, .g = 1, .b = 1 } } } } },
         .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 3 } } } },
-        .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } },
+        .{ .target = 7, .timing = .{ .duration_seconds = 3 }, .property = .{ .path = &.{ .{ .time = 0, .value = first }, .{ .time = 1, .value = last } } } },
     };
     const result = try encodeSmil(t.allocator, fixture, &.{ .tracks = &tracks });
     defer t.allocator.free(result);
@@ -44,9 +44,9 @@ test "constant tracks write base attributes without interpolation elements" {
 
 test "path morph retains nonidentity base transforms and writes local d coordinates" {
     const input = "<svg xmlns='http://www.w3.org/2000/svg'><g data-typst-label='libtypst-object-7' transform='matrix(2 0 0 3 11 13)'><path transform='translate(4 6)' d='M0 0L1 1'/></g></svg>";
-    const first = [_]Path.Segment{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 4, .y = 5 } } };
-    const last = [_]Path.Segment{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 6, .y = 7 } } };
-    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .timing = .{ .repeat = true }, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } }} };
+    const first = Path.View.literal(&.{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 4, .y = 5 } } });
+    const last = Path.View.literal(&.{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 6, .y = 7 } } });
+    const animation: a.Animation = .{ .tracks = &.{.{ .target = 7, .timing = .{ .repeat = true }, .property = .{ .path = &.{ .{ .time = 0, .value = first }, .{ .time = 1, .value = last } } } }} };
     const result = try encodeSmil(t.allocator, input, &animation);
     defer t.allocator.free(result);
     try t.expect(std.mem.find(u8, result, "transform='matrix(2 0 0 3 11 13)'") != null);
@@ -71,13 +71,13 @@ test "constant RGB and alpha components omit redundant animation while retaining
 
 test "mixed glyph uses and one decoration path reject every paint and morph track" {
     const input = "<svg xmlns='http://www.w3.org/2000/svg'><defs><path id='glyph' d='M0 0L1 1'/></defs><g data-typst-label='libtypst-object-7'><g><use href='#glyph' fill='black'/></g><use href='#glyph' fill='black'/><path fill='none' stroke='black' d='M0 0L10 0'/></g></svg>";
-    const first = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
-    const last = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } };
+    const first = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } });
+    const last = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 20, .y = 0 } } });
     const tracks = [_]a.Track{
         .{ .target = 7, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
         .{ .target = 7, .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
         .{ .target = 7, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 2 } } } },
-        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = &first }, .{ .time = 1, .value = &last } } } },
+        .{ .target = 7, .property = .{ .path = &.{ .{ .time = 0, .value = first }, .{ .time = 1, .value = last } } } },
     };
     for (tracks) |track| {
         try t.expectError(error.AmbiguousPathTarget, encodeSmil(t.allocator, input, &.{ .tracks = &.{track} }));

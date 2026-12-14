@@ -163,11 +163,18 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
     elseif kind == "segments" then
         s:Segments := item
         stroke := series_pen(s, ink, width)
+        ends := s.ends
+        starts := []; finishes := []
         for i in 0:len(s.x)-1 do
             a := raw_point(panel, s, s.x[i], s.y[i], i)
             b := raw_point(panel, s, s.x1[i], s.y1[i], i)
-            rulers.segment(dst, a, b, stroke)
+            if ends == none or a != b then rulers.segment(dst, a, b, stroke) end
+            if ends != none then
+                if retained(panel, a) then starts += [a] end
+                if retained(panel, b) then finishes += [b] end
+            end
         end
+        if ends != none then markers.endpoints(dst, ends, starts, finishes, ink) end
     elseif kind == "cells" then
         c:Cells := item
         for i in 0:len(c.x)-1 do

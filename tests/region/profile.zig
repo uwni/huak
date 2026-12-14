@@ -61,7 +61,7 @@ test "constant profiles retain the curved tube region within the geometric error
     // The common spatial tolerance permits different subdivision vertices.
     try t.expectApproxEqAbs(@as(f64, 12775.544150207), area(outline), 0.02);
     try t.expect(!outline.open);
-    try t.expectEqual(@as(usize, 4), curve.segments.items.len);
+    try t.expectEqual(@as(usize, 4), curve.segments.len);
 }
 
 test "constant profiles preserve closed holes pen-up contours and stationary caps" {
@@ -72,10 +72,7 @@ test "constant profiles preserve closed holes pen-up contours and stationary cap
     try path.lineTo(.{ .x = 150, .y = 50 });
     var outline = try profileOutline(t.allocator, path, &.{ 0, 0.3, 1 }, &.{ 4, 4, 4 }, .{ .cap = .round, .join = .round });
     defer outline.deinit();
-    var contours: usize = 0;
-    for (outline.segments.items) |segment| if (segment == .close) {
-        contours += 1;
-    };
+    const contours = outline.segments.count(.close);
     try t.expectEqual(@as(usize, 3), contours);
     try t.expectApproxEqAbs(2 * std.math.pi * 20 * 4 + 100 * 4 + std.math.pi * 4, area(outline), 0.1);
     const box = outline.bounds().?;
@@ -85,7 +82,7 @@ test "constant profiles preserve closed holes pen-up contours and stationary cap
     try t.expectApproxEqAbs(@as(f64, 52), box.max.y, 0.001);
     var zero = try profileOutline(t.allocator, path, &.{ 0, 1 }, &.{ 0, 0 }, .{});
     defer zero.deinit();
-    try t.expectEqual(@as(usize, 0), zero.segments.items.len);
+    try t.expectEqual(@as(usize, 0), zero.segments.len);
     var point: Path = .init(t.allocator);
     defer point.deinit();
     try point.moveTo(.zero);
@@ -101,7 +98,7 @@ test "constant profiles validate every knot and retain empty-path precision and 
     for ([_]f64{ 0, 1e-20, std.math.floatTrueMin(f64) }) |width| {
         var result = try profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ width, width }, .{});
         defer result.deinit();
-        try t.expectEqual(@as(usize, 0), result.segments.items.len);
+        try t.expectEqual(@as(usize, 0), result.segments.len);
     }
     try t.expectError(error.InvalidProfile, profileOutline(t.allocator, empty, &.{ 0, 0.8 }, &.{ 4, 4 }, .{}));
     try t.expectError(error.InvalidProfile, profileOutline(t.allocator, empty, &.{ 0, 0.4, 0.4, 1 }, &.{ 4, 4, 4, 4 }, .{}));
@@ -111,7 +108,9 @@ test "constant profiles validate every knot and retain empty-path precision and 
     try t.expectError(error.InvalidTolerance, profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ -1, -1 }, .{ .tolerance = 0, .miter_limit = 0 }));
     try t.expectError(error.InvalidMiterLimit, profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ -1, -1 }, .{ .miter_limit = 0 }));
     try t.expectError(error.PrecisionRange, profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ 0, 0 }, .{ .tolerance = std.math.floatTrueMin(f64) * 4 }));
-    var curve = try Path.circle(t.allocator, .zero, 20);
+    // This exercises the subdivision limit of a polynomial parallel.
+    // An analytic annulus needs no subdivision at all.
+    var curve = try Path.cubicCircle(t.allocator, .zero, 20);
     defer curve.deinit();
     try t.expectError(error.GeometryWorkLimit, profileOutline(t.allocator, curve, &.{ 0, 1 }, &.{ 4, 4 }, .{ .max_segments = 1 }));
     try t.expectError(error.GeometryWorkLimit, profileOutline(t.allocator, curve, &.{ 0, 1 }, &.{ 4, 4 }, .{ .max_depth = 0 }));
@@ -152,10 +151,7 @@ test "profiles restart at pen-up moves and closed seams retain holes" {
     defer ring.deinit();
     try t.expect(!ring.open);
     try t.expect(area(ring) > 80);
-    var negative: usize = 0;
-    for (ring.segments.items) |segment| if (segment == .close) {
-        negative += 1;
-    };
+    const negative = ring.segments.count(.close);
     try t.expectEqual(@as(usize, 2), negative);
     try t.expectError(error.DiscontinuousClosedProfile, profileOutline(t.allocator, square, &.{ 0, 1 }, &.{ 2, 4 }, .{}));
 }
@@ -172,7 +168,7 @@ test "profiles handle stationary caps zero widths invalid data and work budgets"
     defer line.deinit();
     var zero = try profileOutline(t.allocator, line, &.{ 0, 1 }, &.{ 0, 0 }, .{});
     defer zero.deinit();
-    try t.expectEqual(@as(usize, 0), zero.segments.items.len);
+    try t.expectEqual(@as(usize, 0), zero.segments.len);
     for ([_][]const f64{ &.{ 1, 0 }, &.{ 0, 0 }, &.{ 0.1, 1 }, &.{ 0, std.math.nan(f64) } }) |positions| {
         try t.expectError(error.InvalidProfile, profileOutline(t.allocator, line, positions, &.{ 1, 1 }, .{}));
     }
@@ -219,7 +215,7 @@ test "continuous tapers retain zero ends and closed curve seams at native precis
     for ([_]Path{ curve, circle }) |path| {
         var outline = try profileOutline(t.allocator, path, &positions, &widths, .{ .cap = .round, .join = .round });
         defer outline.deinit();
-        try t.expect(outline.segments.items.len > 10);
+        try t.expect(outline.segments.len > 10);
         try t.expect(area(outline) > 100);
     }
 }

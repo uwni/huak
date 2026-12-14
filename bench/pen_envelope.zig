@@ -37,14 +37,11 @@ pub fn main(init: std.process.Init) !void {
             for (0..repeats) |_| {
                 var result = try @call(.never_inline, pens.strokeOutline, .{ allocator, case.nib, curve, pens.StrokeOptions{ .tolerance = tolerance, .cap = .round, .join = .round } });
                 defer result.deinit();
-                segment_count = result.segments.items.len;
-                cubic_count = 0;
-                for (result.segments.items) |segment| if (segment == .cubic) {
-                    cubic_count += 1;
-                };
+                segment_count = result.segments.len;
+                cubic_count = result.segments.count(.cubic);
                 const bounds = result.bounds().?;
                 checksum += bounds.min.x + bounds.max.x + bounds.min.y + bounds.max.y;
-                std.mem.doNotOptimizeAway(result.segments.items.ptr);
+                std.mem.doNotOptimizeAway(&result.segments);
             }
             elapsed.* = @as(f64, @floatFromInt(start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds())) / 1e6 / repeats;
         }

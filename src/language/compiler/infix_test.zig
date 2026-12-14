@@ -149,8 +149,8 @@ test "symbolic mixfix is lexical and nested expansion forwards its insertion" {
         _ = try machine.execute(&.{});
         inline for (.{ "a", "b", "c" }, .{ 10, 14, 7 }) |name, expected|
             try std.testing.expectEqual(@as(i64, expected), machine.getGlobal(name).?.int);
-        const events = machine.getGlobal("events").?.list.items();
-        try std.testing.expectEqual(@as(usize, 8), events.len);
-        for (events, 0..) |value, index| try std.testing.expectEqual(@as(i64, @intCast(index)), value.int);
+        const events = machine.getGlobal("events").?.list;
+        try std.testing.expectEqual(@as(usize, 8), events.len());
+        for (0..events.len()) |i| try std.testing.expectEqual(@as(i64, @intCast(i)), events.get(i).int);
     }
 }

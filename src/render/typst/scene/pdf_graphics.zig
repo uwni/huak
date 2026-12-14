@@ -44,7 +44,8 @@ pub fn pdfLayer(self: *Builder, first: usize) anyerror!usize {
     self.page_base = self.levels.items.len;
     try self.levels.append(self.arena.allocator(), .{ .transform = layer.transform.then(drawn), .clip = layer.clip });
     try self.emit(first + 1, last);
-    const level = self.levels.pop().?;
+    var level = self.levels.pop().?;
+    defer level.items.deinit(self.arena.child_allocator);
     var contents = try native_records.item(self, level.transform, level.clip, 0, null);
     contents.kind = c.TYPST_ITEM_SCENE;
     contents.scene = try native_records.childScene(self, level.items.items);

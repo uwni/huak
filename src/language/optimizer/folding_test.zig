@@ -13,13 +13,13 @@ const optimizer = @import("../optimizer.zig");
 
 const TestResult = union(enum) { value: Value, failure: bc.source.Diagnostic };
 
-fn runTest(code: []const Instruction, constants: []const Value, execution_limits: @import("../Machine.zig").Limits, host: @import("../Machine.zig").Host) !TestResult {
+fn runTest(code: []const Instruction, locations: []const bc.Location, constants: []const Value, execution_limits: @import("../Machine.zig").Limits, host: @import("../Machine.zig").Host) !TestResult {
     const Machine = @import("../Machine.zig");
     var program: bc.Program = .{
         .arena = .init(std.testing.allocator),
         .source_text = "",
         .name = "optimizer-test.huak",
-        .functions = &.{.{ .name = "<script>", .code = code, .parameters = &.{}, .result = .unit, .local_types = &.{} }},
+        .functions = &.{.{ .name = "<script>", .code = code, .locations = .{ .wide = locations }, .parameters = &.{}, .result = .unit, .local_types = &.{} }},
         .constants = constants,
         .parameters = &.{},
         .global_names = &.{"result"},
@@ -37,8 +37,12 @@ fn runTest(code: []const Instruction, constants: []const Value, execution_limits
 }
 
 fn expectSame(before: []const Instruction, after: []const Instruction, constants: []const Value) !void {
-    const original = try runTest(before, constants, .{}, .{});
-    const optimized = try runTest(after, constants, .{}, .{});
+    try compareLocated(before, &.{}, after, &.{}, constants);
+}
+
+fn compareLocated(before: []const Instruction, prior: []const bc.Location, after: []const Instruction, current: []const bc.Location, constants: []const Value) !void {
+    const original = try runTest(before, prior, constants, .{}, .{});
+    const optimized = try runTest(after, current, constants, .{}, .{});
     try std.testing.expectEqual(std.meta.activeTag(original), std.meta.activeTag(optimized));
     switch (original) {
         .value => |value| try std.testing.expectEqualDeep(value, optimized.value),
@@ -70,17 +74,26 @@ test "constant folding keeps exact integers floats booleans and error behavior" 
         var pool: std.ArrayList(Value) = .empty;
         try pool.appendSlice(arena.allocator(), &.{ case.left, case.right });
         const code = [_]Instruction{
-            .{ .op = .constant, .a = 0, .span = .{ .start = 1, .end = 2 } },
-            .{ .op = .constant, .a = 1, .span = .{ .start = 3, .end = 4 } },
-            .{ .op = case.op, .span = .{ .start = 1, .end = 4 } },
+            .{ .op = .constant, .a = 0 },
+            .{ .op = .constant, .a = 1 },
+            .{ .op = case.op },
             .{ .op = .store_global, .a = 0 },
             .{ .op = .halt },
         };
-        const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{});
+        const prior = [_]bc.Location{
+            .{ .span = .{ .start = 1, .end = 2 } },
+            .{ .span = .{ .start = 3, .end = 4 } },
+            .{ .span = .{ .start = 1, .end = 4 } },
+            .{},
+            .{},
+        };
+        var locations = prior;
+        const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{ .locations = &locations });
         try std.testing.expectEqual(@as(usize, if (case.folds) 3 else 5), result.len);
-        try expectSame(&code, result, pool.items);
+        try compareLocated(&code, &prior, result, locations[0..result.len], pool.items);
+        if (case.folds) try std.testing.expectEqualDeep(prior[2], locations[0]);
         if (case.folds and case.op == .subtract) {
-            const bits: u64 = @bitCast((try runTest(result, pool.items, .{}, .{})).value.number);
+            const bits: u64 = @bitCast((try runTest(result, &.{}, pool.items, .{}, .{})).value.number);
             try std.testing.expectEqual(@as(u64, 1) << 63, bits);
         }
     }
@@ -102,13 +115,15 @@ test "quantity folding preserves dimensions errors and constant identities" {
         var pool: std.ArrayList(Value) = .empty;
         try pool.appendSlice(arena.allocator(), &.{ case.left, case.right });
         const code = [_]Instruction{
-            .{ .op = .constant, .a = 0 },                          .{ .op = .constant, .a = 1 },
-            .{ .op = case.op, .span = .{ .start = 3, .end = 7 } }, .{ .op = .store_global },
+            .{ .op = .constant, .a = 0 }, .{ .op = .constant, .a = 1 },
+            .{ .op = case.op },           .{ .op = .store_global },
             .{ .op = .halt },
         };
-        const optimized = try optimizer.optimize(arena.allocator(), &code, &pool, .{});
+        const prior = [_]bc.Location{ .{}, .{}, .{ .span = .{ .start = 3, .end = 7 } }, .{}, .{} };
+        var locations = prior;
+        const optimized = try optimizer.optimize(arena.allocator(), &code, &pool, .{ .locations = &locations });
         try std.testing.expectEqual(@as(usize, if (case.folds) 3 else 5), optimized.len);
-        try expectSame(&code, optimized, pool.items);
+        try compareLocated(&code, &prior, optimized, locations[0..optimized.len], pool.items);
     }
     const magnitude: f64 = 1;
     const distance = keyOf(.{ .quantity = .{ .value = magnitude, .dimension = .distance } }).?;
@@ -151,8 +166,8 @@ test "static branch pruning retains host effects only on reachable paths" {
     try std.testing.expect(result.len < code.len);
     var before: Log = .{};
     var after: Log = .{};
-    const original = try runTest(&code, pool.items, .{}, .{ .ptr = &before, .vtable = &.{ .callBuiltin = Log.call } });
-    const optimized = try runTest(result, pool.items, .{}, .{ .ptr = &after, .vtable = &.{ .callBuiltin = Log.call } });
+    const original = try runTest(&code, &.{}, pool.items, .{}, .{ .ptr = &before, .vtable = &.{ .callBuiltin = Log.call } });
+    const optimized = try runTest(result, &.{}, pool.items, .{}, .{ .ptr = &after, .vtable = &.{ .callBuiltin = Log.call } });
     try std.testing.expectEqual(@as(usize, 1), before.calls);
     try std.testing.expectEqual(before.calls, after.calls);
     try std.testing.expectEqualDeep(original.value, optimized.value);
@@ -166,17 +181,20 @@ test "jump targets form barriers and optimized back edges retain instruction lim
     // The jump enters at the second constant. Folding across that entry would
     // turn a runtime stack error into a successful computation.
     const incoming = [_]Instruction{
-        .{ .op = .jump, .a = 2 },                           .{ .op = .constant },     .{ .op = .constant },
-        .{ .op = .add, .span = .{ .start = 8, .end = 9 } }, .{ .op = .store_global }, .{ .op = .halt },
+        .{ .op = .jump, .a = 2 }, .{ .op = .constant },     .{ .op = .constant },
+        .{ .op = .add },          .{ .op = .store_global }, .{ .op = .halt },
     };
-    try expectSame(&incoming, try optimizer.optimize(arena.allocator(), &incoming, &pool, .{}), pool.items);
+    const prior = [_]bc.Location{ .{}, .{}, .{}, .{ .span = .{ .start = 8, .end = 9 } }, .{}, .{} };
+    var locations = prior;
+    const reachable = try optimizer.optimize(arena.allocator(), &incoming, &pool, .{ .locations = &locations });
+    try compareLocated(&incoming, &prior, reachable, locations[0..reachable.len], pool.items);
     const loop = [_]Instruction{
         .{ .op = .constant }, .{ .op = .pop }, .{ .op = .jump, .a = 0 },
     };
     const optimized = try optimizer.optimize(arena.allocator(), &loop, &pool, .{});
     try std.testing.expectEqual(@as(usize, 1), optimized.len);
     try std.testing.expectEqual(bc.Op.jump, optimized[0].op);
-    const stopped = try runTest(optimized, pool.items, .{ .instructions = 10 }, .{});
+    const stopped = try runTest(optimized, &.{}, pool.items, .{ .instructions = 10 }, .{});
     try std.testing.expect(stopped == .failure);
     try std.testing.expect(std.mem.find(u8, stopped.failure.text(), "instruction limit") != null);
 }

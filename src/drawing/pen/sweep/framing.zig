@@ -26,10 +26,11 @@ pub const FrameReader = struct {
         const index: usize = @intFromFloat(start);
         if (index >= self.next) {
             const source = try self.reader.read(index - self.next);
-            self.cached = try Path.SegmentFrame.init(source.curve, source.is_cubic);
-            if (source.is_cubic and self.path.knots != null) {
-                const raw = self.path.segments.items.len - self.reader.segments.len - 1;
-                try self.cached.useSolved(self.path.knots.?.directionsForward(self.path.segments.items, raw, source.curve, &self.knot_cursor), self.max_delta);
+            const curve = source.curve.toCubic();
+            self.cached = try Path.SegmentFrame.init(curve, source.curve == .cubic);
+            if (source.curve == .cubic and self.path.knots != null) {
+                const raw = self.path.segments.len - self.reader.segments.len - 1;
+                try self.cached.useSolved(self.path.knots.?.directionsForward(self.path.segments.view(), raw, curve, &self.knot_cursor), self.max_delta);
             }
             self.next = index + 1;
         }

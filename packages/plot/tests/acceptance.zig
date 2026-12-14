@@ -12,7 +12,7 @@ pub fn main(init: std.process.Init) !void {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "statistical", "bar_labels", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions" };
+    const examples = [_][]const u8{ "basic", "axes", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);
@@ -34,8 +34,14 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, name, "bar_labels")) {
             for ([_][]const u8{ "42", "1.2×", "+14%", "−5%", "58" }) |label| try contains(text, label);
         }
+        if (std.mem.eql(u8, name, "dumbbell")) {
+            for ([_][]const u8{ "Low", "High", "Threshold" }) |label| {
+                if (std.mem.count(u8, text, label) != 1) return error.WrongDumbbellLegend;
+            }
+        }
     }
     try verifyBarLabels(check);
+    try verifyDumbbell(check);
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
     _ = try check.huak(&.{ "run", "tests/render_contracts.huak", "--output=linear=target/acceptance/probe-linear.pdf", "--output=logarithmic=target/acceptance/probe-logarithmic.pdf", "--output=crossing=target/acceptance/probe-crossing.pdf" }, true);
@@ -71,7 +77,33 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 8 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: 9 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/dumbbell/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+}
+
+fn verifyDumbbell(check: Check) !void {
+    const log = try check.huak(&.{ "run", "tests/dumbbell.huak", "--output=target/acceptance/dumbbell.pdf", "--output=key=target/acceptance/dumbbell-key.svg" }, true);
+    try contains(log, "plot dumbbell checks passed");
+    const key = try check.read("target/acceptance/dumbbell-key.svg");
+    // One nonzero shaft in the data and one in the combined legend sample.
+    if (std.mem.count(u8, key, "stroke-dasharray=\"3 2\"") != 2) return error.WrongDumbbellStroke;
+    _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/dumbbell.pdf", "target/acceptance/dumbbell" }, true);
+    const pixels = try probePixels(try check.read("target/acceptance/dumbbell.ppm"));
+    // Centers are at x = 48.4 and 154.6. Row two swaps the symbols.
+    // The row with a missing value should be completely blank.
+    const red = [3]u8{ 255, 0, 0 };
+    const blue = [3]u8{ 0, 0, 255 };
+    const green = [3]u8{ 0, 255, 0 };
+    const white = [3]u8{ 255, 255, 255 };
+    const black = [3]u8{ 0, 0, 0 };
+    for ([_]usize{ 54, 98, 143 }, [_][5][3]u8{
+        .{ green, blue, black, red, green },
+        .{ white, red, black, blue, white },
+        .{ white, white, white, white, white },
+    }) |y, colors| {
+        for (colors, [_]usize{ 40, 48, 101, 154, 162 }) |color, x| {
+            if (!std.mem.eql(u8, pixels[(y * 200 + x) * 3 ..][0..3], &color)) return error.WrongDumbbellPixels;
+        }
+    }
 }
 
 fn verifyBarLabels(check: Check) !void {

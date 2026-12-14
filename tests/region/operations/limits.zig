@@ -21,7 +21,7 @@ test "empty and zero-area regions remain empty and every contour must close" {
     for ([_]Operation{ .unite, .intersect, .difference, .xor }) |operation| {
         var result = try combine(t.allocator, empty, empty, operation, .{});
         defer result.deinit();
-        try t.expectEqual(@as(usize, 0), result.segments.items.len);
+        try t.expectEqual(@as(usize, 0), result.segments.len);
     }
     var collinear = Path.init(t.allocator);
     defer collinear.deinit();
@@ -31,7 +31,7 @@ test "empty and zero-area regions remain empty and every contour must close" {
     try collinear.close();
     var collapsed = try combine(t.allocator, collinear, empty, .unite, .{});
     defer collapsed.deinit();
-    try t.expectEqual(@as(usize, 0), collapsed.segments.items.len);
+    try t.expectEqual(@as(usize, 0), collapsed.segments.len);
     try collinear.moveTo(.zero);
     try collinear.moveTo(.{ .x = 5, .y = 5 });
     try collinear.close();
@@ -43,7 +43,7 @@ test "empty and zero-area regions remain empty and every contour must close" {
     try point.close();
     var closed_point = try offset(t.allocator, point, 1, .{});
     defer closed_point.deinit();
-    try t.expectEqual(@as(usize, 0), closed_point.segments.items.len);
+    try t.expectEqual(@as(usize, 0), closed_point.segments.len);
 }
 
 test "region vertex budgets count coordinates independently of close markers" {

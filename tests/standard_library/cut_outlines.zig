@@ -64,7 +64,7 @@ test "cut outlines independent picture primitives without cancelling overlaps or
         try t.expectEqual(@as(usize, 4), scene.count(&original_cutter, .path));
         const direct = runtime.path_values.items[machine.getGlobal("direct").?.handle.index];
         const again = runtime.path_values.items[machine.getGlobal("again").?.handle.index];
-        try t.expectEqualDeep(direct.segments.items, again.segments.items);
+        try t.expect(direct.segments.eql(again.segments.view()));
         const placed = runtime.path_values.items[machine.getGlobal("placed_path").?.handle.index];
         const expected = direct.bounds().?;
         const actual = placed.bounds().?;

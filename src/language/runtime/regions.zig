@@ -25,10 +25,10 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         .profile_outline => {
             const position_values = try sequence(arg.left);
             const width_values = try sequence(arg.right);
-            if (position_values.len != width_values.len) return error.InvalidProfile;
-            const positions = try self.gpa.alloc(f64, position_values.len);
+            if (position_values.len() != width_values.len()) return error.InvalidProfile;
+            const positions = try self.gpa.alloc(f64, position_values.len());
             defer self.gpa.free(positions);
-            for (positions, position_values) |*out, value| out.* = try numeric(value);
+            for (positions, 0..) |*out, i| out.* = try numeric(position_values.get(i));
             const widths = try lengths(self.gpa, width_values);
             defer self.gpa.free(widths);
             var options: regions.Options = .{};
@@ -57,7 +57,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                     .region_intersection => .common,
                     .region_difference => .cut,
                     else => return error.UnsupportedModelOperation,
-                }, &.{ arg.first, arg.second });
+                }, .{ .view = &.{ arg.first, arg.second } });
             }
             var options: regions.Options = .{};
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);
@@ -119,10 +119,7 @@ test "region clipping fill rule preserves the hole between nested same-direction
     const max: Value = .{ .vec2 = .{ .x = 11, .y = 11 } };
     const solid = try builtin_calls.invoke(&runtime, a, .clip_region, &.{ nested, min, max });
     const ring = try builtin_calls.invoke(&runtime, a, .clip_region, &.{ nested, min, max, .{ .number = 0.001 }, .{ .string = "evenodd" } });
-    var solid_contours: usize = 0;
-    for ((try runtime.path(solid)).segments.items) |segment| {
-        if (segment == .close) solid_contours += 1;
-    }
+    const solid_contours = (try runtime.path(solid)).segments.count(.close);
     try std.testing.expectEqual(@as(usize, 1), solid_contours);
     var contours: usize = 0;
     var holes: usize = 0;
@@ -130,7 +127,8 @@ test "region clipping fill rule preserves the hole between nested same-direction
     var contour_area: f64 = 0;
     var first = g.Point.zero;
     var previous = g.Point.zero;
-    for ((try runtime.path(ring)).segments.items) |segment| switch (segment) {
+    var iter = (try runtime.path(ring)).segments.iterator();
+    while (iter.next()) |segment| switch (segment) {
         .move => |p| {
             first = p;
             previous = p;
@@ -146,7 +144,7 @@ test "region clipping fill rule preserves the hole between nested same-direction
             contours += 1;
             if (contour_area < 0) holes += 1;
         },
-        .cubic => return error.UnexpectedCurve,
+        .arc, .cubic => return error.UnexpectedCurve,
     };
     try std.testing.expectEqual(@as(usize, 2), contours);
     try std.testing.expectEqual(@as(usize, 1), holes);

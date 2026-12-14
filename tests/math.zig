@@ -41,24 +41,26 @@ test "random streams replay across seeds optimizations and independent execution
             var machine = try l.Machine.init(t.allocator, &program, .{}, .{});
             defer machine.deinit();
             try execute(&machine);
-            const first = machine.getGlobal("first").?.list.items();
-            try t.expectEqualDeep(first, machine.getGlobal("again").?.list.items());
-            const observed = [4]l.types.Value{ machine.getGlobal("initial").?, first[0], first[1], first[2] };
+            const first = machine.getGlobal("first").?.list;
+            const again = machine.getGlobal("again").?.list;
+            try t.expectEqual(first.len(), again.len());
+            for (0..first.len()) |i| try t.expectEqualDeep(first.get(i), again.get(i));
+            const observed = [4]l.types.Value{ machine.getGlobal("initial").?, first.get(0), first.get(1), first.get(2) };
             if (reference) |previous| try t.expectEqualDeep(previous, observed) else reference = observed;
             try t.expectEqual(@as(i64, 7), machine.getGlobal("singleton").?.int);
-            const samples = machine.getGlobal("samples").?.list.items();
-            try t.expectEqual(@as(usize, 1536), samples.len);
+            const samples = machine.getGlobal("samples").?.list;
+            try t.expectEqual(@as(usize, 1536), samples.len());
             var sum: f64 = 0;
             var squares: f64 = 0;
             var distinct = false;
             for (0..512) |i| {
-                const u = samples[i * 3].number;
-                const integer = samples[i * 3 + 1].int;
-                const normal = samples[i * 3 + 2].number;
+                const u = samples.get(i * 3).number;
+                const integer = samples.get(i * 3 + 1).int;
+                const normal = samples.get(i * 3 + 2).number;
                 try t.expect(u >= 0 and u < 1);
                 try t.expect(integer >= -9 and integer <= 9);
                 try t.expect(std.math.isFinite(normal));
-                distinct = distinct or u != samples[0].number;
+                distinct = distinct or u != samples.get(0).number;
                 sum += normal;
                 squares += normal * normal;
             }
@@ -81,8 +83,9 @@ test "logarithms use dimensionless positive inputs through the public namespace"
         defer machine.deinit();
         try execute(&machine);
         const expected = [_]f64{ 0, @log(@as(f64, 2)), 3, -100 };
-        for (expected, machine.getGlobal("values").?.list.items()) |want, actual|
-            try t.expectApproxEqAbs(want, actual.number, 1e-13);
+        const actual = machine.getGlobal("values").?.list;
+        for (expected, 0..actual.len()) |want, i|
+            try t.expectApproxEqAbs(want, actual.get(i).number, 1e-13);
         try t.expect(runtime.engine == null);
     }
     for ([_][]const u8{ "math.log(0)", "math.log(-1)", "math.log10(0)", "math.log10(-2)" }) |source| {
@@ -109,8 +112,9 @@ test "round takes halves away from zero without floor's offset error" {
         try execute(&machine);
         // floor(x+0.5) rounds the largest double below 0.5 up to 1.
         const expected = [_]f64{ 3, -3, 1, 0, 0, 1 };
-        for (expected, machine.getGlobal("values").?.list.items()) |want, actual|
-            try t.expectEqual(want, actual.number);
+        const actual = machine.getGlobal("values").?.list;
+        for (expected, 0..actual.len()) |want, i|
+            try t.expectEqual(want, actual.get(i).number);
     }
 }
 
@@ -130,8 +134,9 @@ test "special functions accept aliases and finite tail values" {
         var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
         defer machine.deinit();
         try execute(&machine);
-        for (expected, machine.getGlobal("values").?.list.items()) |want, actual|
-            try t.expectApproxEqRel(want, actual.number, 3e-14);
+        const actual = machine.getGlobal("values").?.list;
+        for (expected, 0..actual.len()) |want, i|
+            try t.expectApproxEqRel(want, actual.get(i).number, 3e-14);
         try t.expect(runtime.engine == null);
     }
 }

@@ -73,12 +73,12 @@ test "function defaults retain ordinary dot and both mixfix call forms" {
             try std.testing.expectEqual(@as(i64, 34), machine.getGlobal("word").?.int);
             try std.testing.expectEqual(@as(i64, 12), machine.getGlobal("explicit").?.int);
             const events = @import("../types.zig").sequence(machine.getGlobal("events").?).?;
-            try std.testing.expectEqual(@as(usize, 2), events.len);
-            try std.testing.expectEqual(@as(i64, 1), events[0].int);
-            try std.testing.expectEqual(@as(i64, 2), events[1].int);
+            try std.testing.expectEqual(@as(usize, 2), events.len());
+            try std.testing.expectEqual(@as(i64, 1), events.get(0).int);
+            try std.testing.expectEqual(@as(i64, 2), events.get(1).int);
             const configured = @import("../types.zig").sequence(machine.getGlobal("configured").?).?;
-            try std.testing.expectEqual(@as(f64, 1), configured[0].number);
-            try std.testing.expectEqualStrings("默认", configured[2].string);
+            try std.testing.expectEqual(@as(f64, 1), configured.get(0).number);
+            try std.testing.expectEqualStrings("默认", configured.get(2).string);
         }
     }
 }
@@ -110,20 +110,20 @@ test "function default list templates are fresh while explicit lists remain shar
             const sequence = @import("../types.zig").sequence;
             const first = sequence(machine.getGlobal("first").?).?;
             const second = sequence(machine.getGlobal("second").?).?;
-            try std.testing.expectEqual(@as(usize, 3), sequence(first[0]).?.len);
-            try std.testing.expectEqual(@as(usize, 2), sequence(second[0]).?.len);
+            try std.testing.expectEqual(@as(usize, 3), sequence(first.get(0)).?.len());
+            try std.testing.expectEqual(@as(usize, 2), sequence(second.get(0)).?.len());
             const seed = sequence(machine.getGlobal("seed").?).?;
-            try std.testing.expectEqual(@as(usize, 2), seed.len);
-            try std.testing.expectEqual(@as(i64, 2), sequence(seed[0]).?[1].int);
+            try std.testing.expectEqual(@as(usize, 2), seed.len());
+            try std.testing.expectEqual(@as(i64, 2), sequence(seed.get(0)).?.get(1).int);
             const empty = sequence(machine.getGlobal("empty").?).?;
-            try std.testing.expectEqual(@as(i64, 7), empty[0].int);
-            try std.testing.expectEqual(@as(usize, 0), sequence(empty[1]).?.len);
+            try std.testing.expectEqual(@as(i64, 7), empty.get(0).int);
+            try std.testing.expectEqual(@as(usize, 0), sequence(empty.get(1)).?.len());
             const full = sequence(machine.getGlobal("full").?).?;
-            try std.testing.expectEqual(@as(i64, 8), full[0].int);
-            try std.testing.expectEqual(@as(usize, 2), sequence(full[1]).?.len);
+            try std.testing.expectEqual(@as(i64, 8), full.get(0).int);
+            try std.testing.expectEqual(@as(usize, 2), sequence(full.get(1)).?.len());
             const template = sequence(program.functions[1].defaults[0].?).?;
-            try std.testing.expectEqual(@as(usize, 1), template.len);
-            try std.testing.expectEqual(@as(usize, 1), sequence(template[0]).?.len);
+            try std.testing.expectEqual(@as(usize, 1), template.len());
+            try std.testing.expectEqual(@as(usize, 1), sequence(template.get(0)).?.len());
         }
     }
 }
@@ -238,9 +238,9 @@ test "function defaults keep literal constants and explicit units without changi
         defer machine.deinit();
         _ = try machine.execute(&.{});
         const result = @import("../types.zig").sequence(machine.getGlobal("result").?).?;
-        try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result[0].quantity.value);
-        try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result[1].vec2.x);
-        try std.testing.expectEqual(@as(f64, std.math.e), result[1].vec2.y);
+        try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(0).quantity.value);
+        try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(1).vec2.x);
+        try std.testing.expectEqual(@as(f64, std.math.e), result.get(1).vec2.y);
         try std.testing.expectEqual(@as(f64, 10), machine.getGlobal("distance").?.quantity.value);
 
         var cli = try compile(std.testing.allocator, "pi:=1; param angle:float=3.141592653589793", "unchanged-cli-default.huak", .{ .optimize = optimize }, &diagnostic);

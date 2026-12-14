@@ -223,7 +223,7 @@ pub fn geometry(self: *const DisplayList) Geometry {
     return .{ .primary = self.storage.bank(), .sources = self.sources.items };
 }
 
-pub fn range(self: *const DisplayList, reference: PathRef) Error![]const Path.Segment {
+pub fn range(self: *const DisplayList, reference: PathRef) Error!Path.View {
     return self.geometry().range(reference);
 }
 
@@ -241,7 +241,7 @@ const Clip = union(enum) {
 };
 const State = struct { transform: g.Transform = .{}, clip: Clip = .unbounded };
 
-pub fn pathBounds(segments: []const Path.Segment, stroke: ?Pen, transform: g.Transform) Error!?g.BBox {
+pub fn pathBounds(segments: Path.View, stroke: ?Pen, transform: g.Transform) Error!?g.BBox {
     var box = try Path.paintedBounds(segments, transform);
     if (stroke) |pen| if (box) |b| {
         if (pen.motion) |motion| {

@@ -88,7 +88,7 @@ test "aggregate field and index writes evaluate every nested target once before 
         try harness.expectInts(machine.getGlobal("list_order").?, &.{ 1, 2, 4 });
         try harness.expectInts(machine.getGlobal("appended").?, &.{7});
         try harness.expectInts(machine.getGlobal("assigned").?, &.{8});
-        const row = l.types.sequence(machine.getGlobal("rows").?).?[0].dict;
+        const row = l.types.sequence(machine.getGlobal("rows").?).?.get(0).dict;
         try t.expect(row != machine.getGlobal("previous_row").?.dict);
         try t.expect(row.entries.get("node").?.record != machine.getGlobal("indexed").?.record);
         try t.expect(row.entries.get("node").?.record != machine.getGlobal("item").?.record);
@@ -134,9 +134,9 @@ test "aggregate copies share nested values while their outer containers remain i
         try harness.expectInts(copied.fields[0].dict.entries.get("items").?, &.{4});
         const list = l.types.sequence(machine.getGlobal("original_list").?).?;
         const list_copy = l.types.sequence(machine.getGlobal("list_copy").?).?;
-        try t.expectEqual(@as(usize, 1), list.len);
-        try t.expectEqual(@as(usize, 2), list_copy.len);
-        try t.expectEqual(original, list_copy[0].record);
+        try t.expectEqual(@as(usize, 1), list.len());
+        try t.expectEqual(@as(usize, 2), list_copy.len());
+        try t.expectEqual(original, list_copy.get(0).record);
         const dict = machine.getGlobal("original_dict").?.dict;
         const dict_copy = machine.getGlobal("dict_copy").?.dict;
         try t.expect(dict != dict_copy);

@@ -29,14 +29,17 @@ pub fn materialize(self: *Machine, value: Value) Error!Value {
 pub fn materializeValidated(self: *Machine, value: Value) Error!Value {
     if (!isTemplate(value)) return value;
     if (value == .list) {
-        const items = value.list.items();
+        const items = value.list;
+        const may_nest = if (items.storage()) |stored| stored.mayContainTemplate() else true;
         var nested = false;
-        for (items) |item| if (isTemplate(item)) {
-            nested = true;
-            break;
-        };
+        if (may_nest) {
+            for (0..items.len()) |i| if (isTemplate(items.get(i))) {
+                nested = true;
+                break;
+            };
+        }
         if (!nested) switch (value.list) {
-            .view => {
+            .view, .template => {
                 const copy = try lists.allocateList(self, items);
                 copy.list.owned.owner = self.identity;
                 return copy;
@@ -68,12 +71,13 @@ pub fn finishGraph(self: *Machine, seen: *std.AutoHashMapUnmanaged(SequenceKey, 
 pub const SequenceKey = struct {
     address: usize,
     length: usize = 0,
-    kind: enum { list, owned_list, dict, record, function } = .list,
+    kind: enum { list, template_list, owned_list, dict, record, function } = .list,
 
     pub fn of(value: Value) SequenceKey {
         return switch (value) {
             .list => |list| switch (list) {
                 .view => |items| .{ .address = @intFromPtr(items.ptr), .length = items.len },
+                .template => |stored| .{ .address = @intFromPtr(stored), .kind = .template_list },
                 .owned => |storage| .{ .address = @intFromPtr(storage), .kind = .owned_list },
             },
             .dict => |dict| .{ .address = @intFromPtr(dict), .kind = .dict },
@@ -87,7 +91,7 @@ pub const SequenceKey = struct {
 fn isTemplate(value: Value) bool {
     return switch (value) {
         .list => |list| switch (list) {
-            .view => true,
+            .view, .template => true,
             .owned => |storage| storage.owner == null,
         },
         .dict => |dict| dict.owner == null,
@@ -103,22 +107,21 @@ pub fn materializeGraph(self: *Machine, value: Value, seen: *std.AutoHashMapUnma
     if (seen.get(key)) |previous| return previous;
     if (depth > 256) return self.fail("native collection nesting exceeds 256", .{});
     switch (value) {
-        .list => |list| switch (list) {
-            .view => |items| {
-                const result = try lists.allocateList(self, items);
-                if (items.len != 0) try seen.put(self.gpa, key, result) else result.list.owned.owner = self.identity;
-                for (result.list.owned.values.items) |*item| if (isTemplate(item.*)) {
-                    item.* = try materializeGraph(self, item.*, seen, depth + 1);
-                };
+        .list => |list| {
+            const result = if (list == .owned) value else try lists.allocateList(self, list);
+            if (list != .owned and list.len() == 0) {
+                result.list.owned.owner = self.identity;
                 return result;
-            },
-            .owned => |storage| {
-                try seen.put(self.gpa, key, value);
-                for (storage.values.items) |*item| if (isTemplate(item.*)) {
-                    item.* = try materializeGraph(self, item.*, seen, depth + 1);
-                };
-                return value;
-            },
+            }
+            try seen.put(self.gpa, key, result);
+            const storage = &result.list.owned.values;
+            if (storage.mayContainTemplate()) {
+                for (0..storage.len()) |i| {
+                    const item = storage.get(i);
+                    if (isTemplate(item)) try storage.set(self.arena.allocator(), i, try materializeGraph(self, item, seen, depth + 1));
+                }
+            }
+            return result;
         },
         .dict => |dict| {
             const result = try self.arena.allocator().create(types.Dict);
@@ -167,11 +170,11 @@ test "read-only templates materialize independently before script mutation" {
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         _ = try machine.execute(&.{});
-        try std.testing.expectEqual(@as(usize, 2), types.sequence(machine.getGlobal("first").?).?.len);
-        try std.testing.expectEqual(@as(usize, 1), types.sequence(machine.getGlobal("second").?).?.len);
+        try std.testing.expectEqual(@as(usize, 2), types.sequence(machine.getGlobal("first").?).?.len());
+        try std.testing.expectEqual(@as(usize, 1), types.sequence(machine.getGlobal("second").?).?.len());
         try std.testing.expect(machine.getGlobal("first").?.list.owned != machine.getGlobal("second").?.list.owned);
-        try std.testing.expectEqual(@as(usize, 1), constants[0].list.items().len);
-        try std.testing.expectEqual(@as(i64, 1), constants[0].list.items()[0].int);
+        try std.testing.expectEqual(@as(usize, 1), constants[0].list.len());
+        try std.testing.expectEqual(@as(i64, 1), constants[0].list.get(0).int);
     }
 }
 
@@ -190,7 +193,7 @@ test "duplicating a template preserves one evaluated list identity" {
     const first = machine.getGlobal("first").?.list.owned;
     const second = machine.getGlobal("second").?.list.owned;
     try std.testing.expectEqual(first, second);
-    try std.testing.expectEqual(@as(usize, 2), second.values.items.len);
+    try std.testing.expectEqual(@as(usize, 2), second.values.len());
     try std.testing.expectEqual(@as(usize, 1), template.len);
 }
 
@@ -215,16 +218,16 @@ test "appended nested templates retain child aliases within each isolated execut
     defer second.deinit();
     for ([_]*Machine{ &first, &second }) |machine| {
         _ = try machine.execute(&.{});
-        const rows = machine.getGlobal("rows").?.list.owned.values.items;
+        const rows = machine.getGlobal("rows").?.list;
         const row = machine.getGlobal("row").?.list.owned;
-        try std.testing.expect(rows[0] == .list and rows[1] == .list);
-        try std.testing.expectEqual(row, rows[0].list.owned);
-        try std.testing.expectEqual(row, rows[1].list.owned);
-        try std.testing.expectEqual(@as(usize, 2), row.values.items.len);
-        try std.testing.expectEqual(@as(i64, 2), row.values.items[1].int);
+        try std.testing.expect(rows.get(0) == .list and rows.get(1) == .list);
+        try std.testing.expectEqual(row, rows.get(0).list.owned);
+        try std.testing.expectEqual(row, rows.get(1).list.owned);
+        try std.testing.expectEqual(@as(usize, 2), row.values.len());
+        try std.testing.expectEqual(@as(i64, 2), row.values.get(1).int);
     }
     try std.testing.expect(first.getGlobal("row").?.list.owned != second.getGlobal("row").?.list.owned);
-    try std.testing.expectEqual(@as(usize, 2), first.getGlobal("row").?.list.owned.values.items.len);
+    try std.testing.expectEqual(@as(usize, 2), first.getGlobal("row").?.list.owned.values.len());
     try std.testing.expectEqual(@as(usize, 1), child.len);
     try std.testing.expectEqual(@as(i64, 1), child[0].int);
 }
@@ -243,10 +246,10 @@ test "task results materialize templates like the coordinating store" {
     var serial = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer serial.deinit();
     _ = try serial.execute(&.{});
-    try std.testing.expectEqual(@as(usize, 2), result.list.owned.values.items.len);
-    try std.testing.expectEqual(@as(usize, 1), serial.getGlobal("value").?.list.owned.values.items.len);
+    try std.testing.expectEqual(@as(usize, 2), result.list.owned.values.len());
+    try std.testing.expectEqual(@as(usize, 1), serial.getGlobal("value").?.list.owned.values.len());
     try std.testing.expect(result.list.owned != serial.getGlobal("value").?.list.owned);
-    try std.testing.expectEqual(@as(usize, 1), constants[0].list.items().len);
+    try std.testing.expectEqual(@as(usize, 1), constants[0].list.len());
 }
 
 test "ownerless arena lists are claimed in place while read-only views still clone" {
@@ -257,28 +260,28 @@ test "ownerless arena lists are claimed in place while read-only views still clo
     const arena = machine.arena.allocator();
     const fresh_items = try arena.dupe(Value, &.{ .{ .int = 1 }, .{ .number = 2.5 } });
     const fresh = try arena.create(types.List.Owned);
-    fresh.* = .{ .values = .fromOwnedSlice(fresh_items) };
+    fresh.* = .{ .values = .fromOwnedSlice(null, fresh_items) };
     const readonly = [_]Value{.{ .int = 9 }};
     const outer = types.listView(&.{ .{ .list = .{ .owned = fresh } }, types.listView(&readonly) });
     const materialized = try materialize(&machine, outer);
     try std.testing.expectEqual(machine.identity, materialized.list.owned.owner.?);
-    const claimed = materialized.list.items()[0];
-    const cloned = materialized.list.items()[1];
+    const claimed = materialized.list.get(0);
+    const cloned = materialized.list.get(1);
     try std.testing.expectEqual(fresh, claimed.list.owned);
-    try std.testing.expectEqual(fresh_items.ptr, claimed.list.owned.values.items.ptr);
+    try std.testing.expectEqual(fresh_items.ptr, claimed.list.owned.values.column.mixed.items.ptr);
     try std.testing.expectEqual(machine.identity, claimed.list.owned.owner.?);
-    try std.testing.expect(@intFromPtr(cloned.list.owned.values.items.ptr) != @intFromPtr(&readonly));
+    try std.testing.expect(@intFromPtr(cloned.list.owned.values.column.int.items.ptr) != @intFromPtr(&readonly));
     try std.testing.expectEqual(machine.identity, cloned.list.owned.owner.?);
     try lists.appendList(&machine, claimed, .{ .int = 3 });
     try lists.appendList(&machine, cloned, .{ .int = 10 });
-    try std.testing.expectEqual(@as(usize, 3), claimed.list.items().len);
-    try std.testing.expectEqual(@as(usize, 2), cloned.list.items().len);
+    try std.testing.expectEqual(@as(usize, 3), claimed.list.len());
+    try std.testing.expectEqual(@as(usize, 2), cloned.list.len());
     try std.testing.expectEqual(@as(i64, 9), readonly[0].int);
-    const flat_items = try arena.dupe(Value, &.{ .{ .int = 4 }, .{ .int = 5 } });
+    const flat_items = try arena.dupe(i64, &.{ 4, 5 });
     const flat = try arena.create(types.List.Owned);
-    flat.* = .{ .values = .fromOwnedSlice(flat_items) };
+    flat.* = .{ .values = .fromOwnedSlice(.int, flat_items) };
     const claimed_flat = try materializeValidated(&machine, .{ .list = .{ .owned = flat } });
     try std.testing.expectEqual(flat, claimed_flat.list.owned);
-    try std.testing.expectEqual(flat_items.ptr, claimed_flat.list.owned.values.items.ptr);
+    try std.testing.expectEqual(flat_items.ptr, claimed_flat.list.owned.values.column.int.items.ptr);
     try std.testing.expectEqual(machine.identity, claimed_flat.list.owned.owner.?);
 }

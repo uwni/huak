@@ -26,7 +26,7 @@ pub fn adoptionCase(init: std.process.Init, library: *typst.Library) !void {
             var parent = try l.Runtime.init(a, a, library, .{});
             defer parent.deinit();
             _ = try parent.host().typeset(a, .{ .source = "[Borrowed caption]" });
-            var child = try parent.forkTask();
+            var child = try parent.forkTask(.serial);
             var alive = true;
             defer if (alive) child.deinit();
             const host = child.host();

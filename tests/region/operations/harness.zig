@@ -20,9 +20,5 @@ pub fn area(path: Path) f64 {
 }
 
 pub fn contourCount(path: Path) usize {
-    var count: usize = 0;
-    for (path.segments.items) |segment| if (segment == .move) {
-        count += 1;
-    };
-    return count;
+    return path.segments.count(.move);
 }

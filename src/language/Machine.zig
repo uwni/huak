@@ -63,7 +63,31 @@ pub const RuntimeDiagnostic = struct {
     }
 };
 pub const Error = error{ RuntimeFailed, OutOfMemory };
-const Frame = struct { module_init: ?u32 = null, function: u32, ip: usize = 0, local_base: usize, stack_base: usize, call_span: Span, call_module: u32 };
+const Frame = struct { module_init: ?u32 = null, function: u32, ip: usize = 0, local_base: usize, stack_base: usize, call_site: Cursor };
+
+/// Keep the address of the charged instruction, independent of the next
+/// address in the frame (jumps, returns and batching can all change it).
+const Cursor = union(enum) {
+    initial,
+    parameter: *const bytecode.Parameter,
+    instruction: Address,
+    literal: Address,
+
+    const Address = struct { function: u32, ip: usize };
+
+    pub fn location(self: Cursor, program: *const bytecode.Program) bytecode.Location {
+        return switch (self) {
+            .initial => .{ .module = 0 },
+            .parameter => |parameter| .{ .module = parameter.module, .span = parameter.span },
+            .instruction, .literal => |address| blk: {
+                const function = &program.functions[address.function];
+                var result = function.location(address.ip);
+                if (self == .literal) result.span.start = function.code[address.ip].b;
+                break :blk result;
+            },
+        };
+    }
+};
 
 /// One execution owns all mutable state and temporary values. Program is
 /// immutable and may be executed by multiple independently created Machines.
@@ -78,7 +102,7 @@ limits: Limits,
 globals: []Value,
 initialized: []bool,
 module_states: []u8,
-current_module: u32 = 0,
+cursor: Cursor = .initial,
 stack: std.ArrayList(Value) = .empty,
 locals: std.ArrayList(Value) = .empty,
 local_initialized: std.ArrayList(bool) = .empty,
@@ -95,7 +119,6 @@ started: bool = false,
 parameters_prepared: bool = false,
 /// Execution-local, reproducible stream; never shared with isolated tasks.
 random: std.Random.Xoshiro256 = .init(0),
-current_span: Span = .{ .start = 0, .end = 0 },
 
 pub fn init(gpa: std.mem.Allocator, program: *const bytecode.Program, host: Host, limits: Limits) Error!Machine {
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -142,7 +165,7 @@ pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
     if (self.module_states.len != 0) self.module_states[0] = 1;
-    try function_calls.enter(self, self.program.entry, 0, .{ .start = 0, .end = 0 });
+    try function_calls.enter(self, self.program.entry, 0);
     return self.run(null);
 }
 
@@ -164,7 +187,8 @@ pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
     if (task.start >= task.end or task.end >= code.len or code[task.end].op != .store_global)
         return error.RuntimeFailed;
     self.started = true;
-    try function_calls.enter(self, task.function, 0, code[task.start].span);
+    self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
+    try function_calls.enter(self, task.function, 0);
     self.frames.items[0].ip = task.start;
     return self.run(task.end);
 }
@@ -180,12 +204,11 @@ pub fn copyTaskFailure(self: *Machine, child: *const Machine) Error!void {
     @memcpy(trace[0..detail.trace.len], detail.trace);
     for (0..ancestors) |index| {
         const frame = self.frames.items[ancestors - 1 - index];
-        const call_span = self.frames.items[ancestors - index].call_span;
-        const call_module = self.frames.items[ancestors - index].call_module;
+        const call = self.frames.items[ancestors - index].call_site.location(self.program);
         trace[detail.trace.len + index] = .{
             .function = self.program.functions[frame.function].name,
-            .module = if (call_module == std.math.maxInt(u32)) self.program.functions[frame.function].module else call_module,
-            .span = call_span,
+            .module = call.module,
+            .span = call.span,
         };
     }
     copy.trace = trace;
@@ -207,18 +230,16 @@ pub fn invokeFunction(self: *Machine, function: Value, args: []const Value) Erro
     const depth = self.frames.items.len;
     const stack = self.stack.items.len;
     const locals = self.locals.items.len;
-    const span = self.current_span;
-    const module = self.current_module;
+    const cursor = self.cursor;
     defer {
         self.frames.items.len = depth;
         self.stack.items.len = stack;
         self.locals.items.len = locals;
         self.local_initialized.items.len = locals;
-        self.current_span = span;
-        self.current_module = module;
+        self.cursor = cursor;
     }
     for (args) |arg| try self.push(arg);
-    try function_calls.callValue(self, function, args.len, span);
+    try function_calls.callValue(self, function, args.len);
     return if (self.frames.items.len == depth) self.pop() else interpreter.runUntil(self, null, depth);
 }
 
@@ -238,22 +259,21 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
         };
         if (!found) return self.fail("unknown parameter '{s}'", .{override.name});
     }
-    for (self.program.parameters) |parameter| {
-        self.current_span = parameter.span;
-        self.current_module = parameter.module;
+    for (self.program.parameters) |*parameter| {
+        self.cursor = .{ .parameter = parameter };
         if (parameter.global >= self.globals.len or !self.program.readonly_globals[parameter.global]) return self.fail("invalid bytecode parameter metadata", .{});
         var supplied: ?[]const u8 = null;
         for (overrides) |override| if (parameter.module == 0 and std.mem.eql(u8, parameter.name, override.name)) {
             supplied = override.value;
             break;
         };
-        const value = if (supplied) |text| try validation.parseParameter(self, parameter, text) else parameter.default orelse return self.fail("required parameter '{s}' is missing", .{parameter.name});
+        const value = if (supplied) |text| try validation.parseParameter(self, parameter.*, text) else parameter.default orelse return self.fail("required parameter '{s}' is missing", .{parameter.name});
         try validation.checkFiniteExternal(self, value);
         self.globals[parameter.global] = try validation.coerce(self, value, parameter.kind);
         self.initialized[parameter.global] = true;
     }
     self.parameters_prepared = true;
-    self.current_module = 0;
+    self.cursor = .initial;
 }
 
 pub fn tick(self: *Machine) Error!void {
@@ -282,10 +302,11 @@ pub fn arguments(self: *Machine, count: usize) Error![]Value {
 
 pub fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
     if (self.failure != null) return error.RuntimeFailed;
-    self.failure = .{ .diagnostic = .{ .span = self.current_span } };
+    const location = self.cursor.location(self.program);
+    self.failure = .{ .diagnostic = .{ .span = location.span } };
     const failure = &self.failure.?;
     failure.diagnostic.writeMessage(format, args);
-    failures.captureTrace(self, failure) catch return error.OutOfMemory;
+    failures.captureTrace(self, failure, location.module) catch return error.OutOfMemory;
     return error.RuntimeFailed;
 }
 
@@ -293,6 +314,7 @@ test {
     _ = @import("machine/builtin_calls.zig");
     _ = @import("machine/templates.zig");
     _ = @import("machine/operators.zig");
+    _ = @import("machine/equality_test.zig");
     _ = @import("machine/iteration.zig");
     _ = @import("machine/aggregates_test.zig");
     _ = @import("machine/validation_test.zig");

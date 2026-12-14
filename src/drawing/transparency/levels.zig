@@ -109,7 +109,7 @@ fn showing(self: anytype, units: []const Unit) !void {
             if (try compositing.claims(self, unit)) try claimed.append(self.arena, unit);
             break :region rest;
         };
-        if (shown.segments.items.len == 0) {
+        if (shown.segments.len == 0) {
             var nothing = shown;
             nothing.deinit();
             continue;
@@ -221,7 +221,7 @@ fn below(self: anytype, owner: Unit, under: []const Unit, region: *const Path) !
         }
         const covered = try coverage.coverage(self, beneath);
         var visible = try coverage.combine(self, unclaimed, covered.*, .intersect);
-        if (visible.segments.items.len == 0) {
+        if (visible.segments.len == 0) {
             visible.deinit();
             continue;
         }
@@ -239,7 +239,7 @@ fn below(self: anytype, owner: Unit, under: []const Unit, region: *const Path) !
         const rest = try coverage.combine(self, unclaimed, covered.*, .difference);
         unclaimed.deinit();
         unclaimed = rest;
-        if (rest.segments.items.len == 0) {
+        if (rest.segments.len == 0) {
             result.entries.items[result.entries.items.len - 1].covers = true;
             result.covered = true;
             break;
@@ -258,9 +258,7 @@ fn sameFillCurves(self: anytype, first_id: u32, second_id: u32) !bool {
     if (a.draw().style.fill_rule != b.draw().style.fill_rule) return false;
     const curves = try a.picture.range(a.draw().path);
     const others = try b.picture.range(b.draw().path);
-    if (curves.len != others.len) return false;
-    for (curves, others) |x, y| if (!std.meta.eql(x, y)) return false;
-    return true;
+    return curves.eql(others);
 }
 
 /// Whether translucent patch fill `id` lies on the exact same curves and
@@ -299,5 +297,5 @@ fn covers(self: anytype, opaque_unit: Unit, unit: Unit) !bool {
 fn meets(self: anytype, unit: Unit, region: *const Path) !bool {
     var common = try coverage.combine(self, region.*, (try coverage.coverage(self, unit)).*, .intersect);
     defer common.deinit();
-    return common.segments.items.len != 0;
+    return common.segments.len != 0;
 }

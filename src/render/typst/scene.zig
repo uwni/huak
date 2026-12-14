@@ -130,7 +130,7 @@ const Level = struct {
 pub const Builder = struct {
     /// A resolved stroke: a native stroke of the normalized ellipse, or its
     /// footprint filled with the pen's paint.
-    pub const Stroke = struct { path: *const c.TypstPath, style: DisplayList.Style, transform: ?g.Transform };
+    pub const Stroke = struct { path: paint_routes.Shape, style: DisplayList.Style, transform: ?g.Transform };
     arena: std.heap.ArenaAllocator,
     library: *typst.Library,
     picture: *const DisplayList,
@@ -150,6 +150,8 @@ pub const Builder = struct {
     /// The level each page submitted for PDF layers starts at.
     page_base: usize = 0,
     segments: NativeSegments = undefined,
+    path_cache: native_records.PathCache = .{},
+    style_cache: native_records.StyleCache = .{},
     children: std.ArrayList(*c.TypstScene) = .empty,
     levels: std.ArrayList(Level) = .empty,
     pdf: bool = false,
@@ -161,6 +163,7 @@ pub const Builder = struct {
     pdf_workspace: ?*mesh_pdf.Workspace = null,
 
     pub fn deinit(self: *Builder) void {
+        for (self.levels.items) |*level| level.items.deinit(self.arena.child_allocator);
         for (self.children.items) |child| self.library.functions.scene_release(child);
         if (self.image_context) |*engine| engine.deinit();
         self.arena.deinit();
@@ -188,7 +191,7 @@ pub const Builder = struct {
                         self.stroke_index += 1;
                         continue;
                     };
-                    try paint_routes.paint(self, try native_records.path(self, draw.path), draw.style, draw.transform, id);
+                    try paint_routes.paint(self, .{ .stored = draw.path }, .{ .stable = draw.style }, draw.transform, id);
                 },
                 .label => |*label| {
                     if (label.reference >= self.labels.len) return error.InvalidFrameReference;
@@ -202,7 +205,7 @@ pub const Builder = struct {
     }
 
     pub fn append(self: *Builder, item_: c.TypstSceneItem) !void {
-        try self.levels.items[self.levels.items.len - 1].items.append(self.arena.allocator(), item_);
+        try self.levels.items[self.levels.items.len - 1].items.append(self.arena.child_allocator, item_);
     }
 
     pub fn group(self: *Builder, transform: g.Transform, clip: ?DisplayList.PathRef, id: u64, opacity: f64) !void {
@@ -214,7 +217,8 @@ pub const Builder = struct {
 
     pub fn endScope(self: *Builder) !void {
         if (self.levels.items.len <= 1) return error.UnbalancedGroup;
-        const level = self.levels.pop().?;
+        var level = self.levels.pop().?;
+        defer level.items.deinit(self.arena.child_allocator);
         var child_ = try native_records.childScene(self, level.items.items);
         var raw = try native_records.item(self, level.transform, level.clip, level.id, null);
         // SVG blends a group as one layer through its `opacity` property;
@@ -248,10 +252,10 @@ pub const Builder = struct {
 
 test "empty and invalid ranges retain bounds and submission error order" {
     const t = std.testing;
-    const source = [_]Path.Segment{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 3, .y = 4 } } };
+    const source = Path.View.literal(&.{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 3, .y = 4 } } });
     var picture = DisplayList.init(t.allocator);
     defer picture.deinit();
-    try picture.sources.append(picture.storage.allocator, .{ .segments = &source });
+    try picture.sources.append(picture.storage.allocator, .{ .segments = source });
     const bad: DisplayList.PathRef = .{ .first = 2, .count = 1, .source = 1 };
     try picture.commands.append(picture.storage.allocator, .{ .path = .{ .path = .{ .first = 1, .count = 0, .source = 1 }, .style = &.{ .fill = .black }, .transform = .{} } });
     try picture.commands.append(picture.storage.allocator, .{ .path = .{ .path = bad, .style = &.{ .fill = .black }, .transform = .{} } });
@@ -284,5 +288,6 @@ test "empty and invalid ranges retain bounds and submission error order" {
 
 test {
     _ = @import("scene/NativeSegments.zig");
+    _ = @import("scene/native.zig");
     _ = @import("scene/strokes.zig");
 }

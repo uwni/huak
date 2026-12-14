@@ -4,6 +4,7 @@
 test {
     _ = @import("operations/booleans.zig");
     _ = @import("operations/outlines.zig");
+    _ = @import("operations/offset.zig");
     _ = @import("operations/clipping.zig");
     _ = @import("operations/limits.zig");
 }

@@ -1,11 +1,15 @@
 // A figure's panels: their layers, resolved and shared scales, and the mapping
 // from data to page coordinates that every later phase uses.
 import assertions.assert
-import "model.huak".{Figure, Axis, Side, Errorbars, Band, Cells, horizontal, primary, validate_cell}
+import "model.huak".{Figure, Axis, Side, Endpoint, Errorbars, Band, Cells, horizontal, primary, validate_cell}
 import "rulers.huak" as rulers
 import "breaks.huak" as cuts
 import "scales.huak" as scales
 import "statistics.huak" as statistics
+
+export struct LegendEntry(index:int, label:text)
+    endpoint:Endpoint? = none
+end
 
 export struct Panel
     source:Axis

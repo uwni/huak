@@ -20,7 +20,7 @@ pub const Samples = struct {
     max_accepted_error: f64,
 
     pub fn deinit(self: *Samples) void {
-        for (self.keys) |key| self.allocator.free(key.value);
+        for (self.keys) |key| key.value.free(self.allocator);
         self.allocator.free(self.keys);
         self.* = undefined;
     }
@@ -47,16 +47,16 @@ pub fn samplePaths(allocator: std.mem.Allocator, context: anytype, comptime eval
             var result = try evaluate(self.allocator, self.context, time);
             errdefer result.deinit();
             self.evaluations += 1;
-            try Path.validateSegments(result.segments.items, false);
+            try Path.validateSegments(result.segments.view(), false);
             return result;
         }
-        fn append(self: *Self, time: f64, segments: []const Path.Segment) !void {
+        fn append(self: *Self, time: f64, segments: Path.View) !void {
             if (self.keys.items.len >= self.options.maximum_keys) return error.SamplingLimitExceeded;
-            const copy = try self.allocator.dupe(Path.Segment, segments);
-            errdefer self.allocator.free(copy);
+            const copy = try segments.dupe(self.allocator);
+            errdefer copy.free(self.allocator);
             try self.keys.append(self.allocator, .{ .time = time, .value = copy });
         }
-        fn refine(self: *Self, start: f64, left: []const Path.Segment, end: f64, right: []const Path.Segment, depth: u8) anyerror!void {
+        fn refine(self: *Self, start: f64, left: Path.View, end: f64, right: Path.View, depth: u8) anyerror!void {
             if (!animation.sameTopology(left, right)) return error.IncompatiblePaths;
             const quarter = start * 0.75 + end * 0.25;
             const middle = start * 0.5 + end * 0.5;
@@ -67,28 +67,28 @@ pub fn samplePaths(allocator: std.mem.Allocator, context: anytype, comptime eval
             defer m.deinit();
             var r = try self.get(third);
             defer r.deinit();
-            const error_value = @max(try deviation(left, right, q.segments.items, 0.25), @max(try deviation(left, right, m.segments.items, 0.5), try deviation(left, right, r.segments.items, 0.75)));
+            const error_value = @max(try deviation(left, right, q.segments.view(), 0.25), @max(try deviation(left, right, m.segments.view(), 0.5), try deviation(left, right, r.segments.view(), 0.75)));
             if (depth >= self.options.minimum_depth and error_value <= self.options.tolerance) {
                 self.max_error = @max(self.max_error, error_value);
                 try self.append(end, right);
             } else {
                 if (depth == self.options.maximum_depth) return error.SamplingToleranceExceeded;
-                try self.refine(start, left, middle, m.segments.items, depth + 1);
-                try self.refine(middle, m.segments.items, end, right, depth + 1);
+                try self.refine(start, left, middle, m.segments.view(), depth + 1);
+                try self.refine(middle, m.segments.view(), end, right, depth + 1);
             }
         }
     };
     var sampler: Sampler = .{ .allocator = allocator, .context = context, .options = options };
     errdefer {
-        for (sampler.keys.items) |key| allocator.free(key.value);
+        for (sampler.keys.items) |key| key.value.free(allocator);
         sampler.keys.deinit(allocator);
     }
     var first = try sampler.get(0);
     defer first.deinit();
     var last = try sampler.get(1);
     defer last.deinit();
-    try sampler.append(0, first.segments.items);
-    try sampler.refine(0, first.segments.items, 1, last.segments.items, 0);
+    try sampler.append(0, first.segments.view());
+    try sampler.refine(0, first.segments.view(), 1, last.segments.view(), 0);
     return .{ .allocator = allocator, .keys = try sampler.keys.toOwnedSlice(allocator), .evaluations = sampler.evaluations, .max_accepted_error = sampler.max_error };
 }
 
@@ -98,15 +98,42 @@ fn pointError(a: g.Point, b: g.Point, actual: g.Point, fraction: f64) !f64 {
     if (!expected.isFinite() or !std.math.isFinite(result)) return error.NonFinite;
     return result;
 }
-fn deviation(left: []const Path.Segment, right: []const Path.Segment, actual: []const Path.Segment, fraction: f64) !f64 {
+
+fn spanError(keys: []const animation.PathKey, index: usize, fraction: f64) !f64 {
+    const a = Path.Curve.explicitAt(keys[0].value, index).?;
+    const b = Path.Curve.explicitAt(keys[1].value, index).?;
+    const v = Path.Curve.explicitAt(keys[2].value, index).?;
+    if (a == .arc and b == .arc and v == .arc and a.arc.sweep == b.arc.sweep and a.arc.sweep == v.arc.sweep) {
+        const frame = try pointError(a.arc.center, b.arc.center, v.arc.center, fraction) +
+            try pointError(a.arc.u, b.arc.u, v.arc.u, fraction) +
+            try pointError(a.arc.v, b.arc.v, v.arc.v, fraction);
+        return @max(frame, try pointError(a.arc.end, b.arc.end, v.arc.end, fraction));
+    }
+    const n = try animation.morphCount(keys, index);
+    var result: f64 = 0;
+    for (0..n) |i| {
+        const x = a.cubicPiece(i, n);
+        const y = b.cubicPiece(i, n);
+        const z = v.cubicPiece(i, n);
+        inline for (.{ "p1", "p2", "p3" }) |field| {
+            result = @max(result, try pointError(@field(x, field), @field(y, field), @field(z, field), fraction));
+        }
+    }
+    return result;
+}
+
+fn deviation(left: Path.View, right: Path.View, actual: Path.View, fraction: f64) !f64 {
     // refine checks the interval endpoints once, before evaluating its samples.
     if (!animation.sameTopology(left, actual)) return error.IncompatiblePaths;
+    const keys = [_]animation.PathKey{
+        .{ .time = 0, .value = left }, .{ .time = 1, .value = right }, .{ .time = fraction, .value = actual },
+    };
     var result: f64 = 0;
-    for (left, right, actual) |a, b, value| {
-        const current = switch (a) {
-            .move => |point| try pointError(point, b.move, value.move, fraction),
-            .line => |point| try pointError(point, b.line, value.line, fraction),
-            .cubic => |curve| @max(try pointError(curve.c1, b.cubic.c1, value.cubic.c1, fraction), @max(try pointError(curve.c2, b.cubic.c2, value.cubic.c2, fraction), try pointError(curve.end, b.cubic.end, value.cubic.end, fraction))),
+    for (0..left.len) |index| {
+        const current = switch (left.tag(index)) {
+            .move => try pointError(left.get(index).move, right.get(index).move, actual.get(index).move, fraction),
+            .line => try pointError(left.get(index).line, right.get(index).line, actual.get(index).line, fraction),
+            .arc, .cubic => try spanError(&keys, index, fraction),
             .close => 0,
         };
         result = @max(result, current);
@@ -138,7 +165,7 @@ test "nonlinear paths refine by checked geometric error instead of frame rate" {
             const time = left.time * (1 - fraction) + right.time * fraction;
             var actual = try testCurve(std.testing.allocator, true, time);
             defer actual.deinit();
-            try std.testing.expect(try deviation(left.value, right.value, actual.segments.items, fraction) <= 0.021);
+            try std.testing.expect(try deviation(left.value, right.value, actual.segments.view(), fraction) <= 0.021);
         }
     }
 }
@@ -153,4 +180,19 @@ fn allocationCase(allocator: std.mem.Allocator) !void {
 }
 test "adaptive path ownership cleans up on every allocation failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationCase, .{});
+}
+
+fn changingArc(allocator: std.mem.Allocator, varying_sweep: bool, time: f64) !Path {
+    return Path.arcs.arc(allocator, .zero, 20 + time * 10, 0, if (varying_sweep) 0.2 + time else 1.2);
+}
+
+test "adaptive keys distinguish matching frames from a varying sweep" {
+    var radial = try samplePaths(std.testing.allocator, false, changingArc, .{ .minimum_depth = 0 });
+    defer radial.deinit();
+    try std.testing.expectEqual(@as(usize, 2), radial.keys.len);
+    var swept = try samplePaths(std.testing.allocator, true, changingArc, .{ .minimum_depth = 0 });
+    defer swept.deinit();
+    try std.testing.expect(swept.keys.len > 2);
+    try std.testing.expect(swept.max_accepted_error <= 0.05);
+    for (swept.keys) |k| try std.testing.expect(k.value.tag(1) == .arc);
 }

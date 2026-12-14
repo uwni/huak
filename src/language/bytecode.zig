@@ -91,10 +91,6 @@ pub const Instruction = struct {
     op: Op,
     a: u32 = 0,
     b: u32 = 0,
-    /// Source module, including code expanded into a different module's function.
-    /// Hand-built instructions may inherit the containing function's module.
-    module: u32 = std.math.maxInt(u32),
-    span: Span = .{ .start = 0, .end = 0 },
 
     pub const StackEffect = struct { consumed: usize, produced: usize };
 
@@ -146,10 +142,48 @@ pub const Instruction = struct {
         };
     }
 };
+/// A template expansion can put code from a different source module into
+/// a function. An omitted origin in hand-built bytecode inherits its module.
+pub const Location = struct {
+    module: u32 = std.math.maxInt(u32),
+    span: Span = .{ .start = 0, .end = 0 },
+};
+
+/// Indexed by instruction address. A wide source never has its offsets
+/// truncated; only functions using such offsets need a full-width table.
+pub const SourceMap = union(enum) {
+    compact: []const Entry,
+    wide: []const Location,
+
+    pub const Entry = struct { module: u32, start: u32, end: u32 };
+
+    pub fn init(allocator: std.mem.Allocator, locations: []const Location) !SourceMap {
+        for (locations) |value| if (@max(value.span.start, value.span.end) > std.math.maxInt(u32))
+            return .{ .wide = try allocator.dupe(Location, locations) };
+        const entries = try allocator.alloc(Entry, locations.len);
+        for (locations, entries) |value, *entry| {
+            entry.* = .{ .module = value.module, .start = @intCast(value.span.start), .end = @intCast(value.span.end) };
+        }
+        return .{ .compact = entries };
+    }
+
+    fn get(self: SourceMap, ip: usize) Location {
+        switch (self) {
+            .compact => |entries| {
+                if (ip >= entries.len) return .{};
+                const entry = entries[ip];
+                return .{ .module = entry.module, .span = .{ .start = entry.start, .end = entry.end } };
+            },
+            .wide => |entries| return if (ip < entries.len) entries[ip] else .{},
+        }
+    }
+};
+
 pub const Function = struct {
     module: u32 = 0,
     name: []const u8,
     code: []const Instruction,
+    locations: SourceMap = .{ .compact = &.{} },
     parameters: []const Type,
     parameter_names: []const []const u8 = &.{},
     /// Fixed positional parameters at the start of `parameters`; named-only
@@ -165,6 +199,12 @@ pub const Function = struct {
     result: Type,
     local_types: []const Type,
     span: Span = .{ .start = 0, .end = 0 },
+
+    pub fn location(self: *const Function, ip: usize) Location {
+        var value = self.locations.get(ip);
+        if (value.module == std.math.maxInt(u32)) value.module = self.module;
+        return value;
+    }
 
     pub fn fixedCount(self: Function) usize {
         return self.parameters.len -| @intFromBool(self.variadic != null);
@@ -391,4 +431,8 @@ pub fn blockStarts(allocator: std.mem.Allocator, code: []const Instruction) std.
         else => {},
     };
     return starts;
+}
+
+test {
+    _ = @import("bytecode_test.zig");
 }

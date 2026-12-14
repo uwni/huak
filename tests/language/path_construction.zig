@@ -139,7 +139,7 @@ test "path literals lower once preserve point evaluation and reach native vector
         for ([_][2][]const u8{ .{ "literal", "ordinary" }, .{ "mixed", "mixed_ordinary" }, .{ "arithmetic", "arithmetic_ordinary" }, .{ "closed", "closed_ordinary" } }) |names| {
             const actual = runtime.path_values.items[machine.getGlobal(names[0]).?.handle.index];
             const expected = runtime.path_values.items[machine.getGlobal(names[1]).?.handle.index];
-            try t.expectEqualDeep(expected.segments.items, actual.segments.items);
+            try t.expect(expected.segments.eql(actual.segments.view()));
         }
         var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
         defer svg.deinit();
@@ -226,8 +226,10 @@ test "polygon builtins preserve units modules host calls and native vector expor
         for ([_][]const u8{ "region_union", "region_intersection", "region_difference", "region_xor", "offset", "stroke_path", "clip_region", "clip_lines" }) |name| {
             var found = false;
             for (program.functions) |function| {
-                for (function.code) |instruction| {
-                    if (instruction.op == .call_builtin and std.mem.find(u8, program.modules[function.module].source_text[instruction.span.start..instruction.span.end], name) != null) found = true;
+                for (function.code, 0..) |instruction, ip| {
+                    if (instruction.op != .call_builtin) continue;
+                    const origin = function.location(ip);
+                    if (std.mem.find(u8, program.modules[origin.module].source_text[origin.span.start..origin.span.end], name) != null) found = true;
                 }
             }
             try t.expect(found);
@@ -239,16 +241,8 @@ test "polygon builtins preserve units modules host calls and native vector expor
         try execute(&machine);
         const clipped_curve = runtime.path_values.items[machine.getGlobal("clipped_curve").?.handle.index];
         const exact = runtime.path_values.items[machine.getGlobal("exact").?.handle.index];
-        var clipped_has_cubic = false;
-        for (clipped_curve.segments.items) |segment| if (segment == .cubic) {
-            clipped_has_cubic = true;
-        };
-        try t.expect(clipped_has_cubic);
-        var exact_curve = false;
-        for (exact.segments.items) |segment| if (segment == .cubic) {
-            exact_curve = true;
-        };
-        try t.expect(exact_curve);
+        try t.expect(clipped_curve.segments.contains(.cubic));
+        try t.expect(exact.segments.contains(.cubic));
         var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
         defer svg.deinit();
         try t.expect(std.mem.find(u8, svg.bytes(), "<path") != null);
@@ -282,5 +276,43 @@ test "polygon argument and topology errors stay checked with bytecode optimizati
             try t.expect(std.mem.find(u8, machine.failure.?.text(), case.message) != null);
             try t.expect(machine.getGlobal("result") == null);
         }
+    }
+}
+
+test "analytic circles survive the DSL, transforms, ink extraction and offsets" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compileModulesOptimized(&library,
+            \\import assertions.assert
+            \\import math.{abs, PI, norm, cos, sin}
+            \\import geometry.{circle, offset, signed_area, sample_at_fraction, arclength, point_at, intersections, arc, trimmed, reverse}
+            \\import transform.{transformed, rotate, translate}
+            \\import object.{filldraw, region}
+            \\ink := color.rgb(0, 0, 0)
+            \\c := circle((0pt, 0pt), 100pt)
+            \\p := (100pt*cos(18deg), 100pt*sin(18deg))
+            \\assert(len(c) == 4)
+            \\assert(norm(point_at(c, 0.2)-p) < 1e-9pt)
+            \\assert(abs(arclength(c)-200pt*PI) < 1e-9pt)
+            \\assert(norm(sample_at_fraction(c, 0.05)[1]-p) < 1e-9pt)
+            \\assert(abs(signed_area(c)-10000*PI) < 1e-9)
+            \\s := transformed(transformed(c, rotate(27deg)), translate((6pt, 2pt)))
+            \\d := offset(s, 17pt)
+            \\assert(len(d) == 4 and abs(arclength(d)-234pt*PI) < 1e-9pt)
+            \\assert(abs(arclength(trimmed(reverse(s), 1, 3))-100pt*PI) < 1e-9pt)
+            \\assert(len(offset(s, -100pt)) == 0)
+            \\assert(len(intersections(c, path((100pt, -4pt), (100pt, 4pt)))) == 1)
+            \\assert(len(intersections(c, path((100.001pt, -4pt), (100.001pt, 4pt)))) == 0)
+            \\mask := offset(region(filldraw(s, ink, pen(ink, 2pt))), 2pt)
+            \\assert(len(mask) == 4 and abs(arclength(mask)-206pt*PI) < 1e-9pt)
+            \\assert(abs(arclength(arc((0pt, 0pt), 10pt, 0deg, 150deg))-10pt*PI*5/6) < 1e-9pt)
+        , &.{}, optimize);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try execute(&machine);
     }
 }

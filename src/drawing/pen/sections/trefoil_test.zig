@@ -59,16 +59,16 @@ test "source sections preserve actual millimetre trefoil stroke coverage" {
             var winding: i32 = 0;
             var current = g.Point.zero;
             var start = g.Point.zero;
-            for (path.segments.items) |segment| {
-                const end = switch (segment) {
-                    .move => |point| {
-                        current = point;
-                        start = point;
+            for (0..path.segments.len) |i| {
+                const end = switch (path.segments.tag(i)) {
+                    .move => {
+                        current = path.segments.endPoint(i).?;
+                        start = current;
                         continue;
                     },
-                    .line => |point| point,
+                    .line => path.segments.endPoint(i).?,
                     .close => start,
-                    .cubic => unreachable,
+                    .arc, .cubic => unreachable,
                 };
                 const delta = end.sub(current);
                 const relative = p.sub(current);

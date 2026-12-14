@@ -29,8 +29,8 @@ const Budget = struct {
         if (count > max_items - self.items) return error.GeometryWorkLimit;
         self.items += count;
     }
-    fn geometry(self: *Budget, segments: []const Path.Segment) !void {
-        for (segments) |segment| try self.consume(if (segment == .cubic) 3 else 1);
+    fn geometry(self: *Budget, segments: Path.View) !void {
+        try self.consume(segments.len +| (segments.count(.cubic) *| 2));
     }
     fn style(self: *Budget, value: DisplayList.Style) !void {
         if (value.fill) |fill| try self.paint(fill);
@@ -85,9 +85,9 @@ fn Builder(comptime Resolver: type) type {
         fn add(self: *Self, path: *const Path, style: *const DisplayList.Style, transform: g.Transform) !void {
             try DisplayList.validateStyle(style);
             if (!transform.isFinite()) return error.NonFinite;
-            try self.budget.geometry(path.segments.items);
+            try self.budget.geometry(path.segments.view());
             try self.budget.style(style.*);
-            if (path.segments.items.len == 0) return;
+            if (path.segments.len == 0) return;
             try self.result.addPathView(path, style, transform);
         }
         fn visit(self: *Self, source: *const DisplayList, recursion: usize) anyerror!void {
@@ -105,7 +105,7 @@ fn Builder(comptime Resolver: type) type {
                         var clip: ?Path = null;
                         if (group.clip) |reference| {
                             clip = try source.geometry().view(source.storage.allocator, reference);
-                            try self.budget.geometry(clip.?.segments.items);
+                            try self.budget.geometry(clip.?.segments.view());
                         }
                         try self.result.beginLayer(group.transform, if (clip) |*path| path else null, group.opacity);
                     },
@@ -169,7 +169,7 @@ pub fn rawPaths(allocator: Allocator, source: *const DisplayList) ![]Path {
         switch (command) {
             .path => |draw| {
                 const view = try source.geometry().view(allocator, draw.path);
-                try budget.geometry(view.segments.items);
+                try budget.geometry(view.segments.view());
                 const world = draw.transform.then(transform);
                 if (!world.isFinite()) return error.NonFinite;
                 var copied = try view.copyView(allocator);
@@ -209,13 +209,16 @@ fn expectPointBits(expected: g.Point, actual: g.Point) !void {
     try std.testing.expectEqual(@as(u64, @bitCast(expected.x)), @as(u64, @bitCast(actual.x)));
     try std.testing.expectEqual(@as(u64, @bitCast(expected.y)), @as(u64, @bitCast(actual.y)));
 }
-fn expectSegmentBits(expected: []const Path.Segment, actual: []const Path.Segment) !void {
+fn expectSegmentBits(expected: Path.View, actual: Path.View) !void {
     try std.testing.expectEqual(expected.len, actual.len);
-    for (expected, actual) |a, b| {
+    for (0..expected.len) |i| {
+        const a = expected.get(i);
+        const b = actual.get(i);
         try std.testing.expectEqual(std.meta.activeTag(a), std.meta.activeTag(b));
         switch (a) {
             .move => |point| try expectPointBits(point, b.move),
             .line => |point| try expectPointBits(point, b.line),
+            .arc => |arc| try std.testing.expectEqualDeep(arc, b.arc),
             .cubic => |curve| {
                 try expectPointBits(curve.c1, b.cubic.c1);
                 try expectPointBits(curve.c2, b.cubic.c2);
@@ -240,12 +243,12 @@ test "vectorization preserves original cubic bits open contours fill rules pens 
     defer result.deinit();
     try t.expectEqual(@as(usize, 1), result.commands.items.len);
     const command = result.commands.items[0].path;
-    try expectSegmentBits(original.segments.items, try result.range(command.path));
+    try expectSegmentBits(original.segments.view(), try result.range(command.path));
     try t.expectEqualDeep(transform, command.transform);
     try t.expectEqualDeep(style, command.style.*);
     try t.expect(command.style.pen.?.dash.ptr != style.pen.?.dash.ptr);
     try t.expect(command.style.pen.?.nib.?.polygon.ptr != style.pen.?.nib.?.polygon.ptr);
-    try t.expect(result.storage.segments.items[result.storage.segments.items.len - 1] != .close);
+    try t.expect(result.storage.segments.tag(result.storage.segments.len - 1) != .close);
     var raw = try extract(t.allocator, .{ .path = original }, null);
     defer raw.deinit();
     const editable = try rawPaths(t.allocator, &raw);
@@ -253,11 +256,11 @@ test "vectorization preserves original cubic bits open contours fill rules pens 
         for (editable) |*path| path.deinit();
         t.allocator.free(editable);
     }
-    try expectSegmentBits(original.segments.items, editable[0].segments.items);
+    try expectSegmentBits(original.segments.view(), editable[0].segments.view());
     try t.expect(editable[0].open);
     try t.expectEqualDeep(original.current, editable[0].current);
     try editable[0].lineTo(.{ .x = 20, .y = 10 });
-    try t.expectEqual(@as(usize, 2), raw.storage.segments.items.len);
+    try t.expectEqual(@as(usize, 2), raw.storage.segments.len);
     var empty = try extract(t.allocator, .{ .path = Path.init(t.allocator) }, null);
     defer empty.deinit();
     try t.expectEqual(@as(usize, 0), empty.commands.items.len);
@@ -282,7 +285,7 @@ test "vectorization owns nested cubic clips while raw paths apply transforms wit
     var result = try extract(t.allocator, .{ .picture = &source }, null);
     defer result.deinit();
     try t.expectEqualDeep(source.commands.items, result.commands.items);
-    try expectSegmentBits(source.storage.segments.items, result.storage.segments.items);
+    try expectSegmentBits(source.storage.segments.view(), result.storage.segments.view());
     source.storage.segments.clearRetainingCapacity();
     const found = try rawPaths(t.allocator, &result);
     defer {
@@ -292,9 +295,9 @@ test "vectorization owns nested cubic clips while raw paths apply transforms wit
     try t.expectEqual(@as(usize, 1), found.len);
     var expected = try curve.transformed(t.allocator, placement.then(inner).then(outer));
     defer expected.deinit();
-    try expectSegmentBits(expected.segments.items, found[0].segments.items);
+    try expectSegmentBits(expected.segments.view(), found[0].segments.view());
     try t.expect(found[0].open);
-    try t.expectEqual(@as(usize, 2), found[0].segments.items.len);
+    try t.expectEqual(@as(usize, 2), found[0].segments.len);
 }
 
 const TestLabels = struct {

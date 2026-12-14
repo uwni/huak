@@ -32,13 +32,13 @@ fn intersectClip(self: *Runtime, instance: Instance, region: *const Path) !void 
     };
     defer current.deinit();
     // An already empty clip stays empty, but the new region is still checked.
-    if (current.segments.items.len == 0) {
+    if (current.segments.len == 0) {
         try Scene.validateClip(region);
         return;
     }
     var combined = try regions.combine(self.scene_allocator, current, region.*, .intersect, .{ .fill_rule = .nonzero });
     defer combined.deinit();
-    if (combined.segments.items.len == 0) {
+    if (combined.segments.len == 0) {
         try instance.owner.scene.setEmptyClip(instance.index);
     } else {
         try instance.owner.scene.setClip(instance.index, &combined);
@@ -110,10 +110,10 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             }
             const parent = try object_handles.objectValue(self, arg.parent, true);
             const values = try sequence(arg.targets);
-            const targets = try self.gpa.alloc(Scene.Object, values.len);
+            const targets = try self.gpa.alloc(Scene.Object, values.len());
             defer self.gpa.free(targets);
-            for (values, targets) |value, *object| {
-                const target = try object_handles.objectValue(self, value, true);
+            for (targets, 0..) |*object, i| {
+                const target = try object_handles.objectValue(self, values.get(i), true);
                 object.* = target.owner.scene.object(target.index);
             }
             Scene.placement.exclude(&parent.owner.scene, parent.index, targets, painted orelse sweep) catch |err| {

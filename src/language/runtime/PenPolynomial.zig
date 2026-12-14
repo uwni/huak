@@ -50,17 +50,17 @@ pub fn read(node: types.Value, depth: usize, visits: *usize) anyerror!Polynomial
         p.dimension = q.dimension;
         return p;
     }
-    const items = node.list.items();
-    if (items.len == 0 or items[0] != .string) return error.InvalidMotion;
-    const name = items[0].string;
-    if (std.mem.eql(u8, name, "progress") and items.len == 1) {
+    const items = node.list;
+    if (items.len() == 0 or items.get(0) != .string) return error.InvalidMotion;
+    const name = items.get(0).string;
+    if (std.mem.eql(u8, name, "progress") and items.len() == 1) {
         p.degree = 1;
         p.coeff[1] = 1;
         return p;
     }
-    if (items.len != 3 or name.len != 1) return error.InvalidMotion;
-    p = try read(items[1], depth + 1, visits);
-    var q = try read(items[2], depth + 1, visits);
+    if (items.len() != 3 or name.len != 1) return error.InvalidMotion;
+    p = try read(items.get(1), depth + 1, visits);
+    var q = try read(items.get(2), depth + 1, visits);
     switch (name[0]) {
         '+', '-' => {
             if (!p.dimension.eql(q.dimension)) return error.DimensionMismatch;

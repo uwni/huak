@@ -3,10 +3,8 @@ const std = @import("std");
 const bytecode = @import("../bytecode.zig");
 const builtin = @import("../builtin.zig");
 const types = @import("../types.zig");
-const source = @import("../source.zig");
 const Value = types.Value;
 const Type = types.Type;
-const Span = source.Span;
 const Machine = @import("../Machine.zig");
 const validation = @import("validation.zig");
 const builtin_calls = @import("builtin_calls.zig");
@@ -14,23 +12,23 @@ const templates = @import("templates.zig");
 const lists = @import("lists.zig");
 const Error = Machine.Error;
 
-pub fn callValue(self: *Machine, value: Value, count: usize, span: Span) Error!void {
+pub fn callValue(self: *Machine, value: Value, count: usize) Error!void {
     if (value != .function) return self.fail("expected function, received {f}", .{self.program.fmtType(value.valueType())});
-    if (value.function == .bound) return applyFunction(self, value.function, count, &.{}, false, span);
+    if (value.function == .bound) return applyFunction(self, value.function, count, &.{}, false);
     switch (value.function) {
         .bytecode => |index| {
             if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
             const function = self.program.functions[index];
             // `.call` enters in bound slot order; `.call_value` receives call-site
             // positional arguments and must bind when named parameters exist.
-            if (function.hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false, span);
+            if (function.hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false);
             const module = function.module;
             if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
-            try enter(self, index, count, span);
+            try enter(self, index, count);
         },
         .native => |index| {
             const id = std.enums.fromInt(builtin.Id, index) orelse return self.fail("invalid native function reference", .{});
-            if (builtin.signature(id).hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false, span);
+            if (builtin.signature(id).hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false);
             try builtin_calls.callBuiltin(self, index, count);
         },
         .bound => unreachable,
@@ -67,7 +65,7 @@ fn functionParameters(self: *Machine, target: types.Function.Target) Error!Funct
 
 /// Both .with and named function-value calls use this binding path. Bound
 /// arguments are evaluated at .with; only explicit values are retained.
-fn applyFunction(self: *Machine, function: types.Function, count: usize, names: []const ?[]const u8, partial: bool, span: Span) Error!void {
+fn applyFunction(self: *Machine, function: types.Function, count: usize, names: []const ?[]const u8, partial: bool) Error!void {
     if (names.len != 0 and names.len != count) return self.fail("invalid function argument names", .{});
     const target = function.target();
     if (!partial and target == .bytecode) {
@@ -120,7 +118,7 @@ fn applyFunction(self: *Machine, function: types.Function, count: usize, names: 
     self.stack.items.len -= count;
     for (ordered[0..total]) |value| try self.push(value.?);
     switch (target) {
-        .bytecode => |index| try enter(self, index, total, span),
+        .bytecode => |index| try enter(self, index, total),
         .native => |index| try builtin_calls.callBuiltin(self, index, total),
     }
 }
@@ -131,7 +129,7 @@ pub fn importModule(self: *Machine, instruction: bytecode.Instruction) Error!voi
     if (self.module_states[instruction.a] == 1) return self.fail("cyclic module initialization", .{});
     if (self.module_states[instruction.a] == 2) return;
     self.module_states[instruction.a] = 1;
-    try enter(self, self.program.modules[instruction.a].entry, 0, instruction.span);
+    try enter(self, self.program.modules[instruction.a].entry, 0);
     self.frames.items[self.frames.items.len - 1].module_init = instruction.a;
 }
 
@@ -150,12 +148,12 @@ pub fn callFromStack(self: *Machine, instruction: bytecode.Instruction) Error!vo
     @memmove(self.stack.items[first..][0..count], self.stack.items[first + 1 ..]);
     self.stack.items.len -= 1;
     if (instruction.op == .call_value and instruction.a == 0) {
-        try callValue(self, callee, count, instruction.span);
+        try callValue(self, callee, count);
     } else {
         if (callee != .function) return self.fail("expected function", .{});
         if (instruction.a > self.program.argument_names.len) return self.fail("invalid function argument names", .{});
         const names = if (instruction.a == 0) &.{} else self.program.argument_names[instruction.a - 1];
-        try applyFunction(self, callee.function, count, names, instruction.op == .bind_function, instruction.span);
+        try applyFunction(self, callee.function, count, names, instruction.op == .bind_function);
     }
 }
 
@@ -170,7 +168,7 @@ pub fn bindArguments(self: *Machine, index: u32, count: u32) Error!void {
     };
 }
 
-pub fn enter(self: *Machine, function_index: u32, count: usize, call_span: Span) Error!void {
+pub fn enter(self: *Machine, function_index: u32, count: usize) Error!void {
     if (function_index >= self.program.functions.len) return self.fail("invalid bytecode function index", .{});
     if (self.frames.items.len + self.outer_call_depth >= self.limits.call_depth) return self.fail("call depth limit ({d}) exceeded", .{self.limits.call_depth});
     const function = self.program.functions[function_index];
@@ -216,5 +214,5 @@ pub fn enter(self: *Machine, function_index: u32, count: usize, call_span: Span)
         self.local_initialized.items[local_base + fixed] = true;
     }
     self.stack.items.len -= supplied;
-    try self.frames.append(self.gpa, .{ .function = function_index, .local_base = local_base, .stack_base = self.stack.items.len, .call_span = call_span, .call_module = self.current_module });
+    try self.frames.append(self.gpa, .{ .function = function_index, .local_base = local_base, .stack_base = self.stack.items.len, .call_site = self.cursor });
 }

@@ -27,24 +27,24 @@ const shading_accuracy = 1.0 / 256.0;
 pub fn fieldValue(output: std.mem.Allocator, shaded: *const shading.Output, field: shading.Field, margin: f64, lit: bool, scalar: ?f64) !Value {
     switch (field) {
         .none => return .{ .boolean = false },
-        .constant => |shine| return ownedList(output, try output.dupe(Value, &.{ .{ .string = "constant" }, .{ .number = shine.diffuse }, .{ .number = shine.glint } })),
+        .constant => |shine| return types.ownedList(output, null, try output.dupe(Value, &.{ .{ .string = "constant" }, .{ .number = shine.diffuse }, .{ .number = shine.glint } })),
         .profile => |graded| {
             const samples = shaded.samples.items[graded.samples.start..][0..graded.samples.count];
-            const positions = try output.alloc(Value, samples.len);
-            const diffuse = try output.alloc(Value, samples.len);
-            const glint = try output.alloc(Value, samples.len);
+            const positions = try output.alloc(f64, samples.len);
+            const diffuse = try output.alloc(f64, samples.len);
+            const glint = try output.alloc(f64, samples.len);
             for (samples, positions, diffuse, glint) |sample, *position, *d, *gl| {
-                position.* = .{ .number = sample.position };
-                d.* = .{ .number = sample.shine.diffuse };
-                gl.* = .{ .number = sample.shine.glint };
+                position.* = sample.position;
+                d.* = sample.shine.diffuse;
+                gl.* = sample.shine.glint;
             }
-            return ownedList(output, try output.dupe(Value, &.{
+            return types.ownedList(output, null, try output.dupe(Value, &.{
                 .{ .string = "profile" },
                 .{ .vec2 = types.Vec2.fromPoint(graded.start) },
                 .{ .vec2 = types.Vec2.fromPoint(graded.end) },
-                try ownedList(output, positions),
-                try ownedList(output, diffuse),
-                try ownedList(output, glint),
+                try types.ownedList(output, .number, positions),
+                try types.ownedList(output, .number, diffuse),
+                try types.ownedList(output, .number, glint),
             }));
         },
         .fan => |fan| {
@@ -54,20 +54,20 @@ pub fn fieldValue(output: std.mem.Allocator, shaded: *const shading.Output, fiel
                 shows = true;
                 break;
             };
-            const points = try output.alloc(Value, rays.len);
-            const diffuse = try output.alloc(Value, rays.len);
-            const glint: ?[]Value = if (shows) try output.alloc(Value, rays.len) else null;
+            const points = try output.alloc(types.Vec2, rays.len);
+            const diffuse = try output.alloc(f64, rays.len);
+            const glint: ?[]f64 = if (shows) try output.alloc(f64, rays.len) else null;
             for (rays, points, diffuse, 0..) |ray, *at, *d, index| {
-                at.* = .{ .vec2 = types.Vec2.fromPoint(ray.point) };
-                d.* = .{ .number = ray.shine.diffuse };
-                if (glint) |table| table[index] = .{ .number = ray.shine.glint };
+                at.* = types.Vec2.fromPoint(ray.point);
+                d.* = ray.shine.diffuse;
+                if (glint) |table| table[index] = ray.shine.glint;
             }
-            return ownedList(output, try output.dupe(Value, &.{
+            return types.ownedList(output, null, try output.dupe(Value, &.{
                 .{ .string = "fan" },
                 .{ .vec2 = types.Vec2.fromPoint(fan.center) },
-                try ownedList(output, points),
-                try ownedList(output, diffuse),
-                try ownedList(output, glint),
+                try types.ownedList(output, .vec2, points),
+                try types.ownedList(output, .number, diffuse),
+                try types.ownedList(output, .number, glint orelse &.{}),
                 .{ .number = fan.tolerance },
             }));
         },
@@ -82,44 +82,35 @@ pub fn fieldValue(output: std.mem.Allocator, shaded: *const shading.Output, fiel
                     break :outer;
                 };
             }
-            const points = try output.alloc(Value, count);
-            const diffuse: ?[]Value = if (lit) try output.alloc(Value, count) else null;
-            const glint: ?[]Value = if (shows) try output.alloc(Value, count) else null;
-            const values: ?[]Value = if (scalar != null) try output.alloc(Value, count) else null;
+            const points = try output.alloc(types.Vec2, count);
+            const diffuse: ?[]f64 = if (lit) try output.alloc(f64, count) else null;
+            const glint: ?[]f64 = if (shows) try output.alloc(f64, count) else null;
+            const values: ?[]f64 = if (scalar != null) try output.alloc(f64, count) else null;
             for (patches, 0..) |*patch, index| {
                 const base = index * 16;
-                for (patch.points, 0..) |control, k| points[base + k] = .{ .vec2 = types.Vec2.fromPoint(control) };
+                for (patch.points, 0..) |control, k| points[base + k] = types.Vec2.fromPoint(control);
                 if (diffuse) |table| for (patch.diffuse, 0..) |d, k| {
-                    table[base + k] = .{ .number = d };
+                    table[base + k] = d;
                 };
                 if (glint) |table| for (patch.glint, 0..) |gl, k| {
-                    table[base + k] = .{ .number = gl };
+                    table[base + k] = gl;
                 };
                 if (values) |table| for (patch.values, 0..) |v, k| {
-                    table[base + k] = .{ .number = v };
+                    table[base + k] = v;
                 };
             }
-            return ownedList(output, try output.dupe(Value, &.{
+            return types.ownedList(output, null, try output.dupe(Value, &.{
                 .{ .string = "patches" },
-                try ownedList(output, points),
-                try ownedList(output, diffuse),
-                try ownedList(output, glint),
+                try types.ownedList(output, .vec2, points),
+                try types.ownedList(output, .number, diffuse orelse &.{}),
+                try types.ownedList(output, .number, glint orelse &.{}),
                 .{ .number = shading_accuracy },
                 .{ .quantity = units.fromPoints(margin) },
-                try ownedList(output, values),
+                try types.ownedList(output, .number, values orelse &.{}),
                 .{ .number = scalar orelse 0 },
             }));
         },
     }
-}
-
-/// Wraps a freshly allocated `output` slice in an ownerless `List.Owned` so
-/// the VM claims it in place on materialization without copying its buffer.
-fn ownedList(output: std.mem.Allocator, items: ?[]Value) !Value {
-    const list = try output.create(types.List.Owned);
-    list.* = .{};
-    if (items) |slice| list.values = .fromOwnedSlice(slice);
-    return .{ .list = .{ .owned = list } };
 }
 
 /// The script's field: its function called through the VM with a point of

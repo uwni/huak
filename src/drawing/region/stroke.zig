@@ -1,5 +1,5 @@
 //! Stroke construction for the curve-region backend. Fixed-width curves use
-//! the existing MetaPost envelope; varying-width polylines supply positive
+//! the shared pen envelope. Varying-width polylines supply positive
 //! strips and corner/cap patches. The caller normalizes the returned nonzero
 //! tracing once with the region Boolean engine.
 const std = @import("std");
@@ -41,6 +41,21 @@ fn validate(options: Options) !void {
 pub fn strokeTracing(allocator: Allocator, path: Path, width: f64, options: Options) !Path {
     try validate(options);
     if (!std.math.isFinite(width) or width < 0) return error.InvalidWidth;
+    if (path.hasArcs()) {
+        if (path.segmentCount() > options.max_segments or try @import("boolean.zig").vertexCount(path) > options.max_vertices) return error.GeometryWorkLimit;
+        if (width == 0) return Path.init(allocator);
+        if (path.circleInfo() != null) {
+            return envelope.strokeOutline(allocator, .{ .ellipse = .scaling(width, width) }, path, .{
+                .tolerance = options.tolerance * 0.25,
+                .max_segments = options.max_vertices,
+                .max_vertices = options.max_vertices,
+                .max_depth = options.max_depth,
+            }) catch |err| switch (err) {
+                error.StrokeWorkLimit => return error.GeometryWorkLimit,
+                else => return err,
+            };
+        }
+    }
     var contours = try Contours.init(allocator, path, options);
     defer contours.deinit();
     var builder: Builder = .{ .result = .init(allocator), .options = options };
@@ -49,7 +64,9 @@ pub fn strokeTracing(allocator: Allocator, path: Path, width: f64, options: Opti
     const radius = width * 0.5;
     if (radius == 0) return error.PrecisionRange;
     for (contours.items.items) |contour| {
-        if (contour.count == 0) {
+        // A stationary open round stroke uses the same disk as a round
+        // endpoint. Square point strokes use the region's square stamp.
+        if (contour.count == 0 and (contour.closed or options.cap != .round)) {
             if (!contour.closed) try builder.stamp(contour.start, radius, options.cap);
             continue;
         }
@@ -68,8 +85,8 @@ pub fn strokeTracing(allocator: Allocator, path: Path, width: f64, options: Opti
         var tracing = envelope.strokeOutline(allocator, .{ .ellipse = .scaling(width, width) }, centerline, .{
             // Construction receives a quarter of the caller's spatial
             // budget, leaving room for Boolean restriction and final binary64
-            // coordinates. The ellipse mesh reserves a further quarter for
-            // its support polygon inside this construction budget.
+            // coordinates. The pen tracer reserves a further quarter for
+            // cubic parallels and round arcs or the support polygon.
             .tolerance = options.tolerance * 0.25,
             // Contours has already checked the original source segment
             // budget. Envelope spans, joins and construction caps are
@@ -124,11 +141,11 @@ fn maxSlope(positions: []const f64, widths: []const f64) error{InvalidProfile}!f
 pub fn profileTracing(allocator: Allocator, path: Path, positions: []const f64, widths: []const f64, options: Options) !Path {
     if (positions.len > options.max_vertices) return error.GeometryWorkLimit;
     try validate(options);
-    if (path.segments.items.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
+    if (path.segments.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
     const slope = try maxSlope(positions, widths);
-    for (path.segments.items) |segment| if (segment == .close and widths[0] != widths[widths.len - 1]) return error.DiscontinuousClosedProfile;
+    if (widths[0] != widths[widths.len - 1] and path.segments.contains(.close)) return error.DiscontinuousClosedProfile;
     if (slope == 0) {
-        if (path.segments.items.len == 0) return Path.init(allocator);
+        if (path.segments.len == 0) return Path.init(allocator);
         return strokeTracing(allocator, path, widths[0], options);
     }
     const base_budget = options.tolerance * 0.125;
@@ -148,7 +165,8 @@ pub fn profileTracing(allocator: Allocator, path: Path, positions: []const f64, 
     var points: std.ArrayList(Point) = .empty;
     defer points.deinit(allocator);
     var start: ?Point = null;
-    for (flat.segments.items) |segment| switch (segment) {
+    var flat_iter = flat.segments.iterator();
+    while (flat_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (start != null) try profiledContour(&builder, points.items, false, positions, widths);
             points.clearRetainingCapacity();
@@ -170,7 +188,7 @@ pub fn profileTracing(allocator: Allocator, path: Path, positions: []const f64, 
             points.clearRetainingCapacity();
             start = null;
         },
-        .cubic => unreachable,
+        .arc, .cubic => unreachable,
     };
     if (start != null) try profiledContour(&builder, points.items, false, positions, widths);
     return builder.result;
@@ -202,11 +220,7 @@ test "fixed stroke tracing preserves cubics and exact square caps" {
     try curve.cubicTo(.{ .x = 2, .y = 5 }, .{ .x = 8, .y = 5 }, .{ .x = 10, .y = 0 });
     var curved = try strokeTracing(std.testing.allocator, curve, 2, .{});
     defer curved.deinit();
-    var cubics: usize = 0;
-    for (curved.segments.items) |segment| if (segment == .cubic) {
-        cubics += 1;
-    };
-    try std.testing.expect(cubics > 0);
+    try std.testing.expect(curved.segments.contains(.cubic));
 }
 
 fn allocationExercise(allocator: Allocator) !void {
@@ -260,7 +274,7 @@ test "stationary open caps and closed points remain distinct" {
     try point.close();
     var closed = try strokeTracing(std.testing.allocator, point, 4, .{ .cap = .round });
     defer closed.deinit();
-    try std.testing.expectEqual(@as(usize, 0), closed.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), closed.segments.len);
 }
 
 test {

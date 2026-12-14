@@ -85,19 +85,73 @@ fn isContainer(value: Value) bool {
     };
 }
 
-fn checkChildren(self: *Machine, pending: *std.ArrayList(Value), items: []const Value, external: bool) Error!void {
-    for (items) |child| {
+fn listNeedsVisit(list: types.List) bool {
+    if (list.len() == 0) return false;
+    if (list.storage()) |stored| {
+        return switch (stored.column) {
+            .unit, .none, .int, .boolean, .string, .object => false,
+            else => true,
+        };
+    }
+    return true;
+}
+
+fn checkChildren(self: *Machine, pending: *std.ArrayList(Value), items: types.List, external: bool) Error!void {
+    if (items.storage()) |stored| return checkStorageChildren(self, pending, stored, external);
+    for (items.view) |child| {
         if (isContainer(child)) {
-            if (child == .list and child.list.items().len == 0) continue;
+            if (child == .list and !listNeedsVisit(child.list)) continue;
             if (external or !ownsValidated(self, child)) try pending.append(self.gpa, child);
         } else try checkFiniteLeaf(self, child);
+    }
+}
+
+fn checkStorageChildren(self: *Machine, pending: *std.ArrayList(Value), stored: *const types.List.Storage, external: bool) Error!void {
+    switch (stored.column) {
+        .unit, .none, .int, .boolean, .string, .object => {},
+        .omitted => |items| if (items.items.len != 0) return checkFiniteLeaf(self, .omitted),
+        .number => |items| for (items.items) |numeric_value| if (!std.math.isFinite(numeric_value)) {
+            return self.fail("arithmetic produced a non-finite value", .{});
+        },
+        .quantity => |items| for (items.items) |quantity| if (!std.math.isFinite(quantity.value)) {
+            return self.fail("arithmetic produced a non-finite quantity", .{});
+        },
+        inline .vec2, .vec3 => |items| for (items.items) |pair| if (!pair.isFinite()) {
+            return self.fail("arithmetic produced a non-finite vector", .{});
+        },
+        .list => |items| for (items.items) |child| {
+            if (!listNeedsVisit(child)) continue;
+            const value: Value = .{ .list = child };
+            if (external or !ownsValidated(self, value)) try pending.append(self.gpa, value);
+        },
+        .dict => |items| for (items.items) |dict| {
+            const value: Value = .{ .dict = dict };
+            if (external or !ownsValidated(self, value)) try pending.append(self.gpa, value);
+        },
+        .record => |items| for (items.items) |record_value| {
+            const value: Value = .{ .record = record_value };
+            if (external or !ownsValidated(self, value)) try pending.append(self.gpa, value);
+        },
+        .handle => |items| for (items.items) |handle| if (!isValidHandleKind(handle.kind)) {
+            return self.fail("host returned an invalid native handle type", .{});
+        },
+        .function => |items| for (items.items) |function| if (function == .bound) {
+            const value: Value = .{ .function = function };
+            if (external or !ownsValidated(self, value)) try pending.append(self.gpa, value);
+        },
+        .mixed => |items| for (items.items) |child| {
+            if (isContainer(child)) {
+                if (child == .list and !listNeedsVisit(child.list)) continue;
+                if (external or !ownsValidated(self, child)) try pending.append(self.gpa, child);
+            } else try checkFiniteLeaf(self, child);
+        },
     }
 }
 
 fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
     if (!isContainer(value)) return checkFiniteLeaf(self, value);
     if (!external and ownsValidated(self, value)) return;
-    if (value == .list and value.list.items().len == 0) return;
+    if (value == .list and !listNeedsVisit(value.list)) return;
     var pending: std.ArrayList(Value) = .empty;
     defer pending.deinit(self.gpa);
     var seen: std.AutoHashMapUnmanaged(SequenceKey, void) = .empty;
@@ -108,26 +162,33 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
         const visited = try seen.getOrPut(self.gpa, key);
         if (visited.found_existing) continue;
         switch (item) {
-            .list => |list| try checkChildren(self, &pending, list.items(), external),
+            .list => |list| try checkChildren(self, &pending, list, external),
             .dict => |dict| {
                 for (dict.entries.keys()) |name| if (!std.unicode.utf8ValidateSlice(name)) return self.fail("dictionary key must be valid UTF-8", .{});
-                try checkChildren(self, &pending, dict.entries.values(), external);
+                try checkChildren(self, &pending, .{ .view = dict.entries.values() }, external);
             },
             .record => |record_value| {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
                 for (descriptor.fields, record_value.fields) |field, field_value| {
                     if (!Type.accepts(field.kind, field_value.valueType())) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(field_value.valueType()) });
                 }
-                try checkChildren(self, &pending, record_value.fields, external);
+                try checkChildren(self, &pending, .{ .view = record_value.fields }, external);
             },
             .function => |function| {
                 const bound = function.bound;
                 if (bound.names.len != bound.arguments.len) return self.fail("invalid bound function argument names", .{});
-                try checkChildren(self, &pending, bound.arguments, external);
+                try checkChildren(self, &pending, .{ .view = bound.arguments }, external);
             },
             else => unreachable,
         }
     }
+}
+
+pub fn isValidHandleKind(kind: types.Builtin) bool {
+    return switch (kind) {
+        .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .text, .measure, .typst_module, .anchor, .font_metrics, .clip => true,
+        else => false,
+    };
 }
 
 pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
@@ -142,9 +203,8 @@ pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
         inline .vec2, .vec3 => |pair| if (!pair.isFinite()) {
             return self.fail("arithmetic produced a non-finite vector", .{});
         },
-        .handle => |handle| switch (handle.kind) {
-            .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .text, .measure, .typst_module, .anchor, .font_metrics, .clip => {},
-            else => return self.fail("host returned an invalid native handle type", .{}),
+        .handle => |handle| if (!isValidHandleKind(handle.kind)) {
+            return self.fail("host returned an invalid native handle type", .{});
         },
         else => {},
     }

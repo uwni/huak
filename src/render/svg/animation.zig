@@ -84,7 +84,7 @@ fn channelUsesSmil(tracks: []const *const a.Track) bool {
         if (track.property == .motion) {
             const motion = track.property.motion;
             if (first_motion) |first| {
-                if (motion.rotate != first.rotate or !values.sameSegments(motion.path, first.path)) return true;
+                if (motion.rotate != first.rotate or !motion.path.eql(first.path)) return true;
             } else {
                 first_motion = motion;
             }
@@ -310,11 +310,11 @@ fn encode(allocator: std.mem.Allocator, static_svg: []const u8, animation: *cons
 const t = std.testing;
 
 fn allocationFailures(allocator: std.mem.Allocator) !void {
-    const route = [_]Path.Segment{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } };
+    const route = Path.View.literal(&.{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } });
     const animation: a.Animation = .{ .stage_count = 2, .tracks = &.{
         .{ .target = 7, .timing = .{ .duration_seconds = 1, .repeat = true }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 20, .y = 30 } } } } },
         .{ .target = 7, .timing = .{ .stage = 1, .duration_seconds = 0.8 }, .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 1 } } } } },
-        .{ .target = 9, .timing = .{ .duration_seconds = 1 }, .property = .{ .motion = .{ .path = &route } } },
+        .{ .target = 9, .timing = .{ .duration_seconds = 1 }, .property = .{ .motion = .{ .path = route } } },
     } };
     const result = try encodeSmil(allocator, fixture, &animation);
     defer allocator.free(result);

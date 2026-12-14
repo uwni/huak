@@ -24,7 +24,7 @@ pub const Options = struct {
 /// its context; the result owns all geometry. No callback is retained.
 pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options) !Path {
     try options.validate();
-    if (source.segments.items.len > options.max_segments) return error.GeometryWorkLimit;
+    if (source.segments.len > options.max_segments) return error.GeometryWorkLimit;
     const Builder = struct {
         result: Path,
         operator: @TypeOf(operator),
@@ -38,27 +38,29 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
             return out;
         }
 
-        fn cubic(self: *@This(), source_curve: g.Cubic, depth: usize) anyerror!void {
+        fn cubic(self: *@This(), source_curve: anytype, depth: usize) anyerror!void {
+            const is_arc = @TypeOf(source_curve) == Path.Arc;
             self.visits += 1;
             if (self.visits > self.options.max_segments *| 2) return error.GeometryWorkLimit;
-            const p0 = try self.point(source_curve.p0);
-            const p3 = try self.point(source_curve.p3);
+            const p0 = try self.point(if (is_arc) source_curve.start else source_curve.p0);
+            const p3 = try self.point(if (is_arc) source_curve.end else source_curve.p3);
             const a = (try self.point(source_curve.at(1.0 / 3.0))).sub(p0);
             const b = (try self.point(source_curve.at(2.0 / 3.0))).sub(p0);
             const c = p3.sub(p0);
             // Cubic interpolation at four equally spaced parameters, using
             // relative coordinates to avoid cancellation at large origins.
             const curve = g.Cubic{ .p0 = p0, .p1 = p0.add(a.scale(3).sub(b.scale(1.5)).add(c.scale(1.0 / 3.0))), .p2 = p0.add(b.scale(3).sub(a.scale(1.5)).sub(c.scale(5.0 / 6.0))), .p3 = p3 };
-            var accept = @max(source_curve.p0.distance(source_curve.p1), @max(source_curve.p1.distance(source_curve.p2), source_curve.p2.distance(source_curve.p3))) <= self.options.max_step;
+            const controls = if (is_arc) source_curve.cubic() else source_curve;
+            var accept = @max(controls.p0.distance(controls.p1), @max(controls.p1.distance(controls.p2), controls.p2.distance(controls.p3))) <= self.options.max_step;
             for ([_]f64{ 0.25, 0.5, 0.75 }) |t| {
                 if ((try self.point(source_curve.at(t))).distance(curve.at(t)) > self.options.tolerance) accept = false;
             }
             if (accept) {
-                if (self.result.segments.items.len >= self.options.max_segments) return error.GeometryWorkLimit;
+                if (self.result.segments.len >= self.options.max_segments) return error.GeometryWorkLimit;
                 try self.result.cubicTo(curve.p1, curve.p2, curve.p3);
             } else {
                 if (depth >= self.options.max_depth) return error.GeometryWorkLimit;
-                const halves = source_curve.split(0.5);
+                const halves = if (is_arc) .{ .left = source_curve.subsegment(0, 0.5), .right = source_curve.subsegment(0.5, 1) } else source_curve.split(0.5);
                 try self.cubic(halves.left, depth + 1);
                 try self.cubic(halves.right, depth + 1);
             }
@@ -68,7 +70,8 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
     errdefer builder.result.deinit();
     var current: ?g.Point = null;
     var start: ?g.Point = null;
-    for (source.segments.items) |segment| switch (segment) {
+    var source_iter = source.segments.iterator();
+    while (source_iter.next()) |segment| switch (segment) {
         .move => |p| {
             current = p;
             start = p;
@@ -84,12 +87,16 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
                 current = null;
             }
         },
+        .arc => |arc| {
+            try builder.cubic(arc, 0);
+            current = arc.end;
+        },
         .cubic => |c| {
-            try builder.cubic(.{ .p0 = current orelse return error.InvalidPath, .p1 = c.c1, .p2 = c.c2, .p3 = c.end }, 0);
+            try builder.cubic(g.Cubic{ .p0 = current orelse return error.InvalidPath, .p1 = c.c1, .p2 = c.c2, .p3 = c.end }, 0);
             current = c.end;
         },
     };
-    if (builder.result.segments.items.len > options.max_segments) return error.GeometryWorkLimit;
+    if (builder.result.segments.len > options.max_segments) return error.GeometryWorkLimit;
     return builder.result;
 }
 
@@ -139,10 +146,9 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
             var clip: ?Path = null;
             defer if (clip) |*value| value.deinit();
             if (group.clip) |reference| if (try Coordinates.init(operator, transforms[depth])) |coordinates| {
-                var local = Path.init(allocator);
-                local.segments.items = @constCast(try source.range(reference));
+                const local = Path.borrowed(allocator, try source.range(reference));
                 var remaining = options;
-                remaining.max_segments -= result.storage.segments.items.len;
+                remaining.max_segments -= result.storage.segments.len;
                 clip = try mapped(allocator, local, coordinates, coordinates.localOptions(remaining));
             };
             try result.beginScope(group.transform, clip);
@@ -154,13 +160,12 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
         },
         .label => return error.LabelResolverRequired,
         .path => |draw| {
-            var local = Path.init(allocator);
-            local.segments.items = @constCast(try source.range(draw.path));
+            const local = Path.borrowed(allocator, try source.range(draw.path));
             // A singular placement has zero-area ink. Otherwise conjugate
             // the point map by its placement and retain the original style.
             const coordinates = try Coordinates.init(operator, draw.transform.then(transforms[depth])) orelse continue;
             var remaining = options;
-            remaining.max_segments -= result.storage.segments.items.len;
+            remaining.max_segments -= result.storage.segments.len;
             var bent = try mapped(allocator, local, coordinates, coordinates.localOptions(remaining));
             defer bent.deinit();
             try result.addPath(bent, draw.style.*, draw.transform);
@@ -184,7 +189,7 @@ test "point operators bend straight segments and implicit closing edges" {
     try source.close();
     var result = try mapped(std.testing.allocator, source, Warp{}, .{});
     defer result.deinit();
-    try std.testing.expect(result.segments.items[result.segments.items.len - 1] == .close);
+    try std.testing.expect(result.segments.tag(result.segments.len - 1) == .close);
     for (0..result.segmentCount()) |i| {
         const section = try result.curveAt(@floatFromInt(i));
         for ([_]f64{ 0.13, 0.37, 0.61, 0.91 }) |t| {
@@ -208,12 +213,12 @@ test "point operators bend straight segments and implicit closing edges" {
     // placement compose to the mapped world position; dash and width persist.
     try std.testing.expectEqual(@as(usize, 3), painted.commands.items.len);
     const clip = painted.commands.items[0].push.clip.?;
-    try std.testing.expectEqual(g.Point{ .x = 2, .y = 3.5 }, painted.commands.items[0].push.transform.apply((try painted.range(clip))[0].move));
+    try std.testing.expectEqual(g.Point{ .x = 2, .y = 3.5 }, painted.commands.items[0].push.transform.apply((try painted.range(clip)).get(0).move));
     try std.testing.expectEqualDeep(drawing.commands.items[1].path.style, painted.commands.items[1].path.style);
     const transformed = painted.commands.items[1].path;
     try std.testing.expectEqual(placement, transformed.transform);
     const world = placement.then(painted.commands.items[0].push.transform);
-    const first = world.apply((try painted.range(transformed.path))[0].move);
+    const first = world.apply((try painted.range(transformed.path)).get(0).move);
     const expected = try (Warp{}).point(world.apply(.zero));
     try std.testing.expectApproxEqAbs(expected.x, first.x, 1e-12);
     try std.testing.expectApproxEqAbs(expected.y, first.y, 1e-12);

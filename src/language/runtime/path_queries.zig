@@ -32,7 +32,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .point_at, .tangent_at => {
             const curve = try (try self.path(arg.curve)).curveAt(try numeric(arg.time));
-            return .{ .vec2 = types.Vec2.fromPoint(if (id == .point_at) curve.curve.at(curve.t) else curve.curve.derivative(curve.t)) };
+            return .{ .vec2 = types.Vec2.fromPoint(if (id == .point_at) curve.at(curve.t) else curve.derivative(curve.t)) };
         },
         .signed_area => return .{ .number = (try self.path(arg.curve)).signedArea() },
         .arclength, .sample_path, .sample_at_length, .sample_at_fraction, .samples_at_length => {
@@ -53,9 +53,9 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
                 .sample_at_fraction => return sampleValue(a, try measure.sampleNormalized(try numeric(arg.fraction))),
                 .samples_at_length => {
                     const distances = try sequence(arg.distances);
-                    if (distances.len > options.max_segments) return error.GeometryWorkLimit;
-                    const rows = try a.alloc(Value, distances.len);
-                    for (rows, distances) |*row, distance| row.* = try sampleValue(a, try sampleAtLength(measure, distance));
+                    if (distances.len() > options.max_segments) return error.GeometryWorkLimit;
+                    const rows = try a.alloc(Value, distances.len());
+                    for (rows, 0..) |*row, i| row.* = try sampleValue(a, try sampleAtLength(measure, distances.get(i)));
                     return types.listView(rows);
                 },
                 .sample_path => {
@@ -90,10 +90,10 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .path_crossings => {
             const values = try sequence(arg.curves);
-            if (values.len > 65536) return error.GeometryWorkLimit;
-            const curves = try self.gpa.alloc(Path, values.len);
+            if (values.len() > 65536) return error.GeometryWorkLimit;
+            const curves = try self.gpa.alloc(Path, values.len());
             defer self.gpa.free(curves);
-            for (curves, values) |*curve, value| curve.* = try self.path(value);
+            for (curves, 0..) |*curve, i| curve.* = try self.path(values.get(i));
             const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else 1e-8;
             const crossings = try path_crossings.find(self.gpa, curves, .{ .tolerance = tolerance });
             defer self.gpa.free(crossings);
@@ -156,11 +156,11 @@ test "path queries keep source geometry and release native scratch and caller re
                 .{ .vec2 = .{ .x = 2, .y = 0 } },
             });
             const original = try runtime.path(curve);
-            const controls = original.segments.items[1].cubic;
+            const controls = original.segments.get(1).cubic;
             const closed = try builtin_calls.invoke(&runtime, out, .closed, &.{curve});
             const closed_path = try runtime.path(closed);
-            try std.testing.expect(!closed_path.open and closed_path.segments.items.len == 3);
-            try std.testing.expect(closed_path.segments.items.ptr != original.segments.items.ptr);
+            try std.testing.expect(!closed_path.open and closed_path.segments.len == 3);
+            try std.testing.expect(!closed_path.segments.overlaps(original.segments.view()));
             const arch_area = try builtin_calls.invoke(&runtime, out, .signed_area, &.{closed});
             try std.testing.expectApproxEqAbs(@as(f64, -2.4), arch_area.number, 1e-12);
             const rev_closed = try builtin_calls.invoke(&runtime, out, .reverse, &.{closed});
@@ -170,53 +170,53 @@ test "path queries keep source geometry and release native scratch and caller re
                 .{ .vec2 = .{ .x = 1, .y = 2 } },
             });
             const times = try sequence(try builtin_calls.invoke(&runtime, out, .intersection_times, &.{ curve, crossing }));
-            try std.testing.expectEqual(@as(usize, 1), times.len);
-            try std.testing.expect(times[0].vec2.dimension.eql(.scalar));
-            try std.testing.expectApproxEqAbs(@as(f64, 0.5), times[0].vec2.x, 1e-9);
-            try std.testing.expectApproxEqAbs(@as(f64, 5.0 / 6.0), times[0].vec2.y, 1e-9);
+            try std.testing.expectEqual(@as(usize, 1), times.len());
+            try std.testing.expect(times.get(0).vec2.dimension.eql(.scalar));
+            try std.testing.expectApproxEqAbs(@as(f64, 0.5), times.get(0).vec2.x, 1e-9);
+            try std.testing.expectApproxEqAbs(@as(f64, 5.0 / 6.0), times.get(0).vec2.y, 1e-9);
 
             const events = try sequence(try builtin_calls.invoke(&runtime, out, .path_crossings, &.{types.listView(&.{ curve, crossing })}));
-            try std.testing.expectEqual(@as(usize, 1), events.len);
-            const event = try sequence(events[0]);
-            try std.testing.expectEqual(@as(usize, 7), event.len);
-            try std.testing.expectEqual(@as(i64, 0), event[1].int);
-            try std.testing.expectEqual(@as(i64, 0), event[2].int);
-            try std.testing.expectEqual(@as(i64, 1), event[4].int);
-            try std.testing.expectEqual(@as(i64, 0), event[5].int);
-            try std.testing.expectApproxEqAbs(@as(f64, 0.5), event[3].number, 1e-9);
-            try std.testing.expectApproxEqAbs(@as(f64, 5.0 / 6.0), event[6].number, 1e-9);
+            try std.testing.expectEqual(@as(usize, 1), events.len());
+            const event = try sequence(events.get(0));
+            try std.testing.expectEqual(@as(usize, 7), event.len());
+            try std.testing.expectEqual(@as(i64, 0), event.get(1).int);
+            try std.testing.expectEqual(@as(i64, 0), event.get(2).int);
+            try std.testing.expectEqual(@as(i64, 1), event.get(4).int);
+            try std.testing.expectEqual(@as(i64, 0), event.get(5).int);
+            try std.testing.expectApproxEqAbs(@as(f64, 0.5), event.get(3).number, 1e-9);
+            try std.testing.expectApproxEqAbs(@as(f64, 5.0 / 6.0), event.get(6).number, 1e-9);
 
             const nib = try builtin_calls.invoke(&runtime, out, .pensquare, &.{});
             const ranges = types.listView(&.{types.listView(&.{ .{ .int = 0 }, .{ .number = 0 }, .{ .number = 0.5 } })});
             const sections = try sequence(try builtin_calls.invoke(&runtime, out, .stroke_sections, &.{ crossing, nib, ranges }));
-            try std.testing.expectEqual(@as(usize, 1), sections.len);
-            try std.testing.expect((try runtime.path(sections[0])).segmentCount() != 0);
+            try std.testing.expectEqual(@as(usize, 1), sections.len());
+            try std.testing.expect((try runtime.path(sections.get(0))).segmentCount() != 0);
 
             const by_length = try builtin_calls.invoke(&runtime, out, .sample_at_length, &.{ curve, .{ .number = 2 } });
             const by_fraction = try builtin_calls.invoke(&runtime, out, .sample_at_fraction, &.{ curve, .{ .number = 0.5 } });
             const batch = try sequence(try builtin_calls.invoke(&runtime, out, .samples_at_length, &.{ curve, types.listView(&.{ .{ .number = 0 }, .{ .number = 2 } }) }));
-            try std.testing.expectEqual(@as(usize, 2), batch.len);
-            for ([_]Value{ by_length, by_fraction, batch[1] }) |value| {
+            try std.testing.expectEqual(@as(usize, 2), batch.len());
+            for ([_]Value{ by_length, by_fraction, batch.get(1) }) |value| {
                 const row = try sequence(value);
-                try std.testing.expectEqual(@as(usize, 5), row.len);
-                try std.testing.expectApproxEqAbs(@as(f64, 0.5), row[0].number, 1e-3);
-                const position = try row[1].vec2.nativePoint();
+                try std.testing.expectEqual(@as(usize, 5), row.len());
+                try std.testing.expectApproxEqAbs(@as(f64, 0.5), row.get(0).number, 1e-3);
+                const position = try row.get(1).vec2.nativePoint();
                 try std.testing.expectApproxEqAbs(@as(f64, 1), position.x, 1e-3);
                 try std.testing.expectApproxEqAbs(@as(f64, 1.5), position.y, 1e-3);
-                try std.testing.expect(row[2].vec2.dimension.eql(.scalar));
-                try std.testing.expectApproxEqAbs(@as(f64, 1), row[2].vec2.x, 1e-3);
-                try std.testing.expectApproxEqAbs(@as(f64, 0), row[2].vec2.y, 1e-3);
-                try std.testing.expectApproxEqAbs(@as(f64, 0.5), row[3].number, 1e-3);
-                try std.testing.expectEqual(@as(i64, 0), row[4].int);
+                try std.testing.expect(row.get(2).vec2.dimension.eql(.scalar));
+                try std.testing.expectApproxEqAbs(@as(f64, 1), row.get(2).vec2.x, 1e-3);
+                try std.testing.expectApproxEqAbs(@as(f64, 0), row.get(2).vec2.y, 1e-3);
+                try std.testing.expectApproxEqAbs(@as(f64, 0.5), row.get(3).number, 1e-3);
+                try std.testing.expectEqual(@as(i64, 0), row.get(4).int);
             }
-            const start = try sequence(batch[0]);
-            try std.testing.expectEqual(@as(usize, 5), start.len);
-            try std.testing.expectEqual(@as(f64, 0), start[0].number);
-            try std.testing.expectEqualDeep(g.Point.zero, try start[1].vec2.nativePoint());
-            try std.testing.expectEqual(@as(f64, 0), start[3].number);
+            const start = try sequence(batch.get(0));
+            try std.testing.expectEqual(@as(usize, 5), start.len());
+            try std.testing.expectEqual(@as(f64, 0), start.get(0).number);
+            try std.testing.expectEqualDeep(g.Point.zero, try start.get(1).vec2.nativePoint());
+            try std.testing.expectEqual(@as(f64, 0), start.get(3).number);
             const unchanged = try runtime.path(curve);
-            try std.testing.expect(unchanged.open and unchanged.segments.items.len == 2);
-            try std.testing.expectEqualDeep(controls, unchanged.segments.items[1].cubic);
+            try std.testing.expect(unchanged.open and unchanged.segments.len == 2);
+            try std.testing.expectEqualDeep(controls, unchanged.segments.get(1).cubic);
             try std.testing.expect(runtime.engine == null);
         }
     };

@@ -30,7 +30,7 @@ pub fn snapshotWithBounds(self: *const Scene, allocator: Allocator, index: Index
     var depth: usize = 0;
     var cursor = try self.parentObject(index);
     while (cursor) |node| {
-        depth += 1 + @as(usize, @intFromBool(node.link().excluded != null));
+        depth += 1 + @as(usize, @intFromBool(node.link().exclusion_id != Scene.none));
         if (depth > ancestors.len) return error.GroupNestingTooDeep;
         ancestors[count] = node;
         count += 1;
@@ -57,7 +57,7 @@ pub fn snapshotWithBounds(self: *const Scene, allocator: Allocator, index: Index
 }
 
 fn beginExclusion(result: *Snapshot, node: Object) !?usize {
-    if (node.link().excluded == null) return null;
+    if (node.link().exclusion_id == Scene.none) return null;
     const start = result.picture.commands.items.len;
     try result.picture.beginScope(.{}, null);
     if (result.ids.items.len != 0) try result.ids.append(result.picture.storage.allocator, 0);
@@ -66,7 +66,7 @@ fn beginExclusion(result: *Snapshot, node: Object) !?usize {
 
 fn endExclusion(result: *Snapshot, node: Object, opening: ?usize) !void {
     const start = opening orelse return;
-    const segments = try node.parent().?.scene.storage.range(node.link().excluded.?);
+    const segments = try node.parent().?.scene.storage.range(node.exclusionRef().?);
     try result.exclusions.append(result.picture.storage.allocator, .{ .start = start, .stop = result.picture.commands.items.len, .hole = segments });
     try end(result);
 }
@@ -107,7 +107,7 @@ fn emit(_: *const Scene, result: *Snapshot, object_: Object, ids: anytype) !void
 fn visit(self: *const Scene, result: ?*Snapshot, node: Object, ids: anytype, depth: usize) anyerror!usize {
     if (!node.link().visible) return 0;
     const group_ = node.scene.nodes.items[node.index] == .picture;
-    const masked: usize = @intFromBool(node.link().excluded != null);
+    const masked: usize = @intFromBool(node.link().exclusion_id != Scene.none);
     if (depth + masked + @intFromBool(group_) > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
     const opening = if (result) |output| try beginExclusion(output, node) else null;
     if (result) |output| try emit(self, output, node, ids);
@@ -170,6 +170,9 @@ test "snapshot selects each owner's knot table and its independent copy outlives
         try placement.place(&primary, 0, foreign.object(placed), null);
         var snap = try snapshot(&primary, a, 0, null);
         defer snap.deinit();
+        try t.expect(snap.picture.storage.segments.isBorrowed());
+        try t.expectEqual(@as(usize, 0), snap.picture.storage.segments.allocatedBytes());
+        try t.expectEqual(@as(usize, 0), snap.picture.storage.knotBytes());
         const paths = snap.picture.commands.items[1..3];
         try t.expectEqual(paths[0].path.path.knot_table, paths[1].path.path.knot_table);
         try t.expect(paths[0].path.path.source != paths[1].path.path.source);

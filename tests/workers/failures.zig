@@ -193,3 +193,71 @@ test "future globals remain uninitialized reads instead of introducing future wr
     try t.expect(!parallel.first_initialized);
     try t.expect(!parallel.third_initialized);
 }
+
+test "worker failures inside imported modules preserve cross-module call traces" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const sub_src =
+        \\import paint.{draw, picture}
+        \\fn make(divisor:int) -> picture
+        \\  p := picture(100,80)
+        \\  y := 10 / divisor
+        \\  object.append(p, object.draw((0,0)--(50,y*1.0)))
+        \\  return p
+        \\end
+        \\export first := make(1)
+        \\export second := make(0)
+        \\export third := make(1)
+    ;
+    const root_src =
+        \\import "worker_sub.huak" as sub
+        \\done := sub.first
+    ;
+    const Resolver = struct {
+        fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8) !l.compiler.ResolvedSource {
+            if (std.mem.eql(u8, path, "worker_sub.huak")) return .{ .name = "worker_sub.huak", .source = sub_src };
+            return error.FileNotFound;
+        }
+    };
+    var marker: u8 = 0;
+    var diagnostic: ?l.compiler.Diagnostic = null;
+    var program = try l.compiler.compile(t.allocator, root_src, "worker_root.huak", .{
+        .source_parser = .init(&library),
+        .import_resolver = .{ .ptr = &marker, .vtable = &.{ .resolve = Resolver.resolve } },
+    }, &diagnostic);
+    defer program.deinit();
+    try t.expect(program.task_regions.len > 0);
+
+    var serial_runtime = try l.Runtime.initWithBackends(t.allocator, t.allocator, .{ .typst = &library, .workers = .init(t.io, 1) }, .{});
+    defer serial_runtime.deinit();
+    var serial = try l.Machine.init(t.allocator, &program, serial_runtime.host(), .{});
+    defer serial.deinit();
+    var serial_exec: l.tasks.Executor = .{ .allocator = t.allocator, .runtime = &serial_runtime };
+    serial_exec.attach(&serial);
+    try t.expectError(error.RuntimeFailed, serial.execute(&.{}));
+
+    var parallel_runtime = try l.Runtime.initWithBackends(t.allocator, t.allocator, .{ .typst = &library, .workers = .init(t.io, 4) }, .{});
+    defer parallel_runtime.deinit();
+    var parallel = try l.Machine.init(t.allocator, &program, parallel_runtime.host(), .{});
+    defer parallel.deinit();
+    var parallel_exec: l.tasks.Executor = .{ .allocator = t.allocator, .runtime = &parallel_runtime };
+    parallel_exec.attach(&parallel);
+    try t.expectError(error.RuntimeFailed, parallel.execute(&.{}));
+
+    const expected = serial.failure.?;
+    const actual = parallel.failure.?;
+    try t.expectEqualStrings("worker_sub.huak", actual.diagnostic.fileName().?);
+    try t.expectEqualStrings(expected.diagnostic.fileName().?, actual.diagnostic.fileName().?);
+    try t.expectEqualDeep(expected.diagnostic.span, actual.diagnostic.span);
+    try t.expectEqualStrings(expected.text(), actual.text());
+    try t.expectEqual(serial.steps, parallel.steps);
+    try t.expectEqual(@as(usize, 3), actual.trace.len);
+    try t.expectEqualDeep(expected.trace, actual.trace);
+    try t.expectEqualStrings("make", actual.trace[0].function);
+    try t.expectEqualStrings("worker_sub.huak", program.modules[actual.trace[0].module].name);
+    try t.expectEqualStrings("<script>", actual.trace[1].function);
+    try t.expectEqualStrings("worker_sub.huak", program.modules[actual.trace[1].module].name);
+    try t.expectEqualStrings("<script>", actual.trace[2].function);
+    try t.expectEqual(@as(u32, 0), actual.trace[2].module);
+    try t.expectEqual(std.mem.find(u8, root_src, "import \"worker_sub.huak\"").?, actual.trace[2].span.start);
+}

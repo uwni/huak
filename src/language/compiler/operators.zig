@@ -49,7 +49,7 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 const before_right = try context.type_env.snapshot(alloc);
                 const right = try expressions.compileExpression(self, context, binary_.right);
                 context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
-                try context.patch(skip, context.code.items.len);
+                try context.patch(skip, context.code.len);
                 return Type.coalesce(left, right) orelse
                     return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
             }
@@ -66,7 +66,7 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 const right_kind = try expressions.compileExpression(self, context, binary_.right);
                 context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
                 try self.require(.boolean, right_kind, binary_.right.span);
-                try context.patch(skip, context.code.items.len);
+                try context.patch(skip, context.code.len);
                 return .boolean;
             }
             const right = try expressions.compileExpression(self, context, binary_.right);

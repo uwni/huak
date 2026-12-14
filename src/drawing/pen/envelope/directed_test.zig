@@ -38,11 +38,13 @@ test "directed envelope retains the original knot and MetaPost full cubic contro
         .{ .cubic = .{ .c1 = .{ .x = 32.0 / 9.0, .y = 49.0 / 9.0 }, .c2 = .{ .x = 4.0 / 3.0, .y = 13.0 / 3.0 }, .end = .{ .x = -2, .y = 1 } } },
         .close,
     };
-    try std.testing.expectEqual(expected.len, result.segments.items.len);
-    for (expected, result.segments.items) |wanted, actual| {
+    try std.testing.expectEqual(expected.len, result.segments.len);
+    for (expected, 0..) |wanted, i| {
+        const actual = result.segments.get(i);
         try std.testing.expectEqual(std.meta.activeTag(wanted), std.meta.activeTag(actual));
         switch (wanted) {
             .move => |point| try expectTestPoint(point, actual.move),
+            .arc => return error.TestUnexpectedResult,
             .line => |point| try expectTestPoint(point, actual.line),
             .cubic => |curve| {
                 try expectTestPoint(curve.c1, actual.cubic.c1);
@@ -65,8 +67,10 @@ test "directed envelope retains the original knot and MetaPost full cubic contro
     };
     var index: usize = 0;
     var current: Point = .zero;
-    for (other.segments.items) |segment| switch (segment) {
+    var other_iter = other.segments.iterator();
+    while (other_iter.next()) |segment| switch (segment) {
         .move, .line => |point| current = point,
+        .arc => return error.TestUnexpectedResult,
         .cubic => |curve| {
             try std.testing.expect(index < other_cubics.len);
             const wanted = other_cubics[index];
@@ -97,8 +101,8 @@ test "clockwise directed cycles preserve MetaPost first offset correction" {
     // Independent mp_offset_prep behavior: the seam's change is +3, not -1.
     // These three pen edges form a visible stub, not an ignorable retracing.
     const start = [_]Point{ .{ .x = 18, .y = -1 }, .{ .x = 22, .y = -1 }, .{ .x = 22, .y = 1 }, .{ .x = 18, .y = 1 } };
-    try expectTestPoint(start[0], result.segments.items[0].move);
-    for (start[1..], result.segments.items[1..4]) |wanted, actual| try expectTestPoint(wanted, actual.line);
+    try expectTestPoint(start[0], result.segments.get(0).move);
+    for (start[1..], 1..) |wanted, i| try expectTestPoint(wanted, result.segments.get(i).line);
     const expected = [_]g.Cubic{
         .{ .p0 = .{ .x = 18, .y = 1 }, .p1 = .{ .x = 18, .y = -10 }, .p2 = .{ .x = 9, .y = -19 }, .p3 = .{ .x = -2, .y = -19 } },
         .{ .p0 = .{ .x = 2, .y = -19 }, .p1 = .{ .x = -9, .y = -19 }, .p2 = .{ .x = -18, .y = -10 }, .p3 = .{ .x = -18, .y = 1 } },
@@ -107,8 +111,10 @@ test "clockwise directed cycles preserve MetaPost first offset correction" {
     };
     var current: Point = .zero;
     var index: usize = 0;
-    for (result.segments.items) |segment| switch (segment) {
+    var result_iter = result.segments.iterator();
+    while (result_iter.next()) |segment| switch (segment) {
         .move, .line => |point| current = point,
+        .arc => return error.TestUnexpectedResult,
         .cubic => |curve| {
             try std.testing.expect(index < expected.len);
             try expectTestPoint(expected[index].p0, current);
@@ -140,7 +146,7 @@ test "open directed envelopes reuse every cap and join of complete strokes" {
         defer directed.deinit();
         var complete = try stroke(allocator, &test_nib, source, options);
         defer complete.deinit();
-        try std.testing.expectEqualDeep(complete.segments.items, directed.segments.items);
+        try std.testing.expect(complete.segments.eql(directed.segments.view()));
     };
 }
 
@@ -153,7 +159,7 @@ test "directed envelope follows MetaPost singleton and zero segment rules" {
         var point = try envelope(allocator, .{ .polygon = &test_nib }, source, .{ .cap = cap });
         defer point.deinit();
         try std.testing.expectEqual(@as(usize, if (cap == .round) 5 else 2), point.segmentCount());
-        try expectTestPoint(.{ .x = 3, .y = 6 }, point.segments.items[0].move);
+        try expectTestPoint(.{ .x = 3, .y = 6 }, point.segments.get(0).move);
     }
     try source.lineTo(.{ .x = 5, .y = 7 });
     for ([_]styles.Cap{ .butt, .round, .square }) |cap| {
@@ -177,7 +183,7 @@ test "directed envelope rejects ellipse and point pens but accepts line pens" {
     defer source.deinit();
     var empty = try envelope(allocator, .{ .polygon = &test_nib }, source, .{});
     defer empty.deinit();
-    try std.testing.expectEqual(@as(usize, 0), empty.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.segments.len);
     try std.testing.expectError(error.EllipticalPen, envelope(allocator, nibs.Nib.circle(), source, .{}));
     try std.testing.expectError(error.EllipticalPen, envelope(allocator, .{ .polygon = &.{.zero} }, source, .{}));
     try source.moveTo(.zero);
@@ -201,7 +207,7 @@ test "only directed envelope clamps finite miter limits as MetaPost does" {
     for ([_]f64{ -3, 0, 0.5 }) |limit| {
         var clamped = try envelope(allocator, .{ .polygon = &test_nib }, source, .{ .join = .miter, .miter_limit = limit });
         defer clamped.deinit();
-        try std.testing.expectEqualDeep(baseline.segments.items, clamped.segments.items);
+        try std.testing.expect(baseline.segments.eql(clamped.segments.view()));
         try std.testing.expectError(error.InvalidStroke, stroke(allocator, &test_nib, source, .{ .miter_limit = limit }));
     }
     for ([_]f64{ std.math.inf(f64), -std.math.inf(f64), std.math.nan(f64) }) |limit| {
@@ -221,7 +227,7 @@ fn allocationCaseDirected(allocator: Allocator) !void {
     var result = try envelope(allocator, .{ .polygon = &test_nib }, source, .{});
     defer result.deinit();
     source.segments.clearRetainingCapacity();
-    try std.testing.expect(result.segments.items.len != 0);
+    try std.testing.expect(result.segments.len != 0);
 }
 
 test "directed envelope snapshots and temporary storage survive all allocation failures" {

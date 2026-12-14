@@ -13,8 +13,9 @@ fn same(first: inputs.Point, last: inputs.Point) bool {
 fn pathSource(writer: *std.Io.Writer, path: inputs.core.Path) !void {
     var first: inputs.Point = .zero;
     var completed_cycle = false;
-    for (path.segments.items, 0..) |segment, index| {
-        const final_drawable = index + 2 == path.segments.items.len and path.segments.items[index + 1] == .close;
+    for (0..path.segments.len) |index| {
+        const segment = path.segments.get(index);
+        const final_drawable = index + 2 == path.segments.len and path.segments.tag(index + 1) == .close;
         switch (segment) {
             .move => |value| {
                 first = value;
@@ -27,6 +28,7 @@ fn pathSource(writer: *std.Io.Writer, path: inputs.core.Path) !void {
                     completed_cycle = true;
                 } else try point(writer, value);
             },
+            .arc => return error.ExpectedPolynomialReference,
             .cubic => |curve| {
                 try writer.writeAll("..controls ");
                 try point(writer, curve.c1);

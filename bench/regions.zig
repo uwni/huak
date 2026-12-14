@@ -64,9 +64,9 @@ pub fn main(init: std.process.Init) !void {
             for (0..repeats) |_| {
                 var result = try core.region.combine(allocator, data.a, data.b, selected, settings);
                 defer result.deinit();
-                if (result.segments.items.len != shape.elements) return error.RegionOutputChanged;
-                checksum +%= result.segments.items.len;
-                std.mem.doNotOptimizeAway(result.segments.items.ptr);
+                if (result.segments.len != shape.elements) return error.RegionOutputChanged;
+                checksum +%= result.segments.len;
+                std.mem.doNotOptimizeAway(&result.segments);
             }
             elapsed.* = metrics.microseconds(start, std.Io.Clock.awake.now(io)) / @as(f64, @floatFromInt(repeats));
         }

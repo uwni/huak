@@ -21,34 +21,40 @@ fn cubic(points: [4]g.Point) curves.Cubic {
 const Edge = union(enum) {
     line: [2]g.Point,
     cubic: [4]g.Point,
+    arc: Path.Arc,
 
     fn first(self: Edge) g.Point {
         return switch (self) {
             .line => |p| p[0],
             .cubic => |p| p[0],
+            .arc => |a| a.start,
         };
     }
     fn last(self: Edge) g.Point {
         return switch (self) {
             .line => |p| p[1],
             .cubic => |p| p[3],
+            .arc => |a| a.end,
         };
     }
     fn bounds(self: Edge) g.BBox {
         return switch (self) {
             .line => |p| .fromPoints(p[0], p[1]),
+            .arc => |a| a.bounds(),
             .cubic => |p| g.BBox.fromPoints(p[0], p[3]).include(p[1]).include(p[2]),
         };
     }
     fn horizontal(self: Edge) bool {
         return switch (self) {
             .line => |p| p[0].y == p[1].y,
+            .arc => |a| a.u.y == 0 and a.v.y == 0,
             .cubic => |p| p[0].y == p[1].y and p[0].y == p[2].y and p[0].y == p[3].y,
         };
     }
     fn at(self: Edge, time: f64) g.Point {
         return switch (self) {
             .line => |p| p[0].lerp(p[1], time),
+            .arc => |a| a.at(time),
             .cubic => |p| blk: {
                 const point = cubic(p).ptAtT(time);
                 break :blk .{ .x = point.x, .y = point.y };
@@ -58,6 +64,7 @@ const Edge = union(enum) {
     fn slopeY(self: Edge, time: f64) f64 {
         return switch (self) {
             .line => |p| p[1].y - p[0].y,
+            .arc => |a| a.derivative(time).y,
             .cubic => |p| cubic(p).dxdyAtT(time).y,
         };
     }
@@ -71,6 +78,7 @@ const Edge = union(enum) {
                 break :blk count;
             },
             .cubic => |p| cubic(p).horizontalIntersect(y, roots),
+            .arc => |a| a.axisTimes("y", y, roots[0..2]),
         };
     }
 };
@@ -102,14 +110,14 @@ fn containsEdge(edge: Edge, point: g.Point) i32 {
 }
 
 const EdgeIterator = struct {
-    segments: []const Path.Segment,
+    segments: Path.View,
     index: usize = 1,
     current: g.Point,
     start: g.Point,
     closed: bool = false,
 
-    fn init(segments: []const Path.Segment) !EdgeIterator {
-        const start = if (segments.len == 0) return error.InvalidPath else switch (segments[0]) {
+    fn init(segments: Path.View) !EdgeIterator {
+        const start = if (segments.len == 0) return error.InvalidPath else switch (segments.get(0)) {
             .move => |point| point,
             else => return error.InvalidPath,
         };
@@ -118,7 +126,7 @@ const EdgeIterator = struct {
     }
     fn next(self: *EdgeIterator) !?Edge {
         while (self.index < self.segments.len) {
-            const segment = self.segments[self.index];
+            const segment = self.segments.get(self.index);
             self.index += 1;
             const from = self.current;
             switch (segment) {
@@ -126,6 +134,11 @@ const EdgeIterator = struct {
                     if (!point.isFinite()) return error.NonFinite;
                     self.current = point;
                     return .{ .line = .{ from, point } };
+                },
+                .arc => |arc| {
+                    if (!arc.isFinite()) return error.NonFinite;
+                    self.current = arc.end;
+                    return .{ .arc = arc };
                 },
                 .cubic => |curve| {
                     if (!curve.c1.isFinite() or !curve.c2.isFinite() or !curve.end.isFinite()) return error.NonFinite;
@@ -149,7 +162,7 @@ const EdgeIterator = struct {
     }
 };
 
-fn contourWinding(segments: []const Path.Segment, point: g.Point) !i32 {
+fn contourWinding(segments: Path.View, point: g.Point) !i32 {
     var iterator = try EdgeIterator.init(segments);
     var winding: i32 = 0;
     while (try iterator.next()) |edge| if (!edge.horizontal()) {
@@ -162,12 +175,12 @@ pub fn windingAt(source: Path, point: g.Point) !i32 {
     if (!point.isFinite()) return error.NonFinite;
     var winding: i32 = 0;
     var first: ?usize = null;
-    for (source.segments.items, 0..) |segment, index| {
-        if (segment == .move) {
-            if (first) |start| winding += try contourWinding(source.segments.items[start..index], point);
+    for (0..source.segments.len) |index| {
+        if (source.segments.tag(index) == .move) {
+            if (first) |start| winding += try contourWinding(source.segments.slice(start, index), point);
             first = index;
         } else if (first == null) return error.InvalidPath;
     }
-    if (first) |start| winding += try contourWinding(source.segments.items[start..], point);
+    if (first) |start| winding += try contourWinding(source.segments.slice(start, source.segments.len), point);
     return winding;
 }

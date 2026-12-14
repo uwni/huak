@@ -28,6 +28,9 @@ pub const Build = struct {
     syntax_allocator: std.mem.Allocator,
     graph: *const ModuleGraph,
     functions: std.ArrayList(bc.Function) = .empty,
+    /// Writable source columns survive until the optimizer has finished
+    /// moving instructions. Both columns belong to the syntax arena.
+    locations: std.ArrayList([]bc.Location) = .empty,
     constants: std.ArrayList(Value) = .empty,
     records: std.ArrayList(bc.Record) = .empty,
     argument_bindings: std.ArrayList(bc.ArgumentBinding) = .empty,
@@ -59,7 +62,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     };
     // Resolve every signature before compiling bodies, including forward calls.
     // Local and imported calls then share the same bytecode function metadata.
-    try compiler.output.append(memory, .{ .name = "<script>", .code = &.{}, .parameters = &.{}, .result = .unit, .local_types = &.{}, .module = module_index });
+    try compiler.output.append(build.syntax_allocator, .{ .name = "<script>", .code = &.{}, .parameters = &.{}, .result = .unit, .local_types = &.{}, .module = module_index });
     for (compiler.declarations.items[1..]) |declaration| {
         const statement = declaration.?;
         const function = statement.value.function;
@@ -88,9 +91,10 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
                 }
             }
         }
-        try compiler.output.append(memory, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .positional_count = ast.positionalCount(function.params), .defaults = defaults, .variadic = variadic, .result = if (function.result) |annotation| try compiler.typeOf(annotation) else .unit, .local_types = &.{}, .span = statement.span, .module = module_index });
+        try compiler.output.append(build.syntax_allocator, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .positional_count = ast.positionalCount(function.params), .defaults = defaults, .variadic = variadic, .result = if (function.result) |annotation| try compiler.typeOf(annotation) else .unit, .local_types = &.{}, .span = statement.span, .module = module_index });
     }
     try symbols.declareExpressionDefaults(&compiler);
+    const locations = try build.locations.addManyAsSlice(build.syntax_allocator, compiler.output.items.len);
     try groups.collectPrecedence(&compiler);
     try symbols.collectGlobals(&compiler, unit.script.statements);
     var entry = Context.init(&compiler, true, .unit);
@@ -116,8 +120,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         try entry.constant(.unit, finish);
         _ = try entry.emit(.return_value, 0, 0, finish);
     }
-    compiler.output.items[0].code = try entry.code.toOwnedSlice(memory);
-    compiler.output.items[0].local_types = try entry.local_types.toOwnedSlice(memory);
+    try entry.finish(&compiler.output.items[0], &locations[0]);
     for (compiler.declarations.items[1..], 1..) |declaration, index| {
         const statement = declaration.?;
         const function = statement.value.function;
@@ -133,8 +136,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         if (!result.is(.unit) and !definitelyReturns(function.body)) return compiler.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, compiler.fmtType(result) });
         try context.constant(.unit, statement.span);
         _ = try context.emit(.return_value, 0, 0, statement.span);
-        compiler.output.items[index].code = try context.code.toOwnedSlice(memory);
-        compiler.output.items[index].local_types = try context.local_types.toOwnedSlice(memory);
+        try context.finish(&compiler.output.items[index], &locations[index]);
     }
     for (compiler.expression_defaults.items) |default| {
         var context = Context.init(&compiler, false, default.kind);
@@ -145,8 +147,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         try typst.checkTypstReads(&compiler, &context);
         _ = try context.emit(.return_value, 0, 0, default.span);
         const index = default.function - compiler.function_base;
-        compiler.output.items[index].code = try context.code.toOwnedSlice(memory);
-        compiler.output.items[index].local_types = try context.local_types.toOwnedSlice(memory);
+        try context.finish(&compiler.output.items[index], &locations[index]);
     }
 
     for (compiler.global_names.items) |local_name| {
@@ -154,8 +155,8 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     }
     try build.types.appendSlice(memory, compiler.global_types.items);
     try build.readonly.appendSlice(memory, compiler.readonly_globals.items);
-    try build.functions.appendSlice(memory, compiler.output.items);
-    try build.constants.appendSlice(memory, compiler.constants.items);
+    try build.functions.appendSlice(build.syntax_allocator, compiler.output.items);
+    try build.constants.appendSlice(build.syntax_allocator, compiler.constants.items);
     try build.parameters.appendSlice(memory, compiler.parameters.items);
     if (module_index == 0) {
         var outputs: std.ArrayList(bc.Output) = .empty;

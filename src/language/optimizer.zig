@@ -50,6 +50,9 @@ pub const PoolIndex = struct {
 };
 
 pub const Context = struct {
+    /// Optional writable lowering column, consumed along with the code.
+    /// Its prefix follows the surviving instructions through each round.
+    locations: []bc.Location = &.{},
     global_types: []const bc.Type = &.{},
     local_types: []const bc.Type = &.{},
     argument_bindings: []const bc.ArgumentBinding = &.{},
@@ -77,6 +80,7 @@ fn internValue(map_allocator: Allocator, pool_allocator: Allocator, pool: *std.A
 /// turn remove a conflicting incoming value. Repeat until the code stabilizes,
 /// within a bounded number of rounds. Only the final code belongs to allocator.
 pub fn optimize(allocator: Allocator, code: []const Instruction, constants: *std.ArrayList(Value), context: Context) Error![]const Instruction {
+    std.debug.assert(context.locations.len == 0 or context.locations.len == code.len);
     const backing = context.scratch_allocator orelse allocator;
     var local_index: PoolIndex = .init(backing);
     defer local_index.deinit();
@@ -93,7 +97,7 @@ pub fn optimize(allocator: Allocator, code: []const Instruction, constants: *std
             .local_types = context.local_types,
             .argument_bindings = context.argument_bindings,
         });
-        const rewritten = try folding.fold(scratch, propagated orelse current, allocator, constants, pool_index);
+        const rewritten = try folding.fold(scratch, propagated orelse current, context.locations, allocator, constants, pool_index);
         if (sameCode(current, rewritten)) break;
         const next = try backing.dupe(Instruction, rewritten);
         if (owned) |previous| backing.free(previous);

@@ -18,14 +18,14 @@ const sequence = conversions.sequence;
 const point = conversions.point;
 const angular = conversions.angular;
 
-/// Stores a pen with its own copy of the dash, motion and nib arrays, so
-/// pens share nothing with the values they were made from. The caller keeps
-/// ownership of `value`'s arrays.
+/// The same value key and deep ownership rules apply to a queried stroke
+/// and a new pen. Publishing a handle cannot fail once the pool owns it.
 pub fn storePen(self: *Runtime, value: DisplayList.Pen) !Value {
-    var copy = value;
-    try copy.cloneData(self.gpa);
-    errdefer copy.freeData(self.gpa);
-    return conversions.store(self, DisplayList.Pen, &self.pens, copy, .pen);
+    try self.pens.ensureUnusedCapacity(self.gpa, 1);
+    const style = try self.pen_styles.intern(&.{ .pen = value });
+    const index = self.pens.items.len;
+    self.pens.appendAssumeCapacity(&style.pen.?);
+    return conversions.handle(.pen, index);
 }
 
 /// Pens, pen paths and offsets, envelopes, stroke outlines and sections.
@@ -114,16 +114,16 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             const values = try sequence(arg.ranges);
             var options: pen_geometry.StrokeOptions = .{};
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);
-            if (values.len > options.max_segments) return error.GeometryWorkLimit;
-            const ranges = try self.gpa.alloc(pen_geometry.sections.Range, values.len);
+            if (values.len() > options.max_segments) return error.GeometryWorkLimit;
+            const ranges = try self.gpa.alloc(pen_geometry.sections.Range, values.len());
             defer self.gpa.free(ranges);
-            for (ranges, values) |*range, value| {
-                const fields = try sequence(value);
-                if (fields.len != 3 or fields[0] != .int) return error.TypeMismatch;
+            for (ranges, 0..) |*range, i| {
+                const fields = try sequence(values.get(i));
+                if (fields.len() != 3 or fields.get(0) != .int) return error.TypeMismatch;
                 range.* = .{
-                    .contour = std.math.cast(usize, fields[0].int) orelse return error.InvalidParameter,
-                    .begin = try numeric(fields[1]),
-                    .end = try numeric(fields[2]),
+                    .contour = std.math.cast(usize, fields.get(0).int) orelse return error.InvalidParameter,
+                    .begin = try numeric(fields.get(1)),
+                    .end = try numeric(fields.get(2)),
                 };
             }
             const sections = try pen_geometry.sections.extract(self.gpa, try self.path(arg.curve), try conversions.penValue(self, arg.pen), ranges, options);
@@ -143,7 +143,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
 fn readMotion(a: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) !*const pen_geometry.Motion {
     const Motion = pen_geometry.Motion;
     const values = try sequence(input);
-    const tracks = try a.alloc(Motion.Track, if (legacy) 1 else values.len);
+    const tracks = try a.alloc(Motion.Track, if (legacy) 1 else values.len());
     var keys: std.ArrayList(Motion.Key) = .empty;
     var visits: usize = 0;
     var corner: ?Motion.Corner = null;
@@ -151,34 +151,34 @@ fn readMotion(a: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) 
         var stops = values;
         var kind: Motion.Kind = .scale;
         if (!legacy) {
-            const op = try sequence(values[i]);
-            if (op.len == 0) return error.InvalidMotion;
-            kind = std.meta.stringToEnum(Motion.Kind, try string(op[0])) orelse return error.InvalidMotion;
+            const op = try sequence(values.get(i));
+            if (op.len() == 0) return error.InvalidMotion;
+            kind = std.meta.stringToEnum(Motion.Kind, try string(op.get(0))) orelse return error.InvalidMotion;
             if (kind == .path_frame) {
-                if (op.len > 2) return error.InvalidMotion;
-                const mode: Motion.Corner = if (op.len == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op[1])) orelse return error.InvalidFrameCorner;
+                if (op.len() > 2) return error.InvalidMotion;
+                const mode: Motion.Corner = if (op.len() == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op.get(1))) orelse return error.InvalidFrameCorner;
                 if (corner != null and corner.? != mode) return error.ConflictingFrameCorners;
                 corner = mode;
                 track.* = .{ .kind = kind, .first = keys.items.len, .len = 0 };
                 continue;
             }
-            if (op.len != 2) return error.InvalidMotion;
-            const operand = op[1];
+            if (op.len() != 2) return error.InvalidMotion;
+            const operand = op.get(1);
             const list = types.sequence(operand);
-            if (list == null or (list.?.len > 0 and list.?[0] == .string)) {
+            if (list == null or (list.?.len() > 0 and list.?.get(0) == .string)) {
                 const polynomial = try @import("PenPolynomial.zig").read(operand, 0, &visits);
                 track.* = try polynomial.append(kind, a, &keys);
                 continue;
             }
             stops = list.?;
         }
-        track.* = .{ .kind = kind, .first = keys.items.len, .len = stops.len };
-        try keys.ensureUnusedCapacity(a, stops.len);
-        for (stops) |stop| {
-            const pair = try sequence(stop);
-            if (pair.len != 2) return error.InvalidMotion;
-            const v = if (legacy) try lengthPoints(pair[1]) else if (kind == .rotate) try angular(pair[1]) else try numeric(pair[1]);
-            keys.appendAssumeCapacity(.{ .t = try numeric(pair[0]), .value = v });
+        track.* = .{ .kind = kind, .first = keys.items.len, .len = stops.len() };
+        try keys.ensureUnusedCapacity(a, stops.len());
+        for (0..stops.len()) |j| {
+            const pair = try sequence(stops.get(j));
+            if (pair.len() != 2) return error.InvalidMotion;
+            const v = if (legacy) try lengthPoints(pair.get(1)) else if (kind == .rotate) try angular(pair.get(1)) else try numeric(pair.get(1));
+            keys.appendAssumeCapacity(.{ .t = try numeric(pair.get(0)), .value = v });
         }
     }
     const motion = try a.create(Motion);
@@ -192,7 +192,9 @@ fn penSnapshotAllocationScenario(a: std.mem.Allocator) !void {
     var runtime = try Runtime.init(a, a, &unused_library, .{});
     defer runtime.deinit();
     const points = [_]g.Point{ .{ .x = -2, .y = -1 }, .{ .x = 2, .y = -1 }, .{ .x = 2, .y = 1 }, .{ .x = -2, .y = 1 } };
-    const brush = try storePen(&runtime, .{ .dash = &.{ 3, 2 }, .nib = .{ .polygon = &points } });
+    const stops = [_]DisplayList.Color{ .black, .white };
+    const grad = DisplayList.Gradient{ .linear = .{ .start = .zero, .end = .{ .x = 10, .y = 0 }, .colors = &stops } };
+    const brush = try storePen(&runtime, .{ .paint = .{ .gradient = &grad }, .dash = &.{ 3, 2 }, .nib = .{ .polygon = &points } });
     const curve = try builtin_calls.invoke(&runtime, a, .path, &.{ .{ .vec2 = .zero }, .{ .vec2 = .{ .x = 20, .y = 10 } } });
     const item = try builtin_calls.invoke(&runtime, a, .draw, &.{ curve, brush });
     const host_value = runtime.host();
@@ -202,9 +204,48 @@ fn penSnapshotAllocationScenario(a: std.mem.Allocator) !void {
     const pen = try conversions.penValue(&runtime, saved);
     try std.testing.expectEqualSlices(f64, &.{ 3, 2 }, pen.dash);
     try std.testing.expectEqualSlices(g.Point, &points, pen.nib.?.polygon);
+    try std.testing.expectEqualSlices(DisplayList.Color, &stops, pen.paint.gradient.linear.colors);
     _ = try builtin_calls.invoke(&runtime, a, .draw, &.{ curve, saved });
 }
 
-test "queried pens retain dash and nib snapshots after source style replacement across OOM" {
+test "queried pens retain dash nib and gradient snapshots after source style replacement across OOM" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, penSnapshotAllocationScenario, .{});
+}
+
+fn penSharingAndForkScenario(a: std.mem.Allocator) !void {
+    const t = std.testing;
+    const numeric_ops = @import("../numeric.zig");
+    var library: typst.Library = undefined;
+    var runtime = try Runtime.init(a, a, &library, .{});
+    defer runtime.deinit();
+    var dash = [_]f64{ 3, 2 };
+    const first = try storePen(&runtime, .{ .dash = &dash });
+    dash[0] = 8;
+    const other = try storePen(&runtime, .{ .dash = &dash });
+    const duplicate = try storePen(&runtime, .{ .dash = &.{ 3, 2 } });
+    try t.expect(first.handle.index != duplicate.handle.index);
+    try t.expectEqual(@as(?bool, true), try numeric_ops.primitiveEqual(first, first));
+    try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqual(first, duplicate));
+    try t.expect(runtime.pens.items[0] == runtime.pens.items[2]);
+    try t.expect(runtime.pens.items[0] != runtime.pens.items[1]);
+    try t.expectEqual(@as(usize, 2), runtime.pen_styles.entries.count());
+    {
+        var child = try runtime.forkTask(.serial);
+        defer child.deinit();
+        try t.expect(child.pens.items[0] == runtime.pens.items[0]);
+        const child_same = try storePen(&child, .{ .dash = &.{ 3, 2 } });
+        const child_dup = try storePen(&child, .{ .dash = &.{ 3, 2 } });
+        try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqual(child_same, child_dup));
+        try t.expect(child.pens.items[child_same.handle.index] == child.pens.items[child_dup.handle.index]);
+        try t.expectEqual(@as(usize, 1), child.pen_styles.entries.count());
+        try t.expectEqualSlices(f64, &.{ 8, 2 }, (try conversions.penValue(&child, other)).dash);
+    }
+    try t.expectEqualSlices(f64, &.{ 3, 2 }, (try conversions.penValue(&runtime, first)).dash);
+    try t.expectEqual(@as(usize, 3), runtime.pens.items.len);
+    try t.expectEqual(@as(usize, 2), runtime.pen_styles.entries.count());
+}
+
+test "distinct pen handles share immutable styles without borrowing scratch arrays" {
+    try penSharingAndForkScenario(std.testing.allocator);
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, penSharingAndForkScenario, .{});
 }

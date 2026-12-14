@@ -4,6 +4,10 @@
 pub const Case = struct { source: []const u8, expected: []const u8 };
 
 pub const cases = [_]Case{
+    .{ .source = "insert(axis(f), Dumbbell([1,2],[1],[2,3]))", .expected = "dumbbell data lengths differ" },
+    .{ .source = "a:=axis(f); plotting a do +dumbbell categories [1] from [1] to [] end", .expected = "dumbbell data lengths differ" },
+    .{ .source = "insert(axis(f), Dumbbell([1],[1],[2],orientation: \"diagonal\")); render(f)", .expected = "unknown orientation" },
+    .{ .source = "a:=axis(f); plotting a do xscale \"log10\"; +dumbbell categories [1] from [2] to [0] end; render(f)", .expected = "positive data" },
     .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(position: \"top\")))", .expected = "unknown bar label position" },
     .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(gap: -1pt)))", .expected = "bar label gap must be nonnegative" },
     .{ .source = "insert(axis(f), Bar([1],[2], labels: BarLabels(font_size: 0pt)))", .expected = "bar label font size must be positive" },

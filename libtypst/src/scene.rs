@@ -182,20 +182,23 @@ impl Scene {
             let command = command?;
             let transform = transform(command.transform)?;
             let clip = command.clip.map(curve).transpose()?;
-            let plain = transform == Transform::identity()
+            // A pure translation can be placed directly in the parent frame
+            // without a wrapper group. Clips, labels and isolated transforms
+            // need their own coordinate frame.
+            let plain = transform.is_only_translate()
                 && clip.is_none()
                 && command.tag.is_none()
                 && !command.isolate_transform;
             if plain {
                 if let SceneContent::Path { segments, style } = command.content {
-                    style.push_into(segments, &mut frame)?;
+                    style.push_into(segments, &mut frame, Point::new(transform.tx, transform.ty))?;
                     continue;
                 }
             }
             let mut child = match command.content {
                 SceneContent::Path { segments, style } => {
                     let mut child = Frame::soft(size);
-                    style.push_into(segments, &mut child)?;
+                    style.push_into(segments, &mut child, Point::zero())?;
                     child
                 }
                 // Typst frames share their immutable item storage.
@@ -221,7 +224,7 @@ impl Scene {
 }
 
 impl PathStyle<'_> {
-    fn push_into(self, segments: &[TypstPathSegment], child: &mut Frame) -> Result<(), Error> {
+    fn push_into(self, segments: &[TypstPathSegment], child: &mut Frame, offset: Point) -> Result<(), Error> {
         let mut shape = Shape {
             geometry: Geometry::Curve(curve(segments)?),
             fill: self.fill.map(color).transpose()?.map(Paint::Solid),
@@ -250,14 +253,14 @@ impl PathStyle<'_> {
                     fill_rule: shape.fill_rule,
                     stroke: None,
                 };
-                fill.push(child, base);
+                fill.push(child, base, offset);
             }
             placement = Some(bounds);
         }
         if let Some(bounds) = placement {
-            bounds.push(child, shape);
+            bounds.push(child, shape, offset);
         } else {
-            child.push(Point::zero(), FrameItem::Shape(shape, Span::detached()));
+            child.push(offset, FrameItem::Shape(shape, Span::detached()));
         }
         Ok(())
     }
@@ -270,10 +273,10 @@ pub(crate) struct GradientFrame {
 }
 
 impl GradientFrame {
-    fn push(self, child: &mut Frame, shape: Shape) {
+    fn push(self, child: &mut Frame, shape: Shape, offset: Point) {
         let mut frame = Frame::hard(self.size);
         frame.push(-self.origin, FrameItem::Shape(shape, Span::detached()));
-        child.push_frame(self.origin, frame);
+        child.push_frame(self.origin + offset, frame);
     }
 }
 

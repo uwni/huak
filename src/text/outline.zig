@@ -64,7 +64,7 @@ pub const Label = struct {
     /// fill/stroke styles. Position is an ordinary mathematical transform.
     pub fn addToPicture(self: *const Label, target: *DisplayList, position: g.Transform) !void {
         const previous_commands = target.commands.items.len;
-        const previous_segments = target.storage.segments.items.len;
+        const previous_segments = target.storage.mark();
         const previous_depth = target.scope_depth;
         const previous_maximum = target.maximum_depth;
         errdefer {
@@ -198,7 +198,6 @@ const Extractor = struct {
         const glyph = kind == .glyph;
         var path = Path.init(self.allocator);
         errdefer path.deinit();
-        try path.segments.ensureTotalCapacity(self.allocator, segments.len);
         try copySegments(&path, segments, !glyph);
         const native_transform = fromTransform(value.transform);
         const to_label: g.Transform = .{ .d = -1, .f = baseline };
@@ -269,13 +268,25 @@ fn boundary(text: []const u8, index: usize) bool {
     _ = std.unicode.utf8ByteSequenceLength(text[index]) catch return false;
     return true;
 }
+fn outlineTag(segment: *const c.TypstPathSegment) !Path.Tag {
+    return switch (segment.kind) {
+        c.TYPST_SEGMENT_MOVE => .move,
+        c.TYPST_SEGMENT_LINE => .line,
+        c.TYPST_SEGMENT_CUBIC => .cubic,
+        c.TYPST_SEGMENT_CLOSE => .close,
+        else => error.InvalidResult,
+    };
+}
 fn copySegments(path: *Path, segments: []const c.TypstPathSegment, flip_y: bool) !void {
-    for (segments) |segment| switch (segment.kind) {
-        c.TYPST_SEGMENT_MOVE => try path.moveTo(point(segment.p1, flip_y)),
-        c.TYPST_SEGMENT_LINE => try path.lineTo(point(segment.p1, flip_y)),
-        c.TYPST_SEGMENT_CUBIC => try path.cubicTo(point(segment.p1, flip_y), point(segment.p2, flip_y), point(segment.p3, flip_y)),
-        c.TYPST_SEGMENT_CLOSE => try path.close(),
-        else => return error.InvalidResult,
+    var scalars: usize = 0;
+    for (segments) |*segment| scalars += (try outlineTag(segment)).scalarCount();
+    try path.segments.reserve(path.allocator, segments.len, scalars);
+    for (segments) |*segment| switch (try outlineTag(segment)) {
+        .move => try path.moveTo(point(segment.p1, flip_y)),
+        .line => try path.lineTo(point(segment.p1, flip_y)),
+        .cubic => try path.cubicTo(point(segment.p1, flip_y), point(segment.p2, flip_y), point(segment.p3, flip_y)),
+        .close => try path.close(),
+        .arc => unreachable,
     };
 }
 fn point(value: c.TypstPoint, flip_y: bool) g.Point {

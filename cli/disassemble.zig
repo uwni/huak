@@ -36,9 +36,10 @@ pub fn write(program: *const bc.Program, writer: *std.Io.Writer) !void {
         const module_name = if (function.module < program.modules.len) program.modules[function.module].name else program.name;
         try writer.print("\nfn {d} {s} -> {f} [{s}]\n", .{ index, function.name, program.fmtType(function.result), module_name });
         for (function.code, 0..) |instruction, address| {
-            const source_module = if (instruction.module == std.math.maxInt(u32)) function.module else instruction.module;
+            const location = function.location(address);
+            const source_module = location.module;
             const origin = if (source_module < program.modules.len) program.modules[source_module].source_text else program.source_text;
-            const diagnostic: bc.source.Diagnostic = .{ .span = instruction.span };
+            const diagnostic: bc.source.Diagnostic = .{ .span = location.span };
             const position = diagnostic.position(origin);
             // A Typst operand counts its captured pairs and tells whether the
             // code uses `huak` as a whole value.

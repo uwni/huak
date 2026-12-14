@@ -198,11 +198,11 @@ fn resolveToProperty(self: *AnimationState, target_scene: *const Scene, target_i
         .path => .{ .path = if (prev) |p| p.path else blk: {
             const resolved = try basePath(target_scene, target_index);
             const ref = resolved.path.path;
-            break :blk try alloc.dupe(Path.Segment, resolved.scene.storage.segments.items[ref.first..][0..ref.count]);
+            break :blk try (try resolved.scene.storage.range(ref)).dupe(alloc);
         } },
     };
     const dest_value: TargetValue = switch (to_value) {
-        .path => |dest| .{ .path = try alloc.dupe(Path.Segment, dest) },
+        .path => |dest| .{ .path = try dest.dupe(alloc) },
         else => to_value,
     };
     return Clip.buildRangeProperty(alloc, from_value, dest_value);

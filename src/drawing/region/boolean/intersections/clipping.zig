@@ -32,14 +32,93 @@ const fat_line_epsilon = 1e-9;
 /// are tried, and otherwise the curve that has converged least is split.
 const slow_clip = 0.8;
 
-pub fn addCurveIntersections(self: *Builder, first: Cubic, second: Cubic, c1: usize, c2: usize, flip: bool, depth: usize, calls: *usize, t_min: f64, t_max: f64, u_min_input: f64, u_max_input: f64) CurveError!void {
-    calls.* += 1;
-    const recursion = depth + 1;
-    if (calls.* >= max_clipping_calls or recursion >= max_clipping_depth) return error.GeometryWorkLimit;
-    var a = first;
-    var b = second;
-    var u_min = u_min_input;
-    var u_max = u_max_input;
+/// The control hull and the interval in the original parameterization travel
+/// together. A parameter interval alone cannot measure spatial convergence.
+const Span = struct {
+    source: usize,
+    cubic: Cubic,
+    low: f64 = 0,
+    high: f64 = 1,
+
+    fn width(self: *const Span) f64 {
+        return self.high - self.low;
+    }
+
+    fn time(self: *const Span, t: f64) f64 {
+        if (t == 1) return self.high;
+        return self.low + self.width() * t;
+    }
+
+    fn part(self: *const Span, from: f64, to: f64) Span {
+        return .{
+            .source = self.source,
+            .cubic = curve.getPart(&self.cubic, from, to),
+            .low = self.time(from),
+            .high = self.time(to),
+        };
+    }
+
+    /// By the convex hull property every point of either restricted curve
+    /// lies in this box. If its diagonal fits the graph's vertex resolution,
+    /// no two crossings here could yield distinct vertices. A short chord
+    /// alone would be insufficient: a loop can return to its starting point.
+    fn oneVertex(self: *const Span, other: *const Span, epsilon: f64) bool {
+        const box = self.cubic.controlBounds().unite(other.cubic.controlBounds());
+        return curve.withinDistance(box.min, box.max, epsilon);
+    }
+};
+
+pub fn addCurveIntersections(builder: *Builder, c1: usize, c2: usize) CurveError!void {
+    var search: Search = .{ .builder = builder, .first = c1 };
+    try search.visit(.{ .source = c1, .cubic = builder.sources[c1].cubic }, .{ .source = c2, .cubic = builder.sources[c2].cubic }, 0);
+}
+
+const Search = struct {
+    builder: *Builder,
+    first: usize,
+    calls: usize = 0,
+
+    fn record(self: *Search, a: Span, b: Span) CurveError!void {
+        const first, const second = if (a.source == self.first) .{ a, b } else .{ b, a };
+        try self.builder.addLocation(first.source, first.time(0.5), second.source, second.time(0.5), false);
+    }
+
+    fn visit(self: *Search, input: Span, b: Span, depth: usize) CurveError!void {
+        self.calls += 1;
+        const next = depth + 1;
+        if (self.calls >= max_clipping_calls or next >= max_clipping_depth) return error.GeometryWorkLimit;
+        const range = clip(&input.cubic, &b.cubic) orelse return;
+        const a = input.part(range.min, range.max);
+        if (@max(a.width(), b.width()) < fat_line_epsilon or a.oneVertex(&b, self.builder.epsilon))
+            return self.record(a, b);
+
+        if (range.max - range.min <= slow_clip) {
+            if (b.width() == 0 or b.width() >= fat_line_epsilon) return self.visit(b, a, next);
+            return self.visit(a, b, next);
+        }
+
+        const sources = self.builder.sources;
+        const adjacent = a.high == 1 and b.low == 0 and sources[a.source].next == b.source;
+        const previous = a.low == 0 and b.high == 1 and sources[b.source].next == a.source;
+        if (adjacent or previous) {
+            const offset = if (adjacent) self.builder.epsilon else -self.builder.epsilon;
+            const t = curve.getTimeAt(&a.cubic, -offset, null) orelse return;
+            const u = curve.getTimeAt(&b.cubic, offset, null) orelse return;
+            if (adjacent) return self.visit(a.part(0, t), b.part(u, 1), next);
+            return self.visit(a.part(t, 1), b.part(0, u), next);
+        }
+        if (try implicit_form.addImplicitIntersections(self.builder, a.cubic, b.cubic, a.source, b.source, a.source != self.first, a.low, a.high, b.low, b.high)) return;
+        if (a.width() > b.width()) {
+            try self.visit(b, a.part(0, 0.5), next);
+            try self.visit(b, a.part(0.5, 1), next);
+        } else {
+            try self.visit(b.part(0, 0.5), a, next);
+            try self.visit(b.part(0.5, 1), a, next);
+        }
+    }
+};
+
+fn clip(a: *const Cubic, b: *const Cubic) ?struct { min: f64, max: f64 } {
     const baseline: BaselineDistance = .init(b.p0.x, b.p0.y, b.p3.x - b.p0.x, b.p3.y - b.p0.y);
     const d1 = baseline.at(b.p1.x, b.p1.y);
     const d2 = baseline.at(b.p2.x, b.p2.y);
@@ -50,61 +129,13 @@ pub fn addCurveIntersections(self: *Builder, first: Cubic, second: Cubic, c1: us
     inline for ([_]Point{ a.p0, a.p1, a.p2, a.p3 }, 0..) |p, i| {
         dp[i] = baseline.at(p.x, p.y);
     }
-    if (d1 == 0 and d2 == 0 and dp[0] == 0 and dp[1] == 0 and dp[2] == 0 and dp[3] == 0) return;
+    if (d1 == 0 and d2 == 0 and dp[0] == 0 and dp[1] == 0 and dp[2] == 0 and dp[3] == 0) return null;
     var hull = convexHull(dp);
-    const min_clip = clipHull(hull[0], hull[1], d_min, d_max) orelse return;
+    const min_clip = clipHull(hull[0], hull[1], d_min, d_max) orelse return null;
     hull[0].reverse();
     hull[1].reverse();
-    const max_clip = clipHull(hull[0], hull[1], d_min, d_max) orelse return;
-    var t_min_new = t_min + (t_max - t_min) * min_clip;
-    var t_max_new = t_min + (t_max - t_min) * max_clip;
-    if (@max(u_max - u_min, t_max_new - t_min_new) < fat_line_epsilon) {
-        const t = (t_min_new + t_max_new) / 2;
-        const u = (u_min + u_max) / 2;
-        try self.addLocation(if (flip) c2 else c1, if (flip) u else t, if (flip) c1 else c2, if (flip) t else u, false);
-        return;
-    }
-    a = curve.getPart(&a, min_clip, max_clip);
-    const u_difference = u_max - u_min;
-    if (max_clip - min_clip > slow_clip) {
-        const is_next = t_max_new == 1 and u_min == 0 and self.sources[c1].next == c2;
-        const is_previous = !is_next and t_min_new == 0 and u_max == 1 and self.sources[c2].next == c1;
-        if (is_next or is_previous) {
-            const offset = if (is_next) self.epsilon else -self.epsilon;
-            const s1 = curve.getTimeAt(&a, -offset, null);
-            const s2 = curve.getTimeAt(&b, offset, null);
-            if (s1 != null and s2 != null) {
-                const t = t_min_new + (t_max_new - t_min_new) * s1.?;
-                const u = u_min + (u_max - u_min) * s2.?;
-                if (is_next) {
-                    a = curve.getPart(&a, 0, s1.?);
-                    b = curve.getPart(&b, s2.?, 1);
-                    t_max_new = t;
-                    u_min = u;
-                } else {
-                    a = curve.getPart(&a, s1.?, 1);
-                    b = curve.getPart(&b, 0, s2.?);
-                    t_min_new = t;
-                    u_max = u;
-                }
-                try addCurveIntersections(self, a, b, c1, c2, flip, recursion, calls, t_min_new, t_max_new, u_min, u_max);
-            }
-        } else if (!try implicit_form.addImplicitIntersections(self, a, b, c1, c2, flip, t_min_new, t_max_new, u_min, u_max)) {
-            if (t_max_new - t_min_new > u_difference) {
-                const parts = a.split(0.5);
-                const t = (t_min_new + t_max_new) / 2;
-                try addCurveIntersections(self, b, parts.left, c2, c1, !flip, recursion, calls, u_min, u_max, t_min_new, t);
-                try addCurveIntersections(self, b, parts.right, c2, c1, !flip, recursion, calls, u_min, u_max, t, t_max_new);
-            } else {
-                const parts = b.split(0.5);
-                const u = (u_min + u_max) / 2;
-                try addCurveIntersections(self, parts.left, a, c2, c1, !flip, recursion, calls, u_min, u, t_min_new, t_max_new);
-                try addCurveIntersections(self, parts.right, a, c2, c1, !flip, recursion, calls, u, u_max, t_min_new, t_max_new);
-            }
-        }
-    } else if (u_difference == 0 or u_difference >= fat_line_epsilon) {
-        try addCurveIntersections(self, b, a, c2, c1, !flip, recursion, calls, u_min, u_max, t_min_new, t_max_new);
-    } else try addCurveIntersections(self, a, b, c1, c2, flip, recursion, calls, t_min_new, t_max_new, u_min, u_max);
+    const max_clip = clipHull(hull[0], hull[1], d_min, d_max) orelse return null;
+    return .{ .min = min_clip, .max = max_clip };
 }
 
 const Hull = struct {
@@ -166,8 +197,7 @@ test "paired intersections: fat-line and implicit Bernstein retain both quadrati
         if (implicit) {
             try t.expect(try implicit_form.addImplicitIntersections(&builder, sources[0].cubic, sources[1].cubic, 0, 1, false, 0, 1, 0, 1));
         } else {
-            var calls: usize = 0;
-            try addCurveIntersections(&builder, sources[0].cubic, sources[1].cubic, 0, 1, false, 0, &calls, 0, 1, 0, 1);
+            try addCurveIntersections(&builder, 0, 1);
         }
         try t.expectEqual(@as(usize, 2), builder.events.items.len);
         for (builder.events.items, [_]f64{ (1 - @sqrt(@as(f64, 2.0 / 3.0))) / 2, (1 + @sqrt(@as(f64, 2.0 / 3.0))) / 2 }) |event, expected| {
@@ -176,4 +206,18 @@ test "paired intersections: fat-line and implicit Bernstein retain both quadrati
             try t.expectApproxEqAbs(@as(f64, 0.5), event.point.y, 1e-9);
         }
     }
+}
+
+test "spatial convergence bounds both whole spans, including returning handles" {
+    const t = std.testing;
+    const origin = Span{ .source = 0, .cubic = .line(.zero, .zero) };
+    const neighbor = Span{ .source = 1, .cubic = .line(.zero, .{ .x = 0.3, .y = 0.4 }) };
+    var loop = origin;
+    loop.cubic.p1.x = 2;
+    loop.cubic.p2.x = -2;
+    const far = Span{ .source = 2, .cubic = .line(.{ .x = 0.4, .y = 0.4 }, .{ .x = 0.4, .y = 0.4 }) };
+    try t.expect(origin.oneVertex(&neighbor, 0.5));
+    try t.expect(!origin.oneVertex(&far, 0.5));
+    try t.expect(!loop.oneVertex(&neighbor, 0.5));
+    try t.expect(!neighbor.oneVertex(&loop, 0.5));
 }

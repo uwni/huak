@@ -29,6 +29,7 @@ fn appendDraw(path: *Path, segment: Path.Segment) Error!void {
         .move => |point| try path.moveTo(point),
         .line => |point| try path.lineTo(point),
         .cubic => |curve| try path.cubicTo(curve.c1, curve.c2, curve.end),
+        .arc => |arc| try path.arcTo(arc),
         .close => unreachable,
     }
 }
@@ -41,15 +42,13 @@ fn copyDraw(output: *Path, segment: Path.Segment, provenance: ?Provenance, index
 }
 
 fn appendSubpath(output: *Path, subpath: *Path, closed: bool, origin: g.Point, provenance: ?Provenance) !void {
-    if (subpath.segments.items.len == 0) return;
-    const segments = subpath.segments.items;
+    if (subpath.segments.len == 0) return;
+    const segments = subpath.segments.view();
     var last_begin: usize = 0;
-    var first_end = segments.len;
-    for (segments[1..], 1..) |segment, index| if (segment == .move) {
-        if (first_end == segments.len) first_end = index;
+    for (1..segments.len) |index| if (segments.tag(index) == .move) {
         last_begin = index;
     };
-    const leading = segments[0].move.eql(origin);
+    const leading = segments.get(0).move.eql(origin);
     const trailing = subpath.current.?.eql(origin);
     if (closed and leading and trailing) {
         if (last_begin == 0) {
@@ -63,10 +62,8 @@ fn appendSubpath(output: *Path, subpath: *Path, closed: bool, origin: g.Point, p
         } else {
             // Join the final on-interval through the close seam to the first
             // interval. This avoids introducing two artificial end caps.
-            try copyDraw(output, segments[last_begin], provenance, last_begin);
-            for (segments[last_begin + 1 ..], last_begin + 1..) |segment, index| try copyDraw(output, segment, provenance, index);
-            for (segments[1..first_end], 1..) |segment, index| try copyDraw(output, segment, provenance, index);
-            for (segments[first_end..last_begin], first_end..) |segment, index| try copyDraw(output, segment, provenance, index);
+            for (last_begin..segments.len) |index| try copyDraw(output, segments.get(index), provenance, index);
+            for (1..last_begin) |index| try copyDraw(output, segments.get(index), provenance, index);
         }
     } else {
         try output.append(subpath.*);
@@ -103,8 +100,8 @@ test "mapped dashes preserve the shared traversal and original contour times" {
     defer plain.deinit();
     var traced = try mapped(t.allocator, source, &.{ 50, 50 }, 0, .{ .tolerance = 1e-4 });
     defer traced.deinit();
-    try t.expectEqualSlices(Path.Segment, plain.segments.items, traced.path.segments.items);
-    try t.expectEqual(plain.segments.items.len, traced.spans.len);
+    try t.expect(plain.segments.eql(traced.path.segments.view()));
+    try t.expectEqual(plain.segments.len, traced.spans.len);
     try t.expectEqual(@as(usize, 0), traced.spans[1].contour);
     try t.expectApproxEqAbs(std.math.pow(f64, 0.5, 1.0 / 3.0), traced.spans[1].end, 1e-4);
     try t.expectEqual(@as(usize, 1), traced.spans[3].contour);
@@ -122,17 +119,17 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
             var contour: usize = 0;
             var current: ?g.Point = null;
             var start: ?g.Point = null;
-            for (path.segments.items) |segment| {
+            for (0..path.segments.len) |index| {
                 const begin = time;
-                switch (segment) {
-                    .move => |point| {
+                switch (path.segments.tag(index)) {
+                    .move => {
                         if (mapping.items.len != 0) contour += 1;
-                        current = point;
-                        start = point;
+                        current = path.segments.endPoint(index).?;
+                        start = current;
                     },
-                    .line, .cubic => {
+                    .line, .cubic, .arc => {
                         if (current == null) return error.InvalidPath;
-                        current = if (segment == .line) segment.line else segment.cubic.end;
+                        current = path.segments.endPoint(index).?;
                         time += 1;
                     },
                     .close => {
@@ -181,7 +178,8 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
     var time: f64 = 0;
     var contour: usize = 0;
     var distance: f64 = 0;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (current != null) try appendSubpath(&result, &builder.result, false, start.?, provenance);
             builder.result.segments.clearRetainingCapacity();
@@ -196,14 +194,10 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
             current = point;
             start = point;
         },
-        .line, .cubic, .close => {
+        .line, .cubic, .arc, .close => {
             const previous = current orelse return error.InvalidPath;
-            const point = switch (segment) {
-                .line => segment.line,
-                .cubic => segment.cubic.end,
-                .close => start.?,
-                else => unreachable,
-            };
+            const source = Path.Curve.fromSegment(segment, previous, start.?);
+            const point = source.end();
             const begin = distance;
             const source_time = time;
             if (segment != .close or !previous.eql(point)) {
@@ -213,10 +207,10 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
                 // this curve, without a second arc-length implementation.
                 while (edge < measured.edges.len and measured.edges[edge].end_time <= time) : (edge += 1) distance = measured.edges[edge].end;
             }
-            if (segment == .cubic) {
-                const curve = segment.cubic;
-                try builder.cubic(.{ .p0 = previous, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end }, measured, begin, distance, source_time);
-            } else try builder.line(previous, point, source_time, time);
+            if (source == .line)
+                try builder.line(previous, point, source_time, time)
+            else
+                try builder.curve(source, measured, begin, distance, source_time);
             current = point;
             if (segment == .close) {
                 try appendSubpath(&result, &builder.result, true, start.?, provenance);
@@ -244,11 +238,12 @@ test "closed all-on dashes retain closure and on intervals join across seam" {
     try square.close();
     var whole = try dashed(std.testing.allocator, square, &.{ 50, 10 }, 0, .{});
     defer whole.deinit();
-    try std.testing.expect(whole.segments.items[whole.segments.items.len - 1] == .close);
+    try std.testing.expect(whole.segments.tag(whole.segments.len - 1) == .close);
     var seamed = try dashed(std.testing.allocator, square, &.{ 15, 10 }, 0, .{});
     defer seamed.deinit();
     var contours: usize = 0;
-    for (seamed.segments.items) |segment| if (segment == .move) {
+    var seamed_iter = seamed.segments.iterator();
+    while (seamed_iter.next()) |segment| if (segment == .move) {
         contours += 1;
     };
     try std.testing.expectEqual(@as(usize, 1), contours);
@@ -263,24 +258,45 @@ test "curved dash subpaths reset and closed seam stitching preserves cubics" {
     try curves.cubicTo(.{ .x = 500, .y = 100 }, .{ .x = 600, .y = 100 }, .{ .x = 600, .y = 0 });
     var reset = try dashed(std.testing.allocator, curves, &.{ 100, 300 }, 0, .{});
     defer reset.deinit();
-    try std.testing.expectEqual(@as(usize, 4), reset.segments.items.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 500), reset.segments.items[3].cubic.end.x - reset.segments.items[1].cubic.end.x, 1e-9);
-    var circle = try Path.circle(std.testing.allocator, .zero, 10);
+    try std.testing.expectEqual(@as(usize, 4), reset.segments.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 500), reset.segments.get(3).cubic.end.x - reset.segments.get(1).cubic.end.x, 1e-9);
+    var circle = try Path.cubicCircle(std.testing.allocator, .zero, 10);
     defer circle.deinit();
     var whole = try dashed(std.testing.allocator, circle, &.{ 100, 10 }, 0, .{});
     defer whole.deinit();
-    try std.testing.expectEqualSlices(Path.Segment, circle.segments.items, whole.segments.items);
+    try std.testing.expect(circle.segments.eql(whole.segments.view()));
     var seamed = try dashed(std.testing.allocator, circle, &.{ 20, 10 }, 0, .{});
     defer seamed.deinit();
     var contours: usize = 0;
     var cubics: usize = 0;
-    for (seamed.segments.items) |segment| switch (segment) {
+    var seamed_iter = seamed.segments.iterator();
+    while (seamed_iter.next()) |segment| switch (segment) {
         .move => contours += 1,
         .cubic => cubics += 1,
         else => return error.TestUnexpectedResult,
     };
     try std.testing.expectEqual(@as(usize, 2), contours);
     try std.testing.expect(cubics >= 4);
+}
+
+test "circular dash subpaths retain native arcs through the closed seam" {
+    var circle = try Path.circle(std.testing.allocator, .zero, 10);
+    defer circle.deinit();
+    var whole = try dashed(std.testing.allocator, circle, &.{ 100, 10 }, 0, .{});
+    defer whole.deinit();
+    try std.testing.expect(circle.segments.eql(whole.segments.view()));
+    var cut = try dashed(std.testing.allocator, circle, &.{ 20, 10 }, 0, .{});
+    defer cut.deinit();
+    var contours: usize = 0;
+    var length: f64 = 0;
+    var cut_iter = cut.segments.iterator();
+    while (cut_iter.next()) |segment| switch (segment) {
+        .move => contours += 1,
+        .arc => |a| length += a.radius().? * a.sweep,
+        else => return error.TestUnexpectedResult,
+    };
+    try std.testing.expectEqual(@as(usize, 2), contours);
+    try std.testing.expectApproxEqAbs(@as(f64, 10 * std.math.tau - 20), length, 1e-12);
 }
 
 fn allocationExercise(allocator: std.mem.Allocator) !void {
@@ -292,7 +308,7 @@ fn allocationExercise(allocator: std.mem.Allocator) !void {
     try line.close();
     var result = try dashed(allocator, line, &.{ 2, 1 }, -1, .{});
     defer result.deinit();
-    try std.testing.expect(result.segments.items.len != 0);
+    try std.testing.expect(result.segments.len != 0);
 }
 test "dash allocation failures release subdivision and closed-seam buffers" {
     var moving = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });

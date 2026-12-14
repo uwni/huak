@@ -1,10 +1,10 @@
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
-import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
+import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
 import "plot/statistics.huak".{area, where_above, where_below}
 export Figure, Axis, Side, Marker, BarLabels, BarDatum
-export Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
+export Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
 export add_axis, axis, area, where_above, where_below
 export remap, on_axes, arrowed, breaks
 export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels
@@ -22,6 +22,7 @@ mixfix(axis) axis of _ at _ in unary
 mixfix(Side) side _ in unary
 mixfix(Lines) lines x _ y _ in unary
 mixfix(Scatter) scatter x _ y _ in unary
+mixfix(Dumbbell) dumbbell categories _ from _ to _ in unary
 mixfix(Graph) graph _ over _ in unary
 mixfix(Parametric) parametric _ over _ in unary
 mixfix(Bar) bar categories _ values _ in unary

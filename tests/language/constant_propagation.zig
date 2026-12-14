@@ -165,7 +165,7 @@ test "constant propagation produces the same native SVG PDF and mutable path inp
             var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
             defer machine.deinit();
             _ = try machine.execute(&.{.{ .name = "variant", .value = if (variant) "true" else "false" }});
-            try t.expectEqual(@as(usize, 4), l.types.sequence(machine.getGlobal("points").?).?.len);
+            try t.expectEqual(@as(usize, 4), l.types.sequence(machine.getGlobal("points").?).?.len());
             var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
             defer svg.deinit();
             var pdf = try runtime.render(machine.getGlobal("pic").?, .pdf);

@@ -1,0 +1,40 @@
+import "../plot.huak".*
+import color.rgb
+
+// A separate tick marks each channel's decision threshold.
+channels := ["A", "B", "C", "D", "E"]
+low := [7, 12, 4, 11, 17]
+high := [63, 54, 46, 40, 35]
+threshold := [51, 32, 22, 27, 25]
+
+ink := rgb(0.10, 0.17, 0.23)
+blue := rgb(0.12, 0.32, 0.56)
+teal := rgb(0.02, 0.46, 0.44)
+rust := rgb(0.76, 0.29, 0.12)
+tick := custom_marker(path((0pt, -1pt), (0pt, 1pt)), size: 13pt, filled: false, pen: pen(rust, 1.6pt))
+
+fig := Figure(400pt, 240pt, margin: 12pt, ink:, font_size: 10pt)
+ax := add_axis(fig, Axis(yreverse: true, spines: ["bottom"], title_align: "left", legend_columns: 3))
+plotting ax do
+    title typ[*Signal levels by channel*]
+    xlabel typ[Voltage (mV)]
+    xlim [0, 70]
+    +Side("bottom", step: 10)
+    +Side("left", grid: false, ticks_visible: false)
+    +Dumbbell(
+        channels,
+        low,
+        high,
+        color: rgb(0.54, 0.63, 0.68),
+        width: 1.6pt,
+        start_marker: marker("circle", size: 8pt, stroked: false),
+        finish_marker: marker("diamond", size: 10pt, stroked: false),
+        start_color: blue,
+        start_label: typ[Low],
+        finish_color: teal,
+        finish_label: typ[High],
+    )
+    +Scatter(threshold, channels, marker: tick, label: typ[Threshold])
+    legend "outside-bottom"
+end
+default render fig

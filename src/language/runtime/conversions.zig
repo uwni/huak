@@ -37,7 +37,7 @@ pub fn color(self: *Runtime, value: Value) !DisplayList.Color {
 }
 
 pub fn penValue(self: *Runtime, value: Value) !DisplayList.Pen {
-    return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)];
+    return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)].*;
 }
 
 fn gradientValue(self: *Runtime, value: Value) !*const DisplayList.Gradient {
@@ -88,8 +88,8 @@ pub fn transformValue(self: *Runtime, value: Value) !g.Transform {
     };
 }
 
-pub fn modelResult(self: *Runtime, kind: Model.Kind, args: []const Value) !Value {
-    for (args) |value| switch (value) {
+pub fn modelResult(self: *Runtime, kind: Model.Kind, args: types.List) !Value {
+    for (0..args.len()) |i| switch (args.get(i)) {
         .int, .number, .quantity, .vec2, .vec3 => {},
         .handle => |ref| switch (ref.kind) {
             .path, .shape, .transform => {},
@@ -97,8 +97,9 @@ pub fn modelResult(self: *Runtime, kind: Model.Kind, args: []const Value) !Value
         },
         else => return error.InvalidModelArgument,
     };
-    const arguments = try self.gpa.dupe(Value, args);
+    const arguments = try self.gpa.alloc(Value, args.len());
     errdefer self.gpa.free(arguments);
+    for (arguments, 0..) |*target, i| target.* = args.get(i);
     return store(self, Model.Node, &self.models, .{ .kind = kind, .arguments = arguments }, .shape);
 }
 
@@ -148,10 +149,10 @@ pub fn lengthPoints(v: Value) !f64 {
 }
 
 /// Native points for a list of lengths, in one allocation owned by the caller.
-pub fn lengths(allocator: std.mem.Allocator, values: []const Value) ![]f64 {
-    const result = try allocator.alloc(f64, values.len);
+pub fn lengths(allocator: std.mem.Allocator, values: types.List) ![]f64 {
+    const result = try allocator.alloc(f64, values.len());
     errdefer allocator.free(result);
-    for (values, result) |value, *out| out.* = try lengthPoints(value);
+    for (result, 0..) |*out, i| out.* = try lengthPoints(values.get(i));
     return result;
 }
 
@@ -189,7 +190,7 @@ pub fn string(v: Value) ![]const u8 {
     };
 }
 
-pub fn sequence(v: Value) ![]const Value {
+pub fn sequence(v: Value) !types.List {
     return types.sequence(v) orelse error.TypeMismatch;
 }
 

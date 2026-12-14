@@ -32,7 +32,9 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             const combined = combined: {
                 var result = Path.init(self.gpa);
                 errdefer result.deinit();
-                for (try sequence(arg.paths)) |item| {
+                const paths = try sequence(arg.paths);
+                for (0..paths.len()) |i| {
+                    const item = paths.get(i);
                     if (!item.valueType().is(.path)) {
                         self.native_message = "compound requires path elements";
                         return error.TypeMismatch;
@@ -65,7 +67,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .reverse, .closed => {
             if (arg.curve.valueType().is(.shape))
-                return conversions.modelResult(self, if (id == .reverse) .reverse else .closed, &.{arg.curve});
+                return conversions.modelResult(self, if (id == .reverse) .reverse else .closed, .{ .view = &.{arg.curve} });
             if (id == .reverse) return self.pathResult(try (try self.path(arg.curve)).reverse(self.gpa));
             const closed = closed: {
                 var result = try (try self.path(arg.curve)).clone(self.gpa);
@@ -77,7 +79,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .joined => {
             if (arg.first.valueType().is(.shape) or arg.second.valueType().is(.shape))
-                return conversions.modelResult(self, .joined, &.{ arg.first, arg.second });
+                return conversions.modelResult(self, .joined, .{ .view = &.{ arg.first, arg.second } });
             const joined = joined: {
                 var result = try (try self.path(arg.first)).clone(self.gpa);
                 errdefer result.deinit();
@@ -122,10 +124,10 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
 fn constructPath(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     const gpa = self.gpa;
     switch (id) {
-        .circle => if (arg.center == .vec3) return conversions.modelResult(self, .circle, &.{ arg.center, arg.radius }),
-        .ellipse => if (arg.center == .vec3) return conversions.modelResult(self, .ellipse, &.{ arg.center, arg.rx, arg.ry }),
-        .arc => if (arg.center == .vec3) return conversions.modelResult(self, .arc, &.{ arg.center, arg.radius, arg.start, arg.sweep }),
-        .bezier => if (arg.start == .vec3) return conversions.modelResult(self, .cubic, &.{ arg.start, arg.control1, arg.control2, arg.finish }),
+        .circle => if (arg.center == .vec3) return conversions.modelResult(self, .circle, .{ .view = &.{ arg.center, arg.radius } }),
+        .ellipse => if (arg.center == .vec3) return conversions.modelResult(self, .ellipse, .{ .view = &.{ arg.center, arg.rx, arg.ry } }),
+        .arc => if (arg.center == .vec3) return conversions.modelResult(self, .arc, .{ .view = &.{ arg.center, arg.radius, arg.start, arg.sweep } }),
+        .bezier => if (arg.start == .vec3) return conversions.modelResult(self, .cubic, .{ .view = &.{ arg.start, arg.control1, arg.control2, arg.finish } }),
         else => {},
     }
     const built = built: {
@@ -155,10 +157,10 @@ fn constructPath(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments
             .smooth => {
                 const values = try sequence(arg.points);
                 const closed = if (arg.closed) |given| try boolean(given) else false;
-                const knots = try gpa.alloc(hobby.Knot, values.len);
+                const knots = try gpa.alloc(hobby.Knot, values.len());
                 defer gpa.free(knots);
                 const tension = if (arg.tension) |given| try numeric(given) else 1;
-                for (values, knots) |v, *k| k.* = .{ .point = try point(v), .incoming_tension = tension, .outgoing_tension = tension };
+                for (knots, 0..) |*k, i| k.* = .{ .point = try point(values.get(i)), .incoming_tension = tension, .outgoing_tension = tension };
                 result = try path_construct.fromKnots(gpa, knots, .{ .closed = closed });
             },
             else => unreachable,
@@ -166,10 +168,10 @@ fn constructPath(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments
         break :built result;
     };
     // A spatial rectangle is the profile of a model; its path is stored too.
-    if (id == .rectangle) if (arg.origin == .vec3) return conversions.modelResult(self, .profile, &.{
+    if (id == .rectangle) if (arg.origin == .vec3) return conversions.modelResult(self, .profile, .{ .view = &.{
         try self.pathResult(built),               arg.origin,
         .{ .vec3 = .{ .x = 1, .y = 0, .z = 0 } }, .{ .vec3 = .{ .x = 0, .y = 1, .z = 0 } },
-    });
+    } });
     return self.pathResult(built);
 }
 
@@ -177,17 +179,17 @@ fn constructPath(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments
 /// as one list followed by whether it is closed and the joins between them.
 pub fn pathFromPoints(self: *Runtime, args: []const Value) !Value {
     const gpa = self.gpa;
-    const from_list = types.sequence(args[0]) != null;
+    const from_list = args[0] == .list;
     if (from_list and args.len > 3) return error.InvalidPath;
-    const values = if (from_list) try sequence(args[0]) else args;
+    const values: types.List = if (from_list) args[0].list else .{ .view = args };
     const closed = if (from_list and hasArgument(args, 1)) try boolean(args[1]) else false;
-    if (values.len != 0 and values[0] == .vec3) {
-        if (values.len < 2) return error.TooFewKnots;
-        for (values) |v| if (v != .vec3) return error.ExpectedVec3;
+    if (values.len() != 0 and values.get(0) == .vec3) {
+        if (values.len() < 2) return error.TooFewKnots;
+        for (0..values.len()) |i| if (values.get(i) != .vec3) return error.ExpectedVec3;
         if (from_list and hasArgument(args, 2)) {
             const joins = try sequence(args[2]);
-            if (joins.len != values.len - @intFromBool(!closed)) return error.InvalidJoinCount;
-            for (joins) |join| if (!std.mem.eql(u8, try string(join), "straight")) return error.HobbyRequiresPlanarPath;
+            if (joins.len() != values.len() - @intFromBool(!closed)) return error.InvalidJoinCount;
+            for (0..joins.len()) |i| if (!std.mem.eql(u8, try string(joins.get(i)), "straight")) return error.HobbyRequiresPlanarPath;
         }
         return conversions.modelResult(self, if (closed) .polygon else .polyline, values);
     }
@@ -198,17 +200,17 @@ pub fn pathFromPoints(self: *Runtime, args: []const Value) !Value {
         errdefer result.deinit();
         if (from_list and hasArgument(args, 2)) {
             const kinds = try sequence(args[2]);
-            const points = try gpa.alloc(g.Point, values.len);
+            const points = try gpa.alloc(g.Point, values.len());
             defer gpa.free(points);
-            const joins = try gpa.alloc(path_construct.Join, kinds.len);
+            const joins = try gpa.alloc(path_construct.Join, kinds.len());
             defer gpa.free(joins);
-            for (points, values) |*out, value| out.* = try point(value);
-            for (joins, kinds) |*out, value| out.* = std.meta.stringToEnum(path_construct.Join, try string(value)) orelse return error.InvalidPathJoin;
+            for (points, 0..) |*out, i| out.* = try point(values.get(i));
+            for (joins, 0..) |*out, i| out.* = std.meta.stringToEnum(path_construct.Join, try string(kinds.get(i))) orelse return error.InvalidPathJoin;
             result = try path_construct.construct(gpa, points, joins, .{ .closed = closed });
         } else {
-            if (values.len == 0) return error.InvalidPath;
-            try result.moveTo(try point(values[0]));
-            for (values[1..]) |v| try result.lineTo(try point(v));
+            if (values.len() == 0) return error.InvalidPath;
+            try result.moveTo(try point(values.get(0)));
+            for (1..values.len()) |i| try result.lineTo(try point(values.get(i)));
             if (closed) try result.close();
         }
         break :built result;

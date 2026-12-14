@@ -242,10 +242,20 @@ fn constantSafe(value: bc.Value) bool {
     return switch (value) {
         .handle, .dict, .record, .object => false,
         .function => |function| function != .bound,
-        .list => |list| blk: {
-            if (list != .view) break :blk false;
-            for (list.items()) |item| if (!constantSafe(item)) break :blk false;
-            break :blk true;
+        .list => |list| switch (list) {
+            .owned => false,
+            .view => |items| blk: {
+                for (items) |item| if (!constantSafe(item)) break :blk false;
+                break :blk true;
+            },
+            .template => |stored| switch (stored.column) {
+                .unit, .none, .omitted, .int, .number, .quantity, .boolean, .string, .vec2, .vec3 => true,
+                .handle, .dict, .record, .object => stored.len() == 0,
+                .list, .function, .mixed => blk: {
+                    for (0..stored.len()) |i| if (!constantSafe(stored.get(i))) break :blk false;
+                    break :blk true;
+                },
+            },
         },
         else => true,
     };

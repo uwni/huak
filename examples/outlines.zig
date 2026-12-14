@@ -97,13 +97,13 @@ pub fn main(init: std.process.Init) !void {
         if (part.path.segmentCount() == 0) continue;
         // These are ordinary huak control points. No call back to Typst is
         // involved in editing or transforming the extracted glyph geometry.
-        for (part.path.segments.items) |*segment| switch (segment.*) {
-            .cubic => |*curve| {
-                curve.c1.x += 2.5;
-                curve.c2.y *= 1.08;
-            },
-            else => {},
-        };
+        for (0..part.path.segments.len) |i| {
+            if (part.path.segments.tag(i) != .cubic) continue;
+            var curve = part.path.segments.get(i).cubic;
+            curve.c1.x += 2.5;
+            curve.c2.y *= 1.08;
+            part.path.segments.set(i, .{ .cubic = curve });
+        }
         const phase: f64 = @floatFromInt(index);
         try part.path.transform(g.Transform.scaling(1.12, 1.2 + 0.12 * @sin(phase)).then(g.Transform.rotation(0.07 * @sin(phase + 1))));
         const fill = try machine.invokeFunction(glyph, &.{.{ .int = @intCast(index) }});

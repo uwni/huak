@@ -211,7 +211,7 @@ pub fn wrapperAnimation(self: *SmilEncoder, track: *const animation.Track, ancho
             try self.xml.elementEndEmpty();
             try self.xml.elementStart("animateMotion");
             self.value.clearRetainingCapacity();
-            try values.pathData(&self.value.writer, motion.path);
+            try values.pathData(&self.value.writer, motion.path, &.{});
             try self.xml.attribute("path", self.value.written());
             try self.xml.attribute("rotate", switch (motion.rotate) {
                 .none => "0",
@@ -260,7 +260,7 @@ pub fn basePaint(self: *SmilEncoder, active: evaluate.Active) !void {
             defer shape.deinit();
             try evaluate.path(&shape, keys, track.easing, at);
             self.value.clearRetainingCapacity();
-            try values.pathData(&self.value.writer, shape.segments.items);
+            try values.pathData(&self.value.writer, shape.segments.view(), &.{});
             try self.xml.attribute("d", self.value.written());
         },
         else => unreachable,
@@ -283,7 +283,7 @@ fn paintSet(self: *SmilEncoder, track: *const animation.Track, anchor: ?AnchorPr
         .stroke_width => |keys| try self.writeSetScalar(track, anchor, "stroke-width", keys[keys.len - 1].value),
         .path => |keys| {
             self.value.clearRetainingCapacity();
-            try values.pathData(&self.value.writer, keys[keys.len - 1].value);
+            try values.pathData(&self.value.writer, keys[keys.len - 1].value, &.{});
             try self.writeSetFromValue(track, anchor, "d");
         },
         else => unreachable,
@@ -324,9 +324,11 @@ pub fn paintAnimation(self: *SmilEncoder, track: *const animation.Track, anchor:
             try self.xml.elementStart("animate");
             try self.xml.attribute("attributeName", "d");
             self.value.clearRetainingCapacity();
+            const layout = try values.morphLayout(self.value.allocator, track.property);
+            defer self.value.allocator.free(layout);
             for (keys, 0..) |key, i| {
                 if (i != 0) try self.value.writer.writeByte(';');
-                try values.pathData(&self.value.writer, key.value);
+                try values.pathData(&self.value.writer, key.value, layout);
             }
             try self.xml.attribute("values", self.value.written());
             try self.common(track, anchor, keys, .animate);

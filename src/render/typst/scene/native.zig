@@ -35,8 +35,75 @@ pub fn scene(self: *Builder, items: []const c.TypstSceneItem, size: c.TypstPoint
     return result orelse error.InvalidResult;
 }
 
+pub const PathCache = struct {
+    const capacity = 4;
+    const Entry = struct { source: u32, first: usize, count: usize, native: *const c.TypstPath };
+
+    entries: [capacity]Entry = undefined,
+    len: u8 = 0,
+
+    pub fn get(self: *PathCache, range: DisplayList.PathRef) ?*const c.TypstPath {
+        for (self.entries[0..self.len], 0..) |entry, i| {
+            if (entry.source == range.source and entry.first == range.first and entry.count == range.count) {
+                if (i != 0) {
+                    var j = i;
+                    while (j > 0) : (j -= 1) self.entries[j] = self.entries[j - 1];
+                    self.entries[0] = entry;
+                }
+                return entry.native;
+            }
+        }
+        return null;
+    }
+
+    pub fn put(self: *PathCache, range: DisplayList.PathRef, native: *const c.TypstPath) void {
+        const keep = @min(@as(usize, self.len), capacity - 1);
+        var i = keep;
+        while (i > 0) : (i -= 1) self.entries[i] = self.entries[i - 1];
+        self.entries[0] = .{ .source = range.source, .first = range.first, .count = range.count, .native = native };
+        if (self.len < capacity) self.len += 1;
+    }
+};
+
+pub const StyleCache = struct {
+    const capacity = 4;
+    pub const Value = struct {
+        style: *const c.TypstStyle,
+        options: ?*const c.TypstSceneItemOptions,
+    };
+    const Entry = struct { source: *const DisplayList.Style, value: Value };
+
+    entries: [capacity]Entry = undefined,
+    len: u8 = 0,
+
+    pub fn get(self: *StyleCache, source: *const DisplayList.Style) ?Value {
+        for (self.entries[0..self.len], 0..) |entry, i| {
+            if (entry.source == source) {
+                if (i != 0) {
+                    var j = i;
+                    while (j > 0) : (j -= 1) self.entries[j] = self.entries[j - 1];
+                    self.entries[0] = entry;
+                }
+                return entry.value;
+            }
+        }
+        return null;
+    }
+
+    pub fn put(self: *StyleCache, source: *const DisplayList.Style, value: Value) void {
+        const keep = @min(@as(usize, self.len), capacity - 1);
+        var i = keep;
+        while (i > 0) : (i -= 1) self.entries[i] = self.entries[i - 1];
+        self.entries[0] = .{ .source = source, .value = value };
+        if (self.len < capacity) self.len += 1;
+    }
+};
+
 pub fn path(self: *Builder, range: DisplayList.PathRef) !*const c.TypstPath {
-    return pathData(self, try self.segments.slice(range));
+    if (self.path_cache.get(range)) |cached| return cached;
+    const result = try pathData(self, try self.segments.slice(range));
+    self.path_cache.put(range, result);
+    return result;
 }
 
 pub fn pathData(self: *Builder, segments: []const c.TypstPathSegment) !*const c.TypstPath {
@@ -104,6 +171,27 @@ pub fn style(self: *Builder, value: *const DisplayList.Style) !*const c.TypstSty
     return styleIn(self.arena.allocator(), value);
 }
 
+/// Convert and reuse native style and gradient records for an immutable Style
+/// pointer owned by the picture or prepared strokes.
+pub fn cachedStyle(self: *Builder, value: *const DisplayList.Style) !StyleCache.Value {
+    if (self.style_cache.get(value)) |cached| return cached;
+    const memory = self.arena.allocator();
+    const fill_gradient = value.gradientFor(.fill);
+    const stroke_gradient = value.gradientFor(.stroke);
+    var options: ?*const c.TypstSceneItemOptions = null;
+    if (fill_gradient != null or stroke_gradient != null) {
+        const record = try memory.create(c.TypstSceneItemOptions);
+        record.* = std.mem.zeroes(c.TypstSceneItemOptions);
+        record.struct_size = @sizeOf(c.TypstSceneItemOptions);
+        if (fill_gradient) |gradient| record.fill_gradient = try nativeGradientIn(self, memory, gradient);
+        if (stroke_gradient) |gradient| record.stroke_gradient = try nativeGradientIn(self, memory, gradient);
+        options = record;
+    }
+    const result: StyleCache.Value = .{ .style = try styleIn(memory, value), .options = options };
+    self.style_cache.put(value, result);
+    return result;
+}
+
 pub fn styleIn(memory: std.mem.Allocator, value: *const DisplayList.Style) !*const c.TypstStyle {
     const result = try memory.create(c.TypstStyle);
     result.* = std.mem.zeroes(c.TypstStyle);
@@ -155,6 +243,35 @@ pub fn nativeTransform(value: g.Transform) c.TypstTransform {
     return .{ .xx = value.a, .yx = value.b, .xy = value.c, .yy = value.d, .dx = value.e, .dy = value.f };
 }
 
+/// This is the boundary between analytic drawing geometry and the
+/// MOVE/LINE/CUBIC/CLOSE records accepted by libtypst.
+pub fn segmentSize(segments: Path.View, i: usize) !usize {
+    return if (segments.tag(i) == .arc) segments.payload(i, .arc).cubicCount(g.curve_tolerance) else 1;
+}
+
+pub fn encodeSegment(segment: Path.Segment, out: []c.TypstPathSegment) void {
+    if (segment == .arc) {
+        for (out, 0..) |*dest, i| {
+            const v = segment.arc.cubicPiece(i, out.len);
+            dest.* = pathSegment(.{ .cubic = .{ .c1 = v.p1, .c2 = v.p2, .end = v.p3 } });
+        }
+    } else out[0] = pathSegment(segment);
+}
+
+pub fn encodePath(allocator: std.mem.Allocator, segments: Path.View) ![]c.TypstPathSegment {
+    var count: usize = 0;
+    for (0..segments.len) |i| count = std.math.add(usize, count, try segmentSize(segments, i)) catch return error.OutOfMemory;
+    const data = try allocator.alloc(c.TypstPathSegment, count);
+    errdefer allocator.free(data);
+    var cursor: usize = 0;
+    for (0..segments.len) |i| {
+        const n = try segmentSize(segments, i);
+        encodeSegment(segments.get(i), data[cursor..][0..n]);
+        cursor += n;
+    }
+    return data;
+}
+
 pub fn pathSegment(segment: Path.Segment) c.TypstPathSegment {
     var raw = std.mem.zeroes(c.TypstPathSegment);
     switch (segment) {
@@ -172,7 +289,107 @@ pub fn pathSegment(segment: Path.Segment) c.TypstPathSegment {
             raw.p2 = .{ .x = curve.c2.x, .y = curve.c2.y };
             raw.p3 = .{ .x = curve.end.x, .y = curve.end.y };
         },
+        .arc => unreachable, // Variable-length encoding goes through encodeSegment.
         .close => raw.kind = c.TYPST_SEGMENT_CLOSE,
     }
     return raw;
+}
+
+test "builder path and style caches reuse native records without aliasing transient styles" {
+    const t = std.testing;
+    const NativeSegments = @import("NativeSegments.zig");
+    const paint_routes = @import("paint.zig");
+    const strokes_mod = @import("strokes.zig");
+    const pens = @import("../../../drawing/pen/root.zig");
+    const a = t.allocator;
+    var circle = try Path.circle(a, .zero, 3);
+    defer circle.deinit();
+    var rect = try Path.rectangle(a, .zero, 4, 4);
+    defer rect.deinit();
+    var picture = DisplayList.init(a);
+    defer picture.deinit();
+    const grad: DisplayList.Gradient = .{ .linear = .{
+        .start = .zero,
+        .end = .{ .x = 4, .y = 0 },
+        .colors = &.{ .black, .white },
+    } };
+    const solid: DisplayList.Style = .{ .fill = .black };
+    const ramped: DisplayList.Style = .{ .fill = .{ .gradient = &grad } };
+    for (0..8) |i| {
+        const dx: f64 = @floatFromInt(i * 10);
+        try picture.addPathView(&circle, &solid, .translation(dx, 0));
+        try picture.addPathView(&rect, &ramped, .translation(dx, 10));
+    }
+    var library: typst.Library = undefined;
+    var builder: Builder = .{
+        .arena = .init(a),
+        .library = &library,
+        .picture = &picture,
+        .size = .{ .x = 100, .y = 100 },
+    };
+    defer builder.deinit();
+    builder.segments = try NativeSegments.init(builder.arena.allocator(), &picture);
+    try builder.levels.append(builder.arena.allocator(), .{});
+    for (picture.commands.items) |*command| {
+        const draw = &command.path;
+        try paint_routes.paint(&builder, .{ .stored = draw.path }, .{ .stable = draw.style }, draw.transform, 0);
+    }
+    const items = builder.levels.items[0].items.items;
+    try t.expectEqual(@as(usize, 16), items.len);
+    for (1..8) |i| {
+        try t.expectEqual(items[0].path, items[i * 2].path);
+        try t.expectEqual(items[0].style, items[i * 2].style);
+        try t.expectEqual(items[1].path, items[i * 2 + 1].path);
+        try t.expectEqual(items[1].style, items[i * 2 + 1].style);
+        try t.expectEqual(items[1].options, items[i * 2 + 1].options);
+        try t.expect(items[1].options != null);
+    }
+    // Transient stack styles must produce distinct records even at the same stack address.
+    for ([_]DisplayList.Color{ .black, .white }) |color| {
+        const temp: DisplayList.Style = .{ .fill = .{ .color = color } };
+        try paint_routes.paint(&builder, .{ .stored = picture.commands.items[0].path.path }, .{ .transient = &temp }, .{}, 0);
+    }
+    const all = builder.levels.items[0].items.items;
+    try t.expect(all[16].style != all[17].style);
+    try t.expectEqual(@as(f64, 0), all[16].style.*.fill.r);
+    try t.expectEqual(@as(f64, 1), all[17].style.*.fill.r);
+
+    // Repeated physical-nib instances resolve once and share encoded stroke paths.
+    var nib_pic = DisplayList.init(a);
+    defer nib_pic.deinit();
+    const nib_style: DisplayList.Style = .{ .pen = .{ .nib = pens.Nib.square(), .width = 1 } };
+    for (0..8) |i| try nib_pic.addPathView(&circle, &nib_style, .translation(@floatFromInt(i * 10), 0));
+    var nib_builder: Builder = .{ .arena = .init(a), .library = &library, .picture = &nib_pic, .size = .{ .x = 100, .y = 100 } };
+    defer nib_builder.deinit();
+    const prepared = try strokes_mod.prepareStrokes(&nib_builder);
+    try t.expectEqual(@as(usize, 8), prepared.len);
+    for (prepared[1..]) |entry| try t.expectEqual(prepared[0].?.path.encoded, entry.?.path.encoded);
+}
+
+test "interleaved non-adjacent native banks merge without growing interval capacity linearly" {
+    const t = std.testing;
+    const NativeSegments = @import("NativeSegments.zig");
+    const a = t.allocator;
+    const bank_a = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 1, .y = 0 } } });
+    const bank_b = Path.View.literal(&.{ .{ .move = .{ .x = 2, .y = 0 } }, .{ .line = .{ .x = 3, .y = 0 } } });
+    var picture = DisplayList.init(a);
+    defer picture.deinit();
+    try picture.sources.appendSlice(a, &.{ .{ .segments = bank_a }, .{ .segments = bank_b } });
+    const ref_a: DisplayList.PathRef = .{ .source = 1, .first = 0, .count = bank_a.len };
+    const ref_b: DisplayList.PathRef = .{ .source = 2, .first = 0, .count = bank_b.len };
+    for (0..64) |_| {
+        try picture.commands.append(a, .{ .path = .{ .path = ref_a, .style = &.{ .fill = .black }, .transform = .{} } });
+        try picture.commands.append(a, .{ .path = .{ .path = ref_b, .style = &.{ .fill = .black }, .transform = .{} } });
+    }
+    var counter = t.FailingAllocator.init(a, .{});
+    const native = try NativeSegments.init(counter.allocator(), &picture);
+    defer native.deinit(counter.allocator());
+    try t.expectEqual(@as(usize, 2), native.intervals.len);
+    try t.expectEqual(bank_a.len + bank_b.len, native.data.len);
+    // Live bytes must stay bounded to the 2 merged intervals + 4 segments.
+    try t.expectEqual(
+        (bank_a.len + bank_b.len) * @sizeOf(c.TypstPathSegment) + 2 * @sizeOf(NativeSegments.Interval),
+        counter.allocated_bytes - counter.freed_bytes,
+    );
+    try t.expect(counter.allocated_bytes <= 4096);
 }

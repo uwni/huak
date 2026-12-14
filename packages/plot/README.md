@@ -27,7 +27,7 @@ default render fig
 
 ## 图种与组成
 
-- 折线、散点、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形和热图。
+- 折线、散点、哑铃图、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形和热图。
 - 线性／对数／分类轴、反向轴、等比例坐标、主次刻度、自定义文字／公式刻度。
 - 规则网格子图、共用坐标轴、图例、色条、参考线和注记。
 - 上下左右独立坐标轴、刻度重映射、轴端及折线箭头，以及带透明缺口的线性和对数断轴。
@@ -59,6 +59,20 @@ default render(fig)
 ```
 
 迁移热图时，将 `colormap("diverging")` 改为 `palette.diverging()`，将 `colormap("sequential")` 改为 `palette.sequential()`。自定义色标中的每个 `[r, g, b]` 改写成 `color.rgb(r, g, b)`。见[热图示例](examples/heatmap.huak)。
+
+## 哑铃图
+
+每行比较两个观测值，用 `Dumbbell(categories, start, finish)` 一次画出所有配对。下面第二行的数值下降，圆点仍代表第一次观测，菱形仍代表第二次。
+
+```huak
+plotting ax do
+    +Dumbbell(["A", "B", "C"], [2, 8, 4], [7, 5, 9],
+        start_label: typ[Before], finish_label: typ[After])
+    legend "outside-right"
+end
+```
+
+也可以写 `+dumbbell categories rows from before to after`。默认横向，`orientation: "vertical"` 改为纵向。用 `marker` 统一两端的标记，或用 `start_marker`、`finish_marker` 分别指定。两端颜色和图例文字也可独立设置。若每行另有阈值，可叠加一层带短竖线标记的散点，见[示例](examples/dumbbell.huak)和[效果图](gallery/dumbbell.svg)。
 
 ## 柱上标签
 

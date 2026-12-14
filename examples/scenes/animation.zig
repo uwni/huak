@@ -35,7 +35,7 @@ pub const Prepared = struct {
     allocator: std.mem.Allocator,
     samples: sampling.Samples,
     translations: []a.PointKey,
-    orbit: []Path.Segment,
+    orbit: Path.View,
 
     pub fn init(allocator: std.mem.Allocator, measured: []const typst.Metrics) !Prepared {
         var samples = try sampling.samplePaths(allocator, measured, curveAt, .{ .tolerance = tolerance });
@@ -46,13 +46,13 @@ pub const Prepared = struct {
         var base = try buildBase(allocator, measured);
         defer base.deinit();
         const orbit_ref = base.picture.commands.items[base.objects.orbit].path.path;
-        const orbit = try allocator.dupe(Path.Segment, base.picture.storage.segments.items[orbit_ref.first..][0..orbit_ref.count]);
+        const orbit = try (try base.picture.range(orbit_ref)).dupe(allocator);
         return .{ .allocator = allocator, .samples = samples, .translations = translations, .orbit = orbit };
     }
     pub fn deinit(self: *Prepared) void {
         self.samples.deinit();
         self.allocator.free(self.translations);
-        self.allocator.free(self.orbit);
+        self.orbit.free(self.allocator);
         self.* = undefined;
     }
     pub fn tracks(self: *const Prepared) [6]a.Track {
@@ -121,18 +121,17 @@ fn curveAt(allocator: std.mem.Allocator, measured: []const typst.Metrics, time: 
 pub fn pictureAt(allocator: std.mem.Allocator, measured: []const typst.Metrics, prepared: *const Prepared, time: f64) !Base {
     var picture = try buildBase(allocator, measured);
     errdefer picture.deinit();
-    const keys = prepared.samples.keys;
-    var index: usize = 0;
-    while (index + 2 < keys.len and keys[index + 1].time < time) : (index += 1) {}
-    const fraction = (time - keys[index].time) / (keys[index + 1].time - keys[index].time);
+    var curve = Path.init(allocator);
+    defer curve.deinit();
+    try huak.evaluate.path(&curve, prepared.samples.keys, .linear, time);
     const range = picture.picture.commands.items[picture.objects.curve].path.path;
-    for (picture.picture.storage.segments.items[range.first..][0..range.count], keys[index].value, keys[index + 1].value) |*segment, left, right| segment.* = switch (left) {
-        .move => |point| .{ .move = point.lerp(right.move, fraction) },
-        .line => |point| .{ .line = point.lerp(right.line, fraction) },
-        .cubic => |curve| .{ .cubic = .{ .c1 = curve.c1.lerp(right.cubic.c1, fraction), .c2 = curve.c2.lerp(right.cubic.c2, fraction), .end = curve.end.lerp(right.cubic.end, fraction) } },
-        .close => .close,
-    };
-    const translation = prepared.translations[index].value.lerp(prepared.translations[index + 1].value, fraction);
+    const segments = &picture.picture.storage.segments;
+    if (curve.segments.len != range.count) return error.InvalidTopology;
+    for (0..range.count) |i| {
+        if (segments.tag(range.first + i) != curve.segments.tag(i)) return error.InvalidTopology;
+        segments.set(range.first + i, curve.segments.get(i));
+    }
+    const translation = huak.evaluate.point(prepared.translations, .linear, time);
     picture.picture.commands.items[picture.objects.node_boxes[1]].path.transform = picture.picture.commands.items[picture.objects.node_boxes[1]].path.transform.then(g.Transform.translation(translation.x, translation.y));
     picture.picture.commands.items[picture.objects.node_labels[1]].label.transform = picture.picture.commands.items[picture.objects.node_labels[1]].label.transform.then(g.Transform.translation(translation.x, translation.y));
     const pose = try motion.motionPose(allocator, prepared.orbit, time);

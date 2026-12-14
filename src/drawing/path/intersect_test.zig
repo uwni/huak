@@ -280,3 +280,7 @@ test "whole path intersection details preserve diagnostics and release every fai
     try invalid.segments.append(allocator, .{ .line = .zero });
     try std.testing.expectError(error.InvalidPath, intersect.intersectionDetails(invalid, allocator, second, 1e-9));
 }
+
+test {
+    _ = @import("arc_intersect_test.zig");
+}

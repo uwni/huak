@@ -56,11 +56,12 @@ test "explicit partial application retains values and ordinary mixfix calls" {
         };
         inline for (.{ "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "before" }, .{ 9, 11, 13, 6, 3, 10, 3, 1 }) |name, expected|
             try std.testing.expectEqual(@as(i64, expected), machine.getGlobal(name).?.int);
-        const events = machine.getGlobal("events").?.list.items();
-        try std.testing.expectEqual(@as(usize, 3), events.len);
-        for (events, [_]i64{ 1, 8, 2 }) |event, expected| try std.testing.expectEqual(expected, event.int);
-        for (machine.getGlobal("values").?.list.items(), 2..) |value, expected|
-            try std.testing.expectEqual(@as(i64, @intCast(expected)), value.int);
+        const events = machine.getGlobal("events").?.list;
+        try std.testing.expectEqual(@as(usize, 3), events.len());
+        for (0..events.len(), [_]i64{ 1, 8, 2 }) |i, expected| try std.testing.expectEqual(expected, events.get(i).int);
+        const values = machine.getGlobal("values").?.list;
+        for (0..values.len(), 2..) |i, expected|
+            try std.testing.expectEqual(@as(i64, @intCast(expected)), values.get(i).int);
     }
 }
 
@@ -118,19 +119,19 @@ test "variadic functions own their argument list and retain shallow element refe
         defer machine.deinit();
         _ = try machine.execute(&.{});
         const sequence = @import("../types.zig").sequence;
-        try std.testing.expectEqual(@as(usize, 1), sequence(machine.getGlobal("empty").?).?.len);
+        try std.testing.expectEqual(@as(usize, 1), sequence(machine.getGlobal("empty").?).?.len());
         const mixed = sequence(machine.getGlobal("mixed").?).?;
-        try std.testing.expectEqual(@as(usize, 3), mixed.len);
-        try std.testing.expectEqual(@as(usize, 2), sequence(mixed[0]).?.len);
-        try std.testing.expectEqual(@as(usize, 2), sequence(machine.getGlobal("shared").?).?.len);
+        try std.testing.expectEqual(@as(usize, 3), mixed.len());
+        try std.testing.expectEqual(@as(usize, 2), sequence(mixed.get(0)).?.len());
+        try std.testing.expectEqual(@as(usize, 2), sequence(machine.getGlobal("shared").?).?.len());
         const coerced = sequence(machine.getGlobal("coerced").?).?;
-        try std.testing.expectEqual(@as(f64, 1), coerced[0].number);
-        try std.testing.expectEqual(@as(f64, 2.5), coerced[1].number);
+        try std.testing.expectEqual(@as(f64, 1), coerced.get(0).number);
+        try std.testing.expectEqual(@as(f64, 2.5), coerced.get(1).number);
         const prefixed = sequence(machine.getGlobal("prefixed").?).?;
-        try std.testing.expectEqual(@as(i64, 3), prefixed[0].int);
-        const tail = sequence(prefixed[1]).?;
-        try std.testing.expectEqual(@as(i64, 4), tail[0].int);
-        try std.testing.expectEqual(@as(i64, 5), tail[1].int);
+        try std.testing.expectEqual(@as(i64, 3), prefixed.get(0).int);
+        const tail = sequence(prefixed.get(1)).?;
+        try std.testing.expectEqual(@as(i64, 4), tail.get(0).int);
+        try std.testing.expectEqual(@as(i64, 5), tail.get(1).int);
     }
 }
 

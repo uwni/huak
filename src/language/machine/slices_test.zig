@@ -34,13 +34,13 @@ test "list slices use inclusive range progression in both directions" {
     for (cases) |case| {
         const result = try lists.sliceList(&machine, values, .{ .int = case.start }, if (case.stop) |stop| .{ .int = stop } else null, .{ .int = case.step });
         const items = types.sequence(result).?;
-        try std.testing.expectEqual(case.expected.len, items.len);
-        for (items, case.expected) |item, expected| try std.testing.expectEqual(expected, item.int);
+        try std.testing.expectEqual(case.expected.len, items.len());
+        for (0..items.len(), case.expected) |i, expected| try std.testing.expectEqual(expected, items.get(i).int);
     }
     const empty = try lists.sliceList(&machine, types.listView(&.{}), .{ .int = 0 }, null, .{ .int = 1 });
-    try std.testing.expectEqual(@as(usize, 0), empty.list.items().len);
+    try std.testing.expectEqual(@as(usize, 0), empty.list.len());
     const empty_range = try lists.sliceList(&machine, types.listView(&.{}), .{ .int = 0 }, .{ .int = -1 }, .{ .int = 1 });
-    try std.testing.expectEqual(@as(usize, 0), empty_range.list.items().len);
+    try std.testing.expectEqual(@as(usize, 0), empty_range.list.len());
     try std.testing.expect(empty.list.owned != empty_range.list.owned);
 }
 
@@ -118,25 +118,25 @@ test "list slices create shallow containers and preserve selected template alias
     const shallow = try lists.sliceList(&machine, source_owned, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
     try std.testing.expect(shallow.list.owned != source_owned.list.owned);
     try lists.appendList(&machine, shallow, .{ .int = 3 });
-    try std.testing.expectEqual(@as(usize, 2), source_owned.list.items().len);
-    try std.testing.expectEqual(@as(usize, 3), shallow.list.items().len);
-    try lists.appendList(&machine, shallow.list.items()[0], .{ .int = 2 });
-    for (source_owned.list.items()) |row| try std.testing.expectEqual(@as(usize, 2), row.list.items().len);
+    try std.testing.expectEqual(@as(usize, 2), source_owned.list.len());
+    try std.testing.expectEqual(@as(usize, 3), shallow.list.len());
+    try lists.appendList(&machine, shallow.list.get(0), .{ .int = 2 });
+    for (0..source_owned.list.len()) |i| try std.testing.expectEqual(@as(usize, 2), source_owned.list.get(i).list.len());
 
     const selected = try lists.sliceList(&machine, source_view, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
-    try std.testing.expect(selected.list.items()[0].list.owned == selected.list.items()[1].list.owned);
-    try lists.appendList(&machine, selected.list.items()[0], .{ .int = 4 });
-    try std.testing.expectEqual(@as(usize, 2), selected.list.items()[1].list.items().len);
+    try std.testing.expect(selected.list.get(0).list.owned == selected.list.get(1).list.owned);
+    try lists.appendList(&machine, selected.list.get(0), .{ .int = 4 });
+    try std.testing.expectEqual(@as(usize, 2), selected.list.get(1).list.len());
     try std.testing.expectEqual(@as(usize, 1), child.len);
     const another = try lists.sliceList(&machine, source_view, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
-    try std.testing.expectEqual(@as(usize, 1), another.list.items()[0].list.items().len);
+    try std.testing.expectEqual(@as(usize, 1), another.list.get(0).list.len());
 
     var cyclic: [1]Value = undefined;
     cyclic[0] = types.listView(&cyclic);
     const cycle_slice = try lists.sliceList(&machine, types.listView(&cyclic), .{ .int = 0 }, .{ .int = 0 }, .{ .int = 1 });
-    const cycle = cycle_slice.list.items()[0];
+    const cycle = cycle_slice.list.get(0);
     try std.testing.expect(cycle.list.owned != cycle_slice.list.owned);
-    try std.testing.expect(cycle.list.items()[0].list.owned == cycle.list.owned);
+    try std.testing.expect(cycle.list.get(0).list.owned == cycle.list.owned);
 }
 
 test "worker slices own their container while nested borrowed lists stay protected" {
@@ -150,18 +150,18 @@ test "worker slices own their container while nested borrowed lists stay protect
     const input = try lists.makeList(&coordinator, &.{child});
     const result = try lists.sliceList(&worker, input, .{ .int = 0 }, null, .{ .int = 1 });
     try std.testing.expectEqual(worker.identity, result.list.owned.owner.?);
-    try std.testing.expectEqual(coordinator.identity, result.list.items()[0].list.owned.owner);
+    try std.testing.expectEqual(coordinator.identity, result.list.get(0).list.owned.owner);
     try lists.appendList(&worker, result, .{ .int = 2 });
-    try std.testing.expectEqual(@as(usize, 1), input.list.items().len);
-    try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, result.list.items()[0], .{ .int = 3 }));
-    try std.testing.expectEqual(@as(usize, 1), child.list.items().len);
+    try std.testing.expectEqual(@as(usize, 1), input.list.len());
+    try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, result.list.get(0), .{ .int = 3 }));
+    try std.testing.expectEqual(@as(usize, 1), child.list.len());
 }
 
 test "slice element work respects the execution budget at the slice source position" {
     const span: Span = .{ .start = 20, .end = 26 };
     const constants = [_]Value{ types.listView(&.{ .{ .int = 0 }, .{ .int = 1 }, .{ .int = 2 }, .{ .int = 3 } }), .{ .int = 0 }, .{ .int = 3 }, .{ .int = 1 } };
-    const code = [_]I{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 2), ins(.constant, 3), .{ .op = .slice, .span = span }, ins(.store_global, 0), ins(.halt, 0) };
-    var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{"result"}, &.{.list});
+    const code = [_]I{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 2), ins(.constant, 3), .{ .op = .slice }, ins(.store_global, 0), ins(.halt, 0) };
+    var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = .{ .wide = &.{ .{}, .{}, .{}, .{}, .{ .span = span }, .{}, .{} } }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{"result"}, &.{.list});
     defer program.deinit();
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = 7 });
     defer machine.deinit();
@@ -173,7 +173,7 @@ test "slice element work respects the execution budget at the slice source posit
     defer complete.deinit();
     _ = try complete.execute(&.{});
     try std.testing.expectEqual(@as(u64, code.len + 4), complete.steps);
-    try std.testing.expectEqual(@as(usize, 4), complete.getGlobal("result").?.list.items().len);
+    try std.testing.expectEqual(@as(usize, 4), complete.getGlobal("result").?.list.len());
 }
 
 fn sliceAllocationExercise(allocator: std.mem.Allocator, program: *const bytecode.Program) !void {
@@ -181,8 +181,8 @@ fn sliceAllocationExercise(allocator: std.mem.Allocator, program: *const bytecod
     defer machine.deinit();
     _ = try machine.execute(&.{});
     const result = machine.getGlobal("result").?;
-    try std.testing.expectEqual(@as(usize, 2), result.list.items().len);
-    try std.testing.expect(result.list.items()[0].list.owned == result.list.items()[1].list.owned);
+    try std.testing.expectEqual(@as(usize, 2), result.list.len());
+    try std.testing.expect(result.list.get(0).list.owned == result.list.get(1).list.owned);
 }
 
 test "slice allocation failures free partial results and template alias tracking" {
@@ -198,4 +198,45 @@ test "slice allocation failures free partial results and template alias tracking
     var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(stable.allocator(), sliceAllocationExercise, .{&program});
     try std.testing.expectEqual(@as(usize, 1), child.len);
+}
+
+test "homogeneous slices preserve column tags enforce budgets and validate borrowed leaves" {
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer machine.deinit();
+    const arena = machine.arena.allocator();
+
+    // Contiguous, strided and negative-step slices of homogeneous floats stay .number.
+    const raw = try arena.alloc(f64, 10);
+    for (raw, 0..) |*slot, i| slot.* = @floatFromInt(i);
+    const owned = try types.ownedList(arena, .number, raw);
+    owned.list.owned.owner = machine.identity;
+
+    machine.steps = 0;
+    const mid = try lists.sliceList(&machine, owned, .{ .int = 2 }, .{ .int = 6 }, .{ .int = 1 });
+    try std.testing.expect(mid.list.owned.values.column == .number);
+    try std.testing.expectEqualSlices(f64, &.{ 2, 3, 4, 5, 6 }, mid.list.owned.values.column.number.items);
+    try std.testing.expectEqual(@as(u64, 5), machine.steps);
+
+    machine.steps = 0;
+    const rev = try lists.sliceList(&machine, owned, .{ .int = 8 }, .{ .int = 2 }, .{ .int = -3 });
+    try std.testing.expect(rev.list.owned.values.column == .number);
+    try std.testing.expectEqualSlices(f64, &.{ 8, 5, 2 }, rev.list.owned.values.column.number.items);
+    try std.testing.expectEqual(@as(u64, 3), machine.steps);
+
+    // Budget enforcement on homogeneous slice matches element count exactly.
+    var limited = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = 3 });
+    defer limited.deinit();
+    try std.testing.expectError(error.RuntimeFailed, lists.sliceList(&limited, owned, .{ .int = 0 }, .{ .int = 9 }, .{ .int = 1 }));
+    try std.testing.expectEqual(@as(u64, 3), limited.steps);
+
+    // Template/borrowed list with NaN fails only when the slice covers the NaN element.
+    const poisoned_buf = try arena.dupe(f64, &.{ 1, 2, std.math.nan(f64), 4 });
+    const poisoned = try types.templateList(arena, .fromOwnedSlice(.number, poisoned_buf));
+    const clean_prefix = try lists.sliceList(&machine, poisoned, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
+    try std.testing.expect(clean_prefix.list.owned.values.column == .number);
+    try std.testing.expectEqualSlices(f64, &.{ 1, 2 }, clean_prefix.list.owned.values.column.number.items);
+    try std.testing.expectError(error.RuntimeFailed, lists.sliceList(&machine, poisoned, .{ .int = 1 }, .{ .int = 3 }, .{ .int = 1 }));
+    try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "non-finite") != null);
 }

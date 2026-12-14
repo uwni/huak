@@ -5,7 +5,6 @@ const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
 const Storage = @import("../Storage.zig");
 const regions = @import("../region/root.zig");
-const exclusion = @import("../exclusion.zig");
 const Scene = @import("../Scene.zig");
 const Index = Scene.Index;
 const Object = Scene.Object;
@@ -22,30 +21,32 @@ pub fn exclude(self: *Scene, parent: Index, targets: []const Object, hole: Path)
         const owner = (try target.scene.parentObject(target.index)) orelse return error.DifferentParents;
         if (!owner.eql(self.object(parent))) return error.DifferentParents;
     }
-    if (targets.len == 0 or hole.segments.items.len == 0) return;
+    if (targets.len == 0 or hole.segments.len == 0) return;
     try Storage.validateScope(.{}, &hole);
     const depth = self.ancestorDepth(parent);
     for (targets) |target| {
-        if (target.link().excluded == null and depth + 1 + (try target.scene.subtreeSize(target.index, 0)).depth > DisplayList.max_scope_depth)
+        if (target.link().exclusion_id == Scene.none and depth + 1 + (try target.scene.subtreeSize(target.index, 0, null)).depth > DisplayList.max_scope_depth)
             return error.GroupNestingTooDeep;
     }
     const allocator = self.storage.allocator;
-    var replacements: std.AutoHashMapUnmanaged(?DisplayList.PathRef, DisplayList.PathRef) = .empty;
+    var replacements: std.AutoHashMapUnmanaged(Index, Index) = .empty;
     defer replacements.deinit(allocator);
-    const previous_len = self.storage.segments.items.len;
-    errdefer self.storage.segments.shrinkRetainingCapacity(previous_len);
+    const checkpoint = self.storage.mark();
+    errdefer self.storage.truncateGeometry(checkpoint);
+    const previous_masks = self.exclusions.items.len;
+    errdefer self.exclusions.shrinkRetainingCapacity(previous_masks);
     for (targets) |target| {
-        const previous = target.link().excluded;
+        const previous = target.link().exclusion_id;
         const entry = try replacements.getOrPut(allocator, previous);
         if (entry.found_existing) continue;
-        const segments = if (previous) |ref| try self.storage.range(ref) else &.{};
-        var combined = try regions.combine(allocator, exclusion.borrowed(allocator, segments), hole, .unite, .{});
+        const segments = if (target.exclusionRef()) |ref| try self.storage.range(ref) else Path.View.empty;
+        var combined = try regions.combine(allocator, Path.borrowed(allocator, segments), hole, .unite, .{});
         defer combined.deinit();
-        entry.value_ptr.* = (try self.storage.scope(.{}, &combined)).clip.?;
+        entry.value_ptr.* = try self.addExclusion((try self.storage.scope(.{}, &combined)).clip.?);
     }
     // Duplicate target handles never apply the same stroke twice.
     for (targets) |target| {
-        if (replacements.get(target.link().excluded)) |ref| target.link().excluded = if (ref.count == 0) null else ref;
+        if (replacements.get(target.link().exclusion_id)) |id| target.link().exclusion_id = id;
     }
 }
 
@@ -66,7 +67,7 @@ pub fn place(self: *Scene, parent: Index, object_: Object, transform: ?g.Transfo
     if (object_.scene.contains(object_.index, self.object(parent))) return error.ObjectCycle;
     const reparent = if (object_.parent()) |current| !current.eql(self.object(parent)) else true;
     if (reparent) {
-        const size = try object_.scene.subtreeSize(object_.index, 0);
+        const size = try object_.scene.subtreeSize(object_.index, 0, null);
         if (self.ancestorDepth(parent) + size.depth > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
     }
     if (mapped) |value| nodeTransform(&object_.scene.nodes.items[object_.index]).* = value;
@@ -92,13 +93,13 @@ pub fn before(self: *Scene, index: Index, sibling: Object) !void {
     const parent = item.parent() orelse return error.NoParent;
     if (!(sibling.parent() orelse return error.DifferentParents).eql(parent)) return error.DifferentParents;
     if (item.eql(sibling)) return;
-    const mask = item.link().excluded;
+    const mask = item.link().exclusion_id;
     unlink(self, index);
-    item.link().excluded = mask;
+    item.link().exclusion_id = mask;
     const previous = predecessor(parent, sibling);
-    item.link().parent = Reference.to(self, parent);
-    item.link().next = Reference.to(self, sibling);
-    if (previous) |node| node.link().next = Reference.to(node.scene, item) else parent.container().first = Reference.to(parent.scene, item);
+    item.connect(.parent, parent);
+    item.connect(.next, sibling);
+    if (previous) |node| node.connect(.next, item) else parent.container().first = Reference.to(parent.scene, item);
 }
 
 /// Put the object in a new picture that takes its place: its position in the
@@ -108,19 +109,19 @@ pub fn enclose(self: *Scene, index: Index) !Index {
     _ = try self.getNode(index);
     const item = self.object(index);
     const parent = item.parent() orelse return error.NoParent;
-    const hole = item.link().excluded;
+    const hole = item.link().exclusion_id;
     // The object goes one level deeper; its hole moves to the picture.
-    const depth = parent.scene.ancestorDepth(parent.index) + @as(usize, @intFromBool(hole != null)) + 1 + (try self.subtreeSize(index, 0)).depth;
+    const depth = parent.scene.ancestorDepth(parent.index) + @as(usize, @intFromBool(hole != Scene.none)) + 1 + (try self.subtreeSize(index, 0, null)).depth;
     if (depth > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
     const box = self.object(try self.addPicture(null, .{}, null));
     const previous = predecessor(parent, item);
-    box.link().parent = Reference.to(self, parent);
-    box.link().next = item.link().next;
-    box.link().excluded = hole;
-    if (previous) |node| node.link().next = Reference.to(node.scene, box) else parent.container().first = Reference.to(parent.scene, box);
+    box.connect(.parent, parent);
+    box.connect(.next, item.next());
+    box.link().exclusion_id = hole;
+    if (previous) |node| node.connect(.next, box) else parent.container().first = Reference.to(parent.scene, box);
     if (parent.container().last.resolve(parent.scene).?.eql(item)) parent.container().last = Reference.to(parent.scene, box);
-    item.link().next = .{};
-    item.link().excluded = null;
+    item.connect(.next, null);
+    item.link().exclusion_id = Scene.none;
     attach(box, item);
     return box.index;
 }
@@ -129,7 +130,7 @@ pub fn enclose(self: *Scene, index: Index) !Index {
 fn predecessor(parent: Object, item: Object) ?Object {
     var previous: ?Object = null;
     var cursor = parent.container().first.resolve(parent.scene);
-    while (cursor) |current| : (cursor = current.link().next.resolve(current.scene)) {
+    while (cursor) |current| : (cursor = current.next()) {
         if (current.eql(item)) break;
         previous = current;
     }
@@ -140,10 +141,10 @@ fn unlink(self: *Scene, index: Index) void {
     const item = self.object(index);
     const parent = item.parent() orelse return;
     const previous = predecessor(parent, item);
-    const next = item.link().next.resolve(self);
-    if (previous) |node| node.link().next = if (next) |value| Reference.to(node.scene, value) else .{} else parent.container().first = if (next) |value| Reference.to(parent.scene, value) else .{};
+    const next = item.next();
+    if (previous) |node| node.connect(.next, next) else parent.container().first = if (next) |value| Reference.to(parent.scene, value) else .{};
     if (parent.container().last.resolve(parent.scene).?.eql(item)) parent.container().last = if (previous) |node| Reference.to(parent.scene, node) else .{};
-    item.link().parent = .{};
-    item.link().next = .{};
-    item.link().excluded = null;
+    item.connect(.parent, null);
+    item.connect(.next, null);
+    item.link().exclusion_id = Scene.none;
 }

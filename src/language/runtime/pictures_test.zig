@@ -86,7 +86,7 @@ test "object placement preserves handles geometry and animation across canvases"
     const curve = try builtin_calls.invoke(&runtime, a, .path, &.{ .{ .vec2 = .zero }, .{ .vec2 = .{ .x = 10, .y = 10 } } });
     const item = try builtin_calls.invoke(&runtime, a, .draw, &.{curve});
     const instance = try object_handles.objectValue(&runtime, item, false);
-    const geometry = instance.owner.scene.storage.segments.items.ptr;
+    const geometry = instance.owner.scene.storage.segments.view();
     const keys = types.listView(&.{ types.listView(&.{ .{ .int = 0 }, .{ .int = 0 } }), types.listView(&.{ .{ .int = 1 }, .{ .int = 1 } }) });
     const clip = try builtin_calls.invoke(&runtime, a, .animate, &.{ item, .{ .string = "opacity" }, keys, .{ .int = 3 } });
     _ = try builtin_calls.invoke(&runtime, a, .animation_append, &.{ second, clip });
@@ -99,7 +99,7 @@ test "object placement preserves handles geometry and animation across canvases"
     _ = try builtin_calls.invoke(&runtime, a, .append, &.{ second, item });
     try std.testing.expect(object_handles.hasAnimation(try object_handles.objectValue(&runtime, second, false)));
     try std.testing.expect(object_handles.hasAnimation(try object_handles.objectValue(&runtime, item, false)));
-    try std.testing.expectEqual(geometry, instance.owner.scene.storage.segments.items.ptr);
+    try std.testing.expect(geometry.sameStart(instance.owner.scene.storage.segments.view()));
     try std.testing.expectEqual(@as(usize, 0), try testChildCount(first));
     var old = try testOwner(first).view(a, first.object.index);
     defer old.deinit();

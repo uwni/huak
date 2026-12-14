@@ -17,14 +17,15 @@ fn compoundAllocationExercise(a: std.mem.Allocator) !void {
     const open = try builtin_calls.invoke(&runtime, a, .path, &.{ start, end });
     const closed = try builtin_calls.invoke(&runtime, a, .rectangle, &.{ start, .{ .number = 5 }, .{ .number = 8 } });
     const combined = try builtin_calls.invoke(&runtime, a, .compound, &.{types.listView(&.{ open, closed, open })});
-    const segments = (try runtime.path(combined)).segments.items;
-    const open_segments = (try runtime.path(open)).segments.items;
-    const closed_segments = (try runtime.path(closed)).segments.items;
-    try std.testing.expectEqualDeep(open_segments, segments[0..open_segments.len]);
-    try std.testing.expectEqualDeep(closed_segments, segments[open_segments.len .. open_segments.len + closed_segments.len]);
-    try std.testing.expectEqualDeep(open_segments, segments[open_segments.len + closed_segments.len ..]);
+    const segments = (try runtime.path(combined)).segments.view();
+    const open_segments = (try runtime.path(open)).segments.view();
+    const closed_segments = (try runtime.path(closed)).segments.view();
+    const split = open_segments.len + closed_segments.len;
+    try std.testing.expect(open_segments.eql(segments.slice(0, open_segments.len)));
+    try std.testing.expect(closed_segments.eql(segments.slice(open_segments.len, split)));
+    try std.testing.expect(open_segments.eql(segments.slice(split, segments.len)));
     const empty = try builtin_calls.invoke(&runtime, a, .compound, &.{types.listView(&.{})});
-    try std.testing.expectEqual(@as(usize, 0), (try runtime.path(empty)).segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), (try runtime.path(empty)).segments.len);
     const invalid = builtin_calls.invoke(&runtime, a, .compound, &.{types.listView(&.{ open, .{ .int = 1 } })}) catch |err|
         if (err == error.OutOfMemory) return err else err;
     try std.testing.expectError(error.TypeMismatch, invalid);
@@ -47,19 +48,19 @@ fn subpathsAllocationExercise(a: std.mem.Allocator) !void {
     const closed = try builtin_calls.invoke(&runtime, out, .rectangle, &.{ .{ .vec2 = .zero }, .{ .number = 5 }, .{ .number = 8 } });
     const combined = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(&.{ open, closed, open })});
     const parts = try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{combined}));
-    try std.testing.expectEqual(@as(usize, 3), parts.len);
-    for (parts, [_]Value{ open, closed, open }) |part, source| {
-        const actual = try runtime.path(part);
+    try std.testing.expectEqual(@as(usize, 3), parts.len());
+    for (0..parts.len(), [_]Value{ open, closed, open }) |i, source| {
+        const actual = try runtime.path(parts.get(i));
         const expected = try runtime.path(source);
-        try std.testing.expectEqualDeep(expected.segments.items, actual.segments.items);
+        try std.testing.expect(expected.segments.eql(actual.segments.view()));
         try std.testing.expectEqual(expected.open, actual.open);
-        try std.testing.expect(actual.segments.items.ptr != expected.segments.items.ptr);
+        try std.testing.expect(!actual.segments.overlaps(expected.segments.view()));
     }
-    try std.testing.expect((try runtime.path(parts[0])).segments.items.ptr != (try runtime.path(parts[2])).segments.items.ptr);
-    const joined = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(parts)});
-    try std.testing.expectEqualDeep((try runtime.path(combined)).segments.items, (try runtime.path(joined)).segments.items);
+    try std.testing.expect(!(try runtime.path(parts.get(0))).segments.overlaps((try runtime.path(parts.get(2))).segments.view()));
+    const joined = try builtin_calls.invoke(&runtime, out, .compound, &.{.{ .list = parts }});
+    try std.testing.expect((try runtime.path(combined)).segments.eql((try runtime.path(joined)).segments.view()));
     const empty = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(&.{})});
-    try std.testing.expectEqual(@as(usize, 0), (try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{empty}))).len);
+    try std.testing.expectEqual(@as(usize, 0), (try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{empty}))).len());
     try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, out, .subpaths, &.{.{ .int = 1 }}));
     try std.testing.expect(runtime.engine == null);
 }

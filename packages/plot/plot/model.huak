@@ -76,6 +76,27 @@ export struct Scatter(x:list, y:list)
     kind:string = "scatter"
 end
 
+export struct Dumbbell(categories:list, start:list, finish:list)
+    orientation:string = "horizontal"
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    marker:Marker? = none
+    start_marker:Marker? = none
+    finish_marker:Marker? = none
+    start_color:color? = none
+    finish_color:color? = none
+    start_label:text? = none
+    finish_label:text? = none
+    clip:bool = true
+    xaxis:string? = none
+    yaxis:string? = none
+    legend_line:bool = true
+    kind:string = "dumbbell"
+end
+
 export struct BarLabels
     values:list? = none
     texts:list? = none
@@ -306,7 +327,16 @@ export struct Rectangles
     kind:string = "rectangles"
 end
 
+export struct Endpoint(marker:Marker, color:color?, label:text?)
+end
+
+export struct Endpoints(start:Endpoint, finish:Endpoint)
+end
+
 export struct Segments
+    ends:Endpoints? = none
+    label:text? = none
+    legend_line:bool = true
     x:list
     y:list
     x1:list
@@ -537,6 +567,8 @@ export fn validate_layer(item:any)
     if kind == "lines" or kind == "scatter" or kind == "bar" then
         assert(len(item.x) == len(item.y), "x and y lengths differ")
         if kind == "bar" and item.labels != none then validate_bar_labels(item.labels, len(item.y)) end
+    elseif kind == "dumbbell" then
+        assert(len(item.categories) == len(item.start) and len(item.categories) == len(item.finish), "dumbbell data lengths differ")
     elseif kind == "errorbars" then
         assert(len(item.x) == len(item.y) and len(item.x) == len(item.errors), "errorbar data lengths differ")
     elseif kind == "band" then
@@ -586,7 +618,7 @@ end
 
 export fn marked(item:any, symbol:Marker) -> any
     kind:string := item.kind
-    assert(kind == "lines" or kind == "scatter" or kind == "errorbars" or kind == "boxplot", kind + " layers take no markers or arrows")
+    assert(kind == "lines" or kind == "scatter" or kind == "dumbbell" or kind == "errorbars" or kind == "boxplot", kind + " layers take no markers or arrows")
     result := copy(item)
     result.marker = symbol
     return result
@@ -627,7 +659,7 @@ end
 
 export fn dashed(item:any, pattern:list) -> any
     kind:string := item.kind
-    assert(kind == "lines" or kind == "errorbars" or kind == "hline" or kind == "vline" or kind == "arrow" or kind == "graph" or kind == "parametric", kind + " takes no dash pattern")
+    assert(kind == "lines" or kind == "dumbbell" or kind == "errorbars" or kind == "hline" or kind == "vline" or kind == "arrow" or kind == "graph" or kind == "parametric", kind + " takes no dash pattern")
     result := copy(item)
     result.dash = pattern
     return result

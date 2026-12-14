@@ -26,6 +26,17 @@ pub fn radius(nib: Nib) !f64 {
 pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     try motion.validate();
     try options.validate();
+    if (path.hasArcs()) {
+        var polynomial = try path.toCubics(a, options.tolerance * 0.25);
+        defer polynomial.deinit();
+        var settings = options;
+        settings.tolerance *= 0.75;
+        return expandPolynomial(a, polynomial, nib, motion, settings);
+    }
+    return expandPolynomial(a, path, nib, motion, options);
+}
+
+fn expandPolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     const r = try radius(nib);
     const b = motion.bounds();
     if (!std.math.isFinite(b.scale * r) or !std.math.isFinite(b.speed * r)) return error.PrecisionRange;
@@ -40,11 +51,13 @@ pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion,
         };
     }
     var has_closed = false;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move, .line => |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y)),
         .cubic => |c| {
             for ([_]Point{ c.c1, c.c2, c.end }) |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y));
         },
+        .arc => unreachable,
         .close => has_closed = true,
     };
     const roundoff = magnitude * std.math.floatEps(f64) * 64 * @as(f64, @floatFromInt(motion.tracks.len));
@@ -91,15 +104,15 @@ pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion,
     defer builder.turn_tracks.deinit(a);
     defer builder.turn_keys.deinit(a);
     var i: usize = 0;
-    const segments = flat.segments.items;
+    const segments = flat.segments.view();
     const extent = r * b.scale;
     const max_delta = if (extent == 0) std.math.inf(f64) else (budget - roundoff - r * b.uncertainty) / extent / @as(f64, @floatFromInt(motion.tracks.len));
-    var frames: framing.FrameReader = .{ .reader = .{ .segments = path.segments.items }, .path = &path, .max_delta = max_delta };
+    var frames: framing.FrameReader = .{ .reader = .{ .segments = path.segments.view() }, .path = &path, .max_delta = max_delta };
     while (i < segments.len) {
-        if (segments[i] != .move) return error.InvalidPath;
+        if (segments.tag(i) != .move) return error.InvalidPath;
         var end = i + 1;
-        while (end < segments.len and segments[end] != .move) end += 1;
-        try builder.contour(segments[i..end], if (framed) times.items[i..end] else &.{}, &frames);
+        while (end < segments.len and segments.tag(end) != .move) end += 1;
+        try builder.contour(segments.slice(i, end), if (framed) times.items[i..end] else &.{}, &frames);
         i = end;
     }
     var boundary = try builder.boundary.contours();

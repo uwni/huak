@@ -88,7 +88,7 @@ pub const Scenes = struct {
             }
             var region = try toPath(a, work.commands.items[record.start..][0..record.count]);
             defer region.deinit();
-            var band = try patch_mesh.Outline.init(a, region.segments.items, 2 * tolerance);
+            var band = try patch_mesh.Outline.init(a, region.segments.view(), 2 * tolerance);
             defer band.deinit(a);
             const bounds = band.bounds;
             if (field == .fan) {

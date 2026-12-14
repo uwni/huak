@@ -79,7 +79,8 @@ const Builder = struct {
         var active = false;
         var count_segments: usize = 0;
         var count_vertices: usize = 0;
-        for (path.segments.items) |segment| switch (segment) {
+        var path_iter = path.segments.iterator();
+        while (path_iter.next()) |segment| switch (segment) {
             .move => |point| {
                 if (!point.isFinite()) return error.NonFinite;
                 active = true;
@@ -90,6 +91,12 @@ const Builder = struct {
                 if (!point.isFinite()) return error.NonFinite;
                 count_segments = std.math.add(usize, count_segments, 1) catch return error.GeometryWorkLimit;
                 count_vertices = std.math.add(usize, count_vertices, 1) catch return error.GeometryWorkLimit;
+            },
+            .arc => |arc| {
+                if (!active) return error.InvalidPath;
+                if (!arc.isFinite()) return error.NonFinite;
+                count_segments = std.math.add(usize, count_segments, 1) catch return error.GeometryWorkLimit;
+                count_vertices = std.math.add(usize, count_vertices, 3) catch return error.GeometryWorkLimit;
             },
             .cubic => |curve| {
                 if (!active) return error.InvalidPath;
@@ -176,7 +183,7 @@ const Builder = struct {
         try self.consume(styled.path);
         const transform = styled.transform.then(state.transform);
         if (!transform.isFinite()) return error.NonFinite;
-        if (state.clip) |clip| if (clip.segments.items.len == 0) return;
+        if (state.clip) |clip| if (clip.segments.len == 0) return;
         var fill: ?Path = null;
         defer if (fill) |*value| value.deinit();
         if (styled.style.hasInk(.fill)) {
@@ -201,7 +208,7 @@ const Builder = struct {
             result.deinit();
             result = clipped;
         }
-        if (result.segments.items.len == 0) {
+        if (result.segments.len == 0) {
             result.deinit();
             return;
         }
@@ -250,7 +257,7 @@ const Builder = struct {
                     return;
                 },
                 .label => {
-                    if (state.clip) |clip| if (clip.segments.items.len == 0) continue;
+                    if (state.clip) |clip| if (clip.segments.len == 0) continue;
                     return error.LabelResolverRequired;
                 },
             }
@@ -265,12 +272,14 @@ const Builder = struct {
 fn closeFill(allocator: Allocator, path: Path) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (result.open) try result.close();
             try result.moveTo(point);
         },
         .line => |point| try result.lineTo(point),
+        .arc => |arc| try result.arcTo(arc),
         .cubic => |curve| try result.cubicTo(curve.c1, curve.c2, curve.end),
         .close => try result.close(),
     };

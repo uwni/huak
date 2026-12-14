@@ -29,7 +29,7 @@ test "task snapshots isolate metadata and prohibit writes through borrowed owner
     try std.testing.expect(child.host().vtable.typstBatch == null);
     try std.testing.expect(parent.host().vtable.typstBatch != null);
     try std.testing.expect(child.path_values.items.ptr != parent.path_values.items.ptr);
-    try std.testing.expectEqual(parent.path_values.items[0].segments.items.ptr, child.path_values.items[0].segments.items.ptr);
+    try std.testing.expect(parent.path_values.items[0].segments.sameStart(child.path_values.items[0].segments.view()));
     try std.testing.expectEqual(parent.scene_values.items[0], child.scene_values.items[0]);
     try std.testing.expectEqual(parent.options.inputs.ptr, child.options.inputs.ptr);
     try std.testing.expectError(error.TaskCannotMutateBorrowedPicture, invoke(&child, .append, &.{ picture, try invoke(&child, .draw, &.{curve}) }));
@@ -60,10 +60,10 @@ test "task picture adoption moves geometry and supports continued drawing" {
     _ = try invoke(&child, .picture, &.{}); // Unreturned child scratch owner.
     const source = testing.testOwner(result);
     const object_owner: *Runtime.SceneOwner = @ptrCast(@alignCast(@constCast(object.object.owner)));
-    const segments = object_owner.scene.storage.segments.items.ptr;
+    const segments = object_owner.scene.storage.segments.view();
     const adopted = try parent.adoptTask(&child, result);
     try std.testing.expectEqual(source, testing.testOwner(adopted));
-    try std.testing.expectEqual(segments, object_owner.scene.storage.segments.items.ptr);
+    try std.testing.expect(segments.sameStart(object_owner.scene.storage.segments.view()));
     try std.testing.expectError(error.InvalidTaskRuntime, parent.adoptTask(&child, result));
     child.deinit();
     child_alive = false;
@@ -146,7 +146,7 @@ test "task adoption moves the connected storage graph and preserves foreign hand
     const canvas = testing.testOwner(output);
     const owner: *Runtime.SceneOwner = @ptrCast(@alignCast(@constCast(group.object.owner)));
     const item_owner: *Runtime.SceneOwner = @ptrCast(@alignCast(@constCast(item.object.owner)));
-    const geometry = item_owner.scene.storage.segments.items.ptr;
+    const geometry = item_owner.scene.storage.segments.view();
     try Scene.placement.place(&canvas.scene, output.object.index, owner.scene.object(group.object.index), null);
     const unused = try invoke(&child, .picture, &.{});
     const unused_owner = testing.testOwner(unused);
@@ -160,14 +160,14 @@ test "task adoption moves the connected storage graph and preserves foreign hand
     }
     child.deinit();
     child_alive = false;
-    try std.testing.expectEqual(geometry, item_owner.scene.storage.segments.items.ptr);
+    try std.testing.expect(geometry.sameStart(item_owner.scene.storage.segments.view()));
     try std.testing.expectEqual(canvas, testing.testOwner(result));
     const host = parent.host();
     try std.testing.expectEqual(group.object, (try host.field(parent.gpa, item, "parent")).object);
     var view = try Scene.snapshots.snapshot(&canvas.scene, a, output.object.index, null);
     defer view.deinit();
     try std.testing.expectEqual(expected.count(), view.owners.count());
-    try std.testing.expectEqual(geometry, (try view.picture.range(view.picture.commands.items[2].path.path)).ptr);
+    try std.testing.expect(geometry.sameStart(try view.picture.range(view.picture.commands.items[2].path.path)));
 }
 
 test "task adoption rejects animation tracks without moving owners" {

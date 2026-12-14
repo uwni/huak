@@ -61,7 +61,7 @@ fn finishBlock(self: *Compiler, context: *Context, block: *ReturnBlock, fallthro
         try context.constant(.unit, span);
         _ = try context.emit(.store_local, block.slot, 0, span);
     }
-    for (block.exits.items) |exit| try context.patch(exit, context.code.items.len);
+    for (block.exits.items) |exit| try context.patch(exit, context.code.len);
     _ = try context.emit(.load_local, block.slot, 0, span);
     return block.kind orelse .unit;
 }
@@ -148,7 +148,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         const param = ast.parameterAtSlot(params, slot);
         try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
         const store = try context.emit(.store_local, context.locals.get(param.span.start).?.index, 0, span);
-        context.code.items[store].module = caller.module_index;
+        context.code.items(.location)[store].module = caller.module_index;
     }
     try symbols.collectLocals(self, context, definition.body);
     var scope_id: Parser.ScopeId = 0;

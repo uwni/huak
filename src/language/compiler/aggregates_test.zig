@@ -38,13 +38,13 @@ test "list literals share assignments and explicit copies remain isolated across
             const before = @import("../types.zig").sequence(machine.getGlobal("before").?).?;
             const after = @import("../types.zig").sequence(machine.getGlobal("after").?).?;
             const result = @import("../types.zig").sequence(machine.getGlobal("result").?).?;
-            try std.testing.expectEqual(@as(usize, 1), seed.len);
-            try std.testing.expectEqual(@as(usize, 1), before.len);
-            try std.testing.expectEqual(@as(usize, 2), after.len);
-            try std.testing.expectEqual(@as(i64, 8), after[1].int);
+            try std.testing.expectEqual(@as(usize, 1), seed.len());
+            try std.testing.expectEqual(@as(usize, 1), before.len());
+            try std.testing.expectEqual(@as(usize, 2), after.len());
+            try std.testing.expectEqual(@as(i64, 8), after.get(1).int);
             try std.testing.expectEqual(@as(i64, 2), machine.getGlobal("count").?.int);
-            try std.testing.expectEqual(@as(usize, 40), result.len);
-            try std.testing.expectEqual(@as(i64, 40), result[39].int);
+            try std.testing.expectEqual(@as(usize, 40), result.len());
+            try std.testing.expectEqual(@as(i64, 40), result.get(39).int);
         }
     }
     for ([_][]const u8{ "push([1],2)", "array([1])", "list(1)", "fn obsolete(value:array) end" }) |invalid| {
@@ -219,11 +219,11 @@ test "slice operands retain for range order and distinguish omitted endpoints" {
     _ = try machine.execute(&.{});
     const sequence = @import("../types.zig").sequence;
     const calls = sequence(machine.getGlobal("calls").?).?;
-    try std.testing.expectEqual(@as(usize, 3), calls.len);
-    for (calls, [_]i64{ 0, 3, 2 }) |item, expected| try std.testing.expectEqual(expected, item.int);
+    try std.testing.expectEqual(@as(usize, 3), calls.len());
+    for (0..calls.len(), [_]i64{ 0, 3, 2 }) |i, expected| try std.testing.expectEqual(expected, calls.get(i).int);
     const tail = sequence(machine.getGlobal("tail").?).?;
-    try std.testing.expectEqual(@as(usize, 1), tail.len);
-    try std.testing.expectEqual(@as(i64, 2), tail[0].int);
+    try std.testing.expectEqual(@as(usize, 1), tail.len());
+    try std.testing.expectEqual(@as(i64, 2), tail.get(0).int);
     var count: usize = 0;
     for (program.functions[program.entry].code) |instruction| if (instruction.op == .slice) {
         try std.testing.expectEqual(@as(u32, @intFromBool(count == 1)), instruction.a);

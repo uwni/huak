@@ -22,7 +22,7 @@ pub const TargetValue = union(enum) {
     fill: DisplayList.Color,
     stroke: DisplayList.Color,
     stroke_width: f64,
-    path: []const Path.Segment,
+    path: Path.View,
 
     pub fn propertyTag(self: TargetValue) std.meta.Tag(core.Property) {
         return switch (self) {
@@ -72,7 +72,7 @@ pub fn propertyTag(self: *const AnimationClip) std.meta.Tag(core.Property) {
 pub fn deinit(self: *AnimationClip, allocator: std.mem.Allocator) void {
     switch (self.spec) {
         .keys => |prop| freeProperty(allocator, prop),
-        .to => |val| if (val == .path) allocator.free(val.path),
+        .to => |val| if (val == .path) val.path.free(allocator),
     }
     self.* = undefined;
 }
@@ -82,7 +82,7 @@ pub fn clone(self: *const AnimationClip, allocator: std.mem.Allocator) !Animatio
     copy.spec = switch (self.spec) {
         .keys => |prop| .{ .keys = try dupeProperty(allocator, prop) },
         .to => |val| .{ .to = switch (val) {
-            .path => |segments| .{ .path = try allocator.dupe(Path.Segment, segments) },
+            .path => |segments| .{ .path = try segments.dupe(allocator) },
             else => val,
         } },
     };
@@ -122,7 +122,7 @@ pub fn parseAnimate(
             .stroke_width => .{ .stroke_width = try parseKeys(allocator, f64, keys, runtime, .distance) },
             .fill => .{ .fill = try parseKeys(allocator, DisplayList.Color, keys, runtime, .scalar) },
             .stroke => .{ .stroke = try parseKeys(allocator, DisplayList.Color, keys, runtime, .scalar) },
-            .path => .{ .path = try parseKeys(allocator, []const Path.Segment, keys, runtime, .scalar) },
+            .path => .{ .path = try parseKeys(allocator, Path.View, keys, runtime, .scalar) },
             .motion => unreachable,
         };
         errdefer freeProperty(allocator, prop);
@@ -133,12 +133,12 @@ pub fn parseAnimate(
         const center = options.center orelse geometry.Point.zero;
         const start = try parseTargetValue(allocator, name, start_raw, center, runtime);
         const finish = parseTargetValue(allocator, name, value, center, runtime) catch |err| {
-            if (start == .path) allocator.free(start.path);
+            if (start == .path) start.path.free(allocator);
             return err;
         };
         const prop = buildRangeProperty(allocator, start, finish) catch |err| {
-            if (start == .path) allocator.free(start.path);
-            if (finish == .path) allocator.free(finish.path);
+            if (start == .path) start.path.free(allocator);
+            if (finish == .path) finish.path.free(allocator);
             return err;
         };
         errdefer freeProperty(allocator, prop);
@@ -179,7 +179,7 @@ fn parseTargetValue(
         .stroke => .{ .stroke = try parseColorValue(value, runtime) },
         .path => blk: {
             const segments = try parsePathValue(allocator, value, runtime);
-            errdefer allocator.free(segments);
+            errdefer segments.free(allocator);
             try Path.validateSegments(segments, false);
             break :blk .{ .path = segments };
         },
@@ -214,7 +214,7 @@ pub fn parseMotion(
     target: types.Object,
     curve: Value,
     duration_seconds: f64,
-    keys_opt: ?[]const Value,
+    keys_opt: ?types.List,
     rotate: []const u8,
     options: MotionOptions,
     runtime: ?*Runtime,
@@ -228,7 +228,7 @@ pub fn parseMotion(
     try timing.validateForClip(.motion);
     try options.easing.validateFor(false);
     const segments = try parsePathValue(allocator, curve, runtime);
-    errdefer allocator.free(segments);
+    errdefer segments.free(allocator);
     const keys = if (keys_opt) |raw|
         try parseKeys(allocator, f64, raw, runtime, .scalar)
     else
@@ -254,9 +254,9 @@ pub fn parseEasing(value: Value) !core.Easing {
         return error.UnknownAnimationEasing;
     }
     const controls = types.sequence(value) orelse return error.UnknownAnimationEasing;
-    if (controls.len != 4) return error.InvalidEasing;
+    if (controls.len() != 4) return error.InvalidEasing;
     var spline: [4]f64 = undefined;
-    for (controls, &spline) |control, *component| component.* = try finiteNumeric(control);
+    for (&spline, 0..) |*component, i| component.* = try finiteNumeric(controls.get(i));
     const curve: core.Easing = .{ .spline = .{ .x1 = spline[0], .y1 = spline[1], .x2 = spline[2], .y2 = spline[3] } };
     try curve.validate();
     return curve;
@@ -274,18 +274,18 @@ pub fn dupeProperty(allocator: std.mem.Allocator, prop: core.Property) !core.Pro
             const out = try allocator.alloc(core.PathKey, keys.len);
             var copied: usize = 0;
             errdefer {
-                for (out[0..copied]) |item| allocator.free(item.value);
+                for (out[0..copied]) |item| item.value.free(allocator);
                 allocator.free(out);
             }
             for (keys, out) |item, *dst| {
-                dst.* = .{ .time = item.time, .value = try allocator.dupe(Path.Segment, item.value) };
+                dst.* = .{ .time = item.time, .value = try item.value.dupe(allocator) };
                 copied += 1;
             }
             break :blk .{ .path = out };
         },
         .motion => |m| blk: {
-            const path_copy = try allocator.dupe(Path.Segment, m.path);
-            errdefer allocator.free(path_copy);
+            const path_copy = try m.path.dupe(allocator);
+            errdefer path_copy.free(allocator);
             const keys_copy = try allocator.dupe(core.ScalarKey, m.keys);
             break :blk .{ .motion = .{ .path = path_copy, .rotate = m.rotate, .keys = keys_copy } };
         },
@@ -297,11 +297,11 @@ pub fn freeProperty(allocator: std.mem.Allocator, prop: core.Property) void {
         inline .translate, .scale, .opacity, .fill, .stroke, .stroke_width => |k| allocator.free(k),
         .rotate => |r| allocator.free(r.keys),
         .path => |keys| {
-            for (keys) |item| allocator.free(item.value);
+            for (keys) |item| item.value.free(allocator);
             allocator.free(keys);
         },
         .motion => |m| {
-            allocator.free(m.path);
+            m.path.free(allocator);
             allocator.free(m.keys);
         },
     }
@@ -322,32 +322,32 @@ fn parseColorValue(raw: Value, runtime: ?*Runtime) !DisplayList.Color {
     return c;
 }
 
-fn parsePathValue(allocator: std.mem.Allocator, raw: Value, runtime: ?*Runtime) ![]Path.Segment {
+fn parsePathValue(allocator: std.mem.Allocator, raw: Value, runtime: ?*Runtime) !Path.View {
     const rt = runtime orelse return error.TypeMismatch;
-    return allocator.dupe(Path.Segment, (try rt.path(raw)).segments.items);
+    return (try rt.path(raw)).segments.view().dupe(allocator);
 }
 
-fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: []const Value, runtime: ?*Runtime, comptime dimension: units.Dimension) ![]const core.Key(T) {
-    const result = try allocator.alloc(core.Key(T), input.len);
+fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: types.List, runtime: ?*Runtime, comptime dimension: units.Dimension) ![]const core.Key(T) {
+    const result = try allocator.alloc(core.Key(T), input.len());
     var built: usize = 0;
     errdefer {
-        if (T == []const Path.Segment) {
-            for (result[0..built]) |item| allocator.free(item.value);
+        if (T == Path.View) {
+            for (result[0..built]) |item| item.value.free(allocator);
         }
         allocator.free(result);
     }
-    for (input, result) |entry, *key| {
-        const values = types.sequence(entry) orelse return error.InvalidAnimationKey;
-        if (values.len != 2) return error.InvalidAnimationKey;
-        const time = try finiteNumeric(values[0]);
-        const raw = values[1];
+    for (result, 0..) |*key, i| {
+        const values = types.sequence(input.get(i)) orelse return error.InvalidAnimationKey;
+        if (values.len() != 2) return error.InvalidAnimationKey;
+        const time = try finiteNumeric(values.get(0));
+        const raw = values.get(1);
         const value: T = if (T == f64)
             try parseScalarValue(raw, dimension)
         else if (T == geometry.Point)
             try parsePointValue(raw, dimension)
         else if (T == DisplayList.Color)
             try parseColorValue(raw, runtime)
-        else if (T == []const Path.Segment)
+        else if (T == Path.View)
             try parsePathValue(allocator, raw, runtime)
         else
             @compileError("unsupported animation key type");

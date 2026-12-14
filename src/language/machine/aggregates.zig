@@ -48,7 +48,7 @@ pub fn copyValue(self: *Machine, input: Value) Error!Value {
     try validation.checkFinite(self, value);
     switch (value) {
         .list => |list| {
-            const result = try lists.allocateList(self, list.items());
+            const result = try lists.allocateList(self, list);
             result.list.owned.owner = self.identity;
             return result;
         },
@@ -124,7 +124,7 @@ pub fn readIndex(self: *Machine, object: Value, key: Value) Error!Value {
     }
     const items = types.sequence(object) orelse return self.fail("indexing requires a list or dictionary", .{});
     if (key != .int) return self.fail("list index must be int", .{});
-    return templates.materialize(self, items[try lists.listIndex(self, key.int, items.len)]);
+    return templates.materialize(self, items.get(try lists.listIndex(self, key.int, items.len())));
 }
 
 pub fn setIndex(self: *Machine, object: Value, key: Value, input: Value) Error!void {
@@ -141,8 +141,8 @@ pub fn setIndex(self: *Machine, object: Value, key: Value, input: Value) Error!v
     }
     const list = try lists.mutableList(self, object);
     if (key != .int) return self.fail("list index must be int", .{});
-    const index = try lists.listIndex(self, key.int, list.items.len);
+    const index = try lists.listIndex(self, key.int, list.len());
     const value = try templates.materialize(self, input);
     try validation.checkFinite(self, value);
-    list.items[index] = value;
+    try list.set(self.arena.allocator(), index, value);
 }

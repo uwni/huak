@@ -198,7 +198,7 @@ test "drawing word notation composes the same pictures as ordinary calls" {
         var words_owned = try words.picture.copy(t.allocator);
         defer words_owned.deinit();
         try t.expectEqualDeep(ordinary_owned.commands.items, words_owned.commands.items);
-        try t.expectEqualDeep(ordinary_owned.storage.segments.items, words_owned.storage.segments.items);
+        try t.expect(ordinary_owned.storage.segments.eql(words_owned.storage.segments.view()));
         try t.expectEqual(@as(usize, 0), words.picture.scope_depth);
         var svg = try runtime.render(words_value, .svg);
         defer svg.deinit();

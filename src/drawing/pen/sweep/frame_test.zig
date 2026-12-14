@@ -105,7 +105,7 @@ test "a constant framed nib sweeps a monotone straight cubic under the line budg
     defer reference.deinit();
     var actual = try sweep.expand(a, curve, Nib.square(), &law, opts);
     defer actual.deinit();
-    try std.testing.expectEqualDeep(reference.segments.items, actual.segments.items);
+    try std.testing.expect(reference.segments.eql(actual.segments.view()));
     // A nonzero transverse component must never earn the chord certificate.
     try std.testing.expect(!Direction.monotoneLine(.{ .p0 = .zero, .p1 = .zero, .p2 = .{ .x = 0, .y = 1e-100 }, .p3 = .{ .x = 16, .y = 0 } }));
     try std.testing.expect(!Direction.monotoneLine(.{ .p0 = .zero, .p1 = .{ .x = 3, .y = 0 }, .p2 = .{ .x = -3, .y = 0 }, .p3 = .{ .x = 1, .y = 0 } }));
@@ -122,7 +122,7 @@ test "strict frame honors solved Hobby knots and still rejects a hand-made or ed
         defer path.deinit();
         var ink = try sweep.expand(a, path, Nib.square(), &strict, .{ .tolerance = 0.02 });
         defer ink.deinit();
-        try std.testing.expect(ink.segments.items.len > 0);
+        try std.testing.expect(ink.segments.len > 0);
         var reverse = try path.reverse(a);
         defer reverse.deinit();
         try reverse.transform(g.Transform.rotation(0.31).then(.translation(12, 7)));
@@ -130,7 +130,9 @@ test "strict frame honors solved Hobby knots and still rejects a hand-made or ed
         defer cut.deinit();
         var cut_ink = try sweep.expand(a, cut, Nib.square(), &strict, .{ .tolerance = 0.02 });
         defer cut_ink.deinit();
-        path.segments.items[2].cubic.c1.y += 0.1;
+        var changed = path.segments.get(2);
+        changed.cubic.c1.y += 0.1;
+        path.segments.set(2, changed);
         try std.testing.expectError(error.UndefinedPathFrame, sweep.expand(a, path, Nib.square(), &strict, .{ .tolerance = 0.02 }));
     }
     var hand = Path.init(a);

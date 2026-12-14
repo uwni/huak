@@ -73,48 +73,98 @@ pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
 }
 
 pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
-    const Comparison = struct { left: Value, right: Value };
+    const Pair = struct { left: Value, right: Value };
     const SequencePair = struct { left: usize, right: usize, length: usize, kind: enum { list, dict, record } = .list };
-    var pending: std.ArrayList(Comparison) = .empty;
+    const Work = union(enum) {
+        list: struct { left: types.List, right: types.List, remaining: usize },
+        dict: struct { left: *const types.Dict, right: *const types.Dict, remaining: usize },
+        record: struct { left: *const types.Record, right: *const types.Record, remaining: usize },
+    };
+    var pending: std.ArrayList(Work) = .empty;
     defer pending.deinit(self.gpa);
     var seen: std.AutoHashMapUnmanaged(SequencePair, void) = .empty;
     defer seen.deinit(self.gpa);
     try validation.checkFinite(self, left);
     try validation.checkFinite(self, right);
-    try pending.append(self.gpa, .{ .left = left, .right = right });
-    while (pending.pop()) |comparison| {
+    var current: ?Pair = .{ .left = left, .right = right };
+    while (current != null or pending.items.len != 0) {
+        const pair: Pair = if (current) |pair| blk: {
+            current = null;
+            break :blk pair;
+        } else switch (pending.items[pending.items.len - 1]) {
+            .list => |*frame| blk: {
+                frame.remaining -= 1;
+                const index = frame.remaining;
+                const a = frame.left.get(index);
+                const b = frame.right.get(index);
+                if (index == 0) _ = pending.pop();
+                break :blk .{ .left = a, .right = b };
+            },
+            .dict => |*frame| blk: {
+                frame.remaining -= 1;
+                const index = frame.remaining;
+                const key = frame.left.entries.keys()[index];
+                const a = frame.left.entries.values()[index];
+                const b = frame.right.entries.get(key) orelse return false;
+                if (index == 0) _ = pending.pop();
+                break :blk .{ .left = a, .right = b };
+            },
+            .record => |*frame| blk: {
+                frame.remaining -= 1;
+                const index = frame.remaining;
+                const a = frame.left.fields[index];
+                const b = frame.right.fields[index];
+                if (index == 0) _ = pending.pop();
+                break :blk .{ .left = a, .right = b };
+            },
+        };
         try self.tick();
-        const a = comparison.left;
-        const b = comparison.right;
+        const a = pair.left;
+        const b = pair.right;
         try validation.checkFiniteLeaf(self, a);
         try validation.checkFiniteLeaf(self, b);
         if (a == .dict) {
             if (b != .dict or a.dict.entries.count() != b.dict.entries.count()) return false;
-            const pair: SequencePair = .{ .left = @intFromPtr(a.dict), .right = @intFromPtr(b.dict), .length = a.dict.entries.count(), .kind = .dict };
-            const visited = try seen.getOrPut(self.gpa, pair);
+            const count = a.dict.entries.count();
+            if (count == 0) continue;
+            const visited = try seen.getOrPut(self.gpa, .{ .left = @intFromPtr(a.dict), .right = @intFromPtr(b.dict), .length = count, .kind = .dict });
             if (visited.found_existing) continue;
-            for (a.dict.entries.keys(), a.dict.entries.values()) |key, value| {
-                const other = b.dict.entries.get(key) orelse return false;
-                try pending.append(self.gpa, .{ .left = value, .right = other });
-            }
+            for (a.dict.entries.keys()) |key| if (!b.dict.entries.contains(key)) return false;
+            try pending.append(self.gpa, .{ .dict = .{ .left = a.dict, .right = b.dict, .remaining = count } });
             continue;
         }
         if (a == .record) {
-            if (b != .record or !a.record.kind.eql(b.record.kind)) return false;
-            const pair: SequencePair = .{ .left = @intFromPtr(a.record), .right = @intFromPtr(b.record), .length = a.record.fields.len, .kind = .record };
-            const visited = try seen.getOrPut(self.gpa, pair);
+            if (b != .record or !a.record.kind.eql(b.record.kind) or a.record.fields.len != b.record.fields.len) return false;
+            const count = a.record.fields.len;
+            if (count == 0) continue;
+            const visited = try seen.getOrPut(self.gpa, .{ .left = @intFromPtr(a.record), .right = @intFromPtr(b.record), .length = count, .kind = .record });
             if (visited.found_existing) continue;
-            for (a.record.fields, b.record.fields) |value, other| try pending.append(self.gpa, .{ .left = value, .right = other });
+            try pending.append(self.gpa, .{ .record = .{ .left = a.record, .right = b.record, .remaining = count } });
             continue;
         }
         if (types.sequence(a)) |items| {
             const other = types.sequence(b) orelse return false;
-            if (items.len != other.len) return false;
-            if (items.len == 0) continue;
-            const pair: SequencePair = .{ .left = @intFromPtr(items.ptr), .right = @intFromPtr(other.ptr), .length = items.len };
-            const visited = try seen.getOrPut(self.gpa, pair);
+            const count = items.len();
+            if (count != other.len()) return false;
+            if (count == 0) continue;
+            if (items.storage()) |left_storage| if (other.storage()) |right_storage| {
+                if (pending.items.len != 0 or seen.count() != 0) {
+                    const visited = try seen.getOrPut(self.gpa, .{ .left = items.address(), .right = other.address(), .length = count });
+                    if (visited.found_existing) continue;
+                }
+                if (try equalSameColumn(self, left_storage, right_storage)) |equal| {
+                    if (!equal) return false;
+                    continue;
+                }
+                if (pending.items.len == 0 and seen.count() == 0) {
+                    _ = try seen.getOrPut(self.gpa, .{ .left = items.address(), .right = other.address(), .length = count });
+                }
+                try pending.append(self.gpa, .{ .list = .{ .left = items, .right = other, .remaining = count } });
+                continue;
+            };
+            const visited = try seen.getOrPut(self.gpa, .{ .left = items.address(), .right = other.address(), .length = count });
             if (visited.found_existing) continue;
-            for (items, other) |a_value, b_value| try pending.append(self.gpa, .{ .left = a_value, .right = b_value });
+            try pending.append(self.gpa, .{ .list = .{ .left = items, .right = other, .remaining = count } });
             continue;
         }
         const equal = (numeric.primitiveEqual(a, b) catch |err| return switch (err) {
@@ -124,6 +174,136 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
         }).?;
         if (!equal) return false;
     }
+    return true;
+}
+
+/// Compare two equal-length non-empty homogeneous columns in reverse element
+/// order while preserving exact instruction budget and leaf validation.
+fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *const types.List.Storage) Error!?bool {
+    if (std.meta.activeTag(left.column) != std.meta.activeTag(right.column)) return null;
+    const count = left.len();
+    const limit = @min(count, self.limits.instructions -| self.steps);
+    switch (left.column) {
+        .unit, .none => {
+            if (limit < count) {
+                self.steps += limit;
+                try self.tick();
+                unreachable;
+            }
+            self.steps += count;
+            return true;
+        },
+        .int => |a| {
+            const b = right.column.int.items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                if (a.items[idx] != b[idx]) {
+                    self.steps += checked + 1;
+                    return false;
+                }
+            }
+        },
+        .number => |a| {
+            const b = right.column.number.items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                const av = a.items[idx];
+                const bv = b[idx];
+                if (av != bv or !std.math.isFinite(av)) {
+                    self.steps += checked + 1;
+                    if (!std.math.isFinite(av) or !std.math.isFinite(bv)) return self.fail("arithmetic produced a non-finite value", .{});
+                    return false;
+                }
+            }
+        },
+        .quantity => |a| {
+            const b = right.column.quantity.items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                const av = a.items[idx];
+                const bv = b[idx];
+                if (!std.math.isFinite(av.value) or !std.math.isFinite(bv.value)) {
+                    self.steps += checked + 1;
+                    return self.fail("arithmetic produced a non-finite quantity", .{});
+                }
+                const order = types.units.compare(av, bv) catch |err| {
+                    self.steps += checked + 1;
+                    return failures.numericFailure(self, err);
+                };
+                if (order != .eq) {
+                    self.steps += checked + 1;
+                    return false;
+                }
+            }
+        },
+        .boolean => |a| {
+            const b = right.column.boolean.items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                if (a.items[idx] != b[idx]) {
+                    self.steps += checked + 1;
+                    return false;
+                }
+            }
+        },
+        .string => |a| {
+            const b = right.column.string.items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                if (!std.mem.eql(u8, a.items[idx], b[idx])) {
+                    self.steps += checked + 1;
+                    return false;
+                }
+            }
+        },
+        inline .vec2, .vec3 => |a, tag| {
+            const b = @field(right.column, @tagName(tag)).items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                const av = a.items[idx];
+                const bv = b[idx];
+                if (!std.meta.eql(av, bv) or !av.isFinite()) {
+                    self.steps += checked + 1;
+                    if (!av.isFinite() or !bv.isFinite()) return self.fail("arithmetic produced a non-finite vector", .{});
+                    return false;
+                }
+            }
+        },
+        .handle => |a| {
+            const b = right.column.handle.items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                const av = a.items[idx];
+                const bv = b[idx];
+                self.steps += 1;
+                try validation.checkFiniteLeaf(self, .{ .handle = av });
+                try validation.checkFiniteLeaf(self, .{ .handle = bv });
+                if (av.kind != bv.kind or av.index != bv.index) return false;
+            }
+            if (limit < count) {
+                try self.tick();
+                unreachable;
+            }
+            return true;
+        },
+        inline .function, .object => |a, tag| {
+            const b = @field(right.column, @tagName(tag)).items;
+            for (0..limit) |checked| {
+                const idx = count - 1 - checked;
+                if (!std.meta.eql(a.items[idx], b[idx])) {
+                    self.steps += checked + 1;
+                    return false;
+                }
+            }
+        },
+        .omitted, .list, .dict, .record, .mixed => return null,
+    }
+    if (limit < count) {
+        self.steps += limit;
+        try self.tick();
+        unreachable;
+    }
+    self.steps += count;
     return true;
 }
 

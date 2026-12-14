@@ -26,8 +26,12 @@ fn emitLine(self: *Builder, point: g.Point, begin: f64, end: f64) dash.Error!voi
     try self.result.lineTo(point);
     try self.record(begin, end);
 }
-fn emitCubic(self: *Builder, curve: g.Cubic, begin: f64, end: f64) dash.Error!void {
-    try self.result.cubicTo(curve.p1, curve.p2, curve.p3);
+fn emitCurve(self: *Builder, piece: Path.Curve, begin: f64, end: f64) dash.Error!void {
+    switch (piece) {
+        .cubic => |c| try self.result.cubicTo(c.p1, c.p2, c.p3),
+        .arc => |a| try self.result.arcTo(a),
+        .line => unreachable,
+    }
     try self.record(begin, end);
 }
 
@@ -86,21 +90,22 @@ pub fn line(self: *Builder, start: g.Point, end: g.Point, begin_time: f64, end_t
         }
     }
 }
-pub fn cubic(self: *Builder, curve: g.Cubic, measured: Measure, begin: f64, end: f64, time: f64) dash.Error!void {
+pub fn curve(self: *Builder, source: Path.Curve, measured: Measure, begin: f64, end: f64, time: f64) dash.Error!void {
+    const start = source.start();
     const length = end - begin;
-    try self.zeros(curve.p0, time);
+    try self.zeros(start, time);
     if (length == 0) {
         if (self.state.on()) {
             try self.visit();
-            if (!self.open) try self.move(curve.p0, time);
-            try self.emitCubic(curve, time, time + 1);
+            if (!self.open) try self.move(start, time);
+            try self.emitCurve(source, time, time + 1);
             self.open = true;
         }
         return;
     }
     var consumed: f64 = 0;
     var parameter: f64 = 0;
-    var point = curve.p0;
+    var point = start;
     while (consumed < length) {
         try self.visit();
         const amount = @min(self.state.remaining, length - consumed);
@@ -112,18 +117,19 @@ pub fn cubic(self: *Builder, curve: g.Cubic, measured: Measure, begin: f64, end:
             error.EmptyPath => return error.InvalidPath,
             error.NonFinite => return error.NonFinite,
         }).time - time, 0, 1);
-        if (finish <= parameter) return error.PrecisionRange;
-        const cut = curve.trimmed(parameter, finish) catch return error.PrecisionRange;
+        if (!(finish > parameter)) return error.PrecisionRange;
+        const cut = source.subsegment(parameter, finish);
         if (!cut.isFinite()) return error.NonFinite;
-        if (cut.p0.eql(cut.p1) and cut.p0.eql(cut.p2) and cut.p0.eql(cut.p3)) return error.PrecisionRange;
+        if (cut == .arc and cut.arc.sweep == 0) return error.PrecisionRange;
+        if (cut == .cubic and @import("../envelope/prepare.zig").stationary(cut.cubic)) return error.PrecisionRange;
         if (self.state.on()) {
-            if (!self.open) try self.move(cut.p0, time + parameter);
-            try self.emitCubic(cut, time + parameter, time + finish);
+            if (!self.open) try self.move(cut.start(), time + parameter);
+            try self.emitCurve(cut, time + parameter, time + finish);
             self.open = true;
         } else self.open = false;
         consumed = next;
         parameter = finish;
-        point = cut.p3;
+        point = cut.end();
         self.state.remaining -= amount;
         if (self.state.remaining <= 0) {
             self.state.next();

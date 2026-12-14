@@ -39,11 +39,12 @@ test "reference: exact glyph O boundary cut retains its counter without installe
     var components: usize = 0;
     var cubics: usize = 0;
     var start: usize = 0;
-    for (result.segments.items, 0..) |segment, index| switch (segment) {
+    for (0..result.segments.len) |index| switch (result.segments.tag(index)) {
         .move => start = index,
+        .arc => return error.UnexpectedArc,
         .cubic => cubics += 1,
         .close => {
-            try t.expect(harness.segmentArea(result.segments.items[start .. index + 1]) > 0);
+            try t.expect(harness.segmentArea(result.segments.slice(start, index + 1)) > 0);
             components += 1;
         },
         .line => {},
@@ -70,17 +71,17 @@ test "reference: owned Path retains binary64 controls reversal and explicit clos
     try source.moveTo(.{ .x = base, .y = base });
     try source.lineTo(.{ .x = base + detail, .y = base });
     try source.cubicTo(.{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 }, .{ .x = 5, .y = 6 });
-    try t.expectEqual(@as(f64, base + detail), source.segments.items[1].line.x);
-    try t.expectEqual(Point{ .x = 1, .y = 2 }, source.segments.items[2].cubic.c1);
-    try t.expectEqual(Point{ .x = 3, .y = 4 }, source.segments.items[2].cubic.c2);
-    try t.expectEqual(Point{ .x = 5, .y = 6 }, source.segments.items[2].cubic.end);
+    try t.expectEqual(@as(f64, base + detail), source.segments.get(1).line.x);
+    try t.expectEqual(Point{ .x = 1, .y = 2 }, source.segments.get(2).cubic.c1);
+    try t.expectEqual(Point{ .x = 3, .y = 4 }, source.segments.get(2).cubic.c2);
+    try t.expectEqual(Point{ .x = 5, .y = 6 }, source.segments.get(2).cubic.end);
     var reversed = try source.reverse(t.allocator);
     defer reversed.deinit();
     var restored = try reversed.reverse(t.allocator);
     defer restored.deinit();
-    try t.expectEqualDeep(source.segments.items, restored.segments.items);
+    try t.expect(source.segments.eql(restored.segments.view()));
     try source.close();
     try t.expect(!source.open);
-    try t.expect(source.segments.items[source.segments.items.len - 1] == .close);
+    try t.expect(source.segments.tag(source.segments.len - 1) == .close);
     try t.expectEqual(@as(usize, 3), source.segmentCount());
 }

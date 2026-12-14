@@ -137,8 +137,9 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
         .measure_contours => .{ .int = @intCast(self.measures.items[try checkedIndex(object, .measure, self.measures.items.len)].contours.len) },
         .measure_curves => {
             const measure = self.measures.items[try checkedIndex(object, .measure, self.measures.items.len)];
-            const curves = try allocator.alloc(Value, measure.curves.len);
-            for (curves, measure.curves) |*value, curve| {
+            const curves = try allocator.alloc(Value, measure.curveCount());
+            for (curves, 0..) |*value, i| {
+                const curve = measure.curve(i).toCubic();
                 const points = try allocator.alloc(Value, 4);
                 for (points, [_]g.Point{ curve.p0, curve.p1, curve.p2, curve.p3 }) |*point_, point_value| point_.* = .{ .vec2 = types.Vec2.fromPoint(point_value) };
                 value.* = types.listView(points);

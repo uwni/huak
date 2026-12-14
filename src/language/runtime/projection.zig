@@ -21,17 +21,29 @@ fn point(p: c.HuakXY) Path.Point {
     return .{ .x = p.x, .y = p.y };
 }
 
+fn projectedTag(command: *const c.HuakPathCommand) Path.Tag {
+    return switch (command.op) {
+        c.HUAK_MOVE => .move,
+        c.HUAK_LINE => .line,
+        c.HUAK_BEZIER => .cubic,
+        c.HUAK_CLOSE => .close,
+        else => unreachable,
+    };
+}
+
 fn projectedPath(rt: *Runtime, commands: []const c.HuakPathCommand) !Value {
     const projected = projected: {
         var path = Path.init(rt.gpa);
         errdefer path.deinit();
-        try path.segments.ensureTotalCapacityPrecise(path.allocator, commands.len);
-        for (commands) |command| switch (command.op) {
-            c.HUAK_MOVE => try path.moveTo(point(command.p[0])),
-            c.HUAK_LINE => try path.lineTo(point(command.p[0])),
-            c.HUAK_BEZIER => try path.cubicTo(point(command.p[0]), point(command.p[1]), point(command.p[2])),
-            c.HUAK_CLOSE => try path.close(),
-            else => unreachable,
+        var scalars: usize = 0;
+        for (commands) |*command| scalars += projectedTag(command).scalarCount();
+        try path.segments.reserve(path.allocator, commands.len, scalars);
+        for (commands) |*command| switch (projectedTag(command)) {
+            .move => try path.moveTo(point(command.p[0])),
+            .line => try path.lineTo(point(command.p[0])),
+            .cubic => try path.cubicTo(point(command.p[0]), point(command.p[1]), point(command.p[2])),
+            .close => try path.close(),
+            .arc => unreachable,
         };
         break :projected path;
     };
@@ -56,8 +68,8 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
     const scratch = arena.allocator();
     const input = types.sequence(arg.shapes) orelse return error.TypeMismatch;
     var graph: Graph = .{ .rt = rt, .arena = scratch };
-    const roots = try scratch.alloc(usize, input.len);
-    for (input, roots) |v, *id| id.* = try graph.add(v, 0);
+    const roots = try scratch.alloc(usize, input.len());
+    for (roots, 0..) |*id, i| id.* = try graph.add(input.get(i), 0);
     const camera: linework.Camera = .{ .azimuth = try convert.angular(arg.azimuth), .elevation = try convert.angular(arg.elevation), .focus = try convert.lengthPoints(arg.focus) };
     const tolerance = try convert.lengthPoints(arg.tolerance);
     if (camera.focus < 0 or tolerance <= 0) return error.InvalidProjection;
@@ -81,10 +93,10 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
         const scale = @max(@abs(d[0]), @abs(d[1]), @abs(d[2]));
         if (scale == 0) return error.InvalidLightDirection;
         const levels = types.sequence(arg.isophotes) orelse return error.TypeMismatch;
-        if (levels.len == 0) return error.InvalidIsophotes;
-        const thresholds = try scratch.alloc(f64, levels.len);
-        for (levels, thresholds, 0..) |value, *threshold, i| {
-            threshold.* = try convert.numeric(value);
+        if (levels.len() == 0) return error.InvalidIsophotes;
+        const thresholds = try scratch.alloc(f64, levels.len());
+        for (thresholds, 0..) |*threshold, i| {
+            threshold.* = try convert.numeric(levels.get(i));
             if (!(threshold.* >= 0 and threshold.* < 1) or
                 (if (i == 0) threshold.* != 0 else threshold.* <= thresholds[i - 1])) return error.InvalidIsophotes;
         }
