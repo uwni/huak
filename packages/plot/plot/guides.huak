@@ -1,6 +1,6 @@
 // What surrounds the data: axes and spines, the title, the legend and the colorbar.
 import math.{min, ceil}
-import color.rgb
+import colors.alpha
 import geometry.{rectangle}
 import object.{append, draw, fill}
 import "model.huak".{Figure, Side, horizontal, primary}
@@ -19,12 +19,13 @@ export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
     o := panel.origin; s := panel.size
     ink := pen(fig.ink, 0.6pt)
     grid := pen(fig.grid_color, 0.4pt)
+    minor_grid := pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt)
     spines := ax.spines ?? keys(panel.rulers_by_side)
     for side in keys(panel.rulers_by_side) do
         cross := "x"
         if horizontal(side) then cross = "y" end
         pieces := panel.rulers_by_side[primary(ax, cross)].partition.pieces
-        rulers.paint(dst, panel.rulers_by_side[side], o, s, ink, grid, foreground, scales.index(spines, side) >= 0, pieces)
+        rulers.paint(dst, panel.rulers_by_side[side], o, s, ink, grid, minor_grid, foreground, scales.index(spines, side) >= 0, pieces)
     end
     if foreground then
         // A spine can also be a bare frame edge without a scale or ticks.
@@ -66,8 +67,9 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
     if position == "bottom-right" then p = (o.x+s.x-size.x-5pt, o.y+5pt) end
     if position == "outside-right" then p = (o.x+s.x+panel.right-panel.legend_right, o.y+s.y-size.y) end
     if position == "outside-bottom" then p = (o.x, o.y-panel.bottom+2pt) end
-    if fig.background != none then
-        append(dst, fill(rectangle(p, size.x, size.y), rgb(1, 1, 1, 0.94)))
+    bg := fig.background
+    if bg != none then
+        append(dst, fill(rectangle(p, size.x, size.y), bg.alpha(bg.a*0.94)))
     end
     columns := ax.legend_columns
     rows := int(ceil(float(len(panel.legends))/columns))
@@ -106,7 +108,7 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
     end
 end
 
-export fn colorbar(dst:picture, panel:Panel)
+export fn colorbar(dst:picture, panel:Panel, ink:color)
     item := panel.color_layer
     if item == none then return end
     vertical := panel.source.colorbar == "right"
@@ -123,7 +125,7 @@ export fn colorbar(dst:picture, panel:Panel)
         end
         append(dst, fill(rectangle(p, extent.x, extent.y), palette.sample(item.colormap, float(i)/127)))
     end
-    stroke := pen(rgb(0.2, 0.2, 0.2), 0.5pt)
+    stroke := pen(ink, 0.5pt)
     for i in 0:len(panel.color_ticks)-1 do
         t := heat.normalized(item, panel.color_ticks[i])
         if vertical then

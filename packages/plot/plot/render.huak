@@ -62,7 +62,7 @@ export fn render(fig:Figure) -> picture
         end
         decorations(dst, panel, fig, true)
         legend(dst, panel, fig, colors)
-        colorbar(dst, panel)
+        colorbar(dst, panel, fig.ink)
     end
     return dst
 end

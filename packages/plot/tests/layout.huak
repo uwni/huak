@@ -8,6 +8,10 @@ import "../plot/heatmap.huak" as heat
 import "../plot/scales.huak" as scales
 
 fig := figure with width 480pt height 360pt
+light := theme.light()
+assert(fig.background == light.paper and fig.ink == light.ink)
+grid := fig.grid_color
+assert(grid.r == light.grid.r and grid.g == light.grid.g and grid.b == light.grid.b and grid.a == light.grid.a)
 a := axis of fig at (0, 0)
 b := axis of fig at (1, 0)
 plotting a do

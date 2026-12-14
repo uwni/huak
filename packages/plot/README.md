@@ -37,6 +37,8 @@ default render fig
 
 ## 配色
 
+默认图表使用 `theme.light()` 的白垩底色、石墨轴线和浅色网格。图例沿用图表底色，`background: none` 时两者都透明。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
+
 `Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。系列默认循环使用 `palette.huak()` 的群青、朱砂、石绿、粉紫、赭黄和浅石青。热图默认用 `palette.sequential()`，按 `clim` 在色标间插值，并与色条共用取色规则。`palette.diverging()` 从群青经过白垩过渡到朱砂。
 
 ```huak
@@ -44,8 +46,10 @@ import "../plot.huak".*
 import palette
 import theme
 
-t := theme.light()
-fig := Figure(background: t.paper, ink: t.ink, grid_color: t.grid, palette: t.series)
+t := theme.dark()
+ink := t.ink
+ticks := typ.module[#let style(body) = text(fill: huak.ink, body)]
+fig := Figure(background: t.paper, ink: t.ink, grid_color: t.grid, palette: t.series, tick_style: ticks)
 ax := axis(fig)
 plotting ax do
     +Heatmap([[0, 2], [1, 3]], colormap: palette.viridis(), clim: [0, 3])

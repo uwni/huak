@@ -1,6 +1,6 @@
 // A palette is an ordinary list of colors. Each factory returns a new list.
 import assertions.assert
-import color.{rgb, hex, mix, sample}
+import color.{hex, mix, sample}
 import "std/palette/maps.huak".{viridis, plasma, magma, inferno, cividis, turbo, twilight, coolwarm}
 export sample, viridis, plasma, magma, inferno, cividis, turbo, twilight, coolwarm
 
@@ -48,11 +48,13 @@ export fn diverging() -> list
 end
 
 export fn grayscale() -> list
-    return [rgb(0, 0, 0), rgb(1, 1, 1)]
+    import colors.{black, white}
+    return [black, white]
 end
 
 export fn rainbow() -> list
-    return [rgb(1, 0, 0), rgb(1, 1, 0), rgb(0, 1, 0), rgb(0, 1, 1), rgb(0, 0, 1), rgb(1, 0, 1)]
+    import colors.{red, yellow, lime, cyan, blue, magenta}
+    return [red, yellow, lime, cyan, blue, magenta]
 end
 
 // Okabe & Ito, Color Universal Design. https://jfly.uni-koeln.de/color/

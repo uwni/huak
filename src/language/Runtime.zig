@@ -319,6 +319,8 @@ fn diagnostic(ctx: ?*anyopaque) []const u8 {
     return from(ctx).native_message;
 }
 
+pub const color = conversions.color;
+
 pub fn path(self: *Runtime, value: Value) !Path {
     return self.path_values.items[try checkedIndex(value, .path, self.path_values.items.len)];
 }
