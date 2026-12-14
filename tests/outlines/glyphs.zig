@@ -48,9 +48,7 @@ test "native glyph outlines become owned editable huak paths after labels and en
         try t.expect(std.unicode.utf8ValidateSlice(part.clusterText()));
         try t.expect(part.style.fill != null);
         if (part.path.segmentCount() != 0) glyph_count += 1;
-        for (part.path.segments.items) |item| if (item == .cubic) {
-            saw_cubic = true;
-        };
+        saw_cubic = saw_cubic or part.path.segments.contains(.cubic);
     }
     try t.expect(glyph_count >= 6);
     try t.expect(saw_cubic);

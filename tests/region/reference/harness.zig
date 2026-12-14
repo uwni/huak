@@ -67,11 +67,12 @@ fn cubicArea(start: Point, curve: core.geometry.Cubic) f64 {
     return total;
 }
 
-pub fn segmentArea(segments: []const core.Path.Segment) f64 {
+pub fn segmentArea(segments: core.Path.View) f64 {
     var current: Point = .zero;
     var start: Point = .zero;
     var total: f64 = 0;
-    for (segments) |segment| switch (segment) {
+    var it = segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |point| {
             current = point;
             start = point;
@@ -97,7 +98,7 @@ pub fn segmentArea(segments: []const core.Path.Segment) f64 {
 }
 
 pub fn area(path: Path) f64 {
-    return segmentArea(path.segments.items);
+    return segmentArea(path.segments.view());
 }
 
 pub fn expectArea(allocator: Allocator, first: Path, second: Path, operation: Operation, rule: FillRule, expected: f64, tolerance: f64, description: []const u8) !void {

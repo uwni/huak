@@ -42,28 +42,30 @@ pub fn find(allocator: Allocator, input: []const Path, options: Options) ![]Cros
     var result: std.ArrayList(Crossing) = .empty;
     errdefer result.deinit(allocator);
     var remaining = options.max_comparisons;
-    for (source.segments.items, 0..) |first, index| {
-        if (first.span == .arc and arc_intersect.retraces(first.span.arc)) return error.CoincidentCurves;
-        if (first.span == .cubic) {
+    for (source.segments.items, 0..) |first_ref, index| {
+        const first = source.resolve(first_ref);
+        if (first == .arc and arc_intersect.retraces(first.arc)) return error.CoincidentCurves;
+        if (first == .cubic) {
             try consume(&remaining, 1);
-            if (try self_intersection.selfIntersection(first.span.cubic, options.tolerance)) |hit|
+            if (try self_intersection.selfIntersection(first.cubic, options.tolerance)) |hit|
                 try append(allocator, &result, &source, index, index, hit, options, &remaining);
         }
-        for (source.segments.items[index + 1 ..], index + 1..) |second, second_index| {
+        for (source.segments.items[index + 1 ..], index + 1..) |second_ref, second_index| {
+            const second = source.resolve(second_ref);
             try consume(&remaining, 1);
-            if (first.span == .arc or second.span == .arc) {
-                const events = try arc_intersect.intersections(allocator, first.span, second.span, options.tolerance);
+            if (first == .arc or second == .arc) {
+                const events = try arc_intersect.intersections(allocator, first, second, options.tolerance);
                 defer allocator.free(events);
                 for (events) |event| try append(allocator, &result, &source, index, second_index, event, options, &remaining);
                 continue;
             }
-            const hits = try pairIntersections(allocator, first.span, second.span);
+            const hits = try pairIntersections(allocator, first, second);
             for (0..hits.used) |hit_index| {
-                if (hits.isCoincident(hit_index)) try rejectCoincidence(allocator, first.span, second.span);
+                if (hits.isCoincident(hit_index)) try rejectCoincidence(allocator, first, second);
                 const a = hits.parameters[0][hit_index];
                 const b = hits.parameters[1][hit_index];
-                const one = first.span.at(a);
-                const two = second.span.at(b);
+                const one = first.at(a);
+                const two = second.at(b);
                 if (!one.isFinite() or !two.isFinite() or one.distance(two) > options.tolerance) return error.ResolutionLimit;
                 try append(allocator, &result, &source, index, second_index, .{ .a = a, .b = b, .point = one.lerp(two, 0.5) }, options, &remaining);
             }

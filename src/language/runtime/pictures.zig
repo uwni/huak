@@ -32,13 +32,13 @@ fn intersectClip(self: *Runtime, instance: Instance, region: *const Path) !void 
     };
     defer current.deinit();
     // An already empty clip stays empty, but the new region is still checked.
-    if (current.segments.items.len == 0) {
+    if (current.segments.len == 0) {
         try Scene.validateClip(region);
         return;
     }
     var combined = try regions.combine(self.scene_allocator, current, region.*, .intersect, .{ .fill_rule = .nonzero });
     defer combined.deinit();
-    if (combined.segments.items.len == 0) {
+    if (combined.segments.len == 0) {
         try instance.owner.scene.setEmptyClip(instance.index);
     } else {
         try instance.owner.scene.setClip(instance.index, &combined);

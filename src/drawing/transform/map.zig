@@ -24,7 +24,7 @@ pub const Options = struct {
 /// its context; the result owns all geometry. No callback is retained.
 pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options) !Path {
     try options.validate();
-    if (source.segments.items.len > options.max_segments) return error.GeometryWorkLimit;
+    if (source.segments.len > options.max_segments) return error.GeometryWorkLimit;
     const Builder = struct {
         result: Path,
         operator: @TypeOf(operator),
@@ -56,7 +56,7 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
                 if ((try self.point(source_curve.at(t))).distance(curve.at(t)) > self.options.tolerance) accept = false;
             }
             if (accept) {
-                if (self.result.segments.items.len >= self.options.max_segments) return error.GeometryWorkLimit;
+                if (self.result.segments.len >= self.options.max_segments) return error.GeometryWorkLimit;
                 try self.result.cubicTo(curve.p1, curve.p2, curve.p3);
             } else {
                 if (depth >= self.options.max_depth) return error.GeometryWorkLimit;
@@ -70,7 +70,8 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
     errdefer builder.result.deinit();
     var current: ?g.Point = null;
     var start: ?g.Point = null;
-    for (source.segments.items) |segment| switch (segment) {
+    var source_iter = source.segments.iterator();
+    while (source_iter.next()) |segment| switch (segment) {
         .move => |p| {
             current = p;
             start = p;
@@ -95,7 +96,7 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
             current = c.end;
         },
     };
-    if (builder.result.segments.items.len > options.max_segments) return error.GeometryWorkLimit;
+    if (builder.result.segments.len > options.max_segments) return error.GeometryWorkLimit;
     return builder.result;
 }
 
@@ -145,10 +146,9 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
             var clip: ?Path = null;
             defer if (clip) |*value| value.deinit();
             if (group.clip) |reference| if (try Coordinates.init(operator, transforms[depth])) |coordinates| {
-                var local = Path.init(allocator);
-                local.segments.items = @constCast(try source.range(reference));
+                const local = Path.borrowed(allocator, try source.range(reference));
                 var remaining = options;
-                remaining.max_segments -= result.storage.segments.items.len;
+                remaining.max_segments -= result.storage.segments.len;
                 clip = try mapped(allocator, local, coordinates, coordinates.localOptions(remaining));
             };
             try result.beginScope(group.transform, clip);
@@ -160,13 +160,12 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
         },
         .label => return error.LabelResolverRequired,
         .path => |draw| {
-            var local = Path.init(allocator);
-            local.segments.items = @constCast(try source.range(draw.path));
+            const local = Path.borrowed(allocator, try source.range(draw.path));
             // A singular placement has zero-area ink. Otherwise conjugate
             // the point map by its placement and retain the original style.
             const coordinates = try Coordinates.init(operator, draw.transform.then(transforms[depth])) orelse continue;
             var remaining = options;
-            remaining.max_segments -= result.storage.segments.items.len;
+            remaining.max_segments -= result.storage.segments.len;
             var bent = try mapped(allocator, local, coordinates, coordinates.localOptions(remaining));
             defer bent.deinit();
             try result.addPath(bent, draw.style.*, draw.transform);
@@ -190,7 +189,7 @@ test "point operators bend straight segments and implicit closing edges" {
     try source.close();
     var result = try mapped(std.testing.allocator, source, Warp{}, .{});
     defer result.deinit();
-    try std.testing.expect(result.segments.items[result.segments.items.len - 1] == .close);
+    try std.testing.expect(result.segments.tag(result.segments.len - 1) == .close);
     for (0..result.segmentCount()) |i| {
         const section = try result.curveAt(@floatFromInt(i));
         for ([_]f64{ 0.13, 0.37, 0.61, 0.91 }) |t| {
@@ -214,12 +213,12 @@ test "point operators bend straight segments and implicit closing edges" {
     // placement compose to the mapped world position; dash and width persist.
     try std.testing.expectEqual(@as(usize, 3), painted.commands.items.len);
     const clip = painted.commands.items[0].push.clip.?;
-    try std.testing.expectEqual(g.Point{ .x = 2, .y = 3.5 }, painted.commands.items[0].push.transform.apply((try painted.range(clip))[0].move));
+    try std.testing.expectEqual(g.Point{ .x = 2, .y = 3.5 }, painted.commands.items[0].push.transform.apply((try painted.range(clip)).get(0).move));
     try std.testing.expectEqualDeep(drawing.commands.items[1].path.style, painted.commands.items[1].path.style);
     const transformed = painted.commands.items[1].path;
     try std.testing.expectEqual(placement, transformed.transform);
     const world = placement.then(painted.commands.items[0].push.transform);
-    const first = world.apply((try painted.range(transformed.path))[0].move);
+    const first = world.apply((try painted.range(transformed.path)).get(0).move);
     const expected = try (Warp{}).point(world.apply(.zero));
     try std.testing.expectApproxEqAbs(expected.x, first.x, 1e-12);
     try std.testing.expectApproxEqAbs(expected.y, first.y, 1e-12);

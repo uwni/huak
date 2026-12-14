@@ -12,11 +12,11 @@ const epsilon = 1e-12;
 /// Vertices of one closed line contour, read in place from its MOVE/LINE
 /// segments. An explicit final edge back to the start is not another vertex.
 const Polygon = struct {
-    segments: []const Path.Segment,
+    segments: Path.View,
     len: usize,
 
     fn at(self: Polygon, index: usize) g.Point {
-        return switch (self.segments[index]) {
+        return switch (self.segments.get(index)) {
             .move, .line => |point| point,
             .arc, .cubic, .close => unreachable,
         };
@@ -72,6 +72,7 @@ pub fn fillet(allocator: Allocator, source: Path, radii: []const f64) !?Path {
     // tangent points, so the decision does not depend on how far the polygon
     // lies from the origin. Counting the output lets the result allocate once.
     var segments: usize = 2; // MOVE and CLOSE
+    var arcs: usize = 0;
     for (corners, 0..) |*corner, index| {
         const next = (index + 1) % corners.len;
         const length = vertices.at(index).distance(vertices.at(next));
@@ -83,13 +84,16 @@ pub fn fillet(allocator: Allocator, source: Path, radii: []const f64) !?Path {
         // one ends, so no rounding-length edge appears between them, and the
         // path starts where its last corner ends.
         if (!corner.keeps_edge) corners[next].p_in = corner.p_out;
-        if (corner.turn) |turn| segments += turn.count();
+        if (corner.turn) |turn| {
+            arcs += turn.count();
+            segments += turn.count();
+        }
         if (next != 0 and corner.keeps_edge) segments += 1;
     }
 
     var result = Path.init(allocator);
     errdefer result.deinit();
-    try result.segments.ensureTotalCapacityPrecise(allocator, segments);
+    try result.segments.reserveKinds(allocator, .{ .move = 1, .line = segments - 2 - arcs, .arc = arcs, .close = 1 });
     try result.moveTo(corners[0].p_in);
     for (corners, 0..) |corner, index| {
         const next = (index + 1) % corners.len;
@@ -152,10 +156,11 @@ fn fitCorner(vertices: Polygon, index: usize, radius: f64, orientation: f64) !Co
 }
 
 fn polygon(source: Path) !Polygon {
-    const segments = source.segments.items;
+    const segments = source.segments.view();
     var count: usize = 0;
     var closed = false;
-    for (segments) |segment| switch (segment) {
+    var it = segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |point| {
             if (count != 0 or closed) return error.MultipleContours;
             if (!point.isFinite()) return error.NonFinite;

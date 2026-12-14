@@ -28,14 +28,14 @@ fn regionMeets(lines: *const Path, box: g.BBox) bool {
     var winding: i32 = 0;
     var start: g.Point = .zero;
     var current: g.Point = .zero;
-    for (lines.segments.items) |segment| {
-        const end = switch (segment) {
-            .move => |point| {
-                start = point;
-                current = point;
+    for (0..lines.segments.len) |i| {
+        const end = switch (lines.segments.tag(i)) {
+            .move => {
+                current = lines.segments.endPoint(i).?;
+                start = current;
                 continue;
             },
-            .line => |point| point,
+            .line => lines.segments.endPoint(i).?,
             .close => start,
             .arc, .cubic => unreachable,
         };

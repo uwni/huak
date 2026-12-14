@@ -130,7 +130,7 @@ const Level = struct {
 pub const Builder = struct {
     /// A resolved stroke: a native stroke of the normalized ellipse, or its
     /// footprint filled with the pen's paint.
-    pub const Stroke = struct { path: *const c.TypstPath, style: DisplayList.Style, transform: ?g.Transform };
+    pub const Stroke = struct { path: paint_routes.Shape, style: DisplayList.Style, transform: ?g.Transform };
     arena: std.heap.ArenaAllocator,
     library: *typst.Library,
     picture: *const DisplayList,
@@ -188,7 +188,7 @@ pub const Builder = struct {
                         self.stroke_index += 1;
                         continue;
                     };
-                    try paint_routes.paint(self, try native_records.path(self, draw.path), draw.style, draw.transform, id);
+                    try paint_routes.paint(self, .{ .stored = draw.path }, draw.style, draw.transform, id);
                 },
                 .label => |*label| {
                     if (label.reference >= self.labels.len) return error.InvalidFrameReference;
@@ -248,10 +248,10 @@ pub const Builder = struct {
 
 test "empty and invalid ranges retain bounds and submission error order" {
     const t = std.testing;
-    const source = [_]Path.Segment{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 3, .y = 4 } } };
+    const source = Path.View.literal(&.{ .{ .move = .{ .x = 1, .y = 2 } }, .{ .line = .{ .x = 3, .y = 4 } } });
     var picture = DisplayList.init(t.allocator);
     defer picture.deinit();
-    try picture.sources.append(picture.storage.allocator, .{ .segments = &source });
+    try picture.sources.append(picture.storage.allocator, .{ .segments = source });
     const bad: DisplayList.PathRef = .{ .first = 2, .count = 1, .source = 1 };
     try picture.commands.append(picture.storage.allocator, .{ .path = .{ .path = .{ .first = 1, .count = 0, .source = 1 }, .style = &.{ .fill = .black }, .transform = .{} } });
     try picture.commands.append(picture.storage.allocator, .{ .path = .{ .path = bad, .style = &.{ .fill = .black }, .transform = .{} } });

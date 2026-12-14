@@ -12,7 +12,7 @@ const Allocator = std.mem.Allocator;
 const Point = g.Point;
 pub const Error = Allocator.Error || error{ NonFinite, ZeroVector, StrokeWorkLimit, InvalidNib, InvalidParameter };
 
-pub const Piece = struct { curve: g.Cubic, cubic: bool, arc: ?@import("../../path/Path.zig").Arc = null };
+pub const Piece = @import("Piece.zig");
 pub const Span = struct {
     curve: g.Cubic,
     cubic: bool,

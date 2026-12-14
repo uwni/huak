@@ -16,21 +16,14 @@ test "reference: rectangles curved lens coincidence and fine holes retain native
     const d = try harness.circle(allocator, 75, 50, 35);
     var lens = try core.region.combine(allocator, c, d, .intersect, .{});
     defer lens.deinit();
-    var has_cubic = false;
-    for (lens.segments.items) |segment| if (segment == .cubic) {
-        has_cubic = true;
-    };
-    try t.expect(has_cubic);
+    try t.expect(lens.segments.contains(.cubic));
     var difference = try core.region.combine(allocator, c, c, .difference, .{});
     defer difference.deinit();
-    try t.expectEqual(@as(usize, 0), difference.segments.items.len);
+    try t.expectEqual(@as(usize, 0), difference.segments.len);
     for ([_]f64{ 1e5, 1e6, 1e8 }) |span| {
         var result = try core.region.combine(allocator, try harness.rect(allocator, 0, 0, span, 100), try harness.rect(allocator, span * 0.75, 20, 0.001, 20), .difference, .{});
         defer result.deinit();
-        var count: usize = 0;
-        for (result.segments.items) |segment| if (segment == .move) {
-            count += 1;
-        };
+        const count = result.segments.count(.move);
         try t.expectEqual(@as(usize, 2), count);
     }
 }

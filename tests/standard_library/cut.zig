@@ -65,7 +65,7 @@ test "cut composes many holes in one clip and preserves native text canvas and o
             var other = try scene.view(machine.getGlobal(name).?);
             defer other.deinit();
             try t.expectEqualDeep(result.picture.commands.items, other.picture.commands.items);
-            try t.expectEqualDeep(result.picture.storage.segments.items, other.picture.storage.segments.items);
+            try t.expect(result.picture.storage.segments.eql(other.picture.storage.segments.view()));
         }
         const box = (try result.picture.bounds()).?;
         try t.expectApproxEqAbs(@as(f64, -10), box.min.x, 1e-8);

@@ -35,10 +35,10 @@ fn collectIntersections(self: Path, comptime Result: type, allocator: std.mem.Al
     errdefer result.deinit(allocator);
     const first_count = self.segmentCount();
     const second_count = other.segmentCount();
-    var outer: CurveReader = .{ .segments = self.segments.items };
+    var outer: CurveReader = .{ .segments = self.segments.view() };
     for (0..first_count) |i| {
         const first = (try outer.read(0)).curve;
-        var inner: CurveReader = .{ .segments = other.segments.items };
+        var inner: CurveReader = .{ .segments = other.segments.view() };
         for (0..second_count) |j| {
             const second = (try inner.read(0)).curve;
             const hits = if (first == .arc or second == .arc)

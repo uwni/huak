@@ -58,15 +58,15 @@ test "subpaths preserve contour chains through namespaces UFCS lists and native 
         try execute(&machine);
         const original = runtime.path_values.items[machine.getGlobal("multi").?.handle.index];
         const rejoined = runtime.path_values.items[machine.getGlobal("rejoined").?.handle.index];
-        try t.expectEqualDeep(original.segments.items, rejoined.segments.items);
+        try t.expect(original.segments.eql(rejoined.segments.view()));
         const loops = machine.getGlobal("loops").?.list.items();
         const outside = runtime.path_values.items[loops[0].handle.index];
         const inside = runtime.path_values.items[loops[1].handle.index];
         try t.expect(outside.signedArea() * inside.signedArea() < 0);
         try t.expect(!outside.open and !inside.open);
         const letter = runtime.path_values.items[machine.getGlobal("letter").?.handle.index];
-        try t.expect(outside.segments.items.ptr != letter.segments.items.ptr);
-        try t.expect(inside.segments.items.ptr != outside.segments.items.ptr);
+        try t.expect(!outside.segments.overlaps(letter.segments.view()));
+        try t.expect(!inside.segments.overlaps(outside.segments.view()));
         const pic = machine.getGlobal("pic").?;
         try t.expectEqual(@as(usize, 3), try scene.childCount(pic));
         var svg = try runtime.render(pic, .svg);
@@ -115,7 +115,7 @@ test "bytecode calls existing Hobby and linear solver and exports a true native 
     const knots = [_]huak.core.hobby.Knot{ .{ .point = .{ .x = 10, .y = 10 } }, .{ .point = .{ .x = 50, .y = 70 } }, .{ .point = .{ .x = 100, .y = 20 } } };
     const reference = try huak.core.hobby.interpolate(t.allocator, &knots, .{});
     defer t.allocator.free(reference);
-    const first = runtime.path_values.items[machine.getGlobal("p").?.handle.index].segments.items[1].cubic;
+    const first = runtime.path_values.items[machine.getGlobal("p").?.handle.index].segments.get(1).cubic;
     try t.expectApproxEqAbs(reference[0].p1.x, first.c1.x, 1e-12);
     try t.expectApproxEqAbs(reference[0].p2.y, first.c2.y, 1e-12);
     var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
@@ -181,11 +181,7 @@ test "directional envelope preserves orientation subpaths and strict zero-line s
             return runtime.path_values.items[machine.getGlobal(name).?.handle.index];
         }
         fn closed(curve: huak.core.Path) usize {
-            var count: usize = 0;
-            for (curve.segments.items) |segment| if (segment == .close) {
-                count += 1;
-            };
-            return count;
+            return curve.segments.count(.close);
         }
     };
     for ([_]bool{ false, true }) |optimize| {
@@ -205,7 +201,7 @@ test "directional envelope preserves orientation subpaths and strict zero-line s
         try t.expectEqual(@as(usize, 2), Inspect.closed(Inspect.path(&runtime, &machine, "multiple")));
         try t.expectEqual(@as(usize, 2), Inspect.closed(Inspect.path(&runtime, &machine, "open_multiple")));
         // Envelope consumes the geometric pen, not its optional dash pattern.
-        try t.expectEqualDeep((Inspect.path(&runtime, &machine, "plain")).segments.items, (Inspect.path(&runtime, &machine, "dashed")).segments.items);
+        try t.expect((Inspect.path(&runtime, &machine, "plain")).segments.eql((Inspect.path(&runtime, &machine, "dashed")).segments.view()));
         try t.expect((Inspect.path(&runtime, &machine, "singleton")).bounds().?.width() > 0);
         if ((Inspect.path(&runtime, &machine, "zero")).bounds()) |box| try t.expect(box.width() == 0 and box.height() == 0);
         try t.expect((Inspect.path(&runtime, &machine, "dot")).bounds().?.width() > 0);

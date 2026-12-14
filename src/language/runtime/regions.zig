@@ -119,10 +119,7 @@ test "region clipping fill rule preserves the hole between nested same-direction
     const max: Value = .{ .vec2 = .{ .x = 11, .y = 11 } };
     const solid = try builtin_calls.invoke(&runtime, a, .clip_region, &.{ nested, min, max });
     const ring = try builtin_calls.invoke(&runtime, a, .clip_region, &.{ nested, min, max, .{ .number = 0.001 }, .{ .string = "evenodd" } });
-    var solid_contours: usize = 0;
-    for ((try runtime.path(solid)).segments.items) |segment| {
-        if (segment == .close) solid_contours += 1;
-    }
+    const solid_contours = (try runtime.path(solid)).segments.count(.close);
     try std.testing.expectEqual(@as(usize, 1), solid_contours);
     var contours: usize = 0;
     var holes: usize = 0;
@@ -130,7 +127,8 @@ test "region clipping fill rule preserves the hole between nested same-direction
     var contour_area: f64 = 0;
     var first = g.Point.zero;
     var previous = g.Point.zero;
-    for ((try runtime.path(ring)).segments.items) |segment| switch (segment) {
+    var iter = (try runtime.path(ring)).segments.iterator();
+    while (iter.next()) |segment| switch (segment) {
         .move => |p| {
             first = p;
             previous = p;

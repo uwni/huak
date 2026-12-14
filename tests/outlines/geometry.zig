@@ -30,16 +30,13 @@ fn checkFixture(allocator: std.mem.Allocator, labels: *const typst.Layout, basel
     var combined = try batch.labels[0].combinedPath(allocator);
     defer combined.deinit();
     // Native curve.close emits the final line as well as the close operation.
-    try t.expectEqual(@as(usize, 12), combined.segments.items.len);
+    try t.expectEqual(@as(usize, 12), combined.segments.len);
     const bounds = combined.bounds().?;
     try t.expectApproxEqAbs(@as(f64, 3), bounds.min.x, 1e-10);
     try t.expectApproxEqAbs(baseline - 14, bounds.min.y, 1e-10);
     try t.expectApproxEqAbs(@as(f64, 13), bounds.max.x, 1e-10);
     try t.expectApproxEqAbs(baseline - 4, bounds.max.y, 1e-10);
-    var closes: usize = 0;
-    for (combined.segments.items) |item| if (item == .close) {
-        closes += 1;
-    };
+    const closes = combined.segments.count(.close);
     try t.expectEqual(@as(usize, 2), closes);
 }
 
@@ -149,20 +146,20 @@ fn checkAppendRollback(allocator: std.mem.Allocator, label: *const outline.Label
     try target.fill(circle, .black, .{});
     try target.beginScope(.{}, null);
     const commands = target.commands.items.len;
-    const segments = target.storage.segments.items.len;
+    const segments = target.storage.segments.len;
     const depth = target.scope_depth;
     const maximum = target.maximum_depth;
     const styles = target.storage.styles.entries.count();
     const first_command = target.commands.items[0];
-    const first_segment = target.storage.segments.items[0];
+    const first_segment = target.storage.segments.get(0);
     label.addToPicture(&target, .{}) catch |err| {
         try t.expectEqual(commands, target.commands.items.len);
-        try t.expectEqual(segments, target.storage.segments.items.len);
+        try t.expectEqual(segments, target.storage.segments.len);
         try t.expectEqual(depth, target.scope_depth);
         try t.expectEqual(maximum, target.maximum_depth);
         try t.expectEqual(styles, target.storage.styles.entries.count());
         try t.expectEqualDeep(first_command, target.commands.items[0]);
-        try t.expectEqualDeep(first_segment, target.storage.segments.items[0]);
+        try t.expectEqualDeep(first_segment, target.storage.segments.get(0));
         return err;
     };
     try t.expectEqual(depth, target.scope_depth);

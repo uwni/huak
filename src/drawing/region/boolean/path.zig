@@ -126,7 +126,8 @@ fn validate(input: Path, bounds: *?geometry.BBox) !struct { vertices: usize, max
     var vertices: usize = 0;
     var nodes: usize = 0;
     var max_nodes: usize = 0;
-    for (input.segments.items) |segment| {
+    var input_iter = input.segments.iterator();
+    while (input_iter.next()) |segment| {
         const points: []const Point = switch (segment) {
             .move => |*p| value: {
                 if (active) return error.OpenPath;
@@ -190,31 +191,36 @@ pub fn init(allocator: Allocator, scratch: Allocator, a: Path, b: Path, options:
     defer nodes.deinit(scratch);
     try nodes.ensureTotalCapacityPrecise(scratch, @max(first.max_nodes, second.max_nodes));
     var contour: usize = 0;
-    for ([_]*const Path{ &a, &b }, 0..) |input, operand| for (input.segments.items) |segment| {
-        if (segment == .close) {
-            finishContour(&nodes, &sources, &contour, @intCast(operand));
-        } else try appendNode(&nodes, segment, mapping);
-    };
+    for ([_]*const Path{ &a, &b }, 0..) |input, operand| {
+        var iter = input.segments.iterator();
+        while (iter.next()) |segment| {
+            if (segment == .close) {
+                finishContour(&nodes, &sources, &contour, @intCast(operand));
+            } else try appendNode(&nodes, segment, mapping);
+        }
+    }
     return .{ .sources = try sources.toOwnedSlice(allocator), .mapping = mapping };
 }
 
 /// Paper Path.reduce({ simplify: true }) in the current coordinate space.
 /// Reduces an owned output in its existing storage. Each closed contour is
-/// read before it is rewritten, and reduction never increases its segment count.
+/// read before it is rewritten. Reduction removes nodes and their handles,
+/// so neither the command nor the payload cursor can overtake unread data.
 pub fn reduce(allocator: Allocator, output: *Path) !void {
-    const segments = output.segments.items;
-    output.segments.items.len = 0;
+    const segments = output.segments.view();
+    output.segments.clearRetainingCapacity();
     output.current = null;
     output.start = null;
     output.open = false;
     var nodes: std.ArrayList(Node) = .empty;
     defer nodes.deinit(allocator);
     var start: usize = 0;
-    for (segments, 0..) |segment, end| {
-        if (segment != .close) continue;
-        const contour = segments[start..end];
+    for (0..segments.len) |end| {
+        if (segments.tag(end) != .close) continue;
+        const contour = segments.slice(start, end);
         try nodes.ensureTotalCapacityPrecise(allocator, contour.len);
-        for (contour) |part| try appendNode(&nodes, part, .{ .scale = 1 });
+        var iter = contour.iterator();
+        while (iter.next()) |part| try appendNode(&nodes, part, .{ .scale = 1 });
         start = end + 1;
         reduceNodes(&nodes);
         if (nodes.items.len != 0) {
@@ -261,7 +267,7 @@ test "input preparation preserves closed links, cubic handles and borrowed contr
     }
     const v = input.sources[0].cubic;
     try t.expectEqual(Point{ .x = 3, .y = 4 }, try input.mapping.restore(v.p1));
-    try t.expectEqual(Point{ .x = 3, .y = 4 }, a.segments.items[1].cubic.c1);
+    try t.expectEqual(Point{ .x = 3, .y = 4 }, a.segments.get(1).cubic.c1);
 }
 
 test "input preparation preserves original invalid input and resource diagnostics" {
@@ -308,7 +314,7 @@ test "output reduction merges the six edges of adjacent rectangles and preserves
     defer reduced.deinit();
     try reduce(t.allocator, &reduced);
     try t.expectEqual(@as(usize, 4), reduced.segmentCount());
-    try t.expectEqual(@as(usize, 5), reduced.segments.items.len);
+    try t.expectEqual(@as(usize, 5), reduced.segments.len);
     try t.expectEqual(@as(f64, 200), reduced.signedArea());
     try t.expectEqual(@as(usize, 6), joined.segmentCount());
 
@@ -320,7 +326,7 @@ test "output reduction merges the six edges of adjacent rectangles and preserves
     var retained = try loop.clone(t.allocator);
     defer retained.deinit();
     try reduce(t.allocator, &retained);
-    try t.expectEqualSlices(Path.Segment, loop.segments.items, retained.segments.items);
+    try t.expect(loop.segments.eql(retained.segments.view()));
 }
 
 test "output reduction releases every partial allocation" {

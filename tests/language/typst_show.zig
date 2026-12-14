@@ -72,7 +72,7 @@ test "Typst show rules keep frame snapshots and body-local changes isolated" {
     try t.expect(raw.len > 0);
     try t.expectEqual(raw.len, expanded.len);
     for (raw, expanded) |actual, expected| {
-        try t.expectEqualDeep(runtime.path_values.items[expected.handle.index].segments.items, runtime.path_values.items[actual.handle.index].segments.items);
+        try t.expect(runtime.path_values.items[expected.handle.index].segments.eql(runtime.path_values.items[actual.handle.index].segments.view()));
     }
     var pdf = try runtime.render(machine.getGlobal("pic").?, .pdf);
     defer pdf.deinit();

@@ -15,12 +15,14 @@ pub fn copyCommands(self: *DisplayList, other: *const DisplayList, transform: ?g
     // A shallow copy of DisplayList shares its arrays. Appending into one and
     // reallocating it would invalidate the source being iterated.
     if (self.commands.items.ptr == other.commands.items.ptr and other.commands.items.len != 0) return error.SelfAppend;
-    if (self.storage.segments.items.ptr == other.storage.segments.items.ptr and other.storage.segments.items.len != 0) return error.SelfAppend;
+    const destination = self.storage.segments.view();
+    if (destination.overlaps(other.storage.segments.view())) return error.SelfAppend;
     if (transform) |value| if (!value.isFinite()) return error.NonFinite;
     if (other.scope_depth != 0) return error.UnbalancedGroups;
     const nesting: usize = @intFromBool(transform != null);
     if (self.scope_depth + other.maximum_depth + nesting > max_scope_depth) return error.GroupNestingTooDeep;
     var segment_count: usize = 0;
+    var scalar_count: usize = 0;
     for (other.commands.items) |command| {
         const reference = switch (command) {
             .path => |item| item.path,
@@ -28,15 +30,13 @@ pub fn copyCommands(self: *DisplayList, other: *const DisplayList, transform: ?g
             else => continue,
         };
         const segments = try other.range(reference);
-        const destination = self.storage.segments.items;
-        if (segments.len != 0 and destination.len != 0 and
-            @intFromPtr(segments.ptr) < @intFromPtr(destination.ptr + destination.len) and
-            @intFromPtr(destination.ptr) < @intFromPtr(segments.ptr + segments.len)) return error.SelfAppend;
+        if (destination.overlaps(segments)) return error.SelfAppend;
         segment_count = std.math.add(usize, segment_count, segments.len) catch return error.InvalidPath;
+        scalar_count = std.math.add(usize, scalar_count, segments.scalarCount()) catch return error.InvalidPath;
     }
     try self.commands.ensureUnusedCapacity(self.storage.allocator, other.commands.items.len + 2 * nesting);
-    try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, segment_count);
-    const offset = self.storage.segments.items.len;
+    try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, segment_count, scalar_count);
+    const offset = self.storage.segments.len;
     const previous_commands = self.commands.items.len;
     errdefer {
         self.storage.truncateGeometry(offset);
@@ -137,16 +137,16 @@ test "borrowed geometry remains separate until an explicit picture copy" {
     defer owner.deinit();
     var view = DisplayList.init(a);
     defer view.deinit();
-    try view.sources.append(a, .{ .segments = owner.segments.items });
-    const reference: PathRef = .{ .first = 0, .count = owner.segments.items.len, .source = 1 };
+    try view.sources.append(a, .{ .segments = owner.segments.view() });
+    const reference: PathRef = .{ .first = 0, .count = owner.segments.len, .source = 1 };
     try view.commands.append(a, .{ .path = .{ .path = reference, .style = &.{ .fill = .black }, .transform = .{} } });
-    try std.testing.expectEqual(owner.segments.items.ptr, (try view.range(reference)).ptr);
+    try std.testing.expect(owner.segments.sameStart(try view.range(reference)));
     var copied = DisplayList.init(a);
     defer copied.deinit();
     try copied.append(&view, .{});
     const independent = try copied.range(copied.commands.items[1].path.path);
-    try std.testing.expect(independent.ptr != owner.segments.items.ptr);
-    try std.testing.expectEqualDeep(owner.segments.items, independent);
+    try std.testing.expect(!owner.segments.overlaps(independent));
+    try std.testing.expect(owner.segments.eql(independent));
     try std.testing.expectEqualDeep(try view.bounds(), try copied.bounds());
     try std.testing.expectError(error.InvalidPath, view.range(.{ .source = 2, .first = 0, .count = 1 }));
 }
@@ -160,7 +160,7 @@ test "append rejects borrowed subranges of its own allocation before mutation" {
     try destination.fill(path, .black, .{});
     var view = DisplayList.init(a);
     defer view.deinit();
-    try view.sources.append(a, .{ .segments = destination.storage.segments.items[1..] });
+    try view.sources.append(a, .{ .segments = destination.storage.segments.slice(1, destination.storage.segments.len) });
     try view.commands.append(a, .{ .path = .{
         .path = .{ .first = 0, .count = 1, .source = 1 },
         .style = &.{ .fill = .black },
@@ -168,7 +168,7 @@ test "append rejects borrowed subranges of its own allocation before mutation" {
     } });
     try std.testing.expectError(error.SelfAppend, destination.append(&view, .{}));
     try std.testing.expectEqual(@as(usize, 1), destination.commands.items.len);
-    try std.testing.expectEqualDeep(path.segments.items, destination.storage.segments.items);
+    try std.testing.expect(path.segments.eql(destination.storage.segments.view()));
 }
 
 test "pictures attached to one mesh store share patch arrays when appended" {

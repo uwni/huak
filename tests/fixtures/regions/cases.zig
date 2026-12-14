@@ -68,8 +68,8 @@ pub fn elements(allocator: std.mem.Allocator, path: Path) ![]Element {
         defer cubics.deinit();
         return elements(allocator, cubics);
     }
-    const output = try allocator.alloc(Element, path.segments.items.len);
-    for (output, path.segments.items) |*out, segment| out.* = switch (segment) {
+    const output = try allocator.alloc(Element, path.segments.len);
+    for (output, 0..) |*out, i| out.* = switch (path.segments.get(i)) {
         .move => |p| .{ .verb = 0, .data = .{ p.x, p.y, 0, 0, 0, 0 } },
         .line => |p| .{ .verb = 1, .data = .{ p.x, p.y, 0, 0, 0, 0 } },
         .cubic => |c| .{ .verb = 4, .data = .{ c.c1.x, c.c1.y, c.c2.x, c.c2.y, c.end.x, c.end.y } },

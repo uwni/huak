@@ -12,7 +12,6 @@ const native_records = @import("native.zig");
 const paint_routes = @import("paint.zig");
 const NativeSegments = @import("NativeSegments.zig");
 const Builder = typst_scene.Builder;
-const pathSegment = native_records.pathSegment;
 
 pub fn prepareStrokes(self: *Builder) ![]const ?typst_scene.Builder.Stroke {
     var strokes = strokePass(self);
@@ -49,22 +48,29 @@ pub const Strokes = struct {
             const native = try encodeStroke(builder, &stroke, &style_.pen.?);
             try self.items.append(builder.arena.allocator(), native);
         }
-        if (transform) |t| return physical.inkBounds(&stroke, center.segments.items, style_, t);
+        if (transform) |t| return physical.inkBounds(&stroke, center.segments.view(), style_, t);
         return null;
     }
 };
 
 fn encodeStroke(self: *Builder, stroke: *const pens.Stroke, pen: *const DisplayList.Pen) !?typst_scene.Builder.Stroke {
-    if (stroke.transform == null and stroke.path.segments.items.len == 0) return null;
+    if (stroke.transform == null and stroke.path.segments.len == 0) return null;
     if (pen.motion) |motion| try physical.checkOutputPrecision(&stroke.path, motion.tolerance);
-    const data = try native_records.encodePath(self.arena.allocator(), stroke.path.segments.items);
     // The normalized ellipse uses a unit circular stroke. Dashes have
     // already been applied to the centerline by the geometry kernel.
     const style_: DisplayList.Style = if (stroke.transform != null)
         .{ .pen = .{ .paint = pen.paint, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit } }
     else
         .{ .fill = pen.paint };
-    return .{ .path = try native_records.pathData(self, data), .style = style_, .transform = stroke.transform };
+    const geometry = stroke.path.segments.view();
+    const gradient = style_.gradientFor(.fill);
+    // An SVG mesh samples the original boundary after the stroke workspace
+    // has been reused. Keep just that compact boundary until submission.
+    const path: paint_routes.Shape = if (!self.pdf and gradient != null and gradient.?.isMesh())
+        .{ .mesh = try geometry.dupe(self.arena.allocator()) }
+    else
+        .{ .encoded = try native_records.pathData(self, try native_records.encodePath(self.arena.allocator(), geometry)) };
+    return .{ .path = path, .style = style_, .transform = stroke.transform };
 }
 
 pub fn resolvedPath(self: *Builder, draw: *const DisplayList.PathCommand, stroke: ?typst_scene.Builder.Stroke, id: u64) !void {
@@ -72,7 +78,7 @@ pub fn resolvedPath(self: *Builder, draw: *const DisplayList.PathCommand, stroke
     if (grouped) try self.group(draw.transform, null, id, 1);
     const placement: g.Transform = if (grouped) .{} else draw.transform;
     const child_id = if (grouped) 0 else id;
-    if (draw.style.fill) |fill| try paint_routes.paint(self, try native_records.path(self, draw.path), &.{ .fill = fill, .fill_rule = draw.style.fill_rule }, placement, 0);
+    if (draw.style.fill) |fill| try paint_routes.paint(self, .{ .stored = draw.path }, &.{ .fill = fill, .fill_rule = draw.style.fill_rule }, placement, 0);
     if (stroke) |*value| {
         try paint_routes.paint(self, value.path, &value.style, if (value.transform) |transform| transform.then(placement) else placement, child_id);
     } else if (child_id != 0) {
@@ -85,15 +91,15 @@ pub fn resolvedPath(self: *Builder, draw: *const DisplayList.PathCommand, stroke
 test "mixed nib and ordinary paths convert only referenced intervals" {
     const t = std.testing;
     const nibs = @import("../../../drawing/pen/root.zig");
-    const source = [_]Path.Segment{
+    const source = Path.View.literal(&.{
         .{ .move = .{ .x = 10, .y = 20 } }, .{ .line = .{ .x = 50, .y = 20 } },
         .{ .move = .{ .x = 10, .y = 40 } }, .{ .line = .{ .x = 50, .y = 40 } },
-    };
+    });
     for ([_]nibs.Nib{ nibs.Nib.square(), .{ .ellipse = .{ .a = 8, .d = 2 } } }) |nib| {
         for ([_]bool{ false, true }) |filled| {
             var picture = DisplayList.init(t.allocator);
             defer picture.deinit();
-            try picture.sources.append(picture.storage.allocator, .{ .segments = &source });
+            try picture.sources.append(picture.storage.allocator, .{ .segments = source });
             const nib_range: DisplayList.PathRef = .{ .first = 0, .count = 2, .source = 1 };
             const ordinary: DisplayList.PathRef = .{ .first = 2, .count = 2, .source = 1 };
             const pen: DisplayList.Pen = .{ .nib = nib, .cap = .round, .join = .round, .dash = &.{ 4, 2 }, .dash_phase = 1 };
@@ -105,7 +111,7 @@ test "mixed nib and ordinary paths convert only referenced intervals" {
             defer builder.arena.deinit();
             const strokes = try prepareStrokes(&builder);
             try t.expectEqual(@as(usize, 1), strokes.len);
-            var resolved = try resolveCopy(t.allocator, source[0..2], draw.style);
+            var resolved = try resolveCopy(t.allocator, source.slice(0, 2), draw.style);
             defer resolved.path.deinit();
             const stroke = strokes[0].?;
             // The normalized ellipse is a unit stroke with the dashes
@@ -117,7 +123,8 @@ test "mixed nib and ordinary paths convert only referenced intervals" {
                 try t.expectEqual(@as(usize, 0), unit.dash.len);
                 try t.expectEqual(@as(f64, 0), unit.dash_phase);
             } else try t.expect(stroke.style.fill != null and stroke.style.pen == null);
-            for (resolved.path.segments.items, stroke.path.segments[0..stroke.path.segment_count]) |segment, converted| try t.expectEqualDeep(pathSegment(segment), converted);
+            const encoded = stroke.path.encoded;
+            try NativeSegments.expectNative(resolved.path.segments.view(), encoded.segments[0..encoded.segment_count]);
             var counter = t.FailingAllocator.init(t.allocator, .{});
             {
                 const native = try NativeSegments.init(counter.allocator(), &picture);
@@ -125,7 +132,7 @@ test "mixed nib and ordinary paths convert only referenced intervals" {
                 const needed: usize = if (filled) 4 else 2;
                 try t.expectEqual(needed, native.data.len);
                 try t.expectEqual(needed * @sizeOf(c.TypstPathSegment) + native.intervals.len * @sizeOf(NativeSegments.Interval), counter.allocated_bytes - counter.freed_bytes);
-                for (source[2..], try native.slice(ordinary)) |segment, converted| try t.expectEqualDeep(pathSegment(segment), converted);
+                try NativeSegments.expectNative(source.slice(2, source.len), try native.slice(ordinary));
                 if (!filled) try t.expectError(error.InvalidPath, native.slice(nib_range));
             }
             try picture.commands.append(picture.storage.allocator, .{ .push = .{ .transform = .{}, .clip = nib_range } });
@@ -133,7 +140,7 @@ test "mixed nib and ordinary paths convert only referenced intervals" {
             const clipped = try NativeSegments.init(t.allocator, &picture);
             defer clipped.deinit(t.allocator);
             try t.expectEqual(source.len, clipped.data.len);
-            for (source[0..2], try clipped.slice(nib_range)) |segment, converted| try t.expectEqualDeep(pathSegment(segment), converted);
+            try NativeSegments.expectNative(source.slice(0, 2), try clipped.slice(nib_range));
         }
     }
 }
@@ -148,7 +155,7 @@ test "moving pen workspace is reused and encoded coordinates retain their precis
     const paint: DisplayList.Pen = .{ .nib = pens.Nib.square(), .motion = &motion };
     var geometric = try pens.resolveStroke(a, path, &paint, .{ .tolerance = 1e-7 }, .outline);
     defer geometric.path.deinit();
-    try std.testing.expect(geometric.path.segments.items.len > 0);
+    try std.testing.expect(geometric.path.segments.len > 0);
     try std.testing.expectError(error.OutputPrecisionRange, physical.checkOutputPrecision(&geometric.path, 1e-7));
     try physical.checkOutputPrecision(&geometric.path, 0.001);
 
@@ -163,27 +170,27 @@ test "moving pen workspace is reused and encoded coordinates retain their precis
 }
 
 /// The stroke of an owned copy of `segments`.
-fn resolveCopy(allocator: std.mem.Allocator, segments: []const Path.Segment, style: *const DisplayList.Style) !pens.Stroke {
+fn resolveCopy(allocator: std.mem.Allocator, segments: Path.View, style: *const DisplayList.Style) !pens.Stroke {
     var center = Path.init(allocator);
     defer center.deinit();
-    try center.segments.appendSlice(allocator, segments);
+    try center.segments.appendView(allocator, segments);
     return physical.resolvePath(allocator, center, style, .{});
 }
 
 fn prepareStrokeExercise(allocator: std.mem.Allocator) !void {
-    const source = [_]Path.Segment{ .{ .move = .{ .x = 10, .y = 20 } }, .{ .line = .{ .x = 40, .y = 20 } }, .{ .line = .{ .x = 40, .y = 40 } }, .close };
+    const source = Path.View.literal(&.{ .{ .move = .{ .x = 10, .y = 20 } }, .{ .line = .{ .x = 40, .y = 20 } }, .{ .line = .{ .x = 40, .y = 40 } }, .close });
     var picture = DisplayList.init(std.testing.allocator);
     defer picture.deinit();
-    try picture.sources.append(picture.storage.allocator, .{ .segments = &source });
+    try picture.sources.append(picture.storage.allocator, .{ .segments = source });
     for ([_]pens.Nib{ pens.Nib.square(), .{ .ellipse = .{ .a = 4, .d = 2 } } }) |nib| {
         for ([_][]const f64{ &.{}, &.{ 4, 2 } }) |dash| {
             const style = try picture.storage.styles.intern(&.{ .pen = .{ .nib = nib, .cap = .round, .join = .round, .dash = dash, .dash_phase = 1 } });
-            var first = try resolveCopy(allocator, &source, style);
+            var first = try resolveCopy(allocator, source, style);
             defer first.path.deinit();
-            var second = try resolveCopy(allocator, &source, style);
+            var second = try resolveCopy(allocator, source, style);
             defer second.path.deinit();
-            try std.testing.expect(first.path.segments.items.ptr != second.path.segments.items.ptr);
-            try std.testing.expectEqualDeep(first.path.segments.items, second.path.segments.items);
+            try std.testing.expect(!first.path.segments.overlaps(second.path.segments.view()));
+            try std.testing.expect(first.path.segments.eql(second.path.segments.view()));
             try picture.commands.append(picture.storage.allocator, .{ .path = .{ .path = .{ .first = 0, .count = source.len, .source = 1 }, .style = style, .transform = .{} } });
         }
     }
@@ -193,7 +200,7 @@ fn prepareStrokeExercise(allocator: std.mem.Allocator) !void {
     const strokes = try prepareStrokes(&builder);
     try std.testing.expectEqual(picture.commands.items.len, strokes.len);
     for (strokes, picture.commands.items) |stroke, command| {
-        try std.testing.expect(stroke.?.path.segment_count != 0);
+        try std.testing.expect(stroke.?.path.encoded.segment_count != 0);
         const outlined = command.path.style.pen.?.nib.? != .ellipse;
         try std.testing.expectEqual(outlined, stroke.?.style.fill != null);
         try std.testing.expectEqual(!outlined, stroke.?.style.pen != null);
@@ -204,4 +211,40 @@ test "native stroke preparation releases every failed allocation" {
     try prepareStrokeExercise(std.testing.allocator);
     var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(stable.allocator(), prepareStrokeExercise, .{});
+}
+
+fn meshStrokeExercise(allocator: std.mem.Allocator) !void {
+    const testing = std.testing;
+    const gradient: DisplayList.Gradient = .{ .fan = .{
+        .center = .zero,
+        .points = &.{ .{ .x = 20, .y = 0 }, .{ .x = 0, .y = 20 } },
+        .values = &.{ 0, 1 },
+        .stops = .{ .levels = &.{ 0, 1 }, .colors = &.{ .black, .black } },
+        .tolerance = 0.01,
+    } };
+    const style: DisplayList.Style = .{ .pen = .{ .paint = .{ .gradient = &gradient }, .width = 2 } };
+    var picture = DisplayList.init(testing.allocator);
+    defer picture.deinit();
+    var library: typst.Library = undefined;
+    var builder: Builder = .{ .arena = .init(allocator), .library = &library, .picture = &picture, .size = .{ .x = 20, .y = 20 } };
+    defer builder.arena.deinit();
+    var path = try Path.circle(testing.allocator, .{ .x = 5, .y = 6 }, 3);
+    defer path.deinit();
+    var reference = try physical.resolvePath(testing.allocator, path, &style, .{});
+    defer reference.path.deinit();
+    const first = blk: {
+        var strokes = strokePass(&builder);
+        defer strokes.workspace.deinit();
+        _ = try strokes.visitStroke(path, &style, null);
+        var other = try Path.circle(testing.allocator, .{ .x = 15, .y = 16 }, 2);
+        defer other.deinit();
+        _ = try strokes.visitStroke(other, &style, null);
+        break :blk strokes.items.items[0].?.path.mesh;
+    };
+    try testing.expect(first.contains(.arc));
+    try testing.expect(reference.path.segments.eql(first));
+}
+
+test "SVG mesh strokes retain analytic boundaries across workspace reuse and allocation failures" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, meshStrokeExercise, .{});
 }

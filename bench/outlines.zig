@@ -114,10 +114,11 @@ fn run(allocator: std.mem.Allocator, engine: *typst.Engine, requests: []const ty
         result.checksum += label.metrics.width + label.metrics.height + label.metrics.baseline;
         result.items += label.parts.len;
         for (label.parts) |part| {
-            result.segments += part.path.segments.items.len;
+            result.segments += part.path.segments.len;
             result.checksum += part.advance.x + part.advance.y + part.transform.e + part.transform.f;
             result.checksum += @as(f64, @floatFromInt(part.cluster_start + part.cluster_end + part.run_text.len));
-            for (part.path.segments.items) |segment| switch (segment) {
+            var it = part.path.segments.iterator();
+            while (it.next()) |segment| switch (segment) {
                 .move => |p| result.checksum += sum(p),
                 .line => |p| result.checksum += sum(p),
                 .arc => |arc| result.checksum += sum(arc.center) + sum(arc.u) + sum(arc.v) + arc.sweep,

@@ -131,7 +131,7 @@ test "standard brushes avoid pen-up bridges and zero-width PDF hairlines" {
     defer picture.deinit();
     try t.expect((try picture.picture.bounds()) == null);
     const closed = runtime.path_values.items[machine.getGlobal("closed").?.handle.index];
-    try t.expect(closed.segments.items.len > 0);
+    try t.expect(closed.segments.len > 0);
     var gap = try scene.view(machine.getGlobal("gap").?);
     defer gap.deinit();
     var strokes: usize = 0;
@@ -140,8 +140,8 @@ test "standard brushes avoid pen-up bridges and zero-width PDF hairlines" {
         strokes += 1;
         const range = command.path.path;
         const segment = try gap.picture.range(range);
-        try t.expectApproxEqAbs(segment[0].move.y, segment[1].line.y, 1e-10);
-        try t.expect(segment[0].move.y == 0 or segment[0].move.y == 10);
+        try t.expectApproxEqAbs(segment.get(0).move.y, segment.get(1).line.y, 1e-10);
+        try t.expect(segment.get(0).move.y == 0 or segment.get(0).move.y == 10);
     }
     try t.expectEqual(@as(usize, 8), strokes);
 }

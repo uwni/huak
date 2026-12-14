@@ -4,7 +4,6 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 const Point = g.Point;
 const Path = @import("Path.zig");
-const Segment = Path.Segment;
 const Arc = Path.Arc;
 const Allocator = std.mem.Allocator;
 
@@ -17,7 +16,7 @@ pub const CircleInfo = struct {
 
     /// A counterclockwise circle with the same center and starting ray.
     pub fn path(self: CircleInfo, allocator: Allocator, r: f64) !Path {
-        return full(allocator, self.center, r, self.radial);
+        return full(allocator, self.center, r, self.radial, .arc);
     }
 };
 
@@ -66,7 +65,7 @@ pub const Sweep = struct {
         }
     }
 
-    fn placeKnot(_: *Path, center: Point, displacement: Point) error{}!Point {
+    fn placeKnot(_: anytype, center: Point, displacement: Point) error{}!Point {
         return center.add(displacement);
     }
 
@@ -75,31 +74,45 @@ pub const Sweep = struct {
         try self.emit(path, path.current.?, placeKnot);
     }
 
-    fn build(self: Sweep, allocator: Allocator, closed: bool) !Path {
+    const Output = enum { arc, cubic };
+    const CubicWriter = struct {
+        path: *Path,
+        fn arcTo(self: @This(), a: Arc) !void {
+            const c = a.cubic();
+            try self.path.cubicTo(c.p1, c.p2, c.p3);
+        }
+    };
+    fn build(self: Sweep, allocator: Allocator, closed: bool, comptime output: Output) !Path {
         var result = Path.init(allocator);
         errdefer result.deinit();
-        try result.segments.ensureTotalCapacityPrecise(allocator, 1 + self.count() + @as(usize, @intFromBool(closed)));
+        var counts: Path.Segments.Counts = .{ .move = 1, .close = @intFromBool(closed) };
+        @field(counts, @tagName(output)) = self.count();
+        try result.segments.reserveKinds(allocator, counts);
         try result.moveTo(self.center.add(self.radial.scale(self.radius)));
-        try self.append(&result);
+        switch (output) {
+            .arc => try self.append(&result),
+            .cubic => try self.emit(CubicWriter{ .path = &result }, result.current.?, placeKnot),
+        }
         if (closed) try result.close();
         return result;
     }
 };
 
 pub fn circleInfo(self: Path) ?CircleInfo {
-    return circleFromSegments(self.segments.items);
+    return circleFromSegments(self.segments.view());
 }
 
 /// Recognize only actual quarter-turns of one circle, with a common
 /// orientation and no implicit closing chord.
-pub fn circleFromSegments(s: []const Segment) ?CircleInfo {
-    if (s.len != 6 or s[0] != .move or s[1] != .arc or s[5] != .close) return null;
-    const first = s[1].arc;
+pub fn circleFromSegments(s: Path.View) ?CircleInfo {
+    if (s.len != 6 or s.tag(0) != .move or s.tag(1) != .arc or s.tag(5) != .close) return null;
+    const first = s.get(1).arc;
     const r = first.radius() orelse return null;
     const direction: i8 = if (first.circleCCW()) 1 else -1;
-    var start = s[0].move;
+    var start = s.get(0).move;
     var radial = first.u;
-    for (s[1..5]) |segment| {
+    for (1..5) |i| {
+        const segment = s.get(i);
         if (segment != .arc) return null;
         const a = segment.arc;
         if (!a.center.eql(first.center) or !a.start.eql(start) or !a.u.eql(radial) or @abs(a.sweep) != Arc.quarter or a.radius() != r) return null;
@@ -107,32 +120,25 @@ pub fn circleFromSegments(s: []const Segment) ?CircleInfo {
         if (!radial.eql(if (a.sweep > 0) a.v else a.v.scale(-1))) return null;
         start = a.end;
     }
-    if (!start.eql(s[0].move)) return null;
+    if (!start.eql(s.get(0).move)) return null;
     return .{ .center = first.center, .radius = r, .start = start, .radial = first.u.normalized() catch return null, .orientation = direction };
 }
 
 pub fn circle(allocator: Allocator, center: Point, radius: f64) !Path {
-    return full(allocator, center, radius, .{ .x = 1, .y = 0 });
+    return full(allocator, center, radius, .{ .x = 1, .y = 0 }, .arc);
 }
 
-fn full(allocator: Allocator, center: Point, radius: f64, radial: Point) !Path {
+fn full(allocator: Allocator, center: Point, radius: f64, radial: Point, comptime output: Sweep.Output) !Path {
     if (!center.isFinite() or !std.math.isFinite(radius)) return error.NonFinite;
     if (radius <= 0) return error.InvalidParameter;
     const turn: Sweep = .{ .center = center, .radius = radius, .radial = radial, .angle = std.math.tau };
-    return turn.build(allocator, true);
+    return turn.build(allocator, true, output);
 }
 
 /// Explicit four-cubic kappa model for clients working on polynomial
 /// controls, independent of the tolerance used to draw a native circle.
 pub fn cubicCircle(allocator: Allocator, center: Point, radius: f64) !Path {
-    var disk = try circle(allocator, center, radius);
-    errdefer disk.deinit();
-    for (disk.segments.items[1..5]) |*segment| {
-        const c = segment.arc.cubic();
-        if (!c.isFinite()) return error.NonFinite;
-        segment.* = .{ .cubic = .{ .c1 = c.p1, .c2 = c.p2, .end = c.p3 } };
-    }
-    return disk;
+    return full(allocator, center, radius, .{ .x = 1, .y = 0 }, .cubic);
 }
 
 pub fn toCubics(self: Path, allocator: Allocator, tolerance: f64) !Path {
@@ -141,7 +147,8 @@ pub fn toCubics(self: Path, allocator: Allocator, tolerance: f64) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
     var count: usize = 0;
-    for (self.segments.items, 0..) |s, i| {
+    for (0..self.segments.len) |i| {
+        const s = self.segments.get(i);
         const n = if (s == .arc) try s.arc.cubicCount(tolerance) else 1;
         if (n > Path.max_segments - count) return error.GeometryWorkLimit;
         count += n;
@@ -166,7 +173,7 @@ pub fn toCubics(self: Path, allocator: Allocator, tolerance: f64) !Path {
 /// An oriented circular arc, in spans of at most 90 degrees.
 pub fn arc(allocator: std.mem.Allocator, center: Point, radius: f64, start: f64, sweep: f64) !Path {
     const turn = try fromAngles(center, radius, start, sweep);
-    return turn.build(allocator, false);
+    return turn.build(allocator, false, .arc);
 }
 
 /// The current point is the arc start, at angle `start`.
@@ -185,14 +192,14 @@ fn fromAngles(center: Point, radius: f64, start: f64, sweep: f64) error{InvalidP
 test "appendArc continues the current point exactly as arc constructs it" {
     var whole = try arc(std.testing.allocator, .{ .x = 3, .y = -2 }, 5, 0.25, -2.5);
     defer whole.deinit();
-    try std.testing.expectEqual(@as(usize, 3), whole.segments.items.len);
-    try std.testing.expectEqual(whole.segments.items.len, whole.segments.capacity);
+    try std.testing.expectEqual(@as(usize, 3), whole.segments.len);
+    try std.testing.expectEqual(whole.segments.len, whole.segments.capacity());
 
     var continued = Path.init(std.testing.allocator);
     defer continued.deinit();
     try std.testing.expectError(error.InvalidPath, appendArc(&continued, .{ .x = 3, .y = -2 }, 5, 0.25, -2.5));
-    try continued.moveTo(whole.segments.items[0].move);
+    try continued.moveTo(whole.segments.get(0).move);
     try appendArc(&continued, .{ .x = 3, .y = -2 }, 5, 0.25, -2.5);
-    try std.testing.expectEqualSlices(Segment, whole.segments.items, continued.segments.items);
+    try std.testing.expect(whole.segments.eql(continued.segments.view()));
     try std.testing.expectError(error.InvalidParameter, appendArc(&continued, .zero, 0, 0, 1));
 }

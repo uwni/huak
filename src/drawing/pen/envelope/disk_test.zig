@@ -7,6 +7,38 @@ const windingAt = @import("../../region/root.zig").windingAt;
 const outline = @import("../outline.zig");
 const Nib = @import("../nib.zig").Nib;
 
+fn exerciseArcSeam(allocator: std.mem.Allocator) !void {
+    const Piece = @import("Piece.zig");
+    const Builder = @import("Builder.zig");
+    var arcs: Piece.Arcs = .empty;
+    defer arcs.deinit(allocator);
+    // A corner at either end forces the closed contour's construction
+    // seam into the arc itself. Its two temporary spans require growth.
+    try arcs.ensureTotalCapacityPrecise(allocator, 1);
+    var path = try Path.arcs.arc(allocator, .zero, 10, 0, Path.Arc.quarter);
+    defer path.deinit();
+    const a = path.segments.get(1).arc;
+    const first = try Piece.fromArc(allocator, &arcs, a);
+    const closing: Piece = .{ .curve = .line(a.end, a.start), .cubic = false };
+    var builder = try Builder.init(allocator, .{ .disk = 1 }, .{});
+    defer builder.result.deinit();
+    builder.subpath(&.{ first, closing }, &arcs, a.start, true) catch |err| {
+        try t.expectEqual(@as(usize, 1), arcs.items.len);
+        try t.expectEqual(a, first.arc(arcs.items).?);
+        return err;
+    };
+    try t.expectEqual(@as(usize, 1), arcs.items.len);
+    try t.expect(arcs.capacity > 1);
+    try t.expectEqual(a, first.arc(arcs.items).?);
+    try t.expect(builder.result.segments.contains(.arc));
+    try Path.validateSegments(builder.result.segments.view(), true);
+}
+
+test "disk seam drops temporary arcs on success and every allocation failure" {
+    var stable = std.testing.FailingAllocator.init(t.allocator, .{ .resize_fail_index = 0 });
+    try std.testing.checkAllAllocationFailures(stable.allocator(), exerciseArcSeam, .{});
+}
+
 test "disk sweep follows both normals of a cubic through its inflection" {
     const c: g.Cubic = .{ .p0 = .zero, .p1 = .{ .x = 10, .y = 10 }, .p2 = .{ .x = 20, .y = -10 }, .p3 = .{ .x = 30, .y = 0 } };
     var path = Path.init(t.allocator);
@@ -116,11 +148,9 @@ test "disk stroke of a native circle preserves an exact thin ring or a single wi
     for ([_]f64{ 0.00001, 4, 7 }) |r| {
         var ink = try outline.strokeOutline(t.allocator, .{ .ellipse = .scaling(r * 2, r * 2) }, reversed, .{ .cap = .square, .join = .bevel });
         defer ink.deinit();
-        try t.expectEqual(@as(usize, if (r < 4) 12 else 6), ink.segments.items.len);
-        for (0..ink.segments.items.len / 6) |i| {
-            var contour = Path.init(t.allocator);
-            contour.segments.items = ink.segments.items[6 * i ..][0..6];
-            const info = contour.circleInfo() orelse return error.TestUnexpectedResult;
+        try t.expectEqual(@as(usize, if (r < 4) 12 else 6), ink.segments.len);
+        for (0..ink.segments.len / 6) |i| {
+            const info = Path.arcs.circleFromSegments(ink.segments.slice(6 * i, 6 * i + 6)) orelse return error.TestUnexpectedResult;
             try t.expectEqual(center, info.center);
             try t.expectEqual(if (i == 0) 4 + r else 4 - r, info.radius);
             try t.expectEqual(@as(i8, if (i == 0) 1 else -1), info.orientation);
@@ -134,14 +164,15 @@ test "disk sweep retains native open arcs, semicircular caps and exact dash para
     defer source.deinit();
     var ink = try outline.strokeOutline(t.allocator, .{ .ellipse = .scaling(4, 4) }, source, .{});
     defer ink.deinit();
-    try t.expectEqual(@as(usize, 8), ink.segments.items.len);
-    for (ink.segments.items[1..7], [_]f64{ 12, 2, 2, 8, 2, 2 }) |segment, r| {
+    try t.expectEqual(@as(usize, 8), ink.segments.len);
+    for (1..7, [_]f64{ 12, 2, 2, 8, 2, 2 }) |i, r| {
+        const segment = ink.segments.get(i);
         try t.expect(segment == .arc);
         try t.expectEqual(r, segment.arc.radius().?);
     }
     var dashes = try @import("../dash.zig").mapped(t.allocator, source, &.{ 5, 20 }, 0, .{});
     defer dashes.deinit();
-    const piece = dashes.path.segments.items[1].arc;
+    const piece = dashes.path.segments.get(1).arc;
     try t.expectApproxEqAbs(@as(f64, 0.5), piece.sweep, 1e-12);
     try t.expectApproxEqAbs(0.5 / Path.Arc.quarter, dashes.spans[1].end, 1e-12);
 }
@@ -206,9 +237,7 @@ test "disk sweep retains the central ink of two sharply bent cubic arms" {
     defer path.deinit();
     var ink = try region.stroke(t.allocator, path, 2.5, .{ .cap = .round, .join = .round });
     defer ink.deinit();
-    var contours: usize = 0;
-    for (ink.segments.items) |s| contours += @intFromBool(s == .move);
-    try t.expectEqual(@as(usize, 1), contours);
+    try t.expectEqual(@as(usize, 1), ink.segments.count(.move));
     const p = try bend.point(tip);
     for (0..12) |i| {
         const angle = std.math.tau * @as(f64, @floatFromInt(i)) / 12;
@@ -231,10 +260,12 @@ test "round pen joins match path sweeps and keep sub-tolerance turns as arcs" {
         const n = source.segmentCount();
         try t.expectEqual(@as(usize, if (angle > Path.Arc.quarter) 2 else 1), n);
         for ([_]f64{ 1e-12, 0.1 }) |budget| {
-            var outline_join = try envelope.joinOutline(t.allocator, .{ .disk = radius }, .{ .curve = before, .cubic = false }, .{ .curve = after, .cubic = false }, .{ .join = .round, .tolerance = budget });
+            var outline_join = try envelope.joinOutline(t.allocator, .{ .disk = radius }, .{ .curve = before, .cubic = false }, .{ .curve = after, .cubic = false }, &.{}, .{ .join = .round, .tolerance = budget });
             defer outline_join.deinit();
-            const spans = outline_join.segments.items[1..][0..n];
-            for (spans, source.segments.items[1..]) |actual, expected| {
+            const spans = outline_join.segments.slice(1, n + 1);
+            for (0..spans.len) |i| {
+                const actual = spans.get(i);
+                const expected = source.segments.get(i + 1);
                 try t.expect(actual == .arc);
                 try t.expectEqual(expected.arc.start, actual.arc.start);
                 try t.expectEqual(expected.arc.u, actual.arc.u);
@@ -242,9 +273,9 @@ test "round pen joins match path sweeps and keep sub-tolerance turns as arcs" {
                 try t.expectEqual(expected.arc.sweep, actual.arc.sweep);
                 try t.expectEqual(radius, actual.arc.radius().?);
             }
-            try t.expectEqual(endpoint, spans[n - 1].arc.end);
-            try t.expect(outline_join.segments.items[1 + n] == .line);
-            try Path.validateSegments(outline_join.segments.items, true);
+            try t.expectEqual(endpoint, spans.get(n - 1).arc.end);
+            try t.expect(outline_join.segments.tag(1 + n) == .line);
+            try Path.validateSegments(outline_join.segments.view(), true);
         }
     }
 }
@@ -260,7 +291,7 @@ test "round caps and point stamps match native half and full circles within buil
     defer dot.deinit();
     var circle = try Path.circle(t.allocator, center, radius);
     defer circle.deinit();
-    try t.expectEqualSlices(Path.Segment, circle.segments.items, dot.segments.items);
+    try t.expect(circle.segments.eql(dot.segments.view()));
     try t.expectError(error.StrokeWorkLimit, diskStroke(t.allocator, radius, path, .{ .max_segments = 3 }));
     try t.expectError(error.StrokeWorkLimit, diskStroke(t.allocator, radius, path, .{ .max_vertices = 12 }));
     const tip = center.add(.{ .x = 0, .y = 9 });
@@ -269,7 +300,7 @@ test "round caps and point stamps match native half and full circles within buil
     defer stroke.deinit();
     var cap = try Path.arcs.arc(t.allocator, tip, radius, 0, std.math.pi);
     defer cap.deinit();
-    try t.expectEqualSlices(Path.Segment, cap.segments.items[1..], stroke.segments.items[2..4]);
+    try t.expect(cap.segments.slice(1, cap.segments.len).eql(stroke.segments.slice(2, 4)));
 }
 
 test "the pen checks placement precision even for an intermediate cap knot" {

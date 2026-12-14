@@ -24,8 +24,8 @@ pub fn clone(self: *Scene, parent: ?Index, source: *const Scene, index: Index, t
     try self.links.ensureUnusedCapacity(self.storage.allocator, size.nodes);
     try self.containers.ensureUnusedCapacity(self.storage.allocator, size.groups);
     try self.nodes.ensureUnusedCapacity(self.storage.allocator, size.nodes);
-    const old_geometry = self.storage.segments.items.len;
-    try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, size.segments);
+    const old_geometry = self.storage.segments.len;
+    try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, size.segments, size.scalars);
     const old_count = self.links.items.len;
     const old_groups = self.containers.items.len;
     const old_parent = if (parent) |group_| self.object(group_).container().* else null;
@@ -86,11 +86,11 @@ fn cloneExercise(allocator: Allocator) !void {
     const item = try scene.addPath(group, &path, &.{ .pen = .{ .dash = &.{ 2, 3 } } }, .{});
     const label_object = try scene.label(group, 7, .{ .width = 10, .height = 12, .baseline = 9 }, .zero, .{});
     try scene.setVisible(label_object, false);
-    const source_segments = scene.storage.segments.items.len;
+    const source_segments = scene.storage.segments.len;
     const leaf_copy = try clone(&scene, 0, &scene, item, .translation(1, 2));
     try std.testing.expect((try scene.getNode(leaf_copy)).* == .path);
     try std.testing.expectEqual(@as(f64, 1), (try scene.getNode(leaf_copy)).path.transform.e);
-    try std.testing.expectEqual(source_segments + path.segments.items.len, scene.storage.segments.items.len);
+    try std.testing.expectEqual(source_segments + path.segments.len, scene.storage.segments.len);
     const group_copy = try clone(&scene, 0, &scene, group, .{});
     var children_ = try scene.children(group_copy);
     const copied_path = children_.next().?.index;
@@ -104,11 +104,11 @@ fn cloneExercise(allocator: Allocator) !void {
     try std.testing.expect((try scene.getNode(item)).path.style.pen != null);
     const destination = try scene.addPicture(group, .{}, null);
     const previous_nodes = scene.links.items.len;
-    const previous_segments = scene.storage.segments.items.len;
+    const previous_segments = scene.storage.segments.len;
     const nested = clone(&scene, destination, &scene, group, .{}) catch |err| {
         try std.testing.expectEqual(previous_nodes, scene.links.items.len);
         try std.testing.expectEqual(previous_nodes, scene.nodes.items.len);
-        try std.testing.expectEqual(previous_segments, scene.storage.segments.items.len);
+        try std.testing.expectEqual(previous_segments, scene.storage.segments.len);
         try std.testing.expectEqual(none, scene.object(destination).container().first.index);
         try std.testing.expectEqual(none, scene.object(destination).container().last.index);
         return err;

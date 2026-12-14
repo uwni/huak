@@ -109,15 +109,14 @@ pub const Snapshot = struct {
     ids: std.ArrayList(u64) = .empty,
     owners: Scene.Owners = .empty,
     exclusions: std.ArrayList(exclusion.Scope) = .empty,
-    clip_segments: std.ArrayList(Path.Segment) = .empty,
+    clip_segments: Path.Segments = .empty,
 
     pub fn deinit(self: *Snapshot) void {
         self.exclusions.deinit(self.picture.storage.allocator);
         self.clip_segments.deinit(self.picture.storage.allocator);
         self.owners.deinit(self.picture.storage.allocator);
-        self.picture.sources.deinit(self.picture.storage.allocator);
-        self.picture.commands.deinit(self.picture.storage.allocator);
         self.ids.deinit(self.picture.storage.allocator);
+        self.picture.deinit();
         self.* = undefined;
     }
 };
@@ -134,7 +133,7 @@ pub const Owners = std.array_hash_map.Auto(*const Scene, void);
 
 pub fn allocatedBytes(self: *const Scene) usize {
     return self.nodes.capacity * @sizeOf(Node) +
-        self.storage.segments.capacity * @sizeOf(@import("path/Path.zig").Segment) +
+        self.storage.segments.allocatedBytes() +
         self.links.capacity * @sizeOf(Link) + self.containers.capacity * @sizeOf(Container) +
         self.storage.styles.allocatedBytes() + self.storage.knotBytes();
 }
@@ -214,7 +213,22 @@ pub fn copy(self: *const Scene, allocator: Allocator, meshes: ?*Storage.MeshStor
     return result;
 }
 
-const SubtreeSize = struct { nodes: usize = 1, groups: usize = 0, segments: usize = 0, depth: usize = 0 };
+const SubtreeSize = struct {
+    nodes: usize = 1,
+    groups: usize = 0,
+    segments: usize = 0,
+    scalars: usize = 0,
+    depth: usize = 0,
+
+    fn include(self: *SubtreeSize, commands: usize, scalars: usize) !void {
+        self.segments = try std.math.add(usize, self.segments, commands);
+        self.scalars = try std.math.add(usize, self.scalars, scalars);
+    }
+
+    fn geometry(self: *SubtreeSize, view: Path.View) !void {
+        try self.include(view.len, view.scalarCount());
+    }
+};
 
 pub fn subtreeSize(self: *const Scene, index: Index, depth: usize) anyerror!SubtreeSize {
     const item = self.nodes.items[index];
@@ -224,7 +238,7 @@ pub fn subtreeSize(self: *const Scene, index: Index, depth: usize) anyerror!Subt
         .picture => |group_| group_.clip,
         else => null,
     };
-    if (reference) |ref| size.segments = (try self.storage.range(ref)).len;
+    if (reference) |ref| try size.geometry(try self.storage.range(ref));
     if (item == .picture) {
         if (depth >= DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
         size.depth = 1;
@@ -235,8 +249,8 @@ pub fn subtreeSize(self: *const Scene, index: Index, depth: usize) anyerror!Subt
             const nested = try child.scene.subtreeSize(child.index, depth + 1 + masked);
             size.nodes += nested.nodes;
             size.groups += nested.groups;
-            size.segments = try std.math.add(usize, size.segments, nested.segments);
-            if (child.link().excluded) |ref| size.segments = try std.math.add(usize, size.segments, ref.count);
+            try size.include(nested.segments, nested.scalars);
+            if (child.link().excluded) |ref| try size.geometry(try self.storage.range(ref));
             size.depth = @max(size.depth, 1 + masked + nested.depth);
         }
     }
@@ -311,16 +325,8 @@ pub fn currentClip(self: *const Scene, index: Index) !?Path {
     const command = try self.getNode(index);
     if (command.* != .picture) return error.ExpectedPicture;
     const reference = command.picture.clip orelse return null;
-    var result = Path.init(self.storage.allocator);
-    errdefer result.deinit();
-    for (try self.storage.range(reference)) |segment| switch (segment) {
-        .move => |point| try result.moveTo(point),
-        .line => |point| try result.lineTo(point),
-        .arc => |arc| try result.arcTo(arc),
-        .cubic => |curve| try result.cubicTo(curve.c1, curve.c2, curve.end),
-        .close => try result.close(),
-    };
-    return result;
+    const view = try self.storage.asGeometry().view(self.storage.allocator, reference);
+    return try view.copyView(self.storage.allocator);
 }
 
 /// Hide the complete subtree without confusing it with an absent clip.

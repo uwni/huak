@@ -140,7 +140,7 @@ pub fn sceneCase(init: std.process.Init, library: *typst.Library) !void {
     const end = std.Io.Clock.awake.now(init.io);
     std.debug.print(
         "case=scene_submit path_commands={d} segments={d} rounds={d}\n" ++
-            "submit_us_per_round={d:.3}\nremoved_intermediate_segment_bytes={d}\n",
-        .{ path_count, picture.storage.segments.items.len, rounds, microseconds(start, end) / rounds, picture.storage.segments.items.len * @sizeOf(Path.Segment) },
+            "submit_us_per_round={d:.3}\nencoded_segment_bytes={d}\n",
+        .{ path_count, picture.storage.segments.len, rounds, microseconds(start, end) / rounds, picture.storage.segments.byteSize() },
     );
 }

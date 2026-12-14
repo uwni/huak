@@ -14,8 +14,10 @@ const stroke = pen_envelope.stroke;
 const Options = pen_envelope.Options;
 
 fn expectTranslatedTestPath(expected: Path, actual: Path, origin: Point) !void {
-    try std.testing.expectEqual(expected.segments.items.len, actual.segments.items.len);
-    for (expected.segments.items, actual.segments.items) |wanted, found| {
+    try std.testing.expectEqual(expected.segments.len, actual.segments.len);
+    for (0..expected.segments.len) |i| {
+        const wanted = expected.segments.get(i);
+        const found = actual.segments.get(i);
         try std.testing.expectEqual(std.meta.activeTag(wanted), std.meta.activeTag(found));
         switch (wanted) {
             .move => |point| try expectTestPoint(point, found.move.sub(origin)),

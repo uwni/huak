@@ -43,9 +43,9 @@ test "invalid keys conflicts opacity easing stages and path topology fail explic
     track.property.opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 2 } };
     animation.tracks = &.{track};
     try std.testing.expectError(error.InvalidOpacity, animation.validate());
-    const p0 = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 5, .y = 5 } } };
-    const p1 = [_]Path.Segment{ .{ .move = .zero }, .{ .cubic = .{ .c1 = .zero, .c2 = .zero, .end = .{ .x = 5, .y = 5 } } } };
-    animation.tracks = &.{.{ .target = 2, .property = .{ .path = &.{ .{ .time = 0, .value = &p0 }, .{ .time = 1, .value = &p1 } } } }};
+    const p0 = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 5, .y = 5 } } });
+    const p1 = Path.View.literal(&.{ .{ .move = .zero }, .{ .cubic = .{ .c1 = .zero, .c2 = .zero, .end = .{ .x = 5, .y = 5 } } } });
+    animation.tracks = &.{.{ .target = 2, .property = .{ .path = &.{ .{ .time = 0, .value = p0 }, .{ .time = 1, .value = p1 } } } }};
     try std.testing.expectError(error.IncompatiblePaths, animation.validate());
 }
 
@@ -78,10 +78,10 @@ test "animation validation preserves diagnostic source order" {
         .{ .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = -1 } } }, .expected = error.InvalidWidth },
         .{ .property = .{ .fill = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .r = 2 } } } }, .expected = error.InvalidColor },
         .{ .property = .{ .stroke = &.{ .{ .time = 0, .value = .black }, .{ .time = 1, .value = .{ .a = std.math.nan(f64) } } } }, .expected = error.InvalidColor },
-        .{ .property = .{ .path = &.{ .{ .time = 0, .value = &.{} }, .{ .time = 1, .value = &.{} } } }, .expected = error.InvalidPath },
-        .{ .property = .{ .path = &.{ .{ .time = 0, .value = &.{.{ .move = .zero }} }, .{ .time = 1, .value = &.{ .{ .move = .zero }, .close } } } }, .expected = error.IncompatiblePaths },
-        .{ .property = .{ .motion = .{ .path = &.{} } }, .expected = error.InvalidPath },
-        .{ .property = .{ .motion = .{ .path = &.{.{ .move = .zero }}, .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 2 } } } }, .expected = error.InvalidMotion },
+        .{ .property = .{ .path = &.{ .{ .time = 0, .value = .empty }, .{ .time = 1, .value = .empty } } }, .expected = error.InvalidPath },
+        .{ .property = .{ .path = &.{ .{ .time = 0, .value = Path.View.literal(&.{.{ .move = .zero }}) }, .{ .time = 1, .value = Path.View.literal(&.{ .{ .move = .zero }, .close }) } } }, .expected = error.IncompatiblePaths },
+        .{ .property = .{ .motion = .{ .path = .empty } }, .expected = error.InvalidPath },
+        .{ .property = .{ .motion = .{ .path = Path.View.literal(&.{.{ .move = .zero }}), .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 2 } } } }, .expected = error.InvalidMotion },
     };
     for (cases) |case| try expectValidationError(case.expected, .{ .tracks = &.{.{ .target = 1, .property = case.property }} });
 }
@@ -129,18 +129,18 @@ test "phases start tracks partway through a loop or late in a single run" {
     try expectValidationError(error.InvalidKeys, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &three_keys } }} });
     try expectValidationError(error.InvalidEasing, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &keys }, .easing = .discrete }} });
     try expectValidationError(error.InvalidEasing, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .opacity = &keys }, .easing = .{ .spline = .{ .x1 = 0.4, .y1 = 0, .x2 = 0.6, .y2 = 1 } } }} });
-    const line_path = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
-    const triangle_path = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } }, .{ .line = .{ .x = 5, .y = 8 } }, .close };
-    const diff_path_keys = [_]a.PathKey{ .{ .time = 0, .value = &line_path }, .{ .time = 1, .value = &triangle_path } };
+    const line_path = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } });
+    const triangle_path = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } }, .{ .line = .{ .x = 5, .y = 8 } }, .close });
+    const diff_path_keys = [_]a.PathKey{ .{ .time = 0, .value = line_path }, .{ .time = 1, .value = triangle_path } };
     try (Animation{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = .{ .path = &diff_path_keys } }} }).validate();
     try expectValidationError(error.IncompatiblePaths, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 1 }, .property = .{ .path = &diff_path_keys } }} });
-    const route = [_]Path.Segment{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } };
+    const route = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 0 } } });
     const point_keys = [_]PointKey{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 10, .y = 0 } } };
     for ([_]Property{
         .{ .translate = &point_keys },
         .{ .scale = &point_keys },
         .{ .rotate = .{ .keys = &keys } },
-        .{ .motion = .{ .path = &route } },
+        .{ .motion = .{ .path = route } },
     }) |prop| {
         try expectValidationError(error.InvalidTiming, .{ .stage_count = 2, .tracks = &.{.{ .target = 1, .timing = .{ .stage = 1, .duration_seconds = 0 }, .property = prop }} });
     }

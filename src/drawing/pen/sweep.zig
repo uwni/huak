@@ -51,7 +51,8 @@ fn expandPolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const M
         };
     }
     var has_closed = false;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move, .line => |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y)),
         .cubic => |c| {
             for ([_]Point{ c.c1, c.c2, c.end }) |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y));
@@ -103,15 +104,15 @@ fn expandPolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const M
     defer builder.turn_tracks.deinit(a);
     defer builder.turn_keys.deinit(a);
     var i: usize = 0;
-    const segments = flat.segments.items;
+    const segments = flat.segments.view();
     const extent = r * b.scale;
     const max_delta = if (extent == 0) std.math.inf(f64) else (budget - roundoff - r * b.uncertainty) / extent / @as(f64, @floatFromInt(motion.tracks.len));
-    var frames: framing.FrameReader = .{ .reader = .{ .segments = path.segments.items }, .path = &path, .max_delta = max_delta };
+    var frames: framing.FrameReader = .{ .reader = .{ .segments = path.segments.view() }, .path = &path, .max_delta = max_delta };
     while (i < segments.len) {
-        if (segments[i] != .move) return error.InvalidPath;
+        if (segments.tag(i) != .move) return error.InvalidPath;
         var end = i + 1;
-        while (end < segments.len and segments[end] != .move) end += 1;
-        try builder.contour(segments[i..end], if (framed) times.items[i..end] else &.{}, &frames);
+        while (end < segments.len and segments.tag(end) != .move) end += 1;
+        try builder.contour(segments.slice(i, end), if (framed) times.items[i..end] else &.{}, &frames);
         i = end;
     }
     var boundary = try builder.boundary.contours();

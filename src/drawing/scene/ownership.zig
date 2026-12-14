@@ -20,14 +20,16 @@ const TestIds = testing.TestIds;
 /// never inserts a node or changes geometry, styles, or graph links.
 pub fn reserveNode(self: *Scene, path: ?*const Path, budget: usize) !bool {
     const solved_count = if (path) |p| p.knotRecords().len else 0;
+    const geometry = if (path) |p| p.segments.view() else Path.View.empty;
     const growths = .{
         .{ &self.nodes, @as(usize, 1) },
         .{ &self.links, @as(usize, 1) },
-        .{ &self.storage.segments, if (path) |p| p.segments.items.len else @as(usize, 0) },
         .{ &self.storage.knot_blocks, @as(usize, @intFromBool(solved_count != 0)) },
     };
     // Storage copies only live knot records during insertion.
     var bytes = self.allocatedBytes() +| solved_count *| @sizeOf(Path.KnotTable.Knot);
+    const geometry_growth = self.storage.segments.minimumGrowth(geometry);
+    bytes +|= geometry_growth;
     inline for (growths) |growth| {
         const list = growth[0];
         const count = list.items.len +| growth[1];
@@ -45,7 +47,28 @@ pub fn reserveNode(self: *Scene, path: ?*const Path, budget: usize) !bool {
             try list.ensureTotalCapacityPrecise(self.storage.allocator, capacity);
         }
     }
+    try self.storage.segments.reserveBounded(self.storage.allocator, geometry, geometry_growth + spare);
     return true;
+}
+
+test "leaf page budget reserves exactly the commands and coordinates of a mixed path" {
+    const t = std.testing;
+    var scene: Scene = .{ .storage = .init(t.allocator) };
+    defer scene.deinit();
+    var path = try Path.circle(t.allocator, .zero, 5);
+    defer path.deinit();
+    try path.moveTo(.zero);
+    try path.lineTo(.{ .x = 1, .y = 1 });
+    try path.cubicTo(.zero, .{ .x = 4, .y = 1 }, .{ .x = 1, .y = 2 });
+    const bytes = @sizeOf(Scene.Node) + @sizeOf(@TypeOf(scene.links.items[0])) + path.segments.byteSize();
+    try t.expect(!try reserveNode(&scene, &path, bytes - 1));
+    try t.expectEqual(@as(usize, 0), scene.allocatedBytes());
+    try t.expect(try reserveNode(&scene, &path, bytes));
+    try t.expectEqual(bytes, scene.allocatedBytes());
+    const index = try scene.addPath(null, &path, &.{ .fill = .black }, .{});
+    const saved = try scene.storage.range((try scene.getNode(index)).path.path);
+    try t.expect(saved.eql(path.segments.view()));
+    try t.expectEqual(path.segments.byteSize(), scene.storage.segments.allocatedBytes());
 }
 
 /// Storage moves as a unit: even a detached node may retain cross-owner
@@ -74,7 +97,7 @@ pub fn storageClosure(self: *const Scene, allocator: Allocator) !Owners {
 /// Consume a balanced picture without copying geometry or paints. A failed
 /// import leaves the caller's picture untouched.
 pub fn fromDisplayList(source: *DisplayList) !Scene {
-    if (source.sources.items.len != 0) {
+    if (source.storage.segments.isBorrowed() or source.sources.items.len != 0) {
         var owned = try source.copy(source.storage.allocator);
         defer owned.deinit();
         const result = try fromDisplayList(&owned);
@@ -179,18 +202,43 @@ test "importing borrowed banks owns their geometry without adding group depth" {
     defer path.deinit();
     var picture = DisplayList.init(a);
     defer picture.deinit();
-    try picture.sources.append(a, .{ .segments = path.segments.items });
+    try picture.sources.append(a, .{ .segments = path.segments.view() });
     for (0..DisplayList.max_scope_depth) |_| try picture.beginScope(.{}, null);
     try picture.commands.append(a, .{ .path = .{
-        .path = .{ .first = 0, .count = path.segments.items.len, .source = 1 },
+        .path = .{ .first = 0, .count = path.segments.len, .source = 1 },
         .style = &.{ .fill = .black },
         .transform = .{},
     } });
     for (0..DisplayList.max_scope_depth) |_| try picture.endScope();
     var scene = try fromDisplayList(&picture);
     defer scene.deinit();
-    try std.testing.expect(scene.storage.segments.items.ptr != path.segments.items.ptr);
+    try std.testing.expect(!scene.storage.segments.overlaps(path.segments.view()));
     var view = try snapshots.snapshot(&scene, a, 0, null);
     defer view.deinit();
     try std.testing.expectEqual(DisplayList.max_scope_depth, view.picture.maximum_depth);
+}
+
+test "importing an isolated snapshot takes its own payload and knot table" {
+    const t = std.testing;
+    var primary = try Scene.init(t.allocator);
+    defer primary.deinit();
+    var circle = try Path.circle(t.allocator, .zero, 5);
+    defer circle.deinit();
+    _ = try primary.addPath(0, &circle, &.{ .fill = .black }, .{});
+    var curve = try @import("../path/construct.zig").construct(t.allocator, &.{ .zero, .{ .x = 4, .y = 8 }, .{ .x = 12, .y = 0 } }, &.{ .smooth, .smooth }, .{});
+    defer curve.deinit();
+    const id = try primary.addPath(null, &curve, &.{ .fill = .black }, .{});
+    const owner = try primary.storage.asGeometry().view(t.allocator, (try primary.getNode(id)).path.path);
+    var snap = try snapshots.snapshot(&primary, t.allocator, id, null);
+    defer snap.deinit();
+    try t.expect(snap.picture.storage.segments.isBorrowed());
+    try t.expectEqual(@as(usize, 0), snap.picture.sources.items.len);
+    var imported = try fromDisplayList(&snap.picture);
+    defer imported.deinit();
+    try t.expect(!imported.storage.segments.isBorrowed());
+    const copy = try imported.storage.asGeometry().view(t.allocator, (try imported.getNode(0)).path.path);
+    try t.expect(!copy.segments.overlaps(owner.segments.view()));
+    try t.expect(copy.segments.eql(owner.segments.view()));
+    try t.expect(owner.knotRecords().ptr != copy.knotRecords().ptr);
+    try t.expectEqualDeep(owner.knotRecords(), copy.knotRecords());
 }

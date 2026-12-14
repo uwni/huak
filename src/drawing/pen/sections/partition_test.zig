@@ -50,7 +50,7 @@ fn checkPartition(allocator: Allocator, source: Path, paint: DisplayList.Pen, ra
         defer left.deinit();
         var right = try region.combine(allocator, combined, full[0], .difference, .{ .tolerance = 1e-6 });
         defer right.deinit();
-        std.debug.print("missing={d} {any}; extra={d} {any}\n", .{ left.signedArea(), left.segments.items, right.signedArea(), right.segments.items });
+        std.debug.print("missing={d} {any}; extra={d} {any}\n", .{ left.signedArea(), left.segments.view(), right.signedArea(), right.segments.view() });
     }
     try std.testing.expect(@abs(missing.signedArea()) < 1e-5);
 }

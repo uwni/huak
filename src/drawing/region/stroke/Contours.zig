@@ -27,7 +27,8 @@ pub fn init(allocator: Allocator, path: Path, options: Options) !Contours {
     var first: usize = 0;
     var count: usize = 0;
     var vertices: usize = 0;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (!point.isFinite()) return error.NonFinite;
             if (vertices >= options.max_vertices) return error.GeometryWorkLimit;

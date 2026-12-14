@@ -27,12 +27,12 @@ fn placement(self: *const Builder, progress: f64, ray: ?Direction.Ray) !g.Transf
     return self.motion.atContext(.{ .progress = progress, .tangent = if (ray) |v| try Direction.narrow(v) else null });
 }
 
-pub fn contour(self: *Builder, segments: []const Path.Segment, times: []const f64, frames: *framing.FrameReader) !void {
-    const start = segments[0].move;
+pub fn contour(self: *Builder, segments: Path.View, times: []const f64, frames: *framing.FrameReader) !void {
+    const start = segments.get(0).move;
     var last = start;
     var measured: Distance = .{};
-    for (segments[1..]) |seg| {
-        const p = if (seg == .close) start else seg.line;
+    for (1..segments.len) |i| {
+        const p = segments.endPoint(i) orelse start;
         if (!p.eql(last)) measured.advance(p.distance(last));
         last = p;
     }
@@ -50,8 +50,8 @@ pub fn contour(self: *Builder, segments: []const Path.Segment, times: []const f6
     var last_tangent: ?Direction.Ray = null;
     var first: ?g.Transform = null;
     var pose: g.Transform = undefined;
-    for (segments[1..], 1..) |seg, i| {
-        const p = if (seg == .close) start else seg.line;
+    for (1..segments.len) |i| {
+        const p = segments.endPoint(i) orelse start;
         if (p.eql(last)) continue;
         var t0 = distance.total / length;
         distance.advance(last.distance(p));
@@ -99,7 +99,7 @@ pub fn contour(self: *Builder, segments: []const Path.Segment, times: []const f6
         }
         last = p;
     }
-    if (times.len != 0 and segments[segments.len - 1] == .close) {
+    if (times.len != 0 and segments.tag(segments.len - 1) == .close) {
         const outgoing = first_tangent.?;
         if (!Direction.sameRay(last_tangent.?, outgoing)) {
             if (self.motion.corner == .strict) return error.UndefinedPathFrame;

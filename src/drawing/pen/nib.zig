@@ -176,8 +176,8 @@ pub const OwnedNib = struct {
 pub fn makePen(allocator: Allocator, path: Path) Error!OwnedNib {
     var points: std.ArrayList(g.Point) = .empty;
     defer points.deinit(allocator);
-    if (path.segments.items.len < 2 or path.segments.items[0] != .move or path.segments.items[path.segments.items.len - 1] != .close) return error.InvalidPath;
-    for (path.segments.items, 0..) |segment, index| switch (segment) {
+    if (path.segments.len < 2 or path.segments.tag(0) != .move or path.segments.tag(path.segments.len - 1) != .close) return error.InvalidPath;
+    for (0..path.segments.len) |index| switch (path.segments.get(index)) {
         .move => |point| {
             if (index != 0) return error.InvalidPath;
             try points.append(allocator, point);
@@ -191,7 +191,7 @@ pub fn makePen(allocator: Allocator, path: Path) Error!OwnedNib {
             if (!curve.c1.isFinite() or !curve.c2.isFinite()) return error.NonFinite;
             try points.append(allocator, curve.end);
         },
-        .close => if (index + 1 != path.segments.items.len) return error.InvalidPath,
+        .close => if (index + 1 != path.segments.len) return error.InvalidPath,
     };
     return .{ .allocator = allocator, .nib = .{ .polygon = try convexHullScratch(allocator, points.items) } };
 }
@@ -355,7 +355,7 @@ fn exerciseHullScratch(allocator: Allocator) !void {
     var made = try makePen(allocator, path);
     defer made.deinit();
     try made.nib.validate();
-    try std.testing.expectEqual(@as(usize, 4), path.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 4), path.segments.len);
 }
 
 test "mutable hull callers release every partial allocation" {

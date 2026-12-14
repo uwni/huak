@@ -139,7 +139,7 @@ test "placement across storage owners preserves identity geometry order and ance
     const path = try source.addPath(group_, &curve, &.{ .fill = .black }, .{});
     const text = try source.label(group_, 7, .{ .width = 2, .height = 3, .baseline = 2 }, .zero, .{});
     const own = try first.addPath(0, &curve, &.{ .fill = .black }, .translation(30, 0));
-    const geometry = source.storage.segments.items;
+    const geometry = source.storage.segments.view();
     const count = source.links.items.len;
 
     try placement.place(&first, 0, source.object(group_), null);
@@ -160,22 +160,22 @@ test "placement across storage owners preserves identity geometry order and ance
         try std.testing.expectEqual(@as(usize, 2), view.owners.count());
         const borrowed = try view.picture.range(view.picture.commands.items[2].path.path);
         const original = try source.storage.range((try source.getNode(path)).path.path);
-        try std.testing.expectEqual(original.ptr, borrowed.ptr);
-        try std.testing.expectEqualDeep(try first.storage.range((try first.getNode(own)).path.path), try view.picture.range(view.picture.commands.items[5].path.path));
+        try std.testing.expect(original.sameStart(borrowed));
+        try std.testing.expect((try first.storage.range((try first.getNode(own)).path.path)).eql(try view.picture.range(view.picture.commands.items[5].path.path)));
         var independent = try first.copy(a, null, 0);
         defer independent.deinit();
         var copied = try snapshots.snapshot(&independent, a, 0, null);
         defer copied.deinit();
         try std.testing.expectEqualDeep(try view.picture.bounds(), try copied.picture.bounds());
-        try std.testing.expect((try copied.picture.range(copied.picture.commands.items[2].path.path)).ptr != borrowed.ptr);
+        try std.testing.expect(!(try copied.picture.range(copied.picture.commands.items[2].path.path)).overlaps(borrowed));
     }
     try placement.place(&second, 0, source.object(group_), null);
     try std.testing.expect(!first.contains(0, source.object(path)));
     try placement.remove(&source, group_);
     try std.testing.expectEqual(null, try source.parentObject(group_));
     try std.testing.expect((try source.parentObject(text)).?.eql(source.object(group_)));
-    try std.testing.expectEqual(geometry.ptr, source.storage.segments.items.ptr);
-    try std.testing.expectEqual(geometry.len, source.storage.segments.items.len);
+    try std.testing.expect(source.storage.segments.sameStart(geometry));
+    try std.testing.expectEqual(geometry.len, source.storage.segments.len);
     try std.testing.expectEqual(count, source.links.items.len);
 }
 

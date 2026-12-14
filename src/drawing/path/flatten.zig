@@ -113,7 +113,8 @@ pub fn minimumContourLength(path: Path) !f64 {
     var start: g.Point = .zero;
     var length: f64 = 0;
     var minimum = std.math.inf(f64);
-    for (path.segments.items) |segment| switch (segment) {
+    var it = path.segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |point| {
             if (length > 0) minimum = @min(minimum, length);
             current = point;
@@ -170,7 +171,8 @@ fn flattenImpl(allocator: std.mem.Allocator, path: Path, options: Options, marks
     const budget = options.length_tolerance / @as(f64, @floatFromInt(@max(@as(usize, 1), path.segmentCount())));
     var current: ?g.Point = null;
     var start: ?g.Point = null;
-    for (path.segments.items) |segment| switch (segment) {
+    var it = path.segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |point| {
             try builder.result.moveTo(point);
             try builder.record(.{ .time = builder.time });
@@ -232,7 +234,8 @@ test "adaptive flatten bounds total cubic arc deficit as well as spatial error" 
     defer flat.deinit();
     var length: f64 = 0;
     var current: g.Point = .zero;
-    for (flat.segments.items) |segment| switch (segment) {
+    var it = flat.segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |point| current = point,
         .line => |point| {
             length += current.distance(point);
@@ -261,7 +264,7 @@ test "time-only marks match detailed subdivision at lifts, cubics and closes" {
     defer times.deinit(a);
     var thin = try withTimes(a, p, opts, &times);
     defer thin.deinit();
-    try std.testing.expectEqualDeep(full.path.segments.items, thin.segments.items);
+    try std.testing.expect(full.path.segments.eql(thin.segments.view()));
     try std.testing.expectEqual(full.marks.len, times.items.len);
     for (full.marks, times.items) |mark, time| try std.testing.expectEqual(mark.time, time);
 }
@@ -275,9 +278,10 @@ test "native arc flattening tracks angular time and total travel" {
     defer flat.deinit();
     const length = try minimumContourLength(flat.path);
     try t.expectApproxEqAbs(@as(f64, 200 * std.math.pi), length, opts.length_tolerance);
-    var previous = flat.path.segments.items[0].move;
+    var previous = flat.path.segments.get(0).move;
     var time: f64 = 0;
-    for (flat.path.segments.items[1..], flat.marks[1..]) |s, mark| {
+    for (flat.marks[1..], 1..) |mark, i| {
+        const s = flat.path.segments.get(i);
         if (s == .close) continue;
         try t.expect(s == .line);
         const middle = try circle.pointAt((time + mark.time) / 2);

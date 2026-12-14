@@ -33,8 +33,9 @@ fn profile(a: std.mem.Allocator, shape: *c.HuakModelShape, curve: Path) !void {
         defer polynomial.deinit();
         return profile(a, shape, polynomial);
     }
-    const commands = try a.alloc(c.HuakPathCommand, curve.segments.items.len);
-    for (curve.segments.items, commands) |s, *cmd| {
+    const commands = try a.alloc(c.HuakPathCommand, curve.segments.len);
+    for (commands, 0..) |*cmd, i| {
+        const s = curve.segments.get(i);
         cmd.* = std.mem.zeroes(c.HuakPathCommand);
         switch (s) {
             .move, .line => |p| {

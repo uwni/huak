@@ -260,7 +260,7 @@ pub fn basePaint(self: *SmilEncoder, active: evaluate.Active) !void {
             defer shape.deinit();
             try evaluate.path(&shape, keys, track.easing, at);
             self.value.clearRetainingCapacity();
-            try values.pathData(&self.value.writer, shape.segments.items, &.{});
+            try values.pathData(&self.value.writer, shape.segments.view(), &.{});
             try self.xml.attribute("d", self.value.written());
         },
         else => unreachable,

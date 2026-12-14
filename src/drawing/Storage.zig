@@ -17,7 +17,7 @@ pub const Metrics = struct { width: f64, height: f64, baseline: f64 };
 /// Source zero is this picture's owned geometry. Other sources borrow the
 /// corresponding segment bank for the lifetime of the immutable picture view.
 pub const PathRef = struct { first: usize, count: usize, source: u32 = 0, knot_table: u32 = 0 };
-pub const Bank = struct { segments: []const Path.Segment = &.{}, blocks: []const KnotBlock = &.{} };
+pub const Bank = struct { segments: Path.View = .empty, blocks: []const KnotBlock = &.{} };
 /// The same source selects both the segments and the directory of immutable
 /// knot tables. A table ID is local to its bank; zero is an unannotated path.
 pub const Geometry = struct {
@@ -28,13 +28,13 @@ pub const Geometry = struct {
         if (index > self.sources.len) return error.InvalidPath;
         return self.sources[index - 1];
     }
-    pub fn source(self: Geometry, index: u32) Error![]const Path.Segment {
+    pub fn source(self: Geometry, index: u32) Error!Path.View {
         return (try self.bank(index)).segments;
     }
-    pub fn range(self: Geometry, ref: PathRef) Error![]const Path.Segment {
+    pub fn range(self: Geometry, ref: PathRef) Error!Path.View {
         const segments = try self.source(ref.source);
         if (ref.first > segments.len or ref.count > segments.len - ref.first) return error.InvalidPath;
-        return segments[ref.first..][0..ref.count];
+        return segments.slice(ref.first, ref.first + ref.count);
     }
     fn table(self: Geometry, ref: PathRef) Error!?*const Path.KnotTable {
         if (ref.knot_table == 0) return null;
@@ -44,8 +44,7 @@ pub const Geometry = struct {
     }
     /// Read-only path. Its bank owns both arrays until mutation or release.
     pub fn view(self: Geometry, a: std.mem.Allocator, ref: PathRef) Error!Path {
-        var path_ = Path.init(a);
-        path_.segments.items = @constCast(try self.range(ref));
+        var path_ = Path.borrowed(a, try self.range(ref));
         path_.knots = @constCast(try self.table(ref));
         return path_;
     }
@@ -76,7 +75,7 @@ const KnotBlock = struct { after: usize, table: Path.KnotTable };
 
 allocator: std.mem.Allocator,
 styles: style.Pool,
-segments: std.ArrayList(Path.Segment) = .empty,
+segments: Path.Segments = .empty,
 knot_blocks: std.ArrayList(KnotBlock) = .empty,
 knot_bytes: usize = 0,
 
@@ -89,16 +88,20 @@ pub fn initWithMeshes(allocator: std.mem.Allocator, meshes: ?*MeshStore) Storage
     return .{ .allocator = allocator, .styles = .initWithMeshes(allocator, meshes) };
 }
 pub fn deinit(self: *Storage) void {
-    self.truncateGeometry(0);
-    self.knot_blocks.deinit(self.allocator);
-    self.segments.deinit(self.allocator);
+    if (!self.segments.isBorrowed()) {
+        self.truncateGeometry(0);
+        self.knot_blocks.deinit(self.allocator);
+        self.segments.deinit(self.allocator);
+    }
     self.styles.deinit();
     self.* = undefined;
 }
 pub fn knotBytes(self: *const Storage) usize {
+    if (self.segments.isBorrowed()) return 0;
     return self.knot_bytes + self.knot_blocks.capacity * @sizeOf(KnotBlock);
 }
 pub fn truncateGeometry(self: *Storage, count: usize) void {
+    std.debug.assert(!self.segments.isBorrowed());
     while (self.knot_blocks.getLastOrNull()) |block| {
         if (block.after <= count) break;
         _ = self.knot_blocks.pop();
@@ -106,29 +109,30 @@ pub fn truncateGeometry(self: *Storage, count: usize) void {
         var table = block.table;
         table.entries.deinit(self.allocator);
     }
-    self.segments.items.len = count;
+    self.segments.truncate(count);
 }
 fn copyKnots(self: *Storage, src: ?*const Path.KnotTable) Error!u32 {
     const table = (src orelse return 0).*;
     if (table.entries.items.len == 0) return 0;
     if (self.knot_blocks.items.len >= std.math.maxInt(u32)) return error.InvalidPath;
     try self.knot_blocks.ensureUnusedCapacity(self.allocator, 1);
-    self.knot_blocks.appendAssumeCapacity(.{ .after = self.segments.items.len, .table = try table.clone(self.allocator) });
+    self.knot_blocks.appendAssumeCapacity(.{ .after = self.segments.len, .table = try table.clone(self.allocator) });
     self.knot_bytes += table.entries.items.len * @sizeOf(Path.KnotTable.Knot);
     return @intCast(self.knot_blocks.items.len);
 }
 pub fn bank(self: *const Storage) Bank {
-    return .{ .segments = self.segments.items, .blocks = self.knot_blocks.items };
+    return .{ .segments = self.segments.view(), .blocks = self.knot_blocks.items };
 }
 pub fn asGeometry(self: *const Storage) Geometry {
     return .{ .primary = self.bank() };
 }
 /// A snapshot borrows its primary geometry as one unit, just like other banks.
 pub fn borrowBank(self: *Storage, src: *const Storage) void {
-    self.segments = src.segments;
+    std.debug.assert(self.segments.allocatedBytes() == 0 and self.knot_blocks.capacity == 0);
+    self.segments = .borrowed(src.segments.view());
     self.knot_blocks = src.knot_blocks;
 }
-pub fn range(self: *const Storage, reference: PathRef) Error![]const Path.Segment {
+pub fn range(self: *const Storage, reference: PathRef) Error!Path.View {
     return self.asGeometry().range(reference);
 }
 
@@ -136,24 +140,24 @@ pub fn range(self: *const Storage, reference: PathRef) Error![]const Path.Segmen
 pub fn path(self: *Storage, value: *const Path, style_value: *const Style, transform: g.Transform) Error!PathCommand {
     const paint = try self.styles.intern(style_value);
     errdefer self.styles.release(paint);
-    var reference = try self.addSegments(value.segments.items);
+    var reference = try self.addSegments(value.segments.view());
     errdefer self.truncateGeometry(reference.first);
     reference.knot_table = try self.copyKnots(value.knots);
     return .{ .path = reference, .style = paint, .transform = transform };
 }
 /// Inputs have passed validateScope; the caller has reserved its node/command.
 pub fn scope(self: *Storage, transform: g.Transform, clip: ?*const Path) Error!Scope {
-    return .{ .transform = transform, .clip = if (clip) |value| try self.addSegments(value.segments.items) else null };
+    return .{ .transform = transform, .clip = if (clip) |value| try self.addSegments(value.segments.view()) else null };
 }
-fn addSegments(self: *Storage, value: []const Path.Segment) Error!PathRef {
-    const result: PathRef = .{ .first = self.segments.items.len, .count = value.len };
-    try self.segments.appendSlice(self.allocator, value);
+fn addSegments(self: *Storage, value: Path.View) Error!PathRef {
+    const result: PathRef = .{ .first = self.segments.len, .count = value.len };
+    try self.segments.appendView(self.allocator, value);
     return result;
 }
-/// The caller has validated ranges and reserved the combined segment count.
+/// The caller has validated ranges and reserved both commands and payloads.
 pub fn copyRange(self: *Storage, geometry: Geometry, reference: PathRef) PathRef {
-    const result: PathRef = .{ .first = self.segments.items.len, .count = reference.count };
-    self.segments.appendSliceAssumeCapacity(geometry.range(reference) catch unreachable);
+    const result: PathRef = .{ .first = self.segments.len, .count = reference.count };
+    self.segments.appendViewAssumeCapacity(geometry.range(reference) catch unreachable);
     return result;
 }
 /// same_storage requires a command already owned by self. Its immutable
@@ -176,11 +180,11 @@ pub fn copyScope(self: *Storage, geometry: Geometry, value: Scope) Scope {
 pub fn validateDrawing(path_value: *const Path, style_value: *const Style, transform: g.Transform) Error!void {
     try validateStyle(style_value);
     if (!transform.isFinite()) return error.NonFinite;
-    try validatePath(path_value.segments.items, false);
+    try validatePath(path_value.segments.view(), false);
 }
 pub fn validateScope(transform: g.Transform, clip: ?*const Path) Error!void {
     if (!transform.isFinite()) return error.NonFinite;
-    if (clip) |value| try validatePath(value.segments.items, true);
+    if (clip) |value| try validatePath(value.segments.view(), true);
 }
 /// A group's opacity runs from 0, which hides it, to 1.
 pub fn validateOpacity(opacity: f64) Error!void {
@@ -230,7 +234,7 @@ fn validatePaint(paint: *const style.Paint) Error!void {
         },
     }
 }
-pub fn validatePath(segments: []const Path.Segment, closed: bool) Error!void {
+pub fn validatePath(segments: Path.View, closed: bool) Error!void {
     return Path.validateSegments(segments, closed);
 }
 
@@ -241,15 +245,20 @@ test "copying solved curves owns the knot data and rolls back failed allocations
     var source = Storage.init(t.allocator);
     defer source.deinit();
     const draw = try source.path(&path_, &.{ .fill = .black }, .{});
-    const view = try source.asGeometry().view(t.allocator, draw.path);
+    var view = try source.asGeometry().view(t.allocator, draw.path);
+    try t.expect(view.segments.isBorrowed());
     try t.expect(view.knotRecords().ptr != path_.knotRecords().ptr);
+    view.deinit();
+    const retained = try source.asGeometry().view(t.allocator, draw.path);
+    try t.expectEqualDeep(path_.knotRecords(), retained.knotRecords());
+    try t.expect(path_.segments.eql(retained.segments.view()));
     const exercise = struct {
         fn run(a: std.mem.Allocator, geometry: Geometry, command: PathCommand) !void {
             var target = Storage.init(a);
             defer target.deinit();
-            try target.segments.ensureUnusedCapacity(a, command.path.count);
+            try target.segments.reserveFor(a, try geometry.range(command.path));
             const copy = target.copyPath(geometry, command, .independent) catch |err| {
-                try t.expectEqual(@as(usize, 0), target.segments.items.len);
+                try t.expectEqual(@as(usize, 0), target.segments.len);
                 try t.expectEqual(@as(usize, 0), target.knot_bytes);
                 return err;
             };

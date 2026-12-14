@@ -8,7 +8,8 @@ const Motion = core.pen.Motion;
 // comparisons between builds on the same target.
 fn pathHash(path: core.Path) u64 {
     var hash = std.hash.Wyhash.init(0);
-    for (path.segments.items) |segment| {
+    var it = path.segments.iterator();
+    while (it.next()) |segment| {
         hash.update(&.{@backingInt(segment)});
         switch (segment) {
             .move, .line => |p| hash.update(std.mem.asBytes(&p)),
@@ -40,7 +41,7 @@ pub fn main(init: std.process.Init) !void {
                 const before = std.Io.Clock.awake.now(init.io);
                 var out = try core.pen.motionOutline(a, path, &spec.pen, .{ .tolerance = tol });
                 defer out.deinit();
-                count = out.segments.items.len;
+                count = out.segments.len;
                 time.* = @intCast(before.durationTo(std.Io.Clock.awake.now(init.io)).toMicroseconds());
                 if (i + 1 == times.len) hash = pathHash(out);
             }

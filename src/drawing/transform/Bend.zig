@@ -24,7 +24,8 @@ pub fn init(allocator: std.mem.Allocator, guide: Path, offset: f64, tolerance: f
     const axis = end.point.sub(start.point);
     const affine = linear: {
         if (axis.x == 0 and axis.y == 0) break :linear null;
-        for (measure.curves) |span| {
+        for (0..measure.curveCount()) |i| {
+            const span = measure.curve(i);
             if (span == .arc) break :linear null;
             const curve = span.toCubic();
             const points = [_]g.Point{ curve.p0, curve.p1, curve.p2, curve.p3 };
@@ -135,7 +136,7 @@ test "straight guides retain Bezier segments and extend past both endpoints" {
     defer result.deinit();
     var expected = try source.transformed(t.allocator, .{ .a = 0, .b = 1, .c = -1, .d = 0, .e = 5, .f = 17 });
     defer expected.deinit();
-    try t.expectEqualDeep(expected.segments.items, result.segments.items);
+    try t.expect(expected.segments.eql(result.segments.view()));
     try t.expectEqual(g.Point{ .x = 2, .y = -3 }, try bend.point(.{ .x = -20, .y = 3 }));
 }
 

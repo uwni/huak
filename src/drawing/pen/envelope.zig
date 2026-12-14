@@ -64,10 +64,6 @@ pub fn diskStroke(allocator: Allocator, radius: f64, path: Path, options: Option
     return build(allocator, .{ .disk = radius }, path, options, false);
 }
 
-pub fn arcSpan(arc: Path.Arc) prep.Piece {
-    return .{ .curve = arc.cubic(), .cubic = true, .arc = arc };
-}
-
 // Only the disk tracer has a circular parallel. Other pens and affine
 // ellipses use the polynomial tracer at the same spatial error allocation.
 pub fn arcCount(tip: Tip, arc: Path.Arc, options: Options) Error!usize {
@@ -80,12 +76,12 @@ pub fn arcCount(tip: Tip, arc: Path.Arc, options: Options) Error!usize {
 
 /// The native join at one knot, independent of the adjacent body tracings.
 /// Its winding can be normalized independently before a set union with bodies.
-pub fn joinOutline(allocator: Allocator, tip: Tip, before: prep.Piece, after: prep.Piece, options: Options) Error!Path {
+pub fn joinOutline(allocator: Allocator, tip: Tip, before: prep.Piece, after: prep.Piece, arcs: []const Path.Arc, options: Options) Error!Path {
     var builder = try Builder.init(allocator, tip, options);
     errdefer builder.result.deinit();
     if (!before.curve.p3.eql(after.curve.p0)) return error.InvalidPath;
     if (tip == .disk) {
-        try disk.join(&builder, before, after, tip.disk);
+        try disk.join(&builder, before, after, arcs, tip.disk);
         return builder.result;
     }
     const nib = tip.polygon;
@@ -149,13 +145,17 @@ fn build(allocator: Allocator, tip: Tip, path: Path, options: Options, directed:
     builder.directed = directed;
     var pieces: std.ArrayList(prep.Piece) = .empty;
     defer pieces.deinit(allocator);
+    var arcs: prep.Piece.Arcs = .empty;
+    defer arcs.deinit(allocator);
     var current: ?Point = null;
     var start: ?Point = null;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (!point.isFinite()) return error.NonFinite;
-            if (start) |begin| try builder.subpath(pieces.items, begin, false);
+            if (start) |begin| try builder.subpath(pieces.items, &arcs, begin, false);
             pieces.clearRetainingCapacity();
+            arcs.clearRetainingCapacity();
             current = point;
             start = point;
         },
@@ -178,7 +178,7 @@ fn build(allocator: Allocator, tip: Tip, path: Path, options: Options, directed:
             if (!(current orelse return error.InvalidPath).eql(arc.start)) return error.InvalidPath;
             const count = try arcCount(tip, arc, options);
             if (count > options.max_segments -| pieces.items.len) return error.StrokeWorkLimit;
-            for (0..count) |i| try pieces.append(allocator, arcSpan(arc.piece(i, count)));
+            for (0..count) |i| try pieces.append(allocator, try prep.Piece.fromArc(allocator, &arcs, arc.piece(i, count)));
             current = arc.end;
         },
         .close => {
@@ -188,13 +188,14 @@ fn build(allocator: Allocator, tip: Tip, path: Path, options: Options, directed:
                 if (pieces.items.len >= options.max_segments) return error.StrokeWorkLimit;
                 try pieces.append(allocator, linePiece(previous, begin));
             }
-            try builder.subpath(pieces.items, begin, true);
+            try builder.subpath(pieces.items, &arcs, begin, true);
             pieces.clearRetainingCapacity();
+            arcs.clearRetainingCapacity();
             current = null;
             start = null;
         },
     };
-    if (start) |begin| try builder.subpath(pieces.items, begin, false);
+    if (start) |begin| try builder.subpath(pieces.items, &arcs, begin, false);
     return builder.result;
 }
 
@@ -213,15 +214,11 @@ test "polygon envelopes translate original cubic controls without flattening" {
     try source.cubicTo(.{ .x = 3, .y = 1 }, .{ .x = 7, .y = 2 }, .{ .x = 10, .y = 4 });
     var result = try stroke(allocator, &test_nib, source, .{ .cap = .butt });
     defer result.deinit();
-    const first = result.segments.items[1].cubic;
+    const first = result.segments.get(1).cubic;
     try std.testing.expectEqual(Point{ .x = 5, .y = 0 }, first.c1);
     try std.testing.expectEqual(Point{ .x = 9, .y = 1 }, first.c2);
     try std.testing.expectEqual(Point{ .x = 12, .y = 3 }, first.end);
-    var cubics: usize = 0;
-    for (result.segments.items) |segment| if (segment == .cubic) {
-        cubics += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 2), cubics);
+    try std.testing.expectEqual(@as(usize, 2), result.segments.count(.cubic));
 }
 
 test "envelope support chooses the outgoing end of a flat pen face" {
@@ -237,20 +234,16 @@ test "complete strokes retain round zero length dots and connected closed sides"
     try source.lineTo(.zero);
     var dot = try stroke(allocator, &test_nib, source, .{});
     defer dot.deinit();
-    try std.testing.expectEqual(@as(usize, 5), dot.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 5), dot.segments.len);
     var butt = try stroke(allocator, &test_nib, source, .{ .cap = .butt });
     defer butt.deinit();
-    try std.testing.expectEqual(@as(usize, 0), butt.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), butt.segments.len);
     try source.lineTo(.{ .x = 10, .y = 0 });
     try source.lineTo(.{ .x = 5, .y = 10 });
     try source.close();
     var cycle = try stroke(allocator, &test_nib, source, .{});
     defer cycle.deinit();
-    var contours: usize = 0;
-    for (cycle.segments.items) |segment| if (segment == .close) {
-        contours += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 1), contours);
+    try std.testing.expectEqual(@as(usize, 1), cycle.segments.count(.close));
 }
 
 test "zero area pens still validate source topology and finite controls" {
@@ -311,7 +304,7 @@ fn allocationCaseSmoothKnot(allocator: Allocator) !void {
     try path.close();
     var result = try stroke(allocator, &test_nib, path, .{ .join = .miter });
     defer result.deinit();
-    try std.testing.expectEqual(Point{ .x = 12, .y = -1 }, result.segments.items[0].move);
+    try std.testing.expectEqual(Point{ .x = 12, .y = -1 }, result.segments.get(0).move);
 }
 
 test "full strokes reuse a middle smooth knot and release rotation storage on every OOM" {

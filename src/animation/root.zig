@@ -12,7 +12,7 @@ pub fn Key(comptime T: type) type {
 pub const ScalarKey = Key(f64);
 pub const PointKey = Key(g.Point);
 pub const ColorKey = Key(DisplayList.Color);
-pub const PathKey = Key([]const Path.Segment);
+pub const PathKey = Key(Path.View);
 pub const Spline = struct { x1: f64, y1: f64, x2: f64, y2: f64 };
 pub const Easing = union(enum) {
     linear,
@@ -33,7 +33,7 @@ pub const Easing = union(enum) {
 };
 pub const Rotation = struct { center: g.Point = .zero, keys: []const ScalarKey };
 pub const Motion = struct {
-    path: []const Path.Segment,
+    path: Path.View,
     rotate: enum { none, auto, auto_reverse } = .none,
     /// Fractions of motion path length, not Bezier curve parameter values.
     keys: []const ScalarKey = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } },
@@ -90,7 +90,7 @@ pub const Property = union(enum) {
                 for (keys) |key| if (!key.value.valid()) return error.InvalidColor;
             },
             .path => |keys| {
-                try times([]const Path.Segment, keys, instant);
+                try times(Path.View, keys, instant);
                 for (keys) |key| {
                     try Path.validateSegments(key.value, false);
                     if (!instant and !sameTopology(keys[0].value, key.value)) return error.IncompatiblePaths;
@@ -270,12 +270,14 @@ pub fn validateWidth(value: f64) Error!void {
     if (!std.math.isFinite(value)) return error.NonFinite;
     if (value < 0) return error.InvalidWidth;
 }
-pub fn sameTopology(a: []const Path.Segment, b: []const Path.Segment) bool {
+pub fn sameTopology(a: Path.View, b: Path.View) bool {
     if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+    for (0..a.len) |i| {
+        const left = a.tag(i);
+        const right = b.tag(i);
         // Curved spans morph through corresponding control polygons.
         if ((left == .arc or left == .cubic) and (right == .arc or right == .cubic)) continue;
-        if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
+        if (left != right) return false;
     }
     return true;
 }
@@ -285,8 +287,7 @@ pub fn sameTopology(a: []const Path.Segment, b: []const Path.Segment) bool {
 pub fn morphCount(keys: []const PathKey, index: usize) !usize {
     var count: usize = 1;
     for (keys) |key| {
-        const segment = key.value[index];
-        if (segment == .arc) count = @max(count, try segment.arc.cubicCount(g.curve_tolerance));
+        if (key.value.tag(index) == .arc) count = @max(count, try key.value.payload(index, .arc).cubicCount(g.curve_tolerance));
     }
     return count;
 }

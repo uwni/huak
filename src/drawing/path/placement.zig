@@ -31,34 +31,39 @@ pub inline fn segmentFinite(segment: *const Segment, matrix: ?g.Transform) bool 
     };
 }
 
-pub fn segmentBounds(segments: []const Segment, placement: g.Transform, comptime kind: enum { geometry, ink }) error{NonFinite}!?g.BBox {
+pub fn segmentBounds(segments: Path.View, placement: g.Transform, comptime kind: enum { geometry, ink }) error{NonFinite}!?g.BBox {
     var result: ?g.BBox = null;
     var current: Point = if (kind == .ink) placement.apply(.zero) else .zero;
     var start = current;
-    for (segments) |raw| {
-        var segment = raw;
-        if (kind == .ink) mapSegment(&segment, &placement);
-        const box: g.BBox = switch (segment) {
-            .move => |p| blk: {
+    for (0..segments.len) |i| {
+        const box: g.BBox = switch (segments.tag(i)) {
+            .move => blk: {
+                const raw = segments.payload(i, .move);
+                const p = if (kind == .ink) placement.apply(raw) else raw;
                 current = p;
                 start = p;
                 if (kind == .ink) continue;
                 break :blk .fromPoint(p);
             },
-            .line => |p| blk: {
+            .line => blk: {
+                const raw = segments.payload(i, .line);
+                const p = if (kind == .ink) placement.apply(raw) else raw;
                 const b = g.BBox.fromPoints(current, p);
                 current = p;
                 break :blk b;
             },
-            .arc => |a| blk: {
+            .arc => blk: {
+                const raw = segments.payload(i, .arc);
+                const a = if (kind == .ink) raw.transformed(placement) else raw;
                 if (kind == .ink and !a.isFinite()) return error.NonFinite;
                 current = a.end;
                 break :blk a.bounds();
             },
-            .cubic => |c| blk: {
-                const curve: Cubic = .{ .p0 = current, .p1 = c.c1, .p2 = c.c2, .p3 = c.end };
+            .cubic => blk: {
+                const c = segments.payload(i, .cubic);
+                const curve: Cubic = .{ .p0 = current, .p1 = if (kind == .ink) placement.apply(c.c1) else c.c1, .p2 = if (kind == .ink) placement.apply(c.c2) else c.c2, .p3 = if (kind == .ink) placement.apply(c.end) else c.end };
                 if (kind == .ink and !curve.isFinite()) return error.NonFinite;
-                current = c.end;
+                current = curve.p3;
                 break :blk curve.bounds();
             },
             .close => blk: {

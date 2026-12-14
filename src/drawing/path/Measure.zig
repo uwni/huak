@@ -44,14 +44,15 @@ const Measure = @This();
 allocator: std.mem.Allocator,
 length: f64,
 options: Options,
-curves: []Path.Curve,
+source: Path.View,
+references: []Path.Curve.Ref,
 edges: []Edge,
 contours: []Contour,
 
 /// Source storage may be freed or changed after this returns. No fonts,
 /// typesetting, renderer or native geometry library is required.
 pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure {
-    if (path.segments.items.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
+    if (path.segments.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
     var flat = flattening.forMeasure(allocator, path, .{
         .tolerance = options.tolerance,
         .length_tolerance = options.tolerance,
@@ -63,10 +64,15 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
         else => return err,
     };
     defer flat.deinit();
-    const curves = try allocator.alloc(Path.Curve, path.segmentCount());
-    errdefer allocator.free(curves);
-    var reader: Path.CurveReader = .{ .segments = path.segments.items };
-    for (curves) |*span| span.* = (try reader.read(0)).curve;
+    const source = try path.segments.view().dupe(allocator);
+    errdefer source.free(allocator);
+    const references = try allocator.alloc(Path.Curve.Ref, path.segmentCount());
+    errdefer allocator.free(references);
+    var reader: Path.CurveReader = .{ .segments = source };
+    for (references) |*ref| {
+        _ = try reader.read(0);
+        ref.* = reader.reference();
+    }
     var edges: std.ArrayList(Edge) = .empty;
     defer edges.deinit(allocator);
     var contours: std.ArrayList(Contour) = .empty;
@@ -76,7 +82,7 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
     var length: f64 = 0;
     var previous_time: f64 = 0;
     var active: ?usize = null;
-    for (flat.path.segments.items, flat.marks) |segment, mark| switch (segment) {
+    for (flat.marks, 0..) |mark, i| switch (flat.path.segments.get(i)) {
         .move => |point| {
             try contours.append(allocator, .{ .first = edges.items.len, .count = 0, .begin = length, .end = length, .point = point, .time = mark.time });
             active = contours.items.len - 1;
@@ -85,6 +91,7 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
             previous_time = mark.time;
         },
         .line, .arc, .close => {
+            const segment = flat.path.segments.get(i);
             const index = active orelse return error.InvalidPath;
             const from = current orelse return error.InvalidPath;
             const span = Path.Curve.fromSegment(segment, from, start.?);
@@ -111,11 +118,20 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
     };
     const owned_edges = try edges.toOwnedSlice(allocator);
     errdefer allocator.free(owned_edges);
-    return .{ .allocator = allocator, .length = length, .options = options, .curves = curves, .edges = owned_edges, .contours = try contours.toOwnedSlice(allocator) };
+    return .{ .allocator = allocator, .length = length, .options = options, .source = source, .references = references, .edges = owned_edges, .contours = try contours.toOwnedSlice(allocator) };
+}
+
+pub fn curveCount(self: *const Measure) usize {
+    return self.references.len;
+}
+
+pub fn curve(self: *const Measure, index: usize) Path.Curve {
+    return self.references[index].resolve(self.source);
 }
 
 pub fn deinit(self: *Measure) void {
-    self.allocator.free(self.curves);
+    self.source.free(self.allocator);
+    self.allocator.free(self.references);
     self.allocator.free(self.edges);
     self.allocator.free(self.contours);
     self.* = undefined;
@@ -174,11 +190,11 @@ fn sampleContour(self: Measure, index: usize, distance: f64) !Sample {
     const fraction = if (edge.end == edge.begin) 1 else std.math.clamp((distance - edge.begin) / (edge.end - edge.begin), 0, 1);
     result.time = edge.start_time * (1 - fraction) + edge.end_time * fraction;
     const curve_index: usize = @intFromFloat(@floor(edge.start_time));
-    const curve = self.curves[curve_index];
+    const span = self.curve(curve_index);
     const t = std.math.clamp(result.time - @as(f64, @floatFromInt(curve_index)), 0, 1);
-    result.point = curve.at(t);
+    result.point = span.at(t);
     if (!result.point.isFinite()) return error.NonFinite;
-    result.tangent = curve.derivative(t).normalized() catch |err| switch (err) {
+    result.tangent = span.derivative(t).normalized() catch |err| switch (err) {
         error.NonFinite => return err,
         error.ZeroVector => edge.to.sub(edge.from).normalized() catch .zero,
     };

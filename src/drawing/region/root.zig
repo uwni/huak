@@ -42,7 +42,7 @@ pub fn offset(allocator: Allocator, path: Path, distance: f64, options: Options)
     var empty = Path.init(allocator);
     defer empty.deinit();
     var base = try combine(allocator, path, empty, .unite, options);
-    if (distance == 0 or base.segments.items.len == 0) return base;
+    if (distance == 0 or base.segments.len == 0) return base;
     defer base.deinit();
     // Only the concentric arrangement emits arcs after normalization.
     if (base.hasArcs()) return @import("boolean/concentric.zig").offset(allocator, base, distance);
@@ -81,7 +81,7 @@ pub fn normalizeStroke(allocator: Allocator, tracing: Path, options: Options) !P
     settings.max_segments = options.max_vertices;
     var result = try combine(allocator, tracing, Path.init(allocator), .unite, settings);
     errdefer result.deinit();
-    if (tracing.segments.items.len != 0 and result.segments.items.len == 0) return error.PrecisionRange;
+    if (tracing.segments.len != 0 and result.segments.len == 0) return error.PrecisionRange;
     return result;
 }
 
@@ -122,63 +122,10 @@ pub fn clipLines(allocator: Allocator, path: Path, rectangle: g.BBox, options: O
     if (try validatePath(path, false) > options.max_segments) return error.GeometryWorkLimit;
     if (try boolean.vertexCount(path) > options.max_vertices) return error.GeometryWorkLimit;
     if (rectangle.width() == 0 or rectangle.height() == 0) return Path.init(allocator);
-    var result = try Path.trim.clippedToRect(path, allocator, rectangle);
+    var result = try Path.trim.clippedFragments(path, allocator, rectangle);
     errdefer result.deinit();
-    // clipLines treats closing edges as ordinary drawn edges. Path's general
-    // clipping method preserves a wholly retained closed stroke instead.
-    openFragments(&result);
     if (try boolean.vertexCount(result) > options.max_vertices) return error.GeometryWorkLimit;
     return result;
-}
-
-fn openFragments(path: *Path) void {
-    var start: g.Point = .zero;
-    var current: g.Point = .zero;
-    var pending_move: ?g.Point = null;
-    var last_start: ?g.Point = null;
-    var last_point: ?g.Point = null;
-    var written: usize = 0;
-    for (path.segments.items) |segment| {
-        var value = segment;
-        var end: g.Point = undefined;
-        switch (segment) {
-            .move => |point| {
-                start = point;
-                current = point;
-                pending_move = point;
-                continue;
-            },
-            .line => |point| end = point,
-            .arc => |arc| end = arc.end,
-            .cubic => |curve| {
-                if (samePoint(current, curve.c1) and samePoint(current, curve.c2) and samePoint(current, curve.end)) continue;
-                end = curve.end;
-            },
-            .close => {
-                end = start;
-                value = .{ .line = start };
-            },
-        }
-        if (value == .line and samePoint(current, end)) continue;
-        if (pending_move) |point| {
-            path.segments.items[written] = .{ .move = point };
-            written += 1;
-            last_start = point;
-            pending_move = null;
-        }
-        path.segments.items[written] = value;
-        written += 1;
-        current = end;
-        last_point = end;
-    }
-    path.segments.items.len = written;
-    path.start = last_start;
-    path.current = last_point;
-    path.open = last_point != null;
-}
-
-fn samePoint(a: g.Point, b: g.Point) bool {
-    return a.x == b.x and a.y == b.y;
 }
 
 fn strokeOptions(options: Options) strokes.Options {
@@ -198,7 +145,8 @@ fn validateRectangle(rectangle: g.BBox) !void {
 }
 fn validatePath(path: Path, closed: bool) !usize {
     var active = false;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (active and closed) return error.OpenPath;
             if (!point.isFinite()) return error.NonFinite;
@@ -229,6 +177,26 @@ test {
     _ = strokes;
     _ = coverage;
     _ = @import("pathops/root.zig");
+}
+
+test "line clipping removes stationary edges before recording solved knots and makes closure explicit" {
+    const t = std.testing;
+    const x = g.Point{ .x = 1, .y = 0 };
+    var path = Path.init(t.allocator);
+    defer path.deinit();
+    try path.moveTo(.zero);
+    try path.lineTo(.zero);
+    try path.cubicTo(.zero, .zero, .zero);
+    try path.solvedCubicTo(.line(.zero, x), x, x);
+    try path.close();
+    var clipped = try clipLines(t.allocator, path, .{ .min = .{ .x = -1, .y = -1 }, .max = .{ .x = 2, .y = 1 } }, .{});
+    defer clipped.deinit();
+    try t.expectEqual(@as(usize, 3), clipped.segments.len);
+    try t.expect(clipped.segments.tag(1) == .cubic);
+    try t.expectEqual(g.Point.zero, clipped.segments.get(2).line);
+    try t.expect(clipped.open);
+    const curve = (try clipped.curveAt(0.5)).curve.cubic;
+    try t.expectEqual([2]g.Point{ x, x }, clipped.solvedAt(1, curve));
 }
 
 test "unite preserves the counter between two overlapping diagonal strokes" {
@@ -306,9 +274,7 @@ test "tight cubic stroke has no pinhole at close inner-edge crossings" {
     var ink = try stroke(a, guide, 4, .{ .cap = .round, .join = .round });
     defer ink.deinit();
     try std.testing.expect(try windingAt(ink, .{ .x = 22.556458, .y = 0.218695 }) != 0);
-    var contours: usize = 0;
-    for (ink.segments.items) |segment| contours += @intFromBool(segment == .close);
-    try std.testing.expectEqual(@as(usize, 4), contours);
+    try std.testing.expectEqual(@as(usize, 4), ink.segments.count(.close));
 }
 
 test "a chain of individually short edges preserves a resolved disk" {

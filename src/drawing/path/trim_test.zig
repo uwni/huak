@@ -18,8 +18,8 @@ test "exact trimming preserves curves and pen-up subpaths" {
     try p.lineTo(.{ .x = 10, .y = 0 });
     var cut = try trim.trimmed(p, allocator, 0.25, 1.5);
     defer cut.deinit();
-    try std.testing.expectEqual(@as(usize, 4), cut.segments.items.len);
-    try std.testing.expect(g.tolerance.points(cut.segments.items[0].move, c.at(0.25)));
+    try std.testing.expectEqual(@as(usize, 4), cut.segments.len);
+    try std.testing.expect(g.tolerance.points(cut.segments.get(0).move, c.at(0.25)));
     try std.testing.expect(g.tolerance.points(cut.current.?, .{ .x = 9.5, .y = 0 }));
     var backward = try trim.trimmed(p, allocator, 0.75, 0.25);
     defer backward.deinit();
@@ -39,8 +39,8 @@ test "zero-width trimming follows query boundaries across pen-up moves" {
         var point = try trim.trimmed(path, allocator, time, time);
         defer point.deinit();
         try std.testing.expect(g.tolerance.points(try path.pointAt(time), try point.pointAt(0)));
-        try std.testing.expectEqual(@as(usize, 2), point.segments.items.len);
-        try std.testing.expect(point.segments.items[1] == .line);
+        try std.testing.expectEqual(@as(usize, 2), point.segments.len);
+        try std.testing.expect(point.segments.get(1) == .line);
     }
     var before = try trim.trimmed(path, allocator, 0.5, 1);
     defer before.deinit();
@@ -73,13 +73,13 @@ test "zero-width trimming preserves segment kinds across closes reversal and fin
             var point = try trim.trimmed(path, allocator, time, time);
             defer point.deinit();
             try std.testing.expect(g.tolerance.points(try path.pointAt(time), try point.pointAt(0)));
-            try std.testing.expectEqual(@as(usize, 2), point.segments.items.len);
+            try std.testing.expectEqual(@as(usize, 2), point.segments.len);
             if (time >= 2 and time < 3) {
-                try std.testing.expect(point.segments.items[1] == .cubic);
-                const controls = point.segments.items[1].cubic;
+                try std.testing.expect(point.segments.get(1) == .cubic);
+                const controls = point.segments.get(1).cubic;
                 try std.testing.expectEqual(point.current.?, controls.c1);
                 try std.testing.expectEqual(point.current.?, controls.c2);
-            } else try std.testing.expect(point.segments.items[1] == .line);
+            } else try std.testing.expect(point.segments.get(1) == .line);
             var reverse_point = try trim.trimmed(reversed, allocator, time, time);
             defer reverse_point.deinit();
             try std.testing.expect(g.tolerance.points(try reversed.pointAt(time), try reverse_point.pointAt(0)));
@@ -87,7 +87,7 @@ test "zero-width trimming preserves segment kinds across closes reversal and fin
         var complete = try trim.trimmed(path, allocator, 0, 2);
         defer complete.deinit();
         try std.testing.expect(!complete.open);
-        try std.testing.expect(complete.segments.items[complete.segments.items.len - 1] == .close);
+        try std.testing.expect(complete.segments.get(complete.segments.len - 1) == .close);
     }
 }
 
@@ -103,10 +103,10 @@ test "closed reversal retains the time origin and reverses implicit closing edge
     defer reversed.deinit();
     try std.testing.expectEqual(@as(usize, 3), path.segmentCount());
     try std.testing.expectEqual(path.segmentCount(), reversed.segmentCount());
-    try std.testing.expectEqual(Point.zero, reversed.segments.items[0].move);
-    try std.testing.expectEqual(Point{ .x = 3, .y = 1 }, reversed.segments.items[1].line);
-    try std.testing.expectEqual(Point{ .x = 2, .y = 2 }, reversed.segments.items[3].cubic.c1);
-    try std.testing.expectEqual(Point{ .x = 0, .y = 2 }, reversed.segments.items[3].cubic.c2);
+    try std.testing.expectEqual(Point.zero, reversed.segments.get(0).move);
+    try std.testing.expectEqual(Point{ .x = 3, .y = 1 }, reversed.segments.get(1).line);
+    try std.testing.expectEqual(Point{ .x = 2, .y = 2 }, reversed.segments.get(3).cubic.c1);
+    try std.testing.expectEqual(Point{ .x = 0, .y = 2 }, reversed.segments.get(3).cubic.c2);
     for ([_]f64{ 0, 0.25, 0.5, 1, 1.5, 2, 2.5, 3 }) |time| {
         var original_point = try trim.trimmed(path, allocator, 3 - time, 3 - time);
         defer original_point.deinit();
@@ -116,7 +116,7 @@ test "closed reversal retains the time origin and reverses implicit closing edge
     }
     var backward = try trim.trimmed(path, allocator, 3, 0);
     defer backward.deinit();
-    try std.testing.expectEqual(Point.zero, backward.segments.items[0].move);
+    try std.testing.expectEqual(Point.zero, backward.segments.get(0).move);
     try std.testing.expectEqual(@as(usize, 3), backward.segmentCount());
 }
 
@@ -134,14 +134,14 @@ test "zero-length closes mark topology without consuming segment time" {
     var first = try trim.trimmed(path, allocator, 0, 2);
     defer first.deinit();
     try std.testing.expect(!first.open);
-    try std.testing.expect(first.segments.items[first.segments.items.len - 1] == .close);
+    try std.testing.expect(first.segments.get(first.segments.len - 1) == .close);
     try std.testing.expectEqual(@as(usize, 2), first.segmentCount());
     var partial = try trim.trimmed(path, allocator, 0.5, 2);
     defer partial.deinit();
     try std.testing.expect(partial.open);
     var second = try trim.trimmed(path, allocator, 2, 3);
     defer second.deinit();
-    try std.testing.expectEqual(Point{ .x = 2, .y = 0 }, second.segments.items[0].move);
+    try std.testing.expectEqual(Point{ .x = 2, .y = 0 }, second.segments.get(0).move);
     try std.testing.expectEqual(@as(usize, 1), second.segmentCount());
 }
 
@@ -155,23 +155,23 @@ test "reversal and backward trimming reverse subpath order across pen-up jumps" 
     try path.lineTo(.{ .x = 11, .y = 0 });
     var reversed = try path.reverse(allocator);
     defer reversed.deinit();
-    try std.testing.expectEqual(@as(usize, 4), reversed.segments.items.len);
-    try std.testing.expectEqual(Point{ .x = 11, .y = 0 }, reversed.segments.items[0].move);
-    try std.testing.expectEqual(Point{ .x = 10, .y = 0 }, reversed.segments.items[1].line);
-    try std.testing.expectEqual(Point{ .x = 1, .y = 0 }, reversed.segments.items[2].move);
-    try std.testing.expectEqual(Point.zero, reversed.segments.items[3].line);
+    try std.testing.expectEqual(@as(usize, 4), reversed.segments.len);
+    try std.testing.expectEqual(Point{ .x = 11, .y = 0 }, reversed.segments.get(0).move);
+    try std.testing.expectEqual(Point{ .x = 10, .y = 0 }, reversed.segments.get(1).line);
+    try std.testing.expectEqual(Point{ .x = 1, .y = 0 }, reversed.segments.get(2).move);
+    try std.testing.expectEqual(Point.zero, reversed.segments.get(3).line);
     var backward = try trim.trimmed(path, allocator, 1.75, 0.25);
     defer backward.deinit();
-    try std.testing.expectEqual(Point{ .x = 10.75, .y = 0 }, backward.segments.items[0].move);
-    try std.testing.expectEqual(Point{ .x = 10, .y = 0 }, backward.segments.items[1].line);
-    try std.testing.expectEqual(Point{ .x = 1, .y = 0 }, backward.segments.items[2].move);
+    try std.testing.expectEqual(Point{ .x = 10.75, .y = 0 }, backward.segments.get(0).move);
+    try std.testing.expectEqual(Point{ .x = 10, .y = 0 }, backward.segments.get(1).line);
+    try std.testing.expectEqual(Point{ .x = 1, .y = 0 }, backward.segments.get(2).move);
     try std.testing.expectEqual(Point{ .x = 0.25, .y = 0 }, backward.current.?);
     try path.close();
     var mixed = try path.reverse(allocator);
     defer mixed.deinit();
-    try std.testing.expectEqual(Point{ .x = 10, .y = 0 }, mixed.segments.items[0].move);
-    try std.testing.expect(mixed.segments.items[3] == .close);
-    try std.testing.expectEqual(Point{ .x = 1, .y = 0 }, mixed.segments.items[4].move);
+    try std.testing.expectEqual(Point{ .x = 10, .y = 0 }, mixed.segments.get(0).move);
+    try std.testing.expect(mixed.segments.get(3) == .close);
+    try std.testing.expectEqual(Point{ .x = 1, .y = 0 }, mixed.segments.get(4).move);
 }
 
 test "rectangle clipping retains exact cubic pieces and handles boundary segments" {
@@ -182,10 +182,10 @@ test "rectangle clipping retains exact cubic pieces and handles boundary segment
     const rect = g.BBox.fromPoints(.{ .x = 0, .y = 0 }, .{ .x = 2, .y = 2 });
     var clipped = try trim.clippedToRect(p, allocator, rect);
     defer clipped.deinit();
-    try std.testing.expectEqual(@as(usize, 2), clipped.segments.items.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 0), clipped.segments.items[0].move.x, 1e-12);
+    try std.testing.expectEqual(@as(usize, 2), clipped.segments.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), clipped.segments.get(0).move.x, 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 2), clipped.current.?.x, 1e-12);
-    try std.testing.expect(clipped.segments.items[1] == .cubic);
+    try std.testing.expect(clipped.segments.get(1) == .cubic);
     try std.testing.expect(clipped.bounds().?.max.y <= 2);
     var edge = Path.init(allocator);
     defer edge.deinit();
@@ -207,12 +207,12 @@ test "rectangle clipping preserves fully retained closed contours and opens cut 
     var whole = try trim.clippedToRect(triangle, allocator, .fromPoints(.{ .x = -1, .y = -1 }, .{ .x = 2, .y = 2 }));
     defer whole.deinit();
     try std.testing.expect(!whole.open);
-    try std.testing.expect(whole.segments.items[whole.segments.items.len - 1] == .close);
+    try std.testing.expect(whole.segments.get(whole.segments.len - 1) == .close);
     try std.testing.expectEqual(triangle.segmentCount(), whole.segmentCount());
     var cut = try trim.clippedToRect(triangle, allocator, .fromPoints(.{ .x = 0.5, .y = -1 }, .{ .x = 2, .y = 2 }));
     defer cut.deinit();
     try std.testing.expect(cut.open);
-    for (cut.segments.items) |segment| try std.testing.expect(segment != .close);
+    try std.testing.expect(!cut.segments.contains(.close));
     var returned = Path.init(allocator);
     defer returned.deinit();
     try returned.moveTo(.zero);

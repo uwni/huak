@@ -7,11 +7,11 @@ const regions = @import("regions.zig");
 const checkPrecision = @import("path.zig").checkPrecision;
 
 /// Consume one closed contour without allocating a subpath.
-fn take(remaining: *[]const Path.Segment) ?Path.CircleInfo {
-    for (remaining.*, 0..) |s, i| {
-        if (s != .close) continue;
-        const circle = Path.arcs.circleFromSegments(remaining.*[0 .. i + 1]) orelse return null;
-        remaining.* = remaining.*[i + 1 ..];
+fn take(remaining: *Path.View) ?Path.CircleInfo {
+    for (0..remaining.len) |i| {
+        if (remaining.tag(i) != .close) continue;
+        const circle = Path.arcs.circleFromSegments(remaining.slice(0, i + 1)) orelse return null;
+        remaining.* = remaining.slice(i + 1, remaining.len);
         return circle;
     }
     return null;
@@ -38,7 +38,7 @@ pub fn combine(allocator: std.mem.Allocator, a: Path, b: Path, operation: api.Op
     var events: std.ArrayList(Boundary) = .empty;
     defer events.deinit(allocator);
     for ([_]Path{ a, b }, 0..) |input, operand| {
-        var remaining: []const Path.Segment = input.segments.items;
+        var remaining = input.segments.view();
         while (remaining.len > 0) {
             const circle = take(&remaining) orelse return null;
             try checkPrecision(@max(@abs(circle.center.x), @abs(circle.center.y)) + circle.radius, options.tolerance);
@@ -78,7 +78,7 @@ fn shifted(radius: f64, delta: f64) !f64 {
 pub fn offset(allocator: std.mem.Allocator, base: Path, distance: f64) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
-    var remaining: []const Path.Segment = base.segments.items;
+    var remaining = base.segments.view();
     var pending: ?Path.CircleInfo = null;
     while (remaining.len > 0) {
         const outer = take(&remaining) orelse return error.InvalidPath;

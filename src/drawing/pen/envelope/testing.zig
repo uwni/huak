@@ -20,7 +20,8 @@ pub fn testWinding(path: Path, point: Point) i32 {
     var winding: i32 = 0;
     var current: Point = .zero;
     var start: Point = .zero;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |position| {
             current = position;
             start = position;

@@ -27,7 +27,7 @@ test "region booleans preserve overlap area and immutable inputs" {
         try t.expectApproxEqAbs(expected, area(result), 1e-7);
         try t.expect(!result.open);
     }
-    try t.expectEqualDeep(snapshot.segments.items, a.segments.items);
+    try t.expect(snapshot.segments.eql(a.segments.view()));
 }
 
 test "short-edge merging rebuilds vertex references before tracing" {
@@ -65,7 +65,7 @@ test "difference keeps holes and union keeps separate components" {
     try t.expectEqual(@as(usize, 2), contourCount(separate));
     var empty = try combine(t.allocator, outer, far, .intersect, .{});
     defer empty.deinit();
-    try t.expectEqual(@as(usize, 0), empty.segments.items.len);
+    try t.expectEqual(@as(usize, 0), empty.segments.len);
 }
 
 test "fill rules resolve repeated contours orientation and self crossings" {
@@ -106,18 +106,14 @@ test "region normalization retains source cubics without flattening" {
     var normalized = try offset(t.allocator, circle, 0, .{ .tolerance = 0.01 });
     defer normalized.deinit();
     try t.expectApproxEqAbs(100 * std.math.pi, area(normalized), 0.15);
-    var retained_cubic = false;
-    for (normalized.segments.items) |segment| retained_cubic = retained_cubic or segment == .cubic;
-    try t.expect(retained_cubic);
-    try t.expect(circle.segments.items[1] == .cubic);
+    try t.expect(normalized.segments.contains(.cubic));
+    try t.expect(circle.segments.tag(1) == .cubic);
     // A zero subdivision budget does not force untouched Beziers to flatten.
     // Source and output work budgets still apply independently of subdivision.
     var no_subdivision = try offset(t.allocator, circle, 0, .{ .tolerance = 0.01, .max_depth = 0 });
     defer no_subdivision.deinit();
     try t.expectApproxEqAbs(100 * std.math.pi, area(no_subdivision), 0.15);
-    retained_cubic = false;
-    for (no_subdivision.segments.items) |segment| retained_cubic = retained_cubic or segment == .cubic;
-    try t.expect(retained_cubic);
+    try t.expect(no_subdivision.segments.contains(.cubic));
     try t.expectError(error.GeometryWorkLimit, offset(t.allocator, circle, 0, .{ .max_segments = 3 }));
 }
 
@@ -183,7 +179,7 @@ test "a region inside another stays when its corner lies on the chord of the oth
     }
     var outside = try combine(t.allocator, triangle, circle, .difference, .{});
     defer outside.deinit();
-    try t.expectEqual(@as(usize, 0), outside.segments.items.len);
+    try t.expectEqual(@as(usize, 0), outside.segments.len);
 }
 
 test "normalization resolves adjacent cubics even when spatial extent vanishes before parameter width" {

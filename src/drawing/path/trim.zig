@@ -9,9 +9,16 @@ const bezierPolynomial = cubic_roots.bezierPolynomial;
 
 /// Native pieces share their source event endpoints exactly. A retained
 /// arc carries its rephased frame, even after a non-uniform placement.
-fn keep(source: Path, index: usize, result: *Path, curve: Path.Curve, lo: f64, hi: f64, move: bool) !void {
+fn keep(source: Path, index: usize, result: *Path, curve: Path.Curve, lo: f64, hi: f64, need_move: *bool, comptime fragments: bool) !void {
     const piece = curve.subsegment(lo, hi);
-    if (move) try result.moveTo(piece.start());
+    // Drop stationary fragments before writing either column or assigning
+    // knot indices. A subsequent compaction would shift solved directions.
+    if (fragments) switch (piece) {
+        .line => |line| if (line[0].eql(line[1])) return,
+        .cubic => |c| if (c.startTangent().eql(.zero)) return,
+        .arc => |a| if (a.sweep == 0 or (a.u.eql(.zero) and a.v.eql(.zero))) return,
+    };
+    if (need_move.*) try result.moveTo(piece.start());
     switch (piece) {
         .arc => |arc| try result.arcTo(arc),
         .cubic => |cut| {
@@ -20,6 +27,7 @@ fn keep(source: Path, index: usize, result: *Path, curve: Path.Curve, lo: f64, h
         },
         .line => |line| try result.lineTo(line[1]),
     }
+    need_move.* = false;
 }
 
 /// Cut by drawable-segment parameter, preserving exact cubic geometry and
@@ -52,7 +60,8 @@ pub fn trimmed(self: Path, allocator: std.mem.Allocator, begin: f64, end: f64) a
     var start: Point = .zero;
     var need_move = true;
     var subpath_time: f64 = 0;
-    for (self.segments.items, 0..) |segment, index| {
+    for (0..self.segments.len) |index| {
+        const segment = self.segments.get(index);
         if (segment == .move) {
             current = segment.move;
             start = current;
@@ -71,8 +80,7 @@ pub fn trimmed(self: Path, allocator: std.mem.Allocator, begin: f64, end: f64) a
         if (hi > lo) {
             if (segment == .close and begin <= subpath_time and hi == 1) {
                 try result.close();
-            } else try keep(self, index, &result, curve, lo, hi, need_move);
-            need_move = false;
+            } else try keep(self, index, &result, curve, lo, hi, &need_move, false);
         }
         current = curve.end();
         time += 1;
@@ -85,6 +93,15 @@ pub fn trimmed(self: Path, allocator: std.mem.Allocator, begin: f64, end: f64) a
 /// This operation clips drawn paths. Filled pictures use a scene clip group
 /// so the renderer can preserve the fill rule and boundary edges.
 pub fn clippedToRect(self: Path, allocator: std.mem.Allocator, rect: g.BBox) !Path {
+    return clip(self, allocator, rect, true);
+}
+
+/// Return nonstationary open runs, including any visible part of a closing edge.
+pub fn clippedFragments(self: Path, allocator: std.mem.Allocator, rect: g.BBox) !Path {
+    return clip(self, allocator, rect, false);
+}
+
+fn clip(self: Path, allocator: std.mem.Allocator, rect: g.BBox, comptime close_contours: bool) !Path {
     if (!rect.min.isFinite() or !rect.max.isFinite() or rect.min.x > rect.max.x or rect.min.y > rect.max.y) return error.InvalidParameter;
     var result = Path.init(allocator);
     errdefer result.deinit();
@@ -92,7 +109,8 @@ pub fn clippedToRect(self: Path, allocator: std.mem.Allocator, rect: g.BBox) !Pa
     var start: Point = .zero;
     var need_move = true;
     var contour_kept = true;
-    for (self.segments.items, 0..) |segment, index| {
+    for (0..self.segments.len) |index| {
+        const segment = self.segments.get(index);
         if (segment == .move) {
             current = segment.move;
             start = current;
@@ -143,13 +161,12 @@ pub fn clippedToRect(self: Path, allocator: std.mem.Allocator, rect: g.BBox) !Pa
                 contour_kept = false;
                 continue;
             }
-            try keep(self, index, &result, curve, lo, hi, need_move);
-            need_move = false;
+            try keep(self, index, &result, curve, lo, hi, &need_move, !close_contours);
         }
         // A fully retained contour must keep its closed stroke join. Only
         // the final retained line is replaced; partially cut contours stay
         // open and retain their clipping endpoints and cap semantics.
-        if (segment == .close and contour_kept and result.open and result.segments.items.len != 0 and result.segments.items[result.segments.items.len - 1] == .line) {
+        if (close_contours and segment == .close and contour_kept and result.open and result.segments.len != 0 and result.segments.tag(result.segments.len - 1) == .line) {
             _ = result.segments.pop();
             try result.close();
         }

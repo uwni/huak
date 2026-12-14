@@ -13,10 +13,7 @@ const mapSegment = place.mapSegment;
 /// holes with their enclosing contours or resolve intersections. The caller
 /// owns each returned path and the slice, all allocated with allocator.
 pub fn subpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
-    var count: usize = 0;
-    for (self.segments.items) |segment| {
-        if (segment == .move) count += 1;
-    }
+    const count = self.segments.count(.move);
     const result = try allocator.alloc(Path, count);
     var initialized: usize = 0;
     errdefer {
@@ -24,15 +21,15 @@ pub fn subpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
         allocator.free(result);
     }
     var begin: usize = 0;
-    while (begin < self.segments.items.len) {
-        if (self.segments.items[begin] != .move) return error.InvalidPath;
+    while (begin < self.segments.len) {
+        if (self.segments.tag(begin) != .move) return error.InvalidPath;
         var end = begin + 1;
-        while (end < self.segments.items.len and self.segments.items[end] != .move) : (end += 1) {}
+        while (end < self.segments.len and self.segments.tag(end) != .move) : (end += 1) {}
         const part = &result[initialized];
         part.* = Path.init(allocator);
         initialized += 1;
-        try part.segments.ensureTotalCapacityPrecise(allocator, end - begin);
-        for (self.segments.items[begin..end], begin..) |segment, index| switch (segment) {
+        try part.segments.reserveFor(allocator, self.segments.slice(begin, end));
+        for (begin..end) |index| switch (self.segments.get(index)) {
             .move => |point| try part.moveTo(point),
             .line => |point| try part.lineTo(point),
             .arc => |a| try part.arcTo(a),
@@ -51,18 +48,18 @@ pub fn subpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
 /// Append another path with a transform applied to every point. This
 /// avoids materializing a transformed temporary and then appending it.
 pub fn appendTransformed(self: *Path, other: Path, t: g.Transform) !void {
-    if (self.segments.items.ptr == other.segments.items.ptr and other.segments.items.len != 0) return error.InvalidPath;
+    if (self.segments.overlaps(other.segments.view())) return error.InvalidPath;
     if (!t.isFinite()) return error.NonFinite;
-    const offset = self.segments.items.len;
-    for (other.knotRecords()) |k| _ = try k.mapped(other.segments.items, t);
+    const offset = self.segments.len;
+    for (other.knotRecords()) |k| _ = try k.mapped(other.segments.view(), t);
     try self.prepareKnotAppend(other, offset);
     // Validate every result before changing this path.
-    for (other.segments.items) |*segment| {
-        if (!segmentFinite(segment, t)) return error.NonFinite;
-    }
-    try self.segments.ensureUnusedCapacity(self.allocator, other.segments.items.len);
-    for (other.segments.items) |*segment| {
-        var mapped = segment.*;
+    var it = other.segments.iterator();
+    while (it.next()) |segment| if (!segmentFinite(&segment, t)) return error.NonFinite;
+    try self.segments.ensureUnusedCapacity(self.allocator, other.segments.len, other.segments.scalarCount());
+    it = other.segments.iterator();
+    while (it.next()) |segment| {
+        var mapped = segment;
         mapSegment(&mapped, &t);
         self.segments.appendAssumeCapacity(mapped);
     }
@@ -77,20 +74,18 @@ pub fn appendTransformed(self: *Path, other: Path, t: g.Transform) !void {
 /// Connect a single open subpath whose first point matches this endpoint.
 /// A mismatch is diagnosed instead of silently inserting a connector.
 pub fn join(self: *Path, other: Path) !void {
-    if (!self.open or !other.open or other.segments.items.len == 0) return error.InvalidPath;
-    if (self.segments.items.ptr == other.segments.items.ptr) return error.InvalidPath;
-    const first = switch (other.segments.items[0]) {
+    if (!self.open or !other.open or other.segments.len == 0) return error.InvalidPath;
+    if (self.segments.overlaps(other.segments.view())) return error.InvalidPath;
+    const first = switch (other.segments.get(0)) {
         .move => |p| p,
         else => return error.InvalidPath,
     };
     if (!g.tolerance.points(self.current.?, first)) return error.DisconnectedPath;
-    for (other.segments.items[1..]) |segment| switch (segment) {
-        .move => return error.InvalidPath,
-        else => {},
-    };
-    const offset = self.segments.items.len - 1;
+    const rest = other.segments.slice(1, other.segments.len);
+    if (rest.contains(.move)) return error.InvalidPath;
+    const offset = self.segments.len - 1;
     try self.prepareKnotAppend(other, offset);
-    try self.segments.appendSlice(self.allocator, other.segments.items[1..]);
+    try self.segments.appendView(self.allocator, rest);
     self.appendKnots(other, offset, null);
     if (first.eql(self.current.?)) {
         self.current = other.current;
@@ -99,16 +94,18 @@ pub fn join(self: *Path, other: Path) !void {
     // Welding the MOVE also welds every stationary copy of that knot.
     // Test identity in the source, never proximity to the destination.
     const knot = self.current.?;
-    for (self.segments.items[offset + 1 ..]) |*segment| switch (segment.*) {
-        .line => |*p| {
+    for (offset + 1..self.segments.len) |i| switch (self.segments.get(i)) {
+        .line => |p| {
             if (!p.eql(first)) break;
-            p.* = knot;
+            self.segments.set(i, .{ .line = knot });
         },
-        .cubic => |*c| {
+        .cubic => |c| {
             if (!c.c1.eql(first) or !c.c2.eql(first) or !c.end.eql(first)) break;
-            c.* = .{ .c1 = knot, .c2 = knot, .end = knot };
+            self.segments.set(i, .{ .cubic = .{ .c1 = knot, .c2 = knot, .end = knot } });
         },
-        .arc => |*a| {
+        .arc => |source| {
+            var a = source;
+            defer self.segments.set(i, .{ .arc = a });
             a.start = knot;
             if (a.sweep != 0 and (!a.u.eql(.zero) or !a.v.eql(.zero))) break;
             a.end = knot;
@@ -129,7 +126,8 @@ pub fn contourRanges(self: Path, allocator: std.mem.Allocator) ![]ContourRange {
     var time: f64 = 0;
     var current: ?Point = null;
     var start: ?Point = null;
-    for (self.segments.items) |segment| {
+    var it = self.segments.iterator();
+    while (it.next()) |segment| {
         switch (segment) {
             .move => |point| {
                 if (!point.isFinite()) return error.NonFinite;
@@ -169,10 +167,10 @@ pub fn contourRanges(self: Path, allocator: std.mem.Allocator) ![]ContourRange {
 /// A spatial linear gradient equals an arc-length gradient on a single
 /// straight contour traversed in one direction. Retracing it breaks equality.
 pub fn linearAxis(self: Path) ?[2]Point {
-    const segments = self.segments.items;
-    if (segments.len < 2 or segments[0] != .move) return null;
-    const first = segments[0].move;
-    const last = switch (segments[segments.len - 1]) {
+    const segments = self.segments.view();
+    if (segments.len < 2 or segments.tag(0) != .move) return null;
+    const first = segments.get(0).move;
+    const last = switch (segments.get(segments.len - 1)) {
         .line => |p| p,
         .cubic => |c| c.end,
         else => return null,
@@ -183,7 +181,8 @@ pub fn linearAxis(self: Path) ?[2]Point {
     const horizontal = @abs(dx) >= @abs(dy);
     const sign: f128 = if ((if (horizontal) dx else dy) > 0) 1 else -1;
     var previous: f128 = if (horizontal) first.x else first.y;
-    for (segments[1..]) |segment| {
+    for (1..segments.len) |i| {
+        const segment = segments.get(i);
         const control: [3]Point = switch (segment) {
             .line => |p| @splat(p),
             .cubic => |c| .{ c.c1, c.c2, c.end },

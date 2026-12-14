@@ -94,7 +94,7 @@ pub fn pixelDimensions(box: g.BBox, placement: g.Transform, dpi: f64) Error!?[2]
 pub fn rasterize(
     allocator: std.mem.Allocator,
     mesh: Mesh,
-    clip_segments: []const Path.Segment,
+    clip_segments: Path.View,
     clip_box: g.BBox,
     options: Options,
 ) Error!?Image {

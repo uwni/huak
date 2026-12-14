@@ -48,7 +48,7 @@ test "transformed arcs keep the affine frame and exact extrema" {
     const bounds = ellipse.bounds().?;
     try near(.{ .x = 18 - 25, .y = -42 - 5 * @sqrt(10.0) }, bounds.min);
     try near(.{ .x = 18 + 25, .y = -42 + 5 * @sqrt(10.0) }, bounds.max);
-    try t.expectEqual(bounds, (try Path.paintedBounds(circle.segments.items, m)).?);
+    try t.expectEqual(bounds, (try Path.paintedBounds(circle.segments.view(), m)).?);
     for (0..200) |i| {
         const u = @as(f64, @floatFromInt(i)) / 50;
         try near(m.apply(try circle.pointAt(u)), try ellipse.pointAt(u));
@@ -89,7 +89,7 @@ test "trim, reverse, rectangular clip and contour edits keep angular parameters"
         for (split) |*each| each.deinit();
         t.allocator.free(split);
     }
-    try t.expectEqualSlices(Path.Segment, upper.segments.items, split[1].segments.items);
+    try t.expect(upper.segments.eql(split[1].segments.view()));
 }
 
 test "polynomial lowering adapts to tolerance and keeps the exact source" {
@@ -99,7 +99,7 @@ test "polynomial lowering adapts to tolerance and keeps the exact source" {
     defer coarse.deinit();
     var kappa = try Path.cubicCircle(t.allocator, .zero, 100);
     defer kappa.deinit();
-    try t.expectEqualSlices(Path.Segment, kappa.segments.items, coarse.segments.items);
+    try t.expect(kappa.segments.eql(coarse.segments.view()));
     try t.expect(kappa.circleInfo() == null);
     var previous: usize = 4;
     for ([_]f64{ 1e-3, 1e-5, 1e-7 }) |budget| {
@@ -123,7 +123,7 @@ test "angular inversion is independent of squared coordinate range" {
     for ([_]f64{ 1e-200, 1e200 }) |r| {
         var disk = try Path.circle(t.allocator, .zero, r);
         defer disk.deinit();
-        const a = disk.segments.items[1].arc;
+        const a = disk.segments.get(1).arc;
         try t.expectApproxEqAbs(@as(f64, 0.371), a.timeOf(a.at(0.371)).?, 2e-15);
     }
 }
@@ -131,7 +131,7 @@ test "angular inversion is independent of squared coordinate range" {
 test "phase and slicing preserve the constructor radius and its tangent" {
     var path = try Path.arcs.arc(t.allocator, .zero, 5, 0.1, Arc.quarter);
     defer path.deinit();
-    const a = path.segments.items[1].arc;
+    const a = path.segments.get(1).arc;
     try t.expectEqual(@as(f64, 5), a.radius().?);
     try t.expectEqual(@as(f64, 5), a.bounds().max.y);
     var times: [2]f64 = undefined;
@@ -147,14 +147,17 @@ test "phase and slicing preserve the constructor radius and its tangent" {
 test "raw arc commands require a matching start and a valid interval" {
     var disk = try Path.circle(t.allocator, .zero, 20);
     defer disk.deinit();
-    var commands = disk.segments.items[0..2].*;
-    commands[1].arc.start.x += 1;
-    try t.expectError(error.InvalidPath, Path.validateSegments(&commands, false));
-    commands[1].arc.start = commands[0].move;
-    commands[1].arc.sweep = std.math.pi;
-    try t.expectError(error.InvalidPath, Path.validateSegments(&commands, false));
-    commands[1].arc.sweep = 0;
-    try t.expectError(error.InvalidPath, Path.validateSegments(&commands, false));
+    var command = disk.segments.get(1);
+    command.arc.start.x += 1;
+    disk.segments.set(1, command);
+    try t.expectError(error.InvalidPath, Path.validateSegments(disk.segments.slice(0, 2), false));
+    command.arc.start = disk.segments.get(0).move;
+    command.arc.sweep = std.math.pi;
+    disk.segments.set(1, command);
+    try t.expectError(error.InvalidPath, Path.validateSegments(disk.segments.slice(0, 2), false));
+    command.arc.sweep = 0;
+    disk.segments.set(1, command);
+    try t.expectError(error.InvalidPath, Path.validateSegments(disk.segments.slice(0, 2), false));
 }
 
 test "positive and negative turns split equally even one ulp past a quadrant" {
@@ -169,8 +172,9 @@ test "positive and negative turns split equally even one ulp past a quadrant" {
             var path = try Path.arcs.arc(t.allocator, .zero, 5, 0, sweep);
             defer path.deinit();
             try t.expectEqual(n, path.segmentCount());
-            var p = path.segments.items[0].move;
-            for (path.segments.items[1..]) |segment| {
+            var p = path.segments.get(0).move;
+            for (1..path.segments.len) |index| {
+                const segment = path.segments.get(index);
                 const a = segment.arc;
                 try t.expectEqual(p, a.start);
                 try t.expectEqual(@as(f64, 5), a.radius().?);
@@ -209,17 +213,19 @@ test "fillet and angle constructors use the same spans and retain both tangent p
             defer arc.deinit();
             const n = arc.segmentCount();
             try t.expectEqual(@as(usize, if (delta > 0) 2 else 1), n);
-            const spans = rounded.segments.items[2..][0..n];
-            try t.expectEqual(start, spans[0].arc.start);
-            try t.expectEqual(finish, spans[n - 1].arc.end);
-            for (spans, arc.segments.items[1..]) |actual, reference| {
+            const spans = rounded.segments.slice(2, 2 + n);
+            try t.expectEqual(start, spans.get(0).arc.start);
+            try t.expectEqual(finish, spans.get(n - 1).arc.end);
+            for (0..n) |i| {
+                const actual = spans.get(i);
+                const reference = arc.segments.get(i + 1);
                 try t.expectEqual(reference.arc.u, actual.arc.u);
                 try t.expectEqual(reference.arc.v, actual.arc.v);
                 try t.expectEqual(reference.arc.sweep, actual.arc.sweep);
                 try t.expectEqual(reference.arc.start, actual.arc.start);
                 try near(reference.arc.end, actual.arc.end);
             }
-            try Path.validateSegments(rounded.segments.items, true);
+            try Path.validateSegments(rounded.segments.view(), true);
         }
     }
 }
@@ -243,7 +249,7 @@ test "fillets distinguish a tiny signed bend from exact unequal oblique rays" {
         defer rounded.deinit();
         try t.expectEqual(angle != 0, rounded.hasArcs());
         if (angle != 0) {
-            const a = rounded.segments.items[2].arc;
+            const a = rounded.segments.get(2).arc;
             try t.expectApproxEqRel(angle, a.sweep, 1e-15);
             try t.expect(!a.start.eql(a.end));
         }

@@ -9,6 +9,20 @@ pub const Curve = union(enum) {
     cubic: g.Cubic,
     arc: Path.Arc,
 
+    /// Random access to one drawable command, including implicit closing
+    /// lines. Only the command and contour origin indices need to persist.
+    pub const Ref = struct {
+        index: u32,
+        origin: u32,
+
+        pub fn resolve(self: Ref, segments: Path.View) Curve {
+            const i = self.index;
+            if (segments.tag(i) == .close)
+                return .{ .line = .{ segments.endPoint(i - 1).?, segments.payload(self.origin, .move) } };
+            return explicitAt(segments, i).?;
+        }
+    };
+
     pub fn fromSegment(segment: Path.Segment, current: Point, origin: Point) Curve {
         return switch (segment) {
             .line => |p| .{ .line = .{ current, p } },
@@ -21,16 +35,11 @@ pub const Curve = union(enum) {
 
     /// Random access by command index. Unlike a time lookup, this only
     /// accepts explicit edges and needs no scan for the contour origin.
-    pub fn explicitAt(segments: []const Path.Segment, index: usize) ?Curve {
+    pub fn explicitAt(segments: Path.View, index: usize) ?Curve {
         if (index == 0 or index >= segments.len) return null;
-        const segment = segments[index];
+        const segment = segments.get(index);
         if (segment == .move or segment == .close) return null;
-        const p = switch (segments[index - 1]) {
-            .move, .line => |q| q,
-            .arc => |a| a.end,
-            .cubic => |c| c.end,
-            .close => return null,
-        };
+        const p = segments.endPoint(index - 1) orelse return null;
         return fromSegment(segment, p, .zero);
     }
 

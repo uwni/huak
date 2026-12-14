@@ -21,17 +21,29 @@ fn point(p: c.HuakXY) Path.Point {
     return .{ .x = p.x, .y = p.y };
 }
 
+fn projectedTag(command: *const c.HuakPathCommand) Path.Tag {
+    return switch (command.op) {
+        c.HUAK_MOVE => .move,
+        c.HUAK_LINE => .line,
+        c.HUAK_BEZIER => .cubic,
+        c.HUAK_CLOSE => .close,
+        else => unreachable,
+    };
+}
+
 fn projectedPath(rt: *Runtime, commands: []const c.HuakPathCommand) !Value {
     const projected = projected: {
         var path = Path.init(rt.gpa);
         errdefer path.deinit();
-        try path.segments.ensureTotalCapacityPrecise(path.allocator, commands.len);
-        for (commands) |command| switch (command.op) {
-            c.HUAK_MOVE => try path.moveTo(point(command.p[0])),
-            c.HUAK_LINE => try path.lineTo(point(command.p[0])),
-            c.HUAK_BEZIER => try path.cubicTo(point(command.p[0]), point(command.p[1]), point(command.p[2])),
-            c.HUAK_CLOSE => try path.close(),
-            else => unreachable,
+        var scalars: usize = 0;
+        for (commands) |*command| scalars += projectedTag(command).scalarCount();
+        try path.segments.reserve(path.allocator, commands.len, scalars);
+        for (commands) |*command| switch (projectedTag(command)) {
+            .move => try path.moveTo(point(command.p[0])),
+            .line => try path.lineTo(point(command.p[0])),
+            .cubic => try path.cubicTo(point(command.p[0]), point(command.p[1]), point(command.p[2])),
+            .close => try path.close(),
+            .arc => unreachable,
         };
         break :projected path;
     };

@@ -32,13 +32,13 @@ test "offset expands contracts and removes regions with their holes" {
     try t.expectEqual(@as(usize, 2), contourCount(expanded));
     var vanished = try offset(t.allocator, ring, -1, .{ .join = .miter });
     defer vanished.deinit();
-    try t.expectEqual(@as(usize, 0), vanished.segments.items.len);
+    try t.expectEqual(@as(usize, 0), vanished.segments.len);
     var duplicate = try ring.clone(t.allocator);
     defer duplicate.deinit();
     try ring.append(duplicate);
     var normalized = try offset(t.allocator, ring, 0, .{ .fill_rule = .evenodd });
     defer normalized.deinit();
-    try t.expectEqual(@as(usize, 0), normalized.segments.items.len);
+    try t.expectEqual(@as(usize, 0), normalized.segments.len);
 }
 
 test "ordinary stroke outlines honor caps and closed seams in mixed input" {
@@ -64,7 +64,7 @@ test "ordinary stroke outlines honor caps and closed seams in mixed input" {
     try t.expectApproxEqAbs(@as(f64, 104), area(mixed), 1e-7);
     var zero = try stroke(t.allocator, line, 0, .{});
     defer zero.deinit();
-    try t.expectEqual(@as(usize, 0), zero.segments.items.len);
+    try t.expectEqual(@as(usize, 0), zero.segments.len);
 }
 
 test "a two-point closed path does not change the seam of later closed paths" {
@@ -107,5 +107,5 @@ test "point strokes use the cap rather than unrelated join choices" {
     try point.close();
     var closed = try stroke(t.allocator, point, 4, .{ .cap = .round, .join = .round });
     defer closed.deinit();
-    try t.expectEqual(@as(usize, 0), closed.segments.items.len);
+    try t.expectEqual(@as(usize, 0), closed.segments.len);
 }

@@ -25,9 +25,9 @@ test "rectangle fillet keeps its outer bounds and allocates the result once" {
 
     var result = try rounded(source, &.{2});
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 4), countArcs(result));
-    try testing.expectEqual(@as(usize, 3), countLines(result));
-    try testing.expectEqual(result.segments.items.len, result.segments.capacity);
+    try testing.expectEqual(@as(usize, 4), result.segments.count(.arc));
+    try testing.expectEqual(@as(usize, 3), result.segments.count(.line));
+    try testing.expectEqual(result.segments.len, result.segments.capacity());
     const bounds = result.bounds().?;
     try testing.expectApproxEqAbs(@as(f64, 0), bounds.min.x, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 0), bounds.min.y, 1e-9);
@@ -43,10 +43,10 @@ test "a pill closes exactly so a line through its tangent points meets only them
     defer pill.deinit();
     // Both short edges vanish: no LINE remains on them and the last arc
     // returns exactly to the start, so CLOSE adds no rounding-length edge.
-    try testing.expectEqual(@as(usize, 2), countLines(pill));
-    const items = pill.segments.items;
-    try testing.expect(items[items.len - 2].arc.end.eql(items[0].move));
-    try testing.expectEqual(items.len, pill.segments.capacity);
+    try testing.expectEqual(@as(usize, 2), pill.segments.count(.line));
+    const items = pill.segments.view();
+    try testing.expect(items.get(items.len - 2).arc.end.eql(items.get(0).move));
+    try testing.expectEqual(items.len, pill.segments.capacity());
 
     // A rounding-length CLOSE edge on this line used to be reported as a
     // coincident curve. Segment junctions may report a point once per side.
@@ -79,12 +79,12 @@ test "a sharp corner and a fully consumed edge share one exact point" {
 
     var result = try rounded(source, &.{ points[0].distance(points[1]), 0, 0, 0 });
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 1), countArcs(result));
-    try testing.expectEqual(@as(usize, 2), countLines(result));
-    const items = result.segments.items;
-    try testing.expect(items[0].move.eql(points[3]));
-    try testing.expect(items[items.len - 2].line.eql(points[3]));
-    try testing.expectEqual(items.len, result.segments.capacity);
+    try testing.expectEqual(@as(usize, 1), result.segments.count(.arc));
+    try testing.expectEqual(@as(usize, 2), result.segments.count(.line));
+    const items = result.segments.view();
+    try testing.expect(items.get(0).move.eql(points[3]));
+    try testing.expect(items.get(items.len - 2).line.eql(points[3]));
+    try testing.expectEqual(items.len, result.segments.capacity());
 }
 
 test "triangle accepts one radius per corner and zero leaves a sharp vertex" {
@@ -95,10 +95,10 @@ test "triangle accepts one radius per corner and zero leaves a sharp vertex" {
     defer result.deinit();
     // The two rounded triangle corners sweep more than a quarter turn each,
     // so every arc is split into two analytic segments.
-    try testing.expectEqual(@as(usize, 4), countArcs(result));
-    try testing.expectEqual(@as(usize, 2), countLines(result));
+    try testing.expectEqual(@as(usize, 4), result.segments.count(.arc));
+    try testing.expectEqual(@as(usize, 2), result.segments.count(.line));
     try testing.expect(hasLineEnd(result, .{ .x = 20, .y = 0 }));
-    try testing.expectEqual(result.segments.items.len, result.segments.capacity);
+    try testing.expectEqual(result.segments.len, result.segments.capacity());
 }
 
 test "quarter-circle fillet is exact and produces a bounded kappa cubic for export" {
@@ -107,7 +107,7 @@ test "quarter-circle fillet is exact and produces a bounded kappa cubic for expo
 
     var result = try rounded(source, &.{2});
     defer result.deinit();
-    const first = result.segments.items[1];
+    const first = result.segments.get(1);
     try testing.expect(first == .arc);
     const cubic = first.arc.cubic();
     const center = g.Point{ .x = 2, .y = 2 };
@@ -129,7 +129,7 @@ test "clockwise polygon fillets the same corners from the interior side" {
 
     var result = try rounded(source, &.{2});
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 4), countArcs(result));
+    try testing.expectEqual(@as(usize, 4), result.segments.count(.arc));
     const bounds = result.bounds().?;
     try testing.expectApproxEqAbs(@as(f64, 0), bounds.min.x, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 0), bounds.min.y, 1e-9);
@@ -144,8 +144,8 @@ test "explicit closing line is not counted as a duplicate vertex" {
     var result = try rounded(source, &.{1});
     defer result.deinit();
     // Two 135-degree corners take two spans each and the 90-degree apex one.
-    try testing.expectEqual(@as(usize, 5), countArcs(result));
-    try testing.expectEqual(@as(usize, 2), countLines(result));
+    try testing.expectEqual(@as(usize, 5), result.segments.count(.arc));
+    try testing.expectEqual(@as(usize, 2), result.segments.count(.line));
 }
 
 // Counterclockwise pentagon whose vertex (10,4) is reflex.
@@ -161,7 +161,7 @@ test "zero radius keeps a reflex vertex sharp while convex corners round" {
 
     var result = try rounded(source, &.{ 1, 1, 1, 0, 1 });
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 6), countArcs(result));
+    try testing.expectEqual(@as(usize, 6), result.segments.count(.arc));
     try testing.expect(hasLineEnd(result, notch[3]));
     // Rounding only convex corners removes material.
     try testing.expect(result.signedArea() < source.signedArea());
@@ -173,7 +173,7 @@ test "reflex corner with a radius fills the notch" {
 
     var selected = try rounded(source, &.{ 0, 0, 0, 1, 0 });
     defer selected.deinit();
-    try testing.expectEqual(@as(usize, 1), countArcs(selected));
+    try testing.expectEqual(@as(usize, 1), selected.segments.count(.arc));
     try testing.expect(selected.signedArea() > source.signedArea());
     try expectArcsOnCircle(selected, notch_center, 1);
 
@@ -224,8 +224,8 @@ test "large coordinates round as they do near the origin" {
     defer near_result.deinit();
     var far_result = try rounded(far, &.{1});
     defer far_result.deinit();
-    try testing.expectEqual(countArcs(near_result), countArcs(far_result));
-    try testing.expectEqual(countLines(near_result), countLines(far_result));
+    try testing.expectEqual(near_result.segments.count(.arc), far_result.segments.count(.arc));
+    try testing.expectEqual(near_result.segments.count(.line), far_result.segments.count(.line));
 
     // Fully consumed edges stay consumed far from the origin: tangent points
     // that differ only by rounding of the coordinates add no extra LINE.
@@ -236,9 +236,9 @@ test "large coordinates round as they do near the origin" {
     defer far_source.deinit();
     var far_pill = try rounded(far_source, &.{10.85});
     defer far_pill.deinit();
-    try testing.expectEqual(@as(usize, 2), countLines(far_pill));
-    const items = far_pill.segments.items;
-    try testing.expect(items[items.len - 2].arc.end.eql(items[0].move));
+    try testing.expectEqual(@as(usize, 2), far_pill.segments.count(.line));
+    const items = far_pill.segments.view();
+    try testing.expect(items.get(items.len - 2).arc.end.eql(items.get(0).move));
 }
 
 test "fillet rejects open, curved, multi-contour, oversized, spiked, and mismatched inputs" {
@@ -299,7 +299,8 @@ test "fillet releases working data and partial results on every allocation failu
 fn expectArcsOnCircle(path: Path, center: g.Point, radius: f64) !void {
     var current: g.Point = .zero;
     var arcs: usize = 0;
-    for (path.segments.items) |segment| switch (segment) {
+    var it = path.segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move, .line => |point| current = point,
         .cubic => return error.UnexpectedCubic,
         .arc => |curve| {
@@ -315,24 +316,9 @@ fn expectArcsOnCircle(path: Path, center: g.Point, radius: f64) !void {
 }
 
 fn hasLineEnd(path: Path, point: g.Point) bool {
-    for (path.segments.items) |segment| {
+    var it = path.segments.iterator();
+    while (it.next()) |segment| {
         if (segment == .line and segment.line.eql(point)) return true;
     }
     return false;
-}
-
-fn countArcs(path: Path) usize {
-    var result: usize = 0;
-    for (path.segments.items) |segment| if (segment == .arc) {
-        result += 1;
-    };
-    return result;
-}
-
-fn countLines(path: Path) usize {
-    var result: usize = 0;
-    for (path.segments.items) |segment| if (segment == .line) {
-        result += 1;
-    };
-    return result;
 }

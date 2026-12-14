@@ -79,7 +79,8 @@ const Builder = struct {
         var active = false;
         var count_segments: usize = 0;
         var count_vertices: usize = 0;
-        for (path.segments.items) |segment| switch (segment) {
+        var path_iter = path.segments.iterator();
+        while (path_iter.next()) |segment| switch (segment) {
             .move => |point| {
                 if (!point.isFinite()) return error.NonFinite;
                 active = true;
@@ -182,7 +183,7 @@ const Builder = struct {
         try self.consume(styled.path);
         const transform = styled.transform.then(state.transform);
         if (!transform.isFinite()) return error.NonFinite;
-        if (state.clip) |clip| if (clip.segments.items.len == 0) return;
+        if (state.clip) |clip| if (clip.segments.len == 0) return;
         var fill: ?Path = null;
         defer if (fill) |*value| value.deinit();
         if (styled.style.hasInk(.fill)) {
@@ -207,7 +208,7 @@ const Builder = struct {
             result.deinit();
             result = clipped;
         }
-        if (result.segments.items.len == 0) {
+        if (result.segments.len == 0) {
             result.deinit();
             return;
         }
@@ -256,7 +257,7 @@ const Builder = struct {
                     return;
                 },
                 .label => {
-                    if (state.clip) |clip| if (clip.segments.items.len == 0) continue;
+                    if (state.clip) |clip| if (clip.segments.len == 0) continue;
                     return error.LabelResolverRequired;
                 },
             }
@@ -271,7 +272,8 @@ const Builder = struct {
 fn closeFill(allocator: Allocator, path: Path) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (result.open) try result.close();
             try result.moveTo(point);

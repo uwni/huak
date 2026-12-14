@@ -48,7 +48,7 @@ pub fn morphLayout(allocator: std.mem.Allocator, property: animation.Property) !
     var layout: []usize = &.{};
     errdefer allocator.free(layout);
     for (keys) |key| {
-        for (key.value) |segment| if (segment == .arc) {
+        if (key.value.contains(.arc)) {
             layout = try allocator.alloc(usize, keys[0].value.len);
             var size: usize = 0;
             for (layout, 0..) |*count, i| {
@@ -57,15 +57,17 @@ pub fn morphLayout(allocator: std.mem.Allocator, property: animation.Property) !
                 size += count.*;
             }
             return layout;
-        };
+        }
     }
     return layout;
 }
 
-pub fn pathData(out: *std.Io.Writer, segments: []const Path.Segment, layout: []const usize) !void {
-    for (segments, 0..) |segment, index| switch (segment) {
-        .move => |point| try out.print("M {d} {d} ", .{ number(point.x), number(point.y) }),
-        .line => |point| try out.print("L {d} {d} ", .{ number(point.x), number(point.y) }),
+pub fn pathData(out: *std.Io.Writer, segments: Path.View, layout: []const usize) !void {
+    for (0..segments.len) |index| switch (segments.tag(index)) {
+        inline .move, .line => |tag| {
+            const point = segments.payload(index, tag);
+            try out.print("{s} {d} {d} ", .{ if (tag == .move) "M" else "L", number(point.x), number(point.y) });
+        },
         .cubic, .arc => {
             const span = Path.Curve.explicitAt(segments, index) orelse return error.InvalidPath;
             // A stationary shape or motion route has no command matching
@@ -88,12 +90,6 @@ pub fn pathData(out: *std.Io.Writer, segments: []const Path.Segment, layout: []c
     };
 }
 
-pub fn sameSegments(a: []const Path.Segment, b: []const Path.Segment) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| if (!std.meta.eql(left, right)) return false;
-    return true;
-}
-
 /// Which written attributes of a `(target, property)` channel vary across all
 /// of its tracks. Non-color properties use only `primary`; `fill` and `stroke`
 /// track 8-bit RGB in `primary` and opacity in `alpha`.
@@ -107,7 +103,7 @@ pub const ChannelChanges = struct {
 };
 
 fn valuesEqual(comptime T: type, a: T, b: T) bool {
-    return if (T == []const Path.Segment) sameSegments(a, b) else std.meta.eql(a, b);
+    return if (T == Path.View) a.eql(b) else std.meta.eql(a, b);
 }
 
 fn trackKeysVary(comptime T: type, track: *const animation.Track, keys: []const animation.Key(T), base: T) bool {
@@ -161,7 +157,7 @@ pub fn channelChanges(tracks: []const *const animation.Track) ChannelChanges {
             const base = first_motion.keys[0].value;
             for (tracks) |track| {
                 const motion = track.property.motion;
-                if (motion.rotate != first_motion.rotate or !sameSegments(motion.path, first_motion.path)) return .{ .primary = true };
+                if (motion.rotate != first_motion.rotate or !motion.path.eql(first_motion.path)) return .{ .primary = true };
                 if (trackKeysVary(f64, track, motion.keys, base)) return .{ .primary = true };
             }
             return .{};
@@ -184,9 +180,10 @@ fn hashFloat(hasher: *std.hash.XxHash64, value: f64) void {
     hasher.update(std.mem.asBytes(&canonical));
 }
 
-fn hashSegments(hasher: *std.hash.XxHash64, segments: []const Path.Segment) void {
+fn hashSegments(hasher: *std.hash.XxHash64, segments: Path.View) void {
     hasher.update(std.mem.asBytes(&segments.len));
-    for (segments) |segment| {
+    var iter = segments.iterator();
+    while (iter.next()) |segment| {
         const tag: u8 = @backingInt(std.meta.activeTag(segment));
         hasher.update(&[_]u8{tag});
         switch (segment) {
@@ -231,7 +228,7 @@ fn hashKeys(hasher: *std.hash.XxHash64, keys: anytype) void {
                 hashFloat(hasher, key.value.b);
                 hashFloat(hasher, key.value.a);
             },
-            []const Path.Segment => hashSegments(hasher, key.value),
+            Path.View => hashSegments(hasher, key.value),
             else => @compileError("unsupported key value type"),
         }
     }
@@ -319,16 +316,16 @@ test "CSS and SMIL use one matched cubic layout for all keys and circular routes
     try poly.moveTo(.zero);
     try poly.cubicTo(.{ .x = 2, .y = 0 }, .{ .x = 1, .y = 3 }, .{ .x = 4, .y = 5 });
     const keys = [_]animation.PathKey{
-        .{ .time = 0, .value = small.segments.items },
-        .{ .time = 0.5, .value = poly.segments.items },
-        .{ .time = 1, .value = large.segments.items },
+        .{ .time = 0, .value = small.segments.view() },
+        .{ .time = 0.5, .value = poly.segments.view() },
+        .{ .time = 1, .value = large.segments.view() },
     };
-    const n = try large.segments.items[1].arc.cubicCount(g.curve_tolerance);
+    const n = try large.segments.get(1).arc.cubicCount(g.curve_tolerance);
     try t.expect(n > 1);
     for ([_]bool{ false, true }) |smil| {
         const result = try svg.encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &.{
             .{ .target = 7, .property = .{ .path = &keys }, .smil = smil },
-            .{ .target = 9, .property = .{ .motion = .{ .path = large.segments.items } }, .smil = smil },
+            .{ .target = 9, .property = .{ .motion = .{ .path = large.segments.view() } }, .smil = smil },
         } });
         defer t.allocator.free(result);
         try t.expectEqual(keys.len * n, std.mem.count(u8, result, "C "));

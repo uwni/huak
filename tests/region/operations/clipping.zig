@@ -85,12 +85,12 @@ test "fully retained closed linework still returns open fragments" {
     defer result.deinit();
     try t.expect(result.open);
     try t.expectEqual(@as(usize, 4), result.segmentCount());
-    for (result.segments.items) |segment| try t.expect(segment != .close);
+    try t.expect(!result.segments.contains(.close));
     var point = Path.init(t.allocator);
     defer point.deinit();
     try point.moveTo(.zero);
     try point.lineTo(.zero);
     var empty = try clipLines(t.allocator, point, .fromPoints(.{ .x = -1, .y = -1 }, .{ .x = 1, .y = 1 }), .{});
     defer empty.deinit();
-    try t.expectEqual(@as(usize, 0), empty.segments.items.len);
+    try t.expectEqual(@as(usize, 0), empty.segments.len);
 }

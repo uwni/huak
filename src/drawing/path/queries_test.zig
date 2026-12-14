@@ -64,7 +64,7 @@ test "circle construction keeps four analytic quarters and finite exact axis bou
     try std.testing.expect(!p.open);
     try p.moveTo(.{ .x = 50, .y = -20 });
     try std.testing.expectEqual(@as(f64, 50), p.bounds().?.max.x);
-    try std.testing.expectEqual(box, (try paintedBounds(p.segments.items, .{})).?);
+    try std.testing.expectEqual(box, (try paintedBounds(p.segments.view(), .{})).?);
     try std.testing.expectError(error.InvalidParameter, Path.circle(std.testing.allocator, .zero, 0));
     try std.testing.expectError(error.NonFinite, Path.circle(std.testing.allocator, .zero, std.math.inf(f64)));
     var huge = try Path.circle(std.testing.allocator, .zero, 1.7e308);
@@ -130,4 +130,18 @@ test "path queries reject invalid topology without trapping" {
     // new MOVE. Public constructors prohibit it; the query must still reject.
     try path.segments.append(std.testing.allocator, .{ .line = .zero });
     try std.testing.expectError(error.InvalidPath, path.curveAt(2.5));
+}
+
+test "painted bounds carry a transformed cubic endpoint into each following edge" {
+    const alloc = std.testing.allocator;
+    var source = Path.init(alloc);
+    defer source.deinit();
+    try source.moveTo(.{ .x = -2, .y = 7 });
+    try source.cubicTo(.{ .x = 8, .y = 2 }, .{ .x = -4, .y = 5 }, .{ .x = 2, .y = 3 });
+    try source.cubicTo(.{ .x = -3, .y = 6 }, .{ .x = 3, .y = -2 }, .{ .x = 4, .y = 5 });
+    try source.lineTo(.{ .x = 1, .y = 1 });
+    const placement: g.Transform = .{ .a = 2, .b = 1, .c = -0.5, .d = 1.5, .e = 120, .f = -60 };
+    var transformed = try source.transformed(alloc, placement);
+    defer transformed.deinit();
+    try std.testing.expectEqual(transformed.bounds(), try Path.paintedBounds(source.segments.view(), placement));
 }

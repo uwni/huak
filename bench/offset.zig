@@ -65,8 +65,8 @@ pub fn main(init: std.process.Init) !void {
             for (0..repeats) |_| {
                 var out = try construct(a, case, path, &picture);
                 defer out.deinit();
-                if (out.segments.items.len != warmup.segments.items.len) return error.OutputChanged;
-                std.mem.doNotOptimizeAway(out.segments.items.ptr);
+                if (out.segments.len != warmup.segments.len) return error.OutputChanged;
+                std.mem.doNotOptimizeAway(&out.segments);
             }
             elapsed.* = @as(f64, @floatFromInt(start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds())) / 1e3 / repeats;
         }

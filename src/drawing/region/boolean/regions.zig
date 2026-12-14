@@ -164,7 +164,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
         const length = contour.items.len;
         var start: usize = 0;
         while (start < length and continued(g, contour.items[(if (start == 0) length else start) - 1], contour.items[start])) start += 1;
-        const begin = result.segments.items.len;
+        const begin = result.segments.len;
         var area: f64 = 0;
         var j: usize = 0;
         while (j < length) {
@@ -175,7 +175,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
             const half = &g.half_edges.items[first];
             const edge = &g.edges.items[half.edge];
             const values = if (first == last) half.cubic.* else graph.snappedPart(&g.sources[edge.curve].cubic, !edge.straight, times(g, first)[0], times(g, last)[1], g.vertices.items[half.from].point, g.vertices.items[g.half_edges.items[last].to].point);
-            if (result.segments.items.len == begin) try result.moveTo(values.p0);
+            if (result.segments.len == begin) try result.moveTo(values.p0);
             if (edge.straight) {
                 // CLOSE carries the exact final straight endpoint itself.
                 if (j < length) try result.lineTo(values.p3);
@@ -183,7 +183,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
             area += curves.getArea(&values);
         }
         try result.close();
-        if (area == 0) result.segments.items.len = begin;
+        if (area == 0) result.segments.truncate(begin);
     }
     return result;
 }

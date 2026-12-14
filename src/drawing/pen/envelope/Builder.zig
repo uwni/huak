@@ -191,7 +191,7 @@ fn directedSubpath(self: *Builder, pieces: []const prep.Piece, at: Point, closed
     defer self.result.allocator.free(reverse);
     try self.contour(forward, reverse, self.options.cap, null);
 }
-pub fn subpath(self: *Builder, pieces: []const prep.Piece, at: Point, closed: bool) Error!void {
+pub fn subpath(self: *Builder, pieces: []const prep.Piece, arcs: *prep.Piece.Arcs, at: Point, closed: bool) Error!void {
     if (self.directed) return self.directedSubpath(pieces, at, closed);
     if (self.nib.len == 1) return;
     if (self.nib.len == 2) {
@@ -212,6 +212,9 @@ pub fn subpath(self: *Builder, pieces: []const prep.Piece, at: Point, closed: bo
     }
     var rotated: std.ArrayList(prep.Piece) = .empty;
     defer rotated.deinit(self.result.allocator);
+    // A seam through an arc creates two pieces used only by this trace.
+    const source_count = arcs.items.len;
+    defer arcs.shrinkRetainingCapacity(source_count);
     var input = pieces;
     if (closed) {
         if (try prep.smoothKnot(pieces)) |index| {
@@ -227,15 +230,16 @@ pub fn subpath(self: *Builder, pieces: []const prep.Piece, at: Point, closed: bo
             const time = try prep.interiorCut(piece.curve);
             const cut = piece.curve.split(time);
             try rotated.ensureTotalCapacity(self.result.allocator, pieces.len + 1);
-            rotated.appendAssumeCapacity(if (piece.arc) |a| pen_envelope.arcSpan(a.subsegment(time, 1)) else .{ .curve = cut.right, .cubic = piece.cubic });
+            const native = piece.arc(arcs.items);
+            rotated.appendAssumeCapacity(if (native) |a| try prep.Piece.fromArc(self.result.allocator, arcs, a.subsegment(time, 1)) else .{ .curve = cut.right, .cubic = piece.cubic });
             rotated.appendSliceAssumeCapacity(pieces[index + 1 ..]);
             rotated.appendSliceAssumeCapacity(pieces[0..index]);
-            rotated.appendAssumeCapacity(if (piece.arc) |a| pen_envelope.arcSpan(a.subsegment(0, time)) else .{ .curve = cut.left, .cubic = piece.cubic });
+            rotated.appendAssumeCapacity(if (native) |a| try prep.Piece.fromArc(self.result.allocator, arcs, a.subsegment(0, time)) else .{ .curve = cut.left, .cubic = piece.cubic });
             input = rotated.items;
             break;
         }
     }
-    if (self.radius) |radius| return pen_envelope.disk.trace(self, input, at, closed, radius);
+    if (self.radius) |radius| return pen_envelope.disk.trace(self, input, arcs.items, at, closed, radius);
     const limits: prep.Limits = .{ .max_segments = self.options.max_segments, .max_vertices = self.options.max_vertices, .max_depth = self.options.max_depth };
     const forward = try prep.spans(self.result.allocator, self.nib, input, false, limits);
     defer self.result.allocator.free(forward);

@@ -10,14 +10,14 @@ const raster = @import("../raster.zig");
 const Color = style.Color;
 const Gradient = style.Gradient;
 
-fn rectSegments(x0: f64, y0: f64, x1: f64, y1: f64) [5]Path.Segment {
-    return .{
+fn rectSegments(comptime x0: f64, comptime y0: f64, comptime x1: f64, comptime y1: f64) Path.View {
+    return Path.View.literal(&.{
         .{ .move = .{ .x = x0, .y = y0 } },
         .{ .line = .{ .x = x1, .y = y0 } },
         .{ .line = .{ .x = x1, .y = y1 } },
         .{ .line = .{ .x = x0, .y = y1 } },
         .close,
-    };
+    });
 }
 
 fn flatNet(x0: f64, y0: f64, x1: f64, y1: f64) [16]g.Point {
@@ -50,7 +50,7 @@ test "color patches rasterize opaque gradients as RGB8 within 1/255" {
         .{ .r = 1, .g = 1, .b = 0, .a = 1 },
         .{ .r = 1, .g = 0, .b = 0, .a = 1 },
     }};
-    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, &clip, box, .{ .dpi = 72 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, clip, box, .{ .dpi = 72 })).?;
     defer img.deinit(t.allocator);
 
     try t.expectEqual(@as(u32, 60), img.width);
@@ -97,7 +97,7 @@ test "shared curved edge between translucent patches has zero cracks and zero do
     const clip = rectSegments(0, 0, 60, 60);
     const box: g.BBox = .{ .min = .zero, .max = .{ .x = 60, .y = 60 } };
 
-    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, &clip, box, .{ .dpi = 144 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, clip, box, .{ .dpi = 144 })).?;
     defer img.deinit(t.allocator);
     try t.expectEqual(raster.Encoding.rgba8, img.encoding);
 
@@ -124,7 +124,7 @@ test "painter order occlusion and scalar field multi-stop sharpness" {
         .levels = &.{ 0.0, 0.49, 0.51, 1.0 },
         .colors = &.{ .{ .r = 1 }, .{ .r = 1 }, .{ .b = 1 }, .{ .b = 1 } },
     };
-    const img = (try raster.rasterize(t.allocator, .{ .patches = .{ .points = &nets, .values = &values, .stops = stops, .tolerance = 1.0 / 256.0 } }, &clip, box, .{ .dpi = 72 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .patches = .{ .points = &nets, .values = &values, .stops = stops, .tolerance = 1.0 / 256.0 } }, clip, box, .{ .dpi = 72 })).?;
     defer img.deinit(t.allocator);
 
     try t.expectEqual(raster.Encoding.rgb8, img.encoding);
@@ -143,7 +143,7 @@ test "analytical conic rasterizer matches exact ray field and preserves transpar
         .stops = .{ .levels = &.{ 0, 1 }, .colors = &.{ .black, .white } },
         .tolerance = 1.0 / 64.0,
     };
-    const img = (try raster.rasterize(t.allocator, .{ .conic = full_conic }, &clip, box, .{ .dpi = 72 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .conic = full_conic }, clip, box, .{ .dpi = 72 })).?;
     defer img.deinit(t.allocator);
     try t.expectEqual(raster.Encoding.rgb8, img.encoding);
     for ([_][2]u32{ .{ 55, 30 }, .{ 30, 5 }, .{ 5, 30 }, .{ 30, 55 }, .{ 45, 12 }, .{ 12, 20 }, .{ 20, 50 }, .{ 50, 44 } }) |xy| {
@@ -163,7 +163,7 @@ test "analytical conic rasterizer matches exact ray field and preserves transpar
         .stops = .{ .levels = &.{ 0, 1 }, .colors = &.{ .{ .r = 1 }, .{ .g = 1 } } },
         .tolerance = 1.0 / 64.0,
     };
-    const partial = (try raster.rasterize(t.allocator, .{ .conic = partial_conic }, &clip, box, .{ .dpi = 72 })).?;
+    const partial = (try raster.rasterize(t.allocator, .{ .conic = partial_conic }, clip, box, .{ .dpi = 72 })).?;
     defer partial.deinit(t.allocator);
     try t.expectEqual(raster.Encoding.rgba8, partial.encoding);
     try t.expectEqual(@as(u8, 255), pixelAt(partial, 45, 15)[3]); // inside Q1
@@ -180,7 +180,7 @@ test "clip-aware gutter dilation keeps opaque curved clip RGB8 and bleeds outsid
     const green: Color = .{ .r = 0.2, .g = 0.8, .b = 0.4, .a = 1 };
     const colors = [_][4]Color{.{ green, green, green, green }};
 
-    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, circle.segments.items, clip_box, .{ .dpi = 72 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, circle.segments.view(), clip_box, .{ .dpi = 72 })).?;
     defer img.deinit(t.allocator);
     try t.expectEqual(raster.Encoding.rgb8, img.encoding);
     const center = pixelAt(img, img.width / 2, img.height / 2);
@@ -213,7 +213,7 @@ test "opaque quadtree T-junction along curved Bézier seam has zero pinholes" {
     const clip = rectSegments(0, 0, 60, 60);
     const box: g.BBox = .{ .min = .zero, .max = .{ .x = 60, .y = 60 } };
 
-    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, &clip, box, .{ .dpi = 300 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, clip, box, .{ .dpi = 300 })).?;
     defer img.deinit(t.allocator);
     try t.expectEqual(raster.Encoding.rgb8, img.encoding);
     for (0..img.height) |y| {
@@ -247,11 +247,11 @@ test "serial and multi-worker rasterization produce bit-for-bit identical output
     };
 
     const mesh: raster.Mesh = .{ .color_patches = .{ .points = &nets, .colors = &colors } };
-    const serial = (try raster.rasterize(t.allocator, mesh, &clip, box, .{ .dpi = 72, .workers = .serial })).?;
+    const serial = (try raster.rasterize(t.allocator, mesh, clip, box, .{ .dpi = 72, .workers = .serial })).?;
     defer serial.deinit(t.allocator);
 
     const workers = Workers.init(t.io, 4);
-    const parallel = (try raster.rasterize(t.allocator, mesh, &clip, box, .{ .dpi = 72, .workers = workers })).?;
+    const parallel = (try raster.rasterize(t.allocator, mesh, clip, box, .{ .dpi = 72, .workers = workers })).?;
     defer parallel.deinit(t.allocator);
 
     try t.expectEqual(serial.width, parallel.width);
@@ -271,9 +271,9 @@ test "oversize DPI hits GeometryWorkLimit and OOM rolls back cleanly" {
     const nets = [_][16]g.Point{flatNet(0, 0, 20, 20)};
     const colors = [_][4]Color{.{ .{ .r = 1, .a = 0.5 }, .{ .g = 1, .a = 0.5 }, .{ .b = 1, .a = 0.5 }, .{ .r = 1, .b = 1, .a = 0.5 } }};
     const exercise = struct {
-        fn run(allocator: std.mem.Allocator, c: []const Path.Segment, b: g.BBox, m: raster.Mesh) !void {
+        fn run(allocator: std.mem.Allocator, c: Path.View, b: g.BBox, m: raster.Mesh) !void {
             if (try raster.rasterize(allocator, m, c, b, .{ .dpi = 36 })) |img| img.deinit(allocator);
         }
     }.run;
-    try t.checkAllAllocationFailures(t.allocator, exercise, .{ &clip, small, raster.Mesh{ .color_patches = .{ .points = &nets, .colors = &colors } } });
+    try t.checkAllAllocationFailures(t.allocator, exercise, .{ clip, small, raster.Mesh{ .color_patches = .{ .points = &nets, .colors = &colors } } });
 }

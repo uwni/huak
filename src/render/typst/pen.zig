@@ -8,7 +8,8 @@ const pens = @import("../../drawing/pen/root.zig");
 
 pub fn checkOutputPrecision(path: *const Path, tolerance: f64) !void {
     var magnitude: f64 = 0;
-    for (path.segments.items) |segment| switch (segment) {
+    var iter = path.segments.iterator();
+    while (iter.next()) |segment| switch (segment) {
         .move, .line => |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y)),
         .arc => |arc| {
             const bounds = arc.bounds();
@@ -24,7 +25,7 @@ pub fn checkOutputPrecision(path: *const Path, tolerance: f64) !void {
     // SVG writes relative coordinates to nine decimal places. Errors of
     // successive endpoints can accumulate. The convex hull property extends
     // the control-point bound to every point of the resulting Bézier curve.
-    const count: f64 = @floatFromInt(path.segments.items.len);
+    const count: f64 = @floatFromInt(path.segments.len);
     const pdf = 2 * (magnitude * std.math.floatEps(f32) + std.math.floatMin(f32));
     const svg = count * (1e-9 + 8 * std.math.floatEps(f64) * magnitude);
     if (magnitude > std.math.floatMax(f32) or @max(pdf, svg) > tolerance * 0.25) return error.OutputPrecisionRange;
@@ -52,42 +53,43 @@ pub fn resolvePath(allocator: std.mem.Allocator, center: Path, style: *const Dis
 /// Bounds in picture coordinates for the representation used by the renderer.
 /// Native ellipse strokes use the ordinary pen bounds. Filled envelopes use
 /// their actual transformed Bézier extrema, including any underlying fill.
-pub fn inkBounds(stroke: *const pens.Stroke, segments: []const Path.Segment, style: *const DisplayList.Style, transform: g.Transform) !?g.BBox {
+pub fn inkBounds(stroke: *const pens.Stroke, segments: Path.View, style: *const DisplayList.Style, transform: g.Transform) !?g.BBox {
     if (stroke.transform != null) return DisplayList.pathBounds(segments, style.pen, transform);
-    const ink = try Path.paintedBounds(stroke.path.segments.items, transform);
+    const ink = try Path.paintedBounds(stroke.path.segments.view(), transform);
     if (style.fill != null) if (try Path.paintedBounds(segments, transform)) |fill|
         return if (ink) |edge| fill.unite(edge) else fill;
     return ink;
 }
 
 /// The stroke of an owned copy of `segments`.
-fn strokeOf(segments: []const Path.Segment, pen: DisplayList.Pen) !pens.Stroke {
+fn strokeOf(segments: Path.View, pen: DisplayList.Pen) !pens.Stroke {
     var center = Path.init(std.testing.allocator);
     defer center.deinit();
-    try center.segments.appendSlice(std.testing.allocator, segments);
+    try center.segments.appendView(std.testing.allocator, segments);
     return resolvePath(std.testing.allocator, center, &.{ .pen = pen }, .{});
 }
 
 test "ellipse normalization preserves centerline and physical nib offset" {
-    const original = [_]Path.Segment{ .{ .move = .{ .x = 16, .y = 20 } }, .{ .line = .{ .x = 80, .y = 20 } } };
+    const original = Path.View.literal(&.{ .{ .move = .{ .x = 16, .y = 20 } }, .{ .line = .{ .x = 80, .y = 20 } } });
     const pen: DisplayList.Pen = .{ .nib = .{ .ellipse = .{ .a = 8, .d = 2, .e = 3, .f = 4 } }, .cap = .round, .join = .round };
-    var stroke = try strokeOf(&original, pen);
+    var stroke = try strokeOf(original, pen);
     defer stroke.path.deinit();
     const transform = stroke.transform.?.then(g.Transform.translation(10, 30));
-    try std.testing.expectEqualDeep(g.Point{ .x = 29, .y = 54 }, transform.apply(stroke.path.segments.items[0].move));
-    try std.testing.expectEqualDeep(g.Point{ .x = 93, .y = 54 }, transform.apply(stroke.path.segments.items[1].line));
+    try std.testing.expectEqualDeep(g.Point{ .x = 29, .y = 54 }, transform.apply(stroke.path.segments.get(0).move));
+    try std.testing.expectEqualDeep(g.Point{ .x = 93, .y = 54 }, transform.apply(stroke.path.segments.get(1).line));
 }
 
 test "polygon nib cap styles reach the computed stroke outline" {
-    const segments = [_]Path.Segment{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 10, .y = 0 } } };
+    const segments = Path.View.literal(&.{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 10, .y = 0 } } });
     const vertices = [_]g.Point{ .{ .x = -2, .y = -1 }, .{ .x = 2, .y = -1 }, .{ .x = 2, .y = 1 }, .{ .x = -2, .y = 1 } };
     for ([_]DisplayList.Cap{ .butt, .square }, [_]f64{ -2, -6 }) |cap, expected_min| {
         const pen: DisplayList.Pen = .{ .nib = .{ .polygon = &vertices }, .cap = cap, .join = .bevel };
-        var stroke = try strokeOf(&segments, pen);
+        var stroke = try strokeOf(segments, pen);
         defer stroke.path.deinit();
         try std.testing.expect(stroke.transform == null);
         var minimum: f64 = std.math.inf(f64);
-        for (stroke.path.segments.items) |segment| switch (segment) {
+        var iter = stroke.path.segments.iterator();
+        while (iter.next()) |segment| switch (segment) {
             .move, .line => |point| minimum = @min(minimum, point.x),
             else => {},
         };

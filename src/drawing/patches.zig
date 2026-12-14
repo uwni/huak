@@ -112,14 +112,15 @@ pub const Outline = struct {
     cells: std.AutoHashMapUnmanaged([2]i64, [2]u32),
     members: []const u32,
 
-    pub fn init(allocator: std.mem.Allocator, segments: []const Path.Segment, margin: f64) Error!Outline {
+    pub fn init(allocator: std.mem.Allocator, segments: Path.View, margin: f64) Error!Outline {
         if (!std.math.isFinite(margin) or !(margin > 0)) return error.InvalidPatches;
         var chords: std.ArrayList([2]g.Point) = .empty;
         defer chords.deinit(allocator);
         var current = g.Point.zero;
         var start = g.Point.zero;
         var bounds: ?g.BBox = null;
-        for (segments) |segment| switch (segment) {
+        var iter = segments.iterator();
+        while (iter.next()) |segment| switch (segment) {
             .move => |point| {
                 current = point;
                 start = point;

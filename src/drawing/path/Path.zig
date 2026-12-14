@@ -23,13 +23,10 @@ const place = @import("placement.zig");
 const segmentBounds = place.segmentBounds;
 const segmentFinite = place.segmentFinite;
 const mapSegment = place.mapSegment;
-pub const Segment = union(enum) {
-    move: Point,
-    line: Point,
-    cubic: struct { c1: Point, c2: Point, end: Point },
-    arc: Arc,
-    close: void,
-};
+pub const Segments = @import("Segments.zig");
+pub const View = @import("SegmentView.zig");
+pub const Tag = View.Tag;
+pub const Segment = View.Segment;
 
 pub const PathError = error{ InvalidPath, NonFinite, DisconnectedPath, InvalidParameter };
 /// Shared work limit for native path/region/pen/transform segment expansion.
@@ -37,10 +34,11 @@ pub const max_segments: usize = 65536;
 pub const Curve = @import("curve.zig").Curve;
 pub const CurvePosition = @import("curve.zig").Position;
 
-pub fn validateSegments(segments: []const Segment, closed: bool) error{ InvalidPath, NonFinite }!void {
+pub fn validateSegments(segments: View, closed: bool) error{ InvalidPath, NonFinite }!void {
     var current: ?Point = null;
     var drawable = false;
-    for (segments) |segment| switch (segment) {
+    var it = segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |p| {
             if (!p.isFinite()) return error.NonFinite;
             if (closed and current != null) return error.InvalidPath;
@@ -66,7 +64,7 @@ pub fn validateSegments(segments: []const Segment, closed: bool) error{ InvalidP
 const Path = @This();
 
 allocator: std.mem.Allocator,
-segments: std.ArrayList(Segment) = .empty,
+segments: Segments = .empty,
 knots: ?*KnotTable = null,
 current: ?Point = null,
 start: ?Point = null,
@@ -75,7 +73,16 @@ open: bool = false,
 pub fn init(allocator: std.mem.Allocator) Path {
     return .{ .allocator = allocator };
 }
+/// Read-only path over a segment bank. The bank and any assigned knots
+/// remain borrowed. Use copyView before editing.
+pub fn borrowed(allocator: std.mem.Allocator, source: View) Path {
+    return .{ .allocator = allocator, .segments = .borrowed(source) };
+}
 pub fn deinit(self: *Path) void {
+    if (self.segments.isBorrowed()) {
+        self.* = undefined;
+        return;
+    }
     if (self.knots) |table| {
         table.entries.deinit(self.allocator);
         self.allocator.destroy(table);
@@ -109,14 +116,14 @@ pub fn arcTo(self: *Path, a: Arc) !void {
     self.current = a.end;
 }
 pub fn hasArcs(self: Path) bool {
-    for (self.segments.items) |s| if (s == .arc) return true;
-    return false;
+    return self.segments.contains(.arc);
 }
 pub fn knotRecords(self: *const Path) []const KnotTable.Knot {
     return if (self.knots) |table| table.entries.items else &.{};
 }
 
 pub fn reserveKnots(self: *Path, count: usize) !void {
+    std.debug.assert(!self.segments.isBorrowed());
     if (count == 0) return;
     if (self.knots) |table| return table.entries.ensureTotalCapacityPrecise(self.allocator, count);
     const table = try self.allocator.create(KnotTable);
@@ -126,6 +133,7 @@ pub fn reserveKnots(self: *Path, count: usize) !void {
     self.knots = table;
 }
 fn growKnots(self: *Path, additional: usize) !void {
+    std.debug.assert(!self.segments.isBorrowed());
     if (additional == 0) return;
     if (self.knots) |table| return table.entries.ensureUnusedCapacity(self.allocator, additional);
     try self.reserveKnots(additional);
@@ -138,8 +146,8 @@ fn copyKnots(self: *Path, source: *const Path) !void {
 }
 pub fn solvedCubicTo(self: *Path, c: Cubic, start: Point, end: Point) !void {
     if (start.eql(.zero) and end.eql(.zero)) return self.cubicTo(c.p1, c.p2, c.p3);
-    if (self.segments.items.len >= std.math.maxInt(u32)) return error.InvalidPath;
-    const sides = KnotTable.sides(@intCast(self.segments.items.len), c, start, end);
+    if (self.segments.len >= std.math.maxInt(u32)) return error.InvalidPath;
+    const sides = KnotTable.sides(@intCast(self.segments.len), c, start, end);
     var extra: usize = @intFromBool(sides[1] != null);
     if (sides[0]) |k| {
         if (self.knots == null or !self.knots.?.mergesStart(k)) extra += 1;
@@ -149,13 +157,13 @@ pub fn solvedCubicTo(self: *Path, c: Cubic, start: Point, end: Point) !void {
     for (sides) |side| if (side) |k| self.knots.?.push(k);
 }
 pub fn solvedAt(self: *const Path, index: usize, c: Cubic) [2]Point {
-    return if (self.knots) |table| table.directions(self.segments.items, index, c) else .{ .zero, .zero };
+    return if (self.knots) |table| table.directions(self.segments.view(), index, c) else .{ .zero, .zero };
 }
 
 pub fn close(self: *Path) !void {
     if (!self.open) return error.InvalidPath;
     try self.segments.append(self.allocator, .close);
-    if (self.knots) |table| table.close(self.segments.items);
+    if (self.knots) |table| table.close(self.segments.view());
     self.current = self.start;
     self.open = false;
 }
@@ -166,6 +174,7 @@ pub fn fromCubics(allocator: std.mem.Allocator, curves: []const Cubic, closed: b
         if (closed) return error.InvalidPath;
         return result;
     }
+    try result.segments.reserveKinds(allocator, .{ .move = 1, .cubic = curves.len, .close = @intFromBool(closed) });
     try result.moveTo(curves[0].p0);
     for (curves) |curve| {
         if (!g.tolerance.points(result.current.?, curve.p0)) return error.DisconnectedPath;
@@ -178,6 +187,7 @@ pub fn fromCubics(allocator: std.mem.Allocator, curves: []const Cubic, closed: b
 pub fn rectangle(allocator: std.mem.Allocator, origin: Point, width: f64, height: f64) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
+    try result.segments.reserveKinds(allocator, .{ .move = 1, .line = 3, .close = 1 });
     try result.moveTo(origin);
     try result.lineTo(origin.add(.{ .x = width, .y = 0 }));
     try result.lineTo(origin.add(.{ .x = width, .y = height }));
@@ -187,10 +197,11 @@ pub fn rectangle(allocator: std.mem.Allocator, origin: Point, width: f64, height
 }
 
 pub fn clone(self: Path, allocator: std.mem.Allocator) !Path {
+    if (self.segments.isBorrowed()) return self.copyView(allocator);
     var result = Path.init(allocator);
     errdefer result.deinit();
-    result.segments = .fromOwnedSlice(try allocator.dupe(Segment, self.segments.items));
     try result.copyKnots(&self);
+    result.segments = try self.segments.clone(allocator);
     result.current = self.current;
     result.start = self.start;
     result.open = self.open;
@@ -202,8 +213,9 @@ pub fn clone(self: Path, allocator: std.mem.Allocator) !Path {
 pub fn copyView(self: *const Path, a: std.mem.Allocator) !Path {
     var out = Path.init(a);
     errdefer out.deinit();
-    try out.segments.ensureTotalCapacityPrecise(a, self.segments.items.len);
-    for (self.segments.items) |seg| switch (seg) {
+    try out.segments.reserveFor(a, self.segments.view());
+    var it = self.segments.iterator();
+    while (it.next()) |seg| switch (seg) {
         .move => |p| try out.moveTo(p),
         .line => |p| try out.lineTo(p),
         .cubic => |c| try out.cubicTo(c.c1, c.c2, c.end),
@@ -215,11 +227,11 @@ pub fn copyView(self: *const Path, a: std.mem.Allocator) !Path {
 }
 
 pub fn bounds(self: Path) ?g.BBox {
-    return segmentBounds(self.segments.items, .{}, .geometry) catch unreachable;
+    return segmentBounds(self.segments.view(), .{}, .geometry) catch unreachable;
 }
 
 /// Bounds of drawable segments after placement. A move alone has no ink.
-pub fn paintedBounds(segments: []const Segment, placement: g.Transform) error{NonFinite}!?g.BBox {
+pub fn paintedBounds(segments: View, placement: g.Transform) error{NonFinite}!?g.BBox {
     return segmentBounds(segments, placement, .ink);
 }
 
@@ -230,7 +242,8 @@ pub fn signedArea(self: Path) f64 {
     var sum: f64 = 0;
     var origin: Point = .zero;
     var current: Point = .zero;
-    for (self.segments.items) |segment| switch (segment) {
+    var it = self.segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move => |point| {
             origin = point;
             current = .zero;
@@ -266,38 +279,45 @@ pub fn signedArea(self: Path) f64 {
     return sum * 0.5;
 }
 pub fn transform(self: *Path, t: g.Transform) !void {
+    std.debug.assert(!self.segments.isBorrowed());
     if (!t.isFinite()) return error.NonFinite;
     // Validate every resulting coordinate before changing the path.
-    for (self.segments.items) |*segment| {
-        if (!segmentFinite(segment, t)) return error.NonFinite;
+    var iter = self.segments.iterator();
+    while (iter.next()) |segment| {
+        if (!segmentFinite(&segment, t)) return error.NonFinite;
     }
-    for (self.knotRecords()) |k| _ = try k.mapped(self.segments.items, t);
+    for (self.knotRecords()) |k| _ = try k.mapped(self.segments.view(), t);
     if (self.knots) |table| {
         const original = table.entries.items;
         table.entries.items.len = 0;
         for (original) |k| {
-            const mapped = k.mapped(self.segments.items, t) catch unreachable;
+            const mapped = k.mapped(self.segments.view(), t) catch unreachable;
             if (mapped.incoming != 0 or mapped.outgoing != 0) table.entries.appendAssumeCapacity(mapped);
         }
     }
-    for (self.segments.items) |*segment| mapSegment(segment, &t);
+    for (0..self.segments.len) |i| {
+        var s = self.segments.get(i);
+        mapSegment(&s, &t);
+        self.segments.set(i, s);
+    }
     if (self.current) |p| self.current = t.apply(p);
     if (self.start) |p| self.start = t.apply(p);
 }
 pub fn transformed(self: Path, allocator: std.mem.Allocator, t: g.Transform) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
-    try result.segments.ensureTotalCapacityPrecise(allocator, self.segments.items.len);
+    try result.segments.reserveFor(allocator, self.segments.view());
     if (!t.isFinite()) return error.NonFinite;
     try result.reserveKnots(self.knotRecords().len);
     for (self.knotRecords()) |k| {
-        const mapped = try k.mapped(self.segments.items, t);
+        const mapped = try k.mapped(self.segments.view(), t);
         if (mapped.incoming != 0 or mapped.outgoing != 0) result.knots.?.entries.appendAssumeCapacity(mapped);
     }
     // A fresh result can discard partial work instead of recomputing each
     // coordinate to keep an existing path unchanged on failure.
-    for (self.segments.items) |*segment| {
-        var mapped = segment.*;
+    var iter = self.segments.iterator();
+    while (iter.next()) |segment| {
+        var mapped = segment;
         mapSegment(&mapped, &t);
         if (!segmentFinite(&mapped, null)) return error.NonFinite;
         result.segments.appendAssumeCapacity(mapped);
@@ -314,8 +334,9 @@ pub fn prepareKnotAppend(self: *Path, other: Path, offset: usize) !void {
     try self.growKnots(records.len);
 }
 pub fn appendKnots(self: *Path, other: Path, offset: usize, matrix: ?g.Transform) void {
+    std.debug.assert(!self.segments.isBorrowed());
     for (other.knotRecords()) |k| {
-        var placed = if (matrix) |t| k.mapped(other.segments.items, t) catch unreachable else k;
+        var placed = if (matrix) |t| k.mapped(other.segments.view(), t) catch unreachable else k;
         if (placed.incoming == 0 and placed.outgoing == 0) continue;
         placed.index += @intCast(offset);
         self.knots.?.push(placed);
@@ -323,10 +344,10 @@ pub fn appendKnots(self: *Path, other: Path, offset: usize, matrix: ?g.Transform
 }
 /// Append subpaths, preserving moves and drawing order.
 pub fn append(self: *Path, other: Path) !void {
-    if (self.segments.items.ptr == other.segments.items.ptr and other.segments.items.len != 0) return error.InvalidPath;
-    const offset = self.segments.items.len;
+    if (self.segments.overlaps(other.segments.view())) return error.InvalidPath;
+    const offset = self.segments.len;
     try self.prepareKnotAppend(other, offset);
-    try self.segments.appendSlice(self.allocator, other.segments.items);
+    try self.segments.appendView(self.allocator, other.segments.view());
     self.appendKnots(other, offset, null);
     if (other.current != null) {
         self.current = other.current;
@@ -337,19 +358,20 @@ pub fn append(self: *Path, other: Path) !void {
 pub fn reverse(self: Path, allocator: std.mem.Allocator) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
-    var subpath_end = self.segments.items.len;
+    var subpath_end = self.segments.len;
     while (subpath_end != 0) {
         var subpath_begin = subpath_end - 1;
-        while (self.segments.items[subpath_begin] != .move) {
+        while (self.segments.tag(subpath_begin) != .move) {
             if (subpath_begin == 0) return error.InvalidPath;
             subpath_begin -= 1;
         }
-        const first = switch (self.segments.items[subpath_begin]) {
+        const first = switch (self.segments.get(subpath_begin)) {
             .move => |p| p,
             else => return error.InvalidPath,
         };
         var last = first;
-        for (self.segments.items[subpath_begin + 1 .. subpath_end], subpath_begin + 1..) |segment, index| {
+        for (subpath_begin + 1..subpath_end) |index| {
+            const segment = self.segments.get(index);
             switch (segment) {
                 .move => return error.InvalidPath,
                 .line => |p| last = p,
@@ -360,7 +382,7 @@ pub fn reverse(self: Path, allocator: std.mem.Allocator) !Path {
                 },
             }
         }
-        const closed = subpath_end > subpath_begin + 1 and self.segments.items[subpath_end - 1] == .close;
+        const closed = subpath_end > subpath_begin + 1 and self.segments.tag(subpath_end - 1) == .close;
         try result.moveTo(if (closed) first else last);
         // Reverse the implicit closing edge first, retaining the original
         // final point as time zero. A final zero-length CLOSE below marks
@@ -369,13 +391,13 @@ pub fn reverse(self: Path, allocator: std.mem.Allocator) !Path {
         var i = if (closed) subpath_end - 1 else subpath_end;
         while (i > subpath_begin + 1) {
             i -= 1;
-            const previous = switch (self.segments.items[i - 1]) {
+            const previous = switch (self.segments.get(i - 1)) {
                 .move, .line => |p| p,
                 .cubic => |c| c.end,
                 .arc => |a| a.end,
                 .close => return error.InvalidPath,
             };
-            switch (self.segments.items[i]) {
+            switch (self.segments.get(i)) {
                 .line => try result.lineTo(previous),
                 .arc => |a| try result.arcTo(a.reversed()),
                 .cubic => |c| {
@@ -393,29 +415,18 @@ pub fn reverse(self: Path, allocator: std.mem.Allocator) !Path {
 }
 
 pub fn segmentCount(self: Path) usize {
-    var count: usize = 0;
-    var current: Point = .zero;
+    const segments = self.segments.view();
+    var count = segments.len;
     var start: Point = .zero;
-    for (self.segments.items) |segment| switch (segment) {
-        .move => |p| {
-            current = p;
-            start = p;
+    for (0..segments.len) |i| switch (segments.tag(i)) {
+        .move => {
+            start = segments.endPoint(i).?;
+            count -= 1;
         },
-        .line => |p| {
-            current = p;
-            count += 1;
-        },
-        .cubic => |c| {
-            current = c.end;
-            count += 1;
-        },
-        .arc => |a| {
-            current = a.end;
-            count += 1;
-        },
+        .line, .cubic, .arc => {},
         .close => {
-            if (!current.eql(start)) count += 1;
-            current = start;
+            const last = if (i != 0) segments.endPoint(i - 1) orelse start else start;
+            if (last.eql(start)) count -= 1;
         },
     };
     return count;
@@ -429,7 +440,7 @@ pub fn curveAt(self: Path, time: f64) PathError!CurvePosition {
     const count = self.segmentCount();
     if (count == 0 or !std.math.isFinite(time) or time < 0 or time > @as(f64, @floatFromInt(count))) return error.InvalidParameter;
     const index = @min(@as(usize, @intFromFloat(time)), count - 1);
-    var reader: CurveReader = .{ .segments = self.segments.items };
+    var reader: CurveReader = .{ .segments = self.segments.view() };
     var selected = try reader.read(index);
     selected.t = time - @as(f64, @floatFromInt(index));
     return selected;
@@ -443,6 +454,7 @@ pub fn pointAt(self: Path, time: f64) PathError!Point {
 }
 
 test {
+    _ = @import("segments_test.zig");
     _ = @import("SegmentFrame.zig");
     _ = @import("arcs.zig");
     _ = @import("arc_test.zig");

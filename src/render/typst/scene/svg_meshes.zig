@@ -25,27 +25,17 @@ const native_records = @import("native.zig");
 const paint_routes = @import("paint.zig");
 const Builder = typst_scene.Builder;
 const Painted = paint_routes.Painted;
-const pointOf = native_records.pointOf;
 const controlBounds = paint_routes.controlBounds;
 const pathSegment = native_records.pathSegment;
 const nativeTransform = native_records.nativeTransform;
 
-fn decodeSegment(segment: c.TypstPathSegment) !Path.Segment {
-    return switch (segment.kind) {
-        c.TYPST_SEGMENT_MOVE => .{ .move = pointOf(segment.p1) },
-        c.TYPST_SEGMENT_LINE => .{ .line = pointOf(segment.p1) },
-        c.TYPST_SEGMENT_CUBIC => .{ .cubic = .{ .c1 = pointOf(segment.p1), .c2 = pointOf(segment.p2), .end = pointOf(segment.p3) } },
-        c.TYPST_SEGMENT_CLOSE => .close,
-        else => error.InvalidPath,
-    };
-}
-
-fn decodeSegments(scratch: std.mem.Allocator, path_: *const c.TypstPath) ![]Path.Segment {
-    const segments = try scratch.alloc(Path.Segment, path_.segment_count);
-    errdefer scratch.free(segments);
-    for (path_.segments[0..path_.segment_count], segments) |segment, *out| out.* = try decodeSegment(segment);
-    return segments;
-}
+/// Sample the source geometry directly. Only the final vector clip and its
+/// control bounds depend on the cubic records submitted to Typst.
+pub const Clip = struct {
+    native: *const c.TypstPath,
+    source: Path.View,
+    evenodd: bool,
+};
 
 fn currentPlacement(self: *const Builder, transform: g.Transform) g.Transform {
     var placement = transform;
@@ -57,26 +47,22 @@ fn currentPlacement(self: *const Builder, transform: g.Transform) g.Transform {
     return placement;
 }
 
-fn buildOutline(scratch: std.mem.Allocator, path_: *const c.TypstPath, margin: f64) !?patch_mesh.Outline {
+fn buildOutline(scratch: std.mem.Allocator, segments: Path.View, margin: f64) !?patch_mesh.Outline {
     if (!(margin > 0)) return null;
-    const segments = try decodeSegments(scratch, path_);
-    defer scratch.free(segments);
     return try patch_mesh.Outline.init(scratch, segments, margin);
 }
 
 /// Rasterizes one SVG mesh fill at `dpi` and submits it as a Typst raster
 /// image clipped by the exact vector path.
-fn svgRaster(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: svg_raster.Mesh, dpi: f64, transform: g.Transform, id: u64) !void {
+fn svgRaster(self: *Builder, clip: Clip, mesh: svg_raster.Mesh, dpi: f64, transform: g.Transform, id: u64) !void {
     if (!try self.library.supports(c.TYPST_CAP_RASTER_IMAGE)) return error.Unsupported;
     const scratch = self.arena.child_allocator;
-    const clip_box = try controlBounds(path_);
-    const clip_segments = try decodeSegments(scratch, path_);
-    defer scratch.free(clip_segments);
+    const clip_box = try controlBounds(clip.native);
 
-    const image = try svg_raster.rasterize(scratch, mesh, clip_segments, clip_box, .{
+    const image = try svg_raster.rasterize(scratch, mesh, clip.source, clip_box, .{
         .dpi = dpi,
         .placement = currentPlacement(self, transform),
-        .evenodd = evenodd,
+        .evenodd = clip.evenodd,
         .workers = self.workers,
     }) orelse return;
     defer image.deinit(scratch);
@@ -117,22 +103,22 @@ fn svgRaster(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: svg
     var clipped = try native_records.item(self, transform, null, id, null);
     clipped.kind = c.TYPST_ITEM_SCENE;
     clipped.scene = try native_records.childScene(self, &.{img_item});
-    clipped.clip = if (evenodd) try nonzeroClip(self, path_) else path_;
+    clipped.clip = try nonzeroClip(self, clip);
     try self.append(clipped);
 }
 
 /// SVG has no patch shading: rasterized into a clipped bitmap by default, or
 /// triangulated within the paint's tolerance when `svg_mesh == .triangles`.
-pub fn svgPatches(self: *Builder, path_: *const c.TypstPath, evenodd: bool, all: Gradient.Patches, transform: g.Transform, id: u64) !void {
+pub fn svgPatches(self: *Builder, clip: Clip, all: Gradient.Patches, transform: g.Transform, id: u64) !void {
     const scratch = self.arena.child_allocator;
     var shown = try Painted.of(scratch, all) orelse return;
     defer shown.deinit(scratch);
     const patches = shown.patches;
     switch (self.svg_mesh) {
-        .raster => |dpi| return svgRaster(self, path_, evenodd, .{ .patches = patches }, dpi, transform, id),
+        .raster => |dpi| return svgRaster(self, clip, .{ .patches = patches }, dpi, transform, id),
         .triangles => {},
     }
-    var band = try buildOutline(scratch, path_, patches.margin);
+    var band = try buildOutline(scratch, clip.source, patches.margin);
     defer if (band) |*outline| outline.deinit(scratch);
     const triangulated = try patch_mesh.triangulate(scratch, patches.points, patches.values, .{
         .tolerance = patches.tolerance,
@@ -142,25 +128,25 @@ pub fn svgPatches(self: *Builder, path_: *const c.TypstPath, evenodd: bool, all:
     defer triangulated.deinit(scratch);
     const colored = try field.colorMesh(scratch, triangulated.points, triangulated.values, triangulated.triangles, patches.stops, geometry_limit);
     defer colored.deinit(scratch);
-    try svgTriangles(self, path_, evenodd, colored, transform, id);
+    try svgTriangles(self, clip, colored, transform, id);
 }
 
 /// SVG has no conic shading: analytically rasterized into a clipped bitmap by
 /// default, or triangulated within the paint's tolerance for `.triangles`.
-pub fn svgFan(self: *Builder, path_: *const c.TypstPath, evenodd: bool, conic: Gradient.Conic, transform: g.Transform, id: u64) !void {
+pub fn svgFan(self: *Builder, clip: Clip, conic: Gradient.Conic, transform: g.Transform, id: u64) !void {
     const scratch = self.arena.child_allocator;
     switch (self.svg_mesh) {
         .raster => |dpi| {
             try conic.validate();
-            return svgRaster(self, path_, evenodd, .{ .conic = conic }, dpi, transform, id);
+            return svgRaster(self, clip, .{ .conic = conic }, dpi, transform, id);
         },
         .triangles => {},
     }
-    const triangulated = try fan_mesh.triangulate(scratch, conic, try controlBounds(path_), geometry_limit);
+    const triangulated = try fan_mesh.triangulate(scratch, conic, try controlBounds(clip.native), geometry_limit);
     defer triangulated.deinit(scratch);
     const colored = try field.colorMesh(scratch, triangulated.points, triangulated.values, triangulated.triangles, conic.stops, geometry_limit);
     defer colored.deinit(scratch);
-    try svgTriangles(self, path_, evenodd, colored, transform, id);
+    try svgTriangles(self, clip, colored, transform, id);
 }
 
 fn triangulateColorPieces(
@@ -197,15 +183,15 @@ fn triangulateColorPieces(
 
 /// SVG has no mesh shading: rasterized into a clipped bitmap by default, or
 /// split into scalar-line pieces and triangulated when `svg_mesh == .triangles`.
-pub fn svgColors(self: *Builder, path_: *const c.TypstPath, evenodd: bool, patches: Gradient.ColorPatches, transform: g.Transform, id: u64) !void {
+pub fn svgColors(self: *Builder, clip: Clip, patches: Gradient.ColorPatches, transform: g.Transform, id: u64) !void {
     switch (self.svg_mesh) {
-        .raster => |dpi| return svgRaster(self, path_, evenodd, .{ .color_patches = patches }, dpi, transform, id),
+        .raster => |dpi| return svgRaster(self, clip, .{ .color_patches = patches }, dpi, transform, id),
         .triangles => {},
     }
     const scratch = self.arena.child_allocator;
     const pieces = try color_patches.scalar.lines(scratch, patches, DisplayList.Color.tolerance, geometry_limit);
     defer scratch.free(pieces);
-    var band = try buildOutline(scratch, path_, patches.margin);
+    var band = try buildOutline(scratch, clip.source, patches.margin);
     defer if (band) |*outline| outline.deinit(scratch);
     const free: ?*const patch_mesh.Outline = if (band) |*outline| outline else null;
     var vertices: std.ArrayList(field.Vertex) = .empty;
@@ -262,13 +248,13 @@ pub fn svgColors(self: *Builder, path_: *const c.TypstPath, evenodd: bool, patch
     } else {
         try triangulateColorPieces(scratch, pieces, free, &vertices, &triangles);
     }
-    try svgTriangles(self, path_, evenodd, .{ .vertices = vertices.items, .triangles = triangles.items }, transform, id);
+    try svgTriangles(self, clip, .{ .vertices = vertices.items, .triangles = triangles.items }, transform, id);
 }
 
 /// SVG has no mesh shading: each triangle becomes a path with its own
 /// linear gradient (svg/mesh.zig), in one labeled group clipped to the
 /// paint's path.
-fn svgTriangles(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: field.Colored, transform: g.Transform, id: u64) !void {
+fn svgTriangles(self: *Builder, clip: Clip, mesh: field.Colored, transform: g.Transform, id: u64) !void {
     const memory = self.arena.allocator();
     // Temporary C records for the triangles are consumed synchronously by
     // `childScene` below; keep them on a function-local arena so they do not
@@ -328,7 +314,7 @@ fn svgTriangles(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: 
     var mesh_group = std.mem.zeroes(c.TypstSceneItem);
     mesh_group.kind = c.TYPST_ITEM_SCENE;
     mesh_group.scene = try native_records.childScene(self, items[0..count]);
-    mesh_group.clip = if (evenodd) try nonzeroClip(self, path_) else path_;
+    mesh_group.clip = try nonzeroClip(self, clip);
     mesh_group.options = options;
     if (id == 0) {
         mesh_group.transform = nativeTransform(transform);
@@ -343,21 +329,14 @@ fn svgTriangles(self: *Builder, path_: *const c.TypstPath, evenodd: bool, mesh: 
 
 /// Typst clips with the nonzero rule. The region union of an even-odd
 /// path is a nonzero path covering the same area.
-fn nonzeroClip(self: *Builder, path_: *const c.TypstPath) !*const c.TypstPath {
+fn nonzeroClip(self: *Builder, clip: Clip) !*const c.TypstPath {
+    if (!clip.evenodd) return clip.native;
     const scratch = self.arena.child_allocator;
-    var source = Path.init(scratch);
-    defer source.deinit();
-    for (path_.segments[0..path_.segment_count]) |segment| switch (try decodeSegment(segment)) {
-        .move => |p| try source.moveTo(p),
-        .line => |p| try source.lineTo(p),
-        .arc => |arc| try source.arcTo(arc),
-        .cubic => |cubic| try source.cubicTo(cubic.c1, cubic.c2, cubic.end),
-        .close => try source.close(),
-    };
+    const source = Path.borrowed(scratch, clip.source);
     var empty = Path.init(scratch);
     defer empty.deinit();
     var normalized = try region.combine(scratch, source, empty, .unite, .{ .fill_rule = .evenodd });
     defer normalized.deinit();
-    const data = try native_records.encodePath(self.arena.allocator(), normalized.segments.items);
+    const data = try native_records.encodePath(self.arena.allocator(), normalized.segments.view());
     return native_records.pathData(self, data);
 }

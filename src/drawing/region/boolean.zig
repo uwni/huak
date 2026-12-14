@@ -28,7 +28,7 @@ pub fn combine(allocator: std.mem.Allocator, a: Path, b: Path, operation: api.Op
 
 pub fn vertexCount(path: Path) !usize {
     var count: usize = 0;
-    for (path.segments.items) |segment| count = std.math.add(usize, count, switch (segment) {
+    for (0..path.segments.len) |i| count = std.math.add(usize, count, switch (path.segments.tag(i)) {
         .move, .line => @as(usize, 1),
         .arc, .cubic => @as(usize, 3),
         .close => @as(usize, 0),

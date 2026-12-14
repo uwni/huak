@@ -5,7 +5,6 @@ const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
 const Storage = @import("../Storage.zig");
 const regions = @import("../region/root.zig");
-const exclusion = @import("../exclusion.zig");
 const Scene = @import("../Scene.zig");
 const Index = Scene.Index;
 const Object = Scene.Object;
@@ -22,7 +21,7 @@ pub fn exclude(self: *Scene, parent: Index, targets: []const Object, hole: Path)
         const owner = (try target.scene.parentObject(target.index)) orelse return error.DifferentParents;
         if (!owner.eql(self.object(parent))) return error.DifferentParents;
     }
-    if (targets.len == 0 or hole.segments.items.len == 0) return;
+    if (targets.len == 0 or hole.segments.len == 0) return;
     try Storage.validateScope(.{}, &hole);
     const depth = self.ancestorDepth(parent);
     for (targets) |target| {
@@ -32,14 +31,14 @@ pub fn exclude(self: *Scene, parent: Index, targets: []const Object, hole: Path)
     const allocator = self.storage.allocator;
     var replacements: std.AutoHashMapUnmanaged(?DisplayList.PathRef, DisplayList.PathRef) = .empty;
     defer replacements.deinit(allocator);
-    const previous_len = self.storage.segments.items.len;
-    errdefer self.storage.segments.shrinkRetainingCapacity(previous_len);
+    const previous_len = self.storage.segments.len;
+    errdefer self.storage.segments.truncate(previous_len);
     for (targets) |target| {
         const previous = target.link().excluded;
         const entry = try replacements.getOrPut(allocator, previous);
         if (entry.found_existing) continue;
-        const segments = if (previous) |ref| try self.storage.range(ref) else &.{};
-        var combined = try regions.combine(allocator, exclusion.borrowed(allocator, segments), hole, .unite, .{});
+        const segments = if (previous) |ref| try self.storage.range(ref) else Path.View.empty;
+        var combined = try regions.combine(allocator, Path.borrowed(allocator, segments), hole, .unite, .{});
         defer combined.deinit();
         entry.value_ptr.* = (try self.storage.scope(.{}, &combined)).clip.?;
     }

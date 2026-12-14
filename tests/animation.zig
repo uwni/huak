@@ -31,10 +31,10 @@ const Fixture = struct {
     const height = 100;
     const start = [_]Path.Segment{ .{ .move = .{ .x = 10, .y = 10 } }, .{ .cubic = .{ .c1 = .{ .x = 30, .y = 50 }, .c2 = .{ .x = 70, .y = 50 }, .end = .{ .x = 90, .y = 10 } } } };
     const end = [_]Path.Segment{ .{ .move = .{ .x = 10, .y = 10 } }, .{ .cubic = .{ .c1 = .{ .x = 30, .y = 70 }, .c2 = .{ .x = 70, .y = 70 }, .end = .{ .x = 90, .y = 10 } } } };
-    const path_keys = [_]a.PathKey{ .{ .time = 0, .value = &start }, .{ .time = 1, .value = &end } };
+    const path_keys = [_]a.PathKey{ .{ .time = 0, .value = .literal(&start) }, .{ .time = 1, .value = .literal(&end) } };
     const tracks = [_]a.Track{
         .{ .target = curve_id, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .path = &path_keys } },
-        .{ .target = curve_id, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .motion = .{ .path = &start } } },
+        .{ .target = curve_id, .timing = .{ .duration_seconds = 2, .repeat = true }, .property = .{ .motion = .{ .path = .literal(&start) } } },
     };
 
     picture: DisplayList,

@@ -53,7 +53,7 @@ fn allocationCase(allocator: Allocator) !void {
         for (result) |*path| path.deinit();
         allocator.free(result);
     }
-    try std.testing.expect(result[0].segments.items.len != 0 and result[1].segments.items.len != 0);
+    try std.testing.expect(result[0].segments.len != 0 and result[1].segments.len != 0);
 }
 
 test "source section coverage releases working data and partial results at every allocation failure" {

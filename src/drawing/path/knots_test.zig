@@ -19,14 +19,17 @@ test "shared Hobby knot validates edits on each side before a rounding transform
     defer path.deinit();
     try std.testing.expectEqual(1, path.knotRecords().len);
     const dir = path.knotRecords()[0].tangent;
-    const left = &path.segments.items[1].cubic;
-    const right = &path.segments.items[2].cubic;
+    var left = path.segments.get(1).cubic;
+    var right = path.segments.get(2).cubic;
     left.c1.x += 1;
+    path.segments.set(1, .{ .cubic = left });
     right.c2.y += 1;
+    path.segments.set(2, .{ .cubic = right });
     try expectSolved(path, 1, .zero, dir);
     try expectSolved(path, 2, dir, .zero);
     const original = left.c2;
     left.c2.y = std.math.nextAfter(f64, original.y, std.math.inf(f64));
+    path.segments.set(1, .{ .cubic = left });
     try expectSolved(path, 1, .zero, .zero);
     try expectSolved(path, 2, dir, .zero);
     const shift = g.Transform.translation(0, 0x1p40);
@@ -43,13 +46,17 @@ test "shared Hobby knot validates edits on each side before a rounding transform
     try contours.appendTransformed(&appended, path, shift);
     for ([_]Path{ in_place, appended }) |p| try std.testing.expectEqualDeep(placed.knotRecords(), p.knotRecords());
     left.c2 = original;
+    path.segments.set(1, .{ .cubic = left });
     const departing = right.c1;
     right.c1.x += 1;
+    path.segments.set(2, .{ .cubic = right });
     try expectSolved(path, 1, .zero, dir);
     try expectSolved(path, 2, .zero, .zero);
     left.end.x += 1;
+    path.segments.set(1, .{ .cubic = left });
     try expectSolved(path, 1, .zero, .zero);
     right.c1 = departing;
+    path.segments.set(2, .{ .cubic = right });
     try expectSolved(path, 2, .zero, .zero);
 }
 
@@ -62,20 +69,26 @@ test "coincident endpoint controls validate the first noncoincident handle and i
     // The departure uses the chord (order three), the arrival its nearest handle.
     try path.solvedCubicTo(.{ .p0 = .zero, .p1 = .zero, .p2 = .zero, .p3 = x }, x, x);
     try expectSolved(path, 1, x, x);
-    const c = &path.segments.items[1].cubic;
+    var c = path.segments.get(1).cubic;
     c.end.y = 1;
+    path.segments.set(1, .{ .cubic = c });
     try expectSolved(path, 1, .zero, .zero);
     c.end = x;
-    c.c2 = x; // Same departure witness point, different derivative order.
+    path.segments.set(1, .{ .cubic = c });
+    c.c2 = x;
+    path.segments.set(1, .{ .cubic = c }); // Same departure witness point, different derivative order.
     try expectSolved(path, 1, .zero, .zero);
 
     var second = Path.init(a);
     defer second.deinit();
     try second.moveTo(.zero);
     try second.solvedCubicTo(.{ .p0 = .zero, .p1 = .zero, .p2 = x, .p3 = x.scale(2) }, x, .zero);
-    second.segments.items[1].cubic.end.y = 1;
+    var edited = second.segments.get(1);
+    edited.cubic.end.y = 1;
+    second.segments.set(1, edited);
     try expectSolved(second, 1, x, .zero);
-    second.segments.items[1].cubic.c2.y = 1;
+    edited.cubic.c2.y = 1;
+    second.segments.set(1, edited);
     try expectSolved(second, 1, .zero, .zero);
 }
 
@@ -118,7 +131,9 @@ test "closed Hobby seam is stored once and independent directions at a corner su
     try std.testing.expect(records[0].seam);
     try expectSolved(loop, 1, records[0].tangent, records[1].tangent);
     try expectSolved(loop, 3, records[2].tangent, records[0].tangent);
-    loop.segments.items[1].cubic.c1.y += 1;
+    var changed = loop.segments.get(1);
+    changed.cubic.c1.y += 1;
+    loop.segments.set(1, changed);
     try expectSolved(loop, 1, .zero, records[1].tangent);
     try expectSolved(loop, 3, records[2].tangent, records[0].tangent);
     var shifted = try loop.transformed(a, .translation(4, 2));

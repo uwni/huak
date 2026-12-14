@@ -196,5 +196,5 @@ test "native bending matches independent analytic parabola and retains straight 
     var expected = try guide.transformed(t.allocator, .{ .a = 0, .b = 1, .c = -1, .d = 0, .e = 5, .f = 17 });
     defer expected.deinit();
     const straight = runtime.path_values.items[machine.getGlobal("straight").?.handle.index];
-    try t.expectEqualDeep(expected.segments.items, straight.segments.items);
+    try t.expect(expected.segments.eql(straight.segments.view()));
 }

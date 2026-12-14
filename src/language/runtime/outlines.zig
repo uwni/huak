@@ -129,20 +129,20 @@ test "outline snapshots preserve original cubic controls styles and independent 
     const source = try runtime.path(curve);
     const snapshot = try builtin_calls.invoke(&runtime, a, .outlines, &.{curve});
     const picture = (try object_handles.objectValue(&runtime, snapshot, false)).owner;
-    try std.testing.expectEqualDeep(source.segments.items, picture.scene.storage.segments.items);
-    try std.testing.expect(source.segments.items.ptr != picture.scene.storage.segments.items.ptr);
+    try std.testing.expect(source.segments.eql(picture.scene.storage.segments.view()));
+    try std.testing.expect(!source.segments.overlaps(picture.scene.storage.segments.view()));
     const host_value = runtime.host();
     const entries = try sequence(try host_value.field(a, snapshot, "paths"));
     defer a.free(entries);
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     const returned = try runtime.path(entries[0]);
-    try std.testing.expectEqualDeep(source.segments.items, returned.segments.items);
+    try std.testing.expect(source.segments.eql(returned.segments.view()));
     try std.testing.expectEqual(@as(usize, 1), returned.segmentCount());
     const marker = try builtin_calls.invoke(&runtime, a, .path, &.{.{ .vec2 = .{ .x = 4, .y = -2 } }});
     const marker_copy = try builtin_calls.invoke(&runtime, a, .outlines, &.{marker});
-    try std.testing.expectEqualDeep((try runtime.path(marker)).segments.items, (try object_handles.objectValue(&runtime, marker_copy, false)).owner.scene.storage.segments.items);
+    try std.testing.expect((try runtime.path(marker)).segments.eql((try object_handles.objectValue(&runtime, marker_copy, false)).owner.scene.storage.segments.view()));
     const marker_region = try builtin_calls.invoke(&runtime, a, .region, &.{marker});
-    try std.testing.expectEqual(@as(usize, 0), (try runtime.path(marker_region)).segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), (try runtime.path(marker_region)).segments.len);
     try std.testing.expect(runtime.engine == null);
 }
 
@@ -170,8 +170,8 @@ test "raw vector paths borrow source paints without copying their storage and re
     try std.testing.expect(tracking.allocated_bytes - before < @sizeOf(@TypeOf(dashes)));
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     const returned = try runtime.path(entries[0]);
-    try std.testing.expectEqualDeep(curve.segments.items, returned.segments.items);
-    try std.testing.expect(returned.segments.items.ptr != original.scene.storage.segments.items.ptr);
+    try std.testing.expect(curve.segments.eql(returned.segments.view()));
+    try std.testing.expect(!returned.segments.overlaps(original.scene.storage.segments.view()));
     try std.testing.expectEqual(@as(usize, 2), original.scene.nodes.items.len);
     try std.testing.expectEqual(@as(usize, 1), runtime.scene_values.items.len);
     try std.testing.expect(runtime.engine == null);

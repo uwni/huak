@@ -72,13 +72,15 @@ test "triangles of a sphere's patches follow the field near its contour" {
     };
     // The contour's outline, a circle of radius 20, traced within 0.01.
     const margin = 0.01;
-    var outline_segments: [201]Path.Segment = undefined;
-    for (&outline_segments, 0..) |*segment, k| {
+    var outline_segments: Path.Segments = .empty;
+    defer outline_segments.deinit(t.allocator);
+    try outline_segments.reserveKinds(t.allocator, .{ .move = 1, .line = 200 });
+    for (0..201) |k| {
         const angle = 0.1 + 0.8 * @as(f64, @floatFromInt(k)) / 200;
         const point: g.Point = .{ .x = 20 * @cos(angle), .y = 20 * @sin(angle) };
-        segment.* = if (k == 0) .{ .move = point } else .{ .line = point };
+        outline_segments.appendAssumeCapacity(if (k == 0) .{ .move = point } else .{ .line = point });
     }
-    var outline = try patches.Outline.init(t.allocator, &outline_segments, margin);
+    var outline = try patches.Outline.init(t.allocator, outline_segments.view(), margin);
     defer outline.deinit(t.allocator);
     try t.expect(outline.near(.{ .x = 20 * @cos(0.5) + 0.009, .y = 20 * @sin(0.5) }));
     try t.expect(!outline.near(.{ .x = 20 * @cos(0.5) - 0.02, .y = 20 * @sin(0.5) }));

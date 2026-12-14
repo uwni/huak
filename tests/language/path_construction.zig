@@ -139,7 +139,7 @@ test "path literals lower once preserve point evaluation and reach native vector
         for ([_][2][]const u8{ .{ "literal", "ordinary" }, .{ "mixed", "mixed_ordinary" }, .{ "arithmetic", "arithmetic_ordinary" }, .{ "closed", "closed_ordinary" } }) |names| {
             const actual = runtime.path_values.items[machine.getGlobal(names[0]).?.handle.index];
             const expected = runtime.path_values.items[machine.getGlobal(names[1]).?.handle.index];
-            try t.expectEqualDeep(expected.segments.items, actual.segments.items);
+            try t.expect(expected.segments.eql(actual.segments.view()));
         }
         var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
         defer svg.deinit();
@@ -239,16 +239,8 @@ test "polygon builtins preserve units modules host calls and native vector expor
         try execute(&machine);
         const clipped_curve = runtime.path_values.items[machine.getGlobal("clipped_curve").?.handle.index];
         const exact = runtime.path_values.items[machine.getGlobal("exact").?.handle.index];
-        var clipped_has_cubic = false;
-        for (clipped_curve.segments.items) |segment| if (segment == .cubic) {
-            clipped_has_cubic = true;
-        };
-        try t.expect(clipped_has_cubic);
-        var exact_curve = false;
-        for (exact.segments.items) |segment| if (segment == .cubic) {
-            exact_curve = true;
-        };
-        try t.expect(exact_curve);
+        try t.expect(clipped_curve.segments.contains(.cubic));
+        try t.expect(exact.segments.contains(.cubic));
         var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
         defer svg.deinit();
         try t.expect(std.mem.find(u8, svg.bytes(), "<path") != null);

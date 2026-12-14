@@ -25,7 +25,7 @@ pub const Mask = struct {
 
     pub fn init(
         allocator: std.mem.Allocator,
-        segments: []const Path.Segment,
+        segments: Path.View,
         evenodd: bool,
         box: g.BBox,
         sub_w: u32,
@@ -42,7 +42,8 @@ pub const Mask = struct {
         var start = g.Point.zero;
         var has_start = false;
 
-        for (segments) |seg| switch (seg) {
+        var iter = segments.iterator();
+        while (iter.next()) |seg| switch (seg) {
             .move => |p| {
                 if (has_start and !current.eql(start)) {
                     try appendLine(allocator, &edges, toSub(current, box, scale_x, scale_y), toSub(start, box, scale_x, scale_y), max_y);

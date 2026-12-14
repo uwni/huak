@@ -157,8 +157,8 @@ pub fn nativeTransform(value: g.Transform) c.TypstTransform {
 
 /// This is the boundary between analytic drawing geometry and the
 /// MOVE/LINE/CUBIC/CLOSE records accepted by libtypst.
-pub fn segmentSize(segment: Path.Segment) !usize {
-    return if (segment == .arc) segment.arc.cubicCount(g.curve_tolerance) else 1;
+pub fn segmentSize(segments: Path.View, i: usize) !usize {
+    return if (segments.tag(i) == .arc) segments.payload(i, .arc).cubicCount(g.curve_tolerance) else 1;
 }
 
 pub fn encodeSegment(segment: Path.Segment, out: []c.TypstPathSegment) void {
@@ -170,15 +170,15 @@ pub fn encodeSegment(segment: Path.Segment, out: []c.TypstPathSegment) void {
     } else out[0] = pathSegment(segment);
 }
 
-pub fn encodePath(allocator: std.mem.Allocator, segments: []const Path.Segment) ![]c.TypstPathSegment {
+pub fn encodePath(allocator: std.mem.Allocator, segments: Path.View) ![]c.TypstPathSegment {
     var count: usize = 0;
-    for (segments) |s| count = std.math.add(usize, count, try segmentSize(s)) catch return error.OutOfMemory;
+    for (0..segments.len) |i| count = std.math.add(usize, count, try segmentSize(segments, i)) catch return error.OutOfMemory;
     const data = try allocator.alloc(c.TypstPathSegment, count);
     errdefer allocator.free(data);
     var cursor: usize = 0;
-    for (segments) |s| {
-        const n = try segmentSize(s);
-        encodeSegment(s, data[cursor..][0..n]);
+    for (0..segments.len) |i| {
+        const n = try segmentSize(segments, i);
+        encodeSegment(segments.get(i), data[cursor..][0..n]);
         cursor += n;
     }
     return data;

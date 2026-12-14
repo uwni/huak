@@ -156,11 +156,11 @@ test "path queries keep source geometry and release native scratch and caller re
                 .{ .vec2 = .{ .x = 2, .y = 0 } },
             });
             const original = try runtime.path(curve);
-            const controls = original.segments.items[1].cubic;
+            const controls = original.segments.get(1).cubic;
             const closed = try builtin_calls.invoke(&runtime, out, .closed, &.{curve});
             const closed_path = try runtime.path(closed);
-            try std.testing.expect(!closed_path.open and closed_path.segments.items.len == 3);
-            try std.testing.expect(closed_path.segments.items.ptr != original.segments.items.ptr);
+            try std.testing.expect(!closed_path.open and closed_path.segments.len == 3);
+            try std.testing.expect(!closed_path.segments.overlaps(original.segments.view()));
             const arch_area = try builtin_calls.invoke(&runtime, out, .signed_area, &.{closed});
             try std.testing.expectApproxEqAbs(@as(f64, -2.4), arch_area.number, 1e-12);
             const rev_closed = try builtin_calls.invoke(&runtime, out, .reverse, &.{closed});
@@ -215,8 +215,8 @@ test "path queries keep source geometry and release native scratch and caller re
             try std.testing.expectEqualDeep(g.Point.zero, try start[1].vec2.nativePoint());
             try std.testing.expectEqual(@as(f64, 0), start[3].number);
             const unchanged = try runtime.path(curve);
-            try std.testing.expect(unchanged.open and unchanged.segments.items.len == 2);
-            try std.testing.expectEqualDeep(controls, unchanged.segments.items[1].cubic);
+            try std.testing.expect(unchanged.open and unchanged.segments.len == 2);
+            try std.testing.expectEqualDeep(controls, unchanged.segments.get(1).cubic);
             try std.testing.expect(runtime.engine == null);
         }
     };

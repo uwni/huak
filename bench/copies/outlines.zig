@@ -35,7 +35,7 @@ pub fn outlineCase(init: std.process.Init, engine: *typst.Engine) !void {
         }
         for (raw) |path| {
             const copy = try path.clone(scratch.allocator());
-            legacy_checksum += checksum(copy.segments.items);
+            legacy_checksum += checksum(copy.segments.view());
         }
     }
     const legacy_end = std.Io.Clock.awake.now(init.io);
@@ -44,7 +44,7 @@ pub fn outlineCase(init: std.process.Init, engine: *typst.Engine) !void {
         var scratch: std.heap.ArenaAllocator = .init(init.gpa);
         defer scratch.deinit();
         const raw = try outline_geometry.rawPaths(scratch.allocator(), &picture);
-        for (raw) |path| borrowed_checksum += checksum(path.segments.items);
+        for (raw) |path| borrowed_checksum += checksum(path.segments.view());
     }
     const borrowed_end = std.Io.Clock.awake.now(init.io);
     // Second pass in reverse order: borrowed, then legacy.
@@ -53,7 +53,7 @@ pub fn outlineCase(init: std.process.Init, engine: *typst.Engine) !void {
         var scratch: std.heap.ArenaAllocator = .init(init.gpa);
         defer scratch.deinit();
         const raw = try outline_geometry.rawPaths(scratch.allocator(), &picture);
-        for (raw) |path| borrowed_checksum += checksum(path.segments.items);
+        for (raw) |path| borrowed_checksum += checksum(path.segments.view());
     }
     const borrowed_second_end = std.Io.Clock.awake.now(init.io);
     const legacy_second_start = std.Io.Clock.awake.now(init.io);
@@ -67,7 +67,7 @@ pub fn outlineCase(init: std.process.Init, engine: *typst.Engine) !void {
         }
         for (raw) |path| {
             const copy = try path.clone(scratch.allocator());
-            legacy_checksum += checksum(copy.segments.items);
+            legacy_checksum += checksum(copy.segments.view());
         }
     }
     const legacy_second_end = std.Io.Clock.awake.now(init.io);
@@ -77,13 +77,14 @@ pub fn outlineCase(init: std.process.Init, engine: *typst.Engine) !void {
     std.debug.print(
         "case=outline_paths parts={d} segments={d} rounds={d}\n" ++
             "legacy_extract_plus_clone_us_per_round={d:.3}\nborrowed_extract_us_per_round={d:.3}\nchecksum={d:.3}\n",
-        .{ picture.commands.items.len, picture.storage.segments.items.len, rounds, legacy_us, borrowed_us, borrowed_checksum },
+        .{ picture.commands.items.len, picture.storage.segments.len, rounds, legacy_us, borrowed_us, borrowed_checksum },
     );
 }
 
-fn checksum(segments: []const Path.Segment) f64 {
+fn checksum(segments: Path.View) f64 {
     var result: f64 = 0;
-    for (segments) |segment| switch (segment) {
+    var it = segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move, .line => |point| result += point.x + point.y * 0.25,
         .arc => |arc| result += arc.center.x + arc.u.y + arc.end.x * 0.5,
         .cubic => |curve| result += curve.c1.x + curve.c2.y + curve.end.x * 0.5,
@@ -116,7 +117,7 @@ pub fn outlineTextCase(init: std.process.Init, engine: *typst.Engine) !void {
         defer copied.deinit();
         checksum_before += pictureChecksum(&copied);
         commands = copied.commands.items.len;
-        segments = copied.storage.segments.items.len;
+        segments = copied.storage.segments.len;
     }
     const before_end = std.Io.Clock.awake.now(init.io);
     const after_start = std.Io.Clock.awake.now(init.io);
@@ -126,7 +127,7 @@ pub fn outlineTextCase(init: std.process.Init, engine: *typst.Engine) !void {
         try label.addToPicture(&direct, .{});
         try outline_geometry.ensureWithinBudget(&direct);
         checksum_after += pictureChecksum(&direct);
-        if (direct.commands.items.len != commands or direct.storage.segments.items.len != segments) return error.NonEquivalentResult;
+        if (direct.commands.items.len != commands or direct.storage.segments.len != segments) return error.NonEquivalentResult;
     }
     const after_end = std.Io.Clock.awake.now(init.io);
     const direct_second_start = std.Io.Clock.awake.now(init.io);
@@ -159,8 +160,9 @@ pub fn outlineTextCase(init: std.process.Init, engine: *typst.Engine) !void {
 }
 
 fn pictureChecksum(p: *const DisplayList) f64 {
-    var result: f64 = @floatFromInt(p.commands.items.len + p.storage.segments.items.len);
-    for (p.storage.segments.items) |segment| switch (segment) {
+    var result: f64 = @floatFromInt(p.commands.items.len + p.storage.segments.len);
+    var it = p.storage.segments.iterator();
+    while (it.next()) |segment| switch (segment) {
         .move, .line => |point| result += point.x + point.y * 0.25,
         .arc => |arc| result += arc.center.x + arc.u.y + arc.end.x * 0.5,
         .cubic => |curve| result += curve.c1.x + curve.c2.y + curve.end.x * 0.5,

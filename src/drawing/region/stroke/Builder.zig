@@ -14,7 +14,11 @@ options: Options,
 vertices: usize = 0,
 
 pub fn append(self: *Builder, path: Path) !void {
-    for (path.segments.items) |segment| try self.budget(if (segment == .cubic) 3 else if (segment == .close) 0 else 1);
+    for (0..path.segments.len) |i| try self.budget(switch (path.segments.tag(i)) {
+        .cubic => 3,
+        .close => 0,
+        else => 1,
+    });
     try self.result.append(path);
 }
 fn budget(self: *Builder, count: usize) !void {

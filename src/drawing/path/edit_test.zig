@@ -28,7 +28,7 @@ test "appendTransformed matches a transformed temporary without copying it" {
     defer expected.deinit();
     try expected.append(prefix);
     try expected.append(expected_source);
-    try std.testing.expectEqualDeep(expected.segments.items, direct.segments.items);
+    try std.testing.expect(expected.segments.eql(direct.segments.view()));
     try std.testing.expectEqual(expected.current, direct.current);
     try std.testing.expectEqual(expected.start, direct.start);
     try std.testing.expectEqual(expected.open, direct.open);
@@ -36,9 +36,9 @@ test "appendTransformed matches a transformed temporary without copying it" {
     var unchanged = Path.init(allocator);
     defer unchanged.deinit();
     try unchanged.append(prefix);
-    const before = unchanged.segments.items.len;
+    const before = unchanged.segments.len;
     try std.testing.expectError(error.NonFinite, contours.appendTransformed(&unchanged, source, .{ .a = std.math.nan(f64) }));
-    try std.testing.expectEqual(before, unchanged.segments.items.len);
+    try std.testing.expectEqual(before, unchanged.segments.len);
 }
 
 test "open and closed reversal, joins and transformed bounds" {
@@ -81,8 +81,10 @@ test "fresh transforms preserve clone then transform bits and source state" {
             if (expected) |value| try point(value, actual.?);
         }
         fn path(expected: Path, actual: Path) !void {
-            try std.testing.expectEqual(expected.segments.items.len, actual.segments.items.len);
-            for (expected.segments.items, actual.segments.items) |left, right| {
+            try std.testing.expectEqual(expected.segments.len, actual.segments.len);
+            for (0..expected.segments.len) |i| {
+                const left = expected.segments.get(i);
+                const right = actual.segments.get(i);
                 try std.testing.expectEqual(std.meta.activeTag(left), std.meta.activeTag(right));
                 switch (left) {
                     .move, .line => |value| try point(value, if (right == .move) right.move else right.line),
@@ -153,8 +155,8 @@ fn exerciseFreshTransform(allocator: std.mem.Allocator) !void {
     try source.cubicTo(.{ .x = 1, .y = 3 }, .{ .x = -2, .y = 4 }, .{ .x = 5, .y = -1 });
     var output = try source.transformed(allocator, .{ .a = 2, .d = -1, .e = 3 });
     defer output.deinit();
-    try std.testing.expectEqual(@as(f64, 0), source.segments.items[0].move.x);
-    try std.testing.expectEqual(@as(f64, 3), output.segments.items[0].move.x);
+    try std.testing.expectEqual(@as(f64, 0), source.segments.get(0).move.x);
+    try std.testing.expectEqual(@as(f64, 3), output.segments.get(0).move.x);
 }
 
 test "fresh transform releases every failed result allocation" {
@@ -176,8 +178,8 @@ test "joining stationary spans welds their knot without absorbing real short edg
     try tail.cubicTo(source, source, source);
     try contours.join(&path, tail);
     try std.testing.expectEqual(dest, path.current.?);
-    try std.testing.expectEqual(dest, path.segments.items[2].line);
-    const cubic = path.segments.items[3].cubic;
+    try std.testing.expectEqual(dest, path.segments.get(2).line);
+    const cubic = path.segments.get(3).cubic;
     for ([_]Point{ cubic.c1, cubic.c2, cubic.end }) |p| try std.testing.expectEqual(dest, p);
     var measured = try @import("Measure.zig").init(alloc, path, .{});
     defer measured.deinit();
@@ -186,6 +188,6 @@ test "joining stationary spans welds their knot without absorbing real short edg
     try tail.lineTo(short);
     try contours.join(&path, tail);
     try std.testing.expectEqual(short, path.current.?);
-    try std.testing.expectEqual(source, tail.segments.items[1].line);
+    try std.testing.expectEqual(source, tail.segments.get(1).line);
     try std.testing.expectEqual(@as(usize, 6), path.segmentCount());
 }

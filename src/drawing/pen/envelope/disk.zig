@@ -27,7 +27,8 @@ fn unresolvedTurn(a: Point, b: Point, budget: f64) Error!bool {
 
 pub fn regular(path: Path, options: @import("../envelope.zig").Options) Error!bool {
     var current: ?Point = null;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move, .line => |point| current = point,
         .arc => |a| {
             if (a.radius() == null and a.u.cross(a.v) == 0) return false;
@@ -114,10 +115,10 @@ fn transition(builder: *Builder, at: Point, incoming: Point, outgoing: Point, ra
     try builder.line(try builder.offsetPoint(at, to.scale(radius)));
 }
 
-pub fn join(builder: *Builder, before: prep.Piece, after: prep.Piece, radius: f64) Error!void {
+pub fn join(builder: *Builder, before: prep.Piece, after: prep.Piece, arcs: []const Path.Arc, radius: f64) Error!void {
     if (prep.stationary(before.curve) or prep.stationary(after.curve)) return;
-    const incoming = try (if (before.arc) |a| a.derivative(1) else before.curve.endTangent()).normalized();
-    const outgoing = try (if (after.arc) |a| a.derivative(0) else after.curve.startTangent()).normalized();
+    const incoming = try (if (before.arc(arcs)) |a| a.derivative(1) else before.curve.endTangent()).normalized();
+    const outgoing = try (if (after.arc(arcs)) |a| a.derivative(0) else after.curve.startTangent()).normalized();
     if (incoming.eql(outgoing)) return;
     const at = before.curve.p3;
     const origin = try builder.offsetPoint(at, right(incoming).scale(radius));
@@ -143,14 +144,14 @@ fn cap(builder: *Builder, at: Point, incoming: Point, radius: f64, kind: styles.
     try builder.line(try builder.offsetPoint(at, to.scale(radius)));
 }
 
-fn side(builder: *Builder, pieces: []const prep.Piece, radius: f64, reverse: bool, end: styles.Cap) Error!void {
+fn side(builder: *Builder, pieces: []const prep.Piece, arcs: []const Path.Arc, radius: f64, reverse: bool, end: styles.Cap) Error!void {
     var previous: ?Point = null;
     var last: Point = undefined;
     for (0..pieces.len) |i| {
         const piece = pieces[if (reverse) pieces.len - 1 - i else i];
         const curve = if (reverse) piece.curve.reversed() else piece.curve;
         if (prep.stationary(curve)) continue;
-        const native = if (piece.arc) |a| if (reverse) a.reversed() else a else null;
+        const native = if (piece.arc(arcs)) |a| if (reverse) a.reversed() else a else null;
         const first = try (if (native) |a| a.derivative(0) else curve.startTangent()).normalized();
         if (previous) |incoming| {
             try transition(builder, curve.p0, incoming, first, radius);
@@ -170,12 +171,12 @@ fn side(builder: *Builder, pieces: []const prep.Piece, radius: f64, reverse: boo
     try cap(builder, last, previous.?, radius, end);
 }
 
-pub fn trace(builder: *Builder, pieces: []const prep.Piece, at: Point, closed: bool, radius: f64) Error!void {
+pub fn trace(builder: *Builder, pieces: []const prep.Piece, arcs: []const Path.Arc, at: Point, closed: bool, radius: f64) Error!void {
     const ends: Builder.Ends = if (closed) .{ .start = .round, .end = .round } else builder.ends orelse .{ .start = builder.options.cap, .end = builder.options.cap };
     for (pieces) |piece| {
         if (prep.stationary(piece.curve)) continue;
-        try side(builder, pieces, radius, false, ends.end);
-        try side(builder, pieces, radius, true, ends.start);
+        try side(builder, pieces, arcs, radius, false, ends.end);
+        try side(builder, pieces, arcs, radius, true, ends.start);
         return builder.result.close();
     }
     if (closed or (ends.start == .butt and ends.end == .butt)) return;

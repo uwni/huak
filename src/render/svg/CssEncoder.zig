@@ -309,16 +309,16 @@ test "names follow the rules they name, not the document or its order" {
 test "a motion keeps its start distance inline for pages that stop the animation" {
     var css: CssEncoder = .init(std.testing.allocator);
     defer css.deinit();
-    const line = [_]@import("../../drawing/path/Path.zig").Segment{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 100, .y = 0 } } };
+    const line = @import("../../drawing/path/Path.zig").View.literal(&.{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 100, .y = 0 } } });
     const from_start = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
-    var track: animation.Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = &line, .keys = &from_start, .rotate = .none } } };
+    var track: animation.Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = line, .keys = &from_start, .rotate = .none } } };
     _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("", css.style());
     track.timing.phase = 0.5;
     _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("animation-delay:-2s;offset-distance:50%", css.style());
     const late = [_]animation.ScalarKey{ .{ .time = 0, .value = 0.25 }, .{ .time = 1, .value = 0.75 } };
-    track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = &line, .keys = &late, .rotate = .none } } };
+    track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = line, .keys = &late, .rotate = .none } } };
     _ = try css.element(&.{&track});
     try std.testing.expectEqualStrings("offset-distance:25%", css.style());
 }

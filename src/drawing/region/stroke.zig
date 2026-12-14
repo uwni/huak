@@ -141,11 +141,11 @@ fn maxSlope(positions: []const f64, widths: []const f64) error{InvalidProfile}!f
 pub fn profileTracing(allocator: Allocator, path: Path, positions: []const f64, widths: []const f64, options: Options) !Path {
     if (positions.len > options.max_vertices) return error.GeometryWorkLimit;
     try validate(options);
-    if (path.segments.items.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
+    if (path.segments.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
     const slope = try maxSlope(positions, widths);
-    for (path.segments.items) |segment| if (segment == .close and widths[0] != widths[widths.len - 1]) return error.DiscontinuousClosedProfile;
+    if (widths[0] != widths[widths.len - 1] and path.segments.contains(.close)) return error.DiscontinuousClosedProfile;
     if (slope == 0) {
-        if (path.segments.items.len == 0) return Path.init(allocator);
+        if (path.segments.len == 0) return Path.init(allocator);
         return strokeTracing(allocator, path, widths[0], options);
     }
     const base_budget = options.tolerance * 0.125;
@@ -165,7 +165,8 @@ pub fn profileTracing(allocator: Allocator, path: Path, positions: []const f64, 
     var points: std.ArrayList(Point) = .empty;
     defer points.deinit(allocator);
     var start: ?Point = null;
-    for (flat.segments.items) |segment| switch (segment) {
+    var flat_iter = flat.segments.iterator();
+    while (flat_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (start != null) try profiledContour(&builder, points.items, false, positions, widths);
             points.clearRetainingCapacity();
@@ -219,11 +220,7 @@ test "fixed stroke tracing preserves cubics and exact square caps" {
     try curve.cubicTo(.{ .x = 2, .y = 5 }, .{ .x = 8, .y = 5 }, .{ .x = 10, .y = 0 });
     var curved = try strokeTracing(std.testing.allocator, curve, 2, .{});
     defer curved.deinit();
-    var cubics: usize = 0;
-    for (curved.segments.items) |segment| if (segment == .cubic) {
-        cubics += 1;
-    };
-    try std.testing.expect(cubics > 0);
+    try std.testing.expect(curved.segments.contains(.cubic));
 }
 
 fn allocationExercise(allocator: Allocator) !void {
@@ -277,7 +274,7 @@ test "stationary open caps and closed points remain distinct" {
     try point.close();
     var closed = try strokeTracing(std.testing.allocator, point, 4, .{ .cap = .round });
     defer closed.deinit();
-    try std.testing.expectEqual(@as(usize, 0), closed.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), closed.segments.len);
 }
 
 test {

@@ -34,8 +34,10 @@ test "a straight cubic admits an arc-length gradient exactly while its direction
     try std.testing.expectEqual(Point{ .x = 5, .y = 5 }, contours.linearAxis(curve).?[1]);
     try curve.lineTo(.{ .x = 4, .y = 4 });
     try std.testing.expect(contours.linearAxis(curve) == null);
-    curve.segments.items.len = 2;
-    curve.segments.items[1].cubic.c2 = .{ .x = -4, .y = -4 };
+    curve.segments.truncate(2);
+    var s = curve.segments.get(1);
+    s.cubic.c2 = .{ .x = -4, .y = -4 };
+    curve.segments.set(1, s);
     try std.testing.expect(contours.linearAxis(curve) == null);
 }
 
@@ -64,24 +66,24 @@ test "subpaths round trip exact mixed contours and own independent paths" {
     try std.testing.expectEqual(Point{ .x = 10, .y = 1 }, parts[1].start.?);
     try std.testing.expectEqual(Point{ .x = 11, .y = 3 }, parts[1].current.?);
     try std.testing.expect(parts[2].open);
-    try std.testing.expectEqual(@as(usize, 1), parts[2].segments.items.len);
+    try std.testing.expectEqual(@as(usize, 1), parts[2].segments.len);
     try std.testing.expect(!parts[3].open);
-    try std.testing.expectEqual(@as(usize, 2), parts[3].segments.items.len);
+    try std.testing.expectEqual(@as(usize, 2), parts[3].segments.len);
     var joined = Path.init(allocator);
     defer joined.deinit();
     for (parts) |part| try joined.append(part);
-    try std.testing.expectEqualDeep(source.segments.items, joined.segments.items);
-    try std.testing.expect(std.math.signbit(parts[0].segments.items[0].move.x));
+    try std.testing.expect(source.segments.eql(joined.segments.view()));
+    try std.testing.expect(std.math.signbit(parts[0].segments.get(0).move.x));
     try std.testing.expectEqual(source.current, joined.current);
     try std.testing.expectEqual(source.start, joined.start);
     try std.testing.expectEqual(source.open, joined.open);
     try source.transform(g.Transform.translation(100, 200));
     try std.testing.expectError(error.InvalidPath, parts[0].lineTo(.zero));
     try parts[1].lineTo(.{ .x = 12, .y = 4 });
-    try std.testing.expectEqual(Point{ .x = -0.0, .y = 1 }, parts[0].segments.items[0].move);
+    try std.testing.expectEqual(Point{ .x = -0.0, .y = 1 }, parts[0].segments.get(0).move);
     try std.testing.expectEqual(Point{ .x = 20, .y = 5 }, parts[2].current.?);
     try std.testing.expectEqual(Point{ .x = 120, .y = 205 }, source.current.?);
-    try std.testing.expectEqual(@as(usize, 9), source.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 9), source.segments.len);
 }
 
 test "subpaths retain separate hole winding and handle empty and single paths" {
@@ -102,7 +104,7 @@ test "subpaths retain separate hole winding and handle empty and single paths" {
         allocator.free(single);
     }
     try std.testing.expectEqual(@as(usize, 1), single.len);
-    try std.testing.expectEqualDeep(source.segments.items, single[0].segments.items);
+    try std.testing.expect(source.segments.eql(single[0].segments.view()));
     try source.moveTo(.{ .x = 2, .y = 2 });
     try source.lineTo(.{ .x = 2, .y = 8 });
     try source.lineTo(.{ .x = 8, .y = 8 });
@@ -130,7 +132,7 @@ test "subpaths diagnose malformed topology and nonfinite coordinates" {
     try source.close();
     try source.segments.append(allocator, .{ .line = .zero });
     try std.testing.expectError(error.InvalidPath, contours.subpaths(source, allocator));
-    source.segments.items[2] = .close;
+    try source.segments.replace(allocator, 2, .close);
     try std.testing.expectError(error.InvalidPath, contours.subpaths(source, allocator));
     source.segments.clearRetainingCapacity();
     try source.segments.append(allocator, .{ .move = .{ .x = std.math.nan(f64), .y = 0 } });

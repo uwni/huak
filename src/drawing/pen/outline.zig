@@ -21,7 +21,8 @@ fn appendSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: ni
 fn addExactSupports(allocator: Allocator, points: *std.ArrayList(g.Point), nib: nibs.Nib, path: Path, limit: usize) Error!void {
     var current: ?g.Point = null;
     var start: ?g.Point = null;
-    for (path.segments.items) |segment| switch (segment) {
+    var path_iter = path.segments.iterator();
+    while (path_iter.next()) |segment| switch (segment) {
         .move => |point| {
             current = point;
             start = point;
@@ -135,11 +136,7 @@ test "square nib envelope retains straight stroke area and one open contour" {
     try std.testing.expectEqual(@as(f64, -0.5), box.min.x);
     try std.testing.expectEqual(@as(f64, 10.5), box.max.y);
     try std.testing.expectApproxEqAbs(@as(f64, 21), result.signedArea(), 1e-9);
-    var moves: usize = 0;
-    for (result.segments.items) |segment| if (segment == .move) {
-        moves += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 1), moves);
+    try std.testing.expectEqual(@as(usize, 1), result.segments.count(.move));
 }
 
 test "closed swept path retains a clockwise hole with no filled interior" {
@@ -159,11 +156,7 @@ test "closed swept path retains a clockwise hole with no filled interior" {
     var region = try @import("../region/root.zig").combine(std.testing.allocator, result, empty, .unite, .{ .tolerance = 1e-8 });
     defer region.deinit();
     try std.testing.expectApproxEqAbs(@as(f64, 40), region.signedArea(), 1e-9);
-    var contours: usize = 0;
-    for (result.segments.items) |segment| if (segment == .move) {
-        contours += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 1), contours);
+    try std.testing.expectEqual(@as(usize, 1), result.segments.count(.move));
     // A line through the hole intersects exactly four true boundary edges.
     var across = try rectangleTestLine(std.testing.allocator);
     defer across.deinit();
@@ -202,7 +195,7 @@ test "singular line nibs sweep nonzero area without matrix inversion" {
     try std.testing.expectApproxEqAbs(@as(f64, 32), result.signedArea(), 0.004);
     var empty = try strokeOutline(std.testing.allocator, .{ .ellipse = g.Transform.scaling(0, 0) }, centerline, .{});
     defer empty.deinit();
-    try std.testing.expectEqual(@as(usize, 0), empty.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.segments.len);
 }
 
 test "invalid tolerance and unrepresentable offsets fail while thin outlines retain precision" {
@@ -242,7 +235,7 @@ fn styledAllocationExercise(allocator: Allocator) !void {
     try path.lineTo(.{ .x = 2, .y = 2 });
     var result = try strokeOutline(allocator, nibs.Nib.square(), path, .{ .cap = .square, .join = .miter });
     defer result.deinit();
-    try std.testing.expect(result.segments.items.len != 0);
+    try std.testing.expect(result.segments.len != 0);
 }
 test "styled envelope allocation failures release all geometry" {
     var moving = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
@@ -264,7 +257,7 @@ test "polygon outlines borrow nib vertices and retain validation order" {
     var outline = try strokeOutline(failing.allocator(), .{ .polygon = &vertices }, empty, .{});
     defer outline.deinit();
     try std.testing.expectEqual(@as(usize, 0), failing.allocations);
-    try std.testing.expectEqual(@as(usize, 0), outline.segments.items.len);
+    try std.testing.expectEqual(@as(usize, 0), outline.segments.len);
     try std.testing.expectEqualSlices(u8, std.mem.asBytes(&snapshot), std.mem.asBytes(&vertices));
     try std.testing.expectError(error.StrokeWorkLimit, strokeOutline(std.testing.allocator, .{ .polygon = &vertices }, empty, .{ .max_vertices = 3 }));
     vertices[0].x = std.math.nan(f64);

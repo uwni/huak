@@ -36,7 +36,7 @@ pub fn write(self: anytype, out: *DisplayList, nodes: []const Node, box: ?g.BBox
 /// many; null where it paints nothing, which would hide all inside.
 fn enter(self: anytype, out: *DisplayList, id: u32) !?usize {
     const shape_ = try clipShape(self, id);
-    if (shape_.segments.items.len == 0) return null;
+    if (shape_.segments.len == 0) return null;
     const depth = try enterClips(self, out, self.leaves.items[id].clip);
     try out.beginScopeView(.{}, &shape_);
     return depth + 1;
@@ -80,8 +80,9 @@ fn closedPath(self: anytype, id: u32) !Path {
     const leaf = self.leaves.items[id];
     const view = try leaf.picture.geometry().view(self.arena, leaf.draw().path);
     var result = Path.init(self.arena);
-    try result.segments.ensureUnusedCapacity(self.arena, view.segments.items.len);
-    for (view.segments.items) |segment| switch (segment) {
+    try result.segments.reserveFor(self.arena, view.segments.view());
+    var view_iter = view.segments.iterator();
+    while (view_iter.next()) |segment| switch (segment) {
         .move => |point| {
             if (result.open) try result.close();
             try result.moveTo(leaf.transform.apply(point));
@@ -141,7 +142,7 @@ fn drawing(self: anytype, leaf: Leaf, part: Piece, visible: g.BBox) !?Drawn {
     if (part.fills_clip) {
         // The group clips to the paint's coverage; a box around its
         // curves, in its own coordinates, fills it.
-        const tight = (try DisplayList.pathBounds(view.segments.items, if (leaf.component == .stroke) draw.style.pen else null, .{})) orelse return error.InvalidPath;
+        const tight = (try DisplayList.pathBounds(view.segments.view(), if (leaf.component == .stroke) draw.style.pen else null, .{})) orelse return error.InvalidPath;
         // Wider than the curves, so that no edge of the box runs
         // along the clip and anti-aliases with it.
         const box = tight.expanded(0.1 * @max(tight.max.x - tight.min.x, tight.max.y - tight.min.y));
