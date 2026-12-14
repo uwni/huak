@@ -1,0 +1,53 @@
+// Drawing roles belong to the caller. No active theme or global color cycle.
+import color.mix
+import palette
+
+// Resolve each swatch when its default is needed. Importing std alone
+// must not allocate drawing handles.
+export struct Theme
+    paper:color = block import colors; return colors.chalk end
+    ink:color = block import colors; return colors.graphite end
+    primary:color = block import colors; return colors.ultramarine end
+    secondary:color = block import colors; return colors.malachite end
+    accent:color = block import colors; return colors.cinnabar end
+    muted:color = block import colors; return mix(colors.graphite, colors.muscovite, 0.37) end
+    grid:color = block import colors; return mix(colors.graphite, colors.chalk, 0.86) end
+    series:list = palette.huak()
+end
+
+export fn light() -> Theme
+    return Theme()
+end
+
+export fn dark() -> Theme
+    import colors.{graphite, muscovite, chalk}
+    series := palette.huak()
+    for i in 0:len(series)-1 do
+        series[i] = mix(series[i], muscovite, 0.42, space: "oklab")
+    end
+    return Theme(
+        paper: graphite,
+        ink: chalk,
+        primary: series[0],
+        secondary: series[2],
+        accent: series[1],
+        muted: mix(graphite, muscovite, 0.64),
+        grid: mix(graphite, muscovite, 0.16),
+        series: series,
+    )
+end
+
+export fn monochrome() -> Theme
+    import colors.{graphite, white}
+    gray := mix.with(graphite, white)
+    return Theme(
+        paper: white,
+        ink: graphite,
+        primary: gray(0.08),
+        secondary: gray(0.32),
+        accent: graphite,
+        muted: gray(0.42),
+        grid: gray(0.86),
+        series: palette.steps([graphite, gray(0.54)], 5),
+    )
+end

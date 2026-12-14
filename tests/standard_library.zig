@@ -4,6 +4,7 @@ test {
     _ = @import("standard_library/modules.zig");
     _ = @import("standard_library/mixfix.zig");
     _ = @import("standard_library/brushes.zig");
+    _ = @import("standard_library/colors.zig");
     _ = @import("standard_library/pen_motion.zig");
     _ = @import("standard_library/cut.zig");
     _ = @import("standard_library/cut_outlines.zig");

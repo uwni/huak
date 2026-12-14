@@ -1,6 +1,8 @@
 import space as s
 import paint.*
 import regions.*
+import theme
+import colors.alpha
 
 // Two ways to color a textbook figure. The light keeps its place on the
 // page whatever the camera, and hidden lines show dashed through the ink.
@@ -21,8 +23,8 @@ twin := transformed(part, translate((64pt, 30pt, 0pt)))
 camera := s.orthographic(-65deg, 28deg)
 tones := s.Tones()
 view := s.project([part, twin], camera, light: s.page_light(camera), isophotes: tones.cuts)
-inks := [rgb(0.16, 0.61, 0.58, 0.85), rgb(0.86, 0.47, 0.20, 0.85)]
-dark := rgb(0.12, 0.17, 0.19)
+scheme := theme.light()
+inks := [scheme.secondary.alpha(0.85), scheme.accent.alpha(0.85)]
 
 fn drawn(line:any) -> bool
     return line.kind == "outline" or line.kind == "edge"
@@ -30,7 +32,7 @@ end
 
 // The lines each solid hides, for the coloring to show through its ink.
 fn behind(source:int) -> picture
-    dashed := pen(dark, 0.35pt, dash: [1.6pt, 1pt])
+    dashed := pen(scheme.ink, 0.35pt, dash: [1.6pt, 1pt])
     hidden := picture()
     for line in view.lines do
         if line.source == source and drawn(line) and not line.visible then append(hidden, draw(line.curve, dashed)) end
@@ -46,7 +48,7 @@ default drawing picture() do
     end
     +s.toned(left, inks, tones, behind: behind(0), translucent: translucent)
     +s.flat(right, inks, tones, behind: behind(1), translucent: translucent)
-    edge := pen(dark, 0.5pt)
+    edge := pen(scheme.ink, 0.5pt)
     for line in view.lines do
         if drawn(line) and line.visible then +draw line.curve with edge end
     end

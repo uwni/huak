@@ -1,11 +1,6 @@
 import "../plot.huak".*
-import color.rgb
+import colors.{graphite, ultramarine, malachite, cinnabar, white}
 
-ink := rgb(0.10, 0.17, 0.23)
-blue := rgb(0.12, 0.32, 0.56)
-teal := rgb(0.02, 0.46, 0.44)
-rust := rgb(0.73, 0.31, 0.16)
-white := rgb(1, 1, 1)
 bold := typ.module[#let style(body) = strong(body)]
 
 // The input values here are whole percentage points.
@@ -15,7 +10,7 @@ fn change(d:BarDatum) -> string?
     return "−"+str(int(-d.value))+"%"
 end
 
-fig := Figure(540pt, 360pt, margin: 12pt, gap: 24pt, ink:)
+fig := Figure(540pt, 360pt, margin: 12pt, gap: 24pt, ink: graphite)
 a := axis(fig, (0, 0))
 b := axis(fig, (0, 1))
 c := axis(fig, (1, 0))
@@ -31,7 +26,7 @@ ys := [24, 42, 34]
 plotting a do
     title typ[*Original values*]
     ylim [0, 50]
-    +Bar(xs, ys, fill: blue, labels: BarLabels())
+    +Bar(xs, ys, fill: ultramarine, labels: BarLabels())
 end
 plotting b do
     title typ[*Multiples of 20*]
@@ -43,20 +38,20 @@ plotting b do
         color: white,
         style: bold,
     )
-    +Bar(xs, ys, fill: teal, labels: multiples)
+    +Bar(xs, ys, fill: malachite, labels: multiples)
 end
 plotting c do
     title typ[*Change by group*]
     ylim [-10, 20]
     changes := BarLabels(formatter: change, position: "outside", style: bold)
-    +bar categories xs values [9, -4, 12] grouped "g" filled blue with labels changes
-    +bar categories xs values [14, 6, -5] grouped "g" filled rust with labels changes
+    +bar categories xs values [9, -4, 12] grouped "g" filled ultramarine with labels changes
+    +bar categories xs values [14, 6, -5] grouped "g" filled cinnabar with labels changes
 end
 plotting d do
     title typ[*Values per segment*]
     xlim [0, 100]
     labels := BarLabels(color: white, style: bold)
-    +Bar(xs, [32, 48, 57], orientation: "horizontal", stack: "s", fill: blue, labels:)
-    +Bar(xs, [58, 29, 38], orientation: "horizontal", stack: "s", fill: teal, labels:)
+    +Bar(xs, [32, 48, 57], orientation: "horizontal", stack: "s", fill: ultramarine, labels:)
+    +Bar(xs, [58, 29, 38], orientation: "horizontal", stack: "s", fill: malachite, labels:)
 end
 default render fig

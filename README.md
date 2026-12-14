@@ -62,6 +62,44 @@ zig build playground
 
 将静态 HTTP 服务器的根目录设为 `zig-out/playground/`，在浏览器打开服务地址。从 **Examples** 下拉列表选择示例即可编辑并渲染，选回 **Scratchpad** 可继续编辑原稿。构建时会自动收录 `examples/` 下的 `.huak` 脚本，`lib/` 子目录里的模块供示例导入。
 
+## 颜色、色板与主题
+
+用 `theme.light()`、`theme.dark()` 或 `theme.monochrome()` 为一幅图选择背景、墨色、主体色、辅助色和强调色。每次调用都返回独立的主题，可以在同一个脚本里并排绘制。见[三种主题和常用色板](examples/language/palettes.huak)。
+
+`palette.huak()` 默认依次使用群青、朱砂、石绿、粉紫、赭黄和浅石青。粉紫由朱砂和群青调入白垩，赭黄由黄赭石调入雌黄，浅石青由石青调入白云母粉。深色主题将同一组六色调亮，保留系列顺序。浅色主题的 `primary`、`secondary`、`accent` 分别是群青、石绿和朱砂。
+
+这些色值是矿物颜料的 sRGB 近似色。可直接使用 `colors.ultramarine`、`colors.cinnabar`、`colors.malachite`、`colors.azurite`、`colors.orpiment`、`colors.ochre`、`colors.graphite`、`colors.muscovite` 和 `colors.chalk`。例如 `color.mix(colors.azurite, colors.muscovite, 0.5)` 可以得到不透明的浅蓝色。
+
+```huak
+import paint.*
+import palette
+import theme
+import colors.alpha
+
+t := theme.light()
+values := [-2, -1, 0, 2, 4, 6, 8]
+error_color := palette.sample.with([t.primary, t.grid, t.accent], levels: [-2, 0, 8])
+default drawing picture(80mm, 24mm) do
+    +rectangle((0mm, 0mm), 80mm, 24mm) filled t.paper
+    for i in 0:len(values)-1 do
+        +circle((10mm + i*10mm, 12mm), 4mm) filled error_color(values[i]).alpha(0.9)
+    end
+end
+```
+
+| 需要 | 写法 |
+|---|---|
+| 构造颜色 | `color.rgb(r,g,b[,a])`、`color.hex("#3366cc")`、`color.hsl(210deg,0.8,0.5)`、`color.hsv`、`color.oklab`、`color.oklch` |
+| 命名颜色与明暗调整 | `import colors.*` 后使用 `blue.lighten(0.2)`、`red.darken(0.4)`、`teal.alpha(0.5)`。也可以 `import colors as color` 后写 `color.blue` |
+| 循环取色 | `palette.pick(t.series, i)` 从下标 0 开始，超过末尾后从头再取 |
+| 按值取色 | `palette.sample(stops, x)` 默认按 0 到 1 均匀分布。指定 `levels:` 后按严格递增的实际数值插值，越界取端色 |
+| 离散化和反转 | `palette.steps(stops, 7)` 含两个端点，取一个颜色时取中点。`palette.reversed(stops)` 返回新列表 |
+| 渐变和笔触 | `gradient.linear(a, b, stops)`、`brush.spectrum(curve, 2pt, stops)` |
+
+`stops` 是普通颜色列表。分类可选 `palette.huak()`、`tableau10()`、`okabe_ito()`、`set1()`、`pastel()`。连续配色可选 `grayscale()`、`sequential()`、`diverging()`、`viridis()`、`plasma()`、`inferno()`、`magma()`、`cividis()`、`coolwarm()`、`rd_bu()`、`twilight()`、`turbo()`、`rainbow()`。这些函数都在 `palette` 模块内，每次返回一份新列表。
+
+`color.mix(a, b, t)`、`palette.sample` 和 `palette.steps` 默认在 sRGB 通道上插值，可选 `space: "oklab"`。透明度始终独立线性插值。Oklab 和 OKLCH 颜色转回 sRGB 后逐通道截到 0 至 1。渐变渲染仍使用原有插值规则。
+
 ## 沿路径改变笔尖
 
 `moving()` 中的 `t` 从 0 到 1，表示当前子路径的弧长比例。下例使用同一支笔绘制曲线和擦除指定对象。方笔的横向尺寸随 `t²` 增长，纵向尺寸减半，同时旋转 135°。

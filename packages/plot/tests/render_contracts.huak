@@ -1,24 +1,24 @@
 import "../plot.huak".*
-import color.rgb
+import colors.{white, red, blue}
 
 fn probe(kind:string) -> picture
-    fig := Figure(200pt, 200pt, margin: 0pt)
+    fig := Figure(200pt, 200pt, margin: 0pt, background: white)
     ax := add_axis(fig, Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], ylim: [0, 1]))
     plotting ax do
         if kind == "logarithmic" then
             xscale "log10"
             xlim [1, 100]
-            +Lines([0.1, 1000], [0.5, 0.5], color: rgb(1, 0, 0), width: 2pt)
-            +Scatter([10], [0.75], marker: marker("square", size: 12pt), color: rgb(0, 0, 1), stroked: false)
+            +Lines([0.1, 1000], [0.5, 0.5], color: red, width: 2pt)
+            +Scatter([10], [0.75], marker: marker("square", size: 12pt), color: blue, stroked: false)
         elseif kind == "linear" then
             xlim [0, 1]
-            +Lines([-1, 2], [0.5, 0.5], color: rgb(1, 0, 0), width: 2pt)
-            +Scatter([0.5], [0.75], marker: marker("square", size: 12pt), color: rgb(0, 0, 1), stroked: false)
+            +Lines([-1, 2], [0.5, 0.5], color: red, width: 2pt)
+            +Scatter([0.5], [0.75], marker: marker("square", size: 12pt), color: blue, stroked: false)
         else
             // Bounds crossing in the middle: only the two side triangles
             // between the lines are filled.
             xlim [0, 1]
-            +band x [0, 1] lower [0, 1] upper [1, 0] filled rgb(0, 0, 1)
+            +band x [0, 1] lower [0, 1] upper [1, 0] filled blue
         end
     end
     return render fig

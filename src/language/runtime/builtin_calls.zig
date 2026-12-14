@@ -54,7 +54,7 @@ fn invokeNamed(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, ar
         .outlines => return outlines.extractOutlines(self, arg.object),
         .print, .to_int, .to_number, .to_string => return formatting.invoke(self, a, id, arg),
         .sin, .cos, .tan, .gamma, .lgamma, .beta, .erf, .erfc, .sqrt, .abs, .log, .log10, .floor, .ceil, .round, .min, .max, .pow, .atan2, .vec2, .vec3, .dot, .norm, .unit, .lerp => return math.invoke(id, arg),
-        .rgb, .gradient_linear, .gradient_radial, .gradient_patches, .gradient_fan => return paints.invoke(self, id, arg),
+        .rgb, .hex, .hsl, .hsv, .oklab, .oklch, .mix, .sample, .gradient_linear, .gradient_radial, .gradient_patches, .gradient_fan => return paints.invoke(self, id, arg),
         .pen, .pencircle, .pensquare, .makepen, .makepath, .penoffset, .envelope, .stroke_outline, .stroke_sections => return pen.invoke(self, a, id, arg),
         .matrix, .translate, .scale, .rotate, .compose, .inverse, .apply, .mapped, .bent, .transformed => return transforms.invoke(self, id, arg),
         .len, .bezier, .rectangle, .circle, .ellipse, .arc, .smooth, .compound, .contour_ranges, .subpaths, .reverse, .closed, .joined, .trimmed, .clipped, .fillet => return paths.invoke(self, a, id, arg),

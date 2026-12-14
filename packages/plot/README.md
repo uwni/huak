@@ -35,6 +35,31 @@ default render fig
 
 完整参数和数据语义见 [API 文档](docs/plot.md)；示例及真实 SVG/PDF 见 [图集](docs/gallery.md)。实际运行记录及限制见 [验证记录](docs/verification.md)。
 
+## 配色
+
+默认图表使用 `theme.light()` 的白垩底色、石墨轴线和浅色网格。图例沿用图表底色，`background: none` 时两者都透明。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
+
+`Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。系列默认循环使用 `palette.huak()` 的群青、朱砂、石绿、粉紫、赭黄和浅石青。热图默认用 `palette.sequential()`，按 `clim` 在色标间插值，并与色条共用取色规则。`palette.diverging()` 从群青经过白垩过渡到朱砂。
+
+```huak
+import "../plot.huak".*
+import palette
+import theme
+
+t := theme.dark()
+ink := t.ink
+ticks := typ.module[#let style(body) = text(fill: huak.ink, body)]
+fig := Figure(background: t.paper, ink: t.ink, grid_color: t.grid, palette: t.series, tick_style: ticks)
+ax := axis(fig)
+plotting ax do
+    +Heatmap([[0, 2], [1, 3]], colormap: palette.viridis(), clim: [0, 3])
+    colorbar "right"
+end
+default render(fig)
+```
+
+迁移热图时，将 `colormap("diverging")` 改为 `palette.diverging()`，将 `colormap("sequential")` 改为 `palette.sequential()`。自定义色标中的每个 `[r, g, b]` 改写成 `color.rgb(r, g, b)`。见[热图示例](examples/heatmap.huak)。
+
 ## 柱上标签
 
 在 `plotting` 块里写 `+Bar(xs, ys, labels: BarLabels())` 即可显示每根柱的数值。`label` 为图例文字，`labels` 控制柱上标签。下面的柱高为 24、42、34，柱内显示各自相对于 20 的倍数。

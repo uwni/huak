@@ -1,6 +1,6 @@
 // Plot descriptions are ordinary Huak structs. No renderer or global current axis.
 import assertions.assert
-import color.rgb
+import theme
 
 export struct Marker
     shape:path
@@ -421,15 +421,17 @@ export struct Axis
     sides:dict = {}
 end
 
+defaults := theme.light()
+
 export struct Figure(width:length = 400pt, height:length = 280pt)
     margin:length = 0pt
     gap:length = 16pt
-    background:color? = rgb(1, 1, 1)
+    background:color? = defaults.paper
     palette:list? = none
     font_size:length = 9pt
     tick_style:typ.module? = none
-    ink:color = rgb(0.15, 0.15, 0.15)
-    grid_color:color = rgb(0.88, 0.88, 0.88)
+    ink:color = defaults.ink
+    grid_color:color = defaults.grid
     line_width:length = 1.2pt
     auto_bounds:bool = false
     axes:list = []

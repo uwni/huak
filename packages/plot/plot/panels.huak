@@ -1,7 +1,6 @@
 // A figure's panels: their layers, resolved and shared scales, and the mapping
 // from data to page coordinates that every later phase uses.
 import assertions.assert
-import color.rgb
 import "model.huak".{Figure, Axis, Side, Errorbars, Band, Cells, horizontal, primary, validate_cell}
 import "rulers.huak" as rulers
 import "breaks.huak" as cuts
@@ -36,12 +35,6 @@ export struct Panel
     legend_bottom:length = 0pt
     color_right:length = 0pt
     color_bottom:length = 0pt
-end
-
-export fn palette(fig:Figure) -> list
-    colors := fig.palette ?? [rgb(0, 0.45, 0.7), rgb(0.85, 0.33, 0.1), rgb(0, 0.6, 0.5), rgb(0.8, 0.47, 0.65), rgb(0.9, 0.6, 0), rgb(0.35, 0.7, 0.9)]
-    assert(len(colors) > 0, "palette must not be empty")
-    return colors
 end
 
 export fn errorbar_upper(item:Errorbars) -> list

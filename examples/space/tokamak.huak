@@ -3,6 +3,8 @@ import paint.*
 import regions.*
 import geometry.{arc, bezier, arclength, sample_at_fraction}
 import math.{PI, sin, cos, unit}
+import theme
+import colors.{alpha, mix, muscovite, orpiment}
 
 // Tokamak stepped cutaway with translucent plasma and 2D magnetic field lines:
 // - Central Solenoid (CS): 6 stacked copper modules with conductor turns
@@ -15,13 +17,15 @@ import math.{PI, sin, cos, unit}
 //   (B = B_T + B_P), toroidal plasma current (I_p), and poloidal field loop
 //   (B_P) drawn as sleek 2D curves with flat 2D arrowheads in native depth order.
 
-theme := typ.module[
+scheme := theme.light()
+text_ink := scheme.ink
+lettering := typ.module[
   #let style(body) = {
-    set text(font: "Libertinus Serif", size: 8.5pt, fill: rgb("#1d262e"))
+    set text(font: "Libertinus Serif", size: 8.5pt, fill: huak.text_ink)
     body
   }
 ]
-typ.show theme.style
+typ.show lettering.style
 
 X_AXIS := (1, 0, 0)
 Z_AXIS := (0, 0, 1)
@@ -35,10 +39,6 @@ fn turned_about(body:any, angle:angle, axis:vec3) -> any
     return transformed(body, rotate(angle, axis: axis))
 end
 
-fn rgba(r:float, g:float, b:float, a:float) -> color
-    return rgb(r, g, b, a)
-end
-
 fn round_pen(ink:color, width:length) -> pen
     return pen(ink, width, cap: "round", join: "round")
 end
@@ -47,7 +47,6 @@ fn cyl_point(rad:length, phi:angle, z:length) -> vec3
     return (rad * cos(phi), rad * sin(phi), z)
 end
 
-mixfix(rgba) rgba red _ green _ blue _ alpha _ in unary
 mixfix(round_pen) stroke _ width _ in unary
 mixfix(arc) arc around _ radius _ from _ sweep _ in unary
 mixfix(bezier) cubic from _ c1 _ c2 _ to _ in unary
@@ -182,16 +181,17 @@ mixfix(project_point) _ projected azimuth _ elevation _ in path
 shapes := []
 inks := []
 
-cs_ink := rgb with red 0.84 green 0.56 blue 0.17
-cs_spacer_ink := rgb with red 0.46 green 0.28 blue 0.10
-tf_ink := rgb with red 0.22 green 0.44 blue 0.68
-pf_ink := rgb with red 0.16 green 0.56 blue 0.50
-vv_ink := rgb with red 0.67 green 0.72 blue 0.78
-plasma_ink := rgba red 0.88 green 0.20 blue 0.60 alpha 0.34
-core_ink := rgba red 1.00 green 0.54 blue 0.28 alpha 0.24
-helix_ink := rgb with red 0.98 green 0.78 blue 0.10
-ip_ink := rgb with red 0.96 green 0.42 blue 0.08
-bp_ink := rgb with red 0.08 green 0.68 blue 0.92
+cs_ink := scheme.series[4]
+cs_spacer_ink := mix(cs_ink, scheme.ink, 0.52)
+tf_ink := scheme.primary
+pf_ink := scheme.secondary
+vv_ink := mix(scheme.muted, muscovite, 0.58)
+plasma_swatch := scheme.series[3]
+plasma_ink := plasma_swatch.alpha(0.34)
+core_ink := mix(scheme.accent, orpiment, 0.5).alpha(0.24)
+helix_ink := orpiment
+ip_ink := scheme.accent
+bp_ink := scheme.series[5]
 
 // Camera centered directly on the stepped front cutaway (phi = -60 deg).
 az := -60deg
@@ -335,8 +335,8 @@ view := s.project(shapes, camera, tolerance: 0.03pt, light: light, isophotes: to
 // Crisp bent callout leader from a verified 3D anchor point to a Typst label.
 fn make_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatch:color, align_right:bool) -> picture
     p0 := anchor3d projected azimuth az elevation el
-    leader_pen := stroke (rgb with red 0.24 green 0.29 blue 0.35) width 0.45pt
-    dot_pen := pen with color (rgb with red 1 green 1 blue 1) width 0.4pt
+    leader_pen := stroke scheme.muted width 0.45pt
+    dot_pen := pen with color scheme.paper width 0.4pt
     dot := circle with center p0 radius 1.05mm
     return drawing picture() do
         +draw (p0 -- elbow -- text_end) with leader_pen
@@ -361,9 +361,9 @@ end
 mixfix(left_callout) label_left _ from _ via _ to _ swatch _ in unary
 mixfix(right_callout) label_right _ from _ via _ to _ swatch _ in unary
 
-edge_pen := stroke (rgb with red 0.11 green 0.15 blue 0.19) width 0.30pt
-cs_wire_pen := stroke (rgb with red 0.45 green 0.26 blue 0.07) width 0.32pt
-plasma_rim_pen := stroke (rgba red 0.70 green 0.14 blue 0.46 alpha 0.55) width 0.35pt
+edge_pen := stroke scheme.ink width 0.30pt
+cs_wire_pen := stroke cs_spacer_ink width 0.32pt
+plasma_rim_pen := stroke (plasma_swatch.alpha(0.55)) width 0.35pt
 helix_pen := stroke helix_ink width 0.95pt
 ip_pen := stroke ip_ink width 1.25pt
 bp_pen := stroke bp_ink width 0.95pt
@@ -372,7 +372,6 @@ bp_pen := stroke bp_ink width 0.95pt
 helix_anchor := (helix_at 0.895 phase hl_phases[0] twists hl_twists inner hl_r1 leg hl_h1 elbow hl_rad1 angle hl_alpha)[0]
 bp_anchor_ev := d_sample 0.72 inner bp_r1 leg pl_h1 elbow bp_rad1 angle pl_alpha
 bp_anchor := point radius bp_anchor_ev[0] angle bp_phi height bp_anchor_ev[1]
-plasma_swatch := rgb with red 0.88 green 0.20 blue 0.60
 
 default drawing picture() do
     for layer in view.layers do

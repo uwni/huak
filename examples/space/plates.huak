@@ -1,5 +1,7 @@
 import space as s
 import paint.*
+import palette
+import colors.alpha
 
 profile := rectangle((-32mm, -22mm), 64mm, 44mm)
 blue := s.face(profile)
@@ -7,11 +9,12 @@ gold := s.face(profile, plane: s.Plane(origin: (4mm, 5mm, 0), u: (1, 0, 0.45)))
 view := s.orthographic(-75deg, 65deg)
 projection := s.project([blue, gold], view)
 param opacity:float = 0.5
-colors := [rgb(0.17, 0.39, 0.56, opacity), rgb(0.91, 0.61, 0.24, opacity)]
+series := palette.huak()
+inks := [series[0].alpha(opacity), series[4].alpha(opacity)]
 
 default drawing picture() do
     for layer in projection.layers do
-        for face in layer.faces do +face.region filled colors[face.source] end
+        for face in layer.faces do +face.region filled inks[face.source] end
         for line in layer.lines do +draw line.curve end
     end
 end

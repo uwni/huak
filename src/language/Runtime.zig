@@ -319,6 +319,8 @@ fn diagnostic(ctx: ?*anyopaque) []const u8 {
     return from(ctx).native_message;
 }
 
+pub const color = conversions.color;
+
 pub fn path(self: *Runtime, value: Value) !Path {
     return self.path_values.items[try checkedIndex(value, .path, self.path_values.items.len)];
 }
@@ -347,6 +349,7 @@ pub fn resolveOutline(self: *Runtime, allocator: std.mem.Allocator, reference: u
 test {
     _ = @import("runtime/conversions.zig");
     _ = @import("runtime/formatting.zig");
+    _ = @import("runtime/paints.zig");
     _ = @import("runtime/pen.zig");
     _ = @import("runtime/paths_test.zig");
     _ = @import("runtime/path_queries.zig");

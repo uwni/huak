@@ -3,6 +3,7 @@
 const std = @import("std");
 const typst = @import("libtypst");
 const options = @import("host_options");
+const language = @import("huak").language;
 const outlines = @import("huak").text.outline;
 const backend = @import("huak").backend;
 const g = @import("huak").core.geometry;
@@ -10,21 +11,25 @@ const DisplayList = @import("huak").core.DisplayList;
 const Path = @import("huak").core.Path;
 const metrics = @import("drawing_scene").metrics;
 
-const requests = [_]typst.LayoutRequest{
-    request("#text(size: 25pt, fill: rgb(35, 45, 66))[Editable glyph outlines]"),
-    request("#text(size: 92pt, fill: rgb(35, 45, 66))[huak]"),
-    request("#text(size: 32pt, fill: rgb(35, 45, 66))[$integral_0^1 x^2 dif x = 1/3$]"),
-    request("#text(size: 15pt, fill: rgb(35, 45, 66))[Normal label: select and copy this text.]"),
-    request("#text(size: 13pt, fill: rgb(35, 45, 66))[Per-glyph rotation, scale, colour and Bezier control edits in Zig]"),
+const captions = [_][]const u8{
+    "#text(size: 25pt, fill: ink)[Editable glyph outlines]",
+    "#text(size: 92pt, fill: ink)[huak]",
+    "#text(size: 32pt, fill: ink)[$integral_0^1 x^2 dif x = 1/3$]",
+    "#text(size: 15pt, fill: ink)[Normal label: select and copy this text.]",
+    "#text(size: 13pt, fill: ink)[Per-glyph rotation, scale, colour and Bezier control edits in Zig]",
 };
 
-fn request(comptime source: []const u8) typst.LayoutRequest {
-    return .{
-        .source = source,
-        .syntax = .markup,
-        .region = null,
-    };
-}
+const scheme =
+    \\import theme
+    \\import palette
+    \\import colors.alpha
+    \\t := theme.light()
+    \\paper := t.paper
+    \\ink := t.ink
+    \\stroke := t.ink.alpha(0.75)
+    \\formula := t.primary
+    \\glyph := palette.pick.with(t.series)
+;
 
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
@@ -38,8 +43,28 @@ pub fn main(init: std.process.Init) !void {
     if (!is_pdf and !std.mem.endsWith(u8, output, ".svg")) return error.InvalidOutputFormat;
     var library = try typst.Library.open(if (args.len == 3) args[1] else options.library_path);
     defer library.deinit();
+
+    // Bind the standard palette once and ask it for each glyph's fill.
+    var diagnostic: ?language.compiler.Diagnostic = null;
+    var program = try language.compiler.compile(allocator, scheme, "outlines.huak", .{ .source_parser = .init(&library) }, &diagnostic);
+    defer program.deinit();
+    var runtime = try language.Runtime.init(allocator, allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try language.Machine.init(allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    _ = try machine.execute(&.{});
+    const glyph = machine.getGlobal("glyph").?;
+    const stroke = try runtime.color(machine.getGlobal("stroke").?);
+    const ink = try runtime.color(machine.getGlobal("ink").?);
+
     var engine = try library.createEngine();
     defer engine.deinit();
+    var value = std.mem.zeroes(typst.c.TypstValueInput);
+    value.kind = typst.c.TYPST_VALUE_COLOR;
+    value.color = .{ .r = ink.r, .g = ink.g, .b = ink.b, .a = ink.a };
+    const bindings = [_]typst.c.TypstBinding{.{ .name = .{ .data = "ink", .len = 3 }, .value = &value }};
+    var requests: [captions.len]typst.LayoutRequest = undefined;
+    for (&requests, captions) |*request, source| request.* = .{ .source = source, .bindings = &bindings };
     var measured: [requests.len]typst.Metrics = undefined;
     var labels = try engine.layoutContent(&requests, &measured, null);
     defer labels.deinit();
@@ -64,16 +89,10 @@ pub fn main(init: std.process.Init) !void {
     try canvas.lineTo(.{ .x = width, .y = height });
     try canvas.lineTo(.{ .x = 0, .y = height });
     try canvas.close();
-    try picture.fill(canvas, .{ .color = .{ .r = 0.975, .g = 0.98, .b = 0.995 } }, .{});
+    try picture.fill(canvas, .{ .color = try runtime.color(machine.getGlobal("paper").?) }, .{});
     try picture.labelAtBaseline(0, metrics(measured[0]), .{ .x = 34, .y = 345 }, .{});
     try picture.labelAtBaseline(4, metrics(measured[4]), .{ .x = 34, .y = 316 }, .{});
 
-    const colors = [_]DisplayList.Color{
-        .{ .r = 0.12, .g = 0.43, .b = 0.76 },
-        .{ .r = 0.84, .g = 0.28, .b = 0.32 },
-        .{ .r = 0.12, .g = 0.59, .b = 0.46 },
-        .{ .r = 0.58, .g = 0.31, .b = 0.78 },
-    };
     for (batch.labels[1].parts, 0..) |*part, index| {
         if (part.path.segmentCount() == 0) continue;
         // These are ordinary huak control points. No call back to Typst is
@@ -87,15 +106,16 @@ pub fn main(init: std.process.Init) !void {
         };
         const phase: f64 = @floatFromInt(index);
         try part.path.transform(g.Transform.scaling(1.12, 1.2 + 0.12 * @sin(phase)).then(g.Transform.rotation(0.07 * @sin(phase + 1))));
-        part.style.fill = .{ .color = colors[index % colors.len] };
-        part.style.pen = .{ .paint = .{ .color = .{ .r = 0.08, .g = 0.12, .b = 0.2, .a = 0.75 } }, .width = 0.8, .join = .round };
+        const fill = try machine.invokeFunction(glyph, &.{.{ .int = @intCast(index) }});
+        part.style.fill = .{ .color = try runtime.color(fill) };
+        part.style.pen = .{ .paint = .{ .color = stroke }, .width = 0.8, .join = .round };
         part.transform = part.transform.then(.{ .e = phase * 7, .f = 9 * @sin(phase * 1.3) });
     }
     try batch.labels[1].addToPicture(&picture, .{ .e = 40, .f = 210 });
 
     // Retain each formula part's fill/stroke choice and stroke width, including
     // fraction bars, while recolouring and shearing the editable geometry.
-    const formula_color: DisplayList.Color = .{ .r = 0.12, .g = 0.3, .b = 0.52 };
+    const formula_color = try runtime.color(machine.getGlobal("formula").?);
     for (batch.labels[2].parts) |*part| {
         if (part.style.fill != null) part.style.fill = .{ .color = formula_color };
         if (part.style.pen) |*pen| pen.paint = .{ .color = formula_color };

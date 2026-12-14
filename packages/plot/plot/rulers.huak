@@ -1,7 +1,6 @@
 // A ruler owns the data scale, tick positions, native text and margin for one edge.
 import assertions.assert
 import math.{max, ceil}
-import color.rgb
 import object.{append, draw}
 import "model.huak".{Axis, Side, horizontal, primary, merge_side}
 import "scales.huak" as scales
@@ -223,7 +222,7 @@ fn break_endpoint(gaps:list, distance:length) -> bool
     return false
 end
 
-export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen, foreground:bool, show_spine:bool, cross_pieces:list)
+export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen, minor_grid:pen, foreground:bool, show_spine:bool, cross_pieces:list)
     spec := r.spec
     along_x := horizontal(r.side)
     start := origin
@@ -254,7 +253,8 @@ export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen,
         grid_pen := grid
         if minor then
             points = r.minors; factor = 0.5
-            draw_grid = spec.minorgrid ?? false; grid_pen = pen(rgb(0.94, 0.94, 0.94), 0.3pt)
+            draw_grid = spec.minorgrid ?? false
+            grid_pen = minor_grid
         end
         for i in 0:len(points)-1 do
             distance := cuts.position(r.partition.pieces, points[i])

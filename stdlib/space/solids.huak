@@ -4,6 +4,7 @@ import geometry.{compound, signed_area}
 import math.abs
 import object.{fill, append, opacity, flatten_transparency}
 import color.rgb
+import colors.alpha as with_alpha
 import assertions.assert
 import "std/space/light.huak".{VisibleFace, SmoothField, tone, face_light, light_over}
 
@@ -123,7 +124,7 @@ fn solids(faces:list, inks:list, piece:string, tones:Tones = Tones()) -> list
     bodies := []
     for source in 0:len(inks)-1 do
         ink:color := inks[source]
-        opaque := rgb(ink.r, ink.g, ink.b)
+        opaque := with_alpha(ink, 1)
         body := picture()
         pieces := []
         for face in faces do
@@ -212,7 +213,7 @@ export fn colored(faces:list, colors:list, levels:list; light:bool = false, behi
     alpha := uniform_alpha(colors)
     if alpha >= 0 then
         opaque := []
-        for c in colors do opaque += [rgb(c.r, c.g, c.b)] end
+        for c in colors do opaque += [with_alpha(c, 1)] end
         for face in faces do
             field:SmoothField? := face.field
             assert(field != none, "colored needs a projection with a field")

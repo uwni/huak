@@ -1,4 +1,5 @@
 import "../plot.huak".*
+import colors.{azurite, muscovite, mix, alpha}
 fig := figure with width 20cm height 16cm
 a := axis of fig at (0, 0)
 b := axis of fig at (0, 1)
@@ -22,12 +23,12 @@ plotting c do
 end
 plotting d do
     title typ[Band and line]
-    +band x [0, 1, 2, 3] lower [0, 1, 0.5, 2] upper [1, 2, 1.5, 3] filled color.rgb(0.2, 0.5, 0.8, 0.25)
+    +band x [0, 1, 2, 3] lower [0, 1, 0.5, 2] upper [1, 2, 1.5, 3] filled azurite.alpha(0.25)
     +lines x [0, 1, 2, 3] y [0.5, 1.5, 1, 2.5]
 end
 plotting e do
     title typ[Box plots]
-    +boxplot categories ["A", "B", "C"] samples [[1, 2, 3, 4, 5, 12], [2, 3, 4, 5, 6], [1, 1, 2, 2, 3, 4]] filled color.rgb(0.2, 0.5, 0.8, 0.25) stroked pen(color.rgb(0, 0.4, 0.6), 0.8pt)
+    +boxplot categories ["A", "B", "C"] samples [[1, 2, 3, 4, 5, 12], [2, 3, 4, 5, 6], [1, 1, 2, 2, 3, 4]] filled mix(azurite, muscovite, 0.78) stroked pen(azurite, 0.8pt)
 end
 plotting f do
     title typ[Horizontal stacked bars]

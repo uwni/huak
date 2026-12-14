@@ -1,4 +1,5 @@
 import "../plot.huak".*
+import colors.ochre
 
 fig := figure with width 19cm height 9cm
 bars := axis of fig at (0, 0)
@@ -18,7 +19,7 @@ plotting response do
     breaks "bottom" over [[10, 1000]] gap 16pt
     +Side("left", limits: [0, 1], label: typ[Response])
     +lines x [1, 5, 9, 2000, 5000, 10000] y [0.1, 0.35, 0.3, 0.8, 0.7, 0.9] marked (marker "circle" sized 4pt)
-    +hline 0.5 colored color.rgb(0.65, 0.3, 0.1) dashed [3pt, 2pt]
+    +hline 0.5 colored ochre dashed [3pt, 2pt]
 end
 
 default render fig
