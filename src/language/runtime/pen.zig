@@ -18,14 +18,14 @@ const sequence = conversions.sequence;
 const point = conversions.point;
 const angular = conversions.angular;
 
-/// Stores a pen with its own copy of the dash, motion and nib arrays, so
-/// pens share nothing with the values they were made from. The caller keeps
-/// ownership of `value`'s arrays.
+/// The same value key and deep ownership rules apply to a queried stroke
+/// and a new pen. Publishing a handle cannot fail once the pool owns it.
 pub fn storePen(self: *Runtime, value: DisplayList.Pen) !Value {
-    var copy = value;
-    try copy.cloneData(self.gpa);
-    errdefer copy.freeData(self.gpa);
-    return conversions.store(self, DisplayList.Pen, &self.pens, copy, .pen);
+    try self.pens.ensureUnusedCapacity(self.gpa, 1);
+    const style = try self.pen_styles.intern(&.{ .pen = value });
+    const index = self.pens.items.len;
+    self.pens.appendAssumeCapacity(&style.pen.?);
+    return conversions.handle(.pen, index);
 }
 
 /// Pens, pen paths and offsets, envelopes, stroke outlines and sections.
@@ -192,7 +192,9 @@ fn penSnapshotAllocationScenario(a: std.mem.Allocator) !void {
     var runtime = try Runtime.init(a, a, &unused_library, .{});
     defer runtime.deinit();
     const points = [_]g.Point{ .{ .x = -2, .y = -1 }, .{ .x = 2, .y = -1 }, .{ .x = 2, .y = 1 }, .{ .x = -2, .y = 1 } };
-    const brush = try storePen(&runtime, .{ .dash = &.{ 3, 2 }, .nib = .{ .polygon = &points } });
+    const stops = [_]DisplayList.Color{ .black, .white };
+    const grad = DisplayList.Gradient{ .linear = .{ .start = .zero, .end = .{ .x = 10, .y = 0 }, .colors = &stops } };
+    const brush = try storePen(&runtime, .{ .paint = .{ .gradient = &grad }, .dash = &.{ 3, 2 }, .nib = .{ .polygon = &points } });
     const curve = try builtin_calls.invoke(&runtime, a, .path, &.{ .{ .vec2 = .zero }, .{ .vec2 = .{ .x = 20, .y = 10 } } });
     const item = try builtin_calls.invoke(&runtime, a, .draw, &.{ curve, brush });
     const host_value = runtime.host();
@@ -202,9 +204,48 @@ fn penSnapshotAllocationScenario(a: std.mem.Allocator) !void {
     const pen = try conversions.penValue(&runtime, saved);
     try std.testing.expectEqualSlices(f64, &.{ 3, 2 }, pen.dash);
     try std.testing.expectEqualSlices(g.Point, &points, pen.nib.?.polygon);
+    try std.testing.expectEqualSlices(DisplayList.Color, &stops, pen.paint.gradient.linear.colors);
     _ = try builtin_calls.invoke(&runtime, a, .draw, &.{ curve, saved });
 }
 
-test "queried pens retain dash and nib snapshots after source style replacement across OOM" {
+test "queried pens retain dash nib and gradient snapshots after source style replacement across OOM" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, penSnapshotAllocationScenario, .{});
+}
+
+fn penSharingAndForkScenario(a: std.mem.Allocator) !void {
+    const t = std.testing;
+    const numeric_ops = @import("../numeric.zig");
+    var library: typst.Library = undefined;
+    var runtime = try Runtime.init(a, a, &library, .{});
+    defer runtime.deinit();
+    var dash = [_]f64{ 3, 2 };
+    const first = try storePen(&runtime, .{ .dash = &dash });
+    dash[0] = 8;
+    const other = try storePen(&runtime, .{ .dash = &dash });
+    const duplicate = try storePen(&runtime, .{ .dash = &.{ 3, 2 } });
+    try t.expect(first.handle.index != duplicate.handle.index);
+    try t.expectEqual(@as(?bool, true), try numeric_ops.primitiveEqual(first, first));
+    try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqual(first, duplicate));
+    try t.expect(runtime.pens.items[0] == runtime.pens.items[2]);
+    try t.expect(runtime.pens.items[0] != runtime.pens.items[1]);
+    try t.expectEqual(@as(usize, 2), runtime.pen_styles.entries.count());
+    {
+        var child = try runtime.forkTask(.serial);
+        defer child.deinit();
+        try t.expect(child.pens.items[0] == runtime.pens.items[0]);
+        const child_same = try storePen(&child, .{ .dash = &.{ 3, 2 } });
+        const child_dup = try storePen(&child, .{ .dash = &.{ 3, 2 } });
+        try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqual(child_same, child_dup));
+        try t.expect(child.pens.items[child_same.handle.index] == child.pens.items[child_dup.handle.index]);
+        try t.expectEqual(@as(usize, 1), child.pen_styles.entries.count());
+        try t.expectEqualSlices(f64, &.{ 8, 2 }, (try conversions.penValue(&child, other)).dash);
+    }
+    try t.expectEqualSlices(f64, &.{ 3, 2 }, (try conversions.penValue(&runtime, first)).dash);
+    try t.expectEqual(@as(usize, 3), runtime.pens.items.len);
+    try t.expectEqual(@as(usize, 2), runtime.pen_styles.entries.count());
+}
+
+test "distinct pen handles share immutable styles without borrowing scratch arrays" {
+    try penSharingAndForkScenario(std.testing.allocator);
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, penSharingAndForkScenario, .{});
 }

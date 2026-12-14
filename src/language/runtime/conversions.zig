@@ -37,7 +37,7 @@ pub fn color(self: *Runtime, value: Value) !DisplayList.Color {
 }
 
 pub fn penValue(self: *Runtime, value: Value) !DisplayList.Pen {
-    return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)];
+    return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)].*;
 }
 
 fn gradientValue(self: *Runtime, value: Value) !*const DisplayList.Gradient {

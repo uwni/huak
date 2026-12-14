@@ -90,6 +90,7 @@ pub fn fork(parent: *Runtime, child_workers: Workers) !Runtime {
         .gpa = parent.gpa,
         .scene_allocator = parent.scene_allocator,
         .backends = backends,
+        .pen_styles = .initWithMeshes(parent.gpa, backends.meshes),
         .options = parent.options,
         .shared_engine = if (parent.engine) |*engine| engine else null,
         .task_borrow = .{ .parent = parent, .lengths = lengths },

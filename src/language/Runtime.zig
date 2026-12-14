@@ -116,8 +116,11 @@ message: std.ArrayList(u8) = .empty,
 path_values: std.ArrayList(Path) = .empty,
 measures: std.ArrayList(Measure) = .empty,
 colors: std.ArrayList(DisplayList.Color) = .empty,
-pens: std.ArrayList(DisplayList.Pen) = .empty,
-/// Individually allocated with their own arrays: pens point at them.
+/// Handle indices retain constructor identity. Immutable payloads are shared
+/// by value, and a fork borrows the parent's prefix of stable pointers.
+pens: std.ArrayList(*const DisplayList.Pen) = .empty,
+pen_styles: @import("../drawing/style.zig").Pool,
+/// Individually allocated with their own arrays.
 gradients: std.ArrayList(*DisplayList.Gradient) = .empty,
 transforms: std.ArrayList(Transform) = .empty,
 models: std.ArrayList(Model.Node) = .empty,
@@ -148,7 +151,13 @@ pub fn init(allocator: std.mem.Allocator, scene_allocator: std.mem.Allocator, li
 }
 
 pub fn initWithBackends(allocator: std.mem.Allocator, scene_allocator: std.mem.Allocator, backends: Backends, options: Options) !Runtime {
-    return .{ .gpa = allocator, .scene_allocator = scene_allocator, .backends = backends, .options = try copyOptions(allocator, options) };
+    return .{
+        .gpa = allocator,
+        .scene_allocator = scene_allocator,
+        .backends = backends,
+        .pen_styles = .initWithMeshes(allocator, backends.meshes),
+        .options = try copyOptions(allocator, options),
+    };
 }
 
 /// The first entry of a registry that this runtime owns. A task child shares
@@ -185,7 +194,7 @@ pub fn deinit(self: *Runtime) void {
     }
     if (adopted) |owners| owners.deinit(gpa);
     for (self.owned("path_values")) |*value| value.deinit();
-    for (self.owned("pens")) |*value| value.freeData(gpa);
+    self.pen_styles.deinit();
     for (self.owned("gradients")) |value| {
         value.deinit(gpa);
         gpa.destroy(value);
