@@ -34,6 +34,7 @@ fn normalizePrimitives(path: *Path, origin: Point) void {
     for (path.segments.items) |*segment| switch (segment.*) {
         .move => |point| segment.move = point.sub(origin),
         .line => |point| segment.line = point.sub(origin),
+        .arc => |arc| segment.arc = arc.transformed(.translation(-origin.x, -origin.y)),
         .cubic => |curve| segment.cubic = .{ .c1 = curve.c1.sub(origin), .c2 = curve.c2.sub(origin), .end = curve.end.sub(origin) },
         .close => {},
     };

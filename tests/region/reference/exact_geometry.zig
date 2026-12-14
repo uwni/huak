@@ -41,6 +41,7 @@ test "reference: exact glyph O boundary cut retains its counter without installe
     var start: usize = 0;
     for (result.segments.items, 0..) |segment, index| switch (segment) {
         .move => start = index,
+        .arc => return error.UnexpectedArc,
         .cubic => cubics += 1,
         .close => {
             try t.expect(harness.segmentArea(result.segments.items[start .. index + 1]) > 0);

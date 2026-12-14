@@ -29,6 +29,13 @@ pub fn testWinding(path: Path, point: Point) i32 {
             winding += testCrossing(current, position, point);
             current = position;
         },
+        .arc => |arc| {
+            for (1..257) |index| {
+                const next = arc.at(@as(f64, @floatFromInt(index)) / 256);
+                winding += testCrossing(current, next, point);
+                current = next;
+            }
+        },
         .cubic => |controls| {
             const curve: g.Cubic = .{ .p0 = current, .p1 = controls.c1, .p2 = controls.c2, .p3 = controls.end };
             for (1..257) |index| {

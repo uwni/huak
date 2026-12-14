@@ -7,6 +7,7 @@ const native = @import("../region/pathops/curve.zig");
 const Allocator = std.mem.Allocator;
 const Sources = @import("crossings/Sources.zig");
 const self_intersection = @import("crossings/self_intersection.zig");
+const arc_intersect = @import("arc_intersect.zig");
 
 pub const Branch = struct { path: usize, contour: usize, time: f64 };
 pub const Crossing = struct { point: g.Point, first: Branch, second: Branch };
@@ -42,20 +43,27 @@ pub fn find(allocator: Allocator, input: []const Path, options: Options) ![]Cros
     errdefer result.deinit(allocator);
     var remaining = options.max_comparisons;
     for (source.segments.items, 0..) |first, index| {
-        if (first.cubic) {
+        if (first.span == .arc and arc_intersect.retraces(first.span.arc)) return error.CoincidentCurves;
+        if (first.span == .cubic) {
             try consume(&remaining, 1);
-            if (try self_intersection.selfIntersection(first.curve, options.tolerance)) |hit|
+            if (try self_intersection.selfIntersection(first.span.cubic, options.tolerance)) |hit|
                 try append(allocator, &result, &source, index, index, hit, options, &remaining);
         }
         for (source.segments.items[index + 1 ..], index + 1..) |second, second_index| {
             try consume(&remaining, 1);
-            const hits = try pairIntersections(allocator, first, second);
+            if (first.span == .arc or second.span == .arc) {
+                const events = try arc_intersect.intersections(allocator, first.span, second.span, options.tolerance);
+                defer allocator.free(events);
+                for (events) |event| try append(allocator, &result, &source, index, second_index, event, options, &remaining);
+                continue;
+            }
+            const hits = try pairIntersections(allocator, first.span, second.span);
             for (0..hits.used) |hit_index| {
-                if (hits.isCoincident(hit_index)) try rejectCoincidence(allocator, first, second);
+                if (hits.isCoincident(hit_index)) try rejectCoincidence(allocator, first.span, second.span);
                 const a = hits.parameters[0][hit_index];
                 const b = hits.parameters[1][hit_index];
-                const one = first.curve.at(a);
-                const two = second.curve.at(b);
+                const one = first.span.at(a);
+                const two = second.span.at(b);
                 if (!one.isFinite() or !two.isFinite() or one.distance(two) > options.tolerance) return error.ResolutionLimit;
                 try append(allocator, &result, &source, index, second_index, .{ .a = a, .b = b, .point = one.lerp(two, 0.5) }, options, &remaining);
             }
@@ -74,12 +82,14 @@ pub fn find(allocator: Allocator, input: []const Path, options: Options) ![]Cros
 /// source segment/contour identities and open endpoints remain unchanged.
 /// A common power-of-two scale keeps the primitive's numeric comparisons
 /// independent of physical units; the original curves check spatial residuals.
-fn pairIntersections(allocator: Allocator, first: Sources.Segment, second: Sources.Segment) !Intersections {
+fn pairIntersections(allocator: Allocator, first: Path.Curve, second: Path.Curve) !Intersections {
+    const a = first.toCubic();
+    const b = second.toCubic();
     const controls = [_][4]g.Point{
-        .{ first.curve.p0, first.curve.p1, first.curve.p2, first.curve.p3 },
-        .{ second.curve.p0, second.curve.p1, second.curve.p2, second.curve.p3 },
+        .{ a.p0, a.p1, a.p2, a.p3 },
+        .{ b.p0, b.p1, b.p2, b.p3 },
     };
-    const origin = first.curve.p0;
+    const origin = a.p0;
     var translated: [2][4]g.Point = undefined;
     var magnitude: f64 = 0;
     var finite = true;
@@ -96,7 +106,7 @@ fn pairIntersections(allocator: Allocator, first: Sources.Segment, second: Sourc
     }
     const exponent = if (magnitude > 0) std.math.frexp(magnitude).exponent else 0;
     var curves: [2]native.Curve = undefined;
-    for (controls, translated, &curves, [_]bool{ first.cubic, second.cubic }) |curve, relative, *out, is_cubic| {
+    for (controls, translated, &curves, [_]bool{ first == .cubic, second == .cubic }) |curve, relative, *out, is_cubic| {
         var points: [4]native.Point = undefined;
         for (curve, relative, &points) |point, delta, *mapped| mapped.* = if (finite)
             .{ .x = std.math.ldexp(delta.x, -exponent), .y = std.math.ldexp(delta.y, -exponent) }
@@ -116,12 +126,14 @@ fn pairIntersections(allocator: Allocator, first: Sources.Segment, second: Sourc
     return hits;
 }
 
-fn rejectCoincidence(allocator: Allocator, first: Sources.Segment, second: Sources.Segment) !void {
-    if (std.meta.eql(first.curve, second.curve) or std.meta.eql(first.curve, second.curve.reversed())) return error.CoincidentCurves;
-    if (!first.cubic and !second.cubic) {
+fn rejectCoincidence(allocator: Allocator, first: Path.Curve, second: Path.Curve) !void {
+    const a = first.toCubic();
+    const b = second.toCubic();
+    if (std.meta.eql(a, b) or std.meta.eql(a, b.reversed())) return error.CoincidentCurves;
+    if (first == .line and second == .line) {
         // Reuse the source line query's collinear-interval predicate. Native
         // approximate coincidence alone cannot prove overlapping support.
-        const proof = Path.cubic_intersect.intersectLineCubic(allocator, first.curve.p0, first.curve.p3, second.curve) catch |err| switch (err) {
+        const proof = Path.cubic_intersect.intersectLineCubic(allocator, a.p0, a.p3, b) catch |err| switch (err) {
             error.CoincidentCurves, error.OutOfMemory => return err,
             else => return error.ResolutionLimit,
         };

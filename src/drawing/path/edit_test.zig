@@ -91,6 +91,10 @@ test "fresh transforms preserve clone then transform bits and source state" {
                         try point(curve.c2, right.cubic.c2);
                         try point(curve.end, right.cubic.end);
                     },
+                    .arc => |a| {
+                        inline for (.{ "center", "u", "v", "start", "end" }) |key| try point(@field(a, key), @field(right.arc, key));
+                        try std.testing.expectEqual(a.sweep, right.arc.sweep);
+                    },
                     .close => {},
                 }
             }
@@ -103,6 +107,9 @@ test "fresh transforms preserve clone then transform bits and source state" {
     for ([_]bool{ false, true }) |closed| {
         var source = Path.init(allocator);
         defer source.deinit();
+        var arc = try Path.arcs.arc(allocator, .zero, 3, 1.3, -1.9);
+        defer arc.deinit();
+        try source.append(arc);
         try source.moveTo(.{ .x = -0.0, .y = 0.0 });
         try source.cubicTo(.{ .x = 1e140, .y = -1e140 }, .{ .x = -2e140, .y = 3e140 }, .{ .x = 2, .y = -3 });
         try source.close();
@@ -152,4 +159,33 @@ fn exerciseFreshTransform(allocator: std.mem.Allocator) !void {
 
 test "fresh transform releases every failed result allocation" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, exerciseFreshTransform, .{});
+}
+
+test "joining stationary spans welds their knot without absorbing real short edges" {
+    const alloc = std.testing.allocator;
+    const dest: Point = .{ .x = 1, .y = 0 };
+    const source: Point = .{ .x = 1 + std.math.floatEps(f64), .y = 0 };
+    var path = Path.init(alloc);
+    defer path.deinit();
+    try path.moveTo(.{ .x = -57, .y = 0 });
+    try path.lineTo(dest);
+    var tail = Path.init(alloc);
+    defer tail.deinit();
+    try tail.moveTo(source);
+    try tail.lineTo(source);
+    try tail.cubicTo(source, source, source);
+    try contours.join(&path, tail);
+    try std.testing.expectEqual(dest, path.current.?);
+    try std.testing.expectEqual(dest, path.segments.items[2].line);
+    const cubic = path.segments.items[3].cubic;
+    for ([_]Point{ cubic.c1, cubic.c2, cubic.end }) |p| try std.testing.expectEqual(dest, p);
+    var measured = try @import("Measure.zig").init(alloc, path, .{});
+    defer measured.deinit();
+    try std.testing.expectEqual(@as(f64, 58), measured.length);
+    const short: Point = .{ .x = source.x + std.math.floatEps(f64), .y = 0 };
+    try tail.lineTo(short);
+    try contours.join(&path, tail);
+    try std.testing.expectEqual(short, path.current.?);
+    try std.testing.expectEqual(source, tail.segments.items[1].line);
+    try std.testing.expectEqual(@as(usize, 6), path.segmentCount());
 }

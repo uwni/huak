@@ -1,10 +1,10 @@
-//! Polygon-pen convolution tracing, following MetaPost's public-domain
-//! offset_prep/make_envelope, mp.w at TeX Live commit
+//! Shared disk and polygon-pen envelope tracing. Polygon pens follow
+//! MetaPost's public-domain offset_prep/make_envelope, mp.w at TeX Live commit
 //! abf5274f6f69d0a23fcca267e631363d0a1fbc64 (John Hobby et al.).
 //!
 //! Exact cubic subsegments are translated by pen vertices. Positive offset
 //! changes walk the pen boundary; inside changes connect their endpoints.
-//! The returned winding path is an envelope, not a polygon Boolean union.
+//! The returned winding path can be filled directly with the nonzero rule.
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
@@ -14,6 +14,8 @@ const prep = @import("envelope/prepare.zig");
 const Allocator = std.mem.Allocator;
 const Point = g.Point;
 pub const Builder = @import("envelope/Builder.zig");
+pub const disk = @import("envelope/disk.zig");
+pub const Tip = union(enum) { polygon: []const Point, disk: f64 };
 const testing = @import("envelope/testing.zig");
 const test_nib = testing.test_nib;
 const testWinding = testing.testWinding;
@@ -49,15 +51,44 @@ pub const Error = Allocator.Error || nibs.Error || prep.Error || error{
 /// retrograde edges retain their nonzero-winding semantics.
 /// Inputs are borrowed; the result and all temporary storage use allocator.
 pub fn stroke(allocator: Allocator, nib: []const Point, path: Path, options: Options) Error!Path {
-    return build(allocator, nib, path, options, false);
+    return build(allocator, .{ .polygon = nib }, path, options, false);
+}
+
+pub fn diskStroke(allocator: Allocator, radius: f64, path: Path, options: Options) Error!Path {
+    if (path.circleInfo()) |circle| {
+        var builder = try Builder.init(allocator, .{ .disk = radius }, options);
+        errdefer builder.result.deinit();
+        try disk.ring(&builder, circle, radius);
+        return builder.result;
+    }
+    return build(allocator, .{ .disk = radius }, path, options, false);
+}
+
+pub fn arcSpan(arc: Path.Arc) prep.Piece {
+    return .{ .curve = arc.cubic(), .cubic = true, .arc = arc };
+}
+
+// Only the disk tracer has a circular parallel. Other pens and affine
+// ellipses use the polynomial tracer at the same spatial error allocation.
+pub fn arcCount(tip: Tip, arc: Path.Arc, options: Options) Error!usize {
+    if (tip == .disk and arc.radius() != null) return 1;
+    return arc.cubicCount(options.tolerance * 0.25) catch |err| switch (err) {
+        error.GeometryWorkLimit => error.StrokeWorkLimit,
+        else => |e| e,
+    };
 }
 
 /// The native join at one knot, independent of the adjacent body tracings.
 /// Its winding can be normalized independently before a set union with bodies.
-pub fn joinOutline(allocator: Allocator, nib: []const Point, before: prep.Piece, after: prep.Piece, options: Options) Error!Path {
-    var builder = try Builder.init(allocator, nib, options);
+pub fn joinOutline(allocator: Allocator, tip: Tip, before: prep.Piece, after: prep.Piece, options: Options) Error!Path {
+    var builder = try Builder.init(allocator, tip, options);
     errdefer builder.result.deinit();
     if (!before.curve.p3.eql(after.curve.p0)) return error.InvalidPath;
+    if (tip == .disk) {
+        try disk.join(&builder, before, after, tip.disk);
+        return builder.result;
+    }
+    const nib = tip.polygon;
     const limits: prep.Limits = .{ .max_segments = options.max_segments, .max_vertices = options.max_vertices, .max_depth = options.max_depth };
     const incoming = try prep.spans(allocator, nib, &.{before}, false, limits);
     defer allocator.free(incoming);
@@ -99,7 +130,7 @@ pub fn envelope(allocator: Allocator, nib: nibs.Nib, path: Path, options: Option
             // them before make_envelope. Complete strokes keep their own
             // existing strict Options contract.
             normalized.miter_limit = @max(@as(f64, 1), options.miter_limit);
-            break :result build(allocator, vertices, path, normalized, true);
+            break :result build(allocator, .{ .polygon = vertices }, path, normalized, true);
         },
     };
 }
@@ -110,9 +141,10 @@ pub fn validate(nib: []const Point, options: Options) Error!void {
     if (nib.len > options.max_vertices) return error.StrokeWorkLimit;
 }
 
-fn build(allocator: Allocator, nib: []const Point, path: Path, options: Options, directed: bool) Error!Path {
-    var builder = try Builder.init(allocator, nib, options);
+fn build(allocator: Allocator, tip: Tip, path: Path, options: Options, directed: bool) Error!Path {
+    var builder = try Builder.init(allocator, tip, options);
     errdefer builder.result.deinit();
+    const nib = builder.nib;
     if (directed and (nib.len == 1 or (nib.len == 2 and nib[0].eql(nib[1])))) return error.EllipticalPen;
     builder.directed = directed;
     var pieces: std.ArrayList(prep.Piece) = .empty;
@@ -141,6 +173,13 @@ fn build(allocator: Allocator, nib: []const Point, path: Path, options: Options,
             if (pieces.items.len >= options.max_segments) return error.StrokeWorkLimit;
             try pieces.append(allocator, .{ .curve = native, .cubic = true });
             current = curve.end;
+        },
+        .arc => |arc| {
+            if (!(current orelse return error.InvalidPath).eql(arc.start)) return error.InvalidPath;
+            const count = try arcCount(tip, arc, options);
+            if (count > options.max_segments -| pieces.items.len) return error.StrokeWorkLimit;
+            for (0..count) |i| try pieces.append(allocator, arcSpan(arc.piece(i, count)));
+            current = arc.end;
         },
         .close => {
             const previous = current orelse return error.InvalidPath;

@@ -23,7 +23,7 @@ const max_visits: usize = 262144;
 const max_leaves: usize = 65536;
 const max_depth: usize = 24;
 
-const Piece = struct { curve: g.Cubic, length: f64 };
+const Piece = struct { curve: Path.Curve, length: f64 };
 const Work = struct {
     visits: usize = 0,
     fn visit(self: *Work) Error!void {
@@ -36,15 +36,21 @@ fn finite(value: f64) Error!f64 {
     if (!std.math.isFinite(value)) return error.NonFinite;
     return value;
 }
-fn estimates(curve: g.Cubic) Error!struct { lower: f64, upper: f64 } {
-    const lower = try finite(curve.p0.distance(curve.p3));
-    const upper = try finite(curve.p0.distance(curve.p1) + curve.p1.distance(curve.p2) + curve.p2.distance(curve.p3));
+fn estimates(curve: Path.Curve) Error!struct { lower: f64, upper: f64 } {
+    if (curve == .arc) {
+        const bounds = curve.arc.lengthBounds();
+        return .{ .lower = try finite(bounds.lower), .upper = @max(bounds.lower, try finite(bounds.upper)) };
+    }
+    const lower = try finite(curve.start().distance(curve.end()));
+    if (curve == .line) return .{ .lower = lower, .upper = lower };
+    const c = curve.cubic;
+    const upper = try finite(c.p0.distance(c.p1) + c.p1.distance(c.p2) + c.p2.distance(c.p3));
     return .{ .lower = lower, .upper = @max(lower, upper) };
 }
 fn refine(
     allocator: std.mem.Allocator,
     pieces: ?*std.ArrayList(Piece),
-    curve: g.Cubic,
+    curve: Path.Curve,
     absolute_budget: f64,
     relative_budget: f64,
     depth: usize,
@@ -64,53 +70,41 @@ fn refine(
         return length;
     }
     if (depth >= max_depth) return error.LengthWorkLimit;
-    const halves = curve.split(0.5);
-    const left = try refine(allocator, pieces, halves.left, absolute_budget * 0.5, relative_budget, depth + 1, work);
-    const right = try refine(allocator, pieces, halves.right, absolute_budget * 0.5, relative_budget, depth + 1, work);
+    const left = try refine(allocator, pieces, curve.subsegment(0, 0.5), absolute_budget * 0.5, relative_budget, depth + 1, work);
+    const right = try refine(allocator, pieces, curve.subsegment(0.5, 1), absolute_budget * 0.5, relative_budget, depth + 1, work);
     return finite(left + right);
 }
 
 fn validate(segments: []const Path.Segment) Error!usize {
-    if (segments.len == 0 or segments[0] != .move) return error.InvalidPath;
-    var active = false;
+    try Path.validateSegments(segments, false);
     var count: usize = 0;
-    for (segments) |segment| switch (segment) {
-        .move => |point| {
-            if (!point.isFinite()) return error.NonFinite;
-            active = true;
-        },
-        .line => |point| {
-            if (!active) return error.InvalidPath;
-            if (!point.isFinite()) return error.NonFinite;
-            count += 1;
-        },
-        .cubic => |curve| {
-            if (!active) return error.InvalidPath;
-            if (!curve.c1.isFinite() or !curve.c2.isFinite() or !curve.end.isFinite()) return error.NonFinite;
-            count += 1;
-        },
-        .close => {
-            if (!active) return error.InvalidPath;
-            active = false;
-            count += 1;
-        },
+    for (segments) |segment| if (segment != .move) {
+        count += 1;
     };
     return count;
 }
 
-fn direction(curve: g.Cubic, t: f64) g.Point {
+fn direction(curve: Path.Curve, t: f64) g.Point {
     const direct = curve.derivative(t);
     if (direct.isFinite() and (direct.x != 0 or direct.y != 0)) return direct;
+    if (curve == .line) return direct;
+    if (curve == .arc) {
+        // At a stationary endpoint of a collapsed ellipse, the second
+        // derivative points inward. The incoming tangent points outward.
+        const radial = curve.arc.subsegment(t, t).u;
+        return if (t == 1) radial else radial.scale(-1);
+    }
+    const c = curve.cubic;
     // Repeated endpoint controls have a well-defined one-sided tangent. At an
     // interior stationary point prefer the outgoing direction, then incoming.
     if (t == 0) {
-        for ([_]g.Point{ curve.p1, curve.p2, curve.p3 }) |point| {
-            const delta = point.sub(curve.p0);
+        for ([_]g.Point{ c.p1, c.p2, c.p3 }) |point| {
+            const delta = point.sub(c.p0);
             if (delta.x != 0 or delta.y != 0) return delta;
         }
     } else if (t == 1) {
-        for ([_]g.Point{ curve.p2, curve.p1, curve.p0 }) |point| {
-            const delta = curve.p3.sub(point);
+        for ([_]g.Point{ c.p2, c.p1, c.p0 }) |point| {
+            const delta = c.p3.sub(point);
             if (delta.x != 0 or delta.y != 0) return delta;
         }
     } else {
@@ -121,7 +115,7 @@ fn direction(curve: g.Cubic, t: f64) g.Point {
     }
     return .zero;
 }
-fn pose(curve: g.Cubic, t: f64) Error!Pose {
+fn pose(curve: Path.Curve, t: f64) Error!Pose {
     const position = curve.at(t);
     const tangent = direction(curve, t);
     if (!position.isFinite() or !tangent.isFinite()) return error.NonFinite;
@@ -130,6 +124,8 @@ fn pose(curve: g.Cubic, t: f64) Error!Pose {
 fn invert(allocator: std.mem.Allocator, piece: Piece, distance: f64, work: *Work) Error!Pose {
     if (distance <= 0) return pose(piece.curve, 0);
     if (distance >= piece.length) return pose(piece.curve, 1);
+    if (piece.curve == .line or (piece.curve == .arc and piece.curve.arc.radius() != null))
+        return pose(piece.curve, distance / piece.length);
     var low: f64 = 0;
     var high: f64 = 1;
     // Fraction is an arc-length fraction, not Bezier time. Even an exactly
@@ -137,7 +133,7 @@ fn invert(allocator: std.mem.Allocator, piece: Piece, distance: f64, work: *Work
     const budget = @max(1e-10, @min(absolute_length_tolerance * 0.01, piece.length * 1e-9));
     for (0..48) |_| {
         const middle = (low + high) * 0.5;
-        const prefix = piece.curve.split(middle).left;
+        const prefix = piece.curve.subsegment(0, middle);
         const length = try refine(allocator, null, prefix, budget, 1e-9, 0, work);
         if (length < distance) low = middle else high = middle;
     }
@@ -163,29 +159,14 @@ pub fn motionPose(allocator: std.mem.Allocator, segments: []const Path.Segment, 
     var first_draw_start: ?g.Point = null;
     var total: f64 = 0;
     for (segments) |segment| {
-        const curve: g.Cubic = switch (segment) {
-            .move => |point| {
-                current = point;
-                start = point;
-                continue;
-            },
-            .line => |point| blk: {
-                const line = g.Cubic.line(current, point);
-                current = point;
-                break :blk line;
-            },
-            .cubic => |c| blk: {
-                const result: g.Cubic = .{ .p0 = current, .p1 = c.c1, .p2 = c.c2, .p3 = c.end };
-                current = c.end;
-                break :blk result;
-            },
-            .close => blk: {
-                const line = g.Cubic.line(current, start);
-                current = start;
-                break :blk line;
-            },
-        };
-        if (first_draw_start == null) first_draw_start = curve.p0;
+        if (segment == .move) {
+            current = segment.move;
+            start = current;
+            continue;
+        }
+        const curve = Path.Curve.fromSegment(segment, current, start);
+        if (first_draw_start == null) first_draw_start = current;
+        current = curve.end();
         total = try finite(total + try refine(allocator, &pieces, curve, budget, relative_length_tolerance, 0, &work));
     }
     if (total == 0) return .{ .position = first_draw_start orelse current, .angle = 0 };
@@ -303,4 +284,29 @@ test "paths exceeding the documented refinement storage limit fail and release s
         try segments.append(std.testing.allocator, .{ .line = .{ .x = @floatFromInt(index + 1), .y = 0 } });
     }
     try std.testing.expectError(error.LengthWorkLimit, motionPose(std.testing.allocator, segments.items, 0.5));
+}
+
+test "circle motion preserves angular speed and tangent, including a reversed route" {
+    const alloc = std.testing.allocator;
+    var disk = try Path.circle(alloc, .zero, 1000);
+    defer disk.deinit();
+    var reverse = try disk.reverse(alloc);
+    defer reverse.deinit();
+    for ([_]Path{ disk, reverse }, [_]f64{ 1, -1 }) |path, sign| {
+        const angle = sign * std.math.tau * 0.047;
+        const result = try motionPose(alloc, path.segments.items, 0.047);
+        try expectPoint(.{ .x = 1000 * @cos(angle), .y = 1000 * @sin(angle) }, result.position, 1e-11);
+        try std.testing.expectApproxEqAbs(angle + sign * Path.Arc.quarter, result.angle, 1e-14);
+    }
+}
+
+test "affine ellipse motion evaluates on the conic and retains its tangent" {
+    const alloc = std.testing.allocator;
+    var disk = try Path.circle(alloc, .zero, 2);
+    defer disk.deinit();
+    try disk.transform(.{ .a = 2, .d = 0.5 });
+    const result = try motionPose(alloc, disk.segments.items, 0.173);
+    const p = result.position;
+    try std.testing.expectApproxEqAbs(@as(f64, 1), p.x * p.x / 16 + p.y * p.y, 2e-14);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), @cos(result.angle) * p.x / 16 + @sin(result.angle) * p.y, 2e-14);
 }

@@ -32,7 +32,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .point_at, .tangent_at => {
             const curve = try (try self.path(arg.curve)).curveAt(try numeric(arg.time));
-            return .{ .vec2 = types.Vec2.fromPoint(if (id == .point_at) curve.curve.at(curve.t) else curve.curve.derivative(curve.t)) };
+            return .{ .vec2 = types.Vec2.fromPoint(if (id == .point_at) curve.at(curve.t) else curve.derivative(curve.t)) };
         },
         .signed_area => return .{ .number = (try self.path(arg.curve)).signedArea() },
         .arclength, .sample_path, .sample_at_length, .sample_at_fraction, .samples_at_length => {

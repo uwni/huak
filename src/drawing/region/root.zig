@@ -1,4 +1,4 @@
-//! Filled-region operations on original binary64 Bezier curves.
+//! Filled regions with circular boundaries and a binary64 polynomial arrangement.
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
@@ -44,6 +44,8 @@ pub fn offset(allocator: Allocator, path: Path, distance: f64, options: Options)
     var base = try combine(allocator, path, empty, .unite, options);
     if (distance == 0 or base.segments.items.len == 0) return base;
     defer base.deinit();
+    // Only the concentric arrangement emits arcs after normalization.
+    if (base.hasArcs()) return @import("boolean/concentric.zig").offset(allocator, base, distance);
     const width = 2 * @abs(distance);
     if (!std.math.isFinite(width)) return error.PrecisionRange;
     var settings = options;
@@ -147,6 +149,7 @@ fn openFragments(path: *Path) void {
                 continue;
             },
             .line => |point| end = point,
+            .arc => |arc| end = arc.end,
             .cubic => |curve| {
                 if (samePoint(current, curve.c1) and samePoint(current, curve.c2) and samePoint(current, curve.end)) continue;
                 end = curve.end;
@@ -204,6 +207,10 @@ fn validatePath(path: Path, closed: bool) !usize {
         .line => |point| {
             if (!active) return error.InvalidPath;
             if (!point.isFinite()) return error.NonFinite;
+        },
+        .arc => |arc| {
+            if (!active) return error.InvalidPath;
+            if (!arc.isFinite()) return error.NonFinite;
         },
         .cubic => |curve| {
             if (!active) return error.InvalidPath;

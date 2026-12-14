@@ -111,7 +111,9 @@ test "constant profiles validate every knot and retain empty-path precision and 
     try t.expectError(error.InvalidTolerance, profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ -1, -1 }, .{ .tolerance = 0, .miter_limit = 0 }));
     try t.expectError(error.InvalidMiterLimit, profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ -1, -1 }, .{ .miter_limit = 0 }));
     try t.expectError(error.PrecisionRange, profileOutline(t.allocator, empty, &.{ 0, 1 }, &.{ 0, 0 }, .{ .tolerance = std.math.floatTrueMin(f64) * 4 }));
-    var curve = try Path.circle(t.allocator, .zero, 20);
+    // This exercises the subdivision limit of a polynomial parallel.
+    // An analytic annulus needs no subdivision at all.
+    var curve = try Path.cubicCircle(t.allocator, .zero, 20);
     defer curve.deinit();
     try t.expectError(error.GeometryWorkLimit, profileOutline(t.allocator, curve, &.{ 0, 1 }, &.{ 4, 4 }, .{ .max_segments = 1 }));
     try t.expectError(error.GeometryWorkLimit, profileOutline(t.allocator, curve, &.{ 0, 1 }, &.{ 4, 4 }, .{ .max_depth = 0 }));

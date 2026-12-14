@@ -91,6 +91,12 @@ const Builder = struct {
                 count_segments = std.math.add(usize, count_segments, 1) catch return error.GeometryWorkLimit;
                 count_vertices = std.math.add(usize, count_vertices, 1) catch return error.GeometryWorkLimit;
             },
+            .arc => |arc| {
+                if (!active) return error.InvalidPath;
+                if (!arc.isFinite()) return error.NonFinite;
+                count_segments = std.math.add(usize, count_segments, 1) catch return error.GeometryWorkLimit;
+                count_vertices = std.math.add(usize, count_vertices, 3) catch return error.GeometryWorkLimit;
+            },
             .cubic => |curve| {
                 if (!active) return error.InvalidPath;
                 if (!curve.c1.isFinite() or !curve.c2.isFinite() or !curve.end.isFinite()) return error.NonFinite;
@@ -271,6 +277,7 @@ fn closeFill(allocator: Allocator, path: Path) !Path {
             try result.moveTo(point);
         },
         .line => |point| try result.lineTo(point),
+        .arc => |arc| try result.arcTo(arc),
         .cubic => |curve| try result.cubicTo(curve.c1, curve.c2, curve.end),
         .close => try result.close(),
     };

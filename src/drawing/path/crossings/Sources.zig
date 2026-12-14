@@ -38,17 +38,12 @@ pub fn init(allocator: Allocator, input: []const Path, limit: usize) !Sources {
             }
             const contour = active orelse return error.InvalidPath;
             if (segment != .close or !current.eql(start)) {
-                const curve: g.Cubic = switch (segment) {
-                    .line => |point| .line(current, point),
-                    .cubic => |curve| .{ .p0 = current, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end },
-                    .close => .line(current, start),
-                    .move => unreachable,
-                };
-                if (!curve.isFinite()) return error.NonFinite;
-                try result.segments.append(allocator, .{ .curve = curve, .contour = contour, .time = time, .cubic = segment == .cubic });
+                const span = Path.Curve.fromSegment(segment, current, start);
+                try span.validate(current);
+                try result.segments.append(allocator, .{ .span = span, .contour = contour, .time = time });
                 time += 1;
                 result.contours.items[contour].count += 1;
-                current = curve.p3;
+                current = span.end();
             }
             if (segment == .close) {
                 result.contours.items[contour].closed = true;
@@ -78,14 +73,14 @@ pub fn owns(self: *const Sources, index: usize, local: f64) bool {
 pub fn rays(self: *const Sources, index: usize, local: f64) ![2]g.Point {
     const segment = self.segments.items[index];
     if (local > 0 and local < 1) {
-        const unit = try direction(segment.curve, local);
+        const unit = try direction(segment.span, local);
         return .{ unit.scale(-1), unit };
     }
     const contour = self.contours.items[segment.contour];
     const end = contour.first + contour.count;
     const before = if (local == 1) index else if (index > contour.first) index - 1 else if (contour.closed) end - 1 else return error.NonTransverseCrossing;
     const after = if (local == 0) index else if (index + 1 < end) index + 1 else if (contour.closed) contour.first else return error.NonTransverseCrossing;
-    return .{ (try direction(self.segments.items[before].curve, 1)).scale(-1), try direction(self.segments.items[after].curve, 0) };
+    return .{ (try direction(self.segments.items[before].span, 1)).scale(-1), try direction(self.segments.items[after].span, 0) };
 }
 
 const Contour = struct {
@@ -96,8 +91,8 @@ const Contour = struct {
     closed: bool = false,
 };
 
-pub const Segment = struct { curve: g.Cubic, contour: usize, time: f64, cubic: bool };
+pub const Segment = struct { span: Path.Curve, contour: usize, time: f64 };
 
-fn direction(curve: g.Cubic, time: f64) !g.Point {
+fn direction(curve: Path.Curve, time: f64) !g.Point {
     return curve.derivative(time).normalized() catch |err| return if (err == error.NonFinite) error.ResolutionLimit else error.NonTransverseCrossing;
 }

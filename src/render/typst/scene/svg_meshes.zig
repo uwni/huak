@@ -350,6 +350,7 @@ fn nonzeroClip(self: *Builder, path_: *const c.TypstPath) !*const c.TypstPath {
     for (path_.segments[0..path_.segment_count]) |segment| switch (try decodeSegment(segment)) {
         .move => |p| try source.moveTo(p),
         .line => |p| try source.lineTo(p),
+        .arc => |arc| try source.arcTo(arc),
         .cubic => |cubic| try source.cubicTo(cubic.c1, cubic.c2, cubic.end),
         .close => try source.close(),
     };
@@ -357,7 +358,6 @@ fn nonzeroClip(self: *Builder, path_: *const c.TypstPath) !*const c.TypstPath {
     defer empty.deinit();
     var normalized = try region.combine(scratch, source, empty, .unite, .{ .fill_rule = .evenodd });
     defer normalized.deinit();
-    const data = try self.arena.allocator().alloc(c.TypstPathSegment, normalized.segments.items.len);
-    for (normalized.segments.items, data) |segment, *out| out.* = pathSegment(segment);
+    const data = try native_records.encodePath(self.arena.allocator(), normalized.segments.items);
     return native_records.pathData(self, data);
 }

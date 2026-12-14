@@ -37,7 +37,7 @@ fn regionMeets(lines: *const Path, box: g.BBox) bool {
             },
             .line => |point| point,
             .close => start,
-            .cubic => unreachable,
+            .arc, .cubic => unreachable,
         };
         if (crosses(current, end, box)) return true;
         const side = end.sub(current).cross(center.sub(current));

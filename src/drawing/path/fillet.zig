@@ -1,9 +1,10 @@
 //! Round the corners of one closed polygonal contour.
-//! The result stays a native line/cubic path: every circular arc is appended
-//! by `Path.arcs.appendArc`, which splits it at no more than a quarter turn.
+//! The result stays a native line/arc path. Each turn retains both exact
+//! tangent points through the same circular sweep used by paths and pens.
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("Path.zig");
+const Direction = @import("Direction.zig");
 
 const Allocator = std.mem.Allocator;
 const epsilon = 1e-12;
@@ -17,7 +18,7 @@ const Polygon = struct {
     fn at(self: Polygon, index: usize) g.Point {
         return switch (self.segments[index]) {
             .move, .line => |point| point,
-            .cubic, .close => unreachable,
+            .arc, .cubic, .close => unreachable,
         };
     }
 };
@@ -29,10 +30,7 @@ const Corner = struct {
     p_out: g.Point,
     /// Distance from the vertex to either tangent point.
     tangent: f64 = 0,
-    center: g.Point = .zero,
-    radius: f64 = 0,
-    start: f64 = 0,
-    sweep: f64 = 0,
+    turn: ?Path.arcs.Sweep = null,
     /// Whether a straight part of the outgoing edge remains before the next
     /// corner's tangent point.
     keeps_edge: bool = true,
@@ -85,7 +83,7 @@ pub fn fillet(allocator: Allocator, source: Path, radii: []const f64) !?Path {
         // one ends, so no rounding-length edge appears between them, and the
         // path starts where its last corner ends.
         if (!corner.keeps_edge) corners[next].p_in = corner.p_out;
-        if (corner.tangent != 0) segments += Path.arcs.arcSpans(corner.sweep);
+        if (corner.turn) |turn| segments += turn.count();
         if (next != 0 and corner.keeps_edge) segments += 1;
     }
 
@@ -95,25 +93,11 @@ pub fn fillet(allocator: Allocator, source: Path, radii: []const f64) !?Path {
     try result.moveTo(corners[0].p_in);
     for (corners, 0..) |corner, index| {
         const next = (index + 1) % corners.len;
-        if (corner.tangent != 0) {
-            try Path.arcs.appendArc(&result, corner.center, corner.radius, corner.start, corner.sweep);
-            // Arcs end exactly on their tangent points; with the shared points
-            // above, the last corner returns exactly to the start for CLOSE.
-            endArcAt(&result, corner.p_out);
-        }
+        if (corner.turn) |turn| try turn.append(&result);
         if (next != 0 and corner.keeps_edge) try result.lineTo(corners[next].p_in);
     }
     try result.close();
     return result;
-}
-
-/// Move the end of the arc just appended onto `point`, translating its second
-/// control point with it. The arc is already within rounding of `point`.
-fn endArcAt(path: *Path, point: g.Point) void {
-    const last = &path.segments.items[path.segments.items.len - 1].cubic;
-    last.c2 = last.c2.add(point.sub(last.end));
-    last.end = point;
-    path.current = point;
 }
 
 fn fitCorner(vertices: Polygon, index: usize, radius: f64, orientation: f64) !Corner {
@@ -129,17 +113,13 @@ fn fitCorner(vertices: Polygon, index: usize, radius: f64, orientation: f64) !Co
         incoming_length <= epsilon or outgoing_length <= epsilon)
         return error.DegeneratePolygon;
 
-    const incoming_direction = try incoming.normalized();
-    const outgoing_direction = try outgoing.normalized();
-    const turn = std.math.atan2(
-        incoming_direction.cross(outgoing_direction),
-        incoming_direction.dot(outgoing_direction),
-    );
+    // Compare the unnormalized rays before rounding either unit direction.
+    const turn = Direction.turnAngle(.{ incoming.x, incoming.y }, .{ outgoing.x, outgoing.y });
     if (!std.math.isFinite(turn)) return error.DegeneratePolygon;
     // A collinear vertex has no corner to round. A zero radius is a sharp
     // corner even when the vertex is reflex, so callers can round selected
     // corners of a mixed polygon.
-    if (@abs(turn) <= epsilon or radius == 0) return .sharp(vertex);
+    if (turn == 0 or radius == 0) return .sharp(vertex);
     // An edge that reverses onto its predecessor leaves no corner to fit.
     if (@abs(turn) >= std.math.pi - epsilon) return error.DegenerateCorner;
     const tangent = radius * @tan(@abs(turn) / 2);
@@ -149,20 +129,25 @@ fn fitCorner(vertices: Polygon, index: usize, radius: f64, orientation: f64) !Co
     // The material lies left of a counterclockwise contour. A convex corner
     // puts the center on the material side; a reflex corner uses the opposite
     // side, which fills the notch and keeps the tangent points on the edges.
+    const incoming_direction = try incoming.normalized();
+    const outgoing_direction = try outgoing.normalized();
     const inward = (g.Point{ .x = -incoming_direction.y, .y = incoming_direction.x }).scale(orientation);
     const side: f64 = if (turn * orientation > 0) 1 else -1;
-    // Unit vector from the center to the incoming tangent point. Taking the
-    // start angle from it avoids differences of large coordinates.
+    // Keep the original unit normal, independent of the coordinate origin.
     const radial = inward.scale(-side);
     const p_in = vertex.sub(incoming_direction.scale(tangent));
+    const p_out = vertex.add(outgoing_direction.scale(tangent));
     return .{
         .p_in = p_in,
-        .p_out = vertex.add(outgoing_direction.scale(tangent)),
+        .p_out = p_out,
         .tangent = tangent,
-        .center = p_in.sub(radial.scale(radius)),
-        .radius = radius,
-        .start = std.math.atan2(radial.y, radial.x),
-        .sweep = turn,
+        .turn = .{
+            .center = p_in.sub(radial.scale(radius)),
+            .radius = radius,
+            .radial = radial,
+            .angle = turn,
+            .end = p_out,
+        },
     };
 }
 
@@ -182,7 +167,7 @@ fn polygon(source: Path) !Polygon {
             if (!point.isFinite()) return error.NonFinite;
             count += 1;
         },
-        .cubic => return error.CurvedSegment,
+        .cubic, .arc => return error.CurvedSegment,
         .close => {
             if (count == 0) return error.InvalidPath;
             if (closed) return error.MultipleContours;

@@ -68,7 +68,7 @@ test "source sections preserve actual millimetre trefoil stroke coverage" {
                     },
                     .line => |point| point,
                     .close => start,
-                    .cubic => unreachable,
+                    .arc, .cubic => unreachable,
                 };
                 const delta = end.sub(current);
                 const relative = p.sub(current);

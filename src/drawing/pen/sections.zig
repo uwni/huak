@@ -53,11 +53,11 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
     var runs: std.ArrayList(Run) = .empty;
     defer runs.deinit(allocator);
     const nib = pen.nib orelse @import("nib.zig").Nib{ .ellipse = g.Transform.scaling(pen.width, pen.width) };
-    const vertices = prepared: {
+    const tip = prepared: {
         var dashed = try dash.mapped(allocator, source, pen.dash, pen.dash_phase, settings);
         defer dashed.deinit();
-        const vertices = try outline.nibVertices(allocator, nib, dashed.path, settings);
-        errdefer if (nib == .ellipse) allocator.free(vertices);
+        const prepared_tip = try outline.prepare(allocator, nib, dashed.path, settings);
+        errdefer outline.release(allocator, nib, prepared_tip);
         var run_first: usize = 0;
         var move_span: dash.SourceSpan = undefined;
         var current: ?g.Point = null;
@@ -69,6 +69,18 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
                 current = point;
                 start = point;
                 move_span = span;
+            },
+            .arc => |arc| {
+                const count = try envelope.arcCount(prepared_tip, arc, settings);
+                if (count > settings.max_segments -| (pieces.len - run_first)) return error.StrokeWorkLimit;
+                const n: f64 = @floatFromInt(count);
+                var begin = span.begin;
+                for (0..count) |i| {
+                    const end = if (i + 1 == count) span.end else span.begin + (span.end - span.begin) * (@as(f64, @floatFromInt(i + 1)) / n);
+                    try pieces.append(allocator, .{ .geometry = envelope.arcSpan(arc.piece(i, count)), .source = .{ .contour = span.contour, .begin = begin, .end = end } });
+                    begin = end;
+                }
+                current = arc.end;
             },
             .line, .cubic, .close => {
                 const point = switch (segment) {
@@ -91,13 +103,13 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
             },
         };
         if (current) |point| try finishRun(allocator, &pieces, &runs, run_first, point, move_span, false);
-        break :prepared vertices;
+        break :prepared prepared_tip;
     };
-    defer if (nib == .ellipse) allocator.free(vertices);
+    defer outline.release(allocator, nib, tip);
     const geometry = pieces.items(.geometry);
     const provenance = pieces.items(.source);
     var full = normalized: {
-        var original = try envelope.Builder.init(allocator, vertices, settings);
+        var original = try envelope.Builder.init(allocator, tip, settings);
         defer original.result.deinit();
         for (runs.items) |run| try original.subpath(geometry[run.first..run.end], geometry[run.first].curve.p0, run.closed);
         break :normalized try region.combine(allocator, original.result, Path.init(allocator), .unite, .{ .tolerance = options.tolerance, .max_segments = options.max_segments, .max_vertices = options.max_vertices, .max_depth = options.max_depth });
@@ -135,7 +147,7 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
                 try selected.ensureTotalCapacity(allocator, finish - first);
                 for (input[first..finish], source_spans[first..finish]) |piece, span| selected.appendAssumeCapacity(try selection(.{ .geometry = piece, .source = span }, range));
                 const whole = first == 0 and finish == input.len and range.begin <= source_spans[first].begin and range.end >= source_spans[finish - 1].end;
-                var builder = try envelope.Builder.init(allocator, vertices, settings);
+                var builder = try envelope.Builder.init(allocator, tip, settings);
                 defer builder.result.deinit();
                 if (!(whole and run.closed)) {
                     const from = input[first];
@@ -152,8 +164,8 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
                         .end = if (finish == input.len and original_end and !run.closed) pen.cap else .butt,
                     };
                     try builder.subpath(selected.items, selected.items[0].curve.p0, false);
-                    if (before) |piece| try addJoin(allocator, &builder.result, vertices, piece, from, settings);
-                    if (after) |piece| try addJoin(allocator, &builder.result, vertices, to, piece, settings);
+                    if (before) |piece| try addJoin(allocator, &builder.result, tip, piece, from, settings);
+                    if (after) |piece| try addJoin(allocator, &builder.result, tip, to, piece, settings);
                 } else try builder.subpath(selected.items, selected.items[0].curve.p0, true);
                 if (tracing.segments.items.len == 0) std.mem.swap(Path, &tracing, &builder.result) else try tracing.append(builder.result);
                 first = finish;
@@ -169,8 +181,8 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
     return results;
 }
 
-fn addJoin(allocator: Allocator, body: *Path, nib: []const g.Point, before: prep.Piece, after: prep.Piece, options: outline.Options) !void {
-    var knot = try envelope.joinOutline(allocator, nib, before, after, options);
+fn addJoin(allocator: Allocator, body: *Path, tip: envelope.Tip, before: prep.Piece, after: prep.Piece, options: outline.Options) !void {
+    var knot = try envelope.joinOutline(allocator, tip, before, after, options);
     defer knot.deinit();
     const combined = try region.combine(allocator, body.*, knot, .unite, .{ .tolerance = options.tolerance, .max_segments = options.max_segments, .max_vertices = options.max_vertices, .max_depth = options.max_depth });
     body.deinit();
@@ -190,6 +202,7 @@ fn selection(piece: Piece, range: Range) !prep.Piece {
     if (begin == source.begin and end == source.end) return piece.geometry;
     const a = (begin - source.begin) / (source.end - source.begin);
     const b = (end - source.begin) / (source.end - source.begin);
+    if (piece.geometry.arc) |arc| return envelope.arcSpan(arc.subsegment(a, b));
     const curve = piece.geometry.curve;
     const first = if (a == 0) curve.p0 else curve.p0.lerp(curve.p3, a);
     const last = if (b == 1) curve.p3 else curve.p0.lerp(curve.p3, b);

@@ -7,7 +7,7 @@ const Path = @import("../Path.zig");
 
 pub const endpoint_roundoff = 16 * std.math.floatEps(f64);
 
-fn canonicalTime(time: f64) f64 {
+pub fn canonicalTime(time: f64) f64 {
     if (@abs(time) <= endpoint_roundoff) return 0;
     if (@abs(1 - time) <= endpoint_roundoff) return 1;
     return time;

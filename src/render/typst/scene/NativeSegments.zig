@@ -15,6 +15,11 @@ pub const Interval = struct {
     first: usize,
     end: usize,
     native_first: usize = 0,
+    offsets: []const usize = &.{},
+
+    fn offset(self: Interval, index: usize) usize {
+        return self.native_first + if (self.offsets.len == 0) index else self.offsets[index];
+    }
 
     fn tryMerge(self: *Interval, other: *const Interval) bool {
         if (self.source != other.source or other.first > self.end or self.first > other.end) return false;
@@ -66,22 +71,39 @@ pub fn init(allocator: std.mem.Allocator, picture: *const DisplayList) !NativeSe
     intervals.items.len = count;
     const retained = try intervals.toOwnedSlice(allocator);
     errdefer allocator.free(retained);
+    errdefer for (retained) |interval| allocator.free(interval.offsets);
     var segment_count: usize = 0;
     for (retained) |*interval| {
         interval.native_first = segment_count;
-        segment_count = std.math.add(usize, segment_count, interval.end - interval.first) catch return error.OutOfMemory;
+        const source = try picture.geometry().source(interval.source);
+        const input = source[interval.first..interval.end];
+        // Most intervals are one-to-one. Allocate an index only when an
+        // analytic arc has to be split into more than one native record.
+        var offsets: []usize = &.{};
+        for (input, 0..) |s, i| {
+            const n = try native_records.segmentSize(s);
+            if (n > 1 and offsets.len == 0) {
+                offsets = try allocator.alloc(usize, input.len + 1);
+                interval.offsets = offsets;
+                for (0..i + 1) |j| offsets[j] = j;
+            }
+            segment_count = std.math.add(usize, segment_count, n) catch return error.OutOfMemory;
+            if (offsets.len != 0) offsets[i + 1] = segment_count - interval.native_first;
+        }
     }
     const data = try allocator.alloc(c.TypstPathSegment, segment_count);
+    errdefer allocator.free(data);
     for (retained) |interval| {
         const source = try picture.geometry().source(interval.source);
         const input = source[interval.first..interval.end];
-        for (input, data[interval.native_first..][0..input.len]) |segment, *out| out.* = pathSegment(segment);
+        for (input, 0..) |segment, i| native_records.encodeSegment(segment, data[interval.offset(i)..interval.offset(i + 1)]);
     }
     return .{ .geometry = picture.geometry(), .data = data, .intervals = retained };
 }
 
 pub fn deinit(self: NativeSegments, allocator: std.mem.Allocator) void {
     allocator.free(self.data);
+    for (self.intervals) |interval| allocator.free(interval.offsets);
     allocator.free(self.intervals);
 }
 
@@ -92,8 +114,8 @@ pub fn slice(self: *const NativeSegments, range: DisplayList.PathRef) ![]const c
     if (stop == 0) return error.InvalidPath;
     const interval = self.intervals[stop - 1];
     if (interval.source != range.source or range.first >= interval.end or range.count > interval.end - range.first) return error.InvalidPath;
-    const first = interval.native_first + (range.first - interval.first);
-    return self.data[first..][0..range.count];
+    const first = range.first - interval.first;
+    return self.data[interval.offset(first)..interval.offset(first + range.count)];
 }
 
 test "native intervals share repeated and overlapping ranges without duplicating geometry" {
@@ -231,4 +253,34 @@ test "independent geometry banks preserve source identity and convert each used 
         for (try picture.range(range), try native.slice(range)) |segment, converted| try t.expectEqualDeep(pathSegment(segment), converted);
     }
     try t.expectError(error.InvalidPath, native.slice(.{ .source = 3, .first = 0, .count = 1 }));
+}
+
+fn arcAllocationTest(allocator: std.mem.Allocator) !void {
+    var source = try Path.circle(allocator, .zero, 100);
+    defer source.deinit();
+    const n = source.segments.items.len;
+    try source.moveTo(.zero);
+    try source.lineTo(.{ .x = 10, .y = -20 });
+    var picture = DisplayList.init(allocator);
+    defer picture.deinit();
+    try picture.sources.append(allocator, .{ .segments = source.segments.items });
+    const disk = DisplayList.PathRef{ .source = 1, .first = 0, .count = n };
+    const line = DisplayList.PathRef{ .source = 1, .first = n, .count = 2 };
+    for ([_]DisplayList.PathRef{ disk, line, disk }) |range| {
+        try picture.commands.append(allocator, .{ .path = .{ .path = range, .style = &.{ .fill = .black }, .transform = .{} } });
+    }
+    const native = try NativeSegments.init(allocator, &picture);
+    defer native.deinit(allocator);
+    const circle = try native.slice(disk);
+    const straight = try native.slice(line);
+    try std.testing.expectEqual(@as(usize, 1), native.intervals.len);
+    try std.testing.expect(circle.len > n);
+    try std.testing.expectEqual(@as(usize, 2), straight.len);
+    try std.testing.expectEqualDeep(pathSegment(source.segments.items[n + 1]), straight[1]);
+    try std.testing.expect(circle.ptr + circle.len == straight.ptr);
+    try std.testing.expect(source.hasArcs());
+}
+
+test "subdivided arcs preserve native references of the following path and release interval storage" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, arcAllocationTest, .{});
 }

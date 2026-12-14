@@ -77,6 +77,7 @@ fn normalizedPath(case: Case, source: core.Path) !core.Path {
     for (source.segments.items) |segment| switch (segment) {
         .move => |point| try result.moveTo(case.normalized(point)),
         .line => |point| try result.lineTo(case.normalized(point)),
+        .arc => |arc| try result.arcTo(arc.transformed(core.geometry.Transform.translation(-case.origin[0], -case.origin[1]).then(.scaling(1 / case.scale, 1 / case.scale)))),
         .cubic => |curve| try result.cubicTo(case.normalized(curve.c1), case.normalized(curve.c2), case.normalized(curve.end)),
         .close => try result.close(),
     };

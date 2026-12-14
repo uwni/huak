@@ -87,6 +87,7 @@ fn closedPath(self: anytype, id: u32) !Path {
             try result.moveTo(leaf.transform.apply(point));
         },
         .line => |point| try result.lineTo(leaf.transform.apply(point)),
+        .arc => |arc| try result.arcTo(arc.transformed(leaf.transform)),
         .cubic => |curve| try result.cubicTo(leaf.transform.apply(curve.c1), leaf.transform.apply(curve.c2), leaf.transform.apply(curve.end)),
         .close => try result.close(),
     };

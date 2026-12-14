@@ -1,4 +1,6 @@
-//! The tracing state of a polygon-pen envelope and its per-subpath tracing for complete strokes and directed envelopes: offsets, pen walks, caps and joins.
+//! Common tracing state, work accounting and closed-seam selection.
+//! Disk tracing lives in disk.zig. Polygon strokes and directed envelopes
+//! use the pen walks, cap and join logic below.
 const std = @import("std");
 const g = @import("../../geometry.zig");
 const Path = @import("../../path/Path.zig");
@@ -14,15 +16,24 @@ const validate = pen_envelope.validate;
 
 result: Path,
 nib: []const Point,
+radius: ?f64 = null,
 options: Options,
 vertices: usize = 0,
 segments: usize = 0,
 directed: bool = false,
 ends: ?Ends = null,
 
-pub fn init(allocator: Allocator, nib: []const Point, options: Options) Error!Builder {
-    try validate(nib, options);
-    return .{ .result = Path.init(allocator), .nib = nib, .options = options };
+pub fn init(allocator: Allocator, tip: pen_envelope.Tip, options: Options) Error!Builder {
+    switch (tip) {
+        .disk => |radius| {
+            try options.validate();
+            return .{ .result = Path.init(allocator), .nib = &.{}, .radius = radius, .options = options };
+        },
+        .polygon => |nib| {
+            try validate(nib, options);
+            return .{ .result = Path.init(allocator), .nib = nib, .options = options };
+        },
+    }
 }
 
 fn check(self: *Builder, point: Point, count: usize) Error!void {
@@ -60,6 +71,12 @@ pub fn cubicTo(self: *Builder, first: Point, second: Point, last: Point) Error!v
     try self.check(second, 1);
     try self.check(last, 1);
     try self.result.cubicTo(first, second, last);
+    self.segments += 1;
+}
+pub fn arcTo(self: *Builder, arc: Path.Arc) Error!void {
+    if (self.segments >= self.options.max_segments) return error.StrokeWorkLimit;
+    try self.check(arc.end, 3);
+    try self.result.arcTo(arc);
     self.segments += 1;
 }
 fn walk(self: *Builder, at: Point, first: usize, last: usize) Error!void {
@@ -207,16 +224,18 @@ pub fn subpath(self: *Builder, pieces: []const prep.Piece, at: Point, closed: bo
         } else for (pieces, 0..) |piece, index| {
             if (prep.stationary(piece.curve)) continue;
             if (pieces.len >= self.options.max_segments) return error.StrokeWorkLimit;
-            const cut = piece.curve.split(try prep.interiorCut(piece.curve));
+            const time = try prep.interiorCut(piece.curve);
+            const cut = piece.curve.split(time);
             try rotated.ensureTotalCapacity(self.result.allocator, pieces.len + 1);
-            rotated.appendAssumeCapacity(.{ .curve = cut.right, .cubic = piece.cubic });
+            rotated.appendAssumeCapacity(if (piece.arc) |a| pen_envelope.arcSpan(a.subsegment(time, 1)) else .{ .curve = cut.right, .cubic = piece.cubic });
             rotated.appendSliceAssumeCapacity(pieces[index + 1 ..]);
             rotated.appendSliceAssumeCapacity(pieces[0..index]);
-            rotated.appendAssumeCapacity(.{ .curve = cut.left, .cubic = piece.cubic });
+            rotated.appendAssumeCapacity(if (piece.arc) |a| pen_envelope.arcSpan(a.subsegment(0, time)) else .{ .curve = cut.left, .cubic = piece.cubic });
             input = rotated.items;
             break;
         }
     }
+    if (self.radius) |radius| return pen_envelope.disk.trace(self, input, at, closed, radius);
     const limits: prep.Limits = .{ .max_segments = self.options.max_segments, .max_vertices = self.options.max_vertices, .max_depth = self.options.max_depth };
     const forward = try prep.spans(self.result.allocator, self.nib, input, false, limits);
     defer self.result.allocator.free(forward);

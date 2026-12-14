@@ -38,18 +38,20 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
             return out;
         }
 
-        fn cubic(self: *@This(), source_curve: g.Cubic, depth: usize) anyerror!void {
+        fn cubic(self: *@This(), source_curve: anytype, depth: usize) anyerror!void {
+            const is_arc = @TypeOf(source_curve) == Path.Arc;
             self.visits += 1;
             if (self.visits > self.options.max_segments *| 2) return error.GeometryWorkLimit;
-            const p0 = try self.point(source_curve.p0);
-            const p3 = try self.point(source_curve.p3);
+            const p0 = try self.point(if (is_arc) source_curve.start else source_curve.p0);
+            const p3 = try self.point(if (is_arc) source_curve.end else source_curve.p3);
             const a = (try self.point(source_curve.at(1.0 / 3.0))).sub(p0);
             const b = (try self.point(source_curve.at(2.0 / 3.0))).sub(p0);
             const c = p3.sub(p0);
             // Cubic interpolation at four equally spaced parameters, using
             // relative coordinates to avoid cancellation at large origins.
             const curve = g.Cubic{ .p0 = p0, .p1 = p0.add(a.scale(3).sub(b.scale(1.5)).add(c.scale(1.0 / 3.0))), .p2 = p0.add(b.scale(3).sub(a.scale(1.5)).sub(c.scale(5.0 / 6.0))), .p3 = p3 };
-            var accept = @max(source_curve.p0.distance(source_curve.p1), @max(source_curve.p1.distance(source_curve.p2), source_curve.p2.distance(source_curve.p3))) <= self.options.max_step;
+            const controls = if (is_arc) source_curve.cubic() else source_curve;
+            var accept = @max(controls.p0.distance(controls.p1), @max(controls.p1.distance(controls.p2), controls.p2.distance(controls.p3))) <= self.options.max_step;
             for ([_]f64{ 0.25, 0.5, 0.75 }) |t| {
                 if ((try self.point(source_curve.at(t))).distance(curve.at(t)) > self.options.tolerance) accept = false;
             }
@@ -58,7 +60,7 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
                 try self.result.cubicTo(curve.p1, curve.p2, curve.p3);
             } else {
                 if (depth >= self.options.max_depth) return error.GeometryWorkLimit;
-                const halves = source_curve.split(0.5);
+                const halves = if (is_arc) .{ .left = source_curve.subsegment(0, 0.5), .right = source_curve.subsegment(0.5, 1) } else source_curve.split(0.5);
                 try self.cubic(halves.left, depth + 1);
                 try self.cubic(halves.right, depth + 1);
             }
@@ -84,8 +86,12 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
                 current = null;
             }
         },
+        .arc => |arc| {
+            try builder.cubic(arc, 0);
+            current = arc.end;
+        },
         .cubic => |c| {
-            try builder.cubic(.{ .p0 = current orelse return error.InvalidPath, .p1 = c.c1, .p2 = c.c2, .p3 = c.end }, 0);
+            try builder.cubic(g.Cubic{ .p0 = current orelse return error.InvalidPath, .p1 = c.c1, .p2 = c.c2, .p3 = c.end }, 0);
             current = c.end;
         },
     };

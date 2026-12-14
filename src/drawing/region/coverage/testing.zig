@@ -20,7 +20,7 @@ pub fn area(path: Path) f64 {
 pub fn contains(path: Path, point: g.Point) bool {
     // Independent test probes are deliberately away from the boundary. Only
     // this test oracle samples curves; region construction keeps them native.
-    for (path.segments.items) |segment| if (segment == .cubic) {
+    for (path.segments.items) |segment| if (segment == .cubic or segment == .arc) {
         var flat = @import("../../path/flatten.zig").flatten(std.testing.allocator, path, .{ .tolerance = 1e-8, .length_tolerance = 1e-8, .max_segments = 1048576, .max_depth = 32 }) catch @panic("test reference flattening failed");
         defer flat.deinit();
         return contains(flat, point);
@@ -37,7 +37,7 @@ pub fn contains(path: Path, point: g.Point) bool {
             },
             .line => |value| value,
             .close => start,
-            .cubic => unreachable,
+            .arc, .cubic => unreachable,
         };
         const cross = end.sub(current).cross(point.sub(current));
         if (current.y <= point.y and end.y > point.y and cross > 0) winding += 1;

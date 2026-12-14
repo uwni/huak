@@ -45,9 +45,12 @@ const Builder = struct {
     marks: ?*std.ArrayList(Mark) = null,
     times: ?*std.ArrayList(f64) = null,
     time: f64 = 0,
-    fn line(self: *Builder, end: g.Point, mark: Mark) Error!void {
+    fn consumeSegment(self: *Builder) Error!void {
         self.segments += 1;
         if (self.segments > self.options.max_segments) return error.StrokeWorkLimit;
+    }
+    fn line(self: *Builder, end: g.Point, mark: Mark) Error!void {
+        try self.consumeSegment();
         try self.result.lineTo(end);
         try self.record(mark);
     }
@@ -74,6 +77,27 @@ const Builder = struct {
         if ((self.marks != null or self.times != null) and (middle <= begin or middle >= end)) return error.StrokeWorkLimit;
         try self.cubic(halves.left, length_budget * 0.5, depth + 1, false, incoming, begin, middle);
         try self.cubic(halves.right, length_budget * 0.5, depth + 1, last, incoming, middle, end);
+    }
+
+    /// In addition to travel, bound the deviation at equal parameters
+    /// by max |p''| / 8 over the span.
+    fn arc(self: *Builder, span: Path.Arc, budget: f64, depth: usize, last: bool, incoming: g.Point, begin: f64, end: f64) Error!void {
+        self.visits += 1;
+        if (self.visits > self.options.max_segments *| 4) return error.StrokeWorkLimit;
+        if (!span.isFinite()) return error.NonFinite;
+        const h = @abs(span.sweep);
+        const chord = span.start.distance(span.end);
+        const upper = span.lengthBounds().upper;
+        const deviation = std.math.hypot(span.u.norm(), span.v.norm()) * (h * h / 8);
+        if (!std.math.isFinite(chord) or !std.math.isFinite(upper) or !std.math.isFinite(deviation)) return error.NonFinite;
+        const limit = @min(self.options.tolerance, self.options.parameter_tolerance orelse self.options.tolerance);
+        if (deviation <= limit and upper - chord <= budget and (!self.options.preserve_travel or chord > 0 or upper == 0))
+            return self.line(span.end, .{ .original = last, .incoming = if (last) incoming else null, .time = end });
+        if (depth >= self.options.max_depth) return error.StrokeWorkLimit;
+        const middle = begin * 0.5 + end * 0.5;
+        if (middle <= begin or middle >= end) return error.StrokeWorkLimit;
+        try self.arc(span.subsegment(0, 0.5), budget * 0.5, depth + 1, false, incoming, begin, middle);
+        try self.arc(span.subsegment(0.5, 1), budget * 0.5, depth + 1, last, incoming, middle, end);
     }
 };
 
@@ -107,19 +131,27 @@ pub fn minimumContourLength(path: Path) !f64 {
                 current = null;
             }
         },
-        .cubic => return error.InvalidPath,
+        .cubic, .arc => return error.InvalidPath,
     };
     if (length > 0) minimum = @min(minimum, length);
     return minimum;
 }
 
 pub fn flatten(allocator: std.mem.Allocator, path: Path, options: Options) Error!Path {
-    return flattenImpl(allocator, path, options, null, null);
+    return flattenImpl(allocator, path, options, null, null, false);
 }
 pub fn detailed(allocator: std.mem.Allocator, path: Path, options: Options) Error!Detailed {
+    return marked(allocator, path, options, false);
+}
+/// Leave constant-speed circular spans intact. Measure stores one exact
+/// distance interval per span and evaluates it analytically on demand.
+pub fn forMeasure(allocator: std.mem.Allocator, path: Path, options: Options) Error!Detailed {
+    return marked(allocator, path, options, true);
+}
+fn marked(allocator: std.mem.Allocator, path: Path, options: Options, measure: bool) Error!Detailed {
     var marks: std.ArrayList(Mark) = .empty;
     defer marks.deinit(allocator);
-    var result = try flattenImpl(allocator, path, options, &marks, null);
+    var result = try flattenImpl(allocator, path, options, &marks, null, measure);
     errdefer result.deinit();
     return .{ .path = result, .marks = try marks.toOwnedSlice(allocator) };
 }
@@ -127,9 +159,9 @@ pub fn detailed(allocator: std.mem.Allocator, path: Path, options: Options) Erro
 pub fn withTimes(allocator: std.mem.Allocator, path: Path, options: Options, times: *std.ArrayList(f64)) Error!Path {
     const before = times.items.len;
     errdefer times.items.len = before;
-    return flattenImpl(allocator, path, options, null, times);
+    return flattenImpl(allocator, path, options, null, times, false);
 }
-fn flattenImpl(allocator: std.mem.Allocator, path: Path, options: Options, marks: ?*std.ArrayList(Mark), times: ?*std.ArrayList(f64)) Error!Path {
+fn flattenImpl(allocator: std.mem.Allocator, path: Path, options: Options, marks: ?*std.ArrayList(Mark), times: ?*std.ArrayList(f64), measure: bool) Error!Path {
     if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0 or !std.math.isFinite(options.length_tolerance) or options.length_tolerance <= 0) return error.InvalidTolerance;
     if (options.max_segments == 0 or options.max_depth > 64) return error.StrokeWorkLimit;
     if (options.parameter_tolerance) |limit| if (!std.math.isFinite(limit) or limit <= 0) return error.InvalidTolerance;
@@ -164,10 +196,21 @@ fn flattenImpl(allocator: std.mem.Allocator, path: Path, options: Options, marks
             builder.time += 1;
             current = curve.end;
         },
+        .arc => |span| {
+            try (Path.Curve{ .arc = span }).validate(current orelse return error.InvalidPath);
+            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = span.derivative(0);
+            const incoming = span.derivative(1);
+            if (measure and span.radius() != null) {
+                try builder.consumeSegment();
+                try builder.result.arcTo(span);
+                try builder.record(.{ .time = builder.time + 1, .incoming = incoming });
+            } else try builder.arc(span, budget, 0, true, incoming, builder.time, builder.time + 1);
+            builder.time += 1;
+            current = span.end;
+        },
         .close => {
             if (current == null) return error.InvalidPath;
-            builder.segments += 1;
-            if (builder.segments > options.max_segments) return error.StrokeWorkLimit;
+            try builder.consumeSegment();
             const delta = start.?.sub(current.?);
             if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = delta;
             try builder.result.close();
@@ -221,4 +264,30 @@ test "time-only marks match detailed subdivision at lifts, cubics and closes" {
     try std.testing.expectEqualDeep(full.path.segments.items, thin.segments.items);
     try std.testing.expectEqual(full.marks.len, times.items.len);
     for (full.marks, times.items) |mark, time| try std.testing.expectEqual(mark.time, time);
+}
+
+test "native arc flattening tracks angular time and total travel" {
+    const t = std.testing;
+    var circle = try Path.circle(t.allocator, .zero, 100);
+    defer circle.deinit();
+    const opts = Options{ .tolerance = 0.001, .length_tolerance = 0.0005, .max_depth = 24, .max_segments = 65536 };
+    var flat = try detailed(t.allocator, circle, opts);
+    defer flat.deinit();
+    const length = try minimumContourLength(flat.path);
+    try t.expectApproxEqAbs(@as(f64, 200 * std.math.pi), length, opts.length_tolerance);
+    var previous = flat.path.segments.items[0].move;
+    var time: f64 = 0;
+    for (flat.path.segments.items[1..], flat.marks[1..]) |s, mark| {
+        if (s == .close) continue;
+        try t.expect(s == .line);
+        const middle = try circle.pointAt((time + mark.time) / 2);
+        try t.expect(middle.distance(previous.lerp(s.line, 0.5)) <= opts.tolerance);
+        try t.expect(g.tolerance.points(s.line, try circle.pointAt(mark.time)));
+        previous = s.line;
+        time = mark.time;
+    }
+    try t.expectEqual(@as(f64, 4), time);
+    var low = opts;
+    low.max_depth = 1;
+    try t.expectError(error.StrokeWorkLimit, flatten(t.allocator, circle, low));
 }

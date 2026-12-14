@@ -272,8 +272,23 @@ pub fn validateWidth(value: f64) Error!void {
 }
 pub fn sameTopology(a: []const Path.Segment, b: []const Path.Segment) bool {
     if (a.len != b.len) return false;
-    for (a, b) |left, right| if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
+    for (a, b) |left, right| {
+        // Curved spans morph through corresponding control polygons.
+        if ((left == .arc or left == .cubic) and (right == .arc or right == .cubic)) continue;
+        if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
+    }
     return true;
+}
+
+/// The same slot must map to the same number of cubic commands at every
+/// key. A smaller arc may therefore need the subdivision of a larger one.
+pub fn morphCount(keys: []const PathKey, index: usize) !usize {
+    var count: usize = 1;
+    for (keys) |key| {
+        const segment = key.value[index];
+        if (segment == .arc) count = @max(count, try segment.arc.cubicCount(g.curve_tolerance));
+    }
+    return count;
 }
 
 test {

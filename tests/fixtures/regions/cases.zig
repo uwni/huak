@@ -1,4 +1,6 @@
 //! Deterministic shared inputs; independent filled objects and raw compounds differ.
+//! The reference engines receive the same four kappa cubics as the original
+//! fixtures. Native arc behavior is exercised separately in region/operations.
 const std = @import("std");
 const core = @import("drawing");
 const Path = core.Path;
@@ -61,11 +63,17 @@ fn appendOwned(destination: *Path, source: Path) !void {
     try destination.append(owned);
 }
 pub fn elements(allocator: std.mem.Allocator, path: Path) ![]Element {
+    if (path.hasArcs()) {
+        var cubics = try path.toCubics(allocator, core.geometry.curve_tolerance);
+        defer cubics.deinit();
+        return elements(allocator, cubics);
+    }
     const output = try allocator.alloc(Element, path.segments.items.len);
     for (output, path.segments.items) |*out, segment| out.* = switch (segment) {
         .move => |p| .{ .verb = 0, .data = .{ p.x, p.y, 0, 0, 0, 0 } },
         .line => |p| .{ .verb = 1, .data = .{ p.x, p.y, 0, 0, 0, 0 } },
         .cubic => |c| .{ .verb = 4, .data = .{ c.c1.x, c.c1.y, c.c2.x, c.c2.y, c.end.x, c.end.y } },
+        .arc => unreachable,
         .close => .{ .verb = 5 },
     };
     return output;
@@ -79,22 +87,22 @@ pub fn input(allocator: std.mem.Allocator, case: Case) !Inputs {
     errdefer probes.deinit(allocator);
     switch (case.shape) {
         .unchanged => {
-            a = try Path.circle(allocator, .{ .x = 50, .y = 50 }, 35);
+            a = try Path.cubicCircle(allocator, .{ .x = 50, .y = 50 }, 35);
             b = try rectangle(allocator, 140, 20, 20, 20);
         },
         .lens => {
-            a = try Path.circle(allocator, .{ .x = 45, .y = 50 }, 35);
-            b = try Path.circle(allocator, .{ .x = 75, .y = 50 }, 35);
+            a = try Path.cubicCircle(allocator, .{ .x = 45, .y = 50 }, 35);
+            b = try Path.cubicCircle(allocator, .{ .x = 75, .y = 50 }, 35);
         },
         .half_circle => {
-            a = try Path.circle(allocator, .{ .x = 50, .y = 50 }, 35);
+            a = try Path.cubicCircle(allocator, .{ .x = 50, .y = 50 }, 35);
             b = try rectangle(allocator, 55, 0, 50, 100);
         },
         .holes => {
             a = try rectangle(allocator, 0, 0, 100, 100);
             for (0..16) |row| for (0..16) |column| {
                 const center: Point = .{ .x = 3 + 6 * @as(f64, @floatFromInt(column)), .y = 3 + 6 * @as(f64, @floatFromInt(row)) };
-                try appendOwned(&b, try Path.circle(allocator, center, 1));
+                try appendOwned(&b, try Path.cubicCircle(allocator, center, 1));
                 try probes.append(allocator, .{ .point = center, .expected = false });
             };
         },
@@ -107,8 +115,8 @@ pub fn input(allocator: std.mem.Allocator, case: Case) !Inputs {
             try probes.append(allocator, .{ .point = .{ .x = 50, .y = 50 }, .expected = case.shape == .opposite_raw });
         },
         .evenodd => {
-            a = try Path.circle(allocator, .{ .x = 50, .y = 50 }, 35);
-            try appendOwned(&a, try Path.circle(allocator, .{ .x = 50, .y = 50 }, 15));
+            a = try Path.cubicCircle(allocator, .{ .x = 50, .y = 50 }, 35);
+            try appendOwned(&a, try Path.cubicCircle(allocator, .{ .x = 50, .y = 50 }, 15));
             try probes.append(allocator, .{ .point = .{ .x = 50, .y = 50 }, .expected = false });
         },
         .crossing => {
@@ -120,7 +128,7 @@ pub fn input(allocator: std.mem.Allocator, case: Case) !Inputs {
             b = try rectangle(allocator, 30, 0, 40, 100);
         },
         .large_origin => {
-            a = try Path.circle(allocator, .{ .x = 1e12 + 50, .y = 1e12 + 50 }, 35);
+            a = try Path.cubicCircle(allocator, .{ .x = 1e12 + 50, .y = 1e12 + 50 }, 35);
             b = try rectangle(allocator, 1e12 + 55, 1e12, 50, 100);
             try probes.append(allocator, .{ .point = .{ .x = 1e12 + 40, .y = 1e12 + 50 }, .expected = true });
         },
@@ -128,7 +136,7 @@ pub fn input(allocator: std.mem.Allocator, case: Case) !Inputs {
             // f64 spacing here is 2. Use even, representable source positions
             // and a tolerance above that spacing, rather than demanding an
             // impossible 1e-3 world-coordinate result from any f64 backend.
-            a = try Path.circle(allocator, .{ .x = 1e16 + 500000, .y = 1e16 + 500000 }, 350000);
+            a = try Path.cubicCircle(allocator, .{ .x = 1e16 + 500000, .y = 1e16 + 500000 }, 350000);
             b = try rectangle(allocator, 1e16 + 550000, 1e16, 500000, 1000000);
             try probes.append(allocator, .{ .point = .{ .x = 1e16 + 400000, .y = 1e16 + 500000 }, .expected = true });
         },
@@ -142,19 +150,19 @@ pub fn input(allocator: std.mem.Allocator, case: Case) !Inputs {
             try probes.append(allocator, .{ .point = .{ .x = span * 0.75 - 0.001, .y = 30 }, .expected = true });
         },
         .tiny => {
-            a = try Path.circle(allocator, .{ .x = 50e-24, .y = 50e-24 }, 35e-24);
+            a = try Path.cubicCircle(allocator, .{ .x = 50e-24, .y = 50e-24 }, 35e-24);
             b = try rectangle(allocator, 55e-24, 0, 50e-24, 100e-24);
             try probes.append(allocator, .{ .point = .{ .x = 40e-24, .y = 50e-24 }, .expected = true });
         },
         .near_coincident => {
-            a = try Path.circle(allocator, .{ .x = 50, .y = 50 }, 30);
-            b = try Path.circle(allocator, .{ .x = 50.0001, .y = 50 }, 30);
+            a = try Path.cubicCircle(allocator, .{ .x = 50, .y = 50 }, 30);
+            b = try Path.cubicCircle(allocator, .{ .x = 50.0001, .y = 50 }, 30);
             try probes.append(allocator, .{ .point = .{ .x = 20.00005, .y = 50 }, .expected = true });
             try probes.append(allocator, .{ .point = .{ .x = 50, .y = 50 }, .expected = false });
         },
         .tangent => {
-            a = try Path.circle(allocator, .{ .x = 35, .y = 50 }, 25);
-            b = try Path.circle(allocator, .{ .x = 85, .y = 50 }, 25);
+            a = try Path.cubicCircle(allocator, .{ .x = 35, .y = 50 }, 25);
+            b = try Path.cubicCircle(allocator, .{ .x = 85, .y = 50 }, 25);
             try probes.append(allocator, .{ .point = .{ .x = 35, .y = 50 }, .expected = true });
             try probes.append(allocator, .{ .point = .{ .x = 85, .y = 50 }, .expected = true });
         },
@@ -178,7 +186,7 @@ pub fn input(allocator: std.mem.Allocator, case: Case) !Inputs {
             try probes.append(allocator, .{ .point = .{ .x = 90, .y = 20 }, .expected = true });
         },
         .coincident, .coincident_reversed => {
-            a = try Path.circle(allocator, .{ .x = 50, .y = 50 }, 35);
+            a = try Path.cubicCircle(allocator, .{ .x = 50, .y = 50 }, 35);
             b = if (case.shape == .coincident) try a.clone(allocator) else try a.reverse(allocator);
             try probes.append(allocator, .{ .point = .{ .x = 50, .y = 50 }, .expected = false });
         },

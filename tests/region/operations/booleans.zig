@@ -101,7 +101,7 @@ test "fill rules resolve repeated contours orientation and self crossings" {
 
 test "region normalization retains source cubics without flattening" {
     const t = std.testing;
-    var circle = try Path.circle(t.allocator, .zero, 10);
+    var circle = try Path.cubicCircle(t.allocator, .zero, 10);
     defer circle.deinit();
     var normalized = try offset(t.allocator, circle, 0, .{ .tolerance = 0.01 });
     defer normalized.deinit();
@@ -169,7 +169,9 @@ test "a region inside another stays when its corner lies on the chord of the oth
     try triangle.cubicTo(.{ .x = 1.0944320124659386, .y = 8 }, .{ .x = 2.175176174582099, .y = 7.941395346028582 }, .{ .x = 3.2392655151863354, .y = 7.8271530092478905 });
     try triangle.cubicTo(.{ .x = 2.2128725531267364, .y = 8.653217790597978 }, .{ .x = 1.130956850722658, .y = 9.41309178531387 }, .{ .x = 1.943334382303874e-12, .y = 10.100293401361455 });
     try triangle.close();
-    var circle = try Path.circle(t.allocator, .{ .x = 22, .y = 0 }, 30);
+    // Freeze the original control hull: subdividing or replacing this
+    // quarter with a conic would remove the chord that triggered the bug.
+    var circle = try Path.cubicCircle(t.allocator, .{ .x = 22, .y = 0 }, 30);
     defer circle.deinit();
     for ([2][2]Path{ .{ triangle, circle }, .{ circle, triangle } }) |operands| {
         var both = try combine(t.allocator, operands[0], operands[1], .intersect, .{});
@@ -182,4 +184,29 @@ test "a region inside another stays when its corner lies on the chord of the oth
     var outside = try combine(t.allocator, triangle, circle, .difference, .{});
     defer outside.deinit();
     try t.expectEqual(@as(usize, 0), outside.segments.items.len);
+}
+
+test "normalization resolves adjacent cubics even when spatial extent vanishes before parameter width" {
+    const t = std.testing;
+    // Both cubics are monotone in x, meeting only at their common knot.
+    // The second spans two ulps in x. A fat-line clip can collapse the
+    // first hull while the second still covers its entire time interval.
+    var path = Path.init(t.allocator);
+    defer path.deinit();
+    try path.moveTo(.{ .x = -5.100033864380169, .y = -1.2663394540384565 });
+    try path.cubicTo(.{ .x = -4.893307861524831, .y = -1.432484409502846 }, .{ .x = -4.629047990967757, .y = -1.5097029152638257 }, .{ .x = -4.365388407832351, .y = -1.4810077814660336 });
+    try path.cubicTo(.{ .x = -4.36538840783235, .y = -1.4810077814660336 }, .{ .x = -4.36538840783235, .y = -1.4810077814660332 }, .{ .x = -4.3653884078323495, .y = -1.4810077814660332 });
+    try path.lineTo(.{ .x = 5.105805339963285, .y = 1.5097029152638257 });
+    try path.close();
+    var reversed = try path.reverse(t.allocator);
+    defer reversed.deinit();
+    const empty = Path.init(t.allocator);
+    for ([_]Path{ path, reversed }) |source| {
+        for ([_]f64{ 0.001, 0.00001, 0.0000001 }) |tol| {
+            var result = try combine(t.allocator, source, empty, .unite, .{ .tolerance = tol });
+            defer result.deinit();
+            try t.expectEqual(@as(usize, 1), contourCount(result));
+            try t.expectApproxEqAbs(@abs(path.signedArea()), result.signedArea(), 1e-12);
+        }
+    }
 }

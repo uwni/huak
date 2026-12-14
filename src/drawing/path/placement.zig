@@ -8,6 +8,7 @@ const Segment = Path.Segment;
 pub inline fn mapSegment(segment: *Segment, matrix: *const g.Transform) void {
     switch (segment.*) {
         .move, .line => |*point| point.* = matrix.apply(point.*),
+        .arc => |*a| a.* = a.transformed(matrix.*),
         .cubic => |*curve| {
             curve.c1 = matrix.apply(curve.c1);
             curve.c2 = matrix.apply(curve.c2);
@@ -24,6 +25,7 @@ inline fn pointFinite(point: Point, matrix: ?g.Transform) bool {
 pub inline fn segmentFinite(segment: *const Segment, matrix: ?g.Transform) bool {
     return switch (segment.*) {
         .move, .line => |point| pointFinite(point, matrix),
+        .arc => |a| (if (matrix) |m| a.transformed(m) else a).isFinite(),
         .cubic => |curve| pointFinite(curve.c1, matrix) and pointFinite(curve.c2, matrix) and pointFinite(curve.end, matrix),
         .close => true,
     };
@@ -47,6 +49,11 @@ pub fn segmentBounds(segments: []const Segment, placement: g.Transform, comptime
                 const b = g.BBox.fromPoints(current, p);
                 current = p;
                 break :blk b;
+            },
+            .arc => |a| blk: {
+                if (kind == .ink and !a.isFinite()) return error.NonFinite;
+                current = a.end;
+                break :blk a.bounds();
             },
             .cubic => |c| blk: {
                 const curve: Cubic = .{ .p0 = current, .p1 = c.c1, .p2 = c.c2, .p3 = c.end };

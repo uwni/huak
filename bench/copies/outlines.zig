@@ -85,6 +85,7 @@ fn checksum(segments: []const Path.Segment) f64 {
     var result: f64 = 0;
     for (segments) |segment| switch (segment) {
         .move, .line => |point| result += point.x + point.y * 0.25,
+        .arc => |arc| result += arc.center.x + arc.u.y + arc.end.x * 0.5,
         .cubic => |curve| result += curve.c1.x + curve.c2.y + curve.end.x * 0.5,
         .close => result += 1,
     };
@@ -161,6 +162,7 @@ fn pictureChecksum(p: *const DisplayList) f64 {
     var result: f64 = @floatFromInt(p.commands.items.len + p.storage.segments.items.len);
     for (p.storage.segments.items) |segment| switch (segment) {
         .move, .line => |point| result += point.x + point.y * 0.25,
+        .arc => |arc| result += arc.center.x + arc.u.y + arc.end.x * 0.5,
         .cubic => |curve| result += curve.c1.x + curve.c2.y + curve.end.x * 0.5,
         .close => result += 1,
     };

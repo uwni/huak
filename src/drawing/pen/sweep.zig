@@ -26,6 +26,17 @@ pub fn radius(nib: Nib) !f64 {
 pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     try motion.validate();
     try options.validate();
+    if (path.hasArcs()) {
+        var polynomial = try path.toCubics(a, options.tolerance * 0.25);
+        defer polynomial.deinit();
+        var settings = options;
+        settings.tolerance *= 0.75;
+        return expandPolynomial(a, polynomial, nib, motion, settings);
+    }
+    return expandPolynomial(a, path, nib, motion, options);
+}
+
+fn expandPolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     const r = try radius(nib);
     const b = motion.bounds();
     if (!std.math.isFinite(b.scale * r) or !std.math.isFinite(b.speed * r)) return error.PrecisionRange;
@@ -45,6 +56,7 @@ pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion,
         .cubic => |c| {
             for ([_]Point{ c.c1, c.c2, c.end }) |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y));
         },
+        .arc => unreachable,
         .close => has_closed = true,
     };
     const roundoff = magnitude * std.math.floatEps(f64) * 64 * @as(f64, @floatFromInt(motion.tracks.len));

@@ -24,7 +24,9 @@ pub fn init(allocator: std.mem.Allocator, guide: Path, offset: f64, tolerance: f
     const axis = end.point.sub(start.point);
     const affine = linear: {
         if (axis.x == 0 and axis.y == 0) break :linear null;
-        for (measure.curves) |curve| {
+        for (measure.curves) |span| {
+            if (span == .arc) break :linear null;
+            const curve = span.toCubic();
             const points = [_]g.Point{ curve.p0, curve.p1, curve.p2, curve.p3 };
             for (points[0..3], points[1..]) |a, b| {
                 const delta = b.sub(a);

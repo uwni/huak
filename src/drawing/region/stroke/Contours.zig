@@ -13,6 +13,13 @@ spans: std.ArrayList(Span) = .empty,
 items: std.ArrayList(Contour) = .empty,
 
 pub fn init(allocator: Allocator, path: Path, options: Options) !Contours {
+    if (path.hasArcs()) {
+        var curves = try path.toCubics(allocator, options.tolerance * 0.125);
+        defer curves.deinit();
+        var settings = options;
+        settings.max_segments = options.max_vertices;
+        return init(allocator, curves, settings);
+    }
     var result: Contours = .{ .allocator = allocator };
     errdefer result.deinit();
     var current: ?Point = null;
@@ -40,6 +47,7 @@ pub fn init(allocator: Allocator, path: Path, options: Options) !Contours {
             try result.line(previous, point);
             current = point;
         },
+        .arc => unreachable, // Lowered above for polynomial stroke construction.
         .cubic => |value| {
             const curve: g.Cubic = .{ .p0 = current orelse return error.InvalidPath, .p1 = value.c1, .p2 = value.c2, .p3 = value.end };
             if (!curve.isFinite()) return error.NonFinite;

@@ -20,6 +20,7 @@ fn expectTranslatedTestPath(expected: Path, actual: Path, origin: Point) !void {
         switch (wanted) {
             .move => |point| try expectTestPoint(point, found.move.sub(origin)),
             .line => |point| try expectTestPoint(point, found.line.sub(origin)),
+            .arc => return error.TestUnexpectedResult,
             .cubic => |curve| {
                 try expectTestPoint(curve.c1, found.cubic.c1.sub(origin));
                 try expectTestPoint(curve.c2, found.cubic.c2.sub(origin));

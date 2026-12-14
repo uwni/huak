@@ -43,6 +43,7 @@ test "directed envelope retains the original knot and MetaPost full cubic contro
         try std.testing.expectEqual(std.meta.activeTag(wanted), std.meta.activeTag(actual));
         switch (wanted) {
             .move => |point| try expectTestPoint(point, actual.move),
+            .arc => return error.TestUnexpectedResult,
             .line => |point| try expectTestPoint(point, actual.line),
             .cubic => |curve| {
                 try expectTestPoint(curve.c1, actual.cubic.c1);
@@ -67,6 +68,7 @@ test "directed envelope retains the original knot and MetaPost full cubic contro
     var current: Point = .zero;
     for (other.segments.items) |segment| switch (segment) {
         .move, .line => |point| current = point,
+        .arc => return error.TestUnexpectedResult,
         .cubic => |curve| {
             try std.testing.expect(index < other_cubics.len);
             const wanted = other_cubics[index];
@@ -109,6 +111,7 @@ test "clockwise directed cycles preserve MetaPost first offset correction" {
     var index: usize = 0;
     for (result.segments.items) |segment| switch (segment) {
         .move, .line => |point| current = point,
+        .arc => return error.TestUnexpectedResult,
         .cubic => |curve| {
             try std.testing.expect(index < expected.len);
             try expectTestPoint(expected[index].p0, current);

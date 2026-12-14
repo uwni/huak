@@ -25,7 +25,7 @@ test "rectangle fillet keeps its outer bounds and allocates the result once" {
 
     var result = try rounded(source, &.{2});
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 4), countCubics(result));
+    try testing.expectEqual(@as(usize, 4), countArcs(result));
     try testing.expectEqual(@as(usize, 3), countLines(result));
     try testing.expectEqual(result.segments.items.len, result.segments.capacity);
     const bounds = result.bounds().?;
@@ -45,7 +45,7 @@ test "a pill closes exactly so a line through its tangent points meets only them
     // returns exactly to the start, so CLOSE adds no rounding-length edge.
     try testing.expectEqual(@as(usize, 2), countLines(pill));
     const items = pill.segments.items;
-    try testing.expect(items[items.len - 2].cubic.end.eql(items[0].move));
+    try testing.expect(items[items.len - 2].arc.end.eql(items[0].move));
     try testing.expectEqual(items.len, pill.segments.capacity);
 
     // A rounding-length CLOSE edge on this line used to be reported as a
@@ -79,7 +79,7 @@ test "a sharp corner and a fully consumed edge share one exact point" {
 
     var result = try rounded(source, &.{ points[0].distance(points[1]), 0, 0, 0 });
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 1), countCubics(result));
+    try testing.expectEqual(@as(usize, 1), countArcs(result));
     try testing.expectEqual(@as(usize, 2), countLines(result));
     const items = result.segments.items;
     try testing.expect(items[0].move.eql(points[3]));
@@ -94,32 +94,33 @@ test "triangle accepts one radius per corner and zero leaves a sharp vertex" {
     var result = try rounded(source, &.{ 1, 0, 2 });
     defer result.deinit();
     // The two rounded triangle corners sweep more than a quarter turn each,
-    // so every arc is split into two cubic segments.
-    try testing.expectEqual(@as(usize, 4), countCubics(result));
+    // so every arc is split into two analytic segments.
+    try testing.expectEqual(@as(usize, 4), countArcs(result));
     try testing.expectEqual(@as(usize, 2), countLines(result));
     try testing.expect(hasLineEnd(result, .{ .x = 20, .y = 0 }));
     try testing.expectEqual(result.segments.items.len, result.segments.capacity);
 }
 
-test "quarter-circle fillet uses the optimal kappa and stays on the radius" {
+test "quarter-circle fillet is exact and produces a bounded kappa cubic for export" {
     var source = try polygonPath(&.{ .zero, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 } });
     defer source.deinit();
 
     var result = try rounded(source, &.{2});
     defer result.deinit();
     const first = result.segments.items[1];
-    try testing.expect(first == .cubic);
-    const start = result.segments.items[0].move;
+    try testing.expect(first == .arc);
+    const cubic = first.arc.cubic();
     const center = g.Point{ .x = 2, .y = 2 };
     var maximum_error: f64 = 0;
     for ([_]f64{ 0.1, 0.25, 0.5, 0.75, 0.9 }) |time| {
-        const point = cubicPoint(start, first.cubic, time);
+        try testing.expectApproxEqAbs(@as(f64, 2), center.distance(first.arc.at(time)), 1e-14);
+        const point = cubic.at(time);
         maximum_error = @max(maximum_error, @abs(center.distance(point) - 2));
     }
     // A quarter-circle cubic's standard kappa keeps the radial error below
     // about 2.8e-4 of the radius; this also catches a wrong control point.
     try testing.expect(maximum_error <= 2.8e-4 * 2 + 1e-9);
-    try testing.expect(@abs(center.distance(cubicPoint(start, first.cubic, 0.5)) - 2) <= 1e-9);
+    try testing.expect(@abs(center.distance(cubic.at(0.5)) - 2) <= 1e-9);
 }
 
 test "clockwise polygon fillets the same corners from the interior side" {
@@ -128,7 +129,7 @@ test "clockwise polygon fillets the same corners from the interior side" {
 
     var result = try rounded(source, &.{2});
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 4), countCubics(result));
+    try testing.expectEqual(@as(usize, 4), countArcs(result));
     const bounds = result.bounds().?;
     try testing.expectApproxEqAbs(@as(f64, 0), bounds.min.x, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 0), bounds.min.y, 1e-9);
@@ -143,7 +144,7 @@ test "explicit closing line is not counted as a duplicate vertex" {
     var result = try rounded(source, &.{1});
     defer result.deinit();
     // Two 135-degree corners take two spans each and the 90-degree apex one.
-    try testing.expectEqual(@as(usize, 5), countCubics(result));
+    try testing.expectEqual(@as(usize, 5), countArcs(result));
     try testing.expectEqual(@as(usize, 2), countLines(result));
 }
 
@@ -160,7 +161,7 @@ test "zero radius keeps a reflex vertex sharp while convex corners round" {
 
     var result = try rounded(source, &.{ 1, 1, 1, 0, 1 });
     defer result.deinit();
-    try testing.expectEqual(@as(usize, 6), countCubics(result));
+    try testing.expectEqual(@as(usize, 6), countArcs(result));
     try testing.expect(hasLineEnd(result, notch[3]));
     // Rounding only convex corners removes material.
     try testing.expect(result.signedArea() < source.signedArea());
@@ -172,7 +173,7 @@ test "reflex corner with a radius fills the notch" {
 
     var selected = try rounded(source, &.{ 0, 0, 0, 1, 0 });
     defer selected.deinit();
-    try testing.expectEqual(@as(usize, 1), countCubics(selected));
+    try testing.expectEqual(@as(usize, 1), countArcs(selected));
     try testing.expect(selected.signedArea() > source.signedArea());
     try expectArcsOnCircle(selected, notch_center, 1);
 
@@ -223,7 +224,7 @@ test "large coordinates round as they do near the origin" {
     defer near_result.deinit();
     var far_result = try rounded(far, &.{1});
     defer far_result.deinit();
-    try testing.expectEqual(countCubics(near_result), countCubics(far_result));
+    try testing.expectEqual(countArcs(near_result), countArcs(far_result));
     try testing.expectEqual(countLines(near_result), countLines(far_result));
 
     // Fully consumed edges stay consumed far from the origin: tangent points
@@ -237,7 +238,7 @@ test "large coordinates round as they do near the origin" {
     defer far_pill.deinit();
     try testing.expectEqual(@as(usize, 2), countLines(far_pill));
     const items = far_pill.segments.items;
-    try testing.expect(items[items.len - 2].cubic.end.eql(items[0].move));
+    try testing.expect(items[items.len - 2].arc.end.eql(items[0].move));
 }
 
 test "fillet rejects open, curved, multi-contour, oversized, spiked, and mismatched inputs" {
@@ -294,23 +295,15 @@ test "fillet releases working data and partial results on every allocation failu
     try testing.checkAllAllocationFailures(testing.allocator, filletUnderFailure, .{});
 }
 
-fn cubicPoint(start: g.Point, curve: anytype, time: f64) g.Point {
-    const one = 1 - time;
-    return start.scale(one * one * one)
-        .add(curve.c1.scale(3 * one * one * time))
-        .add(curve.c2.scale(3 * one * time * time))
-        .add(curve.end.scale(time * time * time));
-}
-
-/// Every cubic's endpoints and its midpoint, which the standard kappa places
-/// exactly, lie on the given circle.
+/// Verify the locus between knots as well as at shared endpoints.
 fn expectArcsOnCircle(path: Path, center: g.Point, radius: f64) !void {
     var current: g.Point = .zero;
     var arcs: usize = 0;
     for (path.segments.items) |segment| switch (segment) {
         .move, .line => |point| current = point,
-        .cubic => |curve| {
-            for ([_]g.Point{ current, cubicPoint(current, curve, 0.5), curve.end }) |point| {
+        .cubic => return error.UnexpectedCubic,
+        .arc => |curve| {
+            for ([_]g.Point{ current, curve.at(0.2), curve.at(0.5), curve.at(0.8), curve.end }) |point| {
                 try testing.expectApproxEqAbs(radius, center.distance(point), 1e-9);
             }
             current = curve.end;
@@ -328,9 +321,9 @@ fn hasLineEnd(path: Path, point: g.Point) bool {
     return false;
 }
 
-fn countCubics(path: Path) usize {
+fn countArcs(path: Path) usize {
     var result: usize = 0;
-    for (path.segments.items) |segment| if (segment == .cubic) {
+    for (path.segments.items) |segment| if (segment == .arc) {
         result += 1;
     };
     return result;

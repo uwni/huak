@@ -27,6 +27,7 @@ fn pathSource(writer: *std.Io.Writer, path: inputs.core.Path) !void {
                     completed_cycle = true;
                 } else try point(writer, value);
             },
+            .arc => return error.ExpectedPolynomialReference,
             .cubic => |curve| {
                 try writer.writeAll("..controls ");
                 try point(writer, curve.c1);

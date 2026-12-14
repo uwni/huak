@@ -98,15 +98,42 @@ fn pointError(a: g.Point, b: g.Point, actual: g.Point, fraction: f64) !f64 {
     if (!expected.isFinite() or !std.math.isFinite(result)) return error.NonFinite;
     return result;
 }
+
+fn spanError(keys: []const animation.PathKey, index: usize, fraction: f64) !f64 {
+    const a = Path.Curve.explicitAt(keys[0].value, index).?;
+    const b = Path.Curve.explicitAt(keys[1].value, index).?;
+    const v = Path.Curve.explicitAt(keys[2].value, index).?;
+    if (a == .arc and b == .arc and v == .arc and a.arc.sweep == b.arc.sweep and a.arc.sweep == v.arc.sweep) {
+        const frame = try pointError(a.arc.center, b.arc.center, v.arc.center, fraction) +
+            try pointError(a.arc.u, b.arc.u, v.arc.u, fraction) +
+            try pointError(a.arc.v, b.arc.v, v.arc.v, fraction);
+        return @max(frame, try pointError(a.arc.end, b.arc.end, v.arc.end, fraction));
+    }
+    const n = try animation.morphCount(keys, index);
+    var result: f64 = 0;
+    for (0..n) |i| {
+        const x = a.cubicPiece(i, n);
+        const y = b.cubicPiece(i, n);
+        const z = v.cubicPiece(i, n);
+        inline for (.{ "p1", "p2", "p3" }) |field| {
+            result = @max(result, try pointError(@field(x, field), @field(y, field), @field(z, field), fraction));
+        }
+    }
+    return result;
+}
+
 fn deviation(left: []const Path.Segment, right: []const Path.Segment, actual: []const Path.Segment, fraction: f64) !f64 {
     // refine checks the interval endpoints once, before evaluating its samples.
     if (!animation.sameTopology(left, actual)) return error.IncompatiblePaths;
+    const keys = [_]animation.PathKey{
+        .{ .time = 0, .value = left }, .{ .time = 1, .value = right }, .{ .time = fraction, .value = actual },
+    };
     var result: f64 = 0;
-    for (left, right, actual) |a, b, value| {
+    for (left, right, actual, 0..) |a, b, value, index| {
         const current = switch (a) {
             .move => |point| try pointError(point, b.move, value.move, fraction),
             .line => |point| try pointError(point, b.line, value.line, fraction),
-            .cubic => |curve| @max(try pointError(curve.c1, b.cubic.c1, value.cubic.c1, fraction), @max(try pointError(curve.c2, b.cubic.c2, value.cubic.c2, fraction), try pointError(curve.end, b.cubic.end, value.cubic.end, fraction))),
+            .arc, .cubic => try spanError(&keys, index, fraction),
             .close => 0,
         };
         result = @max(result, current);
@@ -153,4 +180,19 @@ fn allocationCase(allocator: std.mem.Allocator) !void {
 }
 test "adaptive path ownership cleans up on every allocation failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationCase, .{});
+}
+
+fn changingArc(allocator: std.mem.Allocator, varying_sweep: bool, time: f64) !Path {
+    return Path.arcs.arc(allocator, .zero, 20 + time * 10, 0, if (varying_sweep) 0.2 + time else 1.2);
+}
+
+test "adaptive keys distinguish matching frames from a varying sweep" {
+    var radial = try samplePaths(std.testing.allocator, false, changingArc, .{ .minimum_depth = 0 });
+    defer radial.deinit();
+    try std.testing.expectEqual(@as(usize, 2), radial.keys.len);
+    var swept = try samplePaths(std.testing.allocator, true, changingArc, .{ .minimum_depth = 0 });
+    defer swept.deinit();
+    try std.testing.expect(swept.keys.len > 2);
+    try std.testing.expect(swept.max_accepted_error <= 0.05);
+    for (swept.keys) |k| try std.testing.expect(k.value[1] == .arc);
 }

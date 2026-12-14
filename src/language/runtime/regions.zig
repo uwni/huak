@@ -146,7 +146,7 @@ test "region clipping fill rule preserves the hole between nested same-direction
             contours += 1;
             if (contour_area < 0) holes += 1;
         },
-        .cubic => return error.UnexpectedCurve,
+        .arc, .cubic => return error.UnexpectedCurve,
     };
     try std.testing.expectEqual(@as(usize, 2), contours);
     try std.testing.expectEqual(@as(usize, 1), holes);

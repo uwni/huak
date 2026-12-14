@@ -27,6 +27,12 @@ fn xy(p: Path.Point) c.HuakXY {
 }
 
 fn profile(a: std.mem.Allocator, shape: *c.HuakModelShape, curve: Path) !void {
+    // The general OCCT profile stream accepts polynomial spans only.
+    if (curve.hasArcs()) {
+        var polynomial = try curve.toCubics(a, @import("../../../drawing/geometry.zig").curve_tolerance);
+        defer polynomial.deinit();
+        return profile(a, shape, polynomial);
+    }
     const commands = try a.alloc(c.HuakPathCommand, curve.segments.items.len);
     for (curve.segments.items, commands) |s, *cmd| {
         cmd.* = std.mem.zeroes(c.HuakPathCommand);
@@ -39,6 +45,7 @@ fn profile(a: std.mem.Allocator, shape: *c.HuakModelShape, curve: Path) !void {
                 cmd.op = c.HUAK_BEZIER;
                 cmd.p = .{ xy(b.c1), xy(b.c2), xy(b.end) };
             },
+            .arc => unreachable,
             .close => cmd.op = c.HUAK_CLOSE,
         }
     }

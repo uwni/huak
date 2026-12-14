@@ -29,6 +29,7 @@ fn appendDraw(path: *Path, segment: Path.Segment) Error!void {
         .move => |point| try path.moveTo(point),
         .line => |point| try path.lineTo(point),
         .cubic => |curve| try path.cubicTo(curve.c1, curve.c2, curve.end),
+        .arc => |arc| try path.arcTo(arc),
         .close => unreachable,
     }
 }
@@ -130,9 +131,9 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
                         current = point;
                         start = point;
                     },
-                    .line, .cubic => {
+                    .line, .cubic, .arc => {
                         if (current == null) return error.InvalidPath;
-                        current = if (segment == .line) segment.line else segment.cubic.end;
+                        current = Path.Curve.fromSegment(segment, current.?, start.?).end();
                         time += 1;
                     },
                     .close => {
@@ -196,14 +197,10 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
             current = point;
             start = point;
         },
-        .line, .cubic, .close => {
+        .line, .cubic, .arc, .close => {
             const previous = current orelse return error.InvalidPath;
-            const point = switch (segment) {
-                .line => segment.line,
-                .cubic => segment.cubic.end,
-                .close => start.?,
-                else => unreachable,
-            };
+            const source = Path.Curve.fromSegment(segment, previous, start.?);
+            const point = source.end();
             const begin = distance;
             const source_time = time;
             if (segment != .close or !previous.eql(point)) {
@@ -213,10 +210,10 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
                 // this curve, without a second arc-length implementation.
                 while (edge < measured.edges.len and measured.edges[edge].end_time <= time) : (edge += 1) distance = measured.edges[edge].end;
             }
-            if (segment == .cubic) {
-                const curve = segment.cubic;
-                try builder.cubic(.{ .p0 = previous, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end }, measured, begin, distance, source_time);
-            } else try builder.line(previous, point, source_time, time);
+            if (source == .line)
+                try builder.line(previous, point, source_time, time)
+            else
+                try builder.curve(source, measured, begin, distance, source_time);
             current = point;
             if (segment == .close) {
                 try appendSubpath(&result, &builder.result, true, start.?, provenance);
@@ -265,7 +262,7 @@ test "curved dash subpaths reset and closed seam stitching preserves cubics" {
     defer reset.deinit();
     try std.testing.expectEqual(@as(usize, 4), reset.segments.items.len);
     try std.testing.expectApproxEqAbs(@as(f64, 500), reset.segments.items[3].cubic.end.x - reset.segments.items[1].cubic.end.x, 1e-9);
-    var circle = try Path.circle(std.testing.allocator, .zero, 10);
+    var circle = try Path.cubicCircle(std.testing.allocator, .zero, 10);
     defer circle.deinit();
     var whole = try dashed(std.testing.allocator, circle, &.{ 100, 10 }, 0, .{});
     defer whole.deinit();
@@ -281,6 +278,25 @@ test "curved dash subpaths reset and closed seam stitching preserves cubics" {
     };
     try std.testing.expectEqual(@as(usize, 2), contours);
     try std.testing.expect(cubics >= 4);
+}
+
+test "circular dash subpaths retain native arcs through the closed seam" {
+    var circle = try Path.circle(std.testing.allocator, .zero, 10);
+    defer circle.deinit();
+    var whole = try dashed(std.testing.allocator, circle, &.{ 100, 10 }, 0, .{});
+    defer whole.deinit();
+    try std.testing.expectEqualSlices(Path.Segment, circle.segments.items, whole.segments.items);
+    var cut = try dashed(std.testing.allocator, circle, &.{ 20, 10 }, 0, .{});
+    defer cut.deinit();
+    var contours: usize = 0;
+    var length: f64 = 0;
+    for (cut.segments.items) |segment| switch (segment) {
+        .move => contours += 1,
+        .arc => |a| length += a.radius().? * a.sweep,
+        else => return error.TestUnexpectedResult,
+    };
+    try std.testing.expectEqual(@as(usize, 2), contours);
+    try std.testing.expectApproxEqAbs(@as(f64, 10 * std.math.tau - 20), length, 1e-12);
 }
 
 fn allocationExercise(allocator: std.mem.Allocator) !void {

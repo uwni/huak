@@ -35,6 +35,7 @@ pub fn subpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
         for (self.segments.items[begin..end], begin..) |segment, index| switch (segment) {
             .move => |point| try part.moveTo(point),
             .line => |point| try part.lineTo(point),
+            .arc => |a| try part.arcTo(a),
             .cubic => |curve| {
                 const c: Cubic = .{ .p0 = part.current orelse return error.InvalidPath, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
                 const dirs = self.solvedAt(index, c);
@@ -91,8 +92,31 @@ pub fn join(self: *Path, other: Path) !void {
     try self.prepareKnotAppend(other, offset);
     try self.segments.appendSlice(self.allocator, other.segments.items[1..]);
     self.appendKnots(other, offset, null);
+    if (first.eql(self.current.?)) {
+        self.current = other.current;
+        return;
+    }
+    // Welding the MOVE also welds every stationary copy of that knot.
+    // Test identity in the source, never proximity to the destination.
+    const knot = self.current.?;
+    for (self.segments.items[offset + 1 ..]) |*segment| switch (segment.*) {
+        .line => |*p| {
+            if (!p.eql(first)) break;
+            p.* = knot;
+        },
+        .cubic => |*c| {
+            if (!c.c1.eql(first) or !c.c2.eql(first) or !c.end.eql(first)) break;
+            c.* = .{ .c1 = knot, .c2 = knot, .end = knot };
+        },
+        .arc => |*a| {
+            a.start = knot;
+            if (a.sweep != 0 and (!a.u.eql(.zero) or !a.v.eql(.zero))) break;
+            a.end = knot;
+            a.center = knot.sub(a.u);
+        },
+        .move, .close => unreachable,
+    } else return;
     self.current = other.current;
-    self.open = other.open;
 }
 
 pub const ContourRange = struct { begin: f64, end: f64, closed: bool = false };
@@ -113,11 +137,14 @@ pub fn contourRanges(self: Path, allocator: std.mem.Allocator) ![]ContourRange {
                 current = point;
                 start = point;
             },
-            .line, .cubic => {
+            .line, .cubic, .arc => {
                 if (current == null) return error.InvalidPath;
                 if (segment == .line) {
                     if (!segment.line.isFinite()) return error.NonFinite;
                     current = segment.line;
+                } else if (segment == .arc) {
+                    if (!segment.arc.isFinite()) return error.NonFinite;
+                    current = segment.arc.end;
                 } else {
                     const controls = segment.cubic;
                     if (!controls.c1.isFinite() or !controls.c2.isFinite() or !controls.end.isFinite()) return error.NonFinite;

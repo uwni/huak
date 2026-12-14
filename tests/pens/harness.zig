@@ -14,7 +14,7 @@ pub const geometry_tolerance = 2e-5;
 pub fn curves(a: std.mem.Allocator, path: Path) ![]Cubic {
     const result = try a.alloc(Cubic, path.segmentCount());
     errdefer a.free(result);
-    for (result, 0..) |*curve, index| curve.* = (try path.curveAt(@floatFromInt(index))).curve;
+    for (result, 0..) |*curve, index| curve.* = (try path.curveAt(@floatFromInt(index))).curve.toCubic();
     return result;
 }
 

@@ -43,7 +43,7 @@ pub const Strokes = struct {
     pub fn visitStroke(self: *Strokes, center: Path, style_: *const DisplayList.Style, transform: ?g.Transform) !?g.BBox {
         // Geometry temporaries end with this stroke; encoded paths live
         // through native submission in the builder's separate arena.
-        _ = self.workspace.reset(.retain_capacity);
+        if (!self.workspace.reset(.retain_capacity)) return error.OutOfMemory;
         const stroke = try physical.resolvePath(self.workspace.allocator(), center, style_, self.options);
         if (self.encoder) |builder| {
             const native = try encodeStroke(builder, &stroke, &style_.pen.?);
@@ -57,8 +57,7 @@ pub const Strokes = struct {
 fn encodeStroke(self: *Builder, stroke: *const pens.Stroke, pen: *const DisplayList.Pen) !?typst_scene.Builder.Stroke {
     if (stroke.transform == null and stroke.path.segments.items.len == 0) return null;
     if (pen.motion) |motion| try physical.checkOutputPrecision(&stroke.path, motion.tolerance);
-    const data = try self.arena.allocator().alloc(c.TypstPathSegment, stroke.path.segments.items.len);
-    for (stroke.path.segments.items, data) |segment, *out| out.* = pathSegment(segment);
+    const data = try native_records.encodePath(self.arena.allocator(), stroke.path.segments.items);
     // The normalized ellipse uses a unit circular stroke. Dashes have
     // already been applied to the centerline by the geometry kernel.
     const style_: DisplayList.Style = if (stroke.transform != null)

@@ -316,6 +316,7 @@ pub fn currentClip(self: *const Scene, index: Index) !?Path {
     for (try self.storage.range(reference)) |segment| switch (segment) {
         .move => |point| try result.moveTo(point),
         .line => |point| try result.lineTo(point),
+        .arc => |arc| try result.arcTo(arc),
         .cubic => |curve| try result.cubicTo(curve.c1, curve.c2, curve.end),
         .close => try result.close(),
     };

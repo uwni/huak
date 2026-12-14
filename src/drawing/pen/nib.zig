@@ -141,8 +141,7 @@ pub const Nib = union(enum) {
     pub fn offset(self: Nib, direction: g.Point) Error!g.Point {
         return self.support(.{ .x = direction.y, .y = -direction.x });
     }
-    /// Ellipses use the same four-cubic approximation as Path.circle. This
-    /// preserves editable curves; strokeOutline uses an error-bounded mesh.
+    /// An ellipse is an affine image of four native circular spans.
     pub fn makePath(self: Nib, allocator: Allocator) !Path {
         try self.validate();
         switch (self) {
@@ -184,6 +183,10 @@ pub fn makePen(allocator: Allocator, path: Path) Error!OwnedNib {
             try points.append(allocator, point);
         },
         .line => |point| try points.append(allocator, point),
+        .arc => |arc| {
+            if (!arc.isFinite()) return error.NonFinite;
+            try points.append(allocator, arc.end);
+        },
         .cubic => |curve| {
             if (!curve.c1.isFinite() or !curve.c2.isFinite()) return error.NonFinite;
             try points.append(allocator, curve.end);

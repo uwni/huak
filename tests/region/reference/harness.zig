@@ -84,6 +84,10 @@ pub fn segmentArea(segments: []const core.Path.Segment) f64 {
             total += current.cross(start);
             current = start;
         },
+        .arc => |arc| {
+            total += current.cross(arc.end) + arc.twiceSegmentArea();
+            current = arc.end;
+        },
         .cubic => |curve| {
             total += cubicArea(current, .{ .p0 = current, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end });
             current = curve.end;

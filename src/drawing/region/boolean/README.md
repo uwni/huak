@@ -113,6 +113,13 @@ The following adaptations are intentional and apply to every input:
   rediscovered as the same event by coordinate distance. A projected cut must
   lie strictly inside its interval after mapping back to source parameters,
   so each subdivision advances in binary64.
+- Carry the source parameter interval and restricted cubic together during
+  fat-line clipping. The search also converges when the joint bounding box
+  of both sets of control points has a diagonal within the vertex resolution.
+  The convex hull property bounds the distance between any two points in
+  these spans, even if one curve no longer changes in floating point while
+  its parameter interval is still wide. The original curves still have to
+  pass the usual spatial check at the reported parameters.
 - Accept an intersection only where the two curves' points at its two
   locations lie within the graph resolution of each other, since the graph
   makes both one vertex. Two upstream paths can otherwise pair distant

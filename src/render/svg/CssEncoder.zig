@@ -83,7 +83,9 @@ pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !v
         if (track_timing.duration_seconds == 0) {
             try writeInstantKeyframes(&self.keyframe.writer, track, changes);
         } else {
-            try writeKeyframes(&self.keyframe.writer, track, changes);
+            const layout = try values.morphLayout(self.keyframe.allocator, track.property);
+            defer self.keyframe.allocator.free(layout);
+            try writeKeyframes(&self.keyframe.writer, track, changes, layout);
         }
         const keyframes = try self.keyframes.getOrPut(arena, self.keyframe.written());
         if (!keyframes.found_existing) {
@@ -173,7 +175,7 @@ fn percent(time: f64) f64 {
     return number(time * 100);
 }
 
-fn writeKeyDeclaration(out: *std.Io.Writer, comptime tag: std.meta.Tag(animation.Property), property: animation.Property, value: anytype, changes: values.ChannelChanges) !void {
+fn writeKeyDeclaration(out: *std.Io.Writer, comptime tag: std.meta.Tag(animation.Property), property: animation.Property, value: anytype, changes: values.ChannelChanges, layout: []const usize) !void {
     switch (tag) {
         .translate => try out.print("transform:translate({d}px,{d}px)", .{ number(value.x), number(value.y) }),
         .scale => try out.print("transform:scale({d},{d})", .{ number(value.x), number(value.y) }),
@@ -199,7 +201,7 @@ fn writeKeyDeclaration(out: *std.Io.Writer, comptime tag: std.meta.Tag(animation
         .stroke_width => try out.print("stroke-width:{d}px", .{number(value)}),
         .path => {
             try out.writeAll("d:path(\"");
-            try values.pathData(out, value);
+            try values.pathData(out, value, layout);
             try out.writeAll("\")");
         },
     }
@@ -209,7 +211,7 @@ fn writeInstantKeyframes(out: *std.Io.Writer, track: *const animation.Track, cha
     switch (track.property) {
         inline .opacity, .fill, .stroke, .stroke_width, .path => |keys, tag| {
             try out.writeAll("0%,100%{");
-            try writeKeyDeclaration(out, tag, track.property, keys[keys.len - 1].value, changes);
+            try writeKeyDeclaration(out, tag, track.property, keys[keys.len - 1].value, changes, &.{});
             try out.writeByte('}');
         },
         .translate, .scale, .rotate, .motion => unreachable,
@@ -218,13 +220,13 @@ fn writeInstantKeyframes(out: *std.Io.Writer, track: *const animation.Track, cha
 
 /// Keyframes for a track belonging to a varying channel.
 /// Rotation centers and motion follow SVG: the group's own coordinates.
-fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: values.ChannelChanges) !void {
+fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: values.ChannelChanges, layout: []const usize) !void {
     switch (track.property) {
         inline else => |payload, tag| {
             const keys = if (tag == .rotate or tag == .motion) payload.keys else payload;
             for (keys) |key| {
                 try out.print("{d}%{{", .{percent(key.time)});
-                try writeKeyDeclaration(out, tag, track.property, key.value, changes);
+                try writeKeyDeclaration(out, tag, track.property, key.value, changes, layout);
                 try out.writeByte('}');
             }
         },
@@ -235,7 +237,7 @@ fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: v
 /// on the path while it plays.
 fn motionDeclarations(out: *std.Io.Writer, motion: animation.Motion) !void {
     try out.writeAll("transform:none;offset-path:path(\"");
-    try values.pathData(out, motion.path);
+    try values.pathData(out, motion.path, &.{});
     try out.print("\");offset-rotate:{s};", .{switch (motion.rotate) {
         .none => "0deg",
         .auto => "auto",

@@ -10,6 +10,10 @@ pub fn checkOutputPrecision(path: *const Path, tolerance: f64) !void {
     var magnitude: f64 = 0;
     for (path.segments.items) |segment| switch (segment) {
         .move, .line => |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y)),
+        .arc => |arc| {
+            const bounds = arc.bounds();
+            magnitude = @max(magnitude, @abs(bounds.min.x), @abs(bounds.min.y), @abs(bounds.max.x), @abs(bounds.max.y));
+        },
         .cubic => |c| {
             for ([_]g.Point{ c.c1, c.c2, c.end }) |p| magnitude = @max(magnitude, @abs(p.x), @abs(p.y));
         },

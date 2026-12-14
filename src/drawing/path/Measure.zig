@@ -44,7 +44,7 @@ const Measure = @This();
 allocator: std.mem.Allocator,
 length: f64,
 options: Options,
-curves: []g.Cubic,
+curves: []Path.Curve,
 edges: []Edge,
 contours: []Contour,
 
@@ -52,7 +52,7 @@ contours: []Contour,
 /// typesetting, renderer or native geometry library is required.
 pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure {
     if (path.segments.items.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
-    var flat = flattening.detailed(allocator, path, .{
+    var flat = flattening.forMeasure(allocator, path, .{
         .tolerance = options.tolerance,
         .length_tolerance = options.tolerance,
         .parameter_tolerance = options.tolerance,
@@ -63,34 +63,16 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
         else => return err,
     };
     defer flat.deinit();
-    var curves: std.ArrayList(g.Cubic) = .empty;
-    defer curves.deinit(allocator);
+    const curves = try allocator.alloc(Path.Curve, path.segmentCount());
+    errdefer allocator.free(curves);
+    var reader: Path.CurveReader = .{ .segments = path.segments.items };
+    for (curves) |*span| span.* = (try reader.read(0)).curve;
     var edges: std.ArrayList(Edge) = .empty;
     defer edges.deinit(allocator);
     var contours: std.ArrayList(Contour) = .empty;
     defer contours.deinit(allocator);
     var current: ?g.Point = null;
     var start: ?g.Point = null;
-    for (path.segments.items) |segment| switch (segment) {
-        .move => |point| {
-            current = point;
-            start = point;
-        },
-        .line => |point| {
-            try curves.append(allocator, g.Cubic.line(current orelse return error.InvalidPath, point));
-            current = point;
-        },
-        .cubic => |curve| {
-            try curves.append(allocator, .{ .p0 = current orelse return error.InvalidPath, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end });
-            current = curve.end;
-        },
-        .close => {
-            const from = current orelse return error.InvalidPath;
-            if (from.x != start.?.x or from.y != start.?.y) try curves.append(allocator, g.Cubic.line(from, start.?));
-            current = null;
-            start = null;
-        },
-    };
     var length: f64 = 0;
     var previous_time: f64 = 0;
     var active: ?usize = null;
@@ -102,11 +84,12 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
             start = point;
             previous_time = mark.time;
         },
-        .line, .close => {
+        .line, .arc, .close => {
             const index = active orelse return error.InvalidPath;
             const from = current orelse return error.InvalidPath;
-            const to = if (segment == .line) segment.line else start.?;
-            const distance = from.distance(to);
+            const span = Path.Curve.fromSegment(segment, from, start.?);
+            const to = span.end();
+            const distance = if (span == .arc) span.arc.lengthBounds().upper else from.distance(to);
             const next = length + distance;
             if (!std.math.isFinite(distance) or !std.math.isFinite(next)) return error.NonFinite;
             if (distance > 0 and next == length) return error.PrecisionRange;
@@ -126,11 +109,9 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
         },
         .cubic => unreachable,
     };
-    const owned_curves = try curves.toOwnedSlice(allocator);
-    errdefer allocator.free(owned_curves);
     const owned_edges = try edges.toOwnedSlice(allocator);
     errdefer allocator.free(owned_edges);
-    return .{ .allocator = allocator, .length = length, .options = options, .curves = owned_curves, .edges = owned_edges, .contours = try contours.toOwnedSlice(allocator) };
+    return .{ .allocator = allocator, .length = length, .options = options, .curves = curves, .edges = owned_edges, .contours = try contours.toOwnedSlice(allocator) };
 }
 
 pub fn deinit(self: *Measure) void {
@@ -192,7 +173,7 @@ fn sampleContour(self: Measure, index: usize, distance: f64) !Sample {
     const edge = candidates[@min(low, candidates.len - 1)];
     const fraction = if (edge.end == edge.begin) 1 else std.math.clamp((distance - edge.begin) / (edge.end - edge.begin), 0, 1);
     result.time = edge.start_time * (1 - fraction) + edge.end_time * fraction;
-    const curve_index: usize = @intFromFloat(@floor(edge.start_time * 0.5 + edge.end_time * 0.5));
+    const curve_index: usize = @intFromFloat(@floor(edge.start_time));
     const curve = self.curves[curve_index];
     const t = std.math.clamp(result.time - @as(f64, @floatFromInt(curve_index)), 0, 1);
     result.point = curve.at(t);
@@ -287,4 +268,45 @@ fn allocationExercise(allocator: std.mem.Allocator) !void {
 test "arc metric allocations release every partial result" {
     var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(stable.allocator(), allocationExercise, .{});
+}
+
+test "native arc measure retains exact signed orientation and constant speed without subdivision" {
+    const t = std.testing;
+    const center = g.Point{ .x = -3, .y = 8 };
+    const radius = 100.0;
+    var path = try Path.arcs.arc(t.allocator, center, radius, 0, -std.math.pi);
+    defer path.deinit();
+    var measure = try Measure.init(t.allocator, path, .{ .tolerance = 1e-12, .max_depth = 0 });
+    defer measure.deinit();
+    try t.expectEqual(@as(usize, 2), measure.edges.len);
+    try t.expectApproxEqAbs(@as(f64, std.math.pi * radius), measure.length, 1e-12);
+    const sample_ = try measure.sampleNormalized(1.0 / 6.0);
+    try t.expectApproxEqAbs(@as(f64, 1.0 / 3.0), sample_.time, 1e-14);
+    try t.expectApproxEqAbs(@as(f64, -0.5), sample_.tangent.x, 1e-14);
+    try t.expectApproxEqAbs(@as(f64, -@sqrt(3.0) / 2.0), sample_.tangent.y, 1e-14);
+    try t.expectApproxEqAbs(@as(f64, radius), sample_.point.distance(center), 1e-12);
+    try t.expectApproxEqAbs(@as(f64, -42), sample_.point.y, 1e-12);
+    try t.expect(g.tolerance.points(sample_.point, try path.pointAt(sample_.time)));
+}
+
+test "native arc ellipse measurement preserves the original angular time" {
+    const t = std.testing;
+    var ellipse = try Path.circle(t.allocator, .zero, 1);
+    defer ellipse.deinit();
+    try ellipse.transform(.scaling(3, 2));
+    const budget: f64 = 1e-5;
+    var measure = try Measure.init(t.allocator, ellipse, .{ .tolerance = budget });
+    defer measure.deinit();
+    // 12 E(5/9), with E the complete elliptic integral of the second kind.
+    try t.expectApproxEqAbs(@as(f64, 15.86543958929059), measure.length, budget);
+    const s = try measure.sampleNormalized(0.125);
+    try t.expect(s.time > 0.5);
+    try t.expectApproxEqAbs(@as(f64, 1), s.point.x * s.point.x / 9 + s.point.y * s.point.y / 4, 1e-14);
+    try t.expect(g.tolerance.points(s.point, try ellipse.pointAt(s.time)));
+    var still = try Path.trim.trimmed(ellipse, t.allocator, 0.3, 0.3);
+    defer still.deinit();
+    var point_measure = try Measure.init(t.allocator, still, .{ .max_depth = 0 });
+    defer point_measure.deinit();
+    try t.expectEqual(@as(f64, 0), point_measure.length);
+    try t.expectEqual(try ellipse.pointAt(0.3), (try point_measure.sample(0)).point);
 }

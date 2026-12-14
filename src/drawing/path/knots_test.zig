@@ -10,7 +10,7 @@ const trim = @import("trim.zig");
 // time i-1/2 identifies the cubic at command i.
 fn expectSolved(path: Path, index: usize, start: Point, end: Point) !void {
     const pos = try path.curveAt(@as(f64, @floatFromInt(index)) - 0.5);
-    try std.testing.expectEqual([2]Point{ start, end }, path.solvedAt(index, pos.curve));
+    try std.testing.expectEqual([2]Point{ start, end }, path.solvedAt(index, pos.curve.cubic));
 }
 
 test "shared Hobby knot validates edits on each side before a rounding transform" {

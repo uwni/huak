@@ -5,6 +5,12 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 pub const Point = g.Point;
 pub const Cubic = g.Cubic;
+pub const Arc = @import("Arc.zig");
+pub const CircleInfo = arcs.CircleInfo;
+pub const circleInfo = arcs.circleInfo;
+pub const circle = arcs.circle;
+pub const cubicCircle = arcs.cubicCircle;
+pub const toCubics = arcs.toCubics;
 pub const KnotTable = @import("KnotTable.zig");
 pub const SegmentFrame = @import("SegmentFrame.zig");
 pub const CurveReader = @import("CurveReader.zig");
@@ -21,43 +27,41 @@ pub const Segment = union(enum) {
     move: Point,
     line: Point,
     cubic: struct { c1: Point, c2: Point, end: Point },
+    arc: Arc,
     close: void,
 };
 
 pub const PathError = error{ InvalidPath, NonFinite, DisconnectedPath, InvalidParameter };
 /// Shared work limit for native path/region/pen/transform segment expansion.
 pub const max_segments: usize = 65536;
-pub const CurvePosition = struct { curve: Cubic, t: f64 };
+pub const Curve = @import("curve.zig").Curve;
+pub const CurvePosition = @import("curve.zig").Position;
 
 pub fn validateSegments(segments: []const Segment, closed: bool) error{ InvalidPath, NonFinite }!void {
-    var open = false;
+    var current: ?Point = null;
     var drawable = false;
     for (segments) |segment| switch (segment) {
         .move => |p| {
             if (!p.isFinite()) return error.NonFinite;
-            if (closed and open) return error.InvalidPath;
-            open = true;
+            if (closed and current != null) return error.InvalidPath;
+            current = p;
         },
-        .line => |p| {
-            if (!open) return error.InvalidPath;
-            if (!p.isFinite()) return error.NonFinite;
-            drawable = true;
-        },
-        .cubic => |c| {
-            if (!open) return error.InvalidPath;
-            if (!c.c1.isFinite() or !c.c2.isFinite() or !c.end.isFinite()) return error.NonFinite;
+        .line, .cubic, .arc => {
+            const p = current orelse return error.InvalidPath;
+            const curve = Curve.fromSegment(segment, p, .zero);
+            try curve.validate(p);
+            current = curve.end();
             drawable = true;
         },
         .close => {
-            if (!open) return error.InvalidPath;
-            open = false;
+            if (current == null) return error.InvalidPath;
+            current = null;
         },
     };
     // A move-only path is valid editable source geometry. Clip regions still
     // require a drawable, closed contour; empty drawing commands stay invalid.
-    if (segments.len == 0 or (closed and (!drawable or open))) return error.InvalidPath;
+    if (segments.len == 0 or (closed and (!drawable or current != null))) return error.InvalidPath;
 }
-const CurveSelection = struct { position: CurvePosition, is_cubic: bool };
 
 const Path = @This();
 
@@ -97,6 +101,16 @@ pub fn cubicTo(self: *Path, c1: Point, c2: Point, end: Point) !void {
     if (!self.open) return error.InvalidPath;
     try self.segments.append(self.allocator, .{ .cubic = .{ .c1 = c1, .c2 = c2, .end = end } });
     self.current = end;
+}
+pub fn arcTo(self: *Path, a: Arc) !void {
+    if (!self.open) return error.InvalidPath;
+    try (Curve{ .arc = a }).validate(self.current.?);
+    try self.segments.append(self.allocator, .{ .arc = a });
+    self.current = a.end;
+}
+pub fn hasArcs(self: Path) bool {
+    for (self.segments.items) |s| if (s == .arc) return true;
+    return false;
 }
 pub fn knotRecords(self: *const Path) []const KnotTable.Knot {
     return if (self.knots) |table| table.entries.items else &.{};
@@ -172,23 +186,6 @@ pub fn rectangle(allocator: std.mem.Allocator, origin: Point, width: f64, height
     return result;
 }
 
-/// Four cubic quarter-arcs, with the usual kappa approximation. This is
-/// editable geometry, not an exact rational representation of a circle.
-pub fn circle(allocator: std.mem.Allocator, center: Point, radius: f64) !Path {
-    if (!center.isFinite() or !std.math.isFinite(radius)) return error.NonFinite;
-    if (radius <= 0) return error.InvalidParameter;
-    var result = Path.init(allocator);
-    errdefer result.deinit();
-    const kappa = (4.0 / 3.0) * @tan(std.math.pi / 8.0);
-    const k = radius * kappa;
-    try result.moveTo(center.add(.{ .x = radius, .y = 0 }));
-    try result.cubicTo(center.add(.{ .x = radius, .y = k }), center.add(.{ .x = k, .y = radius }), center.add(.{ .x = 0, .y = radius }));
-    try result.cubicTo(center.add(.{ .x = -k, .y = radius }), center.add(.{ .x = -radius, .y = k }), center.add(.{ .x = -radius, .y = 0 }));
-    try result.cubicTo(center.add(.{ .x = -radius, .y = -k }), center.add(.{ .x = -k, .y = -radius }), center.add(.{ .x = 0, .y = -radius }));
-    try result.cubicTo(center.add(.{ .x = k, .y = -radius }), center.add(.{ .x = radius, .y = -k }), center.add(.{ .x = radius, .y = 0 }));
-    try result.close();
-    return result;
-}
 pub fn clone(self: Path, allocator: std.mem.Allocator) !Path {
     var result = Path.init(allocator);
     errdefer result.deinit();
@@ -210,6 +207,7 @@ pub fn copyView(self: *const Path, a: std.mem.Allocator) !Path {
         .move => |p| try out.moveTo(p),
         .line => |p| try out.lineTo(p),
         .cubic => |c| try out.cubicTo(c.c1, c.c2, c.end),
+        .arc => |span| try out.arcTo(span),
         .close => try out.close(),
     };
     try out.copyKnots(self);
@@ -240,6 +238,11 @@ pub fn signedArea(self: Path) f64 {
         .line => |point| {
             const local = point.sub(origin);
             sum += current.cross(local);
+            current = local;
+        },
+        .arc => |a| {
+            const local = a.end.sub(origin);
+            sum += current.cross(local) + a.twiceSegmentArea();
             current = local;
         },
         .cubic => |curve| {
@@ -351,6 +354,7 @@ pub fn reverse(self: Path, allocator: std.mem.Allocator) !Path {
                 .move => return error.InvalidPath,
                 .line => |p| last = p,
                 .cubic => |c| last = c.end,
+                .arc => |a| last = a.end,
                 .close => {
                     if (index + 1 != subpath_end) return error.InvalidPath;
                 },
@@ -368,10 +372,12 @@ pub fn reverse(self: Path, allocator: std.mem.Allocator) !Path {
             const previous = switch (self.segments.items[i - 1]) {
                 .move, .line => |p| p,
                 .cubic => |c| c.end,
+                .arc => |a| a.end,
                 .close => return error.InvalidPath,
             };
             switch (self.segments.items[i]) {
                 .line => try result.lineTo(previous),
+                .arc => |a| try result.arcTo(a.reversed()),
                 .cubic => |c| {
                     const src: Cubic = .{ .p0 = previous, .p1 = c.c1, .p2 = c.c2, .p3 = c.end };
                     const dirs = self.solvedAt(i, src);
@@ -403,6 +409,10 @@ pub fn segmentCount(self: Path) usize {
             current = c.end;
             count += 1;
         },
+        .arc => |a| {
+            current = a.end;
+            count += 1;
+        },
         .close => {
             if (!current.eql(start)) count += 1;
             current = start;
@@ -410,27 +420,24 @@ pub fn segmentCount(self: Path) usize {
     };
     return count;
 }
-/// Select a drawable segment and its local Bezier parameter. An integer
+/// Select a drawable segment and its local parameter. An integer
 /// boundary selects the following segment, including after a pen-up move;
 /// the final endpoint selects the last segment at t=1. Zero-length CLOSE
 /// markers do not consume time. A path without drawable segments has no
 /// valid segment parameter.
 pub fn curveAt(self: Path, time: f64) PathError!CurvePosition {
-    return (try self.selectCurveAt(time)).position;
-}
-
-pub fn selectCurveAt(self: Path, time: f64) PathError!CurveSelection {
     const count = self.segmentCount();
     if (count == 0 or !std.math.isFinite(time) or time < 0 or time > @as(f64, @floatFromInt(count))) return error.InvalidParameter;
     const index = @min(@as(usize, @intFromFloat(time)), count - 1);
     var reader: CurveReader = .{ .segments = self.segments.items };
-    const selected = try reader.read(index);
-    return .{ .position = .{ .curve = selected.curve, .t = time - @as(f64, @floatFromInt(index)) }, .is_cubic = selected.is_cubic };
+    var selected = try reader.read(index);
+    selected.t = time - @as(f64, @floatFromInt(index));
+    return selected;
 }
 
 pub fn pointAt(self: Path, time: f64) PathError!Point {
     const selected = try self.curveAt(time);
-    const point = selected.curve.at(selected.t);
+    const point = selected.at(selected.t);
     if (!point.isFinite()) return error.NonFinite;
     return point;
 }
@@ -438,6 +445,7 @@ pub fn pointAt(self: Path, time: f64) PathError!Point {
 test {
     _ = @import("SegmentFrame.zig");
     _ = @import("arcs.zig");
+    _ = @import("arc_test.zig");
     _ = @import("trim_test.zig");
     _ = @import("cubic_intersect_test.zig");
     _ = @import("intersect_test.zig");

@@ -73,14 +73,8 @@ pub const Knot = struct {
 };
 
 fn cubicAt(segments: []const Segment, index: usize) ?g.Cubic {
-    if (index == 0 or index >= segments.len or segments[index] != .cubic) return null;
-    const p0 = switch (segments[index - 1]) {
-        .move, .line => |p| p,
-        .cubic => |c| c.end,
-        .close => return null,
-    };
-    const c = segments[index].cubic;
-    return .{ .p0 = p0, .p1 = c.c1, .p2 = c.c2, .p3 = c.end };
+    const curve = @import("Path.zig").Curve.explicitAt(segments, index) orelse return null;
+    return if (curve == .cubic) curve.cubic else null;
 }
 
 pub fn clone(self: *const Table, a: std.mem.Allocator) !Table {

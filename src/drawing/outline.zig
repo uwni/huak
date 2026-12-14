@@ -216,6 +216,7 @@ fn expectSegmentBits(expected: []const Path.Segment, actual: []const Path.Segmen
         switch (a) {
             .move => |point| try expectPointBits(point, b.move),
             .line => |point| try expectPointBits(point, b.line),
+            .arc => |arc| try std.testing.expectEqualDeep(arc, b.arc),
             .cubic => |curve| {
                 try expectPointBits(curve.c1, b.cubic.c1);
                 try expectPointBits(curve.c2, b.cubic.c2);

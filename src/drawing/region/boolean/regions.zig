@@ -136,14 +136,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
     }
     for (faces.items) |*face| {
         const w = face.windings orelse return error.GeometryFailed;
-        const a = filled(w[0], rule);
-        const b = filled(w[1], rule);
-        face.inside = switch (operation) {
-            .unite => a or b,
-            .intersect => a and b,
-            .difference => a and !b,
-            .xor => a != b,
-        };
+        face.inside = inside(w, rule, operation);
     }
     const visited = try allocator.alloc(bool, g.half_edges.items.len);
     @memset(visited, false);
@@ -193,6 +186,17 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
         if (area == 0) result.segments.items.len = begin;
     }
     return result;
+}
+
+pub fn inside(w: [2]i32, rule: api.FillRule, operation: api.Operation) bool {
+    const a = filled(w[0], rule);
+    const b = filled(w[1], rule);
+    return switch (operation) {
+        .unite => a or b,
+        .intersect => a and b,
+        .difference => a and !b,
+        .xor => a != b,
+    };
 }
 
 fn filled(winding: i32, rule: api.FillRule) bool {

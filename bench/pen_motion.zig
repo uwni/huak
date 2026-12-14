@@ -12,6 +12,7 @@ fn pathHash(path: core.Path) u64 {
         hash.update(&.{@backingInt(segment)});
         switch (segment) {
             .move, .line => |p| hash.update(std.mem.asBytes(&p)),
+            .arc => |arc| hash.update(std.mem.asBytes(&arc)),
             .cubic => |c| inline for (.{ c.c1, c.c2, c.end }) |p| hash.update(std.mem.asBytes(&p)),
             .close => {},
         }

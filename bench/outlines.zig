@@ -120,6 +120,7 @@ fn run(allocator: std.mem.Allocator, engine: *typst.Engine, requests: []const ty
             for (part.path.segments.items) |segment| switch (segment) {
                 .move => |p| result.checksum += sum(p),
                 .line => |p| result.checksum += sum(p),
+                .arc => |arc| result.checksum += sum(arc.center) + sum(arc.u) + sum(arc.v) + arc.sweep,
                 .cubic => |curve| result.checksum += sum(curve.c1) + sum(curve.c2) + sum(curve.end),
                 .close => result.checksum += 1,
             };

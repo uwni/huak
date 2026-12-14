@@ -55,6 +55,14 @@ pub const Mask = struct {
                 try appendLine(allocator, &edges, toSub(current, box, scale_x, scale_y), toSub(p, box, scale_x, scale_y), max_y);
                 current = p;
             },
+            .arc => |arc| {
+                const count = arc.cubicCount(@min(g.curve_tolerance, 0.125 / @max(scale_x, scale_y))) catch return error.GeometryWorkLimit;
+                for (0..count) |i| {
+                    const c = arc.cubicPiece(i, count);
+                    try appendCubic(allocator, &edges, toSub(c.p0, box, scale_x, scale_y), toSub(c.p1, box, scale_x, scale_y), toSub(c.p2, box, scale_x, scale_y), toSub(c.p3, box, scale_x, scale_y), max_y);
+                }
+                current = arc.end;
+            },
             .cubic => |curve| {
                 const p0 = toSub(current, box, scale_x, scale_y);
                 const p1 = toSub(curve.c1, box, scale_x, scale_y);

@@ -40,6 +40,10 @@ fn emit(name: []const u8, path: Path, origin: Point) void {
             printRow(name, index, "line", current, current, end, end);
             current = end;
         },
+        .arc => |arc| {
+            printRow(name, index, "arc", current, arc.center.sub(origin), arc.u, arc.end.sub(origin));
+            current = arc.end.sub(origin);
+        },
         .cubic => |curve| {
             const end = curve.end.sub(origin);
             printRow(name, index, "cubic", current, curve.c1.sub(origin), curve.c2.sub(origin), end);
@@ -56,6 +60,7 @@ fn normalize(path: *Path, origin: Point) void {
     for (path.segments.items) |*segment| switch (segment.*) {
         .move => |point| segment.move = point.sub(origin),
         .line => |point| segment.line = point.sub(origin),
+        .arc => |arc| segment.arc = arc.transformed(.translation(-origin.x, -origin.y)),
         .cubic => |curve| segment.cubic = .{ .c1 = curve.c1.sub(origin), .c2 = curve.c2.sub(origin), .end = curve.end.sub(origin) },
         .close => {},
     };
@@ -90,6 +95,14 @@ fn compare(first: Path, second: Path) !Difference {
                 first_current = point;
                 second_current = b.line;
                 result.point(point, b.line);
+            },
+            .arc => |arc| {
+                first_current = arc.end;
+                second_current = b.arc.end;
+                result.point(arc.center, b.arc.center);
+                result.point(arc.u, b.arc.u);
+                result.point(arc.v, b.arc.v);
+                result.point(arc.end, b.arc.end);
             },
             .cubic => |curve| {
                 const actual = b.cubic;

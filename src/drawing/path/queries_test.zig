@@ -54,7 +54,7 @@ test "signed area combines separate contours with hole winding" {
     try std.testing.expectEqual(@as(f64, -84), reversed.signedArea());
 }
 
-test "circle construction keeps four cubic quarters and finite exact axis bounds" {
+test "circle construction keeps four analytic quarters and finite exact axis bounds" {
     var p = try Path.circle(std.testing.allocator, .{ .x = 3, .y = 4 }, 2);
     defer p.deinit();
     const box = p.bounds().?;
@@ -84,7 +84,7 @@ test "path queries preserve exact segment boundaries" {
     try std.testing.expect(g.tolerance.points(.{ .x = 5, .y = 0 }, try path.pointAt(0.5)));
     const boundary = try path.curveAt(1);
     try std.testing.expectEqual(@as(f64, 0), boundary.t);
-    try std.testing.expect(g.tolerance.points(.{ .x = 10, .y = 0 }, boundary.curve.p0));
+    try std.testing.expect(g.tolerance.points(.{ .x = 10, .y = 0 }, boundary.curve.start()));
     try std.testing.expect(g.tolerance.points(.{ .x = 13.125, .y = 3.75 }, try path.pointAt(1.5)));
     try std.testing.expect(g.tolerance.points(.{ .x = 20, .y = 0 }, try path.pointAt(2)));
     try std.testing.expectEqual(@as(f64, 1), (try path.curveAt(2)).t);

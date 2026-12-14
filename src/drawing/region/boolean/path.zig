@@ -117,7 +117,7 @@ fn appendNode(nodes: *std.ArrayList(Node), segment: Path.Segment, mapping: Mappi
             start.outgoing = first.sub(start.point);
             nodes.appendAssumeCapacity(.{ .point = end, .incoming = second.sub(end) });
         },
-        .close => unreachable,
+        .arc, .close => unreachable,
     }
 }
 
@@ -139,6 +139,7 @@ fn validate(input: Path, bounds: *?geometry.BBox) !struct { vertices: usize, max
                 nodes += 1;
                 break :value @as([*]const Point, @ptrCast(p))[0..1];
             },
+            .arc => return error.InvalidPath,
             .cubic => |*c| value: {
                 if (!active) return error.InvalidPath;
                 nodes += 1;
@@ -161,6 +162,10 @@ fn validate(input: Path, bounds: *?geometry.BBox) !struct { vertices: usize, max
     return .{ .vertices = vertices, .max_nodes = max_nodes };
 }
 
+pub fn checkPrecision(magnitude: f64, tolerance: f64) !void {
+    if (magnitude * std.math.floatEps(f64) > tolerance * 0.25) return error.PrecisionRange;
+}
+
 /// Borrowed inputs are validated, mapped into request-tolerance units and
 /// reduced with upstream rules. No input coordinate or segment is modified.
 pub fn init(allocator: Allocator, scratch: Allocator, a: Path, b: Path, options: Options) !Input {
@@ -175,7 +180,7 @@ pub fn init(allocator: Allocator, scratch: Allocator, a: Path, b: Path, options:
     var mapping: Mapping = .{ .scale = std.math.ldexp(@as(f64, 1), std.math.frexp(options.tolerance).exponent - 1) };
     if (bounds) |box| {
         const magnitude = @max(@abs(box.min.x), @abs(box.max.x), @abs(box.min.y), @abs(box.max.y));
-        if (magnitude * std.math.floatEps(f64) > options.tolerance * 0.25) return error.PrecisionRange;
+        try checkPrecision(magnitude, options.tolerance);
         mapping.origin = box.min.scale(0.5).add(box.max.scale(0.5));
     }
     var sources: std.ArrayList(types.Source) = .empty;
@@ -234,7 +239,7 @@ test "input preparation preserves closed links, cubic handles and borrowed contr
     try a.moveTo(.{ .x = 0, .y = 0 });
     try a.cubicTo(.{ .x = 3, .y = 4 }, .{ .x = -3, .y = 4 }, .{ .x = 0, .y = 0 });
     try a.close();
-    var b = try Path.circle(t.allocator, .{ .x = 20, .y = 20 }, 5);
+    var b = try Path.cubicCircle(t.allocator, .{ .x = 20, .y = 20 }, 5);
     defer b.deinit();
     var input = prepared: {
         var workspace = std.heap.ArenaAllocator.init(t.allocator);
@@ -277,7 +282,7 @@ test "input preparation preserves original invalid input and resource diagnostic
 
 test "input preparation preserves zero and releases every partial allocation" {
     const t = std.testing;
-    var a = try Path.circle(t.allocator, .zero, 1e-24);
+    var a = try Path.cubicCircle(t.allocator, .zero, 1e-24);
     defer a.deinit();
     const b = Path.init(t.allocator);
     const Exercise = struct {
@@ -320,7 +325,7 @@ test "output reduction merges the six edges of adjacent rectangles and preserves
 
 test "output reduction releases every partial allocation" {
     const t = std.testing;
-    var input = try Path.circle(t.allocator, .zero, 10);
+    var input = try Path.cubicCircle(t.allocator, .zero, 10);
     defer input.deinit();
     const Exercise = struct {
         fn run(allocator: Allocator, path: Path) !void {

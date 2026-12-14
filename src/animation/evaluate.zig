@@ -134,24 +134,44 @@ pub fn color(keys: []const animation.ColorKey, easing: animation.Easing, at: f64
     return from.lerp(keys[at_key.from + 1].value, at_key.progress);
 }
 
-/// Interpolate every coordinate of keys that share one topology, as the
-/// track validator requires for path morphs.
+/// For equal sweeps affine interpolation commutes with evaluating an arc.
+/// A blend of different sweeps or an arc and a cubic need not be an ellipse.
+/// In that case interpolate the same matched controls as the SVG track.
 pub fn path(out: *Path, keys: []const animation.PathKey, easing: animation.Easing, at: f64) !void {
     const at_key = position(keys, easing, at);
     const from = keys[at_key.from].value;
-    if (at_key.progress == 0) return out.segments.appendSlice(out.allocator, from);
-    const to = keys[at_key.from + 1].value;
+    const progress = at_key.progress;
+    const to = if (progress == 0) from else keys[at_key.from + 1].value;
     try out.segments.ensureUnusedCapacity(out.allocator, from.len);
-    for (from, to) |start, end| out.segments.appendAssumeCapacity(switch (start) {
-        .move => |p| .{ .move = p.lerp(end.move, at_key.progress) },
-        .line => |p| .{ .line = p.lerp(end.line, at_key.progress) },
-        .cubic => |curve| .{ .cubic = .{
-            .c1 = curve.c1.lerp(end.cubic.c1, at_key.progress),
-            .c2 = curve.c2.lerp(end.cubic.c2, at_key.progress),
-            .end = curve.end.lerp(end.cubic.end, at_key.progress),
-        } },
-        .close => .close,
-    });
+    for (from, to, 0..) |start, end, index| switch (start) {
+        .move => |p| try out.moveTo(p.lerp(end.move, progress)),
+        .line => |p| try out.lineTo(p.lerp(end.line, progress)),
+        .arc, .cubic => {
+            if (start == .arc and end == .arc and start.arc.sweep == end.arc.sweep) {
+                const arc = start.arc;
+                try out.arcTo(.{
+                    .center = arc.center.lerp(end.arc.center, progress),
+                    .u = arc.u.lerp(end.arc.u, progress),
+                    .v = arc.v.lerp(end.arc.v, progress),
+                    .start = out.current.?,
+                    .end = arc.end.lerp(end.arc.end, progress),
+                    .sweep = arc.sweep,
+                    .circle_radius = if (progress == 0 or (arc.u.eql(end.arc.u) and arc.v.eql(end.arc.v))) arc.circle_radius else 0,
+                });
+                continue;
+            }
+            const a = Path.Curve.explicitAt(from, index).?;
+            const b = Path.Curve.explicitAt(to, index).?;
+            const n = if (a == .cubic and b == .cubic) 1 else try animation.morphCount(keys, index);
+            if (n > 1 and out.segments.items.len + n > Path.max_segments) return error.GeometryWorkLimit;
+            for (0..n) |i| {
+                const p = a.cubicPiece(i, n);
+                const q = b.cubicPiece(i, n);
+                try out.cubicTo(p.p1.lerp(q.p1, progress), p.p2.lerp(q.p2, progress), p.p3.lerp(q.p3, progress));
+            }
+        },
+        .close => try out.close(),
+    };
 }
 
 /// Motion position and resolved rotation angle in radians at `at`.
@@ -283,4 +303,37 @@ test "colors paths and transforms interpolate their components" {
     try t.expectApproxEqAbs(@as(f64, 2), placed.apply(.{ .x = 1, .y = 0 }).y - 1, 1e-12);
     const opacity: animation.Track = .{ .target = 1, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } };
     try t.expect(try transform(t.allocator, &opacity, 0.5) == null);
+}
+
+test "morph snapshots retain common sweeps and pair the controls of unlike spans" {
+    var a = try Path.arcs.arc(t.allocator, .zero, 5, 0.1, 0.8);
+    defer a.deinit();
+    var b = try Path.arcs.arc(t.allocator, .zero, 500, 0.1, 0.8);
+    defer b.deinit();
+    var c = try Path.arcs.arc(t.allocator, .zero, 800, 0.1, -1.5);
+    defer c.deinit();
+    const keys = [_]animation.PathKey{
+        .{ .time = 0, .value = a.segments.items }, .{ .time = 0.5, .value = b.segments.items }, .{ .time = 1, .value = c.segments.items },
+    };
+    var equal = Path.init(t.allocator);
+    defer equal.deinit();
+    try path(&equal, &keys, .linear, 0.25);
+    try t.expect(equal.open and equal.hasArcs());
+    try t.expectApproxEqAbs(@as(f64, 252.5), equal.segments.items[1].arc.radius().?, 1e-12);
+    try Path.validateSegments(equal.segments.items, false);
+    var mixed = Path.init(t.allocator);
+    defer mixed.deinit();
+    try path(&mixed, &keys, .linear, 0.75);
+    const n = try animation.morphCount(&keys, 1);
+    try t.expect(n > 1);
+    try t.expectEqual(n, mixed.segmentCount());
+    for (0..n) |i| {
+        const p = b.segments.items[1].arc.cubicPiece(i, n);
+        const q = c.segments.items[1].arc.cubicPiece(i, n);
+        const span = mixed.segments.items[i + 1].cubic;
+        try t.expectEqual(p.p1.lerp(q.p1, 0.5), span.c1);
+        try t.expectEqual(p.p2.lerp(q.p2, 0.5), span.c2);
+        try t.expectEqual(p.p3.lerp(q.p3, 0.5), span.end);
+    }
+    try t.expectEqual(mixed.current.?, mixed.segments.items[n].cubic.end);
 }

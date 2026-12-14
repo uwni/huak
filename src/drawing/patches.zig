@@ -128,6 +128,19 @@ pub const Outline = struct {
                 try chords.append(allocator, .{ current, point });
                 current = point;
             },
+            .arc => |arc| {
+                // For uniform parameter spacing the interpolation error is
+                // bounded by max |p''| / (8 n²), including under shear.
+                const curvature = (arc.u.norm() + arc.v.norm()) * arc.sweep * arc.sweep;
+                const requested = @max(1, @ceil(@sqrt(curvature / (8 * margin))));
+                if (requested > @as(f64, @floatFromInt(max_pieces -| chords.items.len))) return error.GeometryWorkLimit;
+                const count: usize = @intFromFloat(requested);
+                for (1..count + 1) |k| {
+                    const next = arc.at(@as(f64, @floatFromInt(k)) / requested);
+                    try chords.append(allocator, .{ current, next });
+                    current = next;
+                }
+            },
             .cubic => |curve| {
                 const cubic: g.Cubic = .{ .p0 = current, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
                 // Chords of n equal parameter spans stray from the curve by

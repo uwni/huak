@@ -80,8 +80,16 @@ test "source sections partition original joins dash phases and closed seams" {
 }
 
 test "source closed cubic circle halves retain the full round stroke" {
+    try checkCirclePartition(Path.cubicCircle);
+}
+
+test "source closed native circle halves retain the full round stroke" {
+    try checkCirclePartition(Path.circle);
+}
+
+fn checkCirclePartition(comptime circle: anytype) !void {
     const t = std.testing;
-    var source = try Path.circle(t.allocator, .{ .x = 40, .y = 50 }, 25);
+    var source = try circle(t.allocator, .{ .x = 40, .y = 50 }, 25);
     defer source.deinit();
     const paint: DisplayList.Pen = .{ .width = 6, .cap = .round, .join = .round };
     const settings: outline.Options = .{ .tolerance = 0.001, .cap = .round, .join = .round };

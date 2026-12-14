@@ -47,6 +47,7 @@ fn native(init: std.process.Init, case: inputs.Case, repeats: usize) !void {
                 continue;
             },
             .line => |point| .line(current, point),
+            .arc => |arc| arc.cubic(),
             .cubic => |value| .{ .p0 = current, .p1 = value.c1, .p2 = value.c2, .p3 = value.end },
             .close => if (current.x == first.x and current.y == first.y) continue else .line(current, first),
         };

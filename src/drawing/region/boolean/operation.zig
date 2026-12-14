@@ -48,6 +48,7 @@ pub fn combine(allocator: std.mem.Allocator, a: Path, b: Path, operation: api.Op
             segment.* = .{ .line = try mapping.restore(point) };
             vertices += 1;
         },
+        .arc => unreachable, // The arrangement emits only polynomial edges.
         .cubic => |curve| {
             segment.* = .{ .cubic = .{ .c1 = try mapping.restore(curve.c1), .c2 = try mapping.restore(curve.c2), .end = try mapping.restore(curve.end) } };
             vertices += 3;
