@@ -4,14 +4,12 @@ fn insert(target:picture, source:object) -> void
     objects.append(target, source)
 end
 
-fn erase(target:picture, sweep:path, sources:list, brush:pen? = none) -> void
-    // A supplied pen sweeps a centerline. A ready-made footprint (such as a
-    // width profile) already encloses the ink to remove.
-    if brush == none then
-        objects.exclude(target, sources, sweep)
-    else
-        objects.exclude(target, sources, sweep, brush)
-    end
+// Freeze membership, retaining live object handles. Only the path and the
+// optional brush remain open when the returned function is called.
+export fn eraser(parent:picture, targets:list, brush:pen? = none) -> function
+    erase := objects.exclude.with(parent, copy(targets))
+    if brush != none then return erase.with(brush:) end
+    return erase
 end
 
 precedence insertion
@@ -20,11 +18,10 @@ end
 
 export expand_block drawing(target:picture)
     add := insert.with(target)
-    erase := erase.with(target)
+    eraser := eraser.with(target)
     mixfix(add) + _ in insertion
     mixfix(objects.draw) draw _ with _ in logical_or
     mixfix(objects.fill) fill _ in logical_or
-    mixfix(erase) erase _ from _ with _ in logical_or
     ...
     return target
 end

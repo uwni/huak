@@ -17,7 +17,7 @@ copper := rgb(0.92, 0.54, 0.34)
 
 // Each specimen uses the same three layers. The grid lies between the two
 // erased objects. Its fine rules remain visible through every footprint.
-fn specimen(caption:text, detail:text, sweep:path, brush:pen) -> picture
+fn specimen(caption:text, detail:text, brush:pen, sweeps:path...) -> picture
     tile := picture()
     drawing tile do
         band := rectangle((0pt, 0pt), 190pt, 44pt) filled ink
@@ -31,12 +31,17 @@ fn specimen(caption:text, detail:text, sweep:path, brush:pen) -> picture
         +band
         +grid
         +curve
-        erase sweep from [curve, band] with brush
+        erase := eraser([curve, band], brush)
+        for sweep in sweeps do
+            erase(sweep)
+        end
     end
 
     sample := picture()
     drawing sample do
-        +draw sweep with brush
+        for sweep in sweeps do
+            +draw sweep with brush
+        end
     end
     row := picture()
     drawing row do
@@ -48,7 +53,8 @@ fn specimen(caption:text, detail:text, sweep:path, brush:pen) -> picture
     return row
 end
 
-straight := (8pt, 22pt) -- (182pt, 22pt)
+upper := (8pt, 28pt) -- (182pt, 28pt)
+lower := (8pt, 16pt) -- (182pt, 16pt)
 corners := (9pt, 12pt) -- (48pt, 33pt) -- (89pt, 11pt) -- (134pt, 33pt) -- (181pt, 12pt)
 wave := (9pt, 16pt) ~~ (47pt, 31pt) ~~ (96pt, 13pt) ~~ (140pt, 31pt) ~~ (181pt, 18pt)
 
@@ -74,11 +80,11 @@ drawing page do
     +typ[#smallcaps[Erased stroke]] at (348pt, 336pt)
     +draw ((18pt, 330pt) -- (538pt, 330pt)) with pen(grid_color, 0.65pt)
 
-    +specimen(typ[*Dash–dot*], typ[#text(size: 9pt)[Round caps, 4 pt phase]], straight, dash_dot) shifted (18pt, 278pt)
-    +specimen(typ[*Faceted nib*], typ[#text(size: 9pt)[Four-sided chisel]], corners, chisel) shifted (18pt, 225pt)
-    +specimen(typ[*Hobby spline*], typ[#text(size: 9pt)[Round nib, 6 pt]], wave, pen(ink, 6pt, cap: "round")) shifted (18pt, 172pt)
-    +specimen(typ[*Italic dashes*], typ[#text(size: 9pt)[Slanted elliptical nib]], wave, broken_italic) shifted (18pt, 119pt)
-    +specimen(typ[*Pressure sweep*], typ[#text(size: 9pt)[1 → 15 → 3 → 12 → 1 pt]], wave, pressure) shifted (18pt, 66pt)
-    +specimen(typ[*Scale + turn*], typ[#text(size: 9pt)[Chisel rotating 135°]], wave, turning) shifted (18pt, 13pt)
+    +specimen(typ[*Dash–dot*], typ[#text(size: 9pt)[Two passes, round caps]], dash_dot, upper, lower) shifted (18pt, 278pt)
+    +specimen(typ[*Faceted nib*], typ[#text(size: 9pt)[Four-sided chisel]], chisel, corners) shifted (18pt, 225pt)
+    +specimen(typ[*Hobby spline*], typ[#text(size: 9pt)[Round nib, 6 pt]], pen(ink, 6pt, cap: "round"), wave) shifted (18pt, 172pt)
+    +specimen(typ[*Italic dashes*], typ[#text(size: 9pt)[Slanted elliptical nib]], broken_italic, wave) shifted (18pt, 119pt)
+    +specimen(typ[*Pressure sweep*], typ[#text(size: 9pt)[1 → 15 → 3 → 12 → 1 pt]], pressure, wave) shifted (18pt, 66pt)
+    +specimen(typ[*Scale + turn*], typ[#text(size: 9pt)[Chisel rotating 135°]], turning, wave) shifted (18pt, 13pt)
 end
 default page

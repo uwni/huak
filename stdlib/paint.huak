@@ -1,5 +1,5 @@
-import drawing.drawing
-export drawing
+import drawing.{drawing, eraser}
+export drawing, eraser
 import "std/paint/connect.huak".connect
 export connect
 import color.rgb

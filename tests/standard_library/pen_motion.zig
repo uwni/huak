@@ -25,7 +25,8 @@ test "motion expressions retain units and composition order through painted and 
             \\export page := drawing picture(30pt,16pt) do
             \\    mask := rectangle((0pt,0pt),30pt,16pt) filled rgb(1,0,0)
             \\    +draw p with nib; +mask
-            \\    erase p from [mask] with nib
+            \\    erase := eraser([mask], nib)
+            \\    erase(p)
             \\end
             \\export painted := page.children[0]
         , optimize);

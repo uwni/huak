@@ -72,7 +72,7 @@ test "object instances retain native text local copies world snapshots and indep
     }
 }
 
-test "erase keeps live siblings in paint order with parent-space dashed strokes" {
+test "eraser keeps live siblings in paint order with parent-space dashed strokes" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| {
@@ -91,9 +91,12 @@ test "erase keeps live siblings in paint order with parent-space dashed strokes"
             \\brush:=pen(rgb(0,0,0,0),cap:"butt",dash:[8pt,8pt],nib:pensquare(4pt))
             \\drawing g do
             \\    +band; +grid; +curve
-            \\    erase sweep from [curve,band,curve] with brush
-            \\    erase ((20pt,0pt)--(20pt,20pt)) from [band] with pensquare(3pt)
-            \\    erase sweep from [] with brush
+            \\    erase := eraser([curve,band,curve], brush)
+            \\    erase(sweep)
+            \\    stripe := eraser([band], pensquare(3pt))
+            \\    stripe((20pt,0pt)--(20pt,20pt))
+            \\    empty := eraser([], brush)
+            \\    empty(sweep)
             \\    +later
             \\end
             \\assert(g.children==[band,grid,curve,later] and band.parent==g)
@@ -109,7 +112,8 @@ test "erase keeps live siblings in paint order with parent-space dashed strokes"
             \\tile:=fill(rectangle((1pt,1pt),2pt,2pt),rgb(1,0,0))
             \\drawing page do
             \\    +tile
-            \\    erase ((0pt,2pt)--(5pt,2pt)) from [tile] with pensquare(8pt)
+            \\    erase := eraser([tile], pensquare(8pt))
+            \\    erase((0pt,2pt)--(5pt,2pt))
             \\end
             \\assert(len(bounds(tile))==0 and len(region(tile))==0)
             \\export covered:=picture(8pt,8pt)
@@ -121,7 +125,8 @@ test "erase keeps live siblings in paint order with parent-space dashed strokes"
             \\footprint:=profile_outline(centerline,[0,0.5,1],[2pt,14pt,2pt],cap:"butt",join:"round")
             \\drawing page do
             \\    +plate
-            \\    erase footprint from [plate]
+            \\    erase := eraser([plate])
+            \\    erase(footprint)
             \\end
             \\assert(not ink(plate,5pt,10pt) and ink(plate,5pt,14pt))
             \\assert(not ink(plate,22pt,14pt) and ink(plate,22pt,19pt))
@@ -134,14 +139,16 @@ test "erase keeps live siblings in paint order with parent-space dashed strokes"
             \\    painted:=draw centerline with pressure
             \\    +painted
             \\    +reference_mask
-            \\    erase centerline from [reference_mask] with painted.pen
+            \\    erase := eraser([reference_mask], painted.pen)
+            \\    erase(centerline)
             \\    assert(ink(painted,22pt,14pt) and not ink(painted,5pt,14pt))
             \\    assert(not ink(reference_mask,22pt,14pt) and ink(reference_mask,5pt,14pt))
             \\end
             \\label_obj:=typ[Live label] at (0pt,25pt)
             \\drawing page do
             \\    +label_obj
-            \\    erase ((6pt,22pt)--(6pt,36pt)) from [label_obj] with pensquare(3pt)
+            \\    erase := eraser([label_obj], pensquare(3pt))
+            \\    erase((6pt,22pt)--(6pt,36pt))
             \\end
         , optimize);
         defer program.deinit();

@@ -43,7 +43,7 @@ pub const object = .{
     .object_clip = .{ .name = "clip", .args = .{ .target = .picture, .region = .path }, .minimum = 2, .result = .unit },
     .object_reset_clip = .{ .name = "reset_clip", .args = .{ .target = .picture }, .minimum = 1, .result = .unit },
     .object_opacity = .{ .name = "opacity", .args = .{ .target = .picture, .value = .number }, .minimum = 2, .result = .unit },
-    .object_exclude = .{ .name = "exclude", .args = .{ .parent = .picture, .targets = .list, .hole = .path, .brush = .pen }, .minimum = 3, .result = .unit },
+    .object_exclude = .{ .name = "exclude", .args = .{ .parent = .picture, .targets = .list, .hole = .path }, .named = .{ .brush = .pen }, .minimum = 3, .result = .unit },
     .object_style = .{ .name = "style", .args = .{ .target = .object }, .named = .{ .fill = .any, .pen = .any }, .minimum = 1, .result = .unit },
     .object_visible = .{ .name = "show", .args = .{ .target = .object, .visible = .boolean }, .minimum = 2, .result = .unit },
     .object_transform = .{ .name = "transform", .args = .{ .target = .object, .transform = .transform }, .minimum = 2, .result = .unit },

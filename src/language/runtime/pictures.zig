@@ -113,11 +113,20 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const targets = try self.gpa.alloc(Scene.Object, values.len());
             defer self.gpa.free(targets);
             for (targets, 0..) |*object, i| {
-                const target = try object_handles.objectValue(self, values.get(i), true);
+                const target = object_handles.objectValue(self, values.get(i), true) catch |err| {
+                    if (err == error.TypeMismatch) self.native_message = "each exclusion target must be a drawing object";
+                    return err;
+                };
                 object.* = target.owner.scene.object(target.index);
             }
             Scene.placement.exclude(&parent.owner.scene, parent.index, targets, painted orelse sweep) catch |err| {
-                if (err == error.DifferentParents) self.native_message = "erase targets must be direct children of the current drawing";
+                switch (err) {
+                    error.DifferentParents => self.native_message = "exclusion targets must be direct children of the selected picture",
+                    error.InvalidPath => if (arg.brush == null) {
+                        self.native_message = "erasing without a brush requires a closed area";
+                    },
+                    else => {},
+                }
                 return err;
             };
             return .unit;

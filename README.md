@@ -135,7 +135,27 @@ end
 brush := pen(rgb(0.10,0.25,0.26), nib:pensquare(8pt), motion:turn, tolerance:0.01pt)
 ```
 
-在 `drawing` 块内写 `+draw guide with brush` 或 `erase guide from [curve, band] with brush`。`followed by` 按书写顺序应用变换。参数可使用加减乘和常数除法，最高支持 12 次多项式。缩放要求 Bernstein 控制值非负。需要折点时可写 `rotation by [[0,0deg],[0.4,90deg],[1,30deg]]`。完整一圈可直接写 `360deg * t`。
+在 `drawing` 块内，`+draw guide with brush` 用这支笔绘制轨迹。`eraser` 返回一个可反复调用的函数，只擦掉指定对象的内容，夹在它们中间的网格也能保留。
+
+```huak
+page := picture(100pt, 44pt)
+band := rectangle((0pt, 0pt), 100pt, 44pt) filled rgb(0.8, 0.9, 0.85)
+grid := draw((0pt, 12pt) -- (100pt, 12pt), pen(rgb(0.7, 0.3, 0.2), 1pt))
+curve := draw((7pt, 22pt) ~~ (50pt, 32pt) ~~ (91pt, 22pt), brush)
+drawing page do
+    +band
+    +grid
+    +curve
+    erase := eraser([curve, band], brush)
+    erase((25pt, 0pt) -- (25pt, 44pt))
+    erase((75pt, 0pt) -- (75pt, 44pt))
+end
+default page
+```
+
+块外写 `erase := eraser(page, [curve, band], brush)`。省略笔时，传给返回函数的路径表示要擦掉的闭合区域。比如 `punch := eraser(page, [band])` 后调用 `punch(circle((15pt, 8pt), 3pt))`，只给色带挖一个透明圆孔。
+
+`followed by` 按书写顺序应用变换。参数可使用加减乘和常数除法，最高支持 12 次多项式。缩放要求 Bernstein 控制值非负。需要折点时可写 `rotation by [[0,0deg],[0.4,90deg],[1,30deg]]`。完整一圈可直接写 `360deg * t`。
 
 `path_frame()` 把笔尖的局部 x 轴对准原曲线切线，y 轴对准左法线。标准库函数 `along_normal()` 先旋转 90° 再应用这个坐标系，让原本沿 x 轴的长轴始终垂直于路径。沿用上例的导入，可以这样绘制一条曲线：
 
