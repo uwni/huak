@@ -1,5 +1,7 @@
 import drawing.drawing
 export drawing
+import "std/paint/connect.huak".connect
+export connect
 import color.rgb
 import pen.envelope
 import transform.{translate, scale, rotate, transformed}

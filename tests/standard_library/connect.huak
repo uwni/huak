@@ -1,0 +1,163 @@
+// Check the visible shape of the wire separately from its target so that
+// painting over a gap or a double-painted patch cannot hide a failure.
+import assertions.assert
+import color.rgb
+import geometry.{bezier, circle, compound, offset, region_difference, region_intersection}
+import object.{draw, fill, region}
+import pen.{makepen, pencircle, pensquare}
+import transform.{matrix, rotate, scale, translate, transformed}
+import paint.connect
+
+tol := 0.001pt
+fn same(actual:path, expected:path, why:string)
+    assert(len(region_difference(actual, offset(expected, tol))) == 0, why+" gained ink")
+    assert(len(region_difference(expected, offset(actual, tol))) == 0, why+" lost ink")
+end
+
+blue := rgb(0, 0, 1)
+red := rgb(1, 0, 0)
+wire := pen(blue, 2pt)
+rim := pen(red, 4pt)
+a := (0pt, 0pt)
+b := (40pt, 0pt)
+radius := 6pt
+outside := (8pt, 0pt)
+left := draw(circle(a, radius), rim)
+right := draw(circle(b, radius), rim)
+segment := path(a+outside, b-outside)
+link := draw(segment, wire)
+whole := region(draw(path(a, b), wire))
+disks := compound([circle(a, outside.x), circle(b, outside.x)])
+expected := region_difference(whole, disks)
+pair := connect(left, link, right)
+same(region(pair.children[1]), expected, "two circular strokes")
+same(region(link), region(draw(segment, wire)), "input changed")
+assert(link.parent == false and left.parent == false, "connect must leave the source objects alone")
+painted:color := pair.children[1].fill
+assert(painted.r == blue.r and painted.g == blue.g and painted.b == blue.b and painted.a == blue.a, "the fitted stroke keeps its paint")
+
+// Both flat ends lie on the centreline of the target pen. They must be
+// trimmed to its nearer edge, not cut through the far side of the ring.
+inside := (radius, 0pt)
+trimmed := connect(draw(path(b-inside, a+inside), wire), right, left)
+same(region(trimmed.children[0]), expected, "trim both ends")
+gap := draw(path(a+outside+(1pt, 0pt), b), wire)
+same(region(connect(gap, left).children[0]), region(gap), "intentional gap")
+
+// A sloping boundary trims one side of the cap and extends the other.
+slope := fill(path([(-10pt, -10pt), (10pt, 10pt), (-10pt, 10pt)], true), red)
+across := draw(path(a, b), wire)
+extended := region(draw(path((-4pt, 0pt), b), wire))
+sloped := connect(across, slope)
+same(region(sloped.children[0]), region_difference(extended, region(slope)), "both sides of oblique contact")
+
+// Different transforms and a filled target. The cap is read in world
+// coordinates, so the shear changes its angle and the scale its width.
+placement := matrix(1, 0, 0.5, 2, 10pt, 5pt)
+scaled := draw(path(outside, b), wire, placement)
+dot := fill(circle(a, outside.x), red, translate((10pt, 5pt)))
+scaled_full := region(draw(path(a, b), wire, placement))
+same(region(connect(scaled, dot).children[0]), region_difference(scaled_full, region(dot)), "transformed stroke")
+
+// Do not join a terminal across the hole of a ring. When it meets the
+// inner face, use the concave boundary and leave the centre unpainted.
+inner := (4pt, 0pt)
+short := draw(path(a, inner), wire)
+inside_disk := circle(a, inner.x)
+same(region(connect(short, left).children[0]), region_intersection(whole, inside_disk), "inner face")
+in_hole := draw(path(a, inner/2), wire)
+same(region(connect(in_hole, left).children[0]), region(in_hole), "inside a hole")
+
+// Each subpath has its own exposed endpoints.
+split := draw(compound([path(outside, b/2-outside), path(b/2+outside, b-outside)]), wire)
+split_full := draw(compound([path(a, b/2-outside), path(b/2+outside, b)]), wire)
+same(region(connect(split, left, right).children[0]), region_difference(region(split_full), disks), "compound stroke")
+
+// A narrow annulus need not accommodate a full transverse section of
+// the wire. Both sides have to stop on the outer edge of the same ring.
+thin := draw(circle(a, outside.x-0.05pt), pen(red, 0.1pt))
+wide := pen(blue, 6pt)
+thick := draw(path(outside, b), wide)
+thick_full := region(draw(path(a, b), wide))
+same(region(connect(thick, thin).children[0]), region_difference(thick_full, circle(a, outside.x)), "thin ring")
+
+// A return across the same disk is independent of the fitted end.
+bent := path([outside, b, b+(0pt, 3pt), (-20pt, 3pt)])
+loop := draw(bent, wire)
+crossing := region(draw(path((-4pt, 3pt), (4pt, 3pt)), wire))
+connected := region(connect(loop, left).children[0])
+assert(len(region_difference(crossing, connected)) == 0, "mid-path crossing was clipped")
+
+// A closed target too small to span the cap must leave it as drawn.
+huge := draw(path(outside, b), pen(blue, 20pt))
+same(region(connect(huge, left).children[0]), region(huge), "wider than target")
+for cap in ["round", "square"] do
+    original := draw(segment, pen(blue, 2pt, cap: cap))
+    same(region(connect(original, right).children[0]), region(original), cap)
+end
+
+// A collinear line already fits. The facing sides of the two strokes
+// coincide exactly and should not be sent to a curve intersection solver.
+one := draw(path(a, b/2), wire)
+two := draw(path(b/2, b), wire)
+same(region(connect(one, two)), whole, "collinear strokes")
+
+// Independent transforms and changes of orientation do not change the
+// contact. A circle may start its path in the middle of the selected arc.
+for map in [rotate(37deg), matrix(-1, 0, 0, 1, 0pt, 0pt)] do
+    moved := connect(draw(segment, wire, map), draw(circle(a, radius), rim, map), draw(circle(b, radius), rim, map))
+    same(region(moved.children[0]), transformed(expected, map), "rotated or mirrored")
+end
+
+// A T joint lands on another stroke, without any closed source path.
+bar := draw(path((0pt, -10pt), (0pt, 10pt)), rim)
+joint := connect(bar, across)
+same(region(joint.children[1]), region_difference(whole, region(bar)), "T joint")
+same(region(joint.children[0]), region(bar), "continuous bar")
+
+// Only distinct input objects can connect. A compound object keeps its
+// own two subpaths tangent while a separate stroke joins the other end.
+group := draw(compound([circle(a, radius), path(a+inside+(1pt, 0pt), b-outside)]), wire)
+group_end := connect(group, right)
+left_window := circle(a, outside.x+1pt)
+same(region_intersection(region(group_end.children[0]), left_window), region_intersection(region(group), left_window), "within-object tangency")
+
+// Two open strokes inside one compound object also stay unconnected
+// internally while an exposed end still connects to a distinct object.
+internal := draw(compound([path((0pt, -10pt), (0pt, 10pt)), path(a, b-outside)]), wire)
+internal_end := connect(internal, right)
+same(region_intersection(region(internal_end.children[0]), left_window), region_intersection(region(internal), left_window), "within-compound open strokes")
+right_window := circle(b, outside.x+1pt)
+same(region_intersection(region(internal_end.children[0]), right_window), region_intersection(expected, right_window), "compound external end")
+
+// Translucent strokes preserve their alpha and exact fitted geometry.
+translucent := rgb(0, 0, 1, 0.5)
+ghost := draw(segment, pen(translucent, 2pt))
+ghost_fit := connect(left, ghost, right)
+ghost_paint:color := ghost_fit.children[1].fill
+assert(ghost_paint.r == translucent.r and ghost_paint.g == translucent.g and ghost_paint.b == translucent.b and ghost_paint.a == translucent.a, "translucent stroke keeps alpha")
+same(region(ghost_fit.children[1]), expected, "translucent stroke geometry")
+
+// Non-round nibs: angled blade, elliptical and square nibs fit the target rim.
+blade := pen(blue, nib: transformed(makepen((0pt, -1.5pt) -- (0pt, 1.5pt) -- cycle), rotate(25deg)))
+oval := pen(blue, nib: transformed(pencircle(2pt), scale(0.5, 1.5)))
+square_nib := pen(blue, nib: pensquare(2pt))
+for nib_pen in [blade, oval, square_nib] do
+    nib_stroke := draw(path(outside, b), nib_pen)
+    nib_expected := region_difference(region(draw(path(a, b), nib_pen)), circle(a, outside.x))
+    same(region(connect(left, nib_stroke).children[1]), nib_expected, "custom nib fit")
+end
+
+// Trimming a curved or very short stroke must never invent ink outside
+// the original stroke outline. A buried stub, a stroke starting on the
+// facing edge, and a U-turn entering through another wall never cross
+// this face with retained length and stay unchanged.
+wall := fill(path([(-4pt, -10pt), (4pt, -10pt), (4pt, 10pt), (-4pt, 10pt)], true), red)
+curved := draw(bezier((-20pt, 10pt), (-10pt, 10pt), (-5pt, 0pt), (0pt, 0pt)), wire)
+assert(len(region_difference(region(connect(curved, wall).children[0]), offset(region(curved), tol))) == 0, "curved trim invented ink")
+stub := draw(path((-1pt, 0pt), (0pt, 0pt)), wire)
+same(region(connect(stub, wall).children[0]), region(stub), "buried stub")
+on_face := draw(path((-4pt, 0pt), (0pt, 0pt)), wire)
+same(region(connect(on_face, wall).children[0]), region(on_face), "stroke starting on face")
+uturn := draw(path([(-10pt, 16pt), (0pt, 16pt), (0pt, 4pt), (-2pt, 0pt), (0pt, 0pt)]), wire)
+same(region(connect(uturn, wall).children[0]), region(uturn), "U-turn entering through another wall")

@@ -1,0 +1,187 @@
+// Trim or extend flat stroke ends to the facing edge of another object.
+// Work on the actual ink in drawing coordinates, including the pen and
+// every transform. A cap supplies both sides even under a shear.
+import assertions.assert
+import math.{abs, dot, max, min, norm, unit}
+import transform.{inverse, matrix, transformed}
+import geometry.{arclength, clipped, closed, contour_ranges, intersection_times, joined, measure, point_at, rectangle, region_difference, region_intersection, region_union, subpaths, tangent_at, trimmed}
+import object.{append, bounds, fill, region, snapshot}
+
+// The default geometric tolerance of region().
+tolerance := 0.001pt
+
+// Return the actual straight cap. A gap in a dash pattern and a round
+// or square cap leave no such boundary through the path endpoint.
+fn flat_cap(edges:list, point:vec2) -> vec2?
+    for c in edges do
+        a:vec2 := c[0]
+        b:vec2 := c[3]
+        if norm((a+b)/2-point) > tolerance or norm(b-a) <= tolerance then continue end
+        along := unit(b-a)
+        normal := (-along.y, along.x)
+        if abs(dot(c[1]-a, normal)) <= tolerance and abs(dot(c[2]-a, normal)) <= tolerance then
+            return b-a
+        end
+    end
+    return none
+end
+
+// Clip each closed contour independently. A path's first point may be
+// inside the strip, splitting one retained arc across its closing seam.
+fn slices(contour:path, low:vec2, high:vec2) -> list
+    parts := subpaths(clipped(contour, low, high))
+    if len(parts) < 2 then return parts end
+    last := len(parts)-1
+    tail:path := parts[last]
+    if point_at(tail, len(tail)) != point_at(parts[0], 0) then return parts end
+    result := [joined(tail, parts[0])]
+    for i in 1:last-1 do result += [parts[i]] end
+    return result
+end
+
+// The cap is x = 0. Follow each half of the facing edge from the
+// centreline to a side of the stroke. On a positively wound region the
+// entering boundary runs from +y to -y. Encountering an exit instead
+// means the cap lies in a gap, including the hole of a ring.
+fn half_edge(target:path, low:length, high:length, side:length) -> path?
+    nearest := low
+    best:path? := none
+    for contour in subpaths(target) do
+        for part in slices(contour, (low, min(0pt, side)), (high, max(0pt, side))) do
+            a := point_at(part, 0)
+            b := point_at(part, len(part))
+            for point in [a, b] do
+                if abs(point.y) > tolerance or point.x > tolerance or point.x < nearest then continue end
+                nearest = point.x
+                best = none
+                if side > 0pt and point == b and abs(a.y-side) <= tolerance then best = part end
+                if side < 0pt and point == a and abs(b.y-side) <= tolerance then best = part end
+            end
+        end
+    end
+    return best
+end
+
+fn change(target:path, part:path, from_start:bool, world:transform, half:length) -> list?
+    inv := inverse(world)
+    local := transformed(target, inv)
+    box := bounds(local)
+    if len(box) != 2 then return none end
+    low:length := box[0].x
+    high:length := box[1].x
+    if low > tolerance or high < -tolerance or box[0].y > -half+tolerance or box[1].y < half-tolerance then return none end
+    upper := half_edge(local, low, high, half)
+    if upper == none then return none end
+    lower := half_edge(local, low, high, -half)
+    if lower == none then return none end
+    mid := point_at(upper, len(upper))
+    if norm(mid-point_at(lower, 0)) > tolerance then return none end
+    face := joined(upper, lower)
+    // Reject folds or coincident rails. They do not give a unique stop
+    // across the stroke. A flush cap already has the correct shape.
+    for c in measure(face).curves do
+        if abs(c[0].y-c[3].y) <= tolerance and norm(c[3]-c[0]) > tolerance then return none end
+        for i in 0:2 do
+            if c[i+1].y > c[i].y+tolerance then return none end
+        end
+    end
+    extent := bounds(face)
+    if extent[0].x >= -tolerance and extent[1].x <= tolerance then return none end
+    // When trimming behind the cap, require the stroke centreline to cross
+    // this face with positive retained arc length on the opposite side.
+    if mid.x < -tolerance then
+        local_part := transformed(part, inv)
+        n := float(len(local_part))
+        entered := false
+        for hit in intersection_times(local_part, face) do
+            if hit.x <= 0 or hit.x >= n then continue end
+            retained := arclength(trimmed(local_part, 0, hit.x))
+            if from_start then retained = arclength(trimmed(local_part, hit.x, n)) end
+            if retained > tolerance then entered = true; break end
+        end
+        if not entered then return none end
+    end
+    // Decompose the y-monotone face into two simple half-strips and clip
+    // each against x = 0 to separate outward extensions from inward trims.
+    top := point_at(face, 0)
+    bottom := point_at(face, len(face))
+    left := min(0pt, extent[0].x)-half-tolerance
+    right := max(0pt, extent[1].x)+half+tolerance
+    span := 2*(half+tolerance)
+    behind := closed(joined(path((left, bottom.y), (left, top.y), top), face))
+    ahead := closed(joined(face, path(bottom, (right, bottom.y), (right, top.y))))
+    add := region_intersection(behind, rectangle((0pt, -half-tolerance), right, span))
+    cut := region_intersection(ahead, rectangle((left, -half-tolerance), -left, span))
+    return [transformed(add, world), transformed(cut, world)]
+end
+
+// A renderer may already have filled an outline (for example a shaft
+// and its marks in one paint). Its centreline is still known there.
+// Both forms share this operation. Only the two terminal caps may change.
+export fn trim_extend(ink:path, curve:path, starts:list, finishes:list) -> path?
+    result := ink
+    changed := false
+    edges := measure(ink).curves
+    for part in subpaths(curve) do
+        if len(part) == 0 or contour_ranges(part)[0][2] then continue end
+        for time in [0, len(part)] do
+            targets := finishes
+            if time == 0 then targets = starts end
+            if len(targets) == 0 then continue end
+            point := point_at(part, time)
+            tangent := tangent_at(part, time)
+            if norm(tangent) == 0pt then continue end
+            if time == 0 then tangent = -tangent end
+            across := flat_cap(edges, point)
+            if across == none then continue end
+            // The outward tangent and the oriented cap span a local frame.
+            x := unit(tangent)
+            y := unit(across)
+            if x.x*y.y <= x.y*y.x then continue end
+            world := matrix(x.x, x.y, y.x, y.y, point.x, point.y)
+            for target in targets do
+                patch := change(target, part, time == 0, world, norm(across)/2)
+                if patch == none then continue end
+                add:path := patch[0]
+                cut:path := patch[1]
+                if len(add) > 0 then result = region_union(result, add) end
+                if len(cut) > 0 then result = region_difference(result, cut) end
+                changed = true
+                break
+            end
+        end
+    end
+    if changed then return result end
+    return none
+end
+
+// All contacts use the inputs as drawn. Later ends cannot snap to ink
+// introduced by earlier changes. The source scene is never reparented.
+export fn connect(objects:object...) -> picture
+    assert(len(objects) >= 2, "connect needs at least two objects")
+    inks := []
+    for item in objects do
+        source:object := item
+        assert(source.kind == "path" and not source.animated, "connect requires static path objects")
+        inks += [region(source)]
+    end
+    result := picture()
+    for i in 0:len(objects)-1 do
+        source:object := objects[i]
+        adjusted:path? := none
+        if source.pen != false and source.fill == false and len(inks[i]) > 0 then
+            targets := []
+            for j in 0:len(inks)-1 do
+                if i != j then targets += [inks[j]] end
+            end
+            adjusted = trim_extend(inks[i], source.paths[0], targets, targets)
+        end
+        if adjusted == none then
+            append(result, snapshot(source))
+        else
+            brush:pen := source.pen
+            append(result, fill(adjusted, brush.paint))
+        end
+    end
+    return result
+end

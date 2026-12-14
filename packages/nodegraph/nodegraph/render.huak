@@ -1,13 +1,14 @@
 // Paint policy. Each output object is clipped at most once against later
 // clearances, avoiding a clip nesting depth proportional to diagram size.
 import math.{abs, atan2, cos, dot, max, min, norm, sin, unit}
-import object.{append, bounds, draw, fill}
+import object.{append, bounds, draw, fill, region}
 import transform.{apply, compose, rotate, transformed, translate}
 import geometry.{arclength, compound, contour_ranges, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}
 import color.rgb
 import pen.stroke_outline
 import assertions.assert
-import paint.cut
+import paint.{connect, cut}
+import "std/paint/connect.huak".trim_extend
 import "shapes.huak" as shapes
 import "curves.huak" as curves
 import "marks.huak" as marks
@@ -16,15 +17,8 @@ import "layout.huak" as layout
 import "edges.huak" as edges
 import "@uwni/arrows" as tips
 
-// off_canvas marks an object that never sizes the canvas: a hidden floating
-// item or the debug overlay.
-export struct PaintedObject
-    content:object
-    clearance:path
-    layer:float
-    off_canvas:bool
-    strands:list = []
-end
+import "layers.huak".{PaintedObject, compose_objects, same_color}
+export PaintedObject, compose_objects
 
 struct LabelPlacement
     point:vec2
@@ -39,59 +33,92 @@ fn invisible(source:object) -> picture
     return result
 end
 
-export fn node_object(item:layout.ResolvedNode) -> PaintedObject
+struct NodeShell
+    content:picture
+    solid:color? = none
+end
+
+fn node_shell(item:layout.ResolvedNode) -> NodeShell
     node:any := item.source
     result := picture()
     outline := item.local_outline
     ink:color := node.stroke
     width:length := node.thickness
     assert(width >= 0pt, "node thickness must be nonnegative")
-    if not node.hidden then
-        kind:string := shapes.shape_kind(node.shape)
-        if shapes.is_glyph(kind) then
-            side:string := node.shape.dir
-            sep:length := node.shape.sep
-            assert(sep >= 0pt, "node graph separator must be nonnegative")
-            extent:length := item.size.x
-            if side == "left" or side == "right" then extent = item.size.y end
-            fill_opt:color? := node.fill
-            style_opt:typ.module? := node.shape.style
-            glyph := shapes.stretched_glyph(kind, extent, side, fill_opt, style_opt)
-            glyph_center := (0pt, 0pt)
-            if side == "bottom" then glyph_center = (0pt, -item.size.y/2-sep-glyph.height/2) end
-            if side == "top" then glyph_center = (0pt, item.size.y/2+sep+glyph.height/2) end
-            if side == "left" then glyph_center = (-item.size.x/2-sep-glyph.width/2, 0pt) end
-            if side == "right" then glyph_center = (item.size.x/2+sep+glyph.width/2, 0pt) end
-            shapes.text_center(result, glyph, glyph_center)
-        elseif kind != "none" then
-            fill_opt:color? := node.fill
-            object.append(result, fill(outline, fill_opt ?? rgb(0, 0, 0, 0)))
-            extrude:list := node.extrude
-            if width > 0pt then
-                brush := pen(ink, width, cap: node.cap, join: node.join)
-                for i in 0:len(extrude)-1 do
-                    stroke_path := outline
-                    if extrude[i] != 0pt then stroke_path = offset(outline, extrude[i], join: "round") end
-                    if len(stroke_path) > 0 then object.append(result, draw(stroke_path, brush)) end
-                end
-                if kind == "cylinder" then
-                    size:vec2 := item.size
-                    cyl:shapes.Cylinder := node.shape
-                    rim := shapes.cylinder_rim(size, cyl)
-                    top := shapes.ellipse_shape((0pt, size.y/2-rim), (size.x, 2*rim))
-                    object.append(result, draw(top, brush))
-                    for i in 0:len(cyl.rings)-1 do
-                        ring_offset:length := cyl.rings[i]
-                        ring := shapes.ellipse_shape((0pt, ring_offset), (size.x, 2*rim))
-                        object.append(result, draw(ring, brush))
-                    end
-                end
+    kind:string := shapes.shape_kind(node.shape)
+    if shapes.is_glyph(kind) then
+        side:string := node.shape.dir
+        sep:length := node.shape.sep
+        assert(sep >= 0pt, "node graph separator must be nonnegative")
+        extent:length := item.size.x
+        if side == "left" or side == "right" then extent = item.size.y end
+        fill_opt:color? := node.fill
+        style_opt:typ.module? := node.shape.style
+        glyph := shapes.stretched_glyph(kind, extent, side, fill_opt, style_opt)
+        glyph_center := (0pt, 0pt)
+        if side == "bottom" then glyph_center = (0pt, -item.size.y/2-sep-glyph.height/2) end
+        if side == "top" then glyph_center = (0pt, item.size.y/2+sep+glyph.height/2) end
+        if side == "left" then glyph_center = (-item.size.x/2-sep-glyph.width/2, 0pt) end
+        if side == "right" then glyph_center = (item.size.x/2+sep+glyph.width/2, 0pt) end
+        shapes.text_center(result, glyph, glyph_center)
+        return NodeShell(content: result)
+    end
+    if kind == "none" then return NodeShell(content: result) end
+    fill_opt:color? := node.fill
+    object.append(result, fill(outline, fill_opt ?? rgb(0, 0, 0, 0)))
+    solid:color? := none
+    if fill_opt != none then
+        fill_color:color := fill_opt
+        if fill_color.a > 0 then solid = fill_color end
+    end
+    stroked := false
+    extrude:list := node.extrude
+    if width > 0pt then
+        brush := pen(ink, width, cap: node.cap, join: node.join)
+        for i in 0:len(extrude)-1 do
+            stroke_path := outline
+            if extrude[i] != 0pt then stroke_path = offset(outline, extrude[i], join: "round") end
+            if len(stroke_path) > 0 then
+                object.append(result, draw(stroke_path, brush))
+                stroked = true
             end
         end
+        if kind == "cylinder" then
+            size:vec2 := item.size
+            cyl:shapes.Cylinder := node.shape
+            rim := shapes.cylinder_rim(size, cyl)
+            top := shapes.ellipse_shape((0pt, size.y/2-rim), (size.x, 2*rim))
+            object.append(result, draw(top, brush))
+            for i in 0:len(cyl.rings)-1 do
+                ring_offset:length := cyl.rings[i]
+                ring := shapes.ellipse_shape((0pt, ring_offset), (size.x, 2*rim))
+                object.append(result, draw(ring, brush))
+            end
+            stroked = true
+        end
+    end
+    if stroked and ink.a > 0 then
+        if solid == none then solid = ink
+        else
+            prev:color := solid
+            if not same_color(prev, ink) then solid = none end
+        end
+    end
+    return NodeShell(content: result, solid:)
+end
+
+export fn node_object(item:layout.ResolvedNode) -> PaintedObject
+    node:any := item.source
+    result := picture()
+    solid:color? := none
+    if not node.hidden then
+        shell := node_shell(item)
+        result = shell.content
         content:object? := node.content
         if content != none then append(result, copy(content)) end
         shapes.text_center(result, item.body, item.body_offset)
         object.transform(result, item.placement)
+        if content == none and item.body.width == 0pt and item.body.height == 0pt then solid = shell.solid end
     else
         visible := copy(item)
         shown := copy(node)
@@ -100,7 +127,12 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
         painted := node_object(visible)
         result = invisible(painted.content)
     end
-    return PaintedObject(content: result, clearance: compound([]), layer: node.layer, off_canvas: node.floating and node.hidden)
+    painted := PaintedObject(content: result, clearance: compound([]), layer: node.layer, off_canvas: node.floating and node.hidden)
+    if solid != none then
+        painted.solid = solid
+        painted.joins = [item.name]
+    end
+    return painted
 end
 
 fn label_position(curve:path, body:text, edge:model.Edge) -> LabelPlacement
@@ -165,26 +197,51 @@ fn reshape_strand(plain:path, from:length?, to:length?; kind:string, amplitude:l
     return result
 end
 
-// A layout box or a deliberate gap has no ink to join. Only an opaque
-// fill painted after the edge can conceal the end of a shaft inside it.
-fn contact(item:edges.ResolvedEdge, target:layout.ResolvedNode?) -> tips.Contact?
+// A snap to a layout box, glyph or deliberate margin has no painted
+// boundary. Keep actual node objects on their own layers.
+fn boundary(target:layout.ResolvedNode?) -> object?
     if target == none then return none end
     node:any := target.source
     if node.hidden or node.outset > 0pt then return none end
     kind := shapes.shape_kind(node.shape)
     if kind == "none" or shapes.is_glyph(kind) then return none end
-    ink:color? := node.fill
-    alpha := 0.0
-    if ink != none then alpha = ink.a end
-    if alpha == 0 and (node.thickness == 0pt or node.stroke.a == 0 or len(node.extrude) == 0) then return none end
     if node.outline != none then
         for span in contour_ranges(target.outline) do
             if not span[2] then return none end
         end
     end
-    layer := item.source.layer
-    above := node.layer > layer or (node.layer == layer and target.source_index > item.source_index)
-    return tips.Contact(outline: target.outline, covered: above and alpha == 1)
+    shell := node_shell(target).content
+    object.transform(shell, target.placement)
+    ink := region(shell)
+    if len(ink) == 0 then return none end
+    return fill(ink, rgb(0, 0, 0))
+end
+
+// Keep only the connected stroke. The node itself is drawn once, by the
+// scene. Marks already share a single fill with their shaft, so supply its
+// retained route to the same trim/extend operation as paint.connect.
+fn connected(content:picture, curve:path, start:object?, finish:object?) -> picture
+    if start == none and finish == none then return content end
+    result := picture()
+    for piece in content.children do
+        part:object := piece
+        if part.pen != false and part.fill == false then
+            joined := picture()
+            if start != none and finish != none then joined = connect(part, start, finish)
+            elseif start != none then joined = connect(part, start)
+            elseif finish != none then joined = connect(part, finish) end
+            append(result, copy(joined.children[0]))
+        else
+            starts := []
+            finishes := []
+            if start != none then starts += [region(start)] end
+            if finish != none then finishes += [region(finish)] end
+            adjusted := trim_extend(region(part), curve, starts, finishes)
+            if adjusted == none then append(result, copy(part))
+            else append(result, fill(adjusted, part.fill)) end
+        end
+    end
+    return result
 end
 
 // An edge drawn by the arrows package: its route, or each strand of it,
@@ -232,14 +289,24 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     if kind != "none" or has_bridge then
         decoration = reshape_strand.with(kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side, recorded: reshaped)
     end
-    start_contact:tips.Contact? := none
-    end_contact:tips.Contact? := none
-    if edge.cap == "butt" and len(dash) == 0 then
-        start_contact = contact(item, item.start_target)
-        end_contact = contact(item, item.end_target)
-    end
     brush := pen(ink, width, cap: edge.cap, join: edge.join, miter_limit: 4, dash:, dash_phase: phase)
-    content:object := tips.line(curve, brush, tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:, start_contact:, end_contact:)
+    content := tips.line(curve, brush, tip: ends.tip, toe: ends.toe, marks: ends.along, strands:, decoration:)
+    joins := []
+    if edge.cap == "butt" and len(dash) == 0 then
+        start:object? := none
+        finish:object? := none
+        first := item.start_target
+        last := item.end_target
+        if ends.toe == none and first != none then
+            start = boundary(first)
+            if start != none then joins += [first.name] end
+        end
+        if ends.tip == none and last != none then
+            finish = boundary(last)
+            if finish != none then joins += [last.name] end
+        end
+        content = connected(content, curve, start, finish)
+    end
     below := []
     decorations := picture()
     body := edge.label
@@ -275,11 +342,12 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     append(result, content)
     append(result, decorations)
     if len(below) > 0 then clearance = compound(below) end
-    return PaintedObject(content: result, clearance: clearance, layer: edge.layer, off_canvas: edge.floating and edge.hidden, strands: rendered_strands)
-end
-
-fn object_layer(item:any) -> float
-    return item.layer
+    painted := PaintedObject(content: result, clearance: clearance, layer: edge.layer, off_canvas: edge.floating and edge.hidden, strands: rendered_strands)
+    if len(joins) > 0 and body == none and ends.uniform then
+        painted.solid = ink
+        painted.joins = joins
+    end
+    return painted
 end
 
 fn item_layer(item:any) -> float
@@ -319,42 +387,4 @@ export fn render_items(items:list, extras:list = [], margin:length = 0pt) -> pic
     end
     for extra in extras do pictures += [extra] end
     return compose_objects(pictures, margin)
-end
-
-export fn compose_objects(objects:list, margin:length = 0pt) -> picture
-    assert(margin >= 0pt, "diagram margin must be nonnegative")
-    ordered := model.sort_by(objects, object_layer)
-    // The canvas covers every drawn object plus the margin. Hidden floating
-    // items and the debug overlay never size it, and an empty diagram is
-    // still a valid minimal canvas.
-    has_bounds := false
-    low := (0pt, 0pt)
-    high := (0pt, 0pt)
-    for i in 0:len(ordered)-1 do
-        if not ordered[i].off_canvas then
-            box := bounds(ordered[i].content)
-            if len(box) > 0 then
-                if not has_bounds then low = box[0]; high = box[1]; has_bounds = true
-                else
-                    low = (min(low.x, box[0].x), min(low.y, box[0].y))
-                    high = (max(high.x, box[1].x), max(high.y, box[1].y))
-                end
-            end
-        end
-    end
-    // Objects keep their layout coordinates; one placement moves them all
-    // onto the canvas instead of one per object.
-    content := picture()
-    for i in 0:len(ordered)-1 do
-        source:object := ordered[i].content
-        holes := []
-        for j in i+1:len(ordered)-1 do
-            if len(ordered[j].clearance) > 0 then holes += ordered[j].clearance end
-        end
-        if len(holes) > 0 then source = cut(source, compound(holes)) end
-        append(content, copy(source))
-    end
-    result := picture(max(1pt, high.x-low.x+2*margin), max(1pt, high.y-low.y+2*margin))
-    append(result, content, translate((margin, margin)-low))
-    return result
 end
