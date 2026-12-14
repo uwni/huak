@@ -21,22 +21,18 @@ pub fn copyCommands(self: *DisplayList, other: *const DisplayList, transform: ?g
     if (other.scope_depth != 0) return error.UnbalancedGroups;
     const nesting: usize = @intFromBool(transform != null);
     if (self.scope_depth + other.maximum_depth + nesting > max_scope_depth) return error.GroupNestingTooDeep;
-    var segment_count: usize = 0;
-    var scalar_count: usize = 0;
+    var geometry = self.storage.reservation();
     for (other.commands.items) |command| {
-        const reference = switch (command) {
-            .path => |item| item.path,
-            .push => |group| group.clip orelse continue,
+        const segments = switch (command) {
+            .path => |item| try geometry.include(other.geometry(), item.path),
+            .push => |group| try geometry.includeRange(other.geometry(), group.clip orelse continue),
             else => continue,
         };
-        const segments = try other.range(reference);
         if (destination.overlaps(segments)) return error.SelfAppend;
-        segment_count = std.math.add(usize, segment_count, segments.len) catch return error.InvalidPath;
-        scalar_count = std.math.add(usize, scalar_count, segments.scalarCount()) catch return error.InvalidPath;
     }
     try self.commands.ensureUnusedCapacity(self.storage.allocator, other.commands.items.len + 2 * nesting);
-    try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, segment_count, scalar_count);
-    const offset = self.storage.segments.len;
+    try geometry.reserve();
+    const offset = self.storage.mark();
     const previous_commands = self.commands.items.len;
     errdefer {
         self.storage.truncateGeometry(offset);
@@ -48,13 +44,12 @@ pub fn copyCommands(self: *DisplayList, other: *const DisplayList, transform: ?g
     self.maximum_depth = @max(self.maximum_depth, self.scope_depth + other.maximum_depth + nesting);
 }
 
-/// Copy a validated command's geometry and paints into reserved storage.
-/// The caller validates ranges and reserves their combined segment count
-/// before copying; source and destination may share the segment allocation.
+/// Each command has its own paint and transform. Only newly encountered
+/// geometry grows the destination bank.
 fn copyCommand(self: *DisplayList, other: *const DisplayList, command: Command) Error!Command {
     return switch (command) {
         .path => |item| .{ .path = try self.storage.copyPath(other.geometry(), item, .independent) },
-        .push => |scope| .{ .push = self.storage.copyScope(other.geometry(), scope) },
+        .push => |scope| .{ .push = try self.storage.copyScope(other.geometry(), scope) },
         else => command,
     };
 }

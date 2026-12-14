@@ -64,7 +64,7 @@ pub const Label = struct {
     /// fill/stroke styles. Position is an ordinary mathematical transform.
     pub fn addToPicture(self: *const Label, target: *DisplayList, position: g.Transform) !void {
         const previous_commands = target.commands.items.len;
-        const previous_segments = target.storage.segments.len;
+        const previous_segments = target.storage.mark();
         const previous_depth = target.scope_depth;
         const previous_maximum = target.maximum_depth;
         errdefer {

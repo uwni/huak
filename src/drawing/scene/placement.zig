@@ -25,14 +25,14 @@ pub fn exclude(self: *Scene, parent: Index, targets: []const Object, hole: Path)
     try Storage.validateScope(.{}, &hole);
     const depth = self.ancestorDepth(parent);
     for (targets) |target| {
-        if (target.link().exclusion_id == Scene.none and depth + 1 + (try target.scene.subtreeSize(target.index, 0)).depth > DisplayList.max_scope_depth)
+        if (target.link().exclusion_id == Scene.none and depth + 1 + (try target.scene.subtreeSize(target.index, 0, null)).depth > DisplayList.max_scope_depth)
             return error.GroupNestingTooDeep;
     }
     const allocator = self.storage.allocator;
     var replacements: std.AutoHashMapUnmanaged(Index, Index) = .empty;
     defer replacements.deinit(allocator);
-    const previous_len = self.storage.segments.len;
-    errdefer self.storage.segments.truncate(previous_len);
+    const checkpoint = self.storage.mark();
+    errdefer self.storage.truncateGeometry(checkpoint);
     const previous_masks = self.exclusions.items.len;
     errdefer self.exclusions.shrinkRetainingCapacity(previous_masks);
     for (targets) |target| {
@@ -67,7 +67,7 @@ pub fn place(self: *Scene, parent: Index, object_: Object, transform: ?g.Transfo
     if (object_.scene.contains(object_.index, self.object(parent))) return error.ObjectCycle;
     const reparent = if (object_.parent()) |current| !current.eql(self.object(parent)) else true;
     if (reparent) {
-        const size = try object_.scene.subtreeSize(object_.index, 0);
+        const size = try object_.scene.subtreeSize(object_.index, 0, null);
         if (self.ancestorDepth(parent) + size.depth > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
     }
     if (mapped) |value| nodeTransform(&object_.scene.nodes.items[object_.index]).* = value;
@@ -111,7 +111,7 @@ pub fn enclose(self: *Scene, index: Index) !Index {
     const parent = item.parent() orelse return error.NoParent;
     const hole = item.link().exclusion_id;
     // The object goes one level deeper; its hole moves to the picture.
-    const depth = parent.scene.ancestorDepth(parent.index) + @as(usize, @intFromBool(hole != Scene.none)) + 1 + (try self.subtreeSize(index, 0)).depth;
+    const depth = parent.scene.ancestorDepth(parent.index) + @as(usize, @intFromBool(hole != Scene.none)) + 1 + (try self.subtreeSize(index, 0, null)).depth;
     if (depth > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
     const box = self.object(try self.addPicture(null, .{}, null));
     const previous = predecessor(parent, item);

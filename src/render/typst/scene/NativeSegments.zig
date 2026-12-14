@@ -58,7 +58,17 @@ pub fn init(allocator: std.mem.Allocator, picture: *const DisplayList) !NativeSe
         // In particular, an unmatched group must retain its earlier error.
         _ = picture.range(range) catch continue;
         const interval: Interval = .{ .source = range.source, .first = range.first, .end = range.first + range.count };
-        if (intervals.items.len != 0 and intervals.items[intervals.items.len - 1].tryMerge(&interval)) continue;
+        const tail = intervals.items[intervals.items.len -| 4..];
+        var merged = false;
+        var i = tail.len;
+        while (i != 0) {
+            i -= 1;
+            if (tail[i].tryMerge(&interval)) {
+                merged = true;
+                break;
+            }
+        }
+        if (merged) continue;
         try intervals.append(allocator, interval);
     }
     std.mem.sort(Interval, intervals.items, {}, Interval.less);

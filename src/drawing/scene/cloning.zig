@@ -12,21 +12,22 @@ const nodeTransform = Scene.nodeTransform;
 const composeTransform = Scene.composeTransform;
 
 /// Clone a local subtree into a group, or leave the new object detached.
-/// Geometry is copied once, including
-/// when both objects live in this scene. Source identities never escape.
+/// Local clones share geometry. Foreign geometry is imported as needed,
+/// so a run of instances never reserves a whole shape for each node.
 pub fn clone(self: *Scene, parent: ?Index, source: *const Scene, index: Index, transform_: g.Transform) !Index {
     _ = try self.reserve(parent);
     if (!transform_.isFinite()) return error.NonFinite;
     _ = try source.getNode(index);
-    const size = try source.subtreeSize(index, 0);
+    var geometry = self.storage.reservation();
+    const size = try source.subtreeSize(index, 0, &geometry);
     if (self.ancestorDepth(parent) + size.depth > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
     if (size.nodes >= none - self.links.items.len or size.exclusions >= none - self.exclusions.items.len) return error.TooManyObjects;
     try self.links.ensureUnusedCapacity(self.storage.allocator, size.nodes);
     try self.containers.ensureUnusedCapacity(self.storage.allocator, size.groups);
     try self.nodes.ensureUnusedCapacity(self.storage.allocator, size.nodes);
     try self.exclusions.ensureUnusedCapacity(self.storage.allocator, size.exclusions);
-    const old_geometry = self.storage.segments.len;
-    try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, size.segments, size.scalars);
+    try geometry.reserve();
+    const old_geometry = self.storage.mark();
     const old_count = self.links.items.len;
     const old_groups = self.containers.items.len;
     const old_exclusions = self.exclusions.items.len;
@@ -57,7 +58,7 @@ fn cloneInto(self: *Scene, parent: ?Index, source: *const Scene, index: Index, l
     self.nodes.appendAssumeCapacity(switch (item) {
         .path => |value| .{ .path = try self.storage.copyPath(geometry, value, if (self == source) .same_storage else .independent) },
         .label => item,
-        .picture => |value| .{ .picture = self.storage.copyScope(geometry, value) },
+        .picture => |value| if (self == source) item else .{ .picture = try self.storage.copyScope(geometry, value) },
     });
     _ = self.commit(parent, node);
     self.links.items[node].visible = source.links.items[index].visible;
@@ -70,7 +71,8 @@ fn cloneInto(self: *Scene, parent: ?Index, source: *const Scene, index: Index, l
         if (child.scene == self and child.index >= limit) break;
         const cloned = try cloneInto(self, node, child.scene, child.index, limit, null);
         if (child.exclusionRef()) |ref| {
-            self.links.items[cloned].exclusion_id = try self.addExclusion(self.storage.copyRange(source.storage.asGeometry(), ref));
+            const copied = if (self == source) ref else try self.storage.copyRange(source.storage.asGeometry(), ref);
+            self.links.items[cloned].exclusion_id = try self.addExclusion(copied);
         }
     }
     return node;
@@ -93,7 +95,8 @@ fn cloneExercise(allocator: Allocator) !void {
     const leaf_copy = try clone(&scene, 0, &scene, item, .translation(1, 2));
     try std.testing.expect((try scene.getNode(leaf_copy)).* == .path);
     try std.testing.expectEqual(@as(f64, 1), (try scene.getNode(leaf_copy)).path.transform.e);
-    try std.testing.expectEqual(source_segments + path.segments.len, scene.storage.segments.len);
+    try std.testing.expectEqual(source_segments, scene.storage.segments.len);
+    try std.testing.expectEqual((try scene.getNode(item)).path.path, (try scene.getNode(leaf_copy)).path.path);
     const group_copy = try clone(&scene, 0, &scene, group, .{});
     var children_ = try scene.children(group_copy);
     const copied_path = children_.next().?.index;
@@ -140,7 +143,7 @@ test "subtree cloning copies only selected geometry and owns paint and visibilit
     try std.testing.checkAllAllocationFailures(stable.allocator(), cloneExercise, .{});
 }
 
-test "clones share only solver records already owned by the destination scene" {
+test "clones share geometry and solver records only within the destination scene" {
     const t = std.testing;
     const a = t.allocator;
     var path = try @import("../path/construct.zig").construct(a, &.{ .zero, .{ .x = 10, .y = 8 }, .{ .x = 20, .y = 0 } }, &.{ .smooth, .smooth }, .{});
@@ -161,8 +164,7 @@ test "clones share only solver records already owned by the destination scene" {
     for (0..32) |_| {
         const id = try clone(&scene, 0, &scene, 1, .translation(5, 0));
         const cloned = (try scene.getNode(id)).path;
-        try t.expectEqual(original.path.knot_table, cloned.path.knot_table);
-        try t.expect(cloned.path.first != original.path.first);
+        try t.expectEqual(original.path, cloned.path);
     }
     try t.expectEqual(@as(usize, 1), scene.storage.knot_blocks.items.len);
     try t.expectEqual(path.knotRecords().len * @sizeOf(Path.KnotTable.Knot), scene.storage.knot_bytes);

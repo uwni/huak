@@ -37,11 +37,25 @@ pub const Shape = union(enum) {
     }
 };
 
+/// Style provenance for native record caching: stable pointers live for the
+/// duration of `Builder`, while transient structs are built on a caller's stack.
+pub const StyleRef = union(enum) {
+    stable: *const DisplayList.Style,
+    transient: *const DisplayList.Style,
+
+    fn ptr(self: StyleRef) *const DisplayList.Style {
+        return switch (self) {
+            .stable, .transient => |s| s,
+        };
+    }
+};
+
 /// Paints a path with its fill and stroke: a mesh fill by the PDF or SVG
 /// mesh route, with the stroke after it, and everything else as one native
 /// item, each component with its own gradient. A stroke painted with a mesh
 /// never comes here: it is drawn as its footprint (see `Pen.resolvesStroke`).
-pub fn paint(self: *Builder, shape: Shape, style_: *const DisplayList.Style, transform: g.Transform, id: u64) !void {
+pub fn paint(self: *Builder, shape: Shape, style_ref: StyleRef, transform: g.Transform, id: u64) !void {
+    const style_ = style_ref.ptr();
     const path_ = try shape.native(self);
     if (style_.gradientFor(.fill)) |value| if (value.isMesh()) {
         const evenodd = style_.fill_rule == .evenodd;
@@ -59,13 +73,34 @@ pub fn paint(self: *Builder, shape: Shape, style_: *const DisplayList.Style, tra
                 .linear, .radial => unreachable,
             }
         }
-        if (style_.pen) |pen| try paint(self, .{ .encoded = path_ }, &.{ .pen = pen }, transform, 0);
+        if (style_.pen) |pen| try paint(self, .{ .encoded = path_ }, .{ .transient = &.{ .pen = pen } }, transform, 0);
         return;
     };
-    var raw = try native_records.item(self, transform, null, id, style_);
+    var raw: c.TypstSceneItem = undefined;
+    switch (style_ref) {
+        .stable => |stable| {
+            const cached = try native_records.cachedStyle(self, stable);
+            if (id == 0) {
+                raw = std.mem.zeroes(c.TypstSceneItem);
+                raw.transform = native_records.nativeTransform(transform);
+                raw.options = cached.options;
+            } else {
+                raw = try native_records.item(self, transform, null, id, null);
+                if (cached.options) |gradients| {
+                    const mutable: *c.TypstSceneItemOptions = @constCast(raw.options.?);
+                    mutable.fill_gradient = gradients.fill_gradient;
+                    mutable.stroke_gradient = gradients.stroke_gradient;
+                }
+            }
+            raw.style = cached.style;
+        },
+        .transient => |transient| {
+            raw = try native_records.item(self, transform, null, id, transient);
+            raw.style = try native_records.style(self, transient);
+        },
+    }
     raw.kind = c.TYPST_ITEM_PATH;
     raw.path = path_;
-    raw.style = try native_records.style(self, style_);
     try self.append(raw);
 }
 

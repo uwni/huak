@@ -81,6 +81,24 @@ pub fn clone(self: *const Table, a: std.mem.Allocator) !Table {
     return .{ .entries = .fromOwnedSlice(try a.dupe(Knot, self.entries.items)) };
 }
 
+/// Compare exact solver data, not struct padding. Keep the signs of zero
+/// in directions and the handle witnesses from which they were derived.
+pub fn eql(self: *const Table, records: []const Knot) bool {
+    const stored = self.entries.items;
+    if (records.len != stored.len) return false;
+    if (records.ptr == stored.ptr) return true;
+    for (records, stored) |*a, *b| {
+        inline for (@typeInfo(Knot).@"struct".field_names) |name| {
+            const left = @field(a, name);
+            const right = @field(b, name);
+            if (@TypeOf(left) == g.Point) {
+                if (!std.mem.eql(u8, std.mem.asBytes(&left), std.mem.asBytes(&right))) return false;
+            } else if (left != right) return false;
+        }
+    }
+    return true;
+}
+
 fn lowerBound(self: *const Table, index: usize) usize {
     return std.sort.lowerBound(Knot, self.entries.items, index, Knot.compareIndex);
 }

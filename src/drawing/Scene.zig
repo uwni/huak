@@ -1,6 +1,6 @@
 //! Retained drawing objects. Identity and storage are independent of parentage:
 //! a detached object remains live, and placement never copies its geometry.
-//! Explicit cloning owns new geometry and identities.
+//! Clones have new identities and share immutable geometry within a bank.
 const std = @import("std");
 const DisplayList = @import("DisplayList.zig");
 const g = @import("geometry.zig");
@@ -251,29 +251,30 @@ const SubtreeSize = struct {
     nodes: usize = 1,
     groups: usize = 0,
     exclusions: usize = 0,
-    segments: usize = 0,
-    scalars: usize = 0,
     depth: usize = 0,
-
-    fn include(self: *SubtreeSize, commands: usize, scalars: usize) !void {
-        self.segments = try std.math.add(usize, self.segments, commands);
-        self.scalars = try std.math.add(usize, self.scalars, scalars);
-    }
-
-    fn geometry(self: *SubtreeSize, view: Path.View) !void {
-        try self.include(view.len, view.scalarCount());
-    }
 };
 
-pub fn subtreeSize(self: *const Scene, index: Index, depth: usize) anyerror!SubtreeSize {
+fn accountGeometry(self: *const Scene, geometry: ?*Storage.Reservation, ref: DisplayList.PathRef, with_knots: bool) !void {
+    if (geometry) |plan| {
+        if (&self.storage != plan.target) {
+            _ = if (with_knots)
+                try plan.include(self.storage.asGeometry(), ref)
+            else
+                try plan.includeRange(self.storage.asGeometry(), ref);
+            return;
+        }
+    }
+    _ = try self.storage.range(ref);
+}
+
+pub fn subtreeSize(self: *const Scene, index: Index, depth: usize, geometry: ?*Storage.Reservation) anyerror!SubtreeSize {
     const item = self.nodes.items[index];
     var size: SubtreeSize = .{};
-    const reference: ?DisplayList.PathRef = switch (item) {
-        .path => |draw| draw.path,
-        .picture => |group_| group_.clip,
-        else => null,
-    };
-    if (reference) |ref| try size.geometry(try self.storage.range(ref));
+    switch (item) {
+        .path => |draw| try self.accountGeometry(geometry, draw.path, true),
+        .picture => |group_| if (group_.clip) |ref| try self.accountGeometry(geometry, ref, false),
+        .label => {},
+    }
     if (item == .picture) {
         if (depth >= DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
         size.depth = 1;
@@ -281,12 +282,11 @@ pub fn subtreeSize(self: *const Scene, index: Index, depth: usize) anyerror!Subt
         var children_ = try self.children(index);
         while (children_.next()) |child| {
             const masked: usize = @intFromBool(child.link().exclusion_id != none);
-            const nested = try child.scene.subtreeSize(child.index, depth + 1 + masked);
+            const nested = try child.scene.subtreeSize(child.index, depth + 1 + masked, geometry);
             size.nodes += nested.nodes;
             size.groups += nested.groups;
             size.exclusions += nested.exclusions + masked;
-            try size.include(nested.segments, nested.scalars);
-            if (child.exclusionRef()) |ref| try size.geometry(try self.storage.range(ref));
+            if (child.exclusionRef()) |ref| try self.accountGeometry(geometry, ref, false);
             size.depth = @max(size.depth, 1 + masked + nested.depth);
         }
     }
@@ -452,4 +452,5 @@ test {
     _ = @import("scene/exclusions_test.zig");
     _ = @import("scene/cloning.zig");
     _ = @import("scene/ownership.zig");
+    _ = @import("scene/instances_test.zig");
 }

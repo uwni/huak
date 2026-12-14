@@ -19,8 +19,9 @@ const TestIds = testing.TestIds;
 /// False leaves capacities unchanged. Failure may reserve capacity but
 /// never inserts a node or changes geometry, styles, or graph links.
 pub fn reserveNode(self: *Scene, path: ?*const Path, budget: usize) !bool {
-    const solved_count = if (path) |p| p.knotRecords().len else 0;
-    const geometry = if (path) |p| p.segments.view() else Path.View.empty;
+    const new_path = if (path) |p| if (self.storage.instance(p.segments.view(), p.knots) == null) p else null else null;
+    const solved_count = if (new_path) |p| p.knotRecords().len else 0;
+    const geometry = if (new_path) |p| p.segments.view() else Path.View.empty;
     const growths = .{
         .{ &self.nodes, @as(usize, 1) },
         .{ &self.links, @as(usize, 1) },

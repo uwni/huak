@@ -17,12 +17,20 @@ pub fn prepareStrokes(self: *Builder) ![]const ?typst_scene.Builder.Stroke {
     var strokes = strokePass(self);
     defer strokes.workspace.deinit();
     const picture = self.picture;
+    var last_key: ?struct { path: DisplayList.PathRef, style: *const DisplayList.Style } = null;
+    var last_value: ?typst_scene.Builder.Stroke = null;
     for (picture.commands.items) |*command| {
         if (command.* != .path) continue;
         const draw = &command.path;
         const pen = if (draw.style.pen) |*value| value else continue;
         if (!pen.resolvesStroke()) continue;
+        if (last_key) |prev| if (std.meta.eql(prev.path, draw.path) and prev.style == draw.style) {
+            try strokes.items.append(self.arena.allocator(), last_value);
+            continue;
+        };
         _ = try strokes.visitStroke(try picture.geometry().view(picture.storage.allocator, draw.path), draw.style, null);
+        last_key = .{ .path = draw.path, .style = draw.style };
+        last_value = strokes.items.items[strokes.items.items.len - 1];
     }
     return strokes.items.items;
 }
@@ -78,9 +86,9 @@ pub fn resolvedPath(self: *Builder, draw: *const DisplayList.PathCommand, stroke
     if (grouped) try self.group(draw.transform, null, id, 1);
     const placement: g.Transform = if (grouped) .{} else draw.transform;
     const child_id = if (grouped) 0 else id;
-    if (draw.style.fill) |fill| try paint_routes.paint(self, .{ .stored = draw.path }, &.{ .fill = fill, .fill_rule = draw.style.fill_rule }, placement, 0);
+    if (draw.style.fill) |fill| try paint_routes.paint(self, .{ .stored = draw.path }, .{ .transient = &.{ .fill = fill, .fill_rule = draw.style.fill_rule } }, placement, 0);
     if (stroke) |*value| {
-        try paint_routes.paint(self, value.path, &value.style, if (value.transform) |transform| transform.then(placement) else placement, child_id);
+        try paint_routes.paint(self, value.path, .{ .transient = &value.style }, if (value.transform) |transform| transform.then(placement) else placement, child_id);
     } else if (child_id != 0) {
         try self.group(placement, null, child_id, 1);
         try self.endScope();

@@ -3,6 +3,8 @@ const std = @import("std");
 const g = @import("geometry.zig");
 const Path = @import("path/Path.zig");
 const style = @import("style.zig");
+const Instances = @import("storage/Instances.zig");
+pub const Reservation = Instances.Reservation;
 pub const Color = style.Color;
 pub const Cap = style.Cap;
 pub const Join = style.Join;
@@ -36,7 +38,7 @@ pub const Geometry = struct {
         if (ref.first > segments.len or ref.count > segments.len - ref.first) return error.InvalidPath;
         return segments.slice(ref.first, ref.first + ref.count);
     }
-    fn table(self: Geometry, ref: PathRef) Error!?*const Path.KnotTable {
+    pub fn table(self: Geometry, ref: PathRef) Error!?*const Path.KnotTable {
         if (ref.knot_table == 0) return null;
         const blocks = (try self.bank(ref.source)).blocks;
         if (ref.knot_table > blocks.len) return error.InvalidPath;
@@ -76,6 +78,9 @@ const KnotBlock = struct { after: usize, table: Path.KnotTable };
 allocator: std.mem.Allocator,
 styles: style.Pool,
 segments: Path.Segments = .empty,
+/// Recent immutable local runs. No index is allocated even when every path is
+/// unique, while consecutive and interleaved repeated shapes share geometry.
+recent: Instances = .{},
 knot_blocks: std.ArrayList(KnotBlock) = .empty,
 knot_bytes: usize = 0,
 
@@ -89,7 +94,7 @@ pub fn initWithMeshes(allocator: std.mem.Allocator, meshes: ?*MeshStore) Storage
 }
 pub fn deinit(self: *Storage) void {
     if (!self.segments.isBorrowed()) {
-        self.truncateGeometry(0);
+        self.truncateGeometry(.{});
         self.knot_blocks.deinit(self.allocator);
         self.segments.deinit(self.allocator);
     }
@@ -100,16 +105,24 @@ pub fn knotBytes(self: *const Storage) usize {
     if (self.segments.isBorrowed()) return 0;
     return self.knot_bytes + self.knot_blocks.capacity * @sizeOf(KnotBlock);
 }
-pub fn truncateGeometry(self: *Storage, count: usize) void {
+/// Rollback must restore the recent cache too. In particular a failed
+/// foreign copy must not change the next leaf's page budget.
+pub const Mark = struct { count: usize = 0, recent: Instances = .{} };
+
+pub fn mark(self: *const Storage) Mark {
+    return .{ .count = self.segments.len, .recent = self.recent };
+}
+pub fn truncateGeometry(self: *Storage, previous: Mark) void {
     std.debug.assert(!self.segments.isBorrowed());
     while (self.knot_blocks.getLastOrNull()) |block| {
-        if (block.after <= count) break;
+        if (block.after <= previous.count) break;
         _ = self.knot_blocks.pop();
         self.knot_bytes -= block.table.entries.items.len * @sizeOf(Path.KnotTable.Knot);
         var table = block.table;
         table.entries.deinit(self.allocator);
     }
-    self.segments.truncate(count);
+    self.segments.truncate(previous.count);
+    self.recent = previous.recent;
 }
 fn copyKnots(self: *Storage, src: ?*const Path.KnotTable) Error!u32 {
     const table = (src orelse return 0).*;
@@ -140,40 +153,80 @@ pub fn range(self: *const Storage, reference: PathRef) Error!Path.View {
 pub fn path(self: *Storage, value: *const Path, style_value: *const Style, transform: g.Transform) Error!PathCommand {
     const paint = try self.styles.intern(style_value);
     errdefer self.styles.release(paint);
-    var reference = try self.addSegments(value.segments.view());
-    errdefer self.truncateGeometry(reference.first);
-    reference.knot_table = try self.copyKnots(value.knots);
+    const reference = try self.store(value.segments.view(), value.knots);
     return .{ .path = reference, .style = paint, .transform = transform };
 }
 /// Inputs have passed validateScope; the caller has reserved its node/command.
 pub fn scope(self: *Storage, transform: g.Transform, clip: ?*const Path) Error!Scope {
-    return .{ .transform = transform, .clip = if (clip) |value| try self.addSegments(value.segments.view()) else null };
+    return .{ .transform = transform, .clip = if (clip) |value| try self.store(value.segments.view(), null) else null };
 }
-fn addSegments(self: *Storage, value: Path.View) Error!PathRef {
-    const result: PathRef = .{ .first = self.segments.len, .count = value.len };
-    try self.segments.appendView(self.allocator, value);
-    return result;
+
+pub fn instance(self: *const Storage, value: Path.View, knots: ?*const Path.KnotTable) ?PathRef {
+    const solved = Instances.normalizedKnots(knots);
+    if (value.len == 0 and solved == null) return .{ .first = 0, .count = 0 };
+    const slot = self.recent.find(self, value, Instances.fingerprint(value), solved) orelse return null;
+    const entry = self.recent.entries[slot];
+    return .{
+        .first = entry.first,
+        .count = entry.count,
+        .knot_table = if (solved != null) entry.knot_table else 0,
+    };
 }
-/// The caller has validated ranges and reserved both commands and payloads.
-pub fn copyRange(self: *Storage, geometry: Geometry, reference: PathRef) PathRef {
-    const result: PathRef = .{ .first = self.segments.len, .count = reference.count };
-    self.segments.appendViewAssumeCapacity(geometry.range(reference) catch unreachable);
-    return result;
+
+pub fn reservation(self: *Storage) Reservation {
+    return Reservation.init(self);
 }
-/// same_storage requires a command already owned by self. Its immutable
-/// knot block predates the new segment range and survives clone rollback.
+
+fn store(self: *Storage, value: Path.View, knots: ?*const Path.KnotTable) Error!PathRef {
+    return self.storeMode(value, knots, false);
+}
+
+inline fn storeMode(self: *Storage, value: Path.View, knots: ?*const Path.KnotTable, comptime assume_capacity: bool) Error!PathRef {
+    const solved = Instances.normalizedKnots(knots);
+    if (value.len == 0 and solved == null) return .{ .first = 0, .count = 0 };
+    const fp = Instances.fingerprint(value);
+    if (self.recent.find(self, value, fp, solved)) |slot| {
+        const entry = self.recent.entries[slot];
+        self.recent.promoteSlot(slot);
+        return .{
+            .first = entry.first,
+            .count = entry.count,
+            .knot_table = if (solved != null) entry.knot_table else 0,
+        };
+    }
+    const first = self.segments.len;
+    if (assume_capacity)
+        self.segments.appendViewAssumeCapacity(value)
+    else
+        try self.segments.appendView(self.allocator, value);
+    errdefer self.segments.truncate(first);
+    const table = try self.copyKnots(solved);
+    self.recent.push(Instances.tagKey(value.len, fp), .{ .first = @intCast(first), .count = @intCast(value.len), .knot_table = table });
+    return .{ .first = first, .count = value.len, .knot_table = table };
+}
+/// Clips and placement holes have no solver annotations. Callers reserve first.
+pub fn copyRange(self: *Storage, geometry: Geometry, reference: PathRef) Error!PathRef {
+    return self.storeMode(try geometry.range(reference), null, true);
+}
+/// Local clones can refer directly to any immutable range and its knots.
+/// Independent copies own their geometry after the source is released.
+/// Callers reserve capacity via `reservation()` before copying.
 pub fn copyPath(self: *Storage, geometry: Geometry, value: PathCommand, ownership: enum { independent, same_storage }) Error!PathCommand {
-    var result = value;
-    result.path = self.copyRange(geometry, result.path);
-    errdefer self.truncateGeometry(result.path.first);
-    result.style = try self.styles.intern(result.style);
-    errdefer self.styles.release(result.style);
-    result.path.knot_table = if (ownership == .same_storage) value.path.knot_table else try self.copyKnots(try geometry.table(value.path));
-    return result;
+    if (ownership == .same_storage) {
+        var result = value;
+        result.style = try self.styles.intern(value.style);
+        return result;
+    }
+    const segments = try geometry.range(value.path);
+    const knots = try geometry.table(value.path);
+    const paint = try self.styles.intern(value.style);
+    errdefer self.styles.release(paint);
+    const reference = try self.storeMode(segments, knots, true);
+    return .{ .path = reference, .style = paint, .transform = value.transform };
 }
-pub fn copyScope(self: *Storage, geometry: Geometry, value: Scope) Scope {
+pub fn copyScope(self: *Storage, geometry: Geometry, value: Scope) Error!Scope {
     var result = value;
-    if (result.clip) |clip| result.clip = self.copyRange(geometry, clip);
+    if (result.clip) |clip| result.clip = try self.copyRange(geometry, clip);
     return result;
 }
 
@@ -266,7 +319,7 @@ test "copying solved curves owns the knot data and rolls back failed allocations
             const to = try target.asGeometry().view(a, copy.path);
             try t.expectEqualDeep(from.knotRecords(), to.knotRecords());
             try t.expect(to.knotRecords().ptr != from.knotRecords().ptr);
-            target.truncateGeometry(0);
+            target.truncateGeometry(.{});
             try t.expectEqual(@as(usize, 0), target.knot_blocks.items.len);
             try t.expectEqual(@as(usize, 0), target.knot_bytes);
         }
