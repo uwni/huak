@@ -60,7 +60,8 @@ fn text(self: *Symbol, r: Record, f: Frame, tag: Bytes) !void {
     var y = try r.integer(if (r.is("TEXT")) 73 else 74);
     var angle = try r.num(50, 0);
     var aspect = try r.num(41, 1);
-    var pos = try r.point(10);
+    const origin = try r.point(10);
+    var pos = origin;
     if (r.is("MTEXT")) {
         const attachment = try r.integer(71);
         if (attachment == 0 or attachment > 9 or r.get(3) != null) return error.UnsupportedMText;
@@ -87,6 +88,7 @@ fn text(self: *Symbol, r: Record, f: Frame, tag: Bytes) !void {
     try self.art.label(.{
         .tag = tag,
         .body = body,
+        .origin = f.at(origin),
         .at = f.at(pos),
         .height = try r.required(40) * f.scale,
         .x = x,

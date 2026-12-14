@@ -149,9 +149,24 @@ fn joinLines(ops: []Op) bool {
     return changed;
 }
 
-fn cleanHead(ops: []Op, h: recognize.Head) !void {
+fn cleanHead(ops: []Op, head: *Op) !void {
+    const h = head.shape.head;
     for (ops) |*op| switch (op.shape) {
-        .arc => |*curve| try h.arcShaft(curve),
+        .arc => |curve| {
+            if (head.shape != .head) continue;
+            const shaft = try h.arcShaft(curve) orelse continue;
+            op.shape = .{ .part = .{
+                .at = shaft.center,
+                .angle = shaft.start,
+                .body = .{ .arc_arrow = .{
+                    .radius = shaft.radius,
+                    .sweep = shaft.sweep,
+                    .length = recognize.distance(h.tip, h.base()),
+                    .width = recognize.distance(h.a, h.b),
+                } },
+            } };
+            head.shape = .skipped;
+        },
         .line => |*ends| {
             if (h.edge(ends[0], ends[1])) {
                 op.shape = .skipped;
@@ -252,8 +267,8 @@ pub fn emit(self: *Art, out: *std.json.Stringify) !void {
     const ops = self.ops.items;
     lettering.recognizeTheta(ops);
     lettering.recognizePhase(ops);
-    for (ops) |op| if (op.shape == .head) {
-        try cleanHead(ops, op.shape.head);
+    for (ops) |*op| if (op.shape == .head) {
+        try cleanHead(ops, op);
     };
     parts.lightRays(ops);
     circles(ops);

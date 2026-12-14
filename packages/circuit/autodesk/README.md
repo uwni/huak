@@ -95,18 +95,22 @@ placement, including the insertion offset in `Q020901` itself. In this
 catalog 191 blocks contain 283 such pairs. Opposed arrows, such as those
 in `HAN1B8`, remain separate.
 
-For curved arrows, the importer keeps the source tip, base corners and
-circle. When the original arc ends at the tip, the shaft stops at its
-intersection with the base segment so a round cap cannot protrude.
-This applies to 34 beacon and selector blocks.
+When a source arc ends at an arrow tip, the importer uses the original
+base segment to identify the matching head. It stores the full arc and
+head dimensions together. `arrows.line` rotates the rigid triangle about
+its tip until the midpoint of its base lies on the arc. This preserves
+the tip, radius, head length and width. The two base corners rotate with
+the head. This applies to 38 arrows in 34 beacon and selector blocks.
 
 In 28 blocks the source draws θ using eleven overlaid ovals, a crossbar
 and two serifs. The [letter recognizer](importer/lettering.zig) matches
 the whole construction. Typst places a searchable italic Greek θ inside
 its original extent. Hiding attribute defaults leaves this letter visible.
-The same placement mechanism handles the slash and open φ alongside
-`sin` in `HAM1` and `VAM1`, and the φ alongside `cos` in `HIN1PFM` and
-`VIN1PFM`. The source operators and instrument letters remain Typst text.
+The reactive current ammeters `HAM1` and `VAM1` show A above the Typst
+formula `$I sin phi$`, as in IEC 60617 S00914. The diagonal stroke before
+sin represents the italic capital I for current. The power-factor meters
+`HIN1PFM` and `VIN1PFM` use `$cos phi$`. Each formula uses a single math
+frame scaled uniformly to fit the original CAD annotation.
 
 The catalog stores geometry once in `elements`. Ordered placements in
 `blocks` provide position, rotation and optional scaling for solid marks

@@ -1,6 +1,6 @@
 // Optional full-library acceptance, after circuit-import.
 import assertions.assert
-import geometry.point_at
+import geometry.{arc, intersections, point_at, subpaths}
 import math.norm
 import object.bounds
 import transform.{apply, matrix}
@@ -120,33 +120,53 @@ end
 meters := ["VAM1", "HAM1", "VIN1PFM", "HIN1PFM"]
 for i in 0:len(meters)-1 do
     id:string := meters[i]
-    assert(len(uses(id, "phi")) == 1 and len(uses(id, "arc")) == 0)
+    assert(len(uses(id, "arc")) == 0)
     assert(len(uses(id, "line")) == 2 and len(uses(id, "circle")) == 1)
-    assert((len(uses(id, "slash")) == 1) == (i < 2))
-    thermal.insert(ad.symbol(id, absolute((24mm*i, -24mm)), defaults: false))
+    formula := ["reactive_current", "reactive_current", "power_factor", "power_factor"][i]
+    assert(len(uses(id, formula)) == 1)
+    meter := ad.symbol(id, absolute((24mm*i, -24mm)), defaults: false)
+    // One math frame, plus the separate unit A on the ammeters.
+    assert(len((meter.content ?? picture()).children) == [5, 5, 4, 4][i])
+    thermal.insert(meter)
 end
 default ng.finish(thermal)
 
-// VBE1YRT, SOLID 132D and ARC 132E. Keep the three source corners
-// and the opposite arc endpoint, stopping the shaft on the finite base.
+// VBE1YRT, SOLID 132D and ARC 132E. The source fixes the apex, length
+// and width. The full guide fixes the direction of the rigid head.
 beacon := (ad.symbol("VBE1YRT", defaults: false).content ?? picture()).paths
-head:path := beacon[len(beacon)-2]
-shaft:path := beacon[len(beacon)-1]
+head:path := subpaths(beacon[len(beacon)-1])[1]
 near(point_at(head, 0), (-2.975741037493435mm, 2.975741037493378mm))
-near(point_at(head, 1), (-4.473582864893728mm, 1.686276086403239mm))
-near(point_at(head, 3), (-3.400335528759569mm, 1.04546398018104mm))
-near(point_at(shaft, len(shaft)), (-2.975741037493435mm, -2.975741037493378mm))
-fn on_base(head:path, hit:vec2)
-    a := point_at(head, 1)
-    b := point_at(head, 3)
-    assert(math.abs(norm(hit-a)+norm(hit-b)-norm(a-b)) < 0.000001mm)
+near((norm(point_at(head, 1)-point_at(head, 3)), norm(point_at(head, 0)-point_at(head, 2))), (1.25mm, 1.875mm))
+guide := arc((0pt, 0pt), 4.208333333333333mm, 225deg, -90deg)
+near(intersections(guide, path(point_at(head, 1), point_at(head, 3)))[0], point_at(head, 2))
+
+// Check both directions of travel, including opposing arrow pairs.
+fn check_arrows(id:string, device:ng.Node)
+    art := device.content ?? picture()
+    i := 0
+    for item in catalog["blocks"][id]["items"] do
+        if item[0] == "text" then
+            if item[2] != "" then i = i+1 end
+            continue
+        end
+        def := catalog["elements"][item[1]]
+        if def[0] == "arc_arrow" then
+            v := def[1]
+            center := (item[2][0]*1mm, item[2][1]*1mm)
+            curve := arc(center, v["radius"]*1mm, item[3]*1deg, v["sweep"]*1deg)
+            paths := subpaths(art.children[i].paths[0])
+            assert(len(paths) == 2)
+            h:path := paths[1]
+            near(point_at(h, 0), point_at(curve, len(curve)))
+            a := point_at(h, 1)
+            b := point_at(h, 3)
+            hits := intersections(curve, path(a, b))
+            assert(len(hits) == 1)
+            near(hits[0], (a+b)/2)
+        end
+        i = i+1
+    end
 end
-assert(math.abs(norm(point_at(shaft, 0))-4.208333333333333mm) < 0.000001mm)
-on_base(head, point_at(shaft, 0))
-// A clockwise arrow uses the other end of the DXF arc.
-selector := (ad.symbol("HSS112R", defaults: false).content ?? picture()).paths
-backward:path := selector[len(selector)-2]
-on_base(selector[len(selector)-3], point_at(backward, len(backward)))
 assert(len(uses("HA3D1", "polygon")) > 0)
 for entry in [["HDV1_S00406", "disk"], ["HDV1_S00386", "box"]] do
     pattern := uses(entry[0], "pattern")
@@ -193,6 +213,8 @@ wired := 0
 drawings := 0
 templates := 0
 letters := 0
+arc_blocks := 0
+arc_arrows := 0
 for id in ids do
     if len(uses(id, "theta")) != 0 then
         letters = letters+1
@@ -200,6 +222,12 @@ for id in ids do
         assert(len(uses(id, "box")) == 0 and len(uses(id, "solid")) == 0)
     end
     device := ad.symbol(id, origin, defaults: true)
+    arrows := len(uses(id, "arc_arrow"))
+    if arrows > 0 then
+        arc_arrows = arc_arrows+arrows
+        arc_blocks = arc_blocks+1
+        check_arrows(id, device)
+    end
     device.name = "part"
     device.transform = matrix(-1, 0.25, 0.5, 2, 4pt, 8pt)
     placed := ng.geometry([device])
@@ -220,3 +248,4 @@ end
 assert(total == 8953 and wired == 3201)
 assert(drawings == 3247 and templates == 281)
 assert(letters == 28)
+assert(arc_blocks == 34 and arc_arrows == 38)

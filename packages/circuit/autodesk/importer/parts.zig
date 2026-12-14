@@ -19,6 +19,7 @@ pub const Part = struct {
     body: union(enum) {
         winding: struct { chord: f64, turns: usize },
         light_rays: struct { length: f64 },
+        arc_arrow: struct { radius: f64, sweep: f64, length: f64, width: f64 },
         diode: struct { width: f64, height: f64 },
         zigzag: struct { width: f64, height: f64, bends: usize, first_up: bool },
         plates: struct { gap: f64, height: f64, second: f64 },

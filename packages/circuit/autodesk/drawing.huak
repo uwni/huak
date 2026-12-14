@@ -2,7 +2,7 @@
 // signed bulge, tan(sweep/4), including major arcs and semicircles.
 import assertions.assert
 import geometry.{arc, bezier, circle, closed, compound, ellipse, joined, rectangle, region_union}
-import math.{abs, atan2, cos, dot, norm, sin}
+import math.{abs, atan2, cos, dot, min, norm, sin}
 import object.{append, bounds, draw, fill, label, outlines}
 import transform.{compose, rotate, scale, transformed, translate}
 import engraving
@@ -53,6 +53,7 @@ fn contour(kind:string, v:any, u:length) -> path
     if kind == "circle" then return circle(zero, v*u) end
     if kind == "ellipse" then return ellipse(zero, v[0]*u, v[1]*u) end
     if kind == "arc" then return arc(zero, v[0]*u, 0deg, v[1]*1deg) end
+    if kind == "arc_arrow" then return arc(zero, v["radius"]*u, 0deg, v["sweep"]*1deg) end
     if kind == "line" then return path(zero, point(v, u)) end
     if kind == "rectangle" then return rectangle(zero, v[0]*u, v[1]*u) end
     if kind == "cubic" then
@@ -90,29 +91,23 @@ fn shading(item:list, u:length, ink:color, width:length) -> object
     return engraving.hatch(area, pitch, width, theta, ink, origin: point(item[2], u))
 end
 
-// Use the font's ink bounds for alignment only. Keep the Typst label
-// in the scene so the PDF contains a selectable Greek character.
-fn lettering_mark(kind:string, u:length, ink:color) -> picture
-    body := typ[]
-    if kind == "slash" then
-        body = typ[#text(fill: huak.ink, sym.slash)]
-    elseif kind == "phi" then
-        body = typ[#text(fill: huak.ink, style: "italic", sym.phi)]
-    else
-        body = typ[#text(fill: huak.ink, style: "italic", sym.theta)]
-    end
-    glyph := label(body, zero)
+// The CAD box positions a single selectable Typst frame. Preserve the
+// math font's aspect ratio, baseline and operator spacing in formulas.
+fn lettering_pose(glyph:object, extent:vec2, formula:bool) -> transform
     box := bounds(outlines(glyph))
     size := box[1]-box[0]
     center := (box[0]+box[1])/2
-    art := picture()
-    append(art, glyph, compose(translate(-center), scale(u/size.x, u/size.y)))
-    return art
+    x := extent.x/size.x
+    y := extent.y/size.y
+    if formula then return compose(translate(-center), scale(min(x, y))) end
+    return compose(translate(-center), scale(x, y))
 end
 
 fn element(item:list, u:length, ink:color, thickness:length) -> object
     kind:string := item[0]
-    if kind == "theta" or kind == "slash" or kind == "phi" then return lettering_mark(kind, u, ink) end
+    if kind == "theta" then return label(typ[#text(fill: huak.ink, style: "italic", sym.theta)], zero) end
+    if kind == "reactive_current" then return label(typ[#text(fill: huak.ink)[$I sin phi$]], zero) end
+    if kind == "power_factor" then return label(typ[#text(fill: huak.ink)[$cos phi$]], zero) end
     if kind == "arrow" then
         style := arrows.Line(paint: ink, thickness:)
         return arrows.glyph(arrows.triangle(style, length: u, width: u))
@@ -133,7 +128,12 @@ fn element(item:list, u:length, ink:color, thickness:length) -> object
     curve := contour(kind, params, u)
     dash := []
     for value in item[3] do dash += [value*u] end
-    return draw(curve, pen(ink, width, cap: "round", join: "round", dash:))
+    brush := pen(ink, width, cap: "round", join: "round", dash:)
+    if kind == "arc_arrow" then
+        head := arrows.triangle.with(length: params["length"]*u, width: params["width"]*u)
+        return arrows.line(curve, brush, tip: arrows.rigid(head))
+    end
+    return draw(curve, brush)
 end
 
 // A caller's Typst frame retains its own fonts, math layout and colors.
@@ -166,12 +166,23 @@ export fn render(items:list, elements:list, u:length, ink:color, thickness:lengt
             lettering(art, item, u, ink, thickness, values, defaults)
         else
             key := str(item[1])
+            definition := elements[item[1]]
+            // arrows.line expands the shaft to ink. Scale its complete
+            // contour so a change of width cannot change its tessellation.
+            factor := 1.0
+            if definition[0] == "arc_arrow" then factor = thickness/c.default_thickness end
             if not dict_contains(prototypes, key) then
-                prototypes[key] = element(elements[item[1]], u, ink, thickness)
+                prototypes[key] = element(definition, u/factor, ink, thickness/factor)
             end
             master:object := prototypes[key]
             pose := placement(item[2], item[3], u)
-            if len(item) == 5 then pose = compose(scale(item[4][0], item[4][1]), pose) end
+            if master.kind == "text" then
+                pose = compose(lettering_pose(master, point(item[4], u), definition[0] != "theta"), pose)
+            elseif len(item) == 5 then
+                pose = compose(scale(item[4][0], item[4][1]), pose)
+            elseif factor != 1 then
+                pose = compose(scale(factor), pose)
+            end
             append(art, copy(master), pose)
         end
     end

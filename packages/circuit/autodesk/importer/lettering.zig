@@ -9,6 +9,7 @@ const Point = @import("dxf.zig").Point;
 pub const Label = struct {
     tag: []const u8,
     body: []const u8,
+    origin: Point,
     at: Point,
     height: f64,
     x: u32,
@@ -18,7 +19,7 @@ pub const Label = struct {
 };
 
 pub const Glyph = struct {
-    name: enum { theta, slash, phi },
+    name: enum { theta, reactive_current, power_factor },
     center: Point,
     size: Point,
 };
@@ -161,37 +162,45 @@ const Phase = struct {
 // A centered, fixed operator identifies the two constructions. Never
 // interpret attribute values or isolated diagonal wires as lettering.
 pub fn recognizePhase(ops: []Op) void {
-    for (ops, 0..) |op, operator_index| {
+    for (ops) |*op| {
         if (op.shape != .text) continue;
         const label = op.shape.text;
         if (label.tag.len != 0 or label.angle != 0 or label.x != 1) continue;
         const sine = std.mem.eql(u8, label.body, "sin");
         if (!sine and !std.mem.eql(u8, label.body, "cos")) continue;
         const n: usize = if (sine) 4 else 3;
-        for (ops, 0..) |*stem, stem_index| {
+        for (ops) |*stem| {
             if (stem.shape != .line) continue;
-            const phase = Phase.match(ops, stem, n) orelse continue;
+            var phase = Phase.match(ops, stem, n) orelse continue;
             if (phase.low[0] <= label.at[0] or phase.low[1] >= label.at[1] or phase.high[1] <= label.at[1]) continue;
             if (sine) {
-                // The division stroke starts on the text baseline, ascends
-                // to the right and lies wholly to the left of the operator.
-                for (ops) |*slash| {
-                    if (slash.shape != .line or !stem.sameInk(slash.*)) continue;
-                    const a, const b = slash.shape.line;
+                // IEC 60617 S00914, A00146. In "I sin φ" the sloping
+                // stroke left of sin is the italic current symbol I.
+                for (ops) |*current| {
+                    if (current.shape != .line or !stem.sameInk(current.*)) continue;
+                    const a, const b = current.shape.line;
                     const low = if (a[1] < b[1]) a else b;
                     const high = if (a[1] < b[1]) b else a;
                     if (!geo.same(.{ low[1], 0 }, .{ label.at[1], 0 })) continue;
                     if (high[0] >= label.at[0] or high[1] > label.at[1] + label.height or
                         low[0] >= high[0] or low[1] >= high[1]) continue;
-                    slash.shape = .{ .glyph = .{ .name = .slash, .center = geo.midpoint(low, high), .size = geo.delta(high, low) } };
+                    phase.include(low);
+                    phase.include(high);
+                    current.shape = .skipped;
                     break;
                 } else continue;
             }
+            // Include the original TEXT insertion point (10) as well as
+            // the other strokes. Typst sets the entire expression at once.
+            phase.include(label.origin);
+            phase.include(.{ label.origin[0], label.origin[1] + label.height });
             for (phase.arcs[0..n]) |arc| arc.shape = .skipped;
-            stem.shape = .{ .glyph = .{ .name = .phi, .center = geo.midpoint(phase.low, phase.high), .size = geo.delta(phase.high, phase.low) } };
-            // Preserve reading order in PDFs when the DXF lists the
-            // descending stroke before its operator.
-            if (stem_index < operator_index) std.mem.swap(Op, stem, &ops[operator_index]);
+            stem.shape = .skipped;
+            op.shape = .{ .glyph = .{
+                .name = if (sine) .reactive_current else .power_factor,
+                .center = geo.midpoint(phase.low, phase.high),
+                .size = geo.delta(phase.high, phase.low),
+            } };
             break;
         }
     }

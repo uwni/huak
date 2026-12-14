@@ -35,8 +35,17 @@ pub fn main(init: std.process.Init) !void {
         try run.huak(&.{ "tests/autodesk.huak", "--output=target/acceptance/thermal.pdf" }, null);
         const thermal = try run.process(&.{ "pdftotext", "-raw", "target/acceptance/thermal.pdf", "-" }, null);
         if (std.mem.count(u8, thermal, "θ") != 5) return error.MissingTemperatureText;
-        if (std.mem.count(u8, thermal, "φ") != 4 or std.mem.count(u8, thermal, "/") != 2 or
-            std.mem.count(u8, thermal, "cos") != 2 or std.mem.count(u8, thermal, "sin") != 2) return error.MissingPhaseText;
+        // PDF extraction can insert spaces around math operators. Check
+        // the mathematical italic code points and the operator order.
+        const compact = try a.dupe(u8, thermal);
+        var n: usize = 0;
+        for (thermal) |ch| {
+            if (std.ascii.isWhitespace(ch)) continue;
+            compact[n] = ch;
+            n += 1;
+        }
+        if (std.mem.count(u8, compact[0..n], "𝐼sin𝜑") != 2 or std.mem.count(u8, compact[0..n], "cos𝜑") != 2 or
+            std.mem.findScalar(u8, thermal, '/') != null) return error.MissingPhaseText;
         const docs = try run.read("autodesk/README.md");
         var snippets = std.mem.splitSequence(u8, docs, "```huak\n");
         _ = snippets.next();

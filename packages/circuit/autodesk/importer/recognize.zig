@@ -70,30 +70,28 @@ pub const Head = struct {
             (same(self.a, p) and (same(q, self.tip) or same(q, self.b))) or
             (same(self.b, p) and (same(q, self.tip) or same(q, self.a)));
     }
-    // DXF arcs run counterclockwise. Either end may meet a tip. Keep the
-    // original circle and the opposite endpoint, cutting at the finite base
-    // only when the arc leaves the tip in the direction of the head's back.
-    pub fn arcShaft(self: Head, arc: *Arc) !void {
+    // An arrow shaft must pass through the original finite base and end
+    // at the apex. Keep the full arc, ordered from tail to tip. The arrows
+    // package will place the head and determine the overlap with the shaft.
+    pub fn arcShaft(self: Head, arc: Arc) !?Arc {
         const first = same(arc.point(0), self.tip);
-        if (!first and !same(arc.point(arc.sweep), self.tip)) return;
+        if (!first and !same(arc.point(arc.sweep), self.tip)) return null;
         const radial = delta(self.tip, arc.center);
         const back = delta(self.base(), self.tip);
         const along = radial[0] * back[1] - radial[1] * back[0];
-        if (if (first) along <= 0 else along >= 0) return;
+        if (if (first) along <= 0 else along >= 0) return null;
 
         var points: [2]Point = undefined;
         const count = circuit_line_circle(&self.a, &self.b, &arc.center, arc.radius, &points);
         if (count < 0) return error.ArcIntersectionFailed;
-        var trim = arc.sweep;
         for (points[0..@intCast(count)]) |p| {
             if (!between(self.a, p, self.b)) continue;
             const angle = degrees(delta(p, arc.center));
-            const turn = if (first) angle - arc.start else arc.start + arc.sweep - angle;
-            trim = @min(trim, @mod(turn, 360));
+            if (@mod(angle - arc.start, 360) >= arc.sweep) continue;
+            if (!first) return arc;
+            return .{ .center = arc.center, .radius = arc.radius, .start = arc.start + arc.sweep, .sweep = -arc.sweep };
         }
-        if (trim >= arc.sweep) return;
-        if (first) arc.start += trim;
-        arc.sweep -= trim;
+        return null;
     }
     // A shaft enters through the back of the head and ends between the
     // base and tip planes. In the source its centreline can miss the apex.
