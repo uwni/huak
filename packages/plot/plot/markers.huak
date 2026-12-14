@@ -3,7 +3,7 @@ import object.{bounds, draw, fill, filldraw, append}
 import transform.{transformed, translate, scale, rotate}
 import math.{sin, cos, max}
 import assertions.assert
-import "model.huak".{Marker}
+import "model.huak".{Marker, Endpoint, Endpoints}
 
 export fn custom_marker(shape:path; size:length = 6pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
     box := bounds(shape)
@@ -66,6 +66,16 @@ export fn paint(dst:picture, symbol:Marker, shape:path, position:vec2, ink:color
         if do_stroke then append(dst, draw(shifted, stroke)) end
     elseif not do_stroke then append(dst, fill(shifted, interior))
     else append(dst, filldraw(shifted, interior, stroke)) end
+end
+
+fn paint_end(dst:picture, endpoint:Endpoint, positions:list, ink:color)
+    shape := prepare(endpoint.marker)
+    for p in positions do paint(dst, endpoint.marker, shape, p, endpoint.color ?? ink) end
+end
+
+export fn endpoints(dst:picture, ends:Endpoints, starts:list, finishes:list, ink:color)
+    paint_end(dst, ends.start, starts, ink)
+    paint_end(dst, ends.finish, finishes, ink)
 end
 
 export fn inherited(symbol:Marker; filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none) -> Marker

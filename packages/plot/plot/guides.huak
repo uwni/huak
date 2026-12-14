@@ -3,14 +3,14 @@ import math.{min, ceil}
 import color.rgb
 import geometry.{rectangle}
 import object.{append, draw, fill}
-import "model.huak".{Figure, Side, horizontal, primary}
+import "model.huak".{Figure, Side, Segments, horizontal, primary}
 import "rulers.huak" as rulers
 import "arrows.huak" as arrows
 import "scales.huak" as scales
 import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
-import "panels.huak".{Panel, palette}
+import "panels.huak".{Panel, LegendEntry, palette}
 import "layers.huak".{series_color, series_pen, series_marker}
 
 export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
@@ -73,13 +73,27 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
     rows := int(ceil(float(len(panel.legends))/columns))
     height := (size.y-8pt)/rows
     for j in 0:len(panel.legends)-1 do
-        i:int := panel.legends[j]
+        entry:LegendEntry := panel.legends[j]
+        i := entry.index
         item:any := panel.layers[i]
         kind:string := item.kind
         ink := series_color(item, panel.series_indices[i], colors)
         at := p+(4pt+(j%columns)*(size.x-8pt)/columns, size.y-4pt-(int(j/columns)+0.5)*height)
+        symbol := series_marker(item)
+        endpoint := entry.endpoint
         // legend_line=false keeps only the marker and label of an entry.
-        if item.legend_line then
+        if endpoint != none then
+            symbol = endpoint.marker
+            ink = endpoint.color ?? ink
+        elseif kind == "segments" then
+            s:Segments := item
+            ends := s.ends
+            if ends != none then
+                a := at+(3pt, 0pt); b := at+(21pt, 0pt)
+                if s.legend_line then rulers.segment(dst, a, b, series_pen(s, ink, fig.line_width)) end
+                markers.endpoints(dst, ends, [a], [b], ink)
+            end
+        elseif item.legend_line then
             if kind == "arrow" or kind == "lines" or kind == "hline" or kind == "vline" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
@@ -100,9 +114,8 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
                 end
             end
         end
-        symbol := series_marker(item)
         if symbol != none then markers.paint(dst, symbol, markers.prepare(symbol), at+(12pt, 0pt), ink) end
-        labels.place(dst, item.label, at+(28pt, 0pt), (0, 0.5))
+        labels.place(dst, entry.label, at+(28pt, 0pt), (0, 0.5))
     end
 end
 

@@ -7,12 +7,20 @@ import "rulers.huak" as rulers
 import "breaks.huak" as cuts
 import "scales.huak" as scales
 import "labels.huak" as labels
-import "panels.huak".{Panel, connected}
+import "panels.huak".{Panel, LegendEntry, connected}
 
-fn item_label(item:any) -> text?
+fn add_legends(panel:Panel, index:int)
+    item:any := panel.layers[index]
     kind:string := item.kind
-    if kind == "annotation" or kind == "cells" or kind == "segments" or kind == "raw_scatter" then return none end
-    return item.label
+    if kind == "annotation" or kind == "cells" or kind == "raw_scatter" then return end
+    body:text? := item.label
+    if body != none then panel.legends += [LegendEntry(index, body)] end
+    if kind == "segments" and item.ends != none then
+        for endpoint in [item.ends.start, item.ends.finish] do
+            label:text? := endpoint.label
+            if label != none then panel.legends += [LegendEntry(index, label, endpoint:)] end
+        end
+    end
 end
 
 fn measure(panel:Panel, fig:Figure, available:vec2)
@@ -42,13 +50,10 @@ fn measure(panel:Panel, fig:Figure, available:vec2)
     assert(scales.index(["none", "top-right", "top-left", "bottom-right", "bottom-left", "outside-right", "outside-bottom"], position) >= 0, "unknown legend position")
     panel.legends = []
     legend_width := 0pt; legend_height := 0pt
-    for i in 0:len(panel.layers)-1 do
-        body := item_label(panel.layers[i])
-        if body != none then
-            panel.legends += [i]
-            legend_width = max(legend_width, body.width+36pt)
-            legend_height = max(legend_height, body.height+7pt)
-        end
+    for i in 0:len(panel.layers)-1 do add_legends(panel, i) end
+    for entry in panel.legends do
+        legend_width = max(legend_width, entry.label.width+36pt)
+        legend_height = max(legend_height, entry.label.height+7pt)
     end
     columns := ax.legend_columns
     assert(columns > 0, "legend columns must be positive")

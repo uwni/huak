@@ -1,0 +1,116 @@
+import assertions.assert
+import color.rgb
+import geometry.{point_at, rectangle, region_intersection}
+import object.region
+import "../plot.huak".*
+import "../plot/panels.huak" as stage
+import "../plot/placement.huak" as placement
+
+// The two observations are peers. A missing partner contributes no value
+// to the range and an exact tie has two markers but no connecting stroke.
+fig := Figure(420pt, 210pt)
+ax := axis(fig)
+values := [9, none, 4, -100, 6]
+pair := dumbbell categories ["A", "B", "C", none, "D"] from values to [2, 100, 4, 1, none]
+symbol := marker("square", size: 7pt)
+plotting ax do
+    +pair marked symbol dashed [3pt, 2pt] named typ[Pair]
+    legend "outside-right"
+end
+assert(pair.marker == none and len(pair.dash) == 0)
+values[0] = 8
+views := stage.prepare(fig)
+placement.layout(fig, views)
+p := views[0]
+assert(p.y.kind == "category" and p.y.categories[2] == "C")
+assert(p.x.low > 1 and p.x.low < 2 and p.x.high > 8 and p.x.high < 9)
+assert(len(p.legends) == 1 and len(p.layers) == 1)
+s := p.layers[0]
+assert(len(s.x) == 2 and s.x[0] == 8 and s.x1[0] == 2 and s.x[1] == s.x1[1])
+assert(s.ends.start.marker == symbol and s.ends.finish.marker == symbol)
+export key := render fig
+
+fn bare() -> Axis
+    return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [])
+end
+
+// A per-end marker overrides the shared marker in the legend too.
+mixed := Figure(240pt, 140pt, background: none)
+one := add_axis(mixed, bare())
+hollow := marker("square", size: 10pt, filled: false)
+plotting one do
+    xlim [0, 10]
+    +Dumbbell(["A"], [2], [8], marker: hollow, finish_marker: symbol, start_label: typ[First], finish_label: typ[Last])
+end
+single := stage.prepare(mixed)
+placement.layout(mixed, single)
+panel := single[0]
+assert(len(panel.legends) == 2 and panel.legends[0].endpoint.marker == hollow and panel.legends[1].endpoint.marker == symbol)
+
+// Shared categories reorder the second panel. On its reversed log axis,
+// the connector must still start at the first observation.
+shared := Figure(460pt, 200pt, background: none)
+a := add_axis(shared, bare())
+b := bare()
+b.cell = (0, 1)
+b.yreverse = true
+add_axis(shared, b)
+plotting a do +Bar(["B", "A"], [2, 3]) end
+plotting b do
+    yscale "log10"
+    ylim [1, 100]
+    +Dumbbell(["A", "B"], [10, 2], [3, 60], orientation: "vertical")
+end
+link_x(shared, [a, b])
+panels := stage.prepare(shared)
+placement.layout(shared, panels)
+v := panels[1]
+paths := (render shared).paths
+assert(len(paths) == 8, "two bars, two connectors and four markers")
+assert(math.norm(point_at(paths[2], 0)-stage.point(v, "A", 10)) < 1e-7pt)
+assert(math.norm(point_at(paths[2], 1)-stage.point(v, "A", 3)) < 1e-7pt)
+assert(math.norm(point_at(paths[3], 0)-stage.point(v, "B", 2)) < 1e-7pt)
+
+// An endpoint in the omitted interval is suppressed, even if its marker
+// would extend across the cut. The visible portion of its segment remains.
+broken := Figure(200pt, 200pt, background: none)
+row := add_axis(broken, bare())
+plotting row do
+    xlim [0, 10]
+    breaks "bottom" over [[4, 6]] gap 12pt
+    +Dumbbell(["A", "B"], [1, 1], [9, 4.01], marker: symbol)
+end
+parts := stage.prepare(broken)
+placement.layout(broken, parts)
+view := parts[0]
+ink := region(render broken)
+lip := stage.point(view, 4, "B")
+assert(len(region_intersection(ink, rectangle(lip+(-3pt, 1pt), 2pt, 2pt))) == 0)
+assert(len(region_intersection(ink, rectangle(lip-(3pt, 1pt), 2pt, 2pt))) > 0)
+assert(len(region_intersection(ink, rectangle((lip.x+1pt, 0pt), 10pt, 200pt))) == 0)
+
+// The PDF probe uses a numeric row axis like a chart with inline captions.
+// Reversing both axes and swapping the two columns must preserve colors.
+probe := Figure(200pt, 200pt)
+rows := add_axis(probe, bare())
+rows.xreverse = true
+rows.yreverse = true
+plotting rows do
+    xlim [0, 100]
+    yscale "linear"
+    ylim [0, 4]
+    +HLine(1, color: rgb(0, 1, 0), width: 2pt)
+    +Dumbbell(
+        [1, 2, 3],
+        [20, 80, 20],
+        [80, 20, none],
+        width: 3pt,
+        color: rgb(0, 0, 0),
+        start_color: rgb(1, 0, 0),
+        finish_color: rgb(0, 0, 1),
+        start_marker: marker("square", size: 10pt, stroked: false),
+        finish_marker: marker("circle", size: 6pt, stroked: false),
+    )
+end
+default render probe
+print("plot dumbbell checks passed")

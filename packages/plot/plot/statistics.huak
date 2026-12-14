@@ -1,7 +1,8 @@
 // Statistics operate on the original data, before display scales or clipping.
 import math.{min, max, floor, ceil}
 import assertions.assert
-import "model.huak".{Band, Bar, BarCaptions, BarDatum, Boxplot, Hist, Rectangles, Segments, RawScatter, validate_layer}
+import "model.huak".{Band, Bar, BarCaptions, BarDatum, Boxplot, Dumbbell, Endpoint, Endpoints, Hist, Rectangles, Segments, RawScatter, validate_layer}
+import "markers.huak".marker
 import "scales.huak".{index, degenerate_pad}
 import "heatmap.huak" as heat
 import "curves.huak" as curves
@@ -114,6 +115,7 @@ export fn where_below(layer:Band, low:list, high:list) -> Band
 end
 
 fn category_axis(orientation:string, xscale:string?, yscale:string?) -> string
+    assert(orientation == "horizontal" or orientation == "vertical", "unknown orientation")
     dimension := "x"
     scale := xscale
     if orientation == "horizontal" then dimension = "y"; scale = yscale end
@@ -121,19 +123,68 @@ fn category_axis(orientation:string, xscale:string?, yscale:string?) -> string
     return dimension
 end
 
+fn category_values(item:any) -> list?
+    if item.kind == "bar" then return item.x end
+    if item.kind == "boxplot" or item.kind == "dumbbell" then return item.categories end
+    return none
+end
+
+fn category_position(value:any, cats:list) -> float
+    if len(cats) == 0 then return float(value) end
+    return float(index(cats, value))
+end
+
+// Keep each pair in input order. The first observation can be the larger one.
+fn dumbbells(d:Dumbbell, dim:string, cats:list) -> Segments
+    rows := []; starts := []; finishes := []; anchors := []
+    for i in 0:len(d.categories)-1 do
+        if d.categories[i] == none or d.start[i] == none or d.finish[i] == none then continue end
+        row := category_position(d.categories[i], cats)
+        rows += [row]
+        starts += [d.start[i]]
+        finishes += [d.finish[i]]
+        if dim != "" then anchors += [int(row)] end
+    end
+    ends := Endpoints(
+        Endpoint(d.start_marker ?? d.marker ?? marker(), d.start_color, d.start_label),
+        Endpoint(d.finish_marker ?? d.marker ?? marker("diamond"), d.finish_color, d.finish_label),
+    )
+    segments := Segments(
+        x: starts,
+        y: rows,
+        x1: finishes,
+        y1: rows,
+        categories: cats,
+        category_dimension: dim,
+        category_indices: anchors,
+        color: d.color,
+        pen: d.pen,
+        width: d.width,
+        dash: d.dash,
+        clip: d.clip,
+        xaxis: d.xaxis,
+        yaxis: d.yaxis,
+        ends:,
+        label: d.label,
+        legend_line: d.legend_line,
+    )
+    if d.orientation == "vertical" then
+        segments.x = rows; segments.x1 = rows
+        segments.y = starts; segments.y1 = finishes
+    end
+    return segments
+end
+
 // Common category order and group/stack bookkeeping are resolved once per axis.
 export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> PreparedGroup
     xc := []; yc := []
     for item in layers do
-        if item.kind == "bar" or item.kind == "boxplot" then
+        xs := category_values(item)
+        if xs != none then
             dim := category_axis(item.orientation, xscale, yscale)
             cats := xc
             if dim == "y" then cats = yc end
             if dim != "" then
-                xs:list := block
-                    if item.kind == "boxplot" then return item.categories end
-                    return item.x
-                end
                 for value in xs do if value != none and index(cats, value) < 0 then cats += [value] end end
             end
         end
@@ -143,6 +194,7 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
     for number in 0:len(layers)-1 do
         item:any := layers[number]
         validate_layer(item)
+        src_x := category_values(item)
         series_index := number
         if len(indices) > 0 then series_index = indices[number] end
         if item.kind == "heatmap" then
@@ -158,12 +210,16 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             for i in 0:len(stat["values"])-1 do x += [stat["edges"][i]]; right += [stat["edges"][i+1]]; bottom += [0.0] end
             result += [Rectangles(x: x, y: bottom, x1: right, y1: stat["values"], label: h.label, color: h.color, filled: h.filled, fill: h.fill, pen: h.pen, clip: h.clip, xaxis: h.xaxis, yaxis: h.yaxis, legend_line: h.legend_line)]
             result_indices += [series_index]
-        elseif item.kind == "bar" or item.kind == "boxplot" then
+        elseif src_x != none then
             orientation:string := item.orientation
-            assert(orientation == "horizontal" or orientation == "vertical", "unknown orientation")
             dim := category_axis(orientation, xscale, yscale)
             cats := xc
             if dim == "y" then cats = yc end
+            if item.kind == "dumbbell" then
+                result += [dumbbells(item, dim, cats)]
+                result_indices += [series_index]
+                continue
+            end
             is_horiz := orientation == "horizontal"
             width:float := item.bar_width
             assert(width > 0 and (dim == "" or width <= 1), "invalid bar width")
@@ -192,10 +248,6 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                     end
                 end
             end
-            src_x:list := block
-                if item.kind == "boxplot" then return item.categories end
-                return item.x
-            end
             src_y:list := block
                 if item.kind == "boxplot" then return item.samples end
                 return item.y
@@ -206,8 +258,7 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             outx := []; outy := []
             for i in 0:len(src_x)-1 do
                 if src_x[i] != none and src_y[i] != none then
-                    center := 0.0
-                    if dim != "" then center = float(index(cats, src_x[i])) else center = float(src_x[i]) end
+                    center := category_position(src_x[i], cats)
                     anchor := 0
                     if dim != "" then anchor = int(center) end
                     center = center-width/2+width*(rank+0.5)/groups
