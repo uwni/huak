@@ -276,12 +276,15 @@ own, as Fletcher decorates each extruded stroke, and at a sharp corner the
 strands meet on the corner's bisector. The shaft keeps the pen's dash pattern
 as the pen draws the whole route.
 
-Arrowheads bend along smooth routes by default; `transform.bent` places them.
+Arrowheads bend along smooth routes by default using `transform.bent`.
 Paths bend before stroking with the original pen, so bending does not stretch
 the line width of open heads or harpoons. With
-`Mark("solid", bend: false)` a head keeps its shape and lies
-along the chord from where the shaft ends to the tip. Relationship symbols and
-custom marks keep their shape unless `bend: true` is requested.
+`Mark("solid", bend: false)` the head keeps its shape and its base midpoint
+lies on the route. A rigid harpoon uses the midpoint of its stem, on either
+side of the line. Relationship symbols and custom marks keep their shape
+unless `bend: true` is requested. A custom `draw` function can set `axis` on
+the returned `arrows.Mark` to place a second local point on the route.
+Omitting it aligns the mark with the tangent at its tip.
 
 A hook curls to the left of the edge with its apex at the end, as Fletcher
 draws it, and leaves the line along a stem one width long. In `hook->` it sits

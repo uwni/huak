@@ -112,6 +112,10 @@ marks := [
     ["combined", arrows.combine(arrows.bar, arrows.stealth)],
     ["double", arrows.combine(arrows.stealth, arrows.stealth)],
     ["rigid stealth", arrows.rigid(arrows.stealth)],
+    ["rigid triangle", arrows.rigid(arrows.triangle)],
+    ["rigid left hook", arrows.rigid(arrows.hooks.with(side: "left"))],
+    ["rigid right hook", arrows.rigid(arrows.hooks.with(side: "right"))],
+    ["rigid reversed hook", arrows.rigid(arrows.hooks.with(side: "right", rev: true))],
 ]
 curves := [
     ["straight line", (0pt, 0pt) -- (60pt, 20pt)],

@@ -1,0 +1,36 @@
+// First point on the guide at a fixed Euclidean distance from the tip.
+// A drawn circle is a cubic approximation, so solve the distance constraint
+// on the guide itself. Visit the nearer interval first, including on loops.
+import geometry.{point_at, trimmed}
+import math.{abs, floor, lerp, max, min, norm}
+import object.bounds
+
+export fn axis_point(curve:path, tip:vec2, radius:length, a:float, b:float, tolerance:length) -> vec2?
+    if a == b then return none end
+    start := min(a, b)
+    stop := max(a, b)
+    box := bounds(trimmed(curve, start, stop))
+    low:vec2 := box[0]-tip
+    high:vec2 := box[1]-tip
+    far := (max(abs(low.x), abs(high.x)), max(abs(low.y), abs(high.y)))
+    if norm(far) < radius then return none end
+
+    mid := (a+b)/2
+    // Keep each vertex as a sample, even if the guide just touches
+    // the required radius there and turns back inside it.
+    knot := max(floor(start)+1, floor(mid))
+    if knot < stop then
+        mid = knot
+    elseif norm(high-low) <= tolerance or mid == a or mid == b then
+        p := point_at(curve, a)
+        q := point_at(curve, b)
+        x := norm(p-tip)
+        y := norm(q-tip)
+        if x >= radius then return p end
+        if y < radius then return none end
+        return lerp(p, q, (radius-x)/(y-x))
+    end
+    first := axis_point(curve, tip, radius, a, mid, tolerance)
+    if first != none then return first end
+    return axis_point(curve, tip, radius, mid, b, tolerance)
+end

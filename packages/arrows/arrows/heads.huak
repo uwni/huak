@@ -30,7 +30,7 @@ fn notched(line:Line, l:length, w:length, inset:float, fill_style:any, rev:bool)
         points = reflected(points, l)
         back = l
     end
-    return Mark(pieces: polygon(points, line, fill_style), back: back)
+    return Mark(pieces: polygon(points, line, fill_style), back: back, axis: (-back, 0pt))
 end
 
 // A stealth head with corners rounded by its stroke. The stroke's centre
@@ -48,7 +48,7 @@ export fn round(line:Line; length:length? = none, width:length? = none, inset:fl
         points = reflected(points, l)
         back = l
     end
-    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: back)
+    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: back, axis: (-back, 0pt))
 end
 
 // An open head: two strokes meeting at the tip.
@@ -67,7 +67,7 @@ export fn straight(line:Line; length:length? = none, width:length? = none, rev:b
         points = reflected(points, l)
         back = l-corner
     end
-    return Mark(pieces: [traced(path(points), line, "round")], back: back)
+    return Mark(pieces: [traced(path(points), line, "round")], back: back, axis: points[1])
 end
 
 // A circular arc across the line, its middle at the tip.
@@ -82,7 +82,7 @@ export fn barb(line:Line; width:length? = none, sweep:angle = 180deg, rev:bool =
         curve = arc((0pt, 0pt), radius, 180deg-sweep/2, sweep)
         back = radius
     end
-    return Mark(pieces: [traced(curve, line)], back: back)
+    return Mark(pieces: [traced(curve, line)], back: back, axis: (-back, 0pt))
 end
 
 // Two hooks that leave the line's end forward and curl back around it, or
@@ -106,8 +106,13 @@ export fn hooks(line:Line; width:length? = none, sweep:angle = 180deg, rev:bool 
     if side != "right" then pieces += [traced(upper, line)] end
     if side != "left" then pieces += [traced(lower, line)] end
     // Two hooks hold the line's end between them; a single hook needs a stem.
-    if side != "both" then pieces += [stem(point_at(upper, 0), line)] end
-    return Mark(pieces: pieces, back: back)
+    axis := (-back, 0pt)
+    if side != "both" then
+        shank := stem(point_at(upper, 0), line)
+        pieces += [shank]
+        axis = point_at(shank.path, 0.5)
+    end
+    return Mark(pieces: pieces, back: back, axis:)
 end
 
 // Asymptote's arrow constants (plain_arrows.asy): a head is arrowfactor
@@ -147,7 +152,7 @@ export fn asymptote(line:Line; length:length? = none, angle:angle = arrowangle, 
     points := [(-s, 0pt), (-s-l, h), (-s-l, -h)]
     full := l+2*s
     if rev then points = reflected(points, full) end
-    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: full)
+    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: full, axis: (-full, 0pt))
 end
 
 // The curved barbs of TikZ's `to` tip, the arrow of mathematics.
@@ -159,5 +164,5 @@ export fn tikz(line:Line; width:length? = none) -> Mark
     tip := (-s, 0pt)
     below := bezier((-0.42*w, -w/2+s), (-0.32*w, -0.1*w+s), tip, tip)
     above := bezier(tip, tip, (-0.32*w, 0.1*w-s), (-0.42*w, w/2-s))
-    return Mark(pieces: [traced(joined(below, above), line, "round", "round")], back: t)
+    return Mark(pieces: [traced(joined(below, above), line, "round", "round")], back: t, axis: tip)
 end

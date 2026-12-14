@@ -1,0 +1,116 @@
+// The contact is a chord on the actual path. Changing the pen changes
+// the neck, but must never rotate a fixed-size head.
+import assertions.assert
+import color.rgb
+import geometry.{arc, bezier, intersections, point_at, reverse}
+import math.{abs, norm}
+import transform.{rotate, transformed}
+import "../arrows.huak" as arrows
+
+black := rgb(0, 0, 0)
+red := rgb(1, 0, 0)
+length := 12pt
+width := 8pt
+triangle := arrows.rigid(arrows.triangle.with(length:, width:))
+mark := arrows.inked(triangle, red)
+thin := arrows.Line(paint: black, thickness: 0.5pt)
+thick := arrows.Line(paint: black, thickness: 2pt)
+assert(arrows.neck(triangle(thin), thin) != arrows.neck(triangle(thick), thick))
+
+fn near(a:vec2, b:vec2)
+    assert(norm(a-b) < 0.00001pt, "rigid mark missed its guide")
+end
+
+fn head(curve:path, thickness:length; toe:bool = false, middle:bool = false) -> path
+    brush := pen(black, thickness)
+    pic := picture()
+    if middle then
+        pic = arrows.line(curve, brush, marks: [arrows.along(mark)])
+    elseif toe then
+        pic = arrows.line(curve, brush, toe: mark)
+    else
+        pic = arrows.line(curve, brush, tip: mark)
+    end
+    return pic.paths[len(pic.paths)-1]
+end
+
+fn back(h:path) -> vec2
+    a := point_at(h, 1)
+    b := point_at(h, 3)
+    mid := (a+b)/2
+    assert(abs(norm(a-b)-width) < 0.00001pt)
+    assert(abs(norm(mid-point_at(h, 0))-length) < 0.00001pt)
+    return mid
+end
+
+fn centered(h:path, guide:path)
+    hits := intersections(guide, path(point_at(h, 1), point_at(h, 3)))
+    assert(len(hits) == 1)
+    near(hits[0], back(h))
+end
+
+for curve in [
+    arc((0pt, 0pt), 27pt, 225deg, -90deg),
+    arc((35pt, -10pt), 45pt, -15deg, 110deg),
+    bezier((0pt, 0pt), (20pt, 20pt), (32pt, 60pt), (64pt, 40pt)),
+    path([(0pt, 0pt), (30pt, 0pt), (40pt, 6pt)]),
+] do
+    tip := head(curve, thin.thickness)
+    near(point_at(tip, 0), point_at(curve, len(curve)))
+    centered(tip, curve)
+    near(back(tip), back(head(curve, thick.thickness)))
+    near(back(tip), back(head(reverse(curve), thin.thickness, toe: true)))
+    centered(head(curve, thin.thickness, middle: true), curve)
+end
+
+// Take the first intersection going back from the tip, even if the
+// curve enters and leaves the same circle several times.
+loop := path([(0pt, 40pt), (0pt, 4pt), (-30pt, 4pt), (-30pt, 0pt), (0pt, 0pt)])
+near(back(head(loop, 1pt)), (-length, 0pt))
+// A corner can be the only point at the required distance.
+corner := path([(4pt, 0pt), (0pt, length), (2pt, 4pt), (0pt, 0pt)])
+near(back(head(corner, 1pt)), (0pt, length))
+near(back(head(reverse(corner), 1pt, toe: true)), (0pt, length))
+// A guide too short for its head has no chord of the required length.
+short := path([(0pt, 0pt), (2pt, 0pt), (2pt, 3pt)])
+near(back(head(short, 1pt)), (2pt, 3pt-length))
+
+// A local quarter turn and an independent stacking pitch must change
+// neither placement nor the automatic neck in the shaft's frame.
+fn upright(line:arrows.Line; pitch:length = 3pt) -> arrows.Mark
+    shape := triangle(line)
+    piece:arrows.Piece := shape.pieces[0]
+    piece.path = transformed(piece.path, rotate(90deg))
+    return arrows.Mark(pieces: [piece], back: pitch, axis: (0pt, -length), bend: false)
+end
+
+curve := arc((0pt, 0pt), 27pt, 225deg, -90deg)
+brush := pen(black, thin.thickness)
+reference := head(curve, thin.thickness)
+assert(abs(arrows.neck(upright(thin), thin)-arrows.neck(triangle(thin), thin)) < 0.00001pt)
+for pitch in [3pt, 16pt] do
+    local := arrows.inked(upright.with(pitch:), red)
+    for at_start in [false, true] do
+        pic := arrows.line(curve, brush, tip: local)
+        if at_start then pic = arrows.line(reverse(curve), brush, toe: local) end
+        h:path := pic.paths[len(pic.paths)-1]
+        near(point_at(h, 0), point_at(reference, 0))
+        near(back(h), back(reference))
+    end
+end
+// A leading gap translates the local axis. A trailing gap changes
+// spacing and the shaft stop without moving the last visible mark.
+group := arrows.combine(arrows.gap(2pt), upright, arrows.gap(5pt))
+assembled := group(thin)
+near((assembled.back, assembled.neck ?? 0pt), (10pt, 10pt))
+near(assembled.axis ?? (0pt, 0pt), (-length-2pt, 0pt))
+// No second point requests tangent placement, regardless of pitch.
+fn tangent(line:arrows.Line) -> arrows.Mark
+    shape := triangle(line)
+    shape.axis = none
+    return shape
+end
+elbow := path([(0pt, 0pt), (22pt, 0pt), (22pt, 8pt)])
+pic := arrows.line(elbow, brush, tip: arrows.inked(tangent, red))
+near(back(pic.paths[len(pic.paths)-1]), (22pt, 8pt-length))
+print("rigid placement checks passed")

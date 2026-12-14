@@ -202,6 +202,14 @@ fn length_of(pieces:list) -> length
     return -box[0].x
 end
 
+// Marks whose rear extremity lies on the shaft use that point for
+// alignment and take up the full length of their ink when stacked.
+fn full_length(pieces:list, rev:bool) -> tips.Mark
+    ink := pointed(pieces, rev)
+    length := length_of(ink)
+    return tips.Mark(pieces: ink, back: length, axis: (-length, 0pt))
+end
+
 // Fletcher's head: wings on circles `size` in radius sweeping back from the
 // tip, both of them, or for a harpoon the one on the `side` given, which
 // leaves the line along a stem. The wings' round ends meet at the tip, and
@@ -217,7 +225,16 @@ fn curved(line:tips.Line; size:length, sharpness:angle, delta:angle, rev:bool, s
         end
     end
     if side != "both" then pieces += [tips.stem((-s, 0pt), line)] end
-    return tips.Mark(pieces: pointed(pieces, rev), back: apart(line))
+    pieces = pointed(pieces, rev)
+    // Choose the wing root or the midpoint of the single wing's stem
+    // after reflection. The pitch of repeated heads is independent.
+    root:tips.Piece := pieces[0]
+    axis := point_at(root.path, 0)
+    if side != "both" then
+        shank:tips.Piece := pieces[1]
+        axis = point_at(shank.path, 0.5)
+    end
+    return tips.Mark(pieces:, back: apart(line), axis:)
 end
 
 // LaTeX's filled head, its sides arcs of a circle 23/7 of its size in
@@ -227,8 +244,7 @@ fn latex(line:tips.Line; size:length, rev:bool) -> tips.Mark
     wing = transformed(wing, translate(-point_at(wing, 0)))
     below := transformed(reverse(wing), scale(1, -1))
     outline := closed(joined(joined(wing, path(point_at(wing, len(wing)), point_at(below, 0))), below))
-    pieces := pointed([tips.Piece(path: outline, fill: line.paint)], rev)
-    return tips.Mark(pieces: pieces, back: length_of(pieces))
+    return full_length([tips.Piece(path: outline, fill: line.paint)], rev)
 end
 
 // A filled cone: straight sides from the tip to a round back a third of its
@@ -236,8 +252,7 @@ end
 fn cone(line:tips.Line; size:length, rev:bool) -> tips.Mark
     back := arc((-size, 0pt), size/3, 90deg, 180deg)
     outline := closed(joined(path((0pt, 0pt), point_at(back, 0)), back))
-    pieces := pointed([tips.Piece(path: outline, fill: line.paint)], rev)
-    return tips.Mark(pieces: pieces, back: length_of(pieces))
+    return full_length([tips.Piece(path: outline, fill: line.paint)], rev)
 end
 
 // The crow's-foot marks of entity-relationship diagrams, from the end back:
@@ -266,8 +281,7 @@ fn crowfoot(line:tips.Line; size:length, many:bool, one:bool, two:bool, zero:boo
         x = centre.x+size/3
     end
     pieces += [stroked(path((x, 0pt), (-s, 0pt)), line)]
-    pieces = pointed(pieces, rev)
-    return tips.Mark(pieces: pieces, back: length_of(pieces))
+    return full_length(pieces, rev)
 end
 
 // How far apart Fletcher repeats a mark: three widths of its line.
@@ -290,6 +304,9 @@ fn repeated(line:tips.Line; mark:function, count:int) -> tips.Mark
         end
     end
     neck := tips.neck(shape, line)
-    pieces += [tips.Piece(path: path((-neck-(count-1)*spacing, 0pt), (-neck, 0pt)), stroke: line.paint, width: line.thickness)]
-    return tips.Mark(pieces: pieces, back: (count-1)*spacing+shape.back, bend: shape.bend)
+    shift := (count-1)*spacing
+    pieces += [tips.Piece(path: path((-neck-shift, 0pt), (-neck, 0pt)), stroke: line.paint, width: line.thickness)]
+    axis := shape.axis
+    if axis != none then axis = axis-(shift, 0pt) end
+    return tips.Mark(pieces:, back: shift+shape.back, axis:, bend: shape.bend)
 end

@@ -1,9 +1,11 @@
 import paint.*
-import geometry.{compound, offset, point_at, region_difference, region_intersection, region_union, region_xor}
+import geometry.{arclength, compound, offset, point_at, region_difference, region_intersection, region_union, region_xor, sample_at_length}
+import math.norm
 import object.region
 import transform.bent
 import assertions.assert
 import "../../nodegraph/model.huak" as model
+import "../../nodegraph/marks.huak" as marks_api
 import "../../nodegraph/curves.huak" as curves
 import "../../nodegraph/render.huak" as render
 import "../../nodegraph/edges.huak" as edges
@@ -74,6 +76,44 @@ for kind in kinds do
             end
         end
     end
+end
+
+// A harpoon has one wing. Both flips use the same stem, and its pitch
+// for stacking heads must not pull the shaft outside the stem on a bend.
+fn harpoon(guide:path, start:bool, flip:bool)
+    t := 1.2pt
+    position := 1
+    if start then position = 0 end
+    m := model.Mark("harpoon", position: position, reverse: start, flip:, size: 18pt, bend: false, stroke: red)
+    ends := marks_api.ends([m], ink, t, 18pt)
+    make := ends.tip
+    if start then make = ends.toe end
+    if make == none then
+        panic("missing harpoon")
+        return
+    end
+    total := arclength(guide)
+    style := tips.Line(paint: ink, thickness: t, length: total)
+    draw_head:function := make
+    shape:tips.Mark := draw_head(style)
+    assert(shape.back == 3*t)
+    assert(norm((shape.axis ?? (0pt, 0pt))-(-t, 0pt)) < 0.00001pt)
+    stop := tips.neck(shape, style)
+    if not start then stop = total-stop end
+    sample := sample_at_length(guide, stop)
+    p:vec2 := sample[1]
+    d:vec2 := sample[2]
+    half := (-d.y, d.x)*(t/2-0.001pt)
+    hair := d*0.002pt
+    face := path([p-half-hair, p+half-hair, p+half+hair, p-half+hair], true)
+    parts := drawn(guide, [m], t).children[0].children
+    stem := ink_of(parts[2])
+    assert(len(region_difference(face, stem)) == 0, "the rigid harpoon must receive the entire shaft end")
+end
+
+for flip in [false, true] do
+    harpoon(guide, false, flip)
+    harpoon(guide, true, flip)
 end
 
 // Shortening at the tail must not restart the dash pattern further along it.

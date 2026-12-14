@@ -2,7 +2,8 @@
 // first parameter is the line it ends and whose other parameters have
 // defaults, set with `.with(...)`. It describes its ink in tip coordinates;
 // the line places that ink and paints it where the shaft is painted.
-import transform.{translate, transformed}
+import math.{atan2, norm}
+import transform.{rotate, translate, transformed}
 import assertions.assert
 
 // What a mark knows of its line where it sits: the paint the line is drawn
@@ -27,8 +28,9 @@ export struct Piece
     join:string = "miter"
 end
 
-// A mark in tip coordinates: the tip at the origin, the line arriving from
-// -x. `back` is how far behind the tip the next mark of a combination
+// The tip is the origin. The line comes from the local point `axis`,
+// or from -x along the tangent if there is no second point.
+// `back` is how far behind the tip the next mark of a combination
 // starts. The shaft ends inside the mark's ink, where `line` finds room for
 // the end of each of its strands, so that shaft and mark overlap and no seam
 // shows. A mark that leaves room before itself instead, such as a gap, names
@@ -37,6 +39,7 @@ end
 export struct Mark
     pieces:list
     back:length
+    axis:vec2? = none
     neck:length? = none
     bend:bool = true
 end
@@ -58,6 +61,20 @@ fn moved(piece:Piece, change:transform) -> Piece
     return result
 end
 
+// Express a mark in the shaft's frame before measuring its ink, lining
+// it up with other marks or placing it. The original glyph stays local.
+export fn aligned(shape:Mark) -> Mark
+    axis := shape.axis
+    if axis == none then return shape end
+    if axis.y == 0pt and axis.x < 0pt then return shape end
+    distance := norm(axis)
+    assert(distance > 0pt, "a mark's axis must be distinct from its tip")
+    turn := rotate(-atan2(-axis.y, -axis.x))
+    pieces := []
+    for piece in shape.pieces do pieces += [moved(piece, turn)] end
+    return Mark(pieces:, back: shape.back, axis: (-distance, 0pt), neck: shape.neck, bend: shape.bend)
+end
+
 // Marks one behind another, each starting where the one before it ends.
 // The shaft stops at the last mark: in its ink, the first the shaft meets,
 // or where it names.
@@ -69,18 +86,21 @@ end
 fn lined_up(line:Line; parts:list) -> Mark
     pieces := []
     position := 0pt
+    axis:vec2? := none
     neck:length? := none
     bend := true
     for part in parts do
         draw_part:function := part
-        shape:Mark := draw_part(line)
+        shape := aligned(draw_part(line))
         for piece in shape.pieces do pieces += [moved(piece, translate((-position, 0pt)))] end
+        point := shape.axis
+        if point != none then axis = point-(position, 0pt) end
         shape_neck := shape.neck
         if shape_neck != none then neck = position+shape_neck else neck = none end
         position = position+shape.back
         bend = bend and shape.bend
     end
-    return Mark(pieces: pieces, back: position, neck: neck, bend: bend)
+    return Mark(pieces: pieces, back: position, axis:, neck: neck, bend: bend)
 end
 
 // Empty space between the marks of a combination.

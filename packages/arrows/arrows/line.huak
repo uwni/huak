@@ -11,7 +11,8 @@ import pen.{penoffset, stroke_sections}
 import solver.{unknown, value}
 import solving.solving
 import assertions.assert
-import "model.huak".{Line, Mark, Along, Piece}
+import "model.huak".{Line, Mark, Along, Piece, aligned}
+import "rigid.huak".axis_point
 
 // A miter limit high enough that mitred joins reach the nominal corners,
 // however sharp.
@@ -58,7 +59,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
         outward := -frame(curve, total, 0pt)[1]
         style := styled(pen, paint, outward, total, ended)
         shape := drawn(toe, style)
-        laid += placed(shape, style, curve, total, 0pt, true)
+        laid += placed(shape, curve, total, 0pt, true)
         extra := overshoot(pen, outward)
         ends := necks(shape, style, strands)
         for i in 0:len(strands)-1 do starts[i] = ends[i]+extra end
@@ -68,7 +69,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
         onward := frame(curve, total, total)[1]
         style := styled(pen, paint, onward, total, ended)
         shape := drawn(tip, style)
-        laid += placed(shape, style, curve, total, total, false)
+        laid += placed(shape, curve, total, total, false)
         extra := overshoot(pen, onward)
         ends := necks(shape, style, strands)
         for i in 0:len(strands)-1 do backs[i] = ends[i]+extra end
@@ -79,7 +80,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
         middle := placement.position*total
         style := styled(pen, paint, frame(curve, total, middle)[1], total, ended)
         shape := drawn(placement.mark, style)
-        laid += placed(shape, style, curve, total, middle-centre(shape), false)
+        laid += placed(shape, curve, total, middle-centre(shape), false)
     end
     // Each strand is taken from the curve itself and then decorated between
     // the marks, as Fletcher decorates each extruded stroke on its own.
@@ -106,7 +107,7 @@ fn styled(brush:pen, paint:any, direction:vec2, total:length, ended:int) -> Line
 end
 
 fn drawn(mark:function, style:Line) -> Mark
-    return mark(style)
+    return aligned(mark(style))
 end
 
 // The curve as a decoration reshapes it between `from` and `to`, or the
@@ -191,7 +192,7 @@ end
 // How far behind the tip a mark ends a strand `offset` to the left of its
 // axis, on a line drawn with `line`.
 export fn neck(shape:Mark, line:Line, offset:length = 0pt) -> length
-    return necks(shape, line, [offset])[0]
+    return necks(aligned(shape), line, [offset])[0]
 end
 
 // The middle of the first stretch, coming from behind, along which a band
@@ -337,10 +338,9 @@ end
 
 // A mark's pieces with its tip `distance` along the curve, pointing the way
 // the curve runs, or the other way for a toe. A mark that bends follows the
-// curve; a rigid one lies along the chord from where it ends the shaft on
-// its axis to its tip, so that a shaft along the curve still ends on its
-// axis.
-fn placed(shape:Mark, style:Line, curve:path, total:length, distance:length, backward:bool) -> list
+// curve. A rigid mark points from its axis point to its tip.
+// The separate neck calculation controls only how far the shaft runs.
+fn placed(shape:Mark, curve:path, total:length, distance:length, backward:bool) -> list
     flip := scale(1, 1)
     if backward then flip = scale(-1, 1) end
     result := []
@@ -352,15 +352,18 @@ fn placed(shape:Mark, style:Line, curve:path, total:length, distance:length, bac
         end
         return result
     end
-    axis := neck(shape, style)
     tip := frame(curve, total, distance)
-    reach := distance-axis
-    if backward then reach = distance+axis end
-    end_point := frame(curve, total, reach)
-    chord:vec2 := tip[0]-end_point[0]
-    if backward then chord = end_point[0]-tip[0] end
     direction:vec2 := tip[1]
-    if norm(chord) > 0.001pt then direction = unit(chord) end
+    axis := shape.axis
+    if axis != none then
+        stop := 0.0
+        if backward then stop = float(len(curve)) end
+        base := axis_point(curve, tip[0], -axis.x, tip[2], stop, TOLERANCE)
+        if base != none then
+            direction = unit(tip[0]-base)
+            if backward then direction = -direction end
+        end
+    end
     rigid := compose(flip, compose(rotate(atan2(direction.y, direction.x)), translate(tip[0])))
     for item in shape.pieces do
         piece:Piece := copy(item)
@@ -387,14 +390,15 @@ fn painted(piece:Piece, curve:path) -> object
     return filldraw(curve, piece.fill, nib(piece))
 end
 
-// The point and unit tangent `distance` along the curve. Beyond either end
-// the curve continues along its end tangent, as transform.bent continues it.
+// The point, unit tangent and path parameter at the given distance.
+// Beyond either end the point continues along the end tangent, as in
+// transform.bent, and the parameter stays at the end.
 fn frame(curve:path, total:length, distance:length) -> list
     within := max(0pt, min(distance, total))
     sample := sample_at_length(curve, within)
     point:vec2 := sample[1]
     tangent:vec2 := sample[2]
-    return [point+tangent*(distance-within), tangent]
+    return [point+tangent*(distance-within), tangent, sample[3]]
 end
 
 fn time_at(curve:path, distance:length) -> float
