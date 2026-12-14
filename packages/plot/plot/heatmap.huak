@@ -1,25 +1,8 @@
-import math.{min, max, floor}
-import color.rgb
+import math.{min, max}
+import palette
 import assertions.assert
 import "model.huak".{Heatmap, Cells}
 import "scales.huak".degenerate_pad
-
-// RGB stops, interpolated in sRGB. Values are explicit and reproducible.
-export fn colormap(name:string = "sequential") -> list
-    if name == "sequential" then return [[0.267, 0.005, 0.329], [0.23, 0.322, 0.546], [0.128, 0.567, 0.551], [0.369, 0.789, 0.383], [0.993, 0.906, 0.144]] end
-    assert(name == "diverging", "unknown colormap")
-    return [[0.23, 0.30, 0.75], [0.865, 0.865, 0.865], [0.706, 0.016, 0.15]]
-end
-
-export fn color_at(stops:list, position:float) -> color
-    assert(len(stops) >= 2, "colormap requires at least two RGB stops")
-    t := min(1, max(0, position))*(len(stops)-1)
-    i := min(int(floor(t)), len(stops)-2)
-    f := t-i
-    a := stops[i]; b := stops[i+1]
-    assert(len(a) == 3 and len(b) == 3, "colormap stops require three channels")
-    return rgb(a[0]*(1-f)+b[0]*f, a[1]*(1-f)+b[1]*f, a[2]*(1-f)+b[2]*f)
-end
 
 fn edges(supplied:list, count:int) -> list
     result := copy(supplied)
@@ -55,12 +38,10 @@ export fn prepare(item:Heatmap) -> Cells
     end
     limits := item.clim ?? [low, high]
     assert(len(limits) == 2 and limits[0] < limits[1], "color limits must be increasing")
-    stops := item.colormap ?? colormap()
-    for stop in stops do
-        assert(len(stop) == 3, "colormap stops require three channels")
-        for channel in stop do assert(channel >= 0 and channel <= 1, "colormap channel must be in 0..1") end
-    end
+    stops := item.colormap ?? palette.sequential()
     assert(len(stops) >= 2, "colormap requires at least two stops")
+    // Check even stops outside the sampled part of the data range.
+    for stop in stops do ink:color := stop end
     return Cells(x: x, y: y, x1: x1, y1: y1, z: z, clim: limits, colormap: stops, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis)
 end
 

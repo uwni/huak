@@ -1,0 +1,33 @@
+// Single colors for drawing. The native constructors retain their identity.
+import color.*
+export rgb, hex, hsl, hsv, oklab, oklch, mix, sample
+
+export black := rgb(0, 0, 0)
+export white := rgb(1, 1, 1)
+export transparent := rgb(0, 0, 0, 0)
+export gray := hex("808080")
+export red := rgb(1, 0, 0)
+export green := hex("008000")
+export lime := rgb(0, 1, 0)
+export blue := rgb(0, 0, 1)
+export cyan := rgb(0, 1, 1)
+export magenta := rgb(1, 0, 1)
+export yellow := rgb(1, 1, 0)
+export orange := hex("ffa500")
+export purple := hex("800080")
+export pink := hex("ffc0cb")
+export brown := hex("a52a2a")
+export teal := hex("008080")
+export navy := hex("000080")
+
+export fn alpha(ink:color, opacity:float) -> color
+    return rgb(ink.r, ink.g, ink.b, opacity)
+end
+
+export fn lighten(ink:color, amount:float; space:string = "rgb") -> color
+    return mix(ink, alpha(white, ink.a), amount, space: space)
+end
+
+export fn darken(ink:color, amount:float; space:string = "rgb") -> color
+    return mix(ink, alpha(black, ink.a), amount, space: space)
+end

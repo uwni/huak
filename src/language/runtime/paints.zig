@@ -10,6 +10,54 @@ const conversions = @import("conversions.zig");
 const numeric = conversions.numeric;
 const point = conversions.point;
 const lengthPoints = conversions.lengthPoints;
+const Color = DisplayList.Color;
+
+fn spaceOf(value: ?Value) !Color.Space {
+    const name = try conversions.string(value orelse return .rgb);
+    return std.meta.stringToEnum(Color.Space, name) orelse error.InvalidColorSpace;
+}
+
+fn sample(self: *Runtime, scratch: std.mem.Allocator, arg: builtin.Arguments(.sample)) !Color {
+    const space = try spaceOf(arg.space);
+    const position = try numeric(arg.value);
+    if (!std.math.isFinite(position)) return error.NonFinite;
+    if (arg.levels) |levels| {
+        const entries = try stops(self, scratch, arg.colors, levels);
+        try entries.validate();
+        return entries.sample(position, space);
+    }
+    // Uniform stops need only two handles even for a long table in a heatmap.
+    const entries = try conversions.sequence(arg.colors);
+    if (entries.len == 0) return error.InvalidStyle;
+    const scaled = std.math.clamp(position, 0, 1) * @as(f64, @floatFromInt(entries.len - 1));
+    const index: usize = @intFromFloat(scaled);
+    const first = try conversions.color(self, entries[index]);
+    if (index == entries.len - 1) return first;
+    return first.mix(try conversions.color(self, entries[index + 1]), scaled - @floor(scaled), space);
+}
+
+fn opacity(value: ?Value) !f64 {
+    return numeric(value orelse return 1);
+}
+
+fn makeColor(self: *Runtime, scratch: std.mem.Allocator, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Color {
+    return switch (id) {
+        .rgb => .{ .r = try numeric(arg.red), .g = try numeric(arg.green), .b = try numeric(arg.blue), .a = try opacity(arg.alpha) },
+        .hex => Color.hex(try conversions.string(arg.value)),
+        .hsl => Color.cylindrical(.hsl, try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.lightness), try opacity(arg.alpha)),
+        .hsv => Color.cylindrical(.hsv, try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.value), try opacity(arg.alpha)),
+        .oklab => Color.oklab(try numeric(arg.lightness), try numeric(arg.a), try numeric(arg.b), try opacity(arg.alpha)),
+        .oklch => Color.oklch(try numeric(arg.lightness), try numeric(arg.chroma), try conversions.angular(arg.hue), try opacity(arg.alpha)),
+        .mix => blk: {
+            const t = try numeric(arg.t);
+            if (!(t >= 0 and t <= 1)) return error.InvalidColor;
+            const first = try conversions.color(self, arg.a);
+            break :blk first.mix(try conversions.color(self, arg.b), t, try spaceOf(arg.space));
+        },
+        .sample => sample(self, scratch, arg),
+        else => comptime unreachable,
+    };
+}
 
 /// Colors and gradients.
 pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
@@ -19,10 +67,10 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
     defer temporary.deinit();
     const scratch = temporary.allocator();
     switch (id) {
-        .rgb => {
-            const value = DisplayList.Color{ .r = try numeric(arg.red), .g = try numeric(arg.green), .b = try numeric(arg.blue), .a = if (arg.alpha) |alpha| try numeric(alpha) else 1 };
+        .rgb, .hex, .hsl, .hsv, .oklab, .oklch, .mix, .sample => {
+            const value = try makeColor(self, scratch, id, arg);
             if (!value.valid()) return error.InvalidColor;
-            return conversions.store(self, DisplayList.Color, &self.colors, value, .color);
+            return conversions.paintResult(self, .{ .color = value });
         },
         .gradient_linear => return stored(self, .{ .linear = try ramp(self, scratch, try point(arg.start), try point(arg.end), arg.colors, arg.offsets) }),
         .gradient_radial => {

@@ -1,4 +1,6 @@
 import assertions.assert
+import palette
+import theme
 import "../plot.huak".*
 import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
@@ -30,6 +32,21 @@ cells := heat.prepare(Heatmap([[0, 1], [none, 3]], clim: [0, 3]))
 assert(len(cells.x) == 3)
 assert(cells.x[0] == 0 and cells.y[0] == 0 and cells.x[2] == 1 and cells.y[2] == 1)
 assert(heat.normalized(cells, 0) == 0 and heat.normalized(cells, 3) == 1)
+assert(cells.colormap[0].r == palette.sequential()[0].r)
+scheme := theme.dark()
+mapped_cells := heat.prepare(Heatmap([[1]], colormap: [scheme.primary, scheme.secondary]))
+assert(mapped_cells.colormap[0] == scheme.primary)
+custom := Figure(palette: [scheme.primary], background: scheme.paper, ink: scheme.ink, grid_color: scheme.grid)
+custom_axis := axis(custom)
+plotting custom_axis do
+    +Heatmap([[0, 1]], colormap: palette.viridis())
+    +lines x [0,1] y [1,0] named typ[A]
+    +lines x [0,1] y [0,1] named typ[B]
+    legend "outside-right"
+    colorbar "bottom"
+end
+custom_pic := render(custom)
+assert(custom_pic.width == custom.width)
 constant_cells := heat.prepare(Heatmap([[1e100]]))
 assert(math.abs(heat.normalized(constant_cells, 1e100)-0.5) < 1e-12)
 for magnitude in [1e-100, 1e-12, 1e12, 1e100] do

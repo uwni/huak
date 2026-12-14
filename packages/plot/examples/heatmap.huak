@@ -1,4 +1,5 @@
 import "../plot.huak".*
+import palette
 fig := figure with width 16cm height 8cm
 a := axis of fig at (0, 0)
 b := axis of fig at (0, 1)
@@ -12,7 +13,7 @@ plotting b do
     title typ[Diverging, unequal cells]
     b.yreverse = true
     b.grid = false
-    +Heatmap(data, xedges: [0, 1, 2, 4, 7], yedges: [0, 0.5, 2, 3], colormap: colormap("diverging"), clim: [0, 5])
+    +Heatmap(data, xedges: [0, 1, 2, 4, 7], yedges: [0, 0.5, 2, 3], colormap: palette.diverging(), clim: [0, 5])
     colorbar "bottom"
 end
 default render fig

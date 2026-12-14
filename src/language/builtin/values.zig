@@ -49,7 +49,14 @@ pub const math = .{
 };
 
 pub const color = .{
+    .hex = .{ .args = .{ .value = .string }, .minimum = 1, .result = .color },
     .rgb = .{ .args = .{ .red = .number, .green = .number, .blue = .number, .alpha = .number }, .minimum = 3, .result = .color },
+    .hsl = .{ .args = .{ .hue = .angle, .saturation = .number, .lightness = .number, .alpha = .number }, .minimum = 3, .result = .color },
+    .hsv = .{ .args = .{ .hue = .angle, .saturation = .number, .value = .number, .alpha = .number }, .minimum = 3, .result = .color },
+    .oklab = .{ .args = .{ .lightness = .number, .a = .number, .b = .number, .alpha = .number }, .minimum = 3, .result = .color },
+    .oklch = .{ .args = .{ .lightness = .number, .chroma = .number, .hue = .angle, .alpha = .number }, .minimum = 3, .result = .color },
+    .mix = .{ .args = .{ .a = .color, .b = .color, .t = .number }, .named = .{ .space = .string }, .minimum = 3, .result = .color },
+    .sample = .{ .args = .{ .colors = .list, .value = .number }, .named = .{ .levels = .list, .space = .string }, .minimum = 2, .result = .color },
 };
 
 pub const solver = .{

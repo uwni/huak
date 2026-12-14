@@ -1,0 +1,71 @@
+// One diagram, three local themes. Both gradients and strokes read color lists.
+import paint.*
+import palette
+import theme
+import colors.{hex, alpha}
+import brush
+
+ink := hex("172b3b")
+muted := hex("536778")
+
+fn caption(name:string, tint:color, size:length) -> text
+    return typ[#text(font: "Libertinus Serif", size: huak.size, fill: huak.tint, huak.name)]
+end
+
+fn diagram(t:theme.Theme, name:string) -> picture
+    tile := picture()
+    wave := (14pt, 37pt) ~~ (48pt, 73pt) ~~ (96pt, 37pt) ~~ (144pt, 73pt)
+    drawing tile do
+        +rectangle((0pt, 0pt), 158pt, 102pt) filled t.paper
+        for y in 34:11:78 do
+            +draw (14pt, y*1pt)--(144pt, y*1pt) with pen(t.grid, 0.45pt)
+        end
+        +draw (14pt, 34pt)--(144pt, 78pt) with pen(t.secondary, 1.1pt)
+        +draw wave with pen(t.primary, 2pt)
+        +circle((48pt, 73pt), 9pt) filled t.accent.alpha(0.16)
+        +circle((48pt, 73pt), 3.6pt) filled t.accent
+        +caption(name, t.ink, 11pt) at (14pt, 12pt)
+    end
+    return tile
+end
+
+fn swatches(dst:picture, name:string, colors:list, y:length)
+    width := 384pt/len(colors)
+    drawing dst do
+        +caption(name, ink, 10pt) at (24pt, y+3pt)
+        for i in 0:len(colors)-1 do
+            +rectangle((136pt+i*width, y), width-2pt, 14pt) filled palette.pick(colors, i)
+        end
+    end
+end
+
+fn band(dst:picture, name:string, colors:list, y:length)
+    origin := (136pt, y)
+    wash := gradient.linear(origin, origin+(382pt, 0pt), colors)
+    drawing dst do
+        +caption(name, ink, 10pt) at (24pt, y+3pt)
+        +fill(rectangle(origin, 382pt, 14pt), wash)
+    end
+end
+
+export sheet := picture(542pt, 442pt)
+default sheet
+drawing sheet do
+    +rectangle((0pt, 0pt), 542pt, 442pt) filled hex("f2f4f5")
+    +caption("Color in huak", ink, 24pt) at (24pt, 398pt)
+    +brush.spectrum((334pt, 405pt)~~(389pt, 415pt)~~(453pt, 397pt)~~(516pt, 410pt), 4pt, palette.viridis(), 140)
+    +diagram(theme.light(), "Light") shifted (24pt, 272pt)
+    +diagram(theme.dark(), "Dark") shifted (192pt, 272pt)
+    +diagram(theme.monochrome(), "Monochrome") shifted (360pt, 272pt)
+    +caption("Series", muted, 14pt) at (24pt, 243pt)
+    +caption("Continuous scales", muted, 14pt) at (24pt, 144pt)
+end
+
+swatches(sheet, "Huak", palette.huak(), 215pt)
+swatches(sheet, "Okabe–Ito", palette.okabe_ito(), 193pt)
+swatches(sheet, "Tableau 10", palette.tableau10(), 171pt)
+band(sheet, "Viridis", palette.viridis(), 116pt)
+band(sheet, "Magma", palette.magma(), 94pt)
+band(sheet, "Cividis", palette.cividis(), 72pt)
+band(sheet, "Coolwarm", palette.coolwarm(), 50pt)
+band(sheet, "Twilight", palette.twilight(), 28pt)

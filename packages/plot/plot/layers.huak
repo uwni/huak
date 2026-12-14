@@ -1,6 +1,7 @@
 // Painting data layers, also in pieces between axis breaks.
 import math.{min, max}
 import assertions.assert
+import palette
 import geometry.{rectangle}
 import object.{append, draw, fill, clip as clip_picture}
 import transform.mapped
@@ -17,8 +18,8 @@ import "panels.huak".{Panel, affine_point, raw_point, errorbar_upper}
 
 export fn series_color(item:any, series_index:int, colors:list) -> color
     kind:string := item.kind
-    if kind == "annotation" or kind == "cells" then return colors[series_index%len(colors)] end
-    return item.color ?? colors[series_index%len(colors)]
+    if kind != "annotation" and kind != "cells" and item.color != none then return item.color end
+    return palette.pick(colors, series_index)
 end
 
 export fn series_pen(item:any, ink:color, width:length) -> pen
@@ -173,7 +174,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
             a := raw_point(panel, c, c.x[i], c.y[i], i)
             b := raw_point(panel, c, c.x1[i], c.y1[i], i)
             shape := rectangle((min(a.x, b.x), min(a.y, b.y)), math.abs(b.x-a.x), math.abs(b.y-a.y))
-            append(dst, fill(shape, heat.color_at(c.colormap, heat.normalized(c, c.z[i]))))
+            append(dst, fill(shape, palette.sample(c.colormap, heat.normalized(c, c.z[i]))))
             outline := c.pen
             if outline != none then append(dst, draw(shape, outline)) end
         end

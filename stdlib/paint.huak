@@ -28,9 +28,7 @@ end
 mixfix(tapered) _ tapered _ in path
 export tapered
 
-fn rainbow(curve:path, width:length) -> object
-    return brush.rainbow(curve, width, 400)
-end
+import brush.rainbow
 mixfix(rainbow) _ rainbow _ in path
 export rainbow
 

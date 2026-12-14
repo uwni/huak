@@ -3,13 +3,17 @@
 import geometry.{rectangle}
 import object.{append, fill, clip as clip_picture}
 import "model.huak".{Figure, primary}
-import "panels.huak".{palette, prepare}
+import "panels.huak".prepare
+import palette
+import assertions.assert
 import "placement.huak".{layout}
 import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 import "bar_labels.huak" as bar_labels
 
 export fn render(fig:Figure) -> picture
+    colors := fig.palette ?? palette.huak()
+    assert(len(colors) > 0, "palette must not be empty")
     panels := prepare(fig)
     layout(fig, panels)
     // auto_bounds crops the output to the drawn content instead of the figure.
@@ -19,7 +23,6 @@ export fn render(fig:Figure) -> picture
     end
     bg := fig.background
     if bg != none then append(dst, fill(rectangle((0pt, 0pt), fig.width, fig.height), bg)) end
-    colors := palette(fig)
     for panel in panels do
         decorations(dst, panel, fig, false)
         clipped_group:picture? := none
@@ -58,7 +61,7 @@ export fn render(fig:Figure) -> picture
             paint_layer(target, view, item, ink, width)
         end
         decorations(dst, panel, fig, true)
-        legend(dst, panel, fig)
+        legend(dst, panel, fig, colors)
         colorbar(dst, panel)
     end
     return dst

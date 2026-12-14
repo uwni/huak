@@ -50,7 +50,7 @@ test "standard root exports module namespaces and preserves nested native and so
             root = module;
         };
         try t.expect(root != null);
-        const names = [_][]const u8{ "math", "geometry", "color", "pen", "transform", "picture", "object", "text", "animation", "solver", "assertions", "collections", "brush", "engraving", "paint", "weave", "regions", "pen_motion", "solving", "animating" };
+        const names = [_][]const u8{ "math", "geometry", "color", "pen", "transform", "picture", "object", "text", "animation", "solver", "assertions", "collections", "palette", "theme", "brush", "engraving", "paint", "weave", "regions", "pen_motion", "solving", "animating" };
         try t.expectEqual(names.len, root.?.exports.len);
         for (root.?.exports) |exposed| {
             try t.expect(exposed.target == .namespace);
@@ -183,7 +183,7 @@ test "fillet rounds polygons and rounded_rect accepts per-corner radii" {
 test "standard module private functions and unknown modules remain diagnosed" {
     for ([_]bool{ false, true }) |optimize| {
         for ([_]struct { source: []const u8, message: []const u8 }{
-            .{ .source = "import brush\nc:=brush.hue_rgb(1)", .message = "does not export 'hue_rgb'" },
+            .{ .source = "import palette\nc:=palette.decode([])", .message = "does not export 'decode'" },
             .{ .source = "import std.circle", .message = "does not export 'circle'" },
             .{ .source = "import std.assert", .message = "does not export 'assert'" },
             .{ .source = "import std.paint.brush", .message = "does not export 'brush'" },

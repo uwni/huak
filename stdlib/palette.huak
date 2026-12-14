@@ -1,0 +1,67 @@
+// A palette is an ordinary list of colors. Each factory returns a new list.
+import assertions.assert
+import color.{rgb, hex, sample}
+import "std/palette/maps.huak".{viridis, plasma, magma, inferno, cividis, turbo, twilight, coolwarm}
+export sample, viridis, plasma, magma, inferno, cividis, turbo, twilight, coolwarm
+
+export fn pick(colors:list, index:int) -> color
+    assert(len(colors) > 0, "palette must not be empty")
+    assert(index >= 0, "palette index must be nonnegative")
+    return colors[index % len(colors)]
+end
+
+export fn steps(colors:list, count:int; space:string = "rgb") -> list
+    assert(count > 0, "palette steps must be positive")
+    if count == 1 then return [sample(colors, 0.5, space: space)] end
+    result := []
+    for i in 0:count-1 do result += sample(colors, i/(count-1), space: space) end
+    return result
+end
+
+export fn reversed(colors:list) -> list
+    return colors[len(colors)-1:-1:0]
+end
+
+// Huak's original series and heatmap stops. Preserve their unquantized values.
+export fn huak() -> list
+    return [rgb(0, 0.45, 0.7), rgb(0.85, 0.33, 0.1), rgb(0, 0.6, 0.5), rgb(0.8, 0.47, 0.65), rgb(0.9, 0.6, 0), rgb(0.35, 0.7, 0.9)]
+end
+
+export fn sequential() -> list
+    return [rgb(0.267, 0.005, 0.329), rgb(0.23, 0.322, 0.546), rgb(0.128, 0.567, 0.551), rgb(0.369, 0.789, 0.383), rgb(0.993, 0.906, 0.144)]
+end
+
+export fn diverging() -> list
+    return [rgb(0.23, 0.30, 0.75), rgb(0.865, 0.865, 0.865), rgb(0.706, 0.016, 0.15)]
+end
+
+export fn grayscale() -> list
+    return [rgb(0, 0, 0), rgb(1, 1, 1)]
+end
+
+export fn rainbow() -> list
+    return [rgb(1, 0, 0), rgb(1, 1, 0), rgb(0, 1, 0), rgb(0, 1, 1), rgb(0, 0, 1), rgb(1, 0, 1)]
+end
+
+// Okabe & Ito, Color Universal Design. https://jfly.uni-koeln.de/color/
+export fn okabe_ito() -> list
+    return [hex("e69f00"), hex("56b4e9"), hex("009e73"), hex("f0e442"), hex("0072b2"), hex("d55e00"), hex("cc79a7"), hex("000000")]
+end
+
+// Tableau 10. https://d3js.org/d3-scale-chromatic/categorical
+export fn tableau10() -> list
+    return [hex("4e79a7"), hex("f28e2c"), hex("e15759"), hex("76b7b2"), hex("59a14f"), hex("edc949"), hex("af7aa1"), hex("ff9da7"), hex("9c755f"), hex("bab0ab")]
+end
+
+// ColorBrewer, Cynthia Brewer, Mark Harrower & Penn State. https://colorbrewer2.org/
+export fn set1() -> list
+    return [hex("e41a1c"), hex("377eb8"), hex("4daf4a"), hex("984ea3"), hex("ff7f00"), hex("ffff33"), hex("a65628"), hex("f781bf"), hex("999999")]
+end
+
+export fn pastel() -> list
+    return [hex("fbb4ae"), hex("b3cde3"), hex("ccebc5"), hex("decbe4"), hex("fed9a6"), hex("ffffcc"), hex("e5d8bd"), hex("fddaec"), hex("f2f2f2")]
+end
+
+export fn rd_bu() -> list
+    return [hex("67001f"), hex("b2182b"), hex("d6604d"), hex("f4a582"), hex("fddbc7"), hex("f7f7f7"), hex("d1e5f0"), hex("92c5de"), hex("4393c3"), hex("2166ac"), hex("053061")]
+end

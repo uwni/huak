@@ -10,7 +10,8 @@ import "scales.huak" as scales
 import "markers.huak" as markers
 import "labels.huak" as labels
 import "heatmap.huak" as heat
-import "panels.huak".{Panel, palette}
+import "panels.huak".Panel
+import palette
 import "layers.huak".{series_color, series_pen, series_marker}
 
 export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
@@ -54,7 +55,7 @@ fn title_share(align:string) -> float
     return 0.5
 end
 
-export fn legend(dst:picture, panel:Panel, fig:Figure)
+export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
     ax := panel.source
     position := ax.legend
     if position == "none" or len(panel.legends) == 0 then return end
@@ -68,7 +69,6 @@ export fn legend(dst:picture, panel:Panel, fig:Figure)
     if fig.background != none then
         append(dst, fill(rectangle(p, size.x, size.y), rgb(1, 1, 1, 0.94)))
     end
-    colors := palette(fig)
     columns := ax.legend_columns
     rows := int(ceil(float(len(panel.legends))/columns))
     height := (size.y-8pt)/rows
@@ -121,7 +121,7 @@ export fn colorbar(dst:picture, panel:Panel)
             if vertical then extent = extent+(0pt, min(1pt, size.y*(127-i)/128))
             else extent = extent+(min(1pt, size.x*(127-i)/128), 0pt) end
         end
-        append(dst, fill(rectangle(p, extent.x, extent.y), heat.color_at(item.colormap, float(i)/127)))
+        append(dst, fill(rectangle(p, extent.x, extent.y), palette.sample(item.colormap, float(i)/127)))
     end
     stroke := pen(rgb(0.2, 0.2, 0.2), 0.5pt)
     for i in 0:len(panel.color_ticks)-1 do

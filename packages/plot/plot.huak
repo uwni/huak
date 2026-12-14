@@ -3,10 +3,9 @@ import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, Lines
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
 import "plot/statistics.huak".{area, where_above, where_below}
-import "plot/heatmap.huak".{colormap}
 export Figure, Axis, Side, Marker, BarLabels, BarDatum
 export Lines, Scatter, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
-export add_axis, axis, area, where_above, where_below, colormap
+export add_axis, axis, area, where_above, where_below
 export remap, on_axes, arrowed, breaks
 export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels
 export insert, link_x, link_y, marker, custom_marker, render
@@ -28,7 +27,6 @@ mixfix(Parametric) parametric _ over _ in unary
 mixfix(Bar) bar categories _ values _ in unary
 mixfix(Hist) hist _ in unary
 mixfix(Heatmap) heatmap _ in unary
-mixfix(colormap) colormap _ in unary
 mixfix(Errorbars) errorbars x _ y _ errors _ in unary
 mixfix(Band) band x _ lower _ upper _ in unary
 mixfix(area) area x _ y _ in unary

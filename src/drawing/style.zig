@@ -5,41 +5,7 @@ const Nib = @import("pen/nib.zig").Nib;
 const Motion = @import("pen/Motion.zig");
 pub const Pool = @import("style/Pool.zig");
 
-pub const Color = struct {
-    r: f64 = 0,
-    g: f64 = 0,
-    b: f64 = 0,
-    a: f64 = 1,
-    pub const black: Color = .{};
-    pub const white: Color = .{ .r = 1, .g = 1, .b = 1 };
-    /// Outputs write each channel in 8 bits, as a level from 0 to this.
-    pub const max_level = 255;
-    /// Half a step of the 8-bit channels outputs write: how far a color that
-    /// stands in for another may stray from it.
-    pub const tolerance = 0.5 / @as(f64, max_level);
-    /// The level outputs write for a channel, from 0 to `max_level`.
-    pub fn level(channel: f64) f64 {
-        return @round(channel * max_level);
-    }
-    pub fn valid(self: Color) bool {
-        inline for (.{ "r", "g", "b", "a" }) |field| {
-            const value = @field(self, field);
-            if (!std.math.isFinite(value) or value < 0 or value > 1) return false;
-        }
-        return true;
-    }
-    pub fn lerp(self: Color, other: Color, t: f64) Color {
-        return .{
-            .r = self.r + (other.r - self.r) * t,
-            .g = self.g + (other.g - self.g) * t,
-            .b = self.b + (other.b - self.b) * t,
-            .a = self.a + (other.a - self.a) * t,
-        };
-    }
-    pub fn maxDiff(self: Color, other: Color) f64 {
-        return @max(@max(@abs(self.r - other.r), @abs(self.g - other.g)), @max(@abs(self.b - other.b), @abs(self.a - other.a)));
-    }
-};
+pub const Color = @import("style/Color.zig");
 const strokes = @import("pen/stroke.zig");
 pub const Cap = strokes.Cap;
 pub const Join = strokes.Join;
@@ -242,6 +208,10 @@ pub const Gradient = union(enum) {
         }
 
         pub fn at(self: Stops, value: f64) Color {
+            return self.sample(value, .rgb);
+        }
+
+        pub fn sample(self: Stops, value: f64, space: Color.Space) Color {
             const next = std.sort.partitionPoint(f64, self.levels, value, struct {
                 fn below(target: f64, level: f64) bool {
                     return level <= target;
@@ -250,8 +220,12 @@ pub const Gradient = union(enum) {
             if (next == 0) return self.colors[0];
             if (next == self.levels.len) return self.colors[next - 1];
             const low = self.levels[next - 1];
-            const fraction = (value - low) / (self.levels[next] - low);
-            return self.colors[next - 1].lerp(self.colors[next], fraction);
+            const high = self.levels[next];
+            const fraction = if (std.math.isFinite(high - low))
+                (value - low) / (high - low)
+            else
+                (value / 2 - low / 2) / (high / 2 - low / 2);
+            return self.colors[next - 1].mix(self.colors[next], fraction, space);
         }
     };
 

@@ -1,0 +1,41 @@
+// Drawing roles belong to the caller. No active theme or global color cycle.
+import color.{hex, rgb}
+import palette
+
+export struct Theme
+    paper:color = rgb(1, 1, 1)
+    ink:color = rgb(0.15, 0.15, 0.15)
+    primary:color = hex("175b96")
+    secondary:color = hex("08776e")
+    accent:color = hex("c04217")
+    muted:color = hex("647184")
+    grid:color = rgb(0.88, 0.88, 0.88)
+    series:list = palette.huak()
+end
+
+export fn light() -> Theme
+    return Theme()
+end
+
+export fn dark() -> Theme
+    return Theme(
+        paper: hex("141a24"),
+        ink: hex("edf2f7"),
+        primary: hex("82bdff"),
+        secondary: hex("65d8c2"),
+        accent: hex("ffae75"),
+        muted: hex("9caabd"),
+        grid: hex("354152"),
+        series: [hex("82bdff"), hex("ffae75"), hex("65d8c2"), hex("efa0cb"), hex("f8d366"), hex("a5a4fb")],
+    )
+end
+
+export fn monochrome() -> Theme
+    return Theme(
+        primary: hex("272727"),
+        secondary: hex("646464"),
+        accent: hex("000000"),
+        muted: hex("858585"),
+        series: palette.steps([hex("111111"), hex("999999")], 5),
+    )
+end

@@ -4,6 +4,8 @@ import transform.matrix
 import object.{fill, append, flatten_transparency}
 import paint.clipped
 import color.rgb
+import colors.{lighten, darken}
+import palette.sample
 import assertions.assert
 
 export struct Shade
@@ -55,8 +57,8 @@ end
 
 // Palette choice is independent of the geometric light and gleam boundaries.
 export fn tone(ink:color, level:float) -> color
-    if level < 0 then return rgb(ink.r*(1+level), ink.g*(1+level), ink.b*(1+level), ink.a) end
-    return rgb(ink.r+(1-ink.r)*level, ink.g+(1-ink.g)*level, ink.b+(1-ink.b)*level, ink.a)
+    if level < 0 then return darken(ink, -level) end
+    return lighten(ink, level)
 end
 
 // The band palette as color stops over n·l: dark on the unlit side, the ink
@@ -67,18 +69,6 @@ fn shade_stops(ink:color) -> list
     return [tone(ink, DARKEST), ink, tone(ink, LIGHTEST)]
 end
 SHADE_LEVELS := [0, 0.58 / 0.91, 1]
-
-fn blend(a:color, b:color, t:float) -> color
-    return rgb(a.r+(b.r-a.r)*t, a.g+(b.g-a.g)*t, a.b+(b.b-a.b)*t, a.a+(b.a-a.a)*t)
-end
-
-fn ramp(colors:list, levels:list, value:float) -> color
-    if value <= levels[0] then return colors[0] end
-    for k in 1:len(levels)-1 do
-        if value <= levels[k] then return blend(colors[k-1], colors[k], (value-levels[k-1])/(levels[k]-levels[k-1])) end
-    end
-    return colors[len(colors)-1]
-end
 
 // Highlight opacity: the band lobes' 0.88 at the center, fading with the
 // square of the glint to nothing at the highlight's edge.
@@ -110,7 +100,7 @@ fn profile_stops(field:SmoothField, colors:list, levels:list) -> list
             end
         end
         offsets += [here]
-        stops += [ramp(colors, levels, light)]
+        stops += [sample(colors, light, levels: levels)]
     end
     return [stops, offsets]
 end
@@ -163,7 +153,7 @@ fn smooth_light(face:VisibleFace, field:SmoothField, ink:color) -> picture
     shine := false
     for g in glows do if g > 0 then shine = true end end
     if field.kind == "constant" then
-        append(result, fill(face.region, ramp(colors, SHADE_LEVELS, field.diffuse[0])))
+        append(result, fill(face.region, sample(colors, field.diffuse[0], levels: SHADE_LEVELS)))
         if shine then append(result, fill(face.region, rgb(1, 1, 1, glows[0]))) end
     else
         start := field.start

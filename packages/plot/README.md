@@ -35,6 +35,27 @@ default render fig
 
 完整参数和数据语义见 [API 文档](docs/plot.md)；示例及真实 SVG/PDF 见 [图集](docs/gallery.md)。实际运行记录及限制见 [验证记录](docs/verification.md)。
 
+## 配色
+
+`Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。前者在各系列间循环使用，后者按 `clim` 在色标间插值，并与色条共用取色规则。
+
+```huak
+import "../plot.huak".*
+import palette
+import theme
+
+t := theme.light()
+fig := Figure(background: t.paper, ink: t.ink, grid_color: t.grid, palette: t.series)
+ax := axis(fig)
+plotting ax do
+    +Heatmap([[0, 2], [1, 3]], colormap: palette.viridis(), clim: [0, 3])
+    colorbar "right"
+end
+default render(fig)
+```
+
+迁移热图时，将 `colormap("diverging")` 改为 `palette.diverging()`，将 `colormap("sequential")` 改为 `palette.sequential()`。自定义色标中的每个 `[r, g, b]` 改写成 `color.rgb(r, g, b)`。见[热图示例](examples/heatmap.huak)。
+
 ## 柱上标签
 
 在 `plotting` 块里写 `+Bar(xs, ys, labels: BarLabels())` 即可显示每根柱的数值。`label` 为图例文字，`labels` 控制柱上标签。下面的柱高为 24、42、34，柱内显示各自相对于 20 的倍数。
