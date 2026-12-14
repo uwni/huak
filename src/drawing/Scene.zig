@@ -39,7 +39,17 @@ pub const Object = struct {
         return &self.scene.links.items[self.index];
     }
     pub fn parent(self: Object) ?Object {
-        return self.link().parent.resolve(self.scene);
+        return self.link().get(.parent).resolve(self.scene);
+    }
+    pub fn next(self: Object) ?Object {
+        return self.link().get(.next).resolve(self.scene);
+    }
+    pub fn connect(self: Object, comptime edge: Link.Edge, target: ?Object) void {
+        self.link().set(edge, if (target) |item| Reference.to(self.scene, item) else .{});
+    }
+    pub fn exclusionRef(self: Object) ?DisplayList.PathRef {
+        const id = self.link().exclusion_id;
+        return if (id == none) null else self.parent().?.scene.exclusions.items[id];
     }
     pub fn container(self: Object) *Container {
         return &self.scene.containers.items[self.link().children];
@@ -60,13 +70,26 @@ pub const Reference = struct {
         return .{ .scene = if (item.scene == local) null else item.scene, .index = item.index };
     }
 };
+// Group the pointers and indices by width to avoid padding every edge.
+// A placement refers to an immutable mask in the parent's coordinate space.
 const Link = struct {
-    parent: Reference = .{},
-    next: Reference = .{},
-    // Holes belong to the placement, in its parent's local coordinates.
-    excluded: ?DisplayList.PathRef = null,
+    const Edge = enum { parent, next };
+    owners: [2]?*Scene = .{ null, null },
+    indices: [2]Index = .{ none, none },
+    exclusion_id: Index = none,
     children: Index = none,
     visible: bool = true,
+
+    fn get(self: *const Link, comptime edge: Edge) Reference {
+        const i = @backingInt(edge);
+        return .{ .scene = self.owners[i], .index = self.indices[i] };
+    }
+
+    fn set(self: *Link, comptime edge: Edge, ref: Reference) void {
+        const i = @backingInt(edge);
+        self.owners[i] = ref.scene;
+        self.indices[i] = ref.index;
+    }
 };
 /// How SVG export represents mesh fills (which SVG has no native mesh gradient for).
 /// PDF export always uses native Type 7 shading and ignores this setting.
@@ -127,6 +150,7 @@ storage: Storage,
 nodes: std.ArrayList(Node) = .empty,
 links: std.ArrayList(Link) = .empty,
 containers: std.ArrayList(Container) = .empty,
+exclusions: std.ArrayList(DisplayList.PathRef) = .empty,
 
 /// Identity registry only; entries do not grant mutation or transfer rights.
 pub const Owners = std.array_hash_map.Auto(*const Scene, void);
@@ -135,6 +159,7 @@ pub fn allocatedBytes(self: *const Scene) usize {
     return self.nodes.capacity * @sizeOf(Node) +
         self.storage.segments.allocatedBytes() +
         self.links.capacity * @sizeOf(Link) + self.containers.capacity * @sizeOf(Container) +
+        self.exclusions.capacity * @sizeOf(DisplayList.PathRef) +
         self.storage.styles.allocatedBytes() + self.storage.knotBytes();
 }
 
@@ -146,11 +171,20 @@ pub fn init(allocator: Allocator) !Scene {
 }
 
 pub fn deinit(self: *Scene) void {
+    self.exclusions.deinit(self.storage.allocator);
     self.containers.deinit(self.storage.allocator);
     self.links.deinit(self.storage.allocator);
     self.nodes.deinit(self.storage.allocator);
     self.storage.deinit();
     self.* = undefined;
+}
+
+pub fn addExclusion(self: *Scene, ref: DisplayList.PathRef) !Index {
+    if (ref.count == 0) return none;
+    if (self.exclusions.items.len == none) return error.TooManyObjects;
+    const index: Index = @intCast(self.exclusions.items.len);
+    try self.exclusions.append(self.storage.allocator, ref);
+    return index;
 }
 
 pub fn getNode(self: *const Scene, index: Index) !*const Node {
@@ -216,6 +250,7 @@ pub fn copy(self: *const Scene, allocator: Allocator, meshes: ?*Storage.MeshStor
 const SubtreeSize = struct {
     nodes: usize = 1,
     groups: usize = 0,
+    exclusions: usize = 0,
     segments: usize = 0,
     scalars: usize = 0,
     depth: usize = 0,
@@ -245,12 +280,13 @@ pub fn subtreeSize(self: *const Scene, index: Index, depth: usize) anyerror!Subt
         size.groups = 1;
         var children_ = try self.children(index);
         while (children_.next()) |child| {
-            const masked: usize = @intFromBool(child.link().excluded != null);
+            const masked: usize = @intFromBool(child.link().exclusion_id != none);
             const nested = try child.scene.subtreeSize(child.index, depth + 1 + masked);
             size.nodes += nested.nodes;
             size.groups += nested.groups;
+            size.exclusions += nested.exclusions + masked;
             try size.include(nested.segments, nested.scalars);
-            if (child.link().excluded) |ref| try size.geometry(try self.storage.range(ref));
+            if (child.exclusionRef()) |ref| try size.geometry(try self.storage.range(ref));
             size.depth = @max(size.depth, 1 + masked + nested.depth);
         }
     }
@@ -273,7 +309,7 @@ pub const Children = struct {
     cursor: ?Object,
     pub fn next(self: *Children) ?Object {
         const object_ = self.cursor orelse return null;
-        self.cursor = object_.link().next.resolve(object_.scene);
+        self.cursor = object_.next();
         return object_;
     }
 };
@@ -362,7 +398,7 @@ pub fn applyTransform(self: *Scene, index: Index, value: g.Transform) !void {
 pub fn ancestorDepth(self: *const Scene, parent: ?Index) usize {
     var cursor: ?Object = if (parent) |index| self.object(index) else null;
     var depth: usize = 0;
-    while (cursor) |node| : (cursor = node.parent()) depth += 1 + @as(usize, @intFromBool(node.link().excluded != null));
+    while (cursor) |node| : (cursor = node.parent()) depth += 1 + @as(usize, @intFromBool(node.link().exclusion_id != none));
     return depth;
 }
 
@@ -382,9 +418,9 @@ pub fn composeTransform(current: g.Transform, value: g.Transform) !g.Transform {
 }
 
 pub fn attach(parent: Object, item: Object) void {
-    if (parent.container().last.resolve(parent.scene)) |last| last.link().next = Reference.to(last.scene, item) else parent.container().first = Reference.to(parent.scene, item);
+    if (parent.container().last.resolve(parent.scene)) |last| last.connect(.next, item) else parent.container().first = Reference.to(parent.scene, item);
     parent.container().last = Reference.to(parent.scene, item);
-    item.link().parent = Reference.to(item.scene, parent);
+    item.connect(.parent, parent);
 }
 
 /// The single path node represented by `index`: the node itself if it is a
@@ -413,6 +449,7 @@ fn onlyPath(scene: *const Scene, index: Index, found: *?Object) error{InvalidObj
 test {
     _ = @import("scene/snapshots.zig");
     _ = @import("scene/placement_test.zig");
+    _ = @import("scene/exclusions_test.zig");
     _ = @import("scene/cloning.zig");
     _ = @import("scene/ownership.zig");
 }

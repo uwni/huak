@@ -19,7 +19,7 @@ test "excluded child placements validate atomically and copy with their parent" 
     const layer = try scene.addPath(0, &hole, &.{ .fill = .black }, .{});
     const outside = try scene.addPicture(null, .{}, null);
     try std.testing.expectError(error.DifferentParents, placement.exclude(&scene, 0, &.{ scene.object(layer), scene.object(outside) }, hole));
-    try std.testing.expect(scene.object(layer).link().excluded == null);
+    try std.testing.expect(scene.object(layer).exclusionRef() == null);
     try placement.exclude(&scene, 0, &.{ scene.object(layer), scene.object(layer) }, hole);
     var clipped = try snapshots.snapshot(&scene, a, 0, null);
     defer clipped.deinit();
@@ -30,7 +30,7 @@ test "excluded child placements validate atomically and copy with their parent" 
     defer copy_view.deinit();
     try std.testing.expectEqualDeep(clipped.picture.commands.items[1].push.clip, copy_view.picture.commands.items[1].push.clip);
     try placement.place(&scene, outside, scene.object(layer), null);
-    try std.testing.expect(scene.object(layer).link().excluded == null);
+    try std.testing.expect(scene.object(layer).exclusionRef() == null);
 }
 
 test "an enclosed object keeps its place and its hole inside a new picture" {
@@ -59,8 +59,8 @@ test "an enclosed object keeps its place and its hole inside a new picture" {
     var inside = try scene.children(box);
     try std.testing.expectEqual(middle, inside.next().?.index);
     try std.testing.expect(inside.next() == null);
-    try std.testing.expect(scene.object(middle).link().excluded == null);
-    try std.testing.expect(scene.object(box).link().excluded != null);
+    try std.testing.expect(scene.object(middle).exclusionRef() == null);
+    try std.testing.expect(scene.object(box).exclusionRef() != null);
     try std.testing.expect(!try scene.isVisible(last));
     // The same drawing one level deeper: the hole, then the new picture.
     var after = try snapshots.snapshot(&scene, a, 0, null);

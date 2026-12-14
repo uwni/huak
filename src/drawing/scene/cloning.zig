@@ -20,14 +20,16 @@ pub fn clone(self: *Scene, parent: ?Index, source: *const Scene, index: Index, t
     _ = try source.getNode(index);
     const size = try source.subtreeSize(index, 0);
     if (self.ancestorDepth(parent) + size.depth > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
-    if (size.nodes >= none - self.links.items.len) return error.TooManyObjects;
+    if (size.nodes >= none - self.links.items.len or size.exclusions >= none - self.exclusions.items.len) return error.TooManyObjects;
     try self.links.ensureUnusedCapacity(self.storage.allocator, size.nodes);
     try self.containers.ensureUnusedCapacity(self.storage.allocator, size.groups);
     try self.nodes.ensureUnusedCapacity(self.storage.allocator, size.nodes);
+    try self.exclusions.ensureUnusedCapacity(self.storage.allocator, size.exclusions);
     const old_geometry = self.storage.segments.len;
     try self.storage.segments.ensureUnusedCapacity(self.storage.allocator, size.segments, size.scalars);
     const old_count = self.links.items.len;
     const old_groups = self.containers.items.len;
+    const old_exclusions = self.exclusions.items.len;
     const old_parent = if (parent) |group_| self.object(group_).container().* else null;
     errdefer {
         for (self.nodes.items[old_count..]) |node_| if (node_ == .path) self.storage.styles.release(node_.path.style);
@@ -35,9 +37,10 @@ pub fn clone(self: *Scene, parent: ?Index, source: *const Scene, index: Index, t
         self.storage.truncateGeometry(old_geometry);
         self.links.items.len = old_count;
         self.containers.items.len = old_groups;
+        self.exclusions.shrinkRetainingCapacity(old_exclusions);
         if (old_parent) |link| {
             self.object(parent.?).container().* = link;
-            if (link.last.resolve(self)) |last| last.link().next = .{};
+            if (link.last.resolve(self)) |last| last.connect(.next, null);
         }
     }
     return cloneInto(self, parent, source, index, old_count, if (std.meta.eql(transform_, g.Transform{})) null else transform_);
@@ -66,8 +69,8 @@ fn cloneInto(self: *Scene, parent: ?Index, source: *const Scene, index: Index, l
     while (children_.next()) |child| {
         if (child.scene == self and child.index >= limit) break;
         const cloned = try cloneInto(self, node, child.scene, child.index, limit, null);
-        if (child.link().excluded) |ref| {
-            self.links.items[cloned].excluded = self.storage.copyRange(source.storage.asGeometry(), ref);
+        if (child.exclusionRef()) |ref| {
+            self.links.items[cloned].exclusion_id = try self.addExclusion(self.storage.copyRange(source.storage.asGeometry(), ref));
         }
     }
     return node;

@@ -81,9 +81,7 @@ pub fn storageClosure(self: *const Scene, allocator: Allocator) !Owners {
     while (cursor < owners.count()) : (cursor += 1) {
         const scene = owners.keys()[cursor];
         for (scene.links.items) |link| {
-            for ([_]Reference{ link.parent, link.next }) |reference| {
-                if (reference.scene) |owner| try owners.put(allocator, owner, {});
-            }
+            for (link.owners) |foreign| if (foreign) |owner| try owners.put(allocator, owner, {});
         }
         for (scene.containers.items) |children_| {
             for ([_]Reference{ children_.first, children_.last }) |reference| {
@@ -174,6 +172,8 @@ pub fn takeStorage(self: *Scene) Storage {
     self.links = .empty;
     self.containers.deinit(result.allocator);
     self.containers = .empty;
+    self.exclusions.deinit(result.allocator);
+    self.exclusions = .empty;
     return result;
 }
 
