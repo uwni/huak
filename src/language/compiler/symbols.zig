@@ -126,7 +126,7 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
             const function = try self.narrow(self.output.items.len + self.function_base, field.span);
             const kind = self.build.records.items[record_index].fields[index].kind;
             @constCast(self.build.records.items[record_index].fields)[index].default_function = function;
-            try self.output.append(self.allocator, .{
+            try self.output.append(self.build.syntax_allocator, .{
                 .module = self.environment.module_index,
                 .name = try self.allocator.print("<{s}.{s} default>", .{ structure.name, field.name }),
                 .code = &.{},
@@ -154,7 +154,7 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
             const index: u32 = @intCast(self.output.items.len + self.function_base);
             const kind = self.output.items[function_index].parameters[slot];
             @constCast(self.output.items[function_index].default_functions)[slot] = index;
-            try self.output.append(self.allocator, .{ .module = self.environment.module_index, .name = try self.allocator.print("<{s}.{s} default>", .{ function.name, param.name }), .code = &.{}, .parameters = &.{}, .result = kind, .local_types = &.{}, .span = param.span });
+            try self.output.append(self.build.syntax_allocator, .{ .module = self.environment.module_index, .name = try self.allocator.print("<{s}.{s} default>", .{ function.name, param.name }), .code = &.{}, .parameters = &.{}, .result = kind, .local_types = &.{}, .span = param.span });
             try self.expression_defaults.append(self.allocator, .{ .expression = expression, .function = index, .kind = kind, .span = param.span });
         }
     }

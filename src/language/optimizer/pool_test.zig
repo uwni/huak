@@ -107,7 +107,7 @@ test "shared pool index preserves standalone folding through append growth and p
         &.{ .{ .op = .constant, .a = 3 }, .{ .op = .constant, .a = 4 }, .{ .op = .subtract }, .{ .op = .store_global }, .{ .op = .halt } },
         &.{ .{ .op = .constant, .a = 6 }, .{ .op = .store_global }, .{ .op = .halt } },
         &.{ .{ .op = .constant, .a = 7 }, .{ .op = .constant, .a = 8 }, .{ .op = .constant, .a = 9 }, .{ .op = .halt } },
-        &.{ .{ .op = .constant, .a = 0 }, .{ .op = .constant, .a = 3 }, .{ .op = .divide, .span = .{ .start = 10, .end = 12 } }, .{ .op = .store_global }, .{ .op = .halt } },
+        &.{ .{ .op = .constant, .a = 0 }, .{ .op = .constant, .a = 3 }, .{ .op = .divide }, .{ .op = .store_global }, .{ .op = .halt } },
         &.{ .{ .op = .constant, .a = 999 }, .{ .op = .halt } },
     };
     for (cases, 0..) |code, round| {

@@ -115,10 +115,11 @@ pub fn appendList(self: *Machine, target: Value, input: Value) Error!void {
 }
 
 pub fn appendListItems(self: *Machine, instruction: bytecode.Instruction) Error!void {
-    self.current_span.start = instruction.b;
+    const append = self.cursor;
+    self.cursor = .{ .literal = append.instruction };
     const items = try self.arguments(instruction.a);
     try prepareListItems(self, items);
-    self.current_span = instruction.span;
+    self.cursor = append;
     const start = self.stack.items.len - items.len;
     const base = self.frames.items[self.frames.items.len - 1].stack_base;
     if (start <= base) return self.fail("invalid bytecode operand stack underflow", .{});

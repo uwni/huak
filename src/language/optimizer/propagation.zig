@@ -149,7 +149,7 @@ pub fn rewrite(allocator: Allocator, code: []const bc.Instruction, pool_allocato
     for (result, replacements) |*instruction, fact| if (fact) |value| {
         const constant = std.math.cast(u32, constants.items.len) orelse return error.BytecodeCapacity;
         try constants.append(pool_allocator, value);
-        instruction.* = .{ .op = .constant, .a = constant, .span = instruction.span, .module = instruction.module };
+        instruction.* = .{ .op = .constant, .a = constant };
     };
     return result;
 }

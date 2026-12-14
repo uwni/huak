@@ -226,8 +226,10 @@ test "polygon builtins preserve units modules host calls and native vector expor
         for ([_][]const u8{ "region_union", "region_intersection", "region_difference", "region_xor", "offset", "stroke_path", "clip_region", "clip_lines" }) |name| {
             var found = false;
             for (program.functions) |function| {
-                for (function.code) |instruction| {
-                    if (instruction.op == .call_builtin and std.mem.find(u8, program.modules[function.module].source_text[instruction.span.start..instruction.span.end], name) != null) found = true;
+                for (function.code, 0..) |instruction, ip| {
+                    if (instruction.op != .call_builtin) continue;
+                    const origin = function.location(ip);
+                    if (std.mem.find(u8, program.modules[origin.module].source_text[origin.span.start..origin.span.end], name) != null) found = true;
                 }
             }
             try t.expect(found);

@@ -119,10 +119,10 @@ test "compiled literal append handles branches loops and grouped span fallback" 
     defer program.deinit();
     var combined: usize = 0;
     var separate: usize = 0;
-    for (program.functions) |function| for (function.code) |instruction| {
+    for (program.functions) |function| for (function.code, 0..) |instruction, ip| {
         if (instruction.op == .list_append_items) {
             combined += 1;
-            try std.testing.expectEqualStrings("[i]", program.source_text[instruction.b..instruction.span.end]);
+            try std.testing.expectEqualStrings("[i]", program.source_text[instruction.b..function.location(ip).span.end]);
         }
         if (instruction.op == .list_append) separate += 1;
     };

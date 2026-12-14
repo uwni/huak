@@ -20,7 +20,7 @@ const TypstRead = typst.TypstRead;
 const Binding = symbols.Binding;
 
 compiler: *Compiler,
-code: std.ArrayList(bc.Instruction) = .empty,
+code: std.MultiArrayList(struct { instruction: bc.Instruction, location: bc.Location }) = .empty,
 locals: std.AutoHashMapUnmanaged(usize, Symbol) = .{},
 local_types: std.ArrayList(Type) = .empty,
 type_env: TypeEnv = .{},
@@ -40,17 +40,25 @@ pub fn init(compiler: *Compiler, entry: bool, result: Type) Context {
     return .{ .compiler = compiler, .entry = entry, .result = result };
 }
 pub fn emit(self: *Context, op: bc.Op, a: u32, b: u32, span: Span) !u32 {
-    const index = try self.compiler.narrow(self.code.items.len, span);
-    const instruction: bc.Instruction = .{ .op = op, .a = a, .b = b, .span = span, .module = self.compiler.environment.module_index };
+    const index = try self.compiler.narrow(self.code.len, span);
+    const instruction: bc.Instruction = .{ .op = op, .a = a, .b = b };
     const effect = instruction.stackEffect();
     std.debug.assert(self.stack_depth >= effect.consumed);
     self.stack_depth = self.stack_depth - effect.consumed + effect.produced;
-    try self.code.append(self.compiler.allocator, instruction);
+    try self.code.append(self.compiler.build.syntax_allocator, .{
+        .instruction = instruction,
+        .location = .{ .span = span, .module = self.compiler.environment.module_index },
+    });
     if (op == .call or op == .call_value or op == .import_module) self.type_env.invalidateGlobals();
     return index;
 }
 pub fn patch(self: *Context, instruction: u32, destination: usize) !void {
-    self.code.items[instruction].a = try self.compiler.narrow(destination, self.code.items[instruction].span);
+    self.code.items(.instruction)[instruction].a = try self.compiler.narrow(destination, self.code.items(.location)[instruction].span);
+}
+pub fn finish(self: *Context, function: *bc.Function, locations: *[]bc.Location) !void {
+    function.code = self.code.items(.instruction);
+    locations.* = self.code.items(.location);
+    function.local_types = try self.local_types.toOwnedSlice(self.compiler.allocator);
 }
 pub fn constant(self: *Context, value: Value, span: Span) !void {
     const index = try self.compiler.addConstant(value, span);

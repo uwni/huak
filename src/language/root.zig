@@ -8,6 +8,7 @@ pub const OutputBatch = @import("OutputBatch.zig");
 pub const tasks = @import("tasks.zig");
 
 test {
+    _ = bytecode;
     _ = compiler;
     _ = Machine;
     _ = Runtime;

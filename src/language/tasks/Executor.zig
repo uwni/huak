@@ -92,8 +92,7 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
         else
             try a.dupe(usize, &.{ index * 2, index * 2 - 1 });
     }
-    parent.current_span = parent.program.functions[region.function].code[region.start].span;
-    parent.current_module = parent.program.functions[region.function].code[region.start].module;
+    parent.cursor = .{ .instruction = .{ .function = region.function, .ip = region.start } };
     const previous_diagnostic = self.runtime.native_message;
     self.runtime.prepareTasks(needs_typst) catch |err| {
         // Preparation is speculative: a later text request must not hide
@@ -148,8 +147,7 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
         parent.initialized[task.global] = true;
     }
     parent.steps += shared.spent;
-    parent.current_span = parent.program.functions[region.function].code[region.end - 1].span;
-    parent.current_module = parent.program.functions[region.function].code[region.end - 1].module;
+    parent.cursor = .{ .instruction = .{ .function = region.function, .ip = region.end - 1 } };
     parent.frames.items[parent.frames.items.len - 1].ip = region.end;
     committed = true;
     return true;

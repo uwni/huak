@@ -107,9 +107,10 @@ test "namespace wildcard and selected bindings share module initialization and l
             };
             try t.expect(original_global != null);
             var alias_loaded = false;
-            for (program.functions[program.entry].code) |instruction| {
+            for (program.functions[program.entry].code, 0..) |instruction, ip| {
                 if (instruction.op != .load_global) continue;
-                const expression = source[instruction.span.start..instruction.span.end];
+                const span = program.functions[program.entry].location(ip).span;
+                const expression = source[span.start..span.end];
                 if (std.mem.eql(u8, expression, names[1])) {
                     try t.expectEqual(original_global.?, instruction.a);
                     alias_loaded = true;

@@ -52,9 +52,10 @@ test "typ.show paths apply outermost first while typ.module captures reads only"
     });
     try expectTypstRequests(&program, program.functions[1], &.{.{ .names = &.{ "size", ".style", ".style" }, .globals = &.{ "size", "outer", "inner" } }});
     // A module's instruction spans exactly its code.
-    for (program.functions[0].code) |instruction| if (instruction.op == .typst_module) {
-        try std.testing.expect(std.mem.startsWith(u8, program.source_text[instruction.span.start..instruction.span.end], "[#let style(b) = "));
-        try std.testing.expect(program.source_text[instruction.span.end - 1] == ']');
+    for (program.functions[0].code, 0..) |instruction, ip| if (instruction.op == .typst_module) {
+        const span = program.functions[0].location(ip).span;
+        try std.testing.expect(std.mem.startsWith(u8, program.source_text[span.start..span.end], "[#let style(b) = "));
+        try std.testing.expect(program.source_text[span.end - 1] == ']');
     };
 }
 

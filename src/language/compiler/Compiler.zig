@@ -80,7 +80,7 @@ pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void 
 }
 pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {
     const index = try self.narrow(self.constants.items.len + self.constant_base, span);
-    try self.constants.append(self.allocator, value);
+    try self.constants.append(self.build.syntax_allocator, value);
     return index;
 }
 

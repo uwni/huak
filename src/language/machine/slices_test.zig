@@ -160,8 +160,8 @@ test "worker slices own their container while nested borrowed lists stay protect
 test "slice element work respects the execution budget at the slice source position" {
     const span: Span = .{ .start = 20, .end = 26 };
     const constants = [_]Value{ types.listView(&.{ .{ .int = 0 }, .{ .int = 1 }, .{ .int = 2 }, .{ .int = 3 } }), .{ .int = 0 }, .{ .int = 3 }, .{ .int = 1 } };
-    const code = [_]I{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 2), ins(.constant, 3), .{ .op = .slice, .span = span }, ins(.store_global, 0), ins(.halt, 0) };
-    var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{"result"}, &.{.list});
+    const code = [_]I{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 2), ins(.constant, 3), .{ .op = .slice }, ins(.store_global, 0), ins(.halt, 0) };
+    var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = .{ .wide = &.{ .{}, .{}, .{}, .{}, .{ .span = span }, .{}, .{} } }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{"result"}, &.{.list});
     defer program.deinit();
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = 7 });
     defer machine.deinit();

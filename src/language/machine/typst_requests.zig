@@ -97,7 +97,7 @@ pub fn textMetrics(self: *Machine, instruction: bytecode.Instruction) Error!void
 }
 
 /// Makes a typ.module value from its code and captured bindings.
-pub fn createModule(self: *Machine, instruction: bytecode.Instruction, function: bytecode.Function) Error!void {
+pub fn createModule(self: *Machine, instruction: bytecode.Instruction) Error!void {
     const code = try interpreter.stringConstant(self, instruction.a);
     if (self.host.vtable.typstModule == null) return self.fail("typ.module requires a Typst host", .{});
     const operands = instruction.typstCaptures();
@@ -110,7 +110,8 @@ pub fn createModule(self: *Machine, instruction: bytecode.Instruction, function:
     defer captured.deinit(self.gpa);
     if (captured.shows.len != 0) return self.fail("invalid Typst capture operands", .{});
     self.stack.shrinkRetainingCapacity(offset);
-    const origin = typstOrigin(self, if (instruction.module == std.math.maxInt(u32)) function.module else instruction.module, instruction.span.start);
+    const location = self.cursor.location(self.program);
+    const origin = typstOrigin(self, location.module, location.span.start);
     const result = self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| return failures.nativeFailure(self, err);
     try self.push(try validation.coerce(self, result, .typst_module));
 }
@@ -176,10 +177,9 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame_index: usize, fu
     return .{ .begin = begin, .produce = position, .end = position + 2, .store = store, .request = .{ .source = self.program.constants[produce.a].string, .bindings = captured.bindings, .shows = captured.shows, .whole = produce.typstCaptures().whole } };
 }
 
-fn chargeText(self: *Machine, frame_index: usize, function: bytecode.Function, begin: usize, end: usize) Error!void {
+fn chargeText(self: *Machine, frame_index: usize, begin: usize, end: usize) Error!void {
     for (begin..end) |position| {
-        self.current_span = function.code[position].span;
-        self.current_module = function.code[position].module;
+        self.cursor.instruction.ip = position;
         try self.tick();
         self.frames.items[frame_index].ip = position + 1;
     }
@@ -224,12 +224,11 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: bytecode.Function,
     var charged = start + 1; // The outer loop already charged the first typ.
     for (values[0..completed], 0..) |value, index| {
         const assignment = assignments[index];
-        try chargeText(self, frame_index, function, charged, assignment.produce + 1);
-        self.current_span = function.code[assignment.produce].span;
-        self.current_module = function.code[assignment.produce].module;
+        try chargeText(self, frame_index, charged, assignment.produce + 1);
+        self.cursor.instruction.ip = assignment.produce;
         try validation.checkFiniteExternal(self, value);
         const text = try validation.coerce(self, value, .text);
-        try chargeText(self, frame_index, function, assignment.produce + 1, assignment.end);
+        try chargeText(self, frame_index, assignment.produce + 1, assignment.end);
         charged = assignment.end;
         if (assignment.store.op == .store_global) {
             self.globals[assignment.store.a] = text;
@@ -242,9 +241,8 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: bytecode.Function,
     }
     if (cause) |failure| {
         const failed = assignments[failed_index];
-        try chargeText(self, frame_index, function, charged, failed.produce + 1);
-        self.current_span = function.code[failed.produce].span;
-        self.current_module = function.code[failed.produce].module;
+        try chargeText(self, frame_index, charged, failed.produce + 1);
+        self.cursor.instruction.ip = failed.produce;
         return failures.nativeFailureMessage(self, failure, diagnostic.message);
     }
     return true;

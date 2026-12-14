@@ -169,14 +169,23 @@ test "fatal text batch failures locate their request without a recoverable prefi
 }
 
 test "text batch planning preserves malformed bytecode error order" {
+    const locations = [_]bytecode.Location{
+        .{ .span = .{ .start = 10, .end = 11 } },
+        .{ .span = .{ .start = 12, .end = 13 } },
+        .{ .span = .{ .start = 20, .end = 21 } },
+        .{ .span = .{ .start = 22, .end = 23 } },
+        .{ .span = .{ .start = 30, .end = 31 } },
+        .{ .span = .{ .start = 32, .end = 33 } },
+        .{},
+    };
     for (0..3) |kind| {
         var code = [_]I{
-            .{ .op = .typst, .a = 0, .span = .{ .start = 10, .end = 11 } },
-            .{ .op = .store_global, .a = 0, .span = .{ .start = 12, .end = 13 } },
-            .{ .op = .typst, .a = 1, .span = .{ .start = 20, .end = 21 } },
-            .{ .op = .store_global, .a = 1, .span = .{ .start = 22, .end = 23 } },
-            .{ .op = .typst, .a = 2, .span = .{ .start = 30, .end = 31 } },
-            .{ .op = .store_global, .a = 2, .span = .{ .start = 32, .end = 33 } },
+            .{ .op = .typst, .a = 0 },
+            .{ .op = .store_global, .a = 0 },
+            .{ .op = .typst, .a = 1 },
+            .{ .op = .store_global, .a = 1 },
+            .{ .op = .typst, .a = 2 },
+            .{ .op = .store_global, .a = 2 },
             ins(.halt, 0),
         };
         var readonly = [_]bool{ false, false, false };
@@ -186,7 +195,7 @@ test "text batch planning preserves malformed bytecode error order" {
             2 => readonly[2] = true,
             else => unreachable,
         }
-        var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .string = "A" }, .{ .string = "B" }, .{ .string = "C" } }, &.{ "a", "b", "c" }, &.{ .text, .text, .text });
+        var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = .{ .wide = &locations }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .string = "A" }, .{ .string = "B" }, .{ .string = "C" } }, &.{ "a", "b", "c" }, &.{ .text, .text, .text });
         defer program.deinit();
         program.readonly_globals = &readonly;
         var probe: TypstBatchProbe = .{};
@@ -224,4 +233,55 @@ test "text batching honors entry jumps and repeated target assignments" {
     try std.testing.expect(machine.getGlobal("skipped") == null);
     try std.testing.expectEqual(@as(usize, 1), machine.getGlobal("result").?.handle.index);
     try std.testing.expectEqual(@as(u64, 6), machine.steps);
+}
+
+test "text batch failures across expanded template modules locate the template origin" {
+    const compiler = @import("../compiler.zig");
+    const tmpl_src =
+        \\export expand_block labels()
+        \\  ...
+        \\  second := typ[FAIL from template]
+        \\end
+    ;
+    const root_src =
+        \\import "tmpl.huak" as t
+        \\t.labels() do
+        \\  first := typ[First root]
+        \\end
+    ;
+    const Resolver = struct {
+        fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8) !compiler.ResolvedSource {
+            if (std.mem.eql(u8, path, "tmpl.huak")) return .{ .name = "tmpl.huak", .source = tmpl_src };
+            return error.FileNotFound;
+        }
+    };
+    var marker: u8 = 0;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?@import("../source.zig").Diagnostic = null;
+        var program = try compiler.compile(std.testing.allocator, root_src, "root-batch.huak", .{
+            .optimize = optimize,
+            .source_parser = @import("../Parser.zig").TestSourceParser.parser,
+            .import_resolver = .{ .ptr = &marker, .vtable = &.{ .resolve = Resolver.resolve } },
+        }, &diagnostic);
+        defer program.deinit();
+        var batched_probe: TypstBatchProbe = .{};
+        var batched = try Machine.init(std.testing.allocator, &program, batched_probe.host(true), .{});
+        defer batched.deinit();
+        try std.testing.expectError(error.RuntimeFailed, batched.execute(&.{}));
+        try std.testing.expectEqual(@as(usize, 1), batched_probe.batch_count);
+
+        var serial_probe: TypstBatchProbe = .{};
+        var serial = try Machine.init(std.testing.allocator, &program, serial_probe.host(false), .{});
+        defer serial.deinit();
+        try std.testing.expectError(error.RuntimeFailed, serial.execute(&.{}));
+
+        const expected = serial.failure.?;
+        const actual = batched.failure.?;
+        try std.testing.expectEqualStrings("tmpl.huak", actual.diagnostic.fileName().?);
+        try std.testing.expectEqual(std.mem.find(u8, tmpl_src, "typ[FAIL from template]").?, actual.diagnostic.span.start);
+        try std.testing.expectEqualStrings(expected.diagnostic.fileName().?, actual.diagnostic.fileName().?);
+        try std.testing.expectEqualDeep(expected.diagnostic.span, actual.diagnostic.span);
+        try std.testing.expectEqualDeep(expected.trace, actual.trace);
+        try std.testing.expectEqual(serial.steps, batched.steps);
+    }
 }

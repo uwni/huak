@@ -20,7 +20,8 @@ const Error = Machine.Error;
 pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
     while (self.frames.items.len != 0) {
         const frame_index = self.frames.items.len - 1;
-        const function = self.program.functions[self.frames.items[frame_index].function];
+        const function_index = self.frames.items[frame_index].function;
+        const function = &self.program.functions[function_index];
         const ip = self.frames.items[frame_index].ip;
         if (task_end) |end| {
             if (frame_index == 0 and ip == end) return templates.materialize(self, try self.pop());
@@ -36,8 +37,7 @@ pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
         }
         if (ip >= function.code.len) return self.fail("function '{s}' has no return instruction", .{function.name});
         const instruction = function.code[ip];
-        self.current_span = instruction.span;
-        self.current_module = instruction.module;
+        self.cursor = .{ .instruction = .{ .function = function_index, .ip = ip } };
         try self.tick();
         self.frames.items[frame_index].ip += 1;
         switch (instruction.op) {
@@ -123,7 +123,7 @@ pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
             .iterate_init => try iteration.iterateInit(self, instruction),
             .iterate_test => try iteration.iterateTest(self),
             .iterate_advance => try iteration.iterateAdvance(self),
-            .call => try function_calls.enter(self, instruction.a, instruction.b, instruction.span),
+            .call => try function_calls.enter(self, instruction.a, instruction.b),
             .call_value, .bind_function => try function_calls.callFromStack(self, instruction),
             .bind_arguments => try function_calls.bindArguments(self, instruction.a, instruction.b),
             .call_builtin => try builtin_calls.callBuiltin(self, instruction.a, instruction.b),
@@ -186,8 +186,8 @@ pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
             .slice => try lists.slice(self, instruction),
             .field => try aggregates.readField(self, instruction),
             .set_field => try aggregates.writeField(self, instruction),
-            .typst => try typst_requests.typesetBlock(self, instruction, frame_index, function, ip),
-            .typst_module => try typst_requests.createModule(self, instruction, function),
+            .typst => try typst_requests.typesetBlock(self, instruction, frame_index, function.*, ip),
+            .typst_module => try typst_requests.createModule(self, instruction),
             .typst_metrics => try typst_requests.textMetrics(self, instruction),
             .halt => {
                 if (self.frames.items.len != 1) return self.fail("halt is only valid in the script", .{});

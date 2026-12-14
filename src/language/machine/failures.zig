@@ -1,5 +1,4 @@
 //! Runtime diagnostics: the script call trace, and host and numeric errors.
-const std = @import("std");
 const Machine = @import("../Machine.zig");
 const Error = Machine.Error;
 const RuntimeDiagnostic = Machine.RuntimeDiagnostic;
@@ -32,11 +31,7 @@ pub fn nativeFailureMessage(self: *Machine, err: anyerror, message: []const u8) 
     return error.RuntimeFailed;
 }
 
-pub fn captureTrace(self: *Machine, failure: *RuntimeDiagnostic) error{OutOfMemory}!void {
-    const origin = if (self.current_module == std.math.maxInt(u32) and self.frames.items.len != 0)
-        self.program.functions[self.frames.items[self.frames.items.len - 1].function].module
-    else
-        self.current_module;
+pub fn captureTrace(self: *Machine, failure: *RuntimeDiagnostic, origin: u32) error{OutOfMemory}!void {
     if (origin < self.program.modules.len) {
         const module_ = self.program.modules[origin];
         failure.diagnostic.setSource(module_.name, module_.source_text);
@@ -44,9 +39,11 @@ pub fn captureTrace(self: *Machine, failure: *RuntimeDiagnostic) error{OutOfMemo
     const trace = try self.arena.allocator().alloc(TraceEntry, self.frames.items.len);
     for (trace, 0..) |*entry, index| {
         const frame = self.frames.items[self.frames.items.len - 1 - index];
-        const span = if (index == 0) self.current_span else self.frames.items[self.frames.items.len - index].call_span;
-        const module = if (index == 0) origin else self.frames.items[self.frames.items.len - index].call_module;
-        entry.* = .{ .function = self.program.functions[frame.function].name, .module = if (module == std.math.maxInt(u32)) self.program.functions[frame.function].module else module, .span = span };
+        const site = if (index == 0)
+            @import("../bytecode.zig").Location{ .module = origin, .span = failure.diagnostic.span }
+        else
+            self.frames.items[self.frames.items.len - index].call_site.location(self.program);
+        entry.* = .{ .function = self.program.functions[frame.function].name, .module = site.module, .span = site.span };
     }
     failure.trace = trace;
 }

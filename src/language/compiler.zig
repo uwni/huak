@@ -55,13 +55,15 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     const memory = arena.allocator();
     var syntax_arena: std.heap.ArenaAllocator = .init(allocator);
     defer syntax_arena.deinit();
-    const graph = try parseModules(memory, syntax_arena.allocator(), input, name, options, diagnostic);
-    var build = try lowerGraph(&graph, memory, syntax_arena.allocator());
+    const syntax = syntax_arena.allocator();
+    const graph = try parseModules(memory, syntax, input, name, options, diagnostic);
+    var build = try lowerGraph(&graph, memory, syntax);
     if (options.optimize) {
         {
             var pool_index = optimizer.PoolIndex.init(allocator);
             defer pool_index.deinit();
-            for (build.functions.items) |*function| function.code = try optimizer.optimize(memory, function.code, &build.constants, .{
+            for (build.functions.items, build.locations.items) |*function, locations| function.code = try optimizer.optimize(syntax, function.code, &build.constants, .{
+                .locations = locations,
                 .global_types = build.types.items,
                 .local_types = function.local_types,
                 .argument_bindings = build.argument_bindings.items,
@@ -69,13 +71,19 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
                 .pool_index = &pool_index,
             });
         }
-        try optimizer.compactConstants(memory, build.functions.items, &build.constants);
+        try optimizer.compactConstants(syntax, build.functions.items, &build.constants);
     }
     // Finish every arena allocation before copying its owner into Program.
     // A later allocation can grow the arena and make an earlier owner copy
     // omit the newly allocated block during deinit.
-    const functions = try build.functions.toOwnedSlice(memory);
-    const constants = try build.constants.toOwnedSlice(memory);
+    // Publish only the final instruction and location columns. No discarded
+    // lowering buffers or pre-compaction constant indices survive in Program.
+    const functions = try memory.dupe(bc.Function, build.functions.items);
+    for (functions, build.locations.items) |*function, locations| {
+        function.code = try memory.dupe(bc.Instruction, function.code);
+        function.locations = try .init(memory, locations[0..function.code.len]);
+    }
+    const constants = try memory.dupe(bc.Value, build.constants.items);
     const parameters = try build.parameters.toOwnedSlice(memory);
     const records = try build.records.toOwnedSlice(memory);
     const argument_bindings = try build.argument_bindings.toOwnedSlice(memory);

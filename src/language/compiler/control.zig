@@ -74,7 +74,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                     try surviving.append(alloc, try context.type_env.snapshot(alloc));
                 }
                 try exits.append(self.allocator, try context.emit(.jump, 0, 0, span));
-                try context.patch(skip, context.code.items.len);
+                try context.patch(skip, context.code.len);
                 context.type_env.restore(after_cond);
                 try context.type_env.apply(alloc, cond_facts.when_false);
                 fallthrough = try context.type_env.snapshot(alloc);
@@ -88,14 +88,14 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             } else {
                 try surviving.append(alloc, try context.type_env.snapshot(alloc));
             }
-            for (exits.items) |exit| try context.patch(exit, context.code.items.len);
+            for (exits.items) |exit| try context.patch(exit, context.code.len);
             context.type_env.restore(try TypeEnv.intersect(alloc, surviving.items));
         },
         .while_loop => |while_loop| {
             const alloc = self.build.syntax_allocator;
             try context.type_env.invalidateLoop(context, while_loop.body);
             const loop = try newLoop(self, context);
-            const head = context.code.items.len;
+            const head = context.code.len;
             try self.require(.boolean, try expressions.compileExpression(self, context, while_loop.condition), while_loop.condition.span);
             const cond_facts = try TypeEnv.extractFacts(self, context, while_loop.condition);
             const exit = try context.emit(.jump_if_false, 0, 0, span);
@@ -103,7 +103,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try context.type_env.apply(alloc, cond_facts.when_true);
             try statements.compileStatements(self, context, while_loop.body);
             _ = try context.emit(.jump, try self.narrow(head, span), 0, span);
-            try context.patch(exit, context.code.items.len);
+            try context.patch(exit, context.code.len);
             try finishLoop(self, context, loop, head);
             context.type_env.restore(after_cond);
             if (loop.breaks.items.len == 0) {
@@ -125,7 +125,7 @@ fn newLoop(self: *Compiler, context: *Context) !*Loop {
 }
 
 fn finishLoop(_: *Compiler, context: *Context, loop: *Loop, continue_target: usize) !void {
-    for (loop.breaks.items) |instruction| try context.patch(instruction, context.code.items.len);
+    for (loop.breaks.items) |instruction| try context.patch(instruction, context.code.len);
     for (loop.continues.items) |instruction| try context.patch(instruction, continue_target);
     _ = context.loops.pop();
 }
@@ -172,7 +172,7 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     try context.type_env.invalidateLoop(context, loop_.body);
     const before_body = try context.type_env.snapshot(self.build.syntax_allocator);
     const loop = try newLoop(self, context);
-    const head = context.code.items.len;
+    const head = context.code.len;
     _ = try context.emit(.load_local, current_slot, 0, span);
     _ = try context.emit(.load_local, stop_slot, 0, span);
     _ = try context.emit(.load_local, step_slot, 0, span);
@@ -180,7 +180,7 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     const exit = try context.emit(.jump_if_false, 0, 0, span);
     try context.store(binding, span);
     try statements.compileStatements(self, context, loop_.body);
-    const advance = context.code.items.len;
+    const advance = context.code.len;
     _ = try context.emit(.load_local, current_slot, 0, span);
     _ = try context.emit(.load_local, stop_slot, 0, span);
     _ = try context.emit(.load_local, step_slot, 0, span);
@@ -189,8 +189,8 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     _ = try context.emit(.store_local, current_slot, 0, span);
     _ = try context.emit(.jump, try self.narrow(head, span), 0, span);
     // Both iterator exits leave a value that must be discarded.
-    try context.patch(at_end, context.code.items.len);
-    try context.patch(exit, context.code.items.len);
+    try context.patch(at_end, context.code.len);
+    try context.patch(exit, context.code.len);
     context.stack_depth = loop.stack_depth + 1;
     _ = try context.emit(.pop, 0, 0, span);
     try finishLoop(self, context, loop, advance);
