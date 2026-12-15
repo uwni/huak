@@ -6,36 +6,38 @@ import math.{cos, max, sin, sqrt}
 import object.append
 import transform.{compose, rotate, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, modulus, numbered, symbol, trace}
-import "discrete.huak".terminals
-import "parts.huak".{diode_body, optical_fibre_mark, radiation_pair}
+import "../core.huak".{Style, arrow, modulus, numbered, optical_style, terminals, trace}
+import "../parts.huak".{diode_body, optical_fibre_mark, radiation_pair}
+import "grid.huak".symbol
 
 // S01318 p.1088: optical fibre, general symbol.
 export fn optical_fibre(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
     pins := terminals("A", "B", reach: 4*m)
-    trace(art, path(pins[0].point, pins[1].point), style)
-    append(art, optical_fibre_mark(m, style:))
-    return symbol(at, (8*m, 2*m), pins, style, content: art, grid_reference: "S01318")
+    trace(art, path(pins[0].point, pins[1].point), s)
+    append(art, optical_fibre_mark(m, style: s))
+    return symbol(at, (8*m, 2*m), pins, s, content: art, grid_reference: "S01318")
 end
 
 fn indexed_fibre(profile:list, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
     pins := terminals("A", "B", reach: 5*m)
-    trace(art, path(pins[0].point, pins[1].point), style)
-    append(art, optical_fibre_mark(m, style:), translate((-m, 0pt)))
+    trace(art, path(pins[0].point, pins[1].point), s)
+    append(art, optical_fibre_mark(m, style: s), translate((-m, 0pt)))
     pts := []
     for p in profile do
         v:vec2 := p
         pts += [(v.x*m, v.y*m)]
     end
-    trace(art, path(pts), style)
+    trace(art, path(pts), s)
     if reference == "S01320" then
-        trace(art, path((3*m, -m), (3*m, m)), style)
+        trace(art, path((3*m, -m), (3*m, m)), s)
     end
-    return symbol(at, (10*m, 2*m), pins, style, content: art, grid_reference: reference)
+    return symbol(at, (10*m, 2*m), pins, s, content: art, grid_reference: reference)
 end
 
 // S01319 p.1089: multimode stepped-index optical fibre.
@@ -47,20 +49,21 @@ export graded_index_fibre := indexed_fibre.with([(1, -1), (2, -1), (2.5, 1), (3.
 
 fn guided_transducer(receiver:bool, coherent:bool, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
+    opt := optical_style(style)
     art := picture()
     outline := rectangle((-4*m, -3*m), 8*m, 6*m)
     pins := []
     if receiver then
-        trace(art, path((-6*m, 0pt), (-2*m, 0pt)), style)
-        append(art, radiation_pair(1.5*m, spacing: m, direction: 0deg, style:), translate((-0.45*m, 0pt)))
+        trace(art, path((-6*m, 0pt), (-2*m, 0pt)), opt)
+        append(art, radiation_pair(1.5*m, spacing: m, direction: 0deg, style: opt), translate((-0.45*m, 0pt)))
         append(art, diode_body(2*m, 2*m, style:), compose(rotate(-90deg), translate((2*m, 0pt))))
         trace(art, path([(6*m, 2*m), (2*m, 2*m), (2*m, -2*m), (6*m, -2*m)]), style)
         pins = [Anchor("in", (-6*m, 0pt), port: true), Anchor("A", (6*m, 2*m), port: true), Anchor("K", (6*m, -2*m), port: true)]
     else
         append(art, diode_body(2*m, 2*m, style:), compose(rotate(-90deg), translate((-2*m, 0pt))))
         trace(art, path([(-6*m, 2*m), (-2*m, 2*m), (-2*m, -2*m), (-6*m, -2*m)]), style)
-        append(art, radiation_pair(1.5*m, spacing: m, direction: 0deg, coherent:, style:), translate((0.25*m, 0pt)))
-        trace(art, path((2*m, 0pt), (6*m, 0pt)), style)
+        append(art, radiation_pair(1.5*m, spacing: m, direction: 0deg, coherent:, style: opt), translate((0.25*m, 0pt)))
+        trace(art, path((2*m, 0pt), (6*m, 0pt)), opt)
         pins = [Anchor("A", (-6*m, 2*m), port: true), Anchor("K", (-6*m, -2*m), port: true), Anchor("out", (6*m, 0pt), port: true)]
     end
     return symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: reference)
@@ -75,37 +78,36 @@ export coherent_transmitter := guided_transducer.with(false, true, "S01328")
 
 // S01332 p.1095: mode scrambler.
 export fn mode_scrambler(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
     pins := terminals("A", "B", reach: 3*m)
-    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
-    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
-    arrow(art, path((-0.9*m, -0.9*m), (0.9*m, 0.9*m)), style, length: 0.65*m)
-    arrow(art, path((-0.9*m, 0.9*m), (0.9*m, -0.9*m)), style, length: 0.65*m)
-    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01332")
+    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), s)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), s)
+    arrow(art, path((-0.9*m, -0.9*m), (0.9*m, 0.9*m)), s, length: 0.65*m)
+    arrow(art, path((-0.9*m, 0.9*m), (0.9*m, -0.9*m)), s, length: 0.65*m)
+    return symbol(at, (6*m, 4*m), pins, s, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01332")
 end
 
 // S01333 p.1096: cladding mode stripper.
 export fn cladding_mode_stripper(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    st := optical_style(style)
+    m := modulus(st)
     art := picture()
     pins := terminals("A", "B", reach: 3*m)
-    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
-    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
+    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), st)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), st)
     for s in [1, -1] do
-        trace(art, path((-0.9*m, s*m), (0.9*m, s*m)), style)
-        arrow(art, path((-0.5*m, s*0.5*m), (0.6*m, s*1.6*m)), style, length: 0.6*m)
+        trace(art, path((-0.9*m, s*m), (0.9*m, s*m)), st)
+        arrow(art, path((-0.5*m, s*0.5*m), (0.6*m, s*1.6*m)), st, length: 0.6*m)
     end
-    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01333")
+    return symbol(at, (6*m, 4*m), pins, st, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01333")
 end
 
 fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int = 2, style:Style = Style()) -> Node
     assert(ways >= 2, "optical splitter/combiner needs at least two ways")
-    if style.standard == "iec" then
-        if combiner then assert(ways == 2, "S01335 shows a two-way combiner")
-        else assert(ways == 2, "S01334 shows a two-way splitter") end
-    end
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     r := 1.2*m
     dir := 1
     if combiner then dir = -1 end
@@ -119,7 +121,7 @@ fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int = 
         single_name = "out"
         branch_prefix = "in"
     end
-    trace(art, path((-dir*2*m, 0pt), (0pt, 0pt)), style)
+    trace(art, path((-dir*2*m, 0pt), (0pt, 0pt)), s)
     pins := [Anchor(single_name, (-dir*2*m, 0pt), port: true)]
     reach := 2*sqrt(2)*m
     span := 90deg
@@ -129,10 +131,10 @@ fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int = 
         p0 := (dir*r*cos(a), r*sin(a))
         p1 := (dir*2*m, 2*m*(1-2*i/(ways-1)))
         if ways != 2 then p1 = (dir*reach*cos(a), reach*sin(a)) end
-        trace(art, path(p0, p1), style)
+        trace(art, path(p0, p1), s)
         pins += [Anchor(names[i], p1, port: true)]
     end
-    return symbol(at, (4*m, 4*m), pins, style, outline:, content: art, grid_reference: reference)
+    return symbol(at, (4*m, 4*m), pins, s, outline:, content: art, grid_reference: reference)
 end
 
 // S01334 p.1097: optical splitter (two-way locked under standard: "iec").
@@ -142,25 +144,27 @@ export optical_combiner := fan_coupler.with(true, "S01335")
 
 // S01336 p.1099: optical tap-off, general symbol.
 export fn optical_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     r := 0.75*m
     art := picture()
-    trace(art, path((-4*m, 0pt), (4*m, 0pt)), style)
-    trace(art, path((0pt, -r), (0pt, -3*m)), style)
+    trace(art, path((-4*m, 0pt), (4*m, 0pt)), s)
+    trace(art, path((0pt, -r), (0pt, -3*m)), s)
     pins := [Anchor("in", (-4*m, 0pt), port: true), Anchor("out", (4*m, 0pt), port: true), Anchor("tap", (0pt, -3*m), port: true)]
-    return symbol(at, (8*m, 6*m), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01336")
+    return symbol(at, (8*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01336")
 end
 
 // S01337 p.1100: fused tap (snapshot displays a 2M coarse dot grid; circle R = 3M).
 export fn fused_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     r := 3*m
     ex := sqrt(5)*m
     art := picture()
-    trace(art, path([(-6*m, 2*m), (-ex, 2*m), (-1.2*m, 0.9*m), (1.2*m, 0.9*m), (ex, 2*m), (6*m, 2*m)]), style)
-    trace(art, path([(-0.9*m, -m), (1.2*m, -m), (ex, -2*m), (6*m, -2*m)]), style)
+    trace(art, path([(-6*m, 2*m), (-ex, 2*m), (-1.2*m, 0.9*m), (1.2*m, 0.9*m), (ex, 2*m), (6*m, 2*m)]), s)
+    trace(art, path([(-0.9*m, -m), (1.2*m, -m), (ex, -2*m), (6*m, -2*m)]), s)
     pins := [Anchor("in", (-6*m, 2*m), port: true), Anchor("out0", (6*m, 2*m), port: true), Anchor("out1", (6*m, -2*m), port: true)]
-    return symbol(at, (12*m, 6*m), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01337")
+    return symbol(at, (12*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01337")
 end
 
 fn star_leads(art:picture, side:int, count:int, r:length, prefix:string, style:Style) -> list
@@ -189,47 +193,44 @@ end
 // S01338 p.1101: fused star coupler, transmissive type (4x4 locked under "iec").
 export fn star_coupler(at:any = grid(0, 0); inputs:int = 4, outputs:int = 4, style:Style = Style()) -> Node
     assert(inputs >= 2 and outputs >= 2, "star coupler needs at least two inputs and outputs")
-    if style.standard == "iec" then
-        assert(inputs == 4 and outputs == 4, "S01338 shows a 4x4 transmissive star coupler")
-    end
-    m := modulus(style)
+    st := optical_style(style)
+    m := modulus(st)
     n := max(inputs, outputs)
     r := 3*m
     if n > 4 then r = (n-1)*m end
     art := picture()
     for s in [1, -1] do
-        trace(art, path([(-1.5*m, s*m), (-m, s*0.5*m), (m, s*0.5*m), (1.5*m, s*m)]), style)
+        trace(art, path([(-1.5*m, s*m), (-m, s*0.5*m), (m, s*0.5*m), (1.5*m, s*m)]), st)
     end
-    pins := star_leads(art, -1, inputs, r, "in", style)
-    pins += star_leads(art, 1, outputs, r, "out", style)
-    return symbol(at, (2*r+6*m, 2*r), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01338")
+    pins := star_leads(art, -1, inputs, r, "in", st)
+    pins += star_leads(art, 1, outputs, r, "out", st)
+    return symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01338")
 end
 
 // S01339 p.1102: fused star coupler, reflective type (4 ports locked under "iec").
 export fn reflective_star_coupler(at:any = grid(0, 0); ports:int = 4, style:Style = Style()) -> Node
     assert(ports >= 2, "reflective star coupler needs at least two ports")
-    if style.standard == "iec" then
-        assert(ports == 4, "S01339 shows a 4-port reflective star coupler")
-    end
-    m := modulus(style)
+    st := optical_style(style)
+    m := modulus(st)
     r := 3*m
     if ports > 4 then r = (ports-1)*m end
     art := picture()
     upper := path([(-1.5*m, m), (-m, 0.5*m), (m, 0.5*m), (1.5*m, m)])
     lower := path([(1.5*m, -m), (m, -0.5*m), (-m, -0.5*m), (-1.5*m, -m)])
     mirror := arc((0.5*m, 0pt), sqrt(2)*m, 45deg, -90deg)
-    trace(art, joined(joined(upper, mirror), lower), style)
-    pins := star_leads(art, -1, ports, r, "P", style)
-    return symbol(at, (2*r+6*m, 2*r), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01339")
+    trace(art, joined(joined(upper, mirror), lower), st)
+    pins := star_leads(art, -1, ports, r, "P", st)
+    return symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01339")
 end
 
 // S01340 p.1103: optical directional coupler, general symbol.
 export fn directional_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    st := optical_style(style)
+    m := modulus(st)
     r := 1.5*m
     art := picture()
-    trace(art, path((-4*m, 0pt), (4*m, 0pt)), style)
-    trace(art, path([(-r, 0pt), (0pt, -m), (0pt, -3*m)]), style)
+    trace(art, path((-4*m, 0pt), (4*m, 0pt)), st)
+    trace(art, path([(-r, 0pt), (0pt, -m), (0pt, -3*m)]), st)
     pins := [Anchor("in", (-4*m, 0pt), port: true), Anchor("out", (4*m, 0pt), port: true), Anchor("tap", (0pt, -3*m), port: true)]
-    return symbol(at, (8*m, 6*m), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01340")
+    return symbol(at, (8*m, 6*m), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01340")
 end

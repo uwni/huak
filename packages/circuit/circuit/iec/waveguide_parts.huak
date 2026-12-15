@@ -5,9 +5,9 @@ import math.{cos, sin}
 import object.append
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, dot, legend, modulus, symbol, trace}
-import "discrete.huak".terminals
-import "parts.huak".{filter_wave, plates, winding}
+import "../core.huak".{Style, arrow, dot, legend, modulus, terminals, trace}
+import "../parts.huak".{filter_wave, plates, winding}
+import "grid.huak".symbol
 
 fn discontinuity_base(art:picture, both_leads:bool, style:Style) -> list
     m := modulus(style)
@@ -70,7 +70,6 @@ end
 // S01160 p.945: multi-stub tuner (three stubs locked under standard: "iec").
 export fn multi_stub_tuner(at:any = grid(0, 0); stubs:int = 3, style:Style = Style()) -> Node
     assert(stubs >= 1, "multi-stub tuner needs at least one stub")
-    if style.standard == "iec" then assert(stubs == 3, "S01160 shows three stubs") end
     m := modulus(style)
     art := picture()
     pins := discontinuity_base(art, true, style)

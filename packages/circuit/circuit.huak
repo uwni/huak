@@ -1,65 +1,211 @@
-// Schematic symbols are ordinary nodegraph nodes with named local anchors.
-import "circuit/common.huak".{Style, default_thickness, default_unit_length, iec_edition, iec_grid_page, numbered, wire}
-import "circuit/blocks.huak".{ic, mux, demux, alu}
-import "circuit/active.huak".{npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier}
-import "circuit/discrete.huak".*
-import "circuit/logic.huak".*
-import "circuit/optoelectronics.huak".*
-import "circuit/optics.huak".*
-import "circuit/lasers.huak".*
-import "circuit/waveguide.huak".*
-import "circuit/waveguide_junctions.huak".*
-import "circuit/waveguide_parts.huak".*
-import "circuit/waveguide_couplers.huak".*
-import "circuit/transmission.huak".*
-import "circuit/antenna.huak".*
-import "circuit/antenna_types.huak".*
-import "circuit/rf.huak".*
-import "circuit/rf_sources.huak".*
-import "circuit/rf_networks.huak".*
-import "circuit/kicad.huak".kicad
+// Top-level semantic circuit entry. Calls dispatch to the standard selected by
+// Style.standard ("iec" or "ieee"); users may also import circuit/iec or circuit/ieee directly.
+import "circuit/core.huak".{Style, bus_mark, default_thickness, default_unit_length, flow_mark, numbered, optical_style, wire}
 import "circuit/parts.huak".{winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark}
-export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark
+import "circuit/kicad.huak".kicad
+import "circuit/iec.huak" as iec
+import "circuit/ieee.huak" as ieee
+import "circuit/dispatch.huak".*
+
+export Style, bus_mark, default_thickness, default_unit_length, flow_mark, numbered, optical_style, wire
+export iec_edition := iec.edition
+export iec_grid_page := iec.grid_page
 export kicad
-export Style, default_thickness, default_unit_length, iec_edition, iec_grid_page, numbered, wire
-export ic, mux, demux, alu
-export npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier
-export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
-export switch, spdt, fuse, lamp
-export diode, zener, led, photodiode, battery, voltage_source, current_source, ground
-export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop
-export radiation, coherent_radiation, ionizing_radiation, bidirectional_radiation, bidirectional_coherent_radiation
-export photoresistor, photovoltaic_cell, phototransistor, optocoupler, slot_optocoupler
-export optical_fibre, multimode_fibre, singlemode_fibre, graded_index_fibre
-export optical_transmitter, optical_receiver, coherent_transmitter, mode_scrambler, cladding_mode_stripper
-export optical_splitter, optical_combiner, optical_tap, fused_tap, star_coupler, reflective_star_coupler, directional_coupler
-export maser, maser_amplifier, laser, laser_generator, ruby_laser, xenon_ruby_laser
-export waveguide_rectangular, waveguide_mode, waveguide_circular, waveguide_ridged, waveguide_coaxial
-export stripline, stripline_three, waveguide_gas_filled, waveguide_flexible, waveguide_twisted, mode_suppressor
-export resonator, reflector, partial_reflector
-export microwave_isolator, directional_phase_changer, gyrator, short_circuit_termination, sliding_short, matched_termination
-export three_port_junction, e_plane_tee, h_plane_tee, power_divider, four_port_junction, four_port_coupler
-export magic_tee, magic_tee_dot, waveguide_coupler, quadrature_hybrid, hybrid_ring
-export circulator_three, circulator_four, reversible_circulator, polarization_rotator
-export microwave_switch_2, microwave_switch_3, microwave_switch_4
-export discontinuity, matching_device, slide_screw_tuner, eh_tuner, multi_stub_tuner
-export shunt_discontinuity, series_discontinuity, capacitive_discontinuity, series_resonant_discontinuity, parallel_resonant_discontinuity, terminal_discontinuity
-export waveguide_transition, circular_rectangular_transition, taper_transition, cavity_resonator, gas_discharge_filter, mode_filter
-export coupler, cavity_coupler, waveguide_feed_coupler, aperture_coupler, junction_aperture_coupler, e_plane_aperture_coupler
-export loop_coupler, probe_coupler, sliding_probe
-export coaxial_pair, coaxial_terminals, coaxial_screened, coaxial_connector, coaxial_choke, ferrite_bead
-export delay_line_magnetostrictive, delay_line_detached, delay_line_coaxial, delay_line_solid
-export delay_line_tapped, delay_line_coaxial_block, delay_line_mercury, delay_line_artificial
-export polarization_plane, polarization_circular, radiation_azimuth, radiation_azimuth_variable
-export radiation_elevation, radiation_elevation_variable, radiation_azimuth_elevation, direction_finder_mark
-export antenna, antenna_circular, antenna_azimuth_variable, antenna_azimuth_horizontal, antenna_elevation_variable
-export direction_finding_antenna, directional_antenna, radar_antenna, turnstile_antenna
-export loop_antenna, rhombic_antenna, ferrite_antenna, dipole, folded_dipole, folded_dipole_balun
-export slot_antenna, horn_antenna, cheese_antenna, parabolic_antenna, horn_reflector_antenna
-export delay_line, attenuator, variable_attenuator, filter, high_pass_filter, low_pass_filter, band_pass_filter, band_stop_filter
-export phase_changer, mixer, base_limiter, modulator, mux_qualifier, demux_qualifier, muldex_qualifier, balun
-export signal_generator, sine_generator, sawtooth_generator, pulse_generator, variable_sine_generator
-export frequency_converter, frequency_multiplier, frequency_divider, pulse_inverter, code_converter, clock_code_converter, pulse_regenerator
-export pre_emphasis, de_emphasis, compressor, expander, artificial_line
-export distortion_corrector, attenuation_equalizer, phase_equalizer, delay_equalizer, amplitude_limiter, chopper
-export clipper, preset_base_limiter, positive_peak_clipper, negative_peak_clipper, dsb_modulator, pcm_modulator
+export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark
+
+// Parameterized semantic constructors re-exported from dispatch.
+export ic, mux, demux, inductor, transformer, switch, spdt, op_amp
+export amplification, amplifier, tapped_delay, connection_group, connection_bus
+export and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate
+export optical_splitter, optical_combiner, star_coupler, reflective_star_coupler
+export mixer, multi_stub_tuner, short_circuit_termination
+export waveguide_mode, mode_suppressor, mode_filter, directional_phase_changer
+export power_divider, waveguide_coupler, polarization_rotator
+export delay_line_detached, delay_line_tapped, radar_antenna, turnstile_antenna
+export sine_generator, sawtooth_generator
+export frequency_converter, frequency_multiplier, frequency_divider, code_converter
+export clock_code_converter, pcm_modulator
+
+// Standard-signature semantic constructors dispatched via simple.with(name).
+export alu := simple.with("alu")
+export npn := simple.with("npn")
+export pnp := simple.with("pnp")
+export nmos := simple.with("nmos")
+export pmos := simple.with("pmos")
+export amplifier_triangle := simple.with("amplifier_triangle")
+export amplifier_box := simple.with("amplifier_box")
+export resistor := simple.with("resistor")
+export potentiometer := simple.with("potentiometer")
+export capacitor := simple.with("capacitor")
+export polarized_capacitor := simple.with("polarized_capacitor")
+export fuse := simple.with("fuse")
+export lamp := simple.with("lamp")
+export diode := simple.with("diode")
+export zener := simple.with("zener")
+export led := simple.with("led")
+export photodiode := simple.with("photodiode")
+export battery := simple.with("battery")
+export voltage_source := simple.with("voltage_source")
+export current_source := simple.with("current_source")
+export ground := simple.with("ground")
+export buffer := simple.with("buffer")
+export inverter := simple.with("inverter")
+export d_flip_flop := simple.with("d_flip_flop")
+export radiation := simple.with("radiation")
+export coherent_radiation := simple.with("coherent_radiation")
+export ionizing_radiation := simple.with("ionizing_radiation")
+export bidirectional_radiation := simple.with("bidirectional_radiation")
+export bidirectional_coherent_radiation := simple.with("bidirectional_coherent_radiation")
+export photoresistor := simple.with("photoresistor")
+export photovoltaic_cell := simple.with("photovoltaic_cell")
+export phototransistor := simple.with("phototransistor")
+export optocoupler := simple.with("optocoupler")
+export slot_optocoupler := simple.with("slot_optocoupler")
+export optical_fibre := simple.with("optical_fibre")
+export multimode_fibre := simple.with("multimode_fibre")
+export singlemode_fibre := simple.with("singlemode_fibre")
+export graded_index_fibre := simple.with("graded_index_fibre")
+export optical_transmitter := simple.with("optical_transmitter")
+export optical_receiver := simple.with("optical_receiver")
+export coherent_transmitter := simple.with("coherent_transmitter")
+export mode_scrambler := simple.with("mode_scrambler")
+export cladding_mode_stripper := simple.with("cladding_mode_stripper")
+export optical_tap := simple.with("optical_tap")
+export fused_tap := simple.with("fused_tap")
+export directional_coupler := simple.with("directional_coupler")
+export maser := simple.with("maser")
+export maser_amplifier := simple.with("maser_amplifier")
+export laser := simple.with("laser")
+export laser_generator := simple.with("laser_generator")
+export ruby_laser := simple.with("ruby_laser")
+export xenon_ruby_laser := simple.with("xenon_ruby_laser")
+export waveguide_rectangular := simple.with("waveguide_rectangular")
+export waveguide_circular := simple.with("waveguide_circular")
+export waveguide_ridged := simple.with("waveguide_ridged")
+export waveguide_coaxial := simple.with("waveguide_coaxial")
+export stripline := simple.with("stripline")
+export stripline_three := simple.with("stripline_three")
+export waveguide_gas_filled := simple.with("waveguide_gas_filled")
+export waveguide_flexible := simple.with("waveguide_flexible")
+export waveguide_twisted := simple.with("waveguide_twisted")
+export resonator := simple.with("resonator")
+export reflector := simple.with("reflector")
+export partial_reflector := simple.with("partial_reflector")
+export microwave_isolator := simple.with("microwave_isolator")
+export gyrator := simple.with("gyrator")
+export sliding_short := simple.with("sliding_short")
+export matched_termination := simple.with("matched_termination")
+export three_port_junction := simple.with("three_port_junction")
+export e_plane_tee := simple.with("e_plane_tee")
+export h_plane_tee := simple.with("h_plane_tee")
+export four_port_junction := simple.with("four_port_junction")
+export four_port_coupler := simple.with("four_port_coupler")
+export magic_tee := simple.with("magic_tee")
+export magic_tee_dot := simple.with("magic_tee_dot")
+export quadrature_hybrid := simple.with("quadrature_hybrid")
+export hybrid_ring := simple.with("hybrid_ring")
+export circulator_three := simple.with("circulator_three")
+export circulator_four := simple.with("circulator_four")
+export reversible_circulator := simple.with("reversible_circulator")
+export microwave_switch_2 := simple.with("microwave_switch_2")
+export microwave_switch_3 := simple.with("microwave_switch_3")
+export microwave_switch_4 := simple.with("microwave_switch_4")
+export discontinuity := simple.with("discontinuity")
+export matching_device := simple.with("matching_device")
+export slide_screw_tuner := simple.with("slide_screw_tuner")
+export eh_tuner := simple.with("eh_tuner")
+export shunt_discontinuity := simple.with("shunt_discontinuity")
+export series_discontinuity := simple.with("series_discontinuity")
+export capacitive_discontinuity := simple.with("capacitive_discontinuity")
+export series_resonant_discontinuity := simple.with("series_resonant_discontinuity")
+export parallel_resonant_discontinuity := simple.with("parallel_resonant_discontinuity")
+export terminal_discontinuity := simple.with("terminal_discontinuity")
+export waveguide_transition := simple.with("waveguide_transition")
+export circular_rectangular_transition := simple.with("circular_rectangular_transition")
+export taper_transition := simple.with("taper_transition")
+export cavity_resonator := simple.with("cavity_resonator")
+export gas_discharge_filter := simple.with("gas_discharge_filter")
+export coupler := simple.with("coupler")
+export cavity_coupler := simple.with("cavity_coupler")
+export waveguide_feed_coupler := simple.with("waveguide_feed_coupler")
+export aperture_coupler := simple.with("aperture_coupler")
+export junction_aperture_coupler := simple.with("junction_aperture_coupler")
+export e_plane_aperture_coupler := simple.with("e_plane_aperture_coupler")
+export loop_coupler := simple.with("loop_coupler")
+export probe_coupler := simple.with("probe_coupler")
+export sliding_probe := simple.with("sliding_probe")
+export coaxial_pair := simple.with("coaxial_pair")
+export coaxial_terminals := simple.with("coaxial_terminals")
+export coaxial_screened := simple.with("coaxial_screened")
+export terminal := simple.with("terminal")
+export coaxial_connector := simple.with("coaxial_connector")
+export coaxial_choke := simple.with("coaxial_choke")
+export ferrite_bead := simple.with("ferrite_bead")
+export delay_line_magnetostrictive := simple.with("delay_line_magnetostrictive")
+export delay_line_coaxial := simple.with("delay_line_coaxial")
+export delay_line_solid := simple.with("delay_line_solid")
+export delay_line_coaxial_block := simple.with("delay_line_coaxial_block")
+export delay_line_mercury := simple.with("delay_line_mercury")
+export delay_line_artificial := simple.with("delay_line_artificial")
+export polarization_plane := simple.with("polarization_plane")
+export polarization_circular := simple.with("polarization_circular")
+export radiation_azimuth := simple.with("radiation_azimuth")
+export radiation_azimuth_variable := simple.with("radiation_azimuth_variable")
+export radiation_elevation := simple.with("radiation_elevation")
+export radiation_elevation_variable := simple.with("radiation_elevation_variable")
+export radiation_azimuth_elevation := simple.with("radiation_azimuth_elevation")
+export direction_finder_mark := simple.with("direction_finder_mark")
+export antenna := simple.with("antenna")
+export antenna_circular := simple.with("antenna_circular")
+export antenna_azimuth_variable := simple.with("antenna_azimuth_variable")
+export antenna_azimuth_horizontal := simple.with("antenna_azimuth_horizontal")
+export antenna_elevation_variable := simple.with("antenna_elevation_variable")
+export direction_finding_antenna := simple.with("direction_finding_antenna")
+export directional_antenna := simple.with("directional_antenna")
+export loop_antenna := simple.with("loop_antenna")
+export rhombic_antenna := simple.with("rhombic_antenna")
+export ferrite_antenna := simple.with("ferrite_antenna")
+export dipole := simple.with("dipole")
+export folded_dipole := simple.with("folded_dipole")
+export folded_dipole_balun := simple.with("folded_dipole_balun")
+export slot_antenna := simple.with("slot_antenna")
+export horn_antenna := simple.with("horn_antenna")
+export cheese_antenna := simple.with("cheese_antenna")
+export parabolic_antenna := simple.with("parabolic_antenna")
+export horn_reflector_antenna := simple.with("horn_reflector_antenna")
+export delay_line := simple.with("delay_line")
+export attenuator := simple.with("attenuator")
+export variable_attenuator := simple.with("variable_attenuator")
+export filter := simple.with("filter")
+export high_pass_filter := simple.with("high_pass_filter")
+export low_pass_filter := simple.with("low_pass_filter")
+export band_pass_filter := simple.with("band_pass_filter")
+export band_stop_filter := simple.with("band_stop_filter")
+export phase_changer := simple.with("phase_changer")
+export base_limiter := simple.with("base_limiter")
+export modulator := simple.with("modulator")
+export mux_qualifier := simple.with("mux_qualifier")
+export demux_qualifier := simple.with("demux_qualifier")
+export muldex_qualifier := simple.with("muldex_qualifier")
+export balun := simple.with("balun")
+export signal_generator := simple.with("signal_generator")
+export pulse_generator := simple.with("pulse_generator")
+export variable_sine_generator := simple.with("variable_sine_generator")
+export pulse_inverter := simple.with("pulse_inverter")
+export pulse_regenerator := simple.with("pulse_regenerator")
+export pre_emphasis := simple.with("pre_emphasis")
+export de_emphasis := simple.with("de_emphasis")
+export compressor := simple.with("compressor")
+export expander := simple.with("expander")
+export artificial_line := simple.with("artificial_line")
+export distortion_corrector := simple.with("distortion_corrector")
+export attenuation_equalizer := simple.with("attenuation_equalizer")
+export phase_equalizer := simple.with("phase_equalizer")
+export delay_equalizer := simple.with("delay_equalizer")
+export amplitude_limiter := simple.with("amplitude_limiter")
+export chopper := simple.with("chopper")
+export clipper := simple.with("clipper")
+export preset_base_limiter := simple.with("preset_base_limiter")
+export positive_peak_clipper := simple.with("positive_peak_clipper")
+export negative_peak_clipper := simple.with("negative_peak_clipper")
+export dsb_modulator := simple.with("dsb_modulator")

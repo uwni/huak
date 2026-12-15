@@ -2,10 +2,10 @@
 import geometry.{arc, bezier, circle, joined, rectangle}
 import transform.{transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, dot, modulus, symbol, trace}
+import "../core.huak".{Style, dot, modulus, trace, with_leads}
 import "antenna.huak".antenna_mast
-import "discrete.huak".with_leads
-import "parts.huak".winding
+import "../parts.huak".winding
+import "grid.huak".symbol
 
 // S01111 p.909: loop / frame antenna.
 export fn loop_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node

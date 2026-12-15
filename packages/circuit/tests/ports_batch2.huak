@@ -7,6 +7,8 @@ import transform.{apply, matrix}
 import "@uwni/nodegraph" as ng
 import "@uwni/nodegraph".{Node, absolute, port, relative}
 import "../circuit.huak" as c
+import "../circuit/iec.huak" as iec_mod
+import "../circuit/ieee.huak" as ieee_mod
 
 fn near(actual:vec2, expected:vec2)
     assert(norm(actual-expected) < 0.001pt, "wire missed terminal")
@@ -46,6 +48,7 @@ for make in [
 
 // Two-terminal A/B devices.
 for make in [
+    c.connection_group, c.connection_bus,
     c.coaxial_pair, c.coaxial_screened, c.coaxial_connector, c.coaxial_choke, c.ferrite_bead,
     c.delay_line_coaxial, c.delay_line_coaxial_block, c.delay_line_mercury, c.delay_line_artificial,
     c.loop_antenna, c.rhombic_antenna, c.ferrite_antenna, c.dipole, c.folded_dipole,
@@ -82,6 +85,7 @@ for make in [
 
 // Multi-port devices.
 check(c.coaxial_terminals(), ["A", "B", "S"])
+check(c.terminal(), ["A", "B", "N", "S"])
 check(c.delay_line_magnetostrictive(), ["P1a", "P1b", "P2a", "P2b", "P3a", "P3b"])
 check(c.delay_line_detached(), ["in1", "in2", "out1a", "out1b", "out2a", "out2b"])
 check(c.delay_line_solid(), ["A1", "A2", "B1", "B2"])
@@ -93,6 +97,8 @@ check(c.sliding_probe(), ["A", "B", "P"])
 
 // Optional label/value overrides work under both schematic and iec styles.
 iec := c.Style(standard: "iec")
+check(c.connection_group(count: 4), ["A", "B"])
+check(c.connection_bus(count: typ[8], style: iec), ["A", "B"])
 check(c.delay_line_detached(first_delay: typ[$10 thin upright(mu)"s"$], second_delay: typ[$20 thin upright(mu)"s"$], style: iec), ["in1", "in2", "out1a", "out1b", "out2a", "out2b"])
 check(c.delay_line_tapped(first_delay: typ[$10 thin upright(mu)"s"$], second_delay: typ[], style: iec), ["in", "out0", "out1"])
 check(c.radar_antenna(elevation: typ[$2 thin "s"^(-1)$], azimuth: typ[$6 thin "min"^(-1)$], style: iec), ["A"])
@@ -107,4 +113,15 @@ check(c.frequency_divider(from: typ[$f_0$], to: typ[$f_0 / 4$], style: iec), ["i
 check(c.code_converter(from: typ[$2^4$], to: typ[$2^8$], style: iec), ["in", "out"])
 check(c.clock_code_converter(code: typ[$2^8$], style: iec), ["in", "out"])
 check(c.pcm_modulator(code: typ[$2^8$], style: iec), ["in", "out"])
+check(c.amplifier(function: typ[$Sigma$], inputs: c.numbered("in", 4), outputs: ["out"], orientation: "down"), ["in0", "in1", "in2", "in3", "out"])
+check(c.tapped_delay(), ["in", "out0", "out1", "out2", "out3", "out4"])
+check(c.tapped_delay(taps: [typ[$4 T$], typ[$3 T$], typ[$0 T$]]), ["in", "out0", "out1", "out2"])
+for spec in [">", "<", "><", "<>", "*>", ">*", "<*", "*<"] do
+    assert(len(c.wire(ng.absolute((0pt, 0pt)), ng.absolute((40pt, 0pt)), flow: spec).marks ?? []) == 1)
+end
+// Direct standard imports and IEC S-code aliases.
+check(iec_mod.S01327(), ["in", "A", "K"])
+check(iec_mod.S01657(), ["in", "out0", "out1", "out2", "out3", "out4"])
+check(iec_mod.S01781(function: typ[$Sigma$]), ["in", "out"])
+check(ieee_mod.resistor(), ["A", "B"])
 print("ports batch 2 checks passed")

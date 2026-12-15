@@ -4,13 +4,15 @@ import geometry.rectangle
 import object.append
 import transform.{compose, rotate, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, modulus, symbol, trace}
-import "parts.huak".{bipolar_core, diode_body, plates, radiation_pair}
+import "../core.huak".{Style, modulus, optical_style, trace}
+import "../parts.huak".{bipolar_core, diode_body, plates, radiation_pair}
+import "grid.huak".symbol
 
 fn qualifier_rays(reference:string, size_m:vec2, length_m:float, gap_m:float, direction:angle, coherent:bool, bidirectional:bool, ionizing:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
-    art := radiation_pair(length_m*m, spacing: gap_m*m, direction:, coherent:, bidirectional:, ionizing:, style:)
-    return symbol(at, (size_m.x*m, size_m.y*m), [], style, content: art, grid_reference: reference)
+    s := optical_style(style)
+    m := modulus(s)
+    art := radiation_pair(length_m*m, spacing: gap_m*m, direction:, coherent:, bidirectional:, ionizing:, style: s)
+    return symbol(at, (size_m.x*m, size_m.y*m), [], s, content: art, grid_reference: reference)
 end
 
 // S00127 p.124: electromagnetic radiation, non-ionizing.
@@ -32,7 +34,7 @@ export fn photoresistor(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := [Anchor("A", (0pt, 2*m), port: true), Anchor("B", (0pt, -2*m), port: true)]
     trace(art, path((0pt, 2*m), (0pt, 1.5*m)), style)
     trace(art, path((0pt, -1.5*m), (0pt, -2*m)), style)
-    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style:), translate((-1.8*m, 0.85*m)))
+    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 0.85*m)))
     return symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00684")
 end
 
@@ -47,7 +49,7 @@ export fn photovoltaic_cell(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := [Anchor("-", (0pt, 2*m), port: true), Anchor("+", (0pt, -2*m), port: true)]
     trace(art, path((0pt, 2*m), (0pt, 0.225*m)), style)
     trace(art, path((0pt, -0.225*m), (0pt, -2*m)), style)
-    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style:), translate((-1.8*m, 0.85*m)))
+    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 0.85*m)))
     return symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00686")
 end
 
@@ -56,7 +58,7 @@ export fn phototransistor(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
     append(art, bipolar_core(true, style), translate((-m, 0pt)))
-    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style:), translate((-1.8*m, 1.8*m)))
+    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 1.8*m)))
     pins := [Anchor("E", (m, 2*m), port: true), Anchor("C", (m, -2*m), port: true)]
     return symbol(at, (6*m, 6*m), pins, style, content: art, grid_reference: "S00687")
 end
@@ -70,7 +72,7 @@ fn coupler_internals(art:picture, diode_x:length, ray_x:length, trans_x:length, 
     m := modulus(style)
     vertical_diode(art, (diode_x, 0pt), style)
     trace(art, path([(left_x, 2*m), (diode_x, 2*m), (diode_x, -2*m), (left_x, -2*m)]), style)
-    append(art, radiation_pair(1.5*m, spacing: m, direction: 0deg, style:), translate((ray_x, 0pt)))
+    append(art, radiation_pair(1.5*m, spacing: m, direction: 0deg, style: optical_style(style)), translate((ray_x, 0pt)))
     append(art, bipolar_core(false, style), translate((trans_x, 0pt)))
     trace(art, path((trans_x+2*m, 2*m), (right_x, 2*m)), style)
     trace(art, path((trans_x+2*m, -2*m), (right_x, -2*m)), style)

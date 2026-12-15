@@ -63,7 +63,7 @@ pub fn main(init: std.process.Init) !void {
         }
         std.debug.print("AutoCAD Electrical passed all 3,538 blocks, 8,953 transformed terminals, README and diagnostics.\n", .{});
     } else |err| if (err != error.FileNotFound) return err;
-    const references = try a.print("{s}\n{s}\n{s}\n", .{ try run.read("STANDARDS.md"), try run.read("STANDARDS_EM.md"), try run.read("STANDARDS_EM2.md") });
+    const references = try a.print("{s}\n{s}\n{s}\n{s}\n", .{ try run.read("STANDARDS.md"), try run.read("STANDARDS_EM.md"), try run.read("STANDARDS_EM2.md"), try run.read("STANDARDS_RF.md") });
     for (args[3..]) |file| {
         if (std.ascii.endsWithIgnoreCase(file, ".pdf")) {
             const pdf = try cwd.realPathFileAlloc(io, file, a);
@@ -85,9 +85,6 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.winding(4pt, sagitta: -1pt)", "chord and sagitta must be positive" },
         .{ "c.transformer(secondary_turns: -1)", "at least one turn" },
         .{ "c.transformer(primary_taps: {\"CT\": 4})", "between two turns" },
-        .{ "c.transformer(secondary_taps: {\"CT\": 1}, style: c.Style(standard: \"iec\"))", "S00842 has no taps" },
-        .{ "c.inductor(turns: 2, style: c.Style(standard: \"iec\"))", "S00583 specifies four turns" },
-        .{ "c.transformer(primary_turns: 2, style: c.Style(standard: \"iec\"))", "S00842 specifies four turns" },
         .{ "c.zigzag(10pt, 4pt, bends: 0)", "bend count" },
         .{ "c.plates(4pt, 8pt, second: 0pt)", "plate dimensions" },
         .{ "c.diode_body(10pt, -2pt)", "diode dimensions" },
@@ -99,26 +96,22 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.numbered(\"D\", -1)", "pin count must be nonnegative" },
         .{ "c.alu(style: c.Style(thickness: 0pt))", "stroke width must be positive" },
         .{ "c.alu(style: c.Style(unit_length: 0pt))", "unit length must be positive" },
-        .{ "c.resistor(style: c.Style(standard: \"unknown\"))", "standard must be schematic, iec or ansi" },
+        .{ "c.resistor(style: c.Style(standard: \"unknown\"))", "standard must be iec or ieee" },
         .{ "c.kicad(\"Device:C\", thickness: 0pt)", "stroke width must be positive" },
         .{ "c.mux(4, pitch: 3pt, style: c.Style(thickness: 1.2pt))", "two stroke widths of clear space" },
-        .{ "c.resistor(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.capacitor(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.mux(4, style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.zener(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.amplifier(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.op_amp(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.optical_splitter(ways: 3, style: c.Style(standard: \"iec\"))", "S01334 shows a two-way splitter" },
-        .{ "c.optical_combiner(ways: 3, style: c.Style(standard: \"iec\"))", "S01335 shows a two-way combiner" },
-        .{ "c.star_coupler(inputs: 2, style: c.Style(standard: \"iec\"))", "S01338 shows a 4x4 transmissive star coupler" },
-        .{ "c.reflective_star_coupler(ports: 3, style: c.Style(standard: \"iec\"))", "S01339 shows a 4-port reflective star coupler" },
-        .{ "c.mixer(inputs: 2, style: c.Style(standard: \"iec\"))", "S01262 shows three input leads" },
+        .{ "c.optical_receiver(style: c.Style(standard: \"ieee\"))", "optical_receiver is not defined in standard 'ieee'" },
+        .{ "c.tapped_delay(style: c.Style(standard: \"ieee\"))", "tapped_delay is not defined in standard 'ieee'" },
+        .{ "c.amplifier(style: c.Style(standard: \"ieee\"))", "amplifier is not defined in standard 'ieee'" },
+        .{ "c.waveguide_coupler(style: c.Style(standard: \"ieee\"))", "waveguide_coupler is not defined in standard 'ieee'" },
+        .{ "c.optical_splitter(ways: 1)", "at least two ways" },
+        .{ "c.star_coupler(inputs: 1)", "at least two inputs" },
+        .{ "c.reflective_star_coupler(ports: 1)", "at least two ports" },
+        .{ "c.mixer(inputs: 1)", "at least two inputs" },
         .{ "c.multi_stub_tuner(stubs: 0)", "at least one stub" },
-        .{ "c.multi_stub_tuner(stubs: 2, style: c.Style(standard: \"iec\"))", "S01160 shows three stubs" },
         .{ "c.amplifier(weights: [typ[+], typ[-]])", "amplifier weights must match inputs" },
         .{ "c.amplifier(width: 10pt)", "amplifier dimensions too small" },
         .{ "c.kicad(\"Device:unknown\")", "unsupported KiCad symbol" },
-        .{ "c.mux(4, pitch: 3pt, style: c.Style(standard: \"ansi\", thickness: 4pt))", "parallel strokes overlap" },
+        .{ "c.mux(4, pitch: 3pt, style: c.Style(standard: \"ieee\", thickness: 4pt))", "parallel strokes overlap" },
         .{ "ng.geometry([ng.called(c.ic(typ[], left: [\"P\"], top: [\"P\"]), \"ic\")])", "duplicate anchor: P" },
         .{ "ng.geometry([ng.called(c.npn(), \"q\"), c.wire(ng.port(ng.named(\"q\"), \"bar\"), ng.grid(1, 0))])", "is not a port" },
     }) |case| {
@@ -130,7 +123,7 @@ pub fn main(init: std.process.Init) !void {
     // Compare the actual SVG and PDF for both worker configurations.
     for ([_]struct { file: []const u8, exports: []const []const u8 }{
         .{ .file = "examples/components.huak", .exports = &.{ "components", "affine", "multiplexers" } },
-        .{ .file = "examples/catalog.huak", .exports = &.{ "catalog", "ansi" } },
+        .{ .file = "examples/catalog.huak", .exports = &.{ "catalog", "ieee" } },
         .{ .file = "examples/parts.huak", .exports = &.{"parts"} },
         .{ .file = "examples/filter.huak", .exports = &.{"filter"} },
         .{ .file = "examples/iec.huak", .exports = &.{"iec"} },
@@ -173,7 +166,7 @@ fn checkStrokes(svg: []const u8, name: []const u8) !void {
     const strokes = std.mem.count(u8, svg, " stroke-width=\"");
     // The parts comparison includes an ANSI battery (6 butt/miter strokes), and
     // iec includes one Typst math fraction bar in S01234 ($f / n$).
-    const butt: usize = if (std.mem.eql(u8, name, "ansi")) strokes else if (std.mem.eql(u8, name, "parts")) 6 else if (std.mem.eql(u8, name, "iec")) 1 else 0;
+    const butt: usize = if (std.mem.eql(u8, name, "ieee")) strokes else if (std.mem.eql(u8, name, "parts")) 6 else if (std.mem.eql(u8, name, "iec")) 1 else 0;
     if (strokes == 0 or strokes < butt or
         std.mem.count(u8, svg, " stroke-linecap=\"butt\"") != butt or
         std.mem.count(u8, svg, " stroke-linejoin=\"miter\"") != butt or

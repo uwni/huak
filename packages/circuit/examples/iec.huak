@@ -11,8 +11,9 @@ import "../circuit.huak" as c
 
 style := c.Style(standard: "iec")
 parts := [
+    [c.connection_group, "S00002"], [c.connection_bus, "S00003"],
     [c.coaxial_pair, "S00011"], [c.coaxial_terminals, "S00012"], [c.coaxial_screened, "S00013"],
-    [c.coaxial_connector, "S00042"], [c.radiation, "S00127"], [c.coherent_radiation, "S00128"],
+    [c.terminal, "S00017"], [c.coaxial_connector, "S00042"], [c.radiation, "S00127"], [c.coherent_radiation, "S00128"],
     [c.ionizing_radiation, "S00129"], [c.bidirectional_radiation, "S00130"], [c.bidirectional_coherent_radiation, "S00131"],
     [c.current_source, "S00205"], [c.voltage_source, "S00206"], [c.inductor, "S00583"],
     [c.coaxial_choke, "S00591"], [c.ferrite_bead, "S00592"], [c.delay_line_magnetostrictive, "S00604"],
@@ -165,6 +166,36 @@ for r in 0:rows-1 do
         at := absolute(((i-first)*dx, center_y))
         n:Node := nodes[i]
         d.insert(Node(typ[], at, content: grid_dots(id, n, m), shape: none))
+        n.position = at
+        d.insert(n)
+        d.insert(Node(typ[#text(size: 8.5pt)[#huak.caption]], relative(at, (0pt, -row_h/2-18pt)), shape: none))
+    end
+    cursor = cursor-row_h-52pt
+end
+// Gridless IEC 60617-12 / 60617-13 functional blocks (no reference grid dots).
+block_style := c.Style(standard: "iec")
+blocks := [
+    [c.tapped_delay(style: block_style), "S01657", 1354],
+    [c.amplifier(function: typ[$Sigma$], inputs: c.numbered("in", 2), style: block_style), "S01781", 1502],
+    [c.op_amp(style: block_style), "S01782", 1504],
+]
+block_rows := int(floor((len(blocks)+cols-1)/cols))
+for r in 0:block_rows-1 do
+    row_h := 48pt
+    first := r*cols
+    last := first+cols-1
+    if last >= len(blocks) then last = len(blocks)-1 end
+    for i in first:last do
+        n:Node := blocks[i][0]
+        row_h = max(row_h, n.height ?? 0pt)
+    end
+    center_y := cursor-row_h/2-18pt
+    for i in first:last do
+        id:string := blocks[i][1]
+        page:int := blocks[i][2]
+        caption := id+" p."+str(page)
+        at := absolute(((i-first)*dx, center_y))
+        n:Node := blocks[i][0]
         n.position = at
         d.insert(n)
         d.insert(Node(typ[#text(size: 8.5pt)[#huak.caption]], relative(at, (0pt, -row_h/2-18pt)), shape: none))

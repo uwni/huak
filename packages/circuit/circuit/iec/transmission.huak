@@ -1,12 +1,13 @@
 // Coaxial lines/connectors (03-01, 03-03), ferrite/chokes (04-03), and
 // remaining delay lines (04-08, 04-09).
+import assertions.assert
 import geometry.{arc, circle, rectangle}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, legend, modulus, symbol, trace}
-import "discrete.huak".{terminals, with_leads}
-import "parts.huak".{hatched_rod, winding}
+import "../core.huak".{Style, arrow, legend, modulus, terminals, trace, with_leads}
+import "../parts.huak".{hatched_rod, winding}
+import "grid.huak".symbol
 
 fn coax_ring(art:picture, center:vec2, r:length, style:Style; left_bar:bool = true, right_bar:bool = true)
     trace(art, circle(center, r), style)
@@ -21,6 +22,32 @@ fn delay_bar(art:picture, x0:length, x1:length, y:length, tick:length, style:Sty
     trace(art, path((x0, y), (x1, y)), style)
     trace(art, path((x0, y-tick), (x0, y+tick)), style)
     trace(art, path((x1, y-tick), (x1, y+tick)), style)
+end
+
+// S00002 p.5: group of connections (Form 1, parallel 1M × 2M slashes).
+export fn connection_group(at:any = grid(0, 0); count:int = 3, style:Style = Style()) -> Node
+    assert(count >= 1, "connection_group count must be positive")
+    m := modulus(style)
+    art := picture()
+    pins := terminals("A", "B", reach: 6*m)
+    trace(art, path(pins[0].point, pins[1].point), style)
+    step := 0.5*m
+    for i in 0:count-1 do
+        cx := (i-(count-1)/2)*step
+        trace(art, path((cx-0.5*m, -m), (cx+0.5*m, m)), style)
+    end
+    return symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00002")
+end
+
+// S00003 p.6: group of connections (Form 2, single 1M × 2M slash with count).
+export fn connection_bus(at:any = grid(0, 0); count:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := terminals("A", "B", reach: 6*m)
+    trace(art, path(pins[0].point, pins[1].point), style)
+    trace(art, path((-0.5*m, -m), (0.5*m, m)), style)
+    legend(art, count ?? typ[3], (0.9*m, 1.5*m), style, factor: 0.78)
+    return symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00003")
 end
 
 // S00011 p.14: coaxial pair.
@@ -62,6 +89,19 @@ export fn coaxial_screened(at:any = grid(0, 0); style:Style = Style()) -> Node
         trace(art, arc((0pt, 0pt), 2*m, a, 30deg), style)
     end
     return symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00013")
+end
+
+// S00017 p.20: terminal.
+export fn terminal(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    r := 0.25*m
+    pins := [
+        Anchor("A", (-r, 0pt), port: true),
+        Anchor("B", (r, 0pt), port: true),
+        Anchor("N", (0pt, r), port: true),
+        Anchor("S", (0pt, -r), port: true),
+    ]
+    return symbol(at, (2*r, 2*r), pins, style, outline: circle((0pt, 0pt), r), grid_reference: "S00017")
 end
 
 // S00042 p.45: plug and socket, coaxial.

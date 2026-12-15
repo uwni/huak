@@ -3,7 +3,7 @@ import math.{abs, norm}
 import object.{bounds, region}
 import "@uwni/nodegraph".{grid}
 import "../circuit.huak" as c
-import "../circuit/common.huak" as common
+import "../circuit/core.huak" as common
 import "scaling.huak".{check_scale, check_shape, check_geometry, check_art, check_paths, check_anchors, check_outline, check_frame, check_direct_paths, check_nonpaths}
 
 devices := [
@@ -67,7 +67,7 @@ arrow_devices := [
 optical_devices := [c.led, c.photodiode]
 
 for k in [0.5, 2.0] do
-    for family in ["schematic", "ansi"] do
+    for family in ["iec"] do
         base := c.Style(standard: family)
         uniform := c.Style(standard: family, thickness: k*base.thickness, unit_length: k*base.unit_length)
         for make in devices do check_scale(make(style: base), make(style: uniform), k) end
@@ -158,7 +158,7 @@ assert(abs((base_box[0].x-heavy_box[0].x)-(heavy_style.thickness-base_style.thic
 step := 4pt
 count := 3
 expected_span := (count-1)*step
-for family in ["schematic", "ansi"] do
+for family in ["iec", "ieee"] do
     base := c.Style(standard: family)
     thick := c.Style(standard: family, thickness: 2*base.thickness)
     large := c.Style(standard: family, unit_length: 2*base.unit_length)

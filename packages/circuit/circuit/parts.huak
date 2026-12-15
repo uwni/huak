@@ -6,7 +6,7 @@ import math.{PI, atan2, floor, sqrt}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/arrows" as tips
-import "common.huak".{Style, arrow, check_spacing, modulus, round_style, schematic_step, trace, triangle_tip, unit}
+import "core.huak".{Style, arrow, check_spacing, modulus, round_style, schematic_step, trace, triangle_tip, unit}
 
 // The external connection point follows the far edge of the inversion bubble.
 export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2

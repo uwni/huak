@@ -4,8 +4,7 @@ import assertions.assert
 import color.rgb
 import geometry.rectangle
 import "@uwni/nodegraph".{Node, grid}
-import "common.huak".{Style, symbol, trace}
-import "discrete.huak".{terminals, with_leads}
+import "core.huak".{Style, symbol, terminals, trace, with_leads}
 import "parts.huak".{plates, winding, zigzag}
 
 // KiCad 10.0.6 emits a 0.1524 mm pin stroke and uses it for zero-width

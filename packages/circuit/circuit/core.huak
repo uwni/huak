@@ -1,0 +1,212 @@
+// Standard-agnostic circuit core: Style contract, scale helpers, node assembly,
+// wiring (including IEC S00099-S00103 flow marks), and shared drawing primitives.
+import assertions.assert
+import color.rgb
+import geometry.{circle, joined, point_at}
+import math.{atan2, max, norm}
+import object.{append, draw, fill}
+import transform.{compose, scale, transformed, translate}
+import "@uwni/arrows" as tips
+import "@uwni/nodegraph".{Anchor, Edge, Mark, Node, linear_anchors, text_center}
+
+// Stroke width and drawing unit length are independent. Both default to
+// the IEC module's tenth (M = 2.5 mm, w = 0.25 mm).
+export default_thickness := 0.25mm
+export default_unit_length := 0.25mm
+
+export struct Style
+    standard:string = "iec"
+    stroke:color = rgb(0, 0, 0)
+    optical:color? = none
+    thickness:length = default_thickness
+    unit_length:length = default_unit_length
+    fill:color? = none
+end
+
+export fn optical_style(style:Style) -> Style
+    if style.optical == none then return style end
+    s := copy(style)
+    s.stroke = style.optical ?? style.stroke
+    return s
+end
+
+export fn unit(style:Style) -> length
+    assert(style.thickness > 0pt, "circuit stroke width must be positive")
+    assert(style.unit_length > 0pt, "circuit unit length must be positive")
+    return style.unit_length
+end
+
+export fn round_style(style:Style) -> bool
+    assert(style.standard == "iec" or style.standard == "ieee", "circuit standard must be iec or ieee")
+    assert(style.thickness > 0pt, "circuit stroke width must be positive")
+    assert(style.unit_length > 0pt, "circuit unit length must be positive")
+    return style.standard == "iec"
+end
+
+export fn modulus(style:Style) -> length
+    return 10*unit(style)
+end
+
+// Drawing step preserving traditional 1/90 in = 127/90 * 0.25 mm proportions.
+export fn schematic_step(style:Style) -> length
+    return unit(style)*(127/90)
+end
+
+export fn pin_pitch(pitch:length?, style:Style) -> length
+    return pitch ?? 14*schematic_step(style)
+end
+
+// Scale a Typst label frame proportionally with the symbol unit length.
+export fn legend(art:picture, body:text, center:vec2, style:Style; factor:float = 1, max_width:length? = none, align:string = "center")
+    assert(align == "left" or align == "center" or align == "right", "legend align must be left, center or right")
+    frame := picture()
+    text_center(frame, body, (0pt, 0pt))
+    s := factor*unit(style)/default_unit_length
+    if max_width != none and body.width > 0pt and body.width*s > max_width then
+        s = max_width/body.width
+    end
+    dx := 0pt
+    if align == "left" then dx = body.width*s/2 end
+    if align == "right" then dx = -body.width*s/2 end
+    append(art, frame, compose(scale(s), translate(center+(dx, 0pt))))
+end
+
+fn cap(style:Style) -> string
+    if round_style(style) then return "round" end
+    return "butt"
+end
+
+fn join(style:Style) -> string
+    if round_style(style) then return "round" end
+    return "miter"
+end
+
+fn brush(style:Style, factor:float = 1) -> pen
+    assert(factor > 0, "stroke factor must be positive")
+    return pen(style.stroke, style.thickness*factor, cap: cap(style), join: join(style), miter_limit: 4)
+end
+
+// IEC TS 63064 §7.3 asks for at least two line widths of clear space between
+// parallel lines; IEEE only requires that parallel strokes do not touch.
+export fn check_spacing(distance:length, style:Style)
+    if round_style(style) then
+        assert(distance+0.001pt >= 3*style.thickness, "parallel strokes need at least two stroke widths of clear space")
+    else
+        assert(distance > style.thickness, "parallel strokes overlap")
+    end
+end
+
+// IEC 60617 S00099-S00103 signal/energy-flow marks placed along a line:
+//   ">" / "<"  : S00099 p.97  propagation (one way)
+//   "><"       : S00100 p.98  propagation, both ways, simultaneously
+//   "<>"       : S00101 p.99  propagation, both ways, not simultaneously
+//   "*>" / "<*": S00102 p.100 transmission
+//   ">*" / "*<": S00103 p.101 reception
+// A00269 §4.6 forbids arrowheads touching an outline, so position lies strictly in (0, 1).
+export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0.5) -> Mark
+    assert(position > 0 and position < 1, "IEC S00099-S00103 flow mark must lie strictly inside (0, 1)")
+    m := modulus(style)
+    fwd := tips.straight.with(length: m, width: m)
+    bwd := tips.straight.with(length: m, width: m, rev: true)
+    node := tips.disk.with(length: 0.55*m, fill: true)
+    sep := tips.gap(0.35*m)
+    shape:function? := none
+    if flow == ">" then shape = fwd
+    elseif flow == "<" then shape = bwd
+    elseif flow == "><" then shape = tips.combine(bwd, sep, fwd)
+    elseif flow == "<>" then shape = tips.combine(fwd, sep, bwd)
+    elseif flow == "*>" then shape = tips.combine(fwd, sep, node)
+    elseif flow == ">*" then shape = tips.combine(node, sep, fwd)
+    elseif flow == "<*" then shape = tips.combine(node, sep, bwd)
+    elseif flow == "*<" then shape = tips.combine(bwd, sep, node)
+    end
+    assert(shape != none, "wire flow must be one of >, <, ><, <>, *>, >*, <*, *<")
+    return Mark("iec_flow", position:, draw: shape, bend: false)
+end
+
+// IEC 60617 S00003 group-of-connections slash (1M wide × 2M tall, atan2(2, 1) ≈ 63.43°).
+export fn bus_mark(style:Style = Style(); position:float = 0.5) -> Mark
+    assert(position > 0 and position < 1, "IEC S00003 bus mark must lie strictly inside (0, 1)")
+    m := modulus(style)
+    return Mark("iec_bus", position:, draw: tips.rays.with(count: 2, length: norm((0.5*m, m)), phase: atan2(2, 1)), bend: false)
+end
+
+export fn wire(first:any, last:any; via:list = [], flow:string? = none, flow_pos:float = 0.5, style:Style = Style()) -> Edge
+    marks := []
+    if flow != none then
+        marks = [flow_mark(flow, style, position: flow_pos)]
+    end
+    return Edge(first, last, marks:, via:, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+end
+
+export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none) -> Node
+    item := Node(typ[], at, width: size.x, height: size.y, anchors:, outline:, content:, fill: style.fill, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+    if outline == none then item.shape = none end
+    return item
+end
+
+export fn trace(art:picture, curve:path, style:Style; factor:float = 1)
+    append(art, draw(curve, brush(style, factor)))
+end
+
+export fn dot(art:picture, at:vec2, radius:length, style:Style)
+    append(art, fill(circle(at, radius), style.stroke))
+end
+
+export fn triangle_tip(line:tips.Line; length:length) -> tips.Mark
+    return tips.triangle(line, length:, width: length*2/3)
+end
+
+export fn arrow(art:picture, curve:path, style:Style; length:length? = none, middle:bool = false, both:bool = false)
+    k := unit(style)/default_unit_length
+    axis := transformed(curve, scale(1/k))
+    ink := brush(style, 1/k)
+    size := (length ?? 6*schematic_step(style))/k
+    if middle then
+        head := tips.straight.with(length: size, width: size)
+        append(art, tips.line(axis, ink, marks: [tips.along(head)]), scale(k))
+        return
+    end
+    tip := triangle_tip.with(length: size)
+    if both then
+        append(art, tips.line(axis, ink, tip:, toe: tip), scale(k))
+        return
+    end
+    append(art, tips.line(axis, ink, tip:), scale(k))
+end
+
+export fn terminals(left:string, right:string; reach:length) -> list
+    return [Anchor(left, (-reach, 0pt), port: true), Anchor(right, (reach, 0pt), port: true)]
+end
+
+export fn with_leads(a:vec2, body:path, b:vec2) -> path
+    first := path(a, point_at(body, 0))
+    last := path(point_at(body, len(body)), b)
+    return joined(joined(first, body), last)
+end
+
+export fn numbered(prefix:string, count:int; start:int = 0) -> list
+    assert(count >= 0, "pin count must be nonnegative")
+    names := []
+    for i in 0:count-1 do names += [prefix+str(start+i)] end
+    return names
+end
+
+fn span(count:int, pitch:length) -> length
+    assert(pitch > 0pt, "pin pitch must be positive")
+    if count == 0 then return 0pt end
+    return (count-1)*pitch
+end
+
+export fn extent(count:int, pitch:length, minimum:length, style:Style) -> length
+    size := span(count, pitch)
+    if count > 1 then check_spacing(pitch, style) end
+    return max(minimum, size+18*schematic_step(style))
+end
+
+export fn bank(names:list, center:vec2, pitch:length; horizontal:bool = false) -> list
+    axis := (0, -1)
+    if horizontal then axis = (1, 0) end
+    first := center-axis*span(len(names), pitch)/2
+    return linear_anchors(names, first, axis*pitch, port: true)
+end

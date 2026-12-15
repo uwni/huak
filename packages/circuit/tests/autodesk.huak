@@ -94,8 +94,8 @@ fn check_optical(id:string, first:int, device:ng.Node)
         for j in 0:len(a) do near(point_at(b, j), (point_at(a, j)-center)*factor) end
     end
 end
-check_optical("VDV1B20", 12, c.led())
-check_optical("HDI1B4", 3, c.photodiode())
+check_optical("VDV1B20", 12, c.led(style: c.Style(standard: "ieee")))
+check_optical("HDI1B4", 3, c.photodiode(style: c.Style(standard: "ieee")))
 assert(len(uses("HCA1", "plates")) == 1 and uses("HCA1", "plates") == uses("HCA1EL", "plates"))
 assert(len(uses("HBA1", "plates")) == 1 and len(uses("HCA1EL", "cross")) == 1)
 assert(len(uses("HGND2", "ground")) == 1 and len(uses("HVR1", "zigzag")) == 1)

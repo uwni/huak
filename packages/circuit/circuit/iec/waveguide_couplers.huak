@@ -2,7 +2,8 @@
 import geometry.{arc, circle, rectangle}
 import math.{cos, sin}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, dot, legend, modulus, symbol, trace}
+import "../core.huak".{Style, arrow, dot, legend, modulus, trace}
+import "grid.huak".symbol
 
 // S01203 p.986: coupler (or feed), type unspecified, general symbol.
 export fn coupler(at:any = grid(0, 0); style:Style = Style()) -> Node

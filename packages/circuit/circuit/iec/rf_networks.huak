@@ -4,9 +4,9 @@ import math.sqrt
 import object.append
 import transform.translate
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, legend, modulus, symbol, trace}
-import "discrete.huak".terminals
-import "parts.huak".{diode_body, filter_wave}
+import "../core.huak".{Style, legend, modulus, terminals, trace}
+import "../parts.huak".{diode_body, filter_wave}
+import "grid.huak".symbol
 import "rf.huak".base_limiter_mark
 import "rf_sources.huak".pulse_mark
 

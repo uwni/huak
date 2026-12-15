@@ -30,23 +30,20 @@ for make in [c.capacitor, c.polarized_capacitor, c.battery] do
     end
 end
 reference := art(c.transformer(style: reference_style)).children
-assert(len(reference) == 3)
-left_center := ink_gap(reference[1], reference[0])+reference_style.thickness
-right_center := ink_gap(reference[0], reference[2])+reference_style.thickness
+assert(len(reference) == 2)
+gap := ink_gap(reference[0], reference[1])+reference_style.thickness
 for width in [1.2pt, 2pt] do
     coils := art(c.transformer(style: c.Style(thickness: width))).children
-    left_gap := ink_gap(coils[1], coils[0])
-    right_gap := ink_gap(coils[0], coils[2])
-    assert(abs(left_gap-(left_center-width)) < 0.001pt, "unexpected clear gap")
-    assert(abs(right_gap-(right_center-width)) < 0.001pt, "unexpected clear gap")
-    assert(left_gap+0.001pt >= 2*width and right_gap+0.001pt >= 2*width, "insufficient clear gap")
+    clear := ink_gap(coils[0], coils[1])
+    assert(abs(clear-(gap-width)) < 0.001pt, "unexpected clear gap")
+    assert(clear+0.001pt >= 2*width, "insufficient clear gap")
 end
 
 fn ink_at(node:Node, spot:vec2) -> bool
     return len(bounds(region_intersection(region(art(node)), circle(spot, 0.25pt)))) == 2
 end
 
-ansi := c.Style(standard: "ansi")
+ieee := c.Style(standard: "ieee")
 for make in [c.resistor, c.potentiometer] do
     r := make()
     assert(r.outline != none and not ink_at(r, (0pt, 0pt)))
@@ -56,26 +53,26 @@ for make in [c.resistor, c.potentiometer] do
     right:path := leads[len(leads)-1]
     assert(point_at(left, len(left)) == (box[0].x, 0pt))
     assert(point_at(right, 0) == (box[1].x, 0pt))
-    assert(make(style: ansi).outline == none)
+    assert(make(style: ieee).outline == none)
 end
 assert(ink_at(c.fuse(), (0pt, 0pt)))
 assert(not ink_at(c.switch(), (0pt, 0pt)))
 assert(ink_at(c.switch(closed: true), (0pt, 0pt)))
 assert(ink_at(c.voltage_source(), (0pt, 5pt)))
 assert(ink_at(c.current_source(), (5pt, 0pt)))
-assert(len(art(c.transformer(style: ansi)).children) == 4)
+assert(len(art(c.transformer(style: ieee)).children) == 4)
 for make in [c.diode, c.zener, c.led, c.photodiode] do
     assert(ink_at(make(), (0pt, 0pt)))
     assert(not ink_at(make(), (-4pt, 2pt)))
-    assert(ink_at(make(style: ansi), (-4pt, 2pt)))
+    assert(ink_at(make(style: ieee), (-4pt, 2pt)))
 end
 for make in [c.npn, c.pnp] do
-    assert(make().outline == none and make(style: ansi).outline != none)
+    assert(make().outline == none and make(style: ieee).outline != none)
 end
 wire := c.wire(grid(0, 0), grid(1, 0))
 assert(wire.cap == "round" and wire.join == "round")
 assert(c.resistor().cap == "round" and c.resistor().join == "round")
-assert(c.resistor(style: ansi).cap == "butt" and c.resistor(style: ansi).join == "miter")
+assert(c.resistor(style: ieee).cap == "butt" and c.resistor(style: ieee).join == "miter")
 
 // KiCad stores the capacitor plate centres and the pin lengths separately.
 plates := art(c.kicad("Device:C")).children

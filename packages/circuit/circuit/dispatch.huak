@@ -1,0 +1,217 @@
+// Semantic dispatch layer: maps semantic symbol names and parameters onto the
+// implementation selected by Style.standard ("iec" or "ieee").
+import assertions.assert
+import "@uwni/nodegraph".{Node, grid}
+import "core.huak".Style
+import "iec.huak" as iec
+import "ieee.huak" as ieee
+
+standards := {
+    "iec": iec.symbols,
+    "ieee": ieee.symbols,
+}
+
+export fn resolve(name:string, style:Style) -> function
+    assert(dict_contains(standards, style.standard), "circuit standard must be iec or ieee")
+    table := standards[style.standard]
+    assert(dict_contains(table, name), name+" is not defined in standard '"+style.standard+"'")
+    return table[name]
+end
+
+export fn simple(name:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(at, style:)
+end
+
+fn gate_dispatch(name:string, n:int = 2, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(n, at, pitch:, style:)
+end
+
+export and_gate := gate_dispatch.with("and_gate")
+export nand_gate := gate_dispatch.with("nand_gate")
+export or_gate := gate_dispatch.with("or_gate")
+export nor_gate := gate_dispatch.with("nor_gate")
+export xor_gate := gate_dispatch.with("xor_gate")
+export xnor_gate := gate_dispatch.with("xnor_gate")
+
+export fn ic(body:text, at:any = grid(0, 0); left:list = [], right:list = [], top:list = [], bottom:list = [], pitch:length? = none, style:Style = Style()) -> Node
+    make:function := resolve("ic", style)
+    return make(body, at, left:, right:, top:, bottom:, pitch:, style:)
+end
+
+export fn mux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
+    make:function := resolve("mux", style)
+    return make(n, at, pitch:, style:)
+end
+
+export fn demux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
+    make:function := resolve("demux", style)
+    return make(n, at, pitch:, style:)
+end
+
+export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = Style()) -> Node
+    make:function := resolve("inductor", style)
+    return make(at, turns:, style:)
+end
+
+export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turns:int = 4, primary_taps:dict = {}, secondary_taps:dict = {}, style:Style = Style()) -> Node
+    make:function := resolve("transformer", style)
+    return make(at, primary_turns:, secondary_turns:, primary_taps:, secondary_taps:, style:)
+end
+
+export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = Style()) -> Node
+    make:function := resolve("switch", style)
+    return make(at, closed:, style:)
+end
+
+export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()) -> Node
+    make:function := resolve("spdt", style)
+    return make(at, switched:, style:)
+end
+
+export fn op_amp(at:any = grid(0, 0); power:bool = false, style:Style = Style()) -> Node
+    make:function := resolve("op_amp", style)
+    return make(at, power:, style:)
+end
+
+export fn amplification(at:any = grid(0, 0); direction:angle = 0deg, style:Style = Style()) -> Node
+    make:function := resolve("amplification", style)
+    return make(at, direction:, style:)
+end
+
+export fn amplifier(at:any = grid(0, 0); function:text? = none, gain:text? = none, inputs:list = ["in"], outputs:list = ["out"], weights:list = [], output_gains:list = [], pitch:length? = none, width:length? = none, height:length? = none, power:bool = false, orientation:string = "right", style:Style = Style()) -> Node
+    make:function := resolve("amplifier", style)
+    return make(at, function:, gain:, inputs:, outputs:, weights:, output_gains:, pitch:, width:, height:, power:, orientation:, style:)
+end
+
+export fn tapped_delay(at:any = grid(0, 0); taps:list = [typ[10#h(0.167em)ns], typ[20#h(0.167em)ns], typ[30#h(0.167em)ns], typ[40#h(0.167em)ns], typ[50#h(0.167em)ns]], outputs:list? = none, pitch:length? = none, width:length? = none, height:length? = none, style:Style = Style()) -> Node
+    make:function := resolve("tapped_delay", style)
+    return make(at, taps:, outputs:, pitch:, width:, height:, style:)
+end
+
+export fn connection_group(at:any = grid(0, 0); count:int = 3, style:Style = Style()) -> Node
+    make:function := resolve("connection_group", style)
+    return make(at, count:, style:)
+end
+
+export fn connection_bus(at:any = grid(0, 0); count:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("connection_bus", style)
+    return make(at, count:, style:)
+end
+
+fn fan_dispatch(name:string, at:any = grid(0, 0); ways:int = 2, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(at, ways:, style:)
+end
+
+export optical_splitter := fan_dispatch.with("optical_splitter")
+export optical_combiner := fan_dispatch.with("optical_combiner")
+
+export fn star_coupler(at:any = grid(0, 0); inputs:int = 4, outputs:int = 4, style:Style = Style()) -> Node
+    make:function := resolve("star_coupler", style)
+    return make(at, inputs:, outputs:, style:)
+end
+
+export fn reflective_star_coupler(at:any = grid(0, 0); ports:int = 4, style:Style = Style()) -> Node
+    make:function := resolve("reflective_star_coupler", style)
+    return make(at, ports:, style:)
+end
+
+export fn mixer(at:any = grid(0, 0); inputs:int = 3, style:Style = Style()) -> Node
+    make:function := resolve("mixer", style)
+    return make(at, inputs:, style:)
+end
+
+export fn multi_stub_tuner(at:any = grid(0, 0); stubs:int = 3, style:Style = Style()) -> Node
+    make:function := resolve("multi_stub_tuner", style)
+    return make(at, stubs:, style:)
+end
+
+export fn short_circuit_termination(at:any = grid(0, 0); show_dot:bool = true, style:Style = Style()) -> Node
+    make:function := resolve("short_circuit_termination", style)
+    return make(at, show_dot:, style:)
+end
+
+export fn waveguide_mode(at:any = grid(0, 0); mode:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("waveguide_mode", style)
+    return make(at, mode:, style:)
+end
+
+export fn mode_suppressor(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("mode_suppressor", style)
+    return make(at, label:, style:)
+end
+
+export fn mode_filter(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("mode_filter", style)
+    return make(at, label:, style:)
+end
+
+export fn directional_phase_changer(at:any = grid(0, 0); phase:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("directional_phase_changer", style)
+    return make(at, phase:, style:)
+end
+
+export fn power_divider(at:any = grid(0, 0); top:text? = none, bottom:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("power_divider", style)
+    return make(at, top:, bottom:, style:)
+end
+
+export fn waveguide_coupler(at:any = grid(0, 0); coupling:text? = none, directivity:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("waveguide_coupler", style)
+    return make(at, coupling:, directivity:, style:)
+end
+
+export fn polarization_rotator(at:any = grid(0, 0); angle:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("polarization_rotator", style)
+    return make(at, angle:, style:)
+end
+
+export fn delay_line_detached(at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("delay_line_detached", style)
+    return make(at, first_delay:, second_delay:, style:)
+end
+
+export fn delay_line_tapped(at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("delay_line_tapped", style)
+    return make(at, first_delay:, second_delay:, style:)
+end
+
+export fn radar_antenna(at:any = grid(0, 0); elevation:text? = none, azimuth:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("radar_antenna", style)
+    return make(at, elevation:, azimuth:, style:)
+end
+
+export fn turnstile_antenna(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("turnstile_antenna", style)
+    return make(at, label:, style:)
+end
+
+export fn sine_generator(at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("sine_generator", style)
+    return make(at, frequency:, style:)
+end
+
+export fn sawtooth_generator(at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("sawtooth_generator", style)
+    return make(at, frequency:, style:)
+end
+
+fn pair_label_dispatch(name:string, at:any = grid(0, 0); from:text? = none, to:text? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(at, from:, to:, style:)
+end
+
+export frequency_converter := pair_label_dispatch.with("frequency_converter")
+export frequency_multiplier := pair_label_dispatch.with("frequency_multiplier")
+export frequency_divider := pair_label_dispatch.with("frequency_divider")
+export code_converter := pair_label_dispatch.with("code_converter")
+
+fn code_dispatch(name:string, at:any = grid(0, 0); code:text? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(at, code:, style:)
+end
+
+export clock_code_converter := code_dispatch.with("clock_code_converter")
+export pcm_modulator := code_dispatch.with("pcm_modulator")

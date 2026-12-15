@@ -4,8 +4,9 @@ import math.{atan2, sqrt}
 import object.append
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, legend, modulus, symbol, trace}
-import "parts.huak".filter_wave
+import "../core.huak".{Style, arrow, legend, modulus, trace}
+import "../parts.huak".filter_wave
+import "grid.huak".symbol
 
 // S01094 p.892: plane polarization.
 export fn polarization_plane(at:any = grid(0, 0); style:Style = Style()) -> Node

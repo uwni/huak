@@ -1,0 +1,51 @@
+// Self-contained IEEE 315 / ANSI Y32.2 symbol implementation.
+import "ieee/discrete.huak".*
+import "ieee/active.huak".*
+import "ieee/logic.huak".*
+import "ieee/blocks.huak".*
+
+export edition := "IEEE 315 / ANSI Y32.2"
+export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
+export switch, spdt, fuse, lamp, diode, zener, led, photodiode, battery, voltage_source, current_source, ground
+export npn, pnp, nmos, pmos, op_amp
+export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop
+export ic, mux, demux, alu
+
+export symbols := {
+    "resistor": resistor,
+    "potentiometer": potentiometer,
+    "capacitor": capacitor,
+    "polarized_capacitor": polarized_capacitor,
+    "inductor": inductor,
+    "transformer": transformer,
+    "switch": switch,
+    "spdt": spdt,
+    "fuse": fuse,
+    "lamp": lamp,
+    "diode": diode,
+    "zener": zener,
+    "led": led,
+    "photodiode": photodiode,
+    "battery": battery,
+    "voltage_source": voltage_source,
+    "current_source": current_source,
+    "ground": ground,
+    "npn": npn,
+    "pnp": pnp,
+    "nmos": nmos,
+    "pmos": pmos,
+    "op_amp": op_amp,
+    "buffer": buffer,
+    "inverter": inverter,
+    "and_gate": and_gate,
+    "nand_gate": nand_gate,
+    "or_gate": or_gate,
+    "nor_gate": nor_gate,
+    "xor_gate": xor_gate,
+    "xnor_gate": xnor_gate,
+    "d_flip_flop": d_flip_flop,
+    "ic": ic,
+    "mux": mux,
+    "demux": demux,
+    "alu": alu,
+}

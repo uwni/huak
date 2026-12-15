@@ -1,47 +1,26 @@
+// IEEE 315 / ANSI Y32.2 distinctive-shape logic gates and flip-flop.
 import assertions.assert
 import geometry.{arc, bezier, closed, intersections, joined, rectangle}
 import transform.{scale, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, bank, extent, legend, pin_pitch, round_style, numbered, schematic_step, symbol, trace}
-import "parts.huak".bubble
+import "../core.huak".{Style, bank, extent, legend, numbered, pin_pitch, schematic_step, symbol, trace}
+import "../parts.huak".bubble
 
-// Keep a fixed horizontal footprint, including the optional inversion bubble.
+ieee_default := Style(standard: "ieee")
+
 fn output(art:picture, inverted:bool, style:Style) -> Anchor
     u := schematic_step(style)
     x := 16*u
-    if inverted then
-        x = bubble(art, (x, 0pt), style).x
-    end
+    if inverted then x = bubble(art, (x, 0pt), style).x end
     y := Anchor("Y", (26*u, 0pt), port: true)
     trace(art, path((x, 0pt), y.point), style)
     return y
 end
 
-// S01574 means exactly one input. With more inputs XOR is odd parity.
-fn qualifier(kind:string, n:int) -> text
-    if kind == "and" then return typ[#text("&")] end
-    if kind == "or" then return typ[≥1] end
-    if n == 2 then return typ[=1] end
-    return typ[2k+1]
-end
-
-fn rectangular(at:any, pins:list, h:length, label:text, inverted:bool, style:Style) -> Node
-    u := schematic_step(style)
-    art := picture()
-    legend(art, label, (0pt, h-8*u), style)
-    for pin in pins do
-        p:vec2 := pin.point
-        trace(art, path(p, (-16*u, p.y)), style)
-    end
-    pins += [output(art, inverted, style)]
-    return symbol(at, (52*u, 2*h), pins, style, outline: rectangle((-16*u, -h), 32*u, 2*h), content: art)
-end
-
-fn unary(inverted:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+fn unary(inverted:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
     u := schematic_step(style)
     art := picture()
     a := Anchor("A", (-26*u, 0pt), port: true)
-    if round_style(style) then return rectangular(at, [a], 16*u, typ[1], inverted, style) end
     trace(art, path(a.point, (-14*u, 0pt)), style)
     outline := path([(-14*u, 16*u), (16*u, 0pt), (-14*u, -16*u)], true)
     return symbol(at, (52*u, 32*u), [a, output(art, inverted, style)], style, outline:, content: art)
@@ -50,13 +29,12 @@ end
 export buffer := unary.with(false)
 export inverter := unary.with(true)
 
-fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
+fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length? = none, style:Style = ieee_default) -> Node
     u := schematic_step(style)
     assert(n >= 2, "logic gates need at least two inputs")
     spacing := pin_pitch(pitch, style)
     h := extent(n, spacing, 32*u, style)/2
     pins := bank(numbered("A", n), (-26*u, 0pt), spacing)
-    if round_style(style) then return rectangular(at, pins, h, qualifier(kind, n), inverted, style) end
     upper := (-16*u, h)
     lower := (-16*u, -h)
     tip := (16*u, 0pt)
@@ -72,8 +50,6 @@ fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length
         front = joined(bezier(upper, (2*u, h), (10*u, h*0.62), tip), bezier(tip, (10*u, -h*0.62), (2*u, -h), lower))
         if kind == "xor" then trace(art, transformed(back, translate((-4*u, 0pt))), style) end
     end
-    // Intersect the actual back edge so each lead reaches the curved body,
-    // even for an odd number of inputs or an unusually tall symbol.
     for pin in pins do
         p:vec2 := pin.point
         hits := intersections(path(p, (0pt, p.y)), back)
@@ -91,7 +67,7 @@ export nor_gate := gate.with("or", true)
 export xor_gate := gate.with("xor", false)
 export xnor_gate := gate.with("xor", true)
 
-export fn d_flip_flop(at:any = grid(0, 0); style:Style = Style()) -> Node
+export fn d_flip_flop(at:any = grid(0, 0); style:Style = ieee_default) -> Node
     u := schematic_step(style)
     outline := rectangle((-21*u, -21*u), 42*u, 42*u)
     pins := [
@@ -101,15 +77,10 @@ export fn d_flip_flop(at:any = grid(0, 0); style:Style = Style()) -> Node
         Anchor("Qbar", (21*u, -10*u), port: true),
     ]
     art := picture()
-    if round_style(style) then
-        legend(art, typ[1D], (-10*u, 10*u), style)
-        legend(art, typ[C1], (-6*u, -10*u), style)
-        pins[3] = Anchor("Qbar", bubble(art, pins[3].point, style), port: true)
-    else
-        legend(art, typ[D], (-12*u, 10*u), style)
-        legend(art, typ[Q], (12*u, 10*u), style)
-        legend(art, typ[$overline("Q")$], (12*u, -10*u), style)
-    end
-    trace(art, path([(-21*u, -6*u), (-15*u, -10*u), (-21*u, -14*u)]), style)
-    return symbol(at, (2*pins[3].point.x, 42*u), pins, style, outline:, content: art)
+    trace(art, path([(-21*u, -6*u), (-14*u, -10*u), (-21*u, -14*u)]), style)
+    legend(art, typ[D], (-13*u, 10*u), style)
+    legend(art, typ[Q], (13*u, 10*u), style)
+    legend(art, typ[Q], (13*u, -10*u), style)
+    trace(art, path((10*u, -5*u), (16*u, -5*u)), style)
+    return symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
 end

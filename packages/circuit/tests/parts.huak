@@ -16,13 +16,18 @@ for n in [1, 2, 3, 4, 7, 12] do
     for i in 0:2*n do
         near(point_at(turns, i), ((i-n)*3pt, (i%2)*3pt))
     end
-    r := c.inductor(turns: n)
+    r := c.inductor(turns: n, style: c.Style(standard: "ieee"))
     wire := (r.content ?? picture()).paths[0]
     assert(len(wire) == 2*n+2 and len(subpaths(wire)) == 1)
     near(point_at(wire, 0), (-(n+2)*4pt, 0pt))
     near(point_at(wire, len(wire)), ((n+2)*4pt, 0pt))
     near(point_at(wire, 0), r.anchors[0].point)
     near(point_at(wire, len(wire)), r.anchors[1].point)
+    r_iec := c.inductor(turns: n)
+    w_iec := (r_iec.content ?? picture()).paths[0]
+    assert(len(w_iec) == 2*n and len(subpaths(w_iec)) == 1)
+    near(point_at(w_iec, 0), r_iec.anchors[0].point)
+    near(point_at(w_iec, len(w_iec)), r_iec.anchors[1].point)
 end
 assert(len(c.winding(1pt, turns: 1025)) == 2050)
 flat := c.winding(8pt, turns: 3, sagitta: 2pt)
@@ -31,13 +36,13 @@ near(point_at(flat, len(flat)), (12pt, 0pt))
 near(bounds(flat)[1], (12pt, 2pt))
 
 for counts in [[1, 3], [6, 2], [5, 5]] do
-    t := c.transformer(primary_turns: counts[0], secondary_turns: counts[1])
+    t := c.transformer(primary_turns: counts[0], secondary_turns: counts[1], style: c.Style(standard: "ieee"))
     curves := (t.content ?? picture()).paths
-    assert(len(curves) == 3)
+    assert(len(curves) == 4)
     for i in 0:1 do
         n:int := counts[i]
         side := 2*i-1
-        coil:path := curves[i+1]
+        coil:path := curves[i+2]
         assert(len(coil) == 2*n+2 and len(subpaths(coil)) == 1)
         near(t.anchors[2*i].point, (side*24pt, n*4pt))
         near(t.anchors[2*i+1].point, (side*24pt, -n*4pt))
@@ -46,12 +51,12 @@ for counts in [[1, 3], [6, 2], [5, 5]] do
         near(point_at(coil, 2), (side*6pt, (n-1)*4pt))
     end
 end
-tapped := c.transformer(primary_turns: 6, secondary_turns: 3, primary_taps: {"CT": 3}, secondary_taps: {"Sx": 1})
+tapped := c.transformer(primary_turns: 6, secondary_turns: 3, primary_taps: {"CT": 3}, secondary_taps: {"Sx": 1}, style: c.Style(standard: "ieee"))
 tapped_art := tapped.content ?? picture()
-near(point_at(tapped_art.paths[2], 0), (-10pt, 0pt))
-near(point_at(tapped_art.paths[2], 1), (-24pt, 0pt))
-near(point_at(tapped_art.paths[4], 0), (10pt, 4pt))
-near(point_at(tapped_art.paths[4], 1), (24pt, 4pt))
+near(point_at(tapped_art.paths[3], 0), (-10pt, 0pt))
+near(point_at(tapped_art.paths[3], 1), (-24pt, 0pt))
+near(point_at(tapped_art.paths[5], 0), (10pt, 4pt))
+near(point_at(tapped_art.paths[5], 1), (24pt, 4pt))
 for up in [true, false] do
     z := c.zigzag(16pt, 6pt, bends: 4, first_up: up)
     y := 3pt
@@ -67,11 +72,14 @@ assert(len(c.polarity(6pt).paths) == 2)
 earth := c.ground_bars(3pt, count: 4)
 assert(len(earth.paths) == 4)
 near(point_at(earth.paths[3], 0), (-3pt, -9pt))
-body := c.diode_body(24pt, 24pt)
-for make in [c.diode, c.zener, c.led, c.photodiode] do
+iec_body := c.diode_body(5mm, 5mm)
+for make in [c.diode, c.led, c.photodiode] do
     junction := (make().content ?? picture()).paths[0]
-    for i in 0:2 do near(point_at(junction, i), point_at(body.paths[0], i)) end
+    for i in 0:2 do near(point_at(junction, i), point_at(iec_body.paths[0], i)) end
 end
+zener_body := c.diode_body(24pt, 24pt)
+zener_junction := (c.zener().content ?? picture()).paths[0]
+for i in 0:2 do near(point_at(zener_junction, i), point_at(zener_body.paths[0], i)) end
 
 // Q020901 is a 3 mm pair. The whole pair rotates around the midpoint
 // between the two bases. The head remains one third of a ray wide.
@@ -90,7 +98,7 @@ for direction in [0deg, 45deg, -45deg, 123deg] do
         near(point_at(head, 3), apply(pose, (0pt, y-2pt)))
     end
 end
-for family in ["schematic", "ansi"] do
+for family in ["iec", "ieee"] do
     for emitting in [true, false] do
         style := c.Style(standard: family)
         node := c.led(style:)
@@ -103,10 +111,12 @@ for family in ["schematic", "ansi"] do
         assert(tip.x > start.x and tip.y > other.y)
         assert((tip.y > start.y) == emitting)
         assert((tip.x < other.x) == emitting)
-        near(node.anchors[0].point, (-24pt, 0pt))
-        near(node.anchors[1].point, (24pt, 0pt))
+        reach := 24pt
+        if family == "iec" then reach = 5mm end
+        near(node.anchors[0].point, (-reach, 0pt))
+        near(node.anchors[1].point, (reach, 0pt))
         for p in bounds(art) do
-            assert(2*math.abs(p.x) <= (node.width ?? 0pt) and 2*math.abs(p.y) <= (node.height ?? 0pt))
+            assert(2*math.abs(p.x) <= (node.width ?? 0pt)+2*style.thickness and 2*math.abs(p.y) <= (node.height ?? 0pt)+2*style.thickness)
         end
     end
 end

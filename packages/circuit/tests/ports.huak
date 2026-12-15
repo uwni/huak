@@ -86,12 +86,12 @@ fn check_conductor(device:Node, first:int, last:int)
     assert(connected == 1, "expected a single continuous stroke between terminals")
 end
 for make in [c.resistor, c.potentiometer] do
-    check_conductor(make(style: c.Style(standard: "ansi", thickness: 2pt)), 0, 1)
+    check_conductor(make(style: c.Style(standard: "ieee", thickness: 2pt)), 0, 1)
 end
-for family in ["schematic", "ansi", "iec"] do
+for family in ["iec", "ieee"] do
     ink := c.Style(standard: family)
     check_conductor(c.inductor(style: ink), 0, 1)
-    if family != "iec" then check_conductor(c.fuse(style: ink), 0, 1) end
+    check_conductor(c.fuse(style: ink), 0, 1)
     transformer := c.transformer(style: ink)
     check_conductor(transformer, 0, 1)
     check_conductor(transformer, 2, 3)

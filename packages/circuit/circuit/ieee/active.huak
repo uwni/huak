@@ -1,0 +1,64 @@
+// IEEE 315 / ANSI Y32.2 active components.
+import geometry.circle
+import object.append
+import transform.translate
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, arrow, check_spacing, schematic_step, symbol, trace}
+import "../parts.huak".{bubble, polarity}
+
+ieee_default := Style(standard: "ieee")
+
+fn bipolar(p_type:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
+    u := schematic_step(style)
+    base := Anchor("B", (-25*u, 0pt), port: true)
+    collector := Anchor("C", (15*u, 20*u), port: true)
+    emitter := Anchor("E", (15*u, -20*u), port: true)
+    bar := Anchor("bar", (-7*u, 0pt))
+    art := picture()
+    trace(art, path(bar.point+(0pt, 12*u), bar.point-(0pt, 12*u)), style, factor: 2.2)
+    trace(art, path(base.point, bar.point), style)
+    trace(art, path(bar.point+(0pt, 4*u), collector.point), style)
+    branch := path(bar.point-(0pt, 4*u), emitter.point)
+    if p_type then branch = geometry.reverse(branch) end
+    arrow(art, branch, style, length: 8*u)
+    return symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, outline: circle((0pt, 0pt), 25*u), content: art)
+end
+
+export npn := bipolar.with(false)
+export pnp := bipolar.with(true)
+
+fn mos(p_type:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
+    u := schematic_step(style)
+    check_spacing(4*u, style)
+    gate := Anchor("G", (-22*u, 0pt), port: true)
+    y := 22*u
+    if p_type then y = -y end
+    drain := Anchor("D", (10*u, y), port: true)
+    source := Anchor("S", (10*u, -y), port: true)
+    art := picture()
+    x := -6*u
+    if p_type then x = bubble(art, (x, 0pt), style, side: -1).x end
+    trace(art, path(gate.point, (x, 0pt)), style)
+    trace(art, path((-6*u, 10*u), (-6*u, -10*u)), style)
+    trace(art, path([drain.point, (10*u, y/2), (-2*u, y/2), (-2*u, -y/2), (10*u, -y/2), source.point]), style)
+    return symbol(at, (44*u, 44*u), [gate, drain, source], style, content: art)
+end
+
+export nmos := mos.with(false)
+export pmos := mos.with(true)
+
+export fn op_amp(at:any = grid(0, 0); power:bool = false, style:Style = ieee_default) -> Node
+    u := schematic_step(style)
+    plus := Anchor("+", (-24*u, 10*u), port: true)
+    minus := Anchor("-", (-24*u, -10*u), port: true)
+    output := Anchor("out", (24*u, 0pt), port: true)
+    outline := path([(-24*u, 24*u), output.point, (-24*u, -24*u)], true)
+    art := picture()
+    pins := [plus, minus, output]
+    if power then
+        pins += [Anchor("V+", (0pt, 12*u), port: true), Anchor("V-", (0pt, -12*u), port: true)]
+    end
+    append(art, polarity(6*u, style:), translate(plus.point+(8*u, 0pt)))
+    append(art, polarity(6*u, positive: false, style:), translate(minus.point+(8*u, 0pt)))
+    return symbol(at, (48*u, 48*u), pins, style, outline:, content: art)
+end

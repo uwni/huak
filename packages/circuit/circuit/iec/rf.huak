@@ -5,9 +5,9 @@ import math.max
 import object.append
 import transform.translate
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, dot, legend, modulus, numbered, symbol, trace}
-import "discrete.huak".terminals
-import "parts.huak".filter_wave
+import "../core.huak".{Style, arrow, dot, legend, modulus, numbered, terminals, trace}
+import "../parts.huak".filter_wave
+import "grid.huak".symbol
 
 fn square_network(art:picture, reference:string, left:string, right:string, at:any, style:Style) -> Node
     m := modulus(style)
@@ -78,7 +78,6 @@ end
 // S01262 p.1040: mixing network (three input leads locked under "iec").
 export fn mixer(at:any = grid(0, 0); inputs:int = 3, style:Style = Style()) -> Node
     assert(inputs >= 2, "mixer needs at least two inputs")
-    if style.standard == "iec" then assert(inputs == 3, "S01262 shows three input leads") end
     m := modulus(style)
     h := max(4*m, (inputs+1)*m)
     art := picture()

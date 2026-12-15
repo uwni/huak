@@ -2,7 +2,7 @@
 
 `standard: "iec"` 固定采用 **IEC 60617:2020-12 DS** 英法双语数据库快照，生成于 2020-12-01，共 1,971 页。
 页码按 PDF 从封面起算。符号和应用说明均以该版为准，KiCad 与 ANSI 画法单独列出。
-下表与 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md) 记录了全部 223 个构造函数的图形依据和差异，不能据此声明整库或整图完全合规。
+下表与 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md)、[STANDARDS_RF.md](STANDARDS_RF.md) 记录了全部 223 个构造函数的图形依据和差异，不能据此声明整库或整图完全合规。
 
 可在[验收命令](README.md#verification)末尾附上本地快照 PDF 的路径。
 测试核对封面版本、生成日期、页数、引用页的主条目编号以及图册标注。编号相符只能确认引用位置。
@@ -23,7 +23,7 @@
 | S00965 灯 | 圆半径 1，交叉线是两条对角直径，端点坐标绝对值为 1/√2。布线端口取水平直径两端。 |
 | S00641 二极管、S01919 LED、S01920 光电二极管 | S00641 逆时针旋转 90° 与 S01919/S01920 一致；三角形底高均为 2，贯穿轴与端口在 (±2, 0)。LED 与光电二极管双箭头位于 (0, 2)，方向 ±45°，箭长/间距按位图近似为 1.2/0.8。 |
 
-其余 186 项带点阵网格的辐射、光电子、光纤、激光、波导、天线、信号源、多端口结、RF 网络及放大器条目（连同上表 8 项共 194 项支持 `standard: "iec"`）分列于 [STANDARDS_EM.md](STANDARDS_EM.md) 与 [STANDARDS_EM2.md](STANDARDS_EM2.md)，其中包括所有非格点内部细节的位图比例近似说明。
+其余 186 项带点阵网格的辐射、光电子、光纤、激光、波导、天线、信号源、多端口结、RF 网络及放大器条目（连同上表 8 项共 194 项支持 `standard: "iec"`）分列于 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md)、[STANDARDS_RF.md](STANDARDS_RF.md)，其中包括所有非格点内部细节的位图比例近似说明。
 
 [比例测试](tests/iec.huak)、[tests/iec_batch1.huak](tests/iec_batch1.huak) 与 [tests/iec_batch2.huak](tests/iec_batch2.huak) 按这些约束检查三个尺度。快照的相关图样为位图，未嵌入 DWG 或 EPS。
 其余 29 个无网格构造函数（含 S01781、S01782）在此模式下报错。比如 S00555 的矩形边界和 S00567 的极板间距没有足够的坐标依据。

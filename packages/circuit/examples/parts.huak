@@ -19,7 +19,7 @@ devices := [
     ["Capacitor", c.capacitor(style: ink)],
     ["Polarized", c.polarized_capacitor(style: ink)],
     ["Cell", c.battery(style: ink)],
-    ["Battery", c.battery(style: c.Style(standard: "ansi", stroke: ink.stroke, thickness: ink.thickness))],
+    ["Battery", c.battery(style: c.Style(standard: "ieee", stroke: ink.stroke, thickness: ink.thickness))],
 ]
 scene := Scene(margin: 14pt)
 for i in 0:len(devices)-1 do

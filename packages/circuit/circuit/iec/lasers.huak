@@ -3,8 +3,9 @@ import geometry.{arc, circle, closed, joined, rectangle}
 import object.append
 import transform.translate
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, dot, legend, modulus, symbol, trace}
-import "parts.huak".{amplification_triangle, hatched_rod, maser_mark, radiation_pair}
+import "../core.huak".{Style, dot, legend, modulus, optical_style, trace}
+import "../parts.huak".{amplification_triangle, hatched_rod, maser_mark, radiation_pair}
+import "grid.huak".symbol
 
 fn maser_box(art:picture, half_h:length, style:Style) -> path
     m := modulus(style)
@@ -14,21 +15,23 @@ end
 
 // S01212 p.995: maser, general symbol.
 export fn maser(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
-    outline := maser_box(art, 3*m, style)
+    outline := maser_box(art, 3*m, s)
     pins := [Anchor("in", (-3*m, 0pt), port: true), Anchor("out", (3*m, 0pt), port: true)]
-    return symbol(at, (6*m, 6*m), pins, style, outline:, content: art, grid_reference: "S01212")
+    return symbol(at, (6*m, 6*m), pins, s, outline:, content: art, grid_reference: "S01212")
 end
 
 // S01213 p.996: maser used as an amplifier.
 export fn maser_amplifier(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
-    outline := maser_box(art, 3*m, style)
-    append(art, amplification_triangle(m, style:), translate((0.05*m, 1.1*m)))
+    outline := maser_box(art, 3*m, s)
+    append(art, amplification_triangle(m, style: s), translate((0.05*m, 1.1*m)))
     pins := [Anchor("in", (-3*m, 0pt), port: true), Anchor("out", (3*m, 0pt), port: true)]
-    return symbol(at, (6*m, 6*m), pins, style, outline:, content: art, grid_reference: "S01213")
+    return symbol(at, (6*m, 6*m), pins, s, outline:, content: art, grid_reference: "S01213")
 end
 
 fn add_laser_beam(art:picture, top_y:length, style:Style)
@@ -38,22 +41,24 @@ end
 
 // S01214 p.997: laser (optical maser), general symbol.
 export fn laser(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
-    outline := maser_box(art, 3*m, style)
-    add_laser_beam(art, 3*m, style)
+    outline := maser_box(art, 3*m, s)
+    add_laser_beam(art, 3*m, s)
     pins := [Anchor("in", (-3*m, 0pt), port: true), Anchor("out", (3*m, 0pt), port: true)]
-    return symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: "S01214")
+    return symbol(at, (12*m, 6*m), pins, s, outline:, content: art, grid_reference: "S01214")
 end
 
 // S01215 p.998: laser used as a generator.
 export fn laser_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
-    outline := maser_box(art, 3*m, style)
-    add_laser_beam(art, 3*m, style)
-    legend(art, typ[G], (0pt, 1.5*m), style, factor: 0.9)
-    return symbol(at, (12*m, 6*m), [Anchor("out", (3*m, 0pt), port: true)], style, outline:, content: art, grid_reference: "S01215")
+    outline := maser_box(art, 3*m, s)
+    add_laser_beam(art, 3*m, s)
+    legend(art, typ[G], (0pt, 1.5*m), s, factor: 0.9)
+    return symbol(at, (12*m, 6*m), [Anchor("out", (3*m, 0pt), port: true)], s, outline:, content: art, grid_reference: "S01215")
 end
 
 fn add_ruby_medium(art:picture, rod_y:length, label_y:length, style:Style)
@@ -64,35 +69,37 @@ end
 
 // S01216 p.999: ruby laser generator (optically pumped).
 export fn ruby_laser(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
-    outline := maser_box(art, 6*m, style)
-    add_laser_beam(art, 6*m, style)
-    legend(art, typ[G], (0.2*m, 4.5*m), style, factor: 0.9)
-    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style:), translate((-1.5*m, 3.5*m)))
-    add_ruby_medium(art, 1.5*m, -1.6*m, style)
-    return symbol(at, (12*m, 12*m), [Anchor("out", (3*m, 0pt), port: true)], style, outline:, content: art, grid_reference: "S01216")
+    outline := maser_box(art, 6*m, s)
+    add_laser_beam(art, 6*m, s)
+    legend(art, typ[G], (0.2*m, 4.5*m), s, factor: 0.9)
+    append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: s), translate((-1.5*m, 3.5*m)))
+    add_ruby_medium(art, 1.5*m, -1.6*m, s)
+    return symbol(at, (12*m, 12*m), [Anchor("out", (3*m, 0pt), port: true)], s, outline:, content: art, grid_reference: "S01216")
 end
 
 // S01217 p.1000: ruby laser generator with xenon lamp as pumping source.
 export fn xenon_ruby_laser(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
+    s := optical_style(style)
+    m := modulus(s)
     art := picture()
-    outline := maser_box(art, 6*m, style)
-    add_laser_beam(art, 6*m, style)
-    legend(art, typ[G], (0.1*m, 4.7*m), style, factor: 0.9)
-    legend(art, typ[Xe], (1.7*m, 3.5*m), style, factor: 0.82)
+    outline := maser_box(art, 6*m, s)
+    add_laser_beam(art, 6*m, s)
+    legend(art, typ[G], (0.1*m, 4.7*m), s, factor: 0.9)
+    legend(art, typ[Xe], (1.7*m, 3.5*m), s, factor: 0.82)
     // Xenon flashlamp envelope (S00769) centered at (0, 1.5M), height 2M.
     cy := 1.5*m
     left_arc := arc((-m, cy), m, 90deg, 180deg)
     right_arc := arc((m, cy), m, -90deg, 180deg)
     capsule := closed(joined(joined(left_arc, path((-m, cy-m), (m, cy-m))), joined(right_arc, path((m, cy+m), (-m, cy+m)))))
-    trace(art, capsule, style)
-    trace(art, path((-2.75*m, cy), (-1.25*m, cy)), style)
-    trace(art, circle((-m, cy), 0.25*m), style)
-    trace(art, path((0.8*m, cy), (2.75*m, cy)), style)
-    trace(art, path((0.8*m, cy-0.5*m), (0.8*m, cy+0.5*m)), style)
-    dot(art, (1.35*m, cy+0.4*m), 0.12*m, style)
-    add_ruby_medium(art, -0.5*m, -2.1*m, style)
-    return symbol(at, (12*m, 12*m), [Anchor("out", (3*m, 0pt), port: true)], style, outline:, content: art, grid_reference: "S01217")
+    trace(art, capsule, s)
+    trace(art, path((-2.75*m, cy), (-1.25*m, cy)), s)
+    trace(art, circle((-m, cy), 0.25*m), s)
+    trace(art, path((0.8*m, cy), (2.75*m, cy)), s)
+    trace(art, path((0.8*m, cy-0.5*m), (0.8*m, cy+0.5*m)), s)
+    dot(art, (1.35*m, cy+0.4*m), 0.12*m, s)
+    add_ruby_medium(art, -0.5*m, -2.1*m, s)
+    return symbol(at, (12*m, 12*m), [Anchor("out", (3*m, 0pt), port: true)], s, outline:, content: art, grid_reference: "S01217")
 end

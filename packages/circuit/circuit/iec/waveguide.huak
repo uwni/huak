@@ -3,8 +3,8 @@
 import assertions.assert
 import geometry.{arc, bezier, circle, joined, rectangle}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, dot, legend, modulus, symbol, trace}
-import "discrete.huak".terminals
+import "../core.huak".{Style, arrow, dot, legend, modulus, terminals, trace}
+import "grid.huak".symbol
 
 fn guide_line(art:picture, left_m:float, right_m:float, style:Style) -> list
     m := modulus(style)
@@ -192,7 +192,6 @@ end
 
 // S01178 p.961: termination, short-circuit.
 export fn short_circuit_termination(at:any = grid(0, 0); show_dot:bool = true, style:Style = Style()) -> Node
-    if style.standard == "iec" then assert(show_dot, "S01178 shows the optional connection dot") end
     m := modulus(style)
     art := picture()
     trace(art, path((-2*m, 0pt), (2*m, 0pt)), style)

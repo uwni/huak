@@ -28,42 +28,31 @@ to `winding` keep the specified length. The scene controls page margins
 and distances between devices. The node's affine transform acts on the
 finished device.
 
-## Choose a drawing family
+## Choose a drawing standard
 
-The default `c.Style(standard: "schematic")` uses a rectangular resistor,
-rectangular logic gates and round line ends and joins. Its dimensions are
-for layout. To draw the zigzag resistor, use
-`us := c.Style(standard: "ansi")` and `c.resistor(style: us)`. Apply that
-style to the other components and wires in the same schematic. Both
-families use the same port names. Their coordinates can differ.
+The package separates semantic symbol definitions (`circuit.huak`) from
+self-contained standard implementations (`circuit/iec.huak` for **IEC 60617:2020-12 DS**
+and `circuit/ieee.huak` for **IEEE 315 / ANSI Y32.2**).
 
-Compare the [schematic catalog](gallery/catalog.svg) with the
-[ANSI-style catalog](gallery/ansi.svg). See the [symbol reference](STANDARDS.md)
-for entries in the 2020-12 snapshot, spacing checks and unresolved dimensions.
+The default `c.Style(standard: "iec")` uses IEC 60617 symbols with round line
+ends and joins, including both grid-backed M-modulus symbols and gridless
+IEC 60617-12/13 functional blocks (`amplifier`, `op_amp`, `tapped_delay`).
+To draw IEEE 315 / ANSI Y32.2 symbols (zigzag resistor, distinctive-shape logic
+gates, butt/miter strokes), use `us := c.Style(standard: "ieee")` and
+`c.resistor(style: us)`. Requesting a symbol not defined in the chosen standard
+raises an explicit error.
 
-The `"iec"` preset is tied to the **IEC 60617:2020-12 DS** snapshot
-of 1 December 2020. `c.iec_edition` gives that edition. The
-[IEC gallery](gallery/iec.svg) shows the entry ID and PDF page for each
-supported construction. For example, `c.iec_grid_page("S00583")` returns
-521. Entries without a supported construction return `none`.
+You may also import a standard directly (`import "@uwni/circuit/iec" as iec`)
+to call either semantic names (`iec.optical_receiver`) or IEC S-codes
+(`iec.S01327`). `c.iec_edition` gives the IEC snapshot edition and
+`c.iec_grid_page("S00583")` returns 521 (or `none` for gridless blocks).
 
-Use `c.inductor(style: c.Style(standard: "iec"))` to select this preset.
-It enables the 194 constructions backed by a dot grid in the 2020-12 snapshot:
-`inductor`, `transformer`, `lamp`, `current_source`, `voltage_source`, `diode`,
-`led`, `photodiode`, and the photonics, optoelectronics, laser, coaxial, delay
-line, antenna, waveguide, coupler, generator, converter, RF network and
-grid-backed amplifier constructors listed in [STANDARDS_EM.md](STANDARDS_EM.md)
-and [STANDARDS_EM2.md](STANDARDS_EM2.md). Other constructors (including
-`resistor`, `capacitor`, `amplifier` and `op_amp`) report missing IEC
-proportions. Newly added grid-backed constructors reuse the same M-grid
-geometry in `"schematic"` and `"ansi"`, while keeping each family's line caps
-and joins. Under `"iec"`, structural counts tied to the snapshot grid (turns,
-ports, stubs) are enforced, while example labels and values (ratios, coupling,
-frequencies, delays, modes, codes) can be overridden with optional `text?`
-keyword parameters. The default module is 2.5 mm and the default line width is
-0.25 mm.
-Use the same value for `thickness` and `unit_length` when scaling an IEC symbol
-so M = 10w stays proportional.
+Compare the [IEC catalog](gallery/catalog.svg), [IEEE catalog](gallery/ansi.svg),
+and full [IEC 60617 gallery](gallery/iec.svg). See [STANDARDS.md](STANDARDS.md),
+[STANDARDS_EM.md](STANDARDS_EM.md), [STANDARDS_EM2.md](STANDARDS_EM2.md) and [STANDARDS_RF.md](STANDARDS_RF.md) for
+the full entry table. The default module is 2.5 mm and the default line width is
+0.25 mm; pass the same value for `thickness` and `unit_length` when scaling an
+IEC symbol so M = 10w stays proportional.
 
 Use `c.kicad("Device:R")` for the rectangle from KiCad 10.0.6, or replace
 the ID with `"Device:R_US"`, `"Device:C"` or `"Device:L"`. These

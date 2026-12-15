@@ -64,6 +64,6 @@ fn draw_catalog(standard:string) -> picture
     end
     return ng.finish(d)
 end
-export catalog := draw_catalog("schematic")
-export ansi := draw_catalog("ansi")
+export catalog := draw_catalog("iec")
+export ieee := draw_catalog("ieee")
 default catalog

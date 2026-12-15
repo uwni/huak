@@ -1,0 +1,147 @@
+// Self-contained IEC 60617:2020-12 DS symbol implementation.
+import "iec/grid.huak".{edition, grid_page}
+import "iec/discrete.huak".*
+import "iec/active.huak".*
+import "iec/logic.huak".*
+import "iec/blocks.huak".*
+import "iec/optoelectronics.huak".*
+import "iec/optics.huak".*
+import "iec/lasers.huak".*
+import "iec/transmission.huak".*
+import "iec/waveguide.huak".*
+import "iec/waveguide_junctions.huak".*
+import "iec/waveguide_parts.huak".*
+import "iec/waveguide_couplers.huak".*
+import "iec/antenna.huak".*
+import "iec/antenna_types.huak".*
+import "iec/rf.huak".*
+import "iec/rf_sources.huak".*
+import "iec/rf_networks.huak".*
+import "iec/scodes.huak".*
+
+export edition, grid_page
+export ic, mux, demux, alu
+export npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier, tapped_delay
+export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
+export switch, spdt, fuse, lamp
+export diode, zener, led, photodiode, battery, voltage_source, current_source, ground
+export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop
+export radiation, coherent_radiation, ionizing_radiation, bidirectional_radiation, bidirectional_coherent_radiation
+export photoresistor, photovoltaic_cell, phototransistor, optocoupler, slot_optocoupler
+export optical_fibre, multimode_fibre, singlemode_fibre, graded_index_fibre
+export optical_transmitter, optical_receiver, coherent_transmitter, mode_scrambler, cladding_mode_stripper
+export optical_splitter, optical_combiner, optical_tap, fused_tap, star_coupler, reflective_star_coupler, directional_coupler
+export maser, maser_amplifier, laser, laser_generator, ruby_laser, xenon_ruby_laser
+export waveguide_rectangular, waveguide_mode, waveguide_circular, waveguide_ridged, waveguide_coaxial
+export stripline, stripline_three, waveguide_gas_filled, waveguide_flexible, waveguide_twisted, mode_suppressor
+export resonator, reflector, partial_reflector
+export microwave_isolator, directional_phase_changer, gyrator, short_circuit_termination, sliding_short, matched_termination
+export three_port_junction, e_plane_tee, h_plane_tee, power_divider, four_port_junction, four_port_coupler
+export magic_tee, magic_tee_dot, waveguide_coupler, quadrature_hybrid, hybrid_ring
+export circulator_three, circulator_four, reversible_circulator, polarization_rotator
+export microwave_switch_2, microwave_switch_3, microwave_switch_4
+export discontinuity, matching_device, slide_screw_tuner, eh_tuner, multi_stub_tuner
+export shunt_discontinuity, series_discontinuity, capacitive_discontinuity, series_resonant_discontinuity, parallel_resonant_discontinuity, terminal_discontinuity
+export waveguide_transition, circular_rectangular_transition, taper_transition, cavity_resonator, gas_discharge_filter, mode_filter
+export coupler, cavity_coupler, waveguide_feed_coupler, aperture_coupler, junction_aperture_coupler, e_plane_aperture_coupler
+export loop_coupler, probe_coupler, sliding_probe
+export connection_group, connection_bus, coaxial_pair, coaxial_terminals, coaxial_screened, terminal, coaxial_connector, coaxial_choke, ferrite_bead
+export delay_line_magnetostrictive, delay_line_detached, delay_line_coaxial, delay_line_solid
+export delay_line_tapped, delay_line_coaxial_block, delay_line_mercury, delay_line_artificial
+export polarization_plane, polarization_circular, radiation_azimuth, radiation_azimuth_variable
+export radiation_elevation, radiation_elevation_variable, radiation_azimuth_elevation, direction_finder_mark
+export antenna, antenna_circular, antenna_azimuth_variable, antenna_azimuth_horizontal, antenna_elevation_variable
+export direction_finding_antenna, directional_antenna, radar_antenna, turnstile_antenna
+export loop_antenna, rhombic_antenna, ferrite_antenna, dipole, folded_dipole, folded_dipole_balun
+export slot_antenna, horn_antenna, cheese_antenna, parabolic_antenna, horn_reflector_antenna
+export delay_line, attenuator, variable_attenuator, filter, high_pass_filter, low_pass_filter, band_pass_filter, band_stop_filter
+export phase_changer, mixer, base_limiter, modulator, mux_qualifier, demux_qualifier, muldex_qualifier, balun
+export signal_generator, sine_generator, sawtooth_generator, pulse_generator, variable_sine_generator
+export frequency_converter, frequency_multiplier, frequency_divider, pulse_inverter, code_converter, clock_code_converter, pulse_regenerator
+export pre_emphasis, de_emphasis, compressor, expander, artificial_line
+export distortion_corrector, attenuation_equalizer, phase_equalizer, delay_equalizer, amplitude_limiter, chopper
+export clipper, preset_base_limiter, positive_peak_clipper, negative_peak_clipper, dsb_modulator, pcm_modulator
+
+export S00002, S00003, S00011, S00012, S00013, S00017, S00042
+export S00127, S00128, S00129, S00130, S00131, S00205, S00206
+export S00583, S00591, S00592, S00604, S00605, S00606, S00607, S00608, S00609, S00610, S00611, S00612
+export S00641, S00684, S00686, S00687, S00691, S00692, S00842, S00965
+export S01094, S01095, S01096, S01097, S01098, S01099, S01100, S01101, S01102, S01103, S01104, S01105
+export S01106, S01107, S01108, S01109, S01110, S01111, S01112, S01114, S01115, S01116, S01119, S01120
+export S01121, S01122, S01123, S01124, S01138, S01139, S01140, S01141, S01142, S01143, S01144, S01146
+export S01147, S01148, S01149, S01153, S01154, S01155, S01156, S01157, S01158, S01159, S01160, S01161
+export S01162, S01163, S01164, S01165, S01166, S01169, S01170, S01171, S01172, S01173, S01174, S01175
+export S01176, S01177, S01178, S01179, S01180, S01185, S01186, S01187, S01188, S01189, S01190, S01191
+export S01192, S01193, S01194, S01195, S01196, S01197, S01198, S01199, S01200, S01201, S01202, S01203
+export S01204, S01205, S01206, S01207, S01208, S01209, S01210, S01211, S01212, S01213, S01214, S01215
+export S01216, S01217, S01225, S01226, S01227, S01228, S01229, S01232, S01233, S01234, S01235, S01236
+export S01237, S01238, S01239, S01240, S01244, S01245, S01246, S01247, S01248, S01249, S01250, S01251
+export S01252, S01253, S01254, S01255, S01256, S01257, S01258, S01259, S01260, S01261, S01262, S01263
+export S01267, S01268, S01269, S01270, S01271, S01278, S01279, S01280, S01286, S01287, S01288, S01318
+export S01319, S01320, S01321, S01326, S01327, S01328, S01332, S01333, S01334, S01335, S01336, S01337
+export S01338, S01339, S01340, S01418, S01457, S01657, S01781, S01782, S01919, S01920
+
+export symbols := {
+    "ic": ic, "mux": mux, "demux": demux, "alu": alu,
+    "npn": npn, "pnp": pnp, "nmos": nmos, "pmos": pmos, "op_amp": op_amp,
+    "amplification": amplification, "amplifier_triangle": amplifier_triangle, "amplifier_box": amplifier_box,
+    "amplifier": amplifier, "tapped_delay": tapped_delay,
+    "resistor": resistor, "potentiometer": potentiometer, "capacitor": capacitor, "polarized_capacitor": polarized_capacitor,
+    "inductor": inductor, "transformer": transformer, "switch": switch, "spdt": spdt, "fuse": fuse, "lamp": lamp,
+    "diode": diode, "zener": zener, "led": led, "photodiode": photodiode, "battery": battery,
+    "voltage_source": voltage_source, "current_source": current_source, "ground": ground,
+    "buffer": buffer, "inverter": inverter, "and_gate": and_gate, "nand_gate": nand_gate,
+    "or_gate": or_gate, "nor_gate": nor_gate, "xor_gate": xor_gate, "xnor_gate": xnor_gate, "d_flip_flop": d_flip_flop,
+    "radiation": radiation, "coherent_radiation": coherent_radiation, "ionizing_radiation": ionizing_radiation,
+    "bidirectional_radiation": bidirectional_radiation, "bidirectional_coherent_radiation": bidirectional_coherent_radiation,
+    "photoresistor": photoresistor, "photovoltaic_cell": photovoltaic_cell, "phototransistor": phototransistor,
+    "optocoupler": optocoupler, "slot_optocoupler": slot_optocoupler,
+    "optical_fibre": optical_fibre, "multimode_fibre": multimode_fibre, "singlemode_fibre": singlemode_fibre, "graded_index_fibre": graded_index_fibre,
+    "optical_transmitter": optical_transmitter, "optical_receiver": optical_receiver, "coherent_transmitter": coherent_transmitter,
+    "mode_scrambler": mode_scrambler, "cladding_mode_stripper": cladding_mode_stripper,
+    "optical_splitter": optical_splitter, "optical_combiner": optical_combiner, "optical_tap": optical_tap, "fused_tap": fused_tap,
+    "star_coupler": star_coupler, "reflective_star_coupler": reflective_star_coupler, "directional_coupler": directional_coupler,
+    "maser": maser, "maser_amplifier": maser_amplifier, "laser": laser, "laser_generator": laser_generator, "ruby_laser": ruby_laser, "xenon_ruby_laser": xenon_ruby_laser,
+    "waveguide_rectangular": waveguide_rectangular, "waveguide_mode": waveguide_mode, "waveguide_circular": waveguide_circular,
+    "waveguide_ridged": waveguide_ridged, "waveguide_coaxial": waveguide_coaxial, "stripline": stripline, "stripline_three": stripline_three,
+    "waveguide_gas_filled": waveguide_gas_filled, "waveguide_flexible": waveguide_flexible, "waveguide_twisted": waveguide_twisted,
+    "mode_suppressor": mode_suppressor, "resonator": resonator, "reflector": reflector, "partial_reflector": partial_reflector,
+    "microwave_isolator": microwave_isolator, "directional_phase_changer": directional_phase_changer, "gyrator": gyrator,
+    "short_circuit_termination": short_circuit_termination, "sliding_short": sliding_short, "matched_termination": matched_termination,
+    "three_port_junction": three_port_junction, "e_plane_tee": e_plane_tee, "h_plane_tee": h_plane_tee, "power_divider": power_divider,
+    "four_port_junction": four_port_junction, "four_port_coupler": four_port_coupler, "magic_tee": magic_tee, "magic_tee_dot": magic_tee_dot,
+    "waveguide_coupler": waveguide_coupler, "quadrature_hybrid": quadrature_hybrid, "hybrid_ring": hybrid_ring,
+    "circulator_three": circulator_three, "circulator_four": circulator_four, "reversible_circulator": reversible_circulator, "polarization_rotator": polarization_rotator,
+    "microwave_switch_2": microwave_switch_2, "microwave_switch_3": microwave_switch_3, "microwave_switch_4": microwave_switch_4,
+    "discontinuity": discontinuity, "matching_device": matching_device, "slide_screw_tuner": slide_screw_tuner, "eh_tuner": eh_tuner, "multi_stub_tuner": multi_stub_tuner,
+    "shunt_discontinuity": shunt_discontinuity, "series_discontinuity": series_discontinuity, "capacitive_discontinuity": capacitive_discontinuity,
+    "series_resonant_discontinuity": series_resonant_discontinuity, "parallel_resonant_discontinuity": parallel_resonant_discontinuity, "terminal_discontinuity": terminal_discontinuity,
+    "waveguide_transition": waveguide_transition, "circular_rectangular_transition": circular_rectangular_transition, "taper_transition": taper_transition,
+    "cavity_resonator": cavity_resonator, "gas_discharge_filter": gas_discharge_filter, "mode_filter": mode_filter,
+    "coupler": coupler, "cavity_coupler": cavity_coupler, "waveguide_feed_coupler": waveguide_feed_coupler,
+    "aperture_coupler": aperture_coupler, "junction_aperture_coupler": junction_aperture_coupler, "e_plane_aperture_coupler": e_plane_aperture_coupler,
+    "loop_coupler": loop_coupler, "probe_coupler": probe_coupler, "sliding_probe": sliding_probe,
+    "connection_group": connection_group, "connection_bus": connection_bus, "coaxial_pair": coaxial_pair, "coaxial_terminals": coaxial_terminals,
+    "coaxial_screened": coaxial_screened, "terminal": terminal, "coaxial_connector": coaxial_connector, "coaxial_choke": coaxial_choke, "ferrite_bead": ferrite_bead,
+    "delay_line_magnetostrictive": delay_line_magnetostrictive, "delay_line_detached": delay_line_detached, "delay_line_coaxial": delay_line_coaxial,
+    "delay_line_solid": delay_line_solid, "delay_line_tapped": delay_line_tapped, "delay_line_coaxial_block": delay_line_coaxial_block,
+    "delay_line_mercury": delay_line_mercury, "delay_line_artificial": delay_line_artificial,
+    "polarization_plane": polarization_plane, "polarization_circular": polarization_circular, "radiation_azimuth": radiation_azimuth, "radiation_azimuth_variable": radiation_azimuth_variable,
+    "radiation_elevation": radiation_elevation, "radiation_elevation_variable": radiation_elevation_variable, "radiation_azimuth_elevation": radiation_azimuth_elevation, "direction_finder_mark": direction_finder_mark,
+    "antenna": antenna, "antenna_circular": antenna_circular, "antenna_azimuth_variable": antenna_azimuth_variable, "antenna_azimuth_horizontal": antenna_azimuth_horizontal,
+    "antenna_elevation_variable": antenna_elevation_variable, "direction_finding_antenna": direction_finding_antenna, "directional_antenna": directional_antenna,
+    "radar_antenna": radar_antenna, "turnstile_antenna": turnstile_antenna, "loop_antenna": loop_antenna, "rhombic_antenna": rhombic_antenna, "ferrite_antenna": ferrite_antenna,
+    "dipole": dipole, "folded_dipole": folded_dipole, "folded_dipole_balun": folded_dipole_balun, "slot_antenna": slot_antenna,
+    "horn_antenna": horn_antenna, "cheese_antenna": cheese_antenna, "parabolic_antenna": parabolic_antenna, "horn_reflector_antenna": horn_reflector_antenna,
+    "delay_line": delay_line, "attenuator": attenuator, "variable_attenuator": variable_attenuator, "filter": filter,
+    "high_pass_filter": high_pass_filter, "low_pass_filter": low_pass_filter, "band_pass_filter": band_pass_filter, "band_stop_filter": band_stop_filter,
+    "phase_changer": phase_changer, "mixer": mixer, "base_limiter": base_limiter, "modulator": modulator,
+    "mux_qualifier": mux_qualifier, "demux_qualifier": demux_qualifier, "muldex_qualifier": muldex_qualifier, "balun": balun,
+    "signal_generator": signal_generator, "sine_generator": sine_generator, "sawtooth_generator": sawtooth_generator, "pulse_generator": pulse_generator, "variable_sine_generator": variable_sine_generator,
+    "frequency_converter": frequency_converter, "frequency_multiplier": frequency_multiplier, "frequency_divider": frequency_divider, "pulse_inverter": pulse_inverter,
+    "code_converter": code_converter, "clock_code_converter": clock_code_converter, "pulse_regenerator": pulse_regenerator,
+    "pre_emphasis": pre_emphasis, "de_emphasis": de_emphasis, "compressor": compressor, "expander": expander, "artificial_line": artificial_line,
+    "distortion_corrector": distortion_corrector, "attenuation_equalizer": attenuation_equalizer, "phase_equalizer": phase_equalizer, "delay_equalizer": delay_equalizer,
+    "amplitude_limiter": amplitude_limiter, "chopper": chopper, "clipper": clipper, "preset_base_limiter": preset_base_limiter,
+    "positive_peak_clipper": positive_peak_clipper, "negative_peak_clipper": negative_peak_clipper, "dsb_modulator": dsb_modulator, "pcm_modulator": pcm_modulator,
+}

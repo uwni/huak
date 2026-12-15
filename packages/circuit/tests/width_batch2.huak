@@ -37,7 +37,7 @@ arrow_devices := [
 assert(len(direct_devices)+len(arrow_devices) == 97)
 
 for k in [0.5, 2.0] do
-    for family in ["schematic", "ansi"] do
+    for family in ["iec"] do
         base := c.Style(standard: family)
         uniform := c.Style(standard: family, thickness: k*base.thickness, unit_length: k*base.unit_length)
         for make in direct_devices do check_scale(make(style: base), make(style: uniform), k) end

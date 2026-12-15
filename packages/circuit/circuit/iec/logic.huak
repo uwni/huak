@@ -1,0 +1,77 @@
+// IEC 60617-12 rectangular logic gates and flip-flop.
+import assertions.assert
+import geometry.rectangle
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, bank, extent, legend, numbered, pin_pitch, schematic_step, trace}
+import "../parts.huak".bubble
+import "grid.huak".symbol
+
+fn output(art:picture, inverted:bool, style:Style) -> Anchor
+    u := schematic_step(style)
+    x := 16*u
+    if inverted then x = bubble(art, (x, 0pt), style).x end
+    y := Anchor("Y", (26*u, 0pt), port: true)
+    trace(art, path((x, 0pt), y.point), style)
+    return y
+end
+
+fn qualifier(kind:string, n:int) -> text
+    if kind == "and" then return typ[#text("&")] end
+    if kind == "or" then return typ[≥1] end
+    if n == 2 then return typ[=1] end
+    return typ[2k+1]
+end
+
+fn rectangular(at:any, pins:list, h:length, label:text, inverted:bool, style:Style) -> Node
+    u := schematic_step(style)
+    art := picture()
+    legend(art, label, (0pt, h-8*u), style)
+    for pin in pins do
+        p:vec2 := pin.point
+        trace(art, path(p, (-16*u, p.y)), style)
+    end
+    pins += [output(art, inverted, style)]
+    return symbol(at, (52*u, 2*h), pins, style, outline: rectangle((-16*u, -h), 32*u, 2*h), content: art)
+end
+
+fn unary(inverted:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    u := schematic_step(style)
+    return rectangular(at, [Anchor("A", (-26*u, 0pt), port: true)], 16*u, typ[1], inverted, style)
+end
+
+export buffer := unary.with(false)
+export inverter := unary.with(true)
+
+fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
+    u := schematic_step(style)
+    assert(n >= 2, "logic gates need at least two inputs")
+    spacing := pin_pitch(pitch, style)
+    h := extent(n, spacing, 32*u, style)/2
+    pins := bank(numbered("A", n), (-26*u, 0pt), spacing)
+    return rectangular(at, pins, h, qualifier(kind, n), inverted, style)
+end
+
+export and_gate := gate.with("and", false)
+export nand_gate := gate.with("and", true)
+export or_gate := gate.with("or", false)
+export nor_gate := gate.with("or", true)
+export xor_gate := gate.with("xor", false)
+export xnor_gate := gate.with("xor", true)
+
+export fn d_flip_flop(at:any = grid(0, 0); style:Style = Style()) -> Node
+    u := schematic_step(style)
+    outline := rectangle((-21*u, -21*u), 42*u, 42*u)
+    pins := [
+        Anchor("D", (-21*u, 10*u), port: true),
+        Anchor("CLK", (-21*u, -10*u), port: true),
+        Anchor("Q", (21*u, 10*u), port: true),
+        Anchor("Qbar", (21*u, -10*u), port: true),
+    ]
+    art := picture()
+    trace(art, path([(-21*u, -6*u), (-14*u, -10*u), (-21*u, -14*u)]), style)
+    legend(art, typ[D], (-13*u, 10*u), style)
+    legend(art, typ[Q], (13*u, 10*u), style)
+    legend(art, typ[Q], (13*u, -10*u), style)
+    trace(art, path((10*u, -5*u), (16*u, -5*u)), style)
+    return symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
+end
