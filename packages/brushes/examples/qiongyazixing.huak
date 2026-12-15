@@ -3,6 +3,7 @@
 // https://w9.ihp.sinica.edu.tw/wenwu/posts/288
 // 印面 23mm（2.3cm），長度一律以 mm 計。
 import paint.*
+import colors.cinnabar
 import geometry.{arc, compound, point_at}
 import transform.compose
 import math.seed
@@ -92,7 +93,6 @@ guides := [
 ]
 
 seed(random_seed)
-ink := rgb(217/255, 33/255, 33/255)
 export seal := picture()
 default seal
 fn carve(guide:path) -> path
@@ -101,14 +101,14 @@ fn carve(guide:path) -> path
 end
 
 drawing seal do
-    +carve(rim) filled ink
+    +carve(rim) filled cinnabar
     // 四字收在同一個裁剪分組：框線以外的刀路一律裁掉，
     // 貼到框上的字照常與邊框連成一氣。
     strokes := picture()
     clip(strokes, rim)
     drawing strokes do
         for guide in guides do
-            +carve(guide) filled ink
+            +carve(guide) filled cinnabar
         end
     end
     +strokes
