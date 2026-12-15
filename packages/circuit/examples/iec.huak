@@ -1,30 +1,174 @@
 // Only constructions whose geometry is determined by the IEC grid.
-// The captions and spacing between symbols are separate from the artwork.
+// Blue dots mark the 1M reference grid behind each symbol; they belong to this catalog only.
 import assertions.assert
+import color.rgb
+import geometry.{circle, point_at}
+import math.{abs, ceil, floor, max, min}
+import object.{append, fill}
 import "@uwni/nodegraph" as ng
 import "@uwni/nodegraph".{Node, absolute, insert, relative}
 import "../circuit.huak" as c
 
 style := c.Style(standard: "iec")
 parts := [
-    [c.inductor, "S00583"],
-    [c.transformer, "S00842"],
-    [c.voltage_source, "S00206"],
-    [c.current_source, "S00205"],
-    [c.lamp, "S00965"],
+    [c.coaxial_pair, "S00011"], [c.coaxial_terminals, "S00012"], [c.coaxial_screened, "S00013"],
+    [c.coaxial_connector, "S00042"], [c.radiation, "S00127"], [c.coherent_radiation, "S00128"],
+    [c.ionizing_radiation, "S00129"], [c.bidirectional_radiation, "S00130"], [c.bidirectional_coherent_radiation, "S00131"],
+    [c.current_source, "S00205"], [c.voltage_source, "S00206"], [c.inductor, "S00583"],
+    [c.coaxial_choke, "S00591"], [c.ferrite_bead, "S00592"], [c.delay_line_magnetostrictive, "S00604"],
+    [c.delay_line_detached, "S00605"], [c.delay_line_coaxial, "S00606"], [c.delay_line_solid, "S00607"],
+    [c.delay_line, "S00608"], [c.delay_line_tapped, "S00609"], [c.delay_line_coaxial_block, "S00610"],
+    [c.delay_line_mercury, "S00611"], [c.delay_line_artificial, "S00612"], [c.diode, "S00641"],
+    [c.photoresistor, "S00684"], [c.photovoltaic_cell, "S00686"], [c.phototransistor, "S00687"],
+    [c.optocoupler, "S00691"], [c.slot_optocoupler, "S00692"], [c.transformer, "S00842"],
+    [c.lamp, "S00965"], [c.polarization_plane, "S01094"], [c.polarization_circular, "S01095"],
+    [c.radiation_azimuth, "S01096"], [c.radiation_azimuth_variable, "S01097"], [c.radiation_elevation, "S01098"],
+    [c.radiation_elevation_variable, "S01099"], [c.radiation_azimuth_elevation, "S01100"], [c.direction_finder_mark, "S01101"],
+    [c.antenna, "S01102"], [c.antenna_circular, "S01103"], [c.antenna_azimuth_variable, "S01104"],
+    [c.antenna_azimuth_horizontal, "S01105"], [c.antenna_elevation_variable, "S01106"], [c.direction_finding_antenna, "S01107"],
+    [c.directional_antenna, "S01108"], [c.radar_antenna, "S01109"], [c.turnstile_antenna, "S01110"],
+    [c.loop_antenna, "S01111"], [c.rhombic_antenna, "S01112"], [c.ferrite_antenna, "S01114"],
+    [c.dipole, "S01115"], [c.folded_dipole, "S01116"], [c.folded_dipole_balun, "S01119"],
+    [c.slot_antenna, "S01120"], [c.horn_antenna, "S01121"], [c.cheese_antenna, "S01122"],
+    [c.parabolic_antenna, "S01123"], [c.horn_reflector_antenna, "S01124"],
+    [c.waveguide_rectangular, "S01138"], [c.waveguide_mode, "S01139"], [c.waveguide_circular, "S01140"],
+    [c.waveguide_ridged, "S01141"], [c.waveguide_coaxial, "S01142"], [c.stripline, "S01143"],
+    [c.stripline_three, "S01144"], [c.waveguide_gas_filled, "S01146"], [c.waveguide_flexible, "S01147"],
+    [c.waveguide_twisted, "S01148"], [c.mode_suppressor, "S01149"], [c.resonator, "S01153"],
+    [c.reflector, "S01154"], [c.partial_reflector, "S01155"], [c.discontinuity, "S01156"],
+    [c.matching_device, "S01157"], [c.slide_screw_tuner, "S01158"], [c.eh_tuner, "S01159"],
+    [c.multi_stub_tuner, "S01160"], [c.shunt_discontinuity, "S01161"], [c.series_discontinuity, "S01162"],
+    [c.capacitive_discontinuity, "S01163"], [c.series_resonant_discontinuity, "S01164"], [c.parallel_resonant_discontinuity, "S01165"],
+    [c.terminal_discontinuity, "S01166"], [c.waveguide_transition, "S01169"], [c.circular_rectangular_transition, "S01170"],
+    [c.taper_transition, "S01171"], [c.cavity_resonator, "S01172"], [c.gas_discharge_filter, "S01173"],
+    [c.mode_filter, "S01174"], [c.microwave_isolator, "S01175"], [c.directional_phase_changer, "S01176"],
+    [c.gyrator, "S01177"], [c.short_circuit_termination, "S01178"], [c.sliding_short, "S01179"],
+    [c.matched_termination, "S01180"], [c.three_port_junction, "S01185"], [c.e_plane_tee, "S01186"],
+    [c.h_plane_tee, "S01187"], [c.power_divider, "S01188"], [c.four_port_junction, "S01189"],
+    [c.four_port_coupler, "S01190"], [c.magic_tee, "S01191"], [c.magic_tee_dot, "S01192"],
+    [c.waveguide_coupler, "S01193"], [c.quadrature_hybrid, "S01194"], [c.hybrid_ring, "S01195"],
+    [c.circulator_three, "S01196"], [c.circulator_four, "S01197"], [c.reversible_circulator, "S01198"],
+    [c.polarization_rotator, "S01199"], [c.microwave_switch_2, "S01200"], [c.microwave_switch_3, "S01201"],
+    [c.microwave_switch_4, "S01202"], [c.coupler, "S01203"], [c.cavity_coupler, "S01204"],
+    [c.waveguide_feed_coupler, "S01205"], [c.aperture_coupler, "S01206"], [c.junction_aperture_coupler, "S01207"],
+    [c.e_plane_aperture_coupler, "S01208"], [c.loop_coupler, "S01209"], [c.probe_coupler, "S01210"],
+    [c.sliding_probe, "S01211"], [c.maser, "S01212"], [c.maser_amplifier, "S01213"],
+    [c.laser, "S01214"], [c.laser_generator, "S01215"], [c.ruby_laser, "S01216"],
+    [c.xenon_ruby_laser, "S01217"], [c.signal_generator, "S01225"], [c.sine_generator, "S01226"],
+    [c.sawtooth_generator, "S01227"], [c.pulse_generator, "S01228"], [c.variable_sine_generator, "S01229"],
+    [c.frequency_converter, "S01232"], [c.frequency_multiplier, "S01233"], [c.frequency_divider, "S01234"],
+    [c.pulse_inverter, "S01235"], [c.code_converter, "S01236"], [c.clock_code_converter, "S01237"],
+    [c.pulse_regenerator, "S01238"], [c.amplifier_triangle, "S01239"], [c.amplifier_box, "S01240"],
+    [c.attenuator, "S01244"], [c.variable_attenuator, "S01245"], [c.filter, "S01246"],
+    [c.high_pass_filter, "S01247"], [c.low_pass_filter, "S01248"], [c.band_pass_filter, "S01249"],
+    [c.band_stop_filter, "S01250"], [c.pre_emphasis, "S01251"], [c.de_emphasis, "S01252"],
+    [c.compressor, "S01253"], [c.expander, "S01254"], [c.artificial_line, "S01255"],
+    [c.phase_changer, "S01256"], [c.distortion_corrector, "S01257"], [c.attenuation_equalizer, "S01258"],
+    [c.phase_equalizer, "S01259"], [c.delay_equalizer, "S01260"], [c.amplitude_limiter, "S01261"],
+    [c.mixer, "S01262"], [c.chopper, "S01263"], [c.clipper, "S01267"],
+    [c.base_limiter, "S01268"], [c.preset_base_limiter, "S01269"], [c.positive_peak_clipper, "S01270"],
+    [c.negative_peak_clipper, "S01271"], [c.modulator, "S01278"], [c.dsb_modulator, "S01279"],
+    [c.pcm_modulator, "S01280"], [c.mux_qualifier, "S01286"], [c.demux_qualifier, "S01287"],
+    [c.muldex_qualifier, "S01288"], [c.optical_fibre, "S01318"], [c.multimode_fibre, "S01319"],
+    [c.singlemode_fibre, "S01320"], [c.graded_index_fibre, "S01321"], [c.optical_transmitter, "S01326"],
+    [c.optical_receiver, "S01327"], [c.coherent_transmitter, "S01328"], [c.mode_scrambler, "S01332"],
+    [c.cladding_mode_stripper, "S01333"], [c.optical_splitter, "S01334"], [c.optical_combiner, "S01335"],
+    [c.optical_tap, "S01336"], [c.fused_tap, "S01337"], [c.star_coupler, "S01338"],
+    [c.reflective_star_coupler, "S01339"], [c.directional_coupler, "S01340"], [c.balun, "S01418"],
+    [c.amplification, "S01457"], [c.led, "S01919"], [c.photodiode, "S01920"],
 ]
-d := ng.Scene(margin: 8pt)
+cols := 8
+dx := 136pt
+m := 10*style.unit_length
+grid_ink := rgb(0.28, 0.56, 0.84)
+rows := int(floor((len(parts)+cols-1)/cols))
+
+fn half_shift(v:length, step:length) -> length
+    f := v/step-floor(v/step)
+    if abs(f-0.5) < 0.01 then return 0.5*step end
+    return 0pt
+end
+
+fn grid_dots(id:string, n:Node, step:length) -> picture
+    ox := 0pt
+    oy := 0pt
+    if len(n.anchors) > 0 then
+        p := n.anchors[0].point
+        ox = half_shift(p.x, step)
+        oy = half_shift(p.y, step)
+    else
+        art := n.content ?? picture()
+        if len(art.paths) > 0 then
+            p := point_at(art.paths[0], 0)
+            ox = half_shift(p.x, step)
+            oy = half_shift(p.y, step)
+        end
+    end
+    if id == "S01120" then ox = 0.5*step end
+    x0 := -(n.width ?? 0pt)/2
+    x1 := (n.width ?? 0pt)/2
+    y0 := -(n.height ?? 0pt)/2
+    y1 := (n.height ?? 0pt)/2
+    for a in n.anchors do
+        x0 = min(x0, a.point.x)
+        x1 = max(x1, a.point.x)
+        y0 = min(y0, a.point.y)
+        y1 = max(y1, a.point.y)
+    end
+    x0 = max(x0-step, -9*step)
+    x1 = min(x1+step, 9*step)
+    y0 = y0-step
+    y1 = y1+step
+    nx0 := int(floor((x0-ox)/step))-1
+    nx1 := int(ceil((x1-ox)/step))+1
+    ny0 := int(floor((y0-oy)/step))-1
+    ny1 := int(ceil((y1-oy)/step))+1
+    dots := picture()
+    for ix in nx0:nx1 do
+        x := ix*step+ox
+        if x >= x0-0.01*step and x <= x1+0.01*step then
+            for iy in ny0:ny1 do
+                y := iy*step+oy
+                if y >= y0-0.01*step and y <= y1+0.01*step then
+                    append(dots, fill(circle((x, y), 0.45pt), grid_ink))
+                end
+            end
+        end
+    end
+    return dots
+end
+
+nodes := []
+for entry in parts do
+    make:function := entry[0]
+    nodes += [make(style:)]
+end
+d := ng.Scene(margin: 14pt)
 edition := c.iec_edition
-pitch := 70pt
-d.insert(Node(typ[*#huak.edition*], absolute(((len(parts)-1)*pitch/2, 32pt)), shape: none))
-for i in 0:len(parts)-1 do
-    make:function := parts[i][0]
-    id:string := parts[i][1]
-    page := c.iec_grid_page(id)
-    assert(page != none)
-    caption := id+" p."+str(page ?? 0)
-    at := absolute((i*pitch, 0pt))
-    d.insert(make(at, style:))
-    d.insert(Node(typ[#text(size: 9pt)[#huak.caption]], relative(at, (0pt, -28pt)), shape: none))
+d.insert(Node(typ[*#huak.edition*], absolute(((cols-1)*dx/2, 24pt)), shape: none))
+cursor := 0pt
+for r in 0:rows-1 do
+    row_h := 48pt
+    first := r*cols
+    last := first+cols-1
+    if last >= len(parts) then last = len(parts)-1 end
+    for i in first:last do
+        n:Node := nodes[i]
+        row_h = max(row_h, n.height ?? 0pt)
+    end
+    center_y := cursor-row_h/2-18pt
+    for i in first:last do
+        id:string := parts[i][1]
+        page := c.iec_grid_page(id)
+        assert(page != none)
+        caption := id+" p."+str(page ?? 0)
+        at := absolute(((i-first)*dx, center_y))
+        n:Node := nodes[i]
+        d.insert(Node(typ[], at, content: grid_dots(id, n, m), shape: none))
+        n.position = at
+        d.insert(n)
+        d.insert(Node(typ[#text(size: 8.5pt)[#huak.caption]], relative(at, (0pt, -row_h/2-18pt)), shape: none))
+    end
+    cursor = cursor-row_h-52pt
 end
 default ng.finish(d)

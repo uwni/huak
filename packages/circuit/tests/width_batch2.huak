@@ -1,0 +1,81 @@
+// Verify uniform, unit_length-only and thickness-only scaling for all 97 Batch 2 symbols.
+import assertions.assert
+import math.abs
+import "../circuit.huak" as c
+import "scaling.huak".{check_scale, check_shape, check_geometry, check_frame, check_direct_paths, check_nonpaths}
+
+direct_devices := [
+    c.coaxial_pair, c.coaxial_terminals, c.coaxial_screened, c.coaxial_connector,
+    c.coaxial_choke, c.ferrite_bead, c.delay_line_coaxial, c.delay_line_solid,
+    c.delay_line_coaxial_block, c.delay_line_mercury, c.delay_line_artificial,
+    c.radiation_azimuth, c.radiation_elevation, c.radiation_azimuth_elevation, c.direction_finder_mark,
+    c.antenna, c.direction_finding_antenna, c.radar_antenna, c.turnstile_antenna,
+    c.loop_antenna, c.rhombic_antenna, c.ferrite_antenna, c.dipole, c.folded_dipole,
+    c.folded_dipole_balun, c.slot_antenna, c.horn_antenna, c.cheese_antenna,
+    c.parabolic_antenna, c.horn_reflector_antenna,
+    c.discontinuity, c.shunt_discontinuity, c.series_discontinuity, c.capacitive_discontinuity,
+    c.series_resonant_discontinuity, c.parallel_resonant_discontinuity, c.terminal_discontinuity,
+    c.waveguide_transition, c.circular_rectangular_transition, c.taper_transition,
+    c.cavity_resonator, c.gas_discharge_filter, c.mode_filter,
+    c.coupler, c.cavity_coupler, c.waveguide_feed_coupler, c.aperture_coupler,
+    c.junction_aperture_coupler, c.e_plane_aperture_coupler, c.loop_coupler, c.probe_coupler,
+    c.signal_generator, c.sine_generator, c.sawtooth_generator, c.pulse_generator,
+    c.frequency_converter, c.frequency_multiplier, c.frequency_divider,
+    c.pulse_inverter, c.code_converter, c.clock_code_converter, c.pulse_regenerator,
+    c.pre_emphasis, c.de_emphasis, c.compressor, c.expander, c.artificial_line,
+    c.distortion_corrector, c.attenuation_equalizer, c.phase_equalizer, c.delay_equalizer,
+    c.amplitude_limiter, c.chopper, c.clipper, c.preset_base_limiter,
+    c.positive_peak_clipper, c.negative_peak_clipper, c.dsb_modulator, c.pcm_modulator,
+]
+arrow_devices := [
+    c.delay_line_magnetostrictive, c.delay_line_detached, c.delay_line_tapped,
+    c.polarization_plane, c.polarization_circular, c.radiation_azimuth_variable, c.radiation_elevation_variable,
+    c.antenna_circular, c.antenna_azimuth_variable, c.antenna_azimuth_horizontal, c.antenna_elevation_variable,
+    c.directional_antenna, c.matching_device, c.slide_screw_tuner, c.eh_tuner, c.multi_stub_tuner,
+    c.sliding_probe, c.variable_sine_generator,
+]
+assert(len(direct_devices)+len(arrow_devices) == 97)
+
+for k in [0.5, 2.0] do
+    for family in ["schematic", "ansi"] do
+        base := c.Style(standard: family)
+        uniform := c.Style(standard: family, thickness: k*base.thickness, unit_length: k*base.unit_length)
+        for make in direct_devices do check_scale(make(style: base), make(style: uniform), k) end
+        for make in arrow_devices do check_scale(make(style: base), make(style: uniform), k) end
+
+        resized := c.Style(standard: family, unit_length: k*base.unit_length)
+        for make in direct_devices do check_geometry(make(style: base), make(style: resized), k) end
+        for make in arrow_devices do
+            first := make(style: base)
+            second := make(style: resized)
+            check_frame(first, second, k)
+            check_direct_paths(first, second, k)
+            check_nonpaths(first.content ?? picture(), second.content ?? picture(), k)
+        end
+
+        weighted := c.Style(standard: family, thickness: k*base.thickness)
+        for make in direct_devices do
+            first := make(style: base)
+            second := make(style: weighted)
+            check_shape(first, second, 1)
+            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
+        end
+        for make in arrow_devices do
+            first := make(style: base)
+            second := make(style: weighted)
+            check_frame(first, second, 1)
+            check_direct_paths(first, second, 1)
+            check_nonpaths(first.content ?? picture(), second.content ?? picture(), 1)
+            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
+        end
+    end
+    iec_base := c.Style(standard: "iec")
+    iec_uniform := c.Style(standard: "iec", thickness: k*iec_base.thickness, unit_length: k*iec_base.unit_length)
+    iec_resized := c.Style(standard: "iec", unit_length: k*iec_base.unit_length)
+    for make in [c.coaxial_choke, c.gas_discharge_filter, c.frequency_divider, c.pcm_modulator] do
+        check_scale(make(style: iec_base), make(style: iec_uniform), k)
+        check_geometry(make(style: iec_base), make(style: iec_resized), k)
+    end
+    check_scale(c.dsb_modulator(style: iec_base), c.dsb_modulator(style: iec_uniform), k)
+end
+print("stroke and drawing scale batch 2 checks passed")

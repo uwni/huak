@@ -1,0 +1,220 @@
+// Waveguides, resonators, reflectors (IEC 60617-10 10-07) and core two-port
+// waveguide devices and terminations (10-08 S01175-S01180).
+import assertions.assert
+import geometry.{arc, bezier, circle, joined, rectangle}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "common.huak".{Style, arrow, dot, legend, modulus, symbol, trace}
+import "discrete.huak".terminals
+
+fn guide_line(art:picture, left_m:float, right_m:float, style:Style) -> list
+    m := modulus(style)
+    pins := [Anchor("A", (left_m*m, 0pt), port: true), Anchor("B", (right_m*m, 0pt), port: true)]
+    trace(art, path(pins[0].point, pins[1].point), style)
+    return pins
+end
+
+// S01138 p.927: waveguide, rectangular.
+export fn waveguide_rectangular(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4.5, 4.5, style)
+    trace(art, rectangle((-0.5*m, -m), m, 2*m), style)
+    return symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01138")
+end
+
+// S01139 p.928: rectangular waveguide with propagation mode (default TE01).
+export fn waveguide_mode(at:any = grid(0, 0); mode:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4.5, 4.5, style)
+    trace(art, rectangle((-0.5*m, -m), m, 2*m), style)
+    legend(art, mode ?? typ[TE#sub[01]], (1.3*m, 1.8*m), style, factor: 0.9, align: "left")
+    return symbol(at, (9*m, 5*m), pins, style, content: art, grid_reference: "S01139")
+end
+
+// S01140 p.929: waveguide, circular.
+export fn waveguide_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4, 5, style)
+    trace(art, circle((0pt, 0pt), m), style)
+    return symbol(at, (10*m, 2*m), pins, style, content: art, grid_reference: "S01140")
+end
+
+// S01141 p.930: waveguide, ridged.
+export fn waveguide_ridged(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4.5, 4.5, style)
+    trace(art, path([(-0.5*m, m), (0.5*m, m), (0.5*m, 0.5*m), (0pt, 0.5*m), (0pt, -0.5*m), (0.5*m, -0.5*m), (0.5*m, -m), (-0.5*m, -m)], true), style)
+    return symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01141")
+end
+
+// S01142 p.931: waveguide, coaxial.
+export fn waveguide_coaxial(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4, 5, style)
+    trace(art, circle((0pt, 0pt), m), style)
+    dot(art, (0pt, 0pt), 0.5*m, style)
+    return symbol(at, (10*m, 2*m), pins, style, content: art, grid_reference: "S01142")
+end
+
+// S01143 p.932: stripline (two conductors).
+export fn stripline(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4.5, 4.5, style)
+    dot(art, (0pt, 0pt), 0.65*m, style)
+    trace(art, path((-1.5*m, -m), (1.5*m, -m)), style)
+    return symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01143")
+end
+
+// S01144 p.933: stripline (three conductors).
+export fn stripline_three(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4.5, 4.5, style)
+    dot(art, (0pt, 0pt), 0.65*m, style)
+    trace(art, path((-1.5*m, m), (1.5*m, m)), style)
+    trace(art, path((-1.5*m, -m), (1.5*m, -m)), style)
+    return symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01144")
+end
+
+// S01146 p.934: waveguide, rectangular, gas-filled.
+export fn waveguide_gas_filled(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -4.5, 4.5, style)
+    trace(art, rectangle((-0.5*m, -m), m, 2*m), style)
+    dot(art, (0pt, -0.5*m), 0.2*m, style)
+    return symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01146")
+end
+
+// S01147 p.935: waveguide, flexible.
+export fn waveguide_flexible(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := [Anchor("A", (-7*m, 0pt), port: true), Anchor("B", (6*m, 0pt), port: true)]
+    a1 := arc((-m, 0pt), 0.5*m, 180deg, -180deg)
+    a2 := arc((0pt, 0pt), 0.5*m, 180deg, 180deg)
+    a3 := arc((m, 0pt), 0.5*m, 180deg, -180deg)
+    curve := joined(joined(path((-7*m, 0pt), (-1.5*m, 0pt)), a1), joined(joined(a2, a3), path((1.5*m, 0pt), (6*m, 0pt))))
+    trace(art, curve, style)
+    return symbol(at, (14*m, m), pins, style, content: art, grid_reference: "S01147")
+end
+
+// S01148 p.936: waveguide, twisted.
+export fn waveguide_twisted(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := [Anchor("A", (-6.5*m, 0pt), port: true), Anchor("B", (7*m, 0pt), port: true)]
+    trace(art, path([(-6.5*m, 0pt), (-1.5*m, 0pt), (-1.5*m, -m), (1.5*m, m), (1.5*m, 0pt), (7*m, 0pt)]), style)
+    return symbol(at, (14*m, 2*m), pins, style, content: art, grid_reference: "S01148")
+end
+
+// S01149 p.937: mode suppression (default asterisk placeholder).
+export fn mode_suppressor(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := guide_line(art, -6.5, 7, style)
+    trace(art, path((-2*m, m), (2*m, m)), style)
+    trace(art, path([(-2*m, -1.5*m), (-m, 3*m), (0pt, 2*m), (m, 3*m), (2*m, -1.5*m)]), style)
+    legend(art, label ?? typ[#text(weight: "bold", "*")], (0pt, -0.85*m), style, factor: 1.0, max_width: 3.0*m)
+    return symbol(at, (14*m, 6*m), pins, style, content: art, grid_reference: "S01149")
+end
+
+// S01153 p.938: resonator (symmetric resonance-curve cusp).
+export fn resonator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    left := bezier((-2*m, -2*m), (-0.55*m, -2*m), (0pt, -0.45*m), (0pt, 2*m))
+    right := bezier((0pt, 2*m), (0pt, -0.45*m), (0.55*m, -2*m), (2*m, -2*m))
+    trace(art, left, style)
+    trace(art, right, style)
+    return symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01153")
+end
+
+// S01154 p.939: reflector, reflecting totally.
+export fn reflector(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path([(-0.5*m, 2.5*m), (0.5*m, 1.5*m), (0.5*m, -1.5*m), (-0.5*m, -2.5*m)]), style)
+    return symbol(at, (m, 5*m), [], style, content: art, grid_reference: "S01154")
+end
+
+// S01155 p.940: reflector, reflecting partially.
+export fn partial_reflector(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path([(-m, 2.5*m), (0pt, 1.5*m), (m, 2.5*m)]), style)
+    trace(art, path((0pt, 1.5*m), (0pt, 0.9*m)), style)
+    trace(art, path((0pt, 0.3*m), (0pt, -0.3*m)), style)
+    trace(art, path((0pt, -0.9*m), (0pt, -1.5*m)), style)
+    trace(art, path([(-m, -2.5*m), (0pt, -1.5*m), (m, -2.5*m)]), style)
+    return symbol(at, (2*m, 5*m), [], style, content: art, grid_reference: "S01155")
+end
+
+// S01175 p.958: isolator for microwaves.
+export fn microwave_isolator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := terminals("in", "out", reach: 3*m)
+    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
+    arrow(art, path((-1.5*m, m), (1.5*m, m)), style, length: 0.75*m)
+    arrow(art, path((1.5*m, -m), (-1.5*m, -m)), style, length: 0.75*m)
+    trace(art, path((-0.2*m, -0.5*m), (0.3*m, -1.5*m)), style)
+    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01175")
+end
+
+fn phase_box(label:text, reference:string, at:any, style:Style) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := terminals("in", "out", reach: 3*m)
+    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
+    arrow(art, path((-1.5*m, m), (1.5*m, m)), style, length: 0.75*m)
+    arrow(art, path((1.5*m, -m), (0pt, -m)), style, length: 0.75*m)
+    legend(art, label, (-0.1*m, 0pt), style, factor: 0.95, max_width: 3.4*m)
+    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
+end
+
+// S01176 p.959: directional phase changer (default phi).
+export fn directional_phase_changer(at:any = grid(0, 0); phase:text? = none, style:Style = Style()) -> Node
+    return phase_box(phase ?? typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$phi$]], "S01176", at, style)
+end
+
+// S01177 p.960: gyrator.
+export fn gyrator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return phase_box(typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$upright(pi)$]], "S01177", at, style)
+end
+
+// S01178 p.961: termination, short-circuit.
+export fn short_circuit_termination(at:any = grid(0, 0); show_dot:bool = true, style:Style = Style()) -> Node
+    if style.standard == "iec" then assert(show_dot, "S01178 shows the optional connection dot") end
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-2*m, 0pt), (2*m, 0pt)), style)
+    trace(art, path([(m, 2*m), (2*m, 2*m), (2*m, -2*m), (m, -2*m)]), style)
+    if show_dot then dot(art, (2*m, 0pt), 0.35*m, style) end
+    return symbol(at, (5*m, 4*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01178")
+end
+
+// S01179 p.962: sliding short-circuit termination.
+export fn sliding_short(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-2.5*m, 0pt), (2.5*m, 0pt)), style)
+    trace(art, path([(0.5*m, 2*m), (1.5*m, 2*m), (1.5*m, -2*m), (0.5*m, -2*m)]), style)
+    arrow(art, path((-0.5*m, 3*m), (2.5*m, 3*m)), style, length: 0.7*m, both: true)
+    return symbol(at, (5*m, 6*m), [Anchor("A", (-2.5*m, 0pt), port: true)], style, content: art, grid_reference: "S01179")
+end
+
+// S01180 p.963: termination, matched.
+export fn matched_termination(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-3*m, 0pt), (-m, 0pt)), style)
+    return symbol(at, (6*m, m), [Anchor("A", (-3*m, 0pt), port: true)], style, outline: rectangle((-m, -0.5*m), 4*m, m), content: art, grid_reference: "S01180")
+end

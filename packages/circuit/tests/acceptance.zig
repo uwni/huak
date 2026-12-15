@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     const cwd = std.Io.Dir.cwd();
     const run = Run{ .a = a, .io = io, .binary = try cwd.realPathFileAlloc(io, args[1], a), .library = args[2] };
     try cwd.createDirPath(io, "target/acceptance");
-    for ([_][]const u8{ "blocks", "ports", "parts", "iec", "width" }) |name| {
+    for ([_][]const u8{ "blocks", "ports", "ports_batch2", "parts", "iec", "iec_batch1", "iec_batch2", "width", "width_batch2" }) |name| {
         try run.huak(&.{try a.print("tests/{s}.huak", .{name})}, null);
     }
 
@@ -63,7 +63,7 @@ pub fn main(init: std.process.Init) !void {
         }
         std.debug.print("AutoCAD Electrical passed all 3,538 blocks, 8,953 transformed terminals, README and diagnostics.\n", .{});
     } else |err| if (err != error.FileNotFound) return err;
-    const references = try run.read("STANDARDS.md");
+    const references = try a.print("{s}\n{s}\n{s}\n", .{ try run.read("STANDARDS.md"), try run.read("STANDARDS_EM.md"), try run.read("STANDARDS_EM2.md") });
     for (args[3..]) |file| {
         if (std.ascii.endsWithIgnoreCase(file, ".pdf")) {
             const pdf = try cwd.realPathFileAlloc(io, file, a);
@@ -105,7 +105,18 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.resistor(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
         .{ "c.capacitor(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
         .{ "c.mux(4, style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
-        .{ "c.led(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
+        .{ "c.zener(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
+        .{ "c.amplifier(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
+        .{ "c.op_amp(style: c.Style(standard: \"iec\"))", "IEC proportions unavailable" },
+        .{ "c.optical_splitter(ways: 3, style: c.Style(standard: \"iec\"))", "S01334 shows a two-way splitter" },
+        .{ "c.optical_combiner(ways: 3, style: c.Style(standard: \"iec\"))", "S01335 shows a two-way combiner" },
+        .{ "c.star_coupler(inputs: 2, style: c.Style(standard: \"iec\"))", "S01338 shows a 4x4 transmissive star coupler" },
+        .{ "c.reflective_star_coupler(ports: 3, style: c.Style(standard: \"iec\"))", "S01339 shows a 4-port reflective star coupler" },
+        .{ "c.mixer(inputs: 2, style: c.Style(standard: \"iec\"))", "S01262 shows three input leads" },
+        .{ "c.multi_stub_tuner(stubs: 0)", "at least one stub" },
+        .{ "c.multi_stub_tuner(stubs: 2, style: c.Style(standard: \"iec\"))", "S01160 shows three stubs" },
+        .{ "c.amplifier(weights: [typ[+], typ[-]])", "amplifier weights must match inputs" },
+        .{ "c.amplifier(width: 10pt)", "amplifier dimensions too small" },
         .{ "c.kicad(\"Device:unknown\")", "unsupported KiCad symbol" },
         .{ "c.mux(4, pitch: 3pt, style: c.Style(standard: \"ansi\", thickness: 4pt))", "parallel strokes overlap" },
         .{ "ng.geometry([ng.called(c.ic(typ[], left: [\"P\"], top: [\"P\"]), \"ic\")])", "duplicate anchor: P" },
@@ -160,14 +171,14 @@ pub fn main(init: std.process.Init) !void {
 
 fn checkStrokes(svg: []const u8, name: []const u8) !void {
     const strokes = std.mem.count(u8, svg, " stroke-width=\"");
-    // The parts comparison includes an ANSI battery with two pairs of
-    // plates and two leads. All other devices there are schematic.
-    const ansi: usize = if (std.mem.eql(u8, name, "ansi")) strokes else if (std.mem.eql(u8, name, "parts")) 6 else 0;
-    if (strokes == 0 or strokes < ansi or
-        std.mem.count(u8, svg, " stroke-linecap=\"butt\"") != ansi or
-        std.mem.count(u8, svg, " stroke-linejoin=\"miter\"") != ansi or
-        std.mem.count(u8, svg, " stroke-linecap=\"round\"") != strokes - ansi or
-        std.mem.count(u8, svg, " stroke-linejoin=\"round\"") != strokes - ansi) return error.UnexpectedStrokeStyle;
+    // The parts comparison includes an ANSI battery (6 butt/miter strokes), and
+    // iec includes one Typst math fraction bar in S01234 ($f / n$).
+    const butt: usize = if (std.mem.eql(u8, name, "ansi")) strokes else if (std.mem.eql(u8, name, "parts")) 6 else if (std.mem.eql(u8, name, "iec")) 1 else 0;
+    if (strokes == 0 or strokes < butt or
+        std.mem.count(u8, svg, " stroke-linecap=\"butt\"") != butt or
+        std.mem.count(u8, svg, " stroke-linejoin=\"miter\"") != butt or
+        std.mem.count(u8, svg, " stroke-linecap=\"round\"") != strokes - butt or
+        std.mem.count(u8, svg, " stroke-linejoin=\"round\"") != strokes - butt) return error.UnexpectedStrokeStyle;
 }
 
 fn code(block: []const u8) ![]const u8 {

@@ -105,6 +105,60 @@ end
 check_conductor(c.kicad("Device:R_US"), 0, 1)
 check_conductor(c.kicad("Device:L"), 0, 1)
 
+// Batch 1 photonics, waveguide, laser, RF and amplifier ports.
+iec := c.Style(standard: "iec")
+for make in [c.diode, c.led, c.photodiode] do check(make(style: iec), ["A", "K"]) end
+for make in [
+    c.amplification, c.radiation, c.coherent_radiation, c.ionizing_radiation,
+    c.bidirectional_radiation, c.bidirectional_coherent_radiation,
+    c.resonator, c.reflector, c.partial_reflector,
+    c.mux_qualifier, c.demux_qualifier, c.muldex_qualifier,
+] do check(make(), []) end
+for make in [
+    c.photoresistor, c.optical_fibre, c.multimode_fibre, c.singlemode_fibre, c.graded_index_fibre,
+    c.mode_scrambler, c.cladding_mode_stripper, c.waveguide_rectangular, c.waveguide_mode,
+    c.waveguide_circular, c.waveguide_ridged, c.waveguide_coaxial, c.stripline, c.stripline_three,
+    c.waveguide_gas_filled, c.waveguide_flexible, c.waveguide_twisted, c.mode_suppressor,
+    c.delay_line, c.attenuator, c.variable_attenuator, c.filter, c.high_pass_filter,
+    c.low_pass_filter, c.band_pass_filter, c.band_stop_filter, c.phase_changer,
+] do check(make(), ["A", "B"]) end
+check(c.photovoltaic_cell(), ["-", "+"])
+check(c.phototransistor(), ["E", "C"])
+for make in [c.optocoupler, c.slot_optocoupler] do check(make(), ["A", "K", "C", "E"]) end
+for make in [c.optical_transmitter, c.coherent_transmitter] do check(make(), ["A", "K", "out"]) end
+check(c.optical_receiver(), ["in", "A", "K"])
+check(c.optical_splitter(), ["in", "out0", "out1"])
+check(c.optical_splitter(ways: 4), ["in", "out0", "out1", "out2", "out3"])
+check(c.optical_combiner(), ["out", "in0", "in1"])
+check(c.optical_combiner(ways: 3), ["out", "in0", "in1", "in2"])
+for make in [c.optical_tap, c.directional_coupler] do check(make(), ["in", "out", "tap"]) end
+check(c.fused_tap(), ["in", "out0", "out1"])
+check(c.star_coupler(), ["in0", "in1", "in2", "in3", "out0", "out1", "out2", "out3"])
+check(c.star_coupler(inputs: 2, outputs: 5), ["in0", "in1", "out0", "out1", "out2", "out3", "out4"])
+check(c.reflective_star_coupler(), ["P0", "P1", "P2", "P3"])
+check(c.reflective_star_coupler(ports: 6), ["P0", "P1", "P2", "P3", "P4", "P5"])
+for make in [c.maser, c.maser_amplifier, c.laser, c.amplifier_triangle, c.amplifier_box, c.amplifier, c.microwave_isolator, c.directional_phase_changer, c.gyrator, c.polarization_rotator, c.base_limiter, c.modulator] do
+    check(make(), ["in", "out"])
+end
+check(c.amplifier(function: typ[Σ], inputs: ["a", "b"], outputs: ["y0", "y1"], weights: [typ[+], typ[-]], output_gains: [typ[2], typ[1]], power: true), ["a", "b", "y0", "y1", "V+", "V-"])
+for make in [c.laser_generator, c.ruby_laser, c.xenon_ruby_laser] do check(make(), ["out"]) end
+for make in [c.short_circuit_termination, c.sliding_short, c.matched_termination] do check(make(), ["A"]) end
+for make in [c.three_port_junction, c.e_plane_tee, c.h_plane_tee, c.circulator_three, c.microwave_switch_3] do check(make(), ["P1", "P2", "P3"]) end
+check(c.power_divider(), ["in", "out0", "out1"])
+for make in [c.four_port_junction, c.four_port_coupler, c.magic_tee, c.magic_tee_dot, c.waveguide_coupler, c.quadrature_hybrid, c.hybrid_ring, c.circulator_four, c.microwave_switch_2, c.microwave_switch_4] do
+    check(make(), ["P1", "P2", "P3", "P4"])
+end
+check(c.reversible_circulator(), ["P1", "P2", "P3", "P4", "C1", "C2"])
+check(c.mixer(), ["in0", "in1", "in2", "out"])
+check(c.mixer(inputs: 5), ["in0", "in1", "in2", "in3", "in4", "out"])
+check(c.balun(), ["P1", "P2"])
+check(c.waveguide_mode(mode: typ[TE#sub[10]], style: iec), ["A", "B"])
+check(c.mode_suppressor(label: typ[M], style: iec), ["A", "B"])
+check(c.directional_phase_changer(phase: typ[$90 degree$], style: iec), ["in", "out"])
+check(c.power_divider(top: typ[$0.5$], bottom: typ[$0.5$], style: iec), ["in", "out0", "out1"])
+check(c.waveguide_coupler(coupling: typ[$3 thin "dB"$], directivity: typ[], style: iec), ["P1", "P2", "P3", "P4"])
+check(c.polarization_rotator(angle: typ[$90 degree$], style: iec), ["in", "out"])
+
 // Changing one instance must leave subsequent instances unchanged.
 cap := c.capacitor()
 cap.transform = rotate(-90deg)

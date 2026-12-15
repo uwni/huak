@@ -1,0 +1,296 @@
+// Multi-port waveguide junctions, circulators and microwave switches (10-09).
+import assertions.assert
+import geometry.{arc, circle, joined}
+import math.sqrt
+import object.append
+import transform.{compose, rotate, transformed, translate}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "common.huak".{Style, arrow, dot, legend, modulus, symbol, trace}
+import "discrete.huak".with_leads
+import "parts.huak".winding
+
+fn tee_junction(tag:text?, reference:string, at:any, style:Style) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-4*m, -2*m), (4*m, -2*m)), style)
+    trace(art, path((0pt, -2*m), (0pt, 2*m)), style)
+    if tag != none then legend(art, tag, (0.9*m, 2*m), style, factor: 0.9) end
+    pins := [
+        Anchor("P1", (-4*m, -2*m), port: true),
+        Anchor("P2", (4*m, -2*m), port: true),
+        Anchor("P3", (0pt, 2*m), port: true),
+    ]
+    return symbol(at, (8*m, 5*m), pins, style, content: art, grid_reference: reference)
+end
+
+// S01185 p.968: three-port junction.
+export fn three_port_junction(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return tee_junction(none, "S01185", at, style)
+end
+
+// S01186 p.969: series T (E-plane T).
+export fn e_plane_tee(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return tee_junction(typ[$E$], "S01186", at, style)
+end
+
+// S01187 p.970: shunt T (H-plane T).
+export fn h_plane_tee(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return tee_junction(typ[$H$], "S01187", at, style)
+end
+
+// S01188 p.971: three-port power divider (default 0,6 / 0,4).
+export fn power_divider(at:any = grid(0, 0); top:text? = none, bottom:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-4*m, 0pt), (0pt, 0pt)), style)
+    trace(art, path((0pt, 0pt), (4*m, 2*m)), style)
+    trace(art, path((0pt, 0pt), (4*m, -2*m)), style)
+    legend(art, top ?? typ[0,6], (3.6*m, 3*m), style, factor: 0.9, align: "left")
+    legend(art, bottom ?? typ[0,4], (3.6*m, -3*m), style, factor: 0.9, align: "left")
+    pins := [Anchor("in", (-4*m, 0pt), port: true), Anchor("out0", (4*m, 2*m), port: true), Anchor("out1", (4*m, -2*m), port: true)]
+    return symbol(at, (10*m, 7*m), pins, style, content: art, grid_reference: "S01188")
+end
+
+fn cross_ports(m:length) -> list
+    return [
+        Anchor("P1", (-4*m, 0pt), port: true),
+        Anchor("P2", (4*m, 0pt), port: true),
+        Anchor("P3", (0pt, 4*m), port: true),
+        Anchor("P4", (0pt, -4*m), port: true),
+    ]
+end
+
+fn diamond_junction(labeled:bool, reference:string, at:any, style:Style) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-4*m, 0pt), (-2*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (4*m, 0pt)), style)
+    trace(art, path((0pt, 2*m), (0pt, 4*m)), style)
+    trace(art, path((0pt, -2*m), (0pt, -4*m)), style)
+    if labeled then
+        legend(art, typ[$E$], (0.9*m, 3.5*m), style, factor: 0.9)
+        legend(art, typ[$H$], (0.9*m, -3.5*m), style, factor: 0.9)
+    end
+    outline := path([(0pt, 2*m), (2*m, 0pt), (0pt, -2*m), (-2*m, 0pt)], true)
+    return symbol(at, (8*m, 8*m), cross_ports(m), style, outline:, content: art, grid_reference: reference)
+end
+
+// S01189 p.972: four-port junction (diamond).
+export fn four_port_junction(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return diamond_junction(false, "S01189", at, style)
+end
+
+fn x_coupler(right_m:float, reference:string, art:picture, at:any, style:Style) -> Node
+    m := modulus(style)
+    trace(art, path((-4*m, 2*m), (right_m*m, 2*m)), style)
+    trace(art, path((-4*m, -2*m), (right_m*m, -2*m)), style)
+    trace(art, path((-2*m, 2*m), (2*m, -2*m)), style)
+    trace(art, path((-2*m, -2*m), (2*m, 2*m)), style)
+    pins := [
+        Anchor("P1", (-4*m, 2*m), port: true),
+        Anchor("P2", (right_m*m, 2*m), port: true),
+        Anchor("P3", (-4*m, -2*m), port: true),
+        Anchor("P4", (right_m*m, -2*m), port: true),
+    ]
+    return symbol(at, (2*right_m*m, 4*m), pins, style, content: art, grid_reference: reference)
+end
+
+// S01190 p.973: four-port junction (crossed).
+export fn four_port_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return x_coupler(4, "S01190", picture(), at, style)
+end
+
+// S01191 p.974: magic T hybrid junction (diamond form).
+export fn magic_tee(at:any = grid(0, 0); style:Style = Style()) -> Node
+    return diamond_junction(true, "S01191", at, style)
+end
+
+// S01192 p.975: magic T hybrid junction (dot form).
+export fn magic_tee_dot(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-4*m, 0pt), (4*m, 0pt)), style)
+    trace(art, path((0pt, -4*m), (0pt, 4*m)), style)
+    dot(art, (0pt, 0pt), 0.65*m, style)
+    legend(art, typ[$E$], (0.9*m, 3.5*m), style, factor: 0.9)
+    legend(art, typ[$H$], (0.9*m, -3.5*m), style, factor: 0.9)
+    return symbol(at, (8*m, 8*m), cross_ports(m), style, content: art, grid_reference: "S01192")
+end
+
+// S01193 p.976: waveguide directional coupler (default 20 dB / 40 dB).
+export fn waveguide_coupler(at:any = grid(0, 0); coupling:text? = none, directivity:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    legend(art, coupling ?? typ[$20 thin "dB"$], (2.6*m, 0.9*m), style, factor: 0.9, align: "left")
+    legend(art, directivity ?? typ[$40 thin "dB"$], (2.6*m, -0.9*m), style, factor: 0.9, align: "left")
+    return x_coupler(6, "S01193", art, at, style)
+end
+
+// S01194 p.977: quadrature hybrid junction (pi/2).
+export fn quadrature_hybrid(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    legend(art, typ[$upright(pi) slash 2$], (4.3*m, 0pt), style, factor: 0.95)
+    return x_coupler(6, "S01194", art, at, style)
+end
+
+// S01195 p.978: hybrid ring junction (rat-race coupler).
+export fn hybrid_ring(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    r := 2*m
+    d := sqrt(2)*m
+    art := picture()
+    trace(art, path((-4*m, 0pt), (-r, 0pt)), style)
+    trace(art, path((r, 0pt), (4*m, 0pt)), style)
+    trace(art, path((-3*m, 3*m), (-d, d)), style)
+    trace(art, path((3*m, 3*m), (d, d)), style)
+    legend(art, typ[$lambda slash 4$], (-3.8*m, 1.0*m), style, factor: 0.9)
+    legend(art, typ[$lambda slash 4$], (0pt, 3.3*m), style, factor: 0.9)
+    legend(art, typ[$lambda slash 4$], (3.8*m, 1.0*m), style, factor: 0.9)
+    legend(art, typ[$3 lambda slash 4$], (0pt, -3.4*m), style, factor: 0.9)
+    pins := [
+        Anchor("P1", (-4*m, 0pt), port: true),
+        Anchor("P2", (-3*m, 3*m), port: true),
+        Anchor("P3", (3*m, 3*m), port: true),
+        Anchor("P4", (4*m, 0pt), port: true),
+    ]
+    return symbol(at, (10*m, 8*m), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01195")
+end
+
+// S01196 p.979: three-port circulator.
+export fn circulator_three(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    r := 2*m
+    art := picture()
+    trace(art, path((0pt, r), (0pt, 4*m)), style)
+    k := 2/sqrt(20)
+    trace(art, path((-4*m*k, -2*m*k), (-4*m, -2*m)), style)
+    trace(art, path((4*m*k, -2*m*k), (4*m, -2*m)), style)
+    arrow(art, arc((0pt, 0pt), 1.5*m, 0deg, 90deg), style, length: 0.75*m)
+    pins := [
+        Anchor("P1", (0pt, 4*m), port: true),
+        Anchor("P2", (-4*m, -2*m), port: true),
+        Anchor("P3", (4*m, -2*m), port: true),
+    ]
+    return symbol(at, (8*m, 8*m), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01196")
+end
+
+fn circulator_leads(art:picture, m:length, style:Style) -> list
+    r := 2*m
+    trace(art, path((0pt, r), (0pt, 4*m)), style)
+    trace(art, path((r, 0pt), (4*m, 0pt)), style)
+    trace(art, path((0pt, -r), (0pt, -4*m)), style)
+    trace(art, path((-r, 0pt), (-4*m, 0pt)), style)
+    return [
+        Anchor("P1", (0pt, 4*m), port: true),
+        Anchor("P2", (4*m, 0pt), port: true),
+        Anchor("P3", (0pt, -4*m), port: true),
+        Anchor("P4", (-4*m, 0pt), port: true),
+    ]
+end
+
+// S01197 p.980: four-port circulator.
+export fn circulator_four(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := circulator_leads(art, m, style)
+    arrow(art, arc((0pt, 0pt), 1.5*m, 180deg, -90deg), style, length: 0.75*m)
+    return symbol(at, (8*m, 8*m), pins, style, outline: circle((0pt, 0pt), 2*m), content: art, grid_reference: "S01197")
+end
+
+// S01198 p.981: four-port circulator with reversible circulation (3-turn S00583 coil).
+export fn reversible_circulator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := circulator_leads(art, m, style)
+    arrow(art, arc((0pt, 0pt), 1.5*m, 0deg, 90deg), style, length: 0.7*m, both: true)
+    dot(art, (-0.6*m, m), 0.25*m, style)
+    // Three-turn winding rotated -45 deg facing the circulator body, with polarity dot.
+    coil := transformed(winding(m, turns: 3), compose(rotate(-45deg), translate((-2.44*m, -2.06*m))))
+    body := with_leads((-4.5*m, -2*m), coil, (-2.3*m, -4*m))
+    trace(art, joined(joined(path((-5*m, -2*m), (-4.5*m, -2*m)), body), path((-2.3*m, -4*m), (-5*m, -4*m))), style)
+    dot(art, (-3.5*m, -1.75*m), 0.25*m, style)
+    pins += [Anchor("C1", (-5*m, -2*m), port: true), Anchor("C2", (-5*m, -4*m), port: true)]
+    return symbol(at, (10*m, 8*m), pins, style, outline: circle((0pt, 0pt), 2*m), content: art, grid_reference: "S01198")
+end
+
+// S01199 p.982: field-polarization rotator (default 45 deg).
+export fn polarization_rotator(at:any = grid(0, 0); angle:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-4*m, 0pt), (-2*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (4*m, 0pt)), style)
+    legend(art, typ[$E$], (0pt, 1.15*m), style, factor: 0.88)
+    legend(art, angle ?? typ[45°], (0.05*m, -0.25*m), style, factor: 0.88, max_width: 3.0*m)
+    arrow(art, arc((0pt, 0pt), 1.5*m, 315deg, -90deg), style, length: 0.7*m)
+    pins := [Anchor("in", (-4*m, 0pt), port: true), Anchor("out", (4*m, 0pt), port: true)]
+    return symbol(at, (8*m, 4*m), pins, style, outline: circle((0pt, 0pt), 2*m), content: art, grid_reference: "S01199")
+end
+
+// S01200 p.983: two-position microwave switch (90 deg step).
+export fn microwave_switch_2(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    cr := 0.22*m
+    art := picture()
+    for p in [(0, 1), (1, 0), (0, -1), (-1, 0)] do
+        d:vec2 := p
+        trace(art, circle((d.x*2*m, d.y*2*m), cr), style)
+        trace(art, path((d.x*(2*m+cr), d.y*(2*m+cr)), (d.x*4*m, d.y*4*m)), style)
+    end
+    trim := 6.3deg
+    trace(art, arc((-2*m, 2*m), 2*m, -trim, -90deg+2*trim), style)
+    trace(art, arc((2*m, -2*m), 2*m, 180deg-trim, -90deg+2*trim), style)
+    mid := 2-sqrt(2)
+    off := 0.14*m
+    for s in [-1, 1] do
+        trace(art, path(((-mid)*m+s*off, mid*m+s*off), (mid*m+s*off, (-mid)*m+s*off)), style)
+    end
+    arrow(art, arc((0pt, 0pt), 3*m, 5deg, 80deg), style, length: 0.75*m, both: true)
+    pins := [Anchor("P1", (0pt, 4*m), port: true), Anchor("P2", (4*m, 0pt), port: true), Anchor("P3", (0pt, -4*m), port: true), Anchor("P4", (-4*m, 0pt), port: true)]
+    return symbol(at, (8*m, 8*m), pins, style, content: art, grid_reference: "S01200")
+end
+
+// S01201 p.984: three-position microwave switch (120 deg step).
+export fn microwave_switch_3(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    cr := 0.22*m
+    art := picture()
+    top_c := (0pt, 2*m)
+    left_c := (-sqrt(3)*m, -m)
+    right_c := (sqrt(3)*m, -m)
+    for c_pt in [top_c, left_c, right_c] do trace(art, circle(c_pt, cr), style) end
+    trace(art, path((0pt, 2*m+cr), (0pt, 4*m)), style)
+    for s in [-1, 1] do
+        dx := s*4-s*sqrt(3)
+        dy := -2
+        inv := 1/sqrt(dx*dx+dy*dy)
+        trace(art, path((s*sqrt(3)*m+dx*inv*cr, -m+dy*inv*cr), (s*4*m, -3*m)), style)
+    end
+    trim := 3.7deg
+    trace(art, arc((-2*sqrt(3)*m, 2*m), 2*sqrt(3)*m, -trim, -60deg+2*trim), style)
+    arrow(art, arc((0pt, 0pt), 3.2*m, 105deg, 60deg), style, length: 0.75*m, both: true)
+    pins := [Anchor("P1", (0pt, 4*m), port: true), Anchor("P2", (4*m, -3*m), port: true), Anchor("P3", (-4*m, -3*m), port: true)]
+    return symbol(at, (8*m, 8*m), pins, style, content: art, grid_reference: "S01201")
+end
+
+// S01202 p.985: four-position microwave switch (45 deg step).
+export fn microwave_switch_4(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    cr := 0.22*m
+    art := picture()
+    for p in [(0, 1), (1, 0), (0, -1), (-1, 0)] do
+        d:vec2 := p
+        trace(art, circle((d.x*2*m, d.y*2*m), cr), style)
+    end
+    trace(art, path((0pt, 2*m+cr), (0pt, 4*m)), style)
+    trace(art, path((2*m+cr, 0pt), (4*m, 0pt)), style)
+    trace(art, path((0pt, -2*m-cr), (0pt, -3.5*m)), style)
+    trace(art, path((-2*m-cr, 0pt), (-4*m, 0pt)), style)
+    trace(art, path((-2*m+cr, 0pt), (2*m-cr, 0pt)), style)
+    trace(art, arc((0pt, 2.2*m), 1.5*m, 220deg, 100deg), style)
+    trace(art, arc((0pt, -2.2*m), 1.5*m, 40deg, 100deg), style)
+    for x in [-0.15*m, 0.15*m] do trace(art, path((x, -0.71*m), (x, 0.71*m)), style) end
+    arrow(art, arc((0pt, 0pt), 3*m, 95deg, 80deg), style, length: 0.75*m, both: true)
+    pins := [Anchor("P1", (0pt, 4*m), port: true), Anchor("P2", (4*m, 0pt), port: true), Anchor("P3", (0pt, -3.5*m), port: true), Anchor("P4", (-4*m, 0pt), port: true)]
+    return symbol(at, (8*m, 8*m), pins, style, content: art, grid_reference: "S01202")
+end

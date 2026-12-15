@@ -1,17 +1,65 @@
 // Schematic symbols are ordinary nodegraph nodes with named local anchors.
 import "circuit/common.huak".{Style, default_thickness, default_unit_length, iec_edition, iec_grid_page, numbered, wire}
 import "circuit/blocks.huak".{ic, mux, demux, alu}
-import "circuit/active.huak".{npn, pnp, nmos, pmos, op_amp}
+import "circuit/active.huak".{npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier}
 import "circuit/discrete.huak".*
 import "circuit/logic.huak".*
+import "circuit/optoelectronics.huak".*
+import "circuit/optics.huak".*
+import "circuit/lasers.huak".*
+import "circuit/waveguide.huak".*
+import "circuit/waveguide_junctions.huak".*
+import "circuit/waveguide_parts.huak".*
+import "circuit/waveguide_couplers.huak".*
+import "circuit/transmission.huak".*
+import "circuit/antenna.huak".*
+import "circuit/antenna_types.huak".*
+import "circuit/rf.huak".*
+import "circuit/rf_sources.huak".*
+import "circuit/rf_networks.huak".*
 import "circuit/kicad.huak".kicad
-import "circuit/parts.huak".{winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars}
-export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars
+import "circuit/parts.huak".{winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark}
+export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark
 export kicad
 export Style, default_thickness, default_unit_length, iec_edition, iec_grid_page, numbered, wire
 export ic, mux, demux, alu
-export npn, pnp, nmos, pmos, op_amp
+export npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier
 export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
 export switch, spdt, fuse, lamp
 export diode, zener, led, photodiode, battery, voltage_source, current_source, ground
 export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop
+export radiation, coherent_radiation, ionizing_radiation, bidirectional_radiation, bidirectional_coherent_radiation
+export photoresistor, photovoltaic_cell, phototransistor, optocoupler, slot_optocoupler
+export optical_fibre, multimode_fibre, singlemode_fibre, graded_index_fibre
+export optical_transmitter, optical_receiver, coherent_transmitter, mode_scrambler, cladding_mode_stripper
+export optical_splitter, optical_combiner, optical_tap, fused_tap, star_coupler, reflective_star_coupler, directional_coupler
+export maser, maser_amplifier, laser, laser_generator, ruby_laser, xenon_ruby_laser
+export waveguide_rectangular, waveguide_mode, waveguide_circular, waveguide_ridged, waveguide_coaxial
+export stripline, stripline_three, waveguide_gas_filled, waveguide_flexible, waveguide_twisted, mode_suppressor
+export resonator, reflector, partial_reflector
+export microwave_isolator, directional_phase_changer, gyrator, short_circuit_termination, sliding_short, matched_termination
+export three_port_junction, e_plane_tee, h_plane_tee, power_divider, four_port_junction, four_port_coupler
+export magic_tee, magic_tee_dot, waveguide_coupler, quadrature_hybrid, hybrid_ring
+export circulator_three, circulator_four, reversible_circulator, polarization_rotator
+export microwave_switch_2, microwave_switch_3, microwave_switch_4
+export discontinuity, matching_device, slide_screw_tuner, eh_tuner, multi_stub_tuner
+export shunt_discontinuity, series_discontinuity, capacitive_discontinuity, series_resonant_discontinuity, parallel_resonant_discontinuity, terminal_discontinuity
+export waveguide_transition, circular_rectangular_transition, taper_transition, cavity_resonator, gas_discharge_filter, mode_filter
+export coupler, cavity_coupler, waveguide_feed_coupler, aperture_coupler, junction_aperture_coupler, e_plane_aperture_coupler
+export loop_coupler, probe_coupler, sliding_probe
+export coaxial_pair, coaxial_terminals, coaxial_screened, coaxial_connector, coaxial_choke, ferrite_bead
+export delay_line_magnetostrictive, delay_line_detached, delay_line_coaxial, delay_line_solid
+export delay_line_tapped, delay_line_coaxial_block, delay_line_mercury, delay_line_artificial
+export polarization_plane, polarization_circular, radiation_azimuth, radiation_azimuth_variable
+export radiation_elevation, radiation_elevation_variable, radiation_azimuth_elevation, direction_finder_mark
+export antenna, antenna_circular, antenna_azimuth_variable, antenna_azimuth_horizontal, antenna_elevation_variable
+export direction_finding_antenna, directional_antenna, radar_antenna, turnstile_antenna
+export loop_antenna, rhombic_antenna, ferrite_antenna, dipole, folded_dipole, folded_dipole_balun
+export slot_antenna, horn_antenna, cheese_antenna, parabolic_antenna, horn_reflector_antenna
+export delay_line, attenuator, variable_attenuator, filter, high_pass_filter, low_pass_filter, band_pass_filter, band_stop_filter
+export phase_changer, mixer, base_limiter, modulator, mux_qualifier, demux_qualifier, muldex_qualifier, balun
+export signal_generator, sine_generator, sawtooth_generator, pulse_generator, variable_sine_generator
+export frequency_converter, frequency_multiplier, frequency_divider, pulse_inverter, code_converter, clock_code_converter, pulse_regenerator
+export pre_emphasis, de_emphasis, compressor, expander, artificial_line
+export distortion_corrector, attenuation_equalizer, phase_equalizer, delay_equalizer, amplitude_limiter, chopper
+export clipper, preset_base_limiter, positive_peak_clipper, negative_peak_clipper, dsb_modulator, pcm_modulator

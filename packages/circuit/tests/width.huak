@@ -14,6 +14,24 @@ devices := [
     c.buffer, c.inverter, c.d_flip_flop, c.and_gate, c.nand_gate, c.or_gate, c.nor_gate,
     c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
     c.ic.with(typ[*Controller*], left: ["A", "B"], top: ["Clock", "VCC"]),
+    c.amplification, c.amplifier_triangle, c.amplifier_box,
+    c.amplifier.with(function: typ[Σ], gain: typ[1], inputs: ["a", "b"], weights: [typ[+], typ[-]], power: true),
+    c.radiation, c.coherent_radiation, c.ionizing_radiation, c.bidirectional_radiation, c.bidirectional_coherent_radiation,
+    c.photoresistor, c.photovoltaic_cell, c.phototransistor, c.optocoupler, c.slot_optocoupler,
+    c.optical_fibre, c.multimode_fibre, c.singlemode_fibre, c.graded_index_fibre,
+    c.optical_transmitter, c.optical_receiver, c.coherent_transmitter, c.mode_scrambler, c.cladding_mode_stripper,
+    c.optical_splitter, c.optical_combiner, c.optical_tap, c.fused_tap, c.star_coupler, c.reflective_star_coupler, c.directional_coupler,
+    c.maser, c.maser_amplifier, c.laser, c.laser_generator, c.ruby_laser, c.xenon_ruby_laser,
+    c.waveguide_rectangular, c.waveguide_mode, c.waveguide_circular, c.waveguide_ridged, c.waveguide_coaxial,
+    c.stripline, c.stripline_three, c.waveguide_gas_filled, c.waveguide_flexible, c.waveguide_twisted, c.mode_suppressor,
+    c.resonator, c.reflector, c.partial_reflector,
+    c.microwave_isolator, c.directional_phase_changer, c.gyrator, c.short_circuit_termination, c.sliding_short, c.matched_termination,
+    c.three_port_junction, c.e_plane_tee, c.h_plane_tee, c.power_divider, c.four_port_junction, c.four_port_coupler,
+    c.magic_tee, c.magic_tee_dot, c.waveguide_coupler, c.quadrature_hybrid, c.hybrid_ring,
+    c.circulator_three, c.circulator_four, c.reversible_circulator, c.polarization_rotator,
+    c.microwave_switch_2, c.microwave_switch_3, c.microwave_switch_4,
+    c.delay_line, c.attenuator, c.variable_attenuator, c.filter, c.high_pass_filter, c.low_pass_filter, c.band_pass_filter, c.band_stop_filter,
+    c.phase_changer, c.mixer, c.base_limiter, c.modulator, c.mux_qualifier, c.demux_qualifier, c.muldex_qualifier, c.balun,
 ]
 direct_devices := [
     c.resistor, c.capacitor, c.polarized_capacitor,
@@ -23,8 +41,29 @@ direct_devices := [
     c.buffer, c.inverter, c.d_flip_flop, c.and_gate, c.nand_gate, c.or_gate, c.nor_gate,
     c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
     c.ic.with(typ[*Controller*], left: ["A", "B"], top: ["Clock", "VCC"]),
+    c.amplification, c.amplifier_triangle, c.amplifier_box,
+    c.amplifier.with(function: typ[Σ], gain: typ[1], inputs: ["a", "b"], weights: [typ[+], typ[-]], power: true),
+    c.radiation, c.coherent_radiation, c.ionizing_radiation, c.bidirectional_radiation, c.bidirectional_coherent_radiation,
+    c.photoresistor, c.photovoltaic_cell,
+    c.optical_fibre, c.multimode_fibre, c.singlemode_fibre, c.graded_index_fibre,
+    c.optical_transmitter, c.optical_receiver, c.coherent_transmitter,
+    c.optical_splitter, c.optical_combiner, c.optical_tap, c.fused_tap, c.star_coupler, c.reflective_star_coupler, c.directional_coupler,
+    c.waveguide_rectangular, c.waveguide_mode, c.waveguide_circular, c.waveguide_ridged, c.waveguide_coaxial,
+    c.stripline, c.stripline_three, c.waveguide_gas_filled, c.waveguide_flexible, c.waveguide_twisted, c.mode_suppressor,
+    c.resonator, c.reflector, c.partial_reflector, c.short_circuit_termination, c.matched_termination,
+    c.three_port_junction, c.e_plane_tee, c.h_plane_tee, c.power_divider, c.four_port_junction, c.four_port_coupler,
+    c.magic_tee, c.magic_tee_dot, c.waveguide_coupler, c.quadrature_hybrid, c.hybrid_ring,
+    c.delay_line, c.attenuator, c.filter, c.high_pass_filter, c.low_pass_filter, c.band_pass_filter, c.band_stop_filter,
+    c.phase_changer, c.mixer, c.base_limiter, c.modulator, c.mux_qualifier, c.demux_qualifier, c.muldex_qualifier, c.balun,
 ]
-arrow_devices := [c.potentiometer, c.current_source, c.npn, c.pnp, c.nmos, c.pmos]
+arrow_devices := [
+    c.potentiometer, c.current_source, c.npn, c.pnp, c.nmos, c.pmos,
+    c.phototransistor, c.optocoupler, c.slot_optocoupler, c.mode_scrambler, c.cladding_mode_stripper,
+    c.maser, c.maser_amplifier, c.laser, c.laser_generator, c.ruby_laser, c.xenon_ruby_laser,
+    c.microwave_isolator, c.directional_phase_changer, c.gyrator, c.sliding_short,
+    c.circulator_three, c.circulator_four, c.reversible_circulator, c.polarization_rotator,
+    c.microwave_switch_2, c.microwave_switch_3, c.microwave_switch_4, c.variable_attenuator,
+]
 optical_devices := [c.led, c.photodiode]
 
 for k in [0.5, 2.0] do
@@ -88,6 +127,14 @@ for k in [0.5, 2.0] do
         src := c.kicad(id)
         check_scale(src, c.kicad(id, thickness: k*src.thickness), k)
     end
+    iec_base := c.Style(standard: "iec")
+    iec_uniform := c.Style(standard: "iec", thickness: k*iec_base.thickness, unit_length: k*iec_base.unit_length)
+    iec_resized := c.Style(standard: "iec", unit_length: k*iec_base.unit_length)
+    for make in [c.diode, c.led, c.photodiode, c.star_coupler] do
+        check_scale(make(style: iec_base), make(style: iec_uniform), k)
+        check_geometry(make(style: iec_base), make(style: iec_resized), k)
+    end
+    check_scale(c.reversible_circulator(style: iec_base), c.reversible_circulator(style: iec_uniform), k)
 end
 
 // Arrowheads follow the drawing unit, while the shaft follows thickness.

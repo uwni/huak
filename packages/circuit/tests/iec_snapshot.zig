@@ -52,13 +52,25 @@ pub fn verify(text: Bytes, references: Bytes) !void {
 pub fn gallery(text: Bytes, references: Bytes) !void {
     var lines = std.mem.tokenizeAny(u8, text, "\r\n\x0c");
     if (!std.mem.eql(u8, lines.next() orelse return error.MissingIecEdition, edition)) return error.WrongIecEdition;
+    var seen: [256]Bytes = undefined;
     var count: usize = 0;
     while (lines.next()) |line| {
-        if (line.len < 10 or !isId(line[0..6]) or !std.mem.startsWith(u8, line[6..], " p.")) return error.InvalidIecCaption;
-        const pos = std.mem.find(u8, references, line) orelse return error.UnknownIecCaption;
+        if (line.len < 6 or !isId(line[0..6])) continue;
+        if (line.len < 10 or !std.mem.startsWith(u8, line[6..], " p.")) return error.InvalidIecCaption;
+        for (line[9..]) |ch| if (!std.ascii.isDigit(ch)) return error.InvalidIecCaption;
+        const pos = std.mem.find(u8, references, line) orelse {
+            std.debug.print("Unknown IEC gallery caption: {s}\n", .{line});
+            return error.UnknownIecCaption;
+        };
         const end = pos + line.len;
         if (end < references.len and std.ascii.isDigit(references[end])) return error.WrongIecCaptionPage;
+        for (seen[0..count]) |prev| if (std.mem.eql(u8, prev, line)) return error.DuplicateIecCaption;
+        if (count >= seen.len) return error.TooManyIecCaptions;
+        seen[count] = line;
         count += 1;
     }
-    if (count != 5) return error.MissingIecCaption;
+    if (count != 194) {
+        std.debug.print("Expected 194 IEC gallery captions, found {d}\n", .{count});
+        return error.MissingIecCaption;
+    }
 }

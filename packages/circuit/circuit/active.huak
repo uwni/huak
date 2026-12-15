@@ -1,9 +1,11 @@
+import assertions.assert
 import geometry.{circle, rectangle}
+import math.{max, sqrt}
 import object.append
 import transform.translate
-import "parts.huak".{bubble, polarity}
+import "parts.huak".{amplification_triangle, bubble, polarity}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "common.huak".{Style, arrow, check_spacing, legend, round_style, schematic_step, symbol, trace}
+import "common.huak".{Style, arrow, bank, check_spacing, default_unit_length, extent, legend, modulus, pin_pitch, round_style, schematic_step, symbol, trace, unit}
 
 // The base bar is a construction anchor. Only the three terminals are ports.
 fn bipolar(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -85,26 +87,131 @@ end
 export nmos := mos.with(false)
 export pmos := mos.with(true)
 
+// S01457 standalone amplification qualifying symbol (side = M).
+export fn amplification(at:any = grid(0, 0); direction:angle = 0deg, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := amplification_triangle(m, direction:, style:)
+    return symbol(at, (m, m), [], style, content: art, grid_reference: "S01457")
+end
+
+// S01239 triangular amplifier (equilateral, base 4M, altitude 2*sqrt(3)*M).
+export fn amplifier_triangle(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    h := 2*sqrt(3)*m
+    outline := path([(-h/2, 2*m), (h/2, 0pt), (-h/2, -2*m)], true)
+    pins := [Anchor("in", (-h/2, 0pt), port: true), Anchor("out", (h/2, 0pt), port: true)]
+    return symbol(at, (h, 4*m), pins, style, outline:, grid_reference: "S01239")
+end
+
+// S01240 rectangular amplifier (4M square enclosing a 2M equilateral S01457).
+export fn amplifier_box(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    shift := m-sqrt(3)*m/2
+    append(art, amplification_triangle(2*m, style:), translate((shift, 0pt)))
+    outline := rectangle((-2*m, -2*m), 4*m, 4*m)
+    pins := [Anchor("in", (-2*m, 0pt), port: true), Anchor("out", (2*m, 0pt), port: true)]
+    return symbol(at, (4*m, 4*m), pins, style, outline:, content: art, grid_reference: "S01240")
+end
+
+// Top-center S01781 qualifying header: [f] ▷ [m] centered horizontally at (0, y).
+fn amplifier_header(art:picture, y:length, function:text?, gain:text?, style:Style) -> length
+    u := schematic_step(style)
+    k := unit(style)/default_unit_length
+    side := 10*u
+    tri_w := side*sqrt(3)/2
+    gap := 4*u
+    fw := 0pt
+    gw := 0pt
+    if function != none then fw = function.width*k end
+    if gain != none then gw = gain.width*k end
+    total := tri_w
+    if function != none then total = total+fw+gap end
+    if gain != none then total = total+gw+gap end
+    cursor := -total/2
+    if function != none then
+        legend(art, function, (cursor+fw/2, y), style)
+        cursor = cursor+fw+gap
+    end
+    append(art, amplification_triangle(side, style:), translate((cursor+tri_w/2, y)))
+    cursor = cursor+tri_w
+    if gain != none then
+        legend(art, gain, (cursor+gap+gw/2, y), style)
+    end
+    return total
+end
+
+// S01781 general functional-block amplifier (schematic/ANSI only; gridless).
+// Places qualifying symbols "f ▷ m" top-center (A00352) and optional weights/gains
+// inside the outline adjacent to each terminal.
+export fn amplifier(at:any = grid(0, 0); function:text? = none, gain:text? = none, inputs:list = ["in"], outputs:list = ["out"], weights:list = [], output_gains:list = [], pitch:length? = none, width:length? = none, height:length? = none, power:bool = false, style:Style = Style()) -> Node
+    assert(len(weights) == 0 or len(weights) == len(inputs), "amplifier weights must match inputs")
+    assert(len(output_gains) == 0 or len(output_gains) == len(outputs), "amplifier output_gains must match outputs")
+    u := schematic_step(style)
+    k := unit(style)/default_unit_length
+    spacing := pin_pitch(pitch, style)
+    header_art := picture()
+    header_w := amplifier_header(header_art, 0pt, function, gain, style)
+    max_w := 0pt
+    for w in weights do
+        t:text := w
+        max_w = max(max_w, t.width*k)
+    end
+    max_g := 0pt
+    for g in output_gains do
+        t:text := g
+        max_g = max(max_g, t.width*k)
+    end
+    min_w := max(44*u, max(header_w+16*u, max_w+max_g+20*u))
+    bank_h := extent(max(len(inputs), len(outputs)), spacing, 28*u, style)
+    min_h := max(44*u, bank_h+16*u)
+    w := width ?? min_w
+    h := height ?? min_h
+    assert(w >= min_w-0.001*u and h >= min_h-0.001*u, "amplifier dimensions too small for header or pins")
+    art := picture()
+    append(art, header_art, translate((0pt, h/2-10*u)))
+    bank_y := -8*u
+    in_pins := bank(inputs, (-w/2, bank_y), spacing)
+    out_pins := bank(outputs, (w/2, bank_y), spacing)
+    for i in 0:len(weights)-1 do
+        p:vec2 := in_pins[i].point
+        t:text := weights[i]
+        legend(art, t, (p.x+5*u, p.y), style, align: "left")
+    end
+    for i in 0:len(output_gains)-1 do
+        p:vec2 := out_pins[i].point
+        t:text := output_gains[i]
+        legend(art, t, (p.x-5*u, p.y), style, align: "right")
+    end
+    pins := in_pins
+    pins += out_pins
+    if power then
+        pins += [Anchor("V+", (0pt, h/2), port: true), Anchor("V-", (0pt, -h/2), port: true)]
+    end
+    return symbol(at, (w, h), pins, style, outline: rectangle((-w/2, -h/2), w, h), content: art)
+end
+
+// S01782 operational amplifier (schematic reuses S01781 amplifier & S01457).
 export fn op_amp(at:any = grid(0, 0); power:bool = false, style:Style = Style()) -> Node
     u := schematic_step(style)
+    if round_style(style) then
+        node := amplifier(at, gain: typ[∞], inputs: ["-", "+"], outputs: ["out"], pitch: 14*u, width: 48*u, height: 48*u, power:, style:)
+        node.anchors[0].point = (-24*u, 0pt)
+        node.anchors[1].point = (-24*u, -14*u)
+        node.anchors[2].point = (24*u, -14*u)
+        art := node.content ?? picture()
+        append(art, polarity(6*u, positive: false, style:), translate((-16*u, 0pt)))
+        append(art, polarity(6*u, style:), translate((-16*u, -14*u)))
+        return node
+    end
     plus := Anchor("+", (-24*u, 10*u), port: true)
     minus := Anchor("-", (-24*u, -10*u), port: true)
     output := Anchor("out", (24*u, 0pt), port: true)
     outline := path([(-24*u, 24*u), output.point, (-24*u, -24*u)], true)
     art := picture()
-    supply := 12*u
-    if round_style(style) then
-        supply = 24*u
-        outline = rectangle((-24*u, -24*u), 48*u, 48*u)
-        plus.point = (-24*u, -14*u)
-        minus.point = (-24*u, 0pt)
-        output.point = (24*u, -14*u)
-        trace(art, path([(-12*u, 19*u), (-4*u, 14*u), (-12*u, 9*u)], true), style)
-        legend(art, typ[∞], (6*u, 14*u), style)
-    end
     pins := [plus, minus, output]
     if power then
-        pins += [Anchor("V+", (0pt, supply), port: true), Anchor("V-", (0pt, -supply), port: true)]
+        pins += [Anchor("V+", (0pt, 12*u), port: true), Anchor("V-", (0pt, -12*u), port: true)]
     end
     append(art, polarity(6*u, style:), translate(plus.point+(8*u, 0pt)))
     append(art, polarity(6*u, positive: false, style:), translate(minus.point+(8*u, 0pt)))

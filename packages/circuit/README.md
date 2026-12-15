@@ -48,12 +48,22 @@ supported construction. For example, `c.iec_grid_page("S00583")` returns
 521. Entries without a supported construction return `none`.
 
 Use `c.inductor(style: c.Style(standard: "iec"))` to select this preset.
-This option supports only
-`inductor`, `transformer`, `lamp`, `current_source` and `voltage_source`.
-Other constructors report missing IEC proportions. The default module is
-2.5 mm and the default line width is 0.25 mm. Use the same value for
-`thickness` and `unit_length` when scaling an IEC symbol so M = 10w stays
-proportional.
+It enables the 194 constructions backed by a dot grid in the 2020-12 snapshot:
+`inductor`, `transformer`, `lamp`, `current_source`, `voltage_source`, `diode`,
+`led`, `photodiode`, and the photonics, optoelectronics, laser, coaxial, delay
+line, antenna, waveguide, coupler, generator, converter, RF network and
+grid-backed amplifier constructors listed in [STANDARDS_EM.md](STANDARDS_EM.md)
+and [STANDARDS_EM2.md](STANDARDS_EM2.md). Other constructors (including
+`resistor`, `capacitor`, `amplifier` and `op_amp`) report missing IEC
+proportions. Newly added grid-backed constructors reuse the same M-grid
+geometry in `"schematic"` and `"ansi"`, while keeping each family's line caps
+and joins. Under `"iec"`, structural counts tied to the snapshot grid (turns,
+ports, stubs) are enforced, while example labels and values (ratios, coupling,
+frequencies, delays, modes, codes) can be overridden with optional `text?`
+keyword parameters. The default module is 2.5 mm and the default line width is
+0.25 mm.
+Use the same value for `thickness` and `unit_length` when scaling an IEC symbol
+so M = 10w stays proportional.
 
 Use `c.kicad("Device:R")` for the rectangle from KiCad 10.0.6, or replace
 the ID with `"Device:R_US"`, `"Device:C"` or `"Device:L"`. These
@@ -185,6 +195,11 @@ retain four turns per winding and no taps.
 | `plates(gap, height, second: none)` | Two plates with optional unequal heights for capacitors and cells |
 | `polarity(size, positive: true)` | Plus or minus mark for polarized devices, sources and amplifier inputs |
 | `ground_bars(step, count: 3)` | Decreasing bars with the first connection at the origin |
+| `amplification_triangle(side, direction: 0deg)` | Equilateral S01457 triangle centered on its bounding box |
+| `radiation_pair(length = none, spacing = none, direction: 45deg, coherent: false, bidirectional: false, ionizing: false)` | IEC 02-09 radiation arrow pairs (S00127–S00131) |
+| `optical_fibre_mark(radius)` | Circle with enclosed +45° rays (S01318–S01321) |
+| `filter_wave(width, amplitude, slashed: false)` | Single sine cycle with optional cancellation slash (S01246–S01250) |
+| `maser_mark()` | Stimulated-emission bar-and-arrow qualifier (S01212–S01217) |
 
 The last five return pictures and accept `style:`. The two paths can be
 joined directly to leads before stroking, keeping the joins continuous.
@@ -217,6 +232,47 @@ paths. Typst controls the lettering.
 | `npn`, `pnp` | `B`, `C`, `E`. Use `ng.anchor_node` to query the additional construction point `bar`. |
 | `nmos`, `pmos` | `G`, `D`, `S` |
 | `op_amp` | `+`, `-`, `out`. Use `power: true` to add `V+` and `V-`. |
+| `amplifier_triangle`, `amplifier_box` | `in`, `out` (S01239, S01240) |
+| `amplifier` | Custom `inputs` (default `["in"]`), `outputs` (default `["out"]`), optional `function`, `gain`, `weights`, `output_gains`, `width`, `height`, `power: true` (S01781, `schematic`/`ansi`) |
+| `amplification`, `radiation`, `coherent_radiation`, `ionizing_radiation`, `bidirectional_radiation`, `bidirectional_coherent_radiation`, `resonator`, `reflector`, `partial_reflector`, `mux_qualifier`, `demux_qualifier`, `muldex_qualifier`, `polarization_plane`, `polarization_circular`, `radiation_azimuth`, `radiation_azimuth_variable`, `radiation_elevation`, `radiation_elevation_variable`, `radiation_azimuth_elevation`, `direction_finder_mark`, `waveguide_transition`, `cavity_resonator`, `aperture_coupler` | None (qualifying symbols / outlines) |
+| `photoresistor` | `A` top, `B` bottom |
+| `photovoltaic_cell` | `-` top, `+` bottom |
+| `phototransistor` | `E` top-right, `C` bottom-right (PNP) |
+| `optocoupler`, `slot_optocoupler` | `A`, `K` left; `C`, `E` right |
+| `optical_fibre`, `multimode_fibre`, `singlemode_fibre`, `graded_index_fibre`, `mode_scrambler`, `cladding_mode_stripper` | `A` left, `B` right |
+| `optical_transmitter`, `coherent_transmitter` | `A`, `K` left; `out` right |
+| `optical_receiver` | `in` left; `A`, `K` right |
+| `optical_splitter(ways: 2)`, `optical_combiner(ways: 2)` | `in`, `out0..out(ways-1)` or `in0..in(ways-1)`, `out` |
+| `optical_tap`, `directional_coupler` | `in`, `out`, `tap` |
+| `fused_tap` | `in`, `out0`, `out1` |
+| `star_coupler(inputs: 4, outputs: 4)` | `in0..in(inputs-1)`, `out0..out(outputs-1)` |
+| `reflective_star_coupler(ports: 4)` | `P0..P(ports-1)` |
+| `maser`, `maser_amplifier`, `laser` | `in`, `out` |
+| `laser_generator`, `ruby_laser`, `xenon_ruby_laser` | `out` |
+| `waveguide_rectangular`, `waveguide_mode`, `waveguide_circular`, `waveguide_ridged`, `waveguide_coaxial`, `stripline`, `stripline_three`, `waveguide_gas_filled`, `waveguide_flexible`, `waveguide_twisted`, `mode_suppressor` | `A` left, `B` right |
+| `microwave_isolator`, `directional_phase_changer`, `gyrator`, `polarization_rotator`, `base_limiter`, `modulator` | `in`, `out` |
+| `short_circuit_termination`, `sliding_short`, `matched_termination` | `A` |
+| `three_port_junction`, `e_plane_tee`, `h_plane_tee` | `P1` left, `P2` right, `P3` top |
+| `power_divider` | `in`, `out0`, `out1` |
+| `four_port_junction`, `magic_tee`, `magic_tee_dot`, `four_port_coupler`, `waveguide_coupler`, `quadrature_hybrid`, `hybrid_ring`, `circulator_four`, `microwave_switch_2`, `microwave_switch_4` | `P1` through `P4` |
+| `circulator_three`, `microwave_switch_3` | `P1`, `P2`, `P3` |
+| `reversible_circulator` | `P1` through `P4`, coil `C1`, `C2` |
+| `delay_line`, `attenuator`, `variable_attenuator`, `filter`, `high_pass_filter`, `low_pass_filter`, `band_pass_filter`, `band_stop_filter`, `phase_changer` | `A` left, `B` right |
+| `mixer(inputs: 3)` | `in0..in(inputs-1)`, `out` |
+| `balun` | `P1`, `P2` |
+| `coaxial_pair`, `coaxial_screened`, `coaxial_connector`, `coaxial_choke`, `ferrite_bead`, `delay_line_coaxial`, `delay_line_coaxial_block`, `delay_line_mercury`, `delay_line_artificial`, `discontinuity`, `matching_device`, `slide_screw_tuner`, `eh_tuner`, `multi_stub_tuner(stubs: 3)`, `shunt_discontinuity`, `series_discontinuity`, `capacitive_discontinuity`, `series_resonant_discontinuity`, `parallel_resonant_discontinuity`, `circular_rectangular_transition`, `taper_transition`, `mode_filter`, `coupler`, `e_plane_aperture_coupler`, `artificial_line`, `chopper` | `A`, `B` |
+| `coaxial_terminals` | `A`, `B`, `S` |
+| `delay_line_magnetostrictive` | `P1a`, `P1b`, `P2a`, `P2b`, `P3a`, `P3b` |
+| `delay_line_detached` | `in1`, `in2`, `out1a`, `out1b`, `out2a`, `out2b` |
+| `delay_line_solid` | `A1`, `A2`, `B1`, `B2` |
+| `delay_line_tapped` | `in`, `out0`, `out1` |
+| `antenna`, `antenna_circular`, `antenna_azimuth_variable`, `antenna_azimuth_horizontal`, `antenna_elevation_variable`, `direction_finding_antenna`, `directional_antenna`, `radar_antenna`, `turnstile_antenna`, `folded_dipole_balun`, `slot_antenna`, `horn_antenna`, `cheese_antenna`, `parabolic_antenna`, `horn_reflector_antenna`, `terminal_discontinuity`, `cavity_coupler`, `loop_coupler`, `probe_coupler` | `A` |
+| `loop_antenna`, `rhombic_antenna`, `ferrite_antenna`, `dipole`, `folded_dipole` | `A`, `B` |
+| `gas_discharge_filter` | `A`, `B`, `ctrl` |
+| `waveguide_feed_coupler`, `sliding_probe` | `A`, `B`, `C` or `P` |
+| `junction_aperture_coupler` | `P1`, `P2`, `P3` |
+| `signal_generator`, `sine_generator`, `sawtooth_generator`, `pulse_generator`, `variable_sine_generator` | `out` |
+| `frequency_converter`, `frequency_multiplier`, `frequency_divider`, `pulse_inverter`, `code_converter`, `clock_code_converter`, `pulse_regenerator`, `pre_emphasis`, `de_emphasis`, `compressor`, `expander`, `distortion_corrector`, `attenuation_equalizer`, `phase_equalizer`, `delay_equalizer`, `amplitude_limiter`, `clipper`, `preset_base_limiter`, `positive_peak_clipper`, `negative_peak_clipper`, `dsb_modulator`, `pcm_modulator` | `in`, `out` |
 | `buffer`, `inverter` | `A`, `Y` |
 | `and_gate`, `nand_gate`, `or_gate`, `nor_gate`, `xor_gate`, `xnor_gate` | `A0` through `A(n-1)`, `Y`. Call as `and_gate(n, at)` with at least two inputs, default 2. |
 | `d_flip_flop` | `D`, `CLK`, `Q`, `Qbar` |

@@ -1,12 +1,12 @@
 // Reusable local artwork. The parent supplies the placement, terminals,
 // external leads and any extra contacts or annotations.
 import assertions.assert
-import geometry.{arc, circle, joined}
-import math.{atan2, floor}
+import geometry.{arc, bezier, circle, joined, rectangle}
+import math.{PI, atan2, floor, sqrt}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/arrows" as tips
-import "common.huak".{Style, check_spacing, round_style, schematic_step, trace, triangle_tip, unit}
+import "common.huak".{Style, arrow, check_spacing, modulus, round_style, schematic_step, trace, triangle_tip, unit}
 
 // The external connection point follows the far edge of the inversion bubble.
 export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2
@@ -113,6 +113,149 @@ export fn ground_bars(step:length; count:int = 3, style:Style = Style()) -> pict
         w := (count-i)*step
         y := -i*step
         trace(art, path((-w, y), (w, y)), style)
+    end
+    return art
+end
+
+// S01457 equilateral amplification triangle, centered on its bounding box.
+export fn amplification_triangle(side:length; direction:angle = 0deg, style:Style = Style()) -> picture
+    assert(side > 0pt, "amplification triangle side must be positive")
+    half_h := side*sqrt(3)/4
+    half_s := side/2
+    art := picture()
+    tri := path([(-half_h, half_s), (half_h, 0pt), (-half_h, -half_s)], true)
+    trace(art, transformed(tri, rotate(direction)), style)
+    return art
+end
+
+// Quarter-period cubic Bezier fit to a full sine cycle (max vertical error
+// 0.0075% of amplitude) or raised-cosine bell pulse a*(1 + cos(2*PI*x/w))/2.
+export fn sine_cycle(width:length, amplitude:length; cosine:bool = false) -> path
+    assert(width > 0pt and amplitude > 0pt, "sine cycle dimensions must be positive")
+    q := width/4
+    a := amplitude
+    c1 := 0.511
+    c2 := 0.569
+    dx1 := c1/(PI/2)*q
+    dx2 := c2/(PI/2)*q
+    if cosine then
+        h := a/2
+        p0 := bezier((-2*q, 0pt), (-2*q+dx2, 0pt), (-q-dx1, h*(1-c1)), (-q, h))
+        p1 := bezier((-q, h), (-q+dx1, h*(1+c1)), (-dx2, a), (0pt, a))
+        p2 := bezier((0pt, a), (dx2, a), (q-dx1, h*(1+c1)), (q, h))
+        p3 := bezier((q, h), (q+dx1, h*(1-c1)), (2*q-dx2, 0pt), (2*q, 0pt))
+        return joined(joined(p0, p1), joined(p2, p3))
+    end
+    p0 := bezier((-2*q, 0pt), (-2*q+dx1, c1*a), (-q-dx2, a), (-q, a))
+    p1 := bezier((-q, a), (-q+dx2, a), (-dx1, c1*a), (0pt, 0pt))
+    p2 := bezier((0pt, 0pt), (dx1, -c1*a), (q-dx2, -a), (q, -a))
+    p3 := bezier((q, -a), (q+dx2, -a), (2*q-dx1, -c1*a), (2*q, 0pt))
+    return joined(joined(p0, p1), joined(p2, p3))
+end
+
+// S00127-S00131 radiation arrow pairs, centered on the pair midpoint.
+export fn radiation_pair(length:length? = none; spacing:length? = none, direction:angle = 45deg, coherent:bool = false, bidirectional:bool = false, ionizing:bool = false, style:Style = Style()) -> picture
+    m := modulus(style)
+    default_len := 1.2*m
+    default_gap := 0.8*m
+    if bidirectional then
+        default_len = 3.4*m
+        default_gap = m
+    end
+    total := length ?? default_len
+    gap := spacing ?? default_gap
+    assert(total > 0pt and gap > 0pt, "radiation ray length and spacing must be positive")
+    head := 0.6*m
+    if bidirectional then
+        if 2.2*head > total then head = total/2.5 end
+    elseif head > total/2 then
+        head = total/2
+    end
+    half := total/2
+    art := picture()
+    line := tips.Line(paint: style.stroke, thickness: style.thickness)
+    tip_glyph := tips.glyph(triangle_tip(line, length: head))
+    for y in [gap/2, -gap/2] do
+        if ionizing and not bidirectional then
+            shaft := transformed(sine_cycle(total-head, 0.14*m), translate((-head/2, y)))
+            trace(art, shaft, style)
+            append(art, copy(tip_glyph), translate((half, y)))
+        elseif bidirectional then
+            trace(art, path((-half+head, y), (half-head, y)), style)
+            append(art, copy(tip_glyph), translate((half, y)))
+            append(art, copy(tip_glyph), compose(rotate(180deg), translate((-half, y))))
+        else
+            trace(art, path((-half, y), (half-head, y)), style)
+            append(art, copy(tip_glyph), translate((half, y)))
+        end
+    end
+    if coherent then
+        bar_x := -half
+        if bidirectional then bar_x = 0pt end
+        bar_half := gap/2+0.25*m
+        trace(art, path((bar_x, -bar_half), (bar_x, bar_half)), style)
+    end
+    out := picture()
+    append(out, art, rotate(direction))
+    return out
+end
+
+// S01318-S01321 circle with enclosed +45 deg non-ionizing radiation rays.
+export fn optical_fibre_mark(radius:length; style:Style = Style()) -> picture
+    assert(radius > 0pt, "optical fibre mark radius must be positive")
+    art := picture()
+    trace(art, circle((0pt, 0pt), radius), style)
+    append(art, radiation_pair(1.1*radius, spacing: 0.72*radius, direction: 45deg, style:))
+    return art
+end
+
+// Single sine cycle used inside S01246-S01250 filters, with optional cancel slash.
+export fn filter_wave(width:length, amplitude:length; slashed:bool = false, style:Style = Style()) -> picture
+    assert(width > 0pt and amplitude > 0pt, "filter wave dimensions must be positive")
+    art := picture()
+    trace(art, sine_cycle(width, amplitude), style)
+    if slashed then
+        s := amplitude*0.72
+        trace(art, path((-s, -s), (s, s)), style)
+    end
+    return art
+end
+
+// Stimulated-emission bar-and-arrow qualifier inside S01212-S01217 masers/lasers.
+export fn maser_mark(; style:Style = Style()) -> picture
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-0.5*m, 0.75*m), (0.5*m, 0.75*m)), style)
+    trace(art, path((-0.5*m, -0.75*m), (0.5*m, -0.75*m)), style)
+    arrow(art, path((0pt, 0.75*m), (0pt, -0.75*m)), style, length: 0.7*m)
+    return art
+end
+
+// IEC-grid transistor core (S00687 PNP, S00691/S00692 NPN) with base bar at x=0.
+export fn bipolar_core(p_type:bool, style:Style) -> picture
+    m := modulus(style)
+    art := picture()
+    trace(art, path((0pt, -m), (0pt, m)), style)
+    upper := path((0pt, 0.5*m), (2*m, 2*m))
+    lower := path((0pt, -0.5*m), (2*m, -2*m))
+    if p_type then
+        arrow(art, geometry.reverse(upper), style, length: 0.7*m, middle: true)
+        trace(art, lower, style)
+    else
+        trace(art, upper, style)
+        arrow(art, lower, style, length: 0.7*m, middle: true)
+    end
+    return art
+end
+
+// Hatched active-medium rod used in S01216 and S01217 ruby lasers.
+export fn hatched_rod(width:length, height:length, style:Style) -> picture
+    art := picture()
+    trace(art, rectangle((-width/2, -height/2), width, height), style)
+    count := int(floor(width/height))
+    for i in 0:count-1 do
+        x := (i+0.5-count/2)*height
+        trace(art, path((x-height/2, -height/2), (x+height/2, height/2)), style)
     end
     return art
 end

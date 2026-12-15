@@ -1,0 +1,143 @@
+// Verify IEC M-grid page lookup, anchors and defining geometry for Batch 1
+// symbols at three print scales, plus S01781/S01782 amplifier geometry.
+import assertions.assert
+import geometry.point_at
+import math.{abs, norm, sqrt}
+import object.bounds
+import "@uwni/nodegraph".Node
+import "../circuit.huak" as c
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.00001mm, "IEC Batch 1 coordinate mismatch")
+end
+
+expected_pages := {
+    "S00127": 124, "S00128": 125, "S00129": 126, "S00130": 127, "S00131": 128,
+    "S00608": 538, "S00641": 571, "S00684": 613, "S00686": 614, "S00687": 615,
+    "S00691": 619, "S00692": 620,
+    "S01138": 927, "S01139": 928, "S01140": 929, "S01141": 930, "S01142": 931,
+    "S01143": 932, "S01144": 933, "S01146": 934, "S01147": 935, "S01148": 936,
+    "S01149": 937, "S01153": 938, "S01154": 939, "S01155": 940,
+    "S01175": 958, "S01176": 959, "S01177": 960, "S01178": 961, "S01179": 962,
+    "S01180": 963, "S01185": 968, "S01186": 969, "S01187": 970, "S01188": 971,
+    "S01189": 972, "S01190": 973, "S01191": 974, "S01192": 975, "S01193": 976,
+    "S01194": 977, "S01195": 978, "S01196": 979, "S01197": 980, "S01198": 981,
+    "S01199": 982, "S01200": 983, "S01201": 984, "S01202": 985,
+    "S01212": 995, "S01213": 996, "S01214": 997, "S01215": 998, "S01216": 999,
+    "S01217": 1000, "S01239": 1020, "S01240": 1021, "S01244": 1022, "S01245": 1023,
+    "S01246": 1024, "S01247": 1025, "S01248": 1026, "S01249": 1027, "S01250": 1028,
+    "S01256": 1034, "S01262": 1040, "S01268": 1046, "S01278": 1050,
+    "S01286": 1058, "S01287": 1059, "S01288": 1060,
+    "S01318": 1088, "S01319": 1089, "S01320": 1090, "S01321": 1091,
+    "S01326": 1092, "S01327": 1093, "S01328": 1094, "S01332": 1095, "S01333": 1096,
+    "S01334": 1097, "S01335": 1098, "S01336": 1099, "S01337": 1100, "S01338": 1101,
+    "S01339": 1102, "S01340": 1103, "S01418": 1132, "S01457": 1145,
+    "S01919": 1603, "S01920": 1604,
+}
+assert(len(expected_pages) == 92)
+for id in expected_pages.keys() do
+    assert(c.iec_grid_page(id) == expected_pages[id], "wrong IEC page for "+id)
+end
+assert(c.iec_grid_page("S01781") == none and c.iec_grid_page("S01782") == none)
+
+fn check_pins(node:Node, pts:list, m:length)
+    assert(len(node.anchors) == len(pts))
+    for i in 0:len(pts)-1 do
+        p:vec2 := pts[i]
+        near(node.anchors[i].point, (p.x*m, p.y*m))
+    end
+end
+
+for factor in [0.5, 1, 3] do
+    m := factor*2.5mm
+    s := c.Style(standard: "iec", thickness: factor*c.default_thickness, unit_length: factor*c.default_unit_length)
+    // Diode, LED, photodiode
+    for make in [c.diode, c.led, c.photodiode] do
+        d := make(style: s)
+        check_pins(d, [(-2, 0), (2, 0)], m)
+        tri:path := (d.content ?? picture()).paths[0]
+        near(point_at(tri, 0), (-m, m))
+        near(point_at(tri, 1), (m, 0pt))
+        near(point_at(tri, 2), (-m, -m))
+    end
+    // Amplifiers
+    at := c.amplifier_triangle(style: s)
+    h := sqrt(3)
+    check_pins(at, [(-h, 0), (h, 0)], m)
+    abox := c.amplifier_box(style: s)
+    check_pins(abox, [(-2, 0), (2, 0)], m)
+    tri_box:path := (abox.content ?? picture()).paths[0]
+    near(point_at(tri_box, 1), (m, 0pt))
+    assert(abs(norm(point_at(tri_box, 0)-point_at(tri_box, 1))-2*m) < 0.0001mm)
+    // Optoelectronics
+    check_pins(c.photoresistor(style: s), [(0, 2), (0, -2)], m)
+    check_pins(c.photovoltaic_cell(style: s), [(0, 2), (0, -2)], m)
+    check_pins(c.phototransistor(style: s), [(1, 2), (1, -2)], m)
+    check_pins(c.optocoupler(style: s), [(-6, 2), (-6, -2), (6, 2), (6, -2)], m)
+    check_pins(c.slot_optocoupler(style: s), [(-7, 2), (-7, -2), (7, 2), (7, -2)], m)
+    // Fibres and guided-light devices
+    check_pins(c.optical_fibre(style: s), [(-4, 0), (4, 0)], m)
+    for make in [c.multimode_fibre, c.singlemode_fibre, c.graded_index_fibre] do
+        check_pins(make(style: s), [(-5, 0), (5, 0)], m)
+    end
+    check_pins(c.optical_transmitter(style: s), [(-6, 2), (-6, -2), (6, 0)], m)
+    check_pins(c.coherent_transmitter(style: s), [(-6, 2), (-6, -2), (6, 0)], m)
+    check_pins(c.optical_receiver(style: s), [(-6, 0), (6, 2), (6, -2)], m)
+    check_pins(c.optical_splitter(style: s), [(-2, 0), (2, 2), (2, -2)], m)
+    check_pins(c.optical_combiner(style: s), [(2, 0), (-2, 2), (-2, -2)], m)
+    check_pins(c.optical_tap(style: s), [(-4, 0), (4, 0), (0, -3)], m)
+    check_pins(c.directional_coupler(style: s), [(-4, 0), (4, 0), (0, -3)], m)
+    ft := c.fused_tap(style: s)
+    check_pins(ft, [(-6, 2), (6, 2), (6, -2)], m)
+    near(bounds(ft.outline ?? path([]))[1], (3*m, 3*m))
+    check_pins(c.star_coupler(style: s), [(-6, 3), (-6, 1), (-6, -1), (-6, -3), (6, 3), (6, 1), (6, -1), (6, -3)], m)
+    check_pins(c.reflective_star_coupler(style: s), [(-6, 3), (-6, 1), (-6, -1), (-6, -3)], m)
+    // Lasers and masers
+    check_pins(c.maser(style: s), [(-3, 0), (3, 0)], m)
+    check_pins(c.laser(style: s), [(-3, 0), (3, 0)], m)
+    check_pins(c.ruby_laser(style: s), [(3, 0)], m)
+    near(bounds(c.xenon_ruby_laser(style: s).outline ?? path([]))[1], (3*m, 6*m))
+    // Waveguides
+    for make in [c.waveguide_rectangular, c.waveguide_mode, c.waveguide_ridged, c.stripline, c.stripline_three, c.waveguide_gas_filled] do
+        check_pins(make(style: s), [(-4.5, 0), (4.5, 0)], m)
+    end
+    for make in [c.waveguide_circular, c.waveguide_coaxial] do
+        check_pins(make(style: s), [(-4, 0), (5, 0)], m)
+    end
+    check_pins(c.waveguide_flexible(style: s), [(-7, 0), (6, 0)], m)
+    check_pins(c.waveguide_twisted(style: s), [(-6.5, 0), (7, 0)], m)
+    check_pins(c.mode_suppressor(style: s), [(-6.5, 0), (7, 0)], m)
+    check_pins(c.short_circuit_termination(style: s), [(-2, 0)], m)
+    check_pins(c.sliding_short(style: s), [(-2.5, 0)], m)
+    check_pins(c.matched_termination(style: s), [(-3, 0)], m)
+    // Junctions and switches
+    check_pins(c.three_port_junction(style: s), [(-4, -2), (4, -2), (0, 2)], m)
+    check_pins(c.power_divider(style: s), [(-4, 0), (4, 2), (4, -2)], m)
+    check_pins(c.four_port_junction(style: s), [(-4, 0), (4, 0), (0, 4), (0, -4)], m)
+    check_pins(c.four_port_coupler(style: s), [(-4, 2), (4, 2), (-4, -2), (4, -2)], m)
+    check_pins(c.waveguide_coupler(style: s), [(-4, 2), (6, 2), (-4, -2), (6, -2)], m)
+    check_pins(c.hybrid_ring(style: s), [(-4, 0), (-3, 3), (3, 3), (4, 0)], m)
+    check_pins(c.circulator_three(style: s), [(0, 4), (-4, -2), (4, -2)], m)
+    check_pins(c.circulator_four(style: s), [(0, 4), (4, 0), (0, -4), (-4, 0)], m)
+    check_pins(c.reversible_circulator(style: s), [(0, 4), (4, 0), (0, -4), (-4, 0), (-5, -2), (-5, -4)], m)
+    check_pins(c.polarization_rotator(style: s), [(-4, 0), (4, 0)], m)
+    check_pins(c.microwave_switch_2(style: s), [(0, 4), (4, 0), (0, -4), (-4, 0)], m)
+    check_pins(c.microwave_switch_3(style: s), [(0, 4), (4, -3), (-4, -3)], m)
+    check_pins(c.microwave_switch_4(style: s), [(0, 4), (4, 0), (0, -3.5), (-4, 0)], m)
+    // RF networks
+    check_pins(c.delay_line(style: s), [(-2, 0), (2, 0)], m)
+    for make in [c.attenuator, c.variable_attenuator, c.filter, c.high_pass_filter, c.low_pass_filter, c.band_pass_filter, c.band_stop_filter, c.phase_changer, c.base_limiter, c.mode_scrambler, c.cladding_mode_stripper, c.microwave_isolator, c.directional_phase_changer, c.gyrator] do
+        check_pins(make(style: s), [(-3, 0), (3, 0)], m)
+    end
+    check_pins(c.mixer(style: s), [(-3, 1), (-3, 0), (-3, -1), (3, 0)], m)
+    check_pins(c.modulator(style: s), [(-4, 0), (4, 0)], m)
+    check_pins(c.balun(style: s), [(-0.5, 0.15), (0.5, 0.15)], m)
+    // Schematic-only S01781 summing amplifier and S01782 op-amp
+    sum := c.amplifier(function: typ[Σ], gain: typ[1], inputs: ["a", "b"], outputs: ["y"], weights: [typ[+], typ[+]], power: true)
+    assert(len(sum.anchors) == 5)
+    oa := c.op_amp()
+    oa_tri:path := (oa.content ?? picture()).paths[0]
+    side := norm(point_at(oa_tri, 0)-point_at(oa_tri, 2))
+    assert(abs(norm(point_at(oa_tri, 0)-point_at(oa_tri, 1))-side) < 0.0001mm)
+end
+print("IEC Batch 1 checks passed")

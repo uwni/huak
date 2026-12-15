@@ -1,0 +1,148 @@
+// Delay line (04-09) and core RF/transmission network blocks (10-16..10-20).
+import assertions.assert
+import geometry.{arc, rectangle}
+import math.max
+import object.append
+import transform.translate
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "common.huak".{Style, arrow, dot, legend, modulus, numbered, symbol, trace}
+import "discrete.huak".terminals
+import "parts.huak".filter_wave
+
+fn square_network(art:picture, reference:string, left:string, right:string, at:any, style:Style) -> Node
+    m := modulus(style)
+    pins := terminals(left, right, reach: 3*m)
+    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
+    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
+end
+
+// S00608 p.538: delay line / delay element, general symbol.
+export fn delay_line(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-1.5*m, m), (1.5*m, m)), style)
+    trace(art, path((-1.5*m, 0.5*m), (-1.5*m, 1.5*m)), style)
+    trace(art, path((1.5*m, 0.5*m), (1.5*m, 1.5*m)), style)
+    return symbol(at, (4*m, 4*m), terminals("A", "B", reach: 2*m), style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00608")
+end
+
+// S01244 p.1022: attenuator, fixed loss.
+export fn attenuator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    art := picture()
+    legend(art, typ[$A$], (0pt, 0pt), style, factor: 1.0)
+    return square_network(art, "S01244", "A", "B", at, style)
+end
+
+// S01245 p.1023: attenuator, variable loss.
+export fn variable_attenuator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    legend(art, typ[$A$], (0pt, 0pt), style, factor: 1.0)
+    arrow(art, path((-2.5*m, 0.5*m), (0pt, 3*m)), style, length: 0.75*m)
+    pins := terminals("A", "B", reach: 3*m)
+    trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
+    return symbol(at, (6*m, 6*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01245")
+end
+
+fn wave_filter(rows:list, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    for row in rows do
+        y:float := row[0]
+        slashed:bool := row[1]
+        append(art, filter_wave(2.5*m, 0.42*m, slashed:, style:), translate((0pt, y*m)))
+    end
+    return square_network(art, reference, "A", "B", at, style)
+end
+
+// S01246 p.1024: filter, general symbol.
+export filter := wave_filter.with([[0.0, true]], "S01246")
+// S01247 p.1025: high-pass filter.
+export high_pass_filter := wave_filter.with([[0.55, false], [-0.55, true]], "S01247")
+// S01248 p.1026: low-pass filter.
+export low_pass_filter := wave_filter.with([[0.55, true], [-0.55, false]], "S01248")
+// S01249 p.1027: band-pass filter.
+export band_pass_filter := wave_filter.with([[1.0, true], [0.0, false], [-1.0, true]], "S01249")
+// S01250 p.1028: band-stop filter.
+export band_stop_filter := wave_filter.with([[1.0, false], [0.0, true], [-1.0, false]], "S01250")
+
+// S01256 p.1034: phase-changing network.
+export fn phase_changer(at:any = grid(0, 0); style:Style = Style()) -> Node
+    art := picture()
+    legend(art, typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$phi$]], (0pt, 0pt), style, factor: 1.0)
+    return square_network(art, "S01256", "A", "B", at, style)
+end
+
+// S01262 p.1040: mixing network (three input leads locked under "iec").
+export fn mixer(at:any = grid(0, 0); inputs:int = 3, style:Style = Style()) -> Node
+    assert(inputs >= 2, "mixer needs at least two inputs")
+    if style.standard == "iec" then assert(inputs == 3, "S01262 shows three input leads") end
+    m := modulus(style)
+    h := max(4*m, (inputs+1)*m)
+    art := picture()
+    for y in [1.4*m, 0.45*m, -0.45*m, -1.4*m] do
+        trace(art, path((-1.5*m, y), (-0.5*m, 0pt)), style)
+    end
+    trace(art, path((-0.5*m, 0pt), (1.5*m, 0pt)), style)
+    trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
+    pins := []
+    names := numbered("in", inputs)
+    for i in 0:inputs-1 do
+        y := (inputs-1)/2*m-i*m
+        trace(art, path((-3*m, y), (-2*m, y)), style)
+        pins += [Anchor(names[i], (-3*m, y), port: true)]
+    end
+    pins += [Anchor("out", (3*m, 0pt), port: true)]
+    return symbol(at, (6*m, h), pins, style, outline: rectangle((-2*m, -h/2), 4*m, h), content: art, grid_reference: "S01262")
+end
+
+// Base-limiter characteristic (shared by S01268 and S01269): knee on x = 0,
+// ramp top on x = +1M (vertical endpoints at -0.78M / +0.84M per snapshot).
+export fn base_limiter_mark(art:picture, style:Style)
+    m := modulus(style)
+    y0 := -0.78*m
+    trace(art, path((-1.4*m, y0-0.35*m), (-1.4*m, y0+0.35*m)), style)
+    trace(art, path([(-1.4*m, y0), (0pt, y0), (m, 0.84*m)]), style)
+end
+
+// S01268 p.1046: base limiter / threshold device.
+export fn base_limiter(at:any = grid(0, 0); style:Style = Style()) -> Node
+    art := picture()
+    base_limiter_mark(art, style)
+    return square_network(art, "S01268", "in", "out", at, style)
+end
+
+// S01278 p.1050: modulator / demodulator / discriminator, general symbol.
+export fn modulator(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path([(-4*m, -2*m), (0pt, 2*m), (4*m, -2*m)]), style)
+    return symbol(at, (8*m, 4*m), terminals("in", "out", reach: 4*m), style, outline: rectangle((-4*m, -2*m), 8*m, 4*m), content: art, grid_reference: "S01278")
+end
+
+fn text_qualifier(body:text, width_m:float, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    legend(art, body, (0pt, 0pt), style, factor: 1.0)
+    return symbol(at, (width_m*m, 2*m), [], style, content: art, grid_reference: reference)
+end
+
+// S01286 p.1058: multiplexing function qualifying symbol.
+export mux_qualifier := text_qualifier.with(typ[MUX], 3.5, "S01286")
+// S01287 p.1059: demultiplexing function qualifying symbol.
+export demux_qualifier := text_qualifier.with(typ[DX], 2.5, "S01287")
+// S01288 p.1060: multiplexing and demultiplexing function qualifying symbol.
+export muldex_qualifier := text_qualifier.with(typ[MULDEX], 6.5, "S01288")
+
+// S01418 p.1132: balancing unit / balun.
+export fn balun(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    dot(art, (-0.5*m, 0.15*m), 0.22*m, style)
+    dot(art, (0.5*m, 0.15*m), 0.22*m, style)
+    trace(art, arc((0pt, 0.15*m), 0.5*m, 180deg, 180deg), style)
+    pins := [Anchor("P1", (-0.5*m, 0.15*m), port: true), Anchor("P2", (0.5*m, 0.15*m), port: true)]
+    return symbol(at, (2*m, m), pins, style, content: art, grid_reference: "S01418")
+end

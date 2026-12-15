@@ -7,7 +7,7 @@ import object.{append, bounds, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
 import "common.huak".{Style, arrow, check_spacing, modulus, round_style, schematic_step, symbol, trace}
-import "parts.huak".{diode_body, ground_bars, light_rays, plates, polarity, winding, zigzag}
+import "parts.huak".{diode_body, ground_bars, light_rays, plates, polarity, radiation_pair, winding, zigzag}
 
 fn span(style:Style) -> length
     return 48*schematic_step(style)
@@ -242,6 +242,15 @@ fn diode_size(style:Style) -> vec2
 end
 
 fn rectifier(zener:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    if not zener and style.standard == "iec" then
+        // S00641 rotated a quarter turn counterclockwise to match the horizontal
+        // schematic orientation and S01919/S01920.
+        m := modulus(style)
+        art := diode_body(2*m, 2*m, style:)
+        pins := terminals("A", "K", reach: 2*m)
+        trace(art, path(pins[0].point, pins[1].point), style)
+        return symbol(at, (4*m, 2*m), pins, style, content: art, grid_reference: "S00641")
+    end
     u := schematic_step(style)
     bar:path? := none
     half := diode_size(style)/2
@@ -266,7 +275,15 @@ export zener := rectifier.with(true)
 struct OpticalPlacement(body_height:float, body_center:vec2, ray_center:vec2, ray_length:float, direction:angle)
 end
 
-fn optical(placement:OpticalPlacement, at:any = grid(0, 0); style:Style = Style()) -> Node
+fn optical(placement:OpticalPlacement, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    if style.standard == "iec" then
+        m := modulus(style)
+        art := diode_body(2*m, 2*m, style:)
+        pins := terminals("A", "K", reach: 2*m)
+        trace(art, path(pins[0].point, pins[1].point), style)
+        append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: placement.direction, style:), translate((0pt, 2*m)))
+        return symbol(at, (4*m, 6*m), pins, style, content: art, grid_reference: reference)
+    end
     device := diode(at, style:)
     u := diode_size(style).y/placement.body_height
     center := (placement.ray_center-placement.body_center)*u
@@ -286,12 +303,12 @@ end
 export led := optical.with(OpticalPlacement(
     0.9018637459154557, (-8.09061593523049, 3.7158525142472767),
     (-7.249919409691401, 4.439726410231657), 0.9473963593556571, 45deg,
-))
+), "S01919")
 // HDI1B4, photodiode.
 export photodiode := optical.with(OpticalPlacement(
     5, (-0.21569863587565052, -0.00395259845177609),
     (-0.6079677414996372, 4.653017011638064), 3.8529780005245944, -45deg,
-))
+), "S01920")
 
 export fn battery(at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)

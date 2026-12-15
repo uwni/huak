@@ -1,7 +1,7 @@
 // Check the reusable artwork independently of a symbol's frame or pen.
 import assertions.assert
 import geometry.{point_at, subpaths}
-import math.norm
+import math.{PI, abs, norm, sin}
 import object.bounds
 import transform.{apply, rotate}
 import "../circuit.huak" as c
@@ -110,4 +110,23 @@ for family in ["schematic", "ansi"] do
         end
     end
 end
+// Batch 1 reusable parts.
+tri := c.amplification_triangle(10pt).paths[0]
+assert(len(tri) == 3)
+assert(math.abs(norm(point_at(tri, 0)-point_at(tri, 1))-10pt) < 0.0001pt)
+assert(len(c.radiation_pair().paths) == 4)
+assert(len(c.radiation_pair(coherent: true).paths) == 5)
+assert(len(c.radiation_pair(bidirectional: true).paths) == 6)
+assert(len(c.radiation_pair(bidirectional: true, coherent: true).paths) == 7)
+assert(len(c.radiation_pair(ionizing: true).paths) == 4)
+assert(len(c.optical_fibre_mark(5pt).paths) == 5)
+assert(len(c.filter_wave(10pt, 2pt).paths) == 1)
+assert(len(c.filter_wave(10pt, 2pt, slashed: true).paths) == 2)
+wave := c.filter_wave(10pt, 2pt).paths[0]
+assert(len(wave) == 4)
+for k in 0:40 do
+    p := point_at(wave, k/10)
+    assert(abs(p.y-(-2pt*sin(2*PI*(p.x/10pt)))) < 0.001pt, "sine fit exceeded 0.05% error")
+end
+assert(len(c.maser_mark().paths) >= 3)
 print("shared parts checks passed")

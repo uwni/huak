@@ -1,0 +1,147 @@
+// Verify IEC M-grid page lookup, anchors and defining geometry for Batch 2
+// symbols at three print scales.
+import assertions.assert
+import geometry.point_at
+import math.norm
+import object.bounds
+import "@uwni/nodegraph".Node
+import "../circuit.huak" as c
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.00001mm, "IEC Batch 2 coordinate mismatch")
+end
+
+expected_pages := {
+    "S00011": 14, "S00012": 15, "S00013": 16, "S00042": 45,
+    "S00591": 528, "S00592": 529,
+    "S00604": 534, "S00605": 535, "S00606": 536, "S00607": 537,
+    "S00609": 539, "S00610": 540, "S00611": 541, "S00612": 542,
+    "S01094": 892, "S01095": 893, "S01096": 894, "S01097": 895, "S01098": 896,
+    "S01099": 897, "S01100": 898, "S01101": 899, "S01102": 900, "S01103": 901,
+    "S01104": 902, "S01105": 903, "S01106": 904, "S01107": 905, "S01108": 906,
+    "S01109": 907, "S01110": 908, "S01111": 909, "S01112": 910, "S01114": 911,
+    "S01115": 912, "S01116": 913, "S01119": 914, "S01120": 915, "S01121": 916,
+    "S01122": 917, "S01123": 918, "S01124": 919,
+    "S01156": 941, "S01157": 942, "S01158": 943, "S01159": 944, "S01160": 945,
+    "S01161": 946, "S01162": 947, "S01163": 948, "S01164": 949, "S01165": 950,
+    "S01166": 951, "S01169": 952, "S01170": 953, "S01171": 954, "S01172": 955,
+    "S01173": 956, "S01174": 957,
+    "S01203": 986, "S01204": 987, "S01205": 988, "S01206": 989, "S01207": 990,
+    "S01208": 991, "S01209": 992, "S01210": 993, "S01211": 994,
+    "S01225": 1008, "S01226": 1009, "S01227": 1010, "S01228": 1011, "S01229": 1012,
+    "S01232": 1013, "S01233": 1014, "S01234": 1015, "S01235": 1016, "S01236": 1017,
+    "S01237": 1018, "S01238": 1019,
+    "S01251": 1029, "S01252": 1030, "S01253": 1031, "S01254": 1032, "S01255": 1033,
+    "S01257": 1035, "S01258": 1036, "S01259": 1037, "S01260": 1038, "S01261": 1039,
+    "S01263": 1041, "S01267": 1045, "S01269": 1047, "S01270": 1048, "S01271": 1049,
+    "S01279": 1051, "S01280": 1052,
+}
+assert(len(expected_pages) == 97)
+for id in expected_pages.keys() do
+    assert(c.iec_grid_page(id) == expected_pages[id], "wrong IEC page for "+id)
+end
+// S01281 p.1053 lacks a symbol graphic in the 2020-12 snapshot PDF.
+assert(c.iec_grid_page("S01281") == none)
+
+fn check_pins(node:Node, pts:list, m:length)
+    assert(len(node.anchors) == len(pts))
+    for i in 0:len(pts)-1 do
+        p:vec2 := pts[i]
+        near(node.anchors[i].point, (p.x*m, p.y*m))
+    end
+end
+
+for factor in [0.5, 1, 3] do
+    m := factor*2.5mm
+    s := c.Style(standard: "iec", thickness: factor*c.default_thickness, unit_length: factor*c.default_unit_length)
+    // Coaxial, ferrite and delay lines
+    for make in [c.coaxial_pair, c.coaxial_screened, c.coaxial_choke, c.delay_line_coaxial] do
+        check_pins(make(style: s), [(-6, 0), (6, 0)], m)
+    end
+    check_pins(c.coaxial_terminals(style: s), [(-6, 0), (6, 0), (6, -2)], m)
+    check_pins(c.coaxial_connector(style: s), [(-7, 0), (7, 0)], m)
+    for make in [c.ferrite_bead, c.delay_line_coaxial_block, c.delay_line_mercury, c.delay_line_artificial] do
+        check_pins(make(style: s), [(-3, 0), (3, 0)], m)
+    end
+    check_pins(c.delay_line_magnetostrictive(style: s), [(-4, -1.5), (-2, -1.5), (-1, -1.5), (1, -1.5), (2, -1.5), (4, -1.5)], m)
+    check_pins(c.delay_line_detached(style: s), [(-4, 7), (-4, 5), (2, 1), (2, -1), (5, -5), (5, -7)], m)
+    check_pins(c.delay_line_solid(style: s), [(-5, -1), (-1, -1), (1, -1), (5, -1)], m)
+    dt := c.delay_line_tapped(style: s)
+    check_pins(dt, [(-5, 0), (5, 2), (5, -2)], m)
+    near(bounds(dt.outline ?? path([]))[1], (4*m, 3*m))
+    // Antenna qualifiers and antennas
+    for make in [
+        c.polarization_plane, c.polarization_circular, c.radiation_azimuth, c.radiation_azimuth_variable,
+        c.radiation_elevation, c.radiation_elevation_variable, c.radiation_azimuth_elevation, c.direction_finder_mark,
+    ] do check_pins(make(style: s), [], m) end
+    check_pins(c.antenna(style: s), [(0, -2)], m)
+    check_pins(c.antenna_circular(style: s), [(-1.5, -2)], m)
+    check_pins(c.antenna_azimuth_variable(style: s), [(-1, -2)], m)
+    check_pins(c.antenna_azimuth_horizontal(style: s), [(-1.5, -2)], m)
+    check_pins(c.antenna_elevation_variable(style: s), [(-0.5, -2)], m)
+    check_pins(c.direction_finding_antenna(style: s), [(0, -2)], m)
+    check_pins(c.directional_antenna(style: s), [(-1.5, -2.5)], m)
+    check_pins(c.radar_antenna(style: s), [(-6, -2)], m)
+    check_pins(c.turnstile_antenna(style: s), [(-3.5, -2)], m)
+    check_pins(c.loop_antenna(style: s), [(-1, -3.5), (1, -3.5)], m)
+    check_pins(c.rhombic_antenna(style: s), [(-5, 0.5), (-5, -0.5)], m)
+    check_pins(c.ferrite_antenna(style: s), [(-1, -3.5), (1, -3.5)], m)
+    check_pins(c.dipole(style: s), [(-0.5, -0.5), (0.5, -0.5)], m)
+    check_pins(c.folded_dipole(style: s), [(-0.5, -1), (0.5, -1)], m)
+    check_pins(c.folded_dipole_balun(style: s), [(0, -3)], m)
+    check_pins(c.slot_antenna(style: s), [(0, -2.5)], m)
+    check_pins(c.horn_antenna(style: s), [(-2, 0)], m)
+    check_pins(c.cheese_antenna(style: s), [(-5, 0)], m)
+    check_pins(c.parabolic_antenna(style: s), [(-2, 0)], m)
+    check_pins(c.horn_reflector_antenna(style: s), [(-5, 0)], m)
+    // Waveguide discontinuities, transitions, cavities and couplers
+    for make in [
+        c.discontinuity, c.matching_device, c.slide_screw_tuner, c.eh_tuner, c.multi_stub_tuner,
+        c.shunt_discontinuity, c.series_discontinuity, c.capacitive_discontinuity,
+        c.series_resonant_discontinuity, c.parallel_resonant_discontinuity,
+    ] do
+        dn := make(style: s)
+        check_pins(dn, [(-4, 0), (4, 0)], m)
+        near(point_at(dn.outline ?? path([]), 0), (0pt, 3*m))
+    end
+    check_pins(c.terminal_discontinuity(style: s), [(-4, 0)], m)
+    check_pins(c.waveguide_transition(style: s), [], m)
+    check_pins(c.circular_rectangular_transition(style: s), [(-6.5, 0), (6.5, 0)], m)
+    check_pins(c.taper_transition(style: s), [(-6.5, 0), (6.5, 0)], m)
+    check_pins(c.cavity_resonator(style: s), [], m)
+    gdf := c.gas_discharge_filter(style: s)
+    check_pins(gdf, [(-3, 1), (3, 1), (-1, -4)], m)
+    near(bounds(gdf.outline ?? path([]))[0], (-2*m, -3*m))
+    near(bounds(gdf.outline ?? path([]))[1], (2*m, 3*m))
+    check_pins(c.mode_filter(style: s), [(-3, 0), (3, 0)], m)
+    check_pins(c.coupler(style: s), [(0, 3), (0, -3)], m)
+    check_pins(c.cavity_coupler(style: s), [(5, 0)], m)
+    check_pins(c.waveguide_feed_coupler(style: s), [(-6.5, -1), (6.5, -1), (0.5, 3)], m)
+    ap := c.aperture_coupler(style: s)
+    check_pins(ap, [], m)
+    near(bounds(ap.outline ?? path([]))[1], (m, m))
+    check_pins(c.junction_aperture_coupler(style: s), [(-6, -4), (6, -4), (0, 4)], m)
+    check_pins(c.e_plane_aperture_coupler(style: s), [(-6, 0), (6, 0)], m)
+    check_pins(c.loop_coupler(style: s), [(-1, 2.5)], m)
+    check_pins(c.probe_coupler(style: s), [(0, 3)], m)
+    check_pins(c.sliding_probe(style: s), [(-6, -3.5), (6, -3.5), (0, 3.5)], m)
+    // Generators, converters, networks, clippers and modulators
+    for make in [c.signal_generator, c.sine_generator, c.sawtooth_generator, c.pulse_generator, c.variable_sine_generator] do
+        check_pins(make(style: s), [(4, 0)], m)
+    end
+    for make in [c.frequency_converter, c.frequency_multiplier, c.frequency_divider, c.pulse_inverter, c.code_converter, c.clock_code_converter, c.pulse_regenerator] do
+        check_pins(make(style: s), [(-4, 0), (4, 0)], m)
+    end
+    for make in [
+        c.pre_emphasis, c.de_emphasis, c.compressor, c.expander, c.artificial_line,
+        c.distortion_corrector, c.attenuation_equalizer, c.phase_equalizer, c.delay_equalizer,
+        c.amplitude_limiter, c.chopper, c.clipper, c.preset_base_limiter,
+        c.positive_peak_clipper, c.negative_peak_clipper,
+    ] do check_pins(make(style: s), [(-3, 0), (3, 0)], m) end
+    check_pins(c.dsb_modulator(style: s), [(-5, 0), (8, 0)], m)
+    pcm := c.pcm_modulator(style: s)
+    check_pins(pcm, [(-5, 3), (8, 3)], m)
+    near(bounds(pcm.outline ?? path([]))[0], (-4*m, m))
+    near(bounds(pcm.outline ?? path([]))[1], (4*m, 5*m))
+end
+print("IEC Batch 2 checks passed")

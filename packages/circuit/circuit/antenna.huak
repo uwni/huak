@@ -1,0 +1,191 @@
+// Antenna qualifiers (IEC 60617-10 10-03) and general antennas (10-04).
+import geometry.{arc, circle, closed, joined}
+import math.{atan2, sqrt}
+import object.append
+import transform.{compose, rotate, transformed, translate}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "common.huak".{Style, arrow, legend, modulus, symbol, trace}
+import "parts.huak".filter_wave
+
+// S01094 p.892: plane polarization.
+export fn polarization_plane(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    arrow(art, path((-1.5*m, 0pt), (1.5*m, 0pt)), style, length: 0.75*m)
+    return symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01094")
+end
+
+// S01095 p.893: circular polarization.
+export fn polarization_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    arrow(art, path((-1.5*m, 0pt), (1.5*m, 0pt)), style, length: 0.75*m)
+    trace(art, circle((-0.4*m, 0pt), 0.35*m), style)
+    return symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01095")
+end
+
+// S01096 p.894: direction of radiation fixed in azimuth.
+export fn radiation_azimuth(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-1.5*m, 0pt), (1.5*m, 0pt)), style)
+    return symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01096")
+end
+
+// S01097 p.895: direction of radiation variable in azimuth.
+export fn radiation_azimuth_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-1.5*m, 0pt), (1.5*m, 0pt)), style)
+    arrow(art, path((-0.6*m, -m), (0.7*m, 1.3*m)), style, length: 0.75*m)
+    return symbol(at, (3*m, 2.6*m), [], style, content: art, grid_reference: "S01097")
+end
+
+// S01098 p.896: direction of radiation fixed in elevation.
+export fn radiation_elevation(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-m, -m), (m, m)), style)
+    return symbol(at, (2*m, 2*m), [], style, content: art, grid_reference: "S01098")
+end
+
+// S01099 p.897: direction of radiation variable in elevation.
+export fn radiation_elevation_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-m, -m), (m, m)), style)
+    arrow(art, path((0pt, -1.3*m), (0pt, 1.5*m)), style, length: 0.75*m)
+    return symbol(at, (2*m, 3*m), [], style, content: art, grid_reference: "S01099")
+end
+
+// S01100 p.898: direction of radiation fixed in azimuth and elevation.
+export fn radiation_azimuth_elevation(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-1.5*m, -m), (1.5*m, -m)), style)
+    trace(art, path((-1.5*m, -m), (0.5*m, m)), style)
+    return symbol(at, (3*m, 2*m), [], style, content: art, grid_reference: "S01100")
+end
+
+// S01101 p.899: direction finder / radio beacon qualifier.
+export fn direction_finder_mark(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-1.5*m, -0.5*m), (1.5*m, 0.5*m)), style)
+    trace(art, path((-1.5*m, 0.5*m), (1.5*m, -0.5*m)), style)
+    return symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01101")
+end
+
+export fn antenna_mast(art:picture, origin:vec2, style:Style)
+    m := modulus(style)
+    trace(art, path(origin+(0pt, -2*m), origin+(0pt, 2*m)), style)
+    trace(art, path([origin+(-m, 2*m), origin, origin+(m, 2*m)]), style)
+end
+
+// S01102 p.900: antenna, general symbol.
+export fn antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (0pt, 0pt), style)
+    return symbol(at, (2*m, 4*m), [Anchor("A", (0pt, -2*m), port: true)], style, content: art, grid_reference: "S01102")
+end
+
+// S01103 p.901: antenna with circular polarization.
+export fn antenna_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (-1.5*m, 0pt), style)
+    arrow(art, path((0.5*m, m), (3.25*m, m)), style, length: 0.75*m)
+    trace(art, circle((1.4*m, m), 0.35*m), style)
+    return symbol(at, (6.5*m, 4*m), [Anchor("A", (-1.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01103")
+end
+
+// S01104 p.902: antenna with direction of radiation variable in azimuth.
+export fn antenna_azimuth_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (-m, 0pt), style)
+    trace(art, path((-m, -m), (2*m, -m)), style)
+    arrow(art, path((0pt, -2*m), (1.4*m, 0.4*m)), style, length: 0.75*m)
+    return symbol(at, (4*m, 4*m), [Anchor("A", (-m, -2*m), port: true)], style, content: art, grid_reference: "S01104")
+end
+
+// S01105 p.903: directional antenna fixed in azimuth, horizontal polarization.
+export fn antenna_azimuth_horizontal(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (-1.5*m, 0pt), style)
+    trace(art, path((-1.5*m, -m), (1.5*m, -m)), style)
+    arrow(art, path((-0.5*m, m), (2.25*m, m)), style, length: 0.75*m)
+    return symbol(at, (5*m, 4*m), [Anchor("A", (-1.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01105")
+end
+
+// S01106 p.904: antenna with direction of radiation variable in elevation.
+export fn antenna_elevation_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (-0.5*m, 0pt), style)
+    trace(art, path((-0.5*m, -1.5*m), (1.5*m, 0.5*m)), style)
+    arrow(art, path((0.5*m, -1.5*m), (0.5*m, 0.9*m)), style, length: 0.75*m)
+    return symbol(at, (3.5*m, 4*m), [Anchor("A", (-0.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01106")
+end
+
+// S01107 p.905: direction-finding antenna.
+export fn direction_finding_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (0pt, 0pt), style)
+    trace(art, path((-1.5*m, -2*m), (1.5*m, -m)), style)
+    trace(art, path((-1.5*m, -m), (1.5*m, -2*m)), style)
+    return symbol(at, (3*m, 4*m), [Anchor("A", (0pt, -2*m), port: true)], style, content: art, grid_reference: "S01107")
+end
+
+// Directional polar-diagram teardrop lobe (cusp at origin, tangent straight
+// sides meeting a circular nose arc centered at (reach, 0) of radius r).
+fn polar_lobe(reach:length, radius:length) -> path
+    ratio := radius/reach
+    side := sqrt(1-ratio*ratio)
+    a := atan2(ratio, side)
+    tx := reach-radius*ratio
+    ty := radius*side
+    nose := arc((reach, 0pt), radius, -(90deg+a), 180deg+2*a)
+    return closed(joined(path((0pt, 0pt), (tx, -ty)), nose))
+end
+
+// S01108 p.906: directional antenna (vertically polarized, horizontal polar diagram).
+export fn directional_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (-1.5*m, -0.5*m), style)
+    trace(art, path((-1.5*m, -1.5*m), (1.5*m, -1.5*m)), style)
+    trace(art, transformed(polar_lobe(0.95*m, 0.36*m), translate((-0.55*m, -1.5*m))), style)
+    arrow(art, path((0.5*m, 0.6*m), (0.5*m, 2.5*m)), style, length: 0.7*m)
+    legend(art, typ[$H$], (1.6*m, -0.2*m), style, factor: 0.9)
+    return symbol(at, (5*m, 5*m), [Anchor("A", (-1.5*m, -2.5*m), port: true)], style, content: art, grid_reference: "S01108")
+end
+
+// S01109 p.907: radar antenna (azimuth rotation + elevation reciprocation S00098).
+export fn radar_antenna(at:any = grid(0, 0); elevation:text? = none, azimuth:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    mx := -6*m
+    art := picture()
+    lobe := polar_lobe(0.95*m, 0.36*m)
+    antenna_mast(art, (mx, 0pt), style)
+    trace(art, path((mx, -m), (mx+3*m, -m)), style)
+    trace(art, transformed(lobe, translate((mx+0.95*m, -m))), style)
+    trace(art, path((mx, -m), (mx+2.5*m, 1.5*m)), style)
+    trace(art, transformed(lobe, compose(rotate(45deg), translate((mx+0.72*m, -0.28*m)))), style)
+    append(art, filter_wave(1.15*m, 0.34*m, style:), compose(rotate(-45deg), translate((mx+2.15*m, 1.15*m))))
+    legend(art, elevation ?? typ[$(1 thin "s"^(-1) thick 0 degree thin dots thin 57 degree thin dots thin 0 degree)$], (mx+3.4*m, 1.3*m), style, factor: 0.78, align: "left")
+    legend(art, azimuth ?? typ[$4 thin "min"^(-1)$], (mx+3.6*m, -m), style, factor: 0.78, align: "left")
+    return symbol(at, (15*m, 4.5*m), [Anchor("A", (mx, -2*m), port: true)], style, content: art, grid_reference: "S01109")
+end
+
+// S01110 p.908: turnstile antenna (English label; snapshot shows bilingual text).
+export fn turnstile_antenna(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    antenna_mast(art, (-3.5*m, 0pt), style)
+    legend(art, label ?? typ[TURNSTILE], (-1.6*m, 0pt), style, factor: 0.85, align: "left")
+    return symbol(at, (9*m, 4*m), [Anchor("A", (-3.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01110")
+end

@@ -1,0 +1,110 @@
+// Exercise the public wiring contract for all 97 Batch 2 symbols under
+// an arbitrary affine transform, plus schematic-only custom label options.
+import assertions.assert
+import geometry.point_at
+import math.norm
+import transform.{apply, matrix}
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Node, absolute, port, relative}
+import "../circuit.huak" as c
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.001pt, "wire missed terminal")
+end
+
+fn check(device:Node, expected:list)
+    device.name = "part"
+    device.position = absolute((0pt, 0pt))
+    device.transform = matrix(-1, 0.25, 0.5, 2, 4pt, 8pt)
+    pins := {}
+    for a in device.anchors do
+        if a.port then pins[a.name] = a.point end
+    end
+    assert(len(pins) == len(expected))
+    items := [device]
+    for name in expected do
+        p := device.port(name)
+        wire := c.wire(p, relative(p, (30pt, 0pt)))
+        assert(wire.marks == [])
+        items += [wire]
+    end
+    g := ng.geometry(items)
+    for i in 0:len(expected)-1 do
+        curve := g.objects[i+1].curve
+        start := apply(device.transform, pins[expected[i]])
+        near(point_at(curve, 0), start)
+        near(point_at(curve, len(curve)), start+(30pt, 0pt))
+    end
+end
+
+// Qualifying symbols and portless outlines.
+for make in [
+    c.polarization_plane, c.polarization_circular, c.radiation_azimuth, c.radiation_azimuth_variable,
+    c.radiation_elevation, c.radiation_elevation_variable, c.radiation_azimuth_elevation,
+    c.direction_finder_mark, c.waveguide_transition, c.cavity_resonator, c.aperture_coupler,
+] do check(make(), []) end
+
+// Two-terminal A/B devices.
+for make in [
+    c.coaxial_pair, c.coaxial_screened, c.coaxial_connector, c.coaxial_choke, c.ferrite_bead,
+    c.delay_line_coaxial, c.delay_line_coaxial_block, c.delay_line_mercury, c.delay_line_artificial,
+    c.loop_antenna, c.rhombic_antenna, c.ferrite_antenna, c.dipole, c.folded_dipole,
+    c.discontinuity, c.matching_device, c.slide_screw_tuner, c.eh_tuner, c.multi_stub_tuner,
+    c.shunt_discontinuity, c.series_discontinuity, c.capacitive_discontinuity,
+    c.series_resonant_discontinuity, c.parallel_resonant_discontinuity,
+    c.circular_rectangular_transition, c.taper_transition, c.mode_filter,
+    c.coupler, c.e_plane_aperture_coupler, c.artificial_line, c.chopper,
+] do check(make(), ["A", "B"]) end
+
+// Single-port A devices.
+for make in [
+    c.antenna, c.antenna_circular, c.antenna_azimuth_variable, c.antenna_azimuth_horizontal,
+    c.antenna_elevation_variable, c.direction_finding_antenna, c.directional_antenna,
+    c.radar_antenna, c.turnstile_antenna, c.folded_dipole_balun, c.slot_antenna,
+    c.horn_antenna, c.cheese_antenna, c.parabolic_antenna, c.horn_reflector_antenna,
+    c.terminal_discontinuity, c.cavity_coupler, c.loop_coupler, c.probe_coupler,
+] do check(make(), ["A"]) end
+
+// Single-port out generators.
+for make in [
+    c.signal_generator, c.sine_generator, c.sawtooth_generator, c.pulse_generator, c.variable_sine_generator,
+] do check(make(), ["out"]) end
+
+// Directed two-port in/out devices.
+for make in [
+    c.frequency_converter, c.frequency_multiplier, c.frequency_divider, c.pulse_inverter,
+    c.code_converter, c.clock_code_converter, c.pulse_regenerator,
+    c.pre_emphasis, c.de_emphasis, c.compressor, c.expander,
+    c.distortion_corrector, c.attenuation_equalizer, c.phase_equalizer, c.delay_equalizer,
+    c.amplitude_limiter, c.clipper, c.preset_base_limiter,
+    c.positive_peak_clipper, c.negative_peak_clipper, c.dsb_modulator, c.pcm_modulator,
+] do check(make(), ["in", "out"]) end
+
+// Multi-port devices.
+check(c.coaxial_terminals(), ["A", "B", "S"])
+check(c.delay_line_magnetostrictive(), ["P1a", "P1b", "P2a", "P2b", "P3a", "P3b"])
+check(c.delay_line_detached(), ["in1", "in2", "out1a", "out1b", "out2a", "out2b"])
+check(c.delay_line_solid(), ["A1", "A2", "B1", "B2"])
+check(c.delay_line_tapped(), ["in", "out0", "out1"])
+check(c.gas_discharge_filter(), ["A", "B", "ctrl"])
+check(c.waveguide_feed_coupler(), ["A", "B", "C"])
+check(c.junction_aperture_coupler(), ["P1", "P2", "P3"])
+check(c.sliding_probe(), ["A", "B", "P"])
+
+// Optional label/value overrides work under both schematic and iec styles.
+iec := c.Style(standard: "iec")
+check(c.delay_line_detached(first_delay: typ[$10 thin upright(mu)"s"$], second_delay: typ[$20 thin upright(mu)"s"$], style: iec), ["in1", "in2", "out1a", "out1b", "out2a", "out2b"])
+check(c.delay_line_tapped(first_delay: typ[$10 thin upright(mu)"s"$], second_delay: typ[], style: iec), ["in", "out0", "out1"])
+check(c.radar_antenna(elevation: typ[$2 thin "s"^(-1)$], azimuth: typ[$6 thin "min"^(-1)$], style: iec), ["A"])
+check(c.turnstile_antenna(label: typ[X-DIPOLE], style: iec), ["A"])
+check(c.multi_stub_tuner(stubs: 4), ["A", "B"])
+check(c.mode_filter(label: typ[TE#sub[10]], style: iec), ["A", "B"])
+check(c.sine_generator(frequency: typ[$1 thin "kHz"$], style: iec), ["out"])
+check(c.sawtooth_generator(frequency: typ[$1 thin "kHz"$], style: iec), ["out"])
+check(c.frequency_converter(from: typ[$f_a$], to: typ[$f_b$], style: iec), ["in", "out"])
+check(c.frequency_multiplier(from: typ[$f_0$], to: typ[$3 f_0$], style: iec), ["in", "out"])
+check(c.frequency_divider(from: typ[$f_0$], to: typ[$f_0 / 4$], style: iec), ["in", "out"])
+check(c.code_converter(from: typ[$2^4$], to: typ[$2^8$], style: iec), ["in", "out"])
+check(c.clock_code_converter(code: typ[$2^8$], style: iec), ["in", "out"])
+check(c.pcm_modulator(code: typ[$2^8$], style: iec), ["in", "out"])
+print("ports batch 2 checks passed")
