@@ -3,7 +3,7 @@
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("Path.zig");
-const flattening = @import("flatten.zig");
+const flattening = Path.flattening;
 
 pub const Options = struct {
     tolerance: f64 = g.curve_tolerance,
@@ -53,13 +53,15 @@ contours: []Contour,
 /// typesetting, renderer or native geometry library is required.
 pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure {
     if (path.segments.len > options.max_segments *| 2 +| 1) return error.GeometryWorkLimit;
+    var times: std.ArrayList(f64) = .empty;
+    defer times.deinit(allocator);
     var flat = flattening.forMeasure(allocator, path, .{
         .tolerance = options.tolerance,
         .length_tolerance = options.tolerance,
         .parameter_tolerance = options.tolerance,
         .max_segments = options.max_segments,
         .max_depth = options.max_depth,
-    }) catch |err| switch (err) {
+    }, &times) catch |err| switch (err) {
         error.StrokeWorkLimit => return error.GeometryWorkLimit,
         else => return err,
     };
@@ -82,16 +84,16 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
     var length: f64 = 0;
     var previous_time: f64 = 0;
     var active: ?usize = null;
-    for (flat.marks, 0..) |mark, i| switch (flat.path.segments.get(i)) {
+    for (times.items, 0..) |time, i| switch (flat.segments.get(i)) {
         .move => |point| {
-            try contours.append(allocator, .{ .first = edges.items.len, .count = 0, .begin = length, .end = length, .point = point, .time = mark.time });
+            try contours.append(allocator, .{ .first = edges.items.len, .count = 0, .begin = length, .end = length, .point = point, .time = time });
             active = contours.items.len - 1;
             current = point;
             start = point;
-            previous_time = mark.time;
+            previous_time = time;
         },
         .line, .arc, .close => {
-            const segment = flat.path.segments.get(i);
+            const segment = flat.segments.get(i);
             const index = active orelse return error.InvalidPath;
             const from = current orelse return error.InvalidPath;
             const span = Path.Curve.fromSegment(segment, from, start.?);
@@ -100,14 +102,14 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
             const next = length + distance;
             if (!std.math.isFinite(distance) or !std.math.isFinite(next)) return error.NonFinite;
             if (distance > 0 and next == length) return error.PrecisionRange;
-            if (mark.time != previous_time) {
-                try edges.append(allocator, .{ .begin = length, .end = next, .start_time = previous_time, .end_time = mark.time, .from = from, .to = to });
+            if (time != previous_time) {
+                try edges.append(allocator, .{ .begin = length, .end = next, .start_time = previous_time, .end_time = time, .from = from, .to = to });
                 contours.items[index].count += 1;
             }
             length = next;
             contours.items[index].end = length;
             current = to;
-            previous_time = mark.time;
+            previous_time = time;
             if (segment == .close) {
                 active = null;
                 current = null;

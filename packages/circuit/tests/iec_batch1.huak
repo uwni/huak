@@ -2,7 +2,7 @@
 // symbols at three print scales, plus S01781/S01782 amplifier geometry.
 import assertions.assert
 import geometry.point_at
-import math.{abs, norm, sqrt}
+import math.{abs, norm, sqrt, unit}
 import object.bounds
 import "@uwni/nodegraph".Node
 import "../circuit.huak" as c
@@ -48,6 +48,32 @@ fn check_pins(node:Node, pts:list, m:length)
     end
 end
 
+// Each radial lead must terminate at its named port on the ray to its lane.
+fn check_fan(s:c.Style, m:length)
+    offsets := [5, 3, 1, -1, -3, -5]
+    right := []
+    left := []
+    for y in offsets do
+        right += [(3*m, y*m)]
+        left += [(-3, y)]
+    end
+    split := c.optical_splitter(directions: right, style: s)
+    combine := c.optical_combiner(ways: len(offsets), directions: left, style: s)
+    assert(len(split.anchors) == 7 and len(combine.anchors) == 7)
+    for i in 0:len(offsets)-1 do
+        ray := unit((3, offsets[i]))
+        lead:path := (split.content ?? picture()).paths[i+1]
+        pin := split.anchors[i+1]
+        assert(pin.port and pin.name == "out"+str(i))
+        near(point_at(lead, 0), ray*(1.2*m))
+        near(point_at(lead, 1), pin.point)
+        near(pin.point, ray*(2*sqrt(2)*m))
+        other := combine.anchors[i+1]
+        assert(other.port and other.name == "in"+str(i))
+        near(other.point, (-pin.point.x, pin.point.y))
+    end
+end
+
 for factor in [0.5, 1, 3] do
     m := factor*2.5mm
     s := c.Style(standard: "iec", thickness: factor*c.default_thickness, unit_length: factor*c.default_unit_length)
@@ -85,6 +111,7 @@ for factor in [0.5, 1, 3] do
     check_pins(c.optical_receiver(style: s), [(-6, 0), (6, 2), (6, -2)], m)
     check_pins(c.optical_splitter(style: s), [(-2, 0), (2, 2), (2, -2)], m)
     check_pins(c.optical_combiner(style: s), [(2, 0), (-2, 2), (-2, -2)], m)
+    check_fan(s, m)
     check_pins(c.optical_tap(style: s), [(-4, 0), (4, 0), (0, -3)], m)
     check_pins(c.directional_coupler(style: s), [(-4, 0), (4, 0), (0, -3)], m)
     ft := c.fused_tap(style: s)

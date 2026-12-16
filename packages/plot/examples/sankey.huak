@@ -1,0 +1,13 @@
+import "../plot.huak".*
+
+default sankey([
+    Flow("Solar", "Grid", 42),
+    Flow("Wind", "Grid", 28),
+    Flow("Gas", "Grid", 20),
+    Flow("Gas", "Heat", 10),
+    Flow("Grid", "Industry", 38),
+    Flow("Grid", "Transit", 15),
+    Flow("Grid", "Losses", 5),
+    Flow("Grid", "Homes", 32),
+    Flow("Heat", "Homes", 10)
+], width: 340pt, height: 190pt)

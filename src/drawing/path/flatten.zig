@@ -19,87 +19,66 @@ pub const Options = struct {
     max_depth: usize,
 };
 pub const Error = std.mem.Allocator.Error || error{ InvalidTolerance, InvalidPath, NonFinite, StrokeWorkLimit };
-pub const Mark = struct {
-    original: bool = true,
-    incoming: ?g.Point = null,
-    outgoing: ?g.Point = null,
-    /// Drawable-segment parameter in the source path. Moves retain the current
-    /// value; a nonzero closing edge consumes one segment, as Path.curveAt.
-    time: f64 = 0,
-};
-pub const Detailed = struct {
-    path: Path,
-    marks: []const Mark,
-    pub fn deinit(self: *Detailed) void {
-        self.path.allocator.free(self.marks);
-        self.path.deinit();
-        self.* = undefined;
-    }
-};
 
-const Builder = struct {
-    result: Path,
-    options: Options,
-    visits: usize = 0,
-    segments: usize = 0,
-    marks: ?*std.ArrayList(Mark) = null,
-    times: ?*std.ArrayList(f64) = null,
-    time: f64 = 0,
-    fn consumeSegment(self: *Builder) Error!void {
-        self.segments += 1;
-        if (self.segments > self.options.max_segments) return error.StrokeWorkLimit;
-    }
-    fn line(self: *Builder, end: g.Point, mark: Mark) Error!void {
-        try self.consumeSegment();
-        try self.result.lineTo(end);
-        try self.record(mark);
-    }
-    fn record(self: *Builder, mark: Mark) Error!void {
-        if (self.marks) |marks| try marks.append(self.result.allocator, mark);
-        if (self.times) |times| try times.append(self.result.allocator, mark.time);
-    }
-    fn cubic(self: *Builder, curve: g.Cubic, length_budget: f64, depth: usize, last: bool, incoming: g.Point, begin: f64, end: f64) Error!void {
-        self.visits += 1;
-        if (self.visits > self.options.max_segments *| 4) return error.StrokeWorkLimit;
-        if (!curve.isFinite()) return error.NonFinite;
-        const chord = curve.p0.distance(curve.p3);
-        const upper = curve.p0.distance(curve.p1) + curve.p1.distance(curve.p2) + curve.p2.distance(curve.p3);
-        if (!std.math.isFinite(chord) or !std.math.isFinite(upper)) return error.NonFinite;
-        const deviation = @max(try distanceToSegment(curve.p1, curve.p0, curve.p3), try distanceToSegment(curve.p2, curve.p0, curve.p3));
-        const parameter_ok = if (self.options.parameter_tolerance) |limit|
-            @max(curve.p1.distance(curve.p0.lerp(curve.p3, 1.0 / 3.0)), curve.p2.distance(curve.p0.lerp(curve.p3, 2.0 / 3.0))) <= limit
-        else
-            true;
-        if (deviation <= self.options.tolerance and upper - chord <= length_budget and parameter_ok and (!self.options.preserve_travel or chord > 0 or upper == 0)) return self.line(curve.p3, .{ .original = last, .incoming = if (last) incoming else null, .time = end });
-        if (depth >= self.options.max_depth) return error.StrokeWorkLimit;
-        const halves = curve.split(0.5);
-        const middle = begin * 0.5 + end * 0.5;
-        if ((self.marks != null or self.times != null) and (middle <= begin or middle >= end)) return error.StrokeWorkLimit;
-        try self.cubic(halves.left, length_budget * 0.5, depth + 1, false, incoming, begin, middle);
-        try self.cubic(halves.right, length_budget * 0.5, depth + 1, last, incoming, middle, end);
-    }
+const Source = Path.Source;
+fn Flattener(comptime mode: Source.Mode) type {
+    const Interval = mode.Interval();
+    return struct {
+        const Self = @This();
+        output: Source.Builder(mode),
+        options: Options,
+        visits: usize = 0,
+        segments: usize = 0,
 
-    /// In addition to travel, bound the deviation at equal parameters
-    /// by max |p''| / 8 over the span.
-    fn arc(self: *Builder, span: Path.Arc, budget: f64, depth: usize, last: bool, incoming: g.Point, begin: f64, end: f64) Error!void {
-        self.visits += 1;
-        if (self.visits > self.options.max_segments *| 4) return error.StrokeWorkLimit;
-        if (!span.isFinite()) return error.NonFinite;
-        const h = @abs(span.sweep);
-        const chord = span.start.distance(span.end);
-        const upper = span.lengthBounds().upper;
-        const deviation = std.math.hypot(span.u.norm(), span.v.norm()) * (h * h / 8);
-        if (!std.math.isFinite(chord) or !std.math.isFinite(upper) or !std.math.isFinite(deviation)) return error.NonFinite;
-        const limit = @min(self.options.tolerance, self.options.parameter_tolerance orelse self.options.tolerance);
-        if (deviation <= limit and upper - chord <= budget and (!self.options.preserve_travel or chord > 0 or upper == 0))
-            return self.line(span.end, .{ .original = last, .incoming = if (last) incoming else null, .time = end });
-        if (depth >= self.options.max_depth) return error.StrokeWorkLimit;
-        const middle = begin * 0.5 + end * 0.5;
-        if (middle <= begin or middle >= end) return error.StrokeWorkLimit;
-        try self.arc(span.subsegment(0, 0.5), budget * 0.5, depth + 1, false, incoming, begin, middle);
-        try self.arc(span.subsegment(0.5, 1), budget * 0.5, depth + 1, last, incoming, middle, end);
-    }
-};
+        fn consumeSegment(self: *Self) Error!void {
+            self.segments += 1;
+            if (self.segments > self.options.max_segments) return error.StrokeWorkLimit;
+        }
+        fn line(self: *Self, end: g.Point, interval: Interval) Error!void {
+            try self.consumeSegment();
+            try self.output.lineTo(end, interval);
+        }
+        fn cubic(self: *Self, curve: g.Cubic, length_budget: f64, depth: usize, interval: Interval) Error!void {
+            self.visits += 1;
+            if (self.visits > self.options.max_segments *| 4) return error.StrokeWorkLimit;
+            if (!curve.isFinite()) return error.NonFinite;
+            const chord = curve.p0.distance(curve.p3);
+            const upper = curve.p0.distance(curve.p1) + curve.p1.distance(curve.p2) + curve.p2.distance(curve.p3);
+            if (!std.math.isFinite(chord) or !std.math.isFinite(upper)) return error.NonFinite;
+            const deviation = @max(try distanceToSegment(curve.p1, curve.p0, curve.p3), try distanceToSegment(curve.p2, curve.p0, curve.p3));
+            const parameter_ok = if (self.options.parameter_tolerance) |limit|
+                @max(curve.p1.distance(curve.p0.lerp(curve.p3, 1.0 / 3.0)), curve.p2.distance(curve.p0.lerp(curve.p3, 2.0 / 3.0))) <= limit
+            else
+                true;
+            if (deviation <= self.options.tolerance and upper - chord <= length_budget and parameter_ok and (!self.options.preserve_travel or chord > 0 or upper == 0)) return self.line(curve.p3, interval);
+            if (depth >= self.options.max_depth) return error.StrokeWorkLimit;
+            const halves = curve.split(0.5);
+            const parts = mode.split(interval) orelse return error.StrokeWorkLimit;
+            try self.cubic(halves.left, length_budget * 0.5, depth + 1, parts[0]);
+            try self.cubic(halves.right, length_budget * 0.5, depth + 1, parts[1]);
+        }
+
+        /// In addition to travel, bound the deviation at equal parameters
+        /// by max |p''| / 8 over the span.
+        fn arc(self: *Self, span: Path.Arc, budget: f64, depth: usize, interval: Interval) Error!void {
+            self.visits += 1;
+            if (self.visits > self.options.max_segments *| 4) return error.StrokeWorkLimit;
+            if (!span.isFinite()) return error.NonFinite;
+            const h = @abs(span.sweep);
+            const chord = span.start.distance(span.end);
+            const upper = span.lengthBounds().upper;
+            const deviation = std.math.hypot(span.u.norm(), span.v.norm()) * (h * h / 8);
+            if (!std.math.isFinite(chord) or !std.math.isFinite(upper) or !std.math.isFinite(deviation)) return error.NonFinite;
+            const limit = @min(self.options.tolerance, self.options.parameter_tolerance orelse self.options.tolerance);
+            if (deviation <= limit and upper - chord <= budget and (!self.options.preserve_travel or chord > 0 or upper == 0))
+                return self.line(span.end, interval);
+            if (depth >= self.options.max_depth) return error.StrokeWorkLimit;
+            const parts = mode.split(interval) orelse return error.StrokeWorkLimit;
+            try self.arc(span.subsegment(0, 0.5), budget * 0.5, depth + 1, parts[0]);
+            try self.arc(span.subsegment(0.5, 1), budget * 0.5, depth + 1, parts[1]);
+        }
+    };
+}
 
 fn distanceToSegment(point: g.Point, start: g.Point, end: g.Point) Error!f64 {
     const distance = g.distanceToSegment(point, start, end);
@@ -139,90 +118,85 @@ pub fn minimumContourLength(path: Path) !f64 {
 }
 
 pub fn flatten(allocator: std.mem.Allocator, path: Path, options: Options) Error!Path {
-    return flattenImpl(allocator, path, options, null, null, false);
+    return flattenImpl(.none, allocator, path, options, .{});
 }
-pub fn detailed(allocator: std.mem.Allocator, path: Path, options: Options) Error!Detailed {
-    return marked(allocator, path, options, false);
+
+pub fn withSource(allocator: std.mem.Allocator, input: Source, options: Options) Error!Source.Trace {
+    return flattenImpl(.spans, allocator, input.path, options, try input.cursor());
 }
+
 /// Leave constant-speed circular spans intact. Measure stores one exact
 /// distance interval per span and evaluates it analytically on demand.
-pub fn forMeasure(allocator: std.mem.Allocator, path: Path, options: Options) Error!Detailed {
-    return marked(allocator, path, options, true);
+pub fn forMeasure(allocator: std.mem.Allocator, path: Path, options: Options, times: *std.ArrayList(f64)) Error!Path {
+    return flattenImpl(.times, allocator, path, options, .{ .times = times, .keep_circles = true });
 }
-fn marked(allocator: std.mem.Allocator, path: Path, options: Options, measure: bool) Error!Detailed {
-    var marks: std.ArrayList(Mark) = .empty;
-    defer marks.deinit(allocator);
-    var result = try flattenImpl(allocator, path, options, &marks, null, measure);
-    errdefer result.deinit();
-    return .{ .path = result, .marks = try marks.toOwnedSlice(allocator) };
-}
+
 /// Record just the source parameter for each output command.
 pub fn withTimes(allocator: std.mem.Allocator, path: Path, options: Options, times: *std.ArrayList(f64)) Error!Path {
-    const before = times.items.len;
-    errdefer times.items.len = before;
-    return flattenImpl(allocator, path, options, null, times, false);
+    return flattenImpl(.times, allocator, path, options, .{ .times = times });
 }
-fn flattenImpl(allocator: std.mem.Allocator, path: Path, options: Options, marks: ?*std.ArrayList(Mark), times: ?*std.ArrayList(f64), measure: bool) Error!Path {
+
+const Timed = struct {
+    times: *std.ArrayList(f64),
+    keep_circles: bool = false,
+};
+
+fn flattenImpl(
+    comptime mode: Source.Mode,
+    allocator: std.mem.Allocator,
+    path: Path,
+    options: Options,
+    tracking: if (mode == .times) Timed else Source.Cursor(mode),
+) Error!Source.Builder(mode).Result {
     if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0 or !std.math.isFinite(options.length_tolerance) or options.length_tolerance <= 0) return error.InvalidTolerance;
     if (options.max_segments == 0 or options.max_depth > 64) return error.StrokeWorkLimit;
     if (options.parameter_tolerance) |limit| if (!std.math.isFinite(limit) or limit <= 0) return error.InvalidTolerance;
-    var builder: Builder = .{ .result = Path.init(allocator), .options = options, .marks = marks, .times = times };
-    errdefer builder.result.deinit();
+    var cursor: Source.Cursor(mode) = if (mode == .times) .{} else tracking;
+    const times = if (mode == .times) tracking.times else {};
+    var flattener: Flattener(mode) = .{ .output = .init(allocator, times), .options = options };
+    errdefer flattener.output.deinit();
     const budget = options.length_tolerance / @as(f64, @floatFromInt(@max(@as(usize, 1), path.segmentCount())));
     var current: ?g.Point = null;
-    var start: ?g.Point = null;
+    var start: g.Point = .zero;
     var it = path.segments.iterator();
-    while (it.next()) |segment| switch (segment) {
-        .move => |point| {
-            try builder.result.moveTo(point);
-            try builder.record(.{ .time = builder.time });
-            current = point;
-            start = point;
-        },
-        .line => |point| {
-            if (current == null) return error.InvalidPath;
-            const delta = point.sub(current.?);
-            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = delta;
-            builder.time += 1;
-            try builder.line(point, .{ .incoming = delta, .time = builder.time });
-            current = point;
-        },
-        .cubic => |curve| {
-            const previous = current orelse return error.InvalidPath;
-            const cubic = g.Cubic{ .p0 = previous, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
-            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = cubic.startTangent();
-            const incoming = if (marks != null) cubic.endTangent() else g.Point.zero;
-            if (options.straight_as_line and @import("Direction.zig").monotoneLine(cubic)) {
-                try builder.line(cubic.p3, .{ .time = builder.time + 1, .incoming = incoming });
-            } else try builder.cubic(cubic, budget, 0, true, incoming, builder.time, builder.time + 1);
-            builder.time += 1;
-            current = curve.end;
-        },
-        .arc => |span| {
-            try (Path.Curve{ .arc = span }).validate(current orelse return error.InvalidPath);
-            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = span.derivative(0);
-            const incoming = span.derivative(1);
-            if (measure and span.radius() != null) {
-                try builder.consumeSegment();
-                try builder.result.arcTo(span);
-                try builder.record(.{ .time = builder.time + 1, .incoming = incoming });
-            } else try builder.arc(span, budget, 0, true, incoming, builder.time, builder.time + 1);
-            builder.time += 1;
-            current = span.end;
-        },
-        .close => {
-            if (current == null) return error.InvalidPath;
-            try builder.consumeSegment();
-            const delta = start.?.sub(current.?);
-            if (marks) |metadata| metadata.items[metadata.items.len - 1].outgoing = delta;
-            try builder.result.close();
-            if (delta.x != 0 or delta.y != 0) builder.time += 1;
-            try builder.record(.{ .incoming = delta, .time = builder.time });
-            current = null;
-            start = null;
-        },
-    };
-    return builder.result;
+    while (it.next()) |segment| {
+        const interval = if (mode == .none) {} else cursor.next(segment, current, start).interval;
+        switch (segment) {
+            .move => |point| {
+                try flattener.output.moveTo(point, interval);
+                current = point;
+                start = point;
+            },
+            .line => |point| {
+                if (current == null) return error.InvalidPath;
+                try flattener.line(point, interval);
+                current = point;
+            },
+            .cubic => |curve| {
+                const previous = current orelse return error.InvalidPath;
+                const cubic = g.Cubic{ .p0 = previous, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
+                if (options.straight_as_line and @import("Direction.zig").monotoneLine(cubic)) {
+                    try flattener.line(cubic.p3, interval);
+                } else try flattener.cubic(cubic, budget, 0, interval);
+                current = curve.end;
+            },
+            .arc => |span| {
+                try (Path.Curve{ .arc = span }).validate(current orelse return error.InvalidPath);
+                if (mode == .times and tracking.keep_circles and span.radius() != null) {
+                    try flattener.consumeSegment();
+                    try flattener.output.arcTo(span, interval);
+                } else try flattener.arc(span, budget, 0, interval);
+                current = span.end;
+            },
+            .close => {
+                if (current == null) return error.InvalidPath;
+                try flattener.consumeSegment();
+                try flattener.output.close(interval);
+                current = null;
+            },
+        }
+    }
+    return flattener.output.finish();
 }
 
 test "adaptive flatten bounds total cubic arc deficit as well as spatial error" {
@@ -247,7 +221,7 @@ test "adaptive flatten bounds total cubic arc deficit as well as spatial error" 
     try std.testing.expectApproxEqAbs(@as(f64, 200), length, 0.001);
 }
 
-test "time-only marks match detailed subdivision at lifts, cubics and closes" {
+test "time-only marks match source intervals at lifts, cubics and closes" {
     const a = std.testing.allocator;
     var p = Path.init(a);
     defer p.deinit();
@@ -258,15 +232,15 @@ test "time-only marks match detailed subdivision at lifts, cubics and closes" {
     try p.lineTo(.{ .x = 1, .y = 1 });
     try p.close();
     const opts: Options = .{ .tolerance = 0.005, .length_tolerance = 0.005, .max_segments = 8192, .max_depth = 24 };
-    var full = try detailed(a, p, opts);
+    var full = try withSource(a, .{ .path = p }, opts);
     defer full.deinit();
     var times: std.ArrayList(f64) = .empty;
     defer times.deinit(a);
     var thin = try withTimes(a, p, opts, &times);
     defer thin.deinit();
     try std.testing.expect(full.path.segments.eql(thin.segments.view()));
-    try std.testing.expectEqual(full.marks.len, times.items.len);
-    for (full.marks, times.items) |mark, time| try std.testing.expectEqual(mark.time, time);
+    try std.testing.expectEqual(full.spans.len, times.items.len);
+    for (full.spans, times.items) |mark, time| try std.testing.expectEqual(mark.end, time);
 }
 
 test "native arc flattening tracks angular time and total travel" {
@@ -274,21 +248,21 @@ test "native arc flattening tracks angular time and total travel" {
     var circle = try Path.circle(t.allocator, .zero, 100);
     defer circle.deinit();
     const opts = Options{ .tolerance = 0.001, .length_tolerance = 0.0005, .max_depth = 24, .max_segments = 65536 };
-    var flat = try detailed(t.allocator, circle, opts);
+    var flat = try withSource(t.allocator, .{ .path = circle }, opts);
     defer flat.deinit();
     const length = try minimumContourLength(flat.path);
     try t.expectApproxEqAbs(@as(f64, 200 * std.math.pi), length, opts.length_tolerance);
     var previous = flat.path.segments.get(0).move;
     var time: f64 = 0;
-    for (flat.marks[1..], 1..) |mark, i| {
+    for (flat.spans[1..], 1..) |mark, i| {
         const s = flat.path.segments.get(i);
         if (s == .close) continue;
         try t.expect(s == .line);
-        const middle = try circle.pointAt((time + mark.time) / 2);
+        const middle = try circle.pointAt((time + mark.end) / 2);
         try t.expect(middle.distance(previous.lerp(s.line, 0.5)) <= opts.tolerance);
-        try t.expect(g.tolerance.points(s.line, try circle.pointAt(mark.time)));
+        try t.expect(g.tolerance.points(s.line, try circle.pointAt(mark.end)));
         previous = s.line;
-        time = mark.time;
+        time = mark.end;
     }
     try t.expectEqual(@as(f64, 4), time);
     var low = opts;

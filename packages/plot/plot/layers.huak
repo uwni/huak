@@ -10,6 +10,7 @@ import "rulers.huak" as rulers
 import "arrows.huak" as arrows
 import "scales.huak" as scales
 import "markers.huak" as markers
+import "fills.huak".relative_fill
 import "labels.huak" as labels
 import "bar_labels.huak" as bar_labels
 import "heatmap.huak" as heat
@@ -130,7 +131,7 @@ fn parametric_point(p:vec2, context:dict) -> vec2
     return affine_point(panel, q.x, q.y)
 end
 
-export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:length)
+export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:length; full_panel:Panel? = none)
     kind:string := item.kind
     if kind == "lines" then lines(dst, panel, item, ink, width); return end
     if kind == "scatter" then scatter(dst, panel, item, ink); return end
@@ -262,8 +263,9 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         // samples a stretch ends where a and b cross as drawn: on a
         // logarithmic axis that is not where their values interpolate.
         band:Band := item
-        interior:color? := none
-        if band.filled then interior = band.fill ?? ink end
+        if not band.filled then return end
+        frame := full_panel ?? panel
+        interior := band.fill ?? ink
         test := band.where
         lower := []; upper := []
         last := -1
@@ -272,7 +274,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
             if not missing then missing = band.x[i] == none or band.lower[i] == none or band.upper[i] == none end
             if not missing and test != none then missing = test[0][i] == none or test[1][i] == none end
             if missing then
-                shade(dst, lower, upper, interior)
+                shade(dst, lower, upper, interior, frame)
                 lower = []; upper = []; last = -1
             else
                 l := affine_point(panel, band.x[i], band.lower[i])
@@ -287,7 +289,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
                         u0 := affine_point(panel, band.x[last], band.upper[last])
                         lower += [l0+(l-l0)*t]; upper += [u0+(u-u0)*t]
                         if not kept then
-                            shade(dst, lower, upper, interior)
+                            shade(dst, lower, upper, interior, frame)
                             lower = []; upper = []
                         end
                     end
@@ -345,12 +347,12 @@ fn curve_painted(dst:picture, panel:Panel, item:any, ink:color, width:length)
 end
 
 // One stretch of a band: the lower line forward, then the upper line back.
-fn shade(dst:picture, lower:list, upper:list, interior:color?)
-    if len(lower) > 1 and interior != none then
+fn shade(dst:picture, lower:list, upper:list, interior:any, frame:Panel)
+    if len(lower) > 1 then
         outline := []
         outline += lower
         for j in len(upper)-1:-1:0 do outline += [upper[j]] end
-        append(dst, fill(path(outline, true), interior))
+        append(dst, relative_fill(path(outline, true), interior, frame.origin, frame.size))
     end
 end
 
@@ -377,7 +379,7 @@ export fn paint_intervals(dst:picture, fig:Figure, panel:Panel, item:any, xr:rul
             tile := picture()
             clip_picture(tile, rectangle(low, high.x-low.x, high.y-low.y))
             append(dst, tile)
-            paint_layer(tile, view, item, ink, width)
+            paint_layer(tile, view, item, ink, width, full_panel: panel)
         end
     end
 end

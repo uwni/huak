@@ -176,7 +176,7 @@ export struct Band(x:list, lower:list, upper:list)
     label:text? = none
     color:color? = none
     filled:bool = true
-    fill:color? = none
+    fill:any = none  // color or gradient in plot coordinates
     clip:bool = true
     xaxis:string? = none
     yaxis:string? = none
@@ -640,12 +640,13 @@ export fn colored(item:any, c:color) -> any
     return result
 end
 
-export fn filled(item:any, c:color) -> any
+export fn filled(item:any, paint:any) -> any
     kind:string := item.kind
-    assert(kind == "marker" or kind == "scatter" or kind == "bar" or kind == "hist" or kind == "band" or kind == "boxplot", kind + " takes no fill color")
+    assert(kind == "marker" or kind == "scatter" or kind == "bar" or kind == "hist" or kind == "band" or kind == "boxplot", kind + " takes no fill")
+    assert(paint != none, "filled requires a color or gradient")
     result := copy(item)
     result.filled = true
-    result.fill = c
+    result.fill = paint
     return result
 end
 

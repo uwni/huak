@@ -231,7 +231,7 @@ paths. Typst controls the lettering.
 | `optical_fibre`, `multimode_fibre`, `singlemode_fibre`, `graded_index_fibre`, `mode_scrambler`, `cladding_mode_stripper` | `A` left, `B` right |
 | `optical_transmitter`, `coherent_transmitter` | `A`, `K` left; `out` right |
 | `optical_receiver` | `in` left; `A`, `K` right |
-| `optical_splitter(ways: 2)`, `optical_combiner(ways: 2)` | `in`, `out0..out(ways-1)` or `in0..in(ways-1)`, `out` |
+| `optical_splitter`, `optical_combiner` | `in`, `out0..out(ways-1)` or `in0..in(ways-1)`, `out`. Use `ways` for equal angular spacing (default 2), or pass local vectors from the centre to the targets in top-to-bottom order, e.g. `directions: [(3, 5), (3, 1), (3, -2)]`. Vectors point right for splitters and left for combiners. Only their direction affects the leads and ports. If supplied, `ways` must match the list length. |
 | `optical_tap`, `directional_coupler` | `in`, `out`, `tap` |
 | `fused_tap` | `in`, `out0`, `out1` |
 | `star_coupler(inputs: 4, outputs: 4)` | `in0..in(inputs-1)`, `out0..out(outputs-1)` |

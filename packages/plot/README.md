@@ -27,7 +27,7 @@ default render fig
 
 ## 图种与组成
 
-- 折线、散点、哑铃图、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形和热图。
+- 折线、散点、哑铃图、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形、热图和[桑基图](#桑基图)。
 - 线性／对数／分类轴、反向轴、等比例坐标、主次刻度、自定义文字／公式刻度。
 - 规则网格子图、共用坐标轴、图例、色条、参考线和注记。
 - 上下左右独立坐标轴、刻度重映射、轴端及折线箭头，以及带透明缺口的线性和对数断轴。
@@ -59,6 +59,34 @@ default render(fig)
 ```
 
 迁移热图时，将 `colormap("diverging")` 改为 `palette.diverging()`，将 `colormap("sequential")` 改为 `palette.sequential()`。自定义色标中的每个 `[r, g, b]` 改写成 `color.rgb(r, g, b)`。见[热图示例](examples/heatmap.huak)。
+
+## 面积图与区间带的渐变
+
+[分时走势示例](examples/stock.huak)使用模拟价格，先填充价格曲线下方的区域，再叠加折线和收盘标记。把基线设在纵轴下限，颜色就会在图底淡到完全透明。
+
+![模拟分时走势](gallery/stock.svg)
+
+```huak
+import "../plot.huak" as plot
+import "../plot.huak".*
+import colors.alpha
+
+xs := [0, 1, 2, 3, 4]
+ys := [100, 102, 101, 104, 103]
+teal := color.hex("#008769")
+fig := Figure()
+ax := axis(fig)
+plotting ax do
+    ylim [99, 105]
+    +area(xs, ys, baseline: 99) filled plot.linear((0, 0), (0, 1), [teal.alpha(0), teal.alpha(0.45)])
+    +lines x xs y ys colored teal
+end
+default render fig
+```
+
+`plot.linear(start, finish, colors; offsets)` 的坐标以绘图区左下角为 `(0, 0)`，右上角为 `(1, 1)`。上例从下往上变深，同一高度的透明度相同。改用 `(0, 0)` 到 `(1, 0)` 就从左向右渐变。颜色默认均匀分布，三个颜色时可用 `offsets: [0, 0.3, 1]` 将中间色放在全程的 30% 处。
+
+`area` 和 `band` 都接受 `filled wash` 或 `fill: wash`，其中 `wash` 可以是纯色或 `plot.linear(...)` 的结果。例如两条曲线之间可以写 `+band x xs lower lows upper highs filled wash`。缺测、`where` 和断轴切出的各段共用整个绘图区的渐变，图例色块单独显示完整渐变。
 
 ## 哑铃图
 
@@ -140,3 +168,28 @@ zig build bench -Dbench=plot -Doptimize=ReleaseSafe \
 ## 目录
 
 `plot.huak` 为入口；`plot/` 为描述模型、尺度、统计、Marker、文字与渲染模块；`examples/` 为图集；`tests/` 为数值及真实 CLI 验收；`bench/` 为独立基准。根构建中的 `zig build bench -Dbench=plot` 是显式基准目标，普通 Huak 构建不会嵌入本包。
+
+## 桑基图
+
+`sankey` 接受一组有向流，直接返回可组合的 `picture`，无需坐标轴。每条流把两个节点名和一个正数写在一起，适合逐行读取或手写。可用 `color:` 单独指定流带颜色。
+
+```huak
+import "../plot.huak".*
+
+default sankey([
+    Flow("Solar", "Grid", 60),
+    Flow("Wind", "Grid", 40),
+    Flow("Grid", "Homes", 75),
+    Flow("Grid", "Industry", 25)
+], width: 320pt, height: 160pt)
+```
+
+![能源流向](gallery/sankey.svg)
+
+[完整示例](examples/sankey.huak)中，Grid 收到 90 单位，分出的四条流带合计也为 90。所有列共用同一个宽度比例。节点高度取流入与流出总量的较大值，较小的一侧居中排列。相同起终点的多条流分别保留。
+
+- 节点名是非空字符串，也是全图唯一标识。按最长上游路径分列，终点统一靠右。同列从上到下按首次出现排序。流带在节点两侧按另一端的位置排序。可调整输入顺序减少交叉。暂不支持环路和自环。
+- `width: 400pt` 和 `height: 220pt` 指节点与流带的布局区域。节点宽 `node_width: 10pt`，同列间距 `gap: 16pt`。标签计入最终图片边界。长标签或密集节点可增大宽度和间距，或设 `labels: false` 隐藏文字。默认 `font_size: 10pt`。
+- `colors: palette.huak()` 按节点首次出现的顺序循环取色。流带默认沿用来源颜色，`opacity: 0.36` 乘在流带颜色的透明度上。
+
+单独绘制流带时，`ribbon(a, b, thickness)` 返回闭合的 `path`。两点指定上边界的起点和终点，下边界向下平移一个正的厚度。例如 `ribbon((0pt, 30pt), (60pt, 10pt), 6pt)` 生成一条向右下方弯曲的流带，可直接交给 `fill`。

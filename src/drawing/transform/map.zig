@@ -3,6 +3,7 @@
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
+const Source = Path.Source;
 const DisplayList = @import("../DisplayList.zig");
 const outline = @import("../outline.zig");
 
@@ -23,10 +24,21 @@ pub const Options = struct {
 /// `operator.point(Point) !Point` maps ordinary coordinates. The caller owns
 /// its context; the result owns all geometry. No callback is retained.
 pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options) !Path {
+    return build(.none, allocator, source, operator, options, .{});
+}
+
+/// Retain the source interval of each accepted cubic. The operator still
+/// sees only points, and runs exactly as often as for a plain mapping.
+pub fn withSource(allocator: std.mem.Allocator, source: Source, operator: anytype, options: Options) !Source.Trace {
+    return build(.spans, allocator, source.path, operator, options, try source.cursor());
+}
+
+fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options, reader: Source.Cursor(mode)) !Source.Builder(mode).Result {
+    var cursor = reader;
     try options.validate();
     if (source.segments.len > options.max_segments) return error.GeometryWorkLimit;
-    const Builder = struct {
-        result: Path,
+    const Mapper = struct {
+        output: Source.Builder(mode),
         operator: @TypeOf(operator),
         options: Options,
         visits: usize = 0,
@@ -38,7 +50,7 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
             return out;
         }
 
-        fn cubic(self: *@This(), source_curve: anytype, depth: usize) anyerror!void {
+        fn cubic(self: *@This(), source_curve: anytype, depth: usize, interval: mode.Interval()) anyerror!void {
             const is_arc = @TypeOf(source_curve) == Path.Arc;
             self.visits += 1;
             if (self.visits > self.options.max_segments *| 2) return error.GeometryWorkLimit;
@@ -56,48 +68,52 @@ pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, opt
                 if ((try self.point(source_curve.at(t))).distance(curve.at(t)) > self.options.tolerance) accept = false;
             }
             if (accept) {
-                if (self.result.segments.len >= self.options.max_segments) return error.GeometryWorkLimit;
-                try self.result.cubicTo(curve.p1, curve.p2, curve.p3);
+                if (self.output.path.segments.len >= self.options.max_segments) return error.GeometryWorkLimit;
+                try self.output.cubicTo(curve, interval);
             } else {
                 if (depth >= self.options.max_depth) return error.GeometryWorkLimit;
                 const halves = if (is_arc) .{ .left = source_curve.subsegment(0, 0.5), .right = source_curve.subsegment(0.5, 1) } else source_curve.split(0.5);
-                try self.cubic(halves.left, depth + 1);
-                try self.cubic(halves.right, depth + 1);
+                const parts = mode.split(interval) orelse return error.GeometryWorkLimit;
+                try self.cubic(halves.left, depth + 1, parts[0]);
+                try self.cubic(halves.right, depth + 1, parts[1]);
             }
         }
     };
-    var builder = Builder{ .result = Path.init(allocator), .operator = operator, .options = options };
-    errdefer builder.result.deinit();
+    var mapper = Mapper{ .output = .init(allocator, {}), .operator = operator, .options = options };
+    errdefer mapper.output.deinit();
     var current: ?g.Point = null;
-    var start: ?g.Point = null;
+    var start: g.Point = .zero;
     var source_iter = source.segments.iterator();
-    while (source_iter.next()) |segment| switch (segment) {
-        .move => |p| {
-            current = p;
-            start = p;
-            try builder.result.moveTo(try builder.point(p));
-        },
-        .line, .close => {
-            const from = current orelse return error.InvalidPath;
-            const to = if (segment == .line) segment.line else start.?;
-            if (segment == .line or !std.meta.eql(from, to)) try builder.cubic(g.Cubic.line(from, to), 0);
-            current = to;
-            if (segment == .close) {
-                try builder.result.close();
-                current = null;
-            }
-        },
-        .arc => |arc| {
-            try builder.cubic(arc, 0);
-            current = arc.end;
-        },
-        .cubic => |c| {
-            try builder.cubic(g.Cubic{ .p0 = current orelse return error.InvalidPath, .p1 = c.c1, .p2 = c.c2, .p3 = c.end }, 0);
-            current = c.end;
-        },
-    };
-    if (builder.result.segments.len > options.max_segments) return error.GeometryWorkLimit;
-    return builder.result;
+    while (source_iter.next()) |segment| {
+        const step = cursor.next(segment, current, start);
+        switch (segment) {
+            .move => |p| {
+                current = p;
+                start = p;
+                try mapper.output.moveTo(try mapper.point(p), step.interval);
+            },
+            .line, .close => {
+                const from = current orelse return error.InvalidPath;
+                const to = if (segment == .line) segment.line else start;
+                if (step.advances) try mapper.cubic(g.Cubic.line(from, to), 0, step.interval);
+                current = to;
+                if (segment == .close) {
+                    try mapper.output.close(mode.point(step.interval, 1));
+                    current = null;
+                }
+            },
+            .arc => |arc| {
+                try mapper.cubic(arc, 0, step.interval);
+                current = arc.end;
+            },
+            .cubic => |c| {
+                try mapper.cubic(g.Cubic{ .p0 = current orelse return error.InvalidPath, .p1 = c.c1, .p2 = c.c2, .p3 = c.end }, 0, step.interval);
+                current = c.end;
+            },
+        }
+    }
+    if (mapper.output.path.segments.len > options.max_segments) return error.GeometryWorkLimit;
+    return mapper.output.finish();
 }
 
 /// Map path geometry and clips, then draw with the original paints. Existing

@@ -8,6 +8,7 @@ import "rulers.huak" as rulers
 import "arrows.huak" as arrows
 import "scales.huak" as scales
 import "markers.huak" as markers
+import "fills.huak".relative_fill
 import "labels.huak" as labels
 import "heatmap.huak" as heat
 import "panels.huak".{Panel, LegendEntry}
@@ -113,8 +114,14 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
                 if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
                 rulers.segment(strokes, a, b, stroke); rulers.segment(strokes, a-cap, a+cap, stroke); rulers.segment(strokes, b-cap, b+cap, stroke)
             elseif kind == "rectangles" or kind == "band" then
-                shape := rectangle(at+(2pt, -3pt), 20pt, 6pt)
-                if item.filled then append(dst, fill(shape, item.fill ?? ink)) end
+                corner := at+(2pt, -3pt)
+                extent := (20pt, 6pt)
+                shape := rectangle(corner, extent.x, extent.y)
+                if item.filled then
+                    paint := item.fill ?? ink
+                    if kind == "band" then append(dst, relative_fill(shape, paint, corner, extent))
+                    else append(dst, fill(shape, paint)) end
+                end
                 if kind == "rectangles" then
                     outline:pen? := item.pen
                     if outline != none then append(dst, draw(shape, outline)) end

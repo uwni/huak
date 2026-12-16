@@ -100,9 +100,9 @@ export fn connection_bus(at:any = grid(0, 0); count:text? = none, style:Style = 
     return make(at, count:, style:)
 end
 
-fn fan_dispatch(name:string, at:any = grid(0, 0); ways:int = 2, style:Style = Style()) -> Node
+fn fan_dispatch(name:string, at:any = grid(0, 0); ways:int? = none, directions:list? = none, style:Style = Style()) -> Node
     make:function := resolve(name, style)
-    return make(at, ways:, style:)
+    return make(at, ways:, directions:, style:)
 end
 
 export optical_splitter := fan_dispatch.with("optical_splitter")

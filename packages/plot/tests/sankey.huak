@@ -1,0 +1,39 @@
+import "../plot.huak".*
+import "../plot/sankey.huak".layout
+import assertions.assert
+import math.abs
+import colors.blue
+import object.{bounds, fill}
+
+strip := ribbon((0pt, 30pt), (60pt, 10pt), 6pt)
+box := bounds(fill(strip, blue))
+assert(abs(box[0].y-4pt) < 0.001pt and abs(box[1].y-30pt) < 0.001pt)
+assert(abs(box[0].x) < 0.001pt and abs(box[1].x-60pt) < 0.001pt)
+
+// The first edge starts in the middle. The two sides of B have
+// unequal totals and the parallel links must keep their input order.
+flows := [Flow("B", "C", 2), Flow("A", "B", 8), Flow("B", "C", 4, color: blue)]
+nodes := layout(flows, 210pt, 80pt, 10pt, 5pt)
+assert(len(nodes) == 3)
+b := nodes[0]
+assert(b.depth == 1 and abs(b.x-100pt) < 0.001pt and abs(b.height-80pt) < 0.001pt)
+assert(nodes[2].x == 0pt and abs(nodes[1].x-200pt) < 0.001pt)
+assert(abs(b.outgoing[0].thickness-20pt) < 0.001pt)
+assert(abs(b.outgoing[1].thickness-40pt) < 0.001pt)
+assert(abs(b.outgoing[0].start-70pt) < 0.001pt)
+assert(abs(b.outgoing[1].finish-50pt) < 0.001pt)
+assert(b.incoming[0].finish == b.top)
+
+// X appears before Y. Even though A -> Y is listed first, its port
+// must be below A -> X. The busiest column determines the common scale.
+g := layout([Flow("P","X",1), Flow("A","Y",1), Flow("A","X",2)], 110pt, 90pt, 10pt, 10pt)
+a := g[2]
+assert(a.outgoing[0].target.name == "X")
+assert(abs(a.outgoing[1].start-20pt) < 0.001pt)
+assert(abs(g[1].height-60pt) < 0.001pt)
+assert(abs(g[3].top-20pt) < 0.001pt)
+assert(g[0].outgoing[0].finish == g[1].top)
+
+p := sankey(flows, labels: false, colors: [blue], opacity: 0.5)
+assert(len(flows) == 3 and flows[2].color == blue)
+print("plot sankey checks passed")

@@ -4,71 +4,32 @@
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
-const flattening = @import("../path/flatten.zig");
+const flattening = Path.flattening;
 const Measure = @import("../path/Measure.zig");
 const Options = @import("outline.zig").Options;
-const Builder = @import("dash/Builder.zig");
+const placement = @import("dash/placement.zig");
 pub const Error = flattening.Error || error{ InvalidDash, PrecisionRange };
+const Source = Path.Source;
 
-/// One entry per emitted segment, including moves and the closing marker.
-/// Drawable times refer to the original path, never to the dashed result.
-pub const SourceSpan = struct { contour: usize, begin: f64, end: f64 };
-pub const Mapped = struct {
-    path: Path,
-    spans: []SourceSpan,
-
-    pub fn deinit(self: *Mapped) void {
-        self.path.allocator.free(self.spans);
-        self.path.deinit();
-        self.* = undefined;
-    }
-};
-
-fn appendDraw(path: *Path, segment: Path.Segment) Error!void {
-    switch (segment) {
-        .move => |point| try path.moveTo(point),
-        .line => |point| try path.lineTo(point),
-        .cubic => |curve| try path.cubicTo(curve.c1, curve.c2, curve.end),
-        .arc => |arc| try path.arcTo(arc),
-        .close => unreachable,
-    }
-}
-
-const Provenance = struct { output: *std.ArrayList(SourceSpan), input: *std.ArrayList(SourceSpan) };
-
-fn copyDraw(output: *Path, segment: Path.Segment, provenance: ?Provenance, index: usize) Error!void {
-    try appendDraw(output, segment);
-    if (provenance) |mapping| try mapping.output.append(output.allocator, mapping.input.items[index]);
-}
-
-fn appendSubpath(output: *Path, subpath: *Path, closed: bool, origin: g.Point, provenance: ?Provenance) !void {
-    if (subpath.segments.len == 0) return;
-    const segments = subpath.segments.view();
-    var last_begin: usize = 0;
-    for (1..segments.len) |index| if (segments.tag(index) == .move) {
-        last_begin = index;
-    };
-    const leading = segments.get(0).move.eql(origin);
-    const trailing = subpath.current.?.eql(origin);
-    if (closed and leading and trailing) {
-        if (last_begin == 0) {
-            try subpath.close();
-            if (provenance) |mapping| {
-                const last = mapping.input.items[mapping.input.items.len - 1];
-                try mapping.input.append(output.allocator, .{ .contour = last.contour, .begin = last.end, .end = last.end });
-            }
-            try output.append(subpath.*);
-            if (provenance) |mapping| try mapping.output.appendSlice(output.allocator, mapping.input.items);
-        } else {
-            // Join the final on-interval through the close seam to the first
-            // interval. This avoids introducing two artificial end caps.
-            for (last_begin..segments.len) |index| try copyDraw(output, segments.get(index), provenance, index);
-            for (1..last_begin) |index| try copyDraw(output, segments.get(index), provenance, index);
+// The buffered commands and their intervals must undergo the same rotation
+// when two on-intervals meet across the seam of a closed contour.
+fn appendSubpath(comptime mode: Source.Mode, output: *Source.Builder(mode), subpath: *Source.Builder(mode), closed: bool, origin: g.Point) !void {
+    if (subpath.path.segments.len == 0) return;
+    const segments = subpath.path.segments.view();
+    if (closed and segments.get(0).move.eql(origin) and subpath.path.current.?.eql(origin)) {
+        var last_begin: usize = 0;
+        for (1..segments.len) |index| if (segments.tag(index) == .move) {
+            last_begin = index;
+        };
+        if (last_begin != 0) {
+            // Omit the first move to avoid two artificial end caps.
+            try output.appendRange(subpath, last_begin, segments.len);
+            try output.appendRange(subpath, 1, last_begin);
+            return;
         }
-    } else {
-        try output.append(subpath.*);
-        if (provenance) |mapping| try mapping.output.appendSlice(output.allocator, mapping.input.items);
+        try subpath.closeAtEnd();
     }
+    try output.append(subpath);
 }
 
 /// Pattern elements are nonnegative physical lengths with positive total.
@@ -76,16 +37,11 @@ fn appendSubpath(output: *Path, subpath: *Path, closed: bool, origin: g.Point, p
 /// pattern and resets for each moveto, matching native SVG/PDF dash offsets.
 /// Zero on-lengths are retained as move+zero line for round-capped dots.
 pub fn dashed(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: f64, options: Options) Error!Path {
-    return build(allocator, path, pattern, phase, options, null);
+    return build(.none, allocator, path, pattern, phase, options);
 }
 
-/// The same dash traversal, with source time carried alongside its output.
-pub fn mapped(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: f64, options: Options) Error!Mapped {
-    var spans: std.ArrayList(SourceSpan) = .empty;
-    defer spans.deinit(allocator);
-    var result = try build(allocator, path, pattern, phase, options, &spans);
-    errdefer result.deinit();
-    return .{ .path = result, .spans = try spans.toOwnedSlice(allocator) };
+pub fn withSource(allocator: std.mem.Allocator, input: Source, pattern: []const f64, phase: f64, options: Options) Error!Source.Trace {
+    return build(.spans, allocator, input, pattern, phase, options);
 }
 
 test "mapped dashes preserve the shared traversal and original contour times" {
@@ -98,7 +54,7 @@ test "mapped dashes preserve the shared traversal and original contour times" {
     try source.lineTo(.{ .x = 210, .y = 0 });
     var plain = try dashed(t.allocator, source, &.{ 50, 50 }, 0, .{ .tolerance = 1e-4 });
     defer plain.deinit();
-    var traced = try mapped(t.allocator, source, &.{ 50, 50 }, 0, .{ .tolerance = 1e-4 });
+    var traced = try withSource(t.allocator, .{ .path = source }, &.{ 50, 50 }, 0, .{ .tolerance = 1e-4 });
     defer traced.deinit();
     try t.expect(plain.segments.eql(traced.path.segments.view()));
     try t.expectEqual(plain.segments.len, traced.spans.len);
@@ -109,41 +65,13 @@ test "mapped dashes preserve the shared traversal and original contour times" {
     try t.expectEqual(@as(f64, 2), traced.spans[3].end);
 }
 
-fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: f64, options: Options, output_mapping: ?*std.ArrayList(SourceSpan)) Error!Path {
+fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, input: if (mode == .spans) Source else Path, pattern: []const f64, phase: f64, options: Options) Error!Source.Builder(mode).Result {
     if (!std.math.isFinite(phase)) return error.InvalidDash;
     if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0) return error.InvalidTolerance;
     if (options.max_segments == 0 or options.max_vertices < 3 or options.max_depth > 64) return error.StrokeWorkLimit;
-    if (pattern.len == 0) {
-        if (output_mapping) |mapping| {
-            var time: f64 = 0;
-            var contour: usize = 0;
-            var current: ?g.Point = null;
-            var start: ?g.Point = null;
-            for (0..path.segments.len) |index| {
-                const begin = time;
-                switch (path.segments.tag(index)) {
-                    .move => {
-                        if (mapping.items.len != 0) contour += 1;
-                        current = path.segments.endPoint(index).?;
-                        start = current;
-                    },
-                    .line, .cubic, .arc => {
-                        if (current == null) return error.InvalidPath;
-                        current = path.segments.endPoint(index).?;
-                        time += 1;
-                    },
-                    .close => {
-                        if (current == null or start == null) return error.InvalidPath;
-                        if (!current.?.eql(start.?)) time += 1;
-                        current = null;
-                        start = null;
-                    },
-                }
-                try mapping.append(allocator, .{ .contour = contour, .begin = begin, .end = time });
-            }
-        }
-        return path.clone(allocator);
-    }
+    if (pattern.len == 0) return if (mode == .spans) input.cloneTrace(allocator) else input.clone(allocator);
+    const path = if (mode == .spans) input.path else input;
+    var cursor: Source.Cursor(mode) = if (mode == .spans) try input.cursor() else .{};
     if (pattern.len > options.max_segments or pattern.len > std.math.maxInt(usize) / 2) return error.StrokeWorkLimit;
     var period: f64 = 0;
     for (pattern) |length| {
@@ -165,67 +93,56 @@ fn build(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: 
         else => return error.InvalidPath,
     };
     defer measured.deinit();
-    var result = Path.init(allocator);
+    var result = Source.Builder(mode).init(allocator, {});
     errdefer result.deinit();
-    var subpath_mapping: std.ArrayList(SourceSpan) = .empty;
-    defer subpath_mapping.deinit(allocator);
-    const provenance: ?Provenance = if (output_mapping) |mapping| .{ .output = mapping, .input = &subpath_mapping } else null;
-    var builder: Builder = .{ .result = Path.init(allocator), .state = Builder.State.init(pattern, phase, period), .options = options, .mapping = if (output_mapping != null) &subpath_mapping else null };
-    defer builder.result.deinit();
+    var placer: placement.Placer(mode) = .{ .output = .init(allocator, {}), .state = placement.State.init(pattern, phase, period), .options = options };
+    defer placer.output.deinit();
     var current: ?g.Point = null;
-    var start: ?g.Point = null;
-    var edge: usize = 0;
-    var time: f64 = 0;
-    var contour: usize = 0;
-    var distance: f64 = 0;
+    var start: g.Point = .zero;
     var path_iter = path.segments.iterator();
-    while (path_iter.next()) |segment| switch (segment) {
-        .move => |point| {
-            if (current != null) try appendSubpath(&result, &builder.result, false, start.?, provenance);
-            builder.result.segments.clearRetainingCapacity();
-            subpath_mapping.clearRetainingCapacity();
-            builder.result.current = null;
-            builder.result.start = null;
-            builder.result.open = false;
-            builder.state = Builder.State.init(pattern, phase, period);
-            builder.open = false;
-            builder.contour = contour;
-            contour += 1;
-            current = point;
-            start = point;
-        },
-        .line, .cubic, .arc, .close => {
-            const previous = current orelse return error.InvalidPath;
-            const source = Path.Curve.fromSegment(segment, previous, start.?);
-            const point = source.end();
-            const begin = distance;
-            const source_time = time;
-            if (segment != .close or !previous.eql(point)) {
-                time += 1;
-                // Measure's table already maps physical distance to source
-                // segment time. Use its exact segment endpoints to delimit
-                // this curve, without a second arc-length implementation.
-                while (edge < measured.edges.len and measured.edges[edge].end_time <= time) : (edge += 1) distance = measured.edges[edge].end;
-            }
-            if (source == .line)
-                try builder.line(previous, point, source_time, time)
-            else
-                try builder.curve(source, measured, begin, distance, source_time);
-            current = point;
-            if (segment == .close) {
-                try appendSubpath(&result, &builder.result, true, start.?, provenance);
-                builder.result.segments.clearRetainingCapacity();
-                subpath_mapping.clearRetainingCapacity();
-                builder.result.current = null;
-                builder.result.start = null;
-                builder.result.open = false;
-                current = null;
-                start = null;
-            }
-        },
-    };
-    if (current != null) try appendSubpath(&result, &builder.result, false, start.?, provenance);
-    return result;
+    var edge: usize = 0;
+    // Measure always addresses the immediate input, even when the output
+    // intervals are being composed with an earlier operation.
+    var time: f64 = 0;
+    var distance: f64 = 0;
+    while (path_iter.next()) |segment| {
+        const step = cursor.next(segment, current, start);
+        switch (segment) {
+            .move => |point| {
+                if (current != null) try appendSubpath(mode, &result, &placer.output, false, start);
+                placer.reset();
+                placer.state = placement.State.init(pattern, phase, period);
+                current = point;
+                start = point;
+            },
+            .line, .cubic, .arc, .close => {
+                const previous = current orelse return error.InvalidPath;
+                const source = Path.Curve.fromSegment(segment, previous, start);
+                const point = source.end();
+                const begin = distance;
+                const source_time = time;
+                if (step.advances) {
+                    time += 1;
+                    // Measure's table already maps physical distance to source
+                    // segment time. Use its exact segment endpoints to delimit
+                    // this curve, without a second arc-length implementation.
+                    while (edge < measured.edges.len and measured.edges[edge].end_time <= time) : (edge += 1) distance = measured.edges[edge].end;
+                }
+                if (source == .line)
+                    try placer.line(previous, point, step.interval)
+                else
+                    try placer.curve(source, measured, begin, distance, source_time, step.interval);
+                current = point;
+                if (segment == .close) {
+                    try appendSubpath(mode, &result, &placer.output, true, start);
+                    placer.reset();
+                    current = null;
+                }
+            },
+        }
+    }
+    if (current != null) try appendSubpath(mode, &result, &placer.output, false, start);
+    return result.finish();
 }
 
 test "closed all-on dashes retain closure and on intervals join across seam" {

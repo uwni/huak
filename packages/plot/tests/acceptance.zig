@@ -1,6 +1,7 @@
 //! Run from packages/plot: zig run -OReleaseSafe tests/acceptance.zig -- HUAK LIBTYPST
 const std = @import("std");
 const invalid = @import("acceptance/invalid.zig");
+const gradients = @import("acceptance/gradients.zig");
 
 pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
@@ -8,11 +9,11 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 3) return error.ExpectedHuakAndLibrary;
     const check: Check = .{ .a = a, .io = init.io, .binary = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[1], a), .library = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[2], a) };
     try std.Io.Dir.cwd().createDirPath(init.io, "target/acceptance");
-    for ([_][]const u8{ "core", "statistics", "layout", "curves" }) |name| {
+    for ([_][]const u8{ "core", "statistics", "layout", "curves", "sankey" }) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions" };
+    const examples = [_][]const u8{ "basic", "axes", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions", "stock", "sankey" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);
@@ -30,6 +31,11 @@ pub fn main(init: std.process.Init) !void {
         if (text.len < 10) return error.MissingPdfText;
         if (std.mem.eql(u8, name, "four_sides")) {
             for ([_][]const u8{ "Frequency band", "Frequency (Hz)", "Gain (dB)", "Phase (degrees)" }) |label| try contains(text, label);
+        }
+        if (std.mem.eql(u8, name, "sankey")) {
+            for ([_][]const u8{ "Solar", "Wind", "Gas", "Grid", "Heat", "Industry", "Homes", "Transit", "Losses" }) |label| {
+                if (std.mem.count(u8, text, label) != 1) return error.WrongSankeyLabel;
+            }
         }
         if (std.mem.eql(u8, name, "bar_labels")) {
             for ([_][]const u8{ "42", "1.2×", "+14%", "−5%", "58" }) |label| try contains(text, label);
@@ -51,11 +57,25 @@ pub fn main(init: std.process.Init) !void {
     try verifyMarkerGap(try check.read("target/acceptance/marker-gap.ppm"));
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
-    _ = try check.huak(&.{ "run", "tests/render_contracts.huak", "--output=linear=target/acceptance/probe-linear.pdf", "--output=logarithmic=target/acceptance/probe-logarithmic.pdf", "--output=crossing=target/acceptance/probe-crossing.pdf" }, true);
-    for ([_][]const u8{ "linear", "logarithmic", "crossing" }) |name| {
-        _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", try check.fmt("target/acceptance/probe-{s}.pdf", .{name}), try check.fmt("target/acceptance/probe-{s}", .{name}) }, true);
-        const ppm = try check.read(try check.fmt("target/acceptance/probe-{s}.ppm", .{name}));
-        if (std.mem.eql(u8, name, "crossing")) try verifyCrossingBand(ppm) else try verifyPixels(ppm);
+    const Probe = enum { linear, logarithmic, crossing, fade, ramp };
+    const probes = std.enums.values(Probe);
+    var cmd: [2 + probes.len][]const u8 = undefined;
+    cmd[0] = "run";
+    cmd[1] = "tests/render_contracts.huak";
+    inline for (probes, 2..) |probe, i| {
+        cmd[i] = "--output=" ++ @tagName(probe) ++ "=target/acceptance/probe-" ++ @tagName(probe) ++ ".pdf";
+    }
+    _ = try check.huak(&cmd, true);
+    for (probes) |probe| {
+        const base = try check.fmt("target/acceptance/probe-{s}", .{@tagName(probe)});
+        _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", try check.fmt("{s}.pdf", .{base}), base }, true);
+        const ppm = try check.read(try check.fmt("{s}.ppm", .{base}));
+        switch (probe) {
+            .linear, .logarithmic => try verifyPixels(ppm),
+            .crossing => try verifyCrossingBand(ppm),
+            .fade => try gradients.fade(try probePixels(ppm)),
+            .ramp => try gradients.ramp(try probePixels(ppm)),
+        }
     }
     try contains(try check.huak(&.{ "run", "tests/rulers.huak", "--output=target/acceptance/rulers.pdf" }, true), "ruler checks passed");
     _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/rulers.pdf", "target/acceptance/rulers" }, true);
@@ -84,7 +104,7 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 10 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/marker-gap/dumbbell/axis/arrow/break/crossing-band raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: 11 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/marker-gap/dumbbell/axis/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
 }
 
 fn verifyDumbbell(check: Check) !void {

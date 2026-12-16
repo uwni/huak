@@ -14,7 +14,7 @@ const Allocator = std.mem.Allocator;
 /// interval is expressed as two ranges at the contour seam. Nonstationary
 /// contours require begin < end; zero-time contour stamps may use equality.
 pub const Range = struct { contour: usize, begin: f64, end: f64 };
-const Piece = struct { geometry: prep.Piece, source: dash.SourceSpan };
+const Piece = struct { geometry: prep.Piece, source: Path.Source.Span };
 const Pieces = std.MultiArrayList(Piece);
 const Run = struct { first: usize, end: usize, closed: bool };
 
@@ -56,12 +56,12 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
     defer runs.deinit(allocator);
     const nib = pen.nib orelse @import("nib.zig").Nib{ .ellipse = g.Transform.scaling(pen.width, pen.width) };
     const tip = prepared: {
-        var dashed = try dash.mapped(allocator, source, pen.dash, pen.dash_phase, settings);
+        var dashed = try dash.withSource(allocator, .{ .path = source }, pen.dash, pen.dash_phase, settings);
         defer dashed.deinit();
         const prepared_tip = try outline.prepare(allocator, nib, dashed.path, settings);
         errdefer outline.release(allocator, nib, prepared_tip);
         var run_first: usize = 0;
-        var move_span: dash.SourceSpan = undefined;
+        var move_span: Path.Source.Span = undefined;
         var current: ?g.Point = null;
         var start: ?g.Point = null;
         for (0..dashed.path.segments.len, dashed.spans) |index, span| {
@@ -80,7 +80,7 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
                     const n: f64 = @floatFromInt(count);
                     var begin = span.begin;
                     for (0..count) |i| {
-                        const end = if (i + 1 == count) span.end else span.begin + (span.end - span.begin) * (@as(f64, @floatFromInt(i + 1)) / n);
+                        const end = span.at(@as(f64, @floatFromInt(i + 1)) / n);
                         try pieces.append(allocator, .{ .geometry = try prep.Piece.fromArc(allocator, &arcs, arc.piece(i, count)), .source = .{ .contour = span.contour, .begin = begin, .end = end } });
                         begin = end;
                     }
@@ -198,7 +198,7 @@ fn addJoin(allocator: Allocator, body: *Path, tip: envelope.Tip, before: prep.Pi
     body.* = combined;
 }
 
-fn overlaps(source: dash.SourceSpan, range: Range) bool {
+fn overlaps(source: Path.Source.Span, range: Range) bool {
     if (source.contour != range.contour or source.end < range.begin or source.begin > range.end) return false;
     return source.begin == source.end or (source.begin < range.end and source.end > range.begin);
 }
@@ -218,7 +218,7 @@ fn selection(allocator: Allocator, arcs: *prep.Piece.Arcs, piece: Piece, range: 
     return .{ .curve = if (piece.geometry.cubic) try curve.trimmed(a, b) else .{ .p0 = first, .p1 = first, .p2 = last, .p3 = last }, .cubic = piece.geometry.cubic };
 }
 
-fn finishRun(allocator: Allocator, pieces: *Pieces, runs: *std.ArrayList(Run), first: usize, point: g.Point, span: dash.SourceSpan, closed: bool) !void {
+fn finishRun(allocator: Allocator, pieces: *Pieces, runs: *std.ArrayList(Run), first: usize, point: g.Point, span: Path.Source.Span, closed: bool) !void {
     if (first == pieces.len) try pieces.append(allocator, .{ .geometry = .{ .curve = .{ .p0 = point, .p1 = point, .p2 = point, .p3 = point }, .cubic = false }, .source = span });
     try runs.append(allocator, .{ .first = first, .end = pieces.len, .closed = closed });
 }

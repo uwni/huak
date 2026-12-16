@@ -1,0 +1,176 @@
+import assertions.assert
+import math.{min, max}
+import geometry.{rectangle, bezier, closed, joined}
+import object.{append, fill}
+import colors.alpha
+import palette
+import "labels.huak".{literal, place}
+
+export struct Flow(source:string, target:string, value:float)
+    color:color? = none
+end
+
+struct Node(name:string, index:int)
+    incoming:list = []
+    outgoing:list = []
+    received:float = 0
+    sent:float = 0
+    pending:int = 0
+    depth:int = 0
+    x:length = 0pt
+    top:length = 0pt
+    height:length = 0pt
+end
+
+struct Link(flow:Flow, source:Node, target:Node)
+    start:length = 0pt
+    finish:length = 0pt
+    thickness:length = 0pt
+end
+
+fn resolve(nodes:list, lookup:dict, name:string) -> Node
+    assert(name != "", "sankey node names must not be empty")
+    if not dict_contains(lookup, name) then
+        node := Node(name, len(nodes))
+        nodes += [node]
+        lookup[name] = node
+    end
+    return lookup[name]
+end
+
+// Kahn traversal assigns the longest upstream distance, even for an
+// unordered edge list. Only sinks move to the final column.
+fn columns(nodes:list) -> list
+    queue := []
+    for node in nodes do
+        if node.pending == 0 then queue += [node] end
+    end
+    last := 0
+    i := 0
+    while i < len(queue) do
+        source:Node := queue[i]
+        for edge in source.outgoing do
+            target:Node := edge.target
+            target.depth = max(target.depth, source.depth+1)
+            last = max(last, target.depth)
+            target.pending = target.pending-1
+            if target.pending == 0 then queue += [target] end
+        end
+        i = i+1
+    end
+    assert(i == len(nodes), "sankey flows must be acyclic")
+    result := []
+    for j in 0:last do result += [[]] end
+    for node in nodes do
+        if len(node.outgoing) == 0 then node.depth = last end
+        column:list := result[node.depth]
+        column += [node]
+    end
+    return result
+end
+
+// Stack each side independently, in the vertical order of its neighbours.
+fn ports(edges:list, top:length, outgoing:bool)
+    for i in 1:len(edges)-1 do
+        edge:Link := edges[i]
+        j := i
+        while j > 0 do
+            prev:Link := edges[j-1]
+            if outgoing then
+                if prev.target.top >= edge.target.top then break end
+            elseif prev.source.top >= edge.source.top then break end
+            edges[j] = prev
+            j = j-1
+        end
+        edges[j] = edge
+    end
+    cursor := top
+    for edge in edges do
+        if outgoing then edge.start = cursor else edge.finish = cursor end
+        cursor = cursor-edge.thickness
+    end
+end
+
+export fn layout(flows:list, width:length, height:length, node_width:length, gap:length) -> list
+    assert(len(flows) > 0, "sankey needs at least one flow")
+    assert(node_width > 0pt and gap >= 0pt, "invalid sankey node width or gap")
+    nodes := []
+    lookup := {}
+    for item in flows do
+        flow:Flow := item
+        assert(flow.value > 0, "sankey flow values must be positive")
+        a := resolve(nodes, lookup, flow.source)
+        b := resolve(nodes, lookup, flow.target)
+        edge := Link(flow, a, b)
+        a.outgoing += [edge]
+        b.incoming += [edge]
+        a.sent = a.sent + flow.value
+        b.received = b.received + flow.value
+        b.pending = b.pending + 1
+    end
+    groups := columns(nodes)
+    assert(width > len(groups)*node_width, "sankey width too small for nodes")
+    step := (width-node_width)/(len(groups)-1)
+    totals := []
+    unit := 0pt
+    for group in groups do
+        total := 0.0
+        for node in group do total = total + max(node.sent, node.received) end
+        space := height-gap*(len(group)-1)
+        assert(space > 0pt, "sankey height too small for gaps")
+        if unit == 0pt or space/total < unit then unit = space/total end
+        totals += [total]
+    end
+    for i in 0:len(groups)-1 do
+        group:list := groups[i]
+        cursor := (height+totals[i]*unit+gap*(len(group)-1))/2
+        for node in group do
+            node.x = step*i
+            node.top = cursor
+            node.height = unit*max(node.sent, node.received)
+            cursor = cursor-node.height-gap
+            for edge in node.outgoing do edge.thickness = unit*edge.flow.value end
+        end
+    end
+    for node in nodes do
+        ports(node.incoming, node.top-(node.height-unit*node.received)/2, false)
+        ports(node.outgoing, node.top-(node.height-unit*node.sent)/2, true)
+    end
+    return nodes
+end
+
+// The endpoints lie on the upper boundary of the band.
+export fn ribbon(a:vec2, b:vec2, thickness:length) -> path
+    assert(thickness > 0pt, "ribbon thickness must be positive")
+    dx := ((b.x-a.x)/2, 0pt)
+    dy := (0pt, thickness)
+    upper := bezier(a, a+dx, b-dx, b)
+    lower := bezier(b-dy, b-dy-dx, a-dy+dx, a-dy)
+    return closed(joined(joined(upper, path(b, b-dy)), lower))
+end
+
+export fn sankey(flows:list; width:length = 400pt, height:length = 220pt, node_width:length = 10pt, gap:length = 16pt, colors:list = palette.huak(), opacity:float = 0.36, labels:bool = true, font_size:length = 10pt) -> picture
+    assert(opacity >= 0 and opacity <= 1, "sankey opacity must be between zero and one")
+    assert(font_size > 0pt, "sankey font size must be positive")
+    nodes := layout(flows, width, height, node_width, gap)
+    dst := picture()
+    for node in nodes do
+        ink := palette.pick(colors, node.index)
+        for edge in node.outgoing do
+            paint:color := edge.flow.color ?? ink
+            band := ribbon((node.x+node_width, edge.start), (edge.target.x, edge.finish), edge.thickness)
+            append(dst, fill(band, paint.alpha(paint.a*opacity)))
+        end
+    end
+    for node in nodes do
+        shape := rectangle((node.x, node.top-node.height), node_width, node.height)
+        append(dst, fill(shape, palette.pick(colors, node.index)))
+        if labels then
+            y := node.top-node.height/2
+            body := literal(node.name, font_size)
+            if node.depth == 0 then place(dst, body, (node.x-5pt, y), (1, 0.5))
+            else place(dst, body, (node.x+node_width+5pt, y), (0, 0.5)) end
+        end
+    end
+    return dst
+end

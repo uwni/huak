@@ -14,6 +14,8 @@ pub const toCubics = arcs.toCubics;
 pub const KnotTable = @import("KnotTable.zig");
 pub const SegmentFrame = @import("SegmentFrame.zig");
 pub const CurveReader = @import("CurveReader.zig");
+pub const Source = @import("Source.zig");
+pub const flattening = @import("flatten.zig");
 pub const arcs = @import("arcs.zig");
 pub const contours = @import("contours.zig");
 pub const trim = @import("trim.zig");
@@ -215,15 +217,20 @@ pub fn copyView(self: *const Path, a: std.mem.Allocator) !Path {
     errdefer out.deinit();
     try out.segments.reserveFor(a, self.segments.view());
     var it = self.segments.iterator();
-    while (it.next()) |seg| switch (seg) {
-        .move => |p| try out.moveTo(p),
-        .line => |p| try out.lineTo(p),
-        .cubic => |c| try out.cubicTo(c.c1, c.c2, c.end),
-        .arc => |span| try out.arcTo(span),
-        .close => try out.close(),
-    };
+    while (it.next()) |seg| try out.appendSegment(seg);
     try out.copyKnots(self);
     return out;
+}
+
+/// Replay one decoded command, validating it against the open contour.
+pub inline fn appendSegment(self: *Path, segment: Segment) !void {
+    switch (segment) {
+        .move => |p| try self.moveTo(p),
+        .line => |p| try self.lineTo(p),
+        .cubic => |c| try self.cubicTo(c.c1, c.c2, c.end),
+        .arc => |span| try self.arcTo(span),
+        .close => try self.close(),
+    }
 }
 
 pub fn bounds(self: Path) ?g.BBox {
@@ -455,6 +462,7 @@ pub fn pointAt(self: Path, time: f64) PathError!Point {
 
 test {
     _ = @import("segments_test.zig");
+    _ = @import("source_test.zig");
     _ = @import("SegmentFrame.zig");
     _ = @import("arcs.zig");
     _ = @import("arc_test.zig");

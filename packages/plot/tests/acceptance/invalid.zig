@@ -4,6 +4,16 @@
 pub const Case = struct { source: []const u8, expected: []const u8 };
 
 pub const cases = [_]Case{
+    .{ .source = "linear((0,0),(0,0),[color.rgb(0,0,0),color.rgb(0,0,1)])", .expected = "InvalidStyle" },
+    .{ .source = "linear((0,0),(0,1),[color.rgb(0,0,0),color.rgb(0,0,1)],offsets:[0,0.5])", .expected = "InvalidStyle" },
+    .{ .source = "a:=axis(f); plotting a do +area x [0,1] y [0,1] filled 42 end; render(f)", .expected = "expected color | gradient" },
+    .{ .source = "sankey([])", .expected = "needs at least one flow" },
+    .{ .source = "sankey([Flow(\"\",\"B\",2)])", .expected = "node names must not be empty" },
+    .{ .source = "sankey([Flow(\"A\",\"B\",0)])", .expected = "flow values must be positive" },
+    .{ .source = "sankey([Flow(\"A\",\"B\",1),Flow(\"B\",\"A\",2)])", .expected = "must be acyclic" },
+    .{ .source = "sankey([Flow(\"A\",\"A\",1)])", .expected = "must be acyclic" },
+    .{ .source = "sankey([Flow(\"A\",\"B\",1)],width:20pt)", .expected = "width too small" },
+    .{ .source = "sankey([Flow(\"A\",\"B\",1),Flow(\"A\",\"C\",2)],height:16pt)", .expected = "height too small" },
     .{ .source = "insert(axis(f), Dumbbell([1,2],[1],[2,3]))", .expected = "dumbbell data lengths differ" },
     .{ .source = "a:=axis(f); plotting a do +dumbbell categories [1] from [1] to [] end", .expected = "dumbbell data lengths differ" },
     .{ .source = "insert(axis(f), Dumbbell([1],[1],[2],orientation: \"diagonal\")); render(f)", .expected = "unknown orientation" },

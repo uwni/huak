@@ -1,8 +1,7 @@
 // Optical fibres and guided-light components (IEC 60617-10 10-23, 10-24).
-// Under standard: "iec", fixed snapshot port counts are enforced strictly.
 import assertions.assert
 import geometry.{arc, circle, closed, joined, rectangle}
-import math.{cos, max, sin, sqrt}
+import math.{cos, max, sin, sqrt, unit}
 import object.append
 import transform.{compose, rotate, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
@@ -104,8 +103,30 @@ export fn cladding_mode_stripper(at:any = grid(0, 0); style:Style = Style()) -> 
     return symbol(at, (6*m, 4*m), pins, st, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01333")
 end
 
-fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int = 2, style:Style = Style()) -> Node
-    assert(ways >= 2, "optical splitter/combiner needs at least two ways")
+// Local vectors point from the centre toward the branch ports, top to bottom.
+fn fan_rays(dir:int, ways:int?, directions:list?) -> list
+    n := ways ?? 2
+    if directions != none then
+        n = len(directions)
+        assert(ways == none or ways == n, "optical branch directions must match ways")
+    end
+    assert(n >= 2, "optical splitter/combiner needs at least two ways")
+    rays := []
+    for i in 0:n-1 do
+        if directions == none then
+            a := 45deg-90deg*i/(n-1)
+            rays += [(dir*cos(a), sin(a))]
+        else
+            ray := unit(directions[i])
+            assert(dir*ray.x > 0, "optical branches must point toward the curved side")
+            assert(i == 0 or ray.y < rays[i-1].y, "optical branches must run from top to bottom")
+            rays += [ray]
+        end
+    end
+    return rays
+end
+
+fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int? = none, directions:list? = none, style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
     r := 1.2*m
@@ -124,22 +145,23 @@ fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int = 
     trace(art, path((-dir*2*m, 0pt), (0pt, 0pt)), s)
     pins := [Anchor(single_name, (-dir*2*m, 0pt), port: true)]
     reach := 2*sqrt(2)*m
-    span := 90deg
-    names := numbered(branch_prefix, ways)
-    for i in 0:ways-1 do
-        a := span/2-span*i/(ways-1)
-        p0 := (dir*r*cos(a), r*sin(a))
-        p1 := (dir*2*m, 2*m*(1-2*i/(ways-1)))
-        if ways != 2 then p1 = (dir*reach*cos(a), reach*sin(a)) end
+    rays := fan_rays(dir, ways, directions)
+    n := len(rays)
+    names := numbered(branch_prefix, n)
+    for i in 0:n-1 do
+        p0 := rays[i]*r
+        p1 := rays[i]*reach
+        // Preserve the exact grid coordinates of the two-way reference.
+        if directions == none and n == 2 then p1 = (dir*2*m, (1-2*i)*2*m) end
         trace(art, path(p0, p1), s)
         pins += [Anchor(names[i], p1, port: true)]
     end
     return symbol(at, (4*m, 4*m), pins, s, outline:, content: art, grid_reference: reference)
 end
 
-// S01334 p.1097: optical splitter (two-way locked under standard: "iec").
+// S01334 p.1097: optical splitter.
 export optical_splitter := fan_coupler.with(false, "S01334")
-// S01335 p.1098: optical combiner (two-way locked under standard: "iec").
+// S01335 p.1098: optical combiner.
 export optical_combiner := fan_coupler.with(true, "S01335")
 
 // S01336 p.1099: optical tap-off, general symbol.

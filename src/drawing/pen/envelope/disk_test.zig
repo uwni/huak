@@ -170,7 +170,7 @@ test "disk sweep retains native open arcs, semicircular caps and exact dash para
         try t.expect(segment == .arc);
         try t.expectEqual(r, segment.arc.radius().?);
     }
-    var dashes = try @import("../dash.zig").mapped(t.allocator, source, &.{ 5, 20 }, 0, .{});
+    var dashes = try @import("../dash.zig").withSource(t.allocator, .{ .path = source }, &.{ 5, 20 }, 0, .{});
     defer dashes.deinit();
     const piece = dashes.path.segments.get(1).arc;
     try t.expectApproxEqAbs(@as(f64, 0.5), piece.sweep, 1e-12);

@@ -1,0 +1,42 @@
+import "../plot.huak" as plot
+import "../plot.huak".*
+import colors.{alpha, white}
+
+// Simulated prices at five-minute intervals from 09:30 to 16:00.
+prices := [
+    100, 100.36, 100.18, 100.84, 100.71, 101.15, 100.92, 101.38, 101.47, 101.14,
+    101.36, 100.96, 100.82, 100.92, 100.68, 100.17, 100.41, 99.82, 99.68, 99.95,
+    99.83, 100.33, 100.44, 101.31, 101.12, 101.54, 101.45, 101.84, 102.09, 101.95,
+    102.57, 102.44, 102.89, 102.71, 102.32, 102.59, 102.52, 102.68, 102.26, 102.37,
+    102.15, 102.28, 101.87, 101.73, 101.98, 102.34, 102.08, 102.51, 102.75, 103.39,
+    103.12, 103.33, 103.97, 104.24, 104.08, 104.38, 104.06, 103.83, 103.95, 103.66,
+    103.82, 103.56, 103.18, 103.44, 102.96, 103.14, 103.67, 103.52, 103.93, 104.14,
+    103.86, 104.33, 104.59, 104.32, 104.87, 104.78, 104.38, 104.55, 104.68,
+]
+minutes := []
+for i in 0:len(prices)-1 do minutes += [5*i] end
+last := prices[len(prices)-1]
+gain := 100*(last/prices[0]-1)
+teal := color.hex("#008769")
+muted := color.hex("#627482")
+wash := plot.linear((0, 0), (0, 1), [teal.alpha(0), teal.alpha(0.44)])
+
+fig := Figure(480pt, 240pt, margin: 16pt, background: white, grid_color: color.hex("#dce6e9"))
+ax := add_axis(fig, Axis(spines: [], ticks_visible: false, title_align: "left"))
+plotting ax do
+    title typ[
+        #text(size: 15pt, weight: "bold")[HUAK   #huak.last]
+        #h(5pt) #text(fill: huak.teal, weight: "bold")[+#calc.round(huak.gain, digits: 2)%]
+        #h(8pt) #text(size: 9pt, fill: huak.muted)[Intraday · USD · Simulated]
+    ]
+    xlim [0, 390]
+    ylim [99, 105]
+    +Side("bottom", grid: false, ticks: [0, 90, 180, 270, 390],
+        labels: [typ[09:30], typ[11:00], typ[12:30], typ[14:00], typ[16:00]])
+    +Side("left", step: 1)
+    +area(minutes, prices, baseline: 99) filled wash
+    +HLine(prices[0], color: muted, width: 0.7pt, dash: [3pt, 3pt])
+    +Lines(minutes, prices, color: teal, width: 1.6pt)
+    +Scatter([390], [last], color: teal, marker: marker(size: 7pt, pen: pen(white, 1.4pt)), clip: false)
+end
+default render fig

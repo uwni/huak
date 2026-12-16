@@ -94,7 +94,7 @@ export fn histogram(values:list; bins:int = 10, normalization:string = "count", 
     return {"edges": boundaries, "values": counts, "included": included}
 end
 
-export fn area(x:list, y:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:color? = none, clip:bool = true, xaxis:string? = none, yaxis:string? = none, legend_line:bool = true) -> Band
+export fn area(x:list, y:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:any = none, clip:bool = true, xaxis:string? = none, yaxis:string? = none, legend_line:bool = true) -> Band
     lower := []
     for value in y do lower += [baseline] end
     return Band(x, lower, y, label:, color:, filled:, fill:, clip:, xaxis:, yaxis:, legend_line:)

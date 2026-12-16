@@ -1,0 +1,15 @@
+// Band fills use the same unit square for every run, even across axis breaks.
+// Huak gradients live in a path's local coordinates, in lengths.
+import transform.{matrix, inverse, transformed}
+import object.fill
+
+export fn linear(start:vec2, finish:vec2, colors:list; offsets:list? = none) -> gradient
+    if offsets != none then return gradient.linear(start*1pt, finish*1pt, colors, offsets: offsets) end
+    return gradient.linear(start*1pt, finish*1pt, colors)
+end
+
+// Express the outline in the paint's frame, then place both together.
+export fn relative_fill(outline:path, paint:any, origin:vec2, size:vec2) -> object
+    frame := matrix(size.x/1pt, 0, 0, size.y/1pt, origin.x, origin.y)
+    return fill(transformed(outline, inverse(frame)), paint, frame)
+end
