@@ -275,6 +275,9 @@ pub const Cubic = struct {
     }
     pub fn bounds(self: Cubic) BBox {
         var result = BBox.fromPoints(self.p0, self.p3);
+        // The convex hull lies inside the endpoint box if both internal
+        // controls do. The endpoints already attain all four bounds.
+        if (result.contains(self.p1) and result.contains(self.p2)) return result;
         inline for (.{ "x", "y" }) |field| {
             const a = @field(self.p0, field);
             const b = @field(self.p1, field);
@@ -396,4 +399,20 @@ test "finite extreme-scale Bezier bounds contain their actual extrema" {
         try std.testing.expectApproxEqRel(@as(f64, 0.75), box.max.y / scale, 1e-14);
         for (0..101) |i| try std.testing.expect(box.contains(curve.at(@as(f64, @floatFromInt(i)) / 100)));
     }
+}
+
+test "endpoint box is tight even when the internal controls are out of order" {
+    const curve: Cubic = .{
+        .p0 = .{ .x = 4, .y = -3 },
+        .p1 = .{ .x = -1, .y = 6 },
+        .p2 = .{ .x = 4, .y = -3 },
+        .p3 = .{ .x = -1, .y = 6 },
+    };
+    const expected = BBox.fromPoints(curve.p0, curve.p3);
+    try std.testing.expectEqual(expected, curve.bounds());
+    try std.testing.expectEqual(expected, curve.reversed().bounds());
+    // A single outside control must still trigger the extrema calculation.
+    var outside = curve;
+    outside.p1.x = 5;
+    try std.testing.expect(outside.bounds().max.x > expected.max.x);
 }
