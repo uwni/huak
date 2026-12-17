@@ -13,6 +13,12 @@ test "watch rebuilds actual modules fonts and missing files without restarting" 
     try @import("cli/watch.zig").run(&context);
 }
 
+test "watch stroke edits match independent runs and recover from invalid geometry" {
+    var context = try Harness.init();
+    defer context.deinit();
+    try @import("cli/watch.zig").strokes(&context);
+}
+
 test "CLI package commands add, fetch, hash, cache and global manifest" {
     var context = try Harness.init();
     defer context.deinit();
