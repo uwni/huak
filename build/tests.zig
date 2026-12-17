@@ -118,6 +118,8 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         hygiene.addAnonymousImport("libtypst_readme", .{ .root_source_file = b.path("libtypst/README.md") });
         hygiene.addAnonymousImport("pre_commit_hook", .{ .root_source_file = b.path(".githooks/pre-commit") });
         hygiene.addAnonymousImport("vscode_package_json", .{ .root_source_file = b.path("editors/vscode/package.json") });
+        hygiene.addAnonymousImport("vscode_package_lock", .{ .root_source_file = b.path("editors/vscode/package-lock.json") });
+        hygiene.addAnonymousImport("vscode_build_zon", .{ .root_source_file = b.path("editors/vscode/build.zig.zon") });
         hygiene.addAnonymousImport("vscode_readme", .{ .root_source_file = b.path("editors/vscode/README.md") });
         const hygiene_tests = b.addRunArtifact(b.addTest(.{ .name = "hygiene", .use_llvm = config.use_llvm, .filters = filters, .root_module = hygiene }));
         hygiene_tests.has_side_effects = true;
