@@ -142,31 +142,31 @@ test "JSON and CSV data imports decode into immutable homogeneous template colum
     const memory = arena.allocator();
     var offset: usize = 0;
 
-    const floats = try Format.json.decode(memory, "[1.5, 2.5, 3.5]", &offset);
+    const floats = (try Format.json.decode(memory, "[1.5, 2.5, 3.5]", &offset)).constant;
     try std.testing.expect(floats == .list and floats.list == .template);
     try std.testing.expect(floats.list.template.column == .number);
     try std.testing.expectEqualSlices(f64, &.{ 1.5, 2.5, 3.5 }, floats.list.template.column.number.items);
 
-    const ints = try Format.json.decode(memory, "[1, 2, 3]", &offset);
+    const ints = (try Format.json.decode(memory, "[1, 2, 3]", &offset)).constant;
     try std.testing.expect(ints.list == .template and ints.list.template.column == .int);
 
-    const bools = try Format.json.decode(memory, "[true, false, true]", &offset);
+    const bools = (try Format.json.decode(memory, "[true, false, true]", &offset)).constant;
     try std.testing.expect(bools.list == .template and bools.list.template.column == .boolean);
 
-    const nulls = try Format.json.decode(memory, "[null, null]", &offset);
+    const nulls = (try Format.json.decode(memory, "[null, null]", &offset)).constant;
     try std.testing.expect(nulls.list == .template and nulls.list.template.column == .unit and nulls.list.len() == 2);
 
-    const mixed = try Format.json.decode(memory, "[1, 2.5, \"x\"]", &offset);
+    const mixed = (try Format.json.decode(memory, "[1, 2.5, \"x\"]", &offset)).constant;
     try std.testing.expect(mixed.list == .template and mixed.list.template.column == .mixed and mixed.list.len() == 3);
 
-    const empty = try Format.json.decode(memory, "[]", &offset);
+    const empty = (try Format.json.decode(memory, "[]", &offset)).constant;
     try std.testing.expectEqual(@as(usize, 0), empty.list.len());
 
-    const nested = try Format.json.decode(memory, "[[1, 2], [3, 4]]", &offset);
+    const nested = (try Format.json.decode(memory, "[[1, 2], [3, 4]]", &offset)).constant;
     try std.testing.expect(nested.list == .template and nested.list.template.column == .list);
     try std.testing.expect(nested.list.get(0).list == .template and nested.list.get(0).list.template.column == .int);
 
-    const csv = try Format.csv.decode(memory, "\xef\xbb\xbfa,b\r\n1,\"two,\"\"2\"\"\"\r\n3,", &offset);
+    const csv = (try Format.csv.decode(memory, "\xef\xbb\xbfa,b\r\n1,\"two,\"\"2\"\"\"\r\n3,", &offset)).constant;
     try std.testing.expect(csv.list == .template and csv.list.template.column == .list and csv.list.len() == 3);
     for (0..3) |r| {
         const row = csv.list.get(r).list;
