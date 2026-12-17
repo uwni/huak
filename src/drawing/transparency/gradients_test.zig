@@ -37,7 +37,7 @@ test "a gradient under a translucent fill keeps its geometry and gets new stops"
     try expectSameColors(&source, &result, .{ .r = 1, .g = 1, .b = 1 }, .{ .min = .{ .x = -1, .y = -2 }, .max = .{ .x = 31, .y = 12 } }, 31);
 }
 
-test "ramps on one line composite into one ramp, and on different lines are refused" {
+test "parallel ramps composite into one ramp, and crossing directions are refused" {
     const a = testing.allocator;
     var band = try rectangle(a, 0, 0, 30, 10);
     defer band.deinit();
@@ -158,4 +158,67 @@ test "color scale composites implicit radial stops without changing their locati
         return;
     }
     return error.MissingGradient;
+}
+
+test "flattening collinear ramps preserves extension, direction, hard stops and affine colors" {
+    const a = testing.allocator;
+    var band = try rectangle(a, -2, 0, 20, 8);
+    defer band.deinit();
+    const lower: Gradient = .{ .linear = .{
+        .start = .{ .x = 4, .y = 0 },
+        .end = .{ .x = 12, .y = 0 },
+        .colors = &.{ .black, .white, .black, .white },
+        .offsets = &.{ 0, 0.5, 0.5, 1 },
+    } };
+    const upper: Gradient = .{ .linear = .{
+        .start = .{ .x = 16, .y = 0 },
+        .end = .zero,
+        .colors = &.{ .{ .r = 1, .a = 0.5 }, .{ .g = 1, .a = 0.5 } },
+        .offsets = &.{ 0, 1 },
+    } };
+    var source = DisplayList.init(a);
+    defer source.deinit();
+    try source.addPath(band, .{ .fill = .{ .gradient = &lower } }, .{});
+    try source.addPath(band, .{ .fill = .{ .gradient = &upper } }, .{});
+    var notes: transparency.Approximations = .{};
+    var output = try flatten(a, &source, .{ .approximations = &notes }, null);
+    defer output.deinit();
+    try expectOpaque(&output);
+    try testing.expect(!notes.gradient and !notes.mesh);
+    try expectSameColors(&source, &output, .white, .{ .min = .{ .x = -2, .y = 0 }, .max = .{ .x = 18, .y = 8 } }, 13);
+    var matched = false;
+    for (output.commands.items) |cmd| {
+        if (cmd != .path) continue;
+        const grad = cmd.path.style.gradientFor(.fill) orelse continue;
+        const r = grad.linear;
+        if (r.colors.len != 6) continue;
+        try testing.expectEqualSlices(f64, &.{ 0, 0.25, 0.5, 0.5, 0.75, 1 }, r.offsets);
+        try testing.expectEqualDeep(style.Color{ .r = 0.75, .g = 0.75, .b = 0.5 }, r.colors[2]);
+        try testing.expectEqualDeep(style.Color{ .r = 0.25, .g = 0.25 }, r.colors[3]);
+        matched = true;
+    }
+    try testing.expect(matched);
+}
+
+test "flattening warns for sub-tolerance curvature but not constant ink with a varying opacity" {
+    const a = testing.allocator;
+    var band = try rectangle(a, 0, 0, 16, 8);
+    defer band.deinit();
+    for ([_]f64{ 0, 0.0001, 1 }) |delta| {
+        var source = DisplayList.init(a);
+        defer source.deinit();
+        const colors = [_]style.Color{ .{ .a = 0 }, .{ .r = delta, .a = 0.5 } };
+        const ink: Gradient = .{ .linear = .{ .start = .zero, .end = .{ .x = 16, .y = 0 }, .colors = &colors } };
+        try source.addPath(band, .{ .fill = .{ .gradient = &ink } }, .{});
+        var notes: transparency.Approximations = .{};
+        var output = try flatten(a, &source, .{ .approximations = &notes }, null);
+        defer output.deinit();
+        try expectOpaque(&output);
+        try testing.expectEqual(delta != 0, notes.gradient);
+        for (output.commands.items) |cmd| {
+            if (cmd != .path) continue;
+            const grad = cmd.path.style.gradientFor(.fill) orelse continue;
+            try testing.expectEqual(delta == 1, grad.linear.colors.len > 2);
+        }
+    }
 }

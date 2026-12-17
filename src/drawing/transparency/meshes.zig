@@ -15,12 +15,10 @@ const Gradient = style.Gradient;
 const Real = enclosure.Real;
 const Rgba = enclosure.Rgba;
 const Expr = transparency.Expr;
-const max_varying = transparency.max_varying;
 const opaqueColor = transparency.opaqueColor;
 const netsOf = transparency.netsOf;
 const Where = visibility.Where;
 const paintOf = paints.paintOf;
-const isOpaque = paints.isOpaque;
 const composedInto = paints.composedInto;
 
 /// Of patches `nets` with `colorings`, which are narrowed to match,
@@ -32,16 +30,35 @@ const composedInto = paints.composedInto;
 /// out: pieces on a paint's own patches do, but conic paints are
 /// lowered to different patches for different pieces.
 pub fn showingPatches(self: anytype, nets: []const [16]g.Point, colorings: []color_patches.Coloring, where: Where, painting: bool) !?[]const [16]g.Point {
+    // Fully visible inputs need no index list. Materialize the prefix
+    // only when a visible patch follows a hole.
+    var prefix: usize = 0;
     var kept: std.ArrayList(usize) = .empty;
+    defer kept.deinit(self.gpa);
     for (nets, 0..) |*net, k| {
         if (!where.meets(net, self.options.tolerance)) continue;
         const shows = !painting or for (colorings) |coloring| {
             if (coloring == .field and !coloring.field.stops.paints(&coloring.field.values[k])) break false;
         } else true;
-        if (shows) try kept.append(self.arena, k);
+        if (!shows) continue;
+        if (prefix == k) {
+            prefix += 1;
+            continue;
+        }
+        if (kept.items.len == 0) {
+            const indices = try kept.addManyAsSlice(self.gpa, prefix);
+            for (indices, 0..) |*p, i| p.* = i;
+        }
+        try kept.append(self.gpa, k);
     }
-    if (kept.items.len == 0) return null;
-    if (kept.items.len == nets.len) return nets;
+    if (kept.items.len == 0) {
+        if (prefix == 0) return null;
+        for (colorings) |*coloring| switch (coloring.*) {
+            .field => |*field| field.values = field.values[0..prefix],
+            .corners => |*corners| corners.* = corners.*[0..prefix],
+        };
+        return nets[0..prefix];
+    }
     for (colorings) |*coloring| switch (coloring.*) {
         .field => |*field| field.values = try select(self, [16]f64, field.values, kept.items),
         .corners => |*corners| corners.* = try select(self, [4]Color, corners.*, kept.items),
@@ -55,59 +72,91 @@ fn select(self: anytype, comptime T: type, items: []const T, kept: []const usize
     return result;
 }
 
-/// Colors at patch corners for a composite of paints on the same
-/// patches, or of conic paints on the same rays, lowered to the
-/// same patches; null where none of them can show `where`.
+const Mapping = @import("axis.zig").Mapping;
+
+const Scalar = struct { stops: Gradient.Stops, tolerance: f64 };
+
+/// Compare visible coefficients, not just geometry. Retain one field
+/// and merge stop tables in its units, before lowering to corner colors.
+fn scalar(self: anytype, value: *const Expr, ids: []const u32, colors: []const color_patches.Coloring, comptime tag: std.meta.Tag(Gradient)) !?Scalar {
+    var local: [4]Mapping = undefined;
+    const maps = if (ids.len <= local.len) local[0..ids.len] else try self.arena.alloc(Mapping, ids.len);
+    const first = @field(paintOf(self, ids[0]).gradient.*, @tagName(tag));
+    var tolerance = first.tolerance;
+    for (ids, maps, 0..) |id, *map, k| {
+        const grad = paintOf(self, id).gradient;
+        if (grad.* != tag) return null;
+        const field = @field(grad.*, @tagName(tag));
+        const ref = if (tag == .fan) first.values else colors[0].field.values;
+        const vals = if (tag == .fan) field.values else colors[k].field.values;
+        if (!transparency.sameBits(ref, vals)) return null;
+        tolerance = @min(tolerance, field.tolerance);
+        map.* = .{ .scale = field.stops.scale() };
+    }
+    // If a product is nonlinear in the field, the patch polynomial
+    // may still be bilinear on its actual range. Try it before warning.
+    const scale = (try paints.compositeScale(self, value, ids, maps, if (ids.len == 1) .interpolate else .exact)) orelse return null;
+    return .{ .stops = .{ .levels = scale.positions, .colors = scale.colors }, .tolerance = tolerance };
+}
+
 pub fn compositeMesh(self: anytype, value: *const Expr, ids: []const u32, where: Where) !?Gradient {
-    var colorings: [max_varying]color_patches.Coloring = undefined;
+    const first = paintOf(self, ids[0]).gradient;
+    const lowered = first.* == .fan;
+    if (lowered) if (try scalar(self, value, ids, &.{}, .fan)) |s| {
+        var fan = first.fan;
+        fan.stops = s.stops;
+        fan.tolerance = s.tolerance;
+        return .{ .fan = fan };
+    };
+    const colorings = try self.arena.alloc(color_patches.Coloring, ids.len);
     var nets: []const [16]g.Point = undefined;
-    const lowered = paintOf(self, ids[0]).gradient.* == .fan;
+    var margin: f64 = 0;
+    var has_opaque = false;
     if (lowered) {
-        var conics: [max_varying]Gradient.Conic = undefined;
-        for (ids, conics[0..ids.len]) |id, *conic| conic.* = paintOf(self, id).gradient.fan;
-        const shared = try conic_mesh.sharedPatches(self.arena, conics[0..ids.len], where.cover, outline.max_items);
+        const conics = try self.arena.alloc(Gradient.Conic, ids.len);
+        for (ids, conics) |id, *conic| conic.* = paintOf(self, id).gradient.fan;
+        const shared = try conic_mesh.sharedPatches(self.arena, conics, where.cover, outline.max_items);
         nets = shared.points;
-        for (conics[0..ids.len], colorings[0..ids.len], 0..) |conic, *coloring, index| {
+        for (conics, colorings, 0..) |conic, *coloring, index| {
             coloring.* = .{ .field = .{ .values = shared.field(index), .stops = conic.stops } };
         }
     } else {
-        nets = netsOf(paintOf(self, ids[0]).gradient).?;
-        for (ids, colorings[0..ids.len]) |id, *coloring| coloring.* = switch (paintOf(self, id).gradient.*) {
-            .patches => |patches| .{ .field = .{ .values = patches.values, .stops = patches.stops } },
-            .color_patches => |patches| .{ .corners = patches.colors },
-            else => unreachable,
-        };
-    }
-    var has_opaque = false;
-    var margin: f64 = 0;
-    for (ids) |id| {
-        if (isOpaque(self, id)) has_opaque = true;
-        switch (paintOf(self, id).gradient.*) {
-            .patches => |patches| margin = @max(margin, patches.margin),
-            .color_patches => |patches| margin = @max(margin, patches.margin),
-            else => {},
+        nets = netsOf(first).?;
+        for (ids, colorings) |id, *coloring| {
+            const paint = paintOf(self, id);
+            has_opaque = has_opaque or paint.isOpaque();
+            switch (paint.gradient.*) {
+                inline .patches, .color_patches => |p, tag| {
+                    margin = @max(margin, p.margin);
+                    coloring.* = if (tag == .patches) .{ .field = .{ .values = p.values, .stops = p.stops } } else .{ .corners = p.colors };
+                },
+                else => unreachable,
+            }
         }
     }
-    const shown = try showingPatches(self, nets, colorings[0..ids.len], where, !lowered and !has_opaque) orelse return null;
-    // One opaque color_patches paint composited with constants and constant
-    // group opacities is an exact affine map of its four corner colors: zero
-    // interpolation error, no enclosure algebra or subdivision needed.
-    if (!lowered and ids.len == 1 and colorings[0] == .corners) {
+    const shown = try showingPatches(self, nets, colorings, where, !lowered and !has_opaque) orelse return null;
+    if (first.* == .patches) if (try scalar(self, value, ids, colorings, .patches)) |s| {
+        return .{ .patches = .{ .points = shown, .values = colorings[0].field.values, .stops = s.stops, .margin = margin, .tolerance = s.tolerance } };
+    };
+    // Lowering a conic to patches may itself approximate the field.
+    const exact = !lowered and try @import("ProofBudget.zig").prove(self.gpa, @import("bilinear.zig").exact, .{ self, value, ids, colorings, shown.len });
+    if (exact) {
         if (shown.len > outline.max_items) return error.GeometryWorkLimit;
-        const source_colors = colorings[0].corners;
+        const leaf = try self.arena.alloc(Rgba(Real), ids.len);
         if (self.options.meshes) |store| {
             const target = store.lockedAllocator();
             const points = try target.dupe([16]g.Point, shown);
             errdefer target.free(points);
             const colors = try target.alloc([4]Color, shown.len);
             errdefer target.free(colors);
-            mapCorners(self, value, ids, source_colors, colors);
+            mapCorners(self, value, ids, colorings, leaf, colors);
             return .{ .color_patches = try adoptColorPatches(self, store, .{ .points = points, .colors = colors, .margin = margin }) };
         }
         const colors = try self.arena.alloc([4]Color, shown.len);
-        mapCorners(self, value, ids, source_colors, colors);
+        mapCorners(self, value, ids, colorings, leaf, colors);
         return .{ .color_patches = .{ .points = shown, .colors = colors, .margin = margin } };
     }
+    self.approximations.mesh = true;
     const Flattening = @TypeOf(self);
     const Combine = struct {
         flattener: Flattening,
@@ -122,24 +171,29 @@ pub fn compositeMesh(self: anytype, value: *const Expr, ids: []const u32, where:
     const combiner: Combine = .{ .flattener = self, .value = value, .ids = ids };
     if (self.options.meshes) |store| {
         const target = store.lockedAllocator();
-        const owned = try color_patches.compose(target, shown, colorings[0..ids.len], combiner, opts);
+        const owned = try color_patches.compose(target, shown, colorings, combiner, opts);
         errdefer owned.deinit(target);
         var view = owned.view();
         view.margin = margin;
         return .{ .color_patches = try adoptColorPatches(self, store, view) };
     }
-    var composed = try color_patches.composeArena(self.arena, shown, colorings[0..ids.len], combiner, opts);
+    var composed = try color_patches.composeArena(self.arena, shown, colorings, combiner, opts);
     composed.margin = margin;
     return .{ .color_patches = composed };
 }
 
-fn mapCorners(self: anytype, value: *const Expr, ids: []const u32, source: []const [4]Color, dest: [][4]Color) void {
-    for (source, dest) |corners, *out| {
-        for (corners, out) |color, *mapped| {
-            var leaf: [1]Rgba(Real) = undefined;
-            enclosure.constantsInto(Real, color, &leaf[0]);
+fn mapCorners(self: anytype, value: *const Expr, ids: []const u32, inks: []const color_patches.Coloring, leaves: []Rgba(Real), dest: [][4]Color) void {
+    for (dest, 0..) |*out, k| {
+        for (out, 0..) |*mapped, j| {
+            for (inks, leaves) |paint, *leaf| {
+                const color = switch (paint) {
+                    .corners => |colors| colors[k][j],
+                    .field => |f| f.stops.at(f.values[k][color_patches.corner_index[j]]),
+                };
+                enclosure.constantsInto(Real, color, leaf);
+            }
             var result: Rgba(Real) = undefined;
-            composedInto(self, Real, value, ids, &leaf, &result);
+            composedInto(self, Real, value, ids, leaves, &result);
             mapped.* = opaqueColor(result);
         }
     }

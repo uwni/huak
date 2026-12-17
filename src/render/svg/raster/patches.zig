@@ -15,8 +15,6 @@ const Gradient = style.Gradient;
 const max_subdiv: usize = 64;
 /// Maximum geometric deviation from a cubic curve in subpixel units (= 1/16 output px).
 const flatness_tol: f64 = 0.125;
-/// Maximum bilinear color twist across one cell before subdividing.
-const color_twist_tol: f64 = 0.25 / 255.0;
 
 /// Rasterizes all `ColorPatches` overlapping `strip`.
 pub fn rasterColorStrip(
@@ -32,7 +30,7 @@ pub fn rasterColorStrip(
         const corners = patches.colors[id];
         if (corners[0].a == 0 and corners[1].a == 0 and corners[2].a == 0 and corners[3].a == 0) continue;
         const net = toSubNet(&patches.points[id], box, scale_x, scale_y);
-        tessellateColorPatch(strip, &net, corners, opaque_pad);
+        tessellate(strip, &net, Sampler(Corners){ .source = .{ .colors = &patches.colors[id] }, .opaque_pad = opaque_pad });
     }
 }
 
@@ -46,12 +44,15 @@ pub fn rasterFieldStrip(
     scale_y: f64,
     opaque_pad: bool,
 ) void {
-    const tol = @max(patches.tolerance, 1.0 / 512.0);
     for (patch_ids) |id| {
         const values = &patches.values[id];
         if (!patches.stops.paints(values)) continue;
         const net = toSubNet(&patches.points[id], box, scale_x, scale_y);
-        tessellateFieldPatch(strip, &net, values, patches.stops, tol, opaque_pad);
+        if (CubicRamp.init(values, patches.stops)) |ramp| {
+            tessellate(strip, &net, Sampler(CubicRamp){ .source = ramp, .opaque_pad = opaque_pad });
+        } else {
+            tessellate(strip, &net, Sampler(Field){ .source = .{ .values = values, .stops = patches.stops }, .opaque_pad = opaque_pad });
+        }
     }
 }
 
@@ -124,22 +125,6 @@ fn evalPatchPoint(net: *const [16]g.Point, u: f64, v: f64) g.Point {
     return .{ .x = x, .y = y };
 }
 
-fn netExtentSubpx(net: *const [16]g.Point) [2]f64 {
-    var u_span: f64 = 0;
-    var v_span: f64 = 0;
-    for (0..4) |j| {
-        var len: f64 = 0;
-        for (0..3) |i| len += net[i * 4 + j].distance(net[(i + 1) * 4 + j]);
-        u_span = @max(u_span, len);
-    }
-    for (0..4) |i| {
-        var len: f64 = 0;
-        for (0..3) |j| len += net[i * 4 + j].distance(net[i * 4 + j + 1]);
-        v_span = @max(v_span, len);
-    }
-    return .{ u_span, v_span };
-}
-
 fn patchBoundaryCurves(net: *const [16]g.Point) struct {
     bottom: [4]g.Point,
     top: [4]g.Point,
@@ -163,102 +148,79 @@ fn interiorCurveSteps(net: *const [16]g.Point) [2]usize {
     for ([_]usize{ 1, 2 }) |i| {
         nv = @max(nv, curveSteps(.{ net[i * 4], net[i * 4 + 1], net[i * 4 + 2], net[i * 4 + 3] }));
     }
-    return .{ nu, nv };
-}
-
-fn scalarSteps(values: *const [16]f64, tol: f64) [2]usize {
-    var max_du: f64 = 0;
-    var max_dv: f64 = 0;
-    for (0..4) |j| {
-        const d1 = @abs(values[j] - 2 * values[4 + j] + values[8 + j]);
-        const d2 = @abs(values[4 + j] - 2 * values[8 + j] + values[12 + j]);
-        max_du = @max(max_du, @max(d1, d2));
-    }
-    for (0..4) |i| {
-        const d1 = @abs(values[i * 4] - 2 * values[i * 4 + 1] + values[i * 4 + 2]);
-        const d2 = @abs(values[i * 4 + 1] - 2 * values[i * 4 + 2] + values[i * 4 + 3]);
-        max_dv = @max(max_dv, @max(d1, d2));
-    }
-    // Cross-derivative / bilinear twist across the patch.
-    var max_twist: f64 = 0;
+    // A bilinear saddle has straight grid curves but nonzero mixed
+    // derivative. Its norm is bounded by 9 times the largest mixed
+    // difference. The diagonal chord error scales as 1/(4 nu nv).
+    var twist: f64 = 0;
     for (0..3) |i| for (0..3) |j| {
-        const tw = @abs(values[i * 4 + j] - values[i * 4 + j + 1] - values[(i + 1) * 4 + j] + values[(i + 1) * 4 + j + 1]);
-        max_twist = @max(max_twist, tw);
+        const k = 4 * i + j;
+        const delta = net[k + 5].sub(net[k + 4]).sub(net[k + 1].sub(net[k]));
+        twist = @max(twist, delta.norm());
     };
-    const twist_n = @sqrt(@max(0.0, 2.25 * max_twist / tol));
-    const nu_f = @ceil(@max(@sqrt(@max(0.0, 0.75 * max_du / tol)), twist_n));
-    const nv_f = @ceil(@max(@sqrt(@max(0.0, 0.75 * max_dv / tol)), twist_n));
-    return .{
-        if (!std.math.isFinite(nu_f) or nu_f <= 1) 1 else @min(max_subdiv, @as(usize, @intFromFloat(nu_f))),
-        if (!std.math.isFinite(nv_f) or nv_f <= 1) 1 else @min(max_subdiv, @as(usize, @intFromFloat(nv_f))),
-    };
+    const n: usize = @intFromFloat(@min(max_subdiv, @ceil(@sqrt(2.25 * twist / flatness_tol))));
+    return .{ @max(nu, n), @max(nv, n) };
 }
 
-fn tessellateColorPatch(strip: *const scan.Strip, net: *const [16]g.Point, corners: [4]Color, opaque_pad: bool) void {
-    const edges = patchBoundaryCurves(net);
-    const n_bot = curveSteps(edges.bottom);
-    const n_top = curveSteps(edges.top);
-    const n_left = curveSteps(edges.left);
-    const n_right = curveSteps(edges.right);
-    const inner = interiorCurveSteps(net);
-
-    var nu = @max(@max(n_bot, n_top), inner[0]);
-    var nv = @max(@max(n_left, n_right), inner[1]);
-
-    // Check bilinear color twist across the patch so diagonal triangulation stays exact.
-    const twist = @max(
-        @max(@abs(corners[0].r - corners[1].r + corners[2].r - corners[3].r), @abs(corners[0].g - corners[1].g + corners[2].g - corners[3].g)),
-        @max(@abs(corners[0].b - corners[1].b + corners[2].b - corners[3].b), @abs(corners[0].a - corners[1].a + corners[2].a - corners[3].a)),
-    );
-    if (twist > 4.0 * color_twist_tol) {
-        const span = netExtentSubpx(net);
-        const cap_u: usize = @min(max_subdiv, @max(1, @as(usize, @intFromFloat(@ceil(span[0] * 2.0)))));
-        const cap_v: usize = @min(max_subdiv, @max(1, @as(usize, @intFromFloat(@ceil(span[1] * 2.0)))));
-        const need: usize = @min(max_subdiv, @as(usize, @intFromFloat(@ceil(@sqrt(twist / (4.0 * color_twist_tol))))));
-        nu = @max(nu, @min(need, cap_u));
-        nv = @max(nv, @min(need, cap_v));
+const Corners = struct {
+    colors: *const [4]Color,
+    pub inline fn shade(self: @This(), dst: *[4]f32, u: f64, v: f64) void {
+        scan.blendOver(dst, color_patches.bilinearColor(self.colors.*, u, v));
     }
+};
 
-    const Eval = struct {
-        corners: [4]Color,
+const Field = struct {
+    values: *const [16]f64,
+    stops: Gradient.Stops,
+
+    pub inline fn shade(self: @This(), dst: *[4]f32, u: f64, v: f64) void {
+        // A field applies opacity once, even at self-overlapping joins.
+        scan.assign(dst, self.stops.at(patch_mesh.evalScalar(self.values, u, v)));
+    }
+};
+
+// For one varying parameter, the other Bernstein basis sums to one.
+// A single affine stop interval commutes with Bernstein interpolation:
+// normalize the four controls once and keep them in [0,1].
+const CubicRamp = struct {
+    along_u: bool,
+    controls: [4]f64,
+    colors: *const [2]Color,
+
+    fn init(values: *const [16]f64, stops: Gradient.Stops) ?CubicRamp {
+        const variation = @import("../../../drawing/color_patches/field.zig").variation(values);
+        if (variation.u and variation.v) return null;
+        const i, const j = stops.scale().spanAfter(std.mem.min(f64, values));
+        if (i == j or std.mem.max(f64, values) > stops.levels[j]) return null;
+        var controls: [4]f64 = undefined;
+        for (&controls, 0..) |*c, k| c.* = Gradient.Coordinate.fraction(values[if (variation.u) 4 * k else k], stops.levels[i], stops.levels[j]);
+        return .{ .controls = controls, .colors = stops.colors[i..][0..2], .along_u = variation.u };
+    }
+    pub inline fn shade(self: @This(), dst: *[4]f32, u: f64, v: f64) void {
+        const b = patch_mesh.bernstein(if (self.along_u) u else v);
+        const c = self.controls;
+        const t = b[0] * c[0] + b[1] * c[1] + b[2] * c[2] + b[3] * c[3];
+        scan.assign(dst, self.colors[0].lerp(self.colors[1], std.math.clamp(t, 0, 1)));
+    }
+};
+
+fn Sampler(comptime Source: type) type {
+    return struct {
+        source: Source,
         opaque_pad: bool,
-        inline fn vertex(self: @This(), p: g.Point, u: f64, v: f64) scan.ColorVertex {
-            return .{ .p = p, .c = color_patches.bilinearColor(self.corners, u, v) };
-        }
-        inline fn emit(self: @This(), s: *const scan.Strip, a: scan.ColorVertex, b: scan.ColorVertex, c: scan.ColorVertex) void {
-            scan.colorTriangle(s, a, b, c, self.opaque_pad);
+        inline fn emit(self: @This(), s: *const scan.Strip, a: scan.Vertex, b: scan.Vertex, c: scan.Vertex) void {
+            scan.triangle(s, a, b, c, self.opaque_pad, self.source);
         }
     };
-    emitConforming(strip, net, edges, n_bot, n_top, n_left, n_right, nu, nv, Eval{ .corners = corners, .opaque_pad = opaque_pad });
 }
 
-fn tessellateFieldPatch(strip: *const scan.Strip, net: *const [16]g.Point, values: *const [16]f64, stops: Gradient.Stops, tol: f64, opaque_pad: bool) void {
+fn tessellate(strip: *const scan.Strip, net: *const [16]g.Point, eval: anytype) void {
     const edges = patchBoundaryCurves(net);
-    const n_bot = curveSteps(edges.bottom);
-    const n_top = curveSteps(edges.top);
-    const n_left = curveSteps(edges.left);
-    const n_right = curveSteps(edges.right);
+    const bot = curveSteps(edges.bottom);
+    const top = curveSteps(edges.top);
+    const left = curveSteps(edges.left);
+    const right = curveSteps(edges.right);
     const inner = interiorCurveSteps(net);
-    const field_n = scalarSteps(values, tol);
-    const span = netExtentSubpx(net);
-    const cap_u: usize = @min(max_subdiv, @max(1, @as(usize, @intFromFloat(@ceil(span[0] * 2.0)))));
-    const cap_v: usize = @min(max_subdiv, @max(1, @as(usize, @intFromFloat(@ceil(span[1] * 2.0)))));
-
-    const nu = @max(@max(n_bot, n_top), @max(inner[0], @min(field_n[0], cap_u)));
-    const nv = @max(@max(n_left, n_right), @max(inner[1], @min(field_n[1], cap_v)));
-
-    const Eval = struct {
-        values: *const [16]f64,
-        stops: Gradient.Stops,
-        opaque_pad: bool,
-        inline fn vertex(self: @This(), p: g.Point, u: f64, v: f64) scan.FieldVertex {
-            return .{ .p = p, .v = patch_mesh.evalScalar(self.values, u, v) };
-        }
-        inline fn emit(self: @This(), s: *const scan.Strip, a: scan.FieldVertex, b: scan.FieldVertex, c: scan.FieldVertex) void {
-            scan.fieldTriangle(s, a, b, c, self.stops, self.opaque_pad);
-        }
-    };
-    emitConforming(strip, net, edges, n_bot, n_top, n_left, n_right, nu, nv, Eval{ .values = values, .stops = stops, .opaque_pad = opaque_pad });
+    emitConforming(strip, net, edges, bot, top, left, right, @max(bot, top, inner[0]), @max(left, right, inner[1]), eval);
 }
 
 fn emitConforming(
@@ -273,7 +235,7 @@ fn emitConforming(
     nv_in: usize,
     eval: anytype,
 ) void {
-    const V = @TypeOf(eval.vertex(g.Point.zero, 0, 0));
+    const V = scan.Vertex;
 
     // Fast path: uniform grid when all four edges match (includes 1x1 quads).
     if (n_bot == nu_in and n_top == nu_in and n_left == nv_in and n_right == nv_in) {
@@ -283,21 +245,21 @@ fn emitConforming(
         var curr_row: [max_subdiv + 1]V = undefined;
         for (0..nu + 1) |i| {
             const u = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(nu));
-            prev_row[i] = eval.vertex(evalCanonicalEdge(edges.bottom, i, nu), u, 0);
+            prev_row[i] = V.init(evalCanonicalEdge(edges.bottom, i, nu), u, 0);
         }
         for (1..nv + 1) |j| {
             const v = @as(f64, @floatFromInt(j)) / @as(f64, @floatFromInt(nv));
-            curr_row[0] = eval.vertex(evalCanonicalEdge(edges.left, j, nv), 0, v);
-            curr_row[nu] = eval.vertex(evalCanonicalEdge(edges.right, j, nv), 1, v);
+            curr_row[0] = V.init(evalCanonicalEdge(edges.left, j, nv), 0, v);
+            curr_row[nu] = V.init(evalCanonicalEdge(edges.right, j, nv), 1, v);
             if (j == nv) {
                 for (1..nu) |i| {
                     const u = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(nu));
-                    curr_row[i] = eval.vertex(evalCanonicalEdge(edges.top, i, nu), u, 1);
+                    curr_row[i] = V.init(evalCanonicalEdge(edges.top, i, nu), u, 1);
                 }
             } else {
                 for (1..nu) |i| {
                     const u = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(nu));
-                    curr_row[i] = eval.vertex(evalPatchPoint(net, u, v), u, v);
+                    curr_row[i] = V.init(evalPatchPoint(net, u, v), u, v);
                 }
             }
             for (0..nu) |i| {
@@ -328,7 +290,7 @@ fn emitConforming(
         const v = @as(f64, @floatFromInt(jj + 1)) / @as(f64, @floatFromInt(nv));
         for (0..in_w) |ii| {
             const u = @as(f64, @floatFromInt(ii + 1)) / @as(f64, @floatFromInt(nu));
-            curr_row[ii] = eval.vertex(evalPatchPoint(net, u, v), u, v);
+            curr_row[ii] = V.init(evalPatchPoint(net, u, v), u, v);
         }
         if (jj == 0) @memcpy(inner_bot[0..in_w], curr_row[0..in_w]);
         if (jj + 1 == in_h) @memcpy(inner_top[0..in_w], curr_row[0..in_w]);
@@ -347,14 +309,14 @@ fn emitConforming(
     // Bottom edge: u = 0 -> 1, v = 0.
     for (0..n_bot + 1) |k| {
         const u = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n_bot));
-        outer[k] = eval.vertex(evalCanonicalEdge(edges.bottom, k, n_bot), u, 0);
+        outer[k] = V.init(evalCanonicalEdge(edges.bottom, k, n_bot), u, 0);
     }
     zipEdge(strip, outer[0 .. n_bot + 1], inner_bot[0..in_w], nu, eval);
 
     // Right edge: v = 0 -> 1, u = 1.
     for (0..n_right + 1) |k| {
         const v = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n_right));
-        outer[k] = eval.vertex(evalCanonicalEdge(edges.right, k, n_right), 1, v);
+        outer[k] = V.init(evalCanonicalEdge(edges.right, k, n_right), 1, v);
     }
     zipEdge(strip, outer[0 .. n_right + 1], inner_right[0..in_h], nv, eval);
 
@@ -362,7 +324,7 @@ fn emitConforming(
     for (0..n_top + 1) |k| {
         const idx = n_top - k;
         const u = @as(f64, @floatFromInt(idx)) / @as(f64, @floatFromInt(n_top));
-        outer[k] = eval.vertex(evalCanonicalEdge(edges.top, idx, n_top), u, 1);
+        outer[k] = V.init(evalCanonicalEdge(edges.top, idx, n_top), u, 1);
     }
     var rev_top: [max_subdiv]V = undefined;
     for (0..in_w) |ii| rev_top[ii] = inner_top[in_w - 1 - ii];
@@ -372,7 +334,7 @@ fn emitConforming(
     for (0..n_left + 1) |k| {
         const idx = n_left - k;
         const v = @as(f64, @floatFromInt(idx)) / @as(f64, @floatFromInt(n_left));
-        outer[k] = eval.vertex(evalCanonicalEdge(edges.left, idx, n_left), 0, v);
+        outer[k] = V.init(evalCanonicalEdge(edges.left, idx, n_left), 0, v);
     }
     var rev_left: [max_subdiv]V = undefined;
     for (0..in_h) |jj| rev_left[jj] = inner_left[in_h - 1 - jj];

@@ -92,15 +92,8 @@ fn endpointTangent(piece: Piece, from_start: bool) Error!?Point {
     const tangent = last.sub(first);
     if (!tangent.isFinite()) return error.NonFinite;
     if (zero(tangent)) return null;
-    if (!exactDifference(last.x, first.x, tangent.x) or !exactDifference(last.y, first.y, tangent.y)) return null;
+    if (g.twoSum(last.x, -first.x).lo != 0 or g.twoSum(last.y, -first.y).lo != 0) return null;
     return tangent;
-}
-
-fn exactDifference(last: f64, first: f64, difference: f64) bool {
-    @setFloatMode(.strict);
-    const virtual_first = difference - last;
-    const residual = (last - (difference - virtual_first)) + (-first - virtual_first);
-    return std.math.isFinite(residual) and residual == 0;
 }
 
 fn sameRay(first: Point, last: Point) bool {

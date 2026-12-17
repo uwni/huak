@@ -27,21 +27,16 @@
 //! patches that cannot show: outside the region it is drawn within, or where
 //! a translucent field is transparent.
 //!
-//! Colors are closed form. Paints that vary across the page keep their
-//! geometry and get new colors: one ramp or field new stops, ramps between
-//! the same points one ramp, and fields or colors on the same patches, or
-//! fields on the same rays, colors at the corners of their patches. Between
-//! stops and across patches the composite is a polynomial of the paints'
-//! colors; stops are inserted and patches split until it is within half an
-//! 8-bit step (see `enclosure.zig`). Paints that vary on different geometry
-//! have no single gradient and are refused.
+//! Preserve shared scalar parameters and compose their stops. Prove
+//! polynomial identities before choosing an axial ramp or a bilinear
+//! tensor patch. For unsupported degrees on a shared domain, bound the
+//! interpolation error and report the approximation to the caller.
 const std = @import("std");
 const g = @import("geometry.zig");
 const Path = @import("path/Path.zig");
 const DisplayList = @import("DisplayList.zig");
 const style = @import("style.zig");
 const enclosure = @import("enclosure.zig");
-const color_patches = @import("color_patches.zig");
 const Workers = @import("workers");
 const reading = @import("transparency/reading.zig");
 const levels = @import("transparency/levels.zig");
@@ -52,7 +47,22 @@ const Gradient = style.Gradient;
 const Real = enclosure.Real;
 const Rgba = enclosure.Rgba;
 
+/// Accumulated only for successful calls. Normal output channel rounding
+/// is independent of approximation of the continuous color function.
+pub const Approximations = struct {
+    gradient: bool = false,
+    stop_precision: bool = false,
+    mesh: bool = false,
+
+    pub fn merge(self: *Approximations, other: Approximations) void {
+        self.gradient = self.gradient or other.gradient;
+        self.stop_precision = self.stop_precision or other.stop_precision;
+        self.mesh = self.mesh or other.mesh;
+    }
+};
+
 pub const Options = struct {
+    approximations: ?*Approximations = null,
     /// What the result is drawn on.
     paper: Color = .white,
     /// Curve tolerance of the regions that decide what shows under a
@@ -84,6 +94,7 @@ pub fn flatten(allocator: Allocator, source: *const DisplayList, options: Option
     try result.beginScope(.{}, null);
     try writing.write(&self, &result, nodes.items, null);
     try result.endScope();
+    if (options.approximations) |report| report.merge(self.approximations);
     return result;
 }
 
@@ -160,19 +171,26 @@ pub const Piece = struct {
 /// What lies at the bottom of a level: the paper, or nothing in a layer.
 pub const Backdrop = enum { paper, empty };
 
-/// At most this many times paints that vary across the page enter one
-/// composite: each raises its degree by one.
-pub const max_varying = color_patches.max_colorings;
-
-/// The paints of a composite that vary across the page.
+/// The distinct varying leaves of a composite, in traversal order.
 pub const Varying = struct {
-    ids: [max_varying]u32 = undefined,
-    len: usize = 0,
-    /// How often they enter it, a paint each time it does.
-    occurrences: usize = 0,
+    // Keep small lists in the value itself. Never store a pointer into
+    // this buffer: gather returns its result by value.
+    local: [4]u32 = undefined,
+    used: usize = 0,
+    spill: std.ArrayList(u32) = .empty,
+
+    pub fn append(self: *Varying, a: std.mem.Allocator, id: u32) !void {
+        if (self.used < self.local.len) {
+            self.local[self.used] = id;
+            self.used += 1;
+            return;
+        }
+        if (self.spill.items.len == 0) try self.spill.appendSlice(a, &self.local);
+        try self.spill.append(a, id);
+    }
 
     pub fn slice(self: *const Varying) []const u32 {
-        return self.ids[0..self.len];
+        return if (self.spill.items.len != 0) self.spill.items else self.local[0..self.used];
     }
 };
 
@@ -202,10 +220,8 @@ pub fn over(comptime T: type, top: Rgba(T), bottom: Rgba(T)) Rgba(T) {
 
 pub fn overInto(comptime T: type, top: *const Rgba(T), bottom: *const Rgba(T), out: *Rgba(T)) void {
     std.debug.assert(out != top and out != bottom);
-    var one: T = undefined;
-    one.setConstant(1);
     var rest: T = undefined;
-    one.subInto(&top.a, &rest);
+    top.a.complementInto(&rest);
     inline for (.{ "r", "g", "b", "a" }) |channel| {
         var under: T = undefined;
         rest.mulInto(&@field(bottom.*, channel), &under);
@@ -271,6 +287,7 @@ fn Flattener(comptime Labels: type) type {
         /// Everything here lives until the result is written.
         arena: Allocator,
         options: Options,
+        approximations: Approximations = .{},
         labels: if (Labels == @TypeOf(null)) void else Labels,
         leaves: std.ArrayList(Leaf) = .empty,
         clips: std.ArrayList(Clip) = .empty,
@@ -368,5 +385,7 @@ fn Flattener(comptime Labels: type) type {
 test {
     _ = @import("transparency/translucency_test.zig");
     _ = @import("transparency/gradients_test.zig");
+    _ = @import("transparency/ramps_test.zig");
+    _ = @import("transparency/unified_test.zig");
     _ = @import("transparency/text_test.zig");
 }

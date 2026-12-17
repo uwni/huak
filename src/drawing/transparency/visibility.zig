@@ -1,5 +1,7 @@
 //! Where a piece can show: its box, and the region of the paint it is
 //! drawn within, traced by lines.
+const std = @import("std");
+const coord = @import("coordinates.zig");
 const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
 
@@ -7,8 +9,50 @@ const Path = @import("../path/Path.zig");
 /// coordinates, and, when it is drawn within another paint, within that
 /// paint's region, traced by `lines` in world coordinates.
 pub const Where = struct {
-    cover: g.BBox,
     within: ?struct { lines: *const Path, transform: g.Transform } = null,
+    cover: g.BBox,
+    fill: ?Path.View = null,
+
+    /// For an oblique linear functional, a box may cross invisible
+    /// breaks. The control hull bounds a filled polynomial path; strokes
+    /// and arcs retain the conservative box. Never extrapolate a plane
+    /// chosen on this tighter domain to unsupported box corners.
+    pub fn range(self: Where, gpa: std.mem.Allocator, f: coord.Field) !coord.Range {
+        var box = try f.bounds(self.cover);
+        const path = self.fill orelse return box;
+        if (f.radial or f.direction.x.zero() or f.direction.y.zero()) return box;
+        var extrema: ?struct { low: g.Point, high: g.Point } = null;
+        // Accumulate only two source points. Big integers from comparing
+        // successive control points need not survive the current iteration.
+        var temp = std.heap.ArenaAllocator.init(gpa);
+        defer temp.deinit();
+        const a = temp.allocator();
+        var it = path.iterator();
+        while (it.next()) |segment| {
+            const pts: []const g.Point = switch (segment) {
+                .close => continue,
+                .arc => return box,
+                .move, .line => |p| &.{p},
+                .cubic => |curve| &.{ curve.c1, curve.c2, curve.end },
+            };
+            for (pts) |p| {
+                if (extrema) |*e| {
+                    defer _ = temp.reset(.retain_capacity);
+                    const d = coord.Vec{ .x = try f.direction.x.copy(a), .y = try f.direction.y.copy(a) };
+                    const v = try coord.Vec.from(a, p);
+                    if ((try d.dot(try v.sub(try coord.Vec.from(a, e.low)))).negative()) e.low = p else if ((try d.dot(try (try coord.Vec.from(a, e.high)).sub(v))).negative()) e.high = p;
+                } else extrema = .{ .low = p, .high = p };
+            }
+        }
+        if (extrema) |e| {
+            const low = try f.parameter(try coord.Vec.from(f.origin.x.arena(), e.low));
+            const high = try f.parameter(try coord.Vec.from(f.origin.x.arena(), e.high));
+            if (try box.high.less(low) or try high.less(box.low)) return box;
+            if (try box.low.less(low)) box.low = low;
+            if (try high.less(box.high)) box.high = high;
+        }
+        return box;
+    }
 
     /// Whether a patch, which lies within its control points, can show
     /// there; `slack` is how closely the lines trace their region.

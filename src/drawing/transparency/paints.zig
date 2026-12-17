@@ -4,19 +4,20 @@
 const std = @import("std");
 const style = @import("../style.zig");
 const enclosure = @import("../enclosure.zig");
-const color_patches = @import("../color_patches.zig");
 const Color = style.Color;
 const Gradient = style.Gradient;
 const Real = enclosure.Real;
-const Enclosure = enclosure.Enclosure;
+const Derivative = @import("Derivative.zig");
 const Rgba = enclosure.Rgba;
 const transparency = @import("../transparency.zig");
 const meshes = @import("meshes.zig");
+const Field = @import("coordinates.zig").Field;
+const axis = @import("axis.zig");
+const linearity = @import("linearity.zig");
 const visibility = @import("visibility.zig");
 const Expr = transparency.Expr;
 const Unit = transparency.Unit;
 const Piece = transparency.Piece;
-const max_varying = transparency.max_varying;
 const Varying = transparency.Varying;
 const Scale = Gradient.Scale;
 const premultipliedInto = transparency.premultipliedInto;
@@ -33,11 +34,21 @@ const Paint = style.Paint;
 pub fn paintOf(self: anytype, id: u32) Paint {
     const leaf = self.leaves.items[id];
     const draw = leaf.draw();
-    return switch (leaf.component) {
+    const paint = switch (leaf.component) {
         .fill => draw.style.fill.?,
         .stroke => draw.style.pen.?.paint,
         .text => unreachable,
     };
+    // A constant ramp paints everywhere, independently of its axis. Do
+    // not impose that axis on another paint or count it as varying.
+    if (paint == .gradient) if (rampOf(paint.gradient)) |r| {
+        const first = r.colors[0];
+        for (r.colors[1..]) |c| {
+            if (c.a != first.a or (c.a != 0 and !std.meta.eql(first, c))) return paint;
+        }
+        return .{ .color = first };
+    };
+    return paint;
 }
 
 pub fn isOpaque(self: anytype, id: u32) bool {
@@ -75,12 +86,9 @@ fn gather(self: anytype, value: *const Expr, result: *Varying) !void {
     switch (value.*) {
         .leaf => |id| {
             if (self.leaves.items[id].component == .text or paintOf(self, id) == .color) return;
-            result.occurrences += 1;
-            if (result.occurrences > max_varying) return error.OverlappingVaryingPaints;
             if (std.mem.findScalar(u32, result.slice(), id) != null) return;
-            if (result.len != 0 and !shares(self, result.ids[0], id)) return error.OverlappingVaryingPaints;
-            result.ids[result.len] = id;
-            result.len += 1;
+            if (result.slice().len != 0 and !shares(self, result.slice()[0], id)) return error.OverlappingVaryingPaints;
+            try result.append(self.arena, id);
         },
         .over => |pair| {
             try gather(self, pair.top, result);
@@ -91,17 +99,15 @@ fn gather(self: anytype, value: *const Expr, result: *Varying) !void {
     }
 }
 
-/// Whether two paints that vary across the page lie on one geometry,
-/// where a composite of them is one paint: in the same place, ramps
-/// of one kind between the same points, fields or colors on the same
-/// patches, or fields on the same rays.
+/// Candidate paint family. Ramp compatibility is decided after mapping
+/// to the actual output frame and restricting to the visible domain.
 pub fn shares(self: anytype, a: u32, b: u32) bool {
-    if (!std.meta.eql(self.leaves.items[a].transform, self.leaves.items[b].transform)) return false;
     const first = paintOf(self, a).gradient;
     const second = paintOf(self, b).gradient;
+    if (rampOf(first) != null) return rampOf(second) != null;
+    if (!std.meta.eql(self.leaves.items[a].transform, self.leaves.items[b].transform)) return false;
     return switch (first.*) {
-        .linear, .radial => |ramp| std.meta.activeTag(first.*) == std.meta.activeTag(second.*) and
-            ramp.start.eql(rampOf(second).?.start) and ramp.end.eql(rampOf(second).?.end),
+        .linear, .radial => unreachable,
         .patches, .color_patches => if (netsOf(second)) |nets| sameBits(netsOf(first).?, nets) else false,
         .fan => |conic| second.* == .fan and conic.center.eql(second.fan.center) and sameBits(conic.points, second.fan.points),
     };
@@ -112,10 +118,16 @@ pub fn shares(self: anytype, a: u32, b: u32) bool {
 /// patches or a conic paint paints only those, and claims nothing.
 pub fn claims(self: anytype, unit: Unit) !bool {
     if (unit.opaque_) return false;
-    for ((try varying(self, unit.expr)).slice()) |id| {
+    const paints = try varying(self, unit.expr);
+    for (paints.slice()) |id| {
         if (paintOf(self, id).gradient.isMesh()) return false;
     }
     return true;
+}
+
+fn solidInto(comptime T: type, colors: []const Rgba(T), c: Color, out: *Rgba(T)) void {
+    if (T == linearity.Channel) return T.solidInto(&colors[0].a, c, out);
+    enclosure.constantsInto(T, Color{ .r = c.r * c.a, .g = c.g * c.a, .b = c.b * c.a, .a = c.a }, out);
 }
 
 /// The composite `value`, premultiplied, computed in T: `colors[i]`
@@ -126,8 +138,7 @@ pub fn composedInto(self: anytype, comptime T: type, value: *const Expr, ids: []
             if (std.mem.findScalar(u32, ids, id)) |index| {
                 premultipliedInto(T, &colors[index], out);
             } else {
-                const c = paintOf(self, id).color;
-                enclosure.constantsInto(T, Color{ .r = c.r * c.a, .g = c.g * c.a, .b = c.b * c.a, .a = c.a }, out);
+                solidInto(T, colors, paintOf(self, id).color, out);
             }
         },
         .over => |pair| {
@@ -142,11 +153,8 @@ pub fn composedInto(self: anytype, comptime T: type, value: *const Expr, ids: []
             composedInto(self, T, group.inner, ids, colors, &inner);
             scaledInto(T, &inner, group.opacity, out);
         },
-        .empty => enclosure.constantsInto(T, Color{ .a = 0 }, out),
-        .paper => {
-            const p = self.options.paper;
-            enclosure.constantsInto(T, Color{ .r = p.r * p.a, .g = p.g * p.a, .b = p.b * p.a, .a = p.a }, out);
-        },
+        .empty => solidInto(T, colors, .{ .a = 0 }, out),
+        .paper => solidInto(T, colors, self.options.paper, out),
     }
 }
 
@@ -157,47 +165,105 @@ pub fn solidColor(self: anytype, value: *const Expr) Color {
     return opaqueColor(result);
 }
 
-/// The composite `value` as one gradient on the geometry its
-/// varying paints share; null where it paints nothing that can show
-/// `where`.
-pub fn composite(self: anytype, value: *const Expr, paints: Varying, where: Where) !?*const Gradient {
+/// Identical local axes need neither projection nor a change of basis.
+/// Constant opacity makes every open interval affine, even outside the
+/// visible box. Otherwise restrict the proof to its visible part.
+fn aligned(self: anytype, a: std.mem.Allocator, ids: []const u32, geometry: u32, maps: []axis.Mapping, where: Where) !?enum { fixed, varying } {
+    const first = paintOf(self, ids[0]).gradient;
+    const radial = first.* == .radial;
+    const r = rampOf(first).?;
+    var constant_alpha = true;
+    for (ids, maps) |id, *m| {
+        if (!std.meta.eql(self.leaves.items[id].transform, self.leaves.items[geometry].transform)) return null;
+        const grad = paintOf(self, id).gradient;
+        const src = rampOf(grad).?;
+        if ((grad.* == .radial) != radial or !src.start.eql(r.start) or !src.end.eql(r.end)) return null;
+        m.* = .{ .scale = src.scale() };
+        for (src.colors[1..]) |c| if (c.a != src.colors[0].a) {
+            constant_alpha = false;
+            break;
+        };
+    }
+    if (!constant_alpha) {
+        const f = try Field.init(a, r, radial, .{}, .{});
+        const bounds = try where.range(self.gpa, f);
+        for (ids, maps) |id, *m| {
+            const src = rampOf(paintOf(self, id).gradient).?;
+            m.scale = (try axis.Input.visible(a, f, src, bounds)).source.scale();
+        }
+    }
+    return if (constant_alpha) .fixed else .varying;
+}
+
+/// A constant-opacity source-over of piecewise affine tables is affine
+/// between their union of knots. If the finest implicit grid contains
+/// all the others, its indices already enumerate that union exactly.
+/// Explicit offsets (including jumps) still go through the ordered sweep.
+fn fixedGrid(self: anytype, a: std.mem.Allocator, value: *const Expr, ids: []const u32, maps: []const axis.Mapping) !?Scale {
+    var grid = maps[0].scale;
+    for (maps) |m| {
+        if (m.scale.positions.len != 0) return null;
+        if (m.scale.colors.len > grid.colors.len) grid = m.scale;
+    }
+    for (maps) |m| if ((grid.colors.len - 1) % (m.scale.colors.len - 1) != 0) return null;
+    const offsets = try self.arena.alloc(f64, grid.colors.len);
+    const colors = try self.arena.alloc(Color, grid.colors.len);
+    const inks = try a.alloc(Rgba(Real), ids.len);
+    for (offsets, colors, 0..) |*t, *color, i| {
+        t.* = grid.position(i);
+        for (maps, inks) |m, *ink| {
+            const table = m.scale;
+            const c = if (table.colors.len == grid.colors.len) table.colors[i] else table.sample(.{ .value = t.* }, .rgb);
+            enclosure.constantsInto(Real, c, ink);
+        }
+        var result: Rgba(Real) = undefined;
+        composedInto(self, Real, value, ids, inks, &result);
+        color.* = opaqueColor(result);
+    }
+    return .{ .positions = offsets, .colors = colors };
+}
+
+/// Choose an exact representation on this piece when possible; null
+/// when none of its mesh can show.
+pub fn composite(self: anytype, value: *const Expr, paints: Varying, geometry: u32, where: Where) !?*const Gradient {
     const ids = paints.slice();
     const first = paintOf(self, ids[0]).gradient;
     const result = try self.arena.create(Gradient);
     result.* = switch (first.*) {
-        inline .linear, .radial => |ramp, tag| ramp: {
-            var scales: [max_varying]Scale = undefined;
-            for (ids, scales[0..ids.len]) |id, *scale| scale.* = rampOf(paintOf(self, id).gradient).?.scale();
-            const along = try compositeScale(self, value, ids, scales[0..ids.len]);
-            break :ramp @unionInit(Gradient, @tagName(tag), .{ .start = ramp.start, .end = ramp.end, .colors = along.colors, .offsets = along.positions });
+        .linear, .radial => ramp: {
+            var scratch = std.heap.ArenaAllocator.init(self.gpa);
+            defer scratch.deinit();
+            const a = scratch.allocator();
+            const scales = try a.alloc(axis.Mapping, ids.len);
+            if (try aligned(self, a, ids, geometry, scales, where)) |opacity| {
+                var output = rampOf(first).?;
+                const grid = if (opacity == .fixed) try fixedGrid(self, a, value, ids, scales) else null;
+                const along = grid orelse (try compositeScale(self, value, ids, scales, .interpolate)).?;
+                output.colors = along.colors;
+                output.offsets = along.positions;
+                break :ramp if (first.* == .radial) .{ .radial = output } else .{ .linear = output };
+            }
+            const inputs = try a.alloc(axis.Input, ids.len);
+            for (ids, inputs) |id, *input| {
+                const grad = paintOf(self, id).gradient;
+                const f = try Field.init(a, rampOf(grad).?, grad.* == .radial, self.leaves.items[id].transform, self.leaves.items[geometry].transform);
+                input.* = try axis.Input.visible(a, f, rampOf(grad).?, try where.range(self.gpa, f));
+            }
+            // Identity maps above avoid all arbitrary-precision projection.
+            // Only conflicting axes need a proof of parameter independence.
+            var frame = try axis.project(a, inputs, scales);
+            if (frame == null) {
+                if (try @import("reduction.zig").simplify(a, self, value, ids, inputs))
+                    frame = try axis.project(a, inputs, scales);
+                if (frame == null) break :ramp try @import("planar.zig").reduce(self, value, ids, inputs, where.cover);
+            }
+            const along = (try compositeScale(self, value, ids, scales, .interpolate)).?;
+            const output = try axis.ramp(frame.?, along);
+            break :ramp if (frame.?.radial) .{ .radial = output } else .{ .linear = output };
         },
-        // One field keeps its own, with stops recolored.
-        .patches => |patches| if (ids.len == 1) one: {
-            var colorings = [_]color_patches.Coloring{.{ .field = .{ .values = patches.values, .stops = patches.stops } }};
-            const nets = try meshes.showingPatches(self, patches.points, &colorings, where, !isOpaque(self, ids[0])) orelse return null;
-            break :one .{ .patches = .{
-                .points = nets,
-                .values = colorings[0].field.values,
-                .stops = try compositeStops(self, value, ids, patches.stops),
-                .tolerance = patches.tolerance,
-                .margin = patches.margin,
-            } };
-        } else try meshes.compositeMesh(self, value, ids, where) orelse return null,
-        .fan => |conic| if (ids.len == 1) .{ .fan = .{
-            .center = conic.center,
-            .points = conic.points,
-            .values = conic.values,
-            .stops = try compositeStops(self, value, ids, conic.stops),
-            .tolerance = conic.tolerance,
-        } } else try meshes.compositeMesh(self, value, ids, where) orelse return null,
-        .color_patches => try meshes.compositeMesh(self, value, ids, where) orelse return null,
+        .patches, .fan, .color_patches => try meshes.compositeMesh(self, value, ids, where) orelse return null,
     };
     return result;
-}
-
-fn compositeStops(self: anytype, value: *const Expr, ids: []const u32, stops: Gradient.Stops) !Gradient.Stops {
-    const along = try compositeScale(self, value, ids, &.{stops.scale()});
-    return .{ .levels = along.positions, .colors = along.colors };
 }
 
 /// The composite `value` along one parameter, where varying paint
@@ -206,63 +272,99 @@ fn compositeStops(self: anytype, value: *const Expr, ids: []const u32, stops: Gr
 /// strays at most `Color.tolerance`. Between two positions every
 /// scale is linear, and linear interpolation of n equal steps strays
 /// from the composite by at most its curvature / (8 n^2).
-fn compositeScale(self: anytype, value: *const Expr, ids: []const u32, scales: []const Scale) !Scale {
-    var positions: std.ArrayList(f64) = .empty;
-    for (scales) |scale| {
-        if (scale.positions.len != 0) {
-            try positions.appendSlice(self.arena, scale.positions);
-        } else {
-            const spaced = try positions.addManyAsSlice(self.arena, scale.colors.len);
-            for (spaced, 0..) |*p, i| p.* = scale.position(i);
-        }
-    }
-    std.mem.sort(f64, positions.items, {}, std.sort.asc(f64));
+pub fn compositeScale(self: anytype, value: *const Expr, ids: []const u32, scales: []const axis.Mapping, mode: enum { interpolate, exact }) !?Scale {
+    var scratch = std.heap.ArenaAllocator.init(self.gpa);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    const sweep = try @import("stops.zig").Sweep.init(a, scales);
+    var event = std.heap.ArenaAllocator.init(self.gpa);
+    defer event.deinit();
     var at: std.ArrayList(f64) = .empty;
     var out: std.ArrayList(Color) = .empty;
-    var previous: [max_varying]Color = undefined;
+    var capacity: usize = 0;
+    for (scales) |m| capacity = @max(capacity, m.scale.colors.len);
+    try at.ensureTotalCapacityPrecise(self.arena, capacity);
+    try out.ensureTotalCapacityPrecise(self.arena, capacity);
+    const previous = try a.alloc(Color, ids.len);
+    const before = sweep.before;
+    const after = sweep.after;
+    var leaves: ?[]Rgba(Derivative) = null;
+    var tight: ?[]Rgba(enclosure.Enclosure) = null;
+    const inside = try a.alloc(Rgba(Real), ids.len);
     var last: ?f64 = null;
-    for (positions.items) |position| {
-        if (last == position) continue;
-        var before: [max_varying]Color = undefined;
-        var after: [max_varying]Color = undefined;
-        var jumps = false;
-        for (scales, before[0..scales.len], after[0..scales.len]) |scale, *left, *right| {
-            left.*, right.* = scale.sides(.{ .value = position }, .rgb);
-            jumps = jumps or !std.meta.eql(left.*, right.*);
-        }
+    while (try sweep.next(event.allocator())) |position| {
+        defer _ = event.reset(.retain_capacity);
+        const jumps = for (before, after) |l, r| {
+            if (!std.meta.eql(l, r)) break true;
+        } else false;
         if (last) |from| {
-            var leaves: [max_varying]Rgba(Enclosure) = undefined;
-            for (leaves[0..scales.len], previous[0..scales.len], before[0..scales.len]) |*leaf, start, end| {
-                inline for (.{ "r", "g", "b", "a" }) |channel| @field(leaf.*, channel).setLinear(@field(start, channel), @field(end, channel));
-            }
-            var bound: Rgba(Enclosure) = undefined;
-            composedInto(self, Enclosure, value, ids, leaves[0..scales.len], &bound);
-            const curvature = @max(bound.r.curvature(), bound.g.curvature(), bound.b.curvature());
-            const steps: usize = @max(1, @as(usize, @intFromFloat(@ceil(@sqrt(curvature / (8 * Color.tolerance))))));
-            for (1..steps) |step| {
-                const fraction = @as(f64, @floatFromInt(step)) / @as(f64, @floatFromInt(steps));
-                var inside: [max_varying]Rgba(Real) = undefined;
-                for (inside[0..scales.len], previous[0..scales.len], before[0..scales.len]) |*color, start, end| enclosure.constantsInto(Real, start.lerp(end, fraction), color);
-                try at.append(self.arena, from + (position - from) * fraction);
-                var step_color: Rgba(Real) = undefined;
-                composedInto(self, Real, value, ids, inside[0..scales.len], &step_color);
-                try out.append(self.arena, opaqueColor(step_color));
+            if (position == from) self.approximations.stop_precision = true;
+            if (!sweep.fixedOpacity()) {
+                if (leaves == null) leaves = try a.alloc(Rgba(Derivative), ids.len);
+                setSpans(Derivative, leaves.?, previous, before, scales, sweep.spans);
+                var bound: Rgba(Derivative) = undefined;
+                composedInto(self, Derivative, value, ids, leaves.?, &bound);
+                const degree = @max(bound.r.degree, bound.g.degree, bound.b.degree);
+                var curvature = @max(bound.r.second, bound.g.second, bound.b.second);
+                var steps: usize = 1;
+                const affine = degree <= 1 or try @import("ProofBudget.zig").prove(self.gpa, linearity.affine, .{ self, value, ids, scales, sweep.spans });
+                if (!affine) {
+                    if (mode == .exact) return null;
+                    self.approximations.gradient = true;
+                    // Use the tighter Bernstein bound when its degree fits.
+                    if (degree <= enclosure.max_degree and curvature > 8 * Color.tolerance) {
+                        if (tight == null) tight = try a.alloc(Rgba(enclosure.Enclosure), ids.len);
+                        setSpans(enclosure.Enclosure, tight.?, previous, before, scales, sweep.spans);
+                        var poly: Rgba(enclosure.Enclosure) = undefined;
+                        composedInto(self, enclosure.Enclosure, value, ids, tight.?, &poly);
+                        curvature = @max(poly.r.curvature(), poly.g.curvature(), poly.b.curvature());
+                    }
+                    const n = @ceil(@sqrt(curvature / (8 * Color.tolerance)));
+                    if (n > @as(f64, @floatFromInt(@import("../outline.zig").max_items -| at.items.len))) return error.GeometryWorkLimit;
+                    if (position != from) steps = @max(1, @as(usize, @intFromFloat(n)));
+                }
+                for (1..steps) |step| {
+                    const fraction = @as(f64, @floatFromInt(step)) / @as(f64, @floatFromInt(steps));
+                    for (inside, previous, before) |*color, start, end| enclosure.constantsInto(Real, start.lerp(end, fraction), color);
+                    const offset = from + (position - from) * fraction;
+                    if (offset <= at.items[at.items.len - 1] or offset >= position) {
+                        self.approximations.stop_precision = true;
+                        continue;
+                    }
+                    try at.append(self.arena, offset);
+                    var step_color: Rgba(Real) = undefined;
+                    composedInto(self, Real, value, ids, inside, &step_color);
+                    try out.append(self.arena, opaqueColor(step_color));
+                }
             }
             try at.append(self.arena, position);
-            try out.append(self.arena, colorAt(self, value, ids, before[0..scales.len]));
+            try out.append(self.arena, colorAt(self, value, ids, inside, before));
         }
         if (last == null or jumps) {
             try at.append(self.arena, position);
-            try out.append(self.arena, colorAt(self, value, ids, after[0..scales.len]));
+            try out.append(self.arena, colorAt(self, value, ids, inside, after));
         }
-        @memcpy(previous[0..scales.len], after[0..scales.len]);
+        @memcpy(previous, after);
         last = position;
     }
     return .{ .positions = at.items, .colors = out.items };
 }
 
-fn colorAt(self: anytype, value: *const Expr, ids: []const u32, colors: []const Color) Color {
-    var reals: [max_varying]Rgba(Real) = undefined;
+fn setSpans(comptime T: type, leaves: []Rgba(T), previous: []const Color, before: []const Color, scales: []const axis.Mapping, spans: []const [2]usize) void {
+    for (leaves, previous, before, scales, spans) |*leaf, start, end, mapping, span| {
+        const scale = mapping.scale;
+        inline for (.{ "r", "g", "b", "a" }) |channel| {
+            const dst = &@field(leaf.*, channel);
+            if (@field(scale.colors[span[0]], channel) == @field(scale.colors[span[1]], channel)) {
+                dst.setConstant(@field(scale.colors[span[0]], channel));
+            } else {
+                dst.setLinear(@field(start, channel), @field(end, channel));
+            }
+        }
+    }
+}
+
+fn colorAt(self: anytype, value: *const Expr, ids: []const u32, reals: []Rgba(Real), colors: []const Color) Color {
     for (colors, reals[0..colors.len]) |color, *out| enclosure.constantsInto(Real, color, out);
     var result: Rgba(Real) = undefined;
     composedInto(self, Real, value, ids, reals[0..colors.len], &result);
@@ -273,6 +375,6 @@ fn colorAt(self: anytype, value: *const Expr, ids: []const u32, colors: []const 
 /// a varying paint when there is one, within `natural`'s coverage.
 pub fn piece(self: anytype, natural: u32, value: *const Expr) !Piece {
     const paints = try varying(self, value);
-    if (paints.len == 0 or std.mem.findScalar(u32, paints.slice(), natural) != null) return .{ .geometry = natural, .expr = value };
-    return .{ .geometry = paints.ids[0], .expr = value, .within = natural };
+    if (paints.slice().len == 0 or std.mem.findScalar(u32, paints.slice(), natural) != null) return .{ .geometry = natural, .expr = value };
+    return .{ .geometry = paints.slice()[0], .expr = value, .within = natural };
 }

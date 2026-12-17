@@ -4,7 +4,6 @@ const std = @import("std");
 const g = @import("../../../drawing/geometry.zig");
 const style = @import("../../../drawing/style.zig");
 const Color = style.Color;
-const Stops = style.Gradient.Stops;
 
 /// Sub-subpixel fixed-point precision: 1/16 of a subpixel (= 1/32 of an output pixel).
 const fixed_scale: f64 = 16.0;
@@ -21,15 +20,19 @@ pub const Strip = struct {
     sub_h: u32,
 };
 
-pub const ColorVertex = struct {
+pub const Vertex = struct {
     p: g.Point,
-    c: Color,
+    u: f64,
+    v: f64,
+
+    pub fn init(p: g.Point, u: f64, v: f64) Vertex {
+        return .{ .p = p, .u = u, .v = v };
+    }
 };
 
-pub const FieldVertex = struct {
-    p: g.Point,
-    v: f64,
-};
+pub fn assign(dst: *[4]f32, color: Color) void {
+    dst.* = premultiplied(@floatCast(color.r), @floatCast(color.g), @floatCast(color.b), @floatCast(color.a));
+}
 
 fn premultiplied(r: f32, g_: f32, b: f32, a: f32) [4]f32 {
     return .{ r * a, g_ * a, b * a, a };
@@ -78,48 +81,13 @@ inline fn edgePad(dx: i64, dy: i64) i128 {
     return @as(i128, len_approx) * 4;
 }
 
-/// Rasterizes one triangle with linearly interpolated RGBA vertex colors.
-/// When `opaque_pad` is true (opaque meshes), edges receive 0.25-subpixel
-/// conservative padding to seal quadtree T-junctions without visible shift.
-pub fn colorTriangle(strip: *const Strip, v0_in: ColorVertex, v1_in: ColorVertex, v2_in: ColorVertex, opaque_pad: bool) void {
-    rasterTriangle(strip, v0_in, v1_in, v2_in, opaque_pad, struct {
-        inline fn shade(dst: *[4]f32, a: ColorVertex, b: ColorVertex, c: ColorVertex, w0: f64, w1: f64, w2: f64) void {
-            const r: f32 = @floatCast(a.c.r * w0 + b.c.r * w1 + c.c.r * w2);
-            const gv: f32 = @floatCast(a.c.g * w0 + b.c.g * w1 + c.c.g * w2);
-            const bv: f32 = @floatCast(a.c.b * w0 + b.c.b * w1 + c.c.b * w2);
-            const av: f32 = @floatCast(a.c.a * w0 + b.c.a * w1 + c.c.a * w2);
-            blendRgba(dst, r, gv, bv, av);
-        }
-    });
+// Interpolate parameters, not samples. A geometrically straight
+// boundary can still have a non-linear field along its entire length.
+inline fn shade(shader: anytype, dst: *[4]f32, a: Vertex, b: Vertex, c: Vertex, w0: f64, w1: f64, w2: f64) void {
+    shader.shade(dst, a.u * w0 + b.u * w1 + c.u * w2, a.v * w0 + b.v * w1 + c.v * w2);
 }
 
-/// Rasterizes one triangle with a linearly interpolated scalar field evaluated
-/// through `stops` at every covered subpixel.
-pub fn fieldTriangle(strip: *const Strip, v0_in: FieldVertex, v1_in: FieldVertex, v2_in: FieldVertex, stops: Stops, opaque_pad: bool) void {
-    const Shade = struct {
-        stops: Stops,
-        inline fn shade(self: @This(), dst: *[4]f32, a: FieldVertex, b: FieldVertex, c: FieldVertex, w0: f64, w1: f64, w2: f64) void {
-            const value = a.v * w0 + b.v * w1 + c.v * w2;
-            // A patch mesh defines one scalar field at each subpixel.
-            // The last patch sets its value, then the field's opacity
-            // applies once, including where a stroke covers its own joins.
-            const color = self.stops.at(value);
-            dst.* = premultiplied(@floatCast(color.r), @floatCast(color.g), @floatCast(color.b), @floatCast(color.a));
-        }
-    };
-    rasterTriangleCtx(strip, v0_in, v1_in, v2_in, opaque_pad, Shade{ .stops = stops });
-}
-
-fn rasterTriangle(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in), v2_in: @TypeOf(v0_in), opaque_pad: bool, comptime Shader: type) void {
-    const Wrap = struct {
-        inline fn shade(_: @This(), dst: *[4]f32, a: @TypeOf(v0_in), b: @TypeOf(v0_in), c: @TypeOf(v0_in), w0: f64, w1: f64, w2: f64) void {
-            Shader.shade(dst, a, b, c, w0, w1, w2);
-        }
-    };
-    rasterTriangleCtx(strip, v0_in, v1_in, v2_in, opaque_pad, Wrap{});
-}
-
-fn rasterTriangleCtx(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in), v2_in: @TypeOf(v0_in), opaque_pad: bool, shader: anytype) void {
+pub fn triangle(strip: *const Strip, v0_in: Vertex, v1_in: Vertex, v2_in: Vertex, opaque_pad: bool, shader: anytype) void {
     const strip_top: f64 = @floatFromInt(strip.sy_start);
     const strip_bot: f64 = @floatFromInt(strip.sy_start + strip.sub_h);
     const strip_right: f64 = @floatFromInt(strip.sub_w);
@@ -222,13 +190,13 @@ fn rasterTriangleCtx(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in),
                     if ((e0 | e1 | e2) >= 0) {
                         const w0 = @as(f64, @floatFromInt(e0)) * inv_area;
                         const w1 = @as(f64, @floatFromInt(e1)) * inv_area;
-                        shader.shade(&strip.pixels[row_base + sx], v0, v1, v2, w0, w1, 1.0 - w0 - w1);
+                        shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, w0, w1, 1.0 - w0 - w1);
                     } else {
                         const c0 = @max(@as(i64, 0), e0);
                         const c1 = @max(@as(i64, 0), e1);
                         const c2 = @max(@as(i64, 0), e2);
                         const inv_w = 1.0 / @as(f64, @floatFromInt(c0 + c1 + c2));
-                        shader.shade(&strip.pixels[row_base + sx], v0, v1, v2, @as(f64, @floatFromInt(c0)) * inv_w, @as(f64, @floatFromInt(c1)) * inv_w, @as(f64, @floatFromInt(c2)) * inv_w);
+                        shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, @as(f64, @floatFromInt(c0)) * inv_w, @as(f64, @floatFromInt(c1)) * inv_w, @as(f64, @floatFromInt(c2)) * inv_w);
                     }
                 }
                 e0 += sx_0;
@@ -254,13 +222,13 @@ fn rasterTriangleCtx(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in),
                 if (e0 >= 0 and e1 >= 0 and e2 >= 0) {
                     const w0 = @as(f64, @floatFromInt(e0)) * inv_area;
                     const w1 = @as(f64, @floatFromInt(e1)) * inv_area;
-                    shader.shade(&strip.pixels[row_base + sx], v0, v1, v2, w0, w1, 1.0 - w0 - w1);
+                    shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, w0, w1, 1.0 - w0 - w1);
                 } else {
                     const c0 = @max(@as(i128, 0), e0);
                     const c1 = @max(@as(i128, 0), e1);
                     const c2 = @max(@as(i128, 0), e2);
                     const inv_w = 1.0 / @as(f64, @floatFromInt(c0 + c1 + c2));
-                    shader.shade(&strip.pixels[row_base + sx], v0, v1, v2, @as(f64, @floatFromInt(c0)) * inv_w, @as(f64, @floatFromInt(c1)) * inv_w, @as(f64, @floatFromInt(c2)) * inv_w);
+                    shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, @as(f64, @floatFromInt(c0)) * inv_w, @as(f64, @floatFromInt(c1)) * inv_w, @as(f64, @floatFromInt(c2)) * inv_w);
                 }
             }
             e0 += step_x0;
@@ -274,7 +242,7 @@ fn rasterTriangleCtx(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in),
 }
 
 /// Fallback for huge off-canvas vertices (> 1e8 subpixels) where fixed-point would overflow.
-fn rasterLargeFloat(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in), v2_in: @TypeOf(v0_in), sx0: u32, sx1: u32, sy0: u32, sy1: u32, shader: anytype) void {
+fn rasterLargeFloat(strip: *const Strip, v0_in: Vertex, v1_in: Vertex, v2_in: Vertex, sx0: u32, sx1: u32, sy0: u32, sy1: u32, shader: anytype) void {
     const v0 = v0_in;
     var v1 = v1_in;
     var v2 = v2_in;
@@ -299,7 +267,7 @@ fn rasterLargeFloat(strip: *const Strip, v0_in: anytype, v1_in: @TypeOf(v0_in), 
                 const w0 = e0 * inv_area;
                 const w1 = e1 * inv_area;
                 const w2 = 1.0 - w0 - w1;
-                shader.shade(&strip.pixels[row_base + sx], v0, v1, v2, w0, w1, w2);
+                shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, w0, w1, w2);
             }
         }
     }

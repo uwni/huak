@@ -3,15 +3,8 @@
 //! draw colors at patch corners but no color function, and lowered to fields
 //! along lines in color space for outputs that draw only scalar fields.
 //!
-//! A coloring is a field colored by stops, or colors at the corners. A field
-//! on a patch is taken as a PDF patch mesh draws it: its corner values
-//! interpolated bilinearly in the patch's parameters. Colors at the corners,
-//! interpolated the same way, follow a composite of colorings within the
-//! tolerance where an enclosure of the composite says so (see
-//! `enclosure.zig`). There a field's color is the chord of its stops across
-//! the field's range on the piece, plus the stops' distance from that chord;
-//! where a stop level falls inside the range, the distance shrinks with the
-//! range.
+//! A scalar field is bicubic. Only the output corner colors are bilinear.
+//! See color_patches/field.zig for the restriction and error enclosure.
 //!
 //! Splitting is in a patch's own parameters, in halves along each parameter
 //! that something varies in, and exact: each piece is the restriction of the
@@ -21,6 +14,7 @@ const std = @import("std");
 const g = @import("geometry.zig");
 const style = @import("style.zig");
 const enclosure = @import("enclosure.zig");
+const fields = @import("color_patches/field.zig");
 const Workers = @import("workers");
 const Color = style.Color;
 const Gradient = style.Gradient;
@@ -42,6 +36,18 @@ pub const ComposeOptions = struct {
 
 /// How often a piece may split.
 pub const max_depth = 12;
+
+/// Affine parameterization of an axis-aligned tensor patch. Preserve
+/// endpoints even for translated boxes with very different magnitudes.
+pub fn plane(lo: g.Point, hi: g.Point) [16]g.Point {
+    const line = g.Cubic.line(lo, hi);
+    const controls = [_]g.Point{ lo, line.p1, line.p2, hi };
+    var net: [16]g.Point = undefined;
+    for (controls, 0..) |u, i| for (controls, 0..) |v, j| {
+        net[i * 4 + j] = .{ .x = u.x, .y = v.y };
+    };
+    return net;
+}
 
 /// Corner order of `ColorPatches.colors`: (u, v) = (0, 0), (0, 1), (1, 1),
 /// (1, 0), and the indices of those corners in a net.
@@ -83,13 +89,6 @@ pub fn bilinearColor(corners: [4]Color, u: f64, v: f64) Color {
     inline for (.{ "r", "g", "b", "a" }) |channel| {
         @field(result, channel) = bilinear(.{ @field(corners[0], channel), @field(corners[1], channel), @field(corners[2], channel), @field(corners[3], channel) }, u, v);
     }
-    return result;
-}
-
-/// The corner values of a field's coefficients.
-pub fn cornerValues(values: [16]f64) [4]f64 {
-    var result: [4]f64 = undefined;
-    for (corner_index, &result) |index, *out| out.* = values[index];
     return result;
 }
 
@@ -147,7 +146,8 @@ pub fn variation(comptime T: type, corners: [4]T) Split {
 /// and hands each accepted piece to `context.emit(u, v)`: in increasing v
 /// and then u, the order in which a PDF patch mesh paints a patch.
 pub fn subdivide(context: anytype, split: Split, u: [2]f64, v: [2]f64, depth: usize) Error!void {
-    if (depth == max_depth or (!split.u and !split.v) or try context.accept(u, v)) return context.emit(u, v);
+    if (try context.accept(u, v)) return context.emit(u, v);
+    if (depth == max_depth or (!split.u and !split.v)) return error.GeometryWorkLimit;
     const um = (u[0] + u[1]) / 2;
     const vm = (v[0] + v[1]) / 2;
     const us: []const [2]f64 = if (split.u) &.{ .{ u[0], um }, .{ um, u[1] } } else &.{u};
@@ -161,9 +161,6 @@ pub const Coloring = union(enum) {
     field: struct { values: []const [16]f64, stops: Gradient.Stops },
     corners: []const [4]Color,
 };
-
-/// How many colorings `compose` combines.
-pub const max_colorings = 4;
 
 /// Colors at the corners of `nets`, within `options.tolerance` of a composite of
 /// colorings of them: `combine.colorInto(comptime T, colors: []const Rgba(T),
@@ -191,7 +188,7 @@ const min_parallel_chunk = 256;
 const max_chunks = 32;
 
 fn composeInto(builder: *Builder, nets: []const [16]g.Point, colorings: []const Coloring, combine: anytype, options: ComposeOptions) ComposeError!void {
-    if (!(options.tolerance > 0) or colorings.len == 0 or colorings.len > max_colorings) return error.InvalidPatches;
+    if (!(options.tolerance > 0) or colorings.len == 0) return error.InvalidPatches;
     for (colorings) |coloring| switch (coloring) {
         .field => |field| if (field.values.len != nets.len) return error.InvalidPatches,
         .corners => |corners| if (corners.len != nets.len) return error.InvalidPatches,
@@ -265,7 +262,14 @@ fn composeParallel(builder: *Builder, nets: []const [16]g.Point, colorings: []co
 fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end: usize, colorings: []const Coloring, combine: anytype, tolerance: f64) Error!void {
     const Combine = @TypeOf(combine);
     const has_into = @hasDecl(Combine, "colorInto");
+    // One scratch buffer per worker, reused by every subdivision.
+    const leaves_buffer = try builder.allocator.alloc(Rgba(Enclosure), colorings.len);
+    defer builder.allocator.free(leaves_buffer);
+    const corner_buffer = try builder.allocator.alloc(Rgba(Real), 4 * colorings.len);
+    defer builder.allocator.free(corner_buffer);
     const Piece = struct {
+        leaves: []Rgba(Enclosure),
+        corner_buffer: []Rgba(Real),
         builder: *Builder,
         net: *const [16]g.Point,
         colorings: []const Coloring,
@@ -273,22 +277,24 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
         combine: Combine,
         tolerance: f64,
 
-        fn values(self: *const @This(), field: []const [16]f64, u: [2]f64, v: [2]f64) [4]f64 {
-            const whole = cornerValues(field[self.patch]);
-            var result: [4]f64 = undefined;
-            for (corner_uv, &result) |uv, *out| out.* = bilinear(whole, u[@intFromFloat(uv[0])], v[@intFromFloat(uv[1])]);
-            return result;
-        }
         fn colors(self: *const @This(), corners: []const [4]Color, u: [2]f64, v: [2]f64) [4]Color {
             var result: [4]Color = undefined;
             for (corner_uv, &result) |uv, *out| out.* = bilinearColor(corners[self.patch], u[@intFromFloat(uv[0])], v[@intFromFloat(uv[1])]);
             return result;
         }
         pub fn accept(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
-            var leaves: [max_colorings]Rgba(Enclosure) = undefined;
+            const leaves = self.leaves;
             for (self.colorings, leaves[0..self.colorings.len], 0..) |coloring, *leaf, index| switch (coloring) {
-                .field => |field| encloseInto(field.stops, self.values(field.values, u, v), index, leaf),
-                .corners => |corners| bilinearEnclosureInto(self.colors(corners, u, v), leaf),
+                .field => |field| {
+                    const net = fields.restrict(&field.values[self.patch], u, v);
+                    fields.encloseInto(field.stops, net, index, leaf);
+                    for (corner_index, 0..) |k, j| enclosure.constantsInto(Real, field.stops.at(net[k]), &self.corner_buffer[j * self.colorings.len + index]);
+                },
+                .corners => |corners| {
+                    const samples = self.colors(corners, u, v);
+                    fields.bilinearEnclosureInto(samples, leaf);
+                    for (samples, 0..) |c, j| enclosure.constantsInto(Real, c, &self.corner_buffer[j * self.colorings.len + index]);
+                },
             };
             var composite: Rgba(Enclosure) = undefined;
             if (has_into) {
@@ -299,17 +305,10 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
             return @max(composite.r.interpolationError(), composite.g.interpolationError(), composite.b.interpolationError()) <= self.tolerance;
         }
         pub fn emit(self: *const @This(), u: [2]f64, v: [2]f64) Error!void {
-            var corners: [4][max_colorings]Rgba(Real) = undefined;
-            for (self.colorings, 0..) |coloring, i| switch (coloring) {
-                .field => |field| for (self.values(field.values, u, v), &corners) |value, *corner| {
-                    enclosure.constantsInto(Real, field.stops.at(value), &corner[i]);
-                },
-                .corners => |given| for (self.colors(given, u, v), &corners) |color, *corner| {
-                    enclosure.constantsInto(Real, color, &corner[i]);
-                },
-            };
+            var corners: [4][]Rgba(Real) = undefined;
+            for (&corners, 0..) |*corner, i| corner.* = self.corner_buffer[i * self.colorings.len ..][0..self.colorings.len];
             var result: [4]Color = undefined;
-            for (&corners, &result) |*corner, *color| {
+            for (&corners, &result) |corner, *color| {
                 var composite: Rgba(Real) = undefined;
                 if (has_into) {
                     self.combine.colorInto(Real, corner[0..self.colorings.len], &composite);
@@ -322,66 +321,17 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
         }
     };
     for (nets[start..end], start..) |*net, k| {
-        // Fields and colors are bilinear: a piece varies in a parameter only
-        // where its patch does.
         var split: Split = .{ .u = false, .v = false };
         for (colorings) |coloring| {
             const varies = switch (coloring) {
-                .field => |field| variation(f64, cornerValues(field.values[k])),
+                .field => |field| fields.variation(&field.values[k]),
                 .corners => |corners| variation(Color, corners[k]),
             };
             split = .{ .u = split.u or varies.u, .v = split.v or varies.v };
         }
-        const piece: Piece = .{ .builder = builder, .net = net, .colorings = colorings, .patch = k, .combine = combine, .tolerance = tolerance };
+        const piece: Piece = .{ .leaves = leaves_buffer, .corner_buffer = corner_buffer, .builder = builder, .net = net, .colorings = colorings, .patch = k, .combine = combine, .tolerance = tolerance };
         try subdivide(&piece, split, .{ 0, 1 }, .{ 0, 1 }, 0);
     }
-}
-
-fn setBilinearChannel(corners: [4]f64, out: *Enclosure) void {
-    if (corners[0] == corners[1] and corners[0] == corners[2] and corners[0] == corners[3]) {
-        out.setConstant(corners[0]);
-    } else {
-        out.setBilinear(corners);
-    }
-}
-
-fn bilinearEnclosureInto(corners: [4]Color, out: *Rgba(Enclosure)) void {
-    inline for (.{ "r", "g", "b", "a" }) |channel| {
-        setBilinearChannel(.{ @field(corners[0], channel), @field(corners[1], channel), @field(corners[2], channel), @field(corners[3], channel) }, &@field(out.*, channel));
-    }
-}
-
-/// The color of a field with `values` at the corners of a piece: the chord
-/// of `stops` across the values' range, which the values interpolated
-/// bilinearly keep to, and in each channel the stops' distance from that
-/// chord, which ranges between its least and greatest at the levels inside
-/// the range. That distance is unknown 4 `index` + the channel's.
-fn encloseInto(stops: Gradient.Stops, values: [4]f64, index: usize, out: *Rgba(Enclosure)) void {
-    comptime std.debug.assert(4 * max_colorings <= enclosure.max_unknowns);
-    const range: [2]f64 = .{ std.mem.min(f64, &values), std.mem.max(f64, &values) };
-    const ends: [2]Color = .{ stops.at(range[0]), stops.at(range[1]) };
-    inline for (.{ "r", "g", "b", "a" }, 0..) |channel, offset| {
-        const chord: [2]f64 = .{ @field(ends[0], channel), @field(ends[1], channel) };
-        var corners: [4]f64 = undefined;
-        for (values, &corners) |value, *corner| corner.* = onChord(chord, range, value);
-        var below: f64 = 0;
-        var above: f64 = 0;
-        for (stops.levels, stops.colors) |level, color| {
-            if (!(level > range[0] and level < range[1])) continue;
-            const off = @field(color, channel) - onChord(chord, range, level);
-            below = @min(below, off);
-            above = @max(above, off);
-        }
-        const target = &@field(out.*, channel);
-        setBilinearChannel(corners, target);
-        if (below != 0 or above != 0) target.addUncertainty(4 * index + offset, below, above);
-    }
-}
-
-/// Linear from chord[0] at range[0] to chord[1] at range[1].
-fn onChord(chord: [2]f64, range: [2]f64, value: f64) f64 {
-    if (!(range[1] > range[0])) return chord[0];
-    return chord[0] + (chord[1] - chord[0]) * (value - range[0]) / (range[1] - range[0]);
 }
 
 /// An opaque field as colors at patch corners, within `tolerance` of its

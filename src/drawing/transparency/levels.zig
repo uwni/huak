@@ -211,7 +211,7 @@ fn below(self: anytype, owner: Unit, under: []const Unit, region: *const Path) !
         const beneath = under[index];
         if (!(try self.boundsOf(beneath)).overlaps(box, 0)) continue;
         if (beneath.opaque_) {
-            if ((try compositing.varying(self, beneath.expr)).len != 0 and !try meets(self, beneath, &unclaimed)) continue;
+            if ((try compositing.varying(self, beneath.expr)).slice().len != 0 and !try meets(self, beneath, &unclaimed)) continue;
             try result.entries.append(self.gpa, .{ .index = index, .visible = null });
             if (try covers(self, beneath, owner)) {
                 result.covered = true;
@@ -273,8 +273,7 @@ fn foldsIntoOpaquePatches(self: anytype, prev: Unit, id: u32) !bool {
     if (a != .gradient or b != .gradient) return false;
     if (transparency.netsOf(a.gradient) == null or transparency.netsOf(b.gradient) == null) return false;
     if (!compositing.shares(self, prev.geometry, id)) return false;
-    const paints = try compositing.varying(self, prev.expr);
-    return paints.occurrences + 1 <= transparency.max_varying;
+    return true;
 }
 
 /// Whether an opaque unit paints all that a translucent one can: a
@@ -290,7 +289,7 @@ fn covers(self: anytype, opaque_unit: Unit, unit: Unit) !bool {
     }
     const paints = try compositing.varying(self, unit.expr);
     for (paints.slice()) |id| if (!compositing.shares(self, opaque_unit.geometry, id)) return false;
-    return paints.len != 0;
+    return paints.slice().len != 0;
 }
 
 /// Whether a unit covers any of `region`.

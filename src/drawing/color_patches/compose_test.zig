@@ -89,6 +89,20 @@ fn worst(patches: Owned, want: anytype) !f64 {
     return largest;
 }
 
+const Over = struct {
+    pub fn color(_: @This(), comptime T: type, colors: []const Rgba(T)) Rgba(T) {
+        // Translucent colors[1] over opaque colors[0].
+        const top = colors[1];
+        const rest = T.constant(1).sub(top.a);
+        var result: Rgba(T) = undefined;
+        inline for (.{ "r", "g", "b" }) |channel| {
+            @field(result, channel) = @field(top, channel).mul(top.a).add(rest.mul(@field(colors[0], channel)));
+        }
+        result.a = T.constant(1);
+        return result;
+    }
+};
+
 test "two fields on the same patches compose within the tolerance" {
     const a = testing.allocator;
     // A highlight's white over a shade: translucent white, its opacity a
@@ -100,19 +114,6 @@ test "two fields on the same patches compose within the tolerance" {
     for (0..4) |i| for (0..4) |j| {
         light[i * 4 + j] = 0.2 + 0.7 * @as(f64, @floatFromInt(i)) / 3;
         glint[i * 4 + j] = @as(f64, @floatFromInt(i + j)) / 6;
-    };
-    const Over = struct {
-        pub fn color(_: @This(), comptime T: type, colors: []const Rgba(T)) Rgba(T) {
-            // Translucent colors[1] over opaque colors[0].
-            const top = colors[1];
-            const rest = T.constant(1).sub(top.a);
-            var result: Rgba(T) = undefined;
-            inline for (.{ "r", "g", "b" }) |channel| {
-                @field(result, channel) = @field(top, channel).mul(top.a).add(rest.mul(@field(colors[0], channel)));
-            }
-            result.a = T.constant(1);
-            return result;
-        }
     };
     const tolerance = Color.tolerance;
     const composed = try compose(a, &.{plane(10, 10)}, &.{ .{ .field = .{ .values = &.{light}, .stops = shade } }, .{ .field = .{ .values = &.{glint}, .stops = glow } } }, Over{}, .{ .tolerance = tolerance, .max_patches = 100_000 });
@@ -188,4 +189,29 @@ test "parallel composition matches serial patch-by-patch output bit-for-bit" {
         try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(expected_points.items), std.mem.sliceAsBytes(got.points));
         try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(expected_colors.items), std.mem.sliceAsBytes(got.colors));
     }
+}
+
+test "equal corner values do not erase an interior extremum" {
+    const a = testing.allocator;
+    const red: Gradient.Stops = .{ .levels = &.{ 0, 1 }, .colors = &.{ .black, .{ .r = 1 } } };
+    const veil: Gradient.Stops = .{ .levels = &.{ 0, 1 }, .colors = &.{ .{ .a = 0.25 }, .{ .a = 0.75 } } };
+    var u: [16]f64 = undefined;
+    var v: [16]f64 = undefined;
+    for (0..16) |k| {
+        u[k] = if (k / 4 == 1 or k / 4 == 2) 1 else 0;
+        v[k] = @as(f64, @floatFromInt(k % 4)) / 4;
+    }
+    const want = struct {
+        fn at(_: @This(), x: f64, y: f64) Color {
+            return .{ .r = 3 * x * (1 - x) * (0.75 - 0.375 * y) };
+        }
+    }{};
+    const result = try compose(a, &.{plane(10, 10)}, &.{
+        .{ .field = .{ .values = &.{u}, .stops = red } },
+        .{ .field = .{ .values = &.{v}, .stops = veil } },
+    }, Over{}, .{ .tolerance = Color.tolerance, .max_patches = 10000 });
+    defer result.deinit(a);
+    try testing.expect(try worst(result, want) <= Color.tolerance);
+    const src: Gradient.Patches = .{ .points = &.{plane(10, 10)}, .values = &.{u}, .stops = red, .tolerance = 0.01 };
+    try testing.expectError(error.GeometryWorkLimit, fromField(a, src, 1e-12, 10000));
 }

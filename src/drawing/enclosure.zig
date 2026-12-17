@@ -25,7 +25,7 @@ pub const max_degree = 6;
 /// How many unknowns an enclosure tracks.
 pub const max_unknowns = 16;
 
-/// A color whose channels are of type T: Real or Enclosure.
+/// A color whose channels share a scalar or polynomial representation.
 pub fn Rgba(comptime T: type) type {
     return struct { r: T, g: T, b: T, a: T };
 }
@@ -64,8 +64,8 @@ pub const Real = struct {
     pub fn sub(a: Real, b: Real) Real {
         return .{ .value = a.value - b.value };
     }
-    pub fn subInto(a: *const Real, b: *const Real, out: *Real) void {
-        out.value = a.value - b.value;
+    pub fn complementInto(a: *const Real, out: *Real) void {
+        out.value = 1 - a.value;
     }
     pub fn mul(a: Real, b: Real) Real {
         return .{ .value = a.value * b.value };
@@ -142,6 +142,13 @@ pub const Enclosure = struct {
     /// Adds a function across the domain that ranges over [low, high]:
     /// unknown `index`, which must stand for no other.
     pub fn addUncertainty(self: *Enclosure, index: usize, low: f64, high: f64) void {
+        // Beyond the tracked independent symbols keep the full residual
+        // interval. Reusing an earlier symbol could invent cancellation.
+        if (index >= max_unknowns) {
+            self.low += low;
+            self.high += high;
+            return;
+        }
         const middle = (low + high) / 2;
         for (0..self.degree[0] + 1) |i| for (0..self.degree[1] + 1) |j| {
             self.b[i][j] += middle;
@@ -184,6 +191,12 @@ pub const Enclosure = struct {
         sumInto(a, b, true, out);
     }
 
+    pub fn complementInto(a: *const Enclosure, out: *Enclosure) void {
+        var one: Enclosure = undefined;
+        one.setConstant(1);
+        one.subInto(a, out);
+    }
+
     pub fn scale(a: Enclosure, k: f64) Enclosure {
         var result: Enclosure = undefined;
         a.scaleInto(k, &result);
@@ -208,7 +221,23 @@ pub const Enclosure = struct {
         out.high = @max(ak0, ak1);
     }
 
-    /// The degree of a product must stay within `max_degree`. With p and q
+    /// Restrict the polynomial to its bilinear corner interpolant while
+    /// enclosing the discarded residual. Preserve the existing uncertainties.
+    fn reduced(self: *const Enclosure) Enclosure {
+        const m = self.degree[0];
+        const n = self.degree[1];
+        var result = self.*;
+        result.degree = .{ @min(m, 1), @min(n, 1) };
+        result.b[0][1] = self.b[0][n];
+        result.b[1][0] = self.b[m][0];
+        result.b[1][1] = self.b[m][n];
+        const err = self.polynomialError();
+        result.low -= err;
+        result.high += err;
+        return result;
+    }
+
+    /// With p and q
     /// the polynomials, s and t the unknowns' terms and i and j the
     /// intervals, (p + s + i)(q + t + j) is pq, plus p t + s q taken at the
     /// middles of p and q, plus intervals for p t + s q off those middles,
@@ -221,6 +250,11 @@ pub const Enclosure = struct {
 
     pub fn mulInto(a: *const Enclosure, b: *const Enclosure, out: *Enclosure) void {
         std.debug.assert(out != a and out != b);
+        if (a.degree[0] + b.degree[0] > max_degree or a.degree[1] + b.degree[1] > max_degree) {
+            const left = a.reduced();
+            const right = b.reduced();
+            return left.mulInto(&right, out);
+        }
         productInto(a, b, out);
         const mask = a.unknown_mask | b.unknown_mask;
         const has_interval = a.low != 0 or a.high != 0 or b.low != 0 or b.high != 0;
@@ -271,7 +305,7 @@ pub const Enclosure = struct {
 
     /// How far what it encloses strays from the bilinear interpolation of
     /// its values at the corners of the domain.
-    pub fn interpolationError(self: *const Enclosure) f64 {
+    fn polynomialError(self: *const Enclosure) f64 {
         const m = self.degree[0];
         const n = self.degree[1];
         var largest: f64 = 0;
@@ -288,6 +322,11 @@ pub const Enclosure = struct {
                 }
             }
         }
+        return largest;
+    }
+
+    pub fn interpolationError(self: *const Enclosure) f64 {
+        const largest = self.polynomialError();
         var rest = self.high - self.low;
         var mask = self.unknown_mask;
         while (mask != 0) {

@@ -39,6 +39,13 @@ pub const Scale = struct {
         return @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(self.colors.len - 1));
     }
 
+    /// Source endpoints of the span immediately after a merged stop.
+    /// Interpolated endpoints could round to the same color on a short span.
+    pub fn spanAfter(self: Scale, value: f64) [2]usize {
+        const next = self.bound(value, true);
+        return .{ next -| 1, @min(next, self.colors.len - 1) };
+    }
+
     /// Hold the endpoint colors outside the table. At a repeated position
     /// choose the last color, so a step takes effect exactly at the stop.
     pub fn sample(self: Scale, coordinate: Coordinate, space: Color.Space) Color {

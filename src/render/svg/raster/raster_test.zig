@@ -299,3 +299,57 @@ test "path gradient applies alpha once where caps and joins meet the strip" {
         try t.expectEqual(128, pixelAt(img, xy[0], xy[1])[3]);
     }
 }
+
+test "straight boundaries retain the bicubic field and bilinear color across the full raster" {
+    const box: g.BBox = .{ .min = .zero, .max = .{ .x = 60, .y = 60 } };
+    const clip = rectSegments(0, 0, 60, 60);
+    const nets = [_][16]g.Point{flatNet(0, 0, 60, 60)};
+    var field: [16]f64 = undefined;
+    for (&field, 0..) |*c, k| c.* = if (k / 4 == 1 or k / 4 == 2) 1 else 0;
+    const stops: Gradient.Stops = .{ .levels = &.{ 0, 1 }, .colors = &.{ .black, .white } };
+    const colors = [_][4]Color{.{ .black, .black, .white, .black }};
+    const scalar = (try raster.rasterize(t.allocator, .{ .patches = .{ .points = &nets, .values = &.{field}, .stops = stops, .tolerance = 0.001 } }, clip, box, .{ .dpi = 72 })).?;
+    defer scalar.deinit(t.allocator);
+    const mixed = (try raster.rasterize(t.allocator, .{ .color_patches = .{ .points = &nets, .colors = &colors } }, clip, box, .{ .dpi = 72 })).?;
+    defer mixed.deinit(t.allocator);
+    for (0..60) |x| for (0..60) |y| {
+        const u = (@as(f64, @floatFromInt(x)) + 0.5) / 60;
+        const v = 1 - (@as(f64, @floatFromInt(y)) + 0.5) / 60;
+        const red = pixelAt(scalar, @intCast(x), @intCast(y))[0];
+        const white = pixelAt(mixed, @intCast(x), @intCast(y))[0];
+        try t.expectApproxEqAbs(255 * 3 * u * (1 - u), @as(f64, @floatFromInt(red)), 1);
+        try t.expectApproxEqAbs(255 * u * v, @as(f64, @floatFromInt(white)), 1);
+    };
+}
+
+test "one-axis reduction respects stop ranges and two-axis curvature" {
+    const box: g.BBox = .{ .min = .zero, .max = .{ .x = 60, .y = 60 } };
+    const clip = rectSegments(0, 0, 60, 60);
+    const nets = [_][16]g.Point{flatNet(0, 0, 60, 60)};
+    const stops: Gradient.Stops = .{ .levels = &.{ -1, 1, 3 }, .colors = &.{ .black, .white, .black } };
+    for (0..3) |kind| {
+        var values: [16]f64 = undefined;
+        for (&values, 0..) |*x, k| {
+            const h: f64 = if (k % 4 == 1 or k % 4 == 2) 1 else 0;
+            const u = @as(f64, @floatFromInt(k / 4)) / 3;
+            x.* = switch (kind) {
+                0 => 1 + 2 * h,
+                1 => -1 + 4 * h,
+                else => 1 + 2 * u * h,
+            };
+        }
+        const img = (try raster.rasterize(t.allocator, .{ .patches = .{ .points = &nets, .values = &.{values}, .stops = stops, .tolerance = 0.001 } }, clip, box, .{ .dpi = 72 })).?;
+        defer img.deinit(t.allocator);
+        for ([_]u32{ 1, 23, 58 }) |x| for ([_]u32{ 0, 15, 32, 59 }) |y| {
+            const u = (@as(f64, @floatFromInt(x)) + 0.5) / 60;
+            const v = 1 - (@as(f64, @floatFromInt(y)) + 0.5) / 60;
+            const h = 3 * v * (1 - v);
+            const expected = switch (kind) {
+                0 => 1 - h,
+                1 => 1 - @abs(2 * h - 1),
+                else => 1 - u * h,
+            };
+            try t.expectApproxEqAbs(255 * expected, @as(f64, @floatFromInt(pixelAt(img, x, y)[0])), 1);
+        };
+    }
+}

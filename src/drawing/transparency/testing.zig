@@ -89,28 +89,24 @@ const Reference = struct {
 };
 
 /// A gradient's color at `local`, in its own coordinates; null where it does
-/// not paint. Patches must be bilinear, as planes and lowered fans are.
+/// not paint. Patch geometry must be bilinear, as planes and lowered fans are.
 fn gradientAt(gradient: *const Gradient, local: g.Point) ?Color {
     switch (gradient.*) {
-        .linear => |ramp| {
+        inline .linear, .radial => |ramp, tag| {
             const axis = ramp.end.sub(ramp.start);
-            const t = std.math.clamp(local.sub(ramp.start).dot(axis) / axis.dot(axis), 0, 1);
-            var k: usize = 1;
-            const positions = ramp.offsets;
-            while (k + 1 < positions.len and positions[k] < t) k += 1;
-            const span = positions[k] - positions[k - 1];
-            return ramp.colors[k - 1].lerp(ramp.colors[k], if (span == 0) 1 else (t - positions[k - 1]) / span);
+            const delta = local.sub(ramp.start);
+            const t = if (tag == .linear) delta.dot(axis) / axis.dot(axis) else delta.norm() / axis.norm();
+            return ramp.scale().sample(.{ .value = t }, .rgb);
         },
         .patches => |patches| {
             const k, const u, const v = topmostPatch(patches.points, local) orelse return null;
-            return patches.stops.at(color_patches.bilinear(color_patches.cornerValues(patches.values[k]), u, v));
+            return patches.stops.at(@import("../patches.zig").evalScalar(&patches.values[k], u, v));
         },
         .color_patches => |patches| {
             const k, const u, const v = topmostPatch(patches.points, local) orelse return null;
             return color_patches.bilinearColor(patches.colors[k], u, v);
         },
         .fan => |conic| return conic.stops.at(conic_mesh.evaluate(conic, local) orelse return null),
-        .radial => unreachable,
     }
 }
 
@@ -153,11 +149,7 @@ fn topmostPatch(nets: []const [16]g.Point, p: g.Point) ?struct { usize, f64, f64
 
 /// A patch over the rectangle from `origin`, `width` by `height`.
 pub fn plane(origin: g.Point, width: f64, height: f64) [16]g.Point {
-    var net: [16]g.Point = undefined;
-    for (0..4) |i| for (0..4) |j| {
-        net[i * 4 + j] = origin.add(.{ .x = width * @as(f64, @floatFromInt(i)) / 3, .y = height * @as(f64, @floatFromInt(j)) / 3 });
-    };
-    return net;
+    return color_patches.plane(origin, origin.add(.{ .x = width, .y = height }));
 }
 
 /// A bilinear field's coefficients, from its values at the corners in

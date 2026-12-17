@@ -2,6 +2,14 @@
 //! the caller's common coordinate unit (the native scene adapter uses points).
 const std = @import("std");
 
+/// Knuth's TwoSum. With finite intermediates, hi + lo is the exact sum.
+pub fn twoSum(a: f64, b: f64) struct { hi: f64, lo: f64 } {
+    @setFloatMode(.strict);
+    const s = a + b;
+    const v = s - a;
+    return .{ .hi = s, .lo = (a - (s - v)) + (b - v) };
+}
+
 pub const Tolerance = struct {
     absolute: f64 = 1e-9,
     relative: f64 = 1e-12,

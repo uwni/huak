@@ -147,9 +147,8 @@ pub const DoubleDouble = struct {
     hi: f64,
     lo: f64 = 0,
     pub fn sum(a: f64, b: f64) DoubleDouble {
-        const s = a + b;
-        const v = s - a;
-        return .{ .hi = s, .lo = (a - (s - v)) + (b - v) };
+        const parts = @import("../../geometry.zig").twoSum(a, b);
+        return .{ .hi = parts.hi, .lo = parts.lo };
     }
     pub fn difference(a: f64, b: f64) DoubleDouble {
         return sum(a, -b);

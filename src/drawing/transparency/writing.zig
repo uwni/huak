@@ -132,12 +132,13 @@ fn drawing(self: anytype, leaf: Leaf, part: Piece, visible: g.BBox) !?Drawn {
         .text => unreachable,
     } };
     const paints = try compositing.varying(self, part.expr);
-    const painted: DisplayList.Paint = if (paints.len == 0) .{ .color = compositing.solidColor(self, part.expr) } else varying: {
+    const painted: DisplayList.Paint = if (paints.slice().len == 0) .{ .color = compositing.solidColor(self, part.expr) } else varying: {
         // Where it can show, in its own coordinates.
-        const own = view.bounds() orelse return error.InvalidPath;
+        const own = (try DisplayList.pathBounds(view.segments.view(), if (leaf.component == .stroke) draw.style.pen else null, .{})) orelse return error.InvalidPath;
         var where: Where = .{ .cover = if (leaf.transform.inverse()) |inverse| intersectBoxes(own, visible.transformed(inverse)) orelse return null else |_| own };
+        if (leaf.component == .fill) where.fill = view.segments.view();
         if (part.within) |inside| where.within = .{ .lines = try traced(self, inside), .transform = leaf.transform };
-        break :varying .{ .gradient = try compositing.composite(self, part.expr, paints, where) orelse return null };
+        break :varying .{ .gradient = try compositing.composite(self, part.expr, paints, part.geometry, where) orelse return null };
     };
     if (part.fills_clip) {
         // The group clips to the paint's coverage; a box around its
