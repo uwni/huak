@@ -24,6 +24,18 @@ zig build bench -Dbench=compare -Doptimize=ReleaseSafe -- ./huak-before ./huak-a
 
 比较时固定编译器、编译选项、输入和 libtypst，并保存这些来源记录。先将同一二进制同时作为 before/after 检查测量波动；短负载或多项比较的单个区间不能独立证明回退。工具不自动作验收结论。
 
+## 持续预览
+
+用同一脚本的两个版本交替保存，比较独立进程和同一个 `watch` 会话的输出。两个版本应生成不同的默认 SVG，例如只移动图中的一个对象。把输入及所需的相对导入放在临时目录，输出前缀与输入放在同一目录。以下命令中的 `OUT` 是临时构建目录，`LIB` 是已构建的 libtypst 路径。
+
+```sh
+zig build tools -p "$OUT" -Doptimize=ReleaseFast -Dlibtypst="$LIB"
+zig build bench -p "$OUT" -Dbench=brushes_process -Doptimize=ReleaseFast -Dlibtypst="$LIB" -- \
+  "$OUT/bin/huak" "$LIB" "$INPUT/a.huak" "$INPUT/session" 101 "$INPUT/b.huak"
+```
+
+先用最多 20 个独立进程取得两个版本的参考哈希和峰值 RSS。上例在同一会话中构建 101 次，首轮单列，其余 100 次统计从开始写文件到收到 `success` 的中位数和 P95。每轮在计时外核对对应版本的 SVG。省略最后一个参数时仅追加注释，输出应保持不变。CLI 计时不含编辑器显示。使用 `brushes` 的 `profile` 模式时，`segment_bytes` 统计内建调用登记的路径命令和标量字节数，`segment_capacity` 只统计这些路径实际持有的段存储容量。
+
 ## 动态笔尖
 
 `zig build bench -Dbench=pen_motion -Doptimize=ReleaseFast` 测量从连续扫掠到返回轮廓的耗时。中心线是一条横跨 100 pt 的三次 Bézier，圆笔直径按 2 → 12 → 1 pt 变化，7 × 3 pt 的矩形笔尖则按 `1 + t²` 横向缩放并旋转 2.2 rad。每个组合构造五次独立的轮廓，记录中位耗时与输出路径段数。计时不含解释器、原生排版或文件输出。最后一次构造完成后，对路径指令及其 binary64 坐标求哈希，供同平台构建比较。

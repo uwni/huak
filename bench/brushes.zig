@@ -15,6 +15,8 @@ const BuiltinId = @typeInfo(HostCall).@"fn".param_types[2].?;
 const Timing = struct {
     calls: usize = 0,
     nanos: i96 = 0,
+    path_bytes: usize = 0,
+    path_capacity: usize = 0,
     fn finish(self: *Timing, io: std.Io, start: std.Io.Timestamp, count: usize) void {
         self.calls += count;
         self.nanos += start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds();
@@ -48,9 +50,18 @@ const Profile = struct {
     }
     fn call(pointer: ?*anyopaque, a: std.mem.Allocator, id: BuiltinId, args: []const Value, machine: ?*l.Machine) anyerror!Value {
         const self = context(pointer);
+        const registry = &l.Runtime.from(self.base.ptr).path_values;
+        const before = registry.items.len;
+        const timing = &self.builtins[@backingInt(id)];
         const start = std.Io.Clock.awake.now(self.io);
-        defer self.builtins[@backingInt(id)].finish(self.io, start, 1);
         const result = try self.base.callBuiltin(a, id, args, machine);
+        timing.finish(self.io, start, 1);
+        // Registry entries live until handoff. Count a borrowed range in
+        // logical bytes, charging its storage only to the owning path.
+        for (registry.items[before..]) |*path| {
+            timing.path_bytes += path.segments.byteSize();
+            timing.path_capacity += path.segments.allocatedBytes();
+        }
         if (id == .profile_outline and self.outline_count < self.outlines.len) {
             self.outlines[self.outline_count] = .{ .knots = l.types.sequence(args[1]).?.len(), .elapsed = ms(start, std.Io.Clock.awake.now(self.io)) };
             self.outline_count += 1;
@@ -105,10 +116,10 @@ const Profile = struct {
         };
         std.mem.sort(usize, &order, self, Sort.before);
         std.debug.print("callback_text_ms={d:.3} text_requests={d} callbacks_other_ms={d:.3} execute_outside_callbacks_ms={d:.3}\n", .{ self.text.milliseconds(), self.text.calls, self.other.milliseconds(), elapsed - native_ms });
-        for (order[0..@min(order.len, 12)]) |index| {
+        for (order, 0..) |index, rank| {
             const timing = self.builtins[index];
-            if (timing.calls == 0) continue;
-            std.debug.print("builtin={s} calls={d} total_ms={d:.3}\n", .{ @tagName(@as(BuiltinId, @fromBackingInt(@intCast(index)))), timing.calls, timing.milliseconds() });
+            if (timing.calls == 0 or (rank >= 12 and timing.path_bytes == 0)) continue;
+            std.debug.print("builtin={s} calls={d} total_ms={d:.3} segment_bytes={d} segment_capacity={d}\n", .{ @tagName(@as(BuiltinId, @fromBackingInt(@intCast(index)))), timing.calls, timing.milliseconds(), timing.path_bytes, timing.path_capacity });
         }
         for (self.outlines[0..self.outline_count], 0..) |outline, index|
             std.debug.print("profile_outline_call={d} knots={d} elapsed_ms={d:.3}\n", .{ index, outline.knots, outline.elapsed });
