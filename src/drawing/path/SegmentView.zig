@@ -142,9 +142,19 @@ pub fn overlaps(self: View, other: View) bool {
 }
 
 pub fn eql(self: View, other: View) bool {
+    return self.compare(other, .numeric);
+}
+
+/// Geometry keys must also distinguish signs of zero in directions.
+pub fn eqlBits(self: View, other: View) bool {
+    return self.compare(other, .bits);
+}
+
+fn compare(self: View, other: View, comptime mode: enum { numeric, bits }) bool {
     if (self.len != other.len) return false;
     if (self.sameStart(other)) return true;
     for (0..self.len) |i| if (self.tag(i) != other.tag(i)) return false;
+    if (mode == .bits) return std.mem.eql(u8, std.mem.sliceAsBytes(self.scalars()), std.mem.sliceAsBytes(other.scalars()));
     return std.mem.eql(f64, self.scalars(), other.scalars());
 }
 

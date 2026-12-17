@@ -154,7 +154,8 @@ fn freeData(self: *Pool, value: *const Style) void {
     }
 }
 
-fn dataSize(value: *const Style) usize {
+/// Additional bytes owned by an exact copy, excluding the Style header.
+pub fn dataSize(value: *const Style) usize {
     const fill_bytes = if (value.fill) |fill| fill.dataSize() else 0;
     const pen = value.pen orelse return fill_bytes;
     const vertices = if (pen.nib) |nib| (if (nib == .polygon) nib.polygon.len else 0) else 0;

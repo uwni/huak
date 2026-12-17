@@ -108,7 +108,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         .stroke_outline => {
             const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else null;
             const brush = try conversions.penValue(self, arg.pen);
-            return self.pathResult(try pen_geometry.footprint(self.gpa, try self.path(arg.curve), &brush, tolerance));
+            return self.pathResult(try Runtime.StrokeCache.footprint(self.backends.stroke_cache, self.gpa, try self.path(arg.curve), &brush, tolerance));
         },
         .stroke_sections => {
             const values = try sequence(arg.ranges);
@@ -218,6 +218,9 @@ fn penSharingAndForkScenario(a: std.mem.Allocator) !void {
     var library: typst.Library = undefined;
     var runtime = try Runtime.init(a, a, &library, .{});
     defer runtime.deinit();
+    var cache: Runtime.StrokeCache = .{ .allocator = a, .budget = 4096 };
+    defer cache.deinit();
+    runtime.backends.stroke_cache = &cache;
     var dash = [_]f64{ 3, 2 };
     const first = try storePen(&runtime, .{ .dash = &dash });
     dash[0] = 8;
@@ -232,6 +235,7 @@ fn penSharingAndForkScenario(a: std.mem.Allocator) !void {
     {
         var child = try runtime.forkTask(.serial);
         defer child.deinit();
+        try t.expect(child.backends.stroke_cache == null);
         try t.expect(child.pens.items[0] == runtime.pens.items[0]);
         const child_same = try storePen(&child, .{ .dash = &.{ 3, 2 } });
         const child_dup = try storePen(&child, .{ .dash = &.{ 3, 2 } });
