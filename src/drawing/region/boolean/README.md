@@ -31,11 +31,26 @@ reserved for a batch kernel only after a contiguous scan is measured to win;
 the fat-line, root-isolation and union-find kernels remain AoS because their
 control flow, not field layout, is the cost.
 
-Completed edges own their forward controls; half-edges borrow those controls or
-one batch of reversed controls. Their angular sorting workspace is reused per
-vertex. Sorting each vertex fan directly links the incoming twins; faces traverse
-these links without a duplicate edge list. Construction samples, cuts, candidate
-lists and sorting buffers never become references in the completed arrangement.
+Completed edges own the forward controls. A half-edge's index selects its edge
+and direction. Only the next link and face are stored per direction. Sorting
+each vertex fan links the incoming twins, and faces traverse these links.
+Construction samples, cuts, candidate lists and sorting buffers never become
+references in the completed arrangement.
+
+The exact cubic bounds used to set resolution equal the endpoint box when
+both interior controls lie inside it. Convexity certifies containment and the
+endpoints attain every extreme. Otherwise the derivative roots still determine
+the tight bounds. Candidate generation always uses the control boxes.
+
+The sweep stably sorts intervals by their lower bound. For an earlier interval
+`a`, the later intervals `b` that could have seen it in the active set form a
+contiguous range ending at the first `b.low - epsilon > a.high`. Keeping the
+subtraction on this operand and expanding the earlier transverse interval
+preserves the original rounding at ties. One pass counts neighbors and the
+next fills a flat index buffer using the row ends as backwards cursors. Each
+row is sorted in source order. Curve rows include the diagonal and both
+directions for snapping. Intersection discovery visits each pair once. Ray
+rows reference only the opposite set. Curve sort storage ends before pairing.
 
 When the outgoing direction intervals overlap, the graph orders the edges by
 their first contact with a square centered at the vertex. Its half-width is
@@ -43,28 +58,33 @@ half the smallest of the outgoing curves' maximum coordinate displacements,
 so each curve reaches its boundary. The earliest positive root across its
 four walls gives one angular sort key per edge. This also handles branches
 which initially share a tangent.
-Source, initial sample/cut, vertex and half-edge capacities are reserved before
-population; edge capacity is bounded by the completed cuts. Adjacent source
-curves share an exact endpoint sample through their closed-contour links. The
-sample-to-vertex mapping is refreshed after each merge pass, so subsequent
-construction lookups do not repeat union-find searches. The
-pending split stack stores parameter intervals, not copied Bézier controls.
+
+Each source has two endpoint cuts plus one cut per distinct event location.
+The initial cut slices share one allocation. Snapping collects additional
+splits in a reusable list and replaces just the affected slice before the
+next source queries it. Source ends share their next start's sample.
+Curve-local counts and event pairing share a buffer that is reused for
+sorting the resulting samples. The sample-to-vertex mapping is refreshed
+after each merge pass. The pending split stack stores parameter intervals.
 Result reduction reserves scratch from each closed contour's known node count
 and edits the owned output buffer, without a second complete output path.
 
-Intersection events allocate their contour-length cache on first use, then each
-contour is measured once. Pair overlap
-checks retain their four endpoint membership results for the following endpoint
-stage, with the query tolerance as part of that reuse contract. Intersection events
-and collision rows transfer their existing buffers. Events cache the first point
-used by duplicate detection; graph construction evaluates a second point only
-when creating its cut and sorts indices into the events. Exact duplicate
-curve parameters share one cut while retaining every event pairing; no proximity
-tolerance is added. These storage changes preserve the numerical expressions,
-event order and graph algorithm. Curve-local counts and sample sorting reuse
-one index buffer. Face propagation and boundary tracing reuse one work list;
-component bounds have one storage location and ray buffers use the known
-component count.
+Intersection events allocate the contour-length cache on first use and
+measure each contour once. Pair overlap checks retain their four endpoint
+membership results for the following endpoint stage, including the query
+tolerance. Events cache the first point used by duplicate detection. Graph
+construction evaluates a second point only when creating its cut and sorts
+indices into the events. Exact duplicate parameters share one cut while
+retaining every event pairing. Face propagation and boundary tracing share
+a work list. Component bounds have one storage location and ray buffers use
+the known component count.
+
+For a pair with exactly one shared endpoint, touching control boxes can prove
+the endpoint is the only intersection. Each curve must have nonzero extent
+along an axis where its box abuts the other. The axes may differ at a corner.
+Every Bernstein weight is positive in the interior, so each open curve stays
+strictly outside the opposite box. This test compares stored extrema exactly.
+Pairs without this proof continue through the general hull classifier.
 
 Before a curve pair enters the fat-line recursion, a conservative control-hull
 relation rejects hulls separated by more than the accepted tolerance. When the

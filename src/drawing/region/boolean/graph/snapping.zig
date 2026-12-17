@@ -27,19 +27,20 @@ const Candidate = struct {
 
 /// Splits each source's pieces at the vertices they pass through, after
 /// snapping, so that every crossing is a shared cut.
-pub fn snapVertices(self: *graph.Builder, candidates: []const std.ArrayList(usize), marks: []usize) !void {
+pub fn snapVertices(self: *graph.Builder, candidates: @import("../collisions.zig").Candidates, marks: []usize) !void {
     const allocator = self.allocator;
     const sources = self.graph.sources;
     const epsilon = self.epsilon;
     var pixels: std.ArrayList(Candidate) = .empty;
     var nearby: std.ArrayList(usize) = .empty;
     var pieces: std.ArrayList(Interval) = .empty;
+    var splits: std.ArrayList(graph.Cut) = .empty;
     for (sources, 0..) |*source, i| {
         pixels.clearRetainingCapacity();
         const bounds = source.cubic.controlBounds().expanded(2 * epsilon);
         // Build one index per source along its larger spatial extent.
         const axis: usize = @intFromBool(bounds.height() > bounds.width());
-        for (candidates[i].items) |other| for (self.cuts[other].items) |cut| {
+        for (candidates.row(i)) |other| for (self.cuts[other]) |cut| {
             const vertex = self.vertexIndex(cut.sample);
             if (marks[vertex] == i) continue;
             marks[vertex] = i;
@@ -47,11 +48,12 @@ pub fn snapVertices(self: *graph.Builder, candidates: []const std.ArrayList(usiz
             if (bounds.contains(point)) try pixels.append(allocator, .{ .vertex = vertex, .coordinate = if (axis == 0) point.x else point.y });
         };
         std.mem.sort(Candidate, pixels.items, {}, Candidate.less);
+        samples.sortCuts(self.cuts[i]);
+        splits.clearRetainingCapacity();
         if (pixels.items.len == 0) continue;
         const handles = curves.hasHandles(&source.cubic);
-        samples.sortCuts(self.cuts[i].items);
         pieces.clearRetainingCapacity();
-        const list = self.cuts[i].items;
+        const list = self.cuts[i];
         for (list[1..], list[0 .. list.len - 1]) |last, first| try pieces.append(allocator, .{ .first = first, .last = last });
         while (pieces.pop()) |interval| {
             const first = self.vertexIndex(interval.first.sample);
@@ -83,12 +85,18 @@ pub fn snapVertices(self: *graph.Builder, candidates: []const std.ArrayList(usiz
                     // source endpoint. Splitting there repeats this interval.
                     if (!(original_time > interval.first.time and original_time < interval.last.time)) continue;
                     const cut: graph.Cut = .{ .time = original_time, .sample = vertex.sample };
-                    try self.cuts[i].append(allocator, cut);
+                    try splits.append(allocator, cut);
                     try pieces.append(allocator, .{ .first = interval.first, .last = cut });
                     try pieces.append(allocator, .{ .first = cut, .last = interval.last });
                     break;
                 }
             }
+        }
+        // Later sources must see all cuts added here. Only a split row
+        // needs a new slice and a second sort.
+        if (splits.items.len != 0) {
+            self.cuts[i] = try std.mem.concat(allocator, graph.Cut, &.{ list, splits.items });
+            samples.sortCuts(self.cuts[i]);
         }
     }
 }

@@ -29,7 +29,7 @@ pub fn combine(allocator: std.mem.Allocator, a: Path, b: Path, operation: api.Op
             // The graph merges spans shorter than 4*epsilon. Reserve half of the
             // spatial budget for each boundary, so tolerance-sized gaps survive.
             const epsilon = numeric.getEpsilon(magnitude, @min(@sqrt(diagonal.dot(diagonal)) * numeric.GEOMETRIC_EPSILON, options.tolerance / mapping.scale / 8));
-            const candidates = try collision.curveCandidates(scratch, source.sources, 2 * epsilon);
+            const candidates = try collision.curveCandidates(scratch, allocator, source.sources, 2 * epsilon);
             var events = try intersections.collect(allocator, scratch, source.sources, candidates, epsilon);
             defer events.deinit(allocator);
             break :built try graph.Graph.init(permanent, scratch, source.sources, candidates, events.items, epsilon);

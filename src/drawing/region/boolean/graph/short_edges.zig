@@ -18,10 +18,9 @@ pub fn mergeShortEdges(self: *graph.Builder, marks: []usize) !usize {
     var edge_capacity: usize = 0;
     const degree = marks;
     @memset(degree, 0);
-    for (self.cuts, sources) |*cuts, *source| {
-        edge_capacity = try std.math.add(usize, edge_capacity, cuts.items.len - 1);
-        samples.sortCuts(cuts.items);
-        for (cuts.items[1..], cuts.items[0 .. cuts.items.len - 1]) |last, first| {
+    for (self.cuts, sources) |cuts, *source| {
+        edge_capacity = try std.math.add(usize, edge_capacity, cuts.len - 1);
+        for (cuts[1..], cuts[0 .. cuts.len - 1]) |last, first| {
             const first_vertex = self.vertexIndex(first.sample);
             const last_vertex = self.vertexIndex(last.sample);
             if (first.time != last.time) {

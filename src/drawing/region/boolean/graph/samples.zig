@@ -12,7 +12,6 @@ pub fn createSamples(self: *graph.Builder, intersections: []const intersection.E
     const allocator = self.allocator;
     const sources = self.graph.sources;
     const epsilon = self.epsilon;
-    @memset(self.cuts, .empty);
     // Paired parameters are one topological event, even when independently
     // rounded evaluations do not coincide within the coordinate error.
     const Locations = struct {
@@ -42,9 +41,11 @@ pub fn createSamples(self: *graph.Builder, intersections: []const intersection.E
     };
     const expanded = try allocator.alloc(usize, try std.math.mul(usize, intersections.len, 2));
     defer allocator.free(expanded);
-    var indices = try std.ArrayList(usize).initCapacity(allocator, sources.len);
-    defer indices.deinit(allocator);
-    const local = indices.addManyAsSliceAssumeCapacity(sources.len);
+    // Each event contributes at most two samples. Use the same allocation
+    // first for per-curve cursors and pending pairs, then for sample order.
+    const indices = try allocator.alloc(usize, try std.math.add(usize, sources.len, expanded.len));
+    defer allocator.free(indices);
+    const local = indices[0..sources.len];
     var contour_start: usize = 0;
     for (sources, 0..) |*source, i| {
         if (i == 0 or sources[i - 1].contour != source.contour) contour_start = i;
@@ -67,27 +68,36 @@ pub fn createSamples(self: *graph.Builder, intersections: []const intersection.E
         sample_count = try std.math.add(usize, sample_count, 1);
     }
     try self.samples.ensureTotalCapacityPrecise(allocator, sample_count);
-    for (sources, self.cuts, local, 0..) |*source, *cuts, count, i| {
-        try cuts.ensureTotalCapacityPrecise(allocator, count);
+    // The initial cuts have known sizes. Keep one contiguous block and
+    // reuse the counts as write cursors until all events are paired.
+    var remaining = try allocator.alloc(graph.Cut, try std.math.add(usize, sample_count, sources.len));
+    for (sources, self.cuts, local, 0..) |*source, *cuts, *count, i| {
+        cuts.* = remaining[0..count.*];
+        remaining = remaining[count.*..];
+        count.* = 2;
         // Input preparation shares each end exactly with the next start.
         self.samples.appendAssumeCapacity(.{ .point = source.cubic.p0, .parent = i });
-        cuts.appendAssumeCapacity(.{ .time = 0, .sample = i });
-        cuts.appendAssumeCapacity(.{ .time = 1, .sample = source.next });
+        cuts.*[0] = .{ .time = 0, .sample = i };
+        cuts.*[1] = .{ .time = 1, .sample = source.next };
     }
-    const pairs = try allocator.alloc(usize, intersections.len);
+    std.debug.assert(remaining.len == 0);
+    const pairs = indices[sources.len..][0..intersections.len];
     @memset(pairs, graph.none);
     var sample_index: usize = undefined;
     for (expanded, 0..) |entry, i| {
         const info = locations.at(entry);
-        if (i == 0 or !sameLocation(locations.at(expanded[i - 1]).location, info.location)) sample_index = addCut(self, info.location.curve, info.location.time, locations.point(entry));
+        if (i == 0 or !sameLocation(locations.at(expanded[i - 1]).location, info.location)) {
+            const curve = info.location.curve;
+            sample_index = self.samples.items.len;
+            self.samples.appendAssumeCapacity(.{ .point = locations.point(entry), .parent = sample_index });
+            self.cuts[curve][local[curve]] = .{ .time = info.location.time, .sample = sample_index };
+            local[curve] += 1;
+        }
         const other = pairs[entry / 2];
         if (other != graph.none) self.samples.items[self.root(other)].parent = self.root(sample_index);
         pairs[entry / 2] = sample_index;
     }
-    allocator.free(pairs);
-    indices.clearRetainingCapacity();
-    try indices.ensureTotalCapacityPrecise(allocator, self.samples.items.len);
-    const order = indices.addManyAsSliceAssumeCapacity(self.samples.items.len);
+    const order = indices[0..self.samples.items.len];
     for (order, 0..) |*index, i| index.* = i;
     std.mem.sort(usize, order, self, struct {
         fn less(ctx: *graph.Builder, a: usize, b: usize) bool {
@@ -101,13 +111,6 @@ pub fn createSamples(self: *graph.Builder, intersections: []const intersection.E
             if (delta.dot(delta) <= epsilon * epsilon) self.samples.items[self.root(a)].parent = self.root(b);
         }
     }
-}
-
-fn addCut(self: *graph.Builder, curve: usize, time: f64, p: Point) usize {
-    const index = self.samples.items.len;
-    self.samples.appendAssumeCapacity(.{ .point = p, .parent = index });
-    self.cuts[curve].appendAssumeCapacity(.{ .time = time, .sample = index });
-    return index;
 }
 
 fn sameLocation(a: types.Location, b: types.Location) bool {

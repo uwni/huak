@@ -13,6 +13,18 @@ const HullRelation = enum { disjoint, touch, overlap };
 
 const SharedEndpoint = struct { point: Point, first_time: f64, second_time: f64 };
 
+/// Given exactly one common endpoint, prove that both open curves
+/// miss the opposite control box. At a supporting coordinate
+/// plane every interior Bernstein weight is positive. A curve with at
+/// least one control off the plane stays strictly off it for 0 < t < 1.
+/// Each curve needs this proof, possibly on different axes at a corner.
+pub fn isolatedEndpoint(a: geometry.BBox, b: geometry.BBox) bool {
+    const x = a.max.x == b.min.x or b.max.x == a.min.x;
+    const y = a.max.y == b.min.y or b.max.y == a.min.y;
+    return ((x and a.min.x < a.max.x) or (y and a.min.y < a.max.y)) and
+        ((x and b.min.x < b.max.x) or (y and b.min.y < b.max.y));
+}
+
 /// The relative rounding the hull certificates allow for, well above the few
 /// roundings of a projected coordinate. A wider margin only sends more pairs
 /// on to the full intersection search.
@@ -224,4 +236,22 @@ test "chord strip keeps tolerance contacts on both sides and for a zero chord" {
     const line: Cubic = .{ .p0 = .{ .x = 0, .y = 0 }, .p1 = .{ .x = 0, .y = 0 }, .p2 = .{ .x = 10, .y = 0 }, .p3 = .{ .x = 10, .y = 0 } };
     try t.expect(curve.outsideChordStrip(&line, .{ .x = 5, .y = 1 }, 0.5));
     try t.expect(!curve.outsideChordStrip(&line, .{ .x = 5, .y = 0.25 }, 0.5));
+}
+
+test "supporting box faces must exclude both curve interiors" {
+    const t = std.testing;
+    const vertical: Cubic = .{ .p0 = .zero, .p1 = .zero, .p2 = .{ .x = 0, .y = 4 }, .p3 = .{ .x = 0, .y = 4 } };
+    const horizontal: Cubic = .{ .p0 = .zero, .p1 = .zero, .p2 = .{ .x = 4, .y = 0 }, .p3 = .{ .x = 4, .y = 0 } };
+    const opposite: Cubic = .{ .p0 = .zero, .p1 = .zero, .p2 = .{ .x = -1, .y = 2 }, .p3 = .{ .x = -2, .y = 0 } };
+    // At a right angle, x excludes one interior and y excludes the other.
+    try t.expect(isolatedEndpoint(horizontal.controlBounds(), vertical.controlBounds()));
+    try t.expect(isolatedEndpoint(opposite.controlBounds(), horizontal.controlBounds()));
+    // The second endpoint touches the interior of the vertical line.
+    // A single supporting x plane cannot certify this pair.
+    const returning: Cubic = .{ .p0 = .zero, .p1 = .{ .x = 1, .y = 0 }, .p2 = .{ .x = 1, .y = 2 }, .p3 = .{ .x = 0, .y = 2 } };
+    try t.expect(sharedEndpoint(&vertical, &returning) != null);
+    try t.expect(!isolatedEndpoint(vertical.controlBounds(), returning.controlBounds()));
+    try t.expect(!isolatedEndpoint(returning.controlBounds(), vertical.controlBounds()));
+    const reversed = horizontal.reversed();
+    try t.expect(sharedEndpoint(&horizontal, &reversed) == null);
 }

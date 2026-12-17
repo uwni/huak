@@ -20,7 +20,7 @@ pub fn createEdges(self: *graph.Builder, edge_capacity: usize, heads: []usize) !
     const vertices = self.graph.vertices.items;
     for (self.cuts, sources, 0..) |cuts, *source, i| {
         const handles = curves.hasHandles(&source.cubic);
-        for (cuts.items[1..], cuts.items[0 .. cuts.items.len - 1]) |last, first| {
+        for (cuts[1..], cuts[0 .. cuts.len - 1]) |last, first| {
             const from = self.vertexIndex(first.sample);
             const to = self.vertexIndex(last.sample);
             const part = graph.snappedPart(&source.cubic, handles, first.time, last.time, vertices[from].point, vertices[to].point);

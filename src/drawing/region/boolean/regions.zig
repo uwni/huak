@@ -106,7 +106,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
     for (components.items, 0..) |component, i| {
         const p: Point = rays[i].min;
         var windings: [2]i32 = .{ 0, 0 };
-        for (candidates[i].items) |other| {
+        for (candidates.row(i)) |other| {
             if (other == i) continue;
             for (component_edges[components.items[other].edge_start..][0..components.items[other].edge_len]) |index| {
                 const edge = &g.edges.items[index];
