@@ -65,8 +65,14 @@ test "subpaths preserve contour chains through namespaces UFCS lists and native 
         try t.expect(outside.signedArea() * inside.signedArea() < 0);
         try t.expect(!outside.open and !inside.open);
         const letter = runtime.path_values.items[machine.getGlobal("letter").?.handle.index];
-        try t.expect(!outside.segments.overlaps(letter.segments.view()));
+        try t.expect(outside.segments.isBorrowed() and inside.segments.isBorrowed());
+        try t.expect(outside.segments.overlaps(letter.segments.view()));
+        try t.expect(inside.segments.overlaps(letter.segments.view()));
         try t.expect(!inside.segments.overlaps(outside.segments.view()));
+        var editable = try outside.clone(t.allocator);
+        defer editable.deinit();
+        try t.expect(!editable.segments.overlaps(letter.segments.view()));
+        try t.expect(editable.segments.eql(outside.segments.view()));
         const pic = machine.getGlobal("pic").?;
         try t.expectEqual(@as(usize, 3), try scene.childCount(pic));
         var svg = try runtime.render(pic, .svg);
