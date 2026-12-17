@@ -1,0 +1,56 @@
+// Fractions run from the lower left to the upper right. Outside the
+// panel only the coordinate along the chosen edge is free.
+import assertions.assert
+
+export struct Position
+    side:string? = none
+    x:float = 1
+    y:float = 1
+    at:float = 0.5
+    gap:length = 5pt
+end
+
+export fn horizontal(name:string) -> bool
+    if name == "top" or name == "bottom" then return true end
+    assert(name == "left" or name == "right", "unknown axis side: " + name)
+    return false
+end
+
+export fn validate(position:Position)
+    side := position.side
+    if side != none then horizontal(side) end
+    assert(position.x >= 0 and position.x <= 1, "legend x must be between 0 and 1")
+    assert(position.y >= 0 and position.y <= 1, "legend y must be between 0 and 1")
+    assert(position.at >= 0 and position.at <= 1, "legend at must be between 0 and 1")
+    assert(position.gap >= 0pt, "legend gap must be nonnegative")
+end
+
+export fn inside(; x:float = 1, y:float = 1, gap:length = 5pt) -> Position
+    p := Position(x:, y:, gap:)
+    validate(p)
+    return p
+end
+
+export fn outside(side:string; at:float = 0.5, gap:length = 5pt) -> Position
+    p := Position(side:, at:, gap:)
+    validate(p)
+    return p
+end
+
+// The reserved depth includes the legend. It is local to this panel,
+// independently of any extra space shared with neighbouring panels.
+export fn offset(p:Position, span:vec2, size:vec2, depth:length) -> vec2
+    free := span-size
+    side := p.side
+    if side == none then
+        pad := (p.gap, p.gap)
+        travel := free-2*pad
+        return pad+(travel.x*p.x, travel.y*p.y)
+    end
+    if horizontal(side) then
+        if side == "bottom" then return (p.at*free.x, -depth) end
+        return (p.at*free.x, free.y+depth)
+    end
+    if side == "left" then return (-depth, p.at*free.y) end
+    return (free.x+depth, p.at*free.y)
+end

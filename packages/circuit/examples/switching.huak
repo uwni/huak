@@ -1,0 +1,26 @@
+// Four grading groups, a three-bar marking stage and three routes
+// through a mixed switching stage. All connections use the public ports.
+import color.rgb
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{absolute, port}
+import "../circuit.huak" as c
+
+ink := c.Style(stroke: rgb(0.06, 0.20, 0.32))
+wire := c.wire.with(style: c.Style(stroke: rgb(0.02, 0.45, 0.46)))
+m := 10*ink.unit_length
+d := ng.Scene(margin: 10pt)
+ng.drawing d do
+    a := +c.connecting_stage(absolute((0pt, m)), inlets: typ[16], outlets: typ[8], groups: typ[4], style: ink)
+    b := +c.marking_stage(absolute((14*m, 0pt)), stages: 3, style: ink)
+    s := +c.mixed_switching_stage(absolute((33.5*m, -m/2)), style: ink)
+    +wire(a.port("out"), b.port("in"))
+    +wire(b.port("out"), s.port("in"))
+    +Node(typ[Connecting], absolute((0pt, -6*m)), shape: none)
+    +Node(typ[Marking], absolute((14*m, -6*m)), shape: none)
+    +Node(typ[Switching], absolute((33.5*m, -6*m)), shape: none)
+    for i in 0:2 do
+        p := s.port("out"+str(i))
+        +Node(typ[#text(size: 9pt)[out#huak.i]], relative(p, (2*m, 0pt)), shape: none)
+    end
+end
+default d.picture

@@ -42,10 +42,17 @@ gates, butt/miter strokes), use `us := c.Style(standard: "ieee")` and
 `c.resistor(style: us)`. Requesting a symbol not defined in the chosen standard
 raises an explicit error.
 
-You may also import a standard directly (`import "@uwni/circuit/iec" as iec`)
-to call either semantic names (`iec.optical_receiver`) or IEC S-codes
-(`iec.S01327`). `c.iec_edition` gives the IEC snapshot edition and
+After `import "@uwni/circuit" as c`, use `c.iec` for direct access to IEC
+constructors such as `c.iec.optical_receiver()` and S-codes such as
+`c.iec.S01327()`.
+`c.iec_edition` gives the IEC snapshot edition and
 `c.iec_grid_page("S00583")` returns 521 (or `none` for gridless blocks).
+
+`c.positive_pulse()` (S00132) and `c.negative_pulse()` (S00133) are
+3M × 2M waveform qualifiers without ports. To repeat a qualifier, use
+`c.positive_pulse(count: 2)`. Adjacent pulses share one 1M baseline segment
+as in the S01263 chopper. A positive integer `count` gives a total width
+of `(2*count+1)M`. The train represents an idealized waveform.
 
 Compare the [IEC catalog](gallery/catalog.svg), [IEEE catalog](gallery/ansi.svg),
 and full [IEC 60617 gallery](gallery/iec.svg). See [STANDARDS.md](STANDARDS.md),
@@ -106,6 +113,22 @@ The [RC filter](examples/filter.huak) rotates a capacitor and connects it to
 two junctions. These are drawing primitives with no electrical simulation.
 
 ![RC low-pass filter](gallery/filter.svg)
+
+## Draw a switching network
+
+The [switching example](examples/switching.huak) connects three devices by
+their named ports. The first has four groups of 16 inlets and eight outlets
+each. Supply these labels with `c.connecting_stage(inlets: typ[16], outlets: typ[8], groups: typ[4])`.
+Omit `groups` for S00982 or all three labels for S00981. The labels describe
+capacity and do not create extra ports.
+
+![Connecting, marking and mixed switching stages](gallery/switching.svg)
+
+Dots delimit a marking stage and semicircles delimit a switching stage.
+Use `stages: 3` for the three-bar forms S00987 and S00990. On a mixed
+stage, `out0`, `out1` and `out2` exit after one, two and three bars.
+The [reference table](STANDARDS.md#交换网络iec-60617-9) lists the 12 presets
+available as `c.iec.S00981()` through `c.iec.S00991()` and `c.iec.S00994()`.
 
 ## Generate pin groups
 
@@ -224,6 +247,11 @@ paths. Typst controls the lettering.
 | `amplifier_triangle`, `amplifier_box` | `in`, `out` (S01239, S01240) |
 | `amplifier` | Custom `inputs` (default `["in"]`), `outputs` (default `["out"]`), optional `function`, `gain`, `weights`, `output_gains`, `width`, `height`, `power: true` (S01781, `schematic`/`ansi`) |
 | `amplification`, `radiation`, `coherent_radiation`, `ionizing_radiation`, `bidirectional_radiation`, `bidirectional_coherent_radiation`, `resonator`, `reflector`, `partial_reflector`, `mux_qualifier`, `demux_qualifier`, `muldex_qualifier`, `polarization_plane`, `polarization_circular`, `radiation_azimuth`, `radiation_azimuth_variable`, `radiation_elevation`, `radiation_elevation_variable`, `radiation_azimuth_elevation`, `direction_finder_mark`, `waveguide_transition`, `cavity_resonator`, `aperture_coupler` | None (qualifying symbols / outlines) |
+| `positive_pulse(count: 1)`, `negative_pulse(count: 1)` | None (waveform qualifiers) |
+| `connecting_stage`, `marking_stage`, `switching_stage`, `automatic_switching_equipment` | `in`, `out` |
+| `branching_stage` | `in`, `out0`, `out1` (top to bottom) |
+| `trunk_stage` | `both` left, `in` upper right, `out` lower right |
+| `mixed_marking_stage`, `mixed_switching_stage` | `in`, `out0`, `out1`, `out2` (top to bottom) |
 | `photoresistor` | `A` top, `B` bottom |
 | `photovoltaic_cell` | `-` top, `+` bottom |
 | `phototransistor` | `E` top-right, `C` bottom-right (PNP) |
@@ -281,7 +309,7 @@ zig run -OReleaseSafe tests/acceptance.zig -- ../../zig-out/bin/huak ../../libty
 Append the path to the 1,971-page IEC 60617:2020-12 DS PDF to verify
 the edition and the symbol and application note numbers on the cited
 pages of [STANDARDS.md](STANDARDS.md). The test uses `pdftotext` and
-checks references only. Drawing geometry is checked in [iec.huak](tests/iec.huak).
+checks references only. Drawing geometry is checked in [iec.huak](tests/iec.huak) and [switching.huak](tests/switching.huak).
 
 Independently, append a path to `Device.kicad_sym` to check the four KiCad symbols
 against the local library. The optional reader expects KiCad 10's

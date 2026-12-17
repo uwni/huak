@@ -15,7 +15,7 @@ plotting ax do
     ylabel typ[Amplitude]
     +lines x [0,1,2] y [0,1,0.6] named typ[Model]
     +scatter x [0,1,2] y [0.1,0.9,0.7] marked point named typ[Measured]
-    legend "top-left"
+    legend inside(x: 0)
 end
 
 default render fig
@@ -34,6 +34,8 @@ default render fig
 - 共用 Marker：圆、方形、菱形、四向三角形、加号、叉号、星形和自定义路径。
 
 完整参数和数据语义见 [API 文档](docs/plot.md)；示例及真实 SVG/PDF 见 [图集](docs/gallery.md)。实际运行记录及限制见 [验证记录](docs/verification.md)。
+
+如需指定图题与顶轴之间的留白，在渲染前设置 `ax.title_gap = 12pt`。间距从顶轴可见内容的上缘量至图题下缘。无顶轴时从绘图区上边量起，默认 `none` 沿用自动布局。
 
 ## 配色
 
@@ -96,11 +98,24 @@ default render fig
 plotting ax do
     +Dumbbell(["A", "B", "C"], [2, 8, 4], [7, 5, 9],
         start_label: typ[Before], finish_label: typ[After])
-    legend "outside-right"
+    legend outside("right")
 end
 ```
 
 也可以写 `+dumbbell categories rows from before to after`。默认横向，`orientation: "vertical"` 改为纵向。用 `marker` 统一两端的标记，或用 `start_marker`、`finish_marker` 分别指定。两端颜色和图例文字也可独立设置。若每行另有阈值，可叠加一层带短竖线标记的散点，见[示例](examples/dumbbell.huak)和[效果图](gallery/dumbbell.svg)。
+
+## 图例位置
+
+`legend` 接受 `Position` 或 `none`（默认隐藏）。用 `inside()` 把图例放在绘图区右上角，用 `outside("right")` 把图例放在右侧居中。图例默认单列，列数由 `Axis.legend_columns` 指定。
+
+| 位置 | 写法 |
+|---|---|
+| 内部左上 | `legend inside(x: 0)` |
+| 内部居中 | `legend inside(x: 0.5, y: 0.5)` |
+| 右侧靠下 | `legend outside("right", at: 0)` |
+| 下方居中，间距 8pt | `legend outside("bottom", gap: 8pt)` |
+
+`x`、`y` 和 `at` 都是 0 到 1 的比例，沿扣除图例尺寸后的可用空间从左向右、从下向上计算。内置图例的 `gap` 是四边内缩量，外置图例的 `gap` 是图例与所选侧已有内容的距离，默认均为 5pt。
 
 ## 标记与线条之间留白
 

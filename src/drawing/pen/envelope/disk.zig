@@ -94,6 +94,15 @@ fn circularParallel(builder: *Builder, a: Path.Arc, radius: f64) Error!void {
     try builder.arcTo(result);
 }
 
+/// Intersection of the two tangent lines on the bisector. The gradient
+/// cover uses the same limit as the stroke outline.
+pub inline fn miterOffset(from: Point, to: Point, radius: f64, limit: f64) ?Point {
+    const bisector = from.add(to);
+    const length = bisector.norm();
+    if (length > 0 and 2 / length <= limit) return bisector.scale(radius * 2 / (length * length));
+    return null;
+}
+
 fn transition(builder: *Builder, at: Point, incoming: Point, outgoing: Point, radius: f64) Error!void {
     if (incoming.eql(outgoing)) return;
     const from = right(incoming);
@@ -103,12 +112,8 @@ fn transition(builder: *Builder, at: Point, incoming: Point, outgoing: Point, ra
     if (cross > 0 or (cross == 0 and dot < 0)) switch (builder.options.join) {
         .round => return turn(builder, at, radius, from, std.math.atan2(@abs(cross), dot), try builder.offsetPoint(at, to.scale(radius))),
         .miter => {
-            // Intersection of the two tangent lines lies on the bisector.
-            const bisector = from.add(to);
-            const length = bisector.norm();
-            if (length > 0 and 2 / length <= builder.options.miter_limit) {
-                try builder.line(try builder.offsetPoint(at, bisector.scale(radius * 2 / (length * length))));
-            }
+            if (miterOffset(from, to, radius, builder.options.miter_limit)) |offset|
+                try builder.line(try builder.offsetPoint(at, offset));
         },
         .bevel => {},
     };

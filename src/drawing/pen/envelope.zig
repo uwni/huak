@@ -31,6 +31,16 @@ pub const Options = struct {
     join: styles.Join = .round,
     miter_limit: f64 = styles.default_miter_limit,
 
+    /// A styled stroke takes geometry from its pen and numerical budgets
+    /// from the caller. All outline consumers use the same precedence.
+    pub inline fn forPen(self: Options, pen: *const @import("../style.zig").Pen) Options {
+        var result = self;
+        result.cap = pen.cap;
+        result.join = pen.join;
+        result.miter_limit = pen.miter_limit;
+        return result;
+    }
+
     pub fn validate(self: Options) Error!void {
         if (!std.math.isFinite(self.tolerance) or self.tolerance <= 0) return error.InvalidTolerance;
         if (self.max_segments == 0 or self.max_vertices < 3 or self.max_depth > 64) return error.StrokeWorkLimit;

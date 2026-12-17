@@ -13,6 +13,6 @@ plotting ax do
     +lines x [1, 10, 100, 1000] y [-3, -6, -16, -35] named typ[Gain]
     +lines x [1, 10, 100, 1000] y [8, 30, 95, 165] on_axes x "bottom" y "right" marked (marker "diamond" sized 5pt) named typ[Phase]
     +arrow from (5, -28) to (70, -15) stroked pen(fig.ink, 1pt)
-    legend "bottom-left"
+    legend inside(x: 0, y: 0)
 end
 default render fig

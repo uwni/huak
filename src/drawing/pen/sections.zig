@@ -37,10 +37,7 @@ pub fn extract(allocator: Allocator, source: Path, pen: DisplayList.Pen, ranges:
             if (range.begin < contour.begin or range.end > contour.end or range.begin > range.end or (range.begin == range.end and contour.begin != contour.end)) return error.InvalidSection;
         }
     }
-    var settings = options;
-    settings.cap = pen.cap;
-    settings.join = pen.join;
-    settings.miter_limit = pen.miter_limit;
+    const settings = options.forPen(&pen);
     try settings.validate();
     if (ranges.len == 0) return allocator.alloc(Path, 0);
     if (!pen.paint.hasInk()) {

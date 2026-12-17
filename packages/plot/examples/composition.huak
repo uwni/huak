@@ -12,6 +12,6 @@ plotting ax do
     +hline 2 dashed [3pt, 2pt] named typ[Threshold]
     +vline 3 colored scheme.muted
     +Annotate(3, 4, typ[Peak], clip: false)
-    legend "outside-bottom"
+    legend outside("bottom", at: 0)
 end
 default render fig

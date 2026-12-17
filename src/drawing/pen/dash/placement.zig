@@ -65,9 +65,7 @@ pub fn Placer(comptime mode: Path.Source.Mode) type {
             var point = start;
             while (consumed < length) {
                 try self.visit();
-                const amount = @min(self.state.remaining, length - consumed);
-                const next = consumed + amount;
-                if (next == consumed) return error.PrecisionRange;
+                const next = try self.state.consume(consumed, length);
                 const fraction: f64 = if (next >= length) 1 else next / length;
                 const finish = if (next >= length) end else start.add(delta.scale(fraction));
                 if (point.eql(finish)) return error.PrecisionRange;
@@ -80,7 +78,6 @@ pub fn Placer(comptime mode: Path.Source.Mode) type {
                 consumed = next;
                 if (mode != .none) parameter = fraction;
                 point = finish;
-                self.state.remaining -= amount;
                 if (self.state.remaining <= 0) {
                     self.state.next();
                     try self.zeros(point, mode.point(span, fraction));
@@ -105,9 +102,7 @@ pub fn Placer(comptime mode: Path.Source.Mode) type {
             var point = start;
             while (consumed < length) {
                 try self.visit();
-                const amount = @min(self.state.remaining, length - consumed);
-                const next = consumed + amount;
-                if (next == consumed) return error.PrecisionRange;
+                const next = try self.state.consume(consumed, length);
                 const finish = if (next >= length) 1 else std.math.clamp((measured.sample(begin + next) catch |err| switch (err) {
                     error.InvalidParameter => return error.PrecisionRange,
                     error.ZeroVector => return error.PrecisionRange,
@@ -128,7 +123,6 @@ pub fn Placer(comptime mode: Path.Source.Mode) type {
                 consumed = next;
                 parameter = finish;
                 point = cut.end();
-                self.state.remaining -= amount;
                 if (self.state.remaining <= 0) {
                     self.state.next();
                     try self.zeros(point, mode.point(span, finish));
@@ -141,6 +135,21 @@ pub const State = struct {
     pattern: []const f64,
     index: usize = 0,
     remaining: f64 = 0,
+
+    // When this pattern element reaches the endpoint, retain the exact
+    // length. consumed + (length - consumed) can leave a phantom last step.
+    inline fn consume(self: *State, consumed: f64, length: f64) error{PrecisionRange}!f64 {
+        const left = length - consumed;
+        if (self.remaining >= left) {
+            self.remaining -= left;
+            return length;
+        }
+        const finish = consumed + self.remaining;
+        if (finish == consumed) return error.PrecisionRange;
+        self.remaining = 0;
+        return finish;
+    }
+
     fn on(self: State) bool {
         return self.index % 2 == 0;
     }

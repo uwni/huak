@@ -1,10 +1,12 @@
 // Self-contained IEC 60617:2020-12 DS symbol implementation.
 import "iec/grid.huak".{edition, grid_page}
 import "iec/discrete.huak".*
+import "iec/switching.huak".*
 import "iec/active.huak".*
 import "iec/logic.huak".*
 import "iec/blocks.huak".*
 import "iec/optoelectronics.huak".*
+import "iec/pulses.huak".{positive_pulse, negative_pulse}
 import "iec/optics.huak".*
 import "iec/lasers.huak".*
 import "iec/transmission.huak".*
@@ -24,9 +26,12 @@ export ic, mux, demux, alu
 export npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier, tapped_delay
 export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
 export switch, spdt, fuse, lamp
+export connecting_stage, branching_stage, trunk_stage, automatic_switching_equipment
+export marking_stage, switching_stage, mixed_marking_stage, mixed_switching_stage
 export diode, zener, led, photodiode, battery, voltage_source, current_source, ground
 export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop
 export radiation, coherent_radiation, ionizing_radiation, bidirectional_radiation, bidirectional_coherent_radiation
+export positive_pulse, negative_pulse
 export photoresistor, photovoltaic_cell, phototransistor, optocoupler, slot_optocoupler
 export optical_fibre, multimode_fibre, singlemode_fibre, graded_index_fibre
 export optical_transmitter, optical_receiver, coherent_transmitter, mode_scrambler, cladding_mode_stripper
@@ -63,9 +68,10 @@ export distortion_corrector, attenuation_equalizer, phase_equalizer, delay_equal
 export clipper, preset_base_limiter, positive_peak_clipper, negative_peak_clipper, dsb_modulator, pcm_modulator
 
 export S00002, S00003, S00011, S00012, S00013, S00017, S00042
-export S00127, S00128, S00129, S00130, S00131, S00205, S00206
+export S00127, S00128, S00129, S00130, S00131, S00132, S00133, S00205, S00206
 export S00583, S00591, S00592, S00604, S00605, S00606, S00607, S00608, S00609, S00610, S00611, S00612
 export S00641, S00684, S00686, S00687, S00691, S00692, S00842, S00965
+export S00981, S00982, S00983, S00984, S00985, S00986, S00987, S00988, S00989, S00990, S00991, S00994
 export S01094, S01095, S01096, S01097, S01098, S01099, S01100, S01101, S01102, S01103, S01104, S01105
 export S01106, S01107, S01108, S01109, S01110, S01111, S01112, S01114, S01115, S01116, S01119, S01120
 export S01121, S01122, S01123, S01124, S01138, S01139, S01140, S01141, S01142, S01143, S01144, S01146
@@ -82,6 +88,10 @@ export S01319, S01320, S01321, S01326, S01327, S01328, S01332, S01333, S01334, S
 export S01338, S01339, S01340, S01418, S01457, S01657, S01781, S01782, S01919, S01920
 
 export symbols := {
+    "connecting_stage": connecting_stage, "branching_stage": branching_stage, "trunk_stage": trunk_stage,
+    "marking_stage": marking_stage, "mixed_marking_stage": mixed_marking_stage,
+    "switching_stage": switching_stage, "mixed_switching_stage": mixed_switching_stage,
+    "automatic_switching_equipment": automatic_switching_equipment,
     "ic": ic, "mux": mux, "demux": demux, "alu": alu,
     "npn": npn, "pnp": pnp, "nmos": nmos, "pmos": pmos, "op_amp": op_amp,
     "amplification": amplification, "amplifier_triangle": amplifier_triangle, "amplifier_box": amplifier_box,
@@ -94,6 +104,7 @@ export symbols := {
     "or_gate": or_gate, "nor_gate": nor_gate, "xor_gate": xor_gate, "xnor_gate": xnor_gate, "d_flip_flop": d_flip_flop,
     "radiation": radiation, "coherent_radiation": coherent_radiation, "ionizing_radiation": ionizing_radiation,
     "bidirectional_radiation": bidirectional_radiation, "bidirectional_coherent_radiation": bidirectional_coherent_radiation,
+    "positive_pulse": positive_pulse, "negative_pulse": negative_pulse,
     "photoresistor": photoresistor, "photovoltaic_cell": photovoltaic_cell, "phototransistor": phototransistor,
     "optocoupler": optocoupler, "slot_optocoupler": slot_optocoupler,
     "optical_fibre": optical_fibre, "multimode_fibre": multimode_fibre, "singlemode_fibre": singlemode_fibre, "graded_index_fibre": graded_index_fibre,

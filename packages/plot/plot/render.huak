@@ -15,7 +15,7 @@ export fn render(fig:Figure) -> picture
     colors := fig.palette ?? palette.huak()
     assert(len(colors) > 0, "palette must not be empty")
     panels := prepare(fig)
-    layout(fig, panels)
+    layout(fig, panels, colors)
     // auto_bounds crops the output to the drawn content instead of the figure.
     dst := block
         if fig.auto_bounds then return picture() end
@@ -61,7 +61,7 @@ export fn render(fig:Figure) -> picture
             paint_layer(target, view, item, ink, width)
         end
         decorations(dst, panel, fig, true)
-        legend(dst, panel, fig, colors)
+        legend(dst, panel)
         colorbar(dst, panel, fig.ink)
     end
     return dst

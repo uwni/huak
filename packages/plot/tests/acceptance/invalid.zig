@@ -4,6 +4,15 @@
 pub const Case = struct { source: []const u8, expected: []const u8 };
 
 pub const cases = [_]Case{
+    .{ .source = "inside(x: -0.1)", .expected = "legend x must be between 0 and 1" },
+    .{ .source = "inside(y: 1.1)", .expected = "legend y must be between 0 and 1" },
+    .{ .source = "outside(\"right\", at: -0.1)", .expected = "legend at must be between 0 and 1" },
+    .{ .source = "outside(\"top\", at: 1.1)", .expected = "legend at must be between 0 and 1" },
+    .{ .source = "outside(\"north\")", .expected = "unknown axis side" },
+    .{ .source = "inside(gap: -1pt)", .expected = "legend gap must be nonnegative" },
+    .{ .source = "outside(\"left\", gap: -1pt)", .expected = "legend gap must be nonnegative" },
+    .{ .source = "a:=axis(f); a.legend=Position(x: 2); render(f)", .expected = "legend x must be between 0 and 1" },
+    .{ .source = "a:=axis(f); plotting a do legend \"top-right\" end", .expected = "expected Position" },
     .{ .source = "linear((0,0),(0,0),[color.rgb(0,0,0),color.rgb(0,0,1)])", .expected = "InvalidStyle" },
     .{ .source = "linear((0,0),(0,1),[color.rgb(0,0,0),color.rgb(0,0,1)],offsets:[0,0.5])", .expected = "InvalidStyle" },
     .{ .source = "a:=axis(f); plotting a do +area x [0,1] y [0,1] filled 42 end; render(f)", .expected = "expected color | gradient" },
@@ -33,6 +42,7 @@ pub const cases = [_]Case{
     .{ .source = "a:=axis(f); b:=axis(f,(1,0)); plotting a do xlim [0,10]; breaks \"bottom\" over [[2,6]] end; plotting b do breaks \"bottom\" over [[3,7]] end; link_x(f,[a,b]); render(f)", .expected = "conflicting breaks" },
     .{ .source = "a:=axis(f); plotting a do +side \"north\" end", .expected = "unknown axis side" },
     .{ .source = "a:=add_axis(f,Axis(title:typ[T],title_align:\"top\")); plotting a do +lines x [0,1] y [0,1] end; render(f)", .expected = "title_align must be left, center or right" },
+    .{ .source = "a:=axis(f); a.title_gap=-1pt; render(f)", .expected = "title_gap must be nonnegative" },
     .{ .source = "a:=axis(f); plotting a do +scatter x [0] y [0] on_axes x \"top\" y \"right\" end; render(f)", .expected = "undeclared axis side" },
     .{ .source = "a:=axis(f); plotting a do remap \"top\" ticks [1,10] to [typ[A]] end", .expected = "labels differ" },
     .{ .source = "a:=axis(f); plotting a do +Side(\"bottom\",decades:[1,2,5]) end; render(f)", .expected = "require a log10 scale" },

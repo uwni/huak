@@ -14,7 +14,7 @@ plotting curves do
     title typ[Functions and parametric curves]
     +graph damped over [0, 12] named typ[Damped wave]
     +parametric lissajous over [0, 6.2832] named typ[Lissajous]
-    legend "bottom-right"
+    legend inside(y: 0)
 end
 
 plotting response do

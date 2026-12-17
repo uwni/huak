@@ -5,6 +5,7 @@ const Path = @import("../path/Path.zig");
 const Pen = @import("../style.zig").Pen;
 const Transform = @import("../geometry.zig").Transform;
 pub const Motion = @import("Motion.zig");
+pub const PathGradient = @import("PathGradient.zig");
 
 pub const Nib = @import("nib.zig").Nib;
 pub const OwnedNib = @import("nib.zig").OwnedNib;
@@ -36,10 +37,7 @@ pub fn footprint(allocator: std.mem.Allocator, source: Path, pen: *const Pen, to
 /// results are closed outlines in the coordinates of the input path.
 pub fn resolveStroke(allocator: std.mem.Allocator, source: Path, pen: *const Pen, options: StrokeOptions, representation: Representation) !Stroke {
     if (pen.motion != null) return .{ .path = try motionOutline(allocator, source, pen, options) };
-    var geometry = options;
-    geometry.cap = pen.cap;
-    geometry.join = pen.join;
-    geometry.miter_limit = pen.miter_limit;
+    const geometry = options.forPen(pen);
     var dash = if (pen.dash.len == 0) null else try dashed(allocator, source, pen.dash, pen.dash_phase, geometry);
     defer if (dash) |*value| value.deinit();
     const center = dash orelse source;
@@ -57,6 +55,7 @@ pub const Cap = @import("stroke.zig").Cap;
 pub const Join = @import("stroke.zig").Join;
 
 test {
+    _ = PathGradient;
     _ = @import("nib.zig");
     _ = @import("outline.zig");
     _ = @import("dash.zig");

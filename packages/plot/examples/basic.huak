@@ -11,6 +11,6 @@ plotting ax do
     ylabel typ[Amplitude]
     +lines x xs y model named typ[Model]
     +scatter x xs y measured marked point named typ[Measured]
-    legend "top-left"
+    legend inside(x: 0)
 end
 default render fig

@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     const cwd = std.Io.Dir.cwd();
     const run = Run{ .a = a, .io = io, .binary = try cwd.realPathFileAlloc(io, args[1], a), .library = args[2] };
     try cwd.createDirPath(io, "target/acceptance");
-    for ([_][]const u8{ "blocks", "ports", "ports_batch2", "parts", "iec", "iec_batch1", "iec_batch2", "width", "width_batch2" }) |name| {
+    for ([_][]const u8{ "blocks", "ports", "ports_batch2", "parts", "iec", "iec_batch1", "iec_batch2", "switching", "width", "width_batch2" }) |name| {
         try run.huak(&.{try a.print("tests/{s}.huak", .{name})}, null);
     }
 
@@ -91,6 +91,11 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.light_rays(0pt)", "ray length must be positive" },
         .{ "c.ground_bars(3pt, count: 0)", "bar count" },
         .{ "c.polarity(0pt)", "polarity size" },
+        .{ "c.positive_pulse(count: 0)", "pulse count must be positive" },
+        .{ "c.marking_stage(stages: 0)", "connecting stage count must be positive" },
+        .{ "c.switching_stage(stages: -1)", "connecting stage count must be positive" },
+        .{ "c.connecting_stage(style: c.Style(standard: \"ieee\"))", "connecting_stage is not defined in standard 'ieee'" },
+        .{ "c.negative_pulse(count: -1)", "pulse count must be positive" },
         .{ "c.demux(3, pitch: 0pt)", "pin pitch must be positive" },
         .{ "c.and_gate(1)", "at least two inputs" },
         .{ "c.numbered(\"D\", -1)", "pin count must be nonnegative" },
@@ -100,6 +105,8 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.kicad(\"Device:C\", thickness: 0pt)", "stroke width must be positive" },
         .{ "c.mux(4, pitch: 3pt, style: c.Style(thickness: 1.2pt))", "two stroke widths of clear space" },
         .{ "c.optical_receiver(style: c.Style(standard: \"ieee\"))", "optical_receiver is not defined in standard 'ieee'" },
+        .{ "c.positive_pulse(style: c.Style(standard: \"ieee\"))", "positive_pulse is not defined in standard 'ieee'" },
+        .{ "c.negative_pulse(style: c.Style(standard: \"ieee\"))", "negative_pulse is not defined in standard 'ieee'" },
         .{ "c.tapped_delay(style: c.Style(standard: \"ieee\"))", "tapped_delay is not defined in standard 'ieee'" },
         .{ "c.amplifier(style: c.Style(standard: \"ieee\"))", "amplifier is not defined in standard 'ieee'" },
         .{ "c.waveguide_coupler(style: c.Style(standard: \"ieee\"))", "waveguide_coupler is not defined in standard 'ieee'" },
@@ -129,6 +136,7 @@ pub fn main(init: std.process.Init) !void {
         .{ .file = "examples/catalog.huak", .exports = &.{ "catalog", "ieee" } },
         .{ .file = "examples/parts.huak", .exports = &.{"parts"} },
         .{ .file = "examples/filter.huak", .exports = &.{"filter"} },
+        .{ .file = "examples/switching.huak", .exports = &.{"switching"} },
         .{ .file = "examples/iec.huak", .exports = &.{"iec"} },
         .{ .file = "examples/kicad.huak", .exports = &.{"kicad"} },
         .{ .file = "tests/standards.huak", .exports = &.{"parity"} },

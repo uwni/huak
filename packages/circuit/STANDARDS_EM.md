@@ -1,8 +1,17 @@
 # 光子、波导、激光、RF 与放大器 IEC 核对表
 
-本表延续 [STANDARDS.md](STANDARDS.md)，记录 **IEC 60617:2020-12 DS** 中带点阵网格的新增 92 项条目（含 `diode`、`led`、`photodiode` 3 项既有符号的 `iec` 分支，连同原 5 项共 97 项）。`tests/acceptance.zig` 会合并本文件与 `STANDARDS.md` 校验全部条目与注记页码。
+本表延续 [STANDARDS.md](STANDARDS.md)，记录 **IEC 60617:2020-12 DS** 中带点阵网格的条目。`tests/acceptance.zig` 会合并四份核对表校验全部条目与注记页码。
 
-以下新增符号在 `schematic` 与 `ansi` 模式下复用同一 `M` 网格几何（线端/转角仍遵循各样式约定）。标有“*近似*”的内部细节未落在整数 `M` 格点上，按原始位图像素比例取最近值，不等同于 IEC 原始 CAD 矢量实体。
+下表给出 `standard: "iec"` 的 `M` 网格几何。`positive_pulse` 与 `negative_pulse` 仅在 IEC 中提供。标有“*近似*”的内部细节未落在整数 `M` 格点上，按原始位图像素比例取最近值，不等同于 IEC 原始 CAD 矢量实体。
+
+## 脉冲限定符（`pulses.huak`）
+
+| 构造函数 | 条目与页码 | 网格约束（单位 M） |
+| --- | --- | --- |
+| `positive_pulse` | S00132 p.129 | 三段水平线各长 1，纵坐标依次为 −1、1、−1，两次跳变位于 x = ±0.5。 |
+| `negative_pulse` | S00133 p.130 | S00132 关于水平轴的镜像，纵坐标依次为 1、−1、1。 |
+
+按 A00044 p.1654，两者表示理想化波形。单个限定符宽 3、高 2，无端口。`count` 默认为 1。重复时参照 S01263 p.1041 的双脉冲，相邻脉冲共用一段长 1 的基线，总宽为 `2*count+1`。脉冲列是限定符的组合。
 
 ## 辐射与光电子（`optoelectronics.huak`、`discrete.huak`）
 

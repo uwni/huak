@@ -70,8 +70,8 @@ assert(abs(last.x-260pt) < 1e-9pt and abs(last.y-170pt) < 1e-9pt, "graph ends at
 part := view(ax, scales.Scale(kind: "linear", low: 4, high: 8), scales.Scale(kind: "linear", low: -1, high: 1), (240pt, 160pt))
 clipped := picture()
 paint_layer(clipped, part, graph wave over [0, 12], ink, 1pt)
-inside := clipped.paths[0]
-assert(abs(point_at(inside, 0).x-20pt) < 1e-9pt and abs(point_at(inside, len(measure(inside).curves)).x-260pt) < 1e-9pt, "a graph spans only its view")
+visible := clipped.paths[0]
+assert(abs(point_at(visible, 0).x-20pt) < 1e-9pt and abs(point_at(visible, len(measure(visible).curves)).x-260pt) < 1e-9pt, "a graph spans only its view")
 
 // The points for the automatic range include both ends; a log10 x axis
 // spaces them in exponents.
@@ -100,7 +100,7 @@ end
 plotting ax do
     +graph wave over [0, 12] named typ[wave]
     +Parametric(circle, [0, 6.283185307179586], samples: 64, label: typ[circle])
-    legend "top-right"
+    legend inside()
 end
 panel:panels.Panel := panels.prepare(fig)[0]
 assert(abs(panel.x.low+1.65) < 1e-9 and abs(panel.x.high-12.65) < 1e-9, "x range from the range points")

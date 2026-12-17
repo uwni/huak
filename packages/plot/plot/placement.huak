@@ -1,6 +1,9 @@
 // Placing panels: margins and ticks of each panel, shared ticks, then each
 // panel's cell and its axis-break pieces.
-import math.{min, max, ceil}
+import math.{min, max}
+import palette
+import "guides.huak" as guides
+import "position.huak" as positions
 import assertions.assert
 import "model.huak".{Figure, horizontal, primary}
 import "rulers.huak" as rulers
@@ -23,6 +26,13 @@ fn add_legends(panel:Panel, index:int)
     end
 end
 
+title_margin := 3pt
+
+fn ruler_extent(panel:Panel, side:string) -> length
+    if dict_contains(panel.rulers_by_side, side) then return panel.rulers_by_side[side].extent end
+    return 0pt
+end
+
 fn measure(panel:Panel, fig:Figure, available:vec2)
     ax := panel.source
     size := ax.font_size ?? fig.font_size
@@ -43,28 +53,21 @@ fn measure(panel:Panel, fig:Figure, available:vec2)
     panel.xt = panel.rulers_by_side[primary(ax, "x")].ticks
     panel.yt = panel.rulers_by_side[primary(ax, "y")].ticks
     heading := ax.title
-    if heading != none then panel.top = panel.top+heading.height+6pt end
+    gap := ax.title_gap
+    if gap != none then assert(gap >= 0pt, "title_gap must be nonnegative") end
+    if heading != none then
+        if gap == none then
+            panel.top = panel.top+heading.height+2*title_margin
+        else
+            // Keep an explicit gap local even if adjacent panels need more room.
+            panel.title_offset = ruler_extent(panel, "top")+gap+labels.extent(heading).y
+            panel.top = panel.title_offset+title_margin
+        end
+    end
     title_align := ax.title_align
     assert(title_align == "left" or title_align == "center" or title_align == "right", "title_align must be left, center or right")
-    position := ax.legend
-    assert(scales.index(["none", "top-right", "top-left", "bottom-right", "bottom-left", "outside-right", "outside-bottom"], position) >= 0, "unknown legend position")
-    panel.legends = []
-    legend_width := 0pt; legend_height := 0pt
-    for i in 0:len(panel.layers)-1 do add_legends(panel, i) end
-    for entry in panel.legends do
-        legend_width = max(legend_width, entry.label.width+36pt)
-        legend_height = max(legend_height, entry.label.height+7pt)
-    end
-    columns := ax.legend_columns
-    assert(columns > 0, "legend columns must be positive")
-    panel.legend_size = (legend_width*columns+8pt, legend_height*ceil(float(len(panel.legends))/columns)+8pt)
-    panel.legend_right = 0pt; panel.legend_bottom = 0pt
-    if len(panel.legends) > 0 then
-        if position == "outside-right" then panel.legend_right = panel.legend_size.x+6pt end
-        if position == "outside-bottom" then panel.legend_bottom = panel.legend_size.y+6pt end
-    end
     panel.color_layer = none; panel.color_ticks = []; panel.color_labels = []
-    panel.color_right = 0pt; panel.color_bottom = 0pt
+    panel.color_right = 0pt
     colorbar := ax.colorbar
     if colorbar != none then
         assert(colorbar == "right" or colorbar == "bottom", "colorbar position must be right or bottom")
@@ -85,12 +88,44 @@ fn measure(panel:Panel, fig:Figure, available:vec2)
                 panel.color_labels += [body]
                 max_width = max(max_width, body.width); max_height = max(max_height, body.height)
             end
-            if colorbar == "right" then panel.color_right = 28pt+max_width
-            else panel.color_bottom = 28pt+max_height end
+            if colorbar == "right" then
+                panel.color_right = 28pt+max_width
+                panel.right = panel.right+panel.color_right
+            else panel.bottom = panel.bottom+28pt+max_height end
         end
     end
-    panel.right = panel.right+panel.legend_right+panel.color_right
-    panel.bottom = panel.bottom+panel.legend_bottom+panel.color_bottom
+end
+
+fn reserve_legend(panel:Panel)
+    ax := panel.source
+    if ax.title_gap == none or ax.title == none then panel.title_offset = panel.top-title_margin end
+    if ax.colorbar == "right" then panel.color_offset = panel.right-panel.color_right+4pt
+    elseif ax.colorbar == "bottom" then panel.color_offset = panel.bottom-20pt end
+    position := ax.legend
+    if position == none or panel.legend_body == none then return end
+    side := position.side
+    if side == none then return end
+    // Keep the cell's outer margin outside the key. Shared rows/columns
+    // take the largest total margin, never the largest local offset.
+    extent := ruler_extent(panel, side)
+    if side == "top" and ax.title != none then extent = panel.title_offset end
+    if ax.colorbar == side then
+        thickness := 0pt
+        for body in panel.color_labels do
+            bounds := labels.extent(body)
+            if side == "right" then thickness = max(thickness, bounds.x)
+            else thickness = max(thickness, bounds.y) end
+        end
+        extent = panel.color_offset+guides.bar_label_offset+thickness
+        if side == "right" then extent = extent+guides.bar_width end
+    end
+    extra := panel.legend_size.x+position.gap
+    if horizontal(side) then extra = panel.legend_size.y+position.gap end
+    panel.legend_depth = extent+extra
+    if side == "left" then panel.left = panel.left+extra
+    elseif side == "right" then panel.right = panel.right+extra
+    elseif side == "top" then panel.top = panel.top+extra
+    else panel.bottom = panel.bottom+extra end
 end
 
 fn share_ticks(panels:list, groups:list, dimension:string)
@@ -129,26 +164,58 @@ fn share_ticks(panels:list, groups:list, dimension:string)
     end
 end
 
-export fn layout(fig:Figure, panels:list)
+fn align_margins(panels:list)
+    for panel in panels do
+        for other in panels do
+            if other.source.cell.y == panel.source.cell.y then
+                panel.left = max(panel.left, other.left)
+                panel.right = max(panel.right, other.right)
+            end
+            if other.source.cell.x == panel.source.cell.x then
+                panel.top = max(panel.top, other.top)
+                panel.bottom = max(panel.bottom, other.bottom)
+            end
+        end
+    end
+end
+
+export fn layout(fig:Figure, panels:list, colors:list? = none)
     rows := 1; cols := 1
     for panel in panels do rows = max(rows, int(panel.source.cell.x)+1); cols = max(cols, int(panel.source.cell.y)+1) end
     margin := fig.margin
     gap := fig.gap
     assert(margin >= 0pt and gap >= 0pt, "figure spacing must be nonnegative")
     cell := ((fig.width-2*margin-(cols-1)*gap)/cols, (fig.height-2*margin-(rows-1)*gap)/rows)
-    for panel in panels do measure(panel, fig, cell) end
+    for panel in panels do
+        position := panel.source.legend
+        panel.legends = []
+        panel.legend_body = none
+        panel.legend_size = (0pt, 0pt)
+        panel.legend_depth = 0pt
+        assert(panel.source.legend_columns > 0, "legend columns must be positive")
+        for i in 0:len(panel.layers)-1 do add_legends(panel, i) end
+        if position != none then
+            positions.validate(position)
+            if len(panel.legends) > 0 then guides.prepare_legend(panel, fig, colors ?? fig.palette ?? palette.huak()) end
+        end
+        measure(panel, fig, cell)
+    end
     if len(fig.xlinks) > 0 or len(fig.ylinks) > 0 then
         share_ticks(panels, fig.xlinks, "x"); share_ticks(panels, fig.ylinks, "y")
         for panel in panels do measure(panel, fig, cell) end
     end
+    // Align the existing decorations before adding an outside key, so
+    // reserving its strip never moves a title or colorbar into that strip.
+    align_margins(panels)
+    outside_keys := false
     for panel in panels do
-        left := panel.left; right := panel.right; top := panel.top; bottom := panel.bottom
-        for other in panels do
-            if other.source.cell.y == panel.source.cell.y then left = max(left, other.left); right = max(right, other.right) end
-            if other.source.cell.x == panel.source.cell.x then top = max(top, other.top); bottom = max(bottom, other.bottom) end
-        end
-        panel.left = left; panel.right = right; panel.top = top; panel.bottom = bottom
-        panel.size = cell-(left+right, top+bottom)
+        reserve_legend(panel)
+        if panel.legend_depth > 0pt then outside_keys = true end
+    end
+    if outside_keys then align_margins(panels) end
+    for panel in panels do
+        left := panel.left; bottom := panel.bottom
+        panel.size = cell-(left+panel.right, panel.top+bottom)
         assert(panel.size.x > 10pt and panel.size.y > 10pt, "figure is too small for axis labels")
         panel.origin = (margin+panel.source.cell.y*(cell.x+gap)+left, fig.height-margin-(panel.source.cell.x+1)*cell.y-panel.source.cell.x*gap+bottom)
         if panel.source.equal then
@@ -167,6 +234,10 @@ export fn layout(fig:Figure, panels:list)
             fitted := (unit*ranges[0]+gaps[0], unit*ranges[1]+gaps[1])
             panel.origin = panel.origin+(panel.size-fitted)/2
             panel.size = fitted
+        end
+        position := panel.source.legend
+        if position != none and panel.legend_body != none then
+            panel.legend_origin = panel.origin+positions.offset(position, panel.size, panel.legend_size, panel.legend_depth)
         end
         for side in keys(panel.rulers_by_side) do
             r:rulers.Ruler := panel.rulers_by_side[side]

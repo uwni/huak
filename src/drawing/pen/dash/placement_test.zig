@@ -83,3 +83,24 @@ test "unrepresentable physical dash steps and invalid empty-pattern budgets fail
     try std.testing.expectError(error.PrecisionRange, dash.dashed(std.testing.allocator, curve, &.{ 1, 1 }, 0, .{ .tolerance = 1e5 }));
     try std.testing.expectError(error.InvalidTolerance, dash.dashed(std.testing.allocator, line, &.{}, 0, .{ .tolerance = 0 }));
 }
+
+test "dash preserves the exact endpoint when adding the last distance rounds down" {
+    const a = std.testing.allocator;
+    for ([_]bool{ false, true }) |cubic| {
+        var path = Path.init(a);
+        defer path.deinit();
+        try path.moveTo(.zero);
+        const end = Path.Point{ .x = 0.21, .y = 0 };
+        if (cubic) try path.cubicTo(.{ .x = 0.07, .y = 0 }, .{ .x = 0.14, .y = 0 }, end) else try path.lineTo(end);
+        // A 0.05 gap then a run longer than the remaining distance.
+        // 0.05 + (0.21 - 0.05) rounds to 0.20999999999999996.
+        var plain = try dash.dashed(a, path, &.{ 1, 0.05 }, 1, .{});
+        defer plain.deinit();
+        var trace = try dash.withSource(a, .{ .path = path }, &.{ 1, 0.05 }, 1, .{});
+        defer trace.deinit();
+        try std.testing.expect(plain.segments.eql(trace.path.segments.view()));
+        try std.testing.expectEqual(2, trace.spans.len);
+        try std.testing.expectEqual(1, trace.spans[1].end);
+        try std.testing.expectEqual(end, trace.path.segments.endPoint(1).?);
+    }
+}

@@ -20,9 +20,10 @@ pub fn fade(pixels: []const u8) !void {
     }
     try sample(pixels, 100, 99, .{ 255, 0, 0 });
     try sample(pixels, 149, 24, .{ 13, 0, 242 });
-    // The legend swatch has its own frame and spans the full ramp.
-    try sample(pixels, 33, 24, .{ 25, 0, 230 });
-    try sample(pixels, 33, 27, .{ 110, 0, 145 });
+    // The swatch spans the full ramp in its own 6 pt frame, aligned
+    // to the measured key 5 pt inside the panel's upper-left corner.
+    try sample(pixels, 28, 17, .{ 37, 0, 218 });
+    try sample(pixels, 28, 20, .{ 122, 0, 133 });
 }
 
 pub fn ramp(pixels: []const u8) !void {

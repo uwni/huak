@@ -15,7 +15,7 @@ pair := dumbbell categories ["A", "B", "C", none, "D"] from values to [2, 100, 4
 symbol := marker("square", size: 7pt, gap: 1pt)
 plotting ax do
     +pair marked symbol dashed [3pt, 2pt] named typ[Pair]
-    legend "outside-right"
+    legend outside("right", at: 1)
 end
 assert(pair.marker == none and len(pair.dash) == 0)
 values[0] = 8

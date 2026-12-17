@@ -9,7 +9,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 3) return error.ExpectedHuakAndLibrary;
     const check: Check = .{ .a = a, .io = init.io, .binary = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[1], a), .library = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[2], a) };
     try std.Io.Dir.cwd().createDirPath(init.io, "target/acceptance");
-    for ([_][]const u8{ "core", "statistics", "layout", "curves", "sankey" }) |name| {
+    for ([_][]const u8{ "core", "statistics", "layout", "curves", "sankey", "legend" }) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
@@ -104,7 +104,7 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 11 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/marker-gap/dumbbell/axis/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: 12 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, clipping/marker/marker-gap/dumbbell/axis/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
 }
 
 fn verifyDumbbell(check: Check) !void {

@@ -16,6 +16,9 @@ export struct Ruler
     bodies:list = []
     minors:list = []
     depth:length = 0pt
+    extent:length = 0pt
+    tick_span:vec2 = (0pt, 0pt)
+    tick_label_offset:length = 0pt
     label_offset:length = 0pt
     partition:cuts.Partition = cuts.Partition()
 end
@@ -70,6 +73,8 @@ export fn resolve_side(ax:Axis, name:string) -> Side
     end
     return base
 end
+
+minor_scale := 0.5
 
 fn tick_text(r:Ruler, size:length, style:typ.module?) -> list
     supplied := r.spec.labels
@@ -157,19 +162,6 @@ export fn measure(r:Ruler, available:length, font:length, tick_style:typ.module?
             r.bodies = tick_text(r, size, style)
         end
     end
-    thickness := 0pt
-    if spec.labels_visible ?? true then
-        for body in r.bodies do
-            extent := labels.extent(body, rotation)
-            if along_x then thickness = max(thickness, extent.y) else thickness = max(thickness, extent.x) end
-        end
-    end
-    tick := spec.tick_size ?? 3pt
-    assert(tick >= 0pt, "tick size must be nonnegative")
-    r.depth = thickness+tick+10pt
-    r.label_offset = r.depth+2pt
-    heading := spec.label
-    if heading != none then r.depth = r.depth+heading.height+5pt end
     setting:any := spec.minorticks ?? false
     r.minors = []
     if setting == true then
@@ -184,6 +176,37 @@ export fn measure(r:Ruler, available:length, font:length, tick_style:typ.module?
     elseif setting != false then
         explicit:list := setting
         r.minors = explicit
+    end
+    tick := spec.tick_size ?? 3pt
+    assert(tick >= 0pt, "tick size must be nonnegative")
+    direction := spec.tick_direction ?? "out"
+    assert(direction == "out" or direction == "in" or direction == "both", "unknown tick direction")
+    r.tick_span = (0pt, tick)
+    if direction == "in" then r.tick_span = (0pt, -tick) end
+    if direction == "both" then r.tick_span = (-tick/2, tick/2) end
+    r.tick_label_offset = tick+3pt
+
+    // Depth includes a margin. Extent ends at the visible guide, where
+    // the requested gap to an outside legend begins.
+    r.extent = 0pt
+    if spec.ticks_visible ?? true then
+        if len(r.ticks) > 0 then r.extent = max(0pt, r.tick_span.y)
+        elseif len(r.minors) > 0 then r.extent = max(0pt, minor_scale*r.tick_span.y) end
+    end
+    thickness := 0pt
+    if spec.labels_visible ?? true then
+        for body in r.bodies do
+            extent := labels.extent(body, rotation)
+            if along_x then thickness = max(thickness, extent.y) else thickness = max(thickness, extent.x) end
+        end
+        if thickness > 0pt then r.extent = r.tick_label_offset+thickness end
+    end
+    r.depth = thickness+tick+10pt
+    r.label_offset = r.depth+2pt
+    heading := spec.label
+    if heading != none then
+        r.extent = r.label_offset+labels.extent(heading).y
+        r.depth = r.depth+heading.height+5pt
     end
 end
 
@@ -236,12 +259,6 @@ export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen,
     end
     across := (0, 1)
     if not along_x then across = (1, 0) end
-    direction := spec.tick_direction ?? "out"
-    assert(direction == "out" or direction == "in" or direction == "both", "unknown tick direction")
-    tick := spec.tick_size ?? 3pt
-    first := 0pt; last := tick
-    if direction == "in" then last = -tick end
-    if direction == "both" then first = -tick/2; last = tick/2 end
     stroke := spec.pen ?? ink
     show_ticks := spec.ticks_visible ?? true
     show_labels := spec.labels_visible ?? true
@@ -252,7 +269,7 @@ export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen,
         draw_grid := spec.grid ?? true
         grid_pen := grid
         if minor then
-            points = r.minors; factor = 0.5
+            points = r.minors; factor = minor_scale
             draw_grid = spec.minorgrid ?? false
             grid_pen = minor_grid
         end
@@ -264,9 +281,11 @@ export fn paint(dst:picture, r:Ruler, origin:vec2, size:vec2, ink:pen, grid:pen,
                 if foreground then
                     at := start+offset
                     has_slash := show_spine and break_endpoint(r.partition.gaps, distance)
-                    if show_ticks and not has_slash then segment(dst, at+normal*(first*factor), at+normal*(last*factor), stroke) end
+                    if show_ticks and not has_slash then
+                        segment(dst, at+normal*(r.tick_span.x*factor), at+normal*(r.tick_span.y*factor), stroke)
+                    end
                     if not minor and show_labels then
-                        labels.place(dst, r.bodies[i], at+normal*(tick+3pt), anchor, rotation)
+                        labels.place(dst, r.bodies[i], at+normal*r.tick_label_offset, anchor, rotation)
                     end
                 elseif draw_grid then
                     base := origin+offset

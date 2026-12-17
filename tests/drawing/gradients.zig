@@ -355,3 +355,34 @@ test "a fitted page measures each stroke the way it is drawn" {
     // The nib's stroke stays a native stroke of the normalized ellipse.
     try t.expect(std.mem.find(u8, svg, "stroke-width=\"1\"") != null);
 }
+
+test "path gradient keeps native cubic time through SVG and type 7 PDF export" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var path = Path.init(t.allocator);
+    defer path.deinit();
+    const origin: Point = .{ .x = 2, .y = 30 };
+    try path.moveTo(origin);
+    try path.cubicTo(origin, origin, .{ .x = 58, .y = 30 });
+    const ink: huak.core.pen.PathGradient = .{
+        .coordinate = .{ .source = null },
+        .scale = .{ .colors = &.{ .black, .white } },
+    };
+    var picture = try ink.stroke(t.allocator, .{ .path = path }, .{ .width = 10 }, .{});
+    defer picture.deinit();
+    var svg = try page(&library, &picture, .svg);
+    defer svg.deinit();
+    try t.expect(std.mem.find(u8, svg.bytes(), "clip-path=") != null);
+    var pdf = try page(&library, &picture, .pdf);
+    defer pdf.deinit();
+    try t.expect(std.mem.find(u8, pdf.bytes(), "/ShadingType 7") != null);
+    const gray = try Gray.read(pdf.bytes());
+    defer gray.deinit();
+    // x = 2 + 56 t³. At x = 9 half the color has elapsed, and only an
+    // eighth of the distance. Check other interior points and the clip.
+    for ([_]usize{ 9, 21, 42 }) |x| {
+        const u = (@as(f64, @floatFromInt(x)) - 2) / 56;
+        try t.expect(gray.within(x, 30, 255 * std.math.cbrt(u), 255 * std.math.cbrt(u + 1.0 / 56.0)));
+    }
+    try t.expectEqual(255, gray.at(9, 22));
+}

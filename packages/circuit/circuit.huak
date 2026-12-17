@@ -1,5 +1,5 @@
 // Top-level semantic circuit entry. Calls dispatch to the standard selected by
-// Style.standard ("iec" or "ieee"); users may also import circuit/iec or circuit/ieee directly.
+// Style.standard ("iec" or "ieee"). The IEC namespace also exposes S-code presets.
 import "circuit/core.huak".{Style, bus_mark, default_thickness, default_unit_length, flow_mark, numbered, optical_style, wire}
 import "circuit/parts.huak".{winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark}
 import "circuit/kicad.huak".kicad
@@ -8,6 +8,7 @@ import "circuit/ieee.huak" as ieee
 import "circuit/dispatch.huak".*
 
 export Style, bus_mark, default_thickness, default_unit_length, flow_mark, numbered, optical_style, wire
+export iec
 export iec_edition := iec.edition
 export iec_grid_page := iec.grid_page
 export kicad
@@ -16,6 +17,8 @@ export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, a
 // Parameterized semantic constructors re-exported from dispatch.
 export ic, mux, demux, inductor, transformer, switch, spdt, op_amp
 export amplification, amplifier, tapped_delay, connection_group, connection_bus
+export positive_pulse, negative_pulse
+export connecting_stage, marking_stage, switching_stage
 export and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate
 export optical_splitter, optical_combiner, star_coupler, reflective_star_coupler
 export mixer, multi_stub_tuner, short_circuit_termination
@@ -40,6 +43,11 @@ export capacitor := simple.with("capacitor")
 export polarized_capacitor := simple.with("polarized_capacitor")
 export fuse := simple.with("fuse")
 export lamp := simple.with("lamp")
+export branching_stage := simple.with("branching_stage")
+export trunk_stage := simple.with("trunk_stage")
+export mixed_marking_stage := simple.with("mixed_marking_stage")
+export mixed_switching_stage := simple.with("mixed_switching_stage")
+export automatic_switching_equipment := simple.with("automatic_switching_equipment")
 export diode := simple.with("diode")
 export zener := simple.with("zener")
 export led := simple.with("led")

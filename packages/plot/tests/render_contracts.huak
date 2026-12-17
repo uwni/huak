@@ -21,7 +21,7 @@ fn probe(kind:string) -> picture
             xlim [0, 1]
             wash := plot.linear((0, 0), (0, 1), [blue.alpha(0), blue.alpha(0.5), blue], offsets: [0, 0.25, 1])
             +area x [0, 0.4, 0.5, 0.6, 1] y [0.6, 0.6, none, 1, 1] filled wash named typ[Price]
-            legend "top-left"
+            legend inside(x: 0)
         elseif kind == "ramp" then
             // A horizontal gradient must not restart after a break.
             xlim [0, 1]

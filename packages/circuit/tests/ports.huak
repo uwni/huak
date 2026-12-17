@@ -48,6 +48,14 @@ for make in [c.polarized_capacitor, c.voltage_source, c.battery] do
     check(make(), ["+", "-"])
 end
 check(c.current_source(), ["in", "out"])
+for make in [c.connecting_stage, c.connecting_stage.with(groups: typ[4]), c.marking_stage, c.switching_stage, c.automatic_switching_equipment] do
+    check(make(), ["in", "out"])
+end
+check(c.branching_stage(), ["in", "out0", "out1"])
+check(c.trunk_stage(), ["both", "in", "out"])
+for make in [c.mixed_marking_stage, c.mixed_switching_stage] do
+    check(make(), ["in", "out0", "out1", "out2"])
+end
 check(c.ground(), ["GND"])
 for make in [c.diode, c.led, c.zener, c.photodiode] do
     check(make(), ["A", "K"])
@@ -111,6 +119,7 @@ for make in [c.diode, c.led, c.photodiode] do check(make(style: iec), ["A", "K"]
 for make in [
     c.amplification, c.radiation, c.coherent_radiation, c.ionizing_radiation,
     c.bidirectional_radiation, c.bidirectional_coherent_radiation,
+    c.positive_pulse, c.negative_pulse,
     c.resonator, c.reflector, c.partial_reflector,
     c.mux_qualifier, c.demux_qualifier, c.muldex_qualifier,
 ] do check(make(), []) end

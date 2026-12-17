@@ -1,6 +1,6 @@
 # 同轴与天线 IEC 核对表
 
-本表与[波导调谐、发生器及扩展 RF 网络核对表](STANDARDS_RF.md)延续 [STANDARDS.md](STANDARDS.md) 与 [STANDARDS_EM.md](STANDARDS_EM.md)，记录 **IEC 60617:2020-12 DS** 中第二批 97 项带点阵网格的电磁/射频条目（全库共 194 项支持 `standard: "iec"`）。`tests/acceptance.zig` 会合并四份核对表校验全部条目与注记页码。
+本表与[波导调谐、发生器及扩展 RF 网络核对表](STANDARDS_RF.md)延续 [STANDARDS.md](STANDARDS.md) 与 [STANDARDS_EM.md](STANDARDS_EM.md)，记录 **IEC 60617:2020-12 DS** 中带点阵网格的电磁/射频条目。`tests/acceptance.zig` 会合并四份核对表校验全部条目与注记页码。
 
 这些构造函数在 `schematic` 与 `ansi` 模式下复用同一 `M` 网格几何，线端与转角按各样式规则处理。未落在整数 `M` 格点的内部细节标为“_近似_”，仅按快照位图像素比例取值，不等同于 IEC 原始 CAD 实体。另注：S01281 p.1053（单边带解调器）在 2020-12 快照 PDF 中缺失符号图形，故未纳入 `iec` 预设。
 

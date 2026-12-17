@@ -31,6 +31,10 @@ pub const FieldVertex = struct {
     v: f64,
 };
 
+fn premultiplied(r: f32, g_: f32, b: f32, a: f32) [4]f32 {
+    return .{ r * a, g_ * a, b * a, a };
+}
+
 /// Composites straight-alpha `src` over premultiplied `dst` in channel space.
 pub inline fn blendOver(dst: *[4]f32, src: Color) void {
     blendRgba(dst, @floatCast(src.r), @floatCast(src.g), @floatCast(src.b), @floatCast(src.a));
@@ -42,11 +46,8 @@ inline fn blendRgba(dst: *[4]f32, r: f32, g_: f32, b: f32, a: f32) void {
         dst.* = .{ r, g_, b, 1 };
         return;
     }
-    const inv = 1.0 - a;
-    dst[0] = r * a + dst[0] * inv;
-    dst[1] = g_ * a + dst[1] * inv;
-    dst[2] = b * a + dst[2] * inv;
-    dst[3] = a + dst[3] * inv;
+    const src = premultiplied(r, g_, b, a);
+    for (dst, src) |*channel, value| channel.* = value + channel.* * (1.0 - a);
 }
 
 const FixedPoint = struct { x: i64, y: i64 };
@@ -99,7 +100,11 @@ pub fn fieldTriangle(strip: *const Strip, v0_in: FieldVertex, v1_in: FieldVertex
         stops: Stops,
         inline fn shade(self: @This(), dst: *[4]f32, a: FieldVertex, b: FieldVertex, c: FieldVertex, w0: f64, w1: f64, w2: f64) void {
             const value = a.v * w0 + b.v * w1 + c.v * w2;
-            blendOver(dst, self.stops.at(value));
+            // A patch mesh defines one scalar field at each subpixel.
+            // The last patch sets its value, then the field's opacity
+            // applies once, including where a stroke covers its own joins.
+            const color = self.stops.at(value);
+            dst.* = premultiplied(@floatCast(color.r), @floatCast(color.g), @floatCast(color.b), @floatCast(color.a));
         }
     };
     rasterTriangleCtx(strip, v0_in, v1_in, v2_in, opaque_pad, Shade{ .stops = stops });

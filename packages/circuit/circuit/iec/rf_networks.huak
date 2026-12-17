@@ -8,7 +8,7 @@ import "../core.huak".{Style, legend, modulus, terminals, trace}
 import "../parts.huak".{diode_body, filter_wave}
 import "grid.huak".symbol
 import "rf.huak".base_limiter_mark
-import "rf_sources.huak".pulse_mark
+import "pulses.huak".pulse_mark
 
 fn flow_chevron(art:picture, x:length, y:length, style:Style)
     m := modulus(style)
@@ -126,7 +126,7 @@ export fn chopper(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     append(art, diode_body(m, m, style:), translate((-0.25*m, m)))
     trace(art, path((-1.25*m, m), (0.75*m, m)), style)
-    trace(art, path([(-1.25*m, -1.5*m), (-0.75*m, -1.5*m), (-0.75*m, -0.5*m), (-0.25*m, -0.5*m), (-0.25*m, -1.5*m), (0.25*m, -1.5*m), (0.25*m, -0.5*m), (0.75*m, -0.5*m), (0.75*m, -1.5*m), (1.25*m, -1.5*m)]), style)
+    pulse_mark(art, (0pt, -m), m/2, false, style, count: 2)
     return network_box(art, "S01263", "A", "B", at, style)
 end
 
@@ -205,13 +205,13 @@ export fn pcm_modulator(at:any = grid(0, 0); code:text? = none, style:Style = St
     flow_chevron(art, 2.5*m, m, style)
     for y in [3.92*m, 3.44*m] do append(art, filter_wave(1.3*m, 0.24*m, style:), translate((-2.85*m, y))) end
     // Output binary pulse qualifier above output lead.
-    pulse_mark(art, (5.5*m, 4.0*m), 1.0*m, 1.0*m, false, style)
-    legend(art, code ?? typ[$2^7$], (6.3*m, 4.45*m), style, factor: 0.9, align: "left")
+    pulse_mark(art, (5.5*m, 4*m), m/2, false, style)
+    legend(art, code ?? typ[$2^7$], (6.5*m, 4.45*m), style, factor: 0.9, align: "left")
     // Attached clock/pulse generator below the modulator.
     trace(art, path((0pt, m), (0pt, -m)), style)
     trace(art, rectangle((-2*m, -5*m), 4*m, 4*m), style)
     legend(art, typ[G], (0pt, -2*m), style, factor: 0.95)
-    pulse_mark(art, (0pt, -3.5*m), m, m, false, style)
+    pulse_mark(art, (0pt, -3.5*m), m/2, false, style)
     pins := [Anchor("in", (-5*m, 3*m), port: true), Anchor("out", (8*m, 3*m), port: true)]
     return symbol(at, (13*m, 10*m), pins, style, outline: rectangle((-4*m, m), 8*m, 4*m), content: art, grid_reference: "S01280")
 end

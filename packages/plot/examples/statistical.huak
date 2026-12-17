@@ -11,7 +11,7 @@ plotting a do
     title typ[Grouped bars]
     +bar categories ["A", "B", "C"] values [2, 4, 3] grouped "g" named typ[First]
     +bar categories ["A", "B", "C"] values [3, 2, 5] grouped "g" named typ[Second]
-    legend "top-left"
+    legend inside(x: 0)
 end
 plotting b do
     title typ[Histogram]

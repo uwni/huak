@@ -1,0 +1,154 @@
+// IEC 60617-9, connecting, marking and switching stages (09-01).
+import assertions.assert
+import geometry.{arc, rectangle}
+import object.{append, fill}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, arrow, dot, legend, modulus, terminals, trace}
+import "grid.huak".symbol
+
+// The heavy vertical stroke has flat ends on the specified grid rows.
+fn bar(art:picture, x:length, y:length, height:length, style:Style)
+    width := 3*style.thickness
+    append(art, fill(rectangle((x-width/2, y-height/2), width, height), style.stroke))
+end
+
+fn through(art:picture, reach:length, y:length, style:Style; stages:int = 1)
+    trace(art, path((-reach, y), (reach, y)), style)
+    m := modulus(style)
+    for i in 0:stages-1 do
+        bar(art, (2*i-stages+1)*m, y, 4*m, style)
+    end
+end
+
+// S00981–S00983. Counts label entire groups, not individual terminals.
+export fn connecting_stage(at:any = grid(0, 0); inlets:text? = none, outlets:text? = none, groups:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    ref := "S00981"
+    y := 0pt
+    if groups != none then
+        ref = "S00983"
+        y = -m
+        legend(art, groups, (0pt, 2*m), style, max_width: 3*m)
+    elseif inlets != none or outlets != none then
+        ref = "S00982"
+    end
+    through(art, 3*m, y, style)
+    if ref != "S00981" then
+        legend(art, inlets ?? typ[$x$], (-2*m, y-m), style, max_width: 2*m)
+        legend(art, outlets ?? typ[$y$], (2*m, y-m), style, max_width: 2*m)
+    end
+    pins := [Anchor("in", (-3*m, y), port: true), Anchor("out", (3*m, y), port: true)]
+    return symbol(at, (6*m, 4*m-2*y), pins, style, content: art, grid_reference: ref)
+end
+
+// S00984 and S00985. The upper unidirectional trunk is incoming.
+fn branch(trunks:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    x := 0pt
+    ref := "S00984"
+    names := ["in", "out0", "out1"]
+    if trunks then
+        x = -m/2
+        ref = "S00985"
+        names = ["both", "in", "out"]
+    end
+    pins := [Anchor(names[0], (x-3*m, 0pt), port: true)]
+    trace(art, path(pins[0].point, (x, 0pt)), style)
+    for i in 0:1 do
+        y := (1-2*i)*m
+        start := (x, y)
+        stop := (3*m-x, y)
+        pins += [Anchor(names[i+1], stop, port: true)]
+        if trunks then
+            if i == 0 then arrow(art, path(stop, start), style, middle: true, length: m)
+            else arrow(art, path(start, stop), style, middle: true, length: m) end
+        else
+            trace(art, path(start, stop), style)
+        end
+    end
+    bar(art, x, 0pt, 4*m, style)
+    return symbol(at, (6*m-2*x, 4*m), pins, style, content: art, grid_reference: ref)
+end
+
+export branching_stage := branch.with(false)
+export trunk_stage := branch.with(true)
+
+// A00202/A00203: qualify only the entrance and the exits of the stage.
+fn boundary(art:picture, point:vec2, marking:bool, inlet:bool, style:Style)
+    m := modulus(style)
+    if marking then
+        dot(art, point, m/4, style)
+    else
+        start := -90deg
+        if inlet then start = 90deg end
+        trace(art, arc(point, m/2, start, 180deg), style)
+    end
+end
+
+// S00986/S00989 show one connecting stage, S00987/S00990 show three.
+fn chain(marking:bool, at:any = grid(0, 0); stages:int = 1, style:Style = Style()) -> Node
+    assert(stages >= 1, "connecting stage count must be positive")
+    ref := "S00989"
+    if marking then ref = "S00986" end
+    if stages > 1 then
+        ref = "S00990"
+        if marking then ref = "S00987" end
+    end
+    m := modulus(style)
+    art := picture()
+    reach := (stages+4)*m
+    pins := terminals("in", "out", reach:)
+    through(art, reach, 0pt, style, stages:)
+    boundary(art, (2*m-reach, 0pt), marking, true, style)
+    boundary(art, (reach-2*m, 0pt), marking, false, style)
+    return symbol(at, (2*reach, 4*m), pins, style, content: art, grid_reference: ref)
+end
+
+export marking_stage := chain.with(true)
+export switching_stage := chain.with(false)
+
+// S00988/S00991: the three routes leave after one, two or three bars.
+fn mixed(marking:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    ref := "S00991"
+    heights := [6, 4, 2]
+    if marking then
+        ref = "S00988"
+        heights = [5, 3, 2]
+    end
+    reach := 8.5*m
+    x := 4*m-reach
+    y := m/2
+    pins := [Anchor("in", (-reach, y), port: true)]
+    trace(art, path(pins[0].point, (x, y)), style)
+    boundary(art, (x-2*m, y), marking, true, style)
+    for i in 0:2 do
+        offset := (2-i)*m
+        exit := y+offset
+        bar(art, x, y, heights[i]*m, style)
+        pins += [Anchor("out"+str(i), (reach, exit), port: true)]
+        trace(art, path((x, exit), (reach, exit)), style)
+        boundary(art, (x+2*m, exit), marking, false, style)
+        if i < 2 then
+            y = y-offset
+            trace(art, path((x, y), (x+3*m, y)), style)
+            x = x+3*m
+        end
+    end
+    return symbol(at, (2*reach, 7*m), pins, style, content: art, grid_reference: ref)
+end
+
+export mixed_marking_stage := mixed.with(true)
+export mixed_switching_stage := mixed.with(false)
+
+// S00994, 09-02-01. The internal S00981 is a qualifier; wire the enclosure.
+export fn automatic_switching_equipment(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    through(art, 3*m, 0pt, style)
+    box := rectangle((-4*m, -3*m), 8*m, 6*m)
+    return symbol(at, (8*m, 6*m), terminals("in", "out", reach: 4*m), style, outline: box, content: art, grid_reference: "S00994")
+end

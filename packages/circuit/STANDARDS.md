@@ -2,7 +2,7 @@
 
 `standard: "iec"` 固定采用 **IEC 60617:2020-12 DS** 英法双语数据库快照，生成于 2020-12-01，共 1,971 页。
 页码按 PDF 从封面起算。符号和应用说明均以该版为准，KiCad 与 ANSI 画法单独列出。
-下表与 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md)、[STANDARDS_RF.md](STANDARDS_RF.md) 记录了全部 223 个构造函数的图形依据和差异，不能据此声明整库或整图完全合规。
+下表与 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md)、[STANDARDS_RF.md](STANDARDS_RF.md) 记录了构造函数的图形依据和差异，不能据此声明整库或整图完全合规。
 
 可在[验收命令](README.md#verification)末尾附上本地快照 PDF 的路径。
 测试核对封面版本、生成日期、页数、引用页的主条目编号以及图册标注。编号相符只能确认引用位置。
@@ -23,11 +23,27 @@
 | S00965 灯 | 圆半径 1，交叉线是两条对角直径，端点坐标绝对值为 1/√2。布线端口取水平直径两端。 |
 | S00641 二极管、S01919 LED、S01920 光电二极管 | S00641 逆时针旋转 90° 与 S01919/S01920 一致；三角形底高均为 2，贯穿轴与端口在 (±2, 0)。LED 与光电二极管双箭头位于 (0, 2)，方向 ±45°，箭长/间距按位图近似为 1.2/0.8。 |
 
-其余 186 项带点阵网格的辐射、光电子、光纤、激光、波导、天线、信号源、多端口结、RF 网络及放大器条目（连同上表 8 项共 194 项支持 `standard: "iec"`）分列于 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md)、[STANDARDS_RF.md](STANDARDS_RF.md)，其中包括所有非格点内部细节的位图比例近似说明。
+图库收录 211 项带点阵网格的符号和 3 项无格点功能块。辐射、脉冲、光电子、光纤、激光、波导、天线、信号源、多端口结、RF 网络及放大器条目分列于 [STANDARDS_EM.md](STANDARDS_EM.md)、[STANDARDS_EM2.md](STANDARDS_EM2.md)、[STANDARDS_RF.md](STANDARDS_RF.md)，其中包括非格点内部细节的位图比例近似说明。
 
-[比例测试](tests/iec.huak)、[tests/iec_batch1.huak](tests/iec_batch1.huak) 与 [tests/iec_batch2.huak](tests/iec_batch2.huak) 按这些约束检查三个尺度。快照的相关图样为位图，未嵌入 DWG 或 EPS。
-其余 29 个无网格构造函数（含 S01781、S01782）在此模式下报错。比如 S00555 的矩形边界和 S00567 的极板间距没有足够的坐标依据。
+[比例测试](tests/iec.huak)、[tests/iec_batch1.huak](tests/iec_batch1.huak)、[tests/iec_batch2.huak](tests/iec_batch2.huak) 与 [tests/switching.huak](tests/switching.huak) 按这些约束检查三个尺度。快照的相关图样为位图，未嵌入 DWG 或 EPS。
+无格点功能块 S01657、S01781、S01782 的尺寸由端口和标注决定。
 网格构造没有与 IEC 的原始 CAD 文件做逐实体比对。任意非等比缩放或剪切会改变图面比例。
+
+## 交换网络（IEC 60617-9）
+
+[中继图示例](examples/switching.huak)中，粗竖线表示接续级。标志级以实心点标出首尾，交换级以向外凸的半圆标出首尾。混合级的三条路由依次经过一、二、三个接续级，只有各路由的出口和公共入口带标记。见 A00195 p.1796、A00196 p.1797、A00197 p.1798、A00198 p.1799、A00202 p.1803、A00203 p.1804。
+
+| 构造函数 | 2020 快照 | 点阵关系，单位 M |
+| --- | --- | --- |
+| `connecting_stage` | S00981 p.814、S00982 p.815、S00983 p.816 | 横线长 6，竖线高 4。入口、出口数量在横线下方。组数在竖线上方，此时横线下移 1，每组均有 x 个入口、y 个出口。 |
+| `branching_stage`、`trunk_stage` | S00984 p.817、S00985 p.818 | 左侧长 3，右侧两线在 y = ±1。普通分支右侧长 3，中继线长 4，上入下出。 |
+| `marking_stage` | S00986 p.819、S00987 p.820 | 1 或 3 根竖线，间距 2，外侧各延伸 5，实心点距端点 2。 |
+| `mixed_marking_stage` | S00988 p.821 | 宽 17，竖线间距 3，高度依次为 5、3、2，标志点距相应竖线 2。 |
+| `switching_stage` | S00989 p.822、S00990 p.823 | 同标志级，实心点换成直径 1 的半圆。 |
+| `mixed_switching_stage` | S00991 p.824 | 与混合标志级的路由相同，竖线高度依次为 6、4、2。 |
+| `automatic_switching_equipment` | S00994 p.825 | 8 × 6 外框内含 S00981。布线端口取两侧边中点，内部横线距边框 1。 |
+
+非格点细节采用库的绘制约定：粗竖线宽为线宽的 3 倍，实心点直径为 0.5M，中继线箭头复用库内的开口箭头，字母用 Typst 数学排版。可传入其他正整数级数，竖线间距不变。快照中 S00991 后直接是 S00994，A00257 p.1855 另指向交换系统中继图示例。旧编号 S00992、S00993 未注册为独立符号。
 
 ## 本地 CAD 来源
 

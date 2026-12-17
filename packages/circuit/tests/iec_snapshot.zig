@@ -69,8 +69,9 @@ pub fn gallery(text: Bytes, references: Bytes) !void {
         seen[count] = line;
         count += 1;
     }
-    if (count != 200) {
-        std.debug.print("Expected 200 IEC gallery captions, found {d}\n", .{count});
+    const expected = 214;
+    if (count != expected) {
+        std.debug.print("Expected {d} IEC gallery captions, found {d}\n", .{ expected, count });
         return error.MissingIecCaption;
     }
 }

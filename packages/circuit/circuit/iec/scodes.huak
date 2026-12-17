@@ -1,7 +1,9 @@
 // IEC 60617:2020-12 DS S-code aliases for direct lookup (e.g. iec.S01327).
 import "discrete.huak".*
+import "switching.huak".*
 import "active.huak".*
 import "optoelectronics.huak".*
+import "pulses.huak".{positive_pulse, negative_pulse}
 import "optics.huak".*
 import "lasers.huak".*
 import "transmission.huak".*
@@ -27,6 +29,8 @@ export S00128 := coherent_radiation
 export S00129 := ionizing_radiation
 export S00130 := bidirectional_radiation
 export S00131 := bidirectional_coherent_radiation
+export S00132 := positive_pulse
+export S00133 := negative_pulse
 export S00205 := current_source
 export S00206 := voltage_source
 export S00583 := inductor
@@ -49,6 +53,18 @@ export S00691 := optocoupler
 export S00692 := slot_optocoupler
 export S00842 := transformer
 export S00965 := lamp
+export S00981 := connecting_stage
+export S00982 := connecting_stage.with(inlets: typ[$x$], outlets: typ[$y$])
+export S00983 := S00982.with(groups: typ[$z$])
+export S00984 := branching_stage
+export S00985 := trunk_stage
+export S00986 := marking_stage
+export S00987 := marking_stage.with(stages: 3)
+export S00988 := mixed_marking_stage
+export S00989 := switching_stage
+export S00990 := switching_stage.with(stages: 3)
+export S00991 := mixed_switching_stage
+export S00994 := automatic_switching_equipment
 export S01094 := polarization_plane
 export S01095 := polarization_circular
 export S01096 := radiation_azimuth

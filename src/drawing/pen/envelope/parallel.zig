@@ -95,6 +95,17 @@ fn candidate(d: Derivative) Error!Cubic {
     };
 }
 
+/// Fit both sides of a brush strip at once. Its center stays the original
+/// cubic. A null result requests a finer parameter interval.
+pub fn normalField(curve: Cubic, budget: f64) Error!?Cubic {
+    const d = try field(curve) orelse return null;
+    const speed = lowerSpeed(d);
+    if (speed <= 0) return null;
+    const normal = try candidate(d);
+    if (!normal.isFinite() or !within(d, speed, normal, budget)) return null;
+    return normal;
+}
+
 // The parallel's speed along the source tangent is
 // |B'| + r cross(T,T') / |T|². Its sign can change even on a regular
 // source. Fitting straight across such a cusp can produce a small loop

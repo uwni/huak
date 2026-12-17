@@ -35,6 +35,6 @@ plotting ax do
         finish_label: typ[High],
     )
     +Scatter(threshold, channels, marker: tick, label: typ[Threshold])
-    legend "outside-bottom"
+    legend outside("bottom")
 end
 default render fig

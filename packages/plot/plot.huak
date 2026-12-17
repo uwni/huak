@@ -1,5 +1,7 @@
 import "plot/sankey.huak".{Flow, sankey, ribbon}
 export Flow, sankey, ribbon
+import "plot/position.huak".{Position, inside, outside}
+export Position, inside, outside
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
 import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
 import "plot/markers.huak".{marker, custom_marker}
@@ -66,7 +68,7 @@ fn set_xscale(target:Axis, value:string); target.xscale = value; end
 fn set_yscale(target:Axis, value:string); target.yscale = value; end
 fn set_xlim(target:Axis, value:list); target.xlim = value; end
 fn set_ylim(target:Axis, value:list); target.ylim = value; end
-fn set_legend(target:Axis, value:string); target.legend = value; end
+fn set_legend(target:Axis, value:Position?); target.legend = value; end
 fn set_colorbar(target:Axis, value:string); target.colorbar = value; end
 
 export expand_block plotting(target:Axis)

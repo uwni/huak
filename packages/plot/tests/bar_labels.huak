@@ -173,7 +173,7 @@ plotting p do
         labels: BarLabels(values: [315, "missing", none, "omitted", "#literal", "last"], style: face, color: red),
         label: typ[Series],
     )
-    legend "outside-bottom"
+    legend outside("bottom", at: 0)
 end
 export proof_labels := render proof
 print("plot bar label checks passed")

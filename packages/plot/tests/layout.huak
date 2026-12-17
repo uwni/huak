@@ -46,7 +46,7 @@ plotting custom_axis do
     +Heatmap([[0, 1]], colormap: palette.viridis())
     +lines x [0,1] y [1,0] named typ[A]
     +lines x [0,1] y [0,1] named typ[B]
-    legend "outside-right"
+    legend outside("right", at: 1)
     colorbar "bottom"
 end
 custom_pic := render(custom)

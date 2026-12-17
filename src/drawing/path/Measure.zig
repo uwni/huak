@@ -139,6 +139,29 @@ pub fn deinit(self: *Measure) void {
     self.* = undefined;
 }
 
+/// Inverse of sample's time lookup on the same piecewise-linear metric.
+/// A stationary interval, including either side of a pen lift, has a
+/// single distance. No extra index is needed: edges are in time order.
+pub fn distanceAtTime(self: *const Measure, time: f64) !f64 {
+    if (!std.math.isFinite(time) or time < 0 or time > @as(f64, @floatFromInt(self.curveCount()))) return error.InvalidParameter;
+    if (self.contours.len == 0) return error.EmptyPath;
+    const index = self.firstEdgeAt(time);
+    if (index == self.edges.len) return self.length;
+    const edge = self.edges[index];
+    if (time == edge.end_time) return edge.end;
+    const u = (time - edge.start_time) / (edge.end_time - edge.start_time);
+    return std.math.lerp(edge.begin, edge.end, u);
+}
+
+/// First edge whose end time reaches the requested parameter, or edges.len.
+pub fn firstEdgeAt(self: *const Measure, time: f64) usize {
+    return std.sort.partitionPoint(Edge, self.edges, time, struct {
+        fn below(target: f64, edge: Edge) bool {
+            return edge.end_time < target;
+        }
+    }.below);
+}
+
 /// A distance exactly at a pen-up boundary selects the following subpath.
 /// The final endpoint selects the last subpath. A move-only subpath has
 /// zero length and a zero tangent, while an empty path returns EmptyPath.
@@ -222,6 +245,10 @@ test "arc metrics follow physical length and preserve source curve parameters" {
     try t.expectApproxEqAbs(@as(f64, 50), middle.point.x, 1e-3);
     try t.expectApproxEqAbs(@as(f64, 0.5), middle.u, 1e-12);
     try t.expect(middle.time > 0.79 and middle.time < 0.80);
+    try t.expectApproxEqAbs(50, try measured.distanceAtTime(middle.time), 1e-12);
+    try t.expectApproxEqAbs(12.5, try measured.distanceAtTime(0.5), 1e-5);
+    try t.expectError(error.InvalidParameter, measured.distanceAtTime(std.math.nan(f64)));
+    try t.expectError(error.InvalidParameter, measured.distanceAtTime(1.1));
     try t.expectApproxEqAbs(@as(f64, 1), middle.tangent.x, 1e-12);
     try t.expect(g.tolerance.points(middle.point, try path.pointAt(middle.time)));
 }
@@ -244,6 +271,7 @@ test "arc sampling includes every contour endpoint without counting pen-up motio
     try t.expectEqual(@as(usize, 1), points[3].contour);
     try t.expectEqual(@as(f64, 10), points[2].distance);
     try t.expectEqual(@as(f64, 10), points[3].distance);
+    try t.expectEqual(10, try measured.distanceAtTime(1));
     try t.expectEqual(@as(f64, 1), points[5].u);
     try t.expectEqual(@as(usize, 1), (try measured.sample(10)).contour);
 }
@@ -256,6 +284,7 @@ test "arc metrics own data handle stationary contours and enforce work limits" {
     var measured = try Measure.init(t.allocator, path, .{ .max_segments = 10 });
     defer measured.deinit();
     path.deinit();
+    try t.expectEqual(0, try measured.distanceAtTime(0.25));
     const sample_result = try measured.sample(0);
     try t.expectEqual(@as(f64, 3), sample_result.point.x);
     try t.expectEqual(g.Point.zero, sample_result.tangent);

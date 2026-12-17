@@ -157,77 +157,12 @@ pub const Gradient = union(enum) {
     fan: Conic,
     color_patches: ColorPatches,
 
-    /// Empty `offsets` space the colors evenly; otherwise each color has a
-    /// position from 0 to 1, in non-decreasing order.
-    pub const Ramp = struct {
-        start: g.Point,
-        end: g.Point,
-        colors: []const Color,
-        offsets: []const f64 = &.{},
+    const sampling = @import("style/sampling.zig");
+    pub const Ramp = sampling.Ramp;
 
-        pub fn validate(self: Ramp) error{ InvalidStyle, InvalidColor }!void {
-            if (!self.start.isFinite() or !self.end.isFinite() or self.start.eql(self.end) or self.colors.len < 2) return error.InvalidStyle;
-            for (self.colors) |color| if (!color.valid()) return error.InvalidColor;
-            if (self.offsets.len == 0) return;
-            if (self.offsets.len != self.colors.len or self.offsets[0] != 0 or self.offsets[self.offsets.len - 1] != 1) return error.InvalidStyle;
-            for (self.offsets[0 .. self.offsets.len - 1], self.offsets[1..]) |previous, next| {
-                if (!(previous <= next)) return error.InvalidStyle;
-            }
-        }
-    };
-
-    /// Colors at strictly increasing finite levels of a scalar field, linear
-    /// between levels. Values beyond the first or last level keep its color.
-    pub const Stops = struct {
-        levels: []const f64,
-        colors: []const Color,
-
-        pub fn validate(self: Stops) error{ InvalidStyle, InvalidColor }!void {
-            if (self.levels.len == 0 or self.levels.len != self.colors.len) return error.InvalidStyle;
-            for (self.levels, self.colors, 0..) |level, color, index| {
-                if (!std.math.isFinite(level)) return error.InvalidStyle;
-                if (!color.valid()) return error.InvalidColor;
-                if (index != 0 and !(self.levels[index - 1] < level)) return error.InvalidStyle;
-            }
-        }
-
-        pub fn isOpaque(self: Stops) bool {
-            return allOpaque(self.colors);
-        }
-
-        /// Whether they paint any color on a field with these
-        /// coefficients, which a field on a patch stays within.
-        pub fn paints(self: Stops, coefficients: []const f64) bool {
-            const low = std.mem.min(f64, coefficients);
-            const high = std.mem.max(f64, coefficients);
-            if (self.at(low).a != 0 or self.at(high).a != 0) return true;
-            for (self.levels, self.colors) |level, color| {
-                if (level > low and level < high and color.a != 0) return true;
-            }
-            return false;
-        }
-
-        pub fn at(self: Stops, value: f64) Color {
-            return self.sample(value, .rgb);
-        }
-
-        pub fn sample(self: Stops, value: f64, space: Color.Space) Color {
-            const next = std.sort.partitionPoint(f64, self.levels, value, struct {
-                fn below(target: f64, level: f64) bool {
-                    return level <= target;
-                }
-            }.below);
-            if (next == 0) return self.colors[0];
-            if (next == self.levels.len) return self.colors[next - 1];
-            const low = self.levels[next - 1];
-            const high = self.levels[next];
-            const fraction = if (std.math.isFinite(high - low))
-                (value - low) / (high - low)
-            else
-                (value / 2 - low / 2) / (high / 2 - low / 2);
-            return self.colors[next - 1].mix(self.colors[next], fraction, space);
-        }
-    };
+    pub const Coordinate = @import("style/Coordinate.zig");
+    pub const Scale = sampling.Scale;
+    pub const Stops = sampling.Stops;
 
     pub const Patches = @import("style/Patches.zig");
 
@@ -391,6 +326,7 @@ fn dense(comptime T: type) bool {
 }
 
 test {
+    _ = @import("style/sampling_test.zig");
     _ = @import("style/Pool.zig");
     _ = @import("style/pool_test.zig");
 }

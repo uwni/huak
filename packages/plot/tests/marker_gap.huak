@@ -94,7 +94,7 @@ assert(len(region_intersection(region(render nearby), rectangle(center(nearby)-(
 // budget even on this short series. Keep the source dash phase intact
 // and put the same gap in the legend sample.
 dense := Figure(800pt, 140pt, background: none)
-row := add_axis(dense, Axis(xlim: [-1, 50], ylim: [0, 1], grid: false, legend: "top-left", spines: [], ticks_visible: false, labels_visible: false))
+row := add_axis(dense, Axis(xlim: [-1, 50], ylim: [0, 1], grid: false, legend: inside(x: 0), spines: [], ticks_visible: false, labels_visible: false))
 xs := []; ys := []
 for i in 0:49 do xs += [i]; ys += [0.3] end
 dot := marker("circle", size: 6pt, gap: 1pt, pen: pen(rgb(0, 0, 0), 1pt))

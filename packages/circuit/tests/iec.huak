@@ -1,11 +1,12 @@
 // The oracle is the symbolic grid, independent of the SVG or snapshot
 // raster resolution. Check all defining points at three print scales.
 import assertions.assert
-import geometry.point_at
+import geometry.{point_at, subpaths}
 import math.{abs, norm}
 import object.bounds
 import "@uwni/nodegraph".Node
 import "../circuit.huak" as c
+import "../circuit/iec.huak" as iec
 
 fn near(actual:vec2, expected:vec2)
     assert(norm(actual-expected) < 0.000001mm, "IEC grid coordinate mismatch")
@@ -21,7 +22,39 @@ fn check_circle(node:Node, m:length)
     near(box[1], (m, m))
 end
 
+// Each S00132/S00133 pulse has a 1M plateau and two 2M transitions.
+// Repeated pulses share the intervening 1M baseline segment.
+fn check_pulse(node:Node, center:vec2, m:length, sign:int, count:int = 1)
+    found := 0
+    for wave in curves(node) do
+        if len(wave) != 4*count+1 then continue end
+        box := bounds(wave)
+        if norm((box[0]+box[1])/2-center) > 0.000001mm then continue end
+        found = found+1
+        assert(len(subpaths(wave)) == 1)
+        half_size := ((2*count+1)*m/2, m)
+        near(box[0], center-half_size)
+        near(box[1], center+half_size)
+        for i in 0:len(wave)-1 do
+            edge := (m, 0pt)
+            if i%4 == 1 then edge = (0pt, sign*2*m)
+            elseif i%4 == 3 then edge = (0pt, -sign*2*m) end
+            near(point_at(wave, i+1)-point_at(wave, i), edge)
+        end
+    end
+    assert(found == 1, "expected one continuous IEC pulse train at the specified center")
+end
+
+fn check_qualifier(node:Node, m:length, sign:int, count:int)
+    assert(len(node.anchors) == 0 and node.outline == none)
+    near((node.width ?? 0pt, node.height ?? 0pt), ((2*count+1)*m, 2*m))
+    assert(len(curves(node)) == 1)
+    check_pulse(node, (0pt, 0pt), m, sign, count)
+end
+
 assert(c.iec_edition == "IEC 60617:2020-12 DS")
+assert(c.iec_grid_page("S00132") == 129)
+assert(c.iec_grid_page("S00133") == 130)
 assert(c.iec_grid_page("S00583") == 521)
 assert(c.iec_grid_page("S00555") == none)
 assert(c.iec_grid_page("Device:L") == none)
@@ -30,6 +63,25 @@ assert(c.Style(standard: "iec").unit_length == 0.25mm)
 for factor in [0.5, 1, 3] do
     m := factor*2.5mm
     style := c.Style(standard: "iec", thickness: factor*c.default_thickness, unit_length: factor*c.default_unit_length)
+    for make in [c.positive_pulse, iec.positive_pulse, iec.S00132] do
+        check_qualifier(make(style:), m, 1, 1)
+        for count in [2, 5] do check_qualifier(make(count:, style:), m, 1, count) end
+    end
+    for make in [c.negative_pulse, iec.negative_pulse, iec.S00133] do
+        check_qualifier(make(style:), m, -1, 1)
+        for count in [2, 5] do check_qualifier(make(count:, style:), m, -1, count) end
+    end
+    // The smaller marks inside the six devices retain the same proportions.
+    check_pulse(c.pulse_generator(style:), (0pt, -m/2), m/2, 1)
+    inverter := c.pulse_inverter(style:)
+    check_pulse(inverter, (-m, 0.75*m), m/2, 1)
+    check_pulse(inverter, (m, -0.75*m), m/2, -1)
+    check_pulse(c.clock_code_converter(style:), (0pt, -1.25*m), m/2, 1)
+    check_pulse(c.pulse_regenerator(style:), (m, -0.75*m), m/2, 1)
+    check_pulse(c.chopper(style:), (0pt, -m), m/2, 1, 2)
+    pcm := c.pcm_modulator(style:)
+    check_pulse(pcm, (5.5*m, 4*m), m/2, 1)
+    check_pulse(pcm, (0pt, -3.5*m), m/2, 1)
     coil := c.inductor(style:)
     near(coil.anchors[0].point, (-2*m, 0pt))
     near(coil.anchors[1].point, (2*m, 0pt))

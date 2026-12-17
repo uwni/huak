@@ -277,3 +277,25 @@ test "oversize DPI hits GeometryWorkLimit and OOM rolls back cleanly" {
     }.run;
     try t.checkAllAllocationFailures(t.allocator, exercise, .{ clip, small, raster.Mesh{ .color_patches = .{ .points = &nets, .colors = &colors } } });
 }
+
+test "path gradient applies alpha once where caps and joins meet the strip" {
+    var path = Path.init(t.allocator);
+    defer path.deinit();
+    try path.moveTo(.{ .x = 5, .y = 5 });
+    try path.lineTo(.{ .x = 25, .y = 5 });
+    try path.lineTo(.{ .x = 25, .y = 25 });
+    const ink: @import("../../../drawing/pen/root.zig").PathGradient = .{
+        .coordinate = .{ .arc_length = .path },
+        .scale = .{ .colors = &.{ .{ .r = 1, .a = 0.5 }, .{ .b = 1, .a = 0.5 } } },
+    };
+    var picture = try ink.stroke(t.allocator, .{ .path = path }, .{ .width = 10, .cap = .round, .join = .round }, .{});
+    defer picture.deinit();
+    const cmd = picture.commands.items[0].path;
+    const field = cmd.style.gradientFor(.fill).?.patches;
+    const box: g.BBox = .{ .min = .zero, .max = .{ .x = 30, .y = 30 } };
+    const img = (try raster.rasterize(t.allocator, .{ .patches = field }, try picture.range(cmd.path), box, .{ .dpi = 72 })).?;
+    defer img.deinit(t.allocator);
+    for ([_][2]u32{ .{ 6, 25 }, .{ 15, 25 }, .{ 22, 22 }, .{ 25, 7 } }) |xy| {
+        try t.expectEqual(128, pixelAt(img, xy[0], xy[1])[3]);
+    }
+}

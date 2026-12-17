@@ -90,6 +90,14 @@ export fn tapped_delay(at:any = grid(0, 0); taps:list = [typ[10#h(0.167em)ns], t
     return make(at, taps:, outputs:, pitch:, width:, height:, style:)
 end
 
+fn pulse_dispatch(name:string, at:any = grid(0, 0); count:int = 1, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(at, count:, style:)
+end
+
+export positive_pulse := pulse_dispatch.with("positive_pulse")
+export negative_pulse := pulse_dispatch.with("negative_pulse")
+
 export fn connection_group(at:any = grid(0, 0); count:int = 3, style:Style = Style()) -> Node
     make:function := resolve("connection_group", style)
     return make(at, count:, style:)
@@ -215,3 +223,16 @@ end
 
 export clock_code_converter := code_dispatch.with("clock_code_converter")
 export pcm_modulator := code_dispatch.with("pcm_modulator")
+
+export fn connecting_stage(at:any = grid(0, 0); inlets:text? = none, outlets:text? = none, groups:text? = none, style:Style = Style()) -> Node
+    make:function := resolve("connecting_stage", style)
+    return make(at, inlets:, outlets:, groups:, style:)
+end
+
+fn stage_dispatch(name:string, at:any = grid(0, 0); stages:int = 1, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
+    return make(at, stages:, style:)
+end
+
+export marking_stage := stage_dispatch.with("marking_stage")
+export switching_stage := stage_dispatch.with("switching_stage")

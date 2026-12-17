@@ -129,3 +129,33 @@ test "a paint on patches covers only its patches, so what is under it shows else
     try expectOpaque(&result);
     try expectSameColors(&source, &result, .{ .r = 1, .g = 1, .b = 1 }, .{ .min = .{ .x = -1, .y = -1 }, .max = .{ .x = 21, .y = 11 } }, 22);
 }
+
+test "color scale composites implicit radial stops without changing their locations" {
+    const a = testing.allocator;
+    var band = try rectangle(a, 0, 0, 10, 10);
+    defer band.deinit();
+    var source = DisplayList.init(a);
+    defer source.deinit();
+    const gradient: Gradient = .{ .radial = .{
+        .start = .zero,
+        .end = .{ .x = 10, .y = 0 },
+        .colors = &.{ .{ .r = 1, .a = 0.5 }, .{ .g = 1, .a = 0.5 }, .{ .b = 1, .a = 0.5 } },
+    } };
+    try source.fill(band, .{ .gradient = &gradient }, .{});
+    var result = try flatten(a, &source, .{ .paper = .white }, null);
+    defer result.deinit();
+    try expectOpaque(&result);
+    for (result.commands.items) |command| {
+        if (command != .path) continue;
+        const output = command.path.style.gradientFor(.fill) orelse continue;
+        try testing.expect(output.* == .radial);
+        try testing.expectEqualSlices(f64, &.{ 0, 0.5, 1 }, output.radial.offsets);
+        try testing.expectEqualSlices(style.Color, &.{
+            .{ .r = 1, .g = 0.5, .b = 0.5 },
+            .{ .r = 0.5, .g = 1, .b = 0.5 },
+            .{ .r = 0.5, .g = 0.5, .b = 1 },
+        }, output.radial.colors);
+        return;
+    }
+    return error.MissingGradient;
+}

@@ -7,6 +7,7 @@ import object.bounds
 import "../plot.huak".*
 import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
+import "../plot/guides.huak" as guides
 
 fn bare_axis(title_align:string = "center") -> Axis
     return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [0, 1], ylim: [0, 1], title_align:)
@@ -79,7 +80,7 @@ fn legend(sample:bool) -> picture
     fig := Figure(200pt, 160pt, background: none)
     ax := axis of fig at (0, 0)
     plotting ax do
-        legend "top-left"
+        legend inside(x: 0)
         +Lines([0, 1], [0, 1], color: rgb(1, 0, 0), label: typ[line], legend_line: sample)
         +Errorbars([0.5], [0.5], [0.1], color: rgb(0, 0, 1), label: typ[error], legend_line: sample)
     end
@@ -108,6 +109,56 @@ for align in ["left", "center", "right"] do
     if align == "center" then assert(abs((box[0].x+box[1].x)/2-(found[1]+found[2])/2) < 0.01pt, "a centered title is centered over the plot area") end
     if align == "right" then assert(abs(box[1].x-found[2]) < 0.01pt, "a right title ends at the plot area's right edge") end
     assert(abs(box[1].y-titled("center")[0][1].y) < 0.01pt, "alignment keeps the title's height")
+end
+
+// The lower edge of the title is measured from the frame when no guide is
+// visible, including a zero gap. The upper margin stays the same.
+fn title_space(gap:length?) -> stage.Panel
+    fig := Figure(200pt, 160pt, background: none)
+    ax := add_axis(fig, bare_axis())
+    ax.title = typ[Panel title]
+    ax.title_gap = gap
+    panels := stage.prepare(fig)
+    placement.layout(fig, panels)
+    p := panels[0]
+    ink := bounds(render fig)
+    assert(abs(fig.height-ink[1].y-3pt) < 0.01pt)
+    if gap != none then
+        assert(abs(ink[0].y-p.origin.y-p.size.y-gap) < 0.01pt)
+    end
+    return p
+end
+assert(abs(title_space(none).top-typ[Panel title].height-16pt) < 0.01pt)
+assert(abs(title_space(0pt).size.y-title_space(17pt).size.y-17pt) < 0.01pt)
+
+// A shared row reserves the larger top margin, but each title keeps its
+// own gap to the rendered top ticks or axis label and to its outside key.
+pair := Figure(560pt, 240pt)
+for col in 0:1 do
+    a := add_axis(pair, Axis(cell: (0,col), xside: "top", xticks: [0,1], yticks: [],
+        title: typ[Sample], title_gap: 8pt, legend: outside("top", gap: 4pt)))
+    if col == 1 then
+        a.xlabel = typ[Time]
+        a.title_gap = 15pt
+    end
+    plotting a do
+        +Lines([0,1], [0,1], label: typ[Data])
+    end
+end
+row := stage.prepare(pair)
+placement.layout(pair, row)
+assert(row[0].size.y == row[1].size.y)
+for p in row do
+    all := picture()
+    guides.decorations(all, p, pair, true)
+    top := bounds(all)[1].y
+    assert(abs(p.legend_origin.y-top-4pt) < 0.01pt)
+    title_box := bounds(object(typ[Sample]))
+    bottom := top-(title_box[1].y-title_box[0].y)
+    p.source.title = none
+    ruler := picture()
+    guides.decorations(ruler, p, pair, true)
+    assert(abs(bottom-bounds(ruler)[1].y-(p.source.title_gap ?? 0pt)) < 0.01pt)
 end
 
 // tick_style applies the style member of a caller's typ.module around the

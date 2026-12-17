@@ -37,11 +37,17 @@ fn appendSubpath(comptime mode: Source.Mode, output: *Source.Builder(mode), subp
 /// pattern and resets for each moveto, matching native SVG/PDF dash offsets.
 /// Zero on-lengths are retained as move+zero line for round-capped dots.
 pub fn dashed(allocator: std.mem.Allocator, path: Path, pattern: []const f64, phase: f64, options: Options) Error!Path {
-    return build(.none, allocator, path, pattern, phase, options);
+    return build(.none, allocator, path, pattern, phase, options, {});
 }
 
 pub fn withSource(allocator: std.mem.Allocator, input: Source, pattern: []const f64, phase: f64, options: Options) Error!Source.Trace {
-    return build(.spans, allocator, input, pattern, phase, options);
+    return build(.spans, allocator, input, pattern, phase, options, null);
+}
+
+/// Reuse the metric when a caller also needs distances on the uncut path.
+pub fn measuredTrace(allocator: std.mem.Allocator, metric: *const Measure, pattern: []const f64, phase: f64, options: Options) Error!Source.Trace {
+    const path = Path.borrowed(allocator, metric.source);
+    return build(.spans, allocator, .{ .path = path }, pattern, phase, options, metric);
 }
 
 test "mapped dashes preserve the shared traversal and original contour times" {
@@ -65,7 +71,7 @@ test "mapped dashes preserve the shared traversal and original contour times" {
     try t.expectEqual(@as(f64, 2), traced.spans[3].end);
 }
 
-fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, input: if (mode == .spans) Source else Path, pattern: []const f64, phase: f64, options: Options) Error!Source.Builder(mode).Result {
+fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, input: if (mode == .spans) Source else Path, pattern: []const f64, phase: f64, options: Options, metric: if (mode == .spans) ?*const Measure else void) Error!Source.Builder(mode).Result {
     if (!std.math.isFinite(phase)) return error.InvalidDash;
     if (!std.math.isFinite(options.tolerance) or options.tolerance <= 0) return error.InvalidTolerance;
     if (options.max_segments == 0 or options.max_vertices < 3 or options.max_depth > 64) return error.StrokeWorkLimit;
@@ -80,19 +86,8 @@ fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, input: if (mo
     }
     if (pattern.len % 2 != 0) period *= 2;
     if (!std.math.isFinite(period) or period <= 0) return error.InvalidDash;
-    var measured = Measure.init(allocator, path, .{
-        .tolerance = options.tolerance * 0.25,
-        .max_segments = options.max_segments,
-        .max_depth = options.max_depth,
-    }) catch |err| switch (err) {
-        error.GeometryWorkLimit => return error.StrokeWorkLimit,
-        error.OutOfMemory => return error.OutOfMemory,
-        error.InvalidTolerance => return error.InvalidTolerance,
-        error.NonFinite => return error.NonFinite,
-        error.PrecisionRange => return error.PrecisionRange,
-        else => return error.InvalidPath,
-    };
-    defer measured.deinit();
+    var measured = if (mode == .spans and metric != null) metric.?.* else try measure(allocator, path, options);
+    defer if (mode == .none or metric == null) measured.deinit();
     var result = Source.Builder(mode).init(allocator, {});
     errdefer result.deinit();
     var placer: placement.Placer(mode) = .{ .output = .init(allocator, {}), .state = placement.State.init(pattern, phase, period), .options = options };
@@ -143,6 +138,21 @@ fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, input: if (mo
     }
     if (current != null) try appendSubpath(mode, &result, &placer.output, false, start);
     return result.finish();
+}
+
+pub fn measure(allocator: std.mem.Allocator, path: Path, options: Options) Error!Measure {
+    return Measure.init(allocator, path, .{
+        .tolerance = options.tolerance * 0.25,
+        .max_segments = options.max_segments,
+        .max_depth = options.max_depth,
+    }) catch |err| switch (err) {
+        error.GeometryWorkLimit => return error.StrokeWorkLimit,
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidTolerance => return error.InvalidTolerance,
+        error.NonFinite => return error.NonFinite,
+        error.PrecisionRange => return error.PrecisionRange,
+        else => return error.InvalidPath,
+    };
 }
 
 test "closed all-on dashes retain closure and on intervals join across seam" {

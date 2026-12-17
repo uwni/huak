@@ -18,7 +18,7 @@ const Unit = transparency.Unit;
 const Piece = transparency.Piece;
 const max_varying = transparency.max_varying;
 const Varying = transparency.Varying;
-const Track = transparency.Track;
+const Scale = Gradient.Scale;
 const premultipliedInto = transparency.premultipliedInto;
 const overInto = transparency.overInto;
 const scaledInto = transparency.scaledInto;
@@ -166,10 +166,10 @@ pub fn composite(self: anytype, value: *const Expr, paints: Varying, where: Wher
     const result = try self.arena.create(Gradient);
     result.* = switch (first.*) {
         inline .linear, .radial => |ramp, tag| ramp: {
-            var tracks: [max_varying]Track = undefined;
-            for (ids, tracks[0..ids.len]) |id, *track| track.* = try rampTrack(self, rampOf(paintOf(self, id).gradient).?);
-            const along = try compositeTrack(self, value, ids, tracks[0..ids.len]);
-            break :ramp @unionInit(Gradient, @tagName(tag), .{ .start = ramp.start, .end = ramp.end, .colors = along.colors, .offsets = along.at });
+            var scales: [max_varying]Scale = undefined;
+            for (ids, scales[0..ids.len]) |id, *scale| scale.* = rampOf(paintOf(self, id).gradient).?.scale();
+            const along = try compositeScale(self, value, ids, scales[0..ids.len]);
+            break :ramp @unionInit(Gradient, @tagName(tag), .{ .start = ramp.start, .end = ramp.end, .colors = along.colors, .offsets = along.positions });
         },
         // One field keeps its own, with stops recolored.
         .patches => |patches| if (ids.len == 1) one: {
@@ -196,27 +196,26 @@ pub fn composite(self: anytype, value: *const Expr, paints: Varying, where: Wher
 }
 
 fn compositeStops(self: anytype, value: *const Expr, ids: []const u32, stops: Gradient.Stops) !Gradient.Stops {
-    const along = try compositeTrack(self, value, ids, &.{.{ .at = stops.levels, .colors = stops.colors }});
-    return .{ .levels = along.at, .colors = along.colors };
-}
-
-/// A ramp's colors along it, evenly spaced without offsets.
-fn rampTrack(self: anytype, ramp: Gradient.Ramp) !Track {
-    if (ramp.offsets.len != 0) return .{ .at = ramp.offsets, .colors = ramp.colors };
-    const spaced = try self.arena.alloc(f64, ramp.colors.len);
-    for (spaced, 0..) |*position, index| position.* = @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(spaced.len - 1));
-    return .{ .at = spaced, .colors = ramp.colors };
+    const along = try compositeScale(self, value, ids, &.{stops.scale()});
+    return .{ .levels = along.positions, .colors = along.colors };
 }
 
 /// The composite `value` along one parameter, where varying paint
-/// `ids[i]` has the colors `tracks[i]`: at every position of every
-/// track, and between two often enough that interpolating linearly
+/// `ids[i]` has the colors `scales[i]`: at every position of every
+/// scale, and between two often enough that interpolating linearly
 /// strays at most `Color.tolerance`. Between two positions every
-/// track is linear, and linear interpolation of n equal steps strays
+/// scale is linear, and linear interpolation of n equal steps strays
 /// from the composite by at most its curvature / (8 n^2).
-fn compositeTrack(self: anytype, value: *const Expr, ids: []const u32, tracks: []const Track) !Track {
+fn compositeScale(self: anytype, value: *const Expr, ids: []const u32, scales: []const Scale) !Scale {
     var positions: std.ArrayList(f64) = .empty;
-    for (tracks) |track| try positions.appendSlice(self.arena, track.at);
+    for (scales) |scale| {
+        if (scale.positions.len != 0) {
+            try positions.appendSlice(self.arena, scale.positions);
+        } else {
+            const spaced = try positions.addManyAsSlice(self.arena, scale.colors.len);
+            for (spaced, 0..) |*p, i| p.* = scale.position(i);
+        }
+    }
     std.mem.sort(f64, positions.items, {}, std.sort.asc(f64));
     var at: std.ArrayList(f64) = .empty;
     var out: std.ArrayList(Color) = .empty;
@@ -227,39 +226,39 @@ fn compositeTrack(self: anytype, value: *const Expr, ids: []const u32, tracks: [
         var before: [max_varying]Color = undefined;
         var after: [max_varying]Color = undefined;
         var jumps = false;
-        for (tracks, before[0..tracks.len], after[0..tracks.len]) |track, *left, *right| {
-            left.*, right.* = track.sides(position);
+        for (scales, before[0..scales.len], after[0..scales.len]) |scale, *left, *right| {
+            left.*, right.* = scale.sides(.{ .value = position }, .rgb);
             jumps = jumps or !std.meta.eql(left.*, right.*);
         }
         if (last) |from| {
             var leaves: [max_varying]Rgba(Enclosure) = undefined;
-            for (leaves[0..tracks.len], previous[0..tracks.len], before[0..tracks.len]) |*leaf, start, end| {
+            for (leaves[0..scales.len], previous[0..scales.len], before[0..scales.len]) |*leaf, start, end| {
                 inline for (.{ "r", "g", "b", "a" }) |channel| @field(leaf.*, channel).setLinear(@field(start, channel), @field(end, channel));
             }
             var bound: Rgba(Enclosure) = undefined;
-            composedInto(self, Enclosure, value, ids, leaves[0..tracks.len], &bound);
+            composedInto(self, Enclosure, value, ids, leaves[0..scales.len], &bound);
             const curvature = @max(bound.r.curvature(), bound.g.curvature(), bound.b.curvature());
             const steps: usize = @max(1, @as(usize, @intFromFloat(@ceil(@sqrt(curvature / (8 * Color.tolerance))))));
             for (1..steps) |step| {
                 const fraction = @as(f64, @floatFromInt(step)) / @as(f64, @floatFromInt(steps));
                 var inside: [max_varying]Rgba(Real) = undefined;
-                for (inside[0..tracks.len], previous[0..tracks.len], before[0..tracks.len]) |*color, start, end| enclosure.constantsInto(Real, start.lerp(end, fraction), color);
+                for (inside[0..scales.len], previous[0..scales.len], before[0..scales.len]) |*color, start, end| enclosure.constantsInto(Real, start.lerp(end, fraction), color);
                 try at.append(self.arena, from + (position - from) * fraction);
                 var step_color: Rgba(Real) = undefined;
-                composedInto(self, Real, value, ids, inside[0..tracks.len], &step_color);
+                composedInto(self, Real, value, ids, inside[0..scales.len], &step_color);
                 try out.append(self.arena, opaqueColor(step_color));
             }
             try at.append(self.arena, position);
-            try out.append(self.arena, colorAt(self, value, ids, before[0..tracks.len]));
+            try out.append(self.arena, colorAt(self, value, ids, before[0..scales.len]));
         }
         if (last == null or jumps) {
             try at.append(self.arena, position);
-            try out.append(self.arena, colorAt(self, value, ids, after[0..tracks.len]));
+            try out.append(self.arena, colorAt(self, value, ids, after[0..scales.len]));
         }
-        @memcpy(previous[0..tracks.len], after[0..tracks.len]);
+        @memcpy(previous[0..scales.len], after[0..scales.len]);
         last = position;
     }
-    return .{ .at = at.items, .colors = out.items };
+    return .{ .positions = at.items, .colors = out.items };
 }
 
 fn colorAt(self: anytype, value: *const Expr, ids: []const u32, colors: []const Color) Color {

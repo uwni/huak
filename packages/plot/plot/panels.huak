@@ -29,16 +29,18 @@ export struct Panel
     top:length = 0pt
     bottom:length = 0pt
     legends:list = []
+    legend_body:picture? = none
     legend_size:vec2 = (0pt, 0pt)
+    legend_origin:vec2 = (0pt, 0pt)
+    legend_depth:length = 0pt
+    title_offset:length = 0pt
+    color_offset:length = 0pt
+    color_right:length = 0pt
     color_layer:Cells? = none
     color_ticks:list = []
     color_labels:list = []
     shared_x:list? = none
     shared_y:list? = none
-    legend_right:length = 0pt
-    legend_bottom:length = 0pt
-    color_right:length = 0pt
-    color_bottom:length = 0pt
 end
 
 export fn errorbar_upper(item:Errorbars) -> list

@@ -1,0 +1,152 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as stage
+import "../plot/placement.huak" as placement
+import "../plot/guides.huak" as guides
+import assertions.assert
+import math.abs
+import object.bounds
+
+fn near(actual:length, expected:length)
+    assert(abs(actual-expected) < 0.01pt, "incorrect legend position or clearance")
+end
+
+fn layout(fig:Figure) -> list
+    panels := stage.prepare(fig)
+    placement.layout(fig, panels)
+    return panels
+end
+
+// Measure the actual key, independently of the font and sample.
+fn key(panel:stage.Panel) -> list
+    box := bounds(panel.legend_body ?? picture())
+    assert(len(box) == 2, "missing legend")
+    near(box[1].x-box[0].x, panel.legend_size.x)
+    near(box[1].y-box[0].y, panel.legend_size.y)
+    return [box[0]+panel.legend_origin, box[1]+panel.legend_origin]
+end
+
+fn series(ax:Axis)
+    plotting ax do
+        +Lines([0,1], [1,0], label: typ[First])
+        +Lines([0,1], [0,1], label: typ[Second])
+    end
+end
+
+hidden := Figure()
+plain := axis(hidden)
+assert(plain.legend == none)
+series(plain)
+assert(layout(hidden)[0].legend_body == none)
+plotting plain do legend inside() end
+shown := layout(hidden)[0]
+box := key(shown)
+near(box[1].x, shown.origin.x+shown.size.x-5pt)
+near(box[1].y, shown.origin.y+shown.size.y-5pt)
+plotting plain do legend none end
+assert(layout(hidden)[0].legend_body == none)
+
+// Both coordinates interpolate over the space left after the two insets
+// and the measured key. Reversing an axis does not reverse page coordinates.
+for spec in [inside(x: 0, y: 0, gap: 0pt), inside(x: 0.5, y: 0.5), inside(x: 0.2, y: 0.75, gap: 12pt)] do
+    fig := Figure()
+    ax := add_axis(fig, Axis(legend: spec, xreverse: true, legend_columns: 2))
+    series(ax)
+    p := layout(fig)[0]
+    b := key(p)
+    near(b[0].x-p.origin.x, spec.gap+spec.x*(p.size.x-p.legend_size.x-2*spec.gap))
+    near(b[0].y-p.origin.y, spec.gap+spec.y*(p.size.y-p.legend_size.y-2*spec.gap))
+end
+
+// The gap only acts normal to the chosen edge. Check how much space is
+// reserved against a control panel with the same rulers, title and colorbar.
+fn check_outside(spec:Position)
+    edge := spec.side ?? ""
+    fig := Figure(520pt, 360pt, margin: 7pt)
+    ax := axis(fig)
+    series(ax)
+    plotting ax do
+        title typ[Header]
+        for name in ["left","right","top","bottom"] do
+            +Side(name, ticks: [0,1], labels: [typ[zero], typ[one]])
+        end
+        if edge == "right" or edge == "bottom" then
+            +Heatmap([[0,1],[1,0]])
+            colorbar edge
+        end
+    end
+    control := layout(fig)[0]
+    ax.legend = spec
+    p := layout(fig)[0]
+    b := key(p)
+    if edge == "left" or edge == "right" then
+        near(b[0].y-p.origin.y, spec.at*(p.size.y-p.legend_size.y))
+        near(control.size.x-p.size.x, spec.gap+p.legend_size.x)
+        near(control.size.y, p.size.y)
+    else
+        near(b[0].x-p.origin.x, spec.at*(p.size.x-p.legend_size.x))
+        near(control.size.y-p.size.y, spec.gap+p.legend_size.y)
+        near(control.size.x, p.size.x)
+    end
+    // Check the ink too: a correctly reserved band is not enough if the
+    // title, ruler, or color scale moves outward together with the legend.
+    art := picture()
+    guides.decorations(art, p, fig, true)
+    guides.colorbar(art, p, fig.ink)
+    ink := bounds(art)
+    if edge == "left" then near(ink[0].x-b[1].x, spec.gap)
+    elseif edge == "right" then near(b[0].x-ink[1].x, spec.gap)
+    elseif edge == "bottom" then near(ink[0].y-b[1].y, spec.gap)
+    else near(b[0].y-ink[1].y, spec.gap) end
+end
+
+for edge in ["left","right","bottom","top"] do
+    centered := outside(edge)
+    assert(centered.at == 0.5 and centered.gap == 5pt)
+    check_outside(centered)
+    check_outside(outside(edge, at: 0, gap: 0pt))
+    check_outside(outside(edge, at: 1))
+    check_outside(outside(edge, at: 0.3, gap: 11pt))
+end
+
+// On bare axes the physical edge itself is the reference. Render only a
+// legend (a singleton line has no stroke) and inspect the final picture.
+for spec in [inside(x: 0, y: 0, gap: 0pt), outside("left", gap: 0pt),
+             outside("right", gap: 0pt), outside("top", gap: 0pt), outside("bottom", gap: 0pt)] do
+    f := Figure(background: none)
+    a := add_axis(f, Axis(spines: [], ticks_visible: false, labels_visible: false,
+        xticks: [], yticks: [], grid: false, legend: spec))
+    insert(a, Lines([0], [0], label: typ[only key], clip: false))
+    p := layout(f)[0]
+    actual := bounds(render(f))
+    assert(len(actual) == 2)
+    if spec.side == "left" then near(actual[1].x, p.origin.x)
+    elseif spec.side == "right" then near(actual[0].x, p.origin.x+p.size.x)
+    elseif spec.side == "bottom" then near(actual[1].y, p.origin.y)
+    elseif spec.side == "top" then near(actual[0].y, p.origin.y+p.size.y)
+    else
+        near(actual[0].x, p.origin.x)
+        near(actual[0].y, p.origin.y)
+    end
+end
+
+// Shared column widths must not put the shorter key next to the cell
+// boundary or move a neighbor whose axis has no labeled series.
+grid := Figure(480pt, 540pt)
+for row in 0:2 do
+    ax := axis(grid, (row, 0))
+    ax.legend = outside("right", gap: 8pt)
+    if row == 0 then series(ax)
+    elseif row == 1 then insert(ax, Lines([0,1], [0,1], label: typ[A much longer name]))
+    else insert(ax, Lines([0,1], [0,1])) end
+end
+views := layout(grid)
+first := key(views[0])
+second := key(views[1])
+near(first[0].x, second[0].x)
+assert(first[1].x < second[1].x)
+assert(views[2].legend_body == none)
+for p in views do
+    near(p.origin.x, views[0].origin.x)
+    near(p.size.x, views[0].size.x)
+end
+print("legend checks passed")

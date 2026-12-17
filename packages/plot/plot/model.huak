@@ -1,6 +1,8 @@
 // Plot descriptions are ordinary Huak structs. No renderer or global current axis.
 import assertions.assert
 import theme
+import "position.huak".{Position, horizontal}
+export horizontal
 
 export struct Marker
     shape:path
@@ -414,6 +416,7 @@ export struct Axis
     cell:vec2 = (0, 0)
     title:text? = none
     title_align:string = "center"
+    title_gap:length? = none
     xlabel:text? = none
     ylabel:text? = none
     xscale:string? = none
@@ -432,7 +435,7 @@ export struct Axis
     yminorticks:any = false
     grid:bool = true
     minorgrid:bool = false
-    legend:string = "none"
+    legend:Position? = none
     legend_columns:int = 1
     spines:list? = none
     xside:string = "bottom"
@@ -483,12 +486,6 @@ end
 
 export fn axis(fig:Figure, cell:vec2 = (0, 0)) -> Axis
     return add_axis(fig, Axis(cell: cell))
-end
-
-export fn horizontal(name:string) -> bool
-    if name == "top" or name == "bottom" then return true end
-    assert(name == "left" or name == "right", "unknown axis side: " + name)
-    return false
 end
 
 export fn primary(ax:Axis, dimension:string) -> string

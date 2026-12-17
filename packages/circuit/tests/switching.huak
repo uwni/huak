@@ -1,0 +1,103 @@
+// IEC 60617-9. Compare the S-code presets and semantic constructors, then
+// check grid positions independently of the gallery renderer.
+import assertions.assert
+import geometry.point_at
+import math.norm
+import object.bounds
+import "../circuit.huak" as c
+import "scaling.huak".check_scale
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.00001mm, "switching stage coordinate mismatch")
+end
+
+fn box(curve:path, low:vec2, high:vec2)
+    corners := bounds(curve)
+    near(corners[0], low)
+    near(corners[1], high)
+end
+
+presets := [
+    c.iec.S00981, c.iec.S00982, c.iec.S00983, c.iec.S00984, c.iec.S00985, c.iec.S00986,
+    c.iec.S00987, c.iec.S00988, c.iec.S00989, c.iec.S00990, c.iec.S00991, c.iec.S00994,
+]
+semantic := [
+    c.connecting_stage, c.connecting_stage.with(inlets: typ[$x$], outlets: typ[$y$]),
+    c.connecting_stage.with(groups: typ[$z$]), c.branching_stage, c.trunk_stage,
+    c.marking_stage, c.marking_stage.with(stages: 3), c.mixed_marking_stage,
+    c.switching_stage, c.switching_stage.with(stages: 3), c.mixed_switching_stage,
+    c.automatic_switching_equipment,
+]
+for i in 0:10 do assert(c.iec_grid_page("S00"+str(981+i)) == 814+i) end
+assert(c.iec_grid_page("S00992") == none and c.iec_grid_page("S00993") == none)
+assert(c.iec_grid_page("S00994") == 825)
+
+for k in [0.5, 1, 2] do
+    style := c.Style(unit_length: k*c.default_unit_length, thickness: k*c.default_thickness)
+    m := 10*style.unit_length
+    for i in 0:len(presets)-1 do
+        make:function := presets[i]
+        device:function := semantic[i]
+        check_scale(make(), device(style:), k)
+    end
+
+    grouped := c.iec.S00983(inlets: typ[16], outlets: typ[8], groups: typ[4], style:)
+    near(grouped.anchors[0].point, (-3*m, -m))
+    near(grouped.anchors[1].point, (3*m, -m))
+    assert(len((grouped.content ?? picture()).children) == 5)
+    for make in [c.iec.S00984, c.iec.S00985] do
+        part := make(style:)
+        x := (part.width ?? 0pt)/2
+        near(part.anchors[0].point, (-x, 0pt))
+        near(part.anchors[1].point, (x, m))
+        near(part.anchors[2].point, (x, -m))
+    end
+    trunks := (c.iec.S00985(style:).content ?? picture()).paths
+    assert(point_at(trunks[1], 0).x > point_at(trunks[1], 1).x)
+    assert(point_at(trunks[2], 0).x < point_at(trunks[2], 1).x)
+
+    for n in [1, 2, 3, 5] do
+        marked := c.marking_stage(stages: n, style:)
+        switched := c.switching_stage(stages: n, style:)
+        dots := (marked.content ?? picture()).paths
+        arcs := (switched.content ?? picture()).paths
+        assert(len(dots) == n+3 and len(arcs) == n+3)
+        x := (n+2)*m
+        near(marked.anchors[0].point, (-x-2*m, 0pt))
+        near(switched.anchors[1].point, (x+2*m, 0pt))
+        box(dots[n+1], (-x-m/4, -m/4), (-x+m/4, m/4))
+        box(dots[n+2], (x-m/4, -m/4), (x+m/4, m/4))
+        box(arcs[n+1], (-x-m/2, -m/2), (-x, m/2))
+        box(arcs[n+2], (x, -m/2), (x+m/2, m/2))
+    end
+
+    for marking in [true, false] do
+        make := c.iec.S00991
+        if marking then make = c.iec.S00988 end
+        mixed := make(style:)
+        paths := (mixed.content ?? picture()).paths
+        near(mixed.anchors[0].point, (-8.5*m, 0.5*m))
+        for i in 0:2 do
+            y := [2.5, -0.5, -2.5][i]*m
+            lead := paths[3+4*i]
+            near(point_at(lead, 0), ((3*i-4.5)*m, y))
+            near(point_at(lead, 1), (8.5*m, y))
+            near(mixed.anchors[i+1].point, (8.5*m, y))
+        end
+        box(paths[5], (-4.5*m, -1.5*m), (-1.5*m, -1.5*m))
+        box(paths[9], (-1.5*m, -2.5*m), (1.5*m, -2.5*m))
+        if not marking then
+            box(paths[1], (-7*m, 0pt), (-6.5*m, m))
+            box(paths[12], (3.5*m, -3*m), (4*m, -2*m))
+        else
+            box(paths[1], (-6.75*m, 0.25*m), (-6.25*m, 0.75*m))
+            box(paths[12], (3.25*m, -2.75*m), (3.75*m, -2.25*m))
+        end
+    end
+    equipment := c.iec.S00994(style:)
+    box(equipment.outline ?? path([]), (-4*m, -3*m), (4*m, 3*m))
+    near(equipment.anchors[0].point, (-4*m, 0pt))
+    near(equipment.anchors[1].point, (4*m, 0pt))
+    box((equipment.content ?? picture()).paths[0], (-3*m, 0pt), (3*m, 0pt))
+end
+print("IEC switching stage checks passed")

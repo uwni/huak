@@ -1,8 +1,9 @@
 // What surrounds the data: axes and spines, the title, the legend and the colorbar.
-import math.{min, ceil}
+import math.{min, max}
 import colors.alpha
 import geometry.{rectangle}
-import object.{append, draw, fill}
+import object.{append, draw, fill, bounds}
+import transform.translate
 import "model.huak".{Figure, Side, Segments, horizontal, primary}
 import "rulers.huak" as rulers
 import "arrows.huak" as arrows
@@ -11,7 +12,7 @@ import "markers.huak" as markers
 import "fills.huak".relative_fill
 import "labels.huak" as labels
 import "heatmap.huak" as heat
-import "panels.huak".{Panel, LegendEntry}
+import "panels.huak".Panel
 import palette
 import "layers.huak".{series_color, series_pen, series_marker}
 
@@ -45,7 +46,7 @@ export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
         heading := ax.title
         if heading != none then
             share := title_share(ax.title_align)
-            labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.top-3pt), (share, 1))
+            labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.title_offset), (share, 1))
         end
     end
 end
@@ -57,31 +58,18 @@ fn title_share(align:string) -> float
     return 0.5
 end
 
-export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
-    ax := panel.source
-    position := ax.legend
-    if position == "none" or len(panel.legends) == 0 then return end
-    o := panel.origin; s := panel.size; size := panel.legend_size
-    p := o+s-size-(5pt, 5pt)
-    if position == "top-left" then p = (o.x+5pt, o.y+s.y-size.y-5pt) end
-    if position == "bottom-left" then p = o+(5pt, 5pt) end
-    if position == "bottom-right" then p = (o.x+s.x-size.x-5pt, o.y+5pt) end
-    if position == "outside-right" then p = (o.x+s.x+panel.right-panel.legend_right, o.y+s.y-size.y) end
-    if position == "outside-bottom" then p = (o.x, o.y-panel.bottom+2pt) end
-    bg := fig.background
-    if bg != none then
-        append(dst, fill(rectangle(p, size.x, size.y), bg.alpha(bg.a*0.94)))
-    end
-    columns := ax.legend_columns
-    rows := int(ceil(float(len(panel.legends))/columns))
-    height := (size.y-8pt)/rows
-    for j in 0:len(panel.legends)-1 do
-        entry:LegendEntry := panel.legends[j]
+// Measure the very same samples and labels we paint. Spacing between
+// cells stays inside the legend, with no padding at its outer edges.
+export fn prepare_legend(panel:Panel, fig:Figure, colors:list)
+    cells := []
+    low := (0pt, 0pt); high := low
+    for entry in panel.legends do
+        dst := picture()
         i := entry.index
         item:any := panel.layers[i]
         kind:string := item.kind
         ink := series_color(item, panel.series_indices[i], colors)
-        at := p+(4pt+(j%columns)*(size.x-8pt)/columns, size.y-4pt-(int(j/columns)+0.5)*height)
+        at := (0pt, 0pt)
         symbol := series_marker(item)
         strokes := dst
         endpoint := entry.endpoint
@@ -130,16 +118,46 @@ export fn legend(dst:picture, panel:Panel, fig:Figure, colors:list)
         end
         markers.finish(dst, strokes, symbol, [at+(12pt, 0pt)], ink)
         labels.place(dst, entry.label, at+(28pt, 0pt), (0, 0.5))
+        box := bounds(dst)
+        if len(box) > 0 then
+            low = (min(low.x, box[0].x), min(low.y, box[0].y))
+            high = (max(high.x, box[1].x), max(high.y, box[1].y))
+        end
+        cells += [dst]
     end
+    columns := panel.source.legend_columns
+    pitch := high-low+(8pt, 7pt)
+    grid := picture()
+    for j in 0:len(cells)-1 do
+        append(grid, cells[j], translate(((j%columns)*pitch.x, -int(j/columns)*pitch.y)))
+    end
+    box := bounds(grid)
+    if len(box) == 0 then return end
+    panel.legend_size = box[1]-box[0]
+    body := picture()
+    bg := fig.background
+    if bg != none then
+        append(body, fill(rectangle((0pt, 0pt), panel.legend_size.x, panel.legend_size.y), bg.alpha(bg.a*0.94)))
+    end
+    append(body, grid, translate(-box[0]))
+    panel.legend_body = body
 end
+
+export fn legend(dst:picture, panel:Panel)
+    body := panel.legend_body
+    if body != none then append(dst, body, translate(panel.legend_origin)) end
+end
+
+export bar_width := 10pt
+export bar_label_offset := 5pt
 
 export fn colorbar(dst:picture, panel:Panel, ink:color)
     item := panel.color_layer
     if item == none then return end
     vertical := panel.source.colorbar == "right"
-    origin := panel.origin+(panel.size.x+panel.right-panel.legend_right-panel.color_right+4pt, 0pt)
-    size := (10pt, panel.size.y)
-    if not vertical then origin = (panel.origin.x, panel.origin.y-panel.bottom+panel.legend_bottom+20pt); size = (panel.size.x, 10pt) end
+    origin := panel.origin+(panel.size.x+panel.color_offset, 0pt)
+    size := (bar_width, panel.size.y)
+    if not vertical then origin = (panel.origin.x, panel.origin.y-panel.color_offset); size = (panel.size.x, bar_width) end
     for i in 0:127 do
         p := origin+(0pt, size.y*i/128)
         extent := (size.x, size.y/128)
@@ -156,11 +174,11 @@ export fn colorbar(dst:picture, panel:Panel, ink:color)
         if vertical then
             p := origin+(size.x, size.y*t)
             rulers.segment(dst, p, p+(3pt, 0pt), stroke)
-            labels.place(dst, panel.color_labels[i], p+(5pt, 0pt), (0, 0.5))
+            labels.place(dst, panel.color_labels[i], p+(bar_label_offset, 0pt), (0, 0.5))
         else
             p := origin+(size.x*t, 0pt)
             rulers.segment(dst, p, p-(0pt, 3pt), stroke)
-            labels.place(dst, panel.color_labels[i], p-(0pt, 5pt), (0.5, 1))
+            labels.place(dst, panel.color_labels[i], p-(0pt, bar_label_offset), (0.5, 1))
         end
     end
 end

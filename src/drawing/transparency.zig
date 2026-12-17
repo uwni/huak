@@ -176,33 +176,6 @@ pub const Varying = struct {
     }
 };
 
-/// Colors along a parameter, linear between positions `at`, which do not
-/// decrease; where two are equal the color steps.
-pub const Track = struct {
-    at: []const f64,
-    colors: []const Color,
-
-    /// The colors just before and just after `position`; before the first
-    /// position and past the last, the colors there.
-    pub fn sides(self: Track, position: f64) [2]Color {
-        const Order = struct {
-            fn below(target: f64, at: f64) bool {
-                return at < target;
-            }
-            fn notAbove(target: f64, at: f64) bool {
-                return at <= target;
-            }
-        };
-        const first = std.sort.partitionPoint(f64, self.at, position, Order.below);
-        const past = std.sort.partitionPoint(f64, self.at, position, Order.notAbove);
-        if (first < past) return .{ self.colors[first], self.colors[past - 1] };
-        if (first == 0) return .{ self.colors[0], self.colors[0] };
-        if (first == self.at.len) return .{ self.colors[first - 1], self.colors[first - 1] };
-        const color = self.colors[first - 1].lerp(self.colors[first], (position - self.at[first - 1]) / (self.at[first] - self.at[first - 1]));
-        return .{ color, color };
-    }
-};
-
 // Compositing, on premultiplied colors with channels in `enclosure.Real` or
 // `enclosure.Enclosure`.
 
