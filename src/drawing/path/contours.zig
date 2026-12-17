@@ -1,4 +1,4 @@
-//! Contours: owned subpaths, contour ranges, the axis of one straight contour, joining, and appending a transformed path.
+//! Contours: splitting, contour ranges, the axis of one straight contour, joining, and appending a transformed path.
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Point = g.Point;
@@ -13,6 +13,19 @@ const mapSegment = place.mapSegment;
 /// holes with their enclosing contours or resolve intersections. The caller
 /// owns each returned path and the slice, all allocated with allocator.
 pub fn subpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
+    return split(self, allocator, .owned);
+}
+
+/// Read-only parts may share the source's immutable segment bank. Keep it
+/// alive for the entire borrow. Release each part and the slice as usual.
+/// Solved knot indices are relative to the original path, so those parts
+/// still need their own rebased directions and seam witnesses.
+pub fn sharedSubpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
+    if (self.knotRecords().len != 0) return subpaths(self, allocator);
+    return split(self, allocator, .borrowed);
+}
+
+fn split(self: Path, allocator: std.mem.Allocator, comptime storage: enum { owned, borrowed }) ![]Path {
     const count = self.segments.count(.move);
     const result = try allocator.alloc(Path, count);
     var initialized: usize = 0;
@@ -25,24 +38,41 @@ pub fn subpaths(self: Path, allocator: std.mem.Allocator) ![]Path {
         if (self.segments.tag(begin) != .move) return error.InvalidPath;
         var end = begin + 1;
         while (end < self.segments.len and self.segments.tag(end) != .move) : (end += 1) {}
-        const part = &result[initialized];
-        part.* = Path.init(allocator);
+        result[initialized] = if (storage == .borrowed)
+            try borrowContour(allocator, self.segments.slice(begin, end))
+        else
+            try copyContour(self, allocator, begin, end);
         initialized += 1;
-        try part.segments.reserveFor(allocator, self.segments.slice(begin, end));
-        for (begin..end) |index| switch (self.segments.get(index)) {
-            .move => |point| try part.moveTo(point),
-            .line => |point| try part.lineTo(point),
-            .arc => |a| try part.arcTo(a),
-            .cubic => |curve| {
-                const c: Cubic = .{ .p0 = part.current orelse return error.InvalidPath, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
-                const dirs = self.solvedAt(index, c);
-                try part.solvedCubicTo(c, dirs[0], dirs[1]);
-            },
-            .close => try part.close(),
-        };
         begin = end;
     }
     return result;
+}
+
+fn borrowContour(allocator: std.mem.Allocator, span: Path.View) !Path {
+    try Path.validateSegments(span, false);
+    var part = Path.borrowed(allocator, span);
+    part.start = span.endPoint(0);
+    part.open = span.tag(span.len - 1) != .close;
+    part.current = if (part.open) span.endPoint(span.len - 1) else part.start;
+    return part;
+}
+
+fn copyContour(self: Path, allocator: std.mem.Allocator, begin: usize, end: usize) !Path {
+    var part = Path.init(allocator);
+    errdefer part.deinit();
+    try part.segments.reserveFor(allocator, self.segments.slice(begin, end));
+    for (begin..end) |index| switch (self.segments.get(index)) {
+        .move => |point| try part.moveTo(point),
+        .line => |point| try part.lineTo(point),
+        .arc => |a| try part.arcTo(a),
+        .cubic => |curve| {
+            const c: Cubic = .{ .p0 = part.current orelse return error.InvalidPath, .p1 = curve.c1, .p2 = curve.c2, .p3 = curve.end };
+            const dirs = self.solvedAt(index, c);
+            try part.solvedCubicTo(c, dirs[0], dirs[1]);
+        },
+        .close => try part.close(),
+    };
+    return part;
 }
 
 /// Append another path with a transform applied to every point. This

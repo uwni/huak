@@ -21,7 +21,7 @@ const FaceEdges = struct {
     current: ?usize,
 
     fn init(g: *const graph.Graph, face: Face) FaceEdges {
-        return .{ .edges = g.half_edges.items, .start = face.edge, .current = face.edge };
+        return .{ .edges = g.half_edges, .start = face.edge, .current = face.edge };
     }
     fn next(self: *FaceEdges) ?usize {
         const index = self.current orelse return null;
@@ -36,16 +36,16 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
     defer arena.deinit();
     const allocator = arena.allocator();
     var faces: std.ArrayList(Face) = .empty;
-    for (g.half_edges.items, 0..) |half, i| {
+    for (g.half_edges, 0..) |half, i| {
         if (half.face != none) continue;
         const face_index = faces.items.len;
         var face: Face = .{ .edge = i };
         var index = i;
         while (true) {
-            const edge = &g.half_edges.items[index];
+            const edge = &g.half_edges[index];
             if (edge.face != none) return error.GeometryFailed;
             edge.face = face_index;
-            face.area += curves.getArea(edge.cubic);
+            face.area += curves.getArea(&g.directedCurve(index));
             index = edge.next;
             if (index == i) break;
         }
@@ -67,10 +67,10 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
             if (face.area < faces.items[outside].area) outside = face_index;
             var edges = FaceEdges.init(g, face.*);
             while (edges.next()) |index| {
-                const other = &faces.items[g.half_edges.items[index ^ 1].face];
+                const other = &faces.items[g.half_edges[index ^ 1].face];
                 if (other.component == none) {
                     other.component = component;
-                    try queue.append(allocator, g.half_edges.items[index ^ 1].face);
+                    try queue.append(allocator, g.half_edges[index ^ 1].face);
                 }
             }
         }
@@ -78,7 +78,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
     }
     const bounds = try allocator.alloc(geometry.BBox, components.items.len);
     for (g.edges.items, 0..) |*edge, i| {
-        const index = faces.items[g.half_edges.items[2 * i].face].component;
+        const index = faces.items[g.half_edges[2 * i].face].component;
         const component = &components.items[index];
         const box = edge.cubic.controlBounds();
         bounds[index] = if (component.edge_len == 0) box else bounds[index].unite(box);
@@ -94,11 +94,11 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
     const rays = try allocator.alloc(geometry.BBox, components.items.len);
     for (components.items, cursors, rays) |component, *cursor, *ray| {
         cursor.* = component.edge_start;
-        const vertex = g.vertices.items[g.half_edges.items[faces.items[component.outside].edge].from].point;
+        const vertex = g.vertices.items[g.origin(faces.items[component.outside].edge)].point;
         ray.* = .{ .min = vertex, .max = .{ .x = std.math.inf(f64), .y = vertex.y } };
     }
     for (g.edges.items, 0..) |_, i| {
-        const component_index = faces.items[g.half_edges.items[2 * i].face].component;
+        const component_index = faces.items[g.half_edges[2 * i].face].component;
         component_edges[cursors[component_index]] = i;
         cursors[component_index] += 1;
     }
@@ -106,7 +106,7 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
     for (components.items, 0..) |component, i| {
         const p: Point = rays[i].min;
         var windings: [2]i32 = .{ 0, 0 };
-        for (candidates[i].items) |other| {
+        for (candidates.row(i)) |other| {
             if (other == i) continue;
             for (component_edges[components.items[other].edge_start..][0..components.items[other].edge_len]) |index| {
                 const edge = &g.edges.items[index];
@@ -122,10 +122,10 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
             const face = &faces.items[queue.items[cursor]];
             var edges = FaceEdges.init(g, face.*);
             while (edges.next()) |index| {
-                const other_index = g.half_edges.items[index ^ 1].face;
+                const other_index = g.half_edges[index ^ 1].face;
                 const other = &faces.items[other_index];
                 if (other.windings != null) continue;
-                const weights = g.edges.items[g.half_edges.items[index].edge].windings;
+                const weights = g.edgeAt(index).windings;
                 const sign: i32 = if (index & 1 != 0) -1 else 1;
                 var value: [2]i32 = undefined;
                 for (0..2) |operand| value[operand] = try std.math.sub(i32, face.windings.?[operand], try std.math.mul(i32, sign, weights[operand]));
@@ -138,13 +138,13 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
         const w = face.windings orelse return error.GeometryFailed;
         face.inside = inside(w, rule, operation);
     }
-    const visited = try allocator.alloc(bool, g.half_edges.items.len);
+    const visited = try allocator.alloc(bool, g.half_edges.len);
     @memset(visited, false);
     // Winding propagation is complete. Reuse its queue for each boundary walk.
     const contour = &queue;
     var result = Path.init(result_allocator);
     errdefer result.deinit();
-    for (0..g.half_edges.items.len) |i| {
+    for (0..g.half_edges.len) |i| {
         if (visited[i] or !boundary(g, faces.items, i)) continue;
         contour.clearRetainingCapacity();
         var index = i;
@@ -152,12 +152,12 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
             if (visited[index]) return error.GeometryFailed;
             visited[index] = true;
             try contour.append(allocator, index);
-            index = g.half_edges.items[index].next;
+            index = g.half_edges[index].next;
             var steps: usize = 0;
             while (!boundary(g, faces.items, index)) {
-                index = g.half_edges.items[index ^ 1].next;
+                index = g.half_edges[index ^ 1].next;
                 steps += 1;
-                if (steps > g.half_edges.items.len) return error.GeometryFailed;
+                if (steps > g.half_edges.len) return error.GeometryFailed;
             }
             if (index == i) break;
         }
@@ -172,9 +172,8 @@ pub fn trace(g: *graph.Graph, result_allocator: types.Allocator, operation: api.
             var last = first;
             j += 1;
             while (j < length and continued(g, last, contour.items[(start + j) % length])) : (j += 1) last = contour.items[(start + j) % length];
-            const half = &g.half_edges.items[first];
-            const edge = &g.edges.items[half.edge];
-            const values = if (first == last) half.cubic.* else graph.snappedPart(&g.sources[edge.curve].cubic, !edge.straight, times(g, first)[0], times(g, last)[1], g.vertices.items[half.from].point, g.vertices.items[g.half_edges.items[last].to].point);
+            const edge = g.edgeAt(first);
+            const values = if (first == last) g.directedCurve(first) else graph.snappedPart(&g.sources[edge.curve].cubic, !edge.straight, times(g, first)[0], times(g, last)[1], g.vertices.items[g.origin(first)].point, g.vertices.items[g.origin(last ^ 1)].point);
             if (result.segments.len == begin) try result.moveTo(values.p0);
             if (edge.straight) {
                 // CLOSE carries the exact final straight endpoint itself.
@@ -208,14 +207,14 @@ fn filled(winding: i32, rule: api.FillRule) bool {
     };
 }
 fn boundary(g: *const graph.Graph, faces: []const Face, index: usize) bool {
-    return faces[g.half_edges.items[index].face].inside and !faces[g.half_edges.items[index ^ 1].face].inside;
+    return faces[g.half_edges[index].face].inside and !faces[g.half_edges[index ^ 1].face].inside;
 }
 fn times(g: *const graph.Graph, index: usize) [2]f64 {
-    const edge = &g.edges.items[g.half_edges.items[index].edge];
+    const edge = g.edgeAt(index);
     return if (index & 1 != 0) .{ edge.time2, edge.time1 } else .{ edge.time1, edge.time2 };
 }
 fn continued(g: *const graph.Graph, first: usize, second: usize) bool {
-    return g.edges.items[g.half_edges.items[first].edge].curve == g.edges.items[g.half_edges.items[second].edge].curve and times(g, first)[1] == times(g, second)[0];
+    return g.edgeAt(first).curve == g.edgeAt(second).curve and times(g, first)[1] == times(g, second)[0];
 }
 fn rayWinding(p: Point, v: *const geometry.Cubic) i32 {
     var winding: i32 = 0;

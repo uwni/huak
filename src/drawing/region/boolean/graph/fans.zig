@@ -14,12 +14,11 @@ const Directions = struct { start: f64, width: f64 };
 const SortEntry = struct { index: usize, directions: Directions = undefined, angle: f64 = undefined };
 
 /// Links every edge's two half-edges into the cyclic fan around its vertices.
-pub fn linkHalfEdges(self: *graph.Builder) !void {
+pub fn linkHalfEdges(self: *graph.Builder, cursors: []usize) !void {
     const allocator = self.allocator;
-    // Edges are complete before their values are borrowed. Both orientations
-    // stay stable for the operation arena's lifetime.
     const half_edge_count = try std.math.mul(usize, self.graph.edges.items.len, 2);
-    try self.graph.half_edges.ensureTotalCapacityPrecise(self.storage, half_edge_count);
+    self.graph.half_edges = try self.storage.alloc(graph.HalfEdge, half_edge_count);
+    @memset(self.graph.half_edges, .{});
     const offsets = try allocator.alloc(usize, self.graph.vertices.items.len + 1);
     @memset(offsets, 0);
     for (self.graph.edges.items) |edge| {
@@ -28,12 +27,8 @@ pub fn linkHalfEdges(self: *graph.Builder) !void {
     }
     for (offsets[1..], 0..) |*end, i| end.* += offsets[i];
     const outgoing_edges = try allocator.alloc(usize, half_edge_count);
-    const cursors = try allocator.dupe(usize, offsets[0..self.graph.vertices.items.len]);
-    const reversed = try self.storage.alloc(Cubic, self.graph.edges.items.len);
-    for (self.graph.edges.items, reversed, 0..) |*edge, *back, i| {
-        back.* = edge.cubic.reversed();
-        self.graph.half_edges.appendAssumeCapacity(.{ .edge = i, .cubic = &edge.cubic, .from = edge.from, .to = edge.to });
-        self.graph.half_edges.appendAssumeCapacity(.{ .edge = i, .cubic = back, .from = edge.to, .to = edge.from });
+    @memcpy(cursors, offsets[0..cursors.len]);
+    for (self.graph.edges.items, 0..) |*edge, i| {
         outgoing_edges[cursors[edge.from]] = 2 * i;
         cursors[edge.from] += 1;
         outgoing_edges[cursors[edge.to]] = 2 * i + 1;
@@ -48,7 +43,7 @@ pub fn linkHalfEdges(self: *graph.Builder) !void {
             if (!sortByDirections(self, outgoing, sort.items)) try sortByExit(self, outgoing, sort.items);
         }
         for (outgoing, 0..) |index, position| {
-            self.graph.half_edges.items[index ^ 1].next = outgoing[(if (position == 0) outgoing.len else position) - 1];
+            self.graph.half_edges[index ^ 1].next = outgoing[(if (position == 0) outgoing.len else position) - 1];
         }
     }
 }
@@ -56,9 +51,9 @@ pub fn linkHalfEdges(self: *graph.Builder) !void {
 fn sortByDirections(self: *graph.Builder, outgoing: []usize, sorted: []SortEntry) bool {
     var distance = std.math.inf(f64);
     for (outgoing, sorted) |index, *entry| {
-        const half = &self.graph.half_edges.items[index];
-        entry.* = .{ .index = index, .directions = directions(half.cubic) orelse return false };
-        const delta = half.cubic.p0.sub(half.cubic.p3);
+        const curve = self.graph.directedCurve(index);
+        entry.* = .{ .index = index, .directions = directions(&curve) orelse return false };
+        const delta = curve.p0.sub(curve.p3);
         distance = @min(distance, @sqrt(delta.dot(delta)) / 2);
     }
     std.mem.sort(SortEntry, sorted, {}, struct {
@@ -87,7 +82,7 @@ fn sortByDirections(self: *graph.Builder, outgoing: []usize, sorted: []SortEntry
 fn sortByExit(self: *graph.Builder, outgoing: []usize, sorted: []SortEntry) !void {
     var radius = std.math.inf(f64);
     for (outgoing) |index| {
-        const v = self.graph.half_edges.items[index].cubic;
+        const v = self.graph.directedCurve(index);
         const box = v.bounds();
         const lo = v.p0.sub(box.min);
         const hi = box.max.sub(v.p0);
@@ -95,7 +90,7 @@ fn sortByExit(self: *graph.Builder, outgoing: []usize, sorted: []SortEntry) !voi
     }
     if (!(radius > 0)) return error.PrecisionRange;
     for (outgoing, sorted) |index, *entry| {
-        const v = self.graph.half_edges.items[index].cubic;
+        const v = self.graph.directedCurve(index);
         // Work relative to the vertex so small exit displacements retain
         // their precision when the vertex is far from the coordinate origin.
         const local: Cubic = .{ .p0 = .zero, .p1 = v.p1.sub(v.p0), .p2 = v.p2.sub(v.p0), .p3 = v.p3.sub(v.p0) };

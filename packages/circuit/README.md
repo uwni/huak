@@ -166,7 +166,7 @@ chip := c.ic(
 `numbered("D", 3, start: 1)` returns `["D1", "D2", "D3"]`.
 For an irregular symbol, define `ng.Anchor(name, local_point, port: true)`
 directly, or combine individual anchors with `ng.linear_anchors`.
-See the [transistors](circuit/active.huak) and [ALU](circuit/blocks.huak).
+See the IEC [transistors](circuit/iec/active.huak) and [ALU](circuit/iec/blocks.huak).
 Names must be distinct within one node and follow Nodegraph's anchor rules.
 
 ## Compose devices from reusable parts

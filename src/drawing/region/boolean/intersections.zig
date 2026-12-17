@@ -160,7 +160,10 @@ pub const Builder = struct {
         if (!(box1.max.x + bounds_epsilon > box2.min.x and box1.min.x - bounds_epsilon < box2.max.x and
             box1.max.y + bounds_epsilon > box2.min.y and box1.min.y - bounds_epsilon < box2.max.y)) return;
         const shared = sharedEndpoint(a, b);
-        const relation = hullRelation(a, b, shared, self.epsilon, self.magnitude);
+        const relation = if (shared != null and certificates.isolatedEndpoint(box1, box2))
+            .touch
+        else
+            hullRelation(a, b, shared, self.epsilon, self.magnitude);
         if (relation == .disjoint) return;
         if (relation == .touch) {
             // The certificate proves the shared endpoint is the only common
@@ -211,9 +214,9 @@ pub const Builder = struct {
 /// Upstream's Boolean operations always pass a tolerance; its defaults for
 /// calls without one serve only `Curve#getIntersections` and are not ported.
 /// Returns owned paired locations; an error never returns partial geometry.
-pub fn collect(allocator: Allocator, scratch: Allocator, sources: []const Source, candidates: []const std.ArrayList(usize), epsilon: f64) !std.ArrayList(Event) {
+pub fn collect(allocator: Allocator, scratch: Allocator, sources: []const Source, candidates: @import("collisions.zig").Candidates, epsilon: f64) !std.ArrayList(Event) {
     std.debug.assert(epsilon > 0);
-    if (candidates.len != sources.len) return error.InvalidPath;
+    if (candidates.len() != sources.len) return error.InvalidPath;
     var magnitude: f64 = 1;
     for (sources) |*source| {
         inline for ([_]Point{ source.cubic.p0, source.cubic.p1, source.cubic.p2, source.cubic.p3 }) |point| {
@@ -225,7 +228,7 @@ pub fn collect(allocator: Allocator, scratch: Allocator, sources: []const Source
     for (sources, 0..) |*source, index| {
         if (curve.selfIntersectionTimes(&source.cubic)) |times|
             try builder.addLocation(index, times[0], index, times[1], false);
-        for (candidates[index].items) |other| {
+        for (candidates.row(index)) |other| {
             if (other > index) try builder.pair(index, other);
         }
     }

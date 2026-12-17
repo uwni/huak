@@ -2,3 +2,6 @@ node_modules/
 dist/
 *.vsix
 .test-data/
+zig-pkg/
+.zig-cache/
+zig-out/

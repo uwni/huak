@@ -36,7 +36,9 @@ zig build install
 zig-out/bin/huak run circle.huak --output circle.svg --output circle.pdf
 ```
 
-动态库安装在 `zig-out/lib/`。单独构建它用 `zig build libtypst`。将 `run` 换成 `watch`，保存脚本时就会重新生成图形。[VS Code 扩展](editors/vscode/README.md) 可以直接预览 SVG。
+动态库安装在 `zig-out/lib/`。单独构建它用 `zig build libtypst`。将 `run` 换成 `watch`，保存脚本时就会重新生成图形。
+
+运行 `zig build vscode-install` 将 [VS Code 扩展](editors/vscode/README.md) 安装到默认配置文件，即可在编辑器中预览 SVG。如需指定已有的配置文件，运行 `zig build vscode-install -Dvscode-profile="Work"`。日常预览建议用 `zig build tools -Doptimize=ReleaseFast` 构建原生工具。
 
 PDF 的生成工具信息写作 `huak <版本> (Typst <版本>)`，同时记录在 `Creator` 和 XMP `CreatorTool` 中；Typst 版本来自实际加载的 libtypst。
 

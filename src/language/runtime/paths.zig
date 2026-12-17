@@ -55,7 +55,9 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             return types.listView(rows);
         },
         .subpaths => {
-            const parts = try Path.contours.subpaths(try self.path(arg.curve), self.gpa);
+            // Registered paths are immutable and live until runtime teardown.
+            // Child tasks join before their parent's registry is released.
+            const parts = try Path.contours.sharedSubpaths(try self.path(arg.curve), self.gpa);
             defer self.gpa.free(parts);
             var moved = false;
             defer if (!moved) for (parts) |*part| part.deinit();

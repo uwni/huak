@@ -84,6 +84,7 @@ pub fn fork(parent: *Runtime, child_workers: Workers) !Runtime {
     inline for (@typeInfo(Lengths).@"struct".field_names) |name| @field(lengths, name) = @field(parent, name).items.len;
     var backends = parent.backends;
     backends.workers = child_workers;
+    backends.stroke_cache = null;
     // The borrow is recorded first, so a failed copy releases only the
     // child's own list buffers.
     var child: Runtime = .{

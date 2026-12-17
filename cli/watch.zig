@@ -5,6 +5,7 @@ const Session = @import("Session.zig");
 const Report = @import("Report.zig");
 const Output = @import("options.zig").Output;
 const WatchEvent = @import("options.zig").WatchEvent;
+const Wakeup = @import("Wakeup.zig");
 
 var stopping: std.atomic.Value(bool) = .init(false);
 
@@ -145,11 +146,40 @@ const Dependencies = struct {
     }
 
     fn waitForChange(self: *Dependencies) !void {
-        var last_change: ?std.Io.Clock.Timestamp = null;
-        while (!stopping.load(.monotonic)) {
+        const a = self.arena.child_allocator;
+        var wakeup = Wakeup.init();
+        defer if (wakeup) |*queue| queue.deinit(a);
+        if (wakeup) |*queue| {
+            var parents: std.StringHashMapUnmanaged(void) = .empty;
+            defer parents.deinit(a);
+            var entries = self.files.iterator();
+            while (entries.next()) |entry| {
+                const path = entry.key_ptr.*;
+                if (entry.value_ptr.* == .file) queue.add(a, path);
+                const parent = std.Io.Dir.path.dirname(path) orelse continue;
+                const seen = parents.getOrPut(a, parent) catch {
+                    queue.partial = true;
+                    break;
+                };
+                if (!seen.found_existing) queue.add(a, parent);
+            }
+        }
+        // Check after registration, before sleeping. This also catches
+        // edits that arrived while the previous build was running.
+        while (!stopping.load(.monotonic) and !self.changed()) {
+            if (wakeup) |*queue| {
+                if (queue.wait()) continue;
+                queue.deinit(a);
+                wakeup = null;
+            }
             try std.Io.sleep(self.io, .fromMilliseconds(100), .awake);
-            if (self.changed()) last_change = std.Io.Clock.Timestamp.now(self.io, .awake);
-            if (last_change) |last| if (last.untilNow(self.io).raw.toMilliseconds() >= 150) return;
+        }
+        // Coalesce bursts of writes without waiting another polling period
+        // or starving the next build under sustained edits.
+        const first = std.Io.Clock.Timestamp.now(self.io, .awake);
+        while (!stopping.load(.monotonic) and first.untilNow(self.io).raw.toMilliseconds() < 100) {
+            try std.Io.sleep(self.io, .fromMilliseconds(12), .awake);
+            if (!self.changed()) return;
         }
     }
 };

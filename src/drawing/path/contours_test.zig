@@ -163,3 +163,31 @@ fn exerciseSubpaths(allocator: std.mem.Allocator) !void {
 test "subpaths release every partial allocation" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, exerciseSubpaths, .{});
 }
+
+test "shared subpaths preserve arcs, moves and rebased knot directions" {
+    const t = std.testing;
+    var source = try Path.circle(t.allocator, .zero, 4);
+    defer source.deinit();
+    try source.moveTo(.zero);
+    {
+        const views = try contours.sharedSubpaths(source, t.allocator);
+        defer {
+            for (views) |*part| part.deinit();
+            t.allocator.free(views);
+        }
+        try t.expect(views[0].hasArcs() and !views[0].open);
+        try t.expect(views[0].segments.isBorrowed());
+        try t.expectEqual(views[0].start, views[0].current);
+        try t.expect(views[1].open and views[1].current.?.eql(.zero));
+    }
+    const tangent: Point = .{ .x = 1, .y = 0 };
+    const curve: g.Cubic = .{ .p0 = .zero, .p1 = tangent, .p2 = tangent, .p3 = .{ .x = 2, .y = 0 } };
+    try source.solvedCubicTo(curve, tangent, tangent);
+    const parts = try contours.sharedSubpaths(source, t.allocator);
+    defer {
+        for (parts) |*part| part.deinit();
+        t.allocator.free(parts);
+    }
+    try t.expect(!parts[1].segments.isBorrowed());
+    try t.expectEqual([2]Point{ tangent, tangent }, parts[1].solvedAt(1, curve));
+}

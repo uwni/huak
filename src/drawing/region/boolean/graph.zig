@@ -28,11 +28,9 @@ pub const Edge = struct {
     time2: f64,
     straight: bool,
 };
+// Half-edges 2*i and 2*i+1 share edge i. Only the face cycle links
+// vary by direction. Keep them dense for traversal in regions.trace.
 pub const HalfEdge = struct {
-    edge: usize,
-    cubic: *const Cubic,
-    from: usize,
-    to: usize,
     next: usize = 0,
     face: usize = none,
 };
@@ -43,11 +41,25 @@ pub const Graph = struct {
     sources: []const types.Source,
     vertices: std.ArrayList(Vertex) = .empty,
     edges: std.ArrayList(Edge) = .empty,
-    half_edges: std.ArrayList(HalfEdge) = .empty,
+    half_edges: []HalfEdge = &.{},
 
-    pub fn init(allocator: Allocator, scratch: Allocator, sources: []const types.Source, candidates: []const std.ArrayList(usize), intersections: []const intersection.Event, epsilon: f64) !Graph {
+    pub fn edgeAt(self: *const Graph, half: usize) *const Edge {
+        return &self.edges.items[half / 2];
+    }
+
+    pub fn origin(self: *const Graph, half: usize) usize {
+        const edge = self.edgeAt(half);
+        return if (half & 1 == 0) edge.from else edge.to;
+    }
+
+    pub fn directedCurve(self: *const Graph, half: usize) Cubic {
+        const curve = &self.edgeAt(half).cubic;
+        return if (half & 1 == 0) curve.* else curve.reversed();
+    }
+
+    pub fn init(allocator: Allocator, scratch: Allocator, sources: []const types.Source, candidates: @import("collisions.zig").Candidates, intersections: []const intersection.Event, epsilon: f64) !Graph {
         var result: Graph = .{ .sources = sources };
-        var builder: Builder = .{ .graph = &result, .allocator = scratch, .storage = allocator, .epsilon = epsilon, .cuts = try scratch.alloc(std.ArrayList(Cut), sources.len) };
+        var builder: Builder = .{ .graph = &result, .allocator = scratch, .storage = allocator, .epsilon = epsilon, .cuts = try scratch.alloc([]Cut, sources.len) };
         try builder.build(candidates, intersections);
         return result;
     }
@@ -59,18 +71,22 @@ pub const Builder = struct {
     allocator: Allocator,
     storage: Allocator,
     epsilon: f64,
-    cuts: []std.ArrayList(Cut),
+    // Views into workspace storage. Snapping replaces only rows it splits.
+    cuts: [][]Cut,
     samples: std.ArrayList(Sample) = .empty,
 
-    fn build(self: *Builder, candidates: []const std.ArrayList(usize), intersections: []const intersection.Event) !void {
+    fn build(self: *Builder, candidates: @import("collisions.zig").Candidates, intersections: []const intersection.Event) !void {
         try samples.createSamples(self, intersections);
         try samples.createVertices(self);
         const marks = try self.allocator.alloc(usize, self.graph.vertices.items.len);
         @memset(marks, none);
         try snapping.snapVertices(self, candidates, marks);
         const edge_capacity = try short_edges.mergeShortEdges(self, marks);
-        try edges.createEdges(self, edge_capacity);
-        try fans.linkHalfEdges(self);
+        // Merging can only reduce the vertex count. Reuse the vertex
+        // column first for bucket heads and then for fan write cursors.
+        const workspace = marks[0..self.graph.vertices.items.len];
+        try edges.createEdges(self, edge_capacity, workspace);
+        try fans.linkHalfEdges(self, workspace);
     }
 
     pub fn root(self: *Builder, index: usize) usize {
@@ -123,19 +139,21 @@ fn checkConstructionLifetime(allocator: Allocator) !void {
             var workspace = std.heap.ArenaAllocator.init(allocator);
             defer workspace.deinit();
             const scratch = workspace.allocator();
-            const candidates = try @import("collisions.zig").curveCandidates(scratch, &sources, 2e-8);
+            const candidates = try @import("collisions.zig").curveCandidates(scratch, allocator, &sources, 2e-8);
             const events = try intersection.collect(scratch, scratch, &sources, candidates, 1e-8);
             break :built try Graph.init(storage.allocator(), scratch, &sources, candidates, events.items, 1e-8);
         };
         try t.expectEqual(@as(usize, 10), g.vertices.items.len);
         try t.expectEqual(@as(usize, 12), g.edges.items.len);
         var incoming: [24]usize = @splat(0);
-        for (g.half_edges.items) |half| {
-            try t.expect(half.cubic.isFinite());
-            try t.expectEqual(g.vertices.items[half.from].point, half.cubic.p0);
-            try t.expectEqual(g.vertices.items[half.to].point, half.cubic.p3);
-            try t.expect(half.next < g.half_edges.items.len);
-            try t.expectEqual(half.to, g.half_edges.items[half.next].from);
+        for (g.half_edges, 0..) |half, i| {
+            const curve = g.directedCurve(i);
+            try t.expect(curve.isFinite());
+            try t.expectEqual(g.vertices.items[g.origin(i)].point, curve.p0);
+            try t.expectEqual(g.vertices.items[g.origin(i ^ 1)].point, curve.p3);
+            try t.expectEqual(curve.reversed(), g.directedCurve(i ^ 1));
+            try t.expect(half.next < g.half_edges.len);
+            try t.expectEqual(g.origin(i ^ 1), g.origin(half.next));
             incoming[half.next] += 1;
         }
         for (incoming) |count| try t.expectEqual(@as(usize, 1), count);
@@ -153,6 +171,41 @@ test "graph and output outlive construction workspaces with duplicate intersecti
     // runs. Force growth to allocate so every failure point is exercised.
     var moving = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(moving.allocator(), checkConstructionLifetime, .{});
+}
+
+test "snapping replaces multiple cut rows without aliasing adjacent rows" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    // Inject only the four endpoints. The first span must split twice,
+    // the two returning spans once each, and the middle span never.
+    const x = [_]f64{ 0, 12, 3, 8 };
+    var sources: [x.len]types.Source = undefined;
+    for (&sources, 0..) |*source, i| {
+        const next = (i + 1) % x.len;
+        const a: Point = .{ .x = x[i], .y = 0 };
+        const b: Point = .{ .x = x[next], .y = 0 };
+        source.* = .{ .cubic = .{ .p0 = a, .p1 = a, .p2 = b, .p3 = b }, .next = next, .contour = 0, .operand = 0 };
+    }
+    const candidates = try @import("collisions.zig").curveCandidates(scratch, t.allocator, &sources, 2e-8);
+    var g: Graph = .{ .sources = &sources };
+    var rows: [x.len][]Cut = undefined;
+    var builder: Builder = .{ .graph = &g, .allocator = scratch, .storage = scratch, .epsilon = 1e-8, .cuts = &rows };
+    try samples.createSamples(&builder, &.{});
+    try samples.createVertices(&builder);
+    const untouched = rows[2];
+    var marks: [x.len]usize = @splat(none);
+    try snapping.snapVertices(&builder, candidates, &marks);
+    try t.expect(untouched.ptr == rows[2].ptr);
+    const expected = [_][]const usize{ &.{ 0, 2, 3, 1 }, &.{ 1, 3, 2 }, &.{ 2, 3 }, &.{ 3, 2, 0 } };
+    for (rows, expected) |row, ids| {
+        try t.expectEqual(ids.len, row.len);
+        for (row, ids, 0..) |cut, id, i| {
+            try t.expectEqual(id, cut.sample);
+            if (i != 0) try t.expect(row[i - 1].time < cut.time);
+        }
+    }
 }
 
 test {

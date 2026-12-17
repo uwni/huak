@@ -17,7 +17,7 @@ pub fn addLint(b: *std.Build) void {
 
         var builder = zlinter.builder(b, .{});
         builder.addPaths(.{
-            .include_files = &.{b.path("build.zig")},
+            .include_files = &.{ b.path("build.zig"), b.path("editors/vscode/build.zig") },
             .include_dirs = &.{
                 b.path("build"),
                 b.path("src"),

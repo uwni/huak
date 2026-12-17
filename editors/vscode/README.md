@@ -24,7 +24,7 @@ Colors follow the editor theme. Enable `editor.semanticHighlighting.enabled` if 
 
 Type names are highlighted in declaration annotations and function results. The same words can be ordinary values: for example, the parameter and body reference named `color` in `fn marker(color: color)` stay variable-colored, and range/slice endpoints are not mistaken for annotations.
 
-Build the tools in the Huak repository with `zig build`. The extension finds the executables in `zig-out/bin/` and libtypst in `zig-out/lib/`. It also recognizes standalone Cargo builds. Set **Huak: Server Path**, **Huak: Executable Path** and **Huak: Libtypst Path** for another installation. Relative paths resolve against the workspace folder.
+For interactive preview, build the native tools with `zig build tools -Doptimize=ReleaseFast` in the Huak repository. The extension finds the executables in `zig-out/bin/` and libtypst in `zig-out/lib/`. It also recognizes standalone Cargo builds. Set **Huak: Server Path**, **Huak: Executable Path** and **Huak: Libtypst Path** for another installation. Relative paths resolve against the workspace folder.
 
 ## Live preview
 
@@ -42,13 +42,10 @@ Embedded `typ[…]` and `typ.module[…]` highlighting reuses the Typst grammar 
 
 ## Installation and native verification
 
-```sh
-code --install-extension huak-0.2.8.vsix
-# From the Huak repository:
-zig build test -Dsuite=tools
-```
+Run `zig build vscode-install` from the repository root to package the extension and install it in the default VS Code profile. To target an existing named profile, run `zig build vscode-install -Dvscode-profile="Work"` with the name shown in VS Code. The command leaves native tool paths and settings unchanged.
 
-Configure the three Huak executable/library paths through VS Code settings.
-Run **Developer: Reload Window** after updating the extension. `zig build test -Dsuite=tools` exercises the native language server and formatter.
+Packaging needs `zip` on PATH. Zig fetches the pinned extension dependencies on the first build. Installation also needs the `code` CLI on PATH. Run `zig build vscode-package` to produce `zig-out/huak.vsix` without installing it. To install a prebuilt release, use `code --install-extension huak-0.2.8.vsix`.
+
+Run **Developer: Reload Window** after updating an active extension. `zig build test -Dsuite=tools` exercises the native language server and formatter.
 
 `huak/outputs` returns entries such as `{ "name": "default", "label": "chart", "default": true }`. `label` is display text; `name` always supplies the CLI selector, including webview restart commands. Older servers without `label` remain usable. If a later assignment changes a named binding, or the server cannot prove the alias, the default snapshot and named picture remain separate choices; the client never merges them by their names.

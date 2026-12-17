@@ -167,6 +167,15 @@ pub fn run(context: *h.Harness) !void {
     _ = try context.script("watch-created", "import paint.picture;default picture(12,14)");
     _ = try absent.outcome("success");
     try (try context.svg("watch-created.svg")).viewBox("0 0 12 14");
+    // The root was stamped before build_start. Replace it again while
+    // that version is in flight, before waiting for the first success.
+    try context.write("watch-next", "import paint.picture;default picture(21,14)");
+    _ = try context.script("watch-created", "import paint.picture;default picture(18,14)");
+    try t.expectEqualStrings("build_start", (try absent.next()).event);
+    try context.temporary.dir.rename("watch-next", context.temporary.dir, "watch-created.huak", t.io);
+    try t.expectEqualStrings("success", (try absent.next()).event);
+    _ = try absent.outcome("success");
+    try (try context.svg("watch-created.svg")).viewBox("0 0 21 14");
     try absent.finish(.INT);
 
     // Package manifests are watched, including missing nearer directories.
@@ -195,4 +204,47 @@ pub fn run(context: *h.Harness) !void {
     _ = try pkg_watch.outcome("success");
     try (try context.svg("watch-pkg.svg")).viewBox("0 0 48 10");
     try pkg_watch.finish(.TERM);
+}
+
+pub fn strokes(context: *h.Harness) !void {
+    const draw =
+        \\import paint.*
+        \\import pen.{pensquare,stroke_outline}
+        \\import math.{seed,random}
+        \\seed(123)
+        \\guide := (3pt,4pt) -- (finish,16pt)
+        \\outline := stroke_outline(guide,pensquare(width),tolerance:tol)
+        \\pic := picture(40pt,30pt)
+        \\drawing pic do +(outline filled rgb(random(),0,0)) shifted (dx,0pt) end
+        \\default pic
+    ;
+    const first = "width:=3pt;finish:=19pt;tol:=0.01pt;dx:=0pt\n" ++ draw;
+    const edits = [_][]const u8{
+        "width:=3pt;finish:=19pt;tol:=0.01pt;dx:=4pt\n" ++ draw,
+        "width:=6pt;finish:=19pt;tol:=0.01pt;dx:=4pt\n" ++ draw,
+        "width:=6pt;finish:=24pt;tol:=0.01pt;dx:=4pt\n" ++ draw,
+        first,
+    };
+    for ([_][]const u8{ "1", "4" }) |jobs| {
+        const script = try context.script("stroke-watch", first);
+        var process: Watch = undefined;
+        try process.init(context, &.{ script, "--json", "--jobs", jobs, "--output", "stroke-watch.svg" });
+        defer process.deinit();
+        _ = try process.outcome("success");
+        const original = try context.read("stroke-watch.svg");
+        for (edits) |edit| {
+            _ = try context.script("stroke-watch", edit);
+            _ = try process.outcome("success");
+            _ = try context.command("run", script, &.{ "--jobs", jobs, "--output", "stroke-ref.svg" }, true);
+            try t.expectEqualStrings(try context.read("stroke-ref.svg"), try context.read("stroke-watch.svg"));
+        }
+        try t.expectEqualStrings(original, try context.read("stroke-watch.svg"));
+        _ = try context.script("stroke-watch", "width:=3pt;finish:=19pt;tol:=0pt;dx:=0pt\n" ++ draw);
+        _ = try process.outcome("error");
+        try t.expectEqualStrings(original, try context.read("stroke-watch.svg"));
+        _ = try context.script("stroke-watch", first);
+        _ = try process.outcome("success");
+        try t.expectEqualStrings(original, try context.read("stroke-watch.svg"));
+        try process.finish(.TERM);
+    }
 }

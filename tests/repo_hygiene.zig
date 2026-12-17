@@ -37,7 +37,7 @@ const zig_roots = [_][]const u8{
 };
 
 const banned_script_extensions = [_][]const u8{
-    ".py", ".pyw", ".pl", ".pm", ".awk", ".rb", ".php", ".lua",
+    ".py", ".pyw", ".pl",  ".pm",  ".awk", ".rb",  ".php", ".lua",
     ".ts", ".mts", ".cts", ".mjs", ".cjs", ".jsx", ".tsx",
 };
 
@@ -211,7 +211,7 @@ test "tests and benchmarks do not import application entrypoints and Zig avoids 
         failures += 1;
     };
 
-    const no_main = [_][]const u8{ "main." ++ "zig" };
+    const no_main = [_][]const u8{"main." ++ "zig"};
     for ([_][]const u8{ "tests", "bench" }) |root| {
         var dir = try std.Io.Dir.cwd().openDir(t.io, root, .{ .iterate = true });
         defer dir.close(t.io);
@@ -278,14 +278,40 @@ test "libtypst header does not leak legacy libtypst_ symbols" {
     }
 }
 
-test "VS Code README matches editors/vscode/package.json version" {
-    const pkg = @embedFile("vscode_package_json");
+test "VS Code documentation and packaged dependencies match the extension lockfile" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pkg = (try std.json.parseFromSliceLeaky(std.json.Value, a, @embedFile("vscode_package_json"), .{})).object;
+    const lock = (try std.json.parseFromSliceLeaky(std.json.Value, a, @embedFile("vscode_package_lock"), .{})).object;
+    const packages = lock.get("packages").?.object;
+    const version = pkg.get("version").?.string;
+    try t.expectEqualStrings(version, lock.get("version").?.string);
+    const root = packages.get("").?.object;
+    try t.expectEqualStrings(version, root.get("version").?.string);
+    const direct = pkg.get("dependencies").?.object;
+    const locked = root.get("dependencies").?.object;
+    try t.expectEqual(direct.count(), locked.count());
+    for (direct.keys(), direct.values()) |name, dep|
+        try t.expectEqualStrings(dep.string, (locked.get(name) orelse return error.UnlockedDependency).string);
+
+    // The packager installs one flat CommonJS tree. Catch new or changed
+    // transitive dependencies without fetching them in the native test suite.
+    const zon = @embedFile("vscode_build_zon");
+    try t.expectEqual(packages.count() - 1, std.mem.count(u8, zon, ".url"));
+    for (packages.keys(), packages.values()) |path, package| {
+        if (path.len == 0) continue;
+        try t.expect(std.mem.startsWith(u8, path, "node_modules/"));
+        try t.expect(std.mem.find(u8, path, "/node_modules/") == null);
+        const url = package.object.get("resolved").?.string;
+        if (std.mem.find(u8, zon, url) == null) {
+            std.debug.print("editors/vscode/build.zig.zon is missing {s}\n", .{url});
+            return error.UnpinnedExtensionDependency;
+        }
+    }
+
     const readme = @embedFile("vscode_readme");
-    const marker = "\"version\": \"";
-    const start = (std.mem.find(u8, pkg, marker) orelse return error.VersionNotFound) + marker.len;
-    const end = std.mem.findScalarPos(u8, pkg, start, '"') orelse return error.VersionNotFound;
-    var buf: [64]u8 = undefined;
-    const expected = try std.mem.print(&buf, "huak-{s}.vsix", .{pkg[start..end]});
+    const expected = try a.print("huak-{s}.vsix", .{version});
     if (std.mem.find(u8, readme, expected) == null) {
         std.debug.print("editors/vscode/README.md does not reference '{s}'\n", .{expected});
         return error.TestUnexpectedResult;

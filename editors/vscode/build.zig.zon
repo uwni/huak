@@ -1,0 +1,18 @@
+.{
+    .name = .huak_vscode,
+    .version = "0.0.0",
+    .fingerprint = 0xb7aca35ed7d0c161,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .@"balanced-match" = .{ .url = "https://registry.npmjs.org/balanced-match/-/balanced-match-4.0.4.tgz", .hash = "N-V-__8AALBEAACE4Z7YH1tQ2jBRdCweKzO8y_431isxGUsV" },
+        .@"brace-expansion" = .{ .url = "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz", .hash = "N-V-__8AAAVMAQChSFYWD2Wxx3H7x0upWdqCQ2EI2hVzXxgK" },
+        .minimatch = .{ .url = "https://registry.npmjs.org/minimatch/-/minimatch-10.2.6.tgz", .hash = "N-V-__8AADouCACfKShDM4oV25UzKNH0g17pGLyAyPJAP7m9" },
+        .semver = .{ .url = "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz", .hash = "N-V-__8AAMmKAQAE_r8xZ8_TlQP8t1YTtxop4H0Uq4nl3w8e" },
+        .@"vscode-jsonrpc" = .{ .url = "https://registry.npmjs.org/vscode-jsonrpc/-/vscode-jsonrpc-10.0.0.tgz", .hash = "N-V-__8AAPt5AwAy0-uFX_p5AOZA_D9HQg8YvoXGqui8WZra" },
+        .@"vscode-languageclient" = .{ .url = "https://registry.npmjs.org/vscode-languageclient/-/vscode-languageclient-11.0.0.tgz", .hash = "N-V-__8AANhzCwB299TcmOcOQj5h7lKmucak22ZXTPWN3HZZ" },
+        .@"vscode-languageserver-protocol" = .{ .url = "https://registry.npmjs.org/vscode-languageserver-protocol/-/vscode-languageserver-protocol-3.18.5.tgz", .hash = "N-V-__8AAP8tBgAjHPfTkbWZloayTeUylwt55jiikQOwlkct" },
+        .@"vscode-languageserver-textdocument" = .{ .url = "https://registry.npmjs.org/vscode-languageserver-textdocument/-/vscode-languageserver-textdocument-1.0.16.tgz", .hash = "N-V-__8AAMa1AAAKxFcahR5SWPqiKXbfx4xMc-BS5GkqgJ-p" },
+        .@"vscode-languageserver-types" = .{ .url = "https://registry.npmjs.org/vscode-languageserver-types/-/vscode-languageserver-types-3.18.5.tgz", .hash = "N-V-__8AAO5SBgCwrdOpnqN3CwdHahPeS_HW3h9h71lfUfCp" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "package.json", "package-lock.json", "README.md", "language-configuration.json", "media", "src", "syntaxes" },
+}

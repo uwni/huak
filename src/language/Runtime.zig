@@ -47,7 +47,8 @@ const checkedIndex = conversions.checkedIndex;
 pub const SceneOwner = @import("runtime/objects.zig").Owner;
 pub const Format = renderer.Format;
 pub const Output = renderer.Output;
-/// Host-owned services. Every worker borrows the same backends until it joins.
+pub const StrokeCache = @import("runtime/StrokeCache.zig");
+/// Host-owned services borrowed until this execution ends.
 pub const Backends = struct {
     typst: *typst.Library,
     projection: ?*const @import("../drawing/space/Projection.zig").VTable = null,
@@ -58,6 +59,8 @@ pub const Backends = struct {
     /// Bounded concurrency budget shared by automatic construction tasks and
     /// data-parallel host operations such as transparency flattening.
     workers: Workers = .serial,
+    /// Optional session storage, exclusive to the parent execution.
+    stroke_cache: ?*StrokeCache = null,
 };
 pub const Options = struct {
     /// Configuration bytes are copied during Runtime.init. Library is borrowed
@@ -356,6 +359,7 @@ pub fn resolveOutline(self: *Runtime, allocator: std.mem.Allocator, reference: u
 }
 
 test {
+    _ = StrokeCache;
     _ = @import("runtime/conversions.zig");
     _ = @import("runtime/formatting.zig");
     _ = @import("runtime/paints.zig");

@@ -54,11 +54,18 @@ fn subpathsAllocationExercise(a: std.mem.Allocator) !void {
         const expected = try runtime.path(source);
         try std.testing.expect(expected.segments.eql(actual.segments.view()));
         try std.testing.expectEqual(expected.open, actual.open);
+        try std.testing.expectEqual(expected.start, actual.start);
+        try std.testing.expectEqual(expected.current, actual.current);
+        try std.testing.expectEqual(0, actual.segments.allocatedBytes());
+        try std.testing.expect(actual.segments.overlaps((try runtime.path(combined)).segments.view()));
         try std.testing.expect(!actual.segments.overlaps(expected.segments.view()));
     }
     try std.testing.expect(!(try runtime.path(parts.get(0))).segments.overlaps((try runtime.path(parts.get(2))).segments.view()));
     const joined = try builtin_calls.invoke(&runtime, out, .compound, &.{.{ .list = parts }});
     try std.testing.expect((try runtime.path(combined)).segments.eql((try runtime.path(joined)).segments.view()));
+    const closed_copy = try builtin_calls.invoke(&runtime, out, .closed, &.{parts.get(0)});
+    try std.testing.expect(!(try runtime.path(closed_copy)).open);
+    try std.testing.expect((try runtime.path(parts.get(0))).open);
     const empty = try builtin_calls.invoke(&runtime, out, .compound, &.{types.listView(&.{})});
     try std.testing.expectEqual(@as(usize, 0), (try sequence(try builtin_calls.invoke(&runtime, out, .subpaths, &.{empty}))).len());
     try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, out, .subpaths, &.{.{ .int = 1 }}));
@@ -71,7 +78,7 @@ test "compound preserves ordered subpaths and cleans up each allocation failure"
     try std.testing.checkAllAllocationFailures(stable.allocator(), compoundAllocationExercise, .{});
 }
 
-test "subpaths transfers independent paths and caller lists safely across allocation failures" {
+test "subpaths shares registry segments and supports edits on copies across allocation failures" {
     try subpathsAllocationExercise(std.testing.allocator);
     var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(stable.allocator(), subpathsAllocationExercise, .{});

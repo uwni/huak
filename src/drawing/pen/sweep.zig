@@ -26,17 +26,24 @@ pub fn radius(nib: Nib) !f64 {
 pub fn expand(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     try motion.validate();
     try options.validate();
-    if (path.hasArcs()) {
+    var settings = options;
+    var boundary = if (path.hasArcs()) blk: {
         var polynomial = try path.toCubics(a, options.tolerance * 0.25);
         defer polynomial.deinit();
-        var settings = options;
         settings.tolerance *= 0.75;
-        return expandPolynomial(a, polynomial, nib, motion, settings);
-    }
-    return expandPolynomial(a, path, nib, motion, options);
+        break :blk try tracePolynomial(a, polynomial, nib, motion, settings);
+    } else try tracePolynomial(a, path, nib, motion, settings);
+    defer boundary.deinit();
+    return regions.normalizeStroke(a, boundary, .{
+        .tolerance = settings.tolerance / 8,
+        .max_vertices = settings.max_vertices,
+        .max_depth = settings.max_depth,
+    });
 }
 
-fn expandPolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
+// Transfer only the surviving contours to the boolean operation. The flat
+// mesh, time column and edge cancellation table can all be freed first.
+fn tracePolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Motion, options: outline.Options) !Path {
     const r = try radius(nib);
     const b = motion.bounds();
     if (!std.math.isFinite(b.scale * r) or !std.math.isFinite(b.speed * r)) return error.PrecisionRange;
@@ -115,13 +122,7 @@ fn expandPolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const M
         try builder.contour(segments.slice(i, end), if (framed) times.items[i..end] else &.{}, &frames);
         i = end;
     }
-    var boundary = try builder.boundary.contours();
-    defer boundary.deinit();
-    return regions.normalizeStroke(a, boundary, .{
-        .tolerance = budget,
-        .max_vertices = options.max_vertices,
-        .max_depth = options.max_depth,
-    });
+    return builder.boundary.contours();
 }
 
 test {

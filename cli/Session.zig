@@ -19,6 +19,7 @@ typesetter: typst.Error!typst.Library,
 projection: ?huak.Projection,
 options: flags.Options,
 package_paths: huak.tooling.SourceLoader.PackagePaths,
+stroke_cache: ?huak.language.Runtime.StrokeCache,
 
 pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options, package_paths: huak.tooling.SourceLoader.PackagePaths) Session {
     const library_path = options.library orelse @import("host_options").library_path;
@@ -35,10 +36,12 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options, pa
         .projection = projection,
         .options = options,
         .package_paths = package_paths,
+        .stroke_cache = if (options.command == .watch) .{ .allocator = allocator, .budget = 4 * 1024 * 1024 } else null,
     };
 }
 
 pub fn deinit(self: *Session) void {
+    if (self.stroke_cache) |*cache| cache.deinit();
     if (self.typesetter) |*library| library.deinit() else |_| {}
     if (self.projection) |*backend| backend.close();
     self.* = undefined;
@@ -96,6 +99,7 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.Frontend.O
             .projection = if (self.projection) |backend| backend.vtable else null,
             .meshes = &meshes,
             .workers = workers,
+            .stroke_cache = if (self.stroke_cache) |*cache| cache else null,
         }, &program, self.options, path, source, report);
     };
     defer batch.deinit();
