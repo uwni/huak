@@ -58,3 +58,8 @@ recorded with that run. Repeating that comparison requires those artifacts or
 an independently supplied equivalent reference. C++ sources, bridge code and
 Skia package/build dependencies remain absent from production. See
 [verification](../../docs/verification.md) for the actual measurements and scope.
+
+## Recorded comparisons
+
+[December 2026 Zig kernel comparison](results/zig-2026-12-17.md) covers all
+21 fixtures, captured seal operations, and end-to-end watch edits.
