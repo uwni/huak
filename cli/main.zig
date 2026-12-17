@@ -2,6 +2,7 @@
 //! have separate owners and lifetimes.
 const std = @import("std");
 const huak = @import("huak");
+const printFailure = huak.tooling.diagnostics.printFailure;
 const flags = @import("options.zig");
 const Session = @import("Session.zig");
 const Report = @import("Report.zig");
@@ -22,7 +23,7 @@ pub fn main(init: std.process.Init.Minimal) void {
     var threaded: std.Io.Threaded = .init(gpa, .{ .argv0 = .init(init.args), .environ = init.environ });
     defer threaded.deinit();
     run(init.args, init.environ, threaded.io(), arena.allocator()) catch |err| {
-        if (err != error.Reported) std.debug.print("huak: {s}\n", .{@errorName(err)});
+        if (err != error.Reported) printFailure(threaded.io(), .auto, "huak: {s}", .{@errorName(err)});
         std.process.exit(1);
     };
 }
@@ -33,7 +34,7 @@ fn run(arguments: std.process.Args, environ: std.process.Environ, io: std.Io, al
     const engine: flags.Engine = .{ .default_output = huak.language.bytecode.Output.default_name, .formats = @typeInfo(huak.render.Format).@"enum".field_names };
     const options = flags.parse(allocator, args[1..], engine, &option_error) catch |err| {
         if (option_error) |message| {
-            std.debug.print("huak: {s}\n\n", .{message});
+            printFailure(io, .auto, "huak: {s}\n", .{message});
             try printUsage(io, .stderr());
             return error.Reported;
         }
@@ -78,7 +79,7 @@ fn runPackageCommand(
                 .global = options.global,
             }, &detail) catch |err| {
                 if (detail) |msg| {
-                    std.debug.print("huak add: {s}\n", .{msg});
+                    printFailure(io, .auto, "huak add: {s}", .{msg});
                     return error.Reported;
                 }
                 return err;
@@ -88,7 +89,7 @@ fn runPackageCommand(
         .fetch => {
             const fetched = ops.fetch(io, allocator, &env_map, package_paths, .{ .global = options.global }, &detail) catch |err| {
                 if (detail) |msg| {
-                    std.debug.print("huak fetch: {s}\n", .{msg});
+                    printFailure(io, .auto, "huak fetch: {s}", .{msg});
                     return error.Reported;
                 }
                 return err;

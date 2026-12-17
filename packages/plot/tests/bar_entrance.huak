@@ -1,0 +1,63 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as panels
+import "../plot/placement.huak" as placement
+import object.bounds
+import assertions.assert
+
+fn near(actual:length, expected:length)
+    assert(math.abs(actual-expected) < 0.001pt, "incorrect bar growth from the projected baseline")
+end
+
+// Compare the visible ink against the resolved plot, without axis decorations.
+fn check(horizontal:bool, reversed:bool, stack:bool)
+    fig := Figure(270pt, 180pt, background: none)
+    ax := Axis(xticks: [], yticks: [], ticks_visible: false, labels_visible: false, grid: false, spines: [])
+    add_axis(fig, ax)
+    orientation := "vertical"
+    if horizontal then
+        orientation = "horizontal"
+        ax.xlim = [-4, 8]
+        ax.xreverse = reversed
+    else
+        ax.ylim = [-4, 8]
+        ax.yreverse = reversed
+    end
+    growth := GrowFromBaseline(duration: 2, easing: "linear")
+    base := 1
+    if stack then
+        base = 0
+        for values in [[-2, 1], [-1, 4]] do
+            insert(ax, Bar(["A", "B"], values, orientation:, stack: "s", enter: growth))
+        end
+    else
+        insert(ax, Bar(["A", "B"], [-3, 5], orientation:, baseline: base, enter: growth))
+    end
+    views := panels.prepare(fig)
+    placement.layout(fig, views)
+    p := views[0]
+    chart := render(fig)
+    for t in [0.25, 0.5, 1.0] do
+        box := bounds(animation.snapshot(chart, 2*t))
+        low := (base+4-3*t)/12
+        high := (base+4+5*t)/12
+        if reversed then
+            temp := low
+            low = 1-high
+            high = 1-temp
+        end
+        if horizontal then
+            near(box[0].x, p.origin.x+p.size.x*low)
+            near(box[1].x, p.origin.x+p.size.x*high)
+        else
+            near(box[0].y, p.origin.y+p.size.y*low)
+            near(box[1].y, p.origin.y+p.size.y*high)
+        end
+    end
+end
+
+for horizontal in [true, false] do
+    for reversed in [true, false] do
+        for stack in [true, false] do check(horizontal, reversed, stack) end
+    end
+end
+print("plot bar entrance checks passed")

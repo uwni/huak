@@ -48,6 +48,7 @@ pub const MotionOptions = struct {
     phase: f64 = 0,
     repeat: bool = false,
     smil: bool = false,
+    fallback: core.Fallback = .start,
 };
 
 pub const Options = struct {
@@ -57,6 +58,7 @@ pub const Options = struct {
     phase: f64 = 0,
     repeat: bool = false,
     smil: bool = false,
+    fallback: core.Fallback = .start,
 };
 
 target: types.Object,
@@ -64,6 +66,7 @@ spec: ClipSpec,
 timing: core.Timing = .{},
 easing: core.Easing = .linear,
 smil: bool = false,
+fallback: core.Fallback = .start,
 
 pub fn propertyTag(self: *const AnimationClip) std.meta.Tag(core.Property) {
     return self.spec.propertyTag();
@@ -151,6 +154,7 @@ pub fn parseAnimate(
         .timing = timing,
         .easing = options.easing,
         .smil = options.smil,
+        .fallback = options.fallback,
     };
 }
 
@@ -242,6 +246,7 @@ pub fn parseMotion(
         .timing = timing,
         .easing = options.easing,
         .smil = options.smil,
+        .fallback = options.fallback,
     };
 }
 

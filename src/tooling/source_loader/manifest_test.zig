@@ -15,6 +15,7 @@ test "manifests carry names, registries, local and remote dependencies, and roun
     const text =
         \\.{
         \\    .name = "plot",
+        \\    .diagnostics = .{ .flatten_stop_precision = .@"error", .flatten_mesh_approximation = .off },
         \\    .registries = .{
         \\        .{ .name = "uwni", .url = "https://GitHub.com/uwni/huak-registry.git/" },
         \\    },
@@ -48,6 +49,10 @@ test "manifests carry names, registries, local and remote dependencies, and roun
     try Manifest.write(plot.fields, &out.writer);
     const reparsed = try Manifest.parse(a, "/packages/plot/huak.zon", try a.dupeSentinel(u8, out.written(), 0), &failure);
     try std.testing.expectEqualStrings("plot", reparsed.fields.name.?);
+    try std.testing.expectEqualDeep(plot.fields.diagnostics, reparsed.fields.diagnostics);
+    try std.testing.expect(reparsed.fields.diagnostics.flatten_stop_precision == .@"error");
+    try std.testing.expect(reparsed.fields.diagnostics.flatten_mesh_approximation == .off);
+    try std.testing.expect(reparsed.fields.diagnostics.flatten_gradient_approximation == null);
     try std.testing.expectEqual(@as(usize, 1), reparsed.fields.registries.len);
     try std.testing.expectEqual(@as(usize, 2), reparsed.fields.dependencies.len);
     try std.testing.expectEqualStrings("packages/brushes", reparsed.fields.dependencies[1].subpath.?);
@@ -73,7 +78,7 @@ test "manifest errors are reported where they are written" {
     const syntax = ".{\n    .name = \"plot\"\n";
     try expectFailure(syntax, find(u8, syntax, "\"plot\"").? + "\"plot\"".len, "expected ',' after initializer");
     const unknown = ".{\n    .nmae = \"plot\",\n}";
-    try expectFailure(unknown, find(u8, unknown, "nmae").?, "unexpected field 'nmae'; supported: 'name', 'registries', 'dependencies'");
+    try expectFailure(unknown, find(u8, unknown, "nmae").?, "unexpected field 'nmae'; supported: 'name', 'registries', 'dependencies', 'diagnostics'");
     {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
         defer arena.deinit();

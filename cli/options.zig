@@ -1,6 +1,7 @@
 //! Command-line syntax only. Language parameter types are validated by the VM.
 const std = @import("std");
 const clap = @import("clap");
+const notices = @import("huak").diagnostics;
 
 pub const Command = enum { run, watch, check, disassemble, add, fetch, help };
 pub const Parameter = struct { name: []const u8, value: []const u8 };
@@ -19,6 +20,8 @@ pub const Options = struct {
     jobs: ?usize = null,
     /// Watch events use JSON Lines on stdout; script prints remain on stderr.
     json: bool = false,
+    diagnostics: notices.Overrides = .{},
+    warnings_as_errors: bool = false,
     /// Package command fields (`add`, `fetch`).
     registry_url: ?[]const u8 = null,
     package_spec: ?[]const u8 = null,
@@ -41,6 +44,8 @@ const package_params = clap.parseParamsComptime(
 );
 const params = clap.parseParamsComptime(
     \\--param <NAME=VALUE>...  Set a declared script parameter.
+    \\--diagnostic <CODE=LEVEL>...  Override a diagnostic (off, info, warning, error).
+    \\--warnings-as-errors     Treat remaining warnings as errors.
     \\--output <[NAME=]FILE>... Export a picture to SVG or PDF; NAME defaults to default.
     \\-j, --jobs <N>         Maximum parallel jobs; defaults to available CPUs.
     \\--libtypst <PATH>       Load the native libtypst dynamic library.
@@ -52,13 +57,12 @@ const params = clap.parseParamsComptime(
     \\<FILE>                  Script to compile or execute.
 );
 /// The options, each named as it is given after `--`, and the script file.
-pub const Option = enum { param, output, jobs, libtypst, font, @"font-path", @"system-fonts", @"no-bundled-fonts", json, file };
+pub const Option = enum { param, diagnostic, @"warnings-as-errors", output, jobs, libtypst, font, @"font-path", @"system-fonts", @"no-bundled-fonts", json, file };
 // Assign typed IDs once at comptime; runtime parsing never rematches names.
 const option_params = blk: {
-    @setEvalBranchQuota(2000);
     var declarations: [params.len]clap.Param(Option) = undefined;
     for (params, 0..) |param, i| declarations[i] = .{
-        .id = if (param.names.long) |name| std.meta.stringToEnum(Option, name).? else .file,
+        .id = if (param.names.long) |name| @field(Option, name) else .file,
         .names = param.names,
         .takes_value = param.takes_value,
     };
@@ -79,8 +83,13 @@ pub fn writeUsage(writer: *std.Io.Writer) !void {
         \\
     );
     try clap.help(writer, clap.Help, &main_params, .{});
-    try writer.writeAll("\nScript options (parameters, outputs, jobs and fonts require run or watch):\n");
+    try writer.writeAll("\nScript options (parameters, diagnostics, outputs, jobs and fonts require run or watch):\n");
     try clap.help(writer, clap.Help, &params, .{});
+    try writer.writeAll("\nConfigurable diagnostics:\n");
+    for (std.enums.values(notices.Code)) |code| {
+        const definition = code.definition();
+        try writer.print("  {s} ({s})  {s}\n", .{ @tagName(code), @tagName(definition.default_severity), definition.message });
+    }
     try writer.writeAll("\nPackage options (add / fetch):\n");
     try clap.help(writer, clap.Help, &package_params, .{});
 }
@@ -158,6 +167,22 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
         if (option != .file and iterator.index - before > 1 and std.mem.startsWith(u8, value, "--"))
             return fail(allocator, diagnostic, "missing value for '--{s}'", .{name});
         switch (option) {
+            .diagnostic => {
+                const at = std.mem.findScalar(u8, value, '=') orelse return fail(allocator, diagnostic, "diagnostic must use CODE=LEVEL: '{s}'", .{value});
+                const code = std.meta.stringToEnum(notices.Code, value[0..at]) orelse
+                    return fail(allocator, diagnostic, "unknown configurable diagnostic '{s}'", .{value[0..at]});
+                const level = std.meta.stringToEnum(notices.Severity, value[at + 1 ..]) orelse
+                    return fail(allocator, diagnostic, "invalid diagnostic level '{s}'; expected off, info, warning or error", .{value[at + 1 ..]});
+                const slot = switch (code) {
+                    inline else => |tag| &@field(result.diagnostics, @tagName(tag)),
+                };
+                if (slot.* != null) return fail(allocator, diagnostic, "duplicate diagnostic '{s}'", .{@tagName(code)});
+                slot.* = level;
+            },
+            .@"warnings-as-errors" => {
+                if (result.warnings_as_errors) return fail(allocator, diagnostic, "duplicate option '--{s}'", .{name});
+                result.warnings_as_errors = true;
+            },
             .json => {
                 if (result.json) return fail(allocator, diagnostic, "duplicate option '--json'", .{});
                 result.json = true;

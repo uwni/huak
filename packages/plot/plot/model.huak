@@ -1,5 +1,6 @@
 // Plot descriptions are ordinary Huak structs. No renderer or global current axis.
 import assertions.assert
+import animating.ease_out
 import theme
 import "position.huak".{Position, horizontal}
 export horizontal
@@ -121,9 +122,15 @@ export struct BarDatum
     tip:float
 end
 
+export struct GrowFromBaseline
+    duration:float = 0.45
+    easing:any = ease_out
+end
+
 export struct Bar(x:list, y:list)
     label:text? = none
     labels:BarLabels? = none
+    enter:GrowFromBaseline? = none
     color:color? = none
     filled:bool = true
     fill:color? = none
@@ -309,8 +316,12 @@ export struct BarCaptions
     bodies:list = []
 end
 
+export struct BarGrowth(spec:GrowFromBaseline, baseline:float, horizontal:bool)
+end
+
 export struct Rectangles
     captions:BarCaptions? = none
+    growth:BarGrowth? = none
     x:list
     y:list
     x1:list
@@ -564,7 +575,10 @@ export fn validate_layer(item:any)
     kind:string := item.kind
     if kind == "lines" or kind == "scatter" or kind == "bar" then
         assert(len(item.x) == len(item.y), "x and y lengths differ")
-        if kind == "bar" and item.labels != none then validate_bar_labels(item.labels, len(item.y)) end
+        if kind == "bar" then
+            if item.labels != none then validate_bar_labels(item.labels, len(item.y)) end
+            if item.enter != none then assert(item.enter.duration > 0, "bar entrance duration must be positive") end
+        end
     elseif kind == "dumbbell" then
         assert(len(item.categories) == len(item.start) and len(item.categories) == len(item.finish), "dumbbell data lengths differ")
     elseif kind == "errorbars" then

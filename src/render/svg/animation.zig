@@ -4,7 +4,6 @@
 //! the document.
 const std = @import("std");
 const a = @import("../../animation/root.zig");
-const evaluate = @import("../../animation/evaluate.zig");
 const Path = @import("../../drawing/path/Path.zig");
 const SmilEncoder = @import("SmilEncoder.zig");
 const CssEncoder = @import("CssEncoder.zig");
@@ -131,11 +130,12 @@ fn encodeWrappers(
     for (props) |prop| {
         if (a.Property.targetsPath(prop)) continue;
         try index.collectChannel(location, prop, animation.tracks, channel, allocator);
-        const active = (try evaluate.activeTrack(channel.items, 0)).?;
+        const smil = channelUsesSmil(channel.items);
+        const active = try CssEncoder.staticFrame(channel.items, smil);
         try groups.primeFragment();
         if (wrappers == 0) group_sink.clearRetainingCapacity();
         try groups.wrapper(active);
-        if (channelUsesSmil(channel.items)) {
+        if (smil) {
             if (values.channelChanges(channel.items).any()) {
                 for (channel.items) |track| try groups.wrapperAnimation(track, anchor);
             }
@@ -183,9 +183,10 @@ fn encodePaintPath(
     for (location.property_order[0..location.properties.count()]) |prop| {
         if (!a.Property.targetsPath(prop)) continue;
         try targets.index.collectChannel(location, prop, animation.tracks, channel, allocator);
-        const active = (try evaluate.activeTrack(channel.items, 0)).?;
+        const smil = channelUsesSmil(channel.items);
+        const active = try CssEncoder.staticFrame(channel.items, smil);
         try paint.basePaint(active);
-        if (channelUsesSmil(channel.items)) {
+        if (smil) {
             const changes = values.channelChanges(channel.items);
             if (changes.any()) {
                 for (channel.items) |track| try smil_paint.append(allocator, .{ .track = track, .changes = changes });

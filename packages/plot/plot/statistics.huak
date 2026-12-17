@@ -1,7 +1,7 @@
 // Statistics operate on the original data, before display scales or clipping.
 import math.{min, max, floor, ceil}
 import assertions.assert
-import "model.huak".{Band, Bar, BarCaptions, BarDatum, Boxplot, Dumbbell, Endpoint, Endpoints, Hist, Rectangles, Segments, RawScatter, validate_layer}
+import "model.huak".{Band, Bar, BarCaptions, BarDatum, BarGrowth, Boxplot, Dumbbell, Endpoint, Endpoints, Hist, Rectangles, Segments, RawScatter, validate_layer}
 import "markers.huak".marker
 import "scales.huak".{index, degenerate_pad}
 import "heatmap.huak" as heat
@@ -226,8 +226,11 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             group:string? := none
             stack:string? := none
             captions:BarCaptions? := none
+            growth:BarGrowth? := none
             if item.kind == "bar" then
                 b:Bar := item
+                enter := b.enter
+                if enter != none then growth = BarGrowth(enter, b.baseline, is_horiz) end
                 group = b.group
                 stack = b.stack
                 spec := b.labels
@@ -312,6 +315,7 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                 x1:,
                 y1:,
                 captions:,
+                growth:,
                 categories: cats,
                 category_dimension: dim,
                 category_indices: anchors,

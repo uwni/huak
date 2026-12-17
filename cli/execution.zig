@@ -55,6 +55,7 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, backends: language.Runt
     var workers: language.tasks.Executor = .{ .allocator = allocator, .runtime = &runtime };
     workers.attach(&machine);
     _ = machine.execute(&.{}) catch |err| return report.machineFailure(&machine, path, source, err);
+    try report.finishExecution(path, runtime.diagnostics);
     const printed = runtime.printedText();
     if (printed.len != 0) try (if (options.json) std.Io.File.stderr() else std.Io.File.stdout()).writeStreamingAll(io, printed);
     // Validate all dynamic results before rendering any file.

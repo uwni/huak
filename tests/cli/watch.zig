@@ -8,6 +8,7 @@ const Event = struct {
     outputs: []const struct { name: []const u8, path: []const u8 } = &.{},
     duration_ms: ?i64 = null,
     message: ?[]const u8 = null,
+    diagnostics: []const struct { code: []const u8, severity: []const u8, message: []const u8 } = &.{},
 };
 
 const Watch = struct {
@@ -24,7 +25,9 @@ const Watch = struct {
         argv[3] = context.library;
         @memcpy(argv[4..], args);
         self.context = context;
-        self.child = try std.process.spawn(t.io, .{ .argv = argv, .cwd = .{ .dir = context.temporary.dir }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe });
+        var env = std.process.Environ.Map.init(context.allocator());
+        try env.put("CLICOLOR_FORCE", "1");
+        self.child = try std.process.spawn(t.io, .{ .argv = argv, .cwd = .{ .dir = context.temporary.dir }, .environ_map = &env, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe });
         self.reader.init(context.allocator(), t.io, self.buffer.toStreams(), &.{ self.child.stdout.?, self.child.stderr.? });
     }
 
@@ -68,6 +71,34 @@ const Watch = struct {
         try t.expect(term == .exited and term.exited == 0);
     }
 };
+
+pub fn diagnostics(context: *h.Harness) !void {
+    const path = try context.script("policy/fig", @embedFile("../fixtures/cli/diagnostics.huak"));
+    const manifest = "policy/huak.zon";
+    try context.write(manifest, ".{ .diagnostics = .{ .flatten_gradient_approximation = .info, .flatten_stop_precision = .off } }");
+    var process: Watch = undefined;
+    try process.init(context, &.{ path, "--json", "--output", "watch.svg" });
+    defer process.deinit();
+    const first = try process.outcome("success");
+    try t.expectEqual(1, first.diagnostics.len);
+    try t.expectEqualStrings("flatten_gradient_approximation", first.diagnostics[0].code);
+    try t.expectEqualStrings("info", first.diagnostics[0].severity);
+    const before = try context.temporary.dir.statFile(t.io, "watch.svg", .{});
+    try context.write(manifest, ".{ .diagnostics = .{ .flatten_gradient_approximation = .@\"error\", .flatten_stop_precision = .warning } }");
+    const blocked = try process.outcome("error");
+    try h.contains(blocked.message.?, "error[flatten_gradient_approximation]");
+    try h.excludes(blocked.message.?, "\x1b");
+    try t.expectEqual(2, blocked.diagnostics.len);
+    try t.expectEqualStrings("error", blocked.diagnostics[0].severity);
+    try t.expectEqualStrings("warning", blocked.diagnostics[1].severity);
+    try t.expectEqual(before.inode, (try context.temporary.dir.statFile(t.io, "watch.svg", .{})).inode);
+    try context.write(manifest, ".{ .diagnostics = .{ .typo = .off } }");
+    try h.contains((try process.outcome("error")).message.?, "huak.zon:");
+    try context.write(manifest, ".{ .diagnostics = .{ .flatten_gradient_approximation = .off, .flatten_stop_precision = .off } }");
+    try t.expectEqual(0, (try process.outcome("success")).diagnostics.len);
+    try process.finish(.TERM);
+    try h.excludes(process.reader.reader(1).buffered(), "\x1b");
+}
 
 pub fn run(context: *h.Harness) !void {
     const font = @embedFile("../fixtures/fonts/LibertinusSerif-Regular.otf");

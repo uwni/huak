@@ -3,12 +3,12 @@ export Flow, sankey, ribbon
 import "plot/position.huak".{Position, inside, outside}
 export Position, inside, outside
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
-import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
+import "plot/model.huak".{Figure, Axis, Side, Marker, BarLabels, BarDatum, GrowFromBaseline, Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_axis, axis, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, link_x, link_y, remap, on_axes, arrowed, breaks}
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
 import "plot/fills.huak".linear
 import "plot/statistics.huak".{area, where_above, where_below}
-export Figure, Axis, Side, Marker, BarLabels, BarDatum
+export Figure, Axis, Side, Marker, BarLabels, BarDatum, GrowFromBaseline
 export Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
 export add_axis, axis, area, where_above, where_below
 export remap, on_axes, arrowed, breaks

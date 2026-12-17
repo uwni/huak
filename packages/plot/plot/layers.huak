@@ -4,7 +4,8 @@ import assertions.assert
 import palette
 import geometry.{rectangle}
 import object.{append, draw, fill, clip as clip_picture}
-import transform.mapped
+import transform.{mapped, translate}
+import "model.huak".BarGrowth
 import "model.huak".{Figure, Marker, Lines, Scatter, Errorbars, Band, Arrow, Annotate, Rectangles, Segments, RawScatter, Cells, SampledCurve, interval_bounds}
 import "rulers.huak" as rulers
 import "arrows.huak" as arrows
@@ -131,6 +132,24 @@ fn parametric_point(p:vec2, context:dict) -> vec2
     return affine_point(panel, q.x, q.y)
 end
 
+// Keep the projected baseline fixed. All bars in a layer share one scale
+// track, including stacked segments whose individual bases must also move.
+fn growing_bars(dst:picture, panel:Panel, growth:BarGrowth) -> picture
+    pivot := block
+        if growth.horizontal then return (panel.origin.x+panel.size.x*scales.numeric_coordinate(panel.x, growth.baseline), 0pt) end
+        return (0pt, panel.origin.y+panel.size.y*scales.numeric_coordinate(panel.y, growth.baseline))
+    end
+    start := (1, 0)
+    if growth.horizontal then start = (0, 1) end
+    local := picture()
+    bodies := picture()
+    append(dst, local, translate(pivot))
+    append(local, bodies, translate(-pivot))
+    spec := growth.spec
+    animation.append(bodies, animation.animate(bodies, "scale", (1, 1), spec.duration, from: start, easing: spec.easing, fallback: "end"))
+    return bodies
+end
+
 export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:length; full_panel:Panel? = none)
     kind:string := item.kind
     if kind == "lines" then lines(dst, panel, item, ink, width); return end
@@ -139,14 +158,19 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
     if kind == "rectangles" then
         r:Rectangles := item
         captions := r.captions
+        growth := r.growth
+        bodies := dst
+        if growth != none and len(r.x) > 0 and (r.filled or r.pen != none) then
+            bodies = growing_bars(dst, panel, growth)
+        end
         overlay:picture? := none
         for i in 0:len(r.x)-1 do
             a := raw_point(panel, r, r.x[i], r.y[i], i)
             b := raw_point(panel, r, r.x1[i], r.y1[i], i)
             shape := rectangle((min(a.x, b.x), min(a.y, b.y)), math.abs(b.x-a.x), math.abs(b.y-a.y))
-            if r.filled then append(dst, fill(shape, r.fill ?? ink)) end
+            if r.filled then append(bodies, fill(shape, r.fill ?? ink)) end
             outline := r.pen
-            if outline != none then append(dst, draw(shape, outline)) end
+            if outline != none then append(bodies, draw(shape, outline)) end
             if captions != none then
                 body:text? := captions.bodies[i]
                 if body != none then
@@ -158,7 +182,13 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
                 end
             end
         end
-        if overlay != none then append(dst, overlay) end
+        if overlay != none then
+            append(dst, overlay)
+            if growth != none then
+                // Show text at full size as the bars settle.
+                animation.append(overlay, animation.animate(overlay, "opacity", [[0, 0], [0.8, 0], [1, 1]], growth.spec.duration, fallback: "end"))
+            end
+        end
     elseif kind == "segments" then
         s:Segments := item
         stroke := series_pen(s, ink, width)

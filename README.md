@@ -42,6 +42,40 @@ zig-out/bin/huak run circle.huak --output circle.svg --output circle.pdf
 
 PDF 的生成工具信息写作 `huak <版本> (Typst <版本>)`，同时记录在 `Creator` 和 XMP `CreatorTool` 中；Typst 版本来自实际加载的 libtypst。
 
+## 诊断级别
+
+`huak run` 和 `huak watch` 对每种透明度展开近似默认警告一次。同一次执行有多幅图或多种输出时也只报告一次。用 `huak --help` 查看可配置的代码和默认级别。
+
+在入口脚本所在目录或上级目录最近的 `huak.zon` 中加入 `.diagnostics`。例如，允许渐变近似，但在相邻色标无法区分时阻止导出。
+
+```zig
+.{
+    .diagnostics = .{
+        .flatten_gradient_approximation = .info,
+        .flatten_stop_precision = .@"error",
+        .flatten_mesh_approximation = .warning,
+    },
+}
+```
+
+| 级别 | 行为 |
+| --- | --- |
+| `.off` | 隐藏这条诊断 |
+| `.info` | 输出提示，继续导出 |
+| `.warning` | 输出警告，默认继续导出 |
+| `.@"error"` | 报告本次执行的全部可见诊断，停止导出，保留已有文件 |
+
+逐条按命令行、入口项目、用户清单、内置默认值的优先级取值。用户清单通常是 `~/.config/huak/huak.zon`，也可用 `HUAK_CONFIG_DIR` 指定目录，或使用 `$XDG_CONFIG_HOME/huak/`。依赖包的配置不改变入口策略。命令行可以重复使用 `--diagnostic` 指定不同代码。`--warnings-as-errors` 最后将仍为警告的诊断提升为错误。
+
+```sh
+huak run figure.huak --diagnostic flatten_gradient_approximation=info --output figure.svg
+huak watch figure.huak --warnings-as-errors --output figure.pdf
+```
+
+`check` 检查清单和脚本，不运行绘图代码。语法错误、类型错误和运行失败始终中止构建。配置只影响报告与导出，计算精度保持不变。
+
+终端在标准错误流上用青色、黄色、红色标出提示、警告、错误。管道和文件默认无色。`NO_COLOR=1` 禁用颜色，优先于强制着色的 `CLICOLOR_FORCE=1`。`watch --json` 保持纯文本，在 `success` 和 `error` 事件的 `diagnostics` 数组里列出每条可见诊断的 `code`、`severity` 和 `message`。修改清单会触发重建。
+
 ## 三维投影
 
 二维和三维路径共用 `--`、`&` 和 Bézier 构造器。用 `space` 拉伸、旋转、扫掠或放样轮廓，再将模型投影成二维路径。棱线、曲面轮廓和模型交线可分别设置线型。画半透明表面时按 `projection.layers` 从远到近填色、描边。[同一条圆弧生成曲面和实体](examples/space/profiles.huak) · [圆柱穿过透明球](examples/space/solids.huak) · [圆环与贴面螺旋](examples/space/torus.huak)

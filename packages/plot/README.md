@@ -145,6 +145,26 @@ end
 
 位置可选 `"outside"`（末端外侧）、`"inside"`（末端内侧）、`"center"`（中央）或默认的 `"auto"`。也可用 `formatter` 按行生成字符串，或用 `texts` 传入排好版的公式。见[柱状图示例](examples/bar_labels.huak)和[效果图](gallery/bar_labels.svg)。
 
+## 柱体入场动画
+
+`Bar.enter` 默认是 `none`，输出静态图。指定 `GrowFromBaseline()` 后，同一层的柱体从 `baseline` 沿数值轴同时伸展，坐标轴、图例和参考线保持不动。柱上标签在最后 20% 的时间内按原大小淡入。下例显式写出默认时长和缓动曲线。
+
+```huak
+import animating.ease_out
+
+growth := GrowFromBaseline(duration: 0.45, easing: ease_out)
+plotting ax do
+    +Bar(["A", "B", "C"], [3, -4, 5], baseline: 1, enter: growth, labels: BarLabels())
+    +HLine(1)
+end
+export chart := render fig
+export final := animation.snapshot(chart, growth.duration)
+```
+
+`duration` 以秒为单位，必须大于零。`easing` 沿用 `animation.animate` 的缓动参数。堆叠柱的各层共用零基线，给它们指定相同的 `growth` 即可在伸展时保持各段相接。
+
+将 [示例](examples/bar_entrance.huak) 的 `chart` 导出为 SVG，动画只播放一次。关闭动效时显示完整柱体和标签。PDF 使用静态终帧 `final`，同一次运行可指定 `--output=chart=target/growth.svg --output=final=target/growth.pdf`。
+
 ## 断轴
 
 在 `plotting` 块中，`breaks "left" over [[8,88]] gap 13pt` 省略左轴上的开区间 (8, 88)。轴线与网格直接分段绘制，8 和 88 两个端点之间恰好相隔 13pt。更多写法见 [断轴示例](examples/broken_axes.huak) 和 [四边轴示例](examples/four_sides.huak)。

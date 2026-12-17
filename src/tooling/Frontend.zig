@@ -20,6 +20,9 @@ source_parser: anyerror!?compiler.SourceParser = null,
 overlay: ?compiler.ImportResolver = null,
 dependency_observer: ?Observer = null,
 package_paths: SourceLoader.PackagePaths = .{},
+/// Optional build-local destination for the entry's runtime policy. Graph
+/// queries and formatting have no need to discover runtime configuration.
+policy_out: ?*@import("../diagnostics.zig").Policy = null,
 
 pub fn sourceBlock(self: *const Frontend, source: []const u8) !usize {
     const parser = (try self.source_parser) orelse return error.MissingSourceParser;
@@ -29,13 +32,18 @@ pub fn sourceBlock(self: *const Frontend, source: []const u8) !usize {
 pub fn compile(self: *const Frontend, source: []const u8, path: []const u8, diagnostic: *?compiler.Diagnostic) !bytecode.Program {
     var files = self.sourceLoader(path);
     defer files.deinit();
-    return compiler.compile(self.allocator, source, path, self.compileOptions(&files), diagnostic);
+    var program = try compiler.compile(self.allocator, source, path, self.compileOptions(&files), diagnostic);
+    errdefer program.deinit();
+    if (self.policy_out) |out| out.* = try files.diagnosticPolicy(path, diagnostic);
+    return program;
 }
 
 pub fn check(self: *const Frontend, source: []const u8, path: []const u8, diagnostic: *?compiler.Diagnostic) !void {
     var files = self.sourceLoader(path);
     defer files.deinit();
-    return compiler.check(self.allocator, source, path, self.compileOptions(&files), diagnostic);
+    try compiler.check(self.allocator, source, path, self.compileOptions(&files), diagnostic);
+    // Validate configuration even when the script imports no packages.
+    _ = try files.diagnosticPolicy(path, diagnostic);
 }
 
 pub fn syntax(self: *const Frontend, arena: std.mem.Allocator, source: []const u8, path: []const u8, diagnostic: *?compiler.Diagnostic) !Syntax {

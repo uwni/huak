@@ -249,3 +249,35 @@ test "picture mesh_rasterize and mesh_dpi control SVG mesh fills only and surviv
         try t.expectError(error.RuntimeFailed, bad_vm.execute(&.{}));
     }
 }
+
+test "flatten_transparency reports bounded interpolation without failing either output" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var program = try compile(&library,
+        \\import paint.*
+        \\import colors.alpha
+        \\import object.flatten_transparency
+        \\s := picture()
+        \\ink := rgb(1,0,0)
+        \\box := rectangle((0pt,0pt), 80pt, 20pt)
+        \\append(s, fill(box, gradient.linear((0pt,0pt), (80pt,0pt), [ink.alpha(0), ink.alpha(0.5)])))
+        \\append(s, fill(box, gradient.linear((60pt,0pt), (20pt,0pt), [ink.alpha(0.5), ink.alpha(0)])))
+        \\result := flatten_transparency(s)
+    );
+    defer program.deinit();
+    var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    try execute(&machine);
+    try t.expect(runtime.diagnostics.contains(.flatten_gradient_approximation));
+    try t.expect(!runtime.diagnostics.contains(.flatten_mesh_approximation));
+    const result = machine.getGlobal("result").?;
+    var svg = try runtime.render(result, .svg);
+    defer svg.deinit();
+    try t.expect(std.mem.find(u8, svg.bytes(), "linearGradient") != null);
+    try t.expect(std.mem.find(u8, svg.bytes(), "<image") == null);
+    var pdf = try runtime.render(result, .pdf);
+    defer pdf.deinit();
+    try t.expect(std.mem.startsWith(u8, pdf.bytes(), "%PDF-"));
+}

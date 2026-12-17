@@ -96,8 +96,12 @@ test "task checkpoint rollback releases unpublished owners without changing seri
     defer child.deinit();
     const result = try invoke(&child, .picture, &.{});
     _ = try invoke(&child, .append, &.{ result, try invoke(&child, .draw, &.{curve}) });
+    child.emit(.flatten_gradient_approximation);
+    try std.testing.expect(!parent.diagnostics.contains(.flatten_gradient_approximation));
     _ = try parent.adoptTask(&child, result);
+    try std.testing.expect(parent.diagnostics.contains(.flatten_gradient_approximation));
     parent.rollbackTasks(marker);
+    try std.testing.expect(!parent.diagnostics.contains(.flatten_gradient_approximation));
     try std.testing.expectEqual(marker, parent.checkpointTasks());
     const fallback = try invoke(&parent, .picture, &.{});
     const object = try invoke(&parent, .append, &.{ fallback, try invoke(&parent, .draw, &.{curve}) });

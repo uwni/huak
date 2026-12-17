@@ -1,7 +1,6 @@
-//! A `huak.zon` manifest: optional package `.name`, `.registries` short-name
-//! bindings, and `.dependencies` (local `.path` or cached remote `.version`,
-//! `.url`, optional `.subpath`, `.hash`). Syntax is kept so errors report where
-//! they are written.
+//! A `huak.zon` manifest holds the package name, registry bindings, local
+//! or cached remote dependencies and diagnostic overrides. Retain syntax
+//! so errors point to the field that caused them.
 const std = @import("std");
 const Ast = std.zig.Ast;
 const Zoir = std.zig.Zoir;
@@ -21,6 +20,7 @@ pub const Fields = struct {
     name: ?[]const u8 = null,
     registries: []const Registry = &.{},
     dependencies: []const Dependency = &.{},
+    diagnostics: @import("../../diagnostics.zig").Overrides = .{},
 };
 pub const Dependency = struct {
     name: []const u8,
@@ -184,11 +184,9 @@ pub fn report(self: *const Manifest, failure: *?Diagnostic, at: source.Span, com
 }
 
 pub fn write(fields: Fields, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-    const clean: Fields = .{
-        .name = fields.name,
-        .registries = if (fields.registries.len == 0) &.{} else fields.registries,
-        .dependencies = if (fields.dependencies.len == 0) &.{} else fields.dependencies,
-    };
+    var clean = fields;
+    if (fields.registries.len == 0) clean.registries = &.{};
+    if (fields.dependencies.len == 0) clean.dependencies = &.{};
     try std.zon.stringify.serialize(clean, .{ .emit_default_optional_fields = false }, writer);
     try writer.writeByte('\n');
 }

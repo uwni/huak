@@ -16,7 +16,7 @@ const params = clap.parseParamsComptime(
 
 pub fn main(init: std.process.Init) void {
     const code = run(init) catch |err| {
-        if (err != error.Reported) std.debug.print("huak-fmt: {s}\n", .{@errorName(err)});
+        if (err != error.Reported) tooling.diagnostics.printFailure(init.io, .auto, "huak-fmt: {s}", .{@errorName(err)});
         std.process.exit(1);
     };
     if (code != 0) std.process.exit(code);
@@ -96,7 +96,7 @@ fn format(frontend: *const tooling.Frontend, source: []const u8, path: []const u
     return tooling.format.format(frontend, source, path, &diagnostic) catch |err| {
         if (err == error.OutOfMemory) return err;
         if (diagnostic) |*message| {
-            tooling.diagnostics.report(frontend.io, frontend.allocator, path, source, message);
+            tooling.diagnostics.report(frontend.io, .auto, frontend.allocator, path, source, message);
             return error.Reported;
         }
         return err;

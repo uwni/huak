@@ -136,44 +136,61 @@ fn csvText(memory: Allocator, parsed: csvzero.Iterator.Field, consumed: []const 
     return field.unescaped();
 }
 
+fn expectTemplateColumn(memory: Allocator, format: Format, bytes: []const u8) !*const types.List.Storage {
+    var offset: usize = 0;
+    const file = try format.decode(memory, bytes, &offset);
+    try std.testing.expect(file == .constant);
+    try std.testing.expect(file.constant == .list);
+    try std.testing.expect(file.constant.list == .template);
+    return file.constant.list.template;
+}
+
 test "JSON and CSV data imports decode into immutable homogeneous template columns" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    var offset: usize = 0;
 
-    const floats = (try Format.json.decode(memory, "[1.5, 2.5, 3.5]", &offset)).constant;
-    try std.testing.expect(floats == .list and floats.list == .template);
-    try std.testing.expect(floats.list.template.column == .number);
-    try std.testing.expectEqualSlices(f64, &.{ 1.5, 2.5, 3.5 }, floats.list.template.column.number.items);
+    const floats = try expectTemplateColumn(memory, .json, "[1.5, 2.5, 3.5]");
+    try std.testing.expect(floats.column == .number);
+    try std.testing.expectEqualSlices(f64, &.{ 1.5, 2.5, 3.5 }, floats.column.number.items);
 
-    const ints = (try Format.json.decode(memory, "[1, 2, 3]", &offset)).constant;
-    try std.testing.expect(ints.list == .template and ints.list.template.column == .int);
+    const ints = try expectTemplateColumn(memory, .json, "[1, 2, 3]");
+    try std.testing.expect(ints.column == .int);
 
-    const bools = (try Format.json.decode(memory, "[true, false, true]", &offset)).constant;
-    try std.testing.expect(bools.list == .template and bools.list.template.column == .boolean);
+    const bools = try expectTemplateColumn(memory, .json, "[true, false, true]");
+    try std.testing.expect(bools.column == .boolean);
 
-    const nulls = (try Format.json.decode(memory, "[null, null]", &offset)).constant;
-    try std.testing.expect(nulls.list == .template and nulls.list.template.column == .unit and nulls.list.len() == 2);
+    const nulls = try expectTemplateColumn(memory, .json, "[null, null]");
+    try std.testing.expect(nulls.column == .unit and nulls.len() == 2);
 
-    const mixed = (try Format.json.decode(memory, "[1, 2.5, \"x\"]", &offset)).constant;
-    try std.testing.expect(mixed.list == .template and mixed.list.template.column == .mixed and mixed.list.len() == 3);
+    const mixed = try expectTemplateColumn(memory, .json, "[1, 2.5, \"x\"]");
+    try std.testing.expect(mixed.column == .mixed and mixed.len() == 3);
 
-    const empty = (try Format.json.decode(memory, "[]", &offset)).constant;
-    try std.testing.expectEqual(@as(usize, 0), empty.list.len());
+    const nested = try expectTemplateColumn(memory, .json, "[[1, 2], [3, 4]]");
+    try std.testing.expect(nested.column == .list);
+    try std.testing.expect(nested.get(0).list == .template and nested.get(0).list.template.column == .int);
 
-    const nested = (try Format.json.decode(memory, "[[1, 2], [3, 4]]", &offset)).constant;
-    try std.testing.expect(nested.list == .template and nested.list.template.column == .list);
-    try std.testing.expect(nested.list.get(0).list == .template and nested.list.get(0).list.template.column == .int);
-
-    const csv = (try Format.csv.decode(memory, "\xef\xbb\xbfa,b\r\n1,\"two,\"\"2\"\"\"\r\n3,", &offset)).constant;
-    try std.testing.expect(csv.list == .template and csv.list.template.column == .list and csv.list.len() == 3);
+    const csv = try expectTemplateColumn(memory, .csv, "\xef\xbb\xbfa,b\r\n1,\"two,\"\"2\"\"\"\r\n3,");
+    try std.testing.expect(csv.column == .list and csv.len() == 3);
     for (0..3) |r| {
-        const row = csv.list.get(r).list;
+        const row = csv.get(r).list;
         try std.testing.expect(row == .template and row.template.column == .string and row.len() == 2);
     }
-    try std.testing.expectEqualStrings("two,\"2\"", csv.list.get(1).list.get(1).string);
-    try std.testing.expectEqualStrings("", csv.list.get(2).list.get(1).string);
+    try std.testing.expectEqualStrings("two,\"2\"", csv.get(1).list.get(1).string);
+    try std.testing.expectEqualStrings("", csv.get(2).list.get(1).string);
+}
+
+test "empty JSON arrays and CSV files decode as empty list views" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]Format{ .json, .csv }, [_][]const u8{ "[]", "" }) |format, bytes| {
+        var offset: usize = 0;
+        const file = try format.decode(arena.allocator(), bytes, &offset);
+        try std.testing.expect(file == .constant and file.constant == .list);
+        const list = file.constant.list;
+        try std.testing.expect(list == .view);
+        try std.testing.expectEqual(0, list.len());
+    }
 }
 
 test "imported JSON and CSV template constants materialize independently across executions" {

@@ -184,6 +184,7 @@ pub const Timing = struct {
         if (self.duration_seconds == 0 and self.stage == 0 and self.delay_seconds == 0) return error.InvalidTiming;
     }
 };
+pub const Fallback = enum { start, end };
 pub const Track = struct {
     target: u64,
     property: Property,
@@ -192,6 +193,8 @@ pub const Track = struct {
     /// An SVG output hint: write this track as SMIL even when stage == 0
     /// (for browsers lacking a CSS property such as `d`).
     smil: bool = false,
+    /// Static SVG presentation when CSS animation is disabled.
+    fallback: Fallback = .start,
 
     /// Validate easing and keyframe values after header and conflict checks.
     pub fn validateBody(self: *const Track) Error!void {

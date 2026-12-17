@@ -83,6 +83,22 @@ test "command grammar rejects unknown duplicate and incomplete arguments" {
     try rejected(&.{ "help", "run" }, "help does not accept");
 }
 
+test "diagnostic options accept only declared codes, unique overrides and known levels" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?[]const u8 = null;
+    const options = try parse(arena.allocator(), &.{ "run", "a.huak", "--diagnostic=flatten_mesh_approximation=error", "--diagnostic", "flatten_stop_precision=info", "--warnings-as-errors" }, test_engine, &diagnostic);
+    try std.testing.expect(options.warnings_as_errors);
+    try std.testing.expect(options.diagnostics.flatten_mesh_approximation == .@"error");
+    try std.testing.expect(options.diagnostics.flatten_stop_precision == .info);
+    try rejected(&.{ "run", "a.huak", "--diagnostic", "InvalidColor=off" }, "unknown configurable diagnostic");
+    try rejected(&.{ "run", "a.huak", "--diagnostic", "flatten_stop_precision" }, "CODE=LEVEL");
+    try rejected(&.{ "run", "a.huak", "--diagnostic", "flatten_stop_precision=warn" }, "invalid diagnostic level");
+    try rejected(&.{ "run", "a.huak", "--diagnostic", "flatten_stop_precision=off", "--diagnostic", "flatten_stop_precision=info" }, "duplicate diagnostic");
+    try rejected(&.{ "run", "a.huak", "--warnings-as-errors", "--warnings-as-errors" }, "duplicate option");
+    try rejected(&.{ "check", "a.huak", "--warnings-as-errors" }, "only valid with run");
+}
+
 test "arguments preserve owned lists and attached option-like values" {
     const allocator = std.testing.allocator;
     var diagnostic: ?[]const u8 = null;

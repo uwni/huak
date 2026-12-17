@@ -1,0 +1,16 @@
+// Both the underlying intensity and the overlaid alpha vary with u.
+// Their product is quadratic in u, so corner colors alone are insufficient.
+import paint.*
+import colors.alpha
+import object.flatten_transparency
+
+s := picture()
+black := rgb(0,0,0)
+box := rectangle((0pt,0pt), 12pt, 12pt)
+points := [(0,0),(0,4),(0,8),(0,12), (4,0),(4,4),(4,8),(4,12),
+           (8,0),(8,4),(8,8),(8,12), (12,0),(12,4),(12,8),(12,12)]
+values := [0,0,0,0, 0.25,0.25,0.25,0.25, 0.5,0.5,0.5,0.5, 0.75,0.75,0.75,0.75]
+append(s, fill(box, gradient.patches(points, values, [black,rgb(1,1,1)], [0,1], 0.001)))
+append(s, fill(box, gradient.patches(points, values, [black.alpha(0.25),black.alpha(0.75)], [0,1], 0.001)))
+export result := flatten_transparency(s)
+default result

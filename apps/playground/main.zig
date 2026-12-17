@@ -85,7 +85,7 @@ fn render(filename: []const u8, source: []const u8) !huak.render.Output {
     machine.host = runtime.host();
     _ = try machine.execute(&.{});
     const value = machine.getGlobalAt(selected.global) orelse return error.MissingDefaultPicture;
-    if (value.valueType() != .picture) return error.ExpectedPicture;
+    if (!value.valueType().is(.picture)) return error.ExpectedPicture;
     return runtime.render(value, .svg) catch |err| {
         try report.writer.writeAll(runtime.nativeDiagnostic());
         return err;

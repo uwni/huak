@@ -79,7 +79,9 @@ pub fn add(io: std.Io, allocator: std.mem.Allocator, environ_map: ?*const std.pr
     }
     if (!replaced) try deps.append(allocator, new_dep);
 
-    try writeManifestAtomic(io, allocator, manifest_path, .{ .name = existing.name, .registries = regs.items, .dependencies = deps.items });
+    existing.registries = regs.items;
+    existing.dependencies = deps.items;
+    try writeManifestAtomic(io, allocator, manifest_path, existing);
     return .{ .manifest_path = manifest_path, .import_path = import_path, .version = selected.version, .hash = selected.hash };
 }
 

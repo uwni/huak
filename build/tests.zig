@@ -48,7 +48,7 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
     cli_options.addOptionPath("executable_path", cli.getEmittedBin());
     cli_options.addOptionPathUntracked("library_path", config.typst.library);
     cli_options.addOption([]const u8, "huak_version", @import("../build.zig.zon").version);
-    const cli_options_mod = module(b, config.target, config.optimize, "cli/options.zig", &.{modules.clap});
+    const cli_options_mod = module(b, config.target, config.optimize, "cli/options.zig", &.{ modules.clap, huak });
     const suites = [_]struct { source: []const u8, id: Suite, imports: []const Import, native: bool = true, group: ?Suite = null }{
         .{ .source = "tests/cli.zig", .id = .cli, .imports = &.{ native, .{ .name = "test_options", .module = cli_options.createModule() }, modules.xml, modules.tooling }, .group = .language },
         .{ .source = "tests/native_binding.zig", .id = .native_binding, .imports = &.{ modules.binding, test_options } },

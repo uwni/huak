@@ -36,6 +36,7 @@ fn parseMotionOptions(arg: anytype) !Clip.MotionOptions {
         .phase = if (arg.phase) |value| try numeric(value) else 0,
         .repeat = if (arg.repeat) |value| try boolean(value) else false,
         .smil = if (arg.smil) |value| try boolean(value) else false,
+        .fallback = if (arg.fallback) |value| std.meta.stringToEnum(@FieldType(Clip, "fallback"), try string(value)) orelse return error.UnknownAnimationFallback else .start,
     };
 }
 
@@ -54,6 +55,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                 .phase = common.phase,
                 .repeat = common.repeat,
                 .smil = common.smil,
+                .fallback = common.fallback,
             };
             const clip = try Clip.parseAnimate(self.gpa, arg.object.object, property, arg.value, duration, options, self);
             return storeClip(self, clip);

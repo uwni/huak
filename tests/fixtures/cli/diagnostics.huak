@@ -1,0 +1,14 @@
+// The lower gradient ends at exactly one third of the upper gradient.
+// Its rounded stop and that end coincide at output precision.
+import paint.*
+import colors.alpha
+import object.flatten_transparency
+
+s := picture()
+ink := rgb(1,0,0)
+black := rgb(0,0,0)
+box := rectangle((0pt,0pt), 12pt, 12pt)
+append(s, fill(box, gradient.linear((0pt,0pt), (4pt,0pt), [black, ink])))
+append(s, fill(box, gradient.linear((0pt,0pt), (12pt,0pt), [black.alpha(0), black.alpha(0), black.alpha(0.5)], offsets:[0,1/3,1])))
+first := flatten_transparency(s)
+default flatten_transparency(s)

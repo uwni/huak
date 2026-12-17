@@ -38,6 +38,39 @@ test "CSS shares keyframes, writes phases as delays and keeps start states for r
     try t.expect(std.mem.find(u8, result, "<animate") == null);
 }
 
+test "CSS end fallback selects the last key in time order without changing the stylesheet" {
+    const route = Path.View.literal(&.{ .{ .move = .{ .x = 20, .y = 30 } }, .{ .line = .{ .x = 100, .y = 30 } } });
+    var tracks = [_]a.Track{
+        .{ .target = 7, .timing = .{ .delay_seconds = 1 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .{ .x = 10, .y = 0 } }, .{ .time = 1, .value = .{ .x = 10, .y = 20 } } } } },
+        .{ .target = 7, .timing = .{ .phase = 0.5 }, .property = .{ .translate = &.{ .{ .time = 0, .value = .zero }, .{ .time = 1, .value = .{ .x = 10, .y = 0 } } } } },
+        .{ .target = 7, .property = .{ .stroke_width = &.{ .{ .time = 0, .value = 1 }, .{ .time = 1, .value = 3 } } } },
+        .{ .target = 9, .timing = .{ .phase = -0.25 }, .property = .{ .motion = .{ .path = route, .keys = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 0.75 } } } } },
+    };
+    const start = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
+    defer t.allocator.free(start);
+    for (&tracks) |*track| track.fallback = .end;
+    const end = try encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks });
+    defer t.allocator.free(end);
+    try t.expect(std.mem.find(u8, start, "transform=\"translate(5 0)\"") != null);
+    try t.expect(std.mem.find(u8, end, "transform=\"translate(10 20)\"") != null);
+    try t.expect(std.mem.find(u8, end, "stroke-width=\"3\"") != null);
+    try t.expect(std.mem.find(u8, end, "transform=\"translate(80 30) rotate(0)\"") != null);
+    try t.expect(std.mem.find(u8, end, "animation-delay:0.25s;offset-distance:75%") != null);
+    try t.expectEqualStrings(start[std.mem.find(u8, start, "<style>").?..], end[std.mem.find(u8, end, "<style>").?..]);
+    tracks[0].fallback = .start;
+    try t.expectError(error.ConflictingAnimationFallback, encodeAnimatedSvg(t.allocator, fixture, &.{ .tracks = &tracks }));
+}
+
+test "CSS end fallback rejects channels without a finite CSS run or backwards fill" {
+    var tracks = [_]a.Track{.{ .target = 7, .fallback = .end, .property = .{ .opacity = &.{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } } } }};
+    const animation: a.Animation = .{ .stage_count = 2, .tracks = &tracks };
+    try t.expectError(error.InvalidAnimationFallback, encodeSmil(t.allocator, fixture, &animation));
+    for ([_]a.Timing{ .{ .repeat = true }, .{ .stage = 1 }, .{ .duration_seconds = 0, .delay_seconds = 1 } }) |timing| {
+        tracks[0].timing = timing;
+        try t.expectError(error.InvalidAnimationFallback, encodeAnimatedSvg(t.allocator, fixture, &animation));
+    }
+}
+
 test "CSS paints and motion use classes while tracks marked smil keep SMIL" {
     const first = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 10, .y = 10 } }, .close });
     const last = Path.View.literal(&.{ .{ .move = .zero }, .{ .line = .{ .x = 30, .y = 20 } }, .close });

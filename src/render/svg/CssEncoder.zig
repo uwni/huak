@@ -1,10 +1,9 @@
 //! CSS animations of SVG groups and paths. Tracks with the same keys share one
 //! @keyframes and elements with the same animations share one class, so an
 //! element writes inline only what is its own: the tracks' delays/phases as
-//! `animation-delay`, and a motion's start distance. The classes apply only to
-//! readers without a reduced motion preference; others see each element's start
-//! state, which the base attributes record. A page that pauses or removes the
-//! animations sees the same state. Numbers follow Typst's SVG policy.
+//! `animation-delay`, and a motion's fallback distance. The classes apply only
+//! without a reduced motion preference. Removing animations restores the
+//! selected static frame. Numbers follow Typst's SVG policy.
 const std = @import("std");
 const animation = @import("../../animation/root.zig");
 const evaluate = @import("../../animation/evaluate.zig");
@@ -71,6 +70,20 @@ pub fn beginElement(self: *CssEncoder) void {
     self.count = 0;
 }
 
+/// A channel has one presentation attribute. For a finite CSS animation its
+/// final key can stand in for playback. A leading instant set has no backwards
+/// fill, so it must keep its initial value until its scheduled start.
+pub fn staticFrame(channel: []const *const animation.Track, smil: bool) !evaluate.Active {
+    const first = channel[0];
+    for (channel) |track| {
+        if (track.fallback != first.fallback) return error.ConflictingAnimationFallback;
+        if (track.fallback == .end and (smil or track.timing.repeat or first.timing.duration_seconds == 0))
+            return error.InvalidAnimationFallback;
+    }
+    if (first.fallback == .end) return .{ .track = channel[channel.len - 1], .at = 1 };
+    return (try evaluate.activeTrack(channel, 0)).?;
+}
+
 /// Appends one chronologically ordered stage-0 `(target, property)` channel
 /// onto the element currently being built. Constant channels add nothing.
 pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !void {
@@ -95,7 +108,7 @@ pub fn addChannel(self: *CssEncoder, channel: []const *const animation.Track) !v
         if (self.count == 0) {
             if (track.property == .motion) {
                 try motionDeclarations(&self.rule.writer, track.property.motion);
-                const active = (try evaluate.activeTrack(channel, 0)).?;
+                const active = try staticFrame(channel, false);
                 self.distance = percent(evaluate.scalar(active.track.property.motion.keys, active.track.easing, active.at));
             }
             try self.rule.writer.writeAll("animation:");
@@ -133,7 +146,7 @@ pub fn finishElement(self: *CssEncoder) !?Name {
     if (self.count == 0) return null;
     if (self.delayed) try self.declarations.writer.print("animation-delay:{s}", .{self.delays.written()});
     // The class places a motion on its path, at the default distance 0 while
-    // no animation runs; this keeps it at its start pose.
+    // no animation runs. Retain the fallback pose even with animation-name:none.
     if (self.distance != 0) {
         if (self.delayed) try self.declarations.writer.writeByte(';');
         try self.declarations.writer.print("offset-distance:{d}%", .{self.distance});
@@ -233,7 +246,7 @@ fn writeKeyframes(out: *std.Io.Writer, track: *const animation.Track, changes: v
     }
 }
 
-/// Motion replaces the group's start pose, its base transform, with a place
+/// Motion replaces the group's static pose, its base transform, with a place
 /// on the path while it plays.
 fn motionDeclarations(out: *std.Io.Writer, motion: animation.Motion) !void {
     try out.writeAll("transform:none;offset-path:path(\"");

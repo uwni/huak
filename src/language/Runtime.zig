@@ -94,6 +94,7 @@ pub const Options = struct {
 };
 
 const Runtime = @This();
+const notices = @import("../diagnostics.zig");
 const Model = @import("runtime/model.zig");
 
 pub const TaskCheckpoint = task_owners.Checkpoint;
@@ -113,6 +114,7 @@ engine: ?typst.Engine = null,
 shared_engine: ?*typst.Engine = null,
 task_borrow: ?task_owners.Borrowed = null,
 printed: std.ArrayList(u8) = .empty,
+diagnostics: notices.Set = .empty,
 /// The latest native diagnostic: a static string or text in `message`.
 native_message: []const u8 = "",
 message: std.ArrayList(u8) = .empty,
@@ -258,6 +260,10 @@ pub fn checkpointTasks(self: *const Runtime) TaskCheckpoint {
 /// Revert unpublished task results before falling back to serial VM work.
 pub fn rollbackTasks(self: *Runtime, marker: TaskCheckpoint) void {
     task_owners.rollback(self, marker);
+}
+
+pub fn emit(self: *Runtime, code: notices.Code) void {
+    self.diagnostics.insert(code);
 }
 
 pub fn printedText(self: *const Runtime) []const u8 {

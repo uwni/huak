@@ -61,6 +61,7 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.Frontend.O
         .source_parser = if (self.typesetter) |*library| .init(library) else |err| err,
         .dependency_observer = observer,
         .package_paths = self.package_paths,
+        .policy_out = &report.policy,
     };
     var diagnostic: ?huak.language.compiler.Diagnostic = null;
     if (self.options.command == .check) {
@@ -76,6 +77,8 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.Frontend.O
     var batch = evaluate: {
         var program = frontend.compile(source, canonical, &diagnostic) catch |err| return self.reportCompilationFailure(path, source, &diagnostic, err, report);
         defer program.deinit();
+        report.policy.apply(self.options.diagnostics);
+        report.policy.warnings_as_errors = self.options.warnings_as_errors;
         switch (self.options.command) {
             .disassemble => {
                 var buffer: [4096]u8 = undefined;

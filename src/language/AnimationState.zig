@@ -37,6 +37,7 @@ pub const Entry = struct {
     timing: core.Timing,
     easing: core.Easing,
     smil: bool,
+    fallback: core.Fallback,
 
     pub fn toTrack(self: *const Entry, target: u64) core.Track {
         return .{
@@ -45,6 +46,7 @@ pub const Entry = struct {
             .timing = self.timing,
             .easing = self.easing,
             .smil = self.smil,
+            .fallback = self.fallback,
         };
     }
 };
@@ -173,6 +175,7 @@ pub fn appendClip(self: *AnimationState, target_scene: *const Scene, target_inde
         .timing = timing,
         .easing = clip.easing,
         .smil = clip.smil,
+        .fallback = clip.fallback,
     };
     if (self.last) |last| last.insertAfter(&entry.node) else self.tracks.prepend(&entry.node);
     self.last = &entry.node;

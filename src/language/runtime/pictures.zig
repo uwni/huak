@@ -133,7 +133,12 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         },
         .snapshot => return transforms.transformedObject(self, arg.target, .{}),
         .flatten_transparency => {
-            var options: transparency.Options = .{ .meshes = self.backends.meshes, .workers = self.backends.workers };
+            var approx: transparency.Approximations = .{};
+            var options: transparency.Options = .{
+                .meshes = self.backends.meshes,
+                .workers = self.backends.workers,
+                .approximations = &approx,
+            };
             if (arg.paper) |value| options.paper = try conversions.color(self, value);
             if (options.paper.a != 1) {
                 self.native_message = "flatten_transparency needs an opaque paper";
@@ -149,7 +154,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             var flattened = transparency.flatten(self.scene_allocator, &selected.picture, options, self) catch |err| {
                 switch (err) {
                     error.TranslucentText => self.native_message = "flatten_transparency cannot change the color of a native text; convert it with outlines first",
-                    error.OverlappingVaryingPaints => self.native_message = "flatten_transparency combines at most four overlapping gradients, and only on one geometry: ramps between the same points, or fields on the same patches or rays",
+                    error.OverlappingVaryingPaints => self.native_message = "flatten_transparency needs a shared gradient coordinate, an affine RGB field of rank at most one, or compatible patches or rays",
                     else => {},
                 }
                 return err;
@@ -159,7 +164,11 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                 return err;
             };
             (scene.settings(0) catch unreachable).svg_mesh = preserved_svg_mesh;
-            return object_handles.sceneResult(self, scene, 0);
+            const result = try object_handles.sceneResult(self, scene, 0);
+            if (approx.gradient) self.emit(.flatten_gradient_approximation);
+            if (approx.stop_precision) self.emit(.flatten_stop_precision);
+            if (approx.mesh) self.emit(.flatten_mesh_approximation);
+            return result;
         },
         .canvas => {
             const target = try object_handles.objectValue(self, arg.target, true);

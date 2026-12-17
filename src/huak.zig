@@ -3,6 +3,7 @@
 pub const core = @import("drawing/root.zig");
 pub const Projection = @import("drawing/space/Projection.zig");
 pub const language = @import("language/root.zig");
+pub const diagnostics = @import("diagnostics.zig");
 pub const tooling = @import("tooling.zig");
 pub const backend = @import("render/typst/scene.zig");
 pub const render = @import("render/root.zig");
@@ -28,6 +29,7 @@ test {
     _ = @import("render/svg/styles.zig");
     _ = render;
     _ = language;
+    _ = diagnostics;
     _ = Workers;
     _ = animation;
     _ = sampling;

@@ -52,16 +52,16 @@ fn rebuild(session: *Session, cwd: []const u8, observed: *Dependencies) !bool {
     const io = session.io;
     var temporary: std.heap.ArenaAllocator = .init(session.allocator);
     defer temporary.deinit();
-    var report: Report = .{ .allocator = temporary.allocator(), .io = io };
+    var report: Report = .{ .allocator = temporary.allocator(), .io = io, .color = if (session.options.json) .off else .auto };
     const started = std.Io.Clock.Timestamp.now(io, .awake);
     if (session.options.json) {
         try event(io, .{ .event = @tagName(WatchEvent.build_start) });
     } else std.debug.print("watch: building {s}\n", .{session.options.script.?});
     session.build(&report, .{ .ptr = observed, .vtable = &.{ .observe = Dependencies.observe } }) catch |err| {
         if (session.options.json) {
-            try event(io, .{ .event = @tagName(WatchEvent.@"error"), .message = report.message orelse @errorName(err) });
+            try event(io, .{ .event = @tagName(WatchEvent.@"error"), .message = report.message orelse @errorName(err), .diagnostics = report.diagnostics.items() });
         } else {
-            if (err != error.Reported) std.debug.print("huak: {s}\n", .{@errorName(err)});
+            if (err != error.Reported) report.failure("huak: {s}", .{@errorName(err)});
             std.debug.print("watch: build failed; waiting for changes\n", .{});
         }
         return false;
@@ -73,7 +73,7 @@ fn rebuild(session: *Session, cwd: []const u8, observed: *Dependencies) !bool {
             .name = from.name,
             .path = try std.Io.Dir.path.resolveAlloc(report.allocator, &.{ cwd, from.path }),
         };
-        try event(io, .{ .event = @tagName(WatchEvent.success), .outputs = absolute, .duration_ms = duration_ms });
+        try event(io, .{ .event = @tagName(WatchEvent.success), .outputs = absolute, .duration_ms = duration_ms, .diagnostics = report.diagnostics.items() });
     } else std.debug.print("watch: built in {d} ms; waiting for changes\n", .{duration_ms});
     return true;
 }

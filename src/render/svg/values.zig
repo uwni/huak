@@ -240,7 +240,7 @@ pub fn hashTrack(hasher: *std.hash.XxHash64, track: *const animation.Track) void
     const prop_tag: u8 = @backingInt(std.meta.activeTag(track.property));
     const easing_tag: u8 = @backingInt(std.meta.activeTag(track.easing));
     hasher.update(std.mem.asBytes(&track.target));
-    hasher.update(&[_]u8{ prop_tag, easing_tag, @intFromBool(track.timing.repeat), @intFromBool(track.smil) });
+    hasher.update(&[_]u8{ prop_tag, easing_tag, @intFromBool(track.timing.repeat), @intFromBool(track.smil), @backingInt(track.fallback) });
     hasher.update(std.mem.asBytes(&track.timing.stage));
     hashFloat(hasher, track.timing.delay_seconds);
     hashFloat(hasher, track.timing.duration_seconds);

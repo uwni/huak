@@ -7,6 +7,7 @@ const source = @import("../language/source.zig");
 const packages = @import("../language/ModuleGraph.zig").packages;
 const pkg_paths = @import("packages/paths.zig");
 const Manifest = @import("source_loader/Manifest.zig");
+const Policy = @import("../diagnostics.zig").Policy;
 
 const SourceLoader = @This();
 pub const PackagePaths = pkg_paths.PackagePaths;
@@ -236,11 +237,34 @@ fn manifestAllocator(self: *SourceLoader) std.mem.Allocator {
     return self.manifest_arena.?.allocator();
 }
 
+/// Resolve only the entry's policy, using the same manifest cache and watch
+/// observer as imports. Missing keys inherit from the user even in a project.
+pub fn diagnosticPolicy(self: *SourceLoader, path: []const u8, failure: *?compiler.Diagnostic) !Policy {
+    var arena: std.heap.ArenaAllocator = .init(self.allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const entry = if (std.Io.Dir.path.isAbsolute(path)) path else try canonicalPath(self.io, scratch, path);
+    const directory = std.Io.Dir.path.dirname(entry) orelse entry;
+    var policy: Policy = .{};
+    if (try self.globalManifest(scratch, directory, failure)) |global| policy.apply(global.fields.diagnostics);
+    if (try self.projectManifest(scratch, directory, failure)) |project| policy.apply(project.fields.diagnostics);
+    return policy;
+}
+
 fn nearestManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
+    if (try self.projectManifest(scratch, directory, failure)) |project| return project;
+    return self.globalManifest(scratch, directory, failure);
+}
+
+fn projectManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
     var walk = pkg_paths.ancestorManifests(directory);
     while (try walk.next(scratch)) |candidate| {
         if (try self.probeManifest(scratch, directory, candidate, failure)) |m| return m;
     }
+    return null;
+}
+
+fn globalManifest(self: *SourceLoader, scratch: std.mem.Allocator, directory: []const u8, failure: *?compiler.Diagnostic) !?Manifest {
     if (self.package_paths.global_manifest) |global_path| {
         return self.probeManifest(scratch, directory, try canonicalPath(self.io, scratch, global_path), failure);
     }

@@ -45,6 +45,7 @@ pub const Borrowed = struct {
 /// Only coordinator-side ownership additions are rolled back. Native
 /// read-only caches may remain until the parent runtime is freed.
 pub const Checkpoint = struct {
+    diagnostics: @import("../../diagnostics.zig").Set,
     scenes: usize,
     layouts: usize,
     frames: usize,
@@ -54,6 +55,7 @@ pub const Checkpoint = struct {
 pub fn checkpoint(parent: *const Runtime) Checkpoint {
     return .{
         .scenes = parent.scene_values.items.len,
+        .diagnostics = parent.diagnostics,
         .layouts = parent.layouts.items.len,
         .frames = parent.frames.items.len,
         .texts = parent.texts.items.len,
@@ -61,6 +63,7 @@ pub fn checkpoint(parent: *const Runtime) Checkpoint {
 }
 
 pub fn rollback(parent: *Runtime, marker: Checkpoint) void {
+    parent.diagnostics = marker.diagnostics;
     std.debug.assert(parent.task_borrow == null);
     if (parent.object_storage) |index| if (index >= marker.scenes) {
         parent.object_storage = null;
@@ -226,6 +229,7 @@ pub fn adopt(parent: *Runtime, child: *Runtime, value: types.Value) !types.Value
         parent.scene_values.appendAssumeCapacity(owner);
     }
     child.task_borrow.?.adopted = owners;
+    parent.diagnostics.setUnion(child.diagnostics);
     owners_moved = true;
     return value;
 }

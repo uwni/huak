@@ -34,6 +34,7 @@ pub fn run(context: *h.Harness) !void {
 
     // 2. `huak add` writes huak.zon, populates cache, and renders offline.
     try dir.createDirPath(t.io, "proj");
+    try context.write("proj/huak.zon", ".{ .diagnostics = .{ .flatten_stop_precision = .@\"error\" } }\n");
     var proj_dir = try dir.openDir(t.io, "proj", .{});
     defer proj_dir.close(t.io);
     const reg_url = try context.fmt("file://{s}/regs/uwni", .{context.work});
@@ -48,6 +49,7 @@ pub fn run(context: *h.Harness) !void {
     try h.contains(conflict.stderr, reg_url);
     try h.contains(conflict.stderr, "--as");
     _ = try context.invokeIn(proj_dir, &env, &.{ "add", other_reg, "box", "--as", "mirror" }, true);
+    try h.contains(try context.read("proj/huak.zon"), ".flatten_stop_precision = .@\"error\"");
 
     // 4. Cold cache fails cleanly; `huak fetch` restores it.
     try dir.deleteTree(t.io, "cache");

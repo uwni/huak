@@ -9,6 +9,38 @@ const harness = @import("harness.zig");
 const compileModulesOptimized = harness.compileModulesOptimized;
 const execute = harness.execute;
 
+test "an end fallback changes SVG presentation without replacing the timed snapshot" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var program = try harness.compile(&library,
+        \\import paint.*; import animating.*
+        \\pic:=picture(80,80)
+        \\dot:=object.append(pic,fill(circle((0,0),5),rgb(1,0,0)))
+        \\animating pic do
+        \\    together pic do
+        \\        +animate(dot,"scale",[[0,(1,0)],[1,(1,1)]],1,phase:-0.25,fallback:"end")
+        \\        +animate(dot,"opacity",[[0,0],[1,1]],1,phase:0.25,fallback:"end")
+        \\        +motion(dot,path((20,40),(60,40)),1,rotate:"none",fallback:"end")
+        \\    end
+        \\end
+        \\start:=snapshot(pic,0)
+    );
+    defer program.deinit();
+    var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    try execute(&machine);
+    var animated = try runtime.render(machine.getGlobal("pic").?, .svg);
+    defer animated.deinit();
+    for ([_][]const u8{ "scale(1 1)", "opacity=\"1\"", "offset-distance:100%", "0%{transform:scale(1,0)}" }) |expected|
+        try t.expect(std.mem.find(u8, animated.bytes(), expected) != null);
+    var start = try runtime.render(machine.getGlobal("start").?, .svg);
+    defer start.deinit();
+    try t.expect(std.mem.find(u8, start.bytes(), "matrix(1 0 0 0 20 0)") != null);
+    try t.expect(std.mem.find(u8, start.bytes(), "fill=\"#ff000040\"") != null);
+}
+
 test "animation snapshots are static pictures of the playback state" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();

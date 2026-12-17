@@ -5,6 +5,7 @@ const std = @import("std");
 const source = @import("../language/source.zig");
 const bytecode = @import("../language/bytecode.zig");
 const Machine = @import("../language/Machine.zig");
+const notices = @import("../diagnostics.zig");
 
 pub const imported_here = "imported here";
 
@@ -66,13 +67,46 @@ pub fn fromRuntime(allocator: std.mem.Allocator, path: []const u8, text: []const
 }
 
 /// Allocation or terminal failure retains a concise, allocation-free report.
-pub fn report(io: std.Io, allocator: std.mem.Allocator, path: []const u8, text: []const u8, detail: *const source.Diagnostic) void {
+pub fn report(io: std.Io, color: std.zig.Color, allocator: std.mem.Allocator, path: []const u8, text: []const u8, detail: *const source.Diagnostic) void {
     var bundle = fromDiagnostic(allocator, path, text, detail) catch {
         fallback(path, text, detail);
         return;
     };
     defer bundle.deinit(allocator);
-    bundle.renderToStderr(io, .{}, .off) catch fallback(path, text, detail);
+    bundle.renderToStderr(io, .{}, color) catch fallback(path, text, detail);
+}
+
+/// Use the same stderr terminal detection as ErrorBundle. Keep all styling
+/// here so structured messages, including watch summaries, stay plain.
+pub fn printItem(io: std.Io, color: std.zig.Color, path: []const u8, item: notices.Item) void {
+    const tint: std.Io.Terminal.Color = switch (item.severity) {
+        .info => .cyan,
+        .warning => .yellow,
+        .@"error" => .red,
+        .off => return,
+    };
+    var buffer: [512]u8 = undefined;
+    const locked = io.lockStderr(&buffer, color.terminalMode()) catch return;
+    defer io.unlockStderr();
+    const terminal = locked.terminal();
+    terminal.setColor(.bold) catch {};
+    terminal.writer.print("{s}: ", .{path}) catch {};
+    terminal.setColor(tint) catch {};
+    terminal.writer.print("{s}[{s}]: ", .{ @tagName(item.severity), @tagName(item.code) }) catch {};
+    terminal.setColor(.reset) catch {};
+    terminal.writer.print("{s}\n", .{item.message}) catch {};
+}
+
+/// Host failures without source locations (arguments, I/O, package commands).
+pub fn printFailure(io: std.Io, color: std.zig.Color, comptime format: []const u8, args: anytype) void {
+    var buffer: [512]u8 = undefined;
+    const locked = io.lockStderr(&buffer, color.terminalMode()) catch return;
+    defer io.unlockStderr();
+    const terminal = locked.terminal();
+    terminal.setColor(.red) catch {};
+    terminal.writer.print(format, args) catch {};
+    terminal.setColor(.reset) catch {};
+    terminal.writer.writeByte('\n') catch {};
 }
 
 fn fallback(path: []const u8, text: []const u8, detail: *const source.Diagnostic) void {

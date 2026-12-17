@@ -1,6 +1,30 @@
 //! Acceptance through the actual CLI, native DSO, SVG parser and PDF tools.
 const std = @import("std");
 const Harness = @import("cli/harness.zig").Harness;
+test "diagnostic policy resolves per code and blocks all outputs on error" {
+    var context = try Harness.init();
+    defer context.deinit();
+    try @import("cli/diagnostics.zig").run(&context);
+}
+
+test "diagnostic policy belongs to the entry point even for approximate meshes in a dependency" {
+    var context = try Harness.init();
+    defer context.deinit();
+    try @import("cli/diagnostics.zig").packages(&context);
+}
+
+test "diagnostic colors follow the resolved level and NO_COLOR wins over forced color" {
+    var context = try Harness.init();
+    defer context.deinit();
+    try @import("cli/diagnostics.zig").colors(&context);
+}
+
+test "watch reloads diagnostic policy without replacing a successful output on error" {
+    var context = try Harness.init();
+    defer context.deinit();
+    try @import("cli/watch.zig").diagnostics(&context);
+}
+
 test "CLI imports .typ files as typ.module values and reports errors in the original file" {
     var context = try Harness.init();
     defer context.deinit();

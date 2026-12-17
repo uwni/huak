@@ -59,8 +59,8 @@ pub const text = .{
 };
 
 pub const animation = .{
-    .animate = .{ .args = .{ .object = .object, .property = .string, .value = .any, .duration = .number }, .named = .{ .from = .any, .easing = .any, .center = .vec2, .phase = .number, .repeat = .boolean, .smil = .boolean }, .minimum = 4, .result = .clip },
-    .motion = .{ .args = .{ .object = .object, .curve = .path, .duration = .number }, .named = .{ .keys = .list, .rotate = .string, .easing = .any, .phase = .number, .repeat = .boolean, .smil = .boolean }, .minimum = 3, .result = .clip },
+    .animate = .{ .args = .{ .object = .object, .property = .string, .value = .any, .duration = .number }, .named = .{ .from = .any, .easing = .any, .center = .vec2, .phase = .number, .repeat = .boolean, .smil = .boolean, .fallback = .string }, .minimum = 4, .result = .clip },
+    .motion = .{ .args = .{ .object = .object, .curve = .path, .duration = .number }, .named = .{ .keys = .list, .rotate = .string, .easing = .any, .phase = .number, .repeat = .boolean, .smil = .boolean, .fallback = .string }, .minimum = 3, .result = .clip },
     .eased = .{ .args = .{ .clip = .clip, .easing = .any }, .minimum = 2, .result = .clip },
     .animation_append = .{ .name = "append", .args = .{ .target = .picture, .clip = .clip }, .minimum = 2, .result = .unit },
     .animation_trigger = .{ .name = "trigger", .args = .{ .target = .picture }, .minimum = 1, .result = .unit },
