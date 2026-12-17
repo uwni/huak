@@ -9,13 +9,14 @@ const graph = @import("../graph.zig");
 const short_edges = @import("short_edges.zig");
 
 /// Turns the cuts of every source into edges with winding weights.
-pub fn createEdges(self: *graph.Builder, edge_capacity: usize) !void {
+pub fn createEdges(self: *graph.Builder, edge_capacity: usize, heads: []usize) !void {
     const allocator = self.allocator;
     const sources = self.graph.sources;
     const epsilon = self.epsilon;
     try self.graph.edges.ensureTotalCapacityPrecise(self.storage, edge_capacity);
-    const by_vertex = try allocator.alloc(std.ArrayList(usize), self.graph.vertices.items.len);
-    @memset(by_vertex, .empty);
+    @memset(heads, graph.none);
+    const next = try allocator.alloc(usize, edge_capacity);
+    defer allocator.free(next);
     const vertices = self.graph.vertices.items;
     for (self.cuts, sources, 0..) |cuts, *source, i| {
         const handles = curves.hasHandles(&source.cubic);
@@ -26,15 +27,19 @@ pub fn createEdges(self: *graph.Builder, edge_capacity: usize) !void {
             if (from == to and short_edges.shortLength(&part, 4 * epsilon)) continue;
             var weights: [2]i32 = .{ 0, 0 };
             weights[source.operand] = 1;
-            try addEdge(self, by_vertex, .{ .cubic = part, .from = from, .to = to, .windings = weights, .curve = i, .time1 = first.time, .time2 = last.time, .straight = !handles });
+            try addEdge(self, heads, next, .{ .cubic = part, .from = from, .to = to, .windings = weights, .curve = i, .time1 = first.time, .time2 = last.time, .straight = !handles });
         }
     }
 }
 
-fn addEdge(self: *graph.Builder, by_vertex: []std.ArrayList(usize), edge: graph.Edge) !void {
+fn addEdge(self: *graph.Builder, heads: []usize, next: []usize, edge: graph.Edge) !void {
     const first = @min(edge.from, edge.to);
     const last = @max(edge.from, edge.to);
-    for (by_vertex[first].items) |other_index| {
+    // Link through the edge index column, appending at the tail so the
+    // first matching edge still wins when several are within tolerance.
+    var link = &heads[first];
+    while (link.* != graph.none) : (link = &next[link.*]) {
+        const other_index = link.*;
         const other = &self.graph.edges.items[other_index];
         if (@max(other.from, other.to) != last) continue;
         const direction = if (other.straight and edge.straight) blk: {
@@ -47,7 +52,8 @@ fn addEdge(self: *graph.Builder, by_vertex: []std.ArrayList(usize), edge: graph.
             return;
         }
     }
-    try by_vertex[first].append(self.allocator, self.graph.edges.items.len);
+    link.* = self.graph.edges.items.len;
+    next[link.*] = graph.none;
     self.graph.edges.appendAssumeCapacity(edge);
 }
 
@@ -71,18 +77,19 @@ test "coincident short curves add winding forward and subtract winding in revers
     const allocator = arena.allocator();
     var g: graph.Graph = .{ .sources = &.{} };
     var builder: graph.Builder = .{ .graph = &g, .allocator = allocator, .storage = allocator, .epsilon = 1, .cuts = &.{} };
-    var by_vertex: [2]std.ArrayList(usize) = @splat(.empty);
+    var heads: [2]usize = @splat(graph.none);
+    var next: [3]usize = undefined;
     try g.edges.ensureTotalCapacity(allocator, 3);
     // The endpoints are farther apart than epsilon, yet all three interior
     // membership probes lie in the snapping neighborhood of the start.
     const curve: Cubic = .{ .p0 = .zero, .p1 = .{ .x = 0.4, .y = 0.1 }, .p2 = .{ .x = 0.8, .y = 0.1 }, .p3 = .{ .x = 1.25, .y = 0 } };
     var edge: graph.Edge = .{ .cubic = curve, .from = 0, .to = 1, .curve = 0, .time1 = 0, .time2 = 1, .windings = .{ 1, 0 }, .straight = false };
-    try addEdge(&builder, &by_vertex, edge);
-    try addEdge(&builder, &by_vertex, edge);
+    try addEdge(&builder, &heads, &next, edge);
+    try addEdge(&builder, &heads, &next, edge);
     try std.testing.expectEqual([2]i32{ 2, 0 }, g.edges.items[0].windings);
     edge.cubic = curve.reversed();
     std.mem.swap(usize, &edge.from, &edge.to);
-    try addEdge(&builder, &by_vertex, edge);
+    try addEdge(&builder, &heads, &next, edge);
     try std.testing.expectEqual(@as(usize, 1), g.edges.items.len);
     try std.testing.expectEqual([2]i32{ 1, 0 }, g.edges.items[0].windings);
 }

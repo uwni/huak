@@ -28,11 +28,9 @@ pub const Edge = struct {
     time2: f64,
     straight: bool,
 };
+// Half-edges 2*i and 2*i+1 share edge i. Only the face cycle links
+// vary by direction. Keep them dense for traversal in regions.trace.
 pub const HalfEdge = struct {
-    edge: usize,
-    cubic: *const Cubic,
-    from: usize,
-    to: usize,
     next: usize = 0,
     face: usize = none,
 };
@@ -43,7 +41,21 @@ pub const Graph = struct {
     sources: []const types.Source,
     vertices: std.ArrayList(Vertex) = .empty,
     edges: std.ArrayList(Edge) = .empty,
-    half_edges: std.ArrayList(HalfEdge) = .empty,
+    half_edges: []HalfEdge = &.{},
+
+    pub fn edgeAt(self: *const Graph, half: usize) *const Edge {
+        return &self.edges.items[half / 2];
+    }
+
+    pub fn origin(self: *const Graph, half: usize) usize {
+        const edge = self.edgeAt(half);
+        return if (half & 1 == 0) edge.from else edge.to;
+    }
+
+    pub fn directedCurve(self: *const Graph, half: usize) Cubic {
+        const curve = &self.edgeAt(half).cubic;
+        return if (half & 1 == 0) curve.* else curve.reversed();
+    }
 
     pub fn init(allocator: Allocator, scratch: Allocator, sources: []const types.Source, candidates: []const std.ArrayList(usize), intersections: []const intersection.Event, epsilon: f64) !Graph {
         var result: Graph = .{ .sources = sources };
@@ -69,8 +81,11 @@ pub const Builder = struct {
         @memset(marks, none);
         try snapping.snapVertices(self, candidates, marks);
         const edge_capacity = try short_edges.mergeShortEdges(self, marks);
-        try edges.createEdges(self, edge_capacity);
-        try fans.linkHalfEdges(self);
+        // Merging can only reduce the vertex count. Reuse the vertex
+        // column first for bucket heads and then for fan write cursors.
+        const workspace = marks[0..self.graph.vertices.items.len];
+        try edges.createEdges(self, edge_capacity, workspace);
+        try fans.linkHalfEdges(self, workspace);
     }
 
     pub fn root(self: *Builder, index: usize) usize {
@@ -130,12 +145,14 @@ fn checkConstructionLifetime(allocator: Allocator) !void {
         try t.expectEqual(@as(usize, 10), g.vertices.items.len);
         try t.expectEqual(@as(usize, 12), g.edges.items.len);
         var incoming: [24]usize = @splat(0);
-        for (g.half_edges.items) |half| {
-            try t.expect(half.cubic.isFinite());
-            try t.expectEqual(g.vertices.items[half.from].point, half.cubic.p0);
-            try t.expectEqual(g.vertices.items[half.to].point, half.cubic.p3);
-            try t.expect(half.next < g.half_edges.items.len);
-            try t.expectEqual(half.to, g.half_edges.items[half.next].from);
+        for (g.half_edges, 0..) |half, i| {
+            const curve = g.directedCurve(i);
+            try t.expect(curve.isFinite());
+            try t.expectEqual(g.vertices.items[g.origin(i)].point, curve.p0);
+            try t.expectEqual(g.vertices.items[g.origin(i ^ 1)].point, curve.p3);
+            try t.expectEqual(curve.reversed(), g.directedCurve(i ^ 1));
+            try t.expect(half.next < g.half_edges.len);
+            try t.expectEqual(g.origin(i ^ 1), g.origin(half.next));
             incoming[half.next] += 1;
         }
         for (incoming) |count| try t.expectEqual(@as(usize, 1), count);
