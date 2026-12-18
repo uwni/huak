@@ -4,6 +4,7 @@ import assertions.assert
 import geometry.point_at
 import math.norm
 import object.bounds
+import "@uwni/arrows" as tips
 import "../circuit.huak" as c
 import "scaling.huak".check_scale
 
@@ -17,6 +18,41 @@ fn box(curve:path, low:vec2, high:vec2)
     near(corners[1], high)
 end
 
+// Check the mark protocol directly, before arrows merges the ink with its shaft.
+fn mark(flow:string, style:c.Style) -> tips.Mark
+    draw := c.flow_mark(flow, style).draw
+    if draw != none then return draw(tips.Line(paint: style.stroke, thickness: style.thickness)) end
+    assert(false, "missing flow mark")
+    return tips.Mark(pieces: [], back: 0pt)
+end
+
+fn check_flow(style:c.Style)
+    m := 10*style.unit_length
+    w := style.thickness
+    span := 0.73*m
+    rf := (c.iec.S01279(style:).content ?? picture()).paths[3]
+    center := (2.5*m, -2*m)
+    box(rf, center-(span/2, span/2), center+(span/2, span/2))
+    for flow in [">", "<"] do
+        head := mark(flow, style)
+        piece := head.pieces[0]
+        assert(piece.cap == "round" and piece.join == "round" and piece.width == w)
+        near((head.back, 0pt), (span+w, 0pt))
+        box(piece.path, (-span-w/2, -span/2), (-w/2, span/2))
+        tip := -w/2
+        if flow == "<" then tip = tip-span end
+        near(point_at(piece.path, 1), (tip, 0pt))
+    end
+    for flow in ["><", "<>", "*>", ">*", "<*", "*<"] do
+        pair := mark(flow, style)
+        assert(len(pair.pieces) == 2)
+        first := bounds(pair.pieces[0].path)[0].x-pair.pieces[0].width/2
+        second := bounds(pair.pieces[1].path)[1].x+pair.pieces[1].width/2
+        near((first-second, 0pt), (0.35*m, 0pt))
+    end
+end
+
+assert(mark(">", c.Style(standard: "ieee")).pieces[0].join == "miter")
 presets := [
     c.iec.S00981, c.iec.S00982, c.iec.S00983, c.iec.S00984, c.iec.S00985, c.iec.S00986,
     c.iec.S00987, c.iec.S00988, c.iec.S00989, c.iec.S00990, c.iec.S00991, c.iec.S00994,
@@ -35,6 +71,8 @@ assert(c.iec_grid_page("S00994") == 825)
 for k in [0.5, 1, 2] do
     style := c.Style(unit_length: k*c.default_unit_length, thickness: k*c.default_thickness)
     m := 10*style.unit_length
+    check_flow(style)
+    check_flow(c.Style(unit_length: style.unit_length))
     for i in 0:len(presets)-1 do
         make:function := presets[i]
         device:function := semantic[i]

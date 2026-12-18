@@ -39,7 +39,8 @@ const Entry = struct {
     bytes: usize,
 
     fn from(node: *std.DoublyLinkedList.Node) *Entry {
-        return @fieldParentPtr("node", node);
+        // Only allocator-created entries are linked. On wasm32 a node has weaker alignment.
+        return @alignCast(@fieldParentPtr("node", node));
     }
 };
 

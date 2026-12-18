@@ -62,8 +62,8 @@ fn branch(trunks:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
         stop := (3*m-x, y)
         pins += [Anchor(names[i+1], stop, port: true)]
         if trunks then
-            if i == 0 then arrow(art, path(stop, start), style, middle: true, length: m)
-            else arrow(art, path(start, stop), style, middle: true, length: m) end
+            if i == 0 then arrow(art, path(stop, start), style, middle: true)
+            else arrow(art, path(start, stop), style, middle: true) end
         else
             trace(art, path(start, stop), style)
         end

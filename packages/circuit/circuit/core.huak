@@ -96,6 +96,39 @@ export fn check_spacing(distance:length, style:Style)
     end
 end
 
+// S00099 centre-line span, estimated from the IEC 60617 bitmaps (STANDARDS_RF.md).
+// The two round ends and the round corner add one pen width to each ink extent.
+fn flow_span(style:Style) -> length
+    if round_style(style) then return 0.73*modulus(style) end
+    return modulus(style)
+end
+
+fn chevron(center:vec2, span:length, rev:bool = false) -> path
+    h := span/2
+    x := h
+    if rev then x = -h end
+    return path([center+(-x, h), center+(x, 0pt), center+(-x, -h)])
+end
+
+// On a device outline the shaft is already present.
+export fn flow_chevron(art:picture, center:vec2, style:Style)
+    trace(art, chevron(center, flow_span(style)), style)
+end
+
+// In arrows coordinates the front of the ink is at x = 0. Reserve its
+// whole extent so a following gap starts behind both rounded wing ends.
+fn iec_head(line:tips.Line; span:length, rev:bool) -> tips.Mark
+    extent := span+line.thickness
+    curve := chevron((-extent/2, 0pt), span, rev)
+    piece := tips.Piece(path: curve, stroke: line.paint, width: line.thickness, cap: "round", join: "round")
+    return tips.Mark(pieces: [piece], back: extent, bend: false)
+end
+
+fn open_head(style:Style, span:length, rev:bool = false) -> function
+    if round_style(style) then return iec_head.with(span:, rev:) end
+    return tips.straight.with(length: span, width: span, rev:)
+end
+
 // IEC 60617 S00099-S00103 signal/energy-flow marks placed along a line:
 //   ">" / "<"  : S00099 p.97  propagation (one way)
 //   "><"       : S00100 p.98  propagation, both ways, simultaneously
@@ -106,9 +139,12 @@ end
 export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0.5) -> Mark
     assert(position > 0 and position < 1, "IEC S00099-S00103 flow mark must lie strictly inside (0, 1)")
     m := modulus(style)
-    fwd := tips.straight.with(length: m, width: m)
-    bwd := tips.straight.with(length: m, width: m, rev: true)
-    node := tips.disk.with(length: 0.55*m, fill: true)
+    span := flow_span(style)
+    fwd := open_head(style, span)
+    bwd := open_head(style, span, true)
+    align := "center"
+    if round_style(style) then align = "end" end
+    node := tips.disk.with(length: 0.55*m, fill: true, align:)
     sep := tips.gap(0.35*m)
     shape:function? := none
     if flow == ">" then shape = fwd
@@ -161,12 +197,12 @@ export fn arrow(art:picture, curve:path, style:Style; length:length? = none, mid
     k := unit(style)/default_unit_length
     axis := transformed(curve, scale(1/k))
     ink := brush(style, 1/k)
-    size := (length ?? 6*schematic_step(style))/k
     if middle then
-        head := tips.straight.with(length: size, width: size)
+        head := open_head(style, (length ?? flow_span(style))/k)
         append(art, tips.line(axis, ink, marks: [tips.along(head)]), scale(k))
         return
     end
+    size := (length ?? 6*schematic_step(style))/k
     tip := triangle_tip.with(length: size)
     if both then
         append(art, tips.line(axis, ink, tip:, toe: tip), scale(k))

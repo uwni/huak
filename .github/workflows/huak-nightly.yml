@@ -15,6 +15,7 @@ on:
       - 'libtypst/include/**'
       - 'libtypst/README.md'
       - '.githooks/**'
+      - 'tests/fixtures/cli/arithmetic.huak'
       - 'tests/repo_hygiene.zig'
       - 'tests/space_projection.cpp'
       - 'tests/space_contour_function.cpp'
@@ -73,11 +74,13 @@ jobs:
           dest=$(mktemp -d)
           tar -xf huak-${{ matrix.platform }}.tar.gz -C "$dest"
           zig build run-space-loader -Doptimize=ReleaseSafe -Dcpu=baseline -- "$dest/${{ matrix.backend }}"
+          # Unlike --help, check opens a session. This fixture needs no libtypst.
+          probe=("$dest/huak" check tests/fixtures/cli/arithmetic.huak)
           if [[ "$RUNNER_OS" == macOS ]]; then
-            DYLD_PRINT_LIBRARIES=1 "$dest/huak" --help 2>"$dest/loaded"
+            DYLD_PRINT_LIBRARIES=1 "${probe[@]}" 2>"$dest/loaded"
             grep -F "$dest/${{ matrix.backend }}" "$dest/loaded"
           else
-            LD_DEBUG=libs "$dest/huak" --help 2>"$dest/loaded"
+            LD_DEBUG=libs "${probe[@]}" 2>"$dest/loaded"
             grep -F 'calling init:' "$dest/loaded" | grep -F "$dest/${{ matrix.backend }}"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
