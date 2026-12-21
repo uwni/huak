@@ -1,0 +1,189 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as stage
+import "../plot/placement.huak" as placement
+import "../plot/grids.huak" as grids
+import assertions.assert
+
+// The same scale can be horizontal in one panel and vertical in another.
+// An Axis takes space and constrains tick density but contributes no data.
+shared := Ticks()
+a := Panel()
+b := Panel(cell: (1, 0))
+assert(a.x == b.x and not same_ref(a.x, b.x))
+assert(not same_ref(b.x, b.y))
+plotting a do
+    +Lines([0, 1], [-1000, -900])
+    +Axis("left", b.x, ticks: shared)
+    +Axis("left", a.y, ticks: Ticks())
+end
+plotting b do
+    +Lines([10, 20], [200, 300])
+    +Axis("bottom", b.x, ticks: shared)
+end
+f := Figure(500pt, 340pt, panels: [a, b])
+views := stage.prepare(f)
+placement.layout(f, views)
+borrowed := views[0].axes[0].mapping
+assert(not borrowed.along_x and same_ref(borrowed.domain, views[1].maps[0].domain))
+assert(borrowed.domain.low == 9.5 and borrowed.domain.high == 20.5)
+assert(views[0].x.high < 2 and views[0].y.high < 0)
+assert(views[0].axes[1].offset == views[0].axes[0].depth)
+assert(views[0].origin.x == views[1].origin.x)
+assert(not same_ref(borrowed.partition, views[1].maps[0].partition))
+
+// Only the layer explicitly bound to b.x extends its domain. All readers
+// see the new ticks, and an earlier render keeps its own resolved state.
+insert(a, Lines([0, 1], [20, 30], y: b.x))
+next := stage.prepare(f)
+placement.layout(f, next)
+assert(next[1].x.low == 9 and next[1].x.high == 31)
+assert(next[0].y.high < 0 and views[1].x.high == 20.5)
+assert(same_ref(next[0].bindings[1].y, next[0].axes[0].mapping))
+assert(same_ref(next[0].axes[0].ticks, next[1].axes[0].ticks))
+assert(shared.values == none and b.x.limits == none)
+assert(stage.prepare(Figure(panels: [b]))[0].x.high == 20.5)
+
+// Equal aspect leaves the lower panel with only a narrow horizontal span.
+// Its label budget constrains both panels, even if it is measured last.
+unit := Scale(limits: [0, 10])
+wide := Panel(x: unit)
+narrow := Panel(x: unit, cell: (1, 0), y: Scale(limits: [0, 30]), equal: true)
+insert(wide, Axis("bottom", unit, ticks: shared))
+insert(narrow, Axis("top", unit, ticks: shared))
+pair := Figure(600pt, 320pt, panels: [wide, narrow])
+fitted := stage.prepare(pair)
+placement.layout(pair, fitted)
+assert(fitted[1].size.x < 50pt)
+assert(len(fitted[0].axes[0].bodies) == 2 and len(fitted[1].axes[0].bodies) == 2)
+pair.panels = [narrow, wide]
+narrow.equal = false
+expanded := stage.prepare(pair)
+placement.layout(pair, expanded)
+assert(len(expanded[0].axes[0].bodies) > 2)
+assert(len(expanded[0].axes[0].bodies) == len(expanded[1].axes[0].bodies))
+
+fn stroke(curve:path, start:vec2, stop:vec2)
+    assert(len(curve) == 1)
+    assert(math.norm(geometry.point_at(curve, 0)-start) < 1e-8pt)
+    assert(math.norm(geometry.point_at(curve, 1)-stop) < 1e-8pt)
+end
+
+// A continuous stroke, including the margins and gutter. No visible sides
+// are needed, and the order of the targets has no bearing on its endpoints.
+time := Scale(limits: [0, 10])
+marks := Ticks(values: [5], minor: [2, 8])
+top := Panel(x: time)
+bottom := Panel(x: time, cell: (1, 0))
+grid := Grid(x: time, ticks: marks, across: [bottom, top])
+stack := Figure(200pt, 200pt, background: none, gap: 20pt, panels: [top, bottom], grids: [grid])
+paths := render(stack).paths
+assert(len(paths) == 1)
+stroke(paths[0], (100pt, 10pt), (100pt, 190pt))
+grid.level = "minor"
+paths = render(stack).paths
+assert(len(paths) == 2)
+stroke(paths[0], (46pt, 10pt), (46pt, 190pt))
+stroke(paths[1], (154pt, 10pt), (154pt, 190pt))
+
+// A reversed orthogonal break interrupts the guide, a panel gap does not.
+grid.level = "major"
+bottom.y = Scale(limits: [0, 10], breaks: [[2, 4]], reverse: true, break_gap: 6pt)
+paths = render(stack).paths
+assert(len(paths) == 2)
+stroke(paths[0], (100pt, 10pt), (100pt, 58pt))
+stroke(paths[1], (100pt, 64pt), (100pt, 190pt))
+
+left := Panel(y: time)
+right := Panel(y: time, cell: (0, 1))
+row := Figure(200pt, 200pt, background: none, gap: 20pt, panels: [right, left],
+    grids: [Grid(y: time, ticks: marks, across: [right, left])])
+paths = render(row).paths
+assert(len(paths) == 1)
+stroke(paths[0], (10pt, 100pt), (190pt, 100pt))
+
+// A guide must not pass through an unselected panel.
+right.cell = (0, 2)
+row.panels += [Panel(cell: (0, 1))]
+row.width = 310pt
+paths = render(row).paths
+assert(len(paths) == 2)
+stroke(paths[0], (10pt, 100pt), (80pt, 100pt))
+stroke(paths[1], (230pt, 100pt), (300pt, 100pt))
+
+// Inspect grid strokes before decorations are overlaid. Frames are not
+// axes. A visible shaft displaces just the coinciding grid in its panel.
+fn grid_paths(fig:Figure) -> list
+    panels := stage.prepare(fig)
+    layouts := placement.layout(fig, panels)
+    dst := picture()
+    grids.paint(dst, fig, layouts)
+    return dst.paths
+end
+u := Scale(limits: [-10, 10])
+xt := Ticks(values: [-10, 0, 1, 10], minor: [1])
+v := Scale(limits: [-2, 2])
+yt := Ticks(values: [-2, 0, 2])
+chart := Panel(x: u, y: v, frame: ["left", "right", "bottom", "top"])
+vertical := Axis("left", v, ticks: yt, at: 1)
+horizontal := Axis("bottom", u, ticks: xt, at: 0)
+insert(chart, vertical)
+insert(chart, horizontal)
+plane := Figure(200pt, 200pt, panels: [chart], grids: [Grid(x: u, ticks: xt, across: [chart]), Grid(y: v, ticks: yt, across: [chart])])
+paths = grid_paths(plane)
+assert(len(paths) == 5)
+stroke(paths[0], (10pt, 10pt), (10pt, 190pt))
+stroke(paths[1], (100pt, 10pt), (100pt, 190pt))
+stroke(paths[2], (190pt, 10pt), (190pt, 190pt))
+stroke(paths[3], (10pt, 10pt), (190pt, 10pt))
+stroke(paths[4], (10pt, 190pt), (190pt, 190pt))
+plane.grids = [Grid(x: u, across: [chart], ticks: xt, level: "minor")]
+assert(len(grid_paths(plane)) == 0)
+vertical.line_visible = false
+stroke(grid_paths(plane)[0], (109pt, 10pt), (109pt, 190pt))
+vertical.line_visible = true
+u.reverse = true
+assert(len(grid_paths(plane)) == 0)
+u.breaks = [[-8, -6]]
+v.reverse = true
+horizontal.at = -1
+placed := stage.prepare(plane)
+placement.layout(plane, placed)
+crossing := stage.point(placed[0], 1, -1)-placed[0].origin
+assert(math.abs(placed[0].axes[0].distance-crossing.x) < 1e-8pt)
+assert(math.abs(placed[0].axes[1].distance-crossing.y) < 1e-8pt)
+assert(len(grid_paths(plane)) == 0)
+
+// The lower panel keeps the guide up to the upper panel's shaft. If
+// both have an axis, only the gutter is drawn by the grid.
+bottom.y = Scale()
+insert(top, Axis("right", top.y, at: 5))
+paths = grid_paths(stack)
+assert(len(paths) == 1)
+stroke(paths[0], (100pt, 10pt), (100pt, 120pt))
+insert(bottom, Axis("left", bottom.y, at: 5))
+paths = grid_paths(stack)
+assert(len(paths) == 1)
+stroke(paths[0], (100pt, 80pt), (100pt, 120pt))
+
+// An edge axis, unlike the frame itself, suppresses an endpoint grid.
+edge := Panel(x: Scale(limits: [1, 100], kind: "log10", reverse: true))
+insert(edge, Axis("left", edge.y))
+insert(edge, Axis("right", edge.y, at: 10))
+boundary := Figure(200pt, 200pt, panels: [edge], grids: [Grid(x: edge.x, ticks: Ticks(decades: [1]), across: [edge])])
+paths = grid_paths(boundary)
+assert(len(paths) == 1)
+stroke(paths[0], (190pt, 10pt), (190pt, 190pt))
+
+// Data placement at the boundary must leave room for labels. Reusing
+// that axis in the interior should release the margin on the next layout.
+near := Panel(x: Scale(limits: [-10, 10]))
+labelled := Axis("left", near.y, ticks: Ticks(values: [0.5]), at: -9.9, labels: [typ[Measurement]])
+insert(near, labelled)
+small := Figure(220pt, 160pt, panels: [near])
+prepared := stage.prepare(small)
+placement.layout(small, prepared)
+assert(prepared[0].left > 40pt)
+labelled.at = 1
+placement.layout(small, prepared)
+assert(prepared[0].left == 10pt)
+print("plot shared grid checks passed")

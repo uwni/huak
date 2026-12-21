@@ -1,12 +1,18 @@
 import "../plot.huak".*
 import colors.{azurite, muscovite, mix, alpha}
 fig := figure with width 20cm height 16cm
-a := axis of fig at (0, 0)
-b := axis of fig at (0, 1)
-c := axis of fig at (1, 0)
-d := axis of fig at (1, 1)
-e := axis of fig at (2, 0)
-f := axis of fig at (2, 1)
+a := add_panel(fig)
+b := add_panel(fig, Panel(cell: (0, 1)))
+c := add_panel(fig, Panel(cell: (1, 0)))
+d := add_panel(fig, Panel(cell: (1, 1)))
+e := add_panel(fig, Panel(cell: (2, 0)))
+f := add_panel(fig, Panel(cell: (2, 1)))
+ticks := Ticks()
+for p in fig.panels do
+    insert(p, Axis("bottom", p.x, ticks:))
+    insert(p, Axis("left", p.y, ticks:))
+    fig.grids += [Grid(ticks:, x: p.x, y: p.y, across: [p])]
+end
 plotting a do
     title typ[Grouped bars]
     +bar categories ["A", "B", "C"] values [2, 4, 3] grouped "g" named typ[First]

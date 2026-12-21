@@ -1,7 +1,7 @@
 // One body per retained source row. The panel may later project the same
 // rectangles into several tiles, but formatting is independent of projection.
-import "model.huak".{Axis, Figure, BarCaptions, BarDatum, BarLabels}
-import "panels.huak".Panel
+import "model.huak".{Panel, Figure, BarCaptions, BarDatum, BarLabels}
+import "panels.huak".View
 import "labels.huak" as labels
 
 fn theme_for(spec:BarLabels, fig:Figure, size:length) -> typ.module
@@ -39,7 +39,7 @@ fn caption(spec:BarLabels, d:BarDatum, size:length, theme:typ.module) -> text?
     return labels.number(d.value, size, "auto", theme)
 end
 
-export fn prepare(batch:BarCaptions, fig:Figure, ax:Axis)
+export fn prepare(batch:BarCaptions, fig:Figure, ax:Panel)
     spec := batch.spec
     texts := spec.texts
     if texts != none then
@@ -62,7 +62,7 @@ export fn anchor(batch:BarCaptions, a:vec2, b:vec2) -> vec2
     return (center.x, b.y)
 end
 
-export fn paint(dst:picture, panel:Panel, batch:BarCaptions, body:text, p:vec2, a:vec2, b:vec2)
+export fn paint(dst:picture, panel:View, batch:BarCaptions, body:text, p:vec2, a:vec2, b:vec2)
     spec := batch.spec
     if spec.position == "center" then
         labels.place(dst, body, p, (0.5, 0.5), spec.rotation)

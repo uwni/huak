@@ -1,0 +1,199 @@
+// Draw a prepared function on one retained view. Only an unresolved
+// interval needs adaptive mapping. A jump never enters its source path.
+import math.{min, max}
+import assertions.assert
+import expr.partition
+import geometry.circle
+import object.{append, draw, fill}
+import transform.mapped
+import "curves.huak".prepare
+import "model.huak".PreparedCurve
+import "panels.huak".{View, affine_point}
+import "scales.huak" as scales
+
+struct CurveMap(panel:View, f:function, low:float, high:float, piece:dict?, a:length, b:length, start:length, stop:length, slow_start:bool, slow_stop:bool)
+end
+
+// Make dx/dt vanish at a vertical tangent. This keeps the endpoint
+// without exhausting the adaptive mapper's depth on sqrt(x).
+fn vertical_point(p:vec2, context:CurveMap) -> vec2
+    span := context.stop-context.start
+    t := (p.x-context.start)/span
+    u := t*t
+    if context.slow_stop then
+        if context.slow_start then u = u*(3-2*t)
+        else u = t*(2-t) end
+    end
+    if t <= 0 or t >= 1 then return graph_point(p, context) end
+    return graph_point((context.start+span*u, 0pt), context)
+end
+
+fn graph_point(p:vec2, context:CurveMap) -> vec2
+    panel := context.panel
+    x := scales.value_at(panel.x, p.x/1pt)
+    // The adaptive grid is already clipped. Only rounded endpoints can
+    // select the wrong side of a boundary.
+    piece := context.piece
+    if piece != none then
+        if x <= context.low or p.x == context.a then return affine_point(panel, context.low, piece["first"]) end
+        if x >= context.high or p.x == context.b then return affine_point(panel, context.high, piece["last"]) end
+    elseif x < context.low then x = context.low
+    elseif x > context.high then x = context.high end
+    f := context.f
+    y:float := f(x)
+    return affine_point(panel, x, y)
+end
+
+fn parametric_point(p:vec2, context:CurveMap) -> vec2
+    low := context.low
+    high := context.high
+    f := context.f
+    q:vec2 := f(min(max(low+(high-low)*(p.x/1pt), low), high))
+    return affine_point(context.panel, q.x, q.y)
+end
+
+fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, high:float, piece:dict?)
+    a := 0.0
+    b := 1.0
+    point := parametric_point
+    if item.kind == "prepared_graph" then
+        a = scales.coordinate(panel.x, low)
+        b = scales.coordinate(panel.x, high)
+        point = graph_point
+    end
+    start := max(min(a, b), 0.0)
+    stop := min(max(a, b), 1.0)
+    if start >= stop then return end
+    grid := [(start*1pt, 0pt)]
+    count := item.samples
+    for i in 1:count-1 do
+        j := i
+        if a > b then j = count-i end
+        s := a+(b-a)*j/count
+        if s > start and s < stop then grid += [(s*1pt, 0pt)] end
+    end
+    grid += [(stop*1pt, 0pt)]
+    source := path(grid)
+    slow_start := false
+    slow_stop := false
+    if piece != none then
+        slow_start = piece["left_vertical"] and a >= 0 and a <= 1
+        slow_stop = piece["right_vertical"] and b >= 0 and b <= 1
+        if b < a then
+            swap := slow_start
+            slow_start = slow_stop
+            slow_stop = swap
+        end
+        if slow_start or slow_stop then point = vertical_point end
+    end
+    context := CurveMap(panel, item.f, low, high, piece, a*1pt, b*1pt, start*1pt, stop*1pt, slow_start, slow_stop)
+    append(dst, draw(mapped(source, point, context, tolerance: item.tolerance, max_step: 1pt), stroke))
+end
+
+fn flush(dst:picture, points:list, stroke:pen)
+    if len(points) > 1 then append(dst, draw(path(points), stroke)) end
+end
+
+fn staircase(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, high:float)
+    points := []
+    xs := item.xs
+    ys := item.ys
+    first := 0
+    stop := len(xs)
+    if low > item.low then first = scales.searchsorted(xs, low) end
+    if high < item.high then stop = scales.searchsorted(xs, high, right: true) end
+    if xs[first] > low then points += [affine_point(panel, low, ys[first-1])] end
+    for i in first:stop-1 do points += [affine_point(panel, xs[i], ys[i])] end
+    if xs[stop-1] < high then points += [affine_point(panel, high, ys[stop-1])] end
+    flush(dst, points, stroke)
+end
+
+fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:length, low:float, high:float)
+    points := []
+    last := 0.0
+    clipped := false
+    linear := panel.x.kind == "linear" and panel.y.kind == "linear"
+    // Reserve both endpoint and interior roundoff on the plotted y scale.
+    budget := (panel.y.high/2-panel.y.low/2)*(item.tolerance/panel.size.y)
+    f := item.f
+    pieces:list := block
+        if not item.singular then return item.pieces end
+        // Restrict to the visible y interval before the mapper asks
+        // for a value at a pole. Each retained view has its own limits.
+        y0 := scales.value_at(panel.y, 0)
+        y1 := scales.value_at(panel.y, 1)
+        result := partition(f, low, high, ymin: min(y0, y1), ymax: max(y0, y1))
+        assert(result["status"] != "limit" and result["status"] != "unsupported", "cannot isolate visible graph intervals")
+        return result["pieces"]
+    end
+    for i in 0:len(pieces)-1 do
+        piece:dict := pieces[i]
+        a:float := piece["low"]
+        b:float := piece["high"]
+        kind:string := piece["kind"]
+        if item.singular then
+            assert(piece["first"] != none and piece["last"] != none, "cannot determine a finite one-sided graph endpoint after clipping")
+        end
+        if kind == "point" and a >= low and a <= high then
+            value:float := piece["first"]
+            on_left := i > 0 and pieces[i-1]["high"] == a and pieces[i-1]["last"] == value
+            on_right := i+1 < len(pieces) and pieces[i+1]["low"] == a and pieces[i+1]["first"] == value
+            if not on_left and not on_right then
+                flush(dst, points, stroke)
+                points = []
+                dot := circle(affine_point(panel, a, value), max(width, 1pt))
+                append(dst, fill(dot, stroke.paint))
+            end
+        elseif b > low and a < high then
+            if kind == "curve" or (kind == "linear" and (not linear or piece["uncertainty"] > budget)) then
+                flush(dst, points, stroke)
+                points = []
+                adaptive(dst, panel, item, stroke, a, b, piece)
+            else
+                first:float := piece["first"]
+                final:float := piece["last"]
+                if a < low then a = low; first = f(a) end
+                if b > high then b = high; final = f(b) end
+                if len(points) > 0 and (last != first or piece["left"] == "gap") then
+                    flush(dst, points, stroke)
+                    points = []
+                end
+                end_point := affine_point(panel, b, final)
+                // An isolated segment has no join to preserve or simplify.
+                if len(points) == 0 and (i+1 == len(pieces) or piece["right"] == "jump" or piece["right"] == "gap") then
+                    append(dst, draw(path(affine_point(panel, a, first), end_point), stroke))
+                    continue
+                end
+                if len(points) > 0 and piece["continues"] and (kind == "constant" or (not clipped and b == piece["high"])) then
+                    points[len(points)-1] = end_point
+                else
+                    if len(points) == 0 then points += [affine_point(panel, a, first)] end
+                    points += [end_point]
+                end
+                last = final
+                clipped = a != piece["low"]
+            end
+        end
+    end
+    flush(dst, points, stroke)
+end
+
+export fn paint(dst:picture, panel:View, layer:any, stroke:pen, width:length)
+    item:PreparedCurve := block
+        if layer.kind == "graph" or layer.kind == "parametric" then
+            return prepare(layer, panel.x.kind, range_points: false)
+        end
+        return layer
+    end
+    if not item.held and len(item.pieces) == 0 then
+        adaptive(dst, panel, item, stroke, item.low, item.high, none)
+        return
+    end
+    a := scales.value_at(panel.x, 0)
+    b := scales.value_at(panel.x, 1)
+    low := max(min(a, b), item.low)
+    high := min(max(a, b), item.high)
+    if low >= high then return end
+    if item.held then staircase(dst, panel, item, stroke, low, high)
+    else partitioned(dst, panel, item, stroke, width, low, high) end
+end

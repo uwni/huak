@@ -1,17 +1,17 @@
 // Each retained interval is affine in the axis's transformed data space.
-// Piece and Gap endpoints are page distances measured from the left/bottom.
+// Piece and interval endpoints are page distances measured from the left/bottom.
 import assertions.assert
 import "scales.huak" as scales
 
 export struct Piece
-    scale:scales.Scale
+    scale:scales.Domain
     start:length
     stop:length
     cut_before:bool = false
     cut_after:bool = false
 end
 
-export struct Gap
+export struct Interval
     start:length
     stop:length
 end
@@ -21,7 +21,50 @@ export struct Partition
     gaps:list = []
 end
 
-export fn split(scale:scales.Scale, omitted:list, gap:length, span:length) -> Partition
+// One physical projection per (panel, scale, direction).
+export struct Mapping(domain:scales.Domain, along_x:bool)
+    partition:Partition = Partition()
+end
+
+export fn span(size:vec2, along_x:bool) -> length
+    if along_x then return size.x end
+    return size.y
+end
+
+// Read the original endpoints, avoiding a lossy log/pow round trip.
+// A decreasing conversion reverses both the gap order and its two ends.
+export fn boundary(domain:scales.Domain, gaps:int, gap:int, end_index:int) -> float
+    converted := domain.converted
+    if converted == none then return domain.spec.breaks[gap][end_index] end
+    forward := converted.units.forward
+    base := converted.base
+    if domain.reversed != base.reversed then
+        return forward(boundary(base, gaps, gaps-1-gap, 1-end_index))
+    end
+    return forward(boundary(base, gaps, gap, end_index))
+end
+
+export fn partition(domain:scales.Domain, length:length) -> Partition
+    converted := domain.converted
+    if converted == none then return split(domain, domain.spec.breaks, domain.spec.break_gap, length) end
+    base := converted.base
+    // Converted units inherit exactly the physical lengths and gaps of the
+    // base. Pieces are always stored in increasing *data* order.
+    parent := partition(base, length)
+    if len(parent.gaps) == 0 then return Partition(pieces: [Piece(scale: domain, start: 0pt, stop: length)]) end
+    result := Partition(gaps: parent.gaps)
+    for i in 0:len(parent.pieces)-1 do
+        j := i
+        if domain.reversed != base.reversed then j = len(parent.pieces)-1-i end
+        piece:Piece := parent.pieces[j]
+        piece.scale = scales.derive(domain.spec, converted.units, piece.scale)
+        assert(piece.scale.reversed == domain.reversed, "conversion must preserve its direction across breaks")
+        result.pieces += [piece]
+    end
+    return result
+end
+
+export fn split(scale:scales.Domain, omitted:list, gap:length, span:length) -> Partition
     if len(omitted) == 0 then return Partition(pieces: [Piece(scale: scale, start: 0pt, stop: span)]) end
     assert(scale.kind != "category", "axis breaks require a numeric scale")
     assert(gap > 0pt and len(omitted)*gap < span, "axis break gaps must be positive and fit inside the axis")
@@ -61,7 +104,7 @@ export fn split(scale:scales.Scale, omitted:list, gap:length, span:length) -> Pa
             // Advance across a gap only between consecutive pieces. Both
             // neighbors and every decoration share these very same endpoints.
             cursor = finish+direction*gap
-            result.gaps += [Gap(start: math.min(finish, cursor), stop: math.max(finish, cursor))]
+            result.gaps += [Interval(start: math.min(finish, cursor), stop: math.max(finish, cursor))]
         end
     end
     return result
@@ -78,13 +121,4 @@ export fn position(parts:list, value:any) -> length?
         end
     end
     return none
-end
-
-export fn compatible(a:list, b:list) -> bool
-    if len(a) != len(b) then return false end
-    for i in 0:len(a)-1 do
-        if len(a[i]) != 2 or len(b[i]) != 2 then return false end
-        if a[i][0] != b[i][0] or a[i][1] != b[i][1] then return false end
-    end
-    return true
 end

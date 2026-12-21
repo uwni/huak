@@ -1,0 +1,164 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as panels
+import "../plot/placement.huak" as placement
+import "../plot/scales.huak" as scales
+import "../plot/breaks.huak" as cuts
+import "../plot/grids.huak" as grids
+import assertions.assert
+import math.abs
+
+// Omitting ticks draws a shaft, with neither labels nor space for tick marks.
+bare := Panel()
+insert(bare, Axis("bottom", bare.x, tick_size: 50pt))
+plain := Figure(200pt, 150pt, panels: [bare], background: none)
+line := render(plain).paths
+assert(len(line) == 1 and len(line[0]) == 1)
+assert(math.norm(geometry.point_at(line[0], 0)-(10pt, 10pt)) < 1e-9pt)
+assert(math.norm(geometry.point_at(line[0], 1)-(190pt, 10pt)) < 1e-9pt)
+
+// One scale, two independent axes, and a third set of grid-only values.
+time := Scale(limits: [0, 24])
+major := Ticks(step: 6, minor: true)
+other := Ticks(step: 3)
+a := Panel(x: time, y: Scale(limits: [0, 12]))
+plotting a do
+    +Axis("bottom", time, ticks: major)
+    +Axis("top", time, ticks: other, tick_direction: "in")
+    +Axis("left", a.y, ticks: major)
+    +Axis("right", a.y)
+end
+f := Figure(600pt, 300pt, panels: [a])
+f.grids += [Grid(x: time, ticks: Ticks(step: 1), across: [a])]
+f.grids += [Grid(x: time, ticks: major, across: [a], level: "minor")]
+f.grids += [Grid(x: time, y: a.y, ticks: major, across: [a])]
+views := panels.prepare(f)
+lines := placement.layout(f, views)
+axes := views[0].axes
+assert(axes[0].ticks.major == [0, 6, 12, 18, 24])
+assert(axes[1].ticks.major == [0, 3, 6, 9, 12, 15, 18, 21, 24])
+assert(axes[2].ticks.major == [0, 6, 12] and axes[3].ticks == none)
+assert(len(lines[0].ticks.major) == 25 and len(lines[1].ticks.minor) == 16)
+assert(same_ref(axes[0].ticks, lines[1].ticks) and same_ref(lines[1].ticks, lines[2].ticks))
+assert(same_ref(axes[2].ticks, lines[3].ticks) and not same_ref(lines[2].ticks, lines[3].ticks))
+assert(same_ref(axes[0].mapping, axes[1].mapping))
+major.step = 12
+new_views := panels.prepare(f)
+next := placement.layout(f, new_views)
+assert(next[2].ticks.major == [0, 12, 24] and len(axes[0].ticks.major) == 5)
+
+// An adjacent chart's label budget constrains just the shared selection.
+// A value-equal but distinct Ticks() must keep its own density.
+automatic := Ticks()
+wide := Panel(x: time)
+narrow := Panel(cell: (1, 0), x: time, y: Scale(limits: [0, 120]), equal: true)
+insert(wide, Axis("top", time, ticks: automatic))
+insert(wide, Axis("bottom", time, ticks: Ticks()))
+insert(narrow, Axis("bottom", time, ticks: automatic))
+pair := Figure(620pt, 340pt, panels: [narrow, wide], grids: [Grid(x: time, ticks: automatic, across: [wide])])
+prepared := panels.prepare(pair)
+guides := placement.layout(pair, prepared)
+shared := prepared[1].axes[0].ticks
+assert(same_ref(shared, prepared[0].axes[0].ticks) and same_ref(shared, guides[0].ticks))
+assert(len(shared.major) < len(prepared[1].axes[1].ticks.major))
+assert(automatic.values == none and automatic.step == none)
+
+// A decreasing, nonlinear change of units. The grid must pass through the
+// base coordinates, not through a linear interpolation of its two endpoints.
+fn reciprocal(x:float) -> float return 1200/x end
+fn increase(x:float) -> float return 2*x+8 end
+fn decrease(x:float) -> float return (x-8)/2 end
+for reversed in [false, true] do
+    base := Scale(limits: [10, 60], reverse: reversed, breaks: [[20, 30]], break_gap: 13pt)
+    secondary := derived(base, forward: reciprocal, inverse: reciprocal)
+    alt := Ticks(values: [20, 30, 40, 50, 60, 80, 120])
+    p := Panel(x: base, axes: [Axis("top", secondary, ticks: alt)])
+    f := Figure(400pt, 200pt, panels: [p], grids: [Grid(x: secondary, ticks: alt, across: [p])])
+    views := panels.prepare(f)
+    layouts := placement.layout(f, views)
+    view := views[0]
+    mapping := view.axes[0].mapping
+    assert(mapping.domain.reversed != reversed)
+    assert(same_ref(layouts[0].ticks, view.axes[0].ticks))
+    assert(cuts.position(mapping.partition.pieces, 50) == none)
+    dst := picture()
+    grids.paint(dst, f, layouts)
+    assert(len(dst.paths) == 6)
+    for i in 0:5 do
+        value := [60, 40, 30, 20, 15, 10][i]
+        expected := panels.point(view, value, 0).x
+        assert(abs(geometry.point_at(dst.paths[i], 0).x-expected) < 1e-9pt)
+    end
+    draw := render(f)
+    assert(len(draw.paths) > len(dst.paths))
+end
+
+// A grid-only conversion spans panels with a common base even when
+// neither panel (or just the second one) displays the converted units.
+wave := Scale(limits: [10, 60])
+hz := derived(wave, forward: reciprocal, inverse: reciprocal)
+top := Panel(x: wave)
+bottom := Panel(x: wave, cell: (1, 0))
+intervals := Ticks(values: [30, 60])
+stack := Figure(320pt, 200pt, panels: [top, bottom], background: none, grids: [Grid(x: hz, ticks: intervals, across: [top, bottom])])
+paths := render(stack).paths
+assert(len(paths) == 2)
+assert(abs(geometry.point_at(paths[0], 0).x-190pt) < 1e-9pt)
+assert(abs(geometry.point_at(paths[1], 1).x-70pt) < 1e-9pt)
+insert(top, Axis("top", hz, ticks: intervals))
+stack_views := panels.prepare(stack)
+aligned := placement.layout(stack, stack_views)
+assert(same_ref(stack_views[0].axes[0].ticks, aligned[0].ticks))
+
+// Mixed units contribute to the same numeric domain, including a chain
+// of conversions. A second render tracks the new limits of the base.
+base := Scale()
+scaled := derived(base, forward: increase, inverse: decrease)
+second := derived(scaled, forward: increase, inverse: decrease)
+series := Panel(y: second)
+insert(series, Lines([0, 1], [0, 1], y: base))
+insert(series, Lines([0, 1], [32, 64]))
+insert(series, Axis("left", scaled, ticks: Ticks(step: 4)))
+mixed := Figure(panels: [series])
+first := panels.prepare(mixed)[0]
+assert(first.bindings[0].y.domain.low == -0.5 and first.bindings[0].y.domain.high == 10.5)
+assert(abs(scales.coordinate(first.y, 44)-0.5) < 1e-12)
+base.limits = [0, 5]
+assert(scales.value_at(panels.prepare(mixed)[0].y, 1) == 44)
+assert(scales.value_at(first.y, 1) == 66)
+
+// A logarithmic base remains logarithmic after converting to decibels.
+fn db(x:float) -> float return 10*math.log10(x) end
+fn power(x:float) -> float return math.pow(10, x/10) end
+watts := Scale(kind: "log10", limits: [0.01, 100])
+gain := derived(watts, forward: db, inverse: power)
+p := Panel(y: watts, axes: [Axis("right", gain, ticks: Ticks(step: 10))])
+page := Figure(panels: [p])
+v := panels.prepare(page)
+placement.layout(page, v)
+assert(v[0].axes[0].ticks.major == [-20, -10, 0, 10, 20])
+assert(abs(scales.coordinate(v[0].axes[0].mapping.domain, 10)-0.75) < 1e-12)
+
+// Non-decade break labels retain the exact supplied values, even when
+// exponentiating a logarithm would move them by a floating-point step.
+irregular := Scale(kind: "log10", limits: [1, 100], breaks: [[3, 70]], reverse: true)
+broken := Panel(x: irregular, axes: [Axis("bottom", irregular, ticks: Ticks())])
+chart := Figure(480pt, 200pt, panels: [broken])
+broken_views := panels.prepare(chart)
+placement.layout(chart, broken_views)
+assert(broken_views[0].axes[0].ticks.major == [1, 3, 70, 100])
+
+// The order of both gaps and their endpoints changes in reciprocal units.
+irregular.breaks = [[3, 8], [20, 70]]
+hz_axis := derived(irregular, forward: reciprocal, inverse: reciprocal)
+insert(broken, Axis("top", hz_axis, ticks: Ticks()))
+both := panels.prepare(chart)
+placement.layout(chart, both)
+labels := both[0].axes[1].ticks.major
+previous := -1
+for boundary in [70, 20, 8, 3] do
+    idx := scales.index(labels, reciprocal(boundary))
+    assert(idx > previous)
+    previous = idx
+end
+assert(scales.value_at(scales.resolve([], "linear", [-1e18, 1]), 1) == 1)
+print("plot tick selection and unit conversion checks passed")

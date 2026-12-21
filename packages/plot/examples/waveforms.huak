@@ -1,0 +1,47 @@
+import "../plot.huak".*
+import color.rgb
+
+fn gate(x:int) -> float
+    if x%3 == 1 then return 1 else return 0 end
+end
+
+fn ramp(x:float) -> float
+    if x < 1 then return 0
+    elseif x < 2 then return x-1
+    elseif x < 4 then return 1
+    elseif x < 7 then return 1-(x-4)/3
+    else return 0 end
+end
+
+fn rounded(x:float) -> float
+    if x < 1 then return 0
+    elseif x < 2 then return (x-1)^2
+    elseif x < 4 then return 1
+    elseif x < 7 then return ((7-x)/3)^2
+    else return 0 end
+end
+
+time := Scale(limits: [0, 9])
+amplitude := Scale(limits: [-0.12, 1.12])
+milliseconds := Ticks(step: 1)
+levels := Ticks(values: [0, 1])
+clock := Panel(x: time, y: amplitude)
+linear := Panel(cell: (1, 0), x: time, y: amplitude)
+curved := Panel(cell: (2, 0), x: time, y: amplitude)
+signals := [clock, linear, curved]
+fig := Figure(428pt, 282pt, panels: signals, line_width: 1.8pt, gap: 8pt, grids: [Grid(x: time, ticks: milliseconds, across: signals)])
+
+plotting clock do
+    +Axis("left", amplitude, ticks: levels, label: typ[Gate])
+    +graph gate over [0, 9]
+end
+plotting linear do
+    +Axis("left", amplitude, ticks: levels, label: typ[Ramp])
+    +Graph(ramp, [0, 9], color: rgb(0.01, 0.47, 0.42))
+end
+plotting curved do
+    +Axis("left", amplitude, ticks: levels, label: typ[Curve])
+    +Axis("bottom", time, ticks: milliseconds, label: typ[Time (ms)])
+    +Graph(rounded, [0, 9], color: rgb(0.77, 0.27, 0.10))
+end
+default render fig

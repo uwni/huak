@@ -2,24 +2,28 @@ import "../plot.huak".*
 import colors.ochre
 
 fig := figure with width 19cm height 9cm
-bars := axis of fig at (0, 0)
-response := axis of fig at (0, 1)
+bars := add_panel(fig, Panel(y: Scale(limits: [0, 100], breaks: [[8, 88]], break_gap: 13pt)))
+frequency := Scale(kind: "log10", limits: [1, 10000], breaks: [[10, 1000]], break_gap: 16pt)
+ticks := Ticks()
+bands := Ticks(decades: [1], minor: true)
+response := add_panel(fig, Panel(cell: (0, 1), x: frequency, y: Scale(limits: [0, 1])))
 
 plotting bars do
     title typ[One large observation]
-    ylabel typ[Counts]
-    ylim [0, 100]
-    breaks "left" over [[8, 88]] gap 13pt
+    +Axis("bottom", bars.x, ticks:)
+    +Axis("left", bars.y, ticks:, label: typ[Counts])
     +bar categories ["A", "B", "C"] values [3, 6, 97]
 end
 
 plotting response do
     title typ[Two frequency windows]
-    +Side("bottom", scale: "log10", limits: [1, 10000], decades: [1], format: "power10", minorticks: true, label: typ[Frequency (Hz)])
-    breaks "bottom" over [[10, 1000]] gap 16pt
-    +Side("left", limits: [0, 1], label: typ[Response])
+    +Axis("bottom", frequency, ticks: bands, format: "power10", label: typ[Frequency (Hz)])
+    +Axis("left", response.y, ticks:, label: typ[Response])
     +lines x [1, 5, 9, 2000, 5000, 10000] y [0.1, 0.35, 0.3, 0.8, 0.7, 0.9] marked (marker "circle" sized 4pt)
     +hline 0.5 colored ochre dashed [3pt, 2pt]
 end
 
+fig.grids += [Grid(x: bars.x, y: bars.y, ticks:, across: [bars])]
+fig.grids += [Grid(x: frequency, ticks: bands, across: [response])]
+fig.grids += [Grid(y: response.y, ticks:, across: [response])]
 default render fig

@@ -1,37 +1,47 @@
 import "../plot.huak".*
 fig := figure with width 17cm height 12cm
-a := axis of fig at (0, 0)
-b := axis of fig at (1, 0)
-c := axis of fig at (0, 1)
-d := axis of fig at (1, 1)
+frequency := Scale(kind: "log10")
+decades := Ticks(minor: true)
+phase := Ticks(values: [0, 1, 2])
+ticks := Ticks()
+a := add_panel(fig, Panel(x: frequency))
+b := add_panel(fig, Panel(x: frequency, cell: (1, 0)))
+c := add_panel(fig, Panel(cell: (0, 1)))
+d := add_panel(fig, Panel(cell: (1, 1)))
 plotting a do
     title typ[Logarithmic scale]
-    xscale "log10"
-    a.xminorticks = true
-    a.minorgrid = true
+    +Axis("bottom", a.x, ticks: decades)
+    +Axis("left", a.y, ticks:)
     +lines x [1, 10, 100] y [1, 3, 2] marked (marker "diamond" sized 5pt) named typ[Response]
     legend inside(x: 0)
 end
 plotting b do
-    xscale "log10"
-    xlabel typ[Shared $x$]
+    +Axis("bottom", b.x, ticks: decades, label: typ[Shared $x$])
+    +Axis("left", b.y, ticks:)
     +scatter x [2, 20, 200] y [4, 2, 3]
 end
-link_x of fig axes [a, b]
 plotting c do
     title typ[Reversed and custom ticks]
-    c.xreverse = true
-    c.xticks = [0, 1, 2]
-    c.xlabels = [typ[$0$], typ[$pi$], typ[$2pi$]]
-    c.spines = ["left", "right", "top", "bottom"]
+    c.x.reverse = true
+    +Axis("bottom", c.x, ticks: phase, labels: [typ[$0$], typ[$pi$], typ[$2pi$]])
+    +Axis("left", c.y, ticks:)
+    c.frame = ["top", "right"]
     +lines x [0, 1, 2] y [0, 1, 0]
 end
 plotting d do
     title typ[Equal aspect]
     d.equal = true
+    +Axis("bottom", d.x, ticks:)
+    +Axis("left", d.y, ticks:)
     xlim [0, 2]
     ylim [0, 1]
     +lines x [0, 1, 2] y [0, 1, 0] named typ[Triangle]
     legend outside("bottom", at: 0)
 end
+for p in [a, b] do
+    fig.grids += [Grid(x: frequency, ticks: decades, across: [p]), Grid(y: p.y, ticks:, across: [p])]
+end
+fig.grids += [Grid(x: c.x, ticks: phase, across: [c]), Grid(y: c.y, ticks:, across: [c])]
+fig.grids += [Grid(x: d.x, y: d.y, ticks:, across: [d])]
+fig.grids += [Grid(x: frequency, ticks: decades, level: "minor", across: [a])]
 default render fig

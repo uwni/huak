@@ -2,9 +2,11 @@ import "../plot.huak".*
 import colors.azurite
 import palette
 fig := figure with width 16cm height 13cm
-ax := add_axis(fig, Axis(xlim: [-0.6, 9.6], ylim: [-0.5, 5.5], yticks: [0, 1, 2, 3, 4, 5], ylabels: [typ[Filled], typ[Hollow], typ[Rotated], typ[Per-point], typ[Custom path], typ[2 pt gap]], xticks: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], grid: false))
+ax := add_panel(fig, Panel(x: Scale(limits: [-0.6, 9.6]), y: Scale(limits: [-0.5, 5.5])))
 names := ["circle", "square", "diamond", "triangle_up", "triangle_down", "triangle_left", "triangle_right", "plus", "cross", "star"]
 plotting ax do
+    +Axis("bottom", ax.x, ticks: Ticks(step: 1))
+    +Axis("left", ax.y, ticks: Ticks(step: 1), labels: [typ[Filled], typ[Hollow], typ[Rotated], typ[Per-point], typ[Custom path], typ[2 pt gap]])
     title typ[Markers: shapes and per-point styles]
     for i in 0:len(names)-1 do
         +scatter x [i] y [0] marked marker(names[i], size: 10pt)

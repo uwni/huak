@@ -1,37 +1,38 @@
-// Layers drawn from script functions, in data coordinates: graph f over [a, b]
-// draws y = f(x), and parametric c over [t0, t1] draws the points c(t).
-// layers.huak paints them with transform.mapped, which refines each curve
-// adaptively within a tolerance on the page. This file validates intervals
-// and computes the range points that set the automatic range.
-import math.{log10, pow}
+// Prepare one graph in data coordinates for all views and both axes.
+import math.{log10, pow, floor}
 import assertions.assert
-import "model.huak".{SampledCurve, interval_bounds}
+import expr.partition
+import "model.huak".{PreparedCurve, interval_bounds}
 
-// The least number of equal pieces the interval is cut into: for the range
-// points, and as the coarsest step of the adaptive painting.
-export fn samples(item:any) -> int
-    count:int := item.samples
-    assert(count > 0, "samples must be positive")
-    return count
+// The value at k holds on [k,k+1). A change contributes the two ends of
+// the vertical stroke, never an intermediate value or a duplicate endpoint.
+fn hold(f:function, interval:list, xs:list, ys:list)
+    low:float := interval[0]
+    high:float := interval[1]
+    assert(low == interval[0] and high == interval[1] and low >= -9007199254740992 and high <= 9007199254740992, "integer graph requires exactly representable coordinates")
+    first := int(floor(low))
+    last := int(floor(high))
+    assert(last-first < 1000000, "integer graph exceeds 1000000 evaluations")
+    value:float := f(first)
+    xs += [low]
+    ys += [value]
+    for k in first+1:last do
+        next:float := f(k)
+        if next != value then
+            assert(len(xs) <= 199998, "integer graph exceeds 200000 vertices")
+            x := float(k)
+            xs += [x, x]
+            ys += [value, next]
+            value = next
+        end
+    end
+    if xs[len(xs)-1] != high then xs += [high]; ys += [value] end
 end
 
-// samples + 1 equally spaced points set the automatic range, as gnuplot and
-// pgfplots take it from their samples; on a log10 x axis a graph spaces
-// them in exponents. Painting samples the curve again, adaptively.
-export fn sampled(item:any, xscale:string) -> SampledCurve
-    kind:string := item.kind
-    bounds := interval_bounds(kind, item.interval)
-    low:float := bounds[0]
-    high:float := bounds[1]
-    func:function := block
-        if kind == "parametric" then return item.c end
-        return item.f
-    end
-    count := samples(item)
-    logarithmic := kind == "graph" and xscale == "log10"
-    if logarithmic then assert(low > 0, "logarithmic axis requires positive data") end
-    xs := []
-    ys := []
+// Only evaluate the interior of a known piece. Even a rounded grid point
+// must not select the neighbouring formula at an open endpoint.
+fn range_grid(xs:list, ys:list, f:function, low:float, high:float, count:int, logarithmic:bool, parametric:bool; piece:dict? = none)
+    start := len(xs)
     for i in 0:count do
         t := low
         if i == count then
@@ -41,23 +42,90 @@ export fn sampled(item:any, xscale:string) -> SampledCurve
         elseif i > 0 then
             t = low+(high-low)*i/count
         end
-        if kind == "graph" then
-            y:float := func(t)
-            xs += [t]
-            ys += [y]
-        else
-            p:vec2 := func(t)
+        if parametric then
+            p:vec2 := f(t)
             xs += [p.x]
             ys += [p.y]
+        elseif piece == none or (i == 0 and piece["left"] != "singular") or (i == count and piece["right"] != "singular") or (t > low and t < high) then
+            xs += [t]
         end
     end
-    return SampledCurve(
+    if parametric then return end
+    // Grow each numeric column contiguously. The two lists would otherwise
+    // alternate reallocations, retaining every previous buffer in the arena.
+    stop := len(xs)-1
+    for i in start:stop do
+        if piece != none and xs[i] == low then ys += [piece["first"]]
+        elseif piece != none and xs[i] == high then ys += [piece["last"]]
+        else
+            y:float := f(xs[i])
+            ys += [y]
+        end
+    end
+end
+
+export fn prepare(item:any, xscale:string; range_points:bool = true) -> PreparedCurve
+    kind:string := item.kind
+    bounds := interval_bounds(kind, item.interval)
+    low:float := bounds[0]
+    high:float := bounds[1]
+    func:function := block
+        if kind == "parametric" then return item.c end
+        return item.f
+    end
+    count:int := item.samples
+    assert(count > 0, "samples must be positive")
+    assert(item.tolerance == none or item.tolerance > 0pt, "InvalidTolerance")
+    logarithmic := kind == "graph" and xscale == "log10"
+    if logarithmic then assert(low > 0, "logarithmic axis requires positive data") end
+    xs := []
+    ys := []
+    held := false
+    singular := false
+    // Numeric axes already have [low,high]. Only sampled curves and
+    // categorical axes need a second copy of the explicit abscissas.
+    keep_x := xscale == "category"
+    pieces:list := block
+        if kind != "graph" then return [] end
+        result := partition(func, low, high)
+        assert(result["status"] != "limit", "graph partition exceeded its analysis budget")
+        assert(result["status"] != "empty", "graph has no defined points in its interval")
+        held = result["status"] == "integer"
+        keep_x = keep_x or result["status"] == "partial"
+        return result["pieces"]
+    end
+    if held then
+        hold(func, item.interval, xs, ys)
+    elseif len(pieces) > 0 then
+        for piece in pieces do
+            unbounded := piece["left"] == "singular" or piece["right"] == "singular"
+            singular = singular or unbounded
+            if not range_points then continue end
+            if piece["kind"] == "point" then
+                if keep_x then xs += [piece["low"]] end
+                ys += [piece["first"]]
+            elseif piece["kind"] == "curve" then
+                // Endpoints alone do not bound a nonlinear branch. Always
+                // include an interior observation in its range estimate.
+                range_grid(xs, ys, func, piece["low"], piece["high"], math.max(2, count), logarithmic, false, piece:)
+            else
+                if keep_x then xs += [piece["low"], piece["high"]] end
+                ys += [piece["first"], piece["last"]]
+            end
+        end
+    elseif range_points then
+        range_grid(xs, ys, func, low, high, count, logarithmic, kind == "parametric")
+    end
+    return PreparedCurve(
         f: func,
         low: low,
         high: high,
-        x: xs,
-        y: ys,
-        tolerance: item.tolerance,
+        xs: xs,
+        ys: ys,
+        pieces: pieces,
+        held: held,
+        singular: singular,
+        tolerance: item.tolerance ?? 0.001pt,
         samples: count,
         label: item.label,
         color: item.color,
@@ -65,9 +133,7 @@ export fn sampled(item:any, xscale:string) -> SampledCurve
         width: item.width,
         dash: item.dash,
         clip: item.clip,
-        xaxis: item.xaxis,
-        yaxis: item.yaxis,
         legend_line: item.legend_line,
-        kind: "sampled_"+kind,
+        kind: "prepared_"+kind,
     )
 end

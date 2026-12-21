@@ -4,7 +4,9 @@ import colors.{white, red, blue, alpha}
 
 fn probe(kind:string) -> picture
     fig := Figure(200pt, 200pt, margin: 0pt, background: white)
-    ax := add_axis(fig, Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], ylim: [0, 1]))
+    ax := add_panel(fig, Panel(y: Scale(limits: [0, 1])))
+    insert(ax, Axis("bottom", ax.x, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
+    insert(ax, Axis("left", ax.y, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
     plotting ax do
         if kind == "logarithmic" then
             xscale "log10"
@@ -25,7 +27,7 @@ fn probe(kind:string) -> picture
         elseif kind == "ramp" then
             // A horizontal gradient must not restart after a break.
             xlim [0, 1]
-            breaks "bottom" over [[0.4, 0.6]] gap 16pt
+            ax.x.breaks = [[0.4, 0.6]]; ax.x.break_gap = 16pt
             +Band([0, 1], [0.2, 0.2], [0.8, 0.8], fill: plot.linear((0, 0), (1, 0), [red, blue])) where [0, 1] > [0.1, 0.1]
         else
             // Bounds crossing in the middle: only the two side triangles
@@ -42,3 +44,31 @@ export logarithmic := probe("logarithmic")
 export crossing := probe("crossing")
 export fade := probe("fade")
 export ramp := probe("ramp")
+
+// Translucent, wide butt-capped ticks make gaps and double paint visible.
+export joined := block
+    edges := Scale(limits: [0, 1])
+    ends := Ticks(values: [0, 1])
+    minor := Scale(limits: [0, 1], reverse: true)
+    a := Panel(x: edges, y: Scale(limits: [0, 180]))
+    ink := pen(red.alpha(0.5), 6pt, cap: "butt", join: "miter")
+    plotting a do
+        +Axis("bottom", edges, ticks: ends, at: 140, tick_size: 10pt, labels_visible: false, pen: ink)
+        +Axis("bottom", minor, ticks: Ticks(values: [], minor: [0, 1]), at: 90, tick_direction: "in", tick_size: 20pt, labels_visible: false, pen: ink)
+        +Axis("bottom", edges, ticks: ends, at: 40, tick_direction: "both", tick_size: 20pt, labels_visible: false, pen: ink)
+    end
+    return render(Figure(200pt, 200pt, background: white, panels: [a]))
+end
+
+// One stroke behind the data, spanning both interior margins and the gutter.
+export shared := block
+    time := Scale(limits: [-10, 10])
+    marks := Ticks(values: [0, 1], minor: [-5])
+    a := Panel(x: time, y: Scale(limits: [0, 1]))
+    b := Panel(x: time, cell: (1, 0))
+    insert(a, Lines([-10, 10], [0.5, 0.5], color: blue, width: 4pt))
+    insert(a, Axis("left", a.y, at: 1, labels_visible: false, ticks_visible: false, pen: pen(blue, 2pt, dash: [5pt, 5pt])))
+    return render(Figure(200pt, 200pt, background: white, gap: 20pt, panels: [a, b],
+        grids: [Grid(x: time, ticks: marks, across: [b, a], pen: pen(red, 2pt)),
+            Grid(x: time, ticks: marks, across: [a, b], level: "minor", foreground: true, pen: pen(red, 2pt))]))
+end

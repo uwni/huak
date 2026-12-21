@@ -42,7 +42,7 @@ export fn prepare(item:Heatmap) -> Cells
     assert(len(stops) >= 2, "colormap requires at least two stops")
     // Check even stops outside the sampled part of the data range.
     for stop in stops do ink:color := stop end
-    return Cells(x: x, y: y, x1: x1, y1: y1, z: z, clim: limits, colormap: stops, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip, xaxis: item.xaxis, yaxis: item.yaxis)
+    return Cells(xs: x, ys: y, x1: x1, y1: y1, z: z, clim: limits, colormap: stops, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip)
 end
 
 export fn normalized(item:Cells, value:float) -> float

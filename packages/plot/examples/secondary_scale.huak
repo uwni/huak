@@ -1,0 +1,30 @@
+import "../plot.huak".*
+import color.rgb
+
+// Wavelength in nm and frequency in THz. The two conversions happen
+// to be the same function. The measured signal uses wavelength throughout.
+fn reciprocal(x:float) -> float return 299792.458/x end
+fn dip(x:float, center:float, width:float) -> float
+    return 1/(1+((x-center)/width)^2)
+end
+fn transmission(x:float) -> float
+    return 94-43*dip(x, 1270, 17)-75*dip(x, 1410, 29)-56*dip(x, 1550, 12)
+end
+
+wavelength := Scale(limits: [1200, 1650])
+frequency := derived(wavelength, forward: reciprocal, inverse: reciprocal)
+channels := Ticks(step: 10)
+percent := Ticks(step: 20)
+blue := rgb(0.09, 0.33, 0.62)
+a := Panel(x: wavelength, y: Scale(limits: [0, 100]))
+f := Figure(458pt, 256pt, margin: 11pt, panels: [a])
+f.grids += [Grid(x: frequency, ticks: channels, across: [a], pen: pen(rgb(0.68, 0.79, 0.89), 0.6pt))]
+f.grids += [Grid(y: a.y, ticks: percent, across: [a])]
+
+plotting a do
+    +Axis("bottom", wavelength, ticks: Ticks(step: 50), label: typ[Wavelength (nm)])
+    +Axis("top", frequency, ticks: channels, pen: pen(blue, 0.8pt), label: typ[Frequency (THz)])
+    +Axis("left", a.y, ticks: percent, label: typ[Transmission (%)])
+    +Graph(transmission, [1200, 1650], color: blue, width: 1.8pt)
+end
+default render f

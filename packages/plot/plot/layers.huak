@@ -4,10 +4,10 @@ import assertions.assert
 import palette
 import geometry.{rectangle}
 import object.{append, draw, fill, clip as clip_picture}
-import transform.{mapped, translate}
+import transform.translate
 import "model.huak".BarGrowth
-import "model.huak".{Figure, Marker, Lines, Scatter, Errorbars, Band, Arrow, Annotate, Rectangles, Segments, RawScatter, Cells, SampledCurve, interval_bounds}
-import "rulers.huak" as rulers
+import "model.huak".{Figure, Marker, Lines, Scatter, Errorbars, Band, Arrow, Annotate, Rectangles, Segments, RawScatter, Cells}
+import "axes.huak" as axes
 import "arrows.huak" as arrows
 import "scales.huak" as scales
 import "markers.huak" as markers
@@ -15,8 +15,8 @@ import "fills.huak".relative_fill
 import "labels.huak" as labels
 import "bar_labels.huak" as bar_labels
 import "heatmap.huak" as heat
-import "curves.huak" as curves
-import "panels.huak".{Panel, affine_point, raw_point, errorbar_upper}
+import "curve_paths.huak" as curve_paths
+import "panels.huak".{View, Mapping, affine_point, raw_point, errorbar_upper}
 
 export fn series_color(item:any, series_index:int, colors:list) -> color
     kind:string := item.kind
@@ -50,7 +50,7 @@ end
 
 // A point centered in an omitted interval must not leave the edge of a
 // marker or a text label in a neighboring retained interval.
-fn retained(panel:Panel, p:vec2) -> bool
+fn retained(panel:View, p:vec2) -> bool
     xp := panel.x_piece
     if xp != none then
         if xp.cut_before and p.x < panel.origin.x-1e-8pt then return false end
@@ -64,7 +64,7 @@ fn retained(panel:Panel, p:vec2) -> bool
     return true
 end
 
-fn directed_stroke(dst:picture, panel:Panel, points:list, stroke:pen, ends:string, size:length, head:function?)
+fn directed_stroke(dst:picture, panel:View, points:list, stroke:pen, ends:string, size:length, head:function?)
     effective := ends
     if ends != "none" and len(points) > 1 and (panel.x_piece != none or panel.y_piece != none) then
         first := retained(panel, points[0]); last := retained(panel, points[len(points)-1])
@@ -73,18 +73,18 @@ fn directed_stroke(dst:picture, panel:Panel, points:list, stroke:pen, ends:strin
     arrows.stroke(dst, points, stroke, effective, size, head)
 end
 
-fn lines(dst:picture, panel:Panel, item:Lines, ink:color, width:length)
+fn lines(dst:picture, panel:View, item:Lines, ink:color, width:length)
     symbol := item.marker
     strokes := markers.underlay(dst, symbol)
     stroke := series_pen(item, ink, width)
     points := []
     positions := []
-    for i in 0:len(item.x)-1 do
-        if item.x[i] == none or item.y[i] == none then
+    for i in 0:len(item.xs)-1 do
+        if item.xs[i] == none or item.ys[i] == none then
             directed_stroke(strokes, panel, points, stroke, item.arrow, item.arrow_size, item.arrow_head)
             points = []
         else
-            p := affine_point(panel, item.x[i], item.y[i])
+            p := affine_point(panel, item.xs[i], item.ys[i])
             points += [p]
             if symbol != none and retained(panel, p) then positions += [p] end
         end
@@ -93,17 +93,17 @@ fn lines(dst:picture, panel:Panel, item:Lines, ink:color, width:length)
     markers.finish(dst, strokes, symbol, positions, ink)
 end
 
-fn scatter(dst:picture, panel:Panel, item:Scatter, ink:color)
+fn scatter(dst:picture, panel:View, item:Scatter, ink:color)
     symbol := series_marker(item)
     if symbol == none then return end
     sizes := item.sizes
     colors := item.colors
-    assert(len(sizes) == 0 or len(sizes) == len(item.x), "marker sizes length differs from data")
-    assert(len(colors) == 0 or len(colors) == len(item.x), "marker colors length differs from data")
+    assert(len(sizes) == 0 or len(sizes) == len(item.xs), "marker sizes length differs from data")
+    assert(len(colors) == 0 or len(colors) == len(item.xs), "marker colors length differs from data")
     shape := markers.prepare(symbol)
-    for i in 0:len(item.x)-1 do
-        if item.x[i] == none or item.y[i] == none then continue end
-        p := affine_point(panel, item.x[i], item.y[i])
+    for i in 0:len(item.xs)-1 do
+        if item.xs[i] == none or item.ys[i] == none then continue end
+        p := affine_point(panel, item.xs[i], item.ys[i])
         if not retained(panel, p) then continue end
         color := ink
         if len(colors) > 0 then color = colors[i] end
@@ -113,28 +113,9 @@ fn scatter(dst:picture, panel:Panel, item:Scatter, ink:color)
     end
 end
 
-fn graph_point(p:vec2, context:dict) -> vec2
-    panel:Panel := context["panel"]
-    f:function := context["function"]
-    low:float := context["low"]
-    high:float := context["high"]
-    x := min(max(scales.value_at(panel.x, p.x/1pt), low), high)
-    y:float := f(x)
-    return affine_point(panel, x, y)
-end
-
-fn parametric_point(p:vec2, context:dict) -> vec2
-    panel:Panel := context["panel"]
-    c:function := context["function"]
-    low:float := context["low"]
-    high:float := context["high"]
-    q:vec2 := c(min(max(low+(high-low)*(p.x/1pt), low), high))
-    return affine_point(panel, q.x, q.y)
-end
-
 // Keep the projected baseline fixed. All bars in a layer share one scale
 // track, including stacked segments whose individual bases must also move.
-fn growing_bars(dst:picture, panel:Panel, growth:BarGrowth) -> picture
+fn growing_bars(dst:picture, panel:View, growth:BarGrowth) -> picture
     pivot := block
         if growth.horizontal then return (panel.origin.x+panel.size.x*scales.numeric_coordinate(panel.x, growth.baseline), 0pt) end
         return (0pt, panel.origin.y+panel.size.y*scales.numeric_coordinate(panel.y, growth.baseline))
@@ -150,22 +131,25 @@ fn growing_bars(dst:picture, panel:Panel, growth:BarGrowth) -> picture
     return bodies
 end
 
-export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:length; full_panel:Panel? = none)
+export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length; full_panel:View? = none)
     kind:string := item.kind
     if kind == "lines" then lines(dst, panel, item, ink, width); return end
     if kind == "scatter" then scatter(dst, panel, item, ink); return end
-    if kind == "graph" or kind == "parametric" or kind == "sampled_graph" or kind == "sampled_parametric" then curve_painted(dst, panel, item, ink, width); return end
+    if kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
+        curve_paths.paint(dst, panel, item, series_pen(item, ink, width), item.width ?? width)
+        return
+    end
     if kind == "rectangles" then
         r:Rectangles := item
         captions := r.captions
         growth := r.growth
         bodies := dst
-        if growth != none and len(r.x) > 0 and (r.filled or r.pen != none) then
+        if growth != none and len(r.xs) > 0 and (r.filled or r.pen != none) then
             bodies = growing_bars(dst, panel, growth)
         end
         overlay:picture? := none
-        for i in 0:len(r.x)-1 do
-            a := raw_point(panel, r, r.x[i], r.y[i], i)
+        for i in 0:len(r.xs)-1 do
+            a := raw_point(panel, r, r.xs[i], r.ys[i], i)
             b := raw_point(panel, r, r.x1[i], r.y1[i], i)
             shape := rectangle((min(a.x, b.x), min(a.y, b.y)), math.abs(b.x-a.x), math.abs(b.y-a.y))
             if r.filled then append(bodies, fill(shape, r.fill ?? ink)) end
@@ -196,10 +180,10 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         strokes := dst
         starts := []; finishes := []
         if ends != none then strokes = markers.underlay(dst, ends.start.marker, ends.finish.marker) end
-        for i in 0:len(s.x)-1 do
-            a := raw_point(panel, s, s.x[i], s.y[i], i)
+        for i in 0:len(s.xs)-1 do
+            a := raw_point(panel, s, s.xs[i], s.ys[i], i)
             b := raw_point(panel, s, s.x1[i], s.y1[i], i)
-            if ends == none or a != b then rulers.segment(strokes, a, b, stroke) end
+            if ends == none or a != b then axes.segment(strokes, a, b, stroke) end
             if ends != none then
                 if retained(panel, a) then starts += [a] end
                 if retained(panel, b) then finishes += [b] end
@@ -208,8 +192,8 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         if ends != none then markers.endpoints(dst, strokes, ends, starts, finishes, ink) end
     elseif kind == "cells" then
         c:Cells := item
-        for i in 0:len(c.x)-1 do
-            a := raw_point(panel, c, c.x[i], c.y[i], i)
+        for i in 0:len(c.xs)-1 do
+            a := raw_point(panel, c, c.xs[i], c.ys[i], i)
             b := raw_point(panel, c, c.x1[i], c.y1[i], i)
             shape := rectangle((min(a.x, b.x), min(a.y, b.y)), math.abs(b.x-a.x), math.abs(b.y-a.y))
             append(dst, fill(shape, palette.sample(c.colormap, heat.normalized(c, c.z[i]))))
@@ -221,8 +205,8 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         symbol := series_marker(rs)
         if symbol != none then
             shape := markers.prepare(symbol)
-            for i in 0:len(rs.x)-1 do
-                p := raw_point(panel, rs, rs.x[i], rs.y[i], i)
+            for i in 0:len(rs.xs)-1 do
+                p := raw_point(panel, rs, rs.xs[i], rs.ys[i], i)
                 if retained(panel, p) then markers.paint(dst, symbol, shape, p, ink) end
             end
         end
@@ -254,7 +238,7 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         arrows.stroke(dst, endpoints, stroke, ends, item.arrow_size, item.arrow_head)
     elseif kind == "annotation" then
         note:Annotate := item
-        p := affine_point(panel, note.x, note.y)
+        p := affine_point(panel, note.at_x, note.at_y)
         alignment := note.align
         anchor:vec2 := (0.5, 0.5)
         if alignment == "left" then anchor = (0, 0.5)
@@ -271,18 +255,18 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         assert(orientation == "vertical" or orientation == "horizontal", "unknown errorbar orientation")
         cap := eb.cap_size
         assert(cap >= 0pt, "error cap size must be nonnegative")
-        for i in 0:len(eb.x)-1 do
-            if eb.x[i] == none or eb.y[i] == none then continue end
+        for i in 0:len(eb.xs)-1 do
+            if eb.xs[i] == none or eb.ys[i] == none then continue end
             if eb.marker != none then
-                p := affine_point(panel, eb.x[i], eb.y[i])
+                p := affine_point(panel, eb.xs[i], eb.ys[i])
                 if retained(panel, p) then positions += [p] end
             end
             low:any := eb.errors[i]
             if low != none and upper[i] != none then
                 a := (0pt, 0pt); b := (0pt, 0pt); delta := (cap/2, 0pt)
-                if orientation == "vertical" then a = affine_point(panel, eb.x[i], eb.y[i]-low); b = affine_point(panel, eb.x[i], eb.y[i]+upper[i])
-                else a = affine_point(panel, eb.x[i]-low, eb.y[i]); b = affine_point(panel, eb.x[i]+upper[i], eb.y[i]); delta = (0pt, cap/2) end
-                rulers.segment(strokes, a, b, stroke); rulers.segment(strokes, a-delta, a+delta, stroke); rulers.segment(strokes, b-delta, b+delta, stroke)
+                if orientation == "vertical" then a = affine_point(panel, eb.xs[i], eb.ys[i]-low); b = affine_point(panel, eb.xs[i], eb.ys[i]+upper[i])
+                else a = affine_point(panel, eb.xs[i]-low, eb.ys[i]); b = affine_point(panel, eb.xs[i]+upper[i], eb.ys[i]); delta = (0pt, cap/2) end
+                axes.segment(strokes, a, b, stroke); axes.segment(strokes, a-delta, a+delta, stroke); axes.segment(strokes, b-delta, b+delta, stroke)
             end
         end
         markers.finish(dst, strokes, eb.marker, positions, ink)
@@ -299,24 +283,24 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
         test := band.where
         lower := []; upper := []
         last := -1
-        for i in 0:len(band.x) do
-            missing := i == len(band.x)
-            if not missing then missing = band.x[i] == none or band.lower[i] == none or band.upper[i] == none end
+        for i in 0:len(band.xs) do
+            missing := i == len(band.xs)
+            if not missing then missing = band.xs[i] == none or band.lower[i] == none or band.upper[i] == none end
             if not missing and test != none then missing = test[0][i] == none or test[1][i] == none end
             if missing then
                 shade(dst, lower, upper, interior, frame)
                 lower = []; upper = []; last = -1
             else
-                l := affine_point(panel, band.x[i], band.lower[i])
-                u := affine_point(panel, band.x[i], band.upper[i])
+                l := affine_point(panel, band.xs[i], band.lower[i])
+                u := affine_point(panel, band.xs[i], band.upper[i])
                 kept := true
                 if test != none then
                     kept = test[0][i] > test[1][i]
                     if last >= 0 and kept != (test[0][last] > test[1][last]) then
-                        before := separation(panel, band.x[last], test, last)
-                        t := before/(before-separation(panel, band.x[i], test, i))
-                        l0 := affine_point(panel, band.x[last], band.lower[last])
-                        u0 := affine_point(panel, band.x[last], band.upper[last])
+                        before := separation(panel, band.xs[last], test, last)
+                        t := before/(before-separation(panel, band.xs[i], test, i))
+                        l0 := affine_point(panel, band.xs[last], band.lower[last])
+                        u0 := affine_point(panel, band.xs[last], band.upper[last])
                         lower += [l0+(l-l0)*t]; upper += [u0+(u-u0)*t]
                         if not kept then
                             shade(dst, lower, upper, interior, frame)
@@ -331,53 +315,8 @@ export fn paint_layer(dst:picture, panel:Panel, item:any, ink:color, width:lengt
     else panic("unknown plot layer: "+kind) end
 end
 
-fn curve_painted(dst:picture, panel:Panel, item:any, ink:color, width:length)
-    stroke := series_pen(item, ink, width)
-    kind:string := item.kind
-    func:function := graph_point
-    low := 0.0
-    high := 1.0
-    is_graph := kind == "graph" or kind == "sampled_graph"
-    if kind == "sampled_graph" or kind == "sampled_parametric" then
-        sc:SampledCurve := item
-        func = sc.f
-        low = sc.low
-        high = sc.high
-    else
-        bounds := interval_bounds(kind, item.interval)
-        low = bounds[0]
-        high = bounds[1]
-        if kind == "graph" then func = item.f else func = item.c end
-    end
-    context := {"panel": panel, "function": func, "low": low, "high": high}
-    count := curves.samples(item)
-    a := 0.0
-    b := 1.0
-    point := parametric_point
-    if is_graph then
-        a = scales.coordinate(panel.x, low)
-        b = scales.coordinate(panel.x, high)
-        point = graph_point
-    end
-    start := max(min(a, b), 0.0)
-    stop := min(max(a, b), 1.0)
-    if start >= stop then return end
-    grid := [(start*1pt, 0pt)]
-    for i in 1:count-1 do
-        j := i
-        if a > b then j = count-i end
-        s := a+(b-a)*j/count
-        if s > start and s < stop then grid += [(s*1pt, 0pt)] end
-    end
-    grid += [(stop*1pt, 0pt)]
-    source := path(grid)
-    tolerance:length? := item.tolerance
-    if tolerance == none then append(dst, draw(mapped(source, point, context, max_step: 1pt), stroke))
-    else append(dst, draw(mapped(source, point, context, tolerance: tolerance, max_step: 1pt), stroke)) end
-end
-
 // One stretch of a band: the lower line forward, then the upper line back.
-fn shade(dst:picture, lower:list, upper:list, interior:any, frame:Panel)
+fn shade(dst:picture, lower:list, upper:list, interior:any, frame:View)
     if len(lower) > 1 then
         outline := []
         outline += lower
@@ -387,11 +326,11 @@ fn shade(dst:picture, lower:list, upper:list, interior:any, frame:Panel)
 end
 
 // How far apart the two sides of a band's where test are drawn at sample i.
-fn separation(panel:Panel, x:any, test:list, i:int) -> length
+fn separation(panel:View, x:any, test:list, i:int) -> length
     return affine_point(panel, x, test[0][i]).y-affine_point(panel, x, test[1][i]).y
 end
 
-export fn paint_intervals(dst:picture, fig:Figure, panel:Panel, item:any, xr:rulers.Ruler, yr:rulers.Ruler, ink:color, width:length, clip:bool)
+export fn paint_intervals(dst:picture, fig:Figure, panel:View, item:any, xr:Mapping, yr:Mapping, ink:color, width:length, clip:bool)
     for xp in xr.partition.pieces do
         for yp in yr.partition.pieces do
             view := copy(panel)

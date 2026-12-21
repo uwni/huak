@@ -1,12 +1,19 @@
 import math.{min, max, abs, ceil, floor, log10, pow}
 import assertions.assert
+import "model.huak".{Scale, Conversion}
 
-export struct Scale
+struct Converted(base:Domain, units:Conversion)
+end
+
+// Resolved numeric interval or category table, local to this render.
+export struct Domain
     kind:string
     low:float
     high:float
     categories:list = []
     reversed:bool = false
+    spec:Scale = Scale()
+    converted:Converted? = none
 end
 
 export fn index(values:list, value:any) -> int
@@ -14,11 +21,23 @@ export fn index(values:list, value:any) -> int
     return -1
 end
 
+// The first index >= value, or > value with right. Equal coordinates
+// stay together even when an interval ends exactly at a jump.
+export fn searchsorted(values:list, value:any; right:bool = false) -> int
+    lo := 0; hi := len(values)
+    while lo < hi do
+        mid := int((lo+hi)/2)
+        if values[mid] < value or (right and values[mid] == value) then lo = mid+1
+        else hi = mid end
+    end
+    return lo
+end
+
 export fn degenerate_pad(value:float) -> float
     return max(abs(value)*0.05, 0.5)
 end
 
-export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool = false) -> Scale
+export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool = false; spec:Scale = Scale()) -> Domain
     assert(kind == "linear" or kind == "log10" or kind == "category", "unknown axis scale: "+kind)
     cats := []
     low := 0.0
@@ -56,25 +75,36 @@ export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool =
         end
     end
     assert(low < high, "axis range is not representable")
-    return Scale(kind: kind, low: low, high: high, categories: cats, reversed: reversed)
+    return Domain(kind: kind, low: low, high: high, categories: cats, reversed: reversed, spec:)
 end
 
-export fn coordinate(s:Scale, value:any) -> float
+export fn coordinate(s:Domain, value:any) -> float
+    kind := s.kind
     n := 0.0
-    if s.kind == "category" then
+    if kind == "linear" then
+        n = float(value)
+    elseif kind == "log10" then
+        n = float(value)
+        assert(n > 0, "logarithmic axis requires positive data")
+        n = log10(n)
+    elseif kind == "category" then
         i := index(s.categories, value)
         assert(i >= 0, "unknown category")
         n = float(i)
     else
-        n = float(value)
-        if s.kind == "log10" then assert(n > 0, "logarithmic axis requires positive data"); n = log10(n) end
+        converted := s.converted
+        if converted != none then
+            inverse := converted.units.inverse
+            return coordinate(converted.base, inverse(value))
+        end
+        panic("unknown scale kind: "+kind)
     end
     t := (n/2-s.low/2)/(s.high/2-s.low/2)
     if s.reversed then t = 1-t end
     return t
 end
 
-export fn numeric_coordinate(s:Scale, value:float) -> float
+export fn numeric_coordinate(s:Domain, value:float) -> float
     if s.kind != "category" then return coordinate(s, value) end
     t := (value-s.low)/(s.high-s.low)
     if s.reversed then t = 1-t end
@@ -82,23 +112,45 @@ export fn numeric_coordinate(s:Scale, value:float) -> float
 end
 
 // The data value at a coordinate: the inverse of coordinate on numeric scales.
-export fn value_at(s:Scale, t:float) -> float
+export fn value_at(s:Domain, t:float) -> float
+    converted := s.converted
+    if converted != none then
+        forward := converted.units.forward
+        return forward(value_at(converted.base, t))
+    end
     assert(s.kind != "category", "a category axis has no values between categories")
     u := t
     if s.reversed then u = 1-t end
-    n := 2*(s.low/2+u*(s.high/2-s.low/2))
+    n := s.low
+    if u == 1 then n = s.high
+    elseif u != 0 then n = 2*(s.low/2+u*(s.high/2-s.low/2)) end
     if s.kind == "log10" then return pow(10, n) end
     return n
 end
 
-export fn ticks(s:Scale, count:int = 6, step:float? = none) -> list
+// Only tick selection uses the new numeric interval. Coordinate transforms
+// always go through the base, even for a decreasing or nonlinear conversion.
+export fn derive(spec:Scale, units:Conversion, base:Domain) -> Domain
+    assert(base.kind != "category", "derived scale requires a numeric base")
+    forward := units.forward
+    first:float := forward(value_at(base, 0))
+    last:float := forward(value_at(base, 1))
+    result := Domain(kind: "derived", spec:, converted: Converted(base, units), low: min(first, last), high: max(first, last), reversed: first > last)
+    middle:float := forward(value_at(base, 0.5))
+    assert(result.low < middle and middle < result.high, "scale conversion must be strictly monotone")
+    // Validate in normalized coordinates so the tolerance is unit independent.
+    assert(abs(coordinate(result, first)) < 1e-10 and abs(coordinate(result, middle)-0.5) < 1e-10 and abs(coordinate(result, last)-1) < 1e-10, "scale forward and inverse must agree")
+    return result
+end
+
+export fn ticks(s:Domain, count:int = 6, step:float? = none) -> list
     result := []
     if s.kind == "category" then return copy(s.categories) end
     spacing := 1.0
     if step != none then
         spacing = step
         assert(spacing > 0, "tick step must be positive")
-    elseif s.kind == "linear" then
+    elseif s.kind != "log10" then
         raw := (s.high-s.low)/max(1, count-1)
         magnitude := pow(10, floor(log10(raw)))
         fraction := raw/magnitude
@@ -119,7 +171,7 @@ export fn ticks(s:Scale, count:int = 6, step:float? = none) -> list
 end
 
 // Multipliers in [1,10) repeat at their actual data positions in each decade.
-export fn decade_ticks(s:Scale, multipliers:list, budget:int = 2048) -> list
+export fn decade_ticks(s:Domain, multipliers:list, budget:int = 2048) -> list
     assert(s.kind == "log10", "decade ticks require a log10 scale")
     assert(len(multipliers) > 0, "decade ticks require at least one multiplier")
     previous := 0.0
@@ -141,7 +193,7 @@ export fn decade_ticks(s:Scale, multipliers:list, budget:int = 2048) -> list
     return result
 end
 
-export fn minor_ticks(s:Scale, major:list) -> list
+export fn minor_ticks(s:Domain, major:list) -> list
     result := []
     if s.kind == "category" then return result end
     if s.kind == "log10" then

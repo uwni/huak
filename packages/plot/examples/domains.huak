@@ -1,0 +1,38 @@
+import "../plot.huak".*
+import color.rgb
+import math.{abs, max, sqrt}
+
+// The same horizontal scale for three different types of boundary.
+// Even a single initial segment must preserve the exact linear corners.
+fn tent(x:float) -> float return max(0, 1-abs(2*x-0.6)) end
+fn cap(x:float) -> float return sqrt(1-x*x) end
+fn reciprocal(x:float) -> float return 1/(2*x*x-1) end
+
+x := Scale(limits: [-2, 2])
+positive := Scale(limits: [-0.12, 1.16])
+top := Panel(x: x, y: positive)
+middle := Panel(cell: (1, 0), x: x, y: positive)
+bottom := Panel(cell: (2, 0), x: x, y: Scale(limits: [-4, 4]))
+columns := [top, middle, bottom]
+xt := Ticks(step: 0.5)
+yt := Ticks(values: [0, 1])
+light := pen(rgb(0.79, 0.8, 0.81), 0.45pt)
+fig := Figure(408pt, 348pt, panels: columns, gap: 12pt, margin: 9pt, line_width: 1.8pt, grids: [Grid(x: x, ticks: xt, across: columns, pen: light), Grid(y: bottom.y, ticks: Ticks(values: [0]), across: [bottom])])
+
+plotting top do
+    title typ[$max(0, 1 - abs(2x - 0.6))$]
+    +Axis("left", positive, ticks: yt)
+    +Graph(tent, [-2, 2], samples: 1, color: rgb(0.16, 0.34, 0.7))
+end
+plotting middle do
+    title typ[$sqrt(1 - x^2)$]
+    +Axis("left", positive, ticks: yt)
+    +Graph(cap, [-2, 2], color: rgb(0.01, 0.46, 0.42))
+end
+plotting bottom do
+    title typ[$1 slash (2x^2 - 1)$]
+    +Axis("left", bottom.y, ticks: Ticks(step: 2))
+    +Axis("bottom", x, ticks: xt, label: typ[$x$])
+    +Graph(reciprocal, [-2, 2], color: rgb(0.78, 0.27, 0.08))
+end
+default render fig

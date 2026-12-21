@@ -10,11 +10,19 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 3) return error.ExpectedHuakAndLibrary;
     const check: Check = .{ .a = a, .io = init.io, .binary = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[1], a), .library = try std.Io.Dir.cwd().realPathFileAlloc(init.io, args[2], a) };
     try std.Io.Dir.cwd().createDirPath(init.io, "target/acceptance");
-    for ([_][]const u8{ "core", "statistics", "layout", "curves", "sankey", "legend", "bar_entrance" }) |name| {
+    try contains(try check.huak(&.{
+        "run",                                            "tests/limits.huak",
+        "--output=product=target/acceptance/product.svg", "--output=maximum_plot=target/acceptance/maximum.pdf",
+        "--output=two_arcs=target/acceptance/arcs.svg",   "--output=tangent=target/acceptance/tangent.pdf",
+        "--output=corners=target/acceptance/corners.svg", "--output=duplicate=target/acceptance/duplicate.pdf",
+        "--output=bound=target/acceptance/bound.svg",
+    }, true), "plot endpoint checks passed");
+    const suites = [_][]const u8{ "core", "statistics", "layout", "shared_grid", "ticks", "curves", "piecewise", "domains", "sankey", "legend", "bar_entrance" };
+    for (suites) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions", "stock", "sankey" };
+    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions", "waveforms", "domains", "stock", "sankey" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);
@@ -59,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
     try raster.verifyMarkerGap(try check.read("target/acceptance/marker-gap.ppm"));
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
-    const Probe = enum { linear, logarithmic, crossing, fade, ramp };
+    const Probe = enum { linear, logarithmic, crossing, fade, ramp, shared, joined };
     const probes = std.enums.values(Probe);
     var cmd: [2 + probes.len][]const u8 = undefined;
     cmd[0] = "run";
@@ -75,13 +83,15 @@ pub fn main(init: std.process.Init) !void {
         switch (probe) {
             .linear, .logarithmic => try raster.verifyPixels(ppm),
             .crossing => try raster.verifyCrossingBand(ppm),
+            .shared => try raster.verifySharedGrid(ppm),
+            .joined => try raster.verifyTerminalTicks(ppm),
             .fade => try gradients.fade(try raster.probePixels(ppm)),
             .ramp => try gradients.ramp(try raster.probePixels(ppm)),
         }
     }
-    try contains(try check.huak(&.{ "run", "tests/rulers.huak", "--output=target/acceptance/rulers.pdf" }, true), "ruler checks passed");
-    _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/rulers.pdf", "target/acceptance/rulers" }, true);
-    try raster.verifyRulers(try check.read("target/acceptance/rulers.ppm"));
+    try contains(try check.huak(&.{ "run", "tests/axes.huak", "--output=target/acceptance/axes.pdf" }, true), "axis checks passed");
+    _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/axes.pdf", "target/acceptance/axes" }, true);
+    try raster.verifyAxes(try check.read("target/acceptance/axes.ppm"));
     try contains(try check.huak(&.{ "run", "tests/breaks.huak", "--output=target/acceptance/breaks.pdf", "--output=segmented=target/acceptance/segmented.svg" }, true), "break checks passed");
     const segmented = try check.read("target/acceptance/segmented.svg");
     if (std.mem.find(u8, segmented, "<clipPath") != null) return error.DecorationsUseClip;
@@ -106,7 +116,7 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: 13 numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, bar entrance animation, clipping/marker/marker-gap/dumbbell/axis/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: {d} numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, bar entrance animation, clipping/marker/marker-gap/dumbbell/axis/shared-grid/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ suites.len + 7, examples.len, examples.len * 4, invalid.cases.len });
 }
 
 fn verifyBarEntrance(check: Check) !void {

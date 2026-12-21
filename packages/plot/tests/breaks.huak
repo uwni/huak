@@ -38,29 +38,32 @@ for reverse in [false, true] do
 end
 
 linked := Figure(450pt, 360pt)
-a := axis(linked, (0, 0)); b := axis(linked, (1, 0))
+a := add_panel(linked); b := add_panel(linked, Panel(cell: (1, 0)))
 plotting a do
     xlim [0, 100]
-    breaks "bottom" over [[20, 80]] gap 12pt
-    +side "top" named typ[Mirror]
+    a.x.breaks = [[20, 80]]; a.x.break_gap = 12pt
+    +Axis("bottom", a.x, ticks: Ticks())
+    +axis "top" on a.x named typ[Mirror]
     +lines x [0, 100] y [1, 2]
 end
-link_x of linked axes [a, b]
+b.x = a.x
 panels := stage.prepare(linked)
 placement.layout(linked, panels)
-for side in ["top", "bottom"] do assert(len(panels[0].rulers_by_side[side].partition.pieces) == 2) end
-assert(len(panels[1].rulers_by_side["bottom"].partition.pieces) == 2)
-for value in panels[0].xt do assert(value <= 20 or value >= 80) end
+for r in panels[0].axes do assert(len(r.mapping.partition.pieces) == 2) end
+assert(len(panels[1].maps[0].partition.pieces) == 2)
+for value in panels[0].axes[0].ticks.major do assert(value <= 20 or value >= 80) end
 assert(math.abs(stage.point(panels[0], 80, 1).x-stage.point(panels[0], 20, 1).x-12pt) < 0.00001pt)
 
 // Check the exported scene's diagonal strokes against the data coordinates
 // of the four cut endpoints, including an asymmetric break on a reversed x.
 for spacing in [3pt, 13pt, 27pt] do
     marks := Figure(240pt, 200pt)
-    edge := add_axis(marks, Axis(xlim: [0, 100], ylim: [0, 100], xreverse: true, xticks: [10, 70], yticks: [8, 88], grid: false, labels_visible: false))
+    edge := add_panel(marks, Panel(
+        x: Scale(limits: [0, 100], reverse: true, breaks: [[10, 70]], break_gap: spacing),
+        y: Scale(limits: [0, 100], breaks: [[8, 88]], break_gap: spacing)))
     plotting edge do
-        breaks "bottom" over [[10, 70]] gap spacing
-        breaks "left" over [[8, 88]] gap spacing
+        +Axis("bottom", edge.x, ticks: Ticks(values: [10, 70]), labels_visible: false)
+        +Axis("left", edge.y, ticks: Ticks(values: [8, 88]), labels_visible: false)
     end
     edges := stage.prepare(marks)
     placement.layout(marks, edges)
@@ -100,12 +103,18 @@ fn has_segment(paths:list, a:vec2, b:vec2) -> bool
 end
 
 direct := Figure(200pt, 200pt, margin: 0pt, background: none)
-direct_axis := add_axis(direct, Axis(xside: "top", yside: "right", xlim: [0, 100], ylim: [0, 100], xreverse: true, spines: ["top", "right", "bottom", "left"], ticks_visible: false, labels_visible: false))
+direct_axis := add_panel(direct, Panel(frame: ["top", "right", "bottom", "left"],
+    x: Scale(limits: [0, 100], reverse: true, breaks: [[10, 70]], break_gap: 13pt),
+    y: Scale(limits: [0, 100], breaks: [[8, 88]], break_gap: 17pt)))
 plotting direct_axis do
-    +Side("top", ticks: [5], minorticks: [4], minorgrid: true, arrow: "end", pen: pen(rgb(0, 0, 0), 2pt, dash: [6pt, 3pt], dash_phase: 1pt))
-    +Side("right", ticks: [94], minorticks: [93], minorgrid: true)
-    breaks "top" over [[10, 70]] gap 13pt
-    breaks "right" over [[8, 88]] gap 17pt
+    +Axis("top", direct_axis.x, ticks_visible: false, labels_visible: false, arrow: "end", pen: pen(rgb(0, 0, 0), 2pt, dash: [6pt, 3pt], dash_phase: 1pt))
+    +Axis("right", direct_axis.y, ticks_visible: false, labels_visible: false)
+end
+tx := Ticks(values: [5], minor: [4])
+ty := Ticks(values: [94], minor: [93])
+for level in ["major", "minor"] do
+    direct.grids += [Grid(x: direct_axis.x, ticks: tx, across: [direct_axis], level:),
+        Grid(y: direct_axis.y, ticks: ty, across: [direct_axis], level:)]
 end
 direct_panels := stage.prepare(direct)
 placement.layout(direct, direct_panels)
@@ -160,7 +169,7 @@ assert(math.abs(height_at(ink, back-inward*2pt)-2pt) < 0.01pt, "the shaft keeps 
 // that the arrows package draws with that head, `arrow_size` long, between
 // the same page points.
 headed := Figure(200pt, 200pt, margin: 0pt, background: none)
-headed_axis := add_axis(headed, Axis(xlim: [0, 10], ylim: [0, 10], spines: [], ticks_visible: false, labels_visible: false))
+headed_axis := add_panel(headed, Panel(x: Scale(limits: [0, 10]), y: Scale(limits: [0, 10])))
 plotting headed_axis do
     +Arrow((1, 2), (8, 7), arrow_head: tips.asymptote, arrow_size: 9pt, color: rgb(0, 0, 0), width: 0.6pt)
 end
@@ -177,10 +186,7 @@ assert(len(geometry.region_difference(expected, geometry.offset(drawn, 0.01pt)))
 
 // Equal data units on both axes, with a single physical gap reserved on x.
 square_units := Figure(300pt, 180pt)
-square_axis := add_axis(square_units, Axis(equal: true, xlim: [0, 100], ylim: [0, 20]))
-plotting square_axis do
-    breaks "bottom" over [[10, 90]] gap 13pt
-end
+square_axis := add_panel(square_units, Panel(equal: true, x: Scale(limits: [0, 100], breaks: [[10, 90]], break_gap: 13pt), y: Scale(limits: [0, 20])))
 square_panels := stage.prepare(square_units)
 placement.layout(square_units, square_panels)
 square := square_panels[0]
@@ -191,12 +197,13 @@ assert(math.abs(stage.point(square, 90, 0).x-stage.point(square, 10, 0).x-13pt) 
 // Show the transparent chart on an orange page. A white cover would fail
 // the pixel check. Both breaks span pixels 93..110 before the PDF y flip.
 fig := Figure(200pt, 200pt, margin: 0pt, background: none)
-ax := add_axis(fig, Axis(xlim: [0, 100], ylim: [0, 100], xticks: [10, 90], yticks: [10, 90], labels_visible: false, ticks_visible: false))
+ax := add_panel(fig, Panel(x: Scale(limits: [0, 100], breaks: [[20, 80]], break_gap: 17pt)))
+ax.y = copy(ax.x)
+marks := Ticks(values: [10, 90])
+fig.grids += [Grid(x: ax.x, y: ax.y, ticks: marks, across: [ax])]
 plotting ax do
-    +side "left" stroked pen(rgb(0, 0, 0), 2pt)
-    +side "bottom" stroked pen(rgb(0, 0, 0), 2pt)
-    breaks "bottom" over [[20, 80]] gap 17pt
-    breaks "left" over [[20, 80]] gap 17pt
+    +Axis("left", ax.y, ticks: marks, ticks_visible: false, labels_visible: false, pen: pen(rgb(0, 0, 0), 2pt))
+    +Axis("bottom", ax.x, ticks: marks, ticks_visible: false, labels_visible: false, pen: pen(rgb(0, 0, 0), 2pt))
     +band x [0, 100] lower [0, 0] upper [100, 100] filled rgb(0, 0, 1)
     +lines x [0, 100] y [10, 90] stroked pen(rgb(1, 1, 1), 2pt)
     +errorbars x [10] y [50] errors [40] stroked pen(rgb(0, 0.7, 0), 2pt)

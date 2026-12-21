@@ -1,8 +1,9 @@
-// A figure's panels: their layers, resolved and shared scales, and the mapping
-// from data to page coordinates that every later phase uses.
+// A render owns one domain per Scale, projected per panel and direction.
 import assertions.assert
-import "model.huak".{Figure, Axis, Side, Endpoint, Errorbars, Band, Cells, horizontal, primary, validate_cell}
-import "rulers.huak" as rulers
+import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, Cells, horizontal, validate_cell, default_break_gap}
+import "axes.huak".AxisLayout
+import "breaks.huak".Mapping
+export Mapping
 import "breaks.huak" as cuts
 import "scales.huak" as scales
 import "statistics.huak" as statistics
@@ -11,15 +12,19 @@ export struct LegendEntry(index:int, label:text)
     endpoint:Endpoint? = none
 end
 
-export struct Panel
-    source:Axis
+export struct View
+    source:Panel
     layers:list
     series_indices:list = []
-    x:scales.Scale
-    y:scales.Scale
-    xt:list = []
-    yt:list = []
-    rulers_by_side:dict = {}
+    x:scales.Domain
+    y:scales.Domain
+    axes:list = []
+    // Shared figure domains include conversions used only by a grid.
+    domains:list = []
+    // First the default x and y mappings, then any extra projections used
+    // by layers and axes. Each scale/direction pair appears exactly once.
+    maps:list = []
+    bindings:list = []
     x_piece:cuts.Piece? = none
     y_piece:cuts.Piece? = none
     origin:vec2 = (0pt, 0pt)
@@ -39,247 +44,266 @@ export struct Panel
     color_layer:Cells? = none
     color_ticks:list = []
     color_labels:list = []
-    shared_x:list? = none
-    shared_y:list? = none
 end
 
 export fn errorbar_upper(item:Errorbars) -> list
     lower := item.errors
     upper := item.upper ?? lower
-    assert(len(upper) == len(item.x), "upper errors length differs from data")
-    for i in 0:len(item.x)-1 do
-        if item.x[i] != none and item.y[i] != none and lower[i] != none and upper[i] != none then
+    assert(len(upper) == len(item.xs), "upper errors length differs from data")
+    for i in 0:len(item.xs)-1 do
+        if item.xs[i] != none and item.ys[i] != none and lower[i] != none and upper[i] != none then
             assert(lower[i] >= 0 and upper[i] >= 0, "error magnitudes must be nonnegative")
         end
     end
     return upper
 end
 
-fn collect(layers:list, axis:string) -> list
+// Accumulate observations in figure order, including both dimensions if
+// the same object is used twice. Decorative references add no observations.
+struct Input(source:Scale)
+    values:list = []
+    categorical:bool = false
+    parent:int = -1
+    kind:string? = none
+end
+
+// Register bases first, even if the only reference is via a secondary axis.
+fn slot(inputs:list, spec:Scale, trail:list? = none) -> int
+    for i in 0:len(inputs)-1 do
+        if same_ref(inputs[i].source, spec) then return i end
+    end
+    input := Input(spec, kind: spec.kind)
+    units := spec.conversion
+    if units != none then
+        assert(spec.kind == none and spec.limits == none and not spec.reverse and len(spec.breaks) == 0 and spec.break_gap == default_break_gap, "derived scale inherits its base mapping")
+        seen := trail ?? []
+        for parent in seen do assert(not same_ref(spec, parent), "cyclic scale conversion") end
+        seen += [spec]
+        input.parent = slot(inputs, units.base, seen)
+        input.kind = "derived"
+    end
+    inputs += [input]
+    return len(inputs)-1
+end
+
+fn domains(inputs:list) -> list
+    // Pool observations in base units before applying automatic padding once.
+    for i in len(inputs)-1:-1:0 do
+        input:Input := inputs[i]
+        units := input.source.conversion
+        if units != none then
+            inverse := units.inverse
+            target := inputs[input.parent].values
+            for value in input.values do target += [inverse(value)] end
+        end
+    end
     result := []
-    for item in layers do
-        kind:string := item.kind
-        if kind == "cells" then
-            if axis == "x" then result += item.xextent else result += item.yextent end
-        elseif (kind == "rectangles" or kind == "segments" or kind == "raw_scatter") and len(item.categories) > 0 and item.category_dimension == axis then
-            result += item.categories
-        elseif kind == "hline" then
-            if axis == "y" then result += [item.value] end
-        elseif kind == "vline" then
-            if axis == "x" then result += [item.value] end
-        elseif kind == "arrow" then
-            if axis == "x" then result += [item.start.x, item.finish.x]
-            else result += [item.start.y, item.finish.y] end
-        elseif kind == "annotation" then
-            if item.x != none and item.y != none then
-                if axis == "x" then result += [item.x] else result += [item.y] end
-            end
-        elseif kind == "errorbars" then
-            upper := errorbar_upper(item)
-            is_horiz := item.orientation == "horizontal"
-            for i in 0:len(item.x)-1 do
-                if item.x[i] != none and item.y[i] != none then
-                    if axis == "x" then result += [item.x[i]] else result += [item.y[i]] end
-                    lower:any := item.errors[i]
-                    if lower != none and upper[i] != none then
-                        if axis == "x" and is_horiz then result += [item.x[i]-lower, item.x[i]+upper[i]] end
-                        if axis == "y" and not is_horiz then result += [item.y[i]-lower, item.y[i]+upper[i]] end
-                    end
-                end
-            end
-        elseif kind == "band" then
-            b:Band := item
-            for i in 0:len(b.x)-1 do
-                if b.x[i] != none and b.lower[i] != none and b.upper[i] != none then
-                    if axis == "x" then result += [b.x[i]]
-                    else result += [b.lower[i], b.upper[i]] end
-                end
-            end
+    for item in inputs do
+        input:Input := item
+        spec := input.source
+        units := spec.conversion
+        if units != none then
+            result += [scales.derive(spec, units, result[input.parent])]
         else
-            for i in 0:len(item.x)-1 do
-                if item.x[i] != none and item.y[i] != none then
-                    if axis == "x" then result += [item.x[i]] else result += [item.y[i]] end
-                    if kind == "rectangles" or kind == "segments" then
-                        if axis == "x" then result += [item.x1[i]] else result += [item.y1[i]] end
-                    end
-                end
-            end
+            kind := "linear"
+            if input.categorical then kind = "category" end
+            result += [scales.resolve(input.values, spec.kind ?? kind, spec.limits, spec.reverse, spec:)]
         end
     end
     return result
 end
 
-fn layer_side(layer:any, ax:Axis, dimension:string) -> string
-    if dimension == "x" then return layer.xaxis ?? primary(ax, "x") end
-    return layer.yaxis ?? primary(ax, "y")
-end
-
-fn layers_for(layers:list, ax:Axis, dimension:string, side:string) -> list
-    selected := []
-    for layer in layers do
-        if layer_side(layer, ax, dimension) == side then selected += [layer] end
+fn collect(input:Input, item:any, axis:string)
+    result := input.values
+    kind:string := item.kind
+    if kind == "cells" then
+        if axis == "x" then result += item.xextent else result += item.yextent end
+    elseif kind == "prepared_graph" and axis == "x" and input.kind != "category" then
+        // A graph covers its whole numeric interval. The x extrema are
+        // known even when a discontinuity contributes two ordinates.
+        result += [item.low, item.high]
+    elseif kind == "prepared_graph" or kind == "prepared_parametric" then
+        // A numeric graph only needs its ordinates here. Parametric
+        // curves and categorical axes retain both coordinate columns.
+        if axis == "x" then result += item.xs else result += item.ys end
+    elseif (kind == "rectangles" or kind == "segments" or kind == "raw_scatter") and len(item.categories) > 0 and item.category_dimension == axis then
+        input.categorical = true
+        result += item.categories
+    elseif kind == "hline" then
+        if axis == "y" then result += [item.value] end
+    elseif kind == "vline" then
+        if axis == "x" then result += [item.value] end
+    elseif kind == "arrow" then
+        if axis == "x" then result += [item.start.x, item.finish.x]
+        else result += [item.start.y, item.finish.y] end
+    elseif kind == "annotation" then
+        if item.at_x != none and item.at_y != none then
+            if axis == "x" then result += [item.at_x] else result += [item.at_y] end
+        end
+    elseif kind == "errorbars" then
+        upper := errorbar_upper(item)
+        is_horiz := item.orientation == "horizontal"
+        for i in 0:len(item.xs)-1 do
+            if item.xs[i] != none and item.ys[i] != none then
+                if axis == "x" then result += [item.xs[i]] else result += [item.ys[i]] end
+                lower:any := item.errors[i]
+                if lower != none and upper[i] != none then
+                    if axis == "x" and is_horiz then result += [item.xs[i]-lower, item.xs[i]+upper[i]] end
+                    if axis == "y" and not is_horiz then result += [item.ys[i]-lower, item.ys[i]+upper[i]] end
+                end
+            end
+        end
+    elseif kind == "band" then
+        b:Band := item
+        for i in 0:len(b.xs)-1 do
+            if b.xs[i] != none and b.lower[i] != none and b.upper[i] != none then
+                if axis == "x" then result += [b.xs[i]]
+                else result += [b.lower[i], b.upper[i]] end
+            end
+        end
+    else
+        for i in 0:len(item.xs)-1 do
+            if item.xs[i] != none and item.ys[i] != none then
+                if axis == "x" then result += [item.xs[i]] else result += [item.ys[i]] end
+                if kind == "rectangles" or kind == "segments" then
+                    if axis == "x" then result += [item.x1[i]] else result += [item.y1[i]] end
+                end
+            end
+        end
     end
-    return selected
 end
 
-// Statistics that combine layers (grouping and stacking) are local to a pair
-// of axes. Put their primitives back in insertion order before painting.
-fn prepare_layers(ax:Axis, sides:dict) -> statistics.PreparedGroup
+// A stack or group belongs to one pair of coordinate systems in one panel.
+// Expansion can produce several primitives per input. Use the original index
+// to recover both the insertion order and the coordinate binding.
+struct Group(x:int, y:int)
+    layers:list = []
+    indices:list = []
+end
+
+// Resolve object identities to dense indices while collecting observations.
+// The second pass only reads these indices and cannot register a new scale.
+struct Prepared(x:int, y:int)
+    axis_scales:list = []
+    layers:list = []
+    indices:list = []
+    groups:list = []
+end
+
+fn prepare_layers(panel:Panel, inputs:list) -> Prepared
     groups := {}
-    ordered_layers := []
-    ordered_indices := []
-    primary_x := primary(ax, "x"); primary_y := primary(ax, "y")
-    for i in 0:len(ax.layers)-1 do
-        layer:any := ax.layers[i]
-        x := layer.xaxis ?? primary_x
-        y := layer.yaxis ?? primary_y
-        assert(horizontal(x) and not horizontal(y), "invalid layer axis orientation")
-        assert(dict_contains(sides, x) and dict_contains(sides, y), "layer uses an undeclared axis side")
-        key := x+"/"+y
-        if not dict_contains(groups, key) then
-            xs:Side := sides[x]
-            ys:Side := sides[y]
-            groups[key] = {"layers": [], "indices": [], "xscale": xs.scale, "yscale": ys.scale}
-        end
-        group := groups[key]
-        group["layers"] += [layer]
-        group["indices"] += [i]
-        ordered_layers += [[]]
-        ordered_indices += [[]]
+    ordered := []
+    result := Prepared(slot(inputs, panel.x), slot(inputs, panel.y))
+    for i in 0:len(panel.layers)-1 do
+        layer:any := panel.layers[i]
+        x := result.x; y := result.y
+        if layer.x != none then x = slot(inputs, layer.x) end
+        if layer.y != none then y = slot(inputs, layer.y) end
+        key := str(x)+"/"+str(y)
+        if not dict_contains(groups, key) then groups[key] = Group(x, y) end
+        group:Group := groups[key]
+        group.layers += [layer]
+        group.indices += [i]
+        result.groups += [group]
+        ordered += [[]]
     end
+    for axis in panel.axes do result.axis_scales += [slot(inputs, axis.scale)] end
     for key in keys(groups) do
-        group := groups[key]
-        expanded := statistics.expand(group["layers"], group["xscale"], group["yscale"], group["indices"])
+        group:Group := groups[key]
+        expanded := statistics.expand(group.layers, inputs[group.x].kind, inputs[group.y].kind, group.indices)
         for j in 0:len(expanded.layers)-1 do
-            slot:int := expanded.indices[j]
-            ordered_layers[slot] += [expanded.layers[j]]
-            ordered_indices[slot] += [slot]
+            ordered[expanded.indices[j]] += [expanded.layers[j]]
         end
     end
-    result_layers := []
-    result_indices := []
-    for i in 0:len(ordered_layers)-1 do
-        result_layers += ordered_layers[i]
-        result_indices += ordered_indices[i]
+    for i in 0:len(ordered)-1 do
+        group:Group := result.groups[i]
+        for item in ordered[i] do
+            collect(inputs[group.x], item, "x")
+            collect(inputs[group.y], item, "y")
+            result.layers += [item]
+            result.indices += [i]
+        end
     end
-    return statistics.PreparedGroup(layers: result_layers, indices: result_indices)
+    return result
+end
+
+export struct Binding(x:Mapping, y:Mapping)
+end
+
+fn bind(view:View, domain:scales.Domain, along_x:bool) -> Mapping
+    for m in view.maps do
+        if m.along_x == along_x and same_ref(m.domain, domain) then return m end
+    end
+    m := Mapping(domain, along_x)
+    view.maps += [m]
+    return m
+end
+
+fn root(domain:scales.Domain) -> scales.Domain
+    converted := domain.converted
+    if converted == none then return domain end
+    return root(converted.base)
+end
+
+// A change of units can be projected without drawing a matching axis.
+// Unrelated scales, even those with identical numeric limits, cannot.
+export fn projection(view:View, scale:Scale, along_x:bool) -> Mapping?
+    for m in view.maps do
+        if m.along_x == along_x and same_ref(m.domain.spec, scale) then return m end
+    end
+    for domain in view.domains do
+        if not same_ref(domain.spec, scale) then continue end
+        base := root(domain)
+        for m in view.maps do
+            if m.along_x == along_x and same_ref(root(m.domain), base) then return bind(view, domain, along_x) end
+        end
+    end
+    return none
 end
 
 export fn prepare(fig:Figure) -> list
     assert(fig.width > 0pt and fig.height > 0pt, "figure dimensions must be positive")
-    for i in 0:len(fig.axes)-1 do
-        ax:Axis := fig.axes[i]
-        validate_cell(ax.cell)
-        for j in 0:i-1 do
-            other:Axis := fig.axes[j]
-            assert(other.cell != ax.cell, "axis cell is already occupied")
+    inputs := []; prepared := []
+    for i in 0:len(fig.panels)-1 do
+        panel:Panel := fig.panels[i]
+        validate_cell(panel.cell)
+        for j in 0:i-1 do assert(fig.panels[j].cell != panel.cell, "panel cell is already occupied") end
+        prepared += [prepare_layers(panel, inputs)]
+    end
+    for grid in fig.grids do
+        for scale in [grid.x, grid.y] do
+            if scale != none and scale.conversion != none then slot(inputs, scale) end
         end
     end
-    panels := []
-    for ax in fig.axes do
-        x := primary(ax, "x"); y := primary(ax, "y")
-        assert(horizontal(x) and not horizontal(y), "invalid primary axis orientation")
-        sides := {}
-        names := [x, y]
-        names += keys(ax.sides)
-        for side in names do sides[side] = rulers.resolve_side(ax, side) end
-        prepared := prepare_layers(ax, sides)
-        resolved := {}
-        for side in keys(sides) do
-            dim := "y"
-            if horizontal(side) then dim = "x" end
-            selected := layers_for(prepared.layers, ax, dim, side)
-            spec:Side := sides[side]
-            kind := "linear"
-            for layer in selected do
-                if (layer.kind == "rectangles" or layer.kind == "segments" or layer.kind == "raw_scatter") and layer.category_dimension == dim then kind = "category" end
-            end
-            scale := scales.resolve(collect(selected, dim), spec.scale ?? kind, spec.limits, spec.reverse ?? false)
-            resolved[side] = rulers.Ruler(side: side, scale: scale, spec: spec)
+    resolved := domains(inputs)
+    views := []
+    for i in 0:len(fig.panels)-1 do
+        panel:Panel := fig.panels[i]
+        data:Prepared := prepared[i]
+        x := resolved[data.x]
+        y := resolved[data.y]
+        view := View(source: panel, layers: data.layers, series_indices: data.indices, x:, y:, domains: resolved)
+        bind(view, x, true)
+        bind(view, y, false)
+        for group in data.groups do
+            view.bindings += [Binding(bind(view, resolved[group.x], true), bind(view, resolved[group.y], false))]
         end
-        panels += [Panel(source: ax, layers: prepared.layers, series_indices: prepared.indices, x: resolved[x].scale, y: resolved[y].scale, rulers_by_side: resolved)]
-    end
-    for panel in panels do
-        panel.x = shared_scale(fig, panels, panel, "x", fig.xlinks)
-        panel.y = shared_scale(fig, panels, panel, "y", fig.ylinks)
-        ax := panel.source
-        panel.rulers_by_side[primary(ax, "x")].scale = panel.x
-        panel.rulers_by_side[primary(ax, "y")].scale = panel.y
-        for side in keys(ax.sides) do
-            dim := "y"; inherited := panel.y
-            if horizontal(side) then dim = "x"; inherited = panel.x end
-            ruler:rulers.Ruler := panel.rulers_by_side[side]
-            if side != primary(ax, dim) and ruler.spec.scale == none and ruler.spec.limits == none and len(layers_for(panel.layers, ax, dim, side)) == 0 then
-                ruler.scale = copy(inherited)
-                ruler.scale.reversed = ruler.spec.reverse ?? inherited.reversed
-                original:rulers.Ruler := panel.rulers_by_side[primary(ax, dim)]
-                ruler.spec.breaks = ruler.spec.breaks ?? original.spec.breaks
-                ruler.spec.break_gap = ruler.spec.break_gap ?? original.spec.break_gap
-            end
+        for j in 0:len(panel.axes)-1 do
+            spec:Axis := panel.axes[j]
+            m := bind(view, resolved[data.axis_scales[j]], horizontal(spec.side))
+            view.axes += [AxisLayout(spec, m)]
         end
+        views += [view]
     end
-    return panels
+    return views
 end
 
-export fn connected(source:Axis, groups:list, count:int) -> list
-    members := [source]
-    for iteration in 0:count-1 do
-        for group in groups do
-            overlap := false
-            for member in group do if scales.index(members, member) >= 0 then overlap = true end end
-            if overlap then
-                for member in group do if scales.index(members, member) < 0 then members += [member] end end
-            end
-        end
-    end
-    return members
-end
-
-fn shared_scale(fig:Figure, panels:list, panel:Panel, dimension:string, groups:list) -> scales.Scale
-    members := connected(panel.source, groups, len(fig.axes))
-    if len(members) == 1 then
-        if dimension == "x" then return panel.x else return panel.y end
-    end
-    reference:rulers.Ruler := panel.rulers_by_side[primary(panel.source, dimension)]
-    kind := reference.scale.kind
-    limits:list? := none
-    omitted:list? := none
-    gap:length? := none
-    values := []
-    for other in panels do
-        if scales.index(members, other.source) >= 0 then
-            side := primary(other.source, dimension)
-            ruler:rulers.Ruler := other.rulers_by_side[side]
-            ranges := ruler.spec.breaks
-            if ranges != none then
-                if omitted != none then assert(cuts.compatible(omitted, ranges), "shared axes have conflicting breaks") end
-                omitted = ranges
-            end
-            bg := ruler.spec.break_gap
-            if bg != none then
-                if gap != none then assert(gap == bg, "shared axes have conflicting break gaps") end
-                gap = bg
-            end
-            assert(ruler.scale.kind == kind, "shared axes must use the same scale")
-            candidate := ruler.spec.limits
-            if candidate != none then
-                if limits != none then assert(candidate[0] == limits[0] and candidate[1] == limits[1], "shared axes have conflicting limits") end
-                limits = candidate
-            end
-            values += collect(layers_for(other.layers, other.source, dimension, side), dimension)
-        end
-    end
-    if omitted != none then reference.spec.breaks = omitted end
-    if gap != none then reference.spec.break_gap = gap end
-    return scales.resolve(values, kind, limits, reference.scale.reversed)
-end
-
-export fn point(panel:Panel, x:any, y:any) -> vec2
+export fn point(panel:View, x:any, y:any) -> vec2
     result := affine_point(panel, x, y)
-    for dim in ["x", "y"] do
-        partition := panel.rulers_by_side[primary(panel.source, dim)].partition
+    for i in 0:1 do
+        partition := panel.maps[i].partition
         if len(partition.gaps) > 0 then
-            if dim == "x" then
+            if i == 0 then
                 distance := cuts.position(partition.pieces, x)
                 assert(distance != none, "point outside retained x intervals")
                 if distance != none then result = (panel.origin.x+distance, result.y) end
@@ -295,11 +319,11 @@ end
 
 // Project the whole geometry onto the affine extension of this tile. Native
 // clipping then finds the actual crossings, including lines with both ends outside.
-export fn affine_point(panel:Panel, x:any, y:any) -> vec2
+export fn affine_point(panel:View, x:any, y:any) -> vec2
     return panel.origin+(panel.size.x*scales.coordinate(panel.x, x), panel.size.y*scales.coordinate(panel.y, y))
 end
 
-fn raw_value(scale:scales.Scale, item:any, value:float, dimension:string, row:int) -> float
+fn raw_value(scale:scales.Domain, item:any, value:float, dimension:string, row:int) -> float
     if scale.kind == "category" and item.category_dimension == dimension then
         cats:list := item.categories
         local:int := item.category_indices[row]
@@ -311,6 +335,6 @@ fn raw_value(scale:scales.Scale, item:any, value:float, dimension:string, row:in
     return value
 end
 
-export fn raw_point(panel:Panel, item:any, x:float, y:float, row:int) -> vec2
+export fn raw_point(panel:View, item:any, x:float, y:float, row:int) -> vec2
     return panel.origin+(panel.size.x*scales.numeric_coordinate(panel.x, raw_value(panel.x, item, x, "x", row)), panel.size.y*scales.numeric_coordinate(panel.y, raw_value(panel.y, item, y, "y", row)))
 end

@@ -5,12 +5,44 @@ param batch:int = 1
 
 // The same sine as the lines workload, given as a function over the same span.
 fn wave(x:float) -> float return math.sin(x*1deg) end
+fn radians(x:float) -> float return math.sin(x) end
+fn pulse(x:float) -> float
+    if x < 0.001 then return 0 elseif x < 0.002 then return 1 else return 0 end
+end
+fn ramp(x:float) -> float
+    if x < 0.25 then return 4*x elseif x < 0.5 then return 1 else return 2*(1-x) end
+end
+fn levels(x:int) -> float
+    if x%3 == 1 then return 1 else return 0 end
+end
+fn corner(x:float) -> float return math.abs(x-0.3) end
+fn tent(x:float) -> float return math.max(0, 1-1000*math.abs(x-0.301)) end
+fn transformed(x:float) -> float
+    if 2*x+1 < 1.002 then return 0 elseif 2*x+1 < 1.004 then return 1 else return 0 end
+end
+fn reciprocal(x:float) -> float return 1/(x-0.5) end
 
 fn make_chart(kind:string, count:int) -> picture
     f := figure with width 400pt height 280pt
-    a := axis of f at (0, 0)
+    ticks := Ticks()
+    a := add_panel(f)
+    insert(a, Axis("bottom", a.x, ticks:))
+    insert(a, Axis("left", a.y, ticks:))
+    f.grids += [Grid(ticks:, x: a.x, y: a.y, across: [a])]
     if kind == "graph" then
         plotting a do +graph wave over [0, count-1] end
+    elseif kind == "symbolic" then
+        plotting a do +graph radians over [0, (count-1)*math.PI/180] end
+    elseif kind == "ramp" or kind == "pulse" or kind == "corner" or kind == "tent" or kind == "transformed" or kind == "reciprocal" then
+        generator := ramp
+        if kind == "pulse" then generator = pulse end
+        if kind == "corner" then generator = corner end
+        if kind == "tent" then generator = tent end
+        if kind == "transformed" then generator = transformed end
+        if kind == "reciprocal" then generator = reciprocal end
+        insert(a, Graph(generator, [0, 1], samples: count))
+    elseif kind == "levels" then
+        plotting a do +graph levels over [0, count-1] end
     elseif kind == "heatmap" then
         rows := []
         for y in 0:99 do

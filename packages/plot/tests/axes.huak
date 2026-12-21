@@ -1,0 +1,102 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as stage
+import "../plot/placement.huak" as placement
+import "../plot/scales.huak" as scales
+import assertions.assert
+import color.rgb
+
+log_axis := scales.resolve([], "log10", [0.3, 21], true)
+ticks := scales.decade_ticks(log_axis, [1, 2, 5])
+assert(len(ticks) == 6 and ticks[0] == 0.5 and ticks[5] == 20)
+assert(scales.coordinate(log_axis, 1) > scales.coordinate(log_axis, 10))
+for tick in scales.minor_ticks(log_axis, ticks) do assert(scales.index(ticks, tick) < 0) end
+
+// Multiple axes share a scale. Another scale receives only its
+// own observations, including the endpoints of error bars.
+f := Figure(550pt, 400pt)
+frequency := Scale(kind: "log10")
+bands := Ticks(decades: [1])
+secondary := Scale(reverse: true)
+a := add_panel(f, Panel(x: frequency))
+b := add_panel(f, Panel(x: frequency, cell: (1, 0)))
+plotting a do
+    +Axis("bottom", frequency, ticks: bands, format: "power10")
+    +Axis("top", frequency, ticks: bands, labels: [typ[one], typ[ten], typ[hundred], typ[thousand]])
+    +Axis("right", secondary, ticks: Ticks())
+    +scatter x [1, 10] y [-3, -1]
+    +errorbars x [1, 10] y [100, 200] errors [10, 20] on_scales x frequency y secondary
+end
+plotting b do
+    +scatter x [10, 1000] y [1, 2]
+end
+panels := stage.prepare(f)
+p := panels[0]
+right := p.axes[2].mapping.domain
+assert(p.y.high < 0 and right.high > 220 and right.reversed)
+assert(same_ref(p.axes[0].mapping, p.axes[1].mapping))
+assert(same_ref(p.axes[0].mapping.domain, panels[1].maps[0].domain))
+placement.layout(f, panels)
+assert(len(p.axes[0].bodies) == 4 and len(p.axes[1].bodies) == 4)
+assert(same_ref(p.axes[0].ticks, p.axes[1].ticks))
+assert(len(p.axes[0].ticks.major) == 4)
+
+// Same stack name on different axes must not combine measurements. Also
+// check that partitioning for statistics preserves interleaved paint order.
+bars := Figure(400pt, 240pt)
+c := add_panel(bars)
+plotting c do
+    other := Scale()
+    +Axis("right", other)
+    +bar categories ["A"] values [2] stacked "total"
+    +bar categories ["A"] values [100] on_scales x c.x y other stacked "total"
+    +bar categories ["A"] values [3] stacked "total"
+end
+primitives := stage.prepare(bars)[0].layers
+assert(primitives[0].y1[0] == 2)
+assert(primitives[1].ys[0] == 0 and primitives[1].y1[0] == 100)
+assert(primitives[2].ys[0] == 2 and primitives[2].y1[0] == 5)
+
+// Terminal hairs meet a reversed vertical shaft at actual vertices, with no
+// hard-coded extension. The pen determines the two outer corners.
+tip_axis := Scale(limits: [0, 10], reverse: true)
+center := Panel(x: Scale(limits: [-1, 1]), y: tip_axis)
+tips := Axis("left", tip_axis, ticks: Ticks(values: [0, 10]), at: 0, tick_size: 10pt, labels_visible: false)
+insert(center, tips)
+joint := Figure(200pt, 200pt, background: none, panels: [center])
+for width in [0.25pt, 2pt, 7pt] do
+    tips.pen = pen(rgb(0, 0, 0), width, cap: "butt")
+    paths := render(joint).paths
+    assert(len(paths) == 1 and len(paths[0]) == 3)
+    vertices := [(90pt, 190pt), (100pt, 190pt), (100pt, 10pt), (90pt, 10pt)]
+    for k in 0:3 do assert(math.norm(geometry.point_at(paths[0], k)-vertices[k]) < 1e-8pt) end
+end
+tips.line_visible = false
+assert(len(render(joint).paths) == 2)
+tips.line_visible = true
+tips.pen = pen(rgb(0, 0, 0), 1pt)
+for ends in ["start", "end", "both"] do
+    tips.arrow = ends
+    for direction in ["in", "out", "both"] do
+        tips.tick_direction = direction
+        assert(len(render(joint).paths) == 1)
+    end
+end
+
+// Export a page with unambiguous colors for independent pixel verification.
+probe := Figure(200pt, 200pt, margin: 0pt)
+ax := add_panel(probe)
+plotting ax do
+    ax.x.limits = [0, 1]
+    ax.y.limits = [0, 1]
+    top := Scale(kind: "log10", limits: [1, 100])
+    right_axis := Scale(limits: [0, 200], reverse: true)
+    +Axis("bottom", ax.x)
+    +Axis("left", ax.y)
+    +Axis("top", top)
+    +Axis("right", right_axis, arrow: "end", arrow_size: 12pt, pen: pen(rgb(0, 0, 1), 1.5pt))
+    +Scatter([10], [50], x: top, y: right_axis, marker: marker("square", size: 8pt), color: rgb(1, 0, 0), stroked: false)
+    +Arrow((2, 100), (50, 100), x: top, y: right_axis, pen: pen(rgb(0, 0.7, 0), 1.5pt), arrow_size: 12pt)
+    +Lines([0.1, 0.25, 0.25, none, 0.6, 0.8, 0.8], [0.25, 0.25, 0.25, none, 0.25, 0.25, 0.25], arrow: "end", pen: pen(rgb(1, 0, 1), 1.5pt), arrow_size: 10pt)
+end
+default render probe
+print("plot axis checks passed")

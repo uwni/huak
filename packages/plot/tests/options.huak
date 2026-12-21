@@ -9,13 +9,13 @@ import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
 import "../plot/guides.huak" as guides
 
-fn bare_axis(title_align:string = "center") -> Axis
-    return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [0, 1], ylim: [0, 1], title_align:)
+fn bare_axis(title_align:string = "center") -> Panel
+    return Panel(x: Scale(limits: [0, 1]), y: Scale(limits: [0, 1]), title_align:)
 end
 
 fn note(align:string; auto_bounds:bool = false) -> picture
     fig := Figure(200pt, 200pt, background: none, auto_bounds:)
-    ax := add_axis(fig, bare_axis())
+    ax := add_panel(fig, bare_axis())
     plotting ax do
         +Annotate(0.5, 0.5, typ[note], align:)
     end
@@ -34,7 +34,7 @@ assert(left[1].x > anchor+5pt and right[0].x < anchor-5pt, "aligned text must ex
 // to the whole text: its center, or with align its left edge, sits on the anchor.
 fn note_part(part:string, align:string = "center") -> picture
     fig := Figure(200pt, 200pt, background: none)
-    ax := add_axis(fig, bare_axis())
+    ax := add_panel(fig, bare_axis())
     plotting ax do
         +Annotate(0.5, 0.5, typ[peak at #box[$x_0$] <x> here], align:, part:)
     end
@@ -60,9 +60,9 @@ cropped := note("center", auto_bounds: true)
 assert(cropped.width < 50pt and cropped.height < 30pt, "auto_bounds must crop to the drawn content")
 
 // The margin insets every panel on each side; the default is no margin.
-fn panel(margin:length = 0pt) -> stage.Panel
+fn panel(margin:length = 0pt) -> stage.View
     fig := Figure(200pt, 200pt, margin:)
-    ax := add_axis(fig, bare_axis())
+    ax := add_panel(fig, bare_axis())
     plotting ax do
         +lines x [0, 1] y [0, 1]
     end
@@ -78,7 +78,7 @@ assert(abs(inset.origin.x-flush.origin.x-20pt) < 0.001pt and abs(flush.size.x-in
 // acceptance driver counts each series color in both exports.
 fn legend(sample:bool) -> picture
     fig := Figure(200pt, 160pt, background: none)
-    ax := axis of fig at (0, 0)
+    ax := add_panel(fig)
     plotting ax do
         legend inside(x: 0)
         +Lines([0, 1], [0, 1], color: rgb(1, 0, 0), label: typ[line], legend_line: sample)
@@ -93,7 +93,7 @@ export legend_bare := legend(false)
 // edge, at the same height.
 fn titled(align:string) -> list
     fig := Figure(200pt, 200pt, background: none)
-    ax := add_axis(fig, bare_axis(align))
+    ax := add_panel(fig, bare_axis(align))
     plotting ax do
         title typ[Panel title]
     end
@@ -113,9 +113,9 @@ end
 
 // The lower edge of the title is measured from the frame when no guide is
 // visible, including a zero gap. The upper margin stays the same.
-fn title_space(gap:length?) -> stage.Panel
+fn title_space(gap:length?) -> stage.View
     fig := Figure(200pt, 160pt, background: none)
-    ax := add_axis(fig, bare_axis())
+    ax := add_panel(fig, bare_axis())
     ax.title = typ[Panel title]
     ax.title_gap = gap
     panels := stage.prepare(fig)
@@ -135,10 +135,12 @@ assert(abs(title_space(0pt).size.y-title_space(17pt).size.y-17pt) < 0.01pt)
 // own gap to the rendered top ticks or axis label and to its outside key.
 pair := Figure(560pt, 240pt)
 for col in 0:1 do
-    a := add_axis(pair, Axis(cell: (0,col), xside: "top", xticks: [0,1], yticks: [],
+    a := add_panel(pair, Panel(cell: (0,col),
         title: typ[Sample], title_gap: 8pt, legend: outside("top", gap: 4pt)))
+    edge := Axis("top", a.x, ticks: Ticks(values: [0,1]))
+    insert(a, edge)
     if col == 1 then
-        a.xlabel = typ[Time]
+        edge.label = typ[Time]
         a.title_gap = 15pt
     end
     plotting a do
@@ -150,40 +152,43 @@ placement.layout(pair, row)
 assert(row[0].size.y == row[1].size.y)
 for p in row do
     all := picture()
-    guides.decorations(all, p, pair, true)
+    guides.decorations(all, p, pair)
     top := bounds(all)[1].y
     assert(abs(p.legend_origin.y-top-4pt) < 0.01pt)
     title_box := bounds(object(typ[Sample]))
     bottom := top-(title_box[1].y-title_box[0].y)
     p.source.title = none
-    ruler := picture()
-    guides.decorations(ruler, p, pair, true)
-    assert(abs(bottom-bounds(ruler)[1].y-(p.source.title_gap ?? 0pt)) < 0.01pt)
+    marks := picture()
+    guides.decorations(marks, p, pair)
+    assert(abs(bottom-bounds(marks)[1].y-(p.source.title_gap ?? 0pt)) < 0.01pt)
 end
 
 // tick_style applies the style member of a caller's typ.module around the
 // tick text plot typesets.
-// Side fields override axis fields, which override figure fields.
+// Axis fields override panel fields, which override figure fields.
 mono := typ.module[#let style(body) = { set text(font: "DejaVu Sans Mono"); body }]
 serif := typ.module[#let style(body) = { set text(font: "Libertinus Serif"); body }]
-fn ticks(; fig_style:typ.module? = none, ax_style:typ.module? = none, bottom:Side = Side("bottom")) -> list
+fn ticks(; fig_style:typ.module? = none, ax_style:typ.module? = none, bottom:typ.module? = none) -> list
     fig := Figure(240pt, 200pt, tick_style: fig_style)
-    ax := add_axis(fig, Axis(xticks: [0, 0.5, 1], yticks: [0, 0.5, 1], xlim: [0, 1], ylim: [0, 1], tick_style: ax_style))
+    s := Scale(limits: [0, 1])
+    values := Ticks(values: [0, 0.5, 1])
+    ax := add_panel(fig, Panel(x: s, y: s, tick_style: ax_style))
     plotting ax do
-        +bottom
+        +Axis("bottom", ax.x, ticks: values, tick_style: bottom)
+        +Axis("left", ax.y, ticks: values)
         +heatmap [[1, 2], [3, 4]]
         colorbar "right"
     end
     panels := stage.prepare(fig)
     placement.layout(fig, panels)
     found := panels[0]
-    return [found.rulers_by_side["bottom"].bodies[1].width, found.rulers_by_side["left"].bodies[1].width, found.color_labels[0].width]
+    return [found.axes[0].bodies[1].width, found.axes[1].bodies[1].width, found.color_labels[0].width]
 end
 unstyled := ticks()
 whole := ticks(fig_style: mono)
-for i in 0:2 do assert(abs(whole[i]-unstyled[i]) > 0.1pt, "a figure tick style must reach every ruler and the colorbar") end
-on_axis := ticks(ax_style: mono)
-for i in 0:2 do assert(abs(on_axis[i]-whole[i]) < 0.001pt, "an axis tick style must apply like a figure one") end
-on_side := ticks(fig_style: mono, bottom: Side("bottom", tick_style: serif))
+for i in 0:2 do assert(abs(whole[i]-unstyled[i]) > 0.1pt, "a figure tick style must reach every axis and the colorbar") end
+on_panel := ticks(ax_style: mono)
+for i in 0:2 do assert(abs(on_panel[i]-whole[i]) < 0.001pt, "a panel tick style must apply like a figure one") end
+on_side := ticks(fig_style: mono, bottom: serif)
 assert(abs(on_side[0]-unstyled[0]) < 0.001pt and abs(on_side[1]-whole[1]) < 0.001pt, "a side tick style must override the figure's")
 print("plot option checks passed")

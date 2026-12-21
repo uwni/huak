@@ -5,8 +5,8 @@ import "../plot/scales.huak" as scales
 import object.bounds
 
 fig := figure with width 300pt height 200pt
-a := axis of fig at (0, 0)
-b := axis of fig at (0, 1)
+a := add_panel(fig)
+b := add_panel(fig, Panel(cell: (0, 1)))
 calls := [0]
 fn values(calls:list) -> list
     calls[0] = calls[0]+1
@@ -25,9 +25,9 @@ assert(calls[0] == 1)
 assert(len(a.layers) == 2 and len(b.layers) == 1)
 assert(+2+3 == 5)
 block
-    import "../plot.huak".{plotting as chart, Lines as curve, Figure as canvas, axis as coordinate}
+    import "../plot.huak".{plotting as chart, Lines as curve, Figure as canvas, add_panel as coordinate}
     other := canvas(200pt, 160pt)
-    target := axis of other at (0, 0)
+    target := coordinate(other)
     chart target do +lines x [0, 1] y [2, 3] named typ[Alias] end
     assert(len(target.layers) == 1 and target.layers[0].label != none)
 end

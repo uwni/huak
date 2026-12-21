@@ -17,7 +17,7 @@ fn layout(fig:Figure) -> list
 end
 
 // Measure the actual key, independently of the font and sample.
-fn key(panel:stage.Panel) -> list
+fn key(panel:stage.View) -> list
     box := bounds(panel.legend_body ?? picture())
     assert(len(box) == 2, "missing legend")
     near(box[1].x-box[0].x, panel.legend_size.x)
@@ -25,7 +25,7 @@ fn key(panel:stage.Panel) -> list
     return [box[0]+panel.legend_origin, box[1]+panel.legend_origin]
 end
 
-fn series(ax:Axis)
+fn series(ax:Panel)
     plotting ax do
         +Lines([0,1], [1,0], label: typ[First])
         +Lines([0,1], [0,1], label: typ[Second])
@@ -33,7 +33,7 @@ fn series(ax:Axis)
 end
 
 hidden := Figure()
-plain := axis(hidden)
+plain := add_panel(hidden)
 assert(plain.legend == none)
 series(plain)
 assert(layout(hidden)[0].legend_body == none)
@@ -49,7 +49,7 @@ assert(layout(hidden)[0].legend_body == none)
 // and the measured key. Reversing an axis does not reverse page coordinates.
 for spec in [inside(x: 0, y: 0, gap: 0pt), inside(x: 0.5, y: 0.5), inside(x: 0.2, y: 0.75, gap: 12pt)] do
     fig := Figure()
-    ax := add_axis(fig, Axis(legend: spec, xreverse: true, legend_columns: 2))
+    ax := add_panel(fig, Panel(legend: spec, x: Scale(reverse: true), legend_columns: 2))
     series(ax)
     p := layout(fig)[0]
     b := key(p)
@@ -58,16 +58,16 @@ for spec in [inside(x: 0, y: 0, gap: 0pt), inside(x: 0.5, y: 0.5), inside(x: 0.2
 end
 
 // The gap only acts normal to the chosen edge. Check how much space is
-// reserved against a control panel with the same rulers, title and colorbar.
+// reserved against a control panel with the same axes, title and colorbar.
 fn check_outside(spec:Position)
     edge := spec.side ?? ""
     fig := Figure(520pt, 360pt, margin: 7pt)
-    ax := axis(fig)
+    ax := add_panel(fig)
     series(ax)
     plotting ax do
         title typ[Header]
         for name in ["left","right","top","bottom"] do
-            +Side(name, ticks: [0,1], labels: [typ[zero], typ[one]])
+            +Axis(name, Scale(), ticks: Ticks(values: [0,1]), labels: [typ[zero], typ[one]])
         end
         if edge == "right" or edge == "bottom" then
             +Heatmap([[0,1],[1,0]])
@@ -88,9 +88,9 @@ fn check_outside(spec:Position)
         near(control.size.x, p.size.x)
     end
     // Check the ink too: a correctly reserved band is not enough if the
-    // title, ruler, or color scale moves outward together with the legend.
+    // title, axis, or color scale moves outward together with the legend.
     art := picture()
-    guides.decorations(art, p, fig, true)
+    guides.decorations(art, p, fig)
     guides.colorbar(art, p, fig.ink)
     ink := bounds(art)
     if edge == "left" then near(ink[0].x-b[1].x, spec.gap)
@@ -113,8 +113,7 @@ end
 for spec in [inside(x: 0, y: 0, gap: 0pt), outside("left", gap: 0pt),
              outside("right", gap: 0pt), outside("top", gap: 0pt), outside("bottom", gap: 0pt)] do
     f := Figure(background: none)
-    a := add_axis(f, Axis(spines: [], ticks_visible: false, labels_visible: false,
-        xticks: [], yticks: [], grid: false, legend: spec))
+    a := add_panel(f, Panel(legend: spec))
     insert(a, Lines([0], [0], label: typ[only key], clip: false))
     p := layout(f)[0]
     actual := bounds(render(f))
@@ -133,7 +132,7 @@ end
 // boundary or move a neighbor whose axis has no labeled series.
 grid := Figure(480pt, 540pt)
 for row in 0:2 do
-    ax := axis(grid, (row, 0))
+    ax := add_panel(grid, Panel(cell: (row, 0)))
     ax.legend = outside("right", gap: 8pt)
     if row == 0 then series(ax)
     elseif row == 1 then insert(ax, Lines([0,1], [0,1], label: typ[A much longer name]))

@@ -12,36 +12,40 @@ light := theme.light()
 assert(fig.background == light.paper and fig.ink == light.ink)
 grid := fig.grid_color
 assert(grid.r == light.grid.r and grid.g == light.grid.g and grid.b == light.grid.b and grid.a == light.grid.a)
-a := axis of fig at (0, 0)
-b := axis of fig at (1, 0)
+a := add_panel(fig)
+b := add_panel(fig, Panel(x: a.x, cell: (1, 0)))
+shared := Ticks()
 plotting a do
     xscale "log10"
-    a.tick_rotation = 45deg
+    +Axis("bottom", a.x, ticks: shared, tick_rotation: 45deg)
+    +Axis("left", a.y, ticks: Ticks())
     +lines x [1, 10, none, 100] y [0, 1, 100, 2]
 end
 plotting b do
+    +Axis("bottom", b.x, ticks: shared)
+    +Axis("left", b.y, ticks: Ticks())
     xscale "log10"
     +scatter x [10, 1000] y [1, 2]
 end
-link_x of fig axes [a, b]
+
 panels := stage.prepare(fig)
 placement.layout(fig, panels)
 assert(panels[0].origin.x == panels[1].origin.x)
 assert(panels[0].size.x == panels[1].size.x)
 assert(panels[0].x.low == panels[1].x.low and panels[0].x.high == panels[1].x.high)
-assert(len(panels[0].xt) == len(panels[1].xt))
+assert(len(panels[0].axes[0].ticks.major) == len(panels[1].axes[0].ticks.major))
 assert(panels[0].y.high < 3)
-for i in 0:len(panels[0].xt)-1 do assert(panels[0].xt[i] == panels[1].xt[i]) end
+for i in 0:len(panels[0].axes[0].ticks.major)-1 do assert(panels[0].axes[0].ticks.major[i] == panels[1].axes[0].ticks.major[i]) end
 cells := heat.prepare(Heatmap([[0, 1], [none, 3]], clim: [0, 3]))
-assert(len(cells.x) == 3)
-assert(cells.x[0] == 0 and cells.y[0] == 0 and cells.x[2] == 1 and cells.y[2] == 1)
+assert(len(cells.xs) == 3)
+assert(cells.xs[0] == 0 and cells.ys[0] == 0 and cells.xs[2] == 1 and cells.ys[2] == 1)
 assert(heat.normalized(cells, 0) == 0 and heat.normalized(cells, 3) == 1)
 assert(cells.colormap[0].r == palette.sequential()[0].r)
 scheme := theme.dark()
 mapped_cells := heat.prepare(Heatmap([[1]], colormap: [scheme.primary, scheme.secondary]))
 assert(mapped_cells.colormap[0] == scheme.primary)
 custom := Figure(palette: [scheme.primary], background: scheme.paper, ink: scheme.ink, grid_color: scheme.grid)
-custom_axis := axis(custom)
+custom_axis := add_panel(custom)
 plotting custom_axis do
     +Heatmap([[0, 1]], colormap: palette.viridis())
     +lines x [0,1] y [1,0] named typ[A]
@@ -58,21 +62,21 @@ for magnitude in [1e-100, 1e-12, 1e12, 1e100] do
     assert(scale.low < scale.high and scales.coordinate(scale, 1.5*magnitude) > 0)
 end
 empty := figure with width 200pt height 160pt
-e := axis of empty at (0, 0)
+e := add_panel(empty)
 plotting e do +lines x [] y []; +hist []; +scatter x [none] y [none] end
 blank := render empty
 assert(blank.width == 200pt and blank.height == 160pt)
 // A missing upper band sample contributes neither endpoint to auto limits.
 gaps := Figure(240pt, 180pt)
-gap_axis := axis(gaps)
+gap_axis := add_panel(gaps)
 plotting gap_axis do +band x [0, 1, 2] lower [0, 100, 0] upper [1, none, 1] end
 assert(stage.prepare(gaps)[0].y.high < 2)
 // Exact category-cell edges stay attached to their category after sharing.
 categories := Figure(480pt, 240pt)
-c1 := axis(categories, (0, 0)); c2 := axis(categories, (0, 1))
+c1 := add_panel(categories); c2 := add_panel(categories, Panel(cell: (0, 1)))
 plotting c1 do +Bar(["A", "B"], [1, 2], bar_width: 1) end
 plotting c2 do +Boxplot(["B", "A"], [[0, 1, 2], [1, 2, 3]], bar_width: 1) end
-link_x of categories axes [c1, c2]
+c2.x = c1.x
 category_picture := render categories
 assert(category_picture.width == 480pt)
 export first := render fig

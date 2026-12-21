@@ -1,9 +1,9 @@
 // Statistics operate on the original data, before display scales or clipping.
 import math.{min, max, floor, ceil}
 import assertions.assert
-import "model.huak".{Band, Bar, BarCaptions, BarDatum, BarGrowth, Boxplot, Dumbbell, Endpoint, Endpoints, Hist, Rectangles, Segments, RawScatter, validate_layer}
+import "model.huak".{Scale, Band, Bar, BarCaptions, BarDatum, BarGrowth, Boxplot, Dumbbell, Endpoint, Endpoints, Hist, Rectangles, Segments, RawScatter, validate_layer}
 import "markers.huak".marker
-import "scales.huak".{index, degenerate_pad}
+import "scales.huak".{index, degenerate_pad, searchsorted}
 import "heatmap.huak" as heat
 import "curves.huak" as curves
 
@@ -76,11 +76,8 @@ export fn histogram(values:list; bins:int = 10, normalization:string = "count", 
     included := 0
     for value in valid do
         if value >= boundaries[0] and value <= boundaries[len(boundaries)-1] then
-            lo := 0; hi := len(boundaries)-1
-            while hi-lo > 1 do
-                mid := int((lo+hi)/2)
-                if value < boundaries[mid] then hi = mid else lo = mid end
-            end
+            lo := searchsorted(boundaries, value, right: true)-1
+            if lo == len(counts) then lo = lo-1 end
             counts[lo] = counts[lo]+1
             included = included+1
         end
@@ -94,16 +91,16 @@ export fn histogram(values:list; bins:int = 10, normalization:string = "count", 
     return {"edges": boundaries, "values": counts, "included": included}
 end
 
-export fn area(x:list, y:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:any = none, clip:bool = true, xaxis:string? = none, yaxis:string? = none, legend_line:bool = true) -> Band
+export fn area(xs:list, ys:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:any = none, clip:bool = true, x:Scale? = none, y:Scale? = none, legend_line:bool = true) -> Band
     lower := []
-    for value in y do lower += [baseline] end
-    return Band(x, lower, y, label:, color:, filled:, fill:, clip:, xaxis:, yaxis:, legend_line:)
+    for value in ys do lower += [baseline] end
+    return Band(xs, lower, ys, label:, color:, filled:, fill:, clip:, x:, y:, legend_line:)
 end
 
 // band … where a > b fills only where a is above b. a and b are values on
 // the band's y axis, as long as x; none in either leaves a gap.
 export fn where_above(layer:Band, high:list, low:list) -> Band
-    assert(len(high) == len(layer.x) and len(low) == len(layer.x), "where data lengths differ")
+    assert(len(high) == len(layer.xs) and len(low) == len(layer.xs), "where data lengths differ")
     assert(layer.where == none, "a band takes one where")
     result := copy(layer)
     result.where = [high, low]
@@ -124,7 +121,7 @@ fn category_axis(orientation:string, xscale:string?, yscale:string?) -> string
 end
 
 fn category_values(item:any) -> list?
-    if item.kind == "bar" then return item.x end
+    if item.kind == "bar" then return item.xs end
     if item.kind == "boxplot" or item.kind == "dumbbell" then return item.categories end
     return none
 end
@@ -150,8 +147,8 @@ fn dumbbells(d:Dumbbell, dim:string, cats:list) -> Segments
         Endpoint(d.finish_marker ?? d.marker ?? marker("diamond"), d.finish_color, d.finish_label),
     )
     segments := Segments(
-        x: starts,
-        y: rows,
+        xs: starts,
+        ys: rows,
         x1: finishes,
         y1: rows,
         categories: cats,
@@ -162,15 +159,13 @@ fn dumbbells(d:Dumbbell, dim:string, cats:list) -> Segments
         width: d.width,
         dash: d.dash,
         clip: d.clip,
-        xaxis: d.xaxis,
-        yaxis: d.yaxis,
         ends:,
         label: d.label,
         legend_line: d.legend_line,
     )
     if d.orientation == "vertical" then
-        segments.x = rows; segments.x1 = rows
-        segments.y = starts; segments.y1 = finishes
+        segments.xs = rows; segments.x1 = rows
+        segments.ys = starts; segments.y1 = finishes
     end
     return segments
 end
@@ -201,14 +196,14 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             result += [heat.prepare(item)]
             result_indices += [series_index]
         elseif item.kind == "graph" or item.kind == "parametric" then
-            result += [curves.sampled(item, xscale ?? "linear")]
+            result += [curves.prepare(item, xscale ?? "linear")]
             result_indices += [series_index]
         elseif item.kind == "hist" then
             h:Hist := item
             stat := histogram(h.values, bins: h.bins, normalization: h.normalization, edges: h.edges)
             x := []; right := []; bottom := []
             for i in 0:len(stat["values"])-1 do x += [stat["edges"][i]]; right += [stat["edges"][i+1]]; bottom += [0.0] end
-            result += [Rectangles(x: x, y: bottom, x1: right, y1: stat["values"], label: h.label, color: h.color, filled: h.filled, fill: h.fill, pen: h.pen, clip: h.clip, xaxis: h.xaxis, yaxis: h.yaxis, legend_line: h.legend_line)]
+            result += [Rectangles(xs: x, ys: bottom, x1: right, y1: stat["values"], label: h.label, color: h.color, filled: h.filled, fill: h.fill, pen: h.pen, clip: h.clip, legend_line: h.legend_line)]
             result_indices += [series_index]
         elseif src_x != none then
             orientation:string := item.orientation
@@ -253,7 +248,7 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             end
             src_y:list := block
                 if item.kind == "boxplot" then return item.samples end
-                return item.y
+                return item.ys
             end
             x := []; y := []; x1 := []; y1 := []
             anchors := []; segment_anchors := []; outlier_anchors := []
@@ -310,8 +305,8 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                 end
             end
             rects := Rectangles(
-                x:,
-                y:,
+                xs: x,
+                ys: y,
                 x1:,
                 y1:,
                 captions:,
@@ -325,12 +320,10 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                 fill: item.fill,
                 pen: item.pen,
                 clip: item.clip,
-                xaxis: item.xaxis,
-                yaxis: item.yaxis,
                 legend_line: item.legend_line,
             )
             if is_horiz then
-                rects.x = y; rects.y = x
+                rects.xs = y; rects.ys = x
                 rects.x1 = y1; rects.y1 = x1
             end
             result += [rects]
@@ -338,11 +331,11 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             if item.kind == "boxplot" then
                 bp:Boxplot := item
                 if is_horiz then
-                    result += [Segments(x: segments_y, y: segments_x, x1: ends_y, y1: ends_x, categories: cats, category_dimension: dim, category_indices: segment_anchors, color: bp.color, pen: bp.pen, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
-                    result += [RawScatter(x: outy, y: outx, categories: cats, category_dimension: dim, category_indices: outlier_anchors, color: bp.color, fill: bp.fill, pen: bp.pen, marker: bp.marker, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
+                    result += [Segments(xs: segments_y, ys: segments_x, x1: ends_y, y1: ends_x, categories: cats, category_dimension: dim, category_indices: segment_anchors, color: bp.color, pen: bp.pen, clip: bp.clip)]
+                    result += [RawScatter(xs: outy, ys: outx, categories: cats, category_dimension: dim, category_indices: outlier_anchors, color: bp.color, fill: bp.fill, pen: bp.pen, marker: bp.marker, clip: bp.clip)]
                 else
-                    result += [Segments(x: segments_x, y: segments_y, x1: ends_x, y1: ends_y, categories: cats, category_dimension: dim, category_indices: segment_anchors, color: bp.color, pen: bp.pen, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
-                    result += [RawScatter(x: outx, y: outy, categories: cats, category_dimension: dim, category_indices: outlier_anchors, color: bp.color, fill: bp.fill, pen: bp.pen, marker: bp.marker, clip: bp.clip, xaxis: bp.xaxis, yaxis: bp.yaxis)]
+                    result += [Segments(xs: segments_x, ys: segments_y, x1: ends_x, y1: ends_y, categories: cats, category_dimension: dim, category_indices: segment_anchors, color: bp.color, pen: bp.pen, clip: bp.clip)]
+                    result += [RawScatter(xs: outx, ys: outy, categories: cats, category_dimension: dim, category_indices: outlier_anchors, color: bp.color, fill: bp.fill, pen: bp.pen, marker: bp.marker, clip: bp.clip)]
                 end
                 result_indices += [series_index, series_index]
             end

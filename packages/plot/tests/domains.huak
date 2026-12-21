@@ -1,0 +1,81 @@
+import assertions.assert
+import math.abs
+import geometry.{point_at, measure}
+import color.rgb
+import "../plot.huak".*
+import "../plot/scales.huak" as scales
+import "../plot/panels.huak" as panels
+import "../plot/curves.huak" as curves
+import "../plot/layers.huak".paint_layer
+
+fn corner(x:float) -> float return abs(x-0.3) end
+fn explicit(x:float) -> float
+    if x < 0.3 then return 0.3-x else return x-0.3 end
+end
+fn sharp(x:float) -> float return math.max(0, 1-1000*abs(x-0.301)) end
+fn pole(x:float) -> float return 1/x end
+fn irrational(x:float) -> float return 1/(2*x*x-1) end
+fn double_pole(x:float) -> float return 1/((2*x*x-1)^2) end
+fn touch(x:float) -> float return math.sqrt(x*x) end
+fn hole(x:float) -> float return x/x end
+fn arc(x:float) -> float return math.sqrt(1-x*x) end
+fn radical(x:float) -> float return math.sqrt(x) end
+fn log(x:float) -> float return math.log(x) end
+fn bent(x:float) -> float return x*abs(x) end
+fn gap(x:float) -> float
+    unused := math.sqrt(x*x-0.25)
+    return 1
+end
+fn staircase(x:float) -> float return math.floor(2*x) end
+
+fig := figure with width 300pt height 180pt
+ax := add_panel(fig)
+fn paths(panel:Panel, f:function; reverse:bool = false) -> list
+    v := panels.View(source: panel, layers: [], origin: (0pt, 0pt), size: (200pt, 160pt), x: scales.Domain(kind: "linear", low: -1, high: 1, reversed: reverse), y: scales.Domain(kind: "linear", low: -8, high: 8))
+    dst := picture()
+    paint_layer(dst, v, Graph(f, [-2, 2], samples: 1), rgb(0, 0, 0), 1pt)
+    return dst.paths
+end
+fn end_of(p:path) -> vec2 return point_at(p, len(measure(p).curves)) end
+fn close_point(a:vec2, b:vec2)
+    assert(abs(a.x-b.x) < 1e-7pt and abs(a.y-b.y) < 1e-7pt, "incorrect domain endpoint")
+end
+one := paths(ax, corner)
+two := paths(ax, explicit)
+numeric := curves.prepare(Graph(corner, [-1, 1]), "linear")
+categories := curves.prepare(Graph(corner, [-1, 1]), "category")
+assert(len(numeric.xs) == 0 and len(categories.xs) == 4 and categories.ys == numeric.ys)
+assert(len(numeric.ys) == 4 and numeric.ys[1] == 0 and numeric.ys[2] == 0)
+assert(len(one) == 1 and len(two) == 1 and len(measure(one[0]).curves) == 2)
+for i in 0:2 do close_point(point_at(one[0], i), point_at(two[0], i)) end
+close_point(point_at(one[0], 1), (130pt, 80pt))
+peak := paths(ax, sharp)
+assert(len(peak) == 1 and len(measure(peak[0]).curves) == 4)
+close_point(point_at(peak[0], 2), (130.1pt, 90pt))
+branches := paths(ax, pole)
+assert(len(branches) == 2)
+close_point(end_of(branches[0]), (87.5pt, 0pt))
+close_point(point_at(branches[1], 0), (112.5pt, 160pt))
+assert(len(paths(ax, hole)) == 2)
+assert(len(paths(ax, irrational)) == 3)
+assert(len(paths(ax, double_pole)) == 3)
+assert(len(paths(ax, touch)) == 2)
+assert(len(paths(ax, bent)) == 2)
+split := paths(ax, gap)
+assert(len(split) == 2)
+close_point(end_of(split[0]), (50pt, 90pt))
+close_point(point_at(split[1], 0), (150pt, 90pt))
+circle := paths(ax, arc)
+assert(len(circle) == 1)
+close_point(point_at(circle[0], 0), (0pt, 80pt))
+close_point(end_of(circle[0]), (200pt, 80pt))
+back := paths(ax, radical, reverse: true)
+assert(len(back) == 1)
+close_point(end_of(back[0]), (100pt, 80pt))
+wave := paths(ax, staircase)
+assert(len(wave) >= 4)
+assert(len(paths(ax, log)) == 1)
+plotting ax do +Graph(sharp, [0, 1], samples: 1) end
+v:panels.View := panels.prepare(fig)[0]
+assert(v.y.high > 1 and v.y.high < 1.1, "implicit narrow peak changes the automatic range")
+print("plot domain checks passed")

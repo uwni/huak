@@ -185,6 +185,8 @@ zig build bench -p "$(mktemp -d)" -Dbench=plot -Doptimize=ReleaseFast -Dlibtypst
 
 `LIBTYPST` 指向同一个预编译的 libtypst 动态库。比较已构建的程序时每个样本启动新进程，交替运行两个版本。以每次的 `construct_ms + export_ms` 统计绘图时间，单独记录进程峰值 `peak_rss_bytes`，逐次比较 SVG 大小和 BLAKE3。
 
+函数图的运行参数与测量记录见 [Plot 基准](plot.md)，包括[普通函数分段](plot.md#普通函数分段对照)与[单变量求解](plot.md#单变量求解与-plot-对照)。
+
 ### 2026-12-14 路径存储对比
 
 基线是保留原生椭圆弧的 `9de0c0d`。两个版本使用相同的工作区依赖、plot 源码和输入，均在 macOS arm64 上用 Zig 0.17.1 ReleaseFast 编译。每组先各预热一次，再逐轮交换先后顺序。各阶段和每轮总耗时分别取中位数。

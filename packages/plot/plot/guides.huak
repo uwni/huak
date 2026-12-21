@@ -4,50 +4,36 @@ import colors.alpha
 import geometry.{rectangle}
 import object.{append, draw, fill, bounds}
 import transform.translate
-import "model.huak".{Figure, Side, Segments, horizontal, primary}
-import "rulers.huak" as rulers
+import "model.huak".{Figure, Segments, horizontal}
+import "axes.huak" as axes
 import "arrows.huak" as arrows
-import "scales.huak" as scales
 import "markers.huak" as markers
 import "fills.huak".relative_fill
 import "labels.huak" as labels
 import "heatmap.huak" as heat
-import "panels.huak".Panel
+import "panels.huak".View
 import palette
 import "layers.huak".{series_color, series_pen, series_marker}
 
-export fn decorations(dst:picture, panel:Panel, fig:Figure, foreground:bool)
+export fn decorations(dst:picture, panel:View, fig:Figure)
     ax := panel.source
     o := panel.origin; s := panel.size
     ink := pen(fig.ink, 0.6pt)
-    grid := pen(fig.grid_color, 0.4pt)
-    minor_grid := pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt)
-    spines := ax.spines ?? keys(panel.rulers_by_side)
-    for side in keys(panel.rulers_by_side) do
-        cross := "x"
-        if horizontal(side) then cross = "y" end
-        pieces := panel.rulers_by_side[primary(ax, cross)].partition.pieces
-        rulers.paint(dst, panel.rulers_by_side[side], o, s, ink, grid, minor_grid, foreground, scales.index(spines, side) >= 0, pieces)
+    for r in panel.axes do
+        axes.paint(dst, r, o, s, ink)
     end
-    if foreground then
-        // A spine can also be a bare frame edge without a scale or ticks.
-        for side in spines do
-            if not dict_contains(panel.rulers_by_side, side) then
-                dim := "x"; start := o
-                if not horizontal(side) then dim = "y" end
-                if side == "top" then start = o+(0pt, s.y) end
-                if side == "right" then start = o+(s.x, 0pt) end
-                frame := copy(panel.rulers_by_side[primary(ax, dim)])
-                frame.side = side
-                frame.spec = Side()
-                rulers.spine(dst, frame, start, ink)
-            end
-        end
-        heading := ax.title
-        if heading != none then
-            share := title_share(ax.title_align)
-            labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.title_offset), (share, 1))
-        end
+    // A frame is independent of the axes and follows the default axes.
+    for side in ax.frame do
+        m := panel.maps[0]; start := o; distance := 0pt
+        if not horizontal(side) then m = panel.maps[1] end
+        if side == "top" then distance = s.y; start = o+(0pt, distance) end
+        if side == "right" then distance = s.x; start = o+(distance, 0pt) end
+        if not axes.occupies(panel.axes, m.along_x, distance) then axes.spine(dst, m, start, ink) end
+    end
+    heading := ax.title
+    if heading != none then
+        share := title_share(ax.title_align)
+        labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.title_offset), (share, 1))
     end
 end
 
@@ -60,7 +46,7 @@ end
 
 // Measure the very same samples and labels we paint. Spacing between
 // cells stays inside the legend, with no padding at its outer edges.
-export fn prepare_legend(panel:Panel, fig:Figure, colors:list)
+export fn prepare_legend(panel:View, fig:Figure, colors:list)
     cells := []
     low := (0pt, 0pt); high := low
     for entry in panel.legends do
@@ -84,7 +70,7 @@ export fn prepare_legend(panel:Panel, fig:Figure, colors:list)
                 a := at+(3pt, 0pt); b := at+(21pt, 0pt)
                 if s.legend_line then
                     strokes = markers.underlay(dst, ends.start.marker, ends.finish.marker)
-                    rulers.segment(strokes, a, b, series_pen(s, ink, fig.line_width))
+                    axes.segment(strokes, a, b, series_pen(s, ink, fig.line_width))
                 end
                 markers.endpoints(dst, strokes, ends, [a], [b], ink)
             end
@@ -93,14 +79,14 @@ export fn prepare_legend(panel:Panel, fig:Figure, colors:list)
             if kind == "arrow" or kind == "lines" or kind == "hline" or kind == "vline" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(strokes, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
-            elseif kind == "graph" or kind == "parametric" or kind == "sampled_graph" or kind == "sampled_parametric" then
+            elseif kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, "none", 6pt, none)
             elseif kind == "errorbars" then
                 stroke := series_pen(item, ink, fig.line_width)
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
                 if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
-                rulers.segment(strokes, a, b, stroke); rulers.segment(strokes, a-cap, a+cap, stroke); rulers.segment(strokes, b-cap, b+cap, stroke)
+                axes.segment(strokes, a, b, stroke); axes.segment(strokes, a-cap, a+cap, stroke); axes.segment(strokes, b-cap, b+cap, stroke)
             elseif kind == "rectangles" or kind == "band" then
                 corner := at+(2pt, -3pt)
                 extent := (20pt, 6pt)
@@ -143,7 +129,7 @@ export fn prepare_legend(panel:Panel, fig:Figure, colors:list)
     panel.legend_body = body
 end
 
-export fn legend(dst:picture, panel:Panel)
+export fn legend(dst:picture, panel:View)
     body := panel.legend_body
     if body != none then append(dst, body, translate(panel.legend_origin)) end
 end
@@ -151,7 +137,7 @@ end
 export bar_width := 10pt
 export bar_label_offset := 5pt
 
-export fn colorbar(dst:picture, panel:Panel, ink:color)
+export fn colorbar(dst:picture, panel:View, ink:color)
     item := panel.color_layer
     if item == none then return end
     vertical := panel.source.colorbar == "right"
@@ -173,11 +159,11 @@ export fn colorbar(dst:picture, panel:Panel, ink:color)
         t := heat.normalized(item, panel.color_ticks[i])
         if vertical then
             p := origin+(size.x, size.y*t)
-            rulers.segment(dst, p, p+(3pt, 0pt), stroke)
+            axes.segment(dst, p, p+(3pt, 0pt), stroke)
             labels.place(dst, panel.color_labels[i], p+(bar_label_offset, 0pt), (0, 0.5))
         else
             p := origin+(size.x*t, 0pt)
-            rulers.segment(dst, p, p-(0pt, 3pt), stroke)
+            axes.segment(dst, p, p-(0pt, 3pt), stroke)
             labels.place(dst, panel.color_labels[i], p-(0pt, bar_label_offset), (0.5, 1))
         end
     end

@@ -7,8 +7,8 @@ import "../plot.huak".*
 import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
 
-fn bare() -> Axis
-    return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [1, 100], xscale: "log10", xreverse: true, ylim: [0, 1])
+fn bare() -> Panel
+    return Panel(x: Scale(limits: [1, 100], kind: "log10", reverse: true), y: Scale(limits: [0, 1]))
 end
 
 fn center(fig:Figure) -> vec2
@@ -21,7 +21,7 @@ end
 // on a reversed log axis. The expected radius includes any visible stroke.
 fn check(symbol:Marker, radius:length; hollow:bool = false, errors:bool = false)
     fig := Figure(200pt, 140pt, background: none)
-    ax := add_axis(fig, bare())
+    ax := add_panel(fig, bare())
     plotting ax do
         if errors then
             +Errorbars([10], [0.5], [8], upper: [70], orientation: "horizontal", marker: symbol)
@@ -62,7 +62,9 @@ check(bar sized 12pt, 4pt)
 // square's corner a scaled copy would add sqrt(2) times the requested gap.
 fn diagonal(name:string, radius:length; brush:pen? = none)
     fig := Figure(200pt, 200pt, background: none)
-    ax := add_axis(fig, Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [], xlim: [0, 1], ylim: [0, 1], equal: true))
+    ax := add_panel(fig, Panel(x: Scale(limits: [0, 1]), y: Scale(limits: [0, 1]), equal: true))
+    insert(ax, Axis("bottom", ax.x, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
+    insert(ax, Axis("left", ax.y, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
     plotting ax do
         +Lines([0.1, 0.5, 0.9], [0.1, 0.5, 0.9], marker: marker(name, size: 12pt, gap: 2pt, stroked: brush != none, pen: brush), width: 2pt)
     end
@@ -84,7 +86,7 @@ diagonal("circle", 6pt+math.sqrt(2)*1pt, brush: pensquare(2pt))
 
 // Both clearances reach the midpoint. No shaft should remain between them.
 nearby := Figure(200pt, 140pt, background: none)
-pair := add_axis(nearby, bare())
+pair := add_panel(nearby, bare())
 plotting pair do
     +Lines([9, 100/9], [0.5, 0.5], marker: marker("circle", size: 4pt, gap: 3pt))
 end
@@ -94,7 +96,7 @@ assert(len(region_intersection(region(render nearby), rectangle(center(nearby)-(
 // budget even on this short series. Keep the source dash phase intact
 // and put the same gap in the legend sample.
 dense := Figure(800pt, 140pt, background: none)
-row := add_axis(dense, Axis(xlim: [-1, 50], ylim: [0, 1], grid: false, legend: inside(x: 0), spines: [], ticks_visible: false, labels_visible: false))
+row := add_panel(dense, Panel(x: Scale(limits: [-1, 50]), y: Scale(limits: [0, 1]), legend: inside(x: 0)))
 xs := []; ys := []
 for i in 0:49 do xs += [i]; ys += [0.3] end
 dot := marker("circle", size: 6pt, gap: 1pt, pen: pen(rgb(0, 0, 0), 1pt))
@@ -107,7 +109,9 @@ assert(len(dashed.paths[0]) == 49, "the marker gap split a dashed path")
 // A green line lies under the left gap. The right gap exposes the orange
 // page behind the transparent plot. Verify both on the exported PDF.
 fig := Figure(200pt, 200pt, background: none)
-ax := add_axis(fig, bare())
+ax := add_panel(fig, bare())
+insert(ax, Axis("bottom", ax.x, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
+insert(ax, Axis("left", ax.y, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
 plotting ax do
     +Lines([100, 10], [0.5, 0.5], width: 6pt, color: rgb(0, 1, 0))
     +Lines([80, 10, 2], [0.5, 0.5, 0.5], width: 4pt, color: rgb(1, 0, 0), marker: marker("circle", size: 12pt, gap: 5pt, stroked: false, fill: rgb(0, 0, 1)))

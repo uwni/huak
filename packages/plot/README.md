@@ -6,13 +6,13 @@ Plot 是独立的二维绘图包。主要接口使用 Huak 的块、mixfix 和�
 import "../plot.huak".*
 
 fig := figure with width 14cm height 9cm
-ax := axis of fig at (0, 0)
+ax := add_panel(fig)
 point := marker "circle" sized 5pt
 
 plotting ax do
     title typ[Measurement and model]
-    xlabel typ[Time $t$]
-    ylabel typ[Amplitude]
+    +Axis("bottom", ax.x, ticks: Ticks(), label: typ[Time $t$])
+    +Axis("left", ax.y, ticks: Ticks(), label: typ[Amplitude])
     +lines x [0,1,2] y [0,1,0.6] named typ[Model]
     +scatter x [0,1,2] y [0.1,0.9,0.7] marked point named typ[Measured]
     legend inside(x: 0)
@@ -21,15 +21,122 @@ end
 default render fig
 ```
 
-以上脚本放在 `examples/` 下。`in` 是 Huak 的保留词，轴构造使用 `axis of … at …`。图层构造及属性组合不加入坐标区，`+` 才执行加入；区块结束不隐式渲染。
+以上脚本放在 `examples/` 下。`add_panel(fig)` 创建绘图区并把它加入画布。`plotting` 块中的 `+` 添加图层或坐标轴，最后用 `render` 绘制。
 
 其他项目在自己的 `huak.zon` 的 `.dependencies` 里写 `.{ .name = "@uwni/plot", .path = "<到本目录的相对路径>" }`，再 `import "@uwni/plot".*`。plot 画箭头用的 arrows 已在本目录的 `huak.zon` 里声明，使用方不必再写。
 
+## 共享时间轴与跨图网格
+
+```huak
+import "../plot.huak".*
+
+time := Scale(limits: [0, 4])
+seconds := Ticks(step: 1)
+a := Panel(x: time)
+b := Panel(x: time, cell: (1, 0))
+fig := Figure(360pt, 240pt, panels: [a, b],
+    grids: [Grid(x: time, ticks: seconds, across: [a, b])])
+
+plotting a do
+    +Axis("left", a.y, ticks: Ticks())
+    +Lines([0, 1, 3, 4], [0, 1, 0, 2])
+end
+plotting b do
+    +Axis("left", b.y, ticks: Ticks())
+    +Axis("bottom", time, ticks: seconds, label: typ[Time (s)])
+    +Lines([0, 1, 2, 4], [8, 3, 5, 2])
+end
+default render fig
+```
+
+`Scale` 定义数据到绘图区的映射。两个面板引用同一个 `time`，所以共享时间范围。`Ticks` 定义刻度选取规则。底轴和网格同时引用 `time` 和 `seconds`，因此只需计算一套刻度值。
+
+`Grid` 属于 `Figure`。`x:` 在横轴刻度处画竖线，`y:` 在纵轴刻度处画横线。`across:` 列出使用同一尺度且在相应方向对齐的面板。网格可以独立于坐标轴显示，穿过相邻面板间的空隙，在未选的行列和断轴缺口处留空。`Grid(x: a.x, y: a.y, ticks: Ticks(), across: [a])` 在单图上按两个方向各自的范围生成刻度。两方向也可以各写一个 `Grid`，分别传入不同的规则。用 `level: "minor"` 选择次刻度，`pen:` 控制线型。
+
+[三路波形源码](examples/shared_grid.huak) · [SVG](gallery/shared_grid.svg)
+
+网格默认在数据下方。要在填色区域上标出采样时刻，设置 `foreground: true` 即可将这组网格画在数据上方、坐标轴与图例下方。
+
+![三路波形共用时间轴，主次网格贯穿各图](gallery/shared_grid.svg)
+
+## 刻度与副轴
+
+| 需要的效果 | 写法 |
+| --- | --- |
+| 只画轴线 | `Axis("bottom", a.x)` |
+| 自动选取刻度 | `Axis("bottom", a.x, ticks: Ticks())` |
+| 每隔 2 个单位画刻度 | `Axis("bottom", a.x, ticks: Ticks(step: 2))` |
+| 在指定位置显示标签，隐藏短线 | `Axis("top", a.x, ticks: Ticks(values: [0, 3, 9]), ticks_visible: false)` |
+
+同一尺度可配多套刻度。要让上、下两轴共用自动选取的刻度，就把同一个 `Ticks()` 对象传给它们。字体、标签和短线方向由各自的 `Axis` 控制。
+
+对于两个独立物理量，给各自的图层和坐标轴传入对应的尺度。例如 `Lines(xs, ys, y: phase)` 与 `Axis("right", phase, ticks: Ticks())` 共用相位尺度，其他图层仍使用面板的 `x`、`y`。[四边轴示例](examples/four_sides.huak)
+
+对于单位换算或波长与频率这样的对应关系，用 `derived` 指定一对互逆函数。函数须在整个显示范围（含自动留白）内严格单调且有定义。程序只在两端和中点检查往返误差。
+
+下图底轴以纳米为单位，顶轴以太赫兹为单位。竖线按频率每隔 10 THz 绘制，沿波长方向的间距逐渐增大。
+
+```huak
+fn reciprocal(x:float) -> float return 299792.458/x end
+wavelength := Scale(limits: [1200, 1650])
+frequency := derived(wavelength, forward: reciprocal, inverse: reciprocal)
+channels := Ticks(step: 10)
+a := Panel(x: wavelength)
+plotting a do
+    +Axis("bottom", wavelength, ticks: Ticks(step: 50))
+    +Axis("top", frequency, ticks: channels)
+end
+fig := Figure(panels: [a], grids: [Grid(x: frequency, ticks: channels, across: [a])])
+```
+
+[波长与频率示例](examples/secondary_scale.huak) · [SVG](gallery/secondary_scale.svg)
+
+![波长与频率双横轴](gallery/secondary_scale.svg)
+
+## 图内坐标轴与边框
+
+横轴范围为 `[-10, 10]` 时，下面的纵轴位于 `x = 1`，横轴位于 `y = 0`。
+
+```huak
+a := Panel(x: Scale(limits: [-10, 10]), y: Scale(limits: [-3, 3]))
+plotting a do
+    +Axis("left", a.y, ticks: Ticks(), at: 1)
+    +Axis("bottom", a.x, ticks: Ticks(), at: 0)
+end
+```
+
+`Axis` 的第一项决定轴的方向和标签朝向，`at` 使用面板另一方向的默认尺度。省略 `at` 时，轴贴在相应边缘，同侧的多根轴按添加顺序向外排列。坐标须在可见区间内。轴线、刻度短线和文字分别由 `line_visible`、`ticks_visible`、`labels_visible` 控制。
+
+用 `a.frame = ["left", "right", "top", "bottom"]` 单独指定边框。网格遇到重合的可见轴线会让出该段，保留面板间隙和其余面板中的线段。单独的边框不会截断网格。
+
+轴端的单向刻度短线与轴线连续描边，双向刻度横贯轴线。箭头或断口斜线已标示端点时，保留标签，省去该处重复的短线。
+
+[图内轴源码](examples/interior_axes.huak) · [SVG](gallery/interior_axes.svg)
+
+![纵轴位于 x = 1](gallery/interior_axes.svg)
+
+## 从旧接口迁移
+
+| 原写法 | 当前写法 |
+| --- | --- |
+| `ax := axis(fig)` | `ax := add_panel(fig)` |
+| `link_x(fig, [a, b])` | 构建面板时都传入 `x: time`，纵轴同理 |
+| `Axis(scale: "log10", limits: bounds)` | `Scale(kind: "log10", limits: bounds)` |
+| `Ruler("left", a.y)` | `Axis("left", a.y, ticks: Ticks())` |
+| `ax.x.ticks = xs` | 给轴与网格传入 `ticks: Ticks(values: xs)`，共享时复用同一对象 |
+| `axis.step`、`axis.decades`、`axis.minorticks` | `Ticks` 的 `step`、`decades`、`minor` |
+| `Grid(x: time, across: [a], ticks: "minor")` | `Grid(x: time, ticks: t, level: "minor", across: [a])`，其中 `t` 含次刻度 |
+| `layer.x`、`layer.y` 中的数据列 | `layer.xs`、`layer.ys`。原字段名用于可选的尺度引用 |
+| `on_axes x t y u` | `on_scales x t y u` |
+| `xlabel typ[Time]` | `+Axis("bottom", ax.x, ticks: Ticks(), label: typ[Time])` |
+
+旧版宿主缺少判断对象身份的 `same_ref`，请使用同一工作区编译的 Huak。
+
 ## 图种与组成
 
-- 折线、散点、哑铃图、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形、热图和[桑基图](#桑基图)。
+- [函数与参数曲线](examples/functions.huak)、[分段函数与整数阶梯](examples/waveforms.huak)、折线、散点、哑铃图、分组／堆叠柱状、直方、误差棒、区间带／面积、箱形、热图和[桑基图](#桑基图)。
 - 线性／对数／分类轴、反向轴、等比例坐标、主次刻度、自定义文字／公式刻度。
-- 规则网格子图、共用坐标轴、图例、色条、参考线和注记。
+- 规则网格子图、共享尺度和刻度、图例、色条、参考线和注记。
 - 上下左右独立坐标轴、刻度重映射、轴端及折线箭头，以及带透明缺口的线性和对数断轴。
 - 共用 Marker：圆、方形、菱形、四向三角形、加号、叉号、星形和自定义路径。
 
@@ -37,9 +144,42 @@ default render fig
 
 如需指定图题与顶轴之间的留白，在渲染前设置 `ax.title_gap = 12pt`。间距从顶轴可见内容的上缘量至图题下缘。无顶轴时从绘图区上边量起，默认 `none` 沿用自动布局。
 
+## 分段函数与整数阶梯
+
+直接把函数传给 `graph`。上升沿、平台和下降沿都写在函数里。需要支持 `expr.partition` 的 Huak。
+
+```huak
+fn gate(x:int) -> float
+    if x%3 == 1 then return 1 else return 0 end
+end
+
+fn ramp(x:float) -> float
+    if x < 1 then return 0
+    elseif x < 2 then return x-1
+    elseif x < 4 then return 1
+    elseif x < 7 then return (7-x)/3
+    else return 0 end
+end
+
+plotting ax do
+    +graph gate over [0, 9]
+    +graph ramp over [0, 9]
+end
+```
+
+`int` 参数表示整数序列。Plot 在每个区间 `[k,k+1)` 保持 `f(k)`，值改变时才补竖线。上例只有 6 次跳变，整条阶梯共 13 段。整数按 Huak 原有的取余规则求值。
+
+`float` 参数表示实数函数。自动范围和绘制共用已确定的分界点。连续的折角共享端点，跳变两侧分开绘制，孤立值画点。上例的斜坡和平台只需 5 段直线。非线性部分在各自区间内按页面容差细分。
+
+也可以直接写 `2*x+1 < c`、`abs(x-a)`、`min`、`max` 或取整函数。[定义域和折角示例](examples/domains.huak)用一个初始段画出三角波，并演示根号的垂直切线和分母含无理数零点的有理函数。已知极点按各视图的纵轴范围裁剪，建议为渐近线指定纵轴范围。
+
+![折角、根号定义域与两个极点](gallery/domains.svg)
+
+可变全局、循环和未知调用会沿用普通采样，仍可能漏掉窄峰。需要确认边界是否已提取时，查看 [`expr.partition` 的返回状态](functions.md)。
+
 ## 配色
 
-默认图表使用 `theme.light()` 的白垩底色、石墨轴线和浅色网格。图例沿用图表底色，`background: none` 时两者都透明。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
+默认配色取自 `theme.light()`。画布采用白垩底色，添加坐标轴和网格时分别使用石墨色与浅色。图例沿用图表底色，`background: none` 时两者都透明。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
 
 `Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。系列默认循环使用 `palette.huak()` 的群青、朱砂、石绿、粉紫、赭黄和浅石青。热图默认用 `palette.sequential()`，按 `clim` 在色标间插值，并与色条共用取色规则。`palette.diverging()` 从群青经过白垩过渡到朱砂。
 
@@ -50,10 +190,12 @@ import theme
 
 t := theme.dark()
 ink := t.ink
-ticks := typ.module[#let style(body) = text(fill: huak.ink, body)]
-fig := Figure(background: t.paper, ink: t.ink, grid_color: t.grid, palette: t.series, tick_style: ticks)
-ax := axis(fig)
+tick_text := typ.module[#let style(body) = text(fill: huak.ink, body)]
+fig := Figure(background: t.paper, ink: t.ink, grid_color: t.grid, palette: t.series, tick_style: tick_text)
+ax := add_panel(fig)
 plotting ax do
+    +Axis("bottom", ax.x, ticks: Ticks())
+    +Axis("left", ax.y, ticks: Ticks())
     +Heatmap([[0, 2], [1, 3]], colormap: palette.viridis(), clim: [0, 3])
     colorbar "right"
 end
@@ -77,8 +219,10 @@ xs := [0, 1, 2, 3, 4]
 ys := [100, 102, 101, 104, 103]
 teal := color.hex("#008769")
 fig := Figure()
-ax := axis(fig)
+ax := add_panel(fig)
 plotting ax do
+    +Axis("bottom", ax.x, ticks: Ticks())
+    +Axis("left", ax.y, ticks: Ticks())
     ylim [99, 105]
     +area(xs, ys, baseline: 99) filled plot.linear((0, 0), (0, 1), [teal.alpha(0), teal.alpha(0.45)])
     +lines x xs y ys colored teal
@@ -106,7 +250,7 @@ end
 
 ## 图例位置
 
-`legend` 接受 `Position` 或 `none`（默认隐藏）。用 `inside()` 把图例放在绘图区右上角，用 `outside("right")` 把图例放在右侧居中。图例默认单列，列数由 `Axis.legend_columns` 指定。
+`legend` 接受 `Position` 或 `none`（默认隐藏）。用 `inside()` 把图例放在绘图区右上角，用 `outside("right")` 把图例放在右侧居中。图例默认单列，列数由 `Panel.legend_columns` 指定。
 
 | 位置 | 写法 |
 |---|---|
@@ -167,7 +311,7 @@ export final := animation.snapshot(chart, growth.duration)
 
 ## 断轴
 
-在 `plotting` 块中，`breaks "left" over [[8,88]] gap 13pt` 省略左轴上的开区间 (8, 88)。轴线与网格直接分段绘制，8 和 88 两个端点之间恰好相隔 13pt。更多写法见 [断轴示例](examples/broken_axes.huak) 和 [四边轴示例](examples/four_sides.huak)。
+将纵向尺度设为 `Scale(limits: [0, 100], breaks: [[8, 88]], break_gap: 13pt)` 可省略开区间 (8, 88)。轴线与网格直接分段绘制，8 和 88 两个端点之间恰好相隔 13pt。更多写法见 [断轴示例](examples/broken_axes.huak) 和 [四边轴示例](examples/four_sides.huak)。
 
 ## 运行与验收
 
@@ -194,7 +338,7 @@ zig build -Doptimize=ReleaseSafe \
 性能基准在根目录运行：
 
 ```sh
-zig build bench -Dbench=plot -Doptimize=ReleaseSafe \
+zig build bench -Dbench=plot -p target/plot-host -Doptimize=ReleaseSafe \
   -Dlibtypst=libtypst/target/release/libtypst.dylib
 ```
 

@@ -11,14 +11,14 @@ fn change(d:BarDatum) -> string?
 end
 
 fig := Figure(540pt, 360pt, margin: 12pt, gap: 24pt, ink: graphite)
-a := axis(fig, (0, 0))
-b := axis(fig, (0, 1))
-c := axis(fig, (1, 0))
-d := axis(fig, (1, 1))
+a := add_panel(fig)
+b := add_panel(fig, Panel(cell: (0, 1)))
+c := add_panel(fig, Panel(cell: (1, 0)))
+d := add_panel(fig, Panel(cell: (1, 1)))
 for ax in [a, b, c, d] do
-    ax.grid = false
+    insert(ax, Axis("bottom", ax.x, ticks: Ticks()))
+    insert(ax, Axis("left", ax.y, ticks: Ticks()))
     ax.title_align = "left"
-    ax.spines = ["bottom", "left"]
 end
 
 xs := ["A", "B", "C"]

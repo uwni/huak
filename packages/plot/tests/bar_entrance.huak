@@ -11,16 +11,16 @@ end
 // Compare the visible ink against the resolved plot, without axis decorations.
 fn check(horizontal:bool, reversed:bool, stack:bool)
     fig := Figure(270pt, 180pt, background: none)
-    ax := Axis(xticks: [], yticks: [], ticks_visible: false, labels_visible: false, grid: false, spines: [])
-    add_axis(fig, ax)
+    ax := Panel()
+    add_panel(fig, ax)
     orientation := "vertical"
     if horizontal then
         orientation = "horizontal"
-        ax.xlim = [-4, 8]
-        ax.xreverse = reversed
+        ax.x.limits = [-4, 8]
+        ax.x.reverse = reversed
     else
-        ax.ylim = [-4, 8]
-        ax.yreverse = reversed
+        ax.y.limits = [-4, 8]
+        ax.y.reverse = reversed
     end
     growth := GrowFromBaseline(duration: 2, easing: "linear")
     base := 1

@@ -1,0 +1,280 @@
+// Each axis projects a scale at a panel edge or a data coordinate.
+import assertions.assert
+import math.{max, min, norm}
+import geometry.compound
+import object.{append, draw}
+import "model.huak".Axis
+import "ticks.huak" as selections
+import "breaks.huak".Mapping
+import "labels.huak" as labels
+import "arrows.huak" as arrows
+import "@uwni/arrows" as tips
+import "breaks.huak" as cuts
+
+export struct AxisLayout(spec:Axis, mapping:Mapping)
+    ticks:selections.TickSet? = none
+    distance:length = 0pt
+    reserve:bool = false
+    bodies:list = []
+    measured_ticks:list? = none
+    longest:length = 0pt
+    offset:length = 0pt
+    depth:length = 0pt
+    extent:length = 0pt
+    tick_span:vec2 = (0pt, 0pt)
+    tick_label_offset:length = 0pt
+    label_offset:length = 0pt
+end
+
+minor_scale := 0.5
+
+export fn prepare(r:AxisLayout, sets:list, cell:vec2)
+    r.reserve = false
+    r.measured_ticks = none
+    r.ticks = none
+    spec := r.spec.ticks
+    if spec == none then
+        assert(r.spec.labels == none, "axis tick labels require ticks")
+        return
+    end
+    selected := selections.bind(sets, spec, r.mapping, cell)
+    if r.spec.labels != none then selected.fixed = true end
+    r.ticks = selected
+end
+
+fn tick_text(r:AxisLayout, values:list, font:length, tick_style:typ.module?) -> list
+    size := r.spec.font_size ?? font
+    style := r.spec.tick_style ?? tick_style
+    assert(size > 0pt, "font size must be positive")
+    supplied := r.spec.labels
+    if supplied != none then
+        assert(len(supplied) == len(values), "tick positions and labels differ in length")
+        return supplied
+    end
+    if not r.spec.labels_visible then return [] end
+    result := []
+    format := r.spec.format
+    for value in values do
+        if r.mapping.domain.kind == "category" then result += [labels.literal(str(value), size, style)]
+        else result += [labels.number(value, size, format, style)] end
+    end
+    return result
+end
+
+// The final span includes equal-aspect fitting and the margins of peers
+// in the row and column. Omitted intervals cannot hold labels.
+export fn constrain(r:AxisLayout, size:vec2)
+    selected := r.ticks
+    if selected == none or selected.fixed or r.longest == 0pt then return end
+    along_x := r.mapping.along_x
+    available := cuts.span(size, along_x)
+    for hole in selected.partition.gaps do available = available-(hole.stop-hole.start) end
+    gap := 6pt
+    if along_x then gap = 10pt end
+    fit := max(2, int(available/(r.longest+gap)))
+    selected.fit = min(selected.fit, fit)
+end
+
+export fn measure(r:AxisLayout, font:length, tick_style:typ.module?)
+    spec := r.spec
+    along_x := r.mapping.along_x
+    rotation := spec.tick_rotation
+    selected := r.ticks
+    assert(spec.tick_size >= 0pt, "tick size must be nonnegative")
+    tick := 0pt
+    if selected != none then
+        measured := r.measured_ticks
+        if measured != none and same_ref(measured, selected.major) then return end
+        r.measured_ticks = selected.major
+        r.bodies = tick_text(r, selected.major, font, tick_style)
+        tick = spec.tick_size
+    else r.bodies = [] end
+    r.longest = 0pt
+    direction := spec.tick_direction
+    assert(direction == "out" or direction == "in" or direction == "both", "unknown tick direction")
+    r.tick_span = (0pt, tick)
+    if direction == "in" then r.tick_span = (0pt, -tick) end
+    if direction == "both" then r.tick_span = (-tick/2, tick/2) end
+    r.tick_label_offset = tick+3pt
+
+    // Depth includes a margin. Extent ends at the visible guide, where
+    // the requested gap to an outside legend begins.
+    r.extent = 0pt
+    if selected != none and spec.ticks_visible then
+        if len(selected.major) > 0 then r.extent = max(0pt, r.tick_span.y)
+        elseif len(selected.minor) > 0 then r.extent = max(0pt, minor_scale*r.tick_span.y) end
+    end
+    thickness := 0pt
+    if spec.labels_visible then
+        for body in r.bodies do
+            extent := labels.extent(body, rotation)
+            r.longest = max(r.longest, cuts.span(extent, along_x))
+            thickness = max(thickness, cuts.span(extent, not along_x))
+        end
+        if thickness > 0pt then r.extent = r.tick_label_offset+thickness end
+    end
+    r.depth = thickness+tick+10pt
+    r.label_offset = r.depth+2pt
+    heading := spec.label
+    if heading != none then
+        r.extent = r.label_offset+labels.extent(heading).y
+        r.depth = r.depth+heading.height+5pt
+    end
+end
+
+export fn segment(dst:picture, a:vec2, b:vec2, stroke:pen)
+    append(dst, draw(path(a, b), stroke))
+end
+
+// Distance from the left or bottom in page units. Both the painter and
+// the grid consume this exact position after aspect fitting and breaks.
+export fn locate(r:AxisLayout, cross:Mapping, size:vec2) -> bool
+    at := r.spec.at
+    high := r.spec.side == "right" or r.spec.side == "top"
+    if at != none then
+        distance := cuts.position(cross.partition.pieces, at)
+        assert(distance != none, "axis placement must lie within a retained interval of the perpendicular axis")
+        if distance != none then r.distance = distance end
+        // Reserve a margin only if the labels reach beyond the data area.
+        // Once reserved, it stays reserved for this layout.
+        room := r.distance
+        if high then room = cuts.span(size, cross.along_x)-room end
+        if not r.reserve and room < r.extent then
+            r.reserve = true
+            return true
+        end
+    elseif high then
+        r.distance = cuts.span(size, cross.along_x)+r.offset
+    else r.distance = -r.offset end
+    return false
+end
+
+export fn occupies(axes:list, along_x:bool, distance:length) -> bool
+    for r in axes do
+        if r.spec.line_visible and r.mapping.along_x == along_x and math.abs(r.distance-distance) < 1e-8pt then return true end
+    end
+    return false
+end
+
+// A single-sided terminal tick is the first or last leg of the shaft.
+// Two separate butt caps would leave the outside of the corner unpainted.
+struct TerminalTicks
+    low:vec2? = none
+    high:vec2? = none
+    both:bool = false
+end
+
+fn shaft(dst:picture, a:vec2, b:vec2, ink:pen, ends:string, size:length, head:function?, first:vec2?, last:vec2?, both:bool)
+    if both and (first != none or last != none) then
+        // A two-sided tick crosses the shaft. Stroke the T as one object
+        // so a translucent pen covers the intersection only once.
+        if ends == "none" then
+            ticks := [path(a, b)]
+            if first != none then ticks += [path(a-first, a+first)] end
+            if last != none then ticks += [path(b-last, b+last)] end
+            append(dst, draw(compound(ticks), ink))
+        else
+            marks := []
+            if first != none then marks += [tips.along(tips.bar.with(width: 2*norm(first)), 0)] end
+            if last != none then marks += [tips.along(tips.bar.with(width: 2*norm(last)), 1)] end
+            arrows.stroke(dst, [a, b], ink, ends, size, head, marks:)
+        end
+        return
+    end
+    points := []
+    if first != none then points += [a+first] end
+    points += [a, b]
+    if last != none then points += [b+last] end
+    // The terminal leg must not increase the length available for an arrow.
+    arrows.stroke(dst, points, ink, ends, min(size, norm(b-a)/2), head)
+end
+
+export fn spine(dst:picture, mapping:Mapping, start:vec2, ink:pen; ends:string = "none", arrow_size:length = 6pt, arrow_head:function? = none, ticks:TerminalTicks = TerminalTicks())
+    tangent := (1, 0); normal := (0, 1)
+    if not mapping.along_x then tangent = (0, 1); normal = (1, 0) end
+    pieces := mapping.partition.pieces
+    for i in 0:len(pieces)-1 do
+        piece := pieces[i]
+        low := start+tangent*piece.start; high := start+tangent*piece.stop
+        a := low; b := high
+        first := ticks.low; last := ticks.high
+        if mapping.domain.reversed then
+            a = high; b = low
+            first = ticks.high; last = ticks.low
+        end
+        // A break slash or an arrowhead already marks its endpoint.
+        if i > 0 or ends == "start" or ends == "both" then first = none end
+        if i < len(pieces)-1 or ends == "end" or ends == "both" then last = none end
+        visible := arrows.visible_ends(ends, i == 0, i == len(pieces)-1)
+        shaft(dst, a, b, ink, visible, arrow_size, arrow_head, first, last, ticks.both)
+    end
+    // Center one fixed-size slash on each retained spine endpoint.
+    slash := tangent*2pt+normal*4pt
+    for gap in mapping.partition.gaps do
+        for edge in [gap.start, gap.stop] do
+            center := start+tangent*edge
+            segment(dst, center-slash, center+slash, ink)
+        end
+    end
+end
+
+fn break_endpoint(gaps:list, distance:length) -> bool
+    for gap in gaps do
+        if math.abs(distance-gap.start) < 1e-8pt or math.abs(distance-gap.stop) < 1e-8pt then return true end
+    end
+    return false
+end
+
+export fn paint(dst:picture, r:AxisLayout, origin:vec2, size:vec2, ink:pen)
+    spec := r.spec
+    along_x := r.mapping.along_x
+    start := origin+(0pt, r.distance)
+    span := (size.x, 0pt)
+    normal := (0, -1)
+    anchor := (0.5, 1)
+    if spec.side == "top" then normal = (0, 1); anchor = (0.5, 0) end
+    if not along_x then
+        start = origin+(r.distance, 0pt)
+        span = (0pt, size.y); normal = (-1, 0); anchor = (1, 0.5)
+        if spec.side == "right" then normal = (1, 0); anchor = (0, 0.5) end
+    end
+    stroke := spec.pen ?? ink
+    ticks := TerminalTicks(both: spec.tick_direction == "both")
+    length := cuts.span(size, along_x)
+    selected := r.ticks
+    for minor in [false, true] do
+        if selected == none then break end
+        points := selected.major
+        factor := 1.0
+        if minor then points = selected.minor; factor = minor_scale end
+        for i in 0:len(points)-1 do
+            distance := cuts.position(r.mapping.partition.pieces, points[i])
+            if distance != none then
+                offset := (distance, 0pt)
+                if not along_x then offset = (0pt, distance) end
+                at := start+offset
+                has_slash := spec.line_visible and break_endpoint(r.mapping.partition.gaps, distance)
+                if spec.ticks_visible and spec.tick_size > 0pt and not has_slash then
+                    tip := normal*(r.tick_span.y*factor)
+                    if spec.line_visible and math.abs(distance) < 1e-8pt then
+                        if ticks.low == none then ticks.low = tip end
+                    elseif spec.line_visible and math.abs(distance-length) < 1e-8pt then
+                        if ticks.high == none then ticks.high = tip end
+                    else
+                        segment(dst, at+normal*(r.tick_span.x*factor), at+tip, stroke)
+                    end
+                end
+                if not minor and spec.labels_visible then
+                    labels.place(dst, r.bodies[i], at+normal*r.tick_label_offset, anchor, spec.tick_rotation)
+                end
+            end
+        end
+    end
+    if spec.line_visible then spine(dst, r.mapping, start, stroke, ends: spec.arrow, arrow_size: spec.arrow_size, arrow_head: spec.arrow_head, ticks:) end
+    heading := spec.label
+    if heading != none then
+        title_rot := 0deg
+        if not along_x then title_rot = 90deg end
+        labels.place(dst, heading, start+span/2+normal*r.label_offset, anchor, title_rot)
+    end
+end

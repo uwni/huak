@@ -1,0 +1,143 @@
+// Figure guides use the final page geometry. Join through panel margins,
+// leaving actual axis omissions open. Each uninterrupted run is one stroke.
+import assertions.assert
+import colors.alpha
+import math.abs
+import "model.huak".{Scale, Figure, Grid, Panel}
+import "ticks.huak" as selections
+import "breaks.huak".{Mapping, span, Interval, position}
+import "panels.huak".{View, projection}
+import "axes.huak".{segment, occupies}
+
+fn member(views:list, panel:Panel) -> View
+    i := 0
+    while i < len(views) and not same_ref(views[i].source, panel) do i = i+1 end
+    assert(i < len(views), "grid panel belongs to another figure")
+    return views[i]
+end
+
+// Page order is known from the cells before text measurement starts.
+fn order(view:View, along_x:bool) -> int
+    if along_x then return -int(view.source.cell.x) end
+    return int(view.source.cell.y)
+end
+
+struct GridLayout(spec:Grid, targets:list, reference:Mapping, ticks:selections.TickSet)
+end
+
+fn bind(layouts:list, views:list, grid:Grid, scale:Scale, along_x:bool, sets:list, cell:vec2)
+    targets := []
+    reference:Mapping? := none
+    for target in grid.across do
+        view := member(views, target)
+        mapping := projection(view, scale, along_x)
+        assert(mapping != none, "grid scale is not used in the requested direction by every panel")
+        if reference == none then reference = mapping end
+        i := len(targets)
+        targets += [view]
+        while i > 0 and order(targets[i-1], along_x) >= order(view, along_x) do
+            assert(not same_ref(targets[i-1].source, target), "grid repeats a panel")
+            targets[i] = targets[i-1]
+            i = i-1
+        end
+        targets[i] = view
+    end
+    if reference != none then
+        layouts += [GridLayout(grid, targets, reference, selections.bind(sets, grid.ticks, reference, cell))]
+    end
+end
+
+export fn prepare(fig:Figure, views:list, sets:list, cell:vec2) -> list
+    result := []
+    for item in fig.grids do
+        grid:Grid := item
+        x := grid.x; y := grid.y
+        assert(x != none or y != none, "grid requires an x or y scale")
+        assert(len(grid.across) > 0, "grid requires at least one panel")
+        assert(grid.level == "major" or grid.level == "minor", "grid level must be major or minor")
+        if x != none then bind(result, views, grid, x, true, sets, cell) end
+        if y != none then bind(result, views, grid, y, false, sets, cell) end
+    end
+    return result
+end
+
+fn extend(result:list, low:length, high:length)
+    if high <= low then return end
+    if len(result) > 0 and result[len(result)-1].stop == low then
+        result[len(result)-1].stop = high
+    else result += [Interval(start: low, stop: high)] end
+end
+
+fn runs(views:list, along_x:bool, distance:length? = none) -> list
+    result := []
+    previous := 0
+    last := 0pt
+    for i in 0:len(views)-1 do
+        view:View := views[i]
+        index := order(view, along_x)
+        cross:Mapping := view.maps[0]
+        if along_x then cross = view.maps[1] end
+        low := span(view.origin, not along_x)
+        // The gap belongs to neither panel's axis. Keep it even when one
+        // or both of its neighbours supply their own axis line.
+        if i > 0 and index == previous+1 then extend(result, last, low) end
+        previous = index
+        last = low+span(view.size, not along_x)
+        if distance != none and occupies(view.axes, not along_x, distance) then continue end
+        pieces := cross.partition.pieces
+        for j in 0:len(pieces)-1 do
+            k := j
+            if cross.domain.reversed then k = len(pieces)-1-j end
+            extend(result, low+pieces[k].start, low+pieces[k].stop)
+        end
+    end
+    return result
+end
+
+fn draw_lines(dst:picture, layout:GridLayout, ink:pen)
+    targets := layout.targets
+    first:View := targets[0]
+    reference := layout.reference
+    along_x := reference.along_x
+    start := span(first.origin, along_x)
+    width := span(first.size, along_x)
+    for i in 1:len(targets)-1 do
+        view:View := targets[i]
+        // Same scale and physical extent imply identical data-to-page maps,
+        // including direction, logarithms, categories and fixed-width breaks.
+        assert(abs(span(view.origin, along_x)-start) < 1e-8pt and abs(span(view.size, along_x)-width) < 1e-8pt, "grid requires aligned panel projections")
+    end
+    uninterrupted := runs(targets, along_x)
+    points := layout.ticks.major
+    if layout.spec.level == "minor" then points = layout.ticks.minor end
+    for tick in points do
+        distance := position(reference.partition.pieces, tick)
+        if distance == none then continue end
+        at := start+distance
+        intervals := uninterrupted
+        // Only visible axis shafts replace grid strokes. Frame edges and
+        // data reference lines are independent of the axis system.
+        for view in targets do
+            if occupies(view.axes, not along_x, distance) then
+                intervals = runs(targets, along_x, distance)
+                break
+            end
+        end
+        for run in intervals do
+            if along_x then segment(dst, (at, run.start), (at, run.stop), ink)
+            else segment(dst, (run.start, at), (run.stop, at), ink) end
+        end
+    end
+end
+
+export fn paint(dst:picture, fig:Figure, layouts:list, foreground:bool = false)
+    for item in layouts do
+        grid:Grid := item.spec
+        if grid.foreground != foreground then continue end
+        ink := grid.pen ?? block
+            if grid.level == "minor" then return pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt) end
+            return pen(fig.grid_color, 0.4pt)
+        end
+        draw_lines(dst, item, ink)
+    end
+end

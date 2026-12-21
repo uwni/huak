@@ -1,9 +1,14 @@
 import "../plot.huak".*
 import palette
 fig := figure with width 16cm height 8cm
-a := axis of fig at (0, 0)
-b := axis of fig at (0, 1)
+a := add_panel(fig)
+b := add_panel(fig, Panel(cell: (0, 1)))
 data := [[0, 1, 2, 3], [1, 2, none, 4], [2, 3, 4, 5]]
+ticks := Ticks()
+for p in fig.panels do
+    insert(p, Axis("bottom", p.x, ticks:))
+    insert(p, Axis("left", p.y, ticks:))
+end
 plotting a do
     title typ[Matrix: rows increase upward]
     +heatmap data
@@ -11,9 +16,9 @@ plotting a do
 end
 plotting b do
     title typ[Diverging, unequal cells]
-    b.yreverse = true
-    b.grid = false
+    b.y.reverse = true
     +Heatmap(data, xedges: [0, 1, 2, 4, 7], yedges: [0, 0.5, 2, 3], colormap: palette.diverging(), clim: [0, 5])
     colorbar "bottom"
 end
+fig.grids += [Grid(ticks:, x: a.x, y: a.y, across: [a])]
 default render fig

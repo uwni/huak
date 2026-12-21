@@ -1,0 +1,118 @@
+import assertions.assert
+import math.abs
+import color.rgb
+import geometry.{point_at, measure}
+import "../plot.huak".*
+import "../plot/scales.huak" as scales
+import "../plot/panels.huak" as panels
+import "../plot/statistics.huak" as statistics
+import "../plot/layers.huak".paint_layer
+
+fn pulse(x:float) -> float
+    if x < 0.001 then return 0
+    elseif x < 0.002 then return 1
+    else return 0 end
+end
+fn ramp(x:float) -> float
+    if x < 1 then return 0
+    elseif x < 2 then return x-1
+    elseif x <= 4 then return 1
+    elseif x < 7 then return (7-x)/3
+    else return 0 end
+end
+fn isolated(x:float) -> float
+    if x == 0.001 then return 7 end
+    return 0
+end
+fn mixed(x:float) -> float
+    if x < 0.25 then return x^2 end
+    return 1
+end
+fn redundant(x:float) -> float
+    if x == 0.5 then return 1 end
+    return 1
+end
+fn joined(slope:float, x:float) -> float
+    if x < 0.5 then return x end
+    return 0.5+slope*(x-0.5)
+end
+calls := []
+fn levels(x:int) -> float
+    calls += [x]
+    if x%3 == 1 then return 1 else return 0 end
+end
+
+fn view(panel:Panel, lo:float, hi:float; reverse:bool = false, log:bool = false) -> panels.View
+    kind := "linear"
+    if log then kind = "log10" end
+    return panels.View(source: panel, layers: [], origin: (0pt, 0pt), size: (100pt, 100pt), x: scales.Domain(kind: kind, low: lo, high: hi, reversed: reverse), y: scales.Domain(kind: "linear", low: 0, high: 1))
+end
+fn paint(panel:panels.View, layer:any) -> list
+    dst := picture()
+    paint_layer(dst, panel, layer, rgb(0, 0, 0), 1pt)
+    return dst.paths
+end
+fn check(p:path, index:int, x:float, y:float)
+    q := point_at(p, index)
+    assert(abs(q.x-x*1pt) < 1e-9pt and abs(q.y-y*1pt) < 1e-9pt, "wrong knot position")
+end
+
+fig := figure with width 300pt height 180pt
+ax := add_panel(fig)
+plotting ax do +graph pulse over [0, 1] end
+panel:panels.View := panels.prepare(fig)[0]
+assert(abs(panel.y.low+0.05) < 1e-9 and abs(panel.y.high-1.05) < 1e-9, "narrow pulse affects automatic limits")
+unit_view := view(ax, 0, 1)
+p := paint(unit_view, panel.layers[0])
+assert(len(p) == 3, "two jumps separate three paths")
+for segment in p do assert(len(measure(segment).curves) == 1, "one segment per plateau") end
+check(p[0], 1, 0.1, 0); check(p[1], 0, 0.1, 100); check(p[1], 1, 0.2, 100); check(p[2], 0, 0.2, 0)
+
+slopes := paint(view(ax, 0, 10), Graph(ramp, [0, 10], samples: 1))
+assert(len(slopes) == 1 and len(measure(slopes[0]).curves) == 5, "continuous slopes share their knots")
+check(slopes[0], 1, 10, 0); check(slopes[0], 2, 20, 100); check(slopes[0], 3, 40, 100); check(slopes[0], 4, 70, 0)
+back := paint(view(ax, 1.5, 6.5, reverse: true), graph ramp over [0, 10])
+check(back[0], 0, 100, 50); check(back[0], 1, 90, 100); check(back[0], 3, 0, 100/6)
+flat := paint(unit_view, graph redundant over [0, 1])
+assert(len(flat) == 1 and len(measure(flat[0]).curves) == 1, "adjacent equal constants merge")
+straight := paint(unit_view, Graph(joined.with(1), [0, 1]))
+assert(len(straight) == 1 and len(measure(straight[0]).curves) == 1, "a redundant affine branch adds no knot")
+bent := paint(unit_view, Graph(joined.with(1.0000000000000004), [0, 1]))
+assert(len(bent) == 1 and len(measure(bent[0]).curves) == 2, "one ulp of deviation is a corner")
+point := statistics.prepare([Graph(isolated, [0, 1])], none, none, [0])[0]
+assert(point.ys[2] == 7 and len(paint(unit_view, point)) == 3, "isolated value is visible and contributes to the range")
+both := paint(unit_view, Graph(mixed, [0, 1], samples: 2))
+assert(len(both) == 2, "adaptive mapping stops before the jump")
+check(both[0], len(measure(both[0]).curves), 25, 6.25)
+check(both[1], 0, 25, 100)
+logarithmic := paint(view(ax, 0, 1, log: true), Graph(ramp, [1, 10], samples: 4))
+assert(len(measure(logarithmic[0]).curves) >= 4, "a slope on logarithmic axes needs mapping")
+
+held := statistics.prepare([Graph(levels, [0, 9], samples: 1)], none, none, [0])[0]
+assert(calls == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "one call per integer including both ends")
+assert(held.xs == [0, 1, 1, 2, 2, 4, 4, 5, 5, 7, 7, 8, 8, 9])
+stairs := paint(view(ax, 0, 10), held)
+assert(len(stairs) == 1 and len(measure(stairs[0]).curves) == 13, "only changes add knots")
+for i in 0:13 do check(stairs[0], i, 10*held.xs[i], 100*held.ys[i]) end
+left := paint(view(ax, 0, 2.5), held)
+right := paint(view(ax, 6.5, 9, reverse: true), held)
+check(left[0], len(measure(left[0]).curves), 100, 0)
+check(right[0], 0, 100, 0); check(right[0], 1, 80, 0)
+assert(len(calls) == 10, "view clipping never re-evaluates a held value")
+middle := paint(view(ax, 2.25, 3.75), held)
+assert(len(measure(middle[0]).curves) == 1, "a view can lie entirely inside a held interval")
+check(middle[0], 0, 0, 0); check(middle[0], 1, 100, 0)
+edge := paint(view(ax, 1, 2), held)
+assert(len(measure(edge[0]).curves) == 3, "keep the vertical edges at both viewport boundaries")
+neg := statistics.prepare([Graph(levels, [-3.5, 1])], none, none, [0])[0]
+assert(neg.xs == [-3.5, 1, 1] and neg.ys == [0, 0, 1], "truncating remainder and a change at the right boundary")
+short := statistics.prepare([Graph(levels, [1.2, 1.8])], none, none, [0])[0]
+assert(short.xs == [1.2, 1.8] and short.ys == [1, 1])
+
+broken := figure with width 320pt height 170pt
+cuts := add_panel(broken, Panel(x: Scale(limits: [0, 9], reverse: true, breaks: [[2.5, 6.5]])))
+plotting cuts do +graph levels over [0, 9] end
+before := len(calls)
+export steps := render broken
+assert(len(calls) == before+10, "one prepared integer domain through both sides of an axis break")
+print("plot piecewise checks passed")

@@ -14,13 +14,13 @@ rust := rgb(0.76, 0.29, 0.12)
 tick := custom_marker(path((0pt, -1pt), (0pt, 1pt)), size: 13pt, filled: false, pen: pen(rust, 1.6pt))
 
 fig := Figure(400pt, 240pt, margin: 12pt, ink:, font_size: 10pt)
-ax := add_axis(fig, Axis(yreverse: true, spines: ["bottom"], title_align: "left", legend_columns: 3))
+voltages := Ticks(step: 10)
+ax := add_panel(fig, Panel(y: Scale(reverse: true), title_align: "left", legend_columns: 3))
 plotting ax do
     title typ[*Signal levels by channel*]
-    xlabel typ[Voltage (mV)]
+    +Axis("bottom", ax.x, ticks: voltages, label: typ[Voltage (mV)])
     xlim [0, 70]
-    +Side("bottom", step: 10)
-    +Side("left", grid: false, ticks_visible: false)
+    +Axis("left", ax.y, ticks: Ticks(), line_visible: false, ticks_visible: false)
     +Dumbbell(
         channels,
         low,
@@ -37,4 +37,5 @@ plotting ax do
     +Scatter(threshold, channels, marker: tick, label: typ[Threshold])
     legend outside("bottom")
 end
+fig.grids += [Grid(x: ax.x, ticks: voltages, across: [ax])]
 default render fig

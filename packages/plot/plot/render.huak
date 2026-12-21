@@ -2,7 +2,7 @@
 // decorations, layers, legend and colorbar.
 import geometry.{rectangle}
 import object.{append, fill, clip as clip_picture}
-import "model.huak".{Figure, primary}
+import "model.huak".Figure
 import "panels.huak".prepare
 import palette
 import assertions.assert
@@ -10,12 +10,13 @@ import "placement.huak".{layout}
 import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 import "bar_labels.huak" as bar_labels
+import "grids.huak" as grids
 
 export fn render(fig:Figure) -> picture
     colors := fig.palette ?? palette.huak()
     assert(len(colors) > 0, "palette must not be empty")
     panels := prepare(fig)
-    layout(fig, panels, colors)
+    grid_layouts := layout(fig, panels, colors)
     // auto_bounds crops the output to the drawn content instead of the figure.
     dst := block
         if fig.auto_bounds then return picture() end
@@ -23,8 +24,8 @@ export fn render(fig:Figure) -> picture
     end
     bg := fig.background
     if bg != none then append(dst, fill(rectangle((0pt, 0pt), fig.width, fig.height), bg)) end
+    grids.paint(dst, fig, grid_layouts)
     for panel in panels do
-        decorations(dst, panel, fig, false)
         clipped_group:picture? := none
         for i in 0:len(panel.layers)-1 do
             item:any := panel.layers[i]
@@ -33,8 +34,9 @@ export fn render(fig:Figure) -> picture
                 bar_labels.prepare(item.captions, fig, panel.source)
             end
             is_clipped:bool := item.clip
-            xr := panel.rulers_by_side[item.xaxis ?? primary(panel.source, "x")]
-            yr := panel.rulers_by_side[item.yaxis ?? primary(panel.source, "y")]
+            binding := panel.bindings[panel.series_indices[i]]
+            xr := binding.x
+            yr := binding.y
             ink := series_color(item, panel.series_indices[i], colors)
             width := fig.line_width
             if len(xr.partition.gaps) > 0 or len(yr.partition.gaps) > 0 then
@@ -53,14 +55,17 @@ export fn render(fig:Figure) -> picture
                 target = clipped_group
             else clipped_group = none end
             view := panel
-            if item.xaxis != none or item.yaxis != none then
+            if not same_ref(xr, panel.maps[0]) or not same_ref(yr, panel.maps[1]) then
                 view = copy(panel)
-                view.x = xr.scale
-                view.y = yr.scale
+                view.x = xr.domain
+                view.y = yr.domain
             end
             paint_layer(target, view, item, ink, width)
         end
-        decorations(dst, panel, fig, true)
+    end
+    grids.paint(dst, fig, grid_layouts, true)
+    for panel in panels do
+        decorations(dst, panel, fig)
         legend(dst, panel)
         colorbar(dst, panel, fig.ink)
     end

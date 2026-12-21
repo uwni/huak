@@ -43,7 +43,7 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
         .{ .id = .expr, .source = "bench/expr.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .pen_motion, .source = "bench/pen_motion.zig", .imports = &.{modules.huak} },
         .{ .id = .brushes, .source = "bench/brushes.zig", .imports = &.{ modules.native, modules.huak, metrics } },
-        .{ .id = .plot, .source = "packages/plot/bench/native.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .plot, .source = "packages/plot/bench/native.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics, .{ .name = "Counter", .module = module(b, config.target, config.optimize, "bench/support/Counter.zig", &.{}) } } },
         .{ .id = .brushes_process, .source = "bench/brushes_process.zig", .imports = &.{metrics} },
         .{ .id = .workers, .source = "bench/workers.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .typst_parallel, .source = "bench/typst_parallel.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },

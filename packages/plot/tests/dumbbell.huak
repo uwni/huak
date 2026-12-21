@@ -9,7 +9,7 @@ import "../plot/placement.huak" as placement
 // The two observations are peers. A missing partner contributes no value
 // to the range and an exact tie has two markers but no connecting stroke.
 fig := Figure(420pt, 210pt)
-ax := axis(fig)
+ax := add_panel(fig)
 values := [9, none, 4, -100, 6]
 pair := dumbbell categories ["A", "B", "C", none, "D"] from values to [2, 100, 4, 1, none]
 symbol := marker("square", size: 7pt, gap: 1pt)
@@ -26,17 +26,14 @@ assert(p.y.kind == "category" and p.y.categories[2] == "C")
 assert(p.x.low > 1 and p.x.low < 2 and p.x.high > 8 and p.x.high < 9)
 assert(len(p.legends) == 1 and len(p.layers) == 1)
 s := p.layers[0]
-assert(len(s.x) == 2 and s.x[0] == 8 and s.x1[0] == 2 and s.x[1] == s.x1[1])
+assert(len(s.xs) == 2 and s.xs[0] == 8 and s.x1[0] == 2 and s.xs[1] == s.x1[1])
 assert(s.ends.start.marker == symbol and s.ends.finish.marker == symbol)
 export key := render fig
 
-fn bare() -> Axis
-    return Axis(xticks: [], yticks: [], labels_visible: false, ticks_visible: false, grid: false, spines: [])
-end
 
 // A gap on just one side must not trim the other end of the shaft.
 mixed := Figure(240pt, 140pt, background: none)
-one := add_axis(mixed, bare())
+one := add_panel(mixed, Panel())
 hollow := marker("square", size: 10pt, filled: false)
 plotting one do
     xlim [0, 10]
@@ -55,18 +52,18 @@ assert(len(region_intersection(stroke, rectangle(finish-(4.7pt, 0.5pt), 0.5pt, 1
 // Shared categories reorder the second panel. On its reversed log axis,
 // the connector must still start at the first observation.
 shared := Figure(460pt, 200pt, background: none)
-a := add_axis(shared, bare())
-b := bare()
+a := add_panel(shared, Panel())
+b := Panel()
 b.cell = (0, 1)
-b.yreverse = true
-add_axis(shared, b)
+b.y.reverse = true
+add_panel(shared, b)
 plotting a do +Bar(["B", "A"], [2, 3]) end
 plotting b do
     yscale "log10"
     ylim [1, 100]
     +Dumbbell(["A", "B"], [10, 2], [3, 60], orientation: "vertical")
 end
-link_x(shared, [a, b])
+b.x = a.x
 panels := stage.prepare(shared)
 placement.layout(shared, panels)
 v := panels[1]
@@ -79,10 +76,10 @@ assert(math.norm(point_at(paths[3], 0)-stage.point(v, "B", 2)) < 1e-7pt)
 // An endpoint in the omitted interval is suppressed, even if its marker
 // would extend across the cut. The visible portion of its segment remains.
 broken := Figure(200pt, 200pt, background: none)
-row := add_axis(broken, bare())
+row := add_panel(broken, Panel())
 plotting row do
     xlim [0, 10]
-    breaks "bottom" over [[4, 6]] gap 12pt
+    row.x.breaks = [[4, 6]]; row.x.break_gap = 12pt
     +Dumbbell(["A", "B"], [1, 1], [9, 4.01], marker: symbol)
 end
 parts := stage.prepare(broken)
@@ -97,9 +94,11 @@ assert(len(region_intersection(ink, rectangle((lip.x+1pt, 0pt), 10pt, 200pt))) =
 // The PDF probe uses a numeric row axis like a chart with inline captions.
 // Reversing both axes and swapping the two columns must preserve colors.
 probe := Figure(200pt, 200pt, background: rgb(1, 1, 1))
-rows := add_axis(probe, bare())
-rows.xreverse = true
-rows.yreverse = true
+rows := add_panel(probe, Panel())
+insert(rows, Axis("bottom", rows.x, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
+insert(rows, Axis("left", rows.y, ticks: Ticks(), line_visible: false, labels_visible: false, ticks_visible: false))
+rows.x.reverse = true
+rows.y.reverse = true
 plotting rows do
     xlim [0, 100]
     yscale "linear"

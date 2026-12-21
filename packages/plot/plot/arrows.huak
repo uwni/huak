@@ -24,19 +24,21 @@ end
 // `none` for its open head, `size` long and at most half the line. Data lines
 // are polylines, so a head keeps its shape and points along the line's last
 // stretch instead of bending around a vertex.
-export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length, head:function? = none)
+export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length, head:function? = none; marks:list = [])
     assert(ends == "none" or ends == "start" or ends == "end" or ends == "both", "unknown arrow ends")
     assert(size > 0pt, "arrow size must be positive")
     if len(points) < 2 then return end
     shaft := path(points)
-    total := arclength(shaft)
     tip:function? := none
     toe:function? := none
-    if ends != "none" and total > 0pt then
-        mark := head ?? arrows.straight
-        shape := arrows.rigid(mark.with(length: min(size, total/2)))
-        if ends == "end" or ends == "both" then tip = shape end
-        if ends == "start" or ends == "both" then toe = shape end
+    if ends != "none" then
+        total := arclength(shaft)
+        if total > 0pt then
+            mark := head ?? arrows.straight
+            shape := arrows.rigid(mark.with(length: min(size, total/2)))
+            if ends == "end" or ends == "both" then tip = shape end
+            if ends == "start" or ends == "both" then toe = shape end
+        end
     end
-    append(dst, arrows.line(shaft, ink, tip: tip, toe: toe))
+    append(dst, arrows.line(shaft, ink, tip: tip, toe: toe, marks:))
 end

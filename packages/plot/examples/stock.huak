@@ -22,7 +22,8 @@ muted := color.hex("#627482")
 wash := plot.linear((0, 0), (0, 1), [teal.alpha(0), teal.alpha(0.44)])
 
 fig := Figure(480pt, 240pt, margin: 16pt, background: white, grid_color: color.hex("#dce6e9"))
-ax := add_axis(fig, Axis(spines: [], ticks_visible: false, title_align: "left"))
+dollars := Ticks(step: 1)
+ax := add_panel(fig, Panel(title_align: "left"))
 plotting ax do
     title typ[
         #text(size: 15pt, weight: "bold")[HUAK   #huak.last]
@@ -31,12 +32,13 @@ plotting ax do
     ]
     xlim [0, 390]
     ylim [99, 105]
-    +Side("bottom", grid: false, ticks: [0, 90, 180, 270, 390],
+    +Axis("bottom", ax.x, ticks: Ticks(values: [0, 90, 180, 270, 390]), line_visible: false, ticks_visible: false,
         labels: [typ[09:30], typ[11:00], typ[12:30], typ[14:00], typ[16:00]])
-    +Side("left", step: 1)
+    +Axis("left", ax.y, ticks: dollars, line_visible: false, ticks_visible: false)
     +area(minutes, prices, baseline: 99) filled wash
     +HLine(prices[0], color: muted, width: 0.7pt, dash: [3pt, 3pt])
     +Lines(minutes, prices, color: teal, width: 1.6pt)
     +Scatter([390], [last], color: teal, marker: marker(size: 7pt, pen: pen(white, 1.4pt)), clip: false)
 end
+fig.grids += [Grid(y: ax.y, ticks: dollars, across: [ax])]
 default render fig
