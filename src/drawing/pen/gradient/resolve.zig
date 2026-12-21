@@ -9,7 +9,7 @@ const outline = @import("../outline.zig");
 const Sampler = @import("Sampler.zig");
 const Mesh = @import("Mesh.zig");
 const ribbon = @import("ribbon.zig");
-const rgb = @import("rgb.zig");
+const linearize = @import("../../style/linearize.zig");
 
 pub const Bound = struct {
     path: Path,
@@ -65,11 +65,18 @@ fn footprint(allocator: std.mem.Allocator, input: Path.Source, pen: *const Displ
     // path commands, including actual dash ends and the original corners.
     const shape = try outline.strokeOutline(allocator, nib, center.path, geometry);
     if (shape.segments.len == 0) return null;
-    var table: rgb.Table = .empty;
     // The RGB palette and mesh are borrowed until the workspace is reset.
     // Split the channel budget if both approximations are needed.
     const budget = if (ink.space == .oklab and axis == .arc_length) ink.color_tolerance * 0.5 else ink.color_tolerance;
-    const scale = if (ink.space == .rgb) ink.scale else try rgb.linearize(allocator, &table, ink.scale, budget, geometry.max_segments, geometry.max_depth);
+    const scale = if (ink.space == .rgb) ink.scale else (linearize.palette(allocator, ink.scale, ink.space, null, .{
+        .tolerance = budget,
+        .max_segments = geometry.max_segments,
+        .max_depth = geometry.max_depth,
+    }) catch |err| switch (err) {
+        error.DepthLimit => return error.StrokeWorkLimit,
+        error.SegmentLimit, error.WorkLimit => return error.GeometryWorkLimit,
+        else => return err,
+    }).scale;
     var mesh = Mesh.init(allocator, scale.colors, budget, @min(geometry.max_segments, geometry.max_vertices / 16));
     const sampler: Sampler = .{ .axis = &axis, .scale = scale, .tolerance = budget, .max_depth = geometry.max_depth, .mesh = &mesh };
     try ribbon.trace(&sampler, center, pen, geometry);

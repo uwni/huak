@@ -9,9 +9,7 @@ const Color = style.Color;
 const Gradient = style.Gradient;
 const color_patches = @import("../color_patches.zig");
 const Error = color_patches.Error;
-const corner_uv = color_patches.corner_uv;
-const bilinearColor = color_patches.bilinearColor;
-const bilinear = color_patches.bilinear;
+const bilinear = @import("../algebra.zig").bernstein.bilinear;
 const subnet = color_patches.subnet;
 const subdivide = color_patches.subdivide;
 const variation = color_patches.variation;
@@ -67,9 +65,7 @@ pub fn lines(allocator: std.mem.Allocator, patches: Gradient.ColorPatches, toler
         max_pieces: usize,
 
         fn at(self: *const @This(), u: [2]f64, v: [2]f64) [4]Color {
-            var result_: [4]Color = undefined;
-            for (corner_uv, &result_) |uv, *out| out.* = bilinearColor(self.colors.*, u[@intFromFloat(uv[0])], v[@intFromFloat(uv[1])]);
-            return result_;
+            return Color.bilinearCorners(self.colors.*, u, v);
         }
         pub fn accept(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
             return fit(self.at(u, v)).off <= self.tolerance;

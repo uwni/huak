@@ -14,7 +14,7 @@ const lengthPoints = conversions.lengthPoints;
 const Color = DisplayList.Color;
 const Gradient = DisplayList.Gradient;
 
-fn spaceOf(value: ?Value) !Color.Space {
+pub fn spaceOf(value: ?Value) !Color.Space {
     const name = try conversions.string(value orelse return .rgb);
     return std.meta.stringToEnum(Color.Space, name) orelse error.InvalidColorSpace;
 }
@@ -25,9 +25,9 @@ fn sample(self: *Runtime, arg: builtin.Arguments(.sample)) !Color {
     if (arg.levels) |levels| {
         var temporary: std.heap.ArenaAllocator = .init(self.gpa);
         defer temporary.deinit();
-        const entries = try stops(self, temporary.allocator(), try stopLists(arg.colors, levels));
+        const entries = try readScale(self, temporary.allocator(), arg.colors, levels);
         try entries.validate();
-        return entries.sample(position.value, space);
+        return entries.sample(position, space);
     }
     // Uniform stops need only two handles even for a long table in a heatmap.
     const entries = try sequence(arg.colors);
@@ -44,18 +44,13 @@ fn opacity(value: ?Value) !f64 {
 
 fn makeColor(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Color {
     return switch (id) {
-        .rgb => .{ .r = try numeric(arg.red), .g = try numeric(arg.green), .b = try numeric(arg.blue), .a = try opacity(arg.alpha) },
+        .rgb => Color.make(.rgb, .{ try numeric(arg.red), try numeric(arg.green), try numeric(arg.blue), try opacity(arg.alpha) }),
         .hex => Color.hex(try conversions.string(arg.value)),
-        .hsl => Color.cylindrical(.hsl, try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.lightness), try opacity(arg.alpha)),
-        .hsv => Color.cylindrical(.hsv, try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.value), try opacity(arg.alpha)),
-        .oklab => Color.oklab(try numeric(arg.lightness), try numeric(arg.a), try numeric(arg.b), try opacity(arg.alpha)),
-        .oklch => Color.oklch(try numeric(arg.lightness), try numeric(arg.chroma), try conversions.angular(arg.hue), try opacity(arg.alpha)),
-        .mix => blk: {
-            const t = try numeric(arg.t);
-            if (!(t >= 0 and t <= 1)) return error.InvalidColor;
-            const first = try conversions.color(self, arg.a);
-            break :blk first.mix(try conversions.color(self, arg.b), t, try spaceOf(arg.space));
-        },
+        .hsl => Color.make(.hsl, .{ try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.lightness), try opacity(arg.alpha) }),
+        .hsv => Color.make(.hsv, .{ try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.value), try opacity(arg.alpha) }),
+        .oklab => Color.make(.oklab, .{ try numeric(arg.lightness), try numeric(arg.a), try numeric(arg.b), try opacity(arg.alpha) }),
+        .oklch => Color.make(.oklch, .{ try numeric(arg.lightness), try numeric(arg.chroma), try conversions.angular(arg.hue), try opacity(arg.alpha) }),
+        .mix => Color.mix(try conversions.color(self, arg.a), try conversions.color(self, arg.b), try numeric(arg.t), try spaceOf(arg.space)),
         .sample => sample(self, arg),
         else => comptime unreachable,
     };
@@ -63,11 +58,7 @@ fn makeColor(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)
 
 pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     const gradient: Gradient = switch (id) {
-        .rgb, .hex, .hsl, .hsv, .oklab, .oklch, .mix, .sample => {
-            const value = try makeColor(self, id, arg);
-            if (!value.valid()) return error.InvalidColor;
-            return conversions.paintResult(self, .{ .color = value });
-        },
+        .rgb, .hex, .hsl, .hsv, .oklab, .oklch, .mix, .sample => return conversions.paintResult(self, .{ .color = try makeColor(self, id, arg) }),
         .gradient_linear => .{ .linear = try ramp(self, try point(arg.start), try point(arg.end), arg.colors, arg.offsets) },
         .gradient_radial => radial: {
             const center = try point(arg.center);
@@ -78,7 +69,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
         .gradient_arclength, .gradient_source => .{ .path = .{
             .coordinate = try coordinate(self, id, arg),
             .space = try spaceOf(arg.space),
-            .scale = try scale(self, arg.colors, arg.levels),
+            .scale = try readScale(self, self.gpa, arg.colors, arg.levels),
         } },
         .gradient_patches => {
             // Large patch arrays are validated while decoding into shared storage.
@@ -178,13 +169,13 @@ fn patches(self: *Runtime, arg: builtin.Arguments(.gradient_patches)) !DisplayLi
     return raw.adopt(self.gpa, self.backends.meshes);
 }
 
-fn scale(self: *Runtime, color_list: Value, positions: ?Value) !Gradient.Scale {
-    if (positions) |given| return (try stops(self, self.gpa, try stopLists(color_list, given))).scale();
-    return .{ .colors = try colors(self, self.gpa, try sequence(color_list)) };
+pub fn readScale(self: *Runtime, allocator: std.mem.Allocator, color_list: Value, positions: ?Value) !Gradient.Scale {
+    if (positions) |given| return (try stops(self, allocator, try stopLists(color_list, given))).scale();
+    return .{ .colors = try colors(self, allocator, try sequence(color_list)) };
 }
 
 fn ramp(self: *Runtime, start: g.Point, end: g.Point, color_list: Value, offsets: ?Value) !Gradient.Ramp {
-    const table = try scale(self, color_list, offsets);
+    const table = try readScale(self, self.gpa, color_list, offsets);
     return .{ .start = start, .end = end, .colors = table.colors, .offsets = table.positions };
 }
 

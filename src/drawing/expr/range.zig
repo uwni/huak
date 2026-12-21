@@ -8,19 +8,42 @@ const units = @import("../units.zig");
 const inf = std.math.inf(f64);
 pub const Error = error{ Unsupported, ExpressionLimit, Subdivide, NonFinite };
 
+/// The truth can be forced even when equality is possible but not certain.
+/// Cuts that need the exact order must refine a decision with a null order.
+pub const Decision = struct {
+    truth: bool,
+    order: ?std.math.Order,
+
+    pub fn exact(op: expr.Comparison, order: std.math.Order) Decision {
+        return .{ .truth = op.matches(order), .order = order };
+    }
+};
+
 pub const Range = struct {
     lo: f64,
     hi: f64,
+
+    /// Compare the original values, never a rounded subtraction. At a
+    /// shared endpoint the two possible orders must agree on the truth.
+    pub inline fn compare(a: Range, op: expr.Comparison, b: Range) ?Decision {
+        if (a.hi < b.lo) return .exact(op, .lt);
+        if (a.lo > b.hi) return .exact(op, .gt);
+        if (a.lo == a.hi and b.lo == b.hi) return .exact(op, .eq);
+        const eq = op.matches(.eq);
+        if ((a.hi == b.lo and op.matches(.lt) == eq) or
+            (a.lo == b.hi and op.matches(.gt) == eq)) return .{ .truth = eq, .order = null };
+        return null;
+    }
 
     pub fn point(x: f64) Range {
         return .{ .lo = x, .hi = x };
     }
 
-    fn hull(a: f64, b: f64) Range {
+    pub fn hull(a: f64, b: f64) Range {
         return .{ .lo = @min(a, b), .hi = @max(a, b) };
     }
 
-    fn unary(op: units.Unary, a: Range) Error!Range {
+    pub fn unary(op: units.Unary, a: Range) Error!Range {
         if (a.lo == a.hi) return point(op.scalar(a.lo) catch return error.Subdivide);
         switch (op) {
             .sin, .cos => {
@@ -39,7 +62,7 @@ pub const Range = struct {
         return hull(op.scalar(a.lo) catch return error.Subdivide, op.scalar(a.hi) catch return error.Subdivide);
     }
 
-    fn binary(op: units.Arithmetic, a: Range, b: Range) Error!Range {
+    pub fn binary(op: units.Arithmetic, a: Range, b: Range) Error!Range {
         if (op == .remainder) return error.Unsupported;
         if (op == .power and (b.lo != b.hi or @trunc(b.lo) != b.lo)) return error.Unsupported;
         if (op == .power and b.lo < 0) {
@@ -96,7 +119,7 @@ pub const Evaluator = struct {
         const slot = i % self.ids.len;
         if (self.epochs[slot] == self.epoch and self.ids[slot] == i) return self.ranges[slot];
         if (!algebra.takeWork(self.remaining, 1)) return error.ExpressionLimit;
-        const node = try self.program.univariateNode(i);
+        const node = try self.program.analysisNode(i);
         const result: Range = switch (node.op) {
             .symbol => if (i == self.variable) self.input else return error.Unsupported,
             .integer => Range.point(@floatFromInt(node.data.integer)),

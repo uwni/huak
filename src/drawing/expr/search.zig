@@ -36,7 +36,7 @@ pub const Test = union(enum) {
     level: units.Unary,
 };
 
-const Label = union(enum) { finite, order: ?std.math.Order, level: f64 };
+const Label = union(enum) { finite, comparison: ranges.Decision, level: f64 };
 
 const Search = struct {
     solver: *Solver,
@@ -55,17 +55,11 @@ const Search = struct {
         switch (self.test_) {
             .finite => return .finite,
             .comparison => |test_| {
-                if (self.identical) return .{ .order = .eq };
+                if (self.identical) return .{ .comparison = .exact(test_.op, .eq) };
                 const v = try test_.other.range(&self.ev);
-                if (u.hi < v.lo) return .{ .order = .lt };
-                if (u.lo > v.hi) return .{ .order = .gt };
-                if (u.lo == u.hi and v.lo == v.hi) return .{ .order = .eq };
-                if (test_.mode == .radicand or test_.mode == .exclude_zero) return null;
-                // The predicate can be decided without proving trichotomy.
-                // Keep the equality question open until a change of truth.
-                const eq = test_.op.matches(.eq);
-                if ((u.hi == v.lo and test_.op.matches(.lt) == eq) or
-                    (u.lo == v.hi and test_.op.matches(.gt) == eq)) return .{ .order = null };
+                const decision = u.compare(test_.op, v) orelse return null;
+                if (decision.order == null and (test_.mode == .radicand or test_.mode == .exclude_zero)) return null;
+                return .{ .comparison = decision };
             },
             .level => |op| {
                 const l = op.scalar(u.lo) catch return error.Subdivide;
@@ -79,9 +73,9 @@ const Search = struct {
     // A rounded equality matters for cut ownership, but only at an
     // actual transition. Resolve a weak enclosure at that input alone.
     fn equalAt(self: *Search, label: Label, point: f64) !bool {
-        if (label.order) |order| return order == .eq;
+        if (label.comparison.order) |order| return order == .eq;
         const exact = try self.classify(point, point) orelse return error.Unsupported;
-        return exact.order == .eq;
+        return exact.comparison.order == .eq;
     }
 
     // Inspect the small interval where an enclosure could not exclude
@@ -112,20 +106,20 @@ const Search = struct {
     fn radical(self: *Search, prior: Label, label: Label, last: *Region, part: *Region) !bool {
         const a = last.domain.high;
         const b = part.domain.low;
-        if (label.order == .eq) {
-            if (prior.order == .gt) self.zero_start = b;
+        if (label.comparison.order == .eq) {
+            if (prior.comparison.order == .gt) self.zero_start = b;
             return false;
         }
         defer self.zero_start = null;
-        const root: algebra.sturm.Root = if (prior.order == .eq) blk: {
+        const root: algebra.sturm.Root = if (prior.comparison.order == .eq) blk: {
             // Underflow can widen a zero to a whole plateau. Split only
             // inside a valid branch, at the proven root of that plateau.
             const start = self.zero_start orelse return false;
-            if (label.order != .gt) return false;
+            if (label.comparison.order != .gt) return false;
             if (start == a) break :blk .{ .low = a, .high = a };
             break :blk try self.zero(start, a) orelse return error.Unsupported;
         } else blk: {
-            if (prior.order == .lt and label.order == .lt) return false;
+            if (prior.comparison.order == .lt and label.comparison.order == .lt) return false;
             break :blk try self.zero(a, b) orelse return false;
         };
         if (last.result.truth != part.result.truth) {
@@ -151,7 +145,7 @@ const Search = struct {
             .domain = .{ .low = a, .high = b },
             .result = switch (label) {
                 .finite => return,
-                .order => |order| .{ .truth = self.test_.comparison.op.matches(order orelse .eq) },
+                .comparison => |d| .{ .truth = d.truth },
                 .level => |n| .{ .value = .{ .quantity = .{ .value = n } } },
             },
         };
@@ -163,7 +157,7 @@ const Search = struct {
                 try self.radical(prior, label, last, &part)) return self.append(part);
             if (std.meta.eql(last.result, part.result)) {
                 if (self.test_ == .comparison and self.test_.comparison.mode == .exclude_zero and part.result.truth and
-                    (prior.order != label.order or (try self.zero(last.domain.high, a)) != null))
+                    (prior.comparison.order != label.comparison.order or (try self.zero(last.domain.high, a)) != null))
                 {
                     // There is no representable zero to own the missing interval.
                     return self.append(part);
@@ -175,7 +169,7 @@ const Search = struct {
             // plateau of neighbouring floats compares equal.
             const closed_left = switch (prior) {
                 .finite => unreachable,
-                .order => try self.equalAt(prior, last.domain.high) or (last.result.truth and !try self.equalAt(label, a)),
+                .comparison => try self.equalAt(prior, last.domain.high) or (last.result.truth and !try self.equalAt(label, a)),
                 .level => |n| switch (self.test_.level) {
                     .floor => n > label.level,
                     .ceil => n < label.level,

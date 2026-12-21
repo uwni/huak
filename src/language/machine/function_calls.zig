@@ -17,8 +17,7 @@ const Error = Machine.Error;
 pub fn callable(self: *Machine, index: u32) Error!*const bytecode.Function {
     if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
     const function = &self.program.functions[index];
-    const module = function.module;
-    if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
+    if (!function.moduleEntered(self.module_states)) return self.fail("function module is not initialized", .{});
     return function;
 }
 
@@ -34,7 +33,7 @@ pub fn callValue(self: *Machine, value: Value, count: usize) Error!void {
             try enter(self, index, count);
         },
         .native => |index| {
-            const id = std.enums.fromInt(builtin.Id, index) orelse return self.fail("invalid native function reference", .{});
+            const id = builtin.idAt(index) orelse return self.fail("invalid native function reference", .{});
             if (builtin.signature(id).hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false);
             try builtin_calls.callBuiltin(self, index, count);
         },

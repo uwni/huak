@@ -353,6 +353,9 @@ fn dense(comptime T: type) bool {
 }
 
 test {
+    _ = @import("style/color_math_test.zig");
+    _ = @import("style/linearize.zig");
+    _ = @import("style/transfer.zig");
     _ = @import("style/sampling_test.zig");
     _ = @import("style/Pool.zig");
     _ = @import("style/pool_test.zig");

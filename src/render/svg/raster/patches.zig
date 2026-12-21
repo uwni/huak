@@ -8,7 +8,6 @@ const g = @import("../../../drawing/geometry.zig");
 const style = @import("../../../drawing/style.zig");
 const patch_mesh = @import("../../../drawing/patches.zig");
 const bernstein = @import("../../../drawing/algebra.zig").bernstein;
-const color_patches = @import("../../../drawing/color_patches.zig");
 const scan = @import("scan.zig");
 const Color = style.Color;
 const Gradient = style.Gradient;
@@ -165,7 +164,7 @@ fn interiorCurveSteps(net: *const [16]g.Point) [2]usize {
 const Corners = struct {
     colors: *const [4]Color,
     pub inline fn shade(self: @This(), dst: *[4]f32, u: f64, v: f64) void {
-        scan.blendOver(dst, color_patches.bilinearColor(self.colors.*, u, v));
+        scan.blendOver(dst, Color.bilinear(self.colors.*, u, v));
     }
 };
 

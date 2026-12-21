@@ -2,6 +2,56 @@
 const std = @import("std");
 const bc = @import("bytecode.zig");
 
+test "bytecode block layout agrees with boundaries for joins, back edges and unreachable instructions" {
+    const t = std.testing;
+    const code = [_]bc.Instruction{
+        .{ .op = .constant },              .{ .op = .jump_if_false, .a = 5 },
+        .{ .op = .constant },              .{ .op = .jump, .a = 5 },
+        .{ .op = .return_value },          .{ .op = .constant },
+        .{ .op = .jump_if_false, .a = 1 }, .{ .op = .halt },
+        .{ .op = .jump, .a = 50 },         .{ .op = .halt },
+    };
+    const starts = try bc.blockStarts(t.allocator, &code);
+    defer t.allocator.free(starts);
+    const boundaries = [_]usize{ 0, 1, 2, 4, 5, 7, 8, 9, 10 };
+    inline for (.{ u16, usize }) |Index| {
+        const Block = struct { start: Index, end: Index, visited: bool = false };
+        var owners: [code.len]Index = undefined;
+        const blocks = try bc.blockLayout(Block, t.allocator, &code, &owners);
+        defer t.allocator.free(blocks);
+        try t.expectEqual(boundaries.len - 1, blocks.len);
+        for (blocks, 0..) |block, index| {
+            try t.expectEqual(boundaries[index], block.start);
+            try t.expectEqual(boundaries[index + 1], block.end);
+            try t.expect(!block.visited);
+            for (block.start..block.end) |ip| {
+                try t.expectEqual(index, owners[ip]);
+                try t.expectEqual(ip == block.start, starts[ip]);
+            }
+        }
+    }
+}
+
+test "bytecode block layout bounds include the exclusive end" {
+    const t = std.testing;
+    const Block = struct { start: u8, end: u8 };
+    const code: [256]bc.Instruction = @splat(.{ .op = .halt });
+    var owners: [code.len]u8 = undefined;
+    for ([_]usize{ 0, 255 }) |n| {
+        const blocks = try bc.blockLayout(Block, t.allocator, code[0..n], owners[0..n]);
+        defer t.allocator.free(blocks);
+        try t.expectEqual(n, blocks.len);
+        for (blocks, 0..) |b, i| try t.expectEqual(i + 1, b.end);
+    }
+    try t.expectError(error.BytecodeCapacity, bc.blockLayout(Block, t.allocator, &code, &owners));
+    const WideEnd = struct { start: u8, end: u16 };
+    const full = try bc.blockLayout(WideEnd, t.allocator, &code, &owners);
+    defer t.allocator.free(full);
+    try t.expectEqual(255, owners[255]);
+    try t.expectEqual(256, full[255].end);
+    try t.expectError(error.OutOfMemory, bc.blockLayout(Block, t.failing_allocator, code[0..1], owners[0..1]));
+}
+
 test "bytecode instruction and compact location entry stay 12 bytes" {
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(bc.Instruction));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(bc.SourceMap.Entry));

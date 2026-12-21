@@ -1,6 +1,6 @@
-//! Execution-lifetime storage of one machine. Small aggregates share
-//! pages. A large payload cannot set the size of the next page.
-//! Each worker has its own machine and allocation cursor.
+//! Storage for one execution or symbolic construction. Small values
+//! share pages. A large column never sets the size of the next page.
+//! Each owner keeps its own allocation cursor.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
@@ -148,6 +148,6 @@ fn exercise(gpa: Allocator) !void {
     try t.expect(current.used <= current.capacity and current.capacity - current.used <= current.used);
 }
 
-test "VM value arena preserves alignment, relocation, bulk ownership and failure cleanup" {
+test "value arena preserves alignment, relocation, bulk ownership and failure cleanup" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, exercise, .{});
 }

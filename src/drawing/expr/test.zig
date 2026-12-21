@@ -67,9 +67,9 @@ test "Bernstein compilation charges shared nodes once and skips unrelated roots"
     var c: expr.bernstein.Compiler(12, 12) = undefined;
     c.init(a, b.program(), 13);
     defer c.deinit();
-    try t.expectEqual(4096, (try c.compile(.{ .ref = p })).poly.coeff[1]);
+    try t.expectEqual(4096, (try c.compile(.{ .ref = p })).poly.net.coeff[1]);
     try t.expectEqual(0, c.remaining);
-    try t.expectEqual(1, (try c.compile(.{ .ref = x })).poly.coeff[1]);
+    try t.expectEqual(1, (try c.compile(.{ .ref = x })).poly.net.coeff[1]);
     try t.expectError(error.ExpressionLimit, c.compile(.{ .ref = invalid }));
     c.remaining = 2;
     try t.expectError(error.NonConstantDivisor, c.compile(.{ .ref = invalid }));
@@ -90,7 +90,7 @@ test "uncertainty survives cancellation, and symbols cannot alias" {
     defer c.deinit();
     try t.expectError(error.ExpressionLimit, c.compile(.{ .ref = deep }));
     try t.expect((try c.compile(.{ .ref = difference })).poly.uncertainty >= 1);
-    try t.expectEqual(1, (try c.compile(.{ .ref = y })).poly.coeff[1]);
+    try t.expectEqual(1, (try c.compile(.{ .ref = y })).poly.net.coeff[1]);
     try t.expectError(error.MultipleSymbols, c.compile(.{ .ref = mixed }));
 }
 
@@ -108,9 +108,9 @@ test "Bernstein compilation checks inline constants and shares their work budget
     try t.expectError(error.NonFinite, c.compile(.{ .quantity = .{ .value = std.math.nan(f64) } }));
     const q = try c.compile(.{ .quantity = .{ .value = 0.5, .dimension = .rotation } });
     try t.expect(q.dimension.eql(.rotation));
-    try t.expectEqual(0.5, q.poly.coeff[0]);
+    try t.expectEqual(0.5, q.poly.net.coeff[0]);
     _ = try c.compile(.{ .ref = x });
-    try t.expectEqual(4, (try c.compile(.{ .integer = 4 })).poly.coeff[0]);
+    try t.expectEqual(4, (try c.compile(.{ .integer = 4 })).poly.net.coeff[0]);
     try t.expectError(error.ExpressionLimit, c.compile(.{ .integer = 4 }));
     _ = try c.compile(.{ .ref = x });
     try t.expectEqual(1, b.program().nodes.len);
@@ -131,14 +131,14 @@ test "degree twelve shared polynomial encloses independent high precision values
     defer c.deinit();
     const result = try c.compile(.{ .ref = root });
     try t.expect(result.dimension.eql(.rotation));
-    try t.expectEqual(12, result.poly.degree);
+    try t.expectEqual(12, result.poly.net.degree[0]);
     try t.expectEqual(0, c.remaining);
     for (0..129) |i| {
         const u = @as(f128, @floatFromInt(i)) / 128;
         var expected: f128 = 1;
         for (0..12) |_| expected *= u - 0.25;
         var work: [13]f128 = undefined;
-        for (&work, result.poly.coeff) |*v, f| v.* = f;
+        for (&work, result.poly.net.coeff) |*v, f| v.* = f;
         const value = @import("../algebra.zig").bernstein.evaluateInPlace(f128, &work, u);
         try t.expect(@abs(value - (-3 * expected / 7)) <= result.poly.uncertainty);
     }
@@ -159,10 +159,10 @@ fn exerciseSpill(allocator: std.mem.Allocator) !void {
     var c: expr.bernstein.Compiler(1, 24) = undefined;
     c.init(allocator, b.program(), 49);
     defer c.deinit();
-    try t.expectEqual(277, (try c.compile(.{ .ref = sum })).poly.coeff[1]);
+    try t.expectEqual(277, (try c.compile(.{ .ref = sum })).poly.net.coeff[1]);
     try t.expectEqual(0, c.remaining);
     try t.expect(c.cache.spill.count() > 0);
-    try t.expectEqual(276, (try c.compile(.{ .ref = sum })).poly.coeff[0]);
+    try t.expectEqual(276, (try c.compile(.{ .ref = sum })).poly.net.coeff[0]);
 }
 
 fn balancedSum(b: *expr.Builder, levels: usize, contains_variable: bool) !expr.Id {
@@ -182,13 +182,13 @@ test "large expression at the work limit retains shared roots and rejects excess
         c.init(a, b.program(), 65_536);
         defer c.deinit();
         const p = (try c.compile(.{ .ref = root })).poly;
-        try t.expectEqual(1, p.degree);
-        try t.expectEqual(32_767, p.coeff[0]);
-        try t.expectEqual(32_768, p.coeff[1]);
+        try t.expectEqual(1, p.net.degree[0]);
+        try t.expectEqual(32_767, p.net.coeff[0]);
+        try t.expectEqual(32_768, p.net.coeff[1]);
         try t.expectEqual(1, c.remaining);
         _ = try c.compile(.{ .integer = 6 });
         try t.expectError(error.ExpressionLimit, c.compile(.{ .integer = 7 }));
-        try t.expectEqual(p.coeff, (try c.compile(.{ .ref = root })).poly.coeff);
+        try t.expectEqual(p.net.coeff, (try c.compile(.{ .ref = root })).poly.net.coeff);
     }
     var chain: expr.Builder = .{ .max_nodes = 65_536 };
     defer chain.deinit(a);

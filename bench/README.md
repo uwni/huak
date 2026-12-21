@@ -9,25 +9,20 @@ zig build -p "$prefix" bench -Dbench=lift -Doptimize=ReleaseFast
 
 [lift](lift.zig) 单独测量原生自交曲线从求交到三维采样的流程，以及已知交点后的合成约束图。`64x16-full` 与 `64x16-reorder` 都包含初次构建、采样和 8 次单点改序。前者重解全部分量，后者仅重解变化的分量，两者的校验值应相同。
 
-[algebra.zig](algebra.zig) 与 [precision.zig](precision.zig) 分别构建为独立程序，使用相同的计时和分配统计。每项运行七批，`median_ns` 为批次总时间中位数除以每批操作数。校验包含一次固定输入的 `check` 及全部计时结果的 `checksum`，只在相同平台、构建模式和输入下比较。
-
-| 项目 | 计时范围 |
-| --- | --- |
-| `ramp` | 构造并合成三层渐变，验证精确抵消、色标位置和未触发近似，计入释放 |
-| `tensor` | 双线性包络的乘积、升次、加减、缩放和插值误差 |
-| `bernstein` | 构造并计算十二次多项式 `(t + k)^12`，校验系数和统一误差界 |
-
-几何精度基准 `precision` 使用以下负载。
-
-| 项目 | 计时范围 |
-| --- | --- |
-| `sturm` | 精确构造并隔离 `(x²-k)(x-1)²` 的三个不同实根，校验重数、对称区间和端点，含临时内存回收 |
-| `hull` | 从打乱顺序的 64 个抛物线采样点构造闭合路径与凸笔尖，验证顶点顺序和凸性 |
-| `line-hull` | 同样的输入顺序与路径构造，所有点共线，验证凸包只包含有序的两个端点 |
-
-计时外另用一次固定输入记录成功分配次数、请求容量的正增量之和（含扩容）和同时存活的请求字节峰值。运算退出时存活量必须归零。`peak_rss_bytes` 为整个进程截至这一项的最高 RSS。堆上零分配的计算仍占用栈和指令空间。
+[代数与几何精度基准](algebra.md)列出 `algebra`、`precision` 的负载、测量方法和多路包络合并结果。另见[一维与二维 Bernstein 对照](bernstein.md)。
 
 端到端笔尖用 `-Dbench=pen_motion` 校验完整路径的段数和哈希。区域用 `-Dbench=regions -- --trials 7 --repeats 200 --allocations` 校验覆盖、元素数及分配。比较两个版本时分开构建，串行交替运行并按输入分别统计。
+
+| `-Dbench=` | 验证记录 |
+| --- | --- |
+| `scalar` | [点值与包络、共享子式和缓存溢出](scalar.md) |
+| `conditions` | [一维分段与一、二维条件判定](conditions.md) |
+| `color_math`、`colors` | [构造、混色与线性化](color_math.md) |
+| `color_graph`、`colors` | [颜色表达式图的点值与包络](color_graph.md) |
+| `expr`、`symbolic`、`colors` | [绑定与解释](symbolic.md)、[布尔值与短路](booleans.md)、[布尔块参数](blocks.md)、[标量和颜色块参数](block-parameters.md)、[布局与执行计划](symbolic-plans.md) |
+| `symbolic` 与连续分支对照 | [块的写入与操作存储](block-storage.md)、[二维决策图冻结](block-freeze.md) |
+| `color_function` | [颜色函数的点值与单盒包络](color-function.md) |
+| `colors`、`color_function`、`color_graph` | [一维和二维候选插值与单盒误差证明](color-interpolation.md) |
 
 ## 符号表达式与笔尖轨道
 

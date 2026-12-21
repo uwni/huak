@@ -105,7 +105,7 @@ fn gradientAt(gradient: *const Gradient, local: g.Point) ?Color {
         },
         .color_patches => |patches| {
             const k, const u, const v = topmostPatch(patches.points, local) orelse return null;
-            return color_patches.bilinearColor(patches.colors[k], u, v);
+            return Color.bilinear(patches.colors[k], u, v);
         },
         .fan => |conic| return conic.stops.at(conic_mesh.evaluate(conic, local) orelse return null),
     }
@@ -154,11 +154,11 @@ pub fn plane(origin: g.Point, width: f64, height: f64) [16]g.Point {
 }
 
 /// A bilinear field's coefficients, from its values at the corners in
-/// `color_patches.corner_uv` order.
+/// tensor net corner order.
 pub fn bilinearField(corners: [4]f64) [16]f64 {
     var values: [16]f64 = undefined;
     for (0..4) |i| for (0..4) |j| {
-        values[i * 4 + j] = color_patches.bilinear(corners, @as(f64, @floatFromInt(i)) / 3, @as(f64, @floatFromInt(j)) / 3);
+        values[i * 4 + j] = @import("../algebra.zig").bernstein.bilinear(corners, @as(f64, @floatFromInt(i)) / 3, @as(f64, @floatFromInt(j)) / 3);
     };
     return values;
 }

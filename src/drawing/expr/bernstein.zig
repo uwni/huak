@@ -20,7 +20,7 @@ pub fn binary(comptime P: type, kind: @import("../units.zig").Arithmetic, a: P, 
 }
 
 pub fn Compiler(comptime max_degree: usize, comptime max_depth: usize) type {
-    const P = algebra.bernstein.Polynomial(max_degree);
+    const P = algebra.bernstein.Polynomial(1, max_degree);
     const slots = max_depth + 1;
     return struct {
         const Self = @This();
@@ -88,7 +88,7 @@ pub fn Compiler(comptime max_degree: usize, comptime max_depth: usize) type {
                 .integer, .quantity => .{ .poly = try constant(node) },
                 .symbol => blk: {
                     if (!node.dimension.eql(.scalar)) return error.DimensionMismatch;
-                    break :blk .{ .poly = P.identity(), .symbol = index };
+                    break :blk .{ .poly = P.variable(0, 0, 1), .symbol = index };
                 },
                 .unary => |op| blk: {
                     if (op != .negate) return error.NotPolynomial;

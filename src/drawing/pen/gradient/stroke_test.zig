@@ -6,7 +6,6 @@ const Path = @import("../../path/Path.zig");
 const DisplayList = @import("../../DisplayList.zig");
 const Color = DisplayList.Color;
 const patches = @import("../../patches.zig");
-const colors = @import("../../color_patches.zig");
 const source: PathGradient = .{ .coordinate = .source, .scale = .{ .colors = &.{ .black, .white } } };
 
 fn materialize(ink: PathGradient, allocator: std.mem.Allocator, input: Path.Source, pen: DisplayList.Pen, options: pens.StrokeOptions) !DisplayList {
@@ -37,7 +36,7 @@ test "path gradient preserves source time on a straight nonuniform cubic" {
     try t.expectEqual(1, mesh.points.len);
     const p = patches.evaluate(&mesh.points[0], &@splat(0), 0.5, 0.5).point;
     try t.expectApproxEqAbs(1, p.x, 1e-12);
-    try t.expectEqual(0.5, colors.bilinearColor(mesh.colors[0], 0.5, 0.5).r);
+    try t.expectEqual(0.5, Color.bilinear(mesh.colors[0], 0.5, 0.5).r);
     var length = source;
     length.coordinate = .{ .arc_length = .path };
     var axial = try materialize(length, t.allocator, .{ .path = path }, .{}, .{});
@@ -101,7 +100,7 @@ test "path gradient follows instantaneous frequency after mapping flattening and
         for (mesh.points, mesh.colors) |*net, corners| {
             if (corners[0].b == corners[2].b) continue;
             const p = patches.evaluate(net, &@splat(0), 0.5, 0.5).point;
-            const c = colors.bilinearColor(corners, 0.5, 0.5);
+            const c = Color.bilinear(corners, 0.5, 0.5);
             const frequency = 20 + 32 * p.x / 100;
             try t.expectApproxEqAbs((frequency - 4) / 32, c.b, 1e-11);
             try t.expectApproxEqAbs((36 - frequency) / 32, c.r, 1e-11);
@@ -178,7 +177,7 @@ test "path gradient uses angle time on native circular arcs" {
     for (mesh.points, mesh.colors) |*net, corners| {
         const u = 0.25;
         const p = patches.evaluate(net, &@splat(0), u, 0.5).point;
-        const time = colors.bilinearColor(corners, u, 0.5).r;
+        const time = Color.bilinear(corners, u, 0.5).r;
         try t.expect(p.distance(path.segments.get(1).arc.at(time)) < 1e-4);
     }
 }
@@ -205,7 +204,7 @@ test "path gradient bounds RGB interpolation against the length metric on an une
             const u = @as(f64, @floatFromInt(i)) / 8;
             const p = patches.evaluate(net, &@splat(0), u, 0.5).point;
             const expected = ink.scale.sample(.{ .value = (p.x + p.y) / 20 }, .rgb);
-            try t.expect(expected.maxDiff(colors.bilinearColor(corners, u, 0.5)) <= ink.color_tolerance + 1e-6);
+            try t.expect(expected.maxDiff(Color.bilinear(corners, u, 0.5)) <= ink.color_tolerance + 1e-6);
         }
     }
     try t.expect(stop);

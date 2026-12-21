@@ -210,6 +210,12 @@ pub const Function = struct {
         return value;
     }
 
+    /// A function is callable during its own module's initialization.
+    /// An explicit check_module instruction requires completed initialization.
+    pub fn moduleEntered(self: *const Function, states: []const u8) bool {
+        return self.module < states.len and states[self.module] != 0;
+    }
+
     pub fn fixedCount(self: Function) usize {
         return self.parameters.len -| @intFromBool(self.variadic != null);
     }
@@ -421,20 +427,47 @@ pub const Program = struct {
 /// and instructions immediately following control-flow terminators.
 pub fn blockStarts(allocator: std.mem.Allocator, code: []const Instruction) std.mem.Allocator.Error![]bool {
     const starts = try allocator.alloc(bool, code.len);
-    @memset(starts, false);
-    if (code.len == 0) return starts;
-    starts[0] = true;
+    markStarts(bool, starts, code, true);
+    return starts;
+}
+
+fn markStarts(comptime T: type, starts: []T, code: []const Instruction, comptime mark: T) void {
+    @memset(starts, std.mem.zeroes(T));
+    if (code.len == 0) return;
+    starts[0] = mark;
     for (code, 0..) |instruction, ip| switch (instruction.op) {
         .jump, .jump_if_false => {
-            if (instruction.a < code.len) starts[instruction.a] = true;
-            if (ip + 1 < code.len) starts[ip + 1] = true;
+            if (instruction.a < code.len) starts[instruction.a] = mark;
+            if (ip + 1 < code.len) starts[ip + 1] = mark;
         },
         .return_value, .halt => if (ip + 1 < code.len) {
-            starts[ip + 1] = true;
+            starts[ip + 1] = mark;
         },
         else => {},
     };
-    return starts;
+}
+
+/// Each consumer supplies its own per-block state and index width.
+/// The instruction-to-block map doubles as the start bitmap until the
+/// forward scan replaces each marker with the enclosing block index.
+pub fn blockLayout(comptime Block: type, allocator: std.mem.Allocator, code: []const Instruction, owners: []@FieldType(Block, "start")) ![]Block {
+    const Index = @FieldType(Block, "start");
+    std.debug.assert(code.len == owners.len);
+    // A full index range still needs one extra value for the exclusive end.
+    if (code.len -| 1 > std.math.maxInt(Index)) return error.BytecodeCapacity;
+    const end = std.math.cast(@FieldType(Block, "end"), code.len) orelse return error.BytecodeCapacity;
+    markStarts(Index, owners, code, 1);
+    const blocks = try allocator.alloc(Block, std.mem.countScalar(Index, owners, 1));
+    var count: usize = 0;
+    for (owners, 0..) |*owner, ip| {
+        if (owner.* != 0) {
+            if (count != 0) blocks[count - 1].end = @intCast(ip);
+            blocks[count] = .{ .start = @intCast(ip), .end = end };
+            count += 1;
+        }
+        owner.* = @intCast(count - 1);
+    }
+    return blocks;
 }
 
 test {

@@ -34,9 +34,16 @@ pub const limits = struct {
     pub const work = 4_000_000;
 };
 
+/// Each instruction can start at most one block. Only the exclusive
+/// end can equal the instruction budget.
+pub const Index = u16;
+comptime {
+    if (limits.instructions - 1 > std.math.maxInt(Index)) @compileError("block index too small");
+}
+
 pub const Block = struct {
-    start: usize,
-    end: usize,
+    start: Index,
+    end: u32,
     input: ?[]Fact = null,
     queued: bool = false,
 };
@@ -100,19 +107,6 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
     return true;
 }
 
-fn makeBlocks(allocator: Allocator, code: []const bc.Instruction, owners: []usize) Allocator.Error![]Block {
-    const starts = try bc.blockStarts(allocator, code);
-    var blocks: std.ArrayList(Block) = .empty;
-    for (starts, 0..) |start, ip| {
-        if (start) {
-            if (blocks.items.len != 0) blocks.items[blocks.items.len - 1].end = ip;
-            try blocks.append(allocator, .{ .start = ip, .end = code.len });
-        }
-        owners[ip] = blocks.items.len - 1;
-    }
-    return blocks.toOwnedSlice(allocator);
-}
-
 /// Returned instructions belong to allocator. A null result leaves input and
 /// constant pool untouched, including malformed or over-budget analysis.
 /// Facts are never seeded from parameter defaults or another function's state.
@@ -122,8 +116,8 @@ pub fn rewrite(allocator: Allocator, code: []const bc.Instruction, pool_allocato
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const scratch = arena.allocator();
-    const owners = try scratch.alloc(usize, code.len);
-    const blocks = try makeBlocks(scratch, code, owners);
+    const owners = try scratch.alloc(Index, code.len);
+    const blocks = try bc.blockLayout(Block, scratch, code, owners);
     const replacements = try scratch.alloc(?Value, code.len);
     @memset(replacements, null);
     var analysis: Analysis = .{

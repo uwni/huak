@@ -169,7 +169,7 @@ pub const Piece = struct {
 // Restrict the variable to this interval *before* compiling. Degree one
 // Bernstein coefficients are the two endpoint values. In particular this
 // does not reassociate the function into a*x+b and then evaluate that.
-const Line = @import("../algebra.zig").bernstein.Polynomial(1);
+const Line = @import("../algebra.zig").bernstein.Polynomial(1, 1);
 const Jet = @import("Jet.zig");
 const Extent = struct {
     line: ?Line = null,
@@ -189,7 +189,7 @@ const Extent = struct {
             const y = kind.apply(a.value, b.value);
             if (y == a.value) continue;
             if (out.line) |line| {
-                if (line.degree == 0) out.line = null else out.line.?.uncertainty += @abs(y - a.value);
+                if (line.net.degree[0] == 0) out.line = null else out.line.?.uncertainty += @abs(y - a.value);
             }
             a.value = y;
         }
@@ -200,7 +200,7 @@ const Extent = struct {
         var result: Extent = .{ .ends = .{ a.ends[0].unary(op, .left), a.ends[1].unary(op, .right) } };
         if (op == .negate and a.line != null) {
             var p = a.line.?;
-            for (p.coeff[0 .. p.degree + 1]) |*v| v.* = -v.*;
+            for (p.net.coeff[0 .. p.net.degree[0] + 1]) |*v| v.* = -v.*;
             result.line = p;
         }
         return result;
@@ -210,11 +210,11 @@ const Extent = struct {
         if (op == .remainder) return error.Unsupported;
         if (op == .power) {
             const p = b.line orelse return error.Unsupported;
-            const k = p.coeff[0];
-            if (p.degree != 0 or @trunc(k) != k) return error.Unsupported;
+            const k = p.net.coeff[0];
+            if (p.net.degree[0] != 0 or @trunc(k) != k) return error.Unsupported;
         }
         var result: Extent = .{ .ends = .{ a.ends[0].binary(op, b.ends[0], .left), a.ends[1].binary(op, b.ends[1], .right) } };
-        if (a.line != null and b.line != null and (op != .divide or b.line.?.degree == 0)) {
+        if (a.line != null and b.line != null and (op != .divide or b.line.?.net.degree[0] == 0)) {
             result.line = expr.bernstein.binary(Line, op, a.line.?, b.line.?) catch |err| switch (err) {
                 error.DegreeLimit, error.NotPolynomial, error.PrecisionRange, error.NonConstantDivisor => null,
                 error.NonFinite => return error.NonFinite,
@@ -255,7 +255,7 @@ pub const Analysis = struct {
     remaining: usize,
     radicals: ?*const Radicals = null,
     key: ?Key = null,
-    cache: @import("memo.zig").Univariate(Extent) = .{},
+    cache: @import("memo.zig").Local(Extent) = .{},
 
     pub fn deinit(self: *Analysis) void {
         self.cache.deinit(self.allocator);
@@ -284,7 +284,7 @@ pub const Analysis = struct {
         const uncertainty = if (val.line) |line| line.uncertainty else 0;
         return .{
             .domain = domain,
-            .kind = if (domain.low == domain.high) .point else if (val.line) |p| (if (p.degree == 0) .constant else if (@abs(first / 2 - last / 2) > uncertainty) .linear else .curve) else .curve,
+            .kind = if (domain.low == domain.high) .point else if (val.line) |p| (if (p.net.degree[0] == 0) .constant else if (@abs(first / 2 - last / 2) > uncertainty) .linear else .curve) else .curve,
             .first = first,
             .last = last,
             .derivatives = .{ .{ val.ends[0].d1, val.ends[0].d2 }, .{ val.ends[1].d1, val.ends[1].d2 } },
@@ -297,9 +297,9 @@ pub const Analysis = struct {
         if (self.cache.get(i)) |cached| return cached;
         if (self.remaining == 0) return error.ExpressionLimit;
         self.remaining -= 1;
-        const node = try program.univariateNode(i);
+        const node = try program.analysisNode(i);
         const value: Extent = switch (node.op) {
-            .symbol => if (i == x) .{ .line = .{ .degree = 1, .coeff = .{ domain.low, domain.high } }, .ends = .{ .{ .value = domain.low, .d1 = 1 }, .{ .value = domain.high, .d1 = 1 } } } else return error.Unsupported,
+            .symbol => if (i == x) .{ .line = Line.variable(0, domain.low, domain.high), .ends = .{ .{ .value = domain.low, .d1 = 1 }, .{ .value = domain.high, .d1 = 1 } } } else return error.Unsupported,
             .integer => try .constant(@floatFromInt(node.data.integer)),
             .quantity => try .constant(node.data.number),
             .unary => |op| blk: {

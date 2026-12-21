@@ -22,7 +22,7 @@ const std = @import("std");
 
 /// The highest degree in each parameter.
 pub const max_degree = 6;
-const Basis = @import("algebra.zig").bernstein.Basis(max_degree);
+const Net = @import("algebra.zig").bernstein.Net;
 /// How many unknowns an enclosure tracks.
 pub const max_unknowns = 16;
 
@@ -79,392 +79,247 @@ pub const Real = struct {
     }
 };
 
-/// A channel across the domain: the sum of b[i][j] B_i(u) B_j(v) over
-/// i <= degree[0] and j <= degree[1], with B the Bernstein polynomials of
-/// those degrees, plus the sum of unknowns[k] times unknown k (for bits
-/// set in `unknown_mask`), plus something in [low, high]. Entries outside
-/// `degree` or unset in `unknown_mask` are undefined and never read.
-pub const Enclosure = struct {
-    degree: [2]usize = .{ 0, 0 },
-    unknown_mask: u16 = 0,
-    low: f64 = 0,
-    high: f64 = 0,
-    b: [max_degree + 1][max_degree + 1]f64 = undefined,
-    unknowns: [max_unknowns]f64 = undefined,
+/// An affine enclosure with shared noise symbols. The residual interval
+/// accounts for untracked terms and degree reduction. Unlike expr.Bound
+/// this models compositing, not rounding of individual VM instructions.
+pub fn Enclosure(comptime dim: usize) type {
+    const Grid = Net(dim, max_degree);
+    return struct {
+        const Self = @This();
+        net: Grid = undefined,
+        unknown_mask: u16 = 0,
+        low: f64 = 0,
+        high: f64 = 0,
+        unknowns: [max_unknowns]f64 = undefined,
 
-    pub fn setConstant(self: *Enclosure, c: f64) void {
-        self.degree = .{ 0, 0 };
-        self.unknown_mask = 0;
-        self.low = 0;
-        self.high = 0;
-        self.b[0][0] = c;
-    }
-
-    pub fn constant(c: f64) Enclosure {
-        var result: Enclosure = undefined;
-        result.setConstant(c);
-        return result;
-    }
-
-    /// Bilinear, with `corners` at (u, v) = (0, 0), (0, 1), (1, 1), (1, 0).
-    pub fn setBilinear(self: *Enclosure, corners: [4]f64) void {
-        self.degree = .{ 1, 1 };
-        self.unknown_mask = 0;
-        self.low = 0;
-        self.high = 0;
-        self.b[0][0] = corners[0];
-        self.b[0][1] = corners[1];
-        self.b[1][1] = corners[2];
-        self.b[1][0] = corners[3];
-    }
-
-    pub fn bilinear(corners: [4]f64) Enclosure {
-        var result: Enclosure = undefined;
-        result.setBilinear(corners);
-        return result;
-    }
-
-    /// Linear in the first parameter, from `start` to `end`.
-    pub fn setLinear(self: *Enclosure, start: f64, end: f64) void {
-        self.degree = .{ 1, 0 };
-        self.unknown_mask = 0;
-        self.low = 0;
-        self.high = 0;
-        self.b[0][0] = start;
-        self.b[1][0] = end;
-    }
-
-    pub fn linear(start: f64, end: f64) Enclosure {
-        var result: Enclosure = undefined;
-        result.setLinear(start, end);
-        return result;
-    }
-
-    /// Adds a function across the domain that ranges over [low, high]:
-    /// unknown `index`, which must stand for no other.
-    pub fn addUncertainty(self: *Enclosure, index: usize, low: f64, high: f64) void {
-        // Beyond the tracked independent symbols keep the full residual
-        // interval. Reusing an earlier symbol could invent cancellation.
-        if (index >= max_unknowns) {
-            self.low += low;
-            self.high += high;
-            return;
+        pub fn setConstant(self: *Self, c: f64) void {
+            self.net.setConstant(c);
+            self.clearError();
         }
-        const middle = (low + high) / 2;
-        for (0..self.degree[0] + 1) |i| for (0..self.degree[1] + 1) |j| {
-            self.b[i][j] += middle;
-        };
-        const flag: u16 = @as(u16, 1) << @intCast(index);
-        const radius = (high - low) / 2;
-        if ((self.unknown_mask & flag) != 0) {
-            self.unknowns[index] += radius;
-        } else {
-            self.unknown_mask |= flag;
-            self.unknowns[index] = radius;
+
+        fn clearError(self: *Self) void {
+            self.unknown_mask = 0;
+            self.low = 0;
+            self.high = 0;
         }
-    }
 
-    /// What it encloses plus a function across the domain that ranges over
-    /// [low, high]: unknown `index`, which must stand for no other.
-    pub fn uncertain(self: Enclosure, index: usize, low: f64, high: f64) Enclosure {
-        var result = self;
-        result.addUncertainty(index, low, high);
-        return result;
-    }
-
-    pub fn add(a: Enclosure, b: Enclosure) Enclosure {
-        var result: Enclosure = undefined;
-        a.addInto(&b, &result);
-        return result;
-    }
-
-    pub fn addInto(a: *const Enclosure, b: *const Enclosure, out: *Enclosure) void {
-        sumInto(a, b, false, out);
-    }
-
-    pub fn sub(a: Enclosure, b: Enclosure) Enclosure {
-        var result: Enclosure = undefined;
-        a.subInto(&b, &result);
-        return result;
-    }
-
-    pub fn subInto(a: *const Enclosure, b: *const Enclosure, out: *Enclosure) void {
-        sumInto(a, b, true, out);
-    }
-
-    pub fn complementInto(a: *const Enclosure, out: *Enclosure) void {
-        var one: Enclosure = undefined;
-        one.setConstant(1);
-        one.subInto(a, out);
-    }
-
-    pub fn scale(a: Enclosure, k: f64) Enclosure {
-        var result: Enclosure = undefined;
-        a.scaleInto(k, &result);
-        return result;
-    }
-
-    pub fn scaleInto(a: *const Enclosure, k: f64, out: *Enclosure) void {
-        out.degree = a.degree;
-        out.unknown_mask = a.unknown_mask;
-        for (0..a.degree[0] + 1) |i| for (0..a.degree[1] + 1) |j| {
-            out.b[i][j] = a.b[i][j] * k;
-        };
-        var mask = a.unknown_mask;
-        while (mask != 0) {
-            const bit: usize = @ctz(mask);
-            mask &= mask - 1;
-            out.unknowns[bit] = a.unknowns[bit] * k;
+        pub fn constant(c: f64) Self {
+            var result: Self = undefined;
+            result.setConstant(c);
+            return result;
         }
-        const ak0 = a.low * k;
-        const ak1 = a.high * k;
-        out.low = @min(ak0, ak1);
-        out.high = @max(ak0, ak1);
-    }
 
-    /// Restrict the polynomial to its bilinear corner interpolant while
-    /// enclosing the discarded residual. Preserve the existing uncertainties.
-    fn reduced(self: *const Enclosure) Enclosure {
-        const m = self.degree[0];
-        const n = self.degree[1];
-        var result = self.*;
-        result.degree = .{ @min(m, 1), @min(n, 1) };
-        result.b[0][1] = self.b[0][n];
-        result.b[1][0] = self.b[m][0];
-        result.b[1][1] = self.b[m][n];
-        const err = self.polynomialError();
-        result.low -= err;
-        result.high += err;
-        return result;
-    }
+        pub fn setCorners(self: *Self, values: Grid.Corners) void {
+            self.net.setCorners(values);
+            self.clearError();
+        }
 
-    /// With p and q
-    /// the polynomials, s and t the unknowns' terms and i and j the
-    /// intervals, (p + s + i)(q + t + j) is pq, plus p t + s q taken at the
-    /// middles of p and q, plus intervals for p t + s q off those middles,
-    /// for s t, and for the products with i and j.
-    pub fn mul(a: Enclosure, b: Enclosure) Enclosure {
-        var result: Enclosure = undefined;
-        a.mulInto(&b, &result);
-        return result;
-    }
+        pub fn corners(values: Grid.Corners) Self {
+            var result: Self = undefined;
+            result.setCorners(values);
+            return result;
+        }
 
-    pub fn mulInto(a: *const Enclosure, b: *const Enclosure, out: *Enclosure) void {
-        std.debug.assert(out != a and out != b);
-        if (a.degree[0] + b.degree[0] > max_degree or a.degree[1] + b.degree[1] > max_degree) {
-            const left = a.reduced();
-            const right = b.reduced();
-            return left.mulInto(&right, out);
+        pub fn variable(comptime axis: usize, start: f64, end: f64) Self {
+            var result: Self = .{};
+            result.net.setAxis(axis, start, end);
+            return result;
         }
-        productInto(a, b, out);
-        const mask = a.unknown_mask | b.unknown_mask;
-        const has_interval = a.low != 0 or a.high != 0 or b.low != 0 or b.high != 0;
-        if (mask == 0 and !has_interval) {
-            out.unknown_mask = 0;
-            out.low = 0;
-            out.high = 0;
-            return;
-        }
-        const p = a.hull();
-        const q = b.hull();
-        const middles = [2]f64{ (p[0] + p[1]) / 2, (q[0] + q[1]) / 2 };
-        const radii = [2]f64{ (p[1] - p[0]) / 2, (q[1] - q[0]) / 2 };
-        var spreads: [2]f64 = .{ 0, 0 };
-        out.unknown_mask = mask;
-        var bits = mask;
-        while (bits != 0) {
-            const k: usize = @ctz(bits);
-            const flag: u16 = @as(u16, 1) << @intCast(k);
-            bits &= bits - 1;
-            const s = if ((a.unknown_mask & flag) != 0) a.unknowns[k] else 0;
-            const t = if ((b.unknown_mask & flag) != 0) b.unknowns[k] else 0;
-            out.unknowns[k] = middles[0] * t + middles[1] * s;
-            spreads[0] += @abs(s);
-            spreads[1] += @abs(t);
-        }
-        const off = radii[0] * spreads[1] + radii[1] * spreads[0] + spreads[0] * spreads[1];
-        var low = -off;
-        var high = off;
-        if (b.low != 0 or b.high != 0) {
-            const term = times(.{ p[0] - spreads[0], p[1] + spreads[0] }, .{ b.low, b.high });
-            low += term[0];
-            high += term[1];
-        }
-        if (a.low != 0 or a.high != 0) {
-            const term = times(.{ a.low, a.high }, .{ q[0] - spreads[1], q[1] + spreads[1] });
-            low += term[0];
-            high += term[1];
-        }
-        if ((a.low != 0 or a.high != 0) and (b.low != 0 or b.high != 0)) {
-            const term = times(.{ a.low, a.high }, .{ b.low, b.high });
-            low += term[0];
-            high += term[1];
-        }
-        out.low = low;
-        out.high = high;
-    }
 
-    /// How far what it encloses strays from the bilinear interpolation of
-    /// its values at the corners of the domain.
-    fn polynomialError(self: *const Enclosure) f64 {
-        const m = self.degree[0];
-        const n = self.degree[1];
-        var largest: f64 = 0;
-        if (m > 1 or n > 1) {
-            const corners = [4]f64{ self.b[0][0], self.b[0][n], self.b[m][n], self.b[m][0] };
-            const inv_m: f64 = if (m == 0) 0 else 1.0 / @as(f64, @floatFromInt(m));
-            const inv_n: f64 = if (n == 0) 0 else 1.0 / @as(f64, @floatFromInt(n));
-            for (0..m + 1) |i| {
-                const u = @as(f64, @floatFromInt(i)) * inv_m;
-                for (0..n + 1) |j| {
-                    const v = @as(f64, @floatFromInt(j)) * inv_n;
-                    const interpolated = (1 - u) * (1 - v) * corners[0] + (1 - u) * v * corners[1] + u * v * corners[2] + u * (1 - v) * corners[3];
-                    largest = @max(largest, @abs(self.b[i][j] - interpolated));
-                }
+        /// Adds a function across the domain that ranges over [low, high]:
+        /// unknown `index`, which must stand for no other.
+        pub fn addUncertainty(self: *Self, index: usize, low: f64, high: f64) void {
+            // Beyond the tracked independent symbols keep the full residual
+            // interval. Reusing an earlier symbol could invent cancellation.
+            if (index >= max_unknowns) {
+                self.low += low;
+                self.high += high;
+                return;
+            }
+            const middle = (low + high) / 2;
+            for (0..self.net.rows()) |i| for (self.net.rowMut(i)) |*value| {
+                value.* += middle;
+            };
+            const flag: u16 = @as(u16, 1) << @intCast(index);
+            const radius = (high - low) / 2;
+            if ((self.unknown_mask & flag) != 0) {
+                self.unknowns[index] += radius;
+            } else {
+                self.unknown_mask |= flag;
+                self.unknowns[index] = radius;
             }
         }
-        return largest;
-    }
 
-    pub fn interpolationError(self: *const Enclosure) f64 {
-        const largest = self.polynomialError();
-        var rest = self.high - self.low;
-        var mask = self.unknown_mask;
-        while (mask != 0) {
-            const k: usize = @ctz(mask);
-            mask &= mask - 1;
-            rest += 2 * @abs(self.unknowns[k]);
+        /// What it encloses plus a function across the domain that ranges over
+        /// [low, high]: unknown `index`, which must stand for no other.
+        pub fn uncertain(self: Self, index: usize, low: f64, high: f64) Self {
+            var result = self;
+            result.addUncertainty(index, low, high);
+            return result;
         }
-        return largest + rest;
-    }
 
-    /// A bound on the polynomial's second derivative in the first parameter.
-    pub fn curvature(self: *const Enclosure) f64 {
-        const m = self.degree[0];
-        if (m < 2) return 0;
-        var largest: f64 = 0;
-        for (0..self.degree[1] + 1) |j| for (0..m - 1) |i| {
-            largest = @max(largest, @abs(self.b[i + 2][j] - 2 * self.b[i + 1][j] + self.b[i][j]));
-        };
-        return @as(f64, @floatFromInt(m * (m - 1))) * largest;
-    }
-
-    /// The least and greatest of the polynomial's coefficients, between
-    /// which it lies.
-    fn hull(self: *const Enclosure) [2]f64 {
-        var result: [2]f64 = .{ std.math.inf(f64), -std.math.inf(f64) };
-        for (0..self.degree[0] + 1) |i| for (0..self.degree[1] + 1) |j| {
-            result[0] = @min(result[0], self.b[i][j]);
-            result[1] = @max(result[1], self.b[i][j]);
-        };
-        return result;
-    }
-
-    /// Same degree in each parameter, the polynomials added (or subtracted
-    /// when `negate_b`), and the unknowns and the intervals too.
-    fn sumInto(a: *const Enclosure, b: *const Enclosure, comptime negate_b: bool, out: *Enclosure) void {
-        if (a.degree[0] == b.degree[0] and a.degree[1] == b.degree[1]) {
-            out.degree = a.degree;
-            for (0..a.degree[0] + 1) |i| for (0..a.degree[1] + 1) |j| {
-                out.b[i][j] = if (negate_b) a.b[i][j] - b.b[i][j] else a.b[i][j] + b.b[i][j];
-            };
-        } else if (a.degree[0] == 0 and a.degree[1] == 0) {
-            const c = a.b[0][0];
-            out.degree = b.degree;
-            for (0..b.degree[0] + 1) |i| for (0..b.degree[1] + 1) |j| {
-                out.b[i][j] = if (negate_b) c - b.b[i][j] else c + b.b[i][j];
-            };
-        } else if (b.degree[0] == 0 and b.degree[1] == 0) {
-            const c = b.b[0][0];
-            out.degree = a.degree;
-            for (0..a.degree[0] + 1) |i| for (0..a.degree[1] + 1) |j| {
-                out.b[i][j] = if (negate_b) a.b[i][j] - c else a.b[i][j] + c;
-            };
-        } else {
-            const degree: [2]usize = .{ @max(a.degree[0], b.degree[0]), @max(a.degree[1], b.degree[1]) };
-            var ea_buf: Enclosure = undefined;
-            var eb_buf: Enclosure = undefined;
-            const ea: *const Enclosure = if (a.degree[0] == degree[0] and a.degree[1] == degree[1]) a else blk: {
-                elevatePoly(a, degree, &ea_buf);
-                break :blk &ea_buf;
-            };
-            const eb: *const Enclosure = if (b.degree[0] == degree[0] and b.degree[1] == degree[1]) b else blk: {
-                elevatePoly(b, degree, &eb_buf);
-                break :blk &eb_buf;
-            };
-            out.degree = degree;
-            for (0..degree[0] + 1) |i| for (0..degree[1] + 1) |j| {
-                out.b[i][j] = if (negate_b) ea.b[i][j] - eb.b[i][j] else ea.b[i][j] + eb.b[i][j];
-            };
+        pub fn add(a: Self, b: Self) Self {
+            var result: Self = undefined;
+            a.addInto(&b, &result);
+            return result;
         }
-        const mask = a.unknown_mask | b.unknown_mask;
-        out.unknown_mask = mask;
-        var bits = mask;
-        while (bits != 0) {
-            const k: usize = @ctz(bits);
-            const flag: u16 = @as(u16, 1) << @intCast(k);
-            bits &= bits - 1;
-            const av = if ((a.unknown_mask & flag) != 0) a.unknowns[k] else 0;
-            const bv = if ((b.unknown_mask & flag) != 0) b.unknowns[k] else 0;
-            out.unknowns[k] = if (negate_b) av - bv else av + bv;
-        }
-        if (negate_b) {
-            out.low = a.low - b.high;
-            out.high = a.high - b.low;
-        } else {
-            out.low = a.low + b.low;
-            out.high = a.high + b.high;
-        }
-    }
 
-    /// Polynomial-only elevation to higher degrees: times one at the
-    /// difference in degree, whose coefficients are all one.
-    fn elevatePoly(self: *const Enclosure, degree: [2]usize, out: *Enclosure) void {
-        convolve(self, .{ degree[0] - self.degree[0], degree[1] - self.degree[1] }, null, out);
-    }
-
-    /// The product of the polynomials alone.
-    fn productInto(a: *const Enclosure, b: *const Enclosure, out: *Enclosure) void {
-        if (a.degree[0] == 0 and a.degree[1] == 0) {
-            const c = a.b[0][0];
-            out.degree = b.degree;
-            for (0..b.degree[0] + 1) |i| for (0..b.degree[1] + 1) |j| {
-                out.b[i][j] = c * b.b[i][j];
-            };
-            return;
+        pub fn addInto(a: *const Self, b: *const Self, out: *Self) void {
+            sumInto(a, b, false, out);
         }
-        if (b.degree[0] == 0 and b.degree[1] == 0) {
-            const c = b.b[0][0];
-            out.degree = a.degree;
-            for (0..a.degree[0] + 1) |i| for (0..a.degree[1] + 1) |j| {
-                out.b[i][j] = a.b[i][j] * c;
-            };
-            return;
-        }
-        convolve(a, b.degree, b, out);
-    }
 
-    /// A null second net represents the constant one at the requested degree.
-    inline fn convolve(a: *const Enclosure, right: [2]usize, b: ?*const Enclosure, out: *Enclosure) void {
-        const degree: [2]usize = .{ a.degree[0] + right[0], a.degree[1] + right[1] };
-        std.debug.assert(degree[0] <= max_degree and degree[1] <= max_degree);
-        out.degree = degree;
-        for (0..degree[0] + 1) |i| for (0..degree[1] + 1) |j| {
-            out.b[i][j] = 0;
-        };
-        for (0..a.degree[0] + 1) |ai| for (0..right[0] + 1) |bi| {
-            const in_u = Basis.weight(a.degree[0], ai, right[0], bi);
-            for (0..a.degree[1] + 1) |aj| {
-                const a_val = a.b[ai][aj] * in_u;
-                for (0..right[1] + 1) |bj| {
-                    const in_v = Basis.weight(a.degree[1], aj, right[1], bj);
-                    const product = if (b) |net| a_val * net.b[bi][bj] else a_val;
-                    out.b[ai + bi][aj + bj] += product * in_v;
-                }
+        pub fn sub(a: Self, b: Self) Self {
+            var result: Self = undefined;
+            a.subInto(&b, &result);
+            return result;
+        }
+
+        pub fn subInto(a: *const Self, b: *const Self, out: *Self) void {
+            sumInto(a, b, true, out);
+        }
+
+        pub fn complementInto(a: *const Self, out: *Self) void {
+            var one: Self = undefined;
+            one.setConstant(1);
+            one.subInto(a, out);
+        }
+
+        pub fn scale(a: Self, k: f64) Self {
+            var result: Self = undefined;
+            a.scaleInto(k, &result);
+            return result;
+        }
+
+        pub fn scaleInto(a: *const Self, k: f64, out: *Self) void {
+            a.net.scaleInto(k, &out.net);
+            out.unknown_mask = a.unknown_mask;
+            var mask = a.unknown_mask;
+            while (mask != 0) {
+                const bit: usize = @ctz(mask);
+                mask &= mask - 1;
+                out.unknowns[bit] = a.unknowns[bit] * k;
             }
-        };
-    }
-};
+            const ak0 = a.low * k;
+            const ak1 = a.high * k;
+            out.low = @min(ak0, ak1);
+            out.high = @max(ak0, ak1);
+        }
+
+        /// Restrict the polynomial to its multilinear corner interpolant while
+        /// enclosing the discarded residual. Preserve the existing uncertainties.
+        fn reduced(self: *const Self) Self {
+            var result = self.*;
+            result.net.setCorners(self.net.corners());
+            for (&result.net.degree, self.net.degree) |*d, n| d.* = @min(n, 1);
+            const err = self.net.interpolationError();
+            result.low -= err;
+            result.high += err;
+            return result;
+        }
+
+        /// With p and q
+        /// the polynomials, s and t the unknowns' terms and i and j the
+        /// intervals, (p + s + i)(q + t + j) is pq, plus p t + s q taken at the
+        /// middles of p and q, plus intervals for p t + s q off those middles,
+        /// for s t, and for the products with i and j.
+        pub fn mul(a: Self, b: Self) Self {
+            var result: Self = undefined;
+            a.mulInto(&b, &result);
+            return result;
+        }
+
+        pub fn mulInto(a: *const Self, b: *const Self, out: *Self) void {
+            std.debug.assert(out != a and out != b);
+            if (a.net.productDegree(&b.net) == null) {
+                const left = a.reduced();
+                const right = b.reduced();
+                return left.mulInto(&right, out);
+            }
+            a.net.mulInto(&b.net, &out.net);
+            const mask = a.unknown_mask | b.unknown_mask;
+            const has_interval = a.low != 0 or a.high != 0 or b.low != 0 or b.high != 0;
+            if (mask == 0 and !has_interval) {
+                out.unknown_mask = 0;
+                out.low = 0;
+                out.high = 0;
+                return;
+            }
+            const p = a.net.hull();
+            const q = b.net.hull();
+            const middles = [2]f64{ (p[0] + p[1]) / 2, (q[0] + q[1]) / 2 };
+            const radii = [2]f64{ (p[1] - p[0]) / 2, (q[1] - q[0]) / 2 };
+            var spreads: [2]f64 = .{ 0, 0 };
+            out.unknown_mask = mask;
+            var bits = mask;
+            while (bits != 0) {
+                const k: usize = @ctz(bits);
+                const flag: u16 = @as(u16, 1) << @intCast(k);
+                bits &= bits - 1;
+                const s = if ((a.unknown_mask & flag) != 0) a.unknowns[k] else 0;
+                const t = if ((b.unknown_mask & flag) != 0) b.unknowns[k] else 0;
+                out.unknowns[k] = middles[0] * t + middles[1] * s;
+                spreads[0] += @abs(s);
+                spreads[1] += @abs(t);
+            }
+            const off = radii[0] * spreads[1] + radii[1] * spreads[0] + spreads[0] * spreads[1];
+            var low = -off;
+            var high = off;
+            if (b.low != 0 or b.high != 0) {
+                const term = times(.{ p[0] - spreads[0], p[1] + spreads[0] }, .{ b.low, b.high });
+                low += term[0];
+                high += term[1];
+            }
+            if (a.low != 0 or a.high != 0) {
+                const term = times(.{ a.low, a.high }, .{ q[0] - spreads[1], q[1] + spreads[1] });
+                low += term[0];
+                high += term[1];
+            }
+            if ((a.low != 0 or a.high != 0) and (b.low != 0 or b.high != 0)) {
+                const term = times(.{ a.low, a.high }, .{ b.low, b.high });
+                low += term[0];
+                high += term[1];
+            }
+            out.low = low;
+            out.high = high;
+        }
+
+        pub fn interpolationError(self: *const Self) f64 {
+            const largest = self.net.interpolationError();
+            var rest = self.high - self.low;
+            var mask = self.unknown_mask;
+            while (mask != 0) {
+                const k: usize = @ctz(mask);
+                mask &= mask - 1;
+                rest += 2 * @abs(self.unknowns[k]);
+            }
+            return largest + rest;
+        }
+
+        /// Same degree in each parameter, the polynomials added (or subtracted
+        /// when `negate_b`), and the unknowns and the intervals too.
+        fn sumInto(a: *const Self, b: *const Self, comptime negate_b: bool, out: *Self) void {
+            a.net.sumInto(&b.net, negate_b, &out.net);
+            const mask = a.unknown_mask | b.unknown_mask;
+            out.unknown_mask = mask;
+            var bits = mask;
+            while (bits != 0) {
+                const k: usize = @ctz(bits);
+                const flag: u16 = @as(u16, 1) << @intCast(k);
+                bits &= bits - 1;
+                const av = if ((a.unknown_mask & flag) != 0) a.unknowns[k] else 0;
+                const bv = if ((b.unknown_mask & flag) != 0) b.unknowns[k] else 0;
+                out.unknowns[k] = if (negate_b) av - bv else av + bv;
+            }
+            if (negate_b) {
+                out.low = a.low - b.high;
+                out.high = a.high - b.low;
+            } else {
+                out.low = a.low + b.low;
+                out.high = a.high + b.high;
+            }
+        }
+    };
+}
 
 fn times(a: [2]f64, b: [2]f64) [2]f64 {
     const products = [4]f64{ a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1] };

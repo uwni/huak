@@ -202,6 +202,13 @@ pub fn namespaceConstant(namespace: Namespace, name: []const u8) ?@import("types
     return .{ .number = value };
 }
 
+/// The registry generates dense, zero-based Id values in signature order.
+/// Check the wide bytecode operand before narrowing to the enum tag.
+pub fn idAt(index: usize) ?Id {
+    if (index >= signatures.len) return null;
+    return @as(Id, @fromBackingInt(@intCast(index)));
+}
+
 pub fn signature(id: Id) Signature {
     return signatures[@backingInt(id)];
 }
@@ -237,6 +244,12 @@ test "arguments are read by parameter name" {
     try std.testing.expect(call.width == null and call.join == null and call.tolerance == null);
     try std.testing.expectEqualStrings("round", call.cap.?.string);
     try std.testing.expect(arguments(.pen, &.{}).paint == .omitted);
+}
+
+test "bytecode builtin indices cover the registry without truncation" {
+    for (signatures, 0..) |item, i| try std.testing.expectEqual(item.id, idAt(i).?);
+    try std.testing.expect(idAt(signatures.len) == null);
+    try std.testing.expect(idAt(std.math.maxInt(u32)) == null);
 }
 
 test "native parameter names form a complete unique signature" {

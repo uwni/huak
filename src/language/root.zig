@@ -4,6 +4,8 @@ pub const bytecode = @import("bytecode.zig");
 pub const types = @import("types.zig");
 pub const Machine = @import("Machine.zig");
 pub const Runtime = @import("Runtime.zig");
+pub const ColorFunction = @import("color_function.zig").ColorFunction;
+pub const ColorGraph = @import("symbolic/color_graph.zig").ColorGraph;
 pub const OutputBatch = @import("OutputBatch.zig");
 pub const tasks = @import("tasks.zig");
 
@@ -16,5 +18,8 @@ test {
     _ = Runtime;
     _ = tasks;
     _ = @import("optimizer.zig");
-    _ = @import("symbolic/Interpreter.zig");
+    _ = @import("symbolic/interpreter.zig");
+    _ = @import("symbolic/color_test.zig");
+    _ = @import("symbolic/color_graph_test.zig");
+    _ = @import("symbolic/color_function_test.zig");
 }

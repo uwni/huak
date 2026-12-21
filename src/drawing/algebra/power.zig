@@ -26,11 +26,11 @@ pub fn enclose(comptime T: type, p: []const T, low: T, high: T, root: anytype) !
 /// Convert Bernstein ordinates to ascending power coefficients using
 /// successive forward differences at zero. Never round a coefficient.
 pub fn fromBernstein(comptime degree: usize, line: [degree + 1]Q) ![degree + 1]Q {
-    const basis = @import("bernstein.zig").Basis(degree);
+    const Basis = @import("bernstein.zig").Basis(degree);
     var d = line;
     var out: [degree + 1]Q = undefined;
     for (0..degree + 1) |k| {
-        const factor = basis.binomial(degree, k);
+        const factor = Basis.binomial(degree, k);
         out[k] = if (factor == 1) d[0] else try d[0].mul(try Q.from(line[0].arena(), factor));
         for (0..degree - k) |i| d[i] = try d[i + 1].sub(d[i]);
     }

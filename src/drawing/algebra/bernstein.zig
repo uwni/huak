@@ -1,35 +1,14 @@
-//! Bernstein coefficients on the unit interval. Each caller controls the
+//! Bernstein coefficients on the unit interval or square. Each caller controls the
 //! degree bound, accumulation order and representation of the error.
 const std = @import("std");
 const DD = @import("DoubleDouble.zig");
+const Bounds = @import("Bounds.zig");
+const controls = @import("bernstein_net.zig");
 
-/// C(m,i) C(n,j) / C(m+n,i+j) is the coefficient of B_{i+j}^{m+n}
-/// in B_i^m B_j^n. Elevation by n multiplies by the all-ones polynomial.
-/// For m+n <= 56 every numerator fits exactly in a binary64 significand
-/// (Vandermonde bounds it by the denominator). Only the division rounds.
-pub fn Basis(comptime max_degree: usize) type {
-    if (max_degree > 56) @compileError("Bernstein binomial coefficients must be exact in f64");
-    return struct {
-        const rows = table: {
-            @setEvalBranchQuota(10000);
-            var values: [max_degree + 1][max_degree + 1]f64 = @splat(@splat(0));
-            for (0..values.len) |n| {
-                values[n][0] = 1;
-                for (1..n + 1) |k| values[n][k] = values[n - 1][k - 1] + values[n - 1][k];
-            }
-            break :table values;
-        };
-
-        pub inline fn binomial(n: usize, k: usize) f64 {
-            std.debug.assert(k <= n and n <= max_degree);
-            return rows[n][k];
-        }
-
-        pub inline fn weight(m: usize, i: usize, n: usize, j: usize) f64 {
-            return binomial(m, i) * binomial(n, j) / binomial(m + n, i + j);
-        }
-    };
-}
+pub const Basis = controls.Basis;
+pub const Net = controls.Net;
+pub const evaluateInPlace = controls.evaluateInPlace;
+pub const bilinear = controls.bilinear;
 
 /// Affine iff the first differences agree. Compare their exact residuals
 /// too. If a difference overflows, decline the certificate.
@@ -55,16 +34,6 @@ pub fn cubicDerivatives(s: f64) [4]f64 {
     return .{ -3 * r * r, 3 * r * (1 - 3 * s), 3 * s * (2 - 3 * s), 3 * s * s };
 }
 
-/// de Casteljau evaluation using the caller's nonempty scratch slice.
-pub fn evaluateInPlace(comptime T: type, work: []T, t: T) T {
-    std.debug.assert(work.len != 0);
-    var n = work.len - 1;
-    while (n > 0) : (n -= 1) {
-        for (0..n) |i| work[i] = (1 - t) * work[i] + t * work[i + 1];
-    }
-    return work[0];
-}
-
 /// Compensated de Casteljau. Interpolate the error of each previous
 /// level together with the tails of both new products and their sum.
 /// Used for output coordinates only, never to certify a root count.
@@ -86,35 +55,28 @@ pub noinline fn compensated(values: anytype, t: f64) f64 {
     return p[0] + e[0];
 }
 
-/// Univariate Bernstein arithmetic with a uniform absolute error bound on
-/// the ordinates. Products use convex weights, so cancellation never erases
-/// the uncertainty inherited from earlier operations. No heap allocation.
-pub fn Polynomial(comptime max_degree: usize) type {
-    if (max_degree == 0) @compileError("the polynomial must accommodate the identity");
-    const basis = Basis(max_degree);
+/// Uniform absolute error on a unit box. Operations along one axis take
+/// convex combinations of parallel lines, so rounding is charged per
+/// level, not per line. No storage for other axes or affine noise.
+pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
+    const Grid = Net(dim, max_degree);
     return struct {
         const Self = @This();
-        coeff: [max_degree + 1]f64 = @splat(0),
-        degree: usize = 0,
+        pub const Corners = Grid.Corners;
+        net: Grid = .{},
         uncertainty: f64 = 0,
 
         pub fn constant(value: f64) !Self {
             if (!std.math.isFinite(value)) return error.NonFinite;
             var result: Self = .{};
-            result.coeff[0] = value;
+            result.net.setConstant(value);
             return result;
         }
 
-        pub fn identity() Self {
-            var result: Self = .{ .degree = 1 };
-            result.coeff[1] = 1;
+        pub fn variable(comptime axis: usize, lo: f64, hi: f64) Self {
+            var result: Self = .{};
+            result.net.setAxis(axis, lo, hi);
             return result;
-        }
-
-        fn magnitude(self: *const Self) f64 {
-            var maximum: f64 = 0;
-            for (self.coeff[0 .. self.degree + 1]) |v| maximum = @max(maximum, @abs(v));
-            return maximum;
         }
 
         fn rounding(scale: f64, operations: usize) f64 {
@@ -123,63 +85,177 @@ pub fn Polynomial(comptime max_degree: usize) type {
 
         fn check(self: *const Self) !void {
             if (!std.math.isFinite(self.uncertainty)) return error.PrecisionRange;
-            for (self.coeff[0 .. self.degree + 1]) |v| if (!std.math.isFinite(v)) return error.NonFinite;
+            for (0..self.net.rows()) |i| for (self.net.row(i)) |v| {
+                if (!std.math.isFinite(v)) return error.NonFinite;
+            };
         }
 
-        /// Raise to at least the given degree, preserving the polynomial.
-        pub fn elevate(self: *Self, degree: usize) !void {
+        fn splitError(self: *const Self, comptime axis: usize, magnitude: f64) f64 {
+            return self.uncertainty + rounding(magnitude + self.uncertainty, 4 * self.net.degree[axis]);
+        }
+
+        pub fn split(self: *const Self, comptime axis: usize, t: f64) ![2]Self {
+            if (!(t >= 0 and t <= 1)) return error.PrecisionRange;
+            var left: Self = .{ .uncertainty = self.splitError(axis, self.net.magnitude()) };
+            var right = left;
+            self.net.splitInto(axis, t, &left.net, &right.net);
+            try left.check();
+            try right.check();
+            return .{ left, right };
+        }
+
+        /// Subtract the supplied multilinear interpolant. In particular,
+        /// its corners may come from a larger proof domain.
+        pub fn residual(self: *const Self, corners: Corners) !Self {
+            var p = self.*;
+            var q: Self = .{};
+            q.net.setCorners(corners);
+            try p.combine(.subtract, q);
+            return p;
+        }
+
+        pub inline fn absoluteBound(self: *const Self) f64 {
+            return std.math.nextAfter(f64, self.net.magnitude() + self.uncertainty, std.math.inf(f64));
+        }
+
+        /// Map the selected axis to [lo,hi]. Twice the degree times the
+        /// magnitude bounds the partial derivative on the entire box.
+        pub fn restrict(self: *const Self, comptime axis: usize, lo: f64, hi: f64, input_error: f64) !Self {
+            if (!(0 <= lo and lo <= hi and hi <= 1 and input_error >= 0)) return error.PrecisionRange;
+            // Keep only the required half. In-place subdivision reads
+            // one independent line at a time and preserves all degrees.
+            const scale = self.net.magnitude();
+            var p = self.*;
+            if (hi != 1) {
+                p.uncertainty = p.splitError(axis, scale);
+                p.net.splitInto(axis, hi, &p.net, null);
+            }
+            if (lo != 0) {
+                p.uncertainty = p.splitError(axis, if (hi == 1) scale else p.net.magnitude());
+                p.net.splitInto(axis, lo / hi, null, &p.net);
+            }
+            const n: f64 = @floatFromInt(self.net.degree[axis]);
+            const drift = input_error + @as(f64, if (lo == 0) 0 else std.math.floatEps(f64));
+            p.uncertainty += (2 * n * scale) * drift + rounding(scale + p.uncertainty, 3);
+            try p.check();
+            return p;
+        }
+
+        pub fn elevate(self: *Self, comptime axis: usize, degree: usize) !void {
             if (degree > max_degree) return error.DegreeLimit;
-            self.raise(degree);
+            self.raise(axis, degree);
             try self.check();
         }
 
-        fn raise(self: *Self, degree: usize) void {
-            while (self.degree < degree) {
-                self.uncertainty += rounding(self.magnitude() + self.uncertainty, 5);
-                self.degree += 1;
-                var k = self.degree;
-                while (k > 0) : (k -= 1) {
-                    const u = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(self.degree));
-                    self.coeff[k] = u * self.coeff[k - 1] + (1 - u) * self.coeff[k];
-                }
+        fn raise(self: *Self, comptime axis: usize, degree: usize) void {
+            while (self.net.degree[axis] < degree) {
+                self.uncertainty += rounding(self.net.magnitude() + self.uncertainty, 5);
+                self.net.raiseOnce(axis);
             }
         }
 
+        /// A hull on one normalized box. Choose the maximum degree along
+        /// each axis before accumulating. Keep separate coefficient intervals
+        /// until the last input so no intermediate uniform error is fed back.
+        pub const Hull = struct {
+            degree: Grid.Degree,
+            cells: [Grid.capacity]Bounds = undefined,
+
+            pub fn init(degree: Grid.Degree, first: *const Self) !Hull {
+                for (degree) |n| if (n > max_degree) return error.DegreeLimit;
+                var h: Hull = .{ .degree = degree };
+                try h.accumulate(first, true);
+                return h;
+            }
+
+            /// Discard this accumulator if any coefficient fails to fit.
+            pub fn include(h: *Hull, p: *const Self) !void {
+                try h.accumulate(p, false);
+            }
+
+            fn accumulate(h: *Hull, p: *const Self, comptime first: bool) !void {
+                if (!(p.uncertainty >= 0)) return error.PrecisionRange;
+                // An already aligned net is read directly, with no copy.
+                var lifted: Self = undefined;
+                const q = if (std.meta.eql(p.net.degree, h.degree)) p else blk: {
+                    lifted = p.*;
+                    inline for (h.degree, 0..) |n, axis| {
+                        if (p.net.degree[axis] > n) return error.DegreeLimit;
+                        lifted.raise(axis, n);
+                    }
+                    break :blk &lifted;
+                };
+                const e = q.uncertainty;
+                var k: usize = 0;
+                for (0..q.net.rows()) |i| for (q.net.row(i)) |c| {
+                    const x = Bounds.point(c);
+                    const b = if (e == 0) x else x.add(.{ .low = -e, .high = e });
+                    if (!b.finite()) return error.PrecisionRange;
+                    h.cells[k] = if (first) b else h.cells[k].hull(b);
+                    k += 1;
+                };
+            }
+
+            /// Nonnegative basis functions sum to one. The largest radius
+            /// therefore bounds every convex combination of the ordinates.
+            pub fn finish(h: *const Hull) Self {
+                var p: Self = .{ .net = .{ .degree = h.degree } };
+                var k: usize = 0;
+                for (0..p.net.rows()) |i| for (p.net.rowMut(i)) |*c| {
+                    const b = h.cells[k];
+                    c.* = b.midpoint();
+                    p.uncertainty = @max(p.uncertainty, b.radius(c.*));
+                    k += 1;
+                };
+                // With finite endpoints the midpoint radius fits even for
+                // [-max, max]. Opposite half-magnitudes either subtract
+                // exactly (Sterbenz), or the smaller is at most half the
+                // larger. Only the final outward step can exceed max.
+                p.uncertainty = @min(p.uncertainty, std.math.floatMax(f64));
+                return p;
+            }
+        };
+
         pub fn combine(self: *Self, op: enum { add, subtract }, other: Self) !void {
-            const degree = @max(self.degree, other.degree);
-            self.raise(degree);
             var q = other;
-            q.raise(degree);
-            self.uncertainty += q.uncertainty + rounding(self.magnitude() + q.magnitude() + self.uncertainty + q.uncertainty, 2);
-            for (0..degree + 1) |i| self.coeff[i] += if (op == .subtract) -q.coeff[i] else q.coeff[i];
+            inline for (0..dim) |axis| {
+                const degree = @max(self.net.degree[axis], q.net.degree[axis]);
+                self.raise(axis, degree);
+                q.raise(axis, degree);
+            }
+            self.uncertainty += q.uncertainty + rounding(self.net.magnitude() + q.net.magnitude() + self.uncertainty + q.uncertainty, 2);
+            self.net.alignedSumInto(&q.net, op == .subtract, &self.net);
             try self.check();
         }
 
         pub fn mul(p: *const Self, q: *const Self) !Self {
-            const degree = p.degree + q.degree;
-            if (degree > max_degree) return error.DegreeLimit;
-            var product: Self = .{ .degree = degree };
-            const m = p.magnitude();
-            const n = q.magnitude();
+            const degree = p.net.productDegree(&q.net) orelse return error.DegreeLimit;
+            var product: Self = .{ .net = .{ .degree = degree } };
+            const m = p.net.magnitude();
+            const n = q.net.magnitude();
+            // Each output ordinate is a convex sum. Bound its number of
+            // terms by the product of the result extents. Each extra axis
+            // contributes a weight division and a multiplication.
+            var terms: usize = 1;
+            inline for (degree) |d| terms *= d + 1;
             product.uncertainty = (m + p.uncertainty) * q.uncertainty + n * p.uncertainty +
-                rounding((m + p.uncertainty) * (n + q.uncertainty), 5 * (degree + 1));
-            for (0..p.degree + 1) |i| for (0..q.degree + 1) |j| {
-                const weight = basis.weight(p.degree, i, q.degree, j);
-                product.coeff[i + j] += weight * p.coeff[i] * q.coeff[j];
-            };
+                rounding((m + p.uncertainty) * (n + q.uncertainty), (3 + 2 * dim) * terms);
+            p.net.accumulateProduct(&q.net, &product.net);
             try product.check();
             return product;
         }
 
         pub fn divideByConstant(self: *Self, divisor: *const Self) !void {
-            if (divisor.degree != 0) return error.NonConstantDivisor;
-            const d = divisor.coeff[0];
+            if (!divisor.net.isConstant()) return error.NonConstantDivisor;
+            const d = divisor.net.coeff[0];
             if (d == 0) return error.DivisionByZero;
             const lower = @abs(d) - divisor.uncertainty;
             if (lower <= 0) return error.PrecisionRange;
-            const max_quotient = (self.magnitude() + self.uncertainty) / lower;
+            const max_quotient = (self.net.magnitude() + self.uncertainty) / lower;
             self.uncertainty = (self.uncertainty + max_quotient * divisor.uncertainty) / lower + rounding(max_quotient, 3);
-            for (self.coeff[0 .. self.degree + 1]) |*c| c.* /= d;
+            for (0..self.net.rows()) |i| for (self.net.rowMut(i)) |*c| {
+                c.* /= d;
+            };
             try self.check();
         }
     };

@@ -13,6 +13,27 @@ pub const Scale = struct {
     colors: []const Color,
     positions: []const f64 = &.{},
 
+    /// Consecutive, distinct stops. A solved branch owns its pair, including
+    /// the one-sided colors at jumps. The solver can then discard the table.
+    pub const Pair = struct {
+        colors: [2]Color,
+        positions: [2]f64,
+
+        pub fn from(scale: Scale, i: usize) Pair {
+            return .{
+                .colors = scale.colors[i..][0..2].*,
+                .positions = .{ scale.position(i), scale.position(i + 1) },
+            };
+        }
+
+        pub fn sample(self: *const Pair, at: Coordinate, space: Color.Space) Color {
+            if (at.value <= self.positions[0]) return self.colors[0];
+            if (at.value >= self.positions[1]) return self.colors[1];
+            const t = Coordinate.fraction(at.value, self.positions[0], self.positions[1]);
+            return self.colors[0].mix(self.colors[1], t, space) catch unreachable;
+        }
+    };
+
     pub fn dupe(self: Scale, allocator: std.mem.Allocator) !Scale {
         const colors = try allocator.dupe(Color, self.colors);
         errdefer allocator.free(colors);
@@ -71,7 +92,10 @@ pub const Scale = struct {
     /// Source endpoints of the span immediately after a merged stop.
     /// Interpolated endpoints could round to the same color on a short span.
     pub fn spanAfter(self: Scale, value: f64) [2]usize {
-        const next = self.bound(value, true);
+        return self.neighbors(self.bound(value, true));
+    }
+
+    fn neighbors(self: Scale, next: usize) [2]usize {
         return .{ next -| 1, @min(next, self.colors.len - 1) };
     }
 
@@ -170,46 +194,69 @@ pub const Scale = struct {
         cut: ?f64,
     };
 
-    pub const Intervals = struct {
+    /// A cursor lies between stops. At a cut the arriving and departing
+    /// indices can differ. Keeping indices lets proofs use the original
+    /// colors even when both ends of a span have been clipped.
+    pub const Cuts = struct {
         scale: Scale,
         cursor: usize,
         limit: usize,
-        start: ?Sample,
-        end: Sample,
 
-        fn index(self: *const Intervals) usize {
+        fn index(self: *const Cuts) usize {
             return if (self.cursor < self.limit) self.cursor else self.cursor - 1;
         }
 
+        pub fn span(self: *const Cuts) [2]usize {
+            return self.scale.neighbors(self.cursor);
+        }
+
+        pub fn next(self: *Cuts) ?[2]usize {
+            if (self.cursor == self.limit) return null;
+            const first = self.index();
+            const level = self.scale.position(first);
+            var last = first;
+            while (true) {
+                if (self.cursor < self.limit) self.cursor += 1 else self.cursor -= 1;
+                if (self.cursor == self.limit or self.scale.position(self.index()) != level) break;
+                last = self.index();
+            }
+            return .{ first, last };
+        }
+    };
+
+    pub fn cuts(self: Scale, from: f64, to: f64) Cuts {
+        return .{
+            .scale = self,
+            .cursor = self.bound(from, from <= to),
+            .limit = self.bound(to, to <= from),
+        };
+    }
+
+    pub const Intervals = struct {
+        stops: Cuts,
+        start: ?Sample,
+        end: Sample,
+
         pub fn next(self: *Intervals) ?Interval {
             const start = self.start orelse return null;
-            if (self.cursor == self.limit) {
+            const cut = self.stops.next() orelse {
                 self.start = null;
                 return .{ .start = start, .end = self.end, .cut = null };
-            }
-            const i = self.index();
-            const cut = self.scale.position(i);
-            // Cross all equal levels together. The arriving interval sees
-            // the first color encountered, the departing one the last.
-            while (self.cursor != self.limit and self.scale.position(self.index()) == cut) {
-                self.start = self.scale.stop(self.index());
-                if (self.cursor < self.limit) self.cursor += 1 else self.cursor -= 1;
-            }
-            return .{ .start = start, .end = self.scale.stop(i), .cut = cut };
+            };
+            const scale = self.stops.scale;
+            self.start = scale.stop(cut[1]);
+            return .{ .start = start, .end = scale.stop(cut[0]), .cut = scale.position(cut[0]) };
         }
     };
 
     /// Continuous intervals in traversal order. Two endpoint searches,
     /// then one pass over the enclosed stops, including reversed scales.
     pub fn intervals(self: Scale, from: Coordinate, to: Coordinate, space: Color.Space) Intervals {
-        const cursor = self.bound(from.value, from.value <= to.value);
-        const limit = self.bound(to.value, to.value <= from.value);
+        const stops = self.cuts(from.value, to.value);
         return .{
-            .scale = self,
-            .cursor = cursor,
-            .limit = limit,
-            .start = self.located(from, cursor, space),
-            .end = self.located(to, limit, space),
+            .stops = stops,
+            .start = self.located(from, stops.cursor, space),
+            .end = self.located(to, stops.limit, space),
         };
     }
 
@@ -220,11 +267,12 @@ pub const Scale = struct {
     fn between(self: Scale, next: usize, value: f64, space: Color.Space) Color {
         if (next == 0) return self.colors[0];
         if (next == self.positions.len) return self.colors[next - 1];
-        return self.mix(next - 1, Coordinate.fraction(value, self.positions[next - 1], self.positions[next]), space);
+        return Pair.from(self, next - 1).sample(.{ .value = value }, space);
     }
 
     inline fn mix(self: Scale, i: usize, u: f64, space: Color.Space) Color {
-        return self.colors[i].mix(self.colors[i + 1], u, space);
+        // Both lookups supply a finite fraction between validated neighbors.
+        return self.colors[i].mix(self.colors[i + 1], u, space) catch unreachable;
     }
 };
 

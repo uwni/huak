@@ -293,7 +293,10 @@ pub fn compositeScale(self: anytype, value: *const Expr, ids: []const u32, scale
     const before = sweep.before;
     const after = sweep.after;
     var leaves: ?[]Rgba(Derivative) = null;
-    var tight: ?[]Rgba(enclosure.Enclosure) = null;
+    // setSpans supplies affine data and the derivative pass checks the
+    // degree before use. No second axis or noise symbols are needed.
+    const Channel = @import("../algebra.zig").bernstein.Net(1, enclosure.max_degree);
+    var tight: ?[]Rgba(Channel) = null;
     const inside = try a.alloc(Rgba(Real), ids.len);
     var last: ?f64 = null;
     while (try sweep.next(event.allocator())) |position| {
@@ -317,11 +320,11 @@ pub fn compositeScale(self: anytype, value: *const Expr, ids: []const u32, scale
                     self.approximations.gradient = true;
                     // Use the tighter Bernstein bound when its degree fits.
                     if (degree <= enclosure.max_degree and curvature > 8 * Color.tolerance) {
-                        if (tight == null) tight = try a.alloc(Rgba(enclosure.Enclosure), ids.len);
-                        setSpans(enclosure.Enclosure, tight.?, previous, before, scales, sweep.spans);
-                        var poly: Rgba(enclosure.Enclosure) = undefined;
-                        composedInto(self, enclosure.Enclosure, value, ids, tight.?, &poly);
-                        curvature = @max(poly.r.curvature(), poly.g.curvature(), poly.b.curvature());
+                        if (tight == null) tight = try a.alloc(Rgba(Channel), ids.len);
+                        setSpans(Channel, tight.?, previous, before, scales, sweep.spans);
+                        var poly: Rgba(Channel) = undefined;
+                        composedInto(self, Channel, value, ids, tight.?, &poly);
+                        curvature = @max(poly.r.curvature(0), poly.g.curvature(0), poly.b.curvature(0));
                     }
                     const n = @ceil(@sqrt(curvature / (8 * Color.tolerance)));
                     if (n > @as(f64, @floatFromInt(@import("../outline.zig").max_items -| at.items.len))) return error.GeometryWorkLimit;

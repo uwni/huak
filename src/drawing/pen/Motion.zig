@@ -71,11 +71,12 @@ pub const Compiler = struct {
         };
         if (!result.dimension.eql(.scalar) and !(kind == .rotate and result.dimension.eql(.rotation))) return error.DimensionMismatch;
         var p = result.poly;
-        if (p.degree == 0) try p.elevate(1);
+        if (p.net.isConstant()) try p.elevate(0, 1);
         const first = buffer.keys.items.len;
-        const keys = try buffer.addKeys(p.degree + 1);
-        for (keys, p.coeff[0..keys.len], 0..) |*key, v, i| {
-            key.* = .{ .t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(p.degree)), .value = v };
+        const coeff = p.net.row(0);
+        const keys = try buffer.addKeys(coeff.len);
+        for (keys, coeff, 0..) |*key, v, i| {
+            key.* = .{ .t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(p.net.degree[0])), .value = v };
         }
         return .{ .kind = kind, .first = first, .len = keys.len, .polynomial = true, .uncertainty = p.uncertainty };
     }

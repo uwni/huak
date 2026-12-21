@@ -96,7 +96,7 @@ const Cursor = union(enum) {
 const Machine = @This();
 
 gpa: std.mem.Allocator,
-arena: @import("machine/ValueArena.zig"),
+arena: @import("ValueArena.zig"),
 program: *const bytecode.Program,
 host: Host,
 limits: Limits,
@@ -122,7 +122,7 @@ parameters_prepared: bool = false,
 random: std.Random.Xoshiro256 = .init(0),
 
 pub fn init(gpa: std.mem.Allocator, program: *const bytecode.Program, host: Host, limits: Limits) Error!Machine {
-    var arena = @import("machine/ValueArena.zig").init(gpa);
+    var arena = @import("ValueArena.zig").init(gpa);
     errdefer arena.deinit();
     const globals = try arena.allocator().alloc(Value, program.global_types.len);
     const initialized = try arena.allocator().alloc(bool, globals.len);

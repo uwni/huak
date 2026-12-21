@@ -41,7 +41,7 @@ pub fn call(self: *Analysis, state: *State, instruction_: bc.Instruction, compti
             try self.push(state, result);
         },
         .call_builtin => {
-            const id = std.enums.fromInt(builtin.Id, instruction_.a) orelse return self.invalid();
+            const id = builtin.idAt(instruction_.a) orelse return self.invalid();
             const signature = builtin.signature(id);
             if (!signature.acceptsCount(instruction_.b)) return self.invalid();
             const arguments = self.args(state, instruction_.b);
@@ -129,7 +129,7 @@ fn apply(self: *Analysis, value: Value, incoming: []const Value, instruction_: b
     return switch (target) {
         .bytecode => |index| try userCall(self, index, arguments),
         .native => |index| blk: {
-            const signature = builtin.signature(std.enums.fromInt(builtin.Id, index).?);
+            const signature = builtin.signature(builtin.idAt(index).?);
             if (!signature.acceptsCount(arguments.len)) {
                 self.invalid();
                 return .{};

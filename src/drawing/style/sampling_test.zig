@@ -133,7 +133,7 @@ test "color scale uses the same stops, color spaces and alpha for fields and pat
     const placed: Scale = .{ .colors = stops.colors, .positions = &.{ 0, 1 } };
     try implicit.validate();
     for ([_]Color.Space{ .rgb, .oklab }) |space| {
-        const center = red.mix(blue, 0.5, space);
+        const center = try red.mix(blue, 0.5, space);
         try t.expectEqual(0.5, center.a);
         try t.expectEqual(center, stops.sample(0, space));
         try t.expectEqual(center, stops.scale().sample(try Coordinate.scalar(0), space));
@@ -163,8 +163,8 @@ test "color scale samples exact uniform positions and repeats jumps on the right
     const stop = try Coordinate.scalar(0.25);
     try t.expectEqual([2]Color{ red, blue }, hard.scale().sides(stop, .rgb));
     try t.expectEqual(blue, hard.scale().sample(stop, .oklab));
-    try t.expectEqual(Color.black.mix(red, 0.5, .rgb), hard.scale().sample(try Coordinate.scalar(0.125), .rgb));
-    try t.expectEqual(blue.mix(.black, 0.5, .rgb), hard.scale().sample(try Coordinate.scalar(0.625), .rgb));
+    try t.expectEqual(try Color.black.mix(red, 0.5, .rgb), hard.scale().sample(try Coordinate.scalar(0.125), .rgb));
+    try t.expectEqual(try blue.mix(.black, 0.5, .rgb), hard.scale().sample(try Coordinate.scalar(0.625), .rgb));
     const strict: Gradient.Stops = .{ .colors = hard.colors, .levels = hard.offsets };
     try t.expectError(error.InvalidStyle, strict.validate());
 }

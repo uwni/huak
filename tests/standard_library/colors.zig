@@ -33,6 +33,8 @@ test "colors, sampled palettes and theme roles compose with native gradients and
             \\assert(palette.sample([color.red], 0.8).r == 1)
             \\assert(palette.sample(ramp, -3).b == 1 and palette.sample(ramp, 2).b == 0)
             \\assert(palette.sample([color.black, color.white], 0, levels: [-1e308, 1e308]).r == 0.5)
+            \\jump := palette.sample.with([color.black, color.white], levels: [0, 0])
+            \\assert(jump(-1).r == 0 and jump(0).r == 1 and jump(1).r == 1)
             \\assert(palette.steps(ramp, 1)[0].g == 1)
             \\assert(palette.steps(ramp, 5)[3].g == 0.5)
             \\assert(palette.steps(palette.grayscale(), 3, space: "oklab")[1].r < 0.4)
@@ -136,11 +138,11 @@ test "bad colors and invalid palettes fail before drawing" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     for ([_][]const u8{
-        "color.hex(\"gggggg\")",                "color.rgb(1,0,0,2)",                 "color.hsl(0deg,1.1,1)",
-        "color.oklch(0.5,-1,0deg)",             "color.mix(a,b,-1)",                  "color.mix(a,b,0.3,space:\"bad\")",
-        "palette.pick([],0)",                   "palette.pick([a],-1)",               "palette.steps([a,b],0)",
-        "palette.sample([],0)",                 "palette.sample([a,b],0,levels:[0])", "palette.sample([a,b],0,levels:[0,0])",
-        "palette.sample([a,b],0,levels:[1,0])", "palette.sample([[1,0,0],b],0.1)",
+        "color.hex(\"gggggg\")",           "color.rgb(1,0,0,2)",                 "color.hsl(0deg,1.1,1)",
+        "color.oklch(0.5,-1,0deg)",        "color.mix(a,b,-1)",                  "color.mix(a,b,0.3,space:\"bad\")",
+        "palette.pick([],0)",              "palette.pick([a],-1)",               "palette.steps([a,b],0)",
+        "palette.sample([],0)",            "palette.sample([a,b],0,levels:[0])", "palette.sample([a,b],0,levels:[1,0])",
+        "palette.sample([[1,0,0],b],0.1)",
     }) |call| {
         const source = try std.mem.concat(t.allocator, u8, &.{ "import palette\na:=color.rgb(0,0,0)\nb:=color.rgb(1,1,1)\n", call });
         defer t.allocator.free(source);

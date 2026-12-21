@@ -101,8 +101,8 @@ fn factorial(n: usize) f64 {
 /// (m+n)! times a Bernstein product weight. All factors are small
 /// integers, so the filtered and exact equations use the same scale.
 fn product(comptime m: usize, i: usize, comptime n: usize, j: usize) f64 {
-    const basis = algebra.bernstein.Basis(m + n);
-    return basis.binomial(m, i) * basis.binomial(n, j) * factorial(i + j) * factorial(m + n - i - j);
+    const Basis = algebra.bernstein.Basis(m + n);
+    return Basis.binomial(m, i) * Basis.binomial(n, j) * factorial(i + j) * factorial(m + n - i - j);
 }
 
 /// For Q = C'·C' and W = C'×C'', the signed radius is Q^(3/2)/W.

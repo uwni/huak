@@ -16,7 +16,7 @@ const ins = testing.ins;
 const testProgram = testing.testProgram;
 
 pub fn callBuiltin(self: *Machine, index_: u32, count: usize) Error!void {
-    const id = std.enums.fromInt(builtin.Id, index_) orelse return self.fail("invalid bytecode builtin", .{});
+    const id = builtin.idAt(index_) orelse return self.fail("invalid bytecode builtin", .{});
     const signature = builtin.signature(id);
     if (!signature.acceptsCount(count)) return self.fail("invalid argument count for '{s}'", .{signature.name});
     const args = try self.arguments(count);

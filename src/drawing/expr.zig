@@ -11,6 +11,9 @@ pub const bernstein = @import("expr/bernstein.zig");
 pub const partition = @import("expr/partition.zig");
 pub const Solver = @import("expr/Solver.zig");
 pub const roots = @import("expr/roots.zig");
+const evaluation = @import("expr/evaluation.zig");
+pub const PointValues = evaluation.PointValues;
+pub const Bounds = evaluation.Bounds;
 
 pub const Id = struct { owner: u32, index: u32 };
 pub const Comparison = enum {
@@ -103,6 +106,16 @@ pub const Node = struct {
 
 pub const LookupError = error{ ForeignExpression, InvalidExpression, ExpectedScalar, ExpectedRelation };
 
+/// Program.bind validates the owners once. Only local indices are needed
+/// when a reachable symbol is read. The program is borrowed and immutable.
+pub fn Bindings(comptime dim: usize) type {
+    if (dim != 1 and dim != 2) @compileError("expected one or two scalar parameters");
+    return struct {
+        program: Program,
+        indices: [dim]u32,
+    };
+}
+
 /// Read-only program borrowed from a Builder. Readers can run concurrently
 /// until the next builder mutation or deinit. Roots are passed separately.
 pub const Program = struct {
@@ -136,9 +149,22 @@ pub const Program = struct {
         if (n.op != .symbol or !n.dimension.eql(.scalar)) return error.Unsupported;
     }
 
-    /// All recursive univariate consumers share the same stack bound.
+    /// Bind axes in caller order, independently of node insertion order.
+    pub fn bind(self: Program, comptime dim: usize, variables: [dim]Id) !Bindings(dim) {
+        var result: Bindings(dim) = .{ .program = self, .indices = undefined };
+        inline for (variables, 0..) |v, axis| {
+            try self.checkVariable(v);
+            inline for (0..axis) |previous| {
+                if (result.indices[previous] == v.index) return error.DuplicateVariable;
+            }
+            result.indices[axis] = v.index;
+        }
+        return result;
+    }
+
+    /// Recursive scalar analyses share the same stack bound.
     /// Indices below a validated root belong to its immutable prefix.
-    pub fn univariateNode(self: Program, i: u32) error{ ExpressionLimit, Unsupported }!*const Node {
+    pub fn analysisNode(self: Program, i: u32) error{ ExpressionLimit, Unsupported }!*const Node {
         const n = &self.nodes[i];
         if (n.depth > 64) return error.ExpressionLimit;
         if (!n.dimension.eql(.scalar)) return error.Unsupported;
@@ -150,8 +176,8 @@ pub const Program = struct {
     pub fn sameFormula(self: Program, a: u32, b: u32, remaining: *usize) error{ ExpressionLimit, Unsupported }!bool {
         if (a == b) return true;
         if (!algebra.takeWork(remaining, 1)) return error.ExpressionLimit;
-        const l = try self.univariateNode(a);
-        const r = try self.univariateNode(b);
+        const l = try self.analysisNode(a);
+        const r = try self.analysisNode(b);
         if (l.depth != r.depth or !std.meta.eql(l.op, r.op)) return false;
         return switch (l.op) {
             .symbol => false,
@@ -266,6 +292,9 @@ pub const Builder = struct {
 };
 
 test {
+    _ = @import("expr/evaluation_test.zig");
+    _ = @import("expr/comparison_test.zig");
+    _ = @import("expr/scalar_bound_test.zig");
     _ = partition;
     _ = Solver;
     _ = @import("expr/test.zig");

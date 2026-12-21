@@ -14,13 +14,13 @@ const Compiler = struct {
     arena: Allocator,
     program: expr.Program,
     x: u32,
-    memo: @import("memo.zig").Univariate(P) = .{},
+    memo: @import("memo.zig").Local(P) = .{},
     work: *usize,
 
     fn visit(self: *Compiler, i: u32) Error!P {
         if (self.memo.get(i)) |p| return p;
         if (!algebra.takeWork(self.work, 1)) return error.ExpressionLimit;
-        const node = try self.program.univariateNode(i);
+        const node = try self.program.analysisNode(i);
         const a = self.arena;
         const p: P = switch (node.op) {
             .integer => try .scalar(try Q.fromInt(a, node.data.integer)),

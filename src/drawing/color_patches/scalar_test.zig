@@ -3,12 +3,10 @@ const std = @import("std");
 const style = @import("../style.zig");
 const Color = style.Color;
 const testing = std.testing;
-const color_patches = @import("../color_patches.zig");
 const scalar = @import("scalar.zig");
 const fixtures = @import("testing.zig");
 const lines = scalar.lines;
 const plane = fixtures.plane;
-const bilinearColor = color_patches.bilinearColor;
 
 test "color patches become pieces whose colors lie along lines" {
     const a = testing.allocator;
@@ -30,7 +28,7 @@ test "color patches become pieces whose colors lie along lines" {
         for (0..3) |p| for (0..3) |q| {
             const s = @as(f64, @floatFromInt(p)) / 2;
             const r = @as(f64, @floatFromInt(q)) / 2;
-            const want = bilinearColor(spread, start + (stop - start) * s, low + (high - low) * r);
+            const want = Color.bilinear(spread, start + (stop - start) * s, low + (high - low) * r);
             const value = @import("../patches.zig").evaluate(&piece.net, &piece.values, s, r).value;
             const a_ = piece.line[0];
             const b_ = piece.line[1];

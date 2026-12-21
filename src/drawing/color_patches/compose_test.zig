@@ -13,7 +13,6 @@ const fixtures = @import("testing.zig");
 const plane = fixtures.plane;
 const subnet = color_patches.subnet;
 const fromField = color_patches.fromField;
-const bilinearColor = color_patches.bilinearColor;
 const Owned = color_patches.Owned;
 const compose = color_patches.compose;
 
@@ -61,7 +60,7 @@ test "an opaque field becomes corner colors, split only where a stop falls insid
             const s = @as(f64, @floatFromInt(p)) / 4;
             const r = @as(f64, @floatFromInt(q)) / 4;
             const want = stops.at(0.9 * (start + (stop - start) * s));
-            const got = bilinearColor(colors, s, r);
+            const got = Color.bilinear(colors, s, r);
             try testing.expectApproxEqAbs(want.r, got.r, tolerance);
             try testing.expectApproxEqAbs(want.g, got.g, tolerance);
             try testing.expectApproxEqAbs(want.b, got.b, tolerance);
@@ -82,7 +81,7 @@ fn worst(patches: Owned, want: anytype) !f64 {
             const s = @as(f64, @floatFromInt(p)) / 8;
             const r = @as(f64, @floatFromInt(q)) / 8;
             const expected: Color = want.at(u[0] + (u[1] - u[0]) * s, v[0] + (v[1] - v[0]) * r);
-            const got = bilinearColor(colors, s, r);
+            const got = Color.bilinear(colors, s, r);
             largest = @max(largest, @abs(expected.r - got.r), @abs(expected.g - got.g), @abs(expected.b - got.b));
         };
     }

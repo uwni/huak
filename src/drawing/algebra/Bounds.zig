@@ -16,6 +16,21 @@ pub fn hull(a: Bounds, b: Bounds) Bounds {
     return .{ .low = @min(a.low, b.low), .high = @max(a.high, b.high) };
 }
 
+/// The half-sum cannot overflow. A point remains exact even at the
+/// smallest subnormal.
+pub inline fn midpoint(self: Bounds) f64 {
+    @setFloatMode(.strict);
+    return if (self.low == self.high) self.low else self.low * 0.5 + self.high * 0.5;
+}
+
+/// Outward radius about a given center. Using both distances accounts
+/// for rounding of the center itself. A finite range may round out to inf.
+pub inline fn radius(self: Bounds, center: f64) f64 {
+    @setFloatMode(.strict);
+    if (self.low == self.high and center == self.low) return 0;
+    return up(@max(center - self.low, self.high - center));
+}
+
 pub fn contains(self: Bounds, x: f64) bool {
     return self.low <= x and x <= self.high;
 }
@@ -93,6 +108,22 @@ inline fn fromOpposites(x: Pair) Bounds {
     const next = @select(u64, x == @as(Pair, @splat(0)), inc, bits +% delta);
     const result: Pair = @bitCast(@select(u64, x < @as(Pair, @splat(std.math.inf(f64))), next, bits));
     return .{ .low = -result[0], .high = result[1] };
+}
+
+test "interval radius covers rounding of the midpoint even for subnormal endpoints" {
+    const t = std.testing;
+    const max = std.math.floatMax(f64);
+    const tiny = std.math.floatTrueMin(f64);
+    const values = [_]f64{ -max, down(-max / 2), -1, -tiny * 3, -tiny, 0, tiny, tiny * 3, 1, up(1), max / 2, down(max), max };
+    for (values, 0..) |low, i| for (values[i..]) |high| {
+        const b = Bounds{ .low = low, .high = high };
+        const center = b.midpoint();
+        const r = b.radius(center);
+        try t.expect(std.math.isFinite(center));
+        try t.expect(@as(f128, center) - low <= r);
+        try t.expect(@as(f128, high) - center <= r);
+        if (low == high) try t.expect(center == low and r == 0);
+    };
 }
 
 test "paired outward rounding has nextAfter endpoints across the binary64 range" {

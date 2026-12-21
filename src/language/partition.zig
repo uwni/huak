@@ -4,8 +4,9 @@
 const std = @import("std");
 const bc = @import("bytecode.zig");
 const expr = @import("../drawing/expr.zig");
-const Interpreter = @import("symbolic/Interpreter.zig");
-const Value = @import("symbolic/Expressions.zig").Value;
+const Interpreter = @import("symbolic/interpreter.zig").Scalar;
+const Polynomial = @import("symbolic/interpreter.zig").Polynomial;
+const Value = Interpreter.Value;
 const View = Interpreter.View;
 const math = expr.partition;
 const Allocator = std.mem.Allocator;
@@ -35,13 +36,13 @@ const Graph = struct {
     }
 
     pub fn observe(self: *Graph, facts: *Facts, view: View, id: expr.Id) !void {
-        const evaluated = try self.analysis.describe(view.program, view.variable, .{ .ref = id }, view.domain);
+        const evaluated = try self.analysis.describe(view.program, view.variables[0], .{ .ref = id }, view.domain);
         if (evaluated.kind == .curve) facts.sample_interior = true;
     }
 
     fn record(self: *Graph, facts: Facts, view: View, root: expr.Operand, d: math.Interval) !void {
         if (self.count() == Interpreter.max_pieces) return error.ExpressionLimit;
-        var piece = try self.analysis.describe(view.program, view.variable, root, d);
+        var piece = try self.analysis.describe(view.program, view.variables[0], root, d);
         if (facts.sample_interior and piece.kind != .point) piece.kind = .curve;
         if (piece.kind == .curve) self.partial = true;
         try self.pieces.append(self.solver.arena, piece);
@@ -50,7 +51,7 @@ const Graph = struct {
     pub fn emit(self: *Graph, facts: Facts, view: View, value: Value) !void {
         const root = try value.operand();
         const w = self.window orelse return self.record(facts, view, root, view.domain);
-        const visible = try self.solver.clip(view.program, view.variable, root, view.domain, w);
+        const visible = try self.solver.clip(view.program, view.variables[0], root, view.domain, w);
         for (visible) |part| try self.record(facts, view, root, part.domain);
     }
 
@@ -74,7 +75,7 @@ const Solutions = struct {
     }
 
     pub fn observe(self: *Solutions, _: *Facts, view: View, id: expr.Id) !void {
-        try self.solver.checkFinite(view.program, view.variable, .{ .ref = id }, view.domain);
+        try self.solver.checkFinite(view.program, view.variables[0], .{ .ref = id }, view.domain);
     }
 
     pub fn emit(self: *Solutions, _: Facts, view: View, value: Value) !void {
@@ -87,31 +88,26 @@ const Solutions = struct {
     }
 };
 
-/// The full polynomial is compiled once at return. Inspecting local
-/// polynomials at floating endpoints would change exact root semantics.
-const Roots = struct {
-    solver: *expr.Solver,
-    intervals: std.ArrayList(math.Interval) = .empty,
-
-    pub const Facts = struct {};
-
-    pub fn count(self: *const Roots) usize {
-        return self.intervals.items.len;
-    }
-
-    pub fn observe(_: *Roots, _: *Facts, _: View, _: expr.Id) !void {}
-
-    pub fn emit(self: *Roots, _: Facts, view: View, value: Value) !void {
-        const found = try expr.roots.isolate(self.solver.scratch, view.program, view.variable, try value.operand(), view.domain, &self.solver.remaining, .function);
-        if (found.all) try self.intervals.append(self.solver.arena, view.domain);
-        for (found.roots[0..found.len]) |r| try self.intervals.append(self.solver.arena, .{
+/// Exact isolation consumes a whole polynomial. Evaluating locals at
+/// floating endpoints or cutting the domain first would change its roots.
+fn roots(solver: *expr.Solver, program: *const bc.Program, modules: []const u8, func: bc.types.Function, domain: math.Interval, ip: *usize) !Result {
+    var interpreter = try Polynomial.bind(solver.arena, program, modules, func, .number, .{}, {}) orelse return .{ .status = .integer };
+    const formula = try interpreter.build(ip);
+    const terms = &interpreter.terms;
+    const found = try expr.roots.isolate(solver.scratch, terms.builder.program(), terms.variables[0], try formula.root.operand(), domain, &solver.remaining, .function);
+    const intervals = try solver.arena.alloc(math.Interval, if (found.all) 1 else found.len);
+    if (found.all) {
+        intervals[0] = domain;
+    } else for (found.roots[0..found.len], intervals) |r, *d| {
+        d.* = .{
             .low = r.low,
             .high = r.high,
             .left_closed = r.exact(),
             .right_closed = r.exact(),
-        });
+        };
     }
-};
+    return .{ .status = .complete, .intervals = intervals };
+}
 
 /// Results borrow the analysis arena. Never publish a partial prefix on
 /// unsupported bytecode or budget exhaustion. The diagnostic cursor points
@@ -131,10 +127,9 @@ pub fn analyze(arena: Allocator, scratch: Allocator, program: *const bc.Program,
 }
 
 fn run(solver: *expr.Solver, program: *const bc.Program, modules: []const u8, func: bc.types.Function, domain: math.Interval, query: Query, ip: *usize) !Result {
-    const expected: bc.Type = if (query == .solve) .boolean else .number;
-    var interpreter = try Interpreter.bind(solver.arena, program, modules, func, expected, if (query == .roots) null else solver) orelse return .{ .status = .integer };
     switch (query) {
         .partition => |window| {
+            var interpreter = try Interpreter.bind(solver.arena, program, modules, func, .number, .{ .solver = solver }, {}) orelse return .{ .status = .integer };
             var graph: Graph = .{
                 .solver = solver,
                 .analysis = .{ .allocator = solver.arena, .remaining = Interpreter.max_work, .radicals = &solver.radicals },
@@ -144,9 +139,10 @@ fn run(solver: *expr.Solver, program: *const bc.Program, modules: []const u8, fu
             try interpreter.walk(domain, ip, &graph);
             return graph.finish();
         },
-        inline .solve, .roots => |_, tag| {
-            const Consumer = if (tag == .solve) Solutions else Roots;
-            var result: Consumer = .{ .solver = solver };
+        .roots => return roots(solver, program, modules, func, domain, ip),
+        .solve => {
+            var interpreter = try Interpreter.bind(solver.arena, program, modules, func, .boolean, .{ .solver = solver }, {}) orelse return .{ .status = .integer };
+            var result: Solutions = .{ .solver = solver };
             try interpreter.walk(domain, ip, &result);
             return .{ .status = .complete, .intervals = result.intervals.items, .estimated = solver.estimated };
         },

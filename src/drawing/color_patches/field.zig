@@ -1,13 +1,13 @@
 //! Enclose a field and sample its corners from the same restricted tensor.
 //! The Bernstein convex hull bounds the field even for interior extrema.
 const std = @import("std");
-const g = @import("../geometry.zig");
 const style = @import("../style.zig");
+const Field = @import("../algebra.zig").bernstein.Net(2, 3);
 const mesh = @import("../color_patches.zig");
 const enclosure = @import("../enclosure.zig");
 const Gradient = style.Gradient;
 const Color = style.Color;
-const Enclosure = enclosure.Enclosure;
+const Enclosure = enclosure.Enclosure(2);
 const Rgba = enclosure.Rgba;
 
 pub fn variation(net: *const [16]f64) mesh.Split {
@@ -21,19 +21,15 @@ pub fn variation(net: *const [16]f64) mesh.Split {
 
 pub fn restrict(net: *const [16]f64, u: [2]f64, v: [2]f64) [16]f64 {
     if (u[0] == 0 and u[1] == 1 and v[0] == 0 and v[1] == 1) return net.*;
-    // Restriction commutes with projection onto either coordinate.
-    var points: [16]g.Point = undefined;
-    for (&points, net) |*p, x| p.* = .{ .x = x, .y = 0 };
-    var values: [16]f64 = undefined;
-    for (&values, mesh.subnet(&points, u, v)) |*x, p| x.* = p.x;
-    return values;
+    const field = Field{ .degree = .{ 3, 3 }, .coeff = net.* };
+    return field.trim(0, u).trim(1, v).coeff;
 }
 
 fn setBilinearChannel(corners: [4]f64, out: *Enclosure) void {
     if (corners[0] == corners[1] and corners[0] == corners[2] and corners[0] == corners[3]) {
         out.setConstant(corners[0]);
     } else {
-        out.setBilinear(corners);
+        out.setCorners(corners);
     }
 }
 
@@ -61,8 +57,8 @@ pub fn encloseInto(stops: Gradient.Stops, values: [16]f64, index: usize, out: *R
         const target = &@field(out.*, channel);
         target.setConstant(chord[0]);
         if (chord[0] != chord[1]) {
-            target.degree = .{ 3, 3 };
-            for (values, 0..) |value, k| target.b[k / 4][k % 4] = onChord(chord, range, value);
+            target.net.degree = .{ 3, 3 };
+            for (values, 0..) |value, k| target.net.rowMut(k / 4)[k % 4] = onChord(chord, range, value);
         }
         if (below != 0 or above != 0) target.addUncertainty(4 * index + offset, below, above);
     }

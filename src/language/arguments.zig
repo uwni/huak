@@ -41,7 +41,7 @@ pub const Parameters = struct {
                 return bytecode(f.*);
             },
             .native => |index| {
-                const id = std.enums.fromInt(builtin.Id, index) orelse return error.InvalidNativeFunction;
+                const id = builtin.idAt(index) orelse return error.InvalidNativeFunction;
                 return native(builtin.signature(id));
             },
         }
@@ -77,7 +77,7 @@ pub const Parameters = struct {
 pub fn Binding(comptime T: type) type {
     return struct {
         const Self = @This();
-        const Slot = union(enum) {
+        pub const Slot = union(enum) {
             empty,
             bound: T,
             supplied: T,

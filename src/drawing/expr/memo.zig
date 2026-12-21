@@ -36,6 +36,17 @@ pub fn Memo(comptime Value: type, comptime slots: usize) type {
             return self.spill.get(id);
         }
 
+        /// Update a known entry in place without changing occupancy or
+        /// invalidating other nodes. Ordinary reads still return values.
+        pub inline fn replace(self: *Self, id: u32, value: Value) void {
+            const i = id % slots;
+            if (self.ids[i] == id) {
+                self.values[i] = value;
+            } else {
+                self.spill.getPtr(id).?.* = value;
+            }
+        }
+
         pub inline fn put(self: *Self, allocator: Allocator, id: u32, value: Value) !void {
             const i = id % slots;
             if (self.ids[i] != vacant) return self.spill.putNoClobber(allocator, id, value);
@@ -45,8 +56,11 @@ pub fn Memo(comptime Value: type, comptime slots: usize) type {
     };
 }
 
-/// Keep the stack cost of each univariate pass within two KiB of
-/// inline values. Larger or sparse subgraphs use the same spill path.
-pub fn Univariate(comptime T: type) type {
-    return Memo(T, 2048 / @sizeOf(T));
+/// Only the keys are cleared on every domain change. Budget them separately
+/// so small scalar values do not require clearing a large mostly empty table.
+/// Larger or sparse subgraphs spill without losing previously charged work.
+pub fn Local(comptime T: type) type {
+    const keys = 256 / @sizeOf(u32);
+    const values = 2048 / @sizeOf(T);
+    return Memo(T, @min(keys, values));
 }

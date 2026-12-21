@@ -19,7 +19,7 @@ const Workers = @import("workers");
 const Color = style.Color;
 const Gradient = style.Gradient;
 const Real = enclosure.Real;
-const Enclosure = enclosure.Enclosure;
+const Enclosure = enclosure.Enclosure(2);
 const Rgba = enclosure.Rgba;
 
 /// Color patches lowered to pieces whose colors lie along lines.
@@ -51,7 +51,6 @@ pub fn plane(lo: g.Point, hi: g.Point) [16]g.Point {
 
 /// Corner order of `ColorPatches.colors`: (u, v) = (0, 0), (0, 1), (1, 1),
 /// (1, 0), and the indices of those corners in a net.
-pub const corner_uv = [4][2]f64{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 } };
 pub const corner_index = [4]u8{ 0, 3, 15, 12 };
 
 /// The net of a patch's restriction to [u0, u1] x [v0, v1]. Point i * 4 + j
@@ -75,19 +74,6 @@ pub fn subnet(net: *const [16]g.Point, u: [2]f64, v: [2]f64) [16]g.Point {
         result[i * 4 + 1] = part.p1;
         result[i * 4 + 2] = part.p2;
         result[i * 4 + 3] = part.p3;
-    }
-    return result;
-}
-
-/// Bilinear interpolation of values at the corners, in `corner_uv` order.
-pub fn bilinear(corners: [4]f64, u: f64, v: f64) f64 {
-    return (1 - u) * (1 - v) * corners[0] + (1 - u) * v * corners[1] + u * v * corners[2] + u * (1 - v) * corners[3];
-}
-
-pub fn bilinearColor(corners: [4]Color, u: f64, v: f64) Color {
-    var result: Color = .{};
-    inline for (.{ "r", "g", "b", "a" }) |channel| {
-        @field(result, channel) = bilinear(.{ @field(corners[0], channel), @field(corners[1], channel), @field(corners[2], channel), @field(corners[3], channel) }, u, v);
     }
     return result;
 }
@@ -135,7 +121,7 @@ pub const Builder = struct {
 /// The parameters a piece varies in.
 pub const Split = struct { u: bool, v: bool };
 
-/// Whether values at the corners, in `corner_uv` order, vary in u and in v.
+/// Whether values at the corners, in net corner order, vary in u and in v.
 pub fn variation(comptime T: type, corners: [4]T) Split {
     const eql = std.meta.eql;
     return .{ .u = !eql(corners[0], corners[3]) or !eql(corners[1], corners[2]), .v = !eql(corners[0], corners[1]) or !eql(corners[3], corners[2]) };
@@ -156,7 +142,7 @@ pub fn subdivide(context: anytype, split: Split, u: [2]f64, v: [2]f64, depth: us
 }
 
 /// What colors patches: a field colored by stops, with sixteen coefficients
-/// for each patch, or colors at the corners of each, in `corner_uv` order.
+/// for each patch, or colors at the corners of each, in net corner order.
 pub const Coloring = union(enum) {
     field: struct { values: []const [16]f64, stops: Gradient.Stops },
     corners: []const [4]Color,
@@ -166,7 +152,7 @@ pub const Coloring = union(enum) {
 /// colorings of them: `combine.colorInto(comptime T, colors: []const Rgba(T),
 /// out: *Rgba(T))` (or `combine.color(comptime T, colors: []const Rgba(T))
 /// Rgba(T)`) gives the opaque color where the colorings have `colors`,
-/// computed with T either `enclosure.Real` or `enclosure.Enclosure`, of
+/// computed with T either `enclosure.Real` or `enclosure.Enclosure(2)`, of
 /// degree at most `enclosure.max_degree` in each parameter. Arrays are owned
 /// by `allocator`.
 pub fn compose(allocator: std.mem.Allocator, nets: []const [16]g.Point, colorings: []const Coloring, combine: anytype, options: ComposeOptions) ComposeError!Owned {
@@ -277,11 +263,6 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
         combine: Combine,
         tolerance: f64,
 
-        fn colors(self: *const @This(), corners: []const [4]Color, u: [2]f64, v: [2]f64) [4]Color {
-            var result: [4]Color = undefined;
-            for (corner_uv, &result) |uv, *out| out.* = bilinearColor(corners[self.patch], u[@intFromFloat(uv[0])], v[@intFromFloat(uv[1])]);
-            return result;
-        }
         pub fn accept(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
             const leaves = self.leaves;
             for (self.colorings, leaves[0..self.colorings.len], 0..) |coloring, *leaf, index| switch (coloring) {
@@ -291,7 +272,7 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
                     for (corner_index, 0..) |k, j| enclosure.constantsInto(Real, field.stops.at(net[k]), &self.corner_buffer[j * self.colorings.len + index]);
                 },
                 .corners => |corners| {
-                    const samples = self.colors(corners, u, v);
+                    const samples = Color.bilinearCorners(corners[self.patch], u, v);
                     fields.bilinearEnclosureInto(samples, leaf);
                     for (samples, 0..) |c, j| enclosure.constantsInto(Real, c, &self.corner_buffer[j * self.colorings.len + index]);
                 },
