@@ -284,16 +284,21 @@ test "path gradient applies alpha once where caps and joins meet the strip" {
     try path.moveTo(.{ .x = 5, .y = 5 });
     try path.lineTo(.{ .x = 25, .y = 5 });
     try path.lineTo(.{ .x = 25, .y = 25 });
-    const ink: @import("../../../drawing/pen/root.zig").PathGradient = .{
+    const ink: Gradient = .{ .path = .{
         .coordinate = .{ .arc_length = .path },
         .scale = .{ .colors = &.{ .{ .r = 1, .a = 0.5 }, .{ .b = 1, .a = 0.5 } } },
-    };
-    var picture = try ink.stroke(t.allocator, .{ .path = path }, .{ .width = 10, .cap = .round, .join = .round }, .{});
-    defer picture.deinit();
-    const cmd = picture.commands.items[0].path;
-    const field = cmd.style.gradientFor(.fill).?.patches;
+    } };
+    var workspace = std.heap.ArenaAllocator.init(t.allocator);
+    defer workspace.deinit();
+    const stroke = (try @import("../../../drawing/pen/root.zig").resolvePaint(&workspace, .{ .path = path }, &.{
+        .width = 10,
+        .cap = .round,
+        .join = .round,
+        .paint = .{ .gradient = &ink },
+    }, .{})).?;
+    const field = stroke.style.gradientFor(.fill).?.patches;
     const box: g.BBox = .{ .min = .zero, .max = .{ .x = 30, .y = 30 } };
-    const img = (try raster.rasterize(t.allocator, .{ .patches = field }, try picture.range(cmd.path), box, .{ .dpi = 72 })).?;
+    const img = (try raster.rasterize(t.allocator, .{ .patches = field }, stroke.path.segments.view(), box, .{ .dpi = 72 })).?;
     defer img.deinit(t.allocator);
     for ([_][2]u32{ .{ 6, 25 }, .{ 15, 25 }, .{ 22, 22 }, .{ 25, 7 } }) |xy| {
         try t.expectEqual(128, pixelAt(img, xy[0], xy[1])[3]);
@@ -352,4 +357,31 @@ test "one-axis reduction respects stop ranges and two-axis curvature" {
             try t.expectApproxEqAbs(255 * expected, @as(f64, @floatFromInt(pixelAt(img, x, y)[0])), 1);
         };
     }
+}
+
+test "path gradient at a crossing follows traversal even with a decreasing color coordinate" {
+    var path = Path.init(t.allocator);
+    defer path.deinit();
+    try path.moveTo(.{ .x = 3, .y = 3 });
+    try path.lineTo(.{ .x = 27, .y = 27 });
+    try path.lineTo(.{ .x = 3, .y = 27 });
+    try path.lineTo(.{ .x = 27, .y = 3 });
+    const red: Color = .{ .r = 1, .a = 0.5 };
+    const blue: Color = .{ .b = 1, .a = 0.5 };
+    const ink: Gradient = .{ .path = .{
+        .coordinate = .{ .mapped_source = .{ .from = .{ 0, 3 }, .to = .{ 3, 0 } } },
+        .scale = .{ .colors = &.{ red, red, blue, blue }, .positions = &.{ 0, 1.5, 1.5, 3 } },
+    } };
+    var workspace = std.heap.ArenaAllocator.init(t.allocator);
+    defer workspace.deinit();
+    const stroke = (try @import("../../../drawing/pen/root.zig").resolvePaint(&workspace, .{ .path = path }, &.{
+        .width = 4,
+        .paint = .{ .gradient = &ink },
+    }, .{})).?;
+    const box: g.BBox = .{ .min = .zero, .max = .{ .x = 30, .y = 30 } };
+    const field = stroke.style.gradientFor(.fill).?.patches;
+    const img = (try raster.rasterize(t.allocator, .{ .patches = field }, stroke.path.segments.view(), box, .{ .dpi = 72 })).?;
+    defer img.deinit(t.allocator);
+    try t.expectEqual([4]u8{ 0, 0, 255, 128 }, pixelAt(img, 7, 22));
+    try t.expectEqual([4]u8{ 255, 0, 0, 128 }, pixelAt(img, 15, 15));
 }

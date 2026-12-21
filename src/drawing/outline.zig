@@ -51,6 +51,7 @@ const Budget = struct {
             .fan => |conic| conic.points.len + conic.stops.levels.len,
             .color_patches => |patches| patches.points.len * 20,
             .linear, .radial => |ramp| ramp.colors.len + ramp.offsets.len,
+            .path => |path| path.scale.colors.len + path.scale.positions.len,
         });
     }
 };
@@ -67,9 +68,9 @@ pub fn extract(allocator: Allocator, source: Source, resolver: anytype) !Display
     switch (source) {
         .path => |*path| {
             const style: DisplayList.Style = .{ .fill = .black };
-            try builder.add(path, &style, .{});
+            try builder.add(.{ .path = path.* }, &style, .{});
         },
-        .styled => |*styled| try builder.add(&styled.path, &styled.style, styled.transform),
+        .styled => |*styled| try builder.add(.{ .path = styled.path }, &styled.style, styled.transform),
         .picture => |value| try builder.visit(value, 0),
     }
     return builder.result;
@@ -82,13 +83,13 @@ fn Builder(comptime Resolver: type) type {
         resolver: if (Resolver == @TypeOf(null)) void else Resolver,
         budget: Budget = .{},
 
-        fn add(self: *Self, path: *const Path, style: *const DisplayList.Style, transform: g.Transform) !void {
+        fn add(self: *Self, input: Path.Source, style: *const DisplayList.Style, transform: g.Transform) !void {
             try DisplayList.validateStyle(style);
             if (!transform.isFinite()) return error.NonFinite;
-            try self.budget.geometry(path.segments.view());
+            try self.budget.geometry(input.path.segments.view());
             try self.budget.style(style.*);
-            if (path.segments.len == 0) return;
-            try self.result.addPathView(path, style, transform);
+            if (input.path.segments.len == 0) return;
+            try self.result.addSource(input, style.*, transform);
         }
         fn visit(self: *Self, source: *const DisplayList, recursion: usize) anyerror!void {
             if (recursion > DisplayList.max_scope_depth) return error.GroupNestingTooDeep;
@@ -98,8 +99,8 @@ fn Builder(comptime Resolver: type) type {
                 try self.budget.consume(1);
                 switch (command.*) {
                     .path => |*draw| {
-                        var path = try source.geometry().view(source.storage.allocator, draw.path);
-                        try self.add(&path, draw.style, draw.transform);
+                        const input = try source.geometry().sourceView(source.storage.allocator, draw.path);
+                        try self.add(input, draw.style, draw.transform);
                     },
                     .push => |*group| {
                         var clip: ?Path = null;

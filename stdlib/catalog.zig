@@ -22,8 +22,6 @@ pub const modules = [_]Module{
     .{ .name = "std/pen_motion.huak", .source = @embedFile("pen_motion.huak"), .aliases = &.{"pen_motion"} },
     .{ .name = "std/engraving.huak", .source = @embedFile("engraving.huak"), .aliases = &.{"engraving"} },
     .{ .name = "std/weave.huak", .source = @embedFile("weave.huak"), .aliases = &.{"weave"} },
-    .{ .name = "std/weave/analysis.huak", .source = @embedFile("weave/analysis.huak") },
-    .{ .name = "std/weave/render.huak", .source = @embedFile("weave/render.huak") },
 };
 
 /// Aliases retain the canonical module identity, including initialization.

@@ -13,6 +13,31 @@ pub const Scale = struct {
     colors: []const Color,
     positions: []const f64 = &.{},
 
+    pub fn dupe(self: Scale, allocator: std.mem.Allocator) !Scale {
+        const colors = try allocator.dupe(Color, self.colors);
+        errdefer allocator.free(colors);
+        return .{ .colors = colors, .positions = try allocator.dupe(f64, self.positions) };
+    }
+
+    pub fn free(self: Scale, allocator: std.mem.Allocator) void {
+        allocator.free(self.colors);
+        allocator.free(self.positions);
+    }
+
+    pub fn dataSize(self: Scale) usize {
+        return self.colors.len * @sizeOf(Color) + self.positions.len * @sizeOf(f64);
+    }
+
+    pub fn hash(self: Scale, seed: u64) u64 {
+        const bytes = std.hash.Wyhash.hash;
+        return bytes(bytes(seed, style.bits(self.colors)), style.bits(self.positions));
+    }
+
+    pub fn eql(a: Scale, b: Scale) bool {
+        return std.mem.eql(u8, style.bits(a.colors), style.bits(b.colors)) and
+            std.mem.eql(u8, style.bits(a.positions), style.bits(b.positions));
+    }
+
     pub fn validate(self: Scale) error{ InvalidStyle, InvalidColor }!void {
         return self.check(false);
     }
@@ -35,8 +60,12 @@ pub const Scale = struct {
 
     pub fn position(self: Scale, index: usize) f64 {
         if (self.positions.len != 0) return self.positions[index];
-        if (self.colors.len == 1) return 0;
-        return @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(self.colors.len - 1));
+        return uniformPosition(index, self.colors.len - 1);
+    }
+
+    fn uniformPosition(index: usize, last: usize) f64 {
+        if (last == 0) return 0;
+        return @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(last));
     }
 
     /// Source endpoints of the span immediately after a merged stop.
@@ -49,20 +78,28 @@ pub const Scale = struct {
     /// Hold the endpoint colors outside the table. At a repeated position
     /// choose the last color, so a step takes effect exactly at the stop.
     pub fn sample(self: Scale, coordinate: Coordinate, space: Color.Space) Color {
+        if (self.positions.len != 0) return self.explicit(coordinate.value, space);
+        const at = uniformInterval(self.colors.len, coordinate);
+        if (at.fraction == 0) return self.colors[at.index];
+        return self.mix(at.index, at.fraction, space);
+    }
+
+    /// A nonempty, evenly spaced palette can be sampled without materializing
+    /// the colors. A zero fraction selects one stop, including the last one.
+    pub fn uniformInterval(count: usize, coordinate: Coordinate) struct { index: usize, fraction: f64 = 0 } {
         const value = coordinate.value;
-        if (self.positions.len != 0) return self.explicit(value, space);
-        const last = self.colors.len - 1;
-        if (value <= 0 or last == 0) return self.colors[0];
-        if (value >= 1) return self.colors[last];
+        const last = count - 1;
+        if (value <= 0 or last == 0) return .{ .index = 0 };
+        if (value >= 1) return .{ .index = last };
         const scaled = value * @as(f64, @floatFromInt(last));
         const i: usize = @intFromFloat(scaled);
-        if (i == last) return self.colors[last];
+        if (i == last) return .{ .index = last };
         // Multiplying a rounded i / last back by last may miss i by one ulp.
-        const low = self.position(i);
-        const high = self.position(i + 1);
-        if (value <= low) return self.colors[i];
-        if (value >= high) return self.colors[i + 1];
-        return self.mix(i, Coordinate.fraction(value, low, high), space);
+        const low = uniformPosition(i, last);
+        const high = uniformPosition(i + 1, last);
+        if (value <= low) return .{ .index = i };
+        if (value >= high) return .{ .index = i + 1 };
+        return .{ .index = i, .fraction = Coordinate.fraction(value, low, high) };
     }
 
     /// Distinct one-sided limits are needed when splitting or compositing

@@ -1,15 +1,28 @@
 //! Source-parameter crossing events, independent of drawing order and paint.
 const std = @import("std");
+const algebra = @import("../algebra.zig");
 const g = @import("../geometry.zig");
 const Path = @import("Path.zig");
-const Intersections = @import("../region/pathops/Intersections.zig");
-const native = @import("../region/pathops/curve.zig");
 const Allocator = std.mem.Allocator;
 const Sources = @import("crossings/Sources.zig");
 const self_intersection = @import("crossings/self_intersection.zig");
 const arc_intersect = @import("arc_intersect.zig");
 
-pub const Branch = struct { path: usize, contour: usize, time: f64 };
+pub const Branch = struct {
+    path: usize,
+    contour: usize,
+    time: f64,
+
+    pub fn sameContour(a: Branch, b: Branch) bool {
+        return a.path == b.path and a.contour == b.contour;
+    }
+
+    pub fn less(a: Branch, b: Branch) bool {
+        if (a.path != b.path) return a.path < b.path;
+        if (a.contour != b.contour) return a.contour < b.contour;
+        return a.time < b.time;
+    }
+};
 pub const Crossing = struct { point: g.Point, first: Branch, second: Branch };
 pub const Options = struct {
     tolerance: f64 = 1e-8,
@@ -22,8 +35,7 @@ pub const Options = struct {
 };
 
 pub fn consume(remaining: *usize, count: usize) error{GeometryWorkLimit}!void {
-    if (count > remaining.*) return error.GeometryWorkLimit;
-    remaining.* -= count;
+    if (!algebra.takeWork(remaining, count)) return error.GeometryWorkLimit;
 }
 
 /// The caller owns the result, sorted by first then second source branch.
@@ -47,110 +59,32 @@ pub fn find(allocator: Allocator, input: []const Path, options: Options) ![]Cros
         if (first == .arc and arc_intersect.retraces(first.arc)) return error.CoincidentCurves;
         if (first == .cubic) {
             try consume(&remaining, 1);
-            if (try self_intersection.selfIntersection(first.cubic, options.tolerance)) |hit|
+            if (try self_intersection.selfIntersection(allocator, first.cubic, options.tolerance)) |hit| {
+                try Path.intersect.checkTimes(&.{hit}, first_ref.time, first_ref.time);
+                if (hit.a + first_ref.time == hit.b + first_ref.time) return error.ResolutionLimit;
                 try append(allocator, &result, &source, index, index, hit, options, &remaining);
+            }
         }
         for (source.segments.items[index + 1 ..], index + 1..) |second_ref, second_index| {
             const second = source.resolve(second_ref);
             try consume(&remaining, 1);
-            if (first == .arc or second == .arc) {
-                const events = try arc_intersect.intersections(allocator, first, second, options.tolerance);
-                defer allocator.free(events);
-                for (events) |event| try append(allocator, &result, &source, index, second_index, event, options, &remaining);
-                continue;
-            }
-            const hits = try pairIntersections(allocator, first, second);
-            for (0..hits.used) |hit_index| {
-                if (hits.isCoincident(hit_index)) try rejectCoincidence(allocator, first, second);
-                const a = hits.parameters[0][hit_index];
-                const b = hits.parameters[1][hit_index];
-                const one = first.at(a);
-                const two = second.at(b);
-                if (!one.isFinite() or !two.isFinite() or one.distance(two) > options.tolerance) return error.ResolutionLimit;
-                try append(allocator, &result, &source, index, second_index, .{ .a = a, .b = b, .point = one.lerp(two, 0.5) }, options, &remaining);
-            }
+            const events = try Path.intersect.spans(allocator, first, second, options.tolerance);
+            defer allocator.free(events);
+            try Path.intersect.checkTimes(events, first_ref.time, second_ref.time);
+            for (events) |event| try append(allocator, &result, &source, index, second_index, event, options, &remaining);
         }
     }
     std.mem.sort(Crossing, result.items, {}, struct {
         fn less(_: void, first: Crossing, second: Crossing) bool {
-            return branchLess(first.first, second.first) or
-                (sameBranch(first.first, second.first) and branchLess(first.second, second.second));
+            return first.first.less(second.first) or
+                (sameBranch(first.first, second.first) and first.second.less(second.second));
         }
     }.less);
     return result.toOwnedSlice(allocator);
 }
 
-/// Use PathOps' primitive endpoint-seeded solver without its path builder:
-/// source segment/contour identities and open endpoints remain unchanged.
-/// A common power-of-two scale keeps the primitive's numeric comparisons
-/// independent of physical units; the original curves check spatial residuals.
-fn pairIntersections(allocator: Allocator, first: Path.Curve, second: Path.Curve) !Intersections {
-    const a = first.toCubic();
-    const b = second.toCubic();
-    const controls = [_][4]g.Point{
-        .{ a.p0, a.p1, a.p2, a.p3 },
-        .{ b.p0, b.p1, b.p2, b.p3 },
-    };
-    const origin = a.p0;
-    var translated: [2][4]g.Point = undefined;
-    var magnitude: f64 = 0;
-    var finite = true;
-    for (controls, &translated) |curve, *out| for (curve, out) |point, *mapped| {
-        mapped.* = point.sub(origin);
-        finite = finite and mapped.isFinite();
-        magnitude = @max(magnitude, @max(@abs(mapped.x), @abs(mapped.y)));
-    };
-    if (!finite) {
-        magnitude = 0;
-        for (controls) |curve| {
-            for (curve) |point| magnitude = @max(magnitude, @max(@abs(point.x), @abs(point.y)));
-        }
-    }
-    const exponent = if (magnitude > 0) std.math.frexp(magnitude).exponent else 0;
-    var curves: [2]native.Curve = undefined;
-    for (controls, translated, &curves, [_]bool{ first == .cubic, second == .cubic }) |curve, relative, *out, is_cubic| {
-        var points: [4]native.Point = undefined;
-        for (curve, relative, &points) |point, delta, *mapped| mapped.* = if (finite)
-            .{ .x = std.math.ldexp(delta.x, -exponent), .y = std.math.ldexp(delta.y, -exponent) }
-        else
-            .{ .x = std.math.ldexp(point.x, -exponent) - std.math.ldexp(origin.x, -exponent), .y = std.math.ldexp(point.y, -exponent) - std.math.ldexp(origin.y, -exponent) };
-        out.* = if (is_cubic) .{ .cubic = .{ .points = points } } else .{ .line = .{ .points = .{ points[0], points[3] } } };
-    }
-    var hits: Intersections = .{ .allow_near = false };
-    _ = try hits.curveCurve(allocator, curves[0], curves[1]);
-    if (hits.overflow) return error.IntersectionWorkLimit;
-    // A uniqueness certificate excludes two real crossings. Keep unresolved
-    // near-end observations out of the incident-branch classifier.
-    if (hits.used > 1 and @import("../region/pathops/intersections/separation.zig").atMostOne(curves[0], curves[1])) return error.ResolutionLimit;
-    // Near endpoint matches are an upstream geometric equivalence policy,
-    // not proof that the source branches share exactly one parameter.
-    if (hits.nearly_same[0] or hits.nearly_same[1]) return error.ResolutionLimit;
-    return hits;
-}
-
-fn rejectCoincidence(allocator: Allocator, first: Path.Curve, second: Path.Curve) !void {
-    const a = first.toCubic();
-    const b = second.toCubic();
-    if (std.meta.eql(a, b) or std.meta.eql(a, b.reversed())) return error.CoincidentCurves;
-    if (first == .line and second == .line) {
-        // Reuse the source line query's collinear-interval predicate. Native
-        // approximate coincidence alone cannot prove overlapping support.
-        const proof = Path.cubic_intersect.intersectLineCubic(allocator, a.p0, a.p3, b) catch |err| switch (err) {
-            error.CoincidentCurves, error.OutOfMemory => return err,
-            else => return error.ResolutionLimit,
-        };
-        allocator.free(proof);
-    }
-    return error.ResolutionLimit;
-}
-
 fn sameBranch(first: Branch, second: Branch) bool {
-    return first.path == second.path and first.contour == second.contour and first.time == second.time;
-}
-fn branchLess(first: Branch, second: Branch) bool {
-    if (first.path != second.path) return first.path < second.path;
-    if (first.contour != second.contour) return first.contour < second.contour;
-    return first.time < second.time;
+    return first.sameContour(second) and first.time == second.time;
 }
 
 fn append(allocator: Allocator, result: *std.ArrayList(Crossing), source: *const Sources, first_index: usize, second_index: usize, hit: Path.cubic_intersect.Intersection, options: Options, remaining: *usize) !void {
@@ -159,8 +93,10 @@ fn append(allocator: Allocator, result: *std.ArrayList(Crossing), source: *const
     const second = source.segments.items[second_index];
     var event: Crossing = .{ .point = hit.point, .first = source.branch(first, hit.a), .second = source.branch(second, hit.b) };
     if (sameBranch(event.first, event.second)) return; // Ordinary node/seam.
-    try transverse(try source.rays(first_index, hit.a), try source.rays(second_index, hit.b));
-    if (branchLess(event.second, event.first)) std.mem.swap(Branch, &event.first, &event.second);
+    if (hit.multiplicity) |m| {
+        if (m != 1) return error.NonTransverseCrossing;
+    } else try transverse(try source.rays(first_index, hit.a), try source.rays(second_index, hit.b));
+    if (event.second.less(event.first)) std.mem.swap(Branch, &event.first, &event.second);
     for (result.items) |old| {
         try consume(remaining, 1);
         if (sameBranch(old.first, event.first) and sameBranch(old.second, event.second)) {

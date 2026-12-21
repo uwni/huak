@@ -6,7 +6,6 @@ const bc = @import("../bytecode.zig");
 const builtin = @import("../builtin.zig");
 const arguments = @import("../arguments.zig");
 const Type = bc.Type;
-const Value = bc.Value;
 const Span = source.Span;
 const expressions = @import("expressions.zig");
 const inference = @import("inference.zig");
@@ -16,17 +15,6 @@ const Context = @import("Context.zig");
 const CallableTarget = modules.CallableTarget;
 const CallTarget = modules.CallTarget;
 const ungroup = ast.ungroup;
-
-const CallParameters = struct {
-    names: []const []const u8,
-    kinds: []const Type,
-    positional_count: usize,
-    defaults: []const ?Value = &.{},
-    default_functions: []const ?u32 = &.{},
-    minimum: usize,
-    variadic: ?Type = null,
-    native_defaults: bool = false,
-};
 
 fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     const target = imported_symbol.target;
@@ -72,16 +60,14 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
     switch (target) {
         inline .function, .builtin => |index, kind| {
             const callee = if (kind == .function) callFunction(self, index) else builtin.signature(index);
-            const fixed = if (kind == .function) callee.parameters[0..callee.fixedCount()] else callee.args;
-            const positional_count = if (kind == .function) callee.positionalCount() else callee.positional_count;
-            const minimum = if (kind == .function) callee.requiredPositionalCount() else callee.minimum;
-            const names = if (kind == .function) callee.parameter_names[0..callee.fixedCount()] else callee.parameter_names;
+            const params = if (kind == .function) arguments.Parameters.bytecode(callee) else arguments.Parameters.native(callee);
             const args = call.args[skip..];
             const needs_binding = call.argument_names.len != 0 or (kind == .function and callee.hasNamedParameters() and callee.variadic != null);
             const count = if (needs_binding)
-                try compileBoundArguments(self, context, call, skip, .{ .names = names, .kinds = fixed, .positional_count = positional_count, .defaults = if (kind == .function) callee.defaults else &.{}, .default_functions = if (kind == .function) callee.default_functions else &.{}, .minimum = minimum, .variadic = callee.variadic, .native_defaults = kind == .builtin }, span)
+                try compileBoundArguments(self, context, call, skip, params, span)
             else count: {
-                try compileArguments(self, context, call.name, args, fixed[0..positional_count], minimum, callee.variadic, span);
+                const minimum = if (kind == .function) callee.requiredPositionalCount() else callee.minimum;
+                try compileArguments(self, context, call.name, args, params.kinds[0..params.positional_count], minimum, params.variadic, span);
                 if (kind == .function) if (callee.requiredNamedParameter()) |missing|
                     return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ missing, call.name });
                 break :count args.len;
@@ -109,7 +95,6 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
         .kinds = kinds,
         .positional_count = record.positional_count,
         .default_functions = defaults,
-        .minimum = 0,
     }, span);
     _ = try context.emit(.make_record, index, try self.narrow(count, span), span);
     return Type.record(index);
@@ -117,50 +102,33 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
 
 /// Evaluate explicit arguments once, in source order, then materialize only
 /// the missing defaults and permute the resulting values into parameter slots.
-pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: CallParameters, span: Span) anyerror!usize {
+pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, span: Span) anyerror!usize {
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
-    const used = try self.allocator.alloc(bool, parameters.kinds.len);
-    @memset(used, false);
+    var binding = try arguments.Binding(void).init(self.allocator, parameters, &.{}, args.len, labels);
     var slots: std.ArrayList(u32) = .empty;
-    var positional: usize = 0;
-    var rest_count: usize = 0;
-    var highest_fixed: usize = 0;
     for (args, 0..) |argument, source_index| {
         const label = if (labels.len == 0) null else labels[source_index];
-        const destination = if (label) |wanted| arguments.resolveName(parameters.names, parameters.positional_count, wanted) catch |err| switch (err) {
-            error.PositionalOnlyArgument => return self.fail(argument.span, "parameter '{s}' of '{s}' is positional-only and cannot be passed by name", .{ wanted, call.name }),
-            error.UnknownArgument => return self.fail(argument.span, "unknown argument '{s}' for '{s}'", .{ wanted, call.name }),
-        } else if (positional < parameters.positional_count) blk: {
-            const index = positional;
-            positional += 1;
-            break :blk index;
-        } else if (parameters.variadic != null) blk: {
-            const index = parameters.kinds.len + rest_count;
-            rest_count += 1;
-            break :blk index;
-        } else return self.fail(argument.span, "too many positional arguments for '{s}'", .{call.name});
-        if (destination < used.len) {
-            if (used[destination]) return self.fail(argument.span, "argument '{s}' supplied more than once", .{parameters.names[destination]});
-            used[destination] = true;
-            highest_fixed = @max(highest_fixed, destination + 1);
-        }
-        const kind = if (destination < parameters.kinds.len) parameters.kinds[destination] else parameters.variadic.?;
-        try self.require(kind, try expressions.compileExpression(self, context, argument), argument.span);
+        const destination = binding.supply(label, {}) catch |err| switch (err) {
+            error.PositionalOnlyArgument => return self.fail(argument.span, "parameter '{s}' of '{s}' is positional-only and cannot be passed by name", .{ label.?, call.name }),
+            error.UnknownArgument => return self.fail(argument.span, "unknown argument '{s}' for '{s}'", .{ label.?, call.name }),
+            error.TooManyArguments => return self.fail(argument.span, "too many positional arguments for '{s}'", .{call.name}),
+            error.DuplicateArgument => return self.fail(argument.span, "argument '{s}' supplied more than once", .{label.?}),
+        };
+        try self.require(parameters.kind(destination), try expressions.compileExpression(self, context, argument), argument.span);
         try slots.append(self.allocator, try self.narrow(destination, argument.span));
     }
-    const fixed_count = if (parameters.native_defaults) @max(highest_fixed, parameters.minimum) else parameters.kinds.len;
-    for (0..@min(fixed_count, used.len)) |index| {
-        if (used[index]) continue;
-        if (index < parameters.default_functions.len and parameters.default_functions[index] != null) {
-            _ = try context.emit(.call, parameters.default_functions[index].?, 0, span);
-        } else if (index < parameters.defaults.len and parameters.defaults[index] != null) {
-            try context.constant(parameters.defaults[index].?, span);
-        } else if (parameters.native_defaults and index >= parameters.minimum) {
-            try context.constant(.omitted, span);
-        } else if (index >= parameters.positional_count) {
-            return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], call.name });
-        } else return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], call.name });
+    for (binding.slots[0..binding.count], 0..) |slot, index| {
+        if (slot != .empty) continue;
+        switch (parameters.missing(index)) {
+            .call => |callee| _ = try context.emit(.call, callee, 0, span),
+            .constant => |value| try context.constant(value, span),
+            .omitted => try context.constant(.omitted, span),
+            .required => if (index >= parameters.positional_count)
+                return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], call.name })
+            else
+                return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], call.name }),
+        }
         try slots.append(self.allocator, @intCast(index));
     }
     var ordered = true;
@@ -172,9 +140,8 @@ pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldTyp
         const index = try self.narrow(self.build.argument_bindings.items.len, span);
         const count = try self.narrow(slots.items.len, span);
         try self.build.argument_bindings.append(self.allocator, .{ .slots = try slots.toOwnedSlice(self.allocator), .parameter_count = count });
-        const binding = &self.build.argument_bindings.items[index];
-        _ = try context.emit(.bind_arguments, index, binding.parameter_count, span);
-        return binding.parameter_count;
+        _ = try context.emit(.bind_arguments, index, count, span);
+        return count;
     }
     return slots.items.len;
 }

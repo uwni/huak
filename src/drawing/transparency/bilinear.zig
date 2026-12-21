@@ -3,7 +3,8 @@
 const std = @import("std");
 const proof = @import("linearity.zig");
 const P = proof.Polynomial;
-const Q = @import("Rational.zig");
+const power = @import("../algebra.zig").power;
+const Q = @import("../algebra.zig").Rational;
 const Allocator = std.mem.Allocator;
 const mesh = @import("../color_patches.zig");
 const Rgba = @import("../enclosure.zig").Rgba;
@@ -19,28 +20,15 @@ fn corners(a: Allocator, c: [4]f64) !P {
     return p;
 }
 
-// kth power coefficient of a cubic is binomial(3,k) times the
-// kth forward difference at the first control. Apply along both axes.
-fn cubic(line: [4]Q) ![4]Q {
-    var d = line;
-    var out: [4]Q = undefined;
-    const three = try Q.from(line[0].arena(), 3);
-    for (0..4) |k| {
-        out[k] = if (k == 1 or k == 2) try d[0].mul(three) else d[0];
-        for (0..3 - k) |i| d[i] = try d[i + 1].sub(d[i]);
-    }
-    return out;
-}
-
 fn field(a: Allocator, controls: [16]f64) !P {
     const p = try P.init(a, 4, 4);
     var tmp: [4][4]Q = undefined;
     for (0..4) |i| {
         var row: [4]Q = undefined;
         for (&row, 0..) |*q, j| q.* = try Q.from(a, controls[4 * i + j]);
-        for (try cubic(row), 0..) |v, j| tmp[j][i] = v;
+        for (try power.fromBernstein(3, row), 0..) |v, j| tmp[j][i] = v;
     }
-    for (tmp, 0..) |row, j| @memcpy(p.c[4 * j ..][0..4], &try cubic(row));
+    for (tmp, 0..) |row, j| @memcpy(p.c[4 * j ..][0..4], &try power.fromBernstein(3, row));
     return p;
 }
 
@@ -72,19 +60,6 @@ fn leaf(a: Allocator, paint: mesh.Coloring, k: usize, out: *Rgba(Channel)) !bool
     return true;
 }
 
-// A cubic is affine exactly when its first differences agree. Check
-// both the rounded difference and its residual, including subnormals.
-fn linear(c: *const [16]f64, start: usize, step: usize) bool {
-    const sum = @import("../geometry.zig").twoSum;
-    const first = sum(c[start + step], -c[start]);
-    if (!std.math.isFinite(first.hi) or !std.math.isFinite(first.lo)) return false;
-    for (1..3) |i| {
-        const k = start + i * step;
-        if (!std.meta.eql(first, sum(c[k + step], -c[k]))) return false;
-    }
-    return true;
-}
-
 // Constant alpha makes source-over a linear combination of its inputs,
 // including through groups. This certificate needs no polynomial storage.
 fn closed(paint: mesh.Coloring, k: usize) bool {
@@ -101,7 +76,11 @@ fn closed(paint: mesh.Coloring, k: usize) bool {
             const i, const j = scale.spanAfter(low);
             if (i == j) return high <= scale.position(0) or low >= scale.position(scale.colors.len - 1);
             if (high > scale.position(j) or scale.colors[i].a != scale.colors[j].a) return false;
-            for (0..4) |d| if (!linear(net, 4 * d, 1) or !linear(net, d, 4)) return false;
+            const isAffine = @import("../algebra.zig").bernstein.isAffine;
+            for (0..4) |d| {
+                if (!isAffine(net[d * 4 ..][0..4])) return false;
+                if (!isAffine(&.{ net[d], net[d + 4], net[d + 8], net[d + 12] })) return false;
+            }
         },
     }
     return true;

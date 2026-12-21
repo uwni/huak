@@ -1,12 +1,26 @@
 const std = @import("std");
 const t = std.testing;
-const PathGradient = @import("../PathGradient.zig");
+const pens = @import("../root.zig");
+const PathGradient = DisplayList.Gradient.PathGradient;
 const Path = @import("../../path/Path.zig");
 const DisplayList = @import("../../DisplayList.zig");
 const Color = DisplayList.Color;
 const patches = @import("../../patches.zig");
 const colors = @import("../../color_patches.zig");
-const source: PathGradient = .{ .coordinate = .{ .source = null }, .scale = .{ .colors = &.{ .black, .white } } };
+const source: PathGradient = .{ .coordinate = .source, .scale = .{ .colors = &.{ .black, .white } } };
+
+fn materialize(ink: PathGradient, allocator: std.mem.Allocator, input: Path.Source, pen: DisplayList.Pen, options: pens.StrokeOptions) !DisplayList {
+    const gradient: DisplayList.Gradient = .{ .path = ink };
+    var brush = pen;
+    brush.paint = .{ .gradient = &gradient };
+    var result = DisplayList.init(allocator);
+    errdefer result.deinit();
+    var workspace = std.heap.ArenaAllocator.init(allocator);
+    defer workspace.deinit();
+    if (try pens.resolvePaint(&workspace, input, &brush, options)) |bound|
+        try result.addPath(bound.path, bound.style, .{});
+    return result;
+}
 
 fn meshOf(picture: DisplayList) DisplayList.Gradient.ColorPatches {
     return picture.commands.items[0].path.style.gradientFor(.fill).?.color_patches;
@@ -17,7 +31,7 @@ test "path gradient preserves source time on a straight nonuniform cubic" {
     defer path.deinit();
     try path.moveTo(.zero);
     try path.cubicTo(.zero, .zero, .{ .x = 8, .y = 0 });
-    var picture = try source.stroke(t.allocator, .{ .path = path }, .{}, .{});
+    var picture = try materialize(source, t.allocator, .{ .path = path }, .{}, .{});
     defer picture.deinit();
     const mesh = meshOf(picture);
     try t.expectEqual(1, mesh.points.len);
@@ -26,7 +40,7 @@ test "path gradient preserves source time on a straight nonuniform cubic" {
     try t.expectEqual(0.5, colors.bilinearColor(mesh.colors[0], 0.5, 0.5).r);
     var length = source;
     length.coordinate = .{ .arc_length = .path };
-    var axial = try length.stroke(t.allocator, .{ .path = path }, .{}, .{});
+    var axial = try materialize(length, t.allocator, .{ .path = path }, .{}, .{});
     defer axial.deinit();
     const ramp = axial.commands.items[0].path.style.gradientFor(.stroke).?.linear;
     try t.expectEqual(8, ramp.end.x);
@@ -43,8 +57,8 @@ test "path gradient splits narrow and repeated stops in either direction" {
         .positions = &.{ 0, 0.3, 0.3, 0.30001, 0.30001, 1 },
     };
     for ([_]bool{ false, true }) |reverse| {
-        if (reverse) ink.coordinate = .{ .source = .{ .from = .{ 0, 1 }, .to = .{ 1, 0 } } };
-        var picture = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{ .max_depth = 0 });
+        if (reverse) ink.coordinate = .{ .mapped_source = .{ .from = .{ 0, 1 }, .to = .{ 1, 0 } } };
+        var picture = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{ .max_depth = 0 });
         defer picture.deinit();
         const mesh = meshOf(picture);
         try t.expectEqual(3, mesh.colors.len);
@@ -75,11 +89,11 @@ test "path gradient follows instantaneous frequency after mapping flattening and
     var flat = try Path.flattening.withSource(a, mapped.source(), .{ .tolerance = 0.005, .length_tolerance = 0.005, .max_segments = Path.max_segments, .max_depth = 24 });
     defer flat.deinit();
     const ink: PathGradient = .{
-        .coordinate = .{ .source = .{ .from = .{ 0, 1 }, .to = .{ 4, 36 } } },
+        .coordinate = .{ .mapped_source = .{ .from = .{ 0, 1 }, .to = .{ 4, 36 } } },
         .scale = .{ .colors = &.{ .{ .r = 1 }, .{ .b = 1 } }, .positions = &.{ 4, 36 } },
     };
     for ([_]Path.Source{ mapped.source(), flat.source() }) |input| {
-        var picture = try ink.stroke(a, input, .{ .width = 0.6, .cap = .round, .dash = &.{ 3, 1 } }, .{});
+        var picture = try materialize(ink, a, input, .{ .width = 0.6, .cap = .round, .dash = &.{ 3, 1 } }, .{});
         defer picture.deinit();
         try t.expectEqual(1, picture.commands.items.len);
         const mesh = meshOf(picture);
@@ -107,7 +121,7 @@ test "path gradient uses uncut distances and resets only at real contour boundar
     var ink = source;
     for ([_]DisplayList.Gradient.Coordinate.Scope{ .path, .contour }) |scope| {
         ink.coordinate = .{ .arc_length = scope };
-        var picture = try ink.stroke(t.allocator, .{ .path = path }, .{ .dash = &.{ 3, 3 } }, .{});
+        var picture = try materialize(ink, t.allocator, .{ .path = path }, .{ .dash = &.{ 3, 3 } }, .{});
         defer picture.deinit();
         const mesh = meshOf(picture);
         try t.expectEqual(4, mesh.colors.len);
@@ -127,7 +141,7 @@ test "path gradient preserves closed dash seam and native cap and join geometry"
     var ink = source;
     ink.scale.positions = &.{ 0, 4 };
     const pen: DisplayList.Pen = .{ .width = 2, .dash = &.{ 15, 10 }, .cap = .round, .join = .miter };
-    var picture = try ink.stroke(a, .{ .path = square }, pen, .{});
+    var picture = try materialize(ink, a, .{ .path = square }, pen, .{});
     defer picture.deinit();
     var expected = try @import("../root.zig").footprint(a, square, &pen, null);
     defer expected.deinit();
@@ -145,7 +159,7 @@ test "path gradient paints zero length round dashes at their source times" {
     defer path.deinit();
     try path.moveTo(.zero);
     try path.lineTo(.{ .x = 10, .y = 0 });
-    var picture = try source.stroke(t.allocator, .{ .path = path }, .{ .dash = &.{ 0, 4 }, .cap = .round }, .{});
+    var picture = try materialize(source, t.allocator, .{ .path = path }, .{ .dash = &.{ 0, 4 }, .cap = .round }, .{});
     defer picture.deinit();
     const mesh = meshOf(picture);
     try t.expectEqual(3, mesh.colors.len);
@@ -157,7 +171,7 @@ test "path gradient paints zero length round dashes at their source times" {
 test "path gradient uses angle time on native circular arcs" {
     var path = try Path.arcs.arc(t.allocator, .zero, 80, 0, Path.Arc.quarter);
     defer path.deinit();
-    var picture = try source.stroke(t.allocator, .{ .path = path }, .{}, .{ .tolerance = 1e-4 });
+    var picture = try materialize(source, t.allocator, .{ .path = path }, .{}, .{ .tolerance = 1e-4 });
     defer picture.deinit();
     const mesh = meshOf(picture);
     try t.expect(mesh.points.len > 1);
@@ -180,7 +194,7 @@ test "path gradient bounds RGB interpolation against the length metric on an une
         .scale = .{ .colors = &.{ .black, .white, .black }, .positions = &.{ 0, 0.25, 1 } },
         .color_tolerance = 1e-4,
     };
-    var picture = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{ .tolerance = 1e-5 });
+    var picture = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{ .tolerance = 1e-5 });
     defer picture.deinit();
     const mesh = meshOf(picture);
     var stop = false;
@@ -205,7 +219,7 @@ test "path gradient OKLab refinement and alpha leave the footprint unchanged" {
     var ink = source;
     ink.space = .oklab;
     ink.scale.colors = &.{ .{ .r = 1, .a = 0.2 }, .{ .b = 1, .a = 0.8 } };
-    var fine = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{ .tolerance = 0.5 });
+    var fine = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{ .tolerance = 0.5 });
     defer fine.deinit();
     const field = fine.commands.items[0].path.style.gradientFor(.fill).?.patches;
     try t.expect(field.points.len > 4);
@@ -217,7 +231,7 @@ test "path gradient OKLab refinement and alpha leave the footprint unchanged" {
         }
     }
     ink.color_tolerance = 1;
-    var coarse = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{ .tolerance = 0.5 });
+    var coarse = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{ .tolerance = 0.5 });
     defer coarse.deinit();
     try t.expectEqual(1, coarse.commands.items[0].path.style.gradientFor(.fill).?.patches.points.len);
     try t.expect((try fine.range(fine.commands.items[0].path.path)).eql(try coarse.range(coarse.commands.items[0].path.path)));
@@ -231,15 +245,15 @@ test "path gradient rejects invalid inputs and exhausted budgets" {
     const input: Path.Source = .{ .path = path };
     var ink = source;
     ink.color_tolerance = 0;
-    try t.expectError(error.InvalidTolerance, ink.stroke(t.allocator, input, .{}, .{}));
+    try t.expectError(error.InvalidTolerance, materialize(ink, t.allocator, input, .{}, .{}));
     ink = source;
-    ink.coordinate = .{ .source = .{ .from = .{ 1, 1 }, .to = .{ 2, 3 } } };
-    try t.expectError(error.InvalidParameter, ink.stroke(t.allocator, input, .{}, .{}));
-    try t.expectError(error.InvalidPath, source.stroke(t.allocator, .{ .path = path, .spans = &.{} }, .{}, .{}));
+    ink.coordinate = .{ .mapped_source = .{ .from = .{ 1, 1 }, .to = .{ 2, 3 } } };
+    try t.expectError(error.InvalidParameter, materialize(ink, t.allocator, input, .{}, .{}));
+    try t.expectError(error.InvalidPath, materialize(source, t.allocator, .{ .path = path, .spans = &.{} }, .{}, .{}));
     ink = source;
     ink.space = .oklab;
-    try t.expectError(error.StrokeWorkLimit, ink.stroke(t.allocator, input, .{}, .{ .max_depth = 0 }));
-    try t.expectError(error.GeometryWorkLimit, ink.stroke(t.allocator, input, .{}, .{ .max_vertices = 16 }));
+    try t.expectError(error.StrokeWorkLimit, materialize(ink, t.allocator, input, .{}, .{ .max_depth = 0 }));
+    try t.expectError(error.GeometryWorkLimit, materialize(ink, t.allocator, input, .{}, .{ .max_vertices = 16 }));
 }
 
 fn allocationCase(allocator: std.mem.Allocator) !void {
@@ -251,7 +265,7 @@ fn allocationCase(allocator: std.mem.Allocator) !void {
     var ink = source;
     ink.coordinate = .{ .arc_length = .contour };
     ink.scale.colors = &.{ .{ .a = 0.25 }, .white };
-    var picture = try ink.stroke(allocator, .{ .path = path }, .{ .cap = .round, .dash = &.{ 2, 1 } }, .{});
+    var picture = try materialize(ink, allocator, .{ .path = path }, .{ .cap = .round, .dash = &.{ 2, 1 } }, .{});
     defer picture.deinit();
     try t.expectEqual(1, picture.commands.items.len);
 }
@@ -272,8 +286,8 @@ test "path gradient shares translucent stops across strips and skips jumps in ei
     };
     for ([_]bool{ false, true }) |reverse| {
         const to: [2]f64 = if (reverse) .{ 10, 2 } else .{ 2, 10 };
-        ink.coordinate = .{ .source = .{ .from = .{ 0, 128 }, .to = to } };
-        var picture = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{});
+        ink.coordinate = .{ .mapped_source = .{ .from = .{ 0, 128 }, .to = to } };
+        var picture = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{});
         defer picture.deinit();
         const field = picture.commands.items[0].path.style.gradientFor(.fill).?.patches;
         try t.expectEqual(128, field.points.len);
@@ -294,7 +308,7 @@ test "path gradient covers a translated nib at its real endpoints" {
     try path.moveTo(.zero);
     try path.lineTo(.{ .x = 10, .y = 0 });
     const pen: DisplayList.Pen = .{ .nib = .{ .ellipse = .{ .e = 3 } } };
-    var picture = try source.stroke(t.allocator, .{ .path = path }, pen, .{});
+    var picture = try materialize(source, t.allocator, .{ .path = path }, pen, .{});
     defer picture.deinit();
     const mesh = meshOf(picture);
     for (mesh.points, mesh.colors) |points, corners| {
@@ -306,18 +320,18 @@ test "path gradient covers a translated nib at its real endpoints" {
 test "path gradient skips empty or transparent ink and keeps a single color as a stroke" {
     var path = Path.init(t.allocator);
     defer path.deinit();
-    var empty = try source.stroke(t.allocator, .{ .path = path }, .{}, .{});
+    var empty = try materialize(source, t.allocator, .{ .path = path }, .{}, .{});
     defer empty.deinit();
     try t.expectEqual(0, empty.commands.items.len);
     try path.moveTo(.zero);
     try path.lineTo(.{ .x = 10, .y = 0 });
     var ink = source;
     ink.scale.colors = &.{ .{ .a = 0 }, .{ .a = 0 } };
-    var clear = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{});
+    var clear = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{});
     defer clear.deinit();
     try t.expectEqual(0, clear.commands.items.len);
     ink.scale.colors = &.{.white};
-    var solid = try ink.stroke(t.allocator, .{ .path = path }, .{}, .{});
+    var solid = try materialize(ink, t.allocator, .{ .path = path }, .{}, .{});
     defer solid.deinit();
     try t.expectEqual(Color.white, solid.commands.items[0].path.style.pen.?.paint.color);
 }

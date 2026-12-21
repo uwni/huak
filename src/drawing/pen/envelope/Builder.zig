@@ -91,13 +91,30 @@ fn walk(self: *Builder, at: Point, first: usize, last: usize) Error!void {
 pub fn transition(self: *Builder, before: prep.Span, after: prep.Span, cap: ?styles.Cap, initial: bool) Error!void {
     if (before.offset == after.offset) return;
     const at = before.curve.p3;
-    const from = self.nib[before.offset];
-    const to = self.nib[after.offset];
     const incoming = before.end_direction;
     const outgoing = after.start_direction;
+    const first = if (after.first) incoming else before.middle;
+    const last = if (after.first) outgoing else after.middle;
+    var turn = first.cross(last);
+    // offset_prep's final correction normalizes the first knot's change
+    // into (-n,0], then adds n for a nonnegative incoming/outgoing cross.
+    // Equal tangent directions at a clockwise cycle's start can therefore
+    // walk the long CCW pen arc, an observable part of directed envelope.
+    if (initial and turn >= 0) {
+        turn = 1;
+    } else if (turn == 0 and first.dot(last) < 0) turn = if (after.first) 1 else @floatFromInt(after.turn);
+    return self.connect(at, before.offset, after.offset, incoming, outgoing, cap, turn > 0);
+}
+
+/// The support walk joins two translated curves at a fixed source time.
+/// It is also the boundary of the corresponding lifted corner fan.
+pub fn connect(self: *Builder, at: Point, i: usize, j: usize, incoming: Point, outgoing: Point, cap: ?styles.Cap, outside: bool) Error!void {
+    if (i == j) return;
+    const from = self.nib[i];
+    const to = self.nib[j];
     if (cap) |kind| {
         switch (kind) {
-            .round => return self.walk(at, before.offset, after.offset),
+            .round => return self.walk(at, i, j),
             .butt => {},
             .square => {
                 const chord = to.sub(from);
@@ -117,20 +134,10 @@ pub fn transition(self: *Builder, before: prep.Span, after: prep.Span, cap: ?sty
         }
         return self.line(try self.offsetPoint(at, to));
     }
-    const first = if (after.first) incoming else before.middle;
-    const last = if (after.first) outgoing else after.middle;
-    var turn = first.cross(last);
-    // offset_prep's final correction normalizes the first knot's change
-    // into (-n,0], then adds n for a nonnegative incoming/outgoing cross.
-    // Equal tangent directions at a clockwise cycle's start can therefore
-    // walk the long CCW pen arc, an observable part of directed envelope.
-    if (initial and turn >= 0) {
-        turn = 1;
-    } else if (turn == 0 and first.dot(last) < 0) turn = if (after.first) 1 else @floatFromInt(after.turn);
     // Retrograde pen edges belong to the inside of the convolution. The
     // original algorithm always bevels these, irrespective of join style.
-    if (turn > 0) switch (self.options.join) {
-        .round => return self.walk(at, before.offset, after.offset),
+    if (outside) switch (self.options.join) {
+        .round => return self.walk(at, i, j),
         .bevel => {},
         .miter => {
             const cosine_squared = @max(@as(f64, 0), (1 + incoming.dot(outgoing)) * 0.5);
@@ -198,15 +205,16 @@ pub fn subpath(self: *Builder, pieces: []const prep.Piece, arcs: *prep.Piece.Arc
         const edge = self.nib[1].sub(self.nib[0]);
         if (!edge.isFinite()) return error.NonFinite;
         if (prep.zero(edge)) return;
-        const direction = try edge.normalized();
         var area = false;
         for (pieces) |piece| {
             const controls = [_]Point{ piece.curve.p1, piece.curve.p2, piece.curve.p3 };
             for (controls[if (piece.cubic) 0 else 2..]) |point| {
-                const difference = point.sub(piece.curve.p0);
-                if (!difference.isFinite()) return error.NonFinite;
-                if (difference.cross(direction) != 0) area = true;
+                if (g.crossSign(piece.curve.p0, point, self.nib[0], self.nib[1]) != .eq) {
+                    area = true;
+                    break;
+                }
             }
+            if (area) break;
         }
         if (!area) return;
     }

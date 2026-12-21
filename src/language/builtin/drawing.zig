@@ -19,6 +19,8 @@ pub const pen = .{
 pub const gradient = .{
     .gradient_linear = .{ .name = "linear", .args = .{ .start = .vec2, .end = .vec2, .colors = .list }, .named = .{ .offsets = .list }, .minimum = 3, .result = .gradient },
     .gradient_radial = .{ .name = "radial", .args = .{ .center = .vec2, .radius = .length, .colors = .list }, .named = .{ .offsets = .list }, .minimum = 3, .result = .gradient },
+    .gradient_arclength = .{ .name = "arclength", .args = .{ .colors = .list }, .named = .{ .scope = .string, .levels = .list, .space = .string }, .minimum = 1, .result = .gradient },
+    .gradient_source = .{ .name = "source", .args = .{ .colors = .list }, .named = .{ .from = .list, .to = .list, .levels = .list, .space = .string }, .minimum = 1, .result = .gradient },
     .gradient_patches = .{ .name = "patches", .args = .{ .points = .list, .values = .list, .colors = .list, .levels = .list, .tolerance = .number }, .named = .{ .margin = .length }, .minimum = 5, .result = .gradient },
     .gradient_fan = .{ .name = "fan", .args = .{ .center = .vec2, .points = .list, .values = .list, .colors = .list, .levels = .list, .tolerance = .number }, .minimum = 6, .result = .gradient },
 };

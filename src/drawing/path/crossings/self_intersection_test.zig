@@ -4,7 +4,6 @@ const g = @import("../../geometry.zig");
 const Path = @import("../Path.zig");
 const crossings = @import("../crossings.zig");
 const testing = @import("testing.zig");
-const self_intersection = @import("self_intersection.zig");
 
 test "crossings power-basis cubic self intersection has independently known roots" {
     // C(t)=(48t³-39t,48t²-48t). Distinct parameters 1/4 and 3/4
@@ -82,7 +81,7 @@ test "crossings preserve source parameters under spatial scaling and reflection"
     };
 }
 
-test "crossings endpoint convention diagnoses collapsed roots and leaves later roots intact" {
+test "crossings keep representable visits on either side of tiny loops" {
     const allocator = std.testing.allocator;
     const Fixture = struct {
         fn curve(first: f64, second: f64) g.Cubic {
@@ -95,9 +94,13 @@ test "crossings endpoint convention diagnoses collapsed roots and leaves later r
     };
     const close = Fixture.curve(1e-16, 2e-16);
     try std.testing.expect(close.at(1e-16).distance(close.at(2e-16)) < 1e-45);
-    var unresolved = try Path.fromCubics(allocator, &.{close}, false);
-    defer unresolved.deinit();
-    try std.testing.expectError(error.ResolutionLimit, crossings.find(allocator, &.{unresolved}, .{ .tolerance = 1e-25 }));
+    var tiny = try Path.fromCubics(allocator, &.{close}, false);
+    defer tiny.deinit();
+    const early = try crossings.find(allocator, &.{tiny}, .{ .tolerance = 1e-25 });
+    defer allocator.free(early);
+    try std.testing.expectEqual(1, early.len);
+    try std.testing.expectApproxEqRel(@as(f64, 1e-16), early[0].first.time, 2e-14);
+    try std.testing.expectApproxEqRel(@as(f64, 2e-16), early[0].second.time, 2e-14);
     const first: f64 = 1e-9;
     const second: f64 = 0.75;
     var resolved = try Path.fromCubics(allocator, &.{Fixture.curve(first, second)}, false);
@@ -105,7 +108,7 @@ test "crossings endpoint convention diagnoses collapsed roots and leaves later r
     const events = try crossings.find(allocator, &.{resolved}, .{ .tolerance = 1e-12 });
     defer allocator.free(events);
     try std.testing.expectEqual(@as(usize, 1), events.len);
-    try std.testing.expect(events[0].first.time > self_intersection.endpoint_roundoff);
+    try std.testing.expect(events[0].first.time > 0);
     try std.testing.expectApproxEqAbs(first, events[0].first.time, 1e-16);
     try std.testing.expectApproxEqAbs(second, events[0].second.time, 1e-14);
 }

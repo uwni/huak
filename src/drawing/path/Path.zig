@@ -468,6 +468,7 @@ test {
     _ = @import("arc_test.zig");
     _ = @import("trim_test.zig");
     _ = @import("cubic_intersect_test.zig");
+    _ = @import("topology_test.zig");
     _ = @import("intersect_test.zig");
     _ = @import("contours_test.zig");
     _ = @import("edit_test.zig");

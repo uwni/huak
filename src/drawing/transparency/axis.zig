@@ -4,7 +4,7 @@ const std = @import("std");
 const style = @import("../style.zig");
 const coords = @import("coordinates.zig");
 const Field = coords.Field;
-const Q = @import("Rational.zig");
+const Q = @import("../algebra.zig").Rational;
 const Ramp = style.Gradient.Ramp;
 const Scale = style.Gradient.Scale;
 const Allocator = std.mem.Allocator;
@@ -106,7 +106,7 @@ pub const Input = struct {
 
     fn upperBound(a: Allocator, scale: Scale, limit: Q, radial: bool) !usize {
         if (limit.negative()) return 0;
-        if (limit.n.order(limit.d) != .lt) return scale.colors.len;
+        if (limit.orderOne() != .lt) return scale.colors.len;
         if (limit.zero() and scale.position(1) > 0) return 1;
         var lo: usize = 0;
         var hi = scale.colors.len;

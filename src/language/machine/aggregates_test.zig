@@ -29,6 +29,10 @@ test "aggregate VM dictionary aliases insertion order and shallow copy" {
     try aggregates.setIndex(&machine, alias, .{ .string = "b" }, .{ .int = 3 });
     const copied = (try builtin_calls.coreBuiltin(&machine, .copy, &.{original})).?;
     try std.testing.expect(original.dict != copied.dict);
+    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ alias, original })).?.boolean);
+    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ copied, original })).?.boolean);
+    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ child, copied.dict.entries.get("a").? })).?.boolean);
+    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ child, original })).?.boolean);
     try std.testing.expectEqual(@as(i64, 3), original.dict.entries.get("b").?.int);
     try lists.appendList(&machine, child, .{ .int = 4 });
     try std.testing.expectEqual(@as(usize, 2), copied.dict.entries.get("a").?.list.len());
@@ -133,6 +137,8 @@ test "aggregate VM nominal struct field typing and static slots" {
     alias.record.fields[0] = .{ .int = 12 };
     try std.testing.expectEqual(@as(i64, 12), state.record.fields[0].int);
     const copy = try aggregates.copyValue(&machine, state);
+    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ state, alias })).?.boolean);
+    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ state, copy })).?.boolean);
     copy.record.fields[0] = .{ .int = 13 };
     try std.testing.expectEqual(@as(i64, 12), state.record.fields[0].int);
     try std.testing.expectError(error.RuntimeFailed, validation.coerce(&machine, state, Type.record(1)));

@@ -7,8 +7,8 @@ const style = @import("../style.zig");
 const transparency = @import("../transparency.zig");
 const paints = @import("paints.zig");
 const Allocator = std.mem.Allocator;
-const Q = @import("Rational.zig");
-pub const Polynomial = @import("polynomial.zig").Polynomial;
+const Q = @import("../algebra.zig").Rational;
+pub const Polynomial = @import("../algebra.zig").power.Polynomial(@import("proof_budget.zig").max_coefficients);
 const Rgba = enclosure.Rgba;
 const Mapping = @import("axis.zig").Mapping;
 
@@ -43,8 +43,19 @@ pub fn compose(self: anytype, value: *const Expr, ids: []const u32, leaves: []co
 }
 
 pub fn interpolate(t: Polynomial, lo: Q, hi: Q, left: style.Color, right: style.Color, out: *Channels) !void {
+    const a = t.arena();
+    var width: ?Q = null;
     inline for (.{ "r", "g", "b", "a" }) |name| {
-        @field(out.*, name).poly = try t.interpolate(lo, hi, @field(left, name), @field(right, name));
+        const start = try Q.from(a, @field(left, name));
+        const target = &@field(out.*, name).poly;
+        if (@field(left, name) == @field(right, name)) {
+            target.* = try Polynomial.scalar(start);
+        } else {
+            if (width == null) width = try hi.sub(lo);
+            const end = try Q.from(a, @field(right, name));
+            const slope = try (try end.sub(start)).div(width.?);
+            target.* = try t.affine(slope, try start.sub(try slope.mul(lo)));
+        }
     }
 }
 
@@ -98,7 +109,7 @@ pub fn uniform(scratch: *std.heap.ArenaAllocator, self: anytype, value: *const E
 // by the common compositor. Constants are premultiplied in this arithmetic
 // too, including solids in a group with varying opacity.
 pub const Channel = struct {
-    poly: (Allocator.Error || error{GeometryWorkLimit})!Polynomial,
+    poly: Polynomial.Error!Polynomial,
 
     pub fn solidInto(seed: *const Channel, color: style.Color, out: *Rgba(Channel)) void {
         // The seed is a leaf constructed successfully before evaluation.
@@ -128,7 +139,8 @@ pub const Channel = struct {
     }
     fn complement(x: *const Channel) !Polynomial {
         const p = try x.poly;
-        return Polynomial.add(try Polynomial.constant(p.arena(), 1), try p.mul(try Polynomial.constant(p.arena(), -1)));
+        const one = try Q.from(p.arena(), 1);
+        return p.affine(one.neg(), one);
     }
 
     pub fn scaleInto(x: *const Channel, k: f64, out: *Channel) void {
@@ -136,7 +148,7 @@ pub const Channel = struct {
     }
     fn scaled(x: *const Channel, k: f64) !Polynomial {
         const p = try x.poly;
-        return p.mul(try Polynomial.constant(p.arena(), k));
+        return p.affine(try Q.from(p.arena(), k), try Q.from(p.arena(), 0));
     }
 };
 

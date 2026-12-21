@@ -1,0 +1,87 @@
+// Plot the actual centerline heights returned by weave.lift. The marker
+// pairs use native crossing times, even between the regular plot samples.
+import paint.*
+import weave.lift
+import geometry.path_crossings
+
+export plate := picture(214mm, 134mm)
+default plate
+style := typ.module[
+  #let paper(body) = {
+    set text(font: "Libertinus Serif", size: 10pt, fill: rgb("182e39"))
+    body
+  }
+]
+typ.show style.paper
+
+blue := rgb(0.13, 0.31, 0.74)
+teal := rgb(0.03, 0.52, 0.46)
+rust := rgb(0.78, 0.28, 0.12)
+pale := pen(rgb(0.79, 0.83, 0.85), 0.25mm)
+guide := pen(rgb(0.63, 0.69, 0.72), 0.25mm)
+paper := rgb(1, 1, 1)
+dot := rgb(0.10, 0.18, 0.22)
+
+fn row(curves:list, orders:list, colors:list, period:float, unit:length, base:length) -> picture
+    steps := 128
+    locations := []
+    for i in 0:len(curves)-1 do
+        for j in 0:steps do locations += [[i, 0, period*j/steps]] end
+    end
+    start := len(locations)
+    // One batch per diagram. Include the two source locations of each hit.
+    for hit in path_crossings(curves, tolerance: 0.001pt) do
+        locations += [[hit[1], hit[2], hit[3]], [hit[4], hit[5], hit[6]]]
+    end
+    points := lift(curves, locations, crossings: orders, height: unit)
+    return drawing picture() do
+        for y in [base-unit/2, base+unit/2] do
+            +draw ((84mm, y) -- (202mm, y)) with pale
+        end
+        +draw ((84mm, base) -- (202mm, base)) with guide
+        +typ[$+H/2$] at (72mm, base+unit/2)
+        +typ[$-H/2$] at (72mm, base-unit/2)
+        for i in 0:len(curves)-1 do
+            ink := pen(colors[i], 0.85mm, cap: "round")
+            +draw curves[i] with ink
+            heights := []
+            for j in 0:steps do
+                sample := points[i*(steps+1)+j]
+                heights += (84mm + 118mm*j/steps, base+sample.z)
+            end
+            +draw smooth(heights) with ink
+        end
+        for k in start:2:len(points)-1 do
+            mark := (points[k].x, points[k].y)
+            +circle(mark, 1.6mm) filled paper
+            +circle(mark, 1mm) filled dot
+        end
+        for k in start:len(points)-1 do
+            point := points[k]
+            x := 84mm + 118mm*locations[k][2]/period
+            +draw ((x, base) -- (x, base+point.z)) with guide
+            mark := (x, base+point.z)
+            +circle(mark, 1.85mm) filled paper
+            +circle(mark, 1.2mm) filled colors[locations[k][0]]
+        end
+    end
+end
+
+left := circle((26mm, 93mm), 18mm)
+right := circle((44mm, 93mm), 18mm)
+curl := bezier((12.5mm, 47mm), (67.5mm, 7mm), (2.5mm, 7mm), (57.5mm, 47mm))
+
+drawing plate do
+    +rectangle((0mm, 0mm), 214mm, 134mm) filled paper
+    +typ[#text(size: 15pt, weight: 700)[Planar paths]] at (8mm, 124mm)
+    +typ[#text(size: 15pt, weight: 700)[Height along each path]] at (84mm, 124mm)
+    +typ[Source parameter $t$] at (173mm, 124mm)
+    +draw ((8mm, 117mm) -- (205mm, 117mm)) with pale
+    +row([left, right], [[1, -2], []], [blue, teal], 4.0, 18mm, 93mm)
+    +typ[*Closed* $quad (+1,-2)$] at (9mm, 68mm)
+    +typ[Both paths return to their starting heights at $t=4$. $quad H=18$ mm] at (84mm, 68mm)
+    +draw ((8mm, 62mm) -- (205mm, 62mm)) with pale
+    +row([curl], [[-1, 1]], [rust], 1.0, 7mm, 35mm)
+    +typ[*Open* $quad (-1,+1)$] at (9mm, 8mm)
+    +typ[The two visits share one planar point at $t=1/4$ and $t=3/4$. $quad H=7$ mm] at (84mm, 8mm)
+end

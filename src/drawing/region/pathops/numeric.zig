@@ -1,9 +1,10 @@
 // Copyright 2012 Google Inc.; binary64 adaptation copyright 2026 Huak contributors.
 // BSD-style license: LICENSE.
 // Port of Skia 1c2b83b5af8f53181742af1505edd18c2418c777 SkPathOpsTypes
-// and the retained f64 SkPathOpsExact arithmetic. Coordinates use ULP tests;
-// parameter tests keep their distinct epsilon policies.
+// with binary64 coordinates. Coordinates use ULP tests and parameter tests
+// keep their distinct epsilon policies.
 const std = @import("std");
+const DD = @import("../../algebra.zig").DoubleDouble;
 pub const EPSILON = std.math.floatEps(f64);
 const EPSILON_DOUBLE = EPSILON * 2;
 const EPSILON_INVERSE = 1 / EPSILON;
@@ -11,12 +12,7 @@ const PRECISE_EPSILON = EPSILON * 4;
 const ROUGH_EPSILON = EPSILON * 64;
 const MORE_ROUGH_EPSILON = EPSILON * 256;
 
-fn orderedBits(value: f64) u64 {
-    const bits: u64 = @bitCast(value);
-    const sign_mask: u64 = 1 << 63;
-    const magnitude = bits & ~sign_mask;
-    return if (bits & sign_mask != 0) sign_mask - magnitude else sign_mask + magnitude;
-}
+const orderedBits = @import("../../algebra.zig").orderedBits;
 fn ulpsDistanceInternal(a: f64, b: f64) u64 {
     const aa = orderedBits(a);
     const bb = orderedBits(b);
@@ -142,45 +138,6 @@ pub fn pinT(t: f64) f64 {
     return if (preciselyLessThanZero(t)) 0 else if (preciselyGreaterThanOne(t)) 1 else t;
 }
 
-/// Compensated finite-precision working arithmetic; stored parameters stay f64.
-pub const DoubleDouble = struct {
-    hi: f64,
-    lo: f64 = 0,
-    pub fn sum(a: f64, b: f64) DoubleDouble {
-        const parts = @import("../../geometry.zig").twoSum(a, b);
-        return .{ .hi = parts.hi, .lo = parts.lo };
-    }
-    pub fn difference(a: f64, b: f64) DoubleDouble {
-        return sum(a, -b);
-    }
-    pub fn product(a: f64, b: f64) DoubleDouble {
-        const p = a * b;
-        return .{ .hi = p, .lo = @mulAdd(f64, a, b, -p) };
-    }
-    fn neg(a: DoubleDouble) DoubleDouble {
-        return .{ .hi = -a.hi, .lo = -a.lo };
-    }
-    pub fn add(a: DoubleDouble, b: DoubleDouble) DoubleDouble {
-        const high = sum(a.hi, b.hi);
-        const low = sum(a.lo, b.lo);
-        const middle = sum(high.lo, low.hi);
-        const result = sum(high.hi, middle.hi);
-        return sum(result.hi, result.lo + middle.lo + low.lo);
-    }
-    pub fn sub(a: DoubleDouble, b: DoubleDouble) DoubleDouble {
-        return a.add(b.neg());
-    }
-    pub fn mul(a: DoubleDouble, b: DoubleDouble) DoubleDouble {
-        return product(a.hi, b.hi).add(product(a.hi, b.lo)).add(product(a.lo, b.hi)).add(product(a.lo, b.lo));
-    }
-    pub fn dividedBy(a: DoubleDouble, b: DoubleDouble) f64 {
-        const first = a.hi / b.hi;
-        const remainder = a.sub(b.mul(.{ .hi = first }));
-        const correction = (remainder.hi + remainder.lo) / b.hi;
-        return first + correction;
-    }
-};
-pub const DD = DoubleDouble;
 pub fn ddCross(ax: DD, ay: DD, bx: DD, by: DD) DD {
     return ax.mul(by).sub(ay.mul(bx));
 }
@@ -233,16 +190,4 @@ test "interpolation preserves retained C++ fused rounding" {
         const actual = interp(@bitCast(case[0]), @bitCast(case[1]), @bitCast(case[2]));
         try std.testing.expectEqual(case[3], @as(u64, @bitCast(actual)));
     }
-}
-
-test "compensated products and subtraction keep cancellation tails" {
-    const t = std.testing;
-    const a = DD.difference(1, 0x1p-54);
-    try t.expectEqual(@as(f64, 1), a.hi);
-    try t.expectEqual(@as(f64, -0x1p-54), a.lo);
-    const b = DD.product(1 + 0x1p-27, 1 - 0x1p-27);
-    try t.expectEqual(@as(f64, 1), b.hi);
-    try t.expectEqual(@as(f64, -0x1p-54), b.lo);
-    try t.expectEqual(@as(f64, 0x1p-54), (DD{ .hi = 1 }).sub(b).hi);
-    try t.expectEqual(@as(f64, 0.25), (DD{ .hi = 1 }).dividedBy(.{ .hi = 4 }));
 }

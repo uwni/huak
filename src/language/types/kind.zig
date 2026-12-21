@@ -62,6 +62,8 @@ pub const Type = union(enum) {
     pub const solver: Type = .{ .builtin = .solver };
     pub const variable: Type = .{ .builtin = .variable };
     pub const linear: Type = .{ .builtin = .linear };
+    pub const expr: Type = .{ .builtin = .expr };
+    pub const relation: Type = .{ .builtin = .relation };
     pub const solution: Type = .{ .builtin = .solution };
     pub const text: Type = .{ .builtin = .text };
     pub const picture: Type = .{ .builtin = .picture };

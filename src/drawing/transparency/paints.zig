@@ -107,7 +107,7 @@ pub fn shares(self: anytype, a: u32, b: u32) bool {
     if (rampOf(first) != null) return rampOf(second) != null;
     if (!std.meta.eql(self.leaves.items[a].transform, self.leaves.items[b].transform)) return false;
     return switch (first.*) {
-        .linear, .radial => unreachable,
+        .linear, .radial, .path => unreachable,
         .patches, .color_patches => if (netsOf(second)) |nets| sameBits(netsOf(first).?, nets) else false,
         .fan => |conic| second.* == .fan and conic.center.eql(second.fan.center) and sameBits(conic.points, second.fan.points),
     };
@@ -230,6 +230,7 @@ pub fn composite(self: anytype, value: *const Expr, paints: Varying, geometry: u
     const first = paintOf(self, ids[0]).gradient;
     const result = try self.arena.create(Gradient);
     result.* = switch (first.*) {
+        .path => unreachable,
         .linear, .radial => ramp: {
             var scratch = std.heap.ArenaAllocator.init(self.gpa);
             defer scratch.deinit();
@@ -255,7 +256,10 @@ pub fn composite(self: anytype, value: *const Expr, paints: Varying, geometry: u
             if (frame == null) {
                 if (try @import("reduction.zig").simplify(a, self, value, ids, inputs))
                     frame = try axis.project(a, inputs, scales);
-                if (frame == null) break :ramp try @import("planar.zig").reduce(self, value, ids, inputs, where.cover);
+                if (frame == null) break :ramp @import("planar.zig").reduce(self, value, ids, inputs, where.cover) catch |err| switch (err) {
+                    error.CoefficientLimit => return error.GeometryWorkLimit,
+                    else => return err,
+                };
             }
             const along = (try compositeScale(self, value, ids, scales, .interpolate)).?;
             const output = try axis.ramp(frame.?, along);
@@ -307,7 +311,7 @@ pub fn compositeScale(self: anytype, value: *const Expr, ids: []const u32, scale
                 const degree = @max(bound.r.degree, bound.g.degree, bound.b.degree);
                 var curvature = @max(bound.r.second, bound.g.second, bound.b.second);
                 var steps: usize = 1;
-                const affine = degree <= 1 or try @import("ProofBudget.zig").prove(self.gpa, linearity.affine, .{ self, value, ids, scales, sweep.spans });
+                const affine = degree <= 1 or try @import("proof_budget.zig").prove(self.gpa, linearity.affine, .{ self, value, ids, scales, sweep.spans });
                 if (!affine) {
                     if (mode == .exact) return null;
                     self.approximations.gradient = true;

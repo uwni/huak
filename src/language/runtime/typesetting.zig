@@ -64,7 +64,11 @@ pub fn copyOptions(gpa: std.mem.Allocator, options: Options) !Options {
         out.* = .{ .key = key, .value = try gpa.dupe(u8, in.value) };
         input_count += 1;
     }
-    return .{ .font_sources = fonts, .font_dirs = font_dirs, .system_fonts = options.system_fonts, .use_bundled_fonts = options.use_bundled_fonts, .inputs = inputs };
+    var copy = options;
+    copy.font_sources = fonts;
+    copy.font_dirs = font_dirs;
+    copy.inputs = inputs;
+    return copy;
 }
 
 pub fn freeOptions(gpa: std.mem.Allocator, options: Options) void {

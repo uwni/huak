@@ -5,7 +5,8 @@ const Path = @import("../path/Path.zig");
 const Pen = @import("../style.zig").Pen;
 const Transform = @import("../geometry.zig").Transform;
 pub const Motion = @import("Motion.zig");
-pub const PathGradient = @import("PathGradient.zig");
+pub const Ribbon = @import("Ribbon.zig");
+pub const resolvePaint = @import("gradient/resolve.zig").resolve;
 
 pub const Nib = @import("nib.zig").Nib;
 pub const OwnedNib = @import("nib.zig").OwnedNib;
@@ -55,7 +56,10 @@ pub const Cap = @import("stroke.zig").Cap;
 pub const Join = @import("stroke.zig").Join;
 
 test {
-    _ = PathGradient;
+    _ = Motion;
+    _ = Ribbon;
+    _ = @import("gradient/stroke_test.zig");
+    _ = @import("gradient/binding_test.zig");
     _ = @import("nib.zig");
     _ = @import("outline.zig");
     _ = @import("dash.zig");

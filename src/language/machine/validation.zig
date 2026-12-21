@@ -186,7 +186,7 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
 
 pub fn isValidHandleKind(kind: types.Builtin) bool {
     return switch (kind) {
-        .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .text, .measure, .typst_module, .anchor, .font_metrics, .clip => true,
+        .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .expr, .relation, .text, .measure, .typst_module, .anchor, .font_metrics, .clip => true,
         else => false,
     };
 }

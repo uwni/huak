@@ -18,6 +18,13 @@ const paint_routes = @import("scene/paint.zig");
 const NativeSegments = @import("scene/NativeSegments.zig");
 const nativeTransform = native_records.nativeTransform;
 
+/// Collect only the rules for groups actually emitted. A centerline paint
+/// can resolve to a native gradient without emitting any triangles.
+pub const SvgRules = struct {
+    layers: std.ArrayList(u8) = .empty,
+    triangles: bool = false,
+};
+
 pub const SubmitOptions = struct {
     origin: g.Point = .zero,
     frames: ?[]const typst.FrameRef = null,
@@ -31,6 +38,8 @@ pub const SubmitOptions = struct {
     pdf: bool = false,
     /// How SVG mesh fills are represented (bitmap rasterization at DPI, or vector triangles).
     svg_mesh: DrawingScene.SvgMesh = .default,
+    /// Optional output. The caller releases layers with the submit allocator.
+    svg_rules: ?*SvgRules = null,
     /// Bounded worker budget for data-parallel SVG mesh rasterization/triangulation.
     workers: Workers = .serial,
 };
@@ -86,6 +95,7 @@ fn document(allocator: std.mem.Allocator, library: *typst.Library, picture: *con
         .size = undefined,
         .pdf = options.pdf,
         .svg_mesh = options.svg_mesh,
+        .svg_rules = options.svg_rules,
         .workers = options.workers,
     };
     defer builder.deinit();
@@ -156,6 +166,7 @@ pub const Builder = struct {
     levels: std.ArrayList(Level) = .empty,
     pdf: bool = false,
     svg_mesh: DrawingScene.SvgMesh = .default,
+    svg_rules: ?*SvgRules = null,
     workers: Workers = .serial,
     image_context: ?typst.Engine = null,
     /// Created on the first PDF graphic; every mesh and layer of the
@@ -212,6 +223,7 @@ pub const Builder = struct {
         // The native limit includes the mathematical coordinate group. The
         // public picture limit also reserves a group for marked nib filldraw.
         if (self.levels.items.len >= 128) return error.GroupNestingLimit;
+        if (opacity < 1) if (self.svg_rules) |rules| try svg_styles.layerRule(&rules.layers, self.arena.child_allocator, opacity);
         try self.levels.append(self.arena.allocator(), .{ .transform = transform, .clip = clip, .id = id, .opacity = opacity });
     }
 

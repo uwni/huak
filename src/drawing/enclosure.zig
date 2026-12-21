@@ -22,6 +22,7 @@ const std = @import("std");
 
 /// The highest degree in each parameter.
 pub const max_degree = 6;
+const Basis = @import("algebra.zig").bernstein.Basis(max_degree);
 /// How many unknowns an enclosure tracks.
 pub const max_unknowns = 16;
 
@@ -419,22 +420,7 @@ pub const Enclosure = struct {
     /// Polynomial-only elevation to higher degrees: times one at the
     /// difference in degree, whose coefficients are all one.
     fn elevatePoly(self: *const Enclosure, degree: [2]usize, out: *Enclosure) void {
-        out.degree = degree;
-        const dm = degree[0] - self.degree[0];
-        const dn = degree[1] - self.degree[1];
-        for (0..degree[0] + 1) |i| for (0..degree[1] + 1) |j| {
-            out.b[i][j] = 0;
-        };
-        for (0..self.degree[0] + 1) |ai| for (0..dm + 1) |bi| {
-            const in_u = binomial[self.degree[0]][ai] * binomial[dm][bi] / binomial[degree[0]][ai + bi];
-            for (0..self.degree[1] + 1) |aj| {
-                const base = self.b[ai][aj] * in_u;
-                for (0..dn + 1) |bj| {
-                    const in_v = binomial[self.degree[1]][aj] * binomial[dn][bj] / binomial[degree[1]][aj + bj];
-                    out.b[ai + bi][aj + bj] += base * in_v;
-                }
-            }
-        };
+        convolve(self, .{ degree[0] - self.degree[0], degree[1] - self.degree[1] }, null, out);
     }
 
     /// The product of the polynomials alone.
@@ -455,19 +441,25 @@ pub const Enclosure = struct {
             };
             return;
         }
-        const degree: [2]usize = .{ a.degree[0] + b.degree[0], a.degree[1] + b.degree[1] };
+        convolve(a, b.degree, b, out);
+    }
+
+    /// A null second net represents the constant one at the requested degree.
+    inline fn convolve(a: *const Enclosure, right: [2]usize, b: ?*const Enclosure, out: *Enclosure) void {
+        const degree: [2]usize = .{ a.degree[0] + right[0], a.degree[1] + right[1] };
         std.debug.assert(degree[0] <= max_degree and degree[1] <= max_degree);
         out.degree = degree;
         for (0..degree[0] + 1) |i| for (0..degree[1] + 1) |j| {
             out.b[i][j] = 0;
         };
-        for (0..a.degree[0] + 1) |ai| for (0..b.degree[0] + 1) |bi| {
-            const in_u = binomial[a.degree[0]][ai] * binomial[b.degree[0]][bi] / binomial[degree[0]][ai + bi];
+        for (0..a.degree[0] + 1) |ai| for (0..right[0] + 1) |bi| {
+            const in_u = Basis.weight(a.degree[0], ai, right[0], bi);
             for (0..a.degree[1] + 1) |aj| {
                 const a_val = a.b[ai][aj] * in_u;
-                for (0..b.degree[1] + 1) |bj| {
-                    const in_v = binomial[a.degree[1]][aj] * binomial[b.degree[1]][bj] / binomial[degree[1]][aj + bj];
-                    out.b[ai + bi][aj + bj] += a_val * b.b[bi][bj] * in_v;
+                for (0..right[1] + 1) |bj| {
+                    const in_v = Basis.weight(a.degree[1], aj, right[1], bj);
+                    const product = if (b) |net| a_val * net.b[bi][bj] else a_val;
+                    out.b[ai + bi][aj + bj] += product * in_v;
                 }
             }
         };
@@ -478,15 +470,6 @@ fn times(a: [2]f64, b: [2]f64) [2]f64 {
     const products = [4]f64{ a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1] };
     return .{ std.mem.min(f64, &products), std.mem.max(f64, &products) };
 }
-
-pub const binomial = table: {
-    var rows: [2 * max_degree + 1][2 * max_degree + 1]f64 = @splat(@splat(0));
-    for (0..rows.len) |n| {
-        rows[n][0] = 1;
-        for (1..n + 1) |k| rows[n][k] = rows[n - 1][k - 1] + (if (k < n) rows[n - 1][k] else 0);
-    }
-    break :table rows;
-};
 
 test {
     _ = @import("enclosure_test.zig");

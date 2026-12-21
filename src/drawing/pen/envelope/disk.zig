@@ -117,6 +117,10 @@ fn transition(builder: *Builder, at: Point, incoming: Point, outgoing: Point, ra
         },
         .bevel => {},
     };
+    // The two swept rectangles meet along their radial end sections.
+    // A chord on the inside subtracts a triangle from their union. A
+    // short adjacent span need not cover that triangle a second time.
+    if (cross < 0) try builder.line(at);
     try builder.line(try builder.offsetPoint(at, to.scale(radius)));
 }
 

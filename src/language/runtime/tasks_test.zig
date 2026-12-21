@@ -12,6 +12,45 @@ fn invoke(owner: *Runtime, id: @import("../builtin.zig").Id, arguments: []const 
     return host.callBuiltin(owner.gpa, id, arguments, null);
 }
 
+test "expression handles expire with the runtime and tasks borrow a read-only graph" {
+    const t = std.testing;
+    const a = t.allocator;
+    var unused_library: typst.Library = undefined;
+    var parent = try Runtime.init(a, a, &unused_library, .{});
+    const stale = blk: {
+        defer parent.deinit();
+        break :blk try invoke(&parent, .expr_symbol, &.{});
+    };
+    parent = try Runtime.init(a, a, &unused_library, .{ .max_expression_nodes = 2 });
+    defer parent.deinit();
+    const x = try invoke(&parent, .expr_symbol, &.{});
+    try t.expectEqual(stale.handle.index, x.handle.index);
+    try t.expect(!stale.handle.eql(x.handle));
+    try t.expectError(error.ForeignExpression, parent.host().binary(a, .add, stale, x));
+    var invalid = x;
+    invalid.handle.index += 1;
+    try t.expectError(error.InvalidExpression, parent.host().binary(a, .add, .{ .int = 1 }, invalid));
+    const square = try parent.host().binary(a, .multiply, x, x);
+    try t.expectError(error.ExpressionLimit, invoke(&parent, .expr_symbol, &.{}));
+
+    try parent.prepareTasks(false);
+    var child = try parent.forkTask(.serial);
+    defer child.deinit();
+    try t.expectEqual(parent.expressionProgram().nodes.ptr, child.expressionProgram().nodes.ptr);
+    try t.expectError(error.TaskSideEffect, invoke(&child, .expr_symbol, &.{}));
+    try t.expectError(error.TaskSideEffect, invoke(&child, .expr_equal, &.{ x, square }));
+    try t.expectError(error.TaskSideEffect, child.host().binary(a, .add, x, x));
+    const ink = try invoke(&child, .rgb, &.{ .{ .int = 1 }, .{ .int = 0 }, .{ .int = 0 } });
+    const track = types.listView(&.{ .{ .string = "scale" }, square });
+    var args = @import("../builtin.zig").arguments(.pen, &.{ink});
+    args.motion = types.listView(&.{track});
+    const nib = try @import("pen.zig").invoke(&child, a, .pen, args);
+    const motion = child.pens.items[nib.handle.index].motion.?;
+    try t.expectEqual(3, motion.keys.len);
+    try t.expectEqual(0.25, motion.at(0.5).a);
+    try t.expectEqual(2, parent.expressionProgram().nodes.len);
+}
+
 test "task snapshots isolate metadata and prohibit writes through borrowed owners" {
     const a = std.testing.allocator;
     var unused_library: typst.Library = undefined;

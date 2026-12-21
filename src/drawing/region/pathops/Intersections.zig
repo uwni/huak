@@ -5,6 +5,7 @@
 //! 1c2b83b5af8f53181742af1505edd18c2418c777, including the existing DD solve.
 const std = @import("std");
 const n = @import("numeric.zig");
+const DD = @import("../../algebra.zig").DoubleDouble;
 const Point = @import("point.zig").Point;
 const Line = @import("curve.zig").Line;
 const Cubic = @import("curve.zig").Cubic;
@@ -189,12 +190,12 @@ pub fn lineLine(self: *Intersections, a: Line, b: Line) usize {
     const bv = b.points[1].sub(b.points[0]);
     const unparallel = if (self.allow_near) n.notAlmostEqualUlpsPin(av.x * bv.y, av.y * bv.x) else n.notAlmostDequalUlps(av.x * bv.y, av.y * bv.x);
     if (unparallel and self.used == 0) {
-        const ax = n.DD.difference(a.points[1].x, a.points[0].x);
-        const ay = n.DD.difference(a.points[1].y, a.points[0].y);
-        const bx = n.DD.difference(b.points[1].x, b.points[0].x);
-        const by = n.DD.difference(b.points[1].y, b.points[0].y);
-        const abx = n.DD.difference(a.points[0].x, b.points[0].x);
-        const aby = n.DD.difference(a.points[0].y, b.points[0].y);
+        const ax = DD.difference(a.points[1].x, a.points[0].x);
+        const ay = DD.difference(a.points[1].y, a.points[0].y);
+        const bx = DD.difference(b.points[1].x, b.points[0].x);
+        const by = DD.difference(b.points[1].y, b.points[0].y);
+        const abx = DD.difference(a.points[0].x, b.points[0].x);
+        const aby = DD.difference(a.points[0].y, b.points[0].y);
         const denominator = n.ddCross(ax, ay, bx, by);
         const ta = n.ddCross(bx, by, abx, aby).dividedBy(denominator);
         const tb = n.ddCross(ax, ay, abx, aby).dividedBy(denominator);

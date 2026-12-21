@@ -3,6 +3,8 @@
 //! Rotation angles are unwrapped radians. All slices are borrowed.
 const std = @import("std");
 const g = @import("../geometry.zig");
+const bernstein = @import("../algebra.zig").bernstein;
+const expr = @import("../expr.zig");
 const Motion = @This();
 
 pub const Kind = enum { scale, scale_x, scale_y, rotate, path_frame };
@@ -14,6 +16,105 @@ tracks: []const Track,
 keys: []const Key,
 tolerance: f64 = g.curve_tolerance,
 corner: Corner = .strict,
+
+/// Scratch for one motion, borrowed until the caller copies the style.
+/// Keep one track of each kind with all its controls inline. The arena
+/// owns overflow storage. The buffer must not move while in use.
+pub const Buffer = struct {
+    const track_count = @typeInfo(Kind).@"enum".field_names.len;
+    short_tracks: [track_count]Track,
+    // path_frame is the only kind without controls.
+    short_keys: [(track_count - 1) * (max_degree + 1)]Key,
+    keys: std.ArrayList(Key),
+    arena: std.mem.Allocator,
+
+    pub fn begin(self: *Buffer, arena: std.mem.Allocator, count: usize) ![]Track {
+        self.arena = arena;
+        self.keys = .initBuffer(&self.short_keys);
+        if (count <= self.short_tracks.len) return self.short_tracks[0..count];
+        return self.arena.alloc(Track, count);
+    }
+
+    pub fn addKeys(self: *Buffer, count: usize) ![]Key {
+        if (count <= self.keys.capacity - self.keys.items.len) return self.keys.addManyAsSliceAssumeCapacity(count);
+        if (self.keys.items.ptr == &self.short_keys) {
+            // Leave the borrowed array before the first growing append.
+            const size = std.math.add(usize, self.keys.items.len, count) catch return error.OutOfMemory;
+            var owned = try std.ArrayList(Key).initCapacity(self.arena, size);
+            owned.appendSliceAssumeCapacity(self.keys.items);
+            self.keys = owned;
+            return self.keys.addManyAsSliceAssumeCapacity(count);
+        }
+        return self.keys.addManyAsSlice(self.arena, count);
+    }
+};
+
+/// Build all scalar tracks of one motion with a shared coefficient cache.
+/// Only the keys and tracks survive the compiler and its source program.
+pub const Compiler = struct {
+    polynomials: expr.bernstein.Compiler(max_degree, 32),
+
+    pub fn init(self: *Compiler, gpa: std.mem.Allocator, program: expr.Program) void {
+        self.polynomials.init(gpa, program, 65536);
+    }
+
+    pub fn deinit(self: *Compiler) void {
+        self.polynomials.deinit();
+    }
+
+    pub fn append(self: *Compiler, buffer: *Buffer, kind: Kind, input: expr.Operand) !Track {
+        if (kind == .path_frame) return error.InvalidMotion;
+        const result = self.polynomials.compile(input) catch |err| switch (err) {
+            error.ExpressionLimit, error.DegreeLimit => return error.MotionExpressionLimit,
+            error.NonConstantDivisor, error.NotPolynomial => return error.MotionNeedsPolynomial,
+            else => return err,
+        };
+        if (!result.dimension.eql(.scalar) and !(kind == .rotate and result.dimension.eql(.rotation))) return error.DimensionMismatch;
+        var p = result.poly;
+        if (p.degree == 0) try p.elevate(1);
+        const first = buffer.keys.items.len;
+        const keys = try buffer.addKeys(p.degree + 1);
+        for (keys, p.coeff[0..keys.len], 0..) |*key, v, i| {
+            key.* = .{ .t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(p.degree)), .value = v };
+        }
+        return .{ .kind = kind, .first = first, .len = keys.len, .polynomial = true, .uncertainty = p.uncertainty };
+    }
+};
+
+test "motion expression buffer preserves keys when tracks and controls spill" {
+    const t = std.testing;
+    var b: expr.Builder = .{};
+    defer b.deinit(t.allocator);
+    const x = try b.symbol(t.allocator, .scalar);
+    var compiler: Compiler = undefined;
+    compiler.init(t.allocator, b.program());
+    defer compiler.deinit();
+
+    var local: Buffer = undefined;
+    const tracks = try local.begin(t.failing_allocator, 1);
+    tracks[0] = try compiler.append(&local, .scale, .{ .ref = x });
+    try t.expectError(error.OutOfMemory, local.addKeys(local.short_keys.len));
+    try t.expectEqual(2, local.keys.items.len);
+    try t.expectEqual(1, local.keys.items[1].value);
+
+    const copy = blk: {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var buffer: Buffer = undefined;
+        const many = try buffer.begin(arena.allocator(), buffer.short_keys.len / 2 + 1);
+        for (many, 0..) |*track, i| {
+            track.* = try compiler.append(&buffer, .scale, .{ .integer = @intCast(i + 1) });
+        }
+        const motion = Motion{ .tracks = many, .keys = buffer.keys.items };
+        try motion.validate();
+        break :blk try motion.clone(t.allocator);
+    };
+    defer copy.destroy(t.allocator);
+    for (copy.tracks, 0..) |track, i| {
+        try t.expectEqual(i * 2, track.first);
+        try t.expectEqual(@as(f64, @floatFromInt(i + 1)), copy.keys[track.first].value);
+    }
+}
 
 pub fn validate(self: *const Motion) !void {
     if (!std.math.isFinite(self.tolerance) or self.tolerance <= 0 or self.tracks.len == 0) return error.InvalidMotion;
@@ -87,11 +188,7 @@ fn value(keys: []const Key, polynomial: bool, t: f64) f64 {
     if (polynomial) {
         var c: [max_degree + 1]f64 = undefined;
         for (keys, 0..) |k, i| c[i] = k.value;
-        var n = keys.len - 1;
-        while (n > 0) : (n -= 1) {
-            for (0..n) |i| c[i] = (1 - t) * c[i] + t * c[i + 1];
-        }
-        return c[0];
+        return bernstein.evaluateInPlace(f64, c[0..keys.len], t);
     }
     const i = interval(keys, t);
     const a = keys[i];

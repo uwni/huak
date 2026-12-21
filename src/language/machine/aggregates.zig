@@ -68,10 +68,39 @@ pub fn copyValue(self: *Machine, input: Value) Error!Value {
     }
 }
 
+fn reserveDict(self: *Machine, count: usize) Error!*types.Dict {
+    const a = self.arena.allocator();
+    const dict = try a.create(types.Dict);
+    dict.* = .{ .owner = self.identity };
+    // The complete key count is known. Reserve the columns exactly, then
+    // let ArrayHashMap size its index. Incremental growth interleaved with
+    // key allocations would retain old backing buffers in the VM arena.
+    if (count != 0) {
+        try dict.entries.entries.setCapacity(a, count);
+        try dict.entries.ensureTotalCapacity(a, count);
+    }
+    return dict;
+}
+
+/// Native result columns have static keys and already materialized values.
+/// Only the dictionary itself belongs to this execution.
+pub fn namedDict(self: *Machine, comptime keys: []const []const u8, values: [keys.len]Value) Error!*types.Dict {
+    const dict = try reserveDict(self, keys.len);
+    inline for (keys, 0..) |key, i| {
+        comptime {
+            if (!std.unicode.utf8ValidateSlice(key)) @compileError("invalid field name");
+            for (keys[0..i]) |other| if (std.mem.eql(u8, other, key)) @compileError("duplicate field name");
+        }
+        try validation.checkFinite(self, values[i]);
+        dict.entries.putAssumeCapacityNoClobber(key, values[i]);
+    }
+    return dict;
+}
+
 pub fn makeDict(self: *Machine, entries: []const Value) Error!Value {
     if (entries.len % 2 != 0) return self.fail("invalid bytecode dictionary entries", .{});
-    const dict = try self.arena.allocator().create(types.Dict);
-    dict.* = .{};
+    const a = self.arena.allocator();
+    const dict = try reserveDict(self, entries.len / 2);
     var i: usize = 0;
     while (i < entries.len) : (i += 2) {
         const key = entries[i];
@@ -80,9 +109,8 @@ pub fn makeDict(self: *Machine, entries: []const Value) Error!Value {
         if (dict.entries.contains(key.string)) return self.fail("duplicate dictionary key '{s}'", .{key.string});
         const value = try templates.materialize(self, entries[i + 1]);
         try validation.checkFinite(self, value);
-        try dict.entries.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, key.string), value);
+        dict.entries.putAssumeCapacityNoClobber(try a.dupe(u8, key.string), value);
     }
-    dict.owner = self.identity;
     return .{ .dict = dict };
 }
 

@@ -55,7 +55,7 @@ default sheet
 drawing sheet do
     +rectangle((0pt, 0pt), 542pt, 508pt) filled mix(chalk, muscovite, 0.5)
     +caption("Color in huak", ink, 24pt) at (24pt, 464pt)
-    +brush.spectrum((334pt, 471pt)~~(389pt, 481pt)~~(453pt, 463pt)~~(516pt, 476pt), 4pt, palette.sequential(), 140)
+    +brush.spectrum((334pt, 471pt)~~(389pt, 481pt)~~(453pt, 463pt)~~(516pt, 476pt), 4pt, palette.sequential())
     +diagram(light, "Light") shifted (24pt, 338pt)
     +diagram(dark, "Dark") shifted (192pt, 338pt)
     +diagram(theme.monochrome(), "Monochrome") shifted (360pt, 338pt)

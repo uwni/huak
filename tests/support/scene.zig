@@ -38,3 +38,8 @@ pub fn owner(value: Value) *huak.language.Runtime.SceneOwner {
 pub fn object(value: Value) huak.core.Scene.Object {
     return owner(value).scene.object(value.object.index);
 }
+
+pub fn pathStyle(value: Value) !*const huak.core.DisplayList.Style {
+    const path = object(value);
+    return (try path.scene.getNode(path.index)).path.style;
+}

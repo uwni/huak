@@ -33,14 +33,6 @@ pub const Format = enum {
     }
 };
 
-fn usesMesh(command: *const DisplayList.Command) bool {
-    if (command.* != .path) return false;
-    for ([_]DisplayList.Style.Component{ .fill, .stroke }) |component| {
-        if (command.path.style.gradientFor(component)) |gradient| if (gradient.isMesh()) return true;
-    }
-    return false;
-}
-
 /// Matching allocation owners stay with the bytes and never cross the ABI.
 pub const Output = union(enum) {
     native: typst.Buffer,
@@ -89,18 +81,23 @@ pub const Scene = struct {
     /// copied Buffer, including on failure.
     pub fn render(self: Scene, allocator: std.mem.Allocator, library: *typst.Library, format: Format, diagnostic: *?typst.Buffer) !Output {
         try self.validate(format);
+        var emitted: backend.SvgRules = .{};
+        defer emitted.layers.deinit(allocator);
         var document = backend.submitPicture(allocator, library, self.picture, self.size, .{
             .origin = self.origin,
             .frames = self.frames,
             .object_ids = self.object_ids,
             .pdf = format == .pdf,
             .svg_mesh = self.svg_mesh,
+            .svg_rules = if (format == .svg) &emitted else null,
             .workers = self.workers,
         }) catch |err| {
             diagnostic.* = library.lastError() catch null;
             return err;
         };
         defer document.deinit();
+        const rules = &emitted.layers;
+        if (emitted.triangles) try rules.appendSlice(allocator, svg_mesh.rule);
         var buffer = switch (format) {
             .svg => document.exportSvg(0),
             .pdf => exportPdf(allocator, &document),
@@ -108,18 +105,6 @@ pub const Scene = struct {
             diagnostic.* = library.lastError() catch null;
             return err;
         };
-        // Rules for what Typst's scene cannot say: see svg/styles.zig.
-        var rules: std.ArrayList(u8) = .empty;
-        defer rules.deinit(allocator);
-        if (format == .svg) {
-            var meshes = false;
-            for (self.picture.commands.items) |*command| switch (command.*) {
-                .path => meshes = meshes or usesMesh(command),
-                .push => |scope| if (scope.opacity < 1) try svg_styles.layerRule(&rules, allocator, scope.opacity),
-                else => {},
-            };
-            if (meshes and self.svg_mesh == .triangles) try rules.appendSlice(allocator, svg_mesh.rule);
-        }
         if (self.tracks == null and rules.items.len == 0) return .{ .native = buffer };
         defer buffer.deinit();
         const animated: ?[]u8 = if (self.tracks) |tracks| try svg.encodeAnimatedSvg(allocator, buffer.bytes(), &tracks) else null;

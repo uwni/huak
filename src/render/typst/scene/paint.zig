@@ -63,14 +63,14 @@ pub fn paint(self: *Builder, shape: Shape, style_ref: StyleRef, transform: g.Tra
             .patches => |patches| try pdf_graphics.pdfPatches(self, path_, evenodd, patches, transform, id),
             .fan => |conic| try pdf_graphics.pdfFan(self, path_, evenodd, conic, transform, id),
             .color_patches => |patches| try pdf_graphics.pdfColors(self, path_, evenodd, patches, transform, id),
-            .linear, .radial => unreachable,
+            .linear, .radial, .path => unreachable,
         } else {
             const clip: svg_meshes.Clip = .{ .native = path_, .source = try shape.boundary(self.picture), .evenodd = evenodd };
             switch (value.*) {
                 .patches => |patches| try svg_meshes.svgPatches(self, clip, patches, transform, id),
                 .fan => |conic| try svg_meshes.svgFan(self, clip, conic, transform, id),
                 .color_patches => |patches| try svg_meshes.svgColors(self, clip, patches, transform, id),
-                .linear, .radial => unreachable,
+                .linear, .radial, .path => unreachable,
             }
         }
         if (style_.pen) |pen| try paint(self, .{ .encoded = path_ }, .{ .transient = &.{ .pen = pen } }, transform, 0);

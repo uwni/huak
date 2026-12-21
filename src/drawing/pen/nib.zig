@@ -21,6 +21,17 @@ pub const Nib = union(enum) {
     pub fn circle() Nib {
         return .{ .ellipse = .{} };
     }
+
+    /// Centred disk, including reflections.
+    pub fn diskRadius(self: Nib) Error!?f64 {
+        if (self != .ellipse) return null;
+        try self.validate();
+        const t = self.ellipse;
+        if (t.e != 0 or t.f != 0 or !((t.a == t.d and t.b == -t.c) or (t.a == -t.d and t.b == t.c))) return null;
+        const radius = std.math.hypot(t.a * 0.5, t.b * 0.5);
+        return if (radius > 0) radius else null;
+    }
+
     pub fn square() Nib {
         return .{ .polygon = &square_vertices };
     }
@@ -36,14 +47,15 @@ pub const Nib = union(enum) {
                     for (vertices, 0..) |point, index| {
                         const next = vertices[(index + 1) % vertices.len];
                         const last = vertices[(index + 2) % vertices.len];
-                        const before = next.sub(point);
-                        const after = last.sub(next);
-                        if ((before.x == 0 and before.y == 0) or (after.x == 0 and after.y == 0) or !before.isFinite() or !after.isFinite()) return error.InvalidNib;
-                        const sign = try orientation(point, next, last);
-                        if (sign < 0) return error.InvalidNib;
-                        if (sign == 0 and (try before.normalized()).dot(try after.normalized()) < 0) return error.InvalidNib;
-                        if (!upperHalf(before) and upperHalf(after)) wraps += 1;
-                        positive = positive or sign > 0;
+                        if (point.eql(next)) return error.InvalidNib;
+                        const before = upperHalf(point, next);
+                        const after = upperHalf(next, last);
+                        switch (g.orientation(point, next, last)) {
+                            .lt => return error.InvalidNib,
+                            .eq => if (before != after) return error.InvalidNib,
+                            .gt => positive = true,
+                        }
+                        if (!before and after) wraps += 1;
                     }
                     // Positive local turns alone also admit a self-crossing
                     // star. Convex edge directions must wind exactly once.
@@ -105,9 +117,9 @@ pub const Nib = union(enum) {
     /// vertex is returned; the support value is independent of that choice.
     pub fn support(self: Nib, normal: g.Point) Error!g.Point {
         try self.validate();
-        const direction = try normal.normalized();
         return switch (self) {
             .ellipse => |transform| result: {
+                const direction = try normal.normalized();
                 // The transform maps a diameter-one circle, so halve before
                 // multiplying/adding. The full matrix norm can overflow even
                 // while every coordinate of the actual nib is representable.
@@ -122,16 +134,11 @@ pub const Nib = union(enum) {
                 break :result point;
             },
             .polygon => |vertices| result: {
+                if (!normal.isFinite()) return error.NonFinite;
+                if (normal.eql(.zero)) return error.ZeroVector;
                 var best = vertices[0];
-                var projection = best.dot(direction);
-                if (!std.math.isFinite(projection)) return error.NonFinite;
                 for (vertices[1..]) |point| {
-                    const candidate = point.dot(direction);
-                    if (!std.math.isFinite(candidate)) return error.NonFinite;
-                    if (candidate > projection) {
-                        best = point;
-                        projection = candidate;
-                    }
+                    if (g.projectionOrder(point, best, normal) == .gt) best = point;
                 }
                 break :result best;
             },
@@ -199,52 +206,53 @@ pub fn makePen(allocator: Allocator, path: Path) Error!OwnedNib {
 fn lessThan(_: void, a: g.Point, b: g.Point) bool {
     return a.x < b.x or (a.x == b.x and a.y < b.y);
 }
-fn equal(a: g.Point, b: g.Point) bool {
-    return a.x == b.x and a.y == b.y;
-}
-fn upperHalf(vector: g.Point) bool {
-    return vector.y > 0 or (vector.y == 0 and vector.x >= 0);
-}
-fn orientation(a: g.Point, b: g.Point, c: g.Point) Error!f64 {
-    const ab = b.sub(a);
-    const ac = c.sub(a);
-    if (!ab.isFinite() or !ac.isFinite()) return error.NonFinite;
-    const scale = @max(@max(@abs(ab.x), @abs(ab.y)), @max(@abs(ac.x), @abs(ac.y)));
-    if (scale == 0) return 0;
-    return (ab.x / scale) * (ac.y / scale) - (ab.y / scale) * (ac.x / scale);
+fn upperHalf(a: g.Point, b: g.Point) bool {
+    return b.y > a.y or (b.y == a.y and b.x >= a.x);
 }
 
-/// Andrew's monotone-chain hull. Sorting uses the standard library; geometric
-/// orientation is scaled to avoid overflowing on finite large coordinates.
+/// Andrew's monotone-chain hull. Use the same exact turns as Nib.validate.
 /// The points are scratch: sorting may change the buffer, and the returned
 /// hull is independently owned.
 pub fn convexHullScratch(allocator: Allocator, points: []g.Point) Error![]const g.Point {
     if (points.len == 0) return error.InvalidNib;
     for (points) |point| if (!point.isFinite()) return error.NonFinite;
+    // A point or a segment has no interior turns. Test against the
+    // first nonzero direction before sorting or allocating a chain.
+    var second: usize = 1;
+    while (second < points.len and points[0].eql(points[second])) second += 1;
+    if (second == points.len) return allocator.dupe(g.Point, points[0..1]);
+    var ends = [_]g.Point{ points[0], points[second] };
+    if (lessThan({}, ends[1], ends[0])) std.mem.swap(g.Point, &ends[0], &ends[1]);
+    for (points[second + 1 ..]) |p| {
+        if (g.orientation(points[0], points[second], p) != .eq) break;
+        if (lessThan({}, p, ends[0])) ends[0] = p;
+        if (lessThan({}, ends[1], p)) ends[1] = p;
+    } else return allocator.dupe(g.Point, &ends);
+
     std.mem.sort(g.Point, points, {}, lessThan);
     var unique: usize = 0;
     for (points) |point| {
-        if (unique == 0 or !equal(points[unique - 1], point)) {
+        if (unique == 0 or !points[unique - 1].eql(point)) {
             points[unique] = point;
             unique += 1;
         }
     }
-    if (unique < 3) return allocator.dupe(g.Point, points[0..unique]);
-    const capacity = std.math.mul(usize, unique, 2) catch return error.OutOfMemory;
+    const knots = points[0..unique];
+    const capacity = std.math.mul(usize, knots.len, 2) catch return error.OutOfMemory;
     const hull = try allocator.alloc(g.Point, capacity);
     errdefer allocator.free(hull);
     var count: usize = 0;
-    for (points[0..unique]) |point| {
-        while (count >= 2 and try orientation(hull[count - 2], hull[count - 1], point) <= 0) count -= 1;
+    for (knots) |point| {
+        while (count >= 2 and g.orientation(hull[count - 2], hull[count - 1], point) != .gt) count -= 1;
         hull[count] = point;
         count += 1;
     }
     const lower_count = count;
-    var index = unique - 1;
+    var index = knots.len - 1;
     while (index != 0) {
         index -= 1;
-        const point = points[index];
-        while (count > lower_count and try orientation(hull[count - 2], hull[count - 1], point) <= 0) count -= 1;
+        const point = knots[index];
+        while (count > lower_count and g.orientation(hull[count - 2], hull[count - 1], point) != .gt) count -= 1;
         hull[count] = point;
         count += 1;
     }
@@ -362,4 +370,52 @@ test "mutable hull callers release every partial allocation" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, exerciseHullScratch, .{});
     var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(stable.allocator(), exerciseHullScratch, .{});
+}
+
+test "hull and nib validation agree on exact turns across unrelated axis scales" {
+    const t = std.testing;
+    for ([_]g.Point{ .{ .x = 0x1p700, .y = 0x1p-700 }, .{ .x = 0x1p-700, .y = 0x1p700 } }) |p| {
+        var points = [_]g.Point{ .zero, .{ .x = p.x, .y = 0 }, p };
+        const hull = try convexHullScratch(t.allocator, &points);
+        defer t.allocator.free(hull);
+        try t.expectEqual(3, hull.len);
+        try (Nib{ .polygon = hull }).validate();
+    }
+}
+
+test "hull keeps the unit determinant of nearly parallel integer vectors" {
+    const t = std.testing;
+    const n: f64 = 0x1p40;
+    var points = [_]g.Point{ .zero, .{ .x = n, .y = n - 1 }, .{ .x = n + 1, .y = n } };
+    const hull = try convexHullScratch(t.allocator, &points);
+    defer t.allocator.free(hull);
+    try t.expectEqual(3, hull.len);
+    try (Nib{ .polygon = hull }).validate();
+    std.mem.reverse(g.Point, &points);
+    try t.expectError(error.InvalidNib, (Nib{ .polygon = &points }).validate());
+}
+
+test "polygon support distinguishes equal rounded projections and preserves real ties" {
+    const t = std.testing;
+    const pair = [_]g.Point{ .{ .x = 1, .y = 0 }, .{ .x = 1, .y = 0x1p-60 } };
+    const nib: Nib = .{ .polygon = &pair };
+    try t.expectEqual(pair[1], try nib.support(.{ .x = 1, .y = 1 }));
+    try t.expectEqual(pair[0], try nib.support(.{ .x = 1, .y = 0 }));
+    try t.expectEqual(pair[1], try nib.support(.{ .x = 0x1p1000, .y = 0x1p-1000 }));
+    try t.expectError(error.NonFinite, nib.support(.{ .x = std.math.inf(f64), .y = 1 }));
+}
+
+test "a straight nib keeps sorted extremes even with duplicate leading knots" {
+    const t = std.testing;
+    const a: g.Point = .{ .x = 2, .y = 9 };
+    const b: g.Point = .{ .x = 2, .y = 3 };
+    const c: g.Point = .{ .x = 2, .y = 12 };
+    var pts = [_]g.Point{ a, a, b, c, a };
+    const hull = try convexHullScratch(t.allocator, &pts);
+    defer t.allocator.free(hull);
+    try t.expectEqualSlices(g.Point, &.{ b, c }, hull);
+    var repeated = [_]g.Point{ a, a };
+    const p = try convexHullScratch(t.allocator, &repeated);
+    defer t.allocator.free(p);
+    try t.expectEqualSlices(g.Point, &.{a}, p);
 }

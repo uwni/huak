@@ -16,4 +16,5 @@ test {
     _ = Runtime;
     _ = tasks;
     _ = @import("optimizer.zig");
+    _ = @import("symbolic/Interpreter.zig");
 }

@@ -6,6 +6,7 @@ const std = @import("std");
 const space_shading = @import("../shading.zig");
 const patches_mod = @import("patches.zig");
 const patch_math = @import("../../patches.zig");
+const bernstein = @import("../../algebra.zig").bernstein;
 const Patch = space_shading.Patch;
 const DepthPatch = patches_mod.DepthPatch;
 const side_controls = patches_mod.side_controls;
@@ -344,8 +345,8 @@ fn checkBoundaryCrossings(a: *const NodePatch, b: *const NodePatch, scale: f64, 
 }
 
 fn evalPoint(p: *const NodePatch, s: f64, t: f64) [3]f64 {
-    const bs = patch_math.bernstein(s);
-    const bt = patch_math.bernstein(t);
+    const bs = bernstein.cubicWeights(s);
+    const bt = bernstein.cubicWeights(t);
     var x: f64 = 0;
     var y: f64 = 0;
     var z: f64 = 0;
@@ -383,10 +384,10 @@ fn invertPatch(p: *const NodePatch, x: f64, y: f64, scale: f64) ?f64 {
         var s = start[0];
         var t = start[1];
         for (0..12) |_| {
-            const bs = patch_math.bernstein(s);
-            const bt = patch_math.bernstein(t);
-            const dbs = patch_math.dBernstein(s);
-            const dbt = patch_math.dBernstein(t);
+            const bs = bernstein.cubicWeights(s);
+            const bt = bernstein.cubicWeights(t);
+            const dbs = bernstein.cubicDerivatives(s);
+            const dbt = bernstein.cubicDerivatives(t);
             var ex: f64 = -x;
             var ey: f64 = -y;
             var x_s: f64 = 0;

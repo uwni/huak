@@ -36,6 +36,12 @@ test "colors, sampled palettes and theme roles compose with native gradients and
             \\assert(palette.steps(ramp, 1)[0].g == 1)
             \\assert(palette.steps(ramp, 5)[3].g == 0.5)
             \\assert(palette.steps(palette.grayscale(), 3, space: "oklab")[1].r < 0.4)
+            \\alternating := []
+            \\for i in 0:49 do alternating += pick([color.red,color.blue], i) end
+            \\for i in 0:49 do
+            \\    c := palette.sample(alternating, i/49, space:"oklab")
+            \\    assert(c.r == alternating[i].r and c.g == alternating[i].g and c.b == alternating[i].b)
+            \\end
             \\gray := palette.grayscale()
             \\assert(gray[0] == color.black and gray[1] == color.white)
             \\rainbow := palette.rainbow()
@@ -63,7 +69,7 @@ test "colors, sampled palettes and theme roles compose with native gradients and
             \\wash := gradient.linear((0mm, 0mm), (90mm, 0mm), colors)
             \\object.append(pic, object.fill(geometry.rectangle((0mm, 0mm), 90mm, 15mm), wash))
             \\object.append(pic, brush.spectrum((10mm, 16mm)--(80mm, 16mm), 1mm, ramp))
-            \\object.append(pic, brush.spectrum((10mm, 18mm)~~(45mm, 25mm)~~(80mm, 18mm), 1mm, ramp, 16))
+            \\object.append(pic, brush.spectrum((10mm, 18mm)~~(45mm, 25mm)~~(80mm, 18mm), 1mm, ramp))
             \\object.append(pic, object.label(typ[#text(fill: huak.ink)[Color]], (20mm, 20mm)))
         , optimize);
         defer program.deinit();

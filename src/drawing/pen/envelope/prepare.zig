@@ -8,6 +8,7 @@
 //! uses huak's shared f64 polynomial solver instead of MetaPost's arithmetic.
 const std = @import("std");
 const g = @import("../../geometry.zig");
+const DD = @import("../../algebra.zig").DoubleDouble;
 const Allocator = std.mem.Allocator;
 const Point = g.Point;
 pub const Error = Allocator.Error || error{ NonFinite, ZeroVector, StrokeWorkLimit, InvalidNib, InvalidParameter };
@@ -92,7 +93,7 @@ fn endpointTangent(piece: Piece, from_start: bool) Error!?Point {
     const tangent = last.sub(first);
     if (!tangent.isFinite()) return error.NonFinite;
     if (zero(tangent)) return null;
-    if (g.twoSum(last.x, -first.x).lo != 0 or g.twoSum(last.y, -first.y).lo != 0) return null;
+    if (DD.difference(last.x, first.x).lo != 0 or DD.difference(last.y, first.y).lo != 0) return null;
     return tangent;
 }
 
@@ -156,7 +157,7 @@ pub fn support(nib: []const Point, direction: Point) Error!usize {
     return supportNear(nib, direction, 0);
 }
 
-fn supportNear(nib: []const Point, direction: Point, initial: usize) Error!usize {
+pub fn supportNear(nib: []const Point, direction: Point, initial: usize) Error!usize {
     if (nib.len == 0 or initial >= nib.len) return error.InvalidNib;
     const tangent = try direction.normalized();
     const normal: Point = .{ .x = tangent.y, .y = -tangent.x };
@@ -166,8 +167,8 @@ fn supportNear(nib: []const Point, direction: Point, initial: usize) Error!usize
         var next = best;
         for ([_]usize{ (best + 1) % nib.len, (best + nib.len - 1) % nib.len }) |index| {
             if (!nib[index].isFinite()) return error.NonFinite;
-            const height = projectionOrder(nib[index], nib[next], normal);
-            if (height > 0 or (height == 0 and projectionOrder(nib[index], nib[next], tangent) > 0)) {
+            const height = g.projectionOrder(nib[index], nib[next], normal);
+            if (height == .gt or (height == .eq and g.projectionOrder(nib[index], nib[next], tangent) == .gt)) {
                 next = index;
             }
         }
@@ -175,57 +176,6 @@ fn supportNear(nib: []const Point, direction: Point, initial: usize) Error!usize
         best = next;
     }
     return error.InvalidNib;
-}
-
-/// Compare two support projections without subtracting a common, distant nib
-/// origin first. That subtraction can turn adjacent vertices into an equal
-/// pair and stop the convex support walk on a nonmaximal plateau.
-fn projectionOrder(a: Point, b: Point, direction: Point) i2 {
-    @setFloatMode(.strict);
-    const relative = a.sub(b);
-    const value = relative.dot(direction);
-    const magnitude = (@abs(a.x) + @abs(b.x)) * @abs(direction.x) + (@abs(a.y) + @abs(b.y)) * @abs(direction.y);
-    const bound = magnitude * (8 * std.math.floatEps(f64));
-    // The filter covers the rounded differences, products and sum. Fall back
-    // for overflow, underflow or cancellation; no geometric epsilon decides
-    // which vertex wins a support sector.
-    if (std.math.isFinite(value) and std.math.isFinite(bound) and bound >= std.math.floatMin(f64) and @abs(value) > bound) return std.math.sign(value);
-
-    // Each product of two finite binary64 values is exact in binary128:
-    // <=106 significant bits, with exponents [-2148,2048], all in range.
-    // A four-term TwoSum expansion preserves cancellation across arbitrary
-    // exponent gaps; one binary128 subtraction alone would not suffice.
-    const terms = [_]f128{
-        @as(f128, a.x) * @as(f128, direction.x),
-        @as(f128, a.y) * @as(f128, direction.y),
-        -@as(f128, b.x) * @as(f128, direction.x),
-        -@as(f128, b.y) * @as(f128, direction.y),
-    };
-    var expansion: [4]f128 = undefined;
-    var length: usize = 0;
-    for (terms) |term| {
-        var sum = term;
-        var next: [4]f128 = undefined;
-        var count: usize = 0;
-        for (expansion[0..length]) |component| {
-            const total = sum + component;
-            const virtual = total - sum;
-            const residual = (sum - (total - virtual)) + (component - virtual);
-            if (residual != 0) {
-                next[count] = residual;
-                count += 1;
-            }
-            sum = total;
-        }
-        if (sum != 0) {
-            next[count] = sum;
-            count += 1;
-        }
-        expansion = next;
-        length = count;
-    }
-    if (length == 0) return 0;
-    return if (expansion[length - 1] > 0) 1 else -1;
 }
 
 test "support walk crosses rounded projection plateaus without losing a pen side" {
@@ -242,11 +192,11 @@ test "support projection sign retains extreme cancellation and subnormal product
     const a: Point = .{ .x = 0x1p1000, .y = 2 };
     const b: Point = .{ .x = 1, .y = 0x1p1000 };
     const direction: Point = .{ .x = 1, .y = 1 };
-    try std.testing.expectEqual(@as(i2, 1), projectionOrder(a, b, direction));
-    try std.testing.expectEqual(@as(i2, -1), projectionOrder(b, a, direction));
+    try std.testing.expectEqual(.gt, g.projectionOrder(a, b, direction));
+    try std.testing.expectEqual(.lt, g.projectionOrder(b, a, direction));
     const tiny: Point = .{ .x = std.math.floatTrueMin(f64), .y = 0 };
-    try std.testing.expectEqual(@as(i2, 1), projectionOrder(tiny, .zero, tiny));
-    try std.testing.expectEqual(@as(i2, 0), projectionOrder(a, a, direction));
+    try std.testing.expectEqual(.gt, g.projectionOrder(tiny, .zero, tiny));
+    try std.testing.expectEqual(.eq, g.projectionOrder(a, a, direction));
 }
 
 fn turnDirection(curve: g.Cubic) Error!i2 {
@@ -266,7 +216,7 @@ fn turnDirection(curve: g.Cubic) Error!i2 {
     return turn;
 }
 
-fn cutsFor(allocator: Allocator, nib: []const Point, derivative: Derivative, cuts: *std.ArrayList(f64), limits: Limits) Error!void {
+pub fn cutsFor(allocator: Allocator, nib: []const Point, derivative: Derivative, cuts: *std.ArrayList(f64), limits: Limits) Error!void {
     for (nib, 0..) |vertex, index| {
         const edge = nib[(index + 1) % nib.len].sub(vertex);
         if (zero(edge)) continue;

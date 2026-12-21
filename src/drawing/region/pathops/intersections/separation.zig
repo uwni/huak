@@ -3,6 +3,8 @@
 const std = @import("std");
 const curves = @import("../curve.zig");
 const n = @import("../numeric.zig");
+const down = @import("../../../algebra.zig").Bounds.down;
+const up = @import("../../../algebra.zig").Bounds.up;
 const Curve = curves.Curve;
 const Point = curves.Point;
 const max_coordinate = 0x1p100;
@@ -99,12 +101,6 @@ fn productBounds(a0: f64, a1: f64, b0: f64, b1: f64) [2]f64 {
     return .{ down(@reduce(.Min, @as(@Vector(4, f64), values))), up(@reduce(.Max, @as(@Vector(4, f64), values))) };
 }
 
-fn down(value: f64) f64 {
-    return std.math.nextAfter(f64, value, -std.math.inf(f64));
-}
-fn up(value: f64) f64 {
-    return std.math.nextAfter(f64, value, std.math.inf(f64));
-}
 fn separatedCoordinate(a: [4]Point, b: [4]Point, comptime shared: curves.Axis, comptime separated: curves.Axis, error_bound: f64) bool {
     const shared_name = @tagName(shared);
     const separated_name = @tagName(separated);

@@ -139,7 +139,7 @@ pub fn compositeMesh(self: anytype, value: *const Expr, ids: []const u32, where:
         return .{ .patches = .{ .points = shown, .values = colorings[0].field.values, .stops = s.stops, .margin = margin, .tolerance = s.tolerance } };
     };
     // Lowering a conic to patches may itself approximate the field.
-    const exact = !lowered and try @import("ProofBudget.zig").prove(self.gpa, @import("bilinear.zig").exact, .{ self, value, ids, colorings, shown.len });
+    const exact = !lowered and try @import("proof_budget.zig").prove(self.gpa, @import("bilinear.zig").exact, .{ self, value, ids, colorings, shown.len });
     if (exact) {
         if (shown.len > outline.max_items) return error.GeometryWorkLimit;
         const leaf = try self.arena.alloc(Rgba(Real), ids.len);

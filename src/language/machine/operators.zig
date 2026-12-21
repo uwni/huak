@@ -15,12 +15,12 @@ const Error = Machine.Error;
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
-/// Unary `+`: checks that the operand is a number, vector or linear value.
+/// Unary `+` preserves a numeric, vector, linear or symbolic value.
 pub fn positive(self: *Machine) Error!void {
     const value = try self.pop();
     switch (value) {
         .int, .number, .quantity, .vec2, .vec3 => {},
-        .handle => |handle| if (handle.kind != .variable and handle.kind != .linear) {
+        .handle => |handle| if (handle.kind != .variable and handle.kind != .linear and handle.kind != .expr) {
             return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(types.Type.fromBuiltin(handle.kind))});
         },
         else => return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(value.valueType())}),
@@ -32,7 +32,9 @@ pub fn positive(self: *Machine) Error!void {
 /// Unary `-`.
 pub fn negate(self: *Machine) Error!void {
     const value = try self.pop();
-    const result: Value = if (value == .handle)
+    const result: Value = if (value == .handle and value.handle.kind == .expr)
+        try nativeBinary(self, .negate, .unit, value)
+    else if (value == .handle)
         try nativeBinary(self, .subtract, .{ .int = 0 }, value)
     else
         numeric.negate(value) catch |err| return switch (err) {
@@ -278,7 +280,7 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 self.steps += 1;
                 try validation.checkFiniteLeaf(self, .{ .handle = av });
                 try validation.checkFiniteLeaf(self, .{ .handle = bv });
-                if (av.kind != bv.kind or av.index != bv.index) return false;
+                if (!av.eql(bv)) return false;
             }
             if (limit < count) {
                 try self.tick();

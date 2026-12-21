@@ -16,6 +16,7 @@
 //! triangles meet without gaps while keeping each patch's own field values.
 const std = @import("std");
 const g = @import("geometry.zig");
+const bernstein = @import("algebra.zig").bernstein;
 const Path = @import("path/Path.zig");
 const Builder = @import("patches/Builder.zig");
 
@@ -264,8 +265,8 @@ pub const Sample = struct { point: g.Point, value: f64 };
 
 /// The patch point and field value at (u, v).
 pub fn evaluate(patch: *const [16]g.Point, field: *const [16]f64, u: f64, v: f64) Sample {
-    const bu = bernstein(u);
-    const bv = bernstein(v);
+    const bu = bernstein.cubicWeights(u);
+    const bv = bernstein.cubicWeights(v);
     var point = g.Point.zero;
     var value: f64 = 0;
     for (0..4) |i| for (0..4) |j| {
@@ -277,23 +278,13 @@ pub fn evaluate(patch: *const [16]g.Point, field: *const [16]f64, u: f64, v: f64
 }
 
 pub fn evalScalar(c: *const [16]f64, u: f64, v: f64) f64 {
-    const bu = bernstein(u);
-    const bv = bernstein(v);
+    const bu = bernstein.cubicWeights(u);
+    const bv = bernstein.cubicWeights(v);
     var value: f64 = 0;
     for (0..4) |i| for (0..4) |j| {
         value += c[i * 4 + j] * bu[i] * bv[j];
     };
     return value;
-}
-
-pub fn bernstein(s: f64) [4]f64 {
-    const r = 1 - s;
-    return .{ r * r * r, 3 * s * r * r, 3 * s * s * r, s * s * s };
-}
-
-pub fn dBernstein(s: f64) [4]f64 {
-    const r = 1 - s;
-    return .{ -3 * r * r, 3 * r * (1 - 3 * s), 3 * s * (2 - 3 * s), 3 * s * s };
 }
 
 /// Exact midpoint de Casteljau split of a scalar cubic Bézier curve.

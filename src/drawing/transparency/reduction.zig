@@ -55,7 +55,7 @@ pub fn simplify(a: Allocator, self: anytype, root: *const Expr, ids: []const u32
         defer _ = scratch.reset(.retain_capacity);
         const mappings = try tmp.alloc(axis.Mapping, keys.len);
         _ = try axis.project(tmp, selected, mappings) orelse continue;
-        if (!try @import("ProofBudget.zig").prove(self.gpa, proof.uniform, .{ self, span.node, keys, mappings })) continue;
+        if (!try @import("proof_budget.zig").prove(self.gpa, proof.uniform, .{ self, span.node, keys, mappings })) continue;
         for (selected, mappings) |*input, m| {
             if (input.constant) continue;
             const colors = try a.alloc(Color, 2);

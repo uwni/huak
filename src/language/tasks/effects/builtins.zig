@@ -22,7 +22,7 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
             self.safe = false;
             if (arguments.len != 1 or !simpleType(arguments[0].kind)) self.observes_identity = true;
         },
-        .solver, .unknown, .equation, .solve, .value => self.safe = false,
+        .solver, .unknown, .equation, .solve, .value, .expr_symbol, .expr_equal, .expr_partition, .expr_solve, .expr_roots => self.safe = false,
         // A script's random stream advances in source order, including
         // calls through aliases and helpers. It cannot be replayed by workers.
         .seed, .random, .randint, .randn => self.safe = false,

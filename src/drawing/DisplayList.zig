@@ -58,9 +58,16 @@ pub fn addPath(self: *DisplayList, path: Path, style: Style, transform: g.Transf
 /// still takes its required snapshot of both segments and style data.
 /// `path` must not be a view into this picture's segment store.
 pub fn addPathView(self: *DisplayList, path: *const Path, style: *const Style, transform: g.Transform) Error!void {
+    return self.insertPath(path, null, style, transform);
+}
+/// Records an explicitly traced centerline, including its original clock.
+pub fn addSource(self: *DisplayList, input: Path.Source, style: Style, transform: g.Transform) Error!void {
+    return self.insertPath(&input.path, input.spans, &style, transform);
+}
+inline fn insertPath(self: *DisplayList, path: *const Path, spans: ?[]const Path.Source.Span, style: *const Style, transform: g.Transform) Error!void {
     try Storage.validateDrawing(path, style, transform);
     try self.commands.ensureUnusedCapacity(self.storage.allocator, 1);
-    const item = try self.storage.path(path, style, transform);
+    const item = try self.storage.path(path, spans, style, transform);
     self.commands.appendAssumeCapacity(.{ .path = item });
 }
 pub fn draw(self: *DisplayList, path: Path, pen: Pen, transform: g.Transform) Error!void {
@@ -193,7 +200,7 @@ pub fn measuredBounds(self: *const DisplayList, labels: anytype, strokes: anytyp
                 if (!transform.isFinite()) return error.NonFinite;
                 if (comptime @TypeOf(strokes) != @TypeOf(null)) {
                     if (p.style.pen) |*pen| if (pen.resolvesStroke()) {
-                        box = try strokes.visitStroke(try self.geometry().view(self.storage.allocator, p.path), p.style, transform);
+                        box = try strokes.visitStroke(try self.geometry().sourceView(self.storage.allocator, p.path), p.style, transform);
                         break :bounds;
                     };
                 }

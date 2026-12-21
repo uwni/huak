@@ -37,6 +37,7 @@ const Contour = struct {
     end: f64,
     point: g.Point,
     time: f64,
+    closed: bool = false,
 };
 
 const Measure = @This();
@@ -111,6 +112,7 @@ pub fn init(allocator: std.mem.Allocator, path: Path, options: Options) !Measure
             current = to;
             previous_time = time;
             if (segment == .close) {
+                contours.items[index].closed = true;
                 active = null;
                 current = null;
                 start = null;
@@ -131,6 +133,24 @@ pub fn curve(self: *const Measure, index: usize) Path.Curve {
     return self.references[index].resolve(self.source);
 }
 
+/// Source segment times are global. A pen lift can give distinct points
+/// the same time and distance, so keep the caller's contour identity.
+pub fn contourRange(self: *const Measure, index: usize) !Path.contours.ContourRange {
+    if (index >= self.contours.len) return error.InvalidParameter;
+    const c = self.contours[index];
+    return .{ .begin = c.time, .end = if (index + 1 < self.contours.len) self.contours[index + 1].time else @floatFromInt(self.curveCount()), .closed = c.closed };
+}
+
+pub fn pointAtTime(self: *const Measure, contour: usize, time: f64) !g.Point {
+    const range = try self.contourRange(contour);
+    if (!(time >= range.begin and time <= range.end)) return error.InvalidParameter;
+    if (range.end == range.begin) return self.contours[contour].point;
+    const i: usize = @intFromFloat(if (time == range.end) time - 1 else time);
+    const point = self.curve(i).at(time - @as(f64, @floatFromInt(i)));
+    if (!point.isFinite()) return error.NonFinite;
+    return point;
+}
+
 pub fn deinit(self: *Measure) void {
     self.source.free(self.allocator);
     self.allocator.free(self.references);
@@ -143,14 +163,22 @@ pub fn deinit(self: *Measure) void {
 /// A stationary interval, including either side of a pen lift, has a
 /// single distance. No extra index is needed: edges are in time order.
 pub fn distanceAtTime(self: *const Measure, time: f64) !f64 {
+    return (try self.locate(time)).distance;
+}
+
+/// The active clock edge and its value share one ordered lookup.
+/// At the end of the table index equals edges.len.
+pub const Location = struct { index: usize, distance: f64 };
+
+pub fn locate(self: *const Measure, time: f64) !Location {
     if (!std.math.isFinite(time) or time < 0 or time > @as(f64, @floatFromInt(self.curveCount()))) return error.InvalidParameter;
     if (self.contours.len == 0) return error.EmptyPath;
     const index = self.firstEdgeAt(time);
-    if (index == self.edges.len) return self.length;
+    if (index == self.edges.len) return .{ .index = index, .distance = self.length };
     const edge = self.edges[index];
-    if (time == edge.end_time) return edge.end;
+    if (time == edge.end_time) return .{ .index = index, .distance = edge.end };
     const u = (time - edge.start_time) / (edge.end_time - edge.start_time);
-    return std.math.lerp(edge.begin, edge.end, u);
+    return .{ .index = index, .distance = std.math.lerp(edge.begin, edge.end, u) };
 }
 
 /// First edge whose end time reaches the requested parameter, or edges.len.

@@ -88,6 +88,10 @@ pub const TypstCaptures = packed struct(u32) {
     whole: bool = false,
 };
 pub const Instruction = struct {
+    pub fn moduleReady(self: Instruction, states: []const u8) bool {
+        return self.a < states.len and states[self.a] == 2;
+    }
+
     op: Op,
     a: u32 = 0,
     b: u32 = 0,

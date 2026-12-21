@@ -29,7 +29,7 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                     return .boolean;
                 },
                 .positive, .negate => {
-                    if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear)) try self.require(.scalar, kind, span);
+                    if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear) and !kind.is(.expr)) try self.require(.scalar, kind, span);
                     _ = try context.emit(if (unary.op == .negate) .negate else .positive, 0, 0, span);
                     return if (unary.op == .negate and kind.is(.variable)) .linear else kind;
                 },
@@ -103,17 +103,20 @@ pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Typ
         if (left_dimension != null and right_dimension != null) {
             const a = left_dimension.?;
             const b = right_dimension.?;
-            if (comparison or operation == .add or operation == .subtract or operation == .remainder) {
+            if (comparison) {
                 if (!a.eql(b)) return self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
+                return .boolean;
             }
-            if (comparison) return .boolean;
             if (!a.eql(.scalar) or !b.eql(.scalar)) {
-                return switch (operation) {
-                    .add, .subtract, .remainder => Type.fromDimension(a),
-                    .multiply, .divide => Type.fromDimension(try a.combine(b, operation == .divide)),
-                    .power => if (b.eql(.scalar)) .scalar else self.fail(span, "an exponent must be dimensionless", .{}),
-                    else => unreachable,
+                const op = @import("../numeric.zig").arithmeticOp(operation).?;
+                const dimension = op.resultDimension(a, b) catch |err| switch (err) {
+                    error.DimensionMismatch => return if (op == .power)
+                        self.fail(span, "an exponent must be dimensionless", .{})
+                    else
+                        self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) }),
+                    else => return err,
                 };
+                return Type.fromDimension(dimension orelse return .scalar);
             }
         } else return if (comparison) .boolean else .scalar;
     }
@@ -126,6 +129,11 @@ pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Typ
         return .boolean;
     }
     if (left.is(.any) or right.is(.any)) return .any;
+    if (left.is(.expr) or right.is(.expr)) {
+        const other = if (left.is(.expr)) right else left;
+        if (other.is(.expr) or other.isScalar()) return .expr;
+        return self.fail(span, "symbolic arithmetic expects expr or a scalar, found {f}", .{self.fmtType(other)});
+    }
     const left_number = left.is(.int) or left.is(.number);
     const right_number = right.is(.int) or right.is(.number);
     if (left_number and right_number) return if (operation == .divide or operation == .power or left.is(.number) or right.is(.number)) .number else .int;

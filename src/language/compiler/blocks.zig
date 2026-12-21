@@ -118,7 +118,6 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     const names = try self.build.syntax_allocator.alloc([]const u8, fixed);
     const defaults = try self.build.syntax_allocator.alloc(?Value, fixed);
     @memset(defaults, null);
-    var minimum = positional_count;
     for (params, 0..) |param, i| {
         const slot = ast.parameterSlot(params, i);
         kinds[slot] = try self.typeOf(param.annotation);
@@ -127,12 +126,11 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
             if (param.default) |expression| {
                 defaults[slot] = try evaluation.constantValue(self, expression, params);
                 try self.require(kinds[slot], defaults[slot].?.valueType(), expression.span);
-                if (!param.named) minimum = @min(minimum, slot);
             }
         }
     }
     self.environment = caller;
-    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .minimum = minimum, .variadic = if (variadic) kinds[fixed] else null }, span);
+    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .variadic = if (variadic) kinds[fixed] else null }, span);
     if (variadic) _ = try context.emit(.make_list, @intCast(count - fixed), 0, span);
     // Reverse bound values on the stack so `store_local` pops slots 0..params.len in order.
     if (params.len > 1) {

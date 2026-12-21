@@ -1,13 +1,13 @@
 //! Intersections involving affine circular spans. The common conic equation
 //! in frame (u,v) is cross(p-c,v)^2 + cross(u,p-c)^2 = cross(u,v)^2.
-//! Evaluate products in f128 before scaling to the shared Bernstein solver
-//! so small unit systems and large translations do not change the equation.
+//! Both filtered and exact substitutions use the original affine frame.
 const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("Path.zig");
 const cubic = @import("cubic_intersect.zig");
-const arc_roots = @import("arc_roots.zig");
-const canonicalTime = @import("crossings/self_intersection.zig").canonicalTime;
+const equation = @import("equation.zig");
+const algebra = @import("../algebra.zig");
+const angular = @import("arc_parameter.zig");
 const Arc = Path.Arc;
 const Span = Path.Curve;
 const Point = g.Point;
@@ -40,75 +40,42 @@ fn determinant(a: Arc) f128 {
     return cross(wide(a.u), wide(a.v));
 }
 
-/// In a circular frame the angle only determines membership. Use the
-/// same radius for every solver: recomputing r² from sin/cos components
-/// at a different phase could turn a tangent into two roots or none.
-const Equation = struct {
-    arc: Arc,
-    circular: bool,
-    scale2: f128,
-
-    fn init(a: Arc) Equation {
-        const radius = a.radius();
-        const size: f128 = if (radius) |r| r else determinant(a);
-        return .{ .arc = a, .circular = radius != null, .scale2 = size * size };
-    }
-
-    fn map(self: Equation, p: Vec) Vec {
-        if (self.circular) return p;
-        return .{ cross(p, wide(self.arc.v)), cross(wide(self.arc.u), p) };
-    }
-};
-
 const Query = struct {
     allocator: Allocator,
     tolerance: f64,
     hits: std.ArrayList(Hit) = .empty,
 
-    fn add(self: *Query, a: Arc, b: Span, ta: f64, tb: f64) !void {
-        const x = canonicalTime(ta);
-        const y = canonicalTime(tb);
+    const Contact = struct { point: Point, multiplicity: u8 };
+
+    fn add(self: *Query, a: Arc, b: Span, x: f64, y: f64, contact: ?Contact) !void {
         if (x < 0 or x > 1 or y < 0 or y > 1) return;
         const p = a.at(x);
         const q = b.at(y);
         if (!p.isFinite() or !q.isFinite() or p.distance(q) > self.tolerance) return error.ResolutionLimit;
-        for (self.hits.items) |hit| if (hit.a == x and hit.b == y) return;
+        if (contact == null) for (self.hits.items) |hit| {
+            if (hit.a == x and hit.b == y) return;
+        };
         // The same shared endpoint must carry bit-identical coordinates
         // on adjacent spans, including at the start/end of a closed path.
-        const point = if (x == 0 or x == 1) p else if (y == 0 or y == 1) q else p.lerp(q, 0.5);
-        try self.hits.append(self.allocator, .{ .a = x, .b = y, .point = point });
-    }
-
-    fn onArc(self: *Query, a: Arc, b: Span, t: f64) !void {
-        const u = canonicalTime(t);
-        if (u < 0 or u > 1) return;
-        const point = b.at(u);
-        const time = a.timeOf(point) orelse return;
-        try self.add(a, b, time, u);
-    }
-
-    /// Complete the square in the conic's unit frame. Use the cross
-    /// product to measure distance to the line even near a tangent.
-    fn line(self: *Query, a: Arc, b: Span) !void {
-        const start = wide(b.line[0]);
-        const equation = Equation.init(a);
-        const origin = equation.map(sub(start, wide(a.center)));
-        const axis = equation.map(sub(wide(b.line[1]), start));
-        const len2 = dot(axis, axis);
-        if (len2 == 0) {
-            if (dot(origin, origin) == equation.scale2) try self.onArc(a, b, 0);
-            return;
-        }
-        const normal = cross(origin, axis);
-        const discriminant = equation.scale2 * len2 - normal * normal;
-        if (discriminant < 0) return;
-        const projection = -dot(origin, axis);
-        const half = @sqrt(discriminant);
-        try self.onArc(a, b, @floatCast((projection - half) / len2));
-        if (half > 0) try self.onArc(a, b, @floatCast((projection + half) / len2));
+        const point = if (x == 0 or x == 1) p else if (y == 0 or y == 1) q else if (contact) |v| v.point else p.lerp(q, 0.5);
+        if (!point.isFinite() or point.distance(p) > self.tolerance or point.distance(q) > self.tolerance) return error.ResolutionLimit;
+        try self.hits.append(self.allocator, .{ .a = x, .b = y, .point = point, .multiplicity = if (contact != null and x > 0 and x < 1 and y > 0 and y < 1) contact.?.multiplicity else null });
     }
 
     fn circles(self: *Query, a: Arc, b: Span, ra: f128, rb: f128) !void {
+        self.fastCircles(a, b, ra, rb) catch |err| switch (err) {
+            error.ResolutionLimit => {
+                self.hits.clearRetainingCapacity();
+                var proof: equation.Proof = undefined;
+                proof.init(self.allocator);
+                defer proof.deinit();
+                self.exactCircles(&proof, a, b, @floatCast(ra), @floatCast(rb)) catch |failure| return proof.failure(failure);
+            },
+            else => return err,
+        };
+    }
+
+    fn fastCircles(self: *Query, a: Arc, b: Span, ra: f128, rb: f128) !void {
         const other = b.arc;
         const d = sub(wide(other.center), wide(a.center));
         const distance2 = dot(d, d);
@@ -116,16 +83,24 @@ const Query = struct {
             if (ra == rb) try self.coaxial(a, b);
             return;
         }
-        const outside = (ra + rb) * (ra + rb) - distance2;
-        const inside = distance2 - (ra - rb) * (ra - rb);
-        if (outside < 0 or inside < 0) return;
-        const foot = addPoints(wide(a.center), scale(d, (distance2 + (ra - rb) * (ra + rb)) / (2 * distance2)));
+        const sum2 = (ra + rb) * (ra + rb);
+        const diff2 = (ra - rb) * (ra - rb);
+        const outside = sum2 - distance2;
+        const inside = distance2 - diff2;
+        // The wide products lose at most 16 unit roundoffs. Keep another
+        // significand for recovering directions, including the chord height.
+        const bound = 0x1p-48 * (sum2 + distance2);
+        if (outside < -bound or inside < -bound) return;
+        if (outside <= bound or inside <= bound) return error.ResolutionLimit;
+        const foot = scale(d, (distance2 + (ra - rb) * (ra + rb)) / (2 * distance2));
         const delta = scale(.{ -d[1], d[0] }, @sqrt(outside * inside) / (2 * distance2));
-        for ([_]Vec{ sub(foot, delta), addPoints(foot, delta) }) |position| {
-            const p = narrow(position);
-            const ta = a.timeOf(p) orelse continue;
-            const tb = other.timeOf(p) orelse continue;
-            try self.add(a, b, ta, tb);
+        const points = [_]Vec{ sub(foot, delta), addPoints(foot, delta) };
+
+        for (points) |position| {
+            const ta = try circleTime(a, position) orelse continue;
+            const tb = try circleTime(other, sub(position, d)) orelse continue;
+            const p = narrow(addPoints(wide(a.center), position));
+            try self.add(a, b, ta, tb, .{ .point = p, .multiplicity = 1 });
         }
     }
 
@@ -134,15 +109,13 @@ const Query = struct {
     fn coaxial(self: *Query, a: Arc, b: Span) !void {
         const other = b.arc;
         for ([_]f64{ 0, 1 }) |t| {
-            if (a.timeOf(other.at(t))) |u| {
-                const x = canonicalTime(u);
+            if (a.timeOf(other.at(t))) |x| {
                 if (x > 0 and x < 1) return error.CoincidentCurves;
-                try self.add(a, b, x, t);
+                try self.add(a, b, x, t, null);
             }
-            if (other.timeOf(a.at(t))) |u| {
-                const y = canonicalTime(u);
+            if (other.timeOf(a.at(t))) |y| {
                 if (y > 0 and y < 1) return error.CoincidentCurves;
-                try self.add(a, b, t, y);
+                try self.add(a, b, t, y, null);
             }
         }
         if (self.hits.items.len > 1) return error.CoincidentCurves;
@@ -154,50 +127,108 @@ const Query = struct {
             if (a.radius()) |ra| {
                 if (other.radius()) |rb| return self.circles(a, b, ra, rb);
             } else if (sameEllipse(a, other)) return self.coaxial(a, b);
-            // The signed quarter in this frame is rational in t=tan(|θ|/2).
-            // Use the entire quarter, then filter by the source sweep. Its
-            // homogeneous controls and weights need no trigonometric
-            // rounding, which would split or erase double roots.
-            const center = sub(wide(other.center), wide(a.center));
-            const v = scale(wide(other.v), if (other.sweep > 0) 1 else -1);
-            const start = addPoints(center, wide(other.u));
-            return self.implicit(a, b, 2, .{ start, addPoints(start, v), scale(addPoints(center, v), 2) }, .{ 1, 1, 2 });
+            return self.implicit(a, b, 2);
         }
-        if (b == .line) return self.line(a, b);
-        const c = wide(a.center);
-        return self.implicit(a, b, 3, .{ sub(wide(b.cubic.p0), c), sub(wide(b.cubic.p1), c), sub(wide(b.cubic.p2), c), sub(wide(b.cubic.p3), c) }, .{ 1, 1, 1, 1 });
+        if (b == .line) return self.implicit(a, b, 1);
+        return self.implicit(a, b, 3);
     }
 
-    /// Substitute a homogeneous degree-n Bernstein span into the implicit
-    /// equation, yielding a quartic (arc) or sextic (polynomial cubic).
-    fn implicit(self: *Query, a: Arc, b: Span, comptime n: usize, points: [n + 1]Vec, weights: [n + 1]f128) !void {
-        const factors = if (n == 2) [_]f128{ 1, 2, 1 } else [_]f128{ 1, 3, 3, 1 };
-        const divisor = if (n == 2) [_]f128{ 1, 4, 6, 4, 1 } else [_]f128{ 1, 6, 15, 20, 15, 6, 1 };
-        const equation = Equation.init(a);
-        var controls: [n + 1]Vec = undefined;
-        for (&controls, points) |*out, p| out.* = equation.map(p);
-        var coefficients: [2 * n + 1]f128 = @splat(0);
-        for (controls, 0..) |p, i| {
-            for (controls, 0..) |q, j| {
-                coefficients[i + j] += factors[i] * factors[j] * (dot(p, q) - equation.scale2 * weights[i] * weights[j]);
-            }
+    fn circleTime(arc: Arc, relative: Vec) !?f64 {
+        const x = dot(wide(arc.u), relative);
+        const y = cross(wide(arc.u), relative);
+        if (@min(@abs(x), @abs(y)) <= 0x1p-24 * @max(@abs(x), @abs(y))) return error.ResolutionLimit;
+        const t = arc.direction(x, if (arc.circleCCW()) y else -y) orelse return null;
+        if (@abs(t - 1) < 0x1p-24) return error.ResolutionLimit;
+        if (t > 1) return null;
+        return @floatCast(t);
+    }
+
+    // Let d=B-A, k=|d|²-ra²-rb² and w=2 ra rb. Parametrize
+    // the common chord by a perpendicular offset (2t-1)w.
+    // Its two solutions satisfy 4w²t(1-t)=k². This chart retains the
+    // constructor radii even when a rounded phase changes |u|².
+    noinline fn exactCircles(self: *Query, proof: *equation.Proof, a: Arc, b: Span, ra: f64, rb: f64) !void {
+        const Q = algebra.Rational;
+        const V = equation.Vector(Q);
+        const arena = proof.arena.allocator();
+        const d = try (try V.from(arena, b.arc.center)).sub(try V.from(arena, a.center));
+        const r = try Q.from(arena, ra);
+        const s = try Q.from(arena, rb);
+        const rr = try r.square();
+        const ss = try s.square();
+        const k = try (try d.dot(d)).sub(try rr.add(ss));
+        const w = try (try r.add(r)).mul(s);
+        const twice = try w.add(w);
+        const c = try twice.square();
+        var buffer: [2]algebra.sturm.Root = undefined;
+        const roots = (try proof.powerRoots(&.{ try k.square(), c.neg(), c }, &buffer)).?;
+        if (roots.len == 0) return;
+        const h = V{ .x = try d.y.neg().mul(w), .y = try d.x.mul(w) };
+        const first = try k.add(try rr.add(rr));
+        const second = (try k.add(try ss.add(ss))).neg();
+        const u = V{ .x = try d.x.mul(first), .y = try d.y.mul(first) };
+        const v = V{ .x = try d.x.mul(second), .y = try d.y.mul(second) };
+        var left = [_]V{ try u.sub(h), try u.add(h) };
+        var right = [_]V{ try v.sub(h), try v.add(h) };
+        _ = try equation.frame(Q, arena, a, &left);
+        _ = try equation.frame(Q, arena, b.arc, &right);
+        const x = try angular.Frame(Q, 1).init(a, &left);
+        const y = try angular.Frame(Q, 1).init(b.arc, &right);
+        for (roots) |root| {
+            var t = try algebra.RootValue.init(proof.isolation, root);
+            const ta = try x.exact(a, &t) orelse continue;
+            const tb = try y.exact(b.arc, &t) orelse continue;
+            try self.add(a, b, ta, tb, .{ .point = a.at(ta).lerp(b.at(tb), 0.5), .multiplicity = @intCast(root.multiplicity.?) });
         }
-        var max: f128 = 0;
-        for (&coefficients, divisor) |*value, d| {
-            value.* /= d;
-            max = @max(max, @abs(value.*));
+    }
+
+    fn implicit(self: *Query, a: Arc, b: Span, comptime n: usize) !void {
+        var p: [n + 1]equation.Vector(algebra.Ball) = undefined;
+        const controls = try equation.conic(algebra.Ball, self.allocator, a, b, n, &p);
+        var buffer: [2 * n]algebra.filtered_roots.Estimate = undefined;
+        if (algebra.filtered_roots.solve(2 * n, controls, &buffer)) |roots| {
+            if (roots.len == 0) return;
+            const frame = try angular.Frame(algebra.Ball, n).init(a, &p);
+            for (roots) |r| {
+                const u = if (n == 2) (angular.halfFiltered(b.arc, r) catch break) orelse continue else r.t;
+                const x = (frame.filtered(a, r) catch break) orelse continue;
+                self.add(a, b, x, u, .{ .point = b.at(u), .multiplicity = r.multiplicity }) catch |err| switch (err) {
+                    error.ResolutionLimit => break,
+                    else => return err,
+                };
+            } else return;
+            self.hits.clearRetainingCapacity();
         }
-        if (max == 0) {
+        var proof: equation.Proof = undefined;
+        proof.init(self.allocator);
+        defer proof.deinit();
+        self.exact(&proof, a, b, n) catch |err| switch (err) {
+            error.CoincidentCurves => return error.CoincidentCurves,
+            else => return proof.failure(err),
+        };
+    }
+
+    noinline fn exact(self: *Query, proof: *equation.Proof, a: Arc, b: Span, comptime n: usize) !void {
+        const arena = proof.arena.allocator();
+        var p: [n + 1]equation.Vector(algebra.Rational) = undefined;
+        const values = try equation.conic(algebra.Rational, arena, a, b, n, &p);
+        var buffer: [2 * n]algebra.sturm.Root = undefined;
+        const roots = try proof.roots(2 * n, values, &buffer) orelse {
             if (b == .arc) return self.coaxial(a, b);
-            // A constant cubic can be a single point on the ellipse.
-            return self.onArc(a, b, 0);
-        }
-        var roots: std.ArrayList(f64) = .empty;
-        defer roots.deinit(self.allocator);
-        try arc_roots.solve(self.allocator, &coefficients, &roots);
-        for (roots.items) |t| {
-            const time = if (b == .arc) 2 * std.math.atan(t) / @abs(b.arc.sweep) else t;
-            try self.onArc(a, b, time);
+            const x = a.timeOf(b.at(0)) orelse return;
+            return self.add(a, b, x, 0, null);
+        };
+        if (roots.len == 0) return;
+        const frame = try angular.Frame(algebra.Rational, n).init(a, &p);
+        for (roots) |r| {
+            var t = try algebra.RootValue.init(proof.isolation, r);
+            const x = try frame.exact(a, &t) orelse continue;
+            const u = if (n == 2) try angular.halfExact(b.arc, &t) orelse continue else blk: {
+                try t.refine(if (r.local != null) 64 else 1);
+                break :blk try equation.narrow(try t.sample());
+            };
+            const image = try equation.position(b, try t.sample());
+            try self.add(a, b, x, u, .{ .point = image, .multiplicity = @intCast(r.multiplicity.?) });
         }
     }
 };
@@ -275,7 +306,7 @@ pub fn intersections(allocator: Allocator, first: Span, second: Span, tolerance:
     } else if (a == .arc) {
         try query.regular(a.arc, b);
     } else {
-        const hits = try cubic.intersectCubics(allocator, a.toCubic(), b.toCubic(), tolerance);
+        const hits = try Path.intersect.polynomial(allocator, a, b, tolerance);
         defer allocator.free(hits);
         try query.hits.appendSlice(allocator, hits);
     }

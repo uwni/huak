@@ -67,7 +67,23 @@ pub const Vec3 = struct {
 /// A drawing instance in a stable scene owner, valid for its execution lifetime.
 /// Command storage can grow without changing this identity. No allocation is needed.
 pub const Object = struct { owner: *const anyopaque, index: u32, kind: enum(u8) { object, picture } = .object };
-pub const Handle = struct { kind: Builtin, index: usize };
+pub const Handle = struct {
+    kind: Builtin,
+    index: usize,
+    /// Expression IDs carry the program identity even through lists and
+    /// bound arguments. Other registries use their original local indices.
+    owner: u32 = 0,
+
+    pub fn eql(a: Handle, b: Handle) bool {
+        return a.kind == b.kind and a.index == b.index and a.owner == b.owner;
+    }
+
+    /// The receiving program validates the owner, index and scalar/relationship kind.
+    pub fn expressionId(self: Handle) !@import("../drawing/expr.zig").Id {
+        if (self.kind != .expr and self.kind != .relation) return error.TypeMismatch;
+        return .{ .owner = self.owner, .index = std.math.cast(u32, self.index) orelse return error.InvalidExpression };
+    }
+};
 /// Explicit partial application stores values, never a captured lexical scope.
 pub const Function = union(enum) {
     bytecode: u32,
@@ -169,6 +185,16 @@ pub const Value = union(enum) {
     handle: Handle,
     function: Function,
     object: Object,
+
+    pub fn expressionOperand(self: Value) !@import("../drawing/expr.zig").Operand {
+        return switch (self) {
+            .int => |i| .{ .integer = i },
+            .number => |x| .{ .quantity = .{ .value = x } },
+            .quantity => |q| .{ .quantity = q },
+            .handle => |h| if (h.kind == .expr) .{ .ref = try h.expressionId() } else error.TypeMismatch,
+            else => error.TypeMismatch,
+        };
+    }
 
     pub fn vectorField(self: Value, name: []const u8) ?Value {
         switch (self) {

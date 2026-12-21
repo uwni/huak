@@ -1,7 +1,5 @@
-import drawing.drawing
-import math.{sin, max, norm, PI}
+import math.{sin, max, PI}
 import palette
-import geometry.sample_path
 import pen.profile_outline
 import object.draw
 // Artistic policies composed from ordinary geometry builtins.
@@ -27,35 +25,18 @@ fn tapered(curve:path, width:length, steps:int) -> path
 end
 export tapered
 
-DEFAULT_SAMPLES := 400
+// A pen preset keeps all paint choices and the remaining pen options open.
+export round := pen.with(cap: "round", join: "round")
 
-export fn rainbow(curve:path, width:length, steps:int = DEFAULT_SAMPLES) -> object
-    return spectrum(curve, width, palette.rainbow(), steps)
+export fn rainbow(curve:path, width:length) -> object
+    return spectrum(curve, width, palette.rainbow())
 end
 
-// A monotone straight path has the same spatial and arc-length gradient.
-// On curved paths, steps controls the arc-length sampling per contour.
-export fn spectrum(curve:path, width:length, colors:list, steps:int = DEFAULT_SAMPLES) -> object
+// Restart the palette on each contour, independently of dash cuts.
+export fn spectrum(curve:path, width:length, colors:list) -> object
     assert(width >= 0pt, "spectrum width must be nonnegative")
-    assert(steps >= 2, "spectrum needs at least two samples per contour")
     assert(len(colors) >= 2, "spectrum needs at least two colors")
     if width == 0pt then return picture() end
-    result := picture()
-    axis := curve.linear_axis
-    if axis != false then
-        drawing result do +draw(curve, pen(gradient.linear(axis[0], axis[1], colors), width, cap: "round", join: "round")) end
-        return result
-    end
-    samples := sample_path(curve, steps)
-    drawing result do
-        for i in 1:len(samples) - 1 do
-            a := samples[i - 1]
-            b := samples[i]
-            if a[4] == b[4] and norm(b[1] - a[1]) > 0pt then
-                ink := palette.sample(colors, (a[0] + b[0]) / 2)
-                +draw(path(a[1], b[1]), pen(ink, width, cap: "round", join: "round"))
-            end
-        end
-    end
-    return result
+    ink := gradient.arclength(colors, scope: "contour")
+    return draw(curve, round(ink, width))
 end

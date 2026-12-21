@@ -8,6 +8,7 @@ const source = @import("source.zig");
 const Value = types.Value;
 const Span = source.Span;
 pub const Host = @import("machine/Host.zig");
+pub const valuesEqual = @import("machine/operators.zig").valuesEqual;
 const function_calls = @import("machine/function_calls.zig");
 const interpreter = @import("machine/interpreter.zig");
 const validation = @import("machine/validation.zig");
@@ -95,7 +96,7 @@ const Cursor = union(enum) {
 const Machine = @This();
 
 gpa: std.mem.Allocator,
-arena: std.heap.ArenaAllocator,
+arena: @import("machine/ValueArena.zig"),
 program: *const bytecode.Program,
 host: Host,
 limits: Limits,
@@ -121,7 +122,7 @@ parameters_prepared: bool = false,
 random: std.Random.Xoshiro256 = .init(0),
 
 pub fn init(gpa: std.mem.Allocator, program: *const bytecode.Program, host: Host, limits: Limits) Error!Machine {
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = @import("machine/ValueArena.zig").init(gpa);
     errdefer arena.deinit();
     const globals = try arena.allocator().alloc(Value, program.global_types.len);
     const initialized = try arena.allocator().alloc(bool, globals.len);

@@ -166,6 +166,6 @@ test "clones share geometry and solver records only within the destination scene
         const cloned = (try scene.getNode(id)).path;
         try t.expectEqual(original.path, cloned.path);
     }
-    try t.expectEqual(@as(usize, 1), scene.storage.knot_blocks.items.len);
-    try t.expectEqual(path.knotRecords().len * @sizeOf(Path.KnotTable.Knot), scene.storage.knot_bytes);
+    try t.expectEqual(@as(usize, 1), scene.storage.annotations.items.len);
+    try t.expectEqual(path.knotRecords().len * @sizeOf(Path.KnotTable.Knot), scene.storage.annotation_bytes);
 }

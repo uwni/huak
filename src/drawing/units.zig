@@ -12,14 +12,14 @@ pub const Dimension = struct {
     pub fn eql(a: Dimension, b: Dimension) bool {
         return a.length == b.length and a.angle == b.angle;
     }
-    pub fn combine(a: Dimension, b: Dimension, subtract: bool) Error!Dimension {
+    pub fn combine(a: Dimension, b: Dimension, subtract: bool) error{DimensionOverflow}!Dimension {
         const sign: i16 = if (subtract) -1 else 1;
         return .{
             .length = std.math.cast(i8, @as(i16, a.length) + sign * @as(i16, b.length)) orelse return error.DimensionOverflow,
             .angle = std.math.cast(i8, @as(i16, a.angle) + sign * @as(i16, b.angle)) orelse return error.DimensionOverflow,
         };
     }
-    fn powered(self: Dimension, exponent: i64) Error!Dimension {
+    pub fn powered(self: Dimension, exponent: i64) Error!Dimension {
         const length = @mulWithOverflow(@as(i64, self.length), exponent);
         const angle = @mulWithOverflow(@as(i64, self.angle), exponent);
         if (length[1] != 0 or angle[1] != 0) return error.DimensionOverflow;
@@ -27,6 +27,12 @@ pub const Dimension = struct {
             .length = std.math.cast(i8, length[0]) orelse return error.DimensionOverflow,
             .angle = std.math.cast(i8, angle[0]) orelse return error.DimensionOverflow,
         };
+    }
+
+    pub fn poweredByNumber(self: Dimension, exponent: f64) Error!Dimension {
+        if (!std.math.isFinite(exponent)) return error.NonFinite;
+        if (exponent != @trunc(exponent) or exponent < -0x1p63 or exponent >= 0x1p63) return error.InvalidPower;
+        return self.powered(@intFromFloat(exponent));
     }
 };
 pub const Quantity = struct {
@@ -76,47 +82,108 @@ pub fn toPoints(value: Quantity) Error!f64 {
     if (!value.dimension.eql(.distance)) return error.DimensionMismatch;
     return finite(value.value * (points_per_inch / mm_per_inch));
 }
-pub const Arithmetic = enum { add, subtract, multiply, divide, remainder, power };
+pub const Arithmetic = enum {
+    add,
+    subtract,
+    multiply,
+    divide,
+    remainder,
+    power,
+
+    /// A dimensioned base raised to an unknown power has no static
+    /// dimension. Check the exponent's value at evaluation time.
+    pub fn resultDimension(op: Arithmetic, a: Dimension, b: Dimension) error{ DimensionMismatch, DimensionOverflow }!?Dimension {
+        switch (op) {
+            .add, .subtract, .remainder => {
+                if (!a.eql(b)) return error.DimensionMismatch;
+                return a;
+            },
+            .multiply, .divide => return try a.combine(b, op == .divide),
+            .power => {
+                if (!b.eql(.scalar)) return error.DimensionMismatch;
+                return if (a.eql(.scalar)) Dimension.scalar else null;
+            },
+        }
+    }
+
+    pub fn scalar(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
+        if (!std.math.isFinite(a) or !std.math.isFinite(b)) return error.NonFinite;
+        return op.applyFinite(a, b);
+    }
+
+    fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
+        if ((op == .divide or op == .remainder) and b == 0) return error.DivisionByZero;
+        const result = switch (op) {
+            .add => a + b,
+            .subtract => a - b,
+            .multiply => a * b,
+            .divide => a / b,
+            .remainder => @rem(a, b),
+            .power => std.math.pow(f64, a, b),
+        };
+        if (!std.math.isFinite(result)) return error.NonFinite;
+        return result;
+    }
+};
+
 pub fn arithmetic(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {
     _ = try a.checked();
     _ = try b.checked();
-    var dimension = a.dimension;
-    const value = switch (op) {
-        .add, .subtract, .remainder => blk: {
-            if (!a.dimension.eql(b.dimension)) return error.DimensionMismatch;
-            if (op == .remainder and b.value == 0) return error.DivisionByZero;
-            break :blk switch (op) {
-                .add => a.value + b.value,
-                .subtract => a.value - b.value,
-                .remainder => @rem(a.value, b.value),
-                else => unreachable,
-            };
-        },
-        .multiply => blk: {
-            dimension = try a.dimension.combine(b.dimension, false);
-            break :blk a.value * b.value;
-        },
-        .divide => blk: {
-            if (b.value == 0) return error.DivisionByZero;
-            dimension = try a.dimension.combine(b.dimension, true);
-            break :blk a.value / b.value;
-        },
-        .power => blk: {
-            if (!b.dimension.eql(.scalar)) return error.DimensionMismatch;
-            if (!a.dimension.eql(.scalar)) {
-                if (b.value != @trunc(b.value) or b.value < -9223372036854775808.0 or b.value >= 9223372036854775808.0) return error.InvalidPower;
-                dimension = try a.dimension.powered(@intFromFloat(b.value));
-            }
-            if (a.value == 0 and b.value < 0) return error.DivisionByZero;
-            break :blk std.math.pow(f64, a.value, b.value);
-        },
-    };
-    return (Quantity{ .value = value, .dimension = dimension }).checked();
+    if (op == .divide and b.value == 0) return error.DivisionByZero;
+    const dimension = try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByNumber(b.value);
+    if (op == .power and a.value == 0 and b.value < 0) return error.DivisionByZero;
+    return .{ .value = try op.applyFinite(a.value, b.value), .dimension = dimension };
 }
-pub fn squareRoot(value: Quantity) Error!Quantity {
-    if (@rem(value.dimension.length, 2) != 0 or @rem(value.dimension.angle, 2) != 0) return error.InvalidPower;
-    return (Quantity{ .value = @sqrt(value.value), .dimension = .{ .length = @divExact(value.dimension.length, 2), .angle = @divExact(value.dimension.angle, 2) } }).checked();
-}
+
+/// Numeric and symbolic operations use the same dimension rules. An
+/// unqualified argument to a trigonometric function is in radians.
+pub const Unary = enum {
+    negate,
+    sin,
+    cos,
+    abs,
+    sqrt,
+    log,
+    log10,
+    floor,
+    ceil,
+    round,
+
+    pub fn resultDimension(op: Unary, d: Dimension) Error!Dimension {
+        return switch (op) {
+            .negate, .abs => d,
+            .log, .log10, .floor, .ceil, .round => if (d.eql(.scalar)) .scalar else error.DimensionMismatch,
+            .sin, .cos => if (d.eql(.rotation) or d.eql(.scalar)) .scalar else error.DimensionMismatch,
+            .sqrt => blk: {
+                if (@rem(d.length, 2) != 0 or @rem(d.angle, 2) != 0) return error.InvalidPower;
+                break :blk .{ .length = @divExact(d.length, 2), .angle = @divExact(d.angle, 2) };
+            },
+        };
+    }
+
+    pub fn scalar(op: Unary, x: f64) error{NonFinite}!f64 {
+        if (!std.math.isFinite(x)) return error.NonFinite;
+        const y = switch (op) {
+            .negate => -x,
+            .abs => @abs(x),
+            .sqrt => @sqrt(x),
+            .log => @log(x),
+            .log10 => @log10(x),
+            .floor => @floor(x),
+            .ceil => @ceil(x),
+            .round => @round(x),
+            .sin => @sin(x),
+            .cos => @cos(x),
+        };
+        return if (std.math.isFinite(y)) y else error.NonFinite;
+    }
+
+    pub fn apply(op: Unary, input: Quantity) Error!Quantity {
+        const dimension = try op.resultDimension(input.dimension);
+        return .{ .value = try op.scalar(input.value), .dimension = dimension };
+    }
+};
+
 pub fn compare(a: Quantity, b: Quantity) Error!std.math.Order {
     _ = try a.checked();
     _ = try b.checked();
@@ -161,7 +228,7 @@ test "native length and angle conversions preserve dimensions" {
     try std.testing.expectEqual(Dimension{ .length = 2 }, area.dimension);
     try std.testing.expectEqual(@as(f64, 60), area.value);
     try std.testing.expectEqual(@as(f64, 10), (try arithmetic(.divide, try applyUnit(1, .cm), try applyUnit(1, .mm))).value);
-    try std.testing.expectError(error.InvalidPower, squareRoot(try applyUnit(1, .mm)));
+    try std.testing.expectError(error.InvalidPower, Unary.sqrt.apply(try applyUnit(1, .mm)));
 }
 test "quantity parameters are data with intact identifier boundaries" {
     try std.testing.expectEqual(try applyUnit(1, .cm), try parseLiteral("1 cm"));
@@ -170,4 +237,18 @@ test "quantity parameters are data with intact identifier boundaries" {
     try std.testing.expectError(error.InvalidQuantity, parseLiteral("2pirad"));
     try std.testing.expectError(error.InvalidQuantity, parseLiteral("1cm+2mm"));
     try std.testing.expectError(error.NonFinite, parseLiteral("1e308m"));
+}
+
+test "static dimensions agree with arithmetic and defer only exponent-dependent results" {
+    const t = std.testing;
+    const distance = try applyUnit(3, .mm);
+    const area = try arithmetic(.power, distance, .{ .value = 2 });
+    try t.expect(try Arithmetic.power.resultDimension(.distance, .scalar) == null);
+    try t.expectEqual(Dimension{ .length = 2 }, area.dimension);
+    try t.expectEqual(area.dimension, (try Arithmetic.multiply.resultDimension(.distance, .distance)).?);
+    try t.expectError(error.InvalidPower, arithmetic(.power, distance, .{ .value = 0.5 }));
+    try t.expectError(error.DimensionMismatch, Arithmetic.power.resultDimension(.distance, .rotation));
+    try t.expectError(error.DimensionMismatch, Arithmetic.remainder.resultDimension(.distance, .scalar));
+    try t.expectError(error.DimensionOverflow, Arithmetic.multiply.resultDimension(.{ .length = 127 }, .distance));
+    try t.expectEqual(-1, try Arithmetic.remainder.scalar(-7, 3));
 }

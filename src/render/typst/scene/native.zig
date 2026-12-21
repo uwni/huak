@@ -147,7 +147,7 @@ fn nativeGradientIn(self: *Builder, memory: std.mem.Allocator, gradient: *const 
     const ramp = switch (gradient.*) {
         // `paint` encodes mesh fills before any native item exists, and a
         // stroke painted with a mesh is drawn as its footprint.
-        .patches, .fan, .color_patches => unreachable,
+        .patches, .fan, .color_patches, .path => unreachable,
         .linear, .radial => |value| value,
     };
     const colors = try memory.alloc(c.TypstColor, ramp.colors.len);

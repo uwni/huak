@@ -27,7 +27,7 @@ const formatValue = formatting.formatValue;
 const Transform = @import("runtime/transforms.zig").Transform;
 const Clip = @import("AnimationState.zig").Clip;
 const Variable = solver.Variable;
-const Expr = solver.Expr;
+const expr = @import("../drawing/expr.zig");
 const Solved = solver.Solved;
 const Text = typeset_text.Text;
 const Anchor = typeset_text.Anchor;
@@ -38,7 +38,7 @@ const releaseText = typeset_text.releaseText;
 const freeOptions = typesetting.freeOptions;
 const call = builtin_calls.call;
 const field = fields.field;
-const binary = solver.binary;
+const binary = @import("runtime/expressions.zig").binary;
 const typeset = typesetting.typeset;
 const typesetBatch = typesetting.typesetBatch;
 const makeTypstModule = typesetting.makeTypstModule;
@@ -63,6 +63,8 @@ pub const Backends = struct {
     stroke_cache: ?*StrokeCache = null,
 };
 pub const Options = struct {
+    /// Limit the lifetime total of symbolic scalar and relation nodes.
+    max_expression_nodes: u32 = 1 << 20,
     /// Configuration bytes are copied during Runtime.init. Library is borrowed
     /// at a stable address until Runtime and every exported result are freed.
     font_sources: []const typst.FontSource = &.{},
@@ -131,7 +133,8 @@ transforms: std.ArrayList(Transform) = .empty,
 models: std.ArrayList(Model.Node) = .empty,
 solvers: std.ArrayList(*constraints.Solver) = .empty,
 variables: std.ArrayList(Variable) = .empty,
-expressions: std.ArrayList(Expr) = .empty,
+linear_expressions: std.ArrayList(solver.Linear) = .empty,
+symbols: expr.Builder = .{},
 solutions: std.ArrayList(Solved) = .empty,
 texts: std.ArrayList(Text) = .empty,
 anchors: std.ArrayList(Anchor) = .empty,
@@ -161,8 +164,16 @@ pub fn initWithBackends(allocator: std.mem.Allocator, scene_allocator: std.mem.A
         .scene_allocator = scene_allocator,
         .backends = backends,
         .pen_styles = .initWithMeshes(allocator, backends.meshes),
+        .symbols = .{ .max_nodes = options.max_expression_nodes },
         .options = try copyOptions(allocator, options),
     };
+}
+
+/// Workers borrow the coordinator's immutable program until join. No
+/// expression constructors may run in a fork.
+pub fn expressionProgram(self: *const Runtime) expr.Program {
+    if (self.task_borrow) |borrow| return borrow.parent.symbols.program();
+    return self.symbols.program();
 }
 
 /// The first entry of a registry that this runtime owns. A task child shares
@@ -210,7 +221,8 @@ pub fn deinit(self: *Runtime) void {
         value.deinit();
         gpa.destroy(value);
     }
-    for (self.owned("expressions")) |value| gpa.free(value.expression.terms);
+    for (self.owned("linear_expressions")) |value| gpa.free(value.expression.terms);
+    self.symbols.deinit(gpa);
     for (self.owned("solutions")) |*value| value.solution.deinit();
     for (self.owned("clips")) |*value| value.deinit(gpa);
     // A child forks with no cached anchors, so every cached dictionary
@@ -370,6 +382,7 @@ test {
     _ = @import("runtime/formatting.zig");
     _ = @import("runtime/paints.zig");
     _ = @import("runtime/pen.zig");
+    _ = @import("runtime/expressions.zig");
     _ = @import("runtime/paths_test.zig");
     _ = @import("runtime/path_queries.zig");
     _ = @import("runtime/regions.zig");

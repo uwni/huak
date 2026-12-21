@@ -6,8 +6,38 @@ const Path = @import("Path.zig");
 const cubic_intersect = @import("cubic_intersect.zig");
 const CurveReader = @import("CurveReader.zig");
 const Intersection = cubic_intersect.Intersection;
-const intersectCubics = cubic_intersect.intersectCubics;
 const arc_intersect = @import("arc_intersect.zig");
+
+/// Keep the native tag until after dispatch. Authored cubic controls
+/// remain polynomial even if they equal the rounded thirds of a line.
+pub fn spans(allocator: std.mem.Allocator, a: Path.Curve, b: Path.Curve, tolerance: f64) ![]Intersection {
+    if (a == .arc or b == .arc) return arc_intersect.intersections(allocator, a, b, tolerance);
+    return polynomial(allocator, a, b, tolerance);
+}
+
+pub fn polynomial(allocator: std.mem.Allocator, a: Path.Curve, b: Path.Curve, tolerance: f64) ![]Intersection {
+    const line = @import("line_intersect.zig");
+    if (a == .line and !a.start().eql(a.end())) return line.intersect(allocator, a.start(), a.end(), b.toCubic(), b == .line, tolerance);
+    if (b == .line and !b.start().eql(b.end())) {
+        const hits = try line.intersect(allocator, b.start(), b.end(), a.toCubic(), a == .line, tolerance);
+        for (hits) |*hit| std.mem.swap(f64, &hit.a, &hit.b);
+        return hits;
+    }
+    return cubic_intersect.nonlinear(allocator, a.toCubic(), b.toCubic(), tolerance);
+}
+
+/// Distinct roots of one pair cannot be an ordinary duplicate from
+/// adjacent spans. Check after adding whole-path offsets, which can
+/// erase local bits or move an interior observation onto a node.
+pub fn checkTimes(hits: []const Intersection, x: f64, y: f64) !void {
+    for (hits, 0..) |hit, i| {
+        const a = x + hit.a;
+        const b = y + hit.b;
+        if (hit.a > 0 and hit.a < 1 and (a == x or a == x + 1)) return error.ResolutionLimit;
+        if (hit.b > 0 and hit.b < 1 and (b == y or b == y + 1)) return error.ResolutionLimit;
+        for (hits[0..i]) |old| if (old.a + x == a and old.b + y == b) return error.ResolutionLimit;
+    }
+}
 
 /// All distinct spatial intersections, visiting each self segment against
 /// each other segment in traversal order; points are not globally sorted
@@ -41,13 +71,15 @@ fn collectIntersections(self: Path, comptime Result: type, allocator: std.mem.Al
         var inner: CurveReader = .{ .segments = other.segments.view() };
         for (0..second_count) |j| {
             const second = (try inner.read(0)).curve;
-            const hits = if (first == .arc or second == .arc)
-                try arc_intersect.intersections(allocator, first, second, tolerance)
-            else
-                try intersectCubics(allocator, first.toCubic(), second.toCubic(), tolerance);
+            const hits = try spans(allocator, first, second, tolerance);
             defer allocator.free(hits);
+            if (Result == Intersection) try checkTimes(hits, @floatFromInt(i), @floatFromInt(j));
             for (hits) |hit| {
-                const value: Result = if (Result == Point) hit.point else .{ .point = hit.point, .a = @as(f64, @floatFromInt(i)) + hit.a, .b = @as(f64, @floatFromInt(j)) + hit.b };
+                var value: Result = if (Result == Point) hit.point else hit;
+                if (Result == Intersection) {
+                    value.a += @floatFromInt(i);
+                    value.b += @floatFromInt(j);
+                }
                 var duplicate = false;
                 for (result.items) |old| {
                     if (if (Result == Point) old.distance(value) <= tolerance else old.a == value.a and old.b == value.b and old.point.eql(value.point)) {

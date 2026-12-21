@@ -50,12 +50,43 @@ pub fn resolvePath(allocator: std.mem.Allocator, center: Path, style: *const Dis
     return pens.resolveStroke(allocator, center, pen, settings, representation);
 }
 
-/// Bounds in picture coordinates for the representation used by the renderer.
-/// Native ellipse strokes use the ordinary pen bounds. Filled envelopes use
-/// their actual transformed Bézier extrema, including any underlying fill.
-pub fn inkBounds(stroke: *const pens.Stroke, segments: Path.View, style: *const DisplayList.Style, transform: g.Transform) !?g.BBox {
-    if (stroke.transform != null) return DisplayList.pathBounds(segments, style.pen, transform);
-    const ink = try Path.paintedBounds(stroke.path.segments.view(), transform);
+/// A native stroke or a spatially painted footprint, in the stroke workspace.
+pub const Prepared = struct {
+    path: Path,
+    style: DisplayList.Style,
+    transform: ?g.Transform = null,
+};
+
+/// Geometry and any synthesized paint are borrowed until the next stroke.
+/// Fitting a page uses them directly, without encoding coordinates.
+pub fn prepare(workspace: *std.heap.ArenaAllocator, input: Path.Source, style: *const DisplayList.Style, options: pens.StrokeOptions) !?Prepared {
+    const pen = &style.pen.?;
+    if (pen.paint.pathGradient() != null) {
+        const bound = try pens.resolvePaint(workspace, input, pen, options) orelse return null;
+        if (bound.style.pen) |*brush| {
+            if (brush.resolvesStroke()) return geometry(workspace.allocator(), bound.path, &bound.style, options);
+        }
+        return .{ .path = bound.path, .style = bound.style };
+    }
+    return geometry(workspace.allocator(), input.path, style, options);
+}
+
+fn geometry(allocator: std.mem.Allocator, center: Path, style: *const DisplayList.Style, options: pens.StrokeOptions) !?Prepared {
+    const stroke = try resolvePath(allocator, center, style, options);
+    if (stroke.transform == null and stroke.path.segments.len == 0) return null;
+    const pen = &style.pen.?;
+    // Normalization leaves a unit circular stroke. The kernel applied dashes.
+    return .{ .path = stroke.path, .transform = stroke.transform, .style = if (stroke.transform != null)
+        .{ .pen = .{ .paint = pen.paint, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit } }
+    else
+        .{ .fill = pen.paint } };
+}
+
+/// Use the same prepared shape for bounds and output. The independent
+/// underlying fill can survive an empty or fully transparent stroke.
+pub fn inkBounds(stroke: ?*const Prepared, segments: Path.View, style: *const DisplayList.Style, transform: g.Transform) !?g.BBox {
+    if (stroke) |s| if (s.style.pen != null) return DisplayList.pathBounds(segments, style.pen, transform);
+    const ink = if (stroke) |s| try Path.paintedBounds(s.path.segments.view(), transform) else null;
     if (style.fill != null) if (try Path.paintedBounds(segments, transform)) |fill|
         return if (ink) |edge| fill.unite(edge) else fill;
     return ink;

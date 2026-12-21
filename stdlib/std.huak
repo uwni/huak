@@ -9,6 +9,7 @@ import object
 import text
 import animation
 import solver
+import expr
 import assertions
 import collections
 import palette
@@ -22,7 +23,7 @@ import weave
 import solving
 import animating
 
-export math, geometry, color, pen, transform, picture, object, text, animation, solver
+export math, geometry, color, pen, transform, picture, object, text, animation, solver, expr
 export assertions, collections, brush, engraving, paint
 // Named colors allocate runtime handles. Keep them opt-in like space so a
 // program using only std.math can still run without a drawing host.

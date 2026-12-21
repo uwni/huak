@@ -17,6 +17,7 @@ pub const Namespace = enum {
     text,
     animation,
     solver,
+    expr,
 
     pub fn parse(value: []const u8) ?Namespace {
         return std.meta.stringToEnum(Namespace, value);

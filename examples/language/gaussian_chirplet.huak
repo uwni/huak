@@ -1,0 +1,32 @@
+import paint.*
+import brush
+import color.hex
+import transform.mapped
+
+// The source has one segment. Its parameter u runs from 0 to 1,
+// corresponding to time t = u - 1/2 and frequency f = 20 + 32t Hz.
+span := 384pt
+fn chirplet(p:vec2) -> vec2
+    t := p.x / span - 0.5
+    phase := math.TAU * (20 * t + 16 * t * t)
+    envelope := math.E ^ (-0.5 * (t / 0.16)^2)
+    return (p.x, 46pt * envelope * math.cos(phase))
+end
+
+levels := [4, 12, 20, 28, 36]
+colors := [hex("bc3023"), hex("df4565"), hex("9850a4"), hex("475bcd"), hex("0045ea")]
+frequency := gradient.source(colors, from: [0, 1], to: [4, 36], levels: levels)
+base := (0pt, 0pt) -- (span, 0pt)
+// Paint before mapping so the curve keeps the original parameter.
+wave := mapped(draw(base, brush.round(frequency, 1.2pt)), chirplet, max_step: span / 512)
+
+export pic := picture(432pt, 158pt)
+default pic
+drawing pic do
+    +wave shifted (24pt, 94pt)
+    +draw(base, pen(frequency, 5pt)) shifted (24pt, 30pt)
+    for hz in levels do
+        mark := typ[#text(size: 9pt)[#huak.hz Hz]]
+        +mark at (24pt + span * ((hz - 4) / 32) - mark.width/2, 11pt)
+    end
+end

@@ -205,3 +205,52 @@ fn exercise(allocator: std.mem.Allocator) !void {
 test "native arc implicit intersections release all temporary allocations" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, exercise, .{});
 }
+
+test "native precision subtracts the center before deciding conic contact" {
+    const t = std.testing;
+    const r = 0x1p-60;
+    var line = Path.init(t.allocator);
+    defer line.deinit();
+    try line.moveTo(.{ .x = -2 * r, .y = 1 });
+    try line.lineTo(.{ .x = 2 * r, .y = 1 });
+    for ([_]f64{ r * r * 0.5, 0, -r * r * 0.5 }, [_]usize{ 2, 1, 0 }) |y, n| {
+        var arc = try Path.arcs.arc(t.allocator, .{ .x = 0, .y = y }, 1, 0.75, Path.Arc.quarter);
+        defer arc.deinit();
+        const hits = try intersect.intersectionDetails(line, t.allocator, arc, 1e-12);
+        defer t.allocator.free(hits);
+        try t.expectEqual(n, hits.len);
+        if (n == 2) {
+            try t.expectEqual(@as(f64, 0.25), hits[0].a);
+            try t.expectEqual(@as(f64, 0.75), hits[1].a);
+        }
+    }
+}
+
+test "native precision maps sub-ulp segment roots onto opposite sides of a small circle" {
+    const t = std.testing;
+    const r = 0x1p-60;
+    var arc = try Path.arcs.arc(t.allocator, .zero, r, -0.5, 2 * std.math.pi);
+    defer arc.deinit();
+    var line = Path.init(t.allocator);
+    defer line.deinit();
+    try line.moveTo(.{ .x = -1, .y = 0 });
+    try line.lineTo(.{ .x = 2, .y = 0 });
+    const hits = try intersect.intersectionDetails(arc, t.allocator, line, 1e-12);
+    defer t.allocator.free(hits);
+    try t.expectEqual(2, hits.len);
+    try t.expectEqual(hits[0].b, hits[1].b);
+    try t.expectApproxEqAbs(@as(f64, 2), hits[1].a - hits[0].a, 1e-14);
+    try t.expectEqual(r, hits[0].point.x);
+    try t.expectEqual(-r, hits[1].point.x);
+}
+
+test "native precision certifies a gap smaller than the wide circle distance error" {
+    const t = std.testing;
+    var a = try Path.circle(t.allocator, .zero, 1);
+    defer a.deinit();
+    var b = try Path.circle(t.allocator, .{ .x = 2, .y = 0x1p-60 }, 1);
+    defer b.deinit();
+    const hits = try intersect.intersectionDetails(a, t.allocator, b, 1e-10);
+    defer t.allocator.free(hits);
+    try t.expectEqual(0, hits.len);
+}

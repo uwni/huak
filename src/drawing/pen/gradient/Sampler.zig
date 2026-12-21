@@ -9,7 +9,7 @@ const Coordinate = style.Gradient.Coordinate;
 const Scale = style.Gradient.Scale;
 const Sample = Scale.Sample;
 const patches = @import("../../color_patches.zig");
-const PathGradient = @import("../PathGradient.zig");
+const PathGradient = style.Gradient.PathGradient;
 const dash = @import("../dash.zig");
 const Options = @import("../outline.zig").Options;
 const Mesh = @import("Mesh.zig");
@@ -21,7 +21,8 @@ pub const Axis = union(enum) {
 
     pub fn init(allocator: std.mem.Allocator, input: Path.Source, mapping: PathGradient.Mapping, options: Options) !Axis {
         return switch (mapping) {
-            .source => |domain| .{ .source = .{ .input = input, .domain = domain } },
+            .source => .{ .source = .{ .input = input, .domain = null } },
+            .mapped_source => |domain| .{ .source = .{ .input = input, .domain = domain } },
             .arc_length => |scope| .{ .arc_length = .{ .metric = try dash.measure(allocator, input.path, options), .scope = scope } },
         };
     }

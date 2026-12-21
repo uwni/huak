@@ -88,3 +88,36 @@ test "polygon pen envelopes and dashed envelopes reach SVG as curves with one tr
         try t.expect(std.mem.startsWith(u8, pdf.bytes(), "%PDF-"));
     }
 }
+
+test "path gradient on fitted SVG pages keeps rules only for actual triangle meshes" {
+    const Path = @import("huak").core.Path;
+    const render = @import("huak").render;
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var line = Path.init(t.allocator);
+    defer line.deinit();
+    try line.moveTo(.zero);
+    try line.cubicTo(.zero, .zero, .{ .x = 64, .y = 0 });
+    for ([_]DisplayList.Gradient.PathGradient.Mapping{ .{ .arc_length = .path }, .source }) |axis| {
+        const ink: DisplayList.Gradient = .{ .path = .{
+            .coordinate = axis,
+            .scale = .{ .colors = &.{ .black, .white } },
+        } };
+        var picture = DisplayList.init(t.allocator);
+        defer picture.deinit();
+        try picture.draw(line, .{ .paint = .{ .gradient = &ink }, .width = 4 }, .translation(2, 5));
+        const fitted: render.Scene = .{ .picture = &picture, .svg_mesh = .triangles };
+        var diagnostic: ?typst.Buffer = null;
+        defer if (diagnostic) |*message| message.deinit();
+        var output = try fitted.render(t.allocator, &library, .svg, &diagnostic);
+        defer output.deinit();
+        const svg = output.bytes();
+        try t.expectEqual(axis == .source, std.mem.find(u8, svg, "huak-mesh") != null);
+        try t.expectEqual(axis == .source, std.mem.find(u8, svg, "shape-rendering:crispEdges") != null);
+        // Individual mesh triangles may themselves use linear gradients.
+        if (axis == .arc_length) {
+            try t.expect(std.mem.find(u8, svg, "<linearGradient") != null);
+            try t.expect(std.mem.find(u8, svg, "stroke=\"url(") != null);
+        }
+    }
+}

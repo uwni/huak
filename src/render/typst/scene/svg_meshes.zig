@@ -311,6 +311,7 @@ fn svgTriangles(self: *Builder, clip: Clip, mesh: field.Colored, transform: g.Tr
     options.* = std.mem.zeroes(c.TypstSceneItemOptions);
     options.struct_size = @sizeOf(c.TypstSceneItemOptions);
     options.tag = .{ .data = svg_mesh.label.ptr, .len = svg_mesh.label.len };
+    if (self.svg_rules) |rules| rules.triangles = true;
     var mesh_group = std.mem.zeroes(c.TypstSceneItem);
     mesh_group.kind = c.TYPST_ITEM_SCENE;
     mesh_group.scene = try native_records.childScene(self, items[0..count]);

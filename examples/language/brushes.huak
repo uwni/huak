@@ -39,7 +39,7 @@ drawing pic do
     +typ[Width policy in a huak module] at (15mm, 140mm)
 
     +rainbow_curve rainbow 3mm
-    +typ[Sampled rainbow stroke] at (15mm, 110mm)
+    +typ[Arc-length rainbow stroke] at (15mm, 110mm)
 
     +sphere 19mm shifted (35mm, 50mm)
     +typ[Sphere hatching] at (15mm, 25mm)

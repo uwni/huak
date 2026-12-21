@@ -69,7 +69,7 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
                 (l.isVector() and (r.isVector() or r.isScalar())) or
                 (r.isVector() and l.isScalar()) or
                 (instruction_.op == .add and l.is(.string) and r.is(.string));
-            if (!ordinary) self.safe = false; // nativeBinary includes solver effects.
+            if (!ordinary) self.safe = false; // Native arithmetic can allocate solver or expr IDs.
             const kind: Type = if (l.isVector()) l else if (r.isVector()) r else if (l.is(.string) and r.is(.string)) .string else Type.join(l, r);
             try self.push(state, Value.ordinary(kind));
         },

@@ -1,3 +1,5 @@
+import expr as symbolic
+
 // Motion values are ordinary, ordered lists of immutable track specifications.
 // Each scalar ramp is linear in the fraction of arc length of one contour.
 fn ramp(a:any, b:any) -> list
@@ -38,25 +40,10 @@ fn along_normal(; corner:string = "strict") -> list
 end
 export along_normal
 
-// Arithmetic in this lexical block constructs scalar expressions for the
-// motion. The ordinary arithmetic outside the block keeps its usual meaning.
-fn add_expr(a:any, b:any) -> list return ["+", a, b] end
-fn sub_expr(a:any, b:any) -> list return ["-", a, b] end
-fn mul_expr(a:any, b:any) -> list return ["*", a, b] end
-fn div_expr(a:any, b:any) -> list return ["/", a, b] end
-fn negate_expr(a:any) -> list return ["*", -1, a] end
-
+// Only operations depending on t build nodes. Known operands use VM arithmetic.
 export expand_block moving()
-    t := ["progress"]
-    add_op := add_expr
-    mixfix(add_op) _ + _ in addition
-    sub_op := sub_expr
-    mixfix(sub_op) _ - _ in addition
-    mul_op := mul_expr
-    mixfix(mul_op) _ * _ in multiplication
-    div_op := div_expr
-    mixfix(div_op) _ / _ in multiplication
-    negate_op := negate_expr
-    mixfix(negate_op) - _ in unary
+    t := symbolic.symbol()
+    relate := symbolic.equal
+    mixfix(relate) _ == _ in equality
     ...
 end

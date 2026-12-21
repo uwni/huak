@@ -2,21 +2,51 @@
 import color.rgb
 import object as objects
 import assertions.assert
-import "std/weave/analysis.huak" as analysis
-import "std/weave/render.huak" as render
+import geometry.{lift_samples, visible_regions}
 
-fn collect(strands:list, curve:path, stroke:pen? = none, visits:list = [])
+fn collect(curves:list, strokes:list, declarations:list, curve:path, stroke:pen? = none, visits:list = [])
     ink := stroke ?? pen(rgb(0, 0, 0), 1pt)
-    strands += [analysis.Strand(curve: curve, stroke: ink, visits: copy(visits))]
+    curves += [curve]
+    strokes += [ink]
+    declarations += [copy(visits)]
 end
 
-export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt) -> picture
-    assert(gap >= 0pt, "weave gap must be nonnegative")
+// Sample the lifted centerlines in input order. Each location contains
+// the zero-based path, zero-based contour and path-global segment time.
+// Signed IDs follow the same rules as draw ... crossings, one list per path.
+export fn lift(curves:list, samples:list; crossings:list = [], height:length = 1pt, tolerance:length = 0.001pt) -> list
+    assert(height > 0pt, "weave height must be positive")
     assert(tolerance > 0pt, "weave tolerance must be positive")
-    strands := []
-    add := collect.with(strands)
+    return lift_samples(curves, crossings, samples, height, signed_ids: true, tolerance: tolerance)
+end
+
+// visible returns ink regions. Stroke clips can extend beyond the ink.
+export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001, layers:bool = false, grants:list? = none, certified:bool = true) -> list
+    assert(len(curves) == len(strokes), "visible needs one pen per path")
+    assert(gap >= 0pt, "visible gap must be nonnegative")
+    assert(tolerance > 0pt, "weave tolerance must be positive")
+    return visible_regions(curves, crossings, strokes, gap, signed_ids: true, tolerance: tolerance, depth_tolerance: depth_tolerance, layers: layers, grants: grants)
+end
+
+export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth:bool = true, depth_tolerance:float = 0.001, certified:bool = true) -> picture
+    assert(gap >= 0pt, "weave gap must be nonnegative")
+    curves := []
+    strokes := []
+    declarations := []
+    add := collect.with(curves, strokes, declarations)
     mixfix(add) +draw _ with _ crossings _ in unary
     mixfix(objects.draw) draw _ with _ in logical_or
     ...
-    return render.compose(analysis.analyze(strands, tolerance), gap, tolerance)
+    assert(tolerance > 0pt, "weave tolerance must be positive")
+    masks := visible_regions(curves, declarations, strokes, gap, signed_ids: true, tolerance: tolerance, depth_tolerance: depth_tolerance, stroke_clips: true)
+    result := picture()
+    for i in 0:len(curves)-1 do
+        if len(masks[i]) > 0 then
+            child := picture()
+            objects.clip(child, masks[i])
+            target := objects.append(result, child)
+            objects.append(target, objects.draw(curves[i], strokes[i]))
+        end
+    end
+    return result
 end

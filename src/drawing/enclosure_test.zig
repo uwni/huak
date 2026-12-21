@@ -3,7 +3,7 @@ const std = @import("std");
 const enclosure = @import("enclosure.zig");
 const Enclosure = enclosure.Enclosure;
 const max_unknowns = enclosure.max_unknowns;
-const binomial = enclosure.binomial;
+const Basis = @import("algebra.zig").bernstein.Basis(enclosure.max_degree);
 const testing = std.testing;
 
 /// The polynomial and the unknowns' terms at (u, v), with each unknown at
@@ -11,8 +11,8 @@ const testing = std.testing;
 fn at(e: Enclosure, u: f64, v: f64, unknowns: [max_unknowns]f64) f64 {
     var total: f64 = 0;
     for (0..e.degree[0] + 1) |i| for (0..e.degree[1] + 1) |j| {
-        const bu = binomial[e.degree[0]][i] * std.math.pow(f64, u, @floatFromInt(i)) * std.math.pow(f64, 1 - u, @floatFromInt(e.degree[0] - i));
-        const bv = binomial[e.degree[1]][j] * std.math.pow(f64, v, @floatFromInt(j)) * std.math.pow(f64, 1 - v, @floatFromInt(e.degree[1] - j));
+        const bu = Basis.binomial(e.degree[0], i) * std.math.pow(f64, u, @floatFromInt(i)) * std.math.pow(f64, 1 - u, @floatFromInt(e.degree[0] - i));
+        const bv = Basis.binomial(e.degree[1], j) * std.math.pow(f64, v, @floatFromInt(j)) * std.math.pow(f64, 1 - v, @floatFromInt(e.degree[1] - j));
         total += e.b[i][j] * bu * bv;
     };
     var mask = e.unknown_mask;

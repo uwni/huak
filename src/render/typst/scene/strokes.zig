@@ -28,7 +28,7 @@ pub fn prepareStrokes(self: *Builder) ![]const ?typst_scene.Builder.Stroke {
             try strokes.items.append(self.arena.allocator(), last_value);
             continue;
         };
-        _ = try strokes.visitStroke(try picture.geometry().view(picture.storage.allocator, draw.path), draw.style, null);
+        _ = try strokes.visitStroke(try picture.geometry().sourceView(picture.storage.allocator, draw.path), draw.style, null);
         last_key = .{ .path = draw.path, .style = draw.style };
         last_value = strokes.items.items[strokes.items.items.len - 1];
     }
@@ -47,29 +47,29 @@ pub const Strokes = struct {
 
     // Each physical path is expanded once. A fitted page measures the same
     // outline that is submitted, before releasing the temporary Zig path.
-    pub fn visitStroke(self: *Strokes, center: Path, style_: *const DisplayList.Style, transform: ?g.Transform) !?g.BBox {
+    pub fn visitStroke(self: *Strokes, center: Path.Source, style_: *const DisplayList.Style, transform: ?g.Transform) !?g.BBox {
         // Geometry temporaries end with this stroke; encoded paths live
         // through native submission in the builder's separate arena.
         if (!self.workspace.reset(.retain_capacity)) return error.OutOfMemory;
-        const stroke = try physical.resolvePath(self.workspace.allocator(), center, style_, self.options);
+        const stroke = try physical.prepare(&self.workspace, center, style_, self.options);
         if (self.encoder) |builder| {
-            const native = try encodeStroke(builder, &stroke, &style_.pen.?);
+            const native = if (stroke) |*value| try encodeStroke(builder, value, &style_.pen.?) else null;
             try self.items.append(builder.arena.allocator(), native);
         }
-        if (transform) |t| return physical.inkBounds(&stroke, center.segments.view(), style_, t);
+        if (transform) |t| return physical.inkBounds(if (stroke) |*s| s else null, center.path.segments.view(), style_, t);
         return null;
     }
 };
 
-fn encodeStroke(self: *Builder, stroke: *const pens.Stroke, pen: *const DisplayList.Pen) !?typst_scene.Builder.Stroke {
-    if (stroke.transform == null and stroke.path.segments.len == 0) return null;
+fn encodeStroke(self: *Builder, stroke: *const physical.Prepared, pen: *const DisplayList.Pen) !typst_scene.Builder.Stroke {
     if (pen.motion) |motion| try physical.checkOutputPrecision(&stroke.path, motion.tolerance);
-    // The normalized ellipse uses a unit circular stroke. Dashes have
-    // already been applied to the centerline by the geometry kernel.
-    const style_: DisplayList.Style = if (stroke.transform != null)
-        .{ .pen = .{ .paint = pen.paint, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit } }
-    else
-        .{ .fill = pen.paint };
+    var style_ = stroke.style;
+    // A bound path gradient belongs to the stroke workspace. Original
+    // spatial paints already live through submission of the whole scene.
+    if (pen.paint.pathGradient() != null) {
+        const paint = if (style_.fill) |*fill| fill else &style_.pen.?.paint;
+        paint.* = try paint.clone(self.arena.allocator(), null);
+    }
     const geometry = stroke.path.segments.view();
     const gradient = style_.gradientFor(.fill);
     // An SVG mesh samples the original boundary after the stroke workspace
@@ -159,7 +159,7 @@ test "moving pen workspace is reused and encoded coordinates retain their precis
     defer path.deinit();
     try path.moveTo(.{ .x = 100, .y = 0 });
     try path.lineTo(.{ .x = 110, .y = 0 });
-    const motion: pens.Motion = .{ .tracks = &.{.{ .kind = .scale, .first = 0, .len = 2 }}, .keys = &.{ .{ .t = 0, .value = 1 }, .{ .t = 1, .value = 2 } } };
+    const motion: pens.Motion = .{ .tracks = &.{.{ .kind = .scale, .first = 0, .len = 2 }}, .keys = &.{ .{ .t = 0, .value = 1 }, .{ .t = 1, .value = 2 } }, .tolerance = 1e-7 };
     const paint: DisplayList.Pen = .{ .nib = pens.Nib.square(), .motion = &motion };
     var geometric = try pens.resolveStroke(a, path, &paint, .{ .tolerance = 1e-7 }, .outline);
     defer geometric.path.deinit();
@@ -171,9 +171,9 @@ test "moving pen workspace is reused and encoded coordinates retain their precis
     defer outer.deinit();
     var measure: Strokes = .{ .workspace = .init(outer.allocator()) };
     defer measure.workspace.deinit();
-    for (0..2) |_| _ = try measure.visitStroke(path, &.{ .pen = paint }, .{});
+    for (0..2) |_| _ = try measure.visitStroke(.{ .path = path }, &.{ .pen = paint }, .{});
     const capacity = outer.queryCapacity();
-    for (0..32) |_| _ = try measure.visitStroke(path, &.{ .pen = paint }, .{});
+    for (0..32) |_| _ = try measure.visitStroke(.{ .path = path }, &.{ .pen = paint }, .{});
     try std.testing.expectEqual(capacity, outer.queryCapacity());
 }
 
@@ -243,10 +243,10 @@ fn meshStrokeExercise(allocator: std.mem.Allocator) !void {
     const first = blk: {
         var strokes = strokePass(&builder);
         defer strokes.workspace.deinit();
-        _ = try strokes.visitStroke(path, &style, null);
+        _ = try strokes.visitStroke(.{ .path = path }, &style, null);
         var other = try Path.circle(testing.allocator, .{ .x = 15, .y = 16 }, 2);
         defer other.deinit();
-        _ = try strokes.visitStroke(other, &style, null);
+        _ = try strokes.visitStroke(.{ .path = other }, &style, null);
         break :blk strokes.items.items[0].?.path.mesh;
     };
     try testing.expect(first.contains(.arc));

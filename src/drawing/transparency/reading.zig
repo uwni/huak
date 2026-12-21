@@ -3,6 +3,7 @@
 const std = @import("std");
 const g = @import("../geometry.zig");
 const DisplayList = @import("../DisplayList.zig");
+const pens = @import("../pen/root.zig");
 const transparency = @import("../transparency.zig");
 const Component = transparency.Component;
 const Item = transparency.Item;
@@ -41,8 +42,8 @@ fn scope(self: anytype, picture: *const DisplayList, index: *usize, transform: g
                 if (draw.style.hasInk(.fill)) {
                     if (try addLeaf(self, picture, command, .fill, world, clip)) |id| try items.append(self.arena, .{ .leaf = id });
                 }
-                if (draw.style.pen) |pen| if (draw.style.hasInk(.stroke) and (pen.needsGeometry() or pen.width != 0)) {
-                    if (try addLeaf(self, picture, command, .stroke, world, clip)) |id| try items.append(self.arena, .{ .leaf = id });
+                if (draw.style.pen) |*pen| if (draw.style.hasInk(.stroke) and (pen.needsGeometry() or pen.width != 0)) {
+                    if (try addStroke(self, picture, command, pen, world, clip)) |id| try items.append(self.arena, .{ .leaf = id });
                 };
             },
             .label => |label| {
@@ -54,6 +55,19 @@ fn scope(self: anytype, picture: *const DisplayList, index: *usize, transform: g
     }
     if (grouped) return error.UnbalancedGroups;
     return items.items;
+}
+
+/// The planar compositor sees only spatial paints. Resolve before creating
+/// a leaf so clipping, opacity and coverage all use the same footprint.
+fn addStroke(self: anytype, picture: *const DisplayList, command: DisplayList.Command, pen: *const DisplayList.Pen, world: g.Transform, clip: ?u32) !?u32 {
+    if (pen.paint.pathGradient() == null) return addLeaf(self, picture, command, .stroke, world, clip);
+    var workspace = std.heap.ArenaAllocator.init(self.gpa);
+    defer workspace.deinit();
+    const input = try picture.geometry().sourceView(self.gpa, command.path.path);
+    const bound = try pens.resolvePaint(&workspace, input, pen, .{ .tolerance = self.options.tolerance }) orelse return null;
+    const resolved = try self.retain(.initWithMeshes(self.gpa, self.options.meshes));
+    try resolved.addPath(bound.path, bound.style, .{});
+    return addLeaf(self, resolved, resolved.commands.items[0], if (bound.style.fill != null) .fill else .stroke, world, clip);
 }
 
 fn addClip(self: anytype, picture: *const DisplayList, reference: DisplayList.PathRef, transform: g.Transform, parent: ?u32) !u32 {

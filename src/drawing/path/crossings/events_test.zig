@@ -112,7 +112,7 @@ test "crossings closed three cubic trefoil excludes its ordinary smooth nodes" {
     }
 }
 
-test "crossings diagnose unresolved unique near-end observations" {
+test "crossings isolate a unique near-end crossing without snapping to the terminal" {
     const a = std.testing.allocator;
     var first = try Path.fromCubics(a, &.{.{
         .p0 = .{ .x = 0.6855028164095287, .y = -0.052920675614067214 },
@@ -128,7 +128,18 @@ test "crossings diagnose unresolved unique near-end observations" {
         .p3 = .{ .x = 0.68246963955255446, .y = -0.083720313320140294 },
     }}, false);
     defer second.deinit();
-    try std.testing.expectError(error.ResolutionLimit, crossings.find(a, &.{ first, second }, .{}));
+    const events = try crossings.find(a, &.{ first, second }, .{ .tolerance = 1e-14 });
+    defer a.free(events);
+    try std.testing.expectEqual(1, events.len);
+    const e = events[0];
+    try std.testing.expect(e.first.time < 1 and e.first.time > 1 - 1e-12);
+    try std.testing.expect(e.second.time > 0.059 and e.second.time < 0.060);
+    try std.testing.expect((try first.pointAt(e.first.time)).distance(try second.pointAt(e.second.time)) <= 1e-14);
+    const reverse = try crossings.find(a, &.{ second, first }, .{ .tolerance = 1e-14 });
+    defer a.free(reverse);
+    try std.testing.expectEqual(1, reverse.len);
+    try std.testing.expectApproxEqAbs(e.first.time, reverse[0].second.time, 2e-16);
+    try std.testing.expectApproxEqAbs(e.second.time, reverse[0].first.time, 2e-16);
 }
 
 test "crossings diagnose tangency multiway contacts and exact overlapping support" {
@@ -137,7 +148,7 @@ test "crossings diagnose tangency multiway contacts and exact overlapping suppor
     defer horizontal.deinit();
     try horizontal.moveTo(.{ .x = -2, .y = 0 });
     try horizontal.lineTo(.{ .x = 2, .y = 0 });
-    var tangent = try Path.fromCubics(allocator, &.{.{ .p0 = .{ .x = -1, .y = 1 }, .p1 = .{ .x = -1.0 / 3.0, .y = -1.0 / 3.0 }, .p2 = .{ .x = 1.0 / 3.0, .y = -1.0 / 3.0 }, .p3 = .{ .x = 1, .y = 1 } }}, false);
+    var tangent = try Path.fromCubics(allocator, &.{.{ .p0 = .{ .x = -1, .y = 3 }, .p1 = .{ .x = -1.0 / 3.0, .y = -1 }, .p2 = .{ .x = 1.0 / 3.0, .y = -1 }, .p3 = .{ .x = 1, .y = 3 } }}, false);
     defer tangent.deinit();
     try std.testing.expectError(error.NonTransverseCrossing, crossings.find(allocator, &.{ horizontal, tangent }, .{ .tolerance = 1e-9 }));
     var vertical = Path.init(allocator);

@@ -1,11 +1,15 @@
 //! Rendering-independent mathematical drawing core. No dynamic library needed.
 pub const geometry = @import("geometry.zig");
+pub const algebra = @import("algebra.zig");
+pub const expr = @import("expr.zig");
 pub const Path = @import("path/Path.zig");
 pub const path_construct = @import("path/construct.zig");
 pub const path_fillet = @import("path/fillet.zig");
 pub const Measure = @import("path/Measure.zig");
 pub const transform = @import("transform/root.zig");
 pub const crossings = @import("path/crossings.zig");
+pub const Lift = @import("path/Lift.zig");
+pub const Visibility = @import("Visibility.zig");
 pub const region = @import("region/root.zig");
 pub const solver = @import("solver.zig");
 pub const hobby = @import("path/hobby.zig");

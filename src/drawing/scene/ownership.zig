@@ -25,7 +25,7 @@ pub fn reserveNode(self: *Scene, path: ?*const Path, budget: usize) !bool {
     const growths = .{
         .{ &self.nodes, @as(usize, 1) },
         .{ &self.links, @as(usize, 1) },
-        .{ &self.storage.knot_blocks, @as(usize, @intFromBool(solved_count != 0)) },
+        .{ &self.storage.annotations, @as(usize, @intFromBool(solved_count != 0)) },
     };
     // Storage copies only live knot records during insertion.
     var bytes = self.allocatedBytes() +| solved_count *| @sizeOf(Path.KnotTable.Knot);

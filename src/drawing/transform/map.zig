@@ -176,15 +176,23 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
         },
         .label => return error.LabelResolverRequired,
         .path => |draw| {
-            const local = Path.borrowed(allocator, try source.range(draw.path));
+            const input = try source.geometry().sourceView(allocator, draw.path);
             // A singular placement has zero-area ink. Otherwise conjugate
             // the point map by its placement and retain the original style.
             const coordinates = try Coordinates.init(operator, draw.transform.then(transforms[depth])) orelse continue;
             var remaining = options;
             remaining.max_segments -= result.storage.segments.len;
-            var bent = try mapped(allocator, local, coordinates, coordinates.localOptions(remaining));
-            defer bent.deinit();
-            try result.addPath(bent, draw.style.*, draw.transform);
+            const settings = coordinates.localOptions(remaining);
+            const ink = if (draw.style.pen) |*pen| pen.paint.pathGradient() else null;
+            if (input.spans != null or (ink != null and ink.?.coordinate != .arc_length)) {
+                var bent = try withSource(allocator, input, coordinates, settings);
+                defer bent.deinit();
+                try result.addSource(bent.source(), draw.style.*, draw.transform);
+            } else {
+                var bent = try mapped(allocator, input.path, coordinates, settings);
+                defer bent.deinit();
+                try result.addPath(bent, draw.style.*, draw.transform);
+            }
         },
     };
     if (depth != 0) return error.UnbalancedGroups;

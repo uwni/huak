@@ -364,12 +364,13 @@ test "path gradient keeps native cubic time through SVG and type 7 PDF export" {
     const origin: Point = .{ .x = 2, .y = 30 };
     try path.moveTo(origin);
     try path.cubicTo(origin, origin, .{ .x = 58, .y = 30 });
-    const ink: huak.core.pen.PathGradient = .{
-        .coordinate = .{ .source = null },
+    const ink: DisplayList.Gradient = .{ .path = .{
+        .coordinate = .source,
         .scale = .{ .colors = &.{ .black, .white } },
-    };
-    var picture = try ink.stroke(t.allocator, .{ .path = path }, .{ .width = 10 }, .{});
+    } };
+    var picture = DisplayList.init(t.allocator);
     defer picture.deinit();
+    try picture.draw(path, .{ .paint = .{ .gradient = &ink }, .width = 10 }, .{});
     var svg = try page(&library, &picture, .svg);
     defer svg.deinit();
     try t.expect(std.mem.find(u8, svg.bytes(), "clip-path=") != null);
@@ -385,4 +386,16 @@ test "path gradient keeps native cubic time through SVG and type 7 PDF export" {
         try t.expect(gray.within(x, 30, 255 * std.math.cbrt(u), 255 * std.math.cbrt(u + 1.0 / 56.0)));
     }
     try t.expectEqual(255, gray.at(9, 22));
+
+    var traced = DisplayList.init(t.allocator);
+    defer traced.deinit();
+    try traced.addSource(.{ .path = path, .spans = &.{
+        .{ .contour = 0, .begin = 0, .end = 0 },
+        .{ .contour = 0, .begin = 0, .end = 0.5 },
+    } }, .{ .pen = .{ .paint = .{ .gradient = &ink }, .width = 10 } }, .{});
+    var half = try page(&library, &traced, .pdf);
+    defer half.deinit();
+    const sampled = try Gray.read(half.bytes());
+    defer sampled.deinit();
+    try t.expect(sampled.within(9, 30, 255 * 0.25, 255 * 0.27));
 }

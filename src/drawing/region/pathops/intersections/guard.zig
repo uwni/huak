@@ -6,7 +6,7 @@
 const std = @import("std");
 const curves = @import("../curve.zig");
 const n = @import("../numeric.zig");
-const DD = n.DoubleDouble;
+const DD = @import("../../../algebra.zig").DoubleDouble;
 const Curve = curves.Curve;
 const Point = curves.Point;
 const GuardPoint = struct { x: DD, y: DD };
@@ -30,7 +30,7 @@ const PreparedCurve = struct {
                 inline for (0..count - 1) |index| {
                     const a = value.points[index];
                     const b = value.points[index + 1];
-                    result.derivative[index] = .{ .x = multiplyScalar(DD.difference(b.x, a.x), degree), .y = multiplyScalar(DD.difference(b.y, a.y), degree) };
+                    result.derivative[index] = .{ .x = DD.mulScalar(DD.difference(b.x, a.x), degree), .y = DD.mulScalar(DD.difference(b.y, a.y), degree) };
                 }
                 break :blk result;
             },
@@ -49,26 +49,6 @@ const PreparedCurve = struct {
     }
 };
 
-inline fn multiplyScalar(value: DD, scalar: f64) DD {
-    const low: f64 = 0x1p-400;
-    const high: f64 = 0x1p400;
-    const magnitude = @abs(value.hi);
-    const tail = @abs(value.lo);
-    const multiplier = @abs(scalar);
-    if (magnitude >= low and magnitude <= high and multiplier >= low and multiplier <= high and
-        (value.lo == 0 or (tail >= low and tail <= high)))
-    {
-        // Exact product bits are multiples of at least 2^-904; every
-        // intermediate remains far from subnormal and overflow. Product's
-        // FMA remainder is exact, and Add's final TwoSum is normalized.
-        // Adding either signed zero product therefore leaves both fixed
-        // points unchanged. Preserve the nonzero products and their Add order.
-        return DD.product(value.hi, scalar).add(DD.product(value.lo, scalar));
-    }
-    // Keep the original signed-zero, special-number and extreme-scale path.
-    return value.mul(.{ .hi = scalar });
-}
-
 fn evaluatePoints(comptime count: usize, source: *const [count]GuardPoint, t: f64) GuardPoint {
     var points = source.*;
     const parameter: DD = .{ .hi = t };
@@ -78,8 +58,8 @@ fn evaluatePoints(comptime count: usize, source: *const [count]GuardPoint, t: f6
     // Only the small curve degree and loop bounds are specialized.
     inline for (0..count - 1) |level| {
         inline for (0..count - level - 1) |index| points[index] = .{
-            .x = (if (scalar_inverse) multiplyScalar(points[index].x, inverse.hi) else points[index].x.mul(inverse)).add(multiplyScalar(points[index + 1].x, t)),
-            .y = (if (scalar_inverse) multiplyScalar(points[index].y, inverse.hi) else points[index].y.mul(inverse)).add(multiplyScalar(points[index + 1].y, t)),
+            .x = (if (scalar_inverse) DD.mulScalar(points[index].x, inverse.hi) else points[index].x.mul(inverse)).add(DD.mulScalar(points[index + 1].x, t)),
+            .y = (if (scalar_inverse) DD.mulScalar(points[index].y, inverse.hi) else points[index].y.mul(inverse)).add(DD.mulScalar(points[index + 1].y, t)),
         };
     }
     return points[0];
@@ -148,23 +128,6 @@ pub fn refineWithin(a: Curve, b: Curve, a_range: Range, b_range: Range, a_t: *f6
         if (!advanced) return false;
     }
     return false;
-}
-
-test "guard scalar multiplication preserves normal bits and exceptional fallback" {
-    const subnormal: f64 = @bitCast(@as(u64, 1));
-    const values = [_]f64{
-        0,        -0.0,                   subnormal,         -subnormal,         std.math.floatMin(f64),
-        0x1p-401, 0x1p-400,               -0x1p-400,         0x1p-54,            -0x1p-54,
-        0.1,      -1,                     1,                 0x1p400,            -0x1p400,
-        0x1p401,  std.math.floatMax(f64), std.math.inf(f64), -std.math.inf(f64), std.math.nan(f64),
-    };
-    for (values) |hi| for (values) |lo| for (values) |scalar| {
-        const value: DD = .{ .hi = hi, .lo = lo };
-        const expected = value.mul(.{ .hi = scalar });
-        const actual = multiplyScalar(value, scalar);
-        try std.testing.expectEqual(@as(u64, @bitCast(expected.hi)), @as(u64, @bitCast(actual.hi)));
-        try std.testing.expectEqual(@as(u64, @bitCast(expected.lo)), @as(u64, @bitCast(actual.lo)));
-    };
 }
 
 test "prepared guard evaluation preserves original DD coordinate and derivative bits" {

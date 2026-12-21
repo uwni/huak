@@ -2,7 +2,6 @@
 //! shared palette. Each append reserves its geometry and paint together.
 const std = @import("std");
 const style = @import("../../style.zig");
-const DisplayList = @import("../../DisplayList.zig");
 const Path = @import("../../path/Path.zig");
 const Color = style.Color;
 const Gradient = style.Gradient;
@@ -35,13 +34,6 @@ pub fn init(allocator: std.mem.Allocator, palette: []const Color, tolerance: f64
     };
 }
 
-pub fn deinit(self: *Mesh) void {
-    switch (self.data) {
-        .rgb => |*rgb| rgb.deinit(self.allocator),
-        .field => |*field| field.patches.deinit(self.allocator),
-    }
-}
-
 pub fn add(self: *Mesh, net: Net, a: Sample, b: Sample) !void {
     switch (self.data) {
         .rgb => |*rgb| {
@@ -62,25 +54,23 @@ pub fn add(self: *Mesh, net: Net, a: Sample, b: Sample) !void {
     }
 }
 
-pub fn fill(self: *const Mesh, result: *DisplayList, shape: Path) !void {
+/// Borrow the workspace arrays. The consumer retains only the live slices.
+pub fn gradient(self: *const Mesh) !?Gradient {
     switch (self.data) {
         .rgb => |rgb| {
-            if (rgb.len == 0) return;
-            const paint: Gradient = .{ .color_patches = .{ .points = rgb.items(.points), .colors = rgb.items(.colors) } };
-            try result.fill(shape, .{ .gradient = &paint }, .{});
+            if (rgb.len == 0) return null;
+            return .{ .color_patches = .{ .points = rgb.items(.points), .colors = rgb.items(.colors) } };
         },
         .field => |field| {
-            if (field.patches.len == 0) return;
+            if (field.patches.len == 0) return null;
             const levels = try self.allocator.alloc(f64, field.palette.len);
-            defer self.allocator.free(levels);
             for (levels, 0..) |*level, i| level.* = @floatFromInt(i);
-            const paint: Gradient = .{ .patches = .{
+            return .{ .patches = .{
                 .points = field.patches.items(.points),
                 .values = field.patches.items(.values),
                 .stops = .{ .levels = levels, .colors = field.palette },
                 .tolerance = field.tolerance,
             } };
-            try result.fill(shape, .{ .gradient = &paint }, .{});
         },
     }
 }

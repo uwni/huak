@@ -75,13 +75,7 @@ pub fn binary(op: bc.Op, left: Value, right: Value) ?Value {
         },
         .less, .less_equal, .greater, .greater_equal => {
             const order = numeric.compare(left, right) catch return null;
-            return .{ .boolean = switch (op) {
-                .less => order == .lt,
-                .less_equal => order != .gt,
-                .greater => order == .gt,
-                .greater_equal => order != .lt,
-                else => unreachable,
-            } };
+            return .{ .boolean = numeric.comparisonOp(op).?.matches(order) };
         },
         .make_vec2 => return numeric.makeVec2(left, right) catch return null,
         .add, .subtract, .multiply, .divide, .remainder, .power => {

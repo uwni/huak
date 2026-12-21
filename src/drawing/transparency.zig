@@ -250,7 +250,7 @@ pub fn opaqueColor(color: Rgba(Real)) Color {
 pub fn rampOf(gradient: *const Gradient) ?Gradient.Ramp {
     return switch (gradient.*) {
         .linear, .radial => |ramp| ramp,
-        .patches, .fan, .color_patches => null,
+        .patches, .fan, .color_patches, .path => null,
     };
 }
 
@@ -259,7 +259,7 @@ pub fn netsOf(gradient: *const Gradient) ?[]const [16]g.Point {
     return switch (gradient.*) {
         .patches => |patches| patches.points,
         .color_patches => |patches| patches.points,
-        .linear, .radial, .fan => null,
+        .linear, .radial, .fan, .path => null,
     };
 }
 
@@ -353,18 +353,21 @@ fn Flattener(comptime Labels: type) type {
             } else return self.resolveGlyphs(id);
         }
 
+        /// The leaves of a spatialized stroke or glyph borrow its picture
+        /// until the last compositing pass. Takes ownership even on error.
+        pub fn retain(self: *Self, value: DisplayList) !*DisplayList {
+            var owned = value;
+            errdefer owned.deinit();
+            const picture = try self.gpa.create(DisplayList);
+            errdefer self.gpa.destroy(picture);
+            picture.* = owned;
+            try self.resolved.append(self.arena, picture);
+            return picture;
+        }
+
         fn resolveGlyphs(self: *Self, id: u32) ![]const u32 {
             const leaf = self.leaves.items[id];
-            const picture = try self.gpa.create(DisplayList);
-            picture.* = self.labels.resolveOutline(self.gpa, leaf.command.label.reference) catch |err| {
-                self.gpa.destroy(picture);
-                return err;
-            };
-            self.resolved.append(self.arena, picture) catch |err| {
-                picture.deinit();
-                self.gpa.destroy(picture);
-                return err;
-            };
+            const picture = try self.retain(try self.labels.resolveOutline(self.gpa, leaf.command.label.reference));
             const items = try reading.parse(self, picture, leaf.transform, leaf.clip);
             var ids: std.ArrayList(u32) = .empty;
             for (items) |item| switch (item) {

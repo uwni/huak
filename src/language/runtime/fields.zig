@@ -1,7 +1,6 @@
 //! Reading a field of a native value: the host field callback.
 const std = @import("std");
 const g = @import("../../drawing/geometry.zig");
-const Path = @import("../../drawing/path/Path.zig");
 const types = @import("../types.zig");
 const renderer = @import("../../render/root.zig");
 const Value = types.Value;
@@ -26,10 +25,6 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
         .vec2_x, .vec2_y, .vec3_x, .vec3_y, .vec3_z => error.UnknownField,
         .shape_kind => .{ .string = @tagName((try self.model(object)).kind) },
         .shape_arguments => types.listView((try self.model(object)).arguments),
-        .path_linear_axis => {
-            const axis = Path.contours.linearAxis(try self.path(object)) orelse return .{ .boolean = false };
-            return types.listView(try allocator.dupe(Value, &.{ .{ .vec2 = types.Vec2.fromPoint(axis[0]) }, .{ .vec2 = types.Vec2.fromPoint(axis[1]) } }));
-        },
         .color_r, .color_g, .color_b, .color_a => {
             const rgba = try conversions.color(self, object);
             return .{ .number = switch (spec.id) {

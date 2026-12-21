@@ -15,7 +15,7 @@ pub const capacity = 4;
 pub const Entry = struct {
     first: u32 = 0,
     count: u32 = 0,
-    knot_table: u32 = 0,
+    annotation: u32 = 0,
 };
 
 /// Packed `(count << 32) | fingerprint` for single-word miss rejection.
@@ -80,7 +80,7 @@ pub fn runOf(storage: *const Storage, entry: Entry, fp: u32) Run {
     const count: usize = entry.count;
     return .{
         .segments = storage.segments.slice(first, first + count),
-        .knots = if (entry.knot_table != 0) &storage.knot_blocks.items[entry.knot_table - 1].table else null,
+        .knots = if (entry.annotation != 0) &storage.annotations.items[entry.annotation - 1].table else null,
         .fingerprint = fp,
     };
 }
@@ -153,7 +153,7 @@ pub const Reservation = struct {
 
     pub fn include(self: *Reservation, geometry: Geometry, reference: PathRef) Error!Path.View {
         const value = try geometry.range(reference);
-        const knots = if (reference.knot_table == 0) null else try geometry.table(reference);
+        const knots = if (reference.annotation == 0) null else try geometry.table(reference);
         return self.includeWithKnots(value, knots);
     }
 

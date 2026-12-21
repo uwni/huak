@@ -1,6 +1,7 @@
 //! Exact scalar arithmetic shared by the executor and compile-time optimizer.
 const std = @import("std");
 const Op = @import("bytecode.zig").Op;
+const Comparison = @import("../drawing/expr.zig").Comparison;
 const types = @import("types.zig");
 const Value = types.Value;
 const units = types.units;
@@ -8,6 +9,11 @@ const units = types.units;
 pub const NumericError = error{ Overflow, DivisionByZero, NonFinite };
 pub const ValueError = NumericError || units.Error || error{TypeMismatch};
 pub const CompareError = NumericError || units.Error || error{ IncompatibleValues, NotOrderable };
+
+pub fn extremum(kind: @import("../drawing/expr.zig").Extremum, a: Value, b: Value) !Value {
+    const order = try units.compare(try types.asQuantity(a), try types.asQuantity(b));
+    return if (kind.first().matches(order)) a else b;
+}
 
 pub fn negate(value: Value) ValueError!Value {
     return switch (value) {
@@ -52,7 +58,7 @@ pub fn primitiveEqual(left: Value, right: Value) CompareError!?bool {
         .boolean => |boolean_value| boolean_value == right.boolean,
         .string => |string| std.mem.eql(u8, string, right.string),
         inline .vec2, .vec3 => |v, tag| std.meta.eql(v, @field(right, @tagName(tag))),
-        .handle => |handle| handle.kind == right.handle.kind and handle.index == right.handle.index,
+        .handle => |handle| handle.eql(right.handle),
         .function => |fun| std.meta.eql(fun, right.function),
         .object => |object| std.meta.eql(object, right.object),
         .int, .number, .quantity => unreachable,
@@ -78,6 +84,21 @@ pub fn makeVec2(x: Value, y: Value) ValueError!Value {
     return makeVector(2, .{ x, y });
 }
 
+/// Both the compiler's Binary and the VM's Op name these six operations.
+pub fn arithmeticOp(op: anytype) ?units.Arithmetic {
+    return switch (op) {
+        inline .add, .subtract, .multiply, .divide, .remainder, .power => |tag| @field(units.Arithmetic, @tagName(tag)),
+        else => null,
+    };
+}
+
+pub fn comparisonOp(op: Op) ?Comparison {
+    return switch (op) {
+        inline .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => |tag| @field(Comparison, @tagName(tag)),
+        else => null,
+    };
+}
+
 pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
     inline for (.{ "vec2", "vec3" }) |name| {
         const tag = @field(std.meta.Tag(Value), name);
@@ -87,18 +108,22 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
             if (both) {
                 if (op != .add and op != .subtract) return error.TypeMismatch;
                 const other = @field(right, name);
-                if (!result.dimension.eql(other.dimension)) return error.DimensionMismatch;
+                const operation = arithmeticOp(op).?;
+                _ = try operation.resultDimension(result.dimension, other.dimension);
                 inline for (.{ "x", "y", "z" }) |axis| if (@hasField(@TypeOf(result), axis)) {
-                    @field(result, axis) = try floatArithmetic(op, @field(result, axis), @field(other, axis));
+                    @field(result, axis) = try operation.scalar(@field(result, axis), @field(other, axis));
                 };
             } else {
                 if (op != .multiply and !(left == tag and op == .divide)) return error.TypeMismatch;
+                const operation = arithmeticOp(op).?;
                 const scalar = try types.asQuantity(if (left == tag) right else left);
-                const dimension = result.dimension;
-                inline for (.{ "x", "y", "z" }) |axis| if (@hasField(@TypeOf(result), axis)) {
-                    const q = try units.arithmetic(if (op == .divide) .divide else .multiply, .{ .value = @field(result, axis), .dimension = dimension }, scalar);
-                    @field(result, axis) = q.value;
-                    result.dimension = q.dimension;
+                // A vector carries one dimension. Resolve it with the first
+                // component so scalar checks retain their diagnostic order.
+                const first = try units.arithmetic(operation, .{ .value = result.x, .dimension = result.dimension }, scalar);
+                result.x = first.value;
+                result.dimension = first.dimension;
+                inline for (.{ "y", "z" }) |axis| if (@hasField(@TypeOf(result), axis)) {
+                    @field(result, axis) = try operation.scalar(@field(result, axis), scalar.value);
                 };
             }
             return @unionInit(Value, name, result);
@@ -113,21 +138,11 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
             else => return error.TypeMismatch,
         } };
     }
-    if (left == .quantity or right == .quantity) {
-        const operation: units.Arithmetic = switch (op) {
-            .add => .add,
-            .subtract => .subtract,
-            .multiply => .multiply,
-            .divide => .divide,
-            .remainder => .remainder,
-            .power => .power,
-            else => return error.TypeMismatch,
-        };
-        return types.fromQuantity(try units.arithmetic(operation, try types.asQuantity(left), try types.asQuantity(right)));
-    }
+    const operation = arithmeticOp(op) orelse return error.TypeMismatch;
     const a = try types.asQuantity(left);
     const b = try types.asQuantity(right);
-    return .{ .number = try floatArithmetic(op, a.value, b.value) };
+    if (left == .quantity or right == .quantity) return types.fromQuantity(try units.arithmetic(operation, a, b));
+    return .{ .number = try operation.scalar(a.value, b.value) };
 }
 
 fn integerAdd(a: i64, b: i64) NumericError!i64 {
@@ -158,22 +173,6 @@ fn integerRemainder(a: i64, b: i64) NumericError!i64 {
     return @rem(a, b);
 }
 
-fn floatArithmetic(op: Op, a: f64, b: f64) NumericError!f64 {
-    if (!std.math.isFinite(a) or !std.math.isFinite(b)) return error.NonFinite;
-    if ((op == .divide or op == .remainder) and b == 0) return error.DivisionByZero;
-    const result = switch (op) {
-        .add => a + b,
-        .subtract => a - b,
-        .multiply => a * b,
-        .divide => a / b,
-        .remainder => @rem(a, b),
-        .power => std.math.pow(f64, a, b),
-        else => unreachable,
-    };
-    if (!std.math.isFinite(result)) return error.NonFinite;
-    return result;
-}
-
 /// Compare mathematical values without rounding an integer to f64 first.
 fn compareIntegerFloat(integer: i64, float: f64) std.math.Order {
     std.debug.assert(std.math.isFinite(float));
@@ -196,11 +195,11 @@ fn reverseOrder(order: std.math.Order) std.math.Order {
 }
 
 test "shared floating arithmetic preserves finite results and runtime errors" {
-    try std.testing.expectEqual(@as(f64, 0.25), try floatArithmetic(.divide, 1, 4));
-    try std.testing.expectError(error.DivisionByZero, floatArithmetic(.divide, 1, -0.0));
-    try std.testing.expectError(error.DivisionByZero, floatArithmetic(.remainder, 1, 0));
-    try std.testing.expectError(error.NonFinite, floatArithmetic(.multiply, 1e308, 2));
-    try std.testing.expectError(error.NonFinite, floatArithmetic(.power, -1, 0.5));
+    try std.testing.expectEqual(@as(f64, 0.25), try units.Arithmetic.divide.scalar(1, 4));
+    try std.testing.expectError(error.DivisionByZero, units.Arithmetic.divide.scalar(1, -0.0));
+    try std.testing.expectError(error.DivisionByZero, units.Arithmetic.remainder.scalar(1, 0));
+    try std.testing.expectError(error.NonFinite, units.Arithmetic.multiply.scalar(1e308, 2));
+    try std.testing.expectError(error.NonFinite, units.Arithmetic.power.scalar(-1, 0.5));
 }
 
 test "shared dimensional arithmetic retains vectors quantities and unit ratios" {

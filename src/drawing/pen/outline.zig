@@ -64,17 +64,23 @@ fn meshEllipse(allocator: Allocator, transform: g.Transform, path: Path, options
     const ratio = options.tolerance * 0.25 / radius;
     const half_step = std.math.acos(1 - @min(@as(f64, 1), ratio));
     if (half_step == 0 or !std.math.isFinite(half_step)) return error.StrokeWorkLimit;
-    const count_float = @max(@as(f64, 4), @ceil(std.math.pi / half_step));
+    // A centrally symmetric support polygon must share the same
+    // supporting chord in the two traversal directions. Generate
+    // antipodes from one sin/cos pair, preserving the sagitta bound.
+    const count_float = @max(@as(f64, 4), 2 * @ceil((std.math.pi / 2.0) / half_step));
     if (count_float > @as(f64, @floatFromInt(options.max_vertices)) or count_float > @as(f64, @floatFromInt(Path.max_segments))) return error.StrokeWorkLimit;
     const count: usize = @intFromFloat(count_float);
     var points: std.ArrayList(g.Point) = .empty;
     defer points.deinit(allocator);
     try points.ensureTotalCapacity(allocator, count);
-    for (0..count) |index| {
+    for (0..count / 2) |index| {
         const angle = 2 * std.math.pi * @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(count));
-        const point = transform.apply(.{ .x = @cos(angle) * 0.5, .y = @sin(angle) * 0.5 });
-        if (!point.isFinite()) return error.NonFinite;
-        points.appendAssumeCapacity(point);
+        const unit = g.Point{ .x = @cos(angle) * 0.5, .y = @sin(angle) * 0.5 };
+        for ([_]g.Point{ unit, unit.scale(-1) }) |u| {
+            const point = transform.apply(u);
+            if (!point.isFinite()) return error.NonFinite;
+            points.appendAssumeCapacity(point);
+        }
     }
     if (options.cap != .round or options.join != .round) try addExactSupports(allocator, &points, nib, path, options.max_vertices);
     return nibs.convexHullScratch(allocator, points.items);
@@ -93,13 +99,8 @@ pub fn nibVertices(allocator: Allocator, nib: nibs.Nib, path: Path, options: Opt
 /// normal field when it is resolved on every cubic. For singular or
 /// unresolved turns, retain the polygon tracer's support-root splits.
 pub fn prepare(allocator: Allocator, nib: nibs.Nib, path: Path, options: Options) Error!envelope.Tip {
-    if (nib == .ellipse) {
-        const t = nib.ellipse;
-        try nib.validate();
-        if (t.e == 0 and t.f == 0 and ((t.a == t.d and t.b == -t.c) or (t.a == -t.d and t.b == t.c))) {
-            const radius = std.math.hypot(t.a * 0.5, t.b * 0.5);
-            if (radius > 0 and try envelope.disk.regular(path, options)) return .{ .disk = radius };
-        }
+    if (try nib.diskRadius()) |radius| {
+        if (try envelope.disk.regular(path, options)) return .{ .disk = radius };
     }
     return .{ .polygon = try nibVertices(allocator, nib, path, options) };
 }

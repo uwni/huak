@@ -2,7 +2,7 @@
 //! Exact reduction when a shared injective coordinate proves equal parameters.
 const std = @import("std");
 const curves = @import("../curve.zig");
-const n = @import("../numeric.zig");
+const DD = @import("../../../algebra.zig").DoubleDouble;
 const Intersections = @import("../Intersections.zig");
 const Curve = curves.Curve;
 
@@ -41,7 +41,7 @@ fn alongAxis(comptime axis: curves.Axis, first: Curve, second: Curve, result: *I
                 shared = false;
                 break;
             }
-            const difference = n.DoubleDouble.difference(@field(a, other_name), @field(b, other_name));
+            const difference = DD.difference(@field(a, other_name), @field(b, other_name));
             if (difference.lo != 0 or !std.math.isFinite(difference.hi)) {
                 shared = false;
                 break;

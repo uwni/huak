@@ -108,13 +108,7 @@ pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
                 const right = try self.pop();
                 const left = try self.pop();
                 const order = try operators.compare(self, left, right);
-                try self.push(.{ .boolean = switch (instruction.op) {
-                    .less => order == .lt,
-                    .less_equal => order != .gt,
-                    .greater => order == .gt,
-                    .greater_equal => order != .lt,
-                    else => unreachable,
-                } });
+                try self.push(.{ .boolean = numeric.comparisonOp(instruction.op).?.matches(order) });
             },
             .jump => try jump(self, instruction.a),
             .jump_if_false => if (!try validation.boolean(self, try self.pop())) {

@@ -25,6 +25,8 @@ pub const geometry = .{
     .sample_at_fraction = .{ .args = .{ .curve = .any, .fraction = .number }, .named = .{ .tolerance = .length }, .minimum = 2, .result = .list },
     .samples_at_length = .{ .args = .{ .curve = .any, .distances = .list }, .named = .{ .tolerance = .length }, .minimum = 2, .result = .list },
     .path_crossings = .{ .args = .{ .curves = .list }, .named = .{ .tolerance = .length }, .minimum = 1, .result = .list },
+    .lift_samples = .{ .args = .{ .curves = .list, .orders = .list, .samples = .list, .height = .length }, .named = .{ .tolerance = .length, .signed_ids = .boolean }, .minimum = 4, .result = .list },
+    .visible_regions = .{ .args = .{ .curves = .list, .orders = .list, .strokes = .list, .gap = .length }, .named = .{ .tolerance = .length, .signed_ids = .boolean, .depth_tolerance = .number, .layers = .boolean, .certified = .boolean, .stroke_clips = .boolean, .grants = .any }, .minimum = 4, .result = .list },
     .intersections = .{ .args = .{ .first = .path, .second = .path }, .named = .{ .tolerance = .length }, .minimum = 2, .result = .list },
     .intersection_times = .{ .args = .{ .first = .path, .second = .path }, .named = .{ .tolerance = .length }, .minimum = 2, .result = .list },
     .clipped = .{ .args = .{ .curve = .path, .min = .vec2, .max = .vec2 }, .minimum = 3, .result = .path },

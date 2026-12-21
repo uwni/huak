@@ -172,9 +172,9 @@ test "snapshot selects each owner's knot table and its independent copy outlives
         defer snap.deinit();
         try t.expect(snap.picture.storage.segments.isBorrowed());
         try t.expectEqual(@as(usize, 0), snap.picture.storage.segments.allocatedBytes());
-        try t.expectEqual(@as(usize, 0), snap.picture.storage.knotBytes());
+        try t.expectEqual(@as(usize, 0), snap.picture.storage.annotationBytes());
         const paths = snap.picture.commands.items[1..3];
-        try t.expectEqual(paths[0].path.path.knot_table, paths[1].path.path.knot_table);
+        try t.expectEqual(paths[0].path.path.annotation, paths[1].path.path.annotation);
         try t.expect(paths[0].path.path.source != paths[1].path.path.source);
         for (paths, [_]*const Scene{ &primary, &foreign }, [_]Index{ local, placed }, 0..) |cmd, owner, id, i| {
             const stored = try owner.storage.asGeometry().view(a, (try owner.getNode(id)).path.path);

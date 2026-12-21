@@ -12,36 +12,37 @@ const sequence = conversions.sequence;
 const point = conversions.point;
 const lengthPoints = conversions.lengthPoints;
 const Color = DisplayList.Color;
+const Gradient = DisplayList.Gradient;
 
 fn spaceOf(value: ?Value) !Color.Space {
     const name = try conversions.string(value orelse return .rgb);
     return std.meta.stringToEnum(Color.Space, name) orelse error.InvalidColorSpace;
 }
 
-fn sample(self: *Runtime, scratch: std.mem.Allocator, arg: builtin.Arguments(.sample)) !Color {
+fn sample(self: *Runtime, arg: builtin.Arguments(.sample)) !Color {
     const space = try spaceOf(arg.space);
-    const position = try numeric(arg.value);
-    if (!std.math.isFinite(position)) return error.NonFinite;
+    const position = try Gradient.Coordinate.scalar(try numeric(arg.value));
     if (arg.levels) |levels| {
-        const entries = try stops(self, scratch, try stopLists(arg.colors, levels));
+        var temporary: std.heap.ArenaAllocator = .init(self.gpa);
+        defer temporary.deinit();
+        const entries = try stops(self, temporary.allocator(), try stopLists(arg.colors, levels));
         try entries.validate();
-        return entries.sample(position, space);
+        return entries.sample(position.value, space);
     }
     // Uniform stops need only two handles even for a long table in a heatmap.
     const entries = try sequence(arg.colors);
     if (entries.len() == 0) return error.InvalidStyle;
-    const scaled = std.math.clamp(position, 0, 1) * @as(f64, @floatFromInt(entries.len() - 1));
-    const index: usize = @intFromFloat(scaled);
-    const first = try conversions.color(self, entries.get(index));
-    if (index == entries.len() - 1) return first;
-    return first.mix(try conversions.color(self, entries.get(index + 1)), scaled - @floor(scaled), space);
+    const at = Gradient.Scale.uniformInterval(entries.len(), position);
+    const first = try conversions.color(self, entries.get(at.index));
+    if (at.fraction == 0) return first;
+    return first.mix(try conversions.color(self, entries.get(at.index + 1)), at.fraction, space);
 }
 
 fn opacity(value: ?Value) !f64 {
     return numeric(value orelse return 1);
 }
 
-fn makeColor(self: *Runtime, scratch: std.mem.Allocator, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Color {
+fn makeColor(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Color {
     return switch (id) {
         .rgb => .{ .r = try numeric(arg.red), .g = try numeric(arg.green), .b = try numeric(arg.blue), .a = try opacity(arg.alpha) },
         .hex => Color.hex(try conversions.string(arg.value)),
@@ -55,55 +56,85 @@ fn makeColor(self: *Runtime, scratch: std.mem.Allocator, comptime id: builtin.Id
             const first = try conversions.color(self, arg.a);
             break :blk first.mix(try conversions.color(self, arg.b), t, try spaceOf(arg.space));
         },
-        .sample => sample(self, scratch, arg),
+        .sample => sample(self, arg),
         else => comptime unreachable,
     };
 }
 
 pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
-    var temporary: std.heap.ArenaAllocator = .init(self.gpa);
-    defer temporary.deinit();
-    const scratch = temporary.allocator();
-    switch (id) {
+    const gradient: Gradient = switch (id) {
         .rgb, .hex, .hsl, .hsv, .oklab, .oklch, .mix, .sample => {
-            const value = try makeColor(self, scratch, id, arg);
+            const value = try makeColor(self, id, arg);
             if (!value.valid()) return error.InvalidColor;
             return conversions.paintResult(self, .{ .color = value });
         },
-        .gradient_linear => return stored(self, .{ .linear = try ramp(self, scratch, try point(arg.start), try point(arg.end), arg.colors, arg.offsets) }),
-        .gradient_radial => {
+        .gradient_linear => .{ .linear = try ramp(self, try point(arg.start), try point(arg.end), arg.colors, arg.offsets) },
+        .gradient_radial => radial: {
             const center = try point(arg.center);
             const radius = try lengthPoints(arg.radius);
             if (!(radius > 0)) return error.InvalidRadius;
-            return stored(self, .{ .radial = try ramp(self, scratch, center, .{ .x = center.x + radius, .y = center.y }, arg.colors, arg.offsets) });
+            break :radial .{ .radial = try ramp(self, center, .{ .x = center.x + radius, .y = center.y }, arg.colors, arg.offsets) };
         },
+        .gradient_arclength, .gradient_source => .{ .path = .{
+            .coordinate = try coordinate(self, id, arg),
+            .space = try spaceOf(arg.space),
+            .scale = try scale(self, arg.colors, arg.levels),
+        } },
         .gradient_patches => {
+            // Large patch arrays are validated while decoding into shared storage.
             const adopted = try patches(self, arg);
             errdefer adopted.shared.?.release();
             return conversions.adoptGradient(self, .{ .patches = adopted });
         },
-        .gradient_fan => {
-            const point_values = try sequence(arg.points);
-            const field_values = try sequence(arg.values);
-            if (field_values.len() != point_values.len()) return error.InvalidStyle;
-            const points = try scratch.alloc(g.Point, point_values.len());
-            for (points, 0..) |*dest, i| dest.* = try point(point_values.get(i));
-            const values = try numbers(scratch, field_values);
-            return stored(self, .{ .fan = .{
-                .center = try point(arg.center),
-                .points = points,
-                .values = values,
-                .stops = try stops(self, scratch, try stopLists(arg.colors, arg.levels)),
-                .tolerance = try numeric(arg.tolerance),
-            } });
-        },
+        .gradient_fan => .{ .fan = try fan(self, arg) },
         else => comptime unreachable,
-    }
+    };
+    // The constructor owns its arrays until the runtime accepts them. Only
+    // a fill or a pen knows which coordinates it can supply to this paint.
+    errdefer gradient.deinit(self.gpa);
+    try gradient.validate();
+    return conversions.adoptGradient(self, gradient);
 }
 
-fn stored(self: *Runtime, gradient: DisplayList.Gradient) !Value {
-    try DisplayList.validateStyle(&.{ .fill = .{ .gradient = &gradient } });
-    return conversions.storeGradient(self, gradient);
+fn coordinate(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Gradient.PathGradient.Mapping {
+    if (id == .gradient_arclength) {
+        const name = try conversions.string(arg.scope orelse return .{ .arc_length = .path });
+        const scope = std.meta.stringToEnum(Gradient.Coordinate.Scope, name) orelse {
+            self.native_message = "arclength scope must be 'path' or 'contour'";
+            return error.InvalidGradientScope;
+        };
+        return .{ .arc_length = scope };
+    }
+    if (arg.from == null and arg.to == null) return .source;
+    if (arg.from == null or arg.to == null) {
+        self.native_message = "source gradient requires both from and to for a parameter mapping";
+        return error.InvalidGradientDomain;
+    }
+    return .{ .mapped_source = .{ .from = try interval(arg.from.?), .to = try interval(arg.to.?) } };
+}
+
+fn interval(value: Value) ![2]f64 {
+    const list = try sequence(value);
+    if (list.len() != 2) return error.InvalidGradientDomain;
+    return .{ try numeric(list.get(0)), try numeric(list.get(1)) };
+}
+
+fn fan(self: *Runtime, arg: builtin.Arguments(.gradient_fan)) !Gradient.Conic {
+    const point_values = try sequence(arg.points);
+    const field_values = try sequence(arg.values);
+    if (field_values.len() != point_values.len()) return error.InvalidStyle;
+    const points = try self.gpa.alloc(g.Point, point_values.len());
+    errdefer self.gpa.free(points);
+    for (points, 0..) |*dest, i| dest.* = try point(point_values.get(i));
+    const values = try numbers(self.gpa, field_values);
+    errdefer self.gpa.free(values);
+    return .{
+        .center = try point(arg.center),
+        .points = points,
+        .values = values,
+        .tolerance = try numeric(arg.tolerance),
+        .stops = try stops(self, self.gpa, try stopLists(arg.colors, arg.levels)),
+    };
 }
 
 // Keep the raw array cleanups in this scope. Once adopted, only Shared.release
@@ -147,13 +178,14 @@ fn patches(self: *Runtime, arg: builtin.Arguments(.gradient_patches)) !DisplayLi
     return raw.adopt(self.gpa, self.backends.meshes);
 }
 
-fn ramp(self: *Runtime, scratch: std.mem.Allocator, start: g.Point, end: g.Point, color_list: Value, offset_list: ?Value) !DisplayList.Gradient.Ramp {
-    return .{
-        .start = start,
-        .end = end,
-        .colors = try colors(self, scratch, try sequence(color_list)),
-        .offsets = if (offset_list) |given| try numbers(scratch, try sequence(given)) else &.{},
-    };
+fn scale(self: *Runtime, color_list: Value, positions: ?Value) !Gradient.Scale {
+    if (positions) |given| return (try stops(self, self.gpa, try stopLists(color_list, given))).scale();
+    return .{ .colors = try colors(self, self.gpa, try sequence(color_list)) };
+}
+
+fn ramp(self: *Runtime, start: g.Point, end: g.Point, color_list: Value, offsets: ?Value) !Gradient.Ramp {
+    const table = try scale(self, color_list, offsets);
+    return .{ .start = start, .end = end, .colors = table.colors, .offsets = table.positions };
 }
 
 const StopLists = struct { colors: types.List, levels: types.List };
@@ -186,13 +218,22 @@ fn numbers(allocator: std.mem.Allocator, values: types.List) ![]f64 {
     return result;
 }
 
-fn patchAllocationExercise(a: std.mem.Allocator, shared: bool) !void {
+fn gradientAllocationExercise(a: std.mem.Allocator, shared: bool) !void {
     var unused_library: @import("libtypst").Library = undefined;
     var meshes = DisplayList.MeshStore.init(a);
     defer meshes.deinit();
     var runtime = try Runtime.initWithBackends(a, a, .{ .typst = &unused_library, .meshes = if (shared) &meshes else null }, .{});
     defer runtime.deinit();
     const ink = try conversions.paintResult(&runtime, .{ .color = .black });
+    const palette = types.listView(&.{ ink, ink });
+    const limits = types.listView(&.{ .{ .int = 0 }, .{ .int = 1 } });
+    const origin: Value = .{ .vec2 = .zero };
+    const x: Value = .{ .vec2 = .{ .x = 1, .y = 0 } };
+    const y: Value = .{ .vec2 = .{ .x = 0, .y = 1 } };
+    _ = try invoke(&runtime, .gradient_source, .{ .colors = palette, .from = limits, .to = limits, .levels = limits, .space = null });
+    _ = try invoke(&runtime, .gradient_arclength, .{ .colors = palette, .scope = null, .levels = null, .space = null });
+    _ = try invoke(&runtime, .gradient_linear, .{ .start = origin, .end = x, .colors = palette, .offsets = limits });
+    _ = try invoke(&runtime, .gradient_fan, .{ .center = origin, .points = types.listView(&.{ x, y }), .values = limits, .colors = palette, .levels = limits, .tolerance = .{ .number = 0.01 } });
     const points: [16]Value = @splat(.{ .vec2 = .zero });
     const values: [16]Value = @splat(.{ .int = 0 });
     _ = try invoke(&runtime, .gradient_patches, .{
@@ -205,8 +246,8 @@ fn patchAllocationExercise(a: std.mem.Allocator, shared: bool) !void {
     });
 }
 
-test "patch adoption releases each array once across allocation failures" {
+test "gradient adoption releases each array once across allocation failures" {
     for ([_]bool{ false, true }) |shared| {
-        try std.testing.checkAllAllocationFailures(std.testing.allocator, patchAllocationExercise, .{shared});
+        try std.testing.checkAllAllocationFailures(std.testing.allocator, gradientAllocationExercise, .{shared});
     }
 }

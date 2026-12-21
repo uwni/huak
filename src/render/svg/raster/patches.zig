@@ -7,6 +7,7 @@ const std = @import("std");
 const g = @import("../../../drawing/geometry.zig");
 const style = @import("../../../drawing/style.zig");
 const patch_mesh = @import("../../../drawing/patches.zig");
+const bernstein = @import("../../../drawing/algebra.zig").bernstein;
 const color_patches = @import("../../../drawing/color_patches.zig");
 const scan = @import("scan.zig");
 const Color = style.Color;
@@ -91,7 +92,7 @@ fn canonicalReverse(c: [4]g.Point) bool {
 }
 
 fn evalCubic(c: [4]g.Point, t: f64) g.Point {
-    const b = patch_mesh.bernstein(t);
+    const b = bernstein.cubicWeights(t);
     return .{
         .x = c[0].x * b[0] + c[1].x * b[1] + c[2].x * b[2] + c[3].x * b[3],
         .y = c[0].y * b[0] + c[1].y * b[1] + c[2].y * b[2] + c[3].y * b[3],
@@ -112,8 +113,8 @@ fn evalCanonicalEdge(c: [4]g.Point, k: usize, n: usize) g.Point {
 }
 
 fn evalPatchPoint(net: *const [16]g.Point, u: f64, v: f64) g.Point {
-    const bu = patch_mesh.bernstein(u);
-    const bv = patch_mesh.bernstein(v);
+    const bu = bernstein.cubicWeights(u);
+    const bv = bernstein.cubicWeights(v);
     var x: f64 = 0;
     var y: f64 = 0;
     for (0..4) |i| for (0..4) |j| {
@@ -196,7 +197,7 @@ const CubicRamp = struct {
         return .{ .controls = controls, .colors = stops.colors[i..][0..2], .along_u = variation.u };
     }
     pub inline fn shade(self: @This(), dst: *[4]f32, u: f64, v: f64) void {
-        const b = patch_mesh.bernstein(if (self.along_u) u else v);
+        const b = bernstein.cubicWeights(if (self.along_u) u else v);
         const c = self.controls;
         const t = b[0] * c[0] + b[1] * c[1] + b[2] * c[2] + b[3] * c[3];
         scan.assign(dst, self.colors[0].lerp(self.colors[1], std.math.clamp(t, 0, 1)));

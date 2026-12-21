@@ -33,9 +33,7 @@ pub fn monotoneLine(curve: g.Cubic) bool {
 pub fn init(curve: g.Cubic, cubic: bool) !Direction {
     if (!curve.isFinite()) return error.NonFinite;
     if (!cubic) return constant(difference(curve.p3, curve.p0));
-    var a = difference(curve.p1, curve.p0);
-    const b = difference(curve.p2, curve.p1);
-    var c = difference(curve.p3, curve.p2);
+    var a, const b, var c = raw(curve).controls;
     if (equal(a, zero) and equal(c, zero)) return constant(b);
     // Cancel u or (1-u) to recover one-sided endpoint directions. Elevate
     // the remaining linear polynomial back to degree two.
@@ -64,6 +62,26 @@ pub fn init(curve: g.Cubic, cubic: bool) !Direction {
         return constant(a);
     }
     return .{ .controls = .{ a, b, c } };
+}
+
+/// Cubic velocity divided by three, without cancelling speed factors.
+fn raw(curve: g.Cubic) Direction {
+    return .{ .controls = .{ difference(curve.p1, curve.p0), difference(curve.p2, curve.p1), difference(curve.p3, curve.p2) } };
+}
+
+/// Refine a poorly conditioned velocity. The actual speed uses the raw
+/// polynomial, while angle and its derivative use the removable extension.
+pub fn refine(curve: g.Cubic, t: f64) !struct { tangent: g.Point, speed: f64, turn: f64 } {
+    const velocity = raw(curve).ray(t);
+    const field = try init(curve, true);
+    const d = field.ray(t);
+    const tangent = try (try narrow(d)).normalized();
+    const a, const b, const c = field.controls;
+    var delta: Ray = undefined;
+    inline for (0..2) |i| delta[i] = 2 * ((1 - @as(f128, t)) * (b[i] - a[i]) + t * (c[i] - b[i]));
+    const turn = (d[0] * delta[1] - d[1] * delta[0]) / (d[0] * d[0] + d[1] * d[1]);
+    const v = g.Point{ .x = @floatCast(velocity[0] * 3), .y = @floatCast(velocity[1] * 3) };
+    return .{ .tangent = tangent, .speed = v.norm(), .turn = @floatCast(turn) };
 }
 
 fn equal(a: Ray, b: Ray) bool {

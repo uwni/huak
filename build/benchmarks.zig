@@ -12,7 +12,7 @@ const runProgram = executables.runProgram;
 const desktopExecutable = executables.desktopExecutable;
 const runInstalled = executables.runInstalled;
 
-const Bench = enum { regions, regions_compare, path_storage, offset, compare, drawing, typst, language, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
+const Bench = enum { algebra, precision, lift, ribbon, visibility, expr, regions, regions_compare, path_storage, offset, compare, drawing, typst, language, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
 
 fn wants(selected: []const Bench, target: Bench) bool {
     return std.mem.findScalar(Bench, selected, target) != null;
@@ -27,6 +27,11 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
     const resources: Translator = .init(b.dependency("translate_c", .{}), .{ .c_source_file = b.path("bench/support/resources.h"), .target = config.target, .optimize = config.optimize });
     const metrics: Import = .{ .name = "metrics", .module = module(b, config.target, config.optimize, "bench/support/metrics.zig", &.{.{ .name = "resources", .module = resources.mod }}) };
     const programs = [_]struct { id: Bench, source: []const u8, imports: []const Import }{
+        .{ .id = .algebra, .source = "bench/algebra.zig", .imports = &.{ modules.huak, metrics } },
+        .{ .id = .precision, .source = "bench/precision.zig", .imports = &.{ modules.drawing, metrics } },
+        .{ .id = .lift, .source = "bench/lift.zig", .imports = &.{ modules.drawing, metrics } },
+        .{ .id = .ribbon, .source = "bench/ribbon.zig", .imports = &.{ modules.drawing, metrics } },
+        .{ .id = .visibility, .source = "bench/visibility.zig", .imports = &.{ modules.drawing, metrics } },
         .{ .id = .regions, .source = "bench/regions.zig", .imports = &.{ fixtures.regions, metrics, modules.clap } },
         .{ .id = .regions_compare, .source = "bench/regions_compare.zig", .imports = &.{modules.clap} },
         .{ .id = .path_storage, .source = "bench/path_storage.zig", .imports = &.{modules.drawing} },
@@ -35,6 +40,7 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
         .{ .id = .drawing, .source = "bench/drawing.zig", .imports = &.{ modules.native, fixtures.drawing_workflow, modules.options, metrics } },
         .{ .id = .typst, .source = "bench/typst.zig", .imports = &.{ modules.native, fixtures.sample, fixtures.typst_workflow, modules.options, metrics } },
         .{ .id = .language, .source = "bench/language.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .expr, .source = "bench/expr.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .pen_motion, .source = "bench/pen_motion.zig", .imports = &.{modules.huak} },
         .{ .id = .brushes, .source = "bench/brushes.zig", .imports = &.{ modules.native, modules.huak, metrics } },
         .{ .id = .plot, .source = "packages/plot/bench/native.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },

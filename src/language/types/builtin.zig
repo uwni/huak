@@ -24,6 +24,8 @@ pub const Builtin = enum(u8) {
     variable,
     linear,
     solution,
+    expr,
+    relation,
     text,
     picture,
     dict,
@@ -39,7 +41,7 @@ pub const Builtin = enum(u8) {
     typst_module,
     /// Where a labeled element of typeset content lies.
     anchor,
-    /// Colors that vary over the plane: a paint for fills and strokes.
+    /// Color as a function of a spatial or centerline coordinate.
     gradient,
     /// Builtin argument constraint: what paints a fill or a stroke, a color
     /// or a gradient.
@@ -118,7 +120,6 @@ pub const Builtin = enum(u8) {
     }
 
     pub const Field = enum {
-        path_linear_axis,
         color_r,
         color_g,
         color_b,
@@ -167,7 +168,6 @@ pub const Builtin = enum(u8) {
     /// Read-only native fields shared by type checking, worker analysis, and runtime dispatch.
     pub fn lookupField(self: Builtin, field: []const u8) ?FieldSpec {
         const fields = [_]FieldSpec{
-            .{ .id = .path_linear_axis, .owner = .path, .name = "linear_axis", .kind = .any },
             .{ .id = .color_r, .owner = .color, .name = "r", .kind = .number },
             .{ .id = .color_g, .owner = .color, .name = "g", .kind = .number },
             .{ .id = .color_b, .owner = .color, .name = "b", .kind = .number },

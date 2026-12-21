@@ -16,6 +16,7 @@ pub const prelude = .{
     .dict_remove = .{ .implicit = true, .args = .{ .dictionary = .dict, .key = .string }, .minimum = 2, .result = .boolean },
     .dict_keys = .{ .name = "keys", .implicit = true, .args = .{ .dictionary = .dict }, .minimum = 1, .result = .list },
     .copy = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .any },
+    .same_ref = .{ .implicit = true, .args = .{ .left = .any, .right = .any }, .minimum = 2, .result = .boolean },
 };
 
 pub const math = .{
@@ -57,6 +58,14 @@ pub const color = .{
     .oklch = .{ .args = .{ .lightness = .number, .chroma = .number, .hue = .angle, .alpha = .number }, .minimum = 3, .result = .color },
     .mix = .{ .args = .{ .a = .color, .b = .color, .t = .number }, .named = .{ .space = .string }, .minimum = 3, .result = .color },
     .sample = .{ .args = .{ .colors = .list, .value = .number }, .named = .{ .levels = .list, .space = .string }, .minimum = 2, .result = .color },
+};
+
+pub const expr = .{
+    .expr_partition = .{ .name = "partition", .args = .{ .f = .function, .low = .number, .high = .number }, .named = .{ .ymin = .number, .ymax = .number }, .minimum = 3, .result = .dict },
+    .expr_solve = .{ .name = "solve", .args = .{ .f = .function, .low = .number, .high = .number }, .minimum = 3, .result = .dict },
+    .expr_roots = .{ .name = "roots", .args = .{ .f = .function, .low = .number, .high = .number }, .minimum = 3, .result = .dict },
+    .expr_symbol = .{ .name = "symbol", .args = .{}, .minimum = 0, .result = .expr },
+    .expr_equal = .{ .name = "equal", .args = .{ .left = .any, .right = .any }, .named = .{ .target = .solver }, .minimum = 2, .result = .any },
 };
 
 pub const solver = .{

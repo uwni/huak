@@ -49,6 +49,8 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
                 value.nib = try (try conversions.penValue(self, nib)).fixedNib();
             }
             const legacy = arg.profile != null;
+            var motion: pen_geometry.Motion = undefined;
+            var buffer: pen_geometry.Motion.Buffer = undefined;
             if (legacy or arg.motion != null) {
                 if (legacy and (arg.width != null or value.nib != null or arg.motion != null) or value.dash.len != 0) {
                     self.native_message = "profile supplies the full width of a solid circular pen; motion uses a solid base nib";
@@ -63,15 +65,21 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
                 value.cap = .round;
                 value.join = .round;
                 const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else g.curve_tolerance;
-                value.motion = readMotion(scratch, if (legacy) arg.profile.? else arg.motion.?, legacy, tolerance) catch |err| {
+                motion = readMotion(self, &buffer, scratch, if (legacy) arg.profile.? else arg.motion.?, legacy, tolerance) catch |err| {
                     self.native_message = switch (err) {
                         error.InvalidFrameCorner => "frame corner must be strict, rotate, or overlap",
                         error.ConflictingFrameCorners => "path frames in one motion must use the same corner policy",
+                        error.MotionNeedsPolynomial => "motion accepts +, -, * and division by a nonzero constant",
+                        error.DivisionByZero => "the constant divisor of a motion expression must be nonzero",
+                        error.MotionExpressionLimit => "motion exceeds the polynomial degree or expression work limit",
+                        error.MultipleSymbols => "one motion track cannot combine different progress variables",
+                        error.DimensionMismatch => "scaling requires a dimensionless expression and rotation requires an angle or radians",
                         else => "motion requires a bounded polynomial or ordered [fraction,value] keys, nonnegative scale controls, and a positive physical tolerance",
                     };
                     if (legacy and err == error.InvalidMotion) return error.InvalidProfile;
                     return err;
                 };
+                value.motion = &motion;
             } else if (arg.tolerance != null) return error.InvalidMotion;
             try DisplayList.validateStyle(&.{ .pen = value });
             return storePen(self, value);
@@ -140,12 +148,13 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
     }
 }
 
-fn readMotion(a: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) !*const pen_geometry.Motion {
+fn readMotion(self: *const Runtime, buffer: *pen_geometry.Motion.Buffer, arena: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) !pen_geometry.Motion {
     const Motion = pen_geometry.Motion;
     const values = try sequence(input);
-    const tracks = try a.alloc(Motion.Track, if (legacy) 1 else values.len());
-    var keys: std.ArrayList(Motion.Key) = .empty;
-    var visits: usize = 0;
+    const tracks = try buffer.begin(arena, if (legacy) 1 else values.len());
+    var compiler: Motion.Compiler = undefined;
+    compiler.init(self.gpa, self.expressionProgram());
+    defer compiler.deinit();
     var corner: ?Motion.Corner = null;
     for (tracks, 0..) |*track, i| {
         var stops = values;
@@ -159,30 +168,25 @@ fn readMotion(a: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) 
                 const mode: Motion.Corner = if (op.len() == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op.get(1))) orelse return error.InvalidFrameCorner;
                 if (corner != null and corner.? != mode) return error.ConflictingFrameCorners;
                 corner = mode;
-                track.* = .{ .kind = kind, .first = keys.items.len, .len = 0 };
+                track.* = .{ .kind = kind, .first = buffer.keys.items.len, .len = 0 };
                 continue;
             }
             if (op.len() != 2) return error.InvalidMotion;
             const operand = op.get(1);
-            const list = types.sequence(operand);
-            if (list == null or (list.?.len() > 0 and list.?.get(0) == .string)) {
-                const polynomial = try @import("PenPolynomial.zig").read(operand, 0, &visits);
-                track.* = try polynomial.append(kind, a, &keys);
+            stops = types.sequence(operand) orelse {
+                track.* = try compiler.append(buffer, kind, try operand.expressionOperand());
                 continue;
-            }
-            stops = list.?;
+            };
         }
-        track.* = .{ .kind = kind, .first = keys.items.len, .len = stops.len() };
-        try keys.ensureUnusedCapacity(a, stops.len());
-        for (0..stops.len()) |j| {
+        track.* = .{ .kind = kind, .first = buffer.keys.items.len, .len = stops.len() };
+        for (try buffer.addKeys(stops.len()), 0..) |*key, j| {
             const pair = try sequence(stops.get(j));
             if (pair.len() != 2) return error.InvalidMotion;
             const v = if (legacy) try lengthPoints(pair.get(1)) else if (kind == .rotate) try angular(pair.get(1)) else try numeric(pair.get(1));
-            keys.appendAssumeCapacity(.{ .t = try numeric(pair.get(0)), .value = v });
+            key.* = .{ .t = try numeric(pair.get(0)), .value = v };
         }
     }
-    const motion = try a.create(Motion);
-    motion.* = .{ .tracks = tracks, .keys = keys.items, .tolerance = tolerance, .corner = corner orelse .strict };
+    const motion = Motion{ .tracks = tracks, .keys = buffer.keys.items, .tolerance = tolerance, .corner = corner orelse .strict };
     try motion.validate();
     return motion;
 }

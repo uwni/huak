@@ -1,13 +1,17 @@
 //! Independent, double precision geometry. Angles are in radians; lengths use
 //! the caller's common coordinate unit (the native scene adapter uses points).
 const std = @import("std");
+const DD = @import("algebra.zig").DoubleDouble;
+pub const crossSign = @import("predicates.zig").crossSign;
 
-/// Knuth's TwoSum. With finite intermediates, hi + lo is the exact sum.
-pub fn twoSum(a: f64, b: f64) struct { hi: f64, lo: f64 } {
-    @setFloatMode(.strict);
-    const s = a + b;
-    const v = s - a;
-    return .{ .hi = s, .lo = (a - (s - v)) + (b - v) };
+/// Counterclockwise, collinear or clockwise for three finite points.
+pub inline fn orientation(a: Point, b: Point, c: Point) std.math.Order {
+    return crossSign(a, b, a, c);
+}
+
+/// Compare dot(a, axis) with dot(b, axis) before rounding either projection.
+pub fn projectionOrder(a: Point, b: Point, axis: Point) std.math.Order {
+    return crossSign(b, a, .zero, .{ .x = -axis.y, .y = axis.x });
 }
 
 pub const Tolerance = struct {
@@ -81,12 +85,10 @@ pub const Point = extern struct {
         inline for (.{ "x", "y" }) |field| {
             const a = @field(origin, field);
             const b = @field(displacement, field);
-            const sum = a + b;
-            if (!std.math.isFinite(sum)) return error.NonFinite;
-            const virtual = sum - a;
-            const residual = (a - (sum - virtual)) + (b - virtual);
-            if (!std.math.isFinite(residual) or @abs(residual) > tolerance_ * 0.125) return error.PrecisionRange;
-            @field(result, field) = sum;
+            const sum = DD.sum(a, b);
+            if (!std.math.isFinite(sum.hi)) return error.NonFinite;
+            if (!std.math.isFinite(sum.lo) or @abs(sum.lo) > tolerance_ * 0.125) return error.PrecisionRange;
+            @field(result, field) = sum.hi;
         }
         return result;
     }
@@ -108,9 +110,18 @@ pub const Transform = struct {
         return .{ .a = x, .d = y };
     }
     pub fn rotation(angle: f64) Transform {
-        if (@abs(angle) == std.math.pi / 2.0) {
-            const sign: f64 = if (angle > 0) 1 else -1;
-            return .{ .a = 0, .b = sign, .c = -sign, .d = 0 };
+        // Encoded quadrant boundaries in a full turn have exact axes.
+        // Preserve their tangents across adjacent native primitives.
+        const quarter = std.math.pi / 2.0;
+        if (@abs(angle) <= std.math.tau) {
+            const k = @round(angle / quarter);
+            if (k * quarter == angle) {
+                const axes = [_]f64{ 1, 0, -1, 0 };
+                const i: u2 = @truncate(@as(u8, @intFromFloat(k + 4)));
+                const x = axes[i];
+                const y = axes[i -% 1];
+                return .{ .a = x, .b = y, .c = -y, .d = x };
+            }
         }
         const s = @sin(angle);
         const c = @cos(angle);
@@ -227,15 +238,33 @@ pub const Cubic = struct {
         }
         return true;
     }
-    pub fn at(self: Cubic, t: f64) Point {
+    pub inline fn at(self: Cubic, t: f64) Point {
         const ab = self.p0.lerp(self.p1, t);
         const bc = self.p1.lerp(self.p2, t);
         const cd = self.p2.lerp(self.p3, t);
-        return ab.lerp(bc, t).lerp(bc.lerp(cd, t), t);
+        var result = ab.lerp(bc, t).lerp(bc.lerp(cd, t), t);
+        // A near-zero coordinate can be smaller than the rounding error
+        // of three convex interpolation steps. Re-evaluate only affected
+        // coordinates, keeping the same parameter and original controls.
+        inline for (.{ "x", "y" }) |axis| {
+            const v = &@field(result, axis);
+            const scale = @max(@abs(@field(self.p0, axis)), @abs(@field(self.p1, axis)), @abs(@field(self.p2, axis)), @abs(@field(self.p3, axis)));
+            if (@abs(v.*) < 16 * std.math.floatEps(f64) * scale and t > 0 and t < 1) {
+                @branchHint(.unlikely);
+                v.* = @import("algebra.zig").bernstein.compensated([_]f64{ @field(self.p0, axis), @field(self.p1, axis), @field(self.p2, axis), @field(self.p3, axis) }, t);
+            }
+        }
+        return result;
     }
     pub fn derivative(self: Cubic, t: f64) Point {
         const u = 1 - t;
         return self.p1.sub(self.p0).scale(3 * u * u).add(self.p2.sub(self.p1).scale(6 * u * t)).add(self.p3.sub(self.p2).scale(3 * t * t));
+    }
+    pub fn secondDerivative(self: Cubic, t: f64) Point {
+        const a = self.p1.sub(self.p0);
+        const b = self.p2.sub(self.p1);
+        const c = self.p3.sub(self.p2);
+        return b.sub(a).lerp(c.sub(b), t).scale(6);
     }
     /// Limiting tangent vector at `t = 0` (first nonzero chord from `p0`), or `.zero` if stationary.
     pub fn startTangent(self: Cubic) Point {
@@ -350,77 +379,6 @@ pub fn quadraticRoots(a: f64, b: f64, c: f64, roots: *[2]f64) usize {
     return 2;
 }
 
-test "point arithmetic, finite values and mixed tolerance" {
-    const a: Point = .{ .x = 3, .y = 4 };
-    try std.testing.expectEqual(@as(f64, 5), a.norm());
-    try std.testing.expectEqual(@as(f64, 25), a.dot(a));
-    try std.testing.expectApproxEqAbs(@as(f64, 1), (try a.normalized()).norm(), 1e-14);
-    for ([_]f64{ 1e-320, 1e308 }) |magnitude| {
-        const unit = try (Point{ .x = magnitude, .y = magnitude }).normalized();
-        try std.testing.expect(unit.isFinite());
-        try std.testing.expectApproxEqAbs(@as(f64, 1), unit.norm(), 1e-14);
-    }
-    try std.testing.expectError(error.ZeroVector, Point.zero.normalized());
-    try std.testing.expect(!tolerance.equal(std.math.inf(f64), std.math.inf(f64)));
-    try std.testing.expect(tolerance.equal(1e8, 1e8 + 0.00001));
-}
-
-test "affine composition inversion and singular diagnostics" {
-    const p: Point = .{ .x = 3, .y = -2 };
-    const t = Transform.scaling(2, 3).then(Transform.rotation(std.math.pi / 2.0)).then(Transform.translation(5, 8));
-    try std.testing.expect(tolerance.points(t.apply(p), .{ .x = 11, .y = 14 }));
-    try std.testing.expect(tolerance.points((try t.inverse()).apply(t.apply(p)), p));
-    try std.testing.expectError(error.SingularTransform, Transform.scaling(0, 1).inverse());
-    try std.testing.expect(tolerance.points((try Transform.scaling(1e-10, 1e-10).inverse()).apply(.{ .x = 1e-10, .y = 1e-10 }), .{ .x = 1, .y = 1 }));
-}
-
-test "Bezier extrema, splitting and transformed tight bounds" {
-    const curve: Cubic = .{ .p0 = .{ .x = 0, .y = 0 }, .p1 = .{ .x = 0, .y = 4 }, .p2 = .{ .x = 4, .y = 4 }, .p3 = .{ .x = 4, .y = 0 } };
-    const b = curve.bounds();
-    try std.testing.expectApproxEqAbs(@as(f64, 3), b.max.y, 1e-13);
-    const halves = curve.split(0.4);
-    try std.testing.expect(tolerance.points(curve.at(0.2), halves.left.at(0.5)));
-    try std.testing.expect(tolerance.points(curve.at(0.7), halves.right.at(0.5)));
-    const cut = try curve.trimmed(0.2, 0.8);
-    try std.testing.expect(tolerance.points(cut.at(0.37), curve.at(0.2 + 0.6 * 0.37)));
-    const rotated = curve.transformed(Transform.rotation(std.math.pi / 4.0));
-    const tight = rotated.bounds();
-    try std.testing.expect(tight.width() < b.transformed(Transform.rotation(std.math.pi / 4.0)).width());
-    var i: usize = 0;
-    while (i <= 1000) : (i += 1) try std.testing.expect(tight.expanded(1e-12).contains(rotated.at(@as(f64, @floatFromInt(i)) / 1000)));
-}
-
-test "near linear derivative and degenerate cubic bounds" {
-    const line = Cubic.line(.{ .x = -4, .y = 6 }, .{ .x = 8, .y = 6 });
-    try std.testing.expectEqual(@as(f64, 0), line.bounds().height());
-    const point = Cubic.line(Point.zero, Point.zero);
-    try std.testing.expectEqual(@as(f64, 0), point.bounds().width());
-    try std.testing.expectError(error.InvalidParameter, line.trimmed(0.7, 0.3));
-}
-
-test "finite extreme-scale Bezier bounds contain their actual extrema" {
-    for ([_]f64{ 1e-308, 1, 1e308 }) |scale| {
-        const curve: Cubic = .{ .p0 = .zero, .p1 = .{ .x = 0, .y = scale }, .p2 = .{ .x = scale, .y = scale }, .p3 = .{ .x = scale, .y = 0 } };
-        const box = curve.bounds();
-        try std.testing.expect(box.min.isFinite() and box.max.isFinite());
-        try std.testing.expect(box.contains(curve.at(0.5)));
-        try std.testing.expectApproxEqRel(@as(f64, 0.75), box.max.y / scale, 1e-14);
-        for (0..101) |i| try std.testing.expect(box.contains(curve.at(@as(f64, @floatFromInt(i)) / 100)));
-    }
-}
-
-test "endpoint box is tight even when the internal controls are out of order" {
-    const curve: Cubic = .{
-        .p0 = .{ .x = 4, .y = -3 },
-        .p1 = .{ .x = -1, .y = 6 },
-        .p2 = .{ .x = 4, .y = -3 },
-        .p3 = .{ .x = -1, .y = 6 },
-    };
-    const expected = BBox.fromPoints(curve.p0, curve.p3);
-    try std.testing.expectEqual(expected, curve.bounds());
-    try std.testing.expectEqual(expected, curve.reversed().bounds());
-    // A single outside control must still trigger the extrema calculation.
-    var outside = curve;
-    outside.p1.x = 5;
-    try std.testing.expect(outside.bounds().max.x > expected.max.x);
+test {
+    _ = @import("geometry_test.zig");
 }

@@ -4,7 +4,7 @@ const bytecode = @import("../bytecode.zig");
 const builtin = @import("../builtin.zig");
 const types = @import("../types.zig");
 const Value = types.Value;
-const Type = types.Type;
+const arguments = @import("../arguments.zig");
 const Machine = @import("../Machine.zig");
 const validation = @import("validation.zig");
 const builtin_calls = @import("builtin_calls.zig");
@@ -12,18 +12,25 @@ const templates = @import("templates.zig");
 const lists = @import("lists.zig");
 const Error = Machine.Error;
 
+/// A function value can be inspected or invoked only after its module
+/// has entered initialization, including functions bound through .with.
+pub fn callable(self: *Machine, index: u32) Error!*const bytecode.Function {
+    if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
+    const function = &self.program.functions[index];
+    const module = function.module;
+    if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
+    return function;
+}
+
 pub fn callValue(self: *Machine, value: Value, count: usize) Error!void {
     if (value != .function) return self.fail("expected function, received {f}", .{self.program.fmtType(value.valueType())});
     if (value.function == .bound) return applyFunction(self, value.function, count, &.{}, false);
     switch (value.function) {
         .bytecode => |index| {
-            if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
-            const function = self.program.functions[index];
+            const function = try callable(self, index);
             // `.call` enters in bound slot order; `.call_value` receives call-site
             // positional arguments and must bind when named parameters exist.
             if (function.hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false);
-            const module = function.module;
-            if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
             try enter(self, index, count);
         },
         .native => |index| {
@@ -35,67 +42,33 @@ pub fn callValue(self: *Machine, value: Value, count: usize) Error!void {
     }
 }
 
-const FunctionParameters = struct {
-    names: []const []const u8,
-    kinds: []const Type,
-    positional_count: usize,
-    defaults: []const ?Value = &.{},
-    default_functions: []const ?u32 = &.{},
-    minimum: usize,
-    variadic: ?Type,
-    native: bool = false,
-};
-
-fn functionParameters(self: *Machine, target: types.Function.Target) Error!FunctionParameters {
-    return switch (target) {
-        .bytecode => |index| blk: {
-            if (index >= self.program.functions.len) return self.fail("invalid function reference", .{});
-            const function = self.program.functions[index];
-            if (!function.hasValidPositionalCount()) return self.fail("invalid positional parameter count for '{s}'", .{function.name});
-            if (function.parameter_names.len < function.fixedCount()) return self.fail("invalid function parameter names", .{});
-            break :blk .{ .names = function.parameter_names[0..function.fixedCount()], .kinds = function.parameters[0..function.fixedCount()], .positional_count = function.positionalCount(), .defaults = function.defaults, .default_functions = function.default_functions, .minimum = function.requiredPositionalCount(), .variadic = function.variadic };
-        },
-        .native => |index| blk: {
-            const id = std.enums.fromInt(builtin.Id, index) orelse return self.fail("invalid native function reference", .{});
-            const signature = builtin.signature(id);
-            break :blk .{ .names = signature.parameter_names, .kinds = signature.args, .positional_count = signature.positional_count, .minimum = signature.minimum, .variadic = signature.variadic, .native = true };
-        },
-    };
-}
-
 /// Both .with and named function-value calls use this binding path. Bound
 /// arguments are evaluated at .with; only explicit values are retained.
 fn applyFunction(self: *Machine, function: types.Function, count: usize, names: []const ?[]const u8, partial: bool) Error!void {
     if (names.len != 0 and names.len != count) return self.fail("invalid function argument names", .{});
     const target = function.target();
-    if (!partial and target == .bytecode) {
-        if (target.bytecode >= self.program.functions.len) return self.fail("invalid function reference", .{});
-        const module = self.program.functions[target.bytecode].module;
-        if (module >= self.module_states.len or self.module_states[module] == 0) return self.fail("function module is not initialized", .{});
-    }
-    const parameters = try functionParameters(self, target);
-    const prior: ?*types.Function.Bound = if (function == .bound) function.bound else null;
-    const ordered = @import("../arguments.zig").bind(Value, self.gpa, parameters.names, parameters.positional_count, parameters.variadic != null, if (prior) |bound| bound.arguments else &.{}, if (prior) |bound| bound.names else &.{}, try self.arguments(count), names) catch |err| switch (err) {
+    if (!partial and target == .bytecode) _ = try callable(self, target.bytecode);
+    const parameters = arguments.Parameters.init(self.program, target) catch |err| switch (err) {
+        error.InvalidFunction => return self.fail("invalid function reference", .{}),
+        error.InvalidNativeFunction => return self.fail("invalid native function reference", .{}),
+        error.InvalidPositionalCount => return self.fail("invalid positional parameter count for '{s}'", .{self.program.functions[target.bytecode].name}),
+        error.InvalidParameterNames => return self.fail("invalid function parameter names", .{}),
+    };
+    const prior = if (function == .bound) function.bound else null;
+    const binding = arguments.Binding(Value).order(self.gpa, parameters, if (prior) |p| p.arguments else &.{}, if (prior) |p| p.names else &.{}, try self.arguments(count), names) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.PositionalOnlyArgument => return self.fail("positional-only parameter cannot be passed by name", .{}),
         else => return self.fail("invalid function arguments: {t}", .{err}),
     };
-    defer self.gpa.free(ordered);
-    var highest: usize = 0;
-    for (ordered, 0..) |value, i| if (value != null) {
-        highest = i + 1;
-    };
+    defer self.gpa.free(binding.slots);
+    const ordered = binding.slots[0..binding.count];
     if (partial) {
-        var used: usize = 0;
-        for (ordered) |value| if (value != null) {
-            used += 1;
-        };
-        const values = try self.arena.allocator().alloc(Value, used);
-        const labels = try self.arena.allocator().alloc(?[]const u8, used);
+        const values = try self.arena.allocator().alloc(Value, binding.used);
+        const labels = try self.arena.allocator().alloc(?[]const u8, binding.used);
         var next: usize = 0;
-        for (ordered, 0..) |value, i| if (value) |item| {
-            values[next] = try validation.coerce(self, try templates.materialize(self, item), if (i < parameters.kinds.len) parameters.kinds[i] else parameters.variadic.?);
-            labels[next] = if (i < parameters.names.len) parameters.names[i] else null;
+        for (ordered, 0..) |slot, i| if (slot.value()) |item| {
+            values[next] = try validation.coerce(self, try templates.materialize(self, item), parameters.kind(i));
+            labels[next] = parameters.name(i);
             next += 1;
         };
         const bound = try self.arena.allocator().create(types.Function.Bound);
@@ -103,23 +76,23 @@ fn applyFunction(self: *Machine, function: types.Function, count: usize, names: 
         self.stack.items.len -= count;
         return self.push(.{ .function = .{ .bound = bound } });
     }
-    const total = if (parameters.native) @max(highest, parameters.minimum) else @max(highest, parameters.names.len);
-    for (ordered[0..total], 0..) |*value, i| if (value.* == null) {
-        if (i < parameters.default_functions.len and parameters.default_functions[i] != null) {
-            value.* = try self.invokeFunction(.{ .function = .{ .bytecode = parameters.default_functions[i].? } }, &.{});
-        } else if (i < parameters.defaults.len and parameters.defaults[i] != null) {
-            value.* = parameters.defaults[i].?;
-        } else if (parameters.native and i >= parameters.minimum) {
-            value.* = .omitted;
-        } else if (!parameters.native and i >= parameters.positional_count) {
-            return self.fail("missing required named argument '{s}'", .{parameters.names[i]});
-        } else return self.fail("missing function argument '{s}'", .{parameters.names[i]});
+    for (ordered, 0..) |*slot, i| if (slot.* == .empty) {
+        const default: Value = switch (parameters.missing(i)) {
+            .call => |index| try self.invokeFunction(.{ .function = .{ .bytecode = index } }, &.{}),
+            .constant => |v| v,
+            .omitted => .omitted,
+            .required => if (parameters.native_minimum == null and i >= parameters.positional_count)
+                return self.fail("missing required named argument '{s}'", .{parameters.names[i]})
+            else
+                return self.fail("missing function argument '{s}'", .{parameters.names[i]}),
+        };
+        slot.* = .{ .supplied = default };
     };
     self.stack.items.len -= count;
-    for (ordered[0..total]) |value| try self.push(value.?);
+    for (ordered) |slot| try self.push(slot.value().?);
     switch (target) {
-        .bytecode => |index| try enter(self, index, total),
-        .native => |index| try builtin_calls.callBuiltin(self, index, total),
+        .bytecode => |index| try enter(self, index, ordered.len),
+        .native => |index| try builtin_calls.callBuiltin(self, index, ordered.len),
     }
 }
 
@@ -135,7 +108,7 @@ pub fn importModule(self: *Machine, instruction: bytecode.Instruction) Error!voi
 
 /// A module export is used only after the module has been initialized.
 pub fn checkModule(self: *Machine, instruction: bytecode.Instruction) Error!void {
-    if (instruction.a >= self.module_states.len or self.module_states[instruction.a] != 2)
+    if (!instruction.moduleReady(self.module_states))
         return self.fail("module is not initialized; execute its import before using its exports", .{});
 }
 

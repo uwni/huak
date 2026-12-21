@@ -11,14 +11,30 @@ pub const Cap = strokes.Cap;
 pub const Join = strokes.Join;
 pub const FillRule = enum { nonzero, evenodd };
 
-/// What paints a fill or a stroke: one color, or a gradient that varies
-/// over the plane in the path's own coordinates. A fill and a stroke each
-/// have one.
+/// A single color or a gradient in local coordinates. Strokes also supply
+/// oriented centerline coordinates, including at overlapping positions.
 pub const Paint = union(enum) {
     color: Color,
     gradient: *const Gradient,
 
     pub const black: Paint = .{ .color = .black };
+
+    pub fn pathGradient(self: *const Paint) ?*const Gradient.PathGradient {
+        return switch (self.*) {
+            .color => null,
+            .gradient => |gradient| if (gradient.* == .path) &gradient.path else null,
+        };
+    }
+
+    pub fn validate(self: *const Paint, component: Style.Component) !void {
+        switch (self.*) {
+            .color => |color| if (!color.valid()) return error.InvalidColor,
+            .gradient => |gradient| {
+                if (component == .fill and gradient.* == .path) return error.PathGradientRequiresStroke;
+                try gradient.validate();
+            },
+        }
+    }
 
     /// The colors it paints: its color, or the gradient's.
     pub fn palette(self: *const Paint) []const Color {
@@ -109,13 +125,12 @@ pub const Pen = struct {
         return self.nib != null or self.motion != null;
     }
 
-    /// Whether outputs draw its stroke from the shape the geometry kernel
-    /// resolves, not as a native stroke: when a nib or a motion shapes it,
-    /// and when a mesh paints it, since a mesh paints only as a fill.
+    /// Resolve physical pens, mesh fills and centerline-dependent paints
+    /// before submitting an ordinary backend stroke.
     pub fn resolvesStroke(self: *const Pen) bool {
         return self.needsGeometry() or switch (self.paint) {
             .color => false,
-            .gradient => |gradient| gradient.isMesh(),
+            .gradient => |gradient| gradient.kind() != .ramp,
         };
     }
 
@@ -156,6 +171,7 @@ pub const Gradient = union(enum) {
     /// A scalar field around a center through color stops (see `Conic`).
     fan: Conic,
     color_patches: ColorPatches,
+    path: PathGradient,
 
     const sampling = @import("style/sampling.zig");
     pub const Ramp = sampling.Ramp;
@@ -169,19 +185,25 @@ pub const Gradient = union(enum) {
     pub const Conic = @import("style/Conic.zig");
 
     pub const ColorPatches = @import("style/ColorPatches.zig");
+    pub const PathGradient = @import("style/PathGradient.zig");
 
     pub const Store = @import("style/Store.zig");
+
+    pub fn validate(self: *const Gradient) !void {
+        switch (self.*) {
+            inline else => |*value| try value.validate(),
+        }
+    }
 
     pub fn clone(self: Gradient, allocator: std.mem.Allocator, store: ?*Store) !Gradient {
         switch (self) {
             .patches => |patches| return .{ .patches = try patches.pooled(allocator, store) },
             .fan => |conic| return .{ .fan = try conic.dupe(allocator) },
             .color_patches => |patches| return .{ .color_patches = try patches.pooled(allocator, store) },
+            .path => |path| return .{ .path = try path.dupe(allocator) },
             inline .linear, .radial => |ramp, tag| {
-                const colors = try allocator.dupe(Color, ramp.colors);
-                errdefer allocator.free(colors);
-                const offsets = try allocator.dupe(f64, ramp.offsets);
-                return @unionInit(Gradient, @tagName(tag), Ramp{ .start = ramp.start, .end = ramp.end, .colors = colors, .offsets = offsets });
+                const scale = try ramp.scale().dupe(allocator);
+                return @unionInit(Gradient, @tagName(tag), Ramp{ .start = ramp.start, .end = ramp.end, .colors = scale.colors, .offsets = scale.positions });
             },
         }
     }
@@ -192,10 +214,8 @@ pub const Gradient = union(enum) {
             .patches => |patches| patches.shared.?.release(),
             .fan => |conic| conic.free(allocator),
             .color_patches => |patches| patches.shared.?.release(),
-            .linear, .radial => |ramp| {
-                allocator.free(ramp.colors);
-                allocator.free(ramp.offsets);
-            },
+            .linear, .radial => |ramp| ramp.scale().free(allocator),
+            .path => |path| path.scale.free(allocator),
         }
     }
 
@@ -204,7 +224,8 @@ pub const Gradient = union(enum) {
             .patches => |patches| patches.points.len * (@sizeOf([16]g.Point) + @sizeOf([16]f64)) + patches.stops.levels.len * (@sizeOf(f64) + @sizeOf(Color)),
             .fan => |conic| conic.points.len * (@sizeOf(g.Point) + @sizeOf(f64)) + conic.stops.levels.len * (@sizeOf(f64) + @sizeOf(Color)),
             .color_patches => |patches| patches.points.len * (@sizeOf([16]g.Point) + @sizeOf([4]Color)),
-            .linear, .radial => |ramp| ramp.colors.len * @sizeOf(Color) + ramp.offsets.len * @sizeOf(f64),
+            .linear, .radial => |ramp| ramp.scale().dataSize(),
+            .path => |path| path.scale.dataSize(),
         };
     }
 
@@ -216,17 +237,22 @@ pub const Gradient = union(enum) {
             .fan => |conic| conic.stops.colors,
             .color_patches => |patches| std.mem.bytesAsSlice(Color, std.mem.sliceAsBytes(patches.colors)),
             .linear, .radial => |ramp| ramp.colors,
+            .path => |path| path.scale.colors,
         };
     }
 
-    /// Whether it is a mesh of patches or wedges, which paints only them,
-    /// not all of what it fills or strokes, and which outputs draw only as a
-    /// fill: a stroke painted with a mesh is drawn as its footprint.
-    pub fn isMesh(self: Gradient) bool {
-        return switch (self) {
-            .patches, .fan, .color_patches => true,
-            .linear, .radial => false,
+    pub fn kind(self: *const Gradient) enum { ramp, mesh, path } {
+        return switch (self.*) {
+            .patches, .fan, .color_patches => .mesh,
+            .linear, .radial => .ramp,
+            .path => .path,
         };
+    }
+
+    /// A mesh covers only its patches or wedges. A path gradient becomes
+    /// a spatial paint when it is bound to a particular stroke.
+    pub fn isMesh(self: *const Gradient) bool {
+        return self.kind() == .mesh;
     }
 
     /// Hashes the kind and the active payload only.
@@ -239,6 +265,7 @@ pub const Gradient = union(enum) {
                 h = hashBytes(h, std.mem.asBytes(&digest));
             },
             .fan => |conic| h = conic.hash(h),
+            .path => |*path| h = path.hash(h),
             .color_patches => |patches| {
                 const digest = patches.digest();
                 h = hashBytes(h, std.mem.asBytes(&digest));
@@ -246,8 +273,7 @@ pub const Gradient = union(enum) {
             .linear, .radial => |ramp| {
                 h = hashBytes(h, bits(&ramp.start));
                 h = hashBytes(h, bits(&ramp.end));
-                h = hashBytes(h, bits(ramp.colors));
-                h = hashBytes(h, bits(ramp.offsets));
+                h = ramp.scale().hash(h);
             },
         }
         return h;
@@ -258,11 +284,12 @@ pub const Gradient = union(enum) {
         return switch (a.*) {
             .patches => |patches| patches.eql(b.patches),
             .fan => |conic| conic.eql(b.fan),
+            .path => |*path| path.eql(&b.path),
             .color_patches => |patches| patches.eql(b.color_patches),
             inline .linear, .radial => |ramp, tag| {
                 const other = @field(b.*, @tagName(tag));
                 return std.mem.eql(u8, bits(&ramp.start), bits(&other.start)) and std.mem.eql(u8, bits(&ramp.end), bits(&other.end)) and
-                    std.mem.eql(u8, bits(ramp.colors), bits(other.colors)) and std.mem.eql(u8, bits(ramp.offsets), bits(other.offsets));
+                    ramp.scale().eql(other.scale());
             },
         };
     }

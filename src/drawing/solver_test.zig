@@ -228,3 +228,22 @@ test "oversized variable metadata fails before count or matrix stride overflow" 
     try std.testing.expectEqual(std.math.maxInt(usize), solver.variable_count);
     try std.testing.expectError(error.NumericalOverflow, solver.solve());
 }
+
+test "affine composition owns its terms and preserves order and subnormal quotients" {
+    const t = std.testing;
+    const tiny = std.math.floatTrueMin(f64);
+    const x: constraints.LinearExpr = .{ .constant = tiny, .terms = &.{.{ .variable = 0, .coefficient = tiny }} };
+    const scaled = try x.scaleAlloc(t.allocator, .divide, tiny);
+    defer t.allocator.free(scaled.terms);
+    try t.expectEqual(1, scaled.constant);
+    try t.expectEqual(1, scaled.terms[0].coefficient);
+    const difference = try scaled.combineAlloc(t.allocator, .subtract, scaled);
+    defer t.allocator.free(difference.terms);
+    try t.expectEqual(0, difference.constant);
+    try t.expectEqual(2, difference.terms.len);
+    try t.expectEqual(1, difference.terms[0].coefficient);
+    try t.expectEqual(-1, difference.terms[1].coefficient);
+    try t.expectError(error.DivisionByZero, scaled.scaleAlloc(t.allocator, .divide, -0.0));
+    try t.expectError(error.NonFinite, scaled.scaleAlloc(t.allocator, .divide, tiny));
+    try t.expectError(error.OutOfMemory, x.combineAlloc(t.failing_allocator, .add, x));
+}

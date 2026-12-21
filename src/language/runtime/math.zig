@@ -15,14 +15,11 @@ const numeric = conversions.numeric;
 /// The math namespace and vectors.
 pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     switch (id) {
-        .sin, .cos, .tan => {
-            const x = try angular(arg.angle);
-            return number(switch (id) {
-                .sin => @sin(x),
-                .cos => @cos(x),
-                .tan => @tan(x),
-                else => unreachable,
-            });
+        .tan => return number(@tan(try angular(arg.angle))),
+        .sin, .cos, .abs, .sqrt => {
+            const input = if (id == .sin or id == .cos) arg.angle else arg.value;
+            const op = @field(units.Unary, @tagName(id));
+            return types.fromQuantity(try op.apply(try types.asQuantity(input)));
         },
         .gamma, .lgamma => {
             const x = try numeric(arg.value);
@@ -32,37 +29,18 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         .beta => return number(try special.beta(try numeric(arg.a), try numeric(arg.b))),
         .erf => return number(special.erf(try numeric(arg.value))),
         .erfc => return number(special.erfc(try numeric(arg.value))),
-        .sqrt, .abs => {
-            var quantity = try types.asQuantity(arg.value);
-            if (id == .sqrt) quantity = try units.squareRoot(quantity) else quantity.value = @abs(quantity.value);
-            return types.fromQuantity(try quantity.checked());
-        },
-        .log, .log10 => {
+        .log, .log10, .floor, .ceil, .round => {
             const x = try numeric(arg.value);
-            if (x <= 0) return error.DomainError;
-            return number(if (id == .log) @log(x) else @log10(x));
+            if ((id == .log or id == .log10) and x <= 0) return error.DomainError;
+            return number(try @field(units.Unary, @tagName(id)).scalar(x));
         },
-        .floor, .ceil, .round => {
-            const x = try numeric(arg.value);
-            // Halves round away from zero, as Typst's calc.round does.
-            return number(switch (id) {
-                .floor => @floor(x),
-                .ceil => @ceil(x),
-                else => @round(x),
-            });
-        },
-        .min, .max, .pow, .atan2 => {
-            const first, const second = switch (id) {
-                .pow => .{ arg.base, arg.exponent },
-                .atan2 => .{ arg.y, arg.x },
-                else => .{ arg.a, arg.b },
-            };
-            const x = try types.asQuantity(first);
-            const y = try types.asQuantity(second);
-            if (id == .pow) return types.fromQuantity(try units.arithmetic(.power, x, y));
-            const order = try units.compare(x, y);
-            if (id == .atan2) return .{ .quantity = .{ .value = std.math.atan2(x.value, y.value), .dimension = .rotation } };
-            return if ((id == .min and order != .gt) or (id == .max and order != .lt)) first else second;
+        .min, .max => return numeric_ops.extremum(if (id == .min) .min else .max, arg.a, arg.b),
+        .pow => return types.fromQuantity(try units.arithmetic(.power, try types.asQuantity(arg.base), try types.asQuantity(arg.exponent))),
+        .atan2 => {
+            const y = try types.asQuantity(arg.y);
+            const x = try types.asQuantity(arg.x);
+            _ = try units.compare(y, x);
+            return .{ .quantity = .{ .value = std.math.atan2(y.value, x.value), .dimension = .rotation } };
         },
         .vec2 => return numeric_ops.makeVec2(arg.x, arg.y),
         .vec3 => return numeric_ops.makeVector(3, .{ arg.x, arg.y, arg.z }),

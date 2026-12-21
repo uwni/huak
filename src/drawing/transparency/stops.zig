@@ -3,7 +3,7 @@
 //! at the next event are determined before projecting to output precision.
 const std = @import("std");
 const Mapping = @import("axis.zig").Mapping;
-const Q = @import("Rational.zig");
+const Q = @import("../algebra.zig").Rational;
 const style = @import("../style.zig");
 const Color = style.Color;
 const Allocator = std.mem.Allocator;
@@ -17,7 +17,7 @@ const Stop = struct {
         return if (squared and !s.m.irrational) x.square() else x;
     }
 
-    fn order(x: Stop, y: Stop, a: Allocator) Allocator.Error!std.math.Order {
+    fn order(x: Stop, y: Stop, a: Allocator) (Allocator.Error || error{NonFinite})!std.math.Order {
         if (x.m == y.m) {
             if (x.i == y.i) return .eq;
             if (x.m.exact) |p| return if (p[x.i].equal(p[y.i])) .eq else std.math.order(x.i, y.i);

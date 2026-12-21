@@ -42,6 +42,7 @@ pub fn callBuiltin(self: *Machine, index_: u32, count: usize) Error!void {
 /// Language primitives need no geometry/typesetting host.
 pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value {
     switch (id) {
+        inline .expr_partition, .expr_solve, .expr_roots => |op| return try @import("partition.zig").analyze(self, op, builtin.arguments(op, args)),
         .seed => {
             self.random = .init(@bitCast(builtin.arguments(.seed, args).value.int));
             return .unit;
@@ -87,6 +88,15 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
             const value = try types.ownedList(arena, .string, keys);
             value.list.owned.owner = self.identity;
             return value;
+        },
+        .same_ref => {
+            const arg = builtin.arguments(.same_ref, args);
+            for (args) |value| switch (value) {
+                .record, .list, .dict => {},
+                else => return self.fail("same_ref requires lists, dictionaries or structs", .{}),
+            };
+            const key = templates.SequenceKey.of;
+            return .{ .boolean = std.meta.eql(key(arg.left), key(arg.right)) };
         },
         .copy => {
             const original = builtin.arguments(.copy, args).value;

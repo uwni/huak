@@ -111,60 +111,139 @@ pub fn twiceSegmentArea(self: Arc) f64 {
     return self.u.cross(self.v) * d;
 }
 
+// A stored quarter turn has an exact axis-aligned end in the local
+// frame. Other sweeps are binary64 radian values.
+pub fn extent(self: Arc) f128 {
+    return if (@abs(self.sweep) == quarter) std.math.pi / 2.0 else @abs(self.sweep);
+}
+
+/// Ratio of the positive directed angle to the sweep. Keep binary128
+/// through the division, even if the input is below binary64 range.
+pub fn direction(self: Arc, x: f128, y: f128) ?f128 {
+    if (self.sweep == 0 or x < 0 or y < 0 or (x == 0 and y == 0)) return null;
+    if (y == 0) return 0;
+    const angle = if (y <= x) std.math.atan(y / x) else @as(f128, std.math.pi / 2.0) - std.math.atan(x / y);
+    return angle / self.extent();
+}
+
+pub fn halfTime(self: Arc, z: f128) f128 {
+    return 2 * std.math.atan(z) / self.extent();
+}
+
+/// Invert just the angular coordinate. Use the same determinant
+/// expansion as orientation so a large center cannot erase a small
+/// transverse component before the subtraction.
+pub fn timeOf(self: Arc, point: Point) ?f64 {
+    if (point.eql(self.start)) return 0;
+    if (point.eql(self.end)) return 1;
+    const cross = @import("../predicates.zig").wideCross;
+    const s = g.crossSign(.zero, self.u, .zero, self.v);
+    if (s == .eq) return null;
+    const x = cross(self.center, point, .zero, self.v);
+    const y = cross(.zero, self.u, self.center, point);
+    const t = self.direction(if (s == .lt) -x else x, if ((s == .lt) != (self.sweep < 0)) -y else y) orelse return null;
+    return if (t <= 1) @floatCast(t) else null;
+}
+
+/// (h+a) z² - 2 b z + h-a = 0 in z=tan(|angle|/2). Use the
+/// large numerator for one root and the product for the other. No
+/// subtraction of almost equal angles at a short span or a seam.
+pub fn axisTimes(self: Arc, comptime axis: []const u8, boundary: f64, out: *[2]f64) usize {
+    if (self.sweep == 0) return 0;
+    const a = @field(self.u, axis);
+    const b = if (self.sweep > 0) @field(self.v, axis) else -@field(self.v, axis);
+    if (a == 0 and b == 0) return 0;
+    const c = @field(self.center, axis);
+    const radius_value = self.radius();
+    // A single sine or cosine is monotone on a quadrant. Invert it
+    // directly if the subtraction and the domain comparisons are safe.
+    if (a == 0 or b == 0) {
+        const span = if (a == 0) b else a;
+        const r = radius_value orelse @abs(span);
+        const offset = @import("../algebra.zig").DoubleDouble.difference(boundary, c);
+        const h = if (span < 0) -offset.hi else offset.hi;
+        if (offset.lo == 0 and std.math.isFinite(h) and @abs(self.sweep) >= std.math.floatMin(f64)) {
+            if (h < 0 or h > r) return 0;
+            if (h == 0 or h == r) {
+                const start = (h == 0) == (a == 0);
+                if (!start and @abs(self.sweep) != quarter) return 0;
+                out[0] = if (start) 0 else 1;
+                return 1;
+            }
+            // Near the extremum, preserve r-h before division. The
+            // rounded quotient alone can move a cut onto the tangent.
+            const q = h / r;
+            if (q >= std.math.floatMin(f64) and q < 1 - 0x1p-10) {
+                const angle = if (a == 0) std.math.asin(q) else std.math.acos(q);
+                const t = angle / @abs(self.sweep);
+                if (@abs(t - 1) > 0x1p-40) {
+                    if (t > 1) return 0;
+                    out[0] = t;
+                    return 1;
+                }
+            }
+        }
+    }
+    return self.axisSolve(f64, a, b, c, boundary, radius_value, out) orelse
+        self.axisSolve(f128, a, b, c, boundary, radius_value, out).?;
+}
+
+fn axisSolve(self: Arc, comptime F: type, a: F, b: F, c: F, boundary: F, circle: ?f64, out: *[2]f64) ?usize {
+    @setFloatMode(.strict);
+    const DD = @import("../algebra.zig").DoubleDouble;
+    const offset = DD.twoSum(F, boundary, -c);
+    const h = offset.hi;
+    const span2 = if (circle) |r| @as(F, r) * r else a * a + b * b;
+    var disc = span2 - h * h;
+    if (F == f64) {
+        // A generous separation also protects the square root and
+        // ensuing angle from relative loss. Otherwise reevaluate wide.
+        if (!std.math.isFinite(disc) or offset.lo != 0 or span2 < std.math.floatMin(f64) or
+            @abs(disc) < (span2 + h * h) * 0x1p-5) return null;
+    } else if (@abs(disc) < 0x1p-48 * (span2 + h * h)) {
+        const sum = @import("../predicates.zig").wideSum;
+        const aa = if (circle != null) span2 else a * a;
+        const bb = if (circle != null) 0 else b * b;
+        disc = sum(&.{ aa, bb, -boundary * boundary, 2 * boundary * c, -c * c });
+    }
+    if (disc < 0) return 0;
+    if (disc == 0) {
+        const t = self.direction(if (h < 0) -a else a, if (h < 0) -b else b) orelse return 0;
+        if (t > 1) return 0;
+        out[0] = @floatCast(t);
+        return 1;
+    }
+    const k = b + std.math.copysign(@sqrt(disc), b);
+    var n: usize = 0;
+    for ([_]F{ ((h - a) + offset.lo) / k, k / ((h + a) + offset.lo) }) |z| {
+        if (F == f64 and (@abs(z - 1) < 0x1p-40 or (z >= 0 and z < std.math.floatMin(f64) and h != a))) return null;
+        if (!(z >= 0 and z <= 1)) continue;
+        const t = if (F == f64) 2 * std.math.atan(z) / @abs(self.sweep) else self.halfTime(z);
+        if (F == f64 and (@abs(t - 1) < 0x1p-40 or @abs(self.sweep) < std.math.floatMin(f64))) return null;
+        if (t > 1) continue;
+        const u: f64 = @floatCast(t);
+        if (n != 0 and u == out[0]) continue;
+        out[n] = u;
+        n += 1;
+    }
+    if (n == 2 and out[1] < out[0]) std.mem.swap(f64, &out[0], &out[1]);
+    return n;
+}
+
+/// Map a directed angle to a native span without extending either end.
 pub fn angleTime(self: Arc, angle: f64) ?f64 {
     if (self.sweep == 0 or !std.math.isFinite(angle)) return null;
     var a = @rem(angle, std.math.tau);
     if (a > std.math.pi) a -= std.math.tau;
     if (a < -std.math.pi) a += std.math.tau;
-    const t = a / self.sweep;
-    const epsilon = 8 * std.math.floatEps(f64);
-    if (t < -epsilon or t > 1 + epsilon) return null;
-    return std.math.clamp(t, 0, 1);
+    if (@abs(a) > @abs(self.sweep) or (a != 0 and (a < 0) != (self.sweep < 0))) return null;
+    return a / self.sweep;
 }
 
-/// Invert just the angular coordinate. The caller checks the residual in
-/// physical units. A singular frame needs a one-coordinate solve instead.
-pub fn timeOf(self: Arc, point: Point) ?f64 {
-    if (point.eql(self.start)) return 0;
-    if (point.eql(self.end)) return 1;
-    const dx = @as(f128, point.x) - self.center.x;
-    const dy = @as(f128, point.y) - self.center.y;
-    const det = @as(f128, self.u.x) * self.v.y - @as(f128, self.u.y) * self.v.x;
-    if (det == 0) return null;
-    const x = dx * self.v.y - dy * self.v.x;
-    const y = self.u.x * dy - self.u.y * dx;
-    const magnitude = @max(@abs(x), @abs(y));
-    if (magnitude == 0) return null;
-    const scale = if (det < 0) -magnitude else magnitude;
-    return self.angleTime(std.math.atan2(@as(f64, @floatCast(y / scale)), @as(f64, @floatCast(x / scale))));
-}
-
-/// Roots of one coordinate, including tangent contacts. A constant
-/// coordinate gives no cuts. Adjacent intervals share the same endpoints.
-pub fn axisTimes(self: Arc, comptime axis: []const u8, boundary: f64, out: *[2]f64) usize {
-    const a = @field(self.u, axis);
-    const b = @field(self.v, axis);
-    const span = self.radius() orelse std.math.hypot(a, b);
-    if (span == 0) return 0;
-    const q = (boundary - @field(self.center, axis)) / span;
-    if (@abs(q) > 1) return 0;
-    const shift = std.math.atan2(b, a);
-    const delta = std.math.acos(q);
-    // At the negative extremum, shift-pi and shift+pi denote the same
-    // contact. Reducing their rounded values separately can split it.
-    if (@abs(q) == 1) {
-        out[0] = self.angleTime(shift - delta) orelse return 0;
-        return 1;
-    }
-    var n: usize = 0;
-    for ([_]f64{ shift - delta, shift + delta }) |angle| {
-        const t = self.angleTime(angle) orelse continue;
-        if (n != 0 and t == out[0]) continue;
-        out[n] = t;
-        n += 1;
-    }
-    if (n == 2 and out[1] < out[0]) std.mem.swap(f64, &out[0], &out[1]);
-    return n;
+fn covers(self: Arc, a: f64, b: f64) bool {
+    if (a < 0 or (if (self.sweep > 0) b < 0 else b > 0)) return false;
+    if (@abs(self.sweep) == quarter) return true;
+    return self.angleTime(std.math.atan2(b, a)) != null;
 }
 
 pub fn bounds(self: Arc) g.BBox {
@@ -173,11 +252,10 @@ pub fn bounds(self: Arc) g.BBox {
         const a = @field(self.u, axis);
         const b = @field(self.v, axis);
         if (a != 0 or b != 0) {
-            const shift = std.math.atan2(b, a);
             const span = self.radius() orelse std.math.hypot(a, b);
             const c = @field(self.center, axis);
-            if (self.angleTime(shift) != null) @field(box.max, axis) = @max(@field(box.max, axis), c + span);
-            if (self.angleTime(shift + std.math.pi) != null) @field(box.min, axis) = @min(@field(box.min, axis), c - span);
+            if (self.covers(a, b)) @field(box.max, axis) = @max(@field(box.max, axis), c + span);
+            if (self.covers(-a, -b)) @field(box.min, axis) = @min(@field(box.min, axis), c - span);
         }
     }
     return box;

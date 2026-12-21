@@ -160,7 +160,7 @@ pub fn allocatedBytes(self: *const Scene) usize {
         self.storage.segments.allocatedBytes() +
         self.links.capacity * @sizeOf(Link) + self.containers.capacity * @sizeOf(Container) +
         self.exclusions.capacity * @sizeOf(DisplayList.PathRef) +
-        self.storage.styles.allocatedBytes() + self.storage.knotBytes();
+        self.storage.styles.allocatedBytes() + self.storage.annotationBytes();
 }
 
 pub fn init(allocator: Allocator) !Scene {
@@ -215,10 +215,18 @@ pub fn commit(self: *Scene, parent: ?Index, index: Index) Index {
 }
 
 pub fn addPath(self: *Scene, parent: ?Index, path: *const Path, style: *const DisplayList.Style, transform: g.Transform) !Index {
+    return self.insertPath(parent, path, null, style, transform);
+}
+
+pub fn addSource(self: *Scene, parent: ?Index, input: Path.Source, style: *const DisplayList.Style, transform: g.Transform) !Index {
+    return self.insertPath(parent, &input.path, input.spans, style, transform);
+}
+
+inline fn insertPath(self: *Scene, parent: ?Index, path: *const Path, spans: ?[]const Path.Source.Span, style: *const DisplayList.Style, transform: g.Transform) !Index {
     const index = try self.reserve(parent);
     try Storage.validateDrawing(path, style, transform);
     try self.nodes.ensureUnusedCapacity(self.storage.allocator, 1);
-    self.nodes.appendAssumeCapacity(.{ .path = try self.storage.path(path, style, transform) });
+    self.nodes.appendAssumeCapacity(.{ .path = try self.storage.path(path, spans, style, transform) });
     return self.commit(parent, index);
 }
 
@@ -380,10 +388,18 @@ pub fn setStyle(self: *Scene, index: Index, style: *const DisplayList.Style) !vo
 
 /// Replace only this instance's geometry; its style and transform remain.
 pub fn setPath(self: *Scene, index: Index, path: *const Path) !void {
+    return self.replacePath(index, path, null);
+}
+
+pub fn setSource(self: *Scene, index: Index, input: Path.Source) !void {
+    return self.replacePath(index, &input.path, input.spans);
+}
+
+inline fn replacePath(self: *Scene, index: Index, path: *const Path, spans: ?[]const Path.Source.Span) !void {
     const current = (try self.getNode(index)).*;
     if (current != .path) return error.ExpectedPathObject;
     try Storage.validateDrawing(path, current.path.style, current.path.transform);
-    const replacement = try self.storage.path(path, current.path.style, current.path.transform);
+    const replacement = try self.storage.path(path, spans, current.path.style, current.path.transform);
     self.storage.styles.release(current.path.style);
     self.nodes.items[index].path = replacement;
 }

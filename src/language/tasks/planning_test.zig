@@ -164,12 +164,13 @@ test "task planning rejects alias returns external mutations and observable effe
         "p:=picture(640, 480);while flag do;p=source;flag:=false;end;object.append(p, draw(path((0,0),(1,1))));return p",
         "print(1);return picture(640, 480)",
         "s:=solver();return picture(640, 480)",
+        "x:=expr.symbol(); y:=x+1; return picture(640, 480)",
         "xs:=[];xs+=1;return picture(640, 480)",
         "aliases:=[source];object.append(aliases[0], draw(path((0,0),(1,1))));return picture(640, 480)",
         "aliases:=[source];return aliases[0]",
     };
     for (bodies) |body| for ([_]bool{ false, true }) |optimize| {
-        const input = try std.testing.allocator.print("import object.draw; import solver.solver\ncaptured:=picture(640, 480)\na:=build(captured,true)\nb:=build(captured,false)\nfn build(source:picture,flag:bool)->picture\n{s}\nend", .{body});
+        const input = try std.testing.allocator.print("import object.draw; import solver.solver; import expr\ncaptured:=picture(640, 480)\na:=build(captured,true)\nb:=build(captured,false)\nfn build(source:picture,flag:bool)->picture\n{s}\nend", .{body});
         defer std.testing.allocator.free(input);
         var diagnostic: ?Diagnostic = null;
         var program = try compile(std.testing.allocator, input, "task-effects.huak", .{ .optimize = optimize }, &diagnostic);

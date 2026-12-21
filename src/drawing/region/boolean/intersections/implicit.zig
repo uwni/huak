@@ -62,7 +62,9 @@ pub fn addImplicitIntersections(self: *Builder, a: Cubic, b: Cubic, c1: usize, c
 
 const ErrorPoint = struct { x: f64, y: f64, ex: f64, ey: f64 };
 
-const Polynomial = struct { coefficients: [10]f64 = undefined, errors: [10]f64 = undefined, len: usize };
+const max_degree = 3 * 3; // A cubic substituted into an implicit cubic.
+const Basis = @import("../../../algebra.zig").bernstein.Basis(max_degree);
+const Polynomial = struct { coefficients: [max_degree + 1]f64 = undefined, errors: [max_degree + 1]f64 = undefined, len: usize };
 
 fn localPoints(v: Cubic, x0: f64, y0: f64, size: f64) [4]ErrorPoint {
     var points: [4]ErrorPoint = undefined;
@@ -95,17 +97,6 @@ fn linearFactor(p: [4]ErrorPoint, q: []const ErrorPoint, i: usize, j: usize, fac
     return result;
 }
 
-const binomials = blk: {
-    var rows: [10][10]f64 = @splat(@splat(0));
-    rows[0][0] = 1;
-    for (1..10) |i| {
-        rows[i][0] = 1;
-        for (1..i) |j| rows[i][j] = rows[i - 1][j - 1] + rows[i - 1][j];
-        rows[i][i] = 1;
-    }
-    break :blk rows;
-};
-
 fn multiply(a: Polynomial, b: Polynomial) Polynomial {
     const m = a.len - 1;
     const n = b.len - 1;
@@ -115,7 +106,7 @@ fn multiply(a: Polynomial, b: Polynomial) Polynomial {
         var err: f64 = 0;
         var i = k -| n;
         while (i <= @min(m, k)) : (i += 1) {
-            const factor = binomials[m][i] * binomials[n][k - i] / binomials[m + n][k];
+            const factor = Basis.weight(m, i, n, k - i);
             const a1 = a.coefficients[i];
             const b1 = b.coefficients[k - i];
             const term = factor * (a1 * b1);

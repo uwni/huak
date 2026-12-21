@@ -1,5 +1,4 @@
 //! The linear solver: expressions, variables, solutions, the host's linear operators and the solver builtins.
-const std = @import("std");
 const constraints = @import("../../drawing/solver.zig");
 const bc = @import("../bytecode.zig");
 const types = @import("../types.zig");
@@ -10,9 +9,8 @@ const conversions = @import("conversions.zig");
 const checkedIndex = conversions.checkedIndex;
 const number = conversions.number;
 const numeric = conversions.numeric;
-const from = Runtime.from;
 
-pub const Expr = struct { owner: ?usize, expression: constraints.LinearExpr };
+pub const Linear = struct { owner: ?usize, expression: constraints.LinearExpr };
 
 pub const Variable = struct { owner: usize, id: constraints.Var };
 
@@ -69,48 +67,33 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
 }
 
 /// A variable reads as one term, held in `single` for the caller's use.
-fn expr(self: *Runtime, v: Value, single: *[1]constraints.Term) !Expr {
+fn expr(self: *Runtime, v: Value, single: *[1]constraints.Term) !Linear {
     if (v.valueType().is(.variable)) {
         const variable = self.variables.items[try checkedIndex(v, .variable, self.variables.items.len)];
         single[0] = .{ .variable = variable.id, .coefficient = 1 };
         return .{ .owner = variable.owner, .expression = .{ .terms = single } };
     }
-    if (v.valueType().is(.linear)) return self.expressions.items[try checkedIndex(v, .linear, self.expressions.items.len)];
+    if (v.valueType().is(.linear)) return self.linear_expressions.items[try checkedIndex(v, .linear, self.linear_expressions.items.len)];
     return .{ .owner = null, .expression = .number(try numeric(v)) };
 }
 
-pub fn binary(ctx: ?*anyopaque, _: std.mem.Allocator, op: bc.Op, lhs: Value, rhs: Value) !Value {
-    const self = from(ctx);
+pub fn binary(self: *Runtime, op: bc.Op, lhs: Value, rhs: Value) !Value {
     var left_term: [1]constraints.Term = undefined;
     var right_term: [1]constraints.Term = undefined;
     const left = try expr(self, lhs, &left_term);
     const right = try expr(self, rhs, &right_term);
     if (left.owner != null and right.owner != null and left.owner != right.owner) return error.DifferentSolvers;
-    var result: Expr = .{ .owner = left.owner orelse right.owner, .expression = .{} };
     const gpa = self.gpa;
-    const terms = switch (op) {
-        .add, .subtract => terms: {
-            const terms = try gpa.alloc(constraints.Term, left.expression.terms.len + right.expression.terms.len);
-            @memcpy(terms[0..left.expression.terms.len], left.expression.terms);
-            const sign: f64 = if (op == .add) 1 else -1;
-            for (right.expression.terms, terms[left.expression.terms.len..]) |t, *out| out.* = .{ .variable = t.variable, .coefficient = t.coefficient * sign };
-            result.expression = .{ .constant = left.expression.constant + sign * right.expression.constant, .terms = terms };
-            break :terms terms;
-        },
-        .multiply, .divide => terms: {
+    const result = switch (op) {
+        .add, .subtract => try left.expression.combineAlloc(gpa, if (op == .add) .add else .subtract, right.expression),
+        .multiply, .divide => scaled: {
             if ((left.owner != null and right.owner != null) or (op == .divide and right.owner != null)) return error.NonlinearExpression;
             const expression = if (left.owner != null) left.expression else right.expression;
             const scalar = if (left.owner != null) right.expression.constant else left.expression.constant;
-            if (op == .divide and scalar == 0) return error.DivisionByZero;
-            const terms = try gpa.dupe(constraints.Term, expression.terms);
-            for (terms) |*term| term.coefficient = if (op == .divide) term.coefficient / scalar else term.coefficient * scalar;
-            result.expression = .{ .constant = if (op == .divide) expression.constant / scalar else expression.constant * scalar, .terms = terms };
-            break :terms terms;
+            break :scaled try expression.scaleAlloc(gpa, if (op == .divide) .divide else .multiply, scalar);
         },
         else => return error.UnsupportedOperator,
     };
-    errdefer gpa.free(terms);
-    if (!std.math.isFinite(result.expression.constant)) return error.NonFinite;
-    for (result.expression.terms) |term| if (!std.math.isFinite(term.coefficient)) return error.NonFinite;
-    return conversions.store(self, Expr, &self.expressions, result, .linear);
+    errdefer gpa.free(result.terms);
+    return conversions.store(self, Linear, &self.linear_expressions, .{ .owner = left.owner orelse right.owner, .expression = result }, .linear);
 }

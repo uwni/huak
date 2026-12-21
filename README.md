@@ -87,6 +87,49 @@ zig build space-backend
 zig-out/bin/huak run examples/space/torus.huak --output torus.svg --output torus.pdf
 ```
 
+## 从交织路径取得空间坐标
+
+`weave.lift` 按交点的上下关系为二维中心线计算高度，按查询顺序返回带长度单位的三维点。每个查询为 `[路径下标, 轮廓下标, 源路径参数]`。两个下标从 0 开始，参数与 `geometry.path_crossings` 一致，每经过一段原生曲线加 1，抬笔后继续计数。
+
+```huak
+import weave.lift
+import assertions.assert
+
+a := path((0pt, 5pt), (10pt, 5pt))
+b := path((5pt, 0pt), (5pt, 10pt))
+p := lift([a, b], [[0, 0, 0.5], [1, 0, 0.5]], crossings: [[1], []], height: 4pt)
+assert(p[0].z - p[1].z == 4pt)
+```
+
+`crossings` 沿用 `weave` 的有符号编号，每条路径对应一个列表。正号上穿，负号下穿，空列表采用另一支的指定或默认的后经过在上。默认高度差下限为 1pt，可用 `height` 指定。高度差可以大于下限。
+
+XY 直接在原曲线上求值。高度按测得的弧长平滑插值，闭合轮廓首尾周期衔接。开放轮廓在最外两次经过之外按端点斜率延伸。没有交点的轮廓高度为零。`tolerance` 默认为 0.001pt，用于查找交点和路径测量。
+
+[闭合双圆与开放自交曲线的高度图](examples/language/lift.huak)
+
+### 有限宽材料面（Zig 几何接口）
+
+[`drawing.pen.Ribbon`](src/drawing/pen/Ribbon.zig) 在 `Lift.Layout` 上构造材料面。`Ribbon.init` 只接受固定居中圆笔，`Ribbon.fromStrokes` 还支持其他固定凸笔尖。两者都不支持运动笔。直线、三次曲线和仿射圆弧保留原生局部参数，虚线沿用源路径时钟。采样点保留面片、局部坐标和源路径位置，同一个投影点可以有多个原像。调整穿插顺序后，可以复用材料面和投影范围。
+
+```zig
+// layout 已持有经过配对，lift 是该布局的一份高度解。每条路径对应一支笔。
+var ribbon = try drawing.pen.Ribbon.init(allocator, &layout, pens, gap, .{});
+defer ribbon.deinit();
+for (ribbon.patches, 0..) |_, i| {
+    const ink = (try ribbon.tile(i, .ink)).?;
+    const section = try ribbon.section(&lift, i, ink.t.low);
+    const center = try section.at(0);
+    const box = try ribbon.bounds(&lift, ink);
+    std.debug.assert(box.xy.contains(center.point));
+}
+```
+
+圆笔主体的横坐标 `u` 是沿左法向的有符号距离。端帽和连接按半径参数生成，方帽与斜接处的外圈沿相同笔形放大，平帽止于端点。投影雅可比范围含零或为 `null` 时，不能据此排除折叠。可用 `zig build bench -Dbench=ribbon -Doptimize=ReleaseFast` 复测。
+
+### 上包络与二维可见区域
+
+`weave()` 与 `weave.visible` 按交点声明求出高度，用 `Ribbon.fromStrokes` 构造材料面，在联合参数域求解上包络与深度留白。前者对每条原始笔迹裁剪一次，后者返回可直接用于布尔运算的可见区域。无法认证时报告错误。详见[示例、留白、权限与精度](src/drawing/visibility/README.md)。
+
 ## 本地 Playground
 
 本地构建 Playground 需要 Rust 的 Wasm 目标。
@@ -130,11 +173,14 @@ end
 | 循环取色 | `palette.pick(t.series, i)` 从下标 0 开始，超过末尾后从头再取 |
 | 按值取色 | `palette.sample(stops, x)` 默认按 0 到 1 均匀分布。指定 `levels:` 后按严格递增的实际数值插值，越界取端色 |
 | 离散化和反转 | `palette.steps(stops, 7)` 含两个端点，取一个颜色时取中点。`palette.reversed(stops)` 返回新列表 |
-| 渐变和笔触 | `gradient.linear(a, b, stops)`、`brush.spectrum(curve, 2pt, stops)` |
+| 空间渐变 | `gradient.linear(a, b, stops)`、`gradient.radial(center, radius, stops)` |
+| 路径渐变 | `pen(gradient.arclength(stops), 2pt)`、`brush.round(gradient.source(stops), 2pt)` |
 
 `stops` 是普通颜色列表。分类可选 `palette.huak()`、`tableau10()`、`okabe_ito()`、`set1()`、`pastel()`。连续配色可选 `grayscale()`、`sequential()`、`diverging()`、`viridis()`、`plasma()`、`inferno()`、`magma()`、`cividis()`、`coolwarm()`、`rd_bu()`、`twilight()`、`turbo()`、`rainbow()`。这些函数都在 `palette` 模块内，每次返回一份新列表。
 
-`color.mix(a, b, t)`、`palette.sample` 和 `palette.steps` 默认在 sRGB 通道上插值，可选 `space: "oklab"`。透明度始终独立线性插值。Oklab 和 OKLCH 颜色转回 sRGB 后逐通道截到 0 至 1。渐变渲染仍使用原有插值规则。
+`color.mix(a, b, t)`、`palette.sample`、`palette.steps` 和路径渐变默认在 sRGB 通道上插值，可选 `space: "oklab"`。透明度始终独立线性插值。Oklab 和 OKLCH 颜色转回 sRGB 后逐通道截到 0 至 1。
+
+路径渐变用于描边。`gradient.arclength(stops)` 沿整条路径的弧长均匀变色。要在每个子路径上重新开始，传入 `scope: "contour"`，或直接使用 `brush.spectrum(curve, 2pt, stops)`。要按原始参数着色，先给线段设置 `gradient.source`，再用 `transform.mapped` 映射描边对象。见 [Gaussian chirplet 的瞬时频率配色](examples/language/gaussian_chirplet.huak)。
 
 ## 让线端贴合另一条描边
 
@@ -170,6 +216,10 @@ turn := moving() do
 end
 brush := pen(rgb(0.10,0.25,0.26), nib:pensquare(8pt), motion:turn, tolerance:0.01pt)
 ```
+
+`t` 是无量纲的符号变量，可以传给参数类型为 `expr` 的函数，也可以用局部变量复用同一段计算。每条轨道支持加减、乘法、取负和除以非零常数，最高 12 次。缩放量无量纲，旋转量可用角度或无量纲的弧度数。分段线性变化仍可写成 `varying from 1 to 2` 或一列 `[进度, 值]` 关键帧。
+
+需要在块外构造表达式时，可用 `x := expr.symbol()` 创建独立变量，用 `expr.equal(x * x, 1)` 保存关系。`moving()` 和 `solving s` 块内的 `==` 对已知值返回布尔值，遇到符号表达式则生成关系。`solving s` 中含求解器未知量的等式会加入方程组。求解器未知量和符号表达式不能混用。
 
 在 `drawing` 块内，`+draw guide with brush` 用这支笔绘制轨迹。`eraser` 返回一个可反复调用的函数，只擦掉指定对象的内容，夹在它们中间的网格也能保留。
 

@@ -98,7 +98,7 @@ test "solved and unannotated instances retain their own knot witnesses and page 
     defer scene.deinit();
     const first = try scene.addPath(null, &curve, &.{ .fill = .black }, .{});
     const original = (try scene.getNode(first)).path.path;
-    try t.expect(original.knot_table != 0);
+    try t.expect(original.annotation != 0);
     try scene.nodes.ensureUnusedCapacity(a, 1);
     try scene.links.ensureUnusedCapacity(a, 1);
     const bytes = scene.allocatedBytes();
@@ -110,11 +110,11 @@ test "solved and unannotated instances retain their own knot witnesses and page 
     const plain = try scene.addPath(null, &bare, &.{ .fill = .black }, .{});
     const unannotated = (try scene.getNode(plain)).path.path;
     try t.expectEqual(original.first, unannotated.first);
-    try t.expectEqual(0, unannotated.knot_table);
+    try t.expectEqual(0, unannotated.annotation);
     same.knots.?.entries.items[0].tangent = .{ .x = 1, .y = -0.0 };
     const third = try scene.addPath(null, &same, &.{ .fill = .black }, .{});
     const changed = (try scene.getNode(third)).path.path;
-    try t.expect(changed.knot_table != original.knot_table);
+    try t.expect(changed.annotation != original.annotation);
     const geometry = scene.storage.asGeometry();
     try t.expectEqualDeep(curve.knotRecords(), (try geometry.view(a, original)).knotRecords());
     try t.expectEqualDeep(same.knotRecords(), (try geometry.view(a, changed)).knotRecords());
@@ -150,12 +150,12 @@ fn appendExercise(a: std.mem.Allocator, shape: Path, input: *const DisplayList) 
         try t.expectEqual(1, output.commands.items.len);
         try t.expectEqual(before, output.storage.mark());
         try t.expectEqual(original, output.storage.instance(shape.segments.view(), null).?);
-        try t.expectEqual(0, output.storage.knot_bytes);
+        try t.expectEqual(0, output.storage.annotation_bytes);
         return err;
     };
     try t.expectEqual(original, output.commands.items[2].path.path);
     try t.expectEqual(output.commands.items[3].path.path, output.commands.items[4].path.path);
-    try t.expectEqual(1, output.storage.knot_blocks.items.len);
+    try t.expectEqual(1, output.storage.annotations.items.len);
 }
 
 test "failed copy restores the preceding run and solved blocks at every allocation" {
@@ -251,10 +251,10 @@ fn foreignCloneExercise(a: std.mem.Allocator, shape: Path, curve: Path) !void {
     _ = Scene.cloning.clone(&host, 0, &foreign, group, .translation(2, 3)) catch |err| {
         try t.expectEqual(before, host.storage.mark());
         try t.expectEqual(local_ref, host.storage.instance(shape.segments.view(), null).?);
-        try t.expectEqual(@as(usize, 0), host.storage.knot_bytes);
+        try t.expectEqual(@as(usize, 0), host.storage.annotation_bytes);
         return err;
     };
-    try t.expectEqual(@as(usize, 1), host.storage.knot_blocks.items.len);
+    try t.expectEqual(@as(usize, 1), host.storage.annotations.items.len);
 }
 
 test "failed cross-scene clone with clips, holes and solved curves restores recent instances" {

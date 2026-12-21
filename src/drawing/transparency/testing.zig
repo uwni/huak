@@ -92,6 +92,7 @@ const Reference = struct {
 /// not paint. Patch geometry must be bilinear, as planes and lowered fans are.
 fn gradientAt(gradient: *const Gradient, local: g.Point) ?Color {
     switch (gradient.*) {
+        .path => unreachable, // This reference samples spatial fills only.
         inline .linear, .radial => |ramp, tag| {
             const axis = ramp.end.sub(ramp.start);
             const delta = local.sub(ramp.start);

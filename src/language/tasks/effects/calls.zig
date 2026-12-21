@@ -3,6 +3,7 @@
 const std = @import("std");
 const bc = @import("../../bytecode.zig");
 const builtin = @import("../../builtin.zig");
+const binding = @import("../../arguments.zig");
 const Allocator = std.mem.Allocator;
 const effects = @import("../effects.zig");
 const builtins = @import("builtins.zig");
@@ -83,70 +84,43 @@ fn apply(self: *Analysis, value: Value, incoming: []const Value, instruction_: b
         if (instruction_.op == .call_value) self.observes_identity = true;
         return Value.ordinary(.any);
     };
-    const names: []const []const u8, const positional_count: usize, const minimum: usize, const variadic: bool = switch (target) {
-        .bytecode => |index| blk: {
-            if (index >= self.program.functions.len) {
-                self.invalid();
-                return .{};
-            }
-            const function = self.program.functions[index];
-            break :blk .{ function.parameter_names[0..function.fixedCount()], function.positionalCount(), function.requiredPositionalCount(), function.variadic != null };
-        },
-        .native => |index| blk: {
-            const id = std.enums.fromInt(builtin.Id, index) orelse {
-                self.invalid();
-                return .{};
-            };
-            const signature = builtin.signature(id);
-            break :blk .{ signature.parameter_names, signature.positional_count, signature.minimum, signature.variadic != null };
-        },
+    const params = binding.Parameters.init(self.program, target) catch {
+        self.invalid();
+        return .{};
     };
     if (instruction_.a > self.program.argument_names.len) {
         self.invalid();
         return .{};
     }
     const labels = if (instruction_.a == 0) &.{} else self.program.argument_names[instruction_.a - 1];
-    const ordered = @import("../../arguments.zig").bind(Value, self.allocator, names, positional_count, variadic, if (value.bound) |bound| bound.values else &.{}, if (value.bound) |bound| bound.names else &.{}, incoming, labels) catch |err| switch (err) {
+    const order = binding.Binding(Value).order(self.allocator, params, if (value.bound) |bound| bound.values else &.{}, if (value.bound) |bound| bound.names else &.{}, incoming, labels) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
             self.invalid();
             return .{};
         },
     };
-    var count: usize = 0;
-    var highest: usize = 0;
-    for (ordered, 0..) |item, i| if (item != null) {
-        count += 1;
-        highest = i + 1;
-    };
+    const ordered = order.slots[0..order.count];
     if (instruction_.op == .bind_function) {
         const bound = try self.allocator.create(Value.Bound);
-        const values = try self.allocator.alloc(Value, count);
-        const bound_names = try self.allocator.alloc(?[]const u8, count);
+        const values = try self.allocator.alloc(Value, order.used);
+        const bound_names = try self.allocator.alloc(?[]const u8, order.used);
         var next: usize = 0;
-        for (ordered, 0..) |item, i| if (item) |arg| {
+        for (ordered, 0..) |slot, i| if (slot.value()) |arg| {
             values[next] = arg;
-            bound_names[next] = if (i < names.len) names[i] else null;
+            bound_names[next] = params.name(i);
             next += 1;
         };
         bound.* = .{ .target = target, .values = values, .names = bound_names };
         return .{ .kind = .function, .initialized = true, .bound = bound };
     }
-    const total = switch (target) {
-        .bytecode => @max(highest, names.len),
-        .native => @max(highest, minimum),
-    };
-    const arguments = try self.allocator.alloc(Value, total);
-    for (arguments, ordered[0..total], 0..) |*arg, item, i| {
-        arg.* = item orelse switch (target) {
-            .native => if (i < minimum) {
-                self.invalid();
-                return .{};
-            } else Value.ordinary(.unit),
-            .bytecode => |index| blk: {
-                const function = self.program.functions[index];
-                if (i < function.default_functions.len) if (function.default_functions[i]) |callee| break :blk try userCall(self, callee, &.{});
-                if (i < function.defaults.len) if (function.defaults[i]) |default| break :blk Value.ordinary(default.valueType());
+    const arguments = try self.allocator.alloc(Value, ordered.len);
+    for (arguments, ordered, 0..) |*arg, slot, i| {
+        arg.* = slot.value() orelse switch (params.missing(i)) {
+            .call => |callee| try userCall(self, callee, &.{}),
+            .constant => |v| Value.ordinary(v.valueType()),
+            .omitted => Value.ordinary(.unit),
+            .required => {
                 self.invalid();
                 return .{};
             },

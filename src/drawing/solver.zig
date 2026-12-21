@@ -9,14 +9,50 @@ pub const Var = u32;
 pub const PointVars = struct { x: Var, y: Var };
 pub const Term = struct { variable: Var, coefficient: f64 };
 
-/// Borrowed expression. addEquation copies its coefficients, so stack-backed
-/// terms may be discarded or reused immediately after that call returns.
+/// A view of affine coefficients. addEquation copies them. The two Alloc
+/// operations return an independent terms slice owned by the caller.
 pub const LinearExpr = struct {
     constant: f64 = 0,
     terms: []const Term = &.{},
 
     pub fn number(value: f64) LinearExpr {
         return .{ .constant = value };
+    }
+
+    /// Preserve term order and duplicates until equation assembly. Combining
+    /// coefficients here would change the rounding of a later cancellation.
+    pub fn combineAlloc(a: LinearExpr, allocator: std.mem.Allocator, op: enum { add, subtract }, b: LinearExpr) !LinearExpr {
+        const count = try std.math.add(usize, a.terms.len, b.terms.len);
+        const terms = try allocator.alloc(Term, count);
+        errdefer allocator.free(terms);
+        @memcpy(terms[0..a.terms.len], a.terms);
+        const sign: f64 = if (op == .add) 1 else -1;
+        for (b.terms, terms[a.terms.len..]) |term, *out| {
+            out.* = .{ .variable = term.variable, .coefficient = term.coefficient * sign };
+        }
+        return checked(a.constant + sign * b.constant, terms);
+    }
+
+    /// Divide coefficients directly. Forming a reciprocal first can overflow
+    /// for a subnormal divisor even when the quotient is finite.
+    pub fn scaleAlloc(a: LinearExpr, allocator: std.mem.Allocator, op: enum { multiply, divide }, factor: f64) !LinearExpr {
+        if (!std.math.isFinite(factor)) return error.NonFinite;
+        if (op == .divide and factor == 0) return error.DivisionByZero;
+        const terms = try allocator.alloc(Term, a.terms.len);
+        errdefer allocator.free(terms);
+        for (a.terms, terms) |term, *out| {
+            out.* = .{
+                .variable = term.variable,
+                .coefficient = if (op == .divide) term.coefficient / factor else term.coefficient * factor,
+            };
+        }
+        return checked(if (op == .divide) a.constant / factor else a.constant * factor, terms);
+    }
+
+    fn checked(constant: f64, terms: []const Term) !LinearExpr {
+        if (!std.math.isFinite(constant)) return error.NonFinite;
+        for (terms) |term| if (!std.math.isFinite(term.coefficient)) return error.NonFinite;
+        return .{ .constant = constant, .terms = terms };
     }
 };
 
@@ -51,13 +87,6 @@ pub const Error = std.mem.Allocator.Error || error{
 
 pub const Status = enum { unique, underdetermined, inconsistent };
 
-/// variable = constant + sum(term.coefficient * free_variable).
-/// A free variable's own expression is the identity term for that variable.
-pub const SolvedExpr = struct {
-    constant: f64,
-    terms: []const Term,
-};
-
 pub const Solution = struct {
     allocator: std.mem.Allocator,
     status: Status,
@@ -67,8 +96,10 @@ pub const Solution = struct {
     values: []?f64,
     /// Ordered by variable id; evaluate takes values in precisely this order.
     free_variables: []Var,
-    /// One expression per variable, or empty for an inconsistent system.
-    expressions: []SolvedExpr,
+    /// One expression in the free variables per variable. A free variable
+    /// maps to itself. Empty for an inconsistent system. Solution owns the
+    /// coefficient slices, just as addEquation owns its input copies.
+    expressions: []LinearExpr,
     /// Original equation index associated with a contradictory reduced row.
     /// That row is a combination of this equation and preceding pivot rows;
     /// the index identifies a witness, not necessarily the sole bad constraint.
@@ -274,8 +305,8 @@ pub const Solver = struct {
         @memset(values, null);
         const free_variables = try allocator.alloc(Var, if (inconsistent != null) 0 else columns - rank);
         errdefer allocator.free(free_variables);
-        const expressions = try allocator.alloc(SolvedExpr, if (inconsistent != null) 0 else columns);
-        for (expressions) |*expression| expression.* = .{ .constant = 0, .terms = &.{} };
+        const expressions = try allocator.alloc(LinearExpr, if (inconsistent != null) 0 else columns);
+        @memset(expressions, .{});
         errdefer {
             for (expressions) |expression| allocator.free(expression.terms);
             allocator.free(expressions);

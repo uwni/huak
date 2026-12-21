@@ -20,6 +20,16 @@ const checkedIndex = conversions.checkedIndex;
 const lengthResult = conversions.lengthResult;
 const sequence = conversions.sequence;
 
+/// Borrow native path handles once. Consumers needing only source
+/// parameters can use the same events without materializing VM rows.
+pub fn findCrossings(self: *Runtime, a: std.mem.Allocator, values: types.List, tolerance: f64) ![]path_crossings.Crossing {
+    if (values.len() > Path.max_segments) return error.GeometryWorkLimit;
+    const curves = try a.alloc(Path, values.len());
+    defer a.free(curves);
+    for (curves, 0..) |*curve, i| curve.* = try self.path(values.get(i));
+    return path_crossings.find(a, curves, .{ .tolerance = tolerance });
+}
+
 /// Measuring, sampling, intersecting, crossing and bounding paths.
 pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     switch (id) {
@@ -90,12 +100,8 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .path_crossings => {
             const values = try sequence(arg.curves);
-            if (values.len() > 65536) return error.GeometryWorkLimit;
-            const curves = try self.gpa.alloc(Path, values.len());
-            defer self.gpa.free(curves);
-            for (curves, 0..) |*curve, i| curve.* = try self.path(values.get(i));
             const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else 1e-8;
-            const crossings = try path_crossings.find(self.gpa, curves, .{ .tolerance = tolerance });
+            const crossings = try findCrossings(self, self.gpa, values, tolerance);
             defer self.gpa.free(crossings);
             const rows = try a.alloc(Value, crossings.len);
             for (rows, crossings) |*row, crossing| row.* = types.listView(try a.dupe(Value, &.{
