@@ -14,7 +14,7 @@ const editor_grammar = executables.editor_grammar;
 const editor_configuration = executables.editor_configuration;
 const program = executables.program;
 
-pub const Suite = enum { language, animation, cli, native_binding, typst, language_native, math, language_aggregates, output_batch, workers, typst_parallel, units, standard_library, drawing, pen_envelope, region_render, outlines, animation_native, abi, rust_targets, cli_options, region_benchmark, metapost_benchmark, stdlib_catalog, region, region_operations, geometry, concurrency, backend, tools, hygiene, space_cpp, space, playground };
+pub const Suite = enum { language, animation, cli, native_binding, typst, language_native, math, language_aggregates, output_batch, workers, typst_parallel, units, standard_library, drawing, pen_envelope, region_render, outlines, animation_native, abi, rust_targets, cli_options, region_benchmark, metapost_benchmark, stdlib_catalog, region, region_operations, geometry, concurrency, backend, tools, hygiene, space_cpp, space, playground, vscode };
 
 pub fn wantsOptIn(selected: ?[]const Suite, suite: Suite) bool {
     const list = selected orelse return false;
@@ -126,6 +126,30 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         all_tests.dependOn(&hygiene_tests.step);
     }
     _ = program(b, config, .{ .name = "animation-references", .source = "tests/animation/references.zig", .step = "verify-animation", .description = "Generate native animation reference fixtures", .imports = &.{ modules.native, modules.huak, fixtures.animation, modules.options } });
+}
+
+/// Exercise the files a VSIX consumer receives without touching a Code profile.
+pub fn addVsCodeTest(b: *std.Build, tests: *std.Build.Step, vsix: std.Build.LazyPath, runtime: std.Build.LazyPath) void {
+    const unzip = b.addSystemCommand(&.{ "unzip", "-q" });
+    unzip.addFileArg(vsix);
+    unzip.addArg("-d");
+    const installed = unzip.addOutputDirectoryArg("unpacked").path(b, "extension/native");
+    for ([_][]const u8{ "bin", "lib", "share" }) |dir| {
+        const diff = b.addSystemCommand(&.{ "diff", "-qr" });
+        diff.addDirectoryArg(runtime.path(b, dir));
+        diff.addDirectoryArg(installed.path(b, dir));
+        tests.dependOn(&diff.step);
+    }
+    // No --libtypst or library search path override. Both shipped libraries
+    // must be discoverable relative to the extracted executable.
+    const render = std.Build.Step.Run.create(b, "render with bundled huak");
+    render.stdio = .inherit;
+    render.addFileArg(installed.path(b, "bin/huak"));
+    render.addArg("run");
+    render.addFileArg(b.path("examples/space/torus.huak"));
+    render.addArg("--output");
+    _ = render.addOutputFileArg("torus.svg");
+    tests.dependOn(&render.step);
 }
 
 pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli: *std.Build.Step.Compile, backend: space_build.Backend, all_tests: *std.Build.Step, selected: ?[]const Suite) void {

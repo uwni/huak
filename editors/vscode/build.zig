@@ -49,6 +49,8 @@ pub fn build(b: *std.Build) !void {
         \\  <Default Extension="json" ContentType="application/json"/>
         \\  <Default Extension="md" ContentType="text/markdown"/>
         \\  <Default Extension="txt" ContentType="text/plain"/>
+        \\  <Default Extension="dylib" ContentType="application/octet-stream"/>
+        \\  <Default Extension="so" ContentType="application/octet-stream"/>
         \\</Types>
     );
     _ = files.addCopyFile(b.path("package.json"), "extension/package.json");
@@ -57,6 +59,12 @@ pub fn build(b: *std.Build) !void {
     _ = files.addCopyDirectory(b.path("src"), "extension/dist", .{ .include_extensions = &.{".js"} });
     _ = files.addCopyDirectory(b.path("media"), "extension/media", .{});
     _ = files.addCopyDirectory(b.path("syntaxes"), "extension/syntaxes", .{ .include_extensions = &.{".json"} });
+    if (b.option([]const u8, "runtime", "Host desktop installation prefix")) |prefix| {
+        const runtime = b.graph.cwdRelativePath(prefix);
+        for ([_][]const u8{ "bin", "lib", "share" }) |dir| {
+            _ = files.addCopyDirectory(runtime.path(b, dir), b.pathJoin(&.{ "extension/native", dir }), .{});
+        }
+    }
     // Every dependency of this package belongs to the extension host's
     // CommonJS tree. Keep package metadata, conditional exports and licenses.
     for (b.available_deps) |entry| {

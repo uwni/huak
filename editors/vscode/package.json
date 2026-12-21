@@ -77,19 +77,19 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Path to huak-lsp. Empty finds zig-out/bin/huak-lsp in the workspace, then huak-lsp on PATH."
+          "description": "Override the bundled huak-lsp. Relative paths resolve against the workspace folder."
         },
         "huak.libtypstPath": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Path to the native libtypst library. Empty finds an existing workspace Debug or Release build."
+          "description": "Override the native libtypst library used by the language server and renderer."
         },
         "huak.executablePath": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Path to huak. Empty finds zig-out/bin/huak in the workspace, then huak on PATH."
+          "description": "Override the bundled huak renderer. Relative paths resolve against the workspace folder."
         },
         "huak.preview.parameters": {
           "type": "object",

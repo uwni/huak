@@ -13,9 +13,14 @@ const tests = @import("build/tests.zig");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    addVsCode(b);
+    const prebuilt = b.option(
+        []const u8,
+        "libtypst",
+        "Use an independently built libtypst instead of building it",
+    );
     const test_step = b.step("test", "Run tests (filter with -Dsuite=..., -Dtest-filter=...)");
     const suites = b.option([]const tests.Suite, "suite", "Test suites to run (repeatable)");
+    addVsCode(b, prebuilt, if (tests.wantsOptIn(suites, .vscode)) test_step else null);
     const test_filters = b.option([]const []const u8, "test-filter", "Filter unit test names (repeatable)") orelse &.{};
     const playground_test = playground.addPlayground(b, test_filters);
     if (tests.wantsOptIn(suites, .playground)) test_step.dependOn(playground_test);
@@ -31,11 +36,6 @@ pub fn build(b: *std.Build) void {
         },
     }
     const name = Configuration.sharedLibraryName(target, "typst");
-    const prebuilt = b.option(
-        []const u8,
-        "libtypst",
-        "Use an independently built libtypst instead of building it",
-    );
     const typst = rust.libtypst(
         b,
         target,
@@ -151,14 +151,22 @@ pub fn build(b: *std.Build) void {
     lint.addLint(b);
 }
 
-/// Packaging has its own Zig dependency graph. The CLI alone owns VS Code's
-/// profile selection and extension registry.
-fn addVsCode(b: *std.Build) void {
+/// Reuse the desktop install graph in its own prefix. The extension runs on
+/// the host, independently of the caller's target, optimization and zig-out.
+fn addVsCode(b: *std.Build, prebuilt: ?[]const u8, verify: ?*std.Build.Step) void {
+    const release = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "-Doptimize=ReleaseFast", "-p" });
+    release.setCwd(b.path("."));
+    release.has_side_effects = true;
+    const runtime = release.addOutputDirectoryArg("desktop");
+    if (prebuilt) |path| release.addPrefixedFileArg("-Dlibtypst=", b.graph.cwdRelativePath(path));
+
     const package = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "-p" });
     package.setCwd(b.path("editors/vscode"));
     package.has_side_effects = true; // Let the nested build track its inputs.
     const vsix = package.addOutputDirectoryArg("vscode").path(b, "huak.vsix");
-    b.step("vscode-package", "Package the Huak extension as huak.vsix").dependOn(&b.addInstallFile(vsix, "huak.vsix").step);
+    package.addPrefixedDirectoryArg("-Druntime=", runtime);
+    b.step("vscode-package", "Package the VS Code extension and ReleaseFast desktop runtime").dependOn(&b.addInstallFile(vsix, "huak.vsix").step);
+    if (verify) |step| tests.addVsCodeTest(b, step, vsix, runtime);
 
     const profile = b.option([]const u8, "vscode-profile", "VS Code profile name (defaults to the Code CLI's profile)");
     const install = b.addSystemCommand(&.{ "code", "--install-extension" });
@@ -167,5 +175,5 @@ fn addVsCode(b: *std.Build) void {
     if (profile) |name| install.addArgs(&.{ "--profile", name });
     install.addPassthruArgs();
     install.has_side_effects = true;
-    b.step("vscode-install", "Package and install Huak in VS Code").dependOn(&install.step);
+    b.step("vscode-install", "Install the VS Code extension with its ReleaseFast desktop runtime").dependOn(&install.step);
 }
