@@ -1,0 +1,44 @@
+// The same rigid head on the same arc. Read the anchor positions back
+// from the actual head outlines, as in packages/arrows/tests/rigid.huak.
+import paint.*
+import color.hex
+import geometry.{arc, point_at}
+import "../../packages/arrows/arrows.huak" as arrows
+
+ink := hex("#173851")
+blue := hex("#4686a5")
+rust := hex("#c44c2b")
+paper := hex("#fcfaf5")
+head := arrows.rigid(arrows.triangle.with(length: 44pt, width: 36pt))
+fn tangent(line:arrows.Line) -> arrows.Mark
+    t := head(line)
+    t.axis = none
+    return t
+end
+default drawing picture(360pt, 144pt) do
+    +rectangle((0pt, 0pt), 360pt, 144pt) filled paper
+    for i in 0:1 do
+        dx := i*180pt
+        curve := arc((dx+123pt, 32pt), 74pt, 180deg, -90deg)
+        mode := head
+        title := typ[axis]
+        if i == 0 then
+            mode = tangent
+            title = typ[axis = none]
+        end
+        arrow := arrows.line(curve, pen(ink, 3pt), tip: arrows.inked(mode, blue))
+        h:path := arrow.paths[len(arrow.paths)-1]
+        a := (point_at(h, 1)+point_at(h, 3))/2
+        t := point_at(h, 0)
+        +arrow
+        +draw curve with pen(paper, 1pt, dash: [2pt, 2pt])
+        +draw (a -- t) with pen(ink, 0.9pt)
+        for p in [a, t] do
+            +circle(p, 3.2pt) filled paper
+            +circle(p, 2.3pt) filled rust
+        end
+        +typ[$A$] at a+(-14pt, 5pt)
+        +typ[$T$] at t+(6pt, 2pt)
+        +title at (dx+90pt-title.width/2, 12pt)
+    end
+end
