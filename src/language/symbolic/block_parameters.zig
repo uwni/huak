@@ -16,9 +16,13 @@ pub const Parameters = struct {
     first_source: u16 = 0,
     symbols: u16 = 0,
 
+    pub inline fn row(self: Parameters, column: anytype, first: usize, i: usize) @TypeOf(column) {
+        return column[first + i * self.stride ..][0..self.stride];
+    }
+
     pub fn bindBooleans(self: Parameters, inputs: []const logic.Predicate, ordinal: u32, values: []?bool, first: logic.Id) void {
         for (0..self.booleans) |i| {
-            const p = inputs[self.first_predicate + i * self.stride + ordinal];
+            const p = self.row(inputs, self.first_predicate, i)[ordinal];
             values[first + i] = p.result(values);
         }
     }
@@ -26,7 +30,7 @@ pub const Parameters = struct {
     pub noinline fn bindSymbols(self: Parameters, columns: anytype, ordinal: u32, pass: anytype) !void {
         for (0..self.symbols) |i| {
             const target = columns.targets[self.first_symbol + i];
-            const source = columns.sources[self.first_source + i * self.stride + ordinal];
+            const source = self.row(columns.sources, self.first_source, i)[ordinal];
             if (@TypeOf(target) == expr.Id) try pass.bindSymbol(target, source) else try target.bindSymbol(pass, source);
         }
     }

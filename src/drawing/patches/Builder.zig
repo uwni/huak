@@ -3,6 +3,9 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 const patches = @import("../patches.zig");
 const Builder = @This();
+const Refinement = @import("Refinement.zig");
+const Cell = Refinement.Cell;
+const lattice = Refinement.lattice;
 
 allocator: std.mem.Allocator,
 points: []const [16]g.Point = &.{},
@@ -27,7 +30,7 @@ corner: std.AutoHashMapUnmanaged([3]u64, u32) = .empty,
 along: std.AutoHashMapUnmanaged([2]u64, u32) = .empty,
 inside: std.AutoHashMapUnmanaged(u64, u32) = .empty,
 cells: std.ArrayList(Cell) = .empty,
-pending: std.ArrayList(Pending) = .empty,
+pending: std.ArrayList(Refinement.Pending) = .empty,
 ring: std.ArrayList(u32) = .empty,
 nodes: std.ArrayList(g.Point) = .empty,
 fields: std.ArrayList(f64) = .empty,
@@ -115,80 +118,19 @@ pub fn identifyEdges(self: *Builder) !void {
 
 pub fn split(self: *Builder, patch: u32) !void {
     self.pending.clearRetainingCapacity();
-    const whole: Cell = .{ .patch = patch, .i = 0, .j = 0, .wide = lattice, .high = lattice };
-    try self.pending.append(self.allocator, .{ .cell = whole, .err = self.cellError(whole) });
+    const fit: Refinement = .{ .points = &self.points[patch], .values = &self.values[patch], .free = self.options.free };
+    try self.pending.append(self.allocator, fit.root(patch));
     while (self.pending.pop()) |item| {
         const cell = item.cell;
-        if (item.err > self.options.tolerance and (cell.wide > 2 or cell.high > 2)) {
+        if (item.err > self.options.tolerance and cell.canSplit()) {
             // Each cell yields at least two triangles.
             if (self.cells.items.len + self.pending.items.len + 2 > self.options.max_triangles / 2) return error.GeometryWorkLimit;
-            // Halve the direction whose halves follow the field better.
-            var best: [2]Pending = undefined;
-            var worst = std.math.inf(f64);
-            for ([2]bool{ true, false }) |across| {
-                if ((if (across) cell.wide else cell.high) <= 2) continue;
-                var halves: [2]Pending = undefined;
-                for (&halves, 0..) |*half, k| {
-                    var part = cell;
-                    if (across) {
-                        part.wide /= 2;
-                        part.i += @as(u32, @intCast(k)) * part.wide;
-                    } else {
-                        part.high /= 2;
-                        part.j += @as(u32, @intCast(k)) * part.high;
-                    }
-                    half.* = .{ .cell = part, .err = self.cellError(part) };
-                }
-                const err = @max(halves[0].err, halves[1].err);
-                if (err < worst) {
-                    worst = err;
-                    best = halves;
-                }
-            }
-            try self.pending.appendSlice(self.allocator, &best);
+            try self.pending.appendSlice(self.allocator, &fit.split(cell));
             continue;
         }
         try self.cells.append(self.allocator, cell);
         for (corners(cell)) |corner| _ = try self.node(patch, corner[0], corner[1]);
     }
-}
-
-/// The largest difference between the field and the planes through the
-/// corners of the cell's two triangles, at a 5 x 5 grid of samples
-/// outside the free band. A sample outside both triangles, between a
-/// chord and the curved side it cuts across, takes the plane continued
-/// beyond them.
-fn cellError(self: *const Builder, cell: Cell) f64 {
-    const patch = &self.points[cell.patch];
-    const field = &self.values[cell.patch];
-    const scale = 1.0 / @as(f64, @floatFromInt(lattice));
-    const s0 = @as(f64, @floatFromInt(cell.i)) * scale;
-    const t0 = @as(f64, @floatFromInt(cell.j)) * scale;
-    const width = @as(f64, @floatFromInt(cell.wide)) * scale;
-    const height = @as(f64, @floatFromInt(cell.high)) * scale;
-    const a = patches.evaluate(patch, field, s0, t0);
-    const c = patches.evaluate(patch, field, s0 + width, t0 + height);
-    const first = Plane.through(a, patches.evaluate(patch, field, s0 + width, t0), c);
-    const second = Plane.through(a, c, patches.evaluate(patch, field, s0, t0 + height));
-    if (first == null and second == null) return 0;
-    var worst: f64 = 0;
-    for (0..5) |m| for (0..5) |n| {
-        if ((m == 0 or m == 4) and (n == 0 or n == 4)) continue;
-        const sample = patches.evaluate(patch, field, s0 + width * @as(f64, @floatFromInt(m)) / 4, t0 + height * @as(f64, @floatFromInt(n)) / 4);
-        if (self.options.free) |band| if (band.near(sample.point)) continue;
-        // The triangle holding the sample in the plane, else the one
-        // holding it in parameters.
-        const plane = if (first != null and first.?.contains(sample.point))
-            first.?
-        else if (second != null and second.?.contains(sample.point))
-            second.?
-        else if (m >= n)
-            first orelse second.?
-        else
-            second orelse first.?;
-        worst = @max(worst, @abs(plane.at(sample.point) - sample.value));
-    };
-    return worst;
 }
 
 pub fn emit(self: *Builder, cell: Cell) !void {
@@ -333,15 +275,6 @@ fn place(self: *const Builder, patch: u32, i: u32, j: u32) Place {
     return .{ .along = @as(u64, side.edge) << 32 | (if (side.reversed) lattice - k else k) };
 }
 
-/// Lattice steps per patch side. Cells keep at least two in each direction,
-/// so that their centers are lattice points.
-const lattice: u32 = 128;
-
-/// Cells span powers of two of lattice steps in each direction.
-const Cell = struct { patch: u32, i: u32, j: u32, wide: u32, high: u32 };
-
-const Pending = struct { cell: Cell, err: f64 };
-
 const Side = struct { edge: u32, reversed: bool };
 
 /// Control indices along each side, in increasing parameter: u = 0, u = 1,
@@ -351,7 +284,12 @@ const side_controls = [4][4]u8{ .{ 0, 1, 2, 3 }, .{ 12, 13, 14, 15 }, .{ 0, 4, 8
 const EdgeKey = [4 * 16]u8;
 
 fn corners(cell: Cell) [4][2]u32 {
-    return .{ .{ cell.i, cell.j }, .{ cell.i + cell.wide, cell.j }, .{ cell.i + cell.wide, cell.j + cell.high }, .{ cell.i, cell.j + cell.high } };
+    // Triangles wind opposite to the tensor net.
+    var ring: [4][2]u32 = undefined;
+    inline for (&ring, @import("../subdivision.zig").corners) |*p, c| {
+        p.* = .{ cell.i + c[1] * cell.wide, cell.j + c[0] * cell.high };
+    }
+    return ring;
 }
 
 fn edgeKey(patch: *const [16]g.Point, indices: [4]u8, reversed: bool) EdgeKey {
@@ -363,41 +301,3 @@ fn edgeKey(patch: *const [16]g.Point, indices: [4]u8, reversed: bool) EdgeKey {
     }
     return key;
 }
-
-/// The affine function of the plane through three samples' values.
-pub const Plane = struct {
-    origin: g.Point,
-    value: f64,
-    gradient: g.Point,
-    first: g.Point,
-    second: g.Point,
-    area: f64,
-
-    /// Null for a triangle without area.
-    pub fn through(a: patches.Sample, b: patches.Sample, c: patches.Sample) ?Plane {
-        const first = b.point.sub(a.point);
-        const second = c.point.sub(a.point);
-        const area = first.cross(second);
-        if (!(@abs(area) > 1e-12 * (first.dot(first) + second.dot(second)))) return null;
-        const rise = [2]f64{ b.value - a.value, c.value - a.value };
-        return .{
-            .origin = a.point,
-            .value = a.value,
-            .gradient = .{ .x = (rise[0] * second.y - rise[1] * first.y) / area, .y = (rise[1] * first.x - rise[0] * second.x) / area },
-            .first = first,
-            .second = second,
-            .area = area,
-        };
-    }
-
-    pub fn at(self: Plane, point: g.Point) f64 {
-        return self.value + self.gradient.dot(point.sub(self.origin));
-    }
-
-    pub fn contains(self: Plane, point: g.Point) bool {
-        const offset = point.sub(self.origin);
-        const b = offset.cross(self.second) / self.area;
-        const c = self.first.cross(offset) / self.area;
-        return b >= -1e-9 and c >= -1e-9 and b + c <= 1 + 1e-9;
-    }
-};

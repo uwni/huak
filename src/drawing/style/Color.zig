@@ -85,12 +85,9 @@ pub fn bilinear(corners: [4]Color, u: f64, v: f64) Color {
 
 /// Restriction to a rectangle in the same unit square.
 pub fn bilinearCorners(corners: [4]Color, u: [2]f64, v: [2]f64) [4]Color {
-    return .{
-        bilinear(corners, u[0], v[0]),
-        bilinear(corners, u[0], v[1]),
-        bilinear(corners, u[1], v[1]),
-        bilinear(corners, u[1], v[0]),
-    };
+    var result: [4]Color = undefined;
+    inline for (&result, @import("../subdivision.zig").corners) |*c, p| c.* = bilinear(corners, u[p[0]], v[p[1]]);
+    return result;
 }
 
 /// Mix two valid colors at a finite weight in [0, 1]. Exact endpoints

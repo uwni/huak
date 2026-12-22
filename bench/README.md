@@ -11,6 +11,8 @@ zig build -p "$prefix" bench -Dbench=lift -Doptimize=ReleaseFast
 
 [代数与几何精度基准](algebra.md)列出 `algebra`、`precision` 的负载、测量方法和多路包络合并结果。另见[一维与二维 Bernstein 对照](bernstein.md)。
 
+[路径取色与颜色函数复核](architecture-audit.md)记录自适应几何合入后的对照、源参数的边界和局部颜色检查成本。
+
 端到端笔尖用 `-Dbench=pen_motion` 校验完整路径的段数和哈希。区域用 `-Dbench=regions -- --trials 7 --repeats 200 --allocations` 校验覆盖、元素数及分配。比较两个版本时分开构建，串行交替运行并按输入分别统计。
 
 | `-Dbench=` | 验证记录 |
@@ -21,8 +23,10 @@ zig build -p "$prefix" bench -Dbench=lift -Doptimize=ReleaseFast
 | `color_graph`、`colors` | [颜色表达式图的点值与包络](color_graph.md) |
 | `expr`、`symbolic`、`colors` | [绑定与解释](symbolic.md)、[布尔值与短路](booleans.md)、[布尔块参数](blocks.md)、[标量和颜色块参数](block-parameters.md)、[布局与执行计划](symbolic-plans.md) |
 | `symbolic` 与连续分支对照 | [块的写入与操作存储](block-storage.md)、[二维决策图冻结](block-freeze.md) |
-| `color_function` | [颜色函数的点值与单盒包络](color-function.md) |
+| `color_function` | [颜色函数的点值与单盒包络](color-function.md)、[跨分支证明](box-cover.md) |
+| `colors`、`color_function` | [OKLab 色标复合的代价与栈位置对照](color-composition.md) |
 | `colors`、`color_function`、`color_graph` | [一维和二维候选插值与单盒误差证明](color-interpolation.md) |
+| `subdivision`、`color_function` | [参数细分、三角网格和二维颜色函数](subdivision.md) |
 
 ## 符号表达式与笔尖轨道
 

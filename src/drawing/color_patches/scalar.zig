@@ -64,15 +64,10 @@ pub fn lines(allocator: std.mem.Allocator, patches: Gradient.ColorPatches, toler
         tolerance: f64,
         max_pieces: usize,
 
-        fn at(self: *const @This(), u: [2]f64, v: [2]f64) [4]Color {
-            return Color.bilinearCorners(self.colors.*, u, v);
-        }
-        pub fn accept(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
-            return fit(self.at(u, v)).off <= self.tolerance;
-        }
-        pub fn emit(self: *const @This(), u: [2]f64, v: [2]f64) Error!void {
+        pub fn tryEmit(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
+            const fitted = fit(Color.bilinearCorners(self.colors.*, u, v));
+            if (!(fitted.off <= self.tolerance)) return false;
             if (self.result.items.len >= self.max_pieces) return error.GeometryWorkLimit;
-            const fitted = fit(self.at(u, v));
             // The field is bilinear: its coefficients are its values at
             // (i / 3, j / 3).
             var values: [16]f64 = undefined;
@@ -80,6 +75,7 @@ pub fn lines(allocator: std.mem.Allocator, patches: Gradient.ColorPatches, toler
                 values[i * 4 + j] = bilinear(fitted.at, @as(f64, @floatFromInt(i)) / 3, @as(f64, @floatFromInt(j)) / 3);
             };
             try self.result.append(self.allocator, .{ .net = subnet(self.net, u, v), .values = values, .line = fitted.line });
+            return true;
         }
     };
     for (patches.points, patches.colors) |*net, *colors| {

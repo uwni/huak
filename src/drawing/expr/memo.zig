@@ -27,13 +27,32 @@ pub fn Memo(comptime Value: type, comptime slots: usize) type {
             self.spill.clearRetainingCapacity();
         }
 
+        /// Append-only scope. Existing entries must not be replaced inside
+        /// the scope. A spill can reallocate but retains insertion order.
+        const Mark = struct { ids: [slots]u32, count: usize };
+
+        pub fn mark(self: *const Self) Mark {
+            return .{ .ids = self.ids, .count = self.spill.count() };
+        }
+
+        pub fn rewind(self: *Self, saved: Mark) void {
+            self.ids = saved.ids;
+            while (self.spill.count() > saved.count) _ = self.spill.pop();
+        }
+
         // Keep large polynomial and endpoint values in the visitor's own
         // result slots instead of copying them across a second call frame.
         pub inline fn get(self: *const Self, id: u32) ?Value {
+            return (self.getPtr(id) orelse return null).*;
+        }
+
+        /// Borrow until the next cache mutation. This lets a join read
+        /// full coefficient nets without materializing one copy per edge.
+        pub inline fn getPtr(self: *const Self, id: u32) ?*const Value {
             const i = id % slots;
-            if (self.ids[i] == id) return self.values[i];
+            if (self.ids[i] == id) return &self.values[i];
             if (self.ids[i] == vacant) return null;
-            return self.spill.get(id);
+            return self.spill.getPtr(id);
         }
 
         /// Update a known entry in place without changing occupancy or

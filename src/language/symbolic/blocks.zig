@@ -14,7 +14,8 @@ const Allocator = std.mem.Allocator;
 // Forward targets, offsets and ordinals are bounded by the instruction
 // count and at most two successors per instruction. Keep both edges in
 // the space of a scalar return, even when a block has no parameters.
-const Transfer = struct { target: u16, ordinal: u16 };
+pub const Transfer = struct { target: u16, ordinal: u16 };
+pub const Branch = struct { test_id: logic.Id, yes: Transfer, no: Transfer };
 const Jump = struct { condition: logic.Predicate, yes: usize, no: usize };
 
 /// Separate static capacity from the actual reachable in-degree. Only
@@ -158,7 +159,7 @@ pub fn Blocks(comptime Engine: type) type {
 
         const Exit = union(enum) {
             jump: Transfer,
-            branch: struct { test_id: logic.Id, yes: Transfer, no: Transfer },
+            branch: Branch,
             returned: Engine.Root,
             failure: Failure,
         };
@@ -342,37 +343,57 @@ pub fn Blocks(comptime Engine: type) type {
             }
         }
 
-        /// Execute using a started point or box pass.
-        /// A box suspends only on a control decision. Unknown, unused
-        /// booleans are harmless, but their evaluations are still ordered.
+        pub inline fn enter(self: *const Self, next: Transfer, pass: anytype, values: []?bool) !void {
+            const block = &self.blocks[next.target];
+            const params = block.parameters;
+            params.bindBooleans(self.inputs.predicates, next.ordinal, values, block.first_id);
+            if (params.symbols != 0) try params.bindSymbols(&self.inputs, next.ordinal, pass);
+        }
+
+        /// The same operations run after either a single transfer or a join.
+        /// Only the consumer of the exit decides how to handle uncertainty.
+        pub inline fn execute(self: *const Self, index: u16, pass: anytype, values: []?bool, ip: *usize) !Exit {
+            const block = &self.blocks[index];
+            var id = block.first_id + block.parameters.booleans;
+            for (self.operations[block.first..][0..block.len]) |op| {
+                errdefer ip.* = op.ip;
+                const answer: ?bool = switch (op.kind) {
+                    .eager => |v| {
+                        if (Observation == expr.Id) _ = try pass.evaluate(.{ .ref = v }) else try v.check(pass);
+                        continue;
+                    },
+                    .relation => |r| if (Observation == expr.Id) try pass.compare(r) else try pass.scalars.compare(r),
+                    .select => |choice| choice.result(values),
+                };
+                values[id] = answer;
+                id += 1;
+            }
+            ip.* = block.ip;
+            return switch (block.exit) {
+                .branch => |b| if (values[b.test_id]) |answer| .{ .jump = if (answer) b.yes else b.no } else block.exit,
+                else => block.exit,
+            };
+        }
+
         pub fn run(self: *const Self, pass: anytype, values: []?bool, ip: *usize) !?Engine.Root {
+            return self.follow(pass, values, ip, {});
+        }
+
+        /// Run the definite prefix once. Only a covering query keeps the
+        /// undecided successors. Unused unknown predicates need no fork.
+        pub fn follow(self: *const Self, pass: anytype, values: []?bool, ip: *usize, fork: anytype) !?Engine.Root {
             if (values.len < self.definitions) return error.ExpressionLimit;
             var next: Transfer = .{ .target = 0, .ordinal = 0 };
             while (true) {
-                const block = &self.blocks[next.target];
-                const params = block.parameters;
-                params.bindBooleans(self.inputs.predicates, next.ordinal, values, block.first_id);
-                if (params.symbols != 0) try params.bindSymbols(&self.inputs, next.ordinal, pass);
-                var id = block.first_id + block.parameters.booleans;
-                for (self.operations[block.first..][0..block.len]) |op| {
-                    errdefer ip.* = op.ip;
-                    const answer: ?bool = switch (op.kind) {
-                        .eager => |v| {
-                            if (Observation == expr.Id) _ = try pass.evaluate(.{ .ref = v }) else try v.check(pass);
-                            continue;
-                        },
-                        .relation => |r| if (Observation == expr.Id) try pass.compare(r) else try pass.scalars.compare(r),
-                        .select => |choice| choice.result(values),
-                    };
-                    values[id] = answer;
-                    id += 1;
-                }
-                ip.* = block.ip;
-                next = switch (block.exit) {
+                try self.enter(next, pass, values);
+                next = switch (try self.execute(next.target, pass, values, ip)) {
                     .returned => |v| return v,
                     .failure => |err| return err,
                     .jump => |edge| edge,
-                    .branch => |b| if (values[b.test_id] orelse return null) b.yes else b.no,
+                    .branch => |b| {
+                        if (@TypeOf(fork) != void) fork.* = b;
+                        return null;
+                    },
                 };
             }
         }

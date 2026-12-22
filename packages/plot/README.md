@@ -144,6 +144,10 @@ end
 
 如需指定图题与顶轴之间的留白，在渲染前设置 `ax.title_gap = 12pt`。间距从顶轴可见内容的上缘量至图题下缘。无顶轴时从绘图区上边量起，默认 `none` 沿用自动布局。
 
+## 沿曲线取色
+
+[Gaussian chirplet](examples/chirplet.huak) 用 `gradient.source` 按瞬时频率取色。参见[源参数与颜色误差](source-gradient.md)。
+
 ## 分段函数与整数阶梯
 
 直接把函数传给 `graph`。上升沿、平台和下降沿都写在函数里。需要支持 `expr.partition` 的 Huak。

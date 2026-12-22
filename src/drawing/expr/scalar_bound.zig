@@ -183,6 +183,15 @@ pub fn Bound(comptime dim: usize) type {
             return interval(r, a.estimated);
         }
 
+        /// Keep a known scalar factor out of the polynomial and range
+        /// product. The same enclosure and precision fallback still apply.
+        pub fn scaled(self: *const Self, factor: f64) Error!Self {
+            const r = try @call(.always_inline, Range.binary, .{ .multiply, Range.point(factor), self.range });
+            if (r.lo == r.hi) return interval(r, self.estimated);
+            const p = self.poly.scaled(factor) catch return interval(r, self.estimated);
+            return enclosed(r, p, self.estimated);
+        }
+
         pub fn binary(a: Self, op: units.Arithmetic, b: Self) Error!Self {
             if (op == .power) return power(a, b);
             const estimated = a.estimated or b.estimated;

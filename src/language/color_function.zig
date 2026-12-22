@@ -4,6 +4,7 @@
 const std = @import("std");
 const style = @import("../drawing/style.zig");
 const expr = @import("../drawing/expr.zig");
+const Axes = @import("../drawing/subdivision.zig").Axes;
 const palette = @import("../drawing/style/palette_bounds.zig");
 const bc = @import("bytecode.zig");
 const Machine = @import("Machine.zig");
@@ -12,6 +13,7 @@ const analysis = @import("symbolic/analysis.zig");
 const partition = @import("symbolic/color_partition.zig");
 const Branch = @import("symbolic/IntervalPlan.zig").Branch;
 const approximation = @import("../drawing/style/linearize.zig");
+const BoxCover = @import("symbolic/BoxCover.zig");
 const Color = style.Color;
 const Coordinate = style.Gradient.Coordinate;
 const Scale = style.Gradient.Scale;
@@ -33,16 +35,16 @@ pub fn ColorFunction(comptime dim: usize) type {
 
     return struct {
         const Self = @This();
-        pub const Domain = if (dim == 1) Interval else [dim]Interval;
-        pub const Point = if (dim == 1) f64 else [dim]f64;
-        pub const Box = if (dim == 1) Range else [dim]Range;
+        pub const Domain = Axes(dim, Interval);
+        pub const Point = Axes(dim, f64);
+        pub const Box = Axes(dim, Range);
         pub const Channels = Color.Bounds(dim).Channels;
 
         domain: Domain,
         source: if (dim == 1) union(enum) { table: Colors.Palette, formula: Formula } else Formula,
         estimated: if (dim == 1) bool else void = if (dim == 1) false else {},
 
-        fn axes(comptime T: type, input: if (dim == 1) T else [dim]T) [dim]T {
+        fn axes(comptime T: type, input: Axes(dim, T)) [dim]T {
             return if (dim == 1) .{input} else input;
         }
 
@@ -68,7 +70,7 @@ pub fn ColorFunction(comptime dim: usize) type {
             if (f.target() == .native) {
                 const call = try extra.apply(f, &.{.unset}, &.{});
                 if (call.id != .sample or call.args[1] != .unset) return error.Unsupported;
-                return .{ .domain = domain, .source = .{ .table = try extra.palette(arena, call.args) } };
+                return .{ .domain = domain, .source = .{ .table = try extra.palette(call.args, .retained) } };
             }
             var solver: expr.Solver = .{ .arena = work, .scratch = runtime.gpa, .max_regions = Interpreter.max_pieces, .inputs = .geometry };
             const program = try Program.compile(extra, f, .{ .solver = &solver }, domain, ip);
@@ -104,6 +106,7 @@ pub fn ColorFunction(comptime dim: usize) type {
                 state: if (dim == 1) union { table: *usize, formula: Pass } else Pass,
                 predicates: if (dim == 2) []?bool else void,
                 ip: if (dim == 2) usize else void = if (dim == 2) 0 else {},
+                cover: if (dim == 2 and !point) BoxCover else void = if (dim == 2 and !point) .{} else {},
 
                 pub fn init(function: *const Self, remaining: *usize) !Q {
                     if (dim == 1) return .{
@@ -127,6 +130,7 @@ pub fn ColorFunction(comptime dim: usize) type {
                         .table => {},
                         .formula => self.state.formula.deinit(),
                     };
+                    if (!point) self.cover.deinit(self.function.source.scratch);
                     self.function.source.scratch.free(self.predicates);
                     self.state.deinit();
                 }
@@ -135,10 +139,24 @@ pub fn ColorFunction(comptime dim: usize) type {
                     return run(self.function, input, self);
                 }
 
-                // Inline so one-shot queries pay for a pass only after
-                // table lookup, constant and endpoint returns are ruled out.
-                inline fn run(f: *const Self, input: Input, reuse: ?*Q) !Pass.Value {
-                    const values = axes(if (point) f64 else Range, input);
+                /// A proof can consume multiple alternatives, whereas evaluate
+                /// promises one definite control path for the whole input.
+                /// Each borrow expires on return from include. Discard partial
+                /// results on error, including an inconclusive Subdivide.
+                pub fn visit(self: *Q, input: Input, consumer: anytype) !void {
+                    if (point or dim != 2) @compileError("box covers require a field");
+                    const plan = &self.function.source.program.plan;
+                    try self.state.start(try checked(self.function, input));
+                    var fork: @import("symbolic/blocks.zig").Branch = undefined;
+                    if (try plan.follow(&self.state, self.predicates, &self.ip, &fork)) |id| {
+                        const channels = try self.state.returnValue(id, false);
+                        return consumer.include(&channels);
+                    }
+                    try self.cover.walk(plan, fork, &self.state, self.predicates, &self.ip, consumer);
+                }
+
+                inline fn checked(f: *const Self, input: Input) ![dim]PassInput {
+                    const values = axes(PassInput, input);
                     inline for (axes(Interval, f.domain), values) |d, x| {
                         if (point) {
                             _ = try Coordinate.scalar(x);
@@ -148,6 +166,15 @@ pub fn ColorFunction(comptime dim: usize) type {
                             if (x.lo > x.hi or !d.contains(x.lo) or !d.contains(x.hi)) return error.InvalidDomain;
                         }
                     }
+                    return values;
+                }
+
+                const PassInput = if (point) f64 else Range;
+
+                // Inline so one-shot queries pay for a pass only after
+                // table lookup, constant and endpoint returns are ruled out.
+                inline fn run(f: *const Self, input: Input, reuse: ?*Q) !Pass.Value {
+                    const values = try checked(f, input);
                     var work: usize = Interpreter.max_work;
                     const branch = if (dim == 1) switch (f.source) {
                         .table => |p| return if (point)
@@ -172,7 +199,7 @@ pub fn ColorFunction(comptime dim: usize) type {
                     const q = reuse orelse &local;
                     try q.state.start(values);
                     const root = try f.source.program.plan.run(&q.state, q.predicates, &q.ip);
-                    return finish(&q.state, if (point) root.? else root orelse return error.Subdivide, false);
+                    return q.state.returnValue(if (point) root.? else root orelse return error.Subdivide, false);
                 }
 
                 // Keep the full expression frame off the direct table,
@@ -188,32 +215,14 @@ pub fn ColorFunction(comptime dim: usize) type {
 
                 inline fn interval(pass: *Pass, branch: *const Branch, input: Input, estimated: bool) !Pass.Value {
                     try pass.start(.{input});
-                    return finish(pass, try branch.run(pass), estimated);
-                }
-
-                // The graph tracks the root's own dependencies. An estimate
-                // in a prior decision or eager check affects every channel.
-                inline fn finish(pass: *Pass, root: Colors.Root, estimated: bool) !Pass.Value {
-                    if (point) return pass.evaluate(root);
-                    const inherited = estimated or pass.scalars.estimated;
-                    // For a tensor product, forward the large result directly
-                    // whenever there is no additional proof dependency. For
-                    // a curve the compiler can update the small result in place.
-                    if (dim == 2 and !inherited) return pass.evaluate(root);
-                    var result = pass.evaluate(root);
-                    if (result) |*channels| {
-                        if (inherited) for (channels) |*v| {
-                            v.estimated = true;
-                        };
-                    } else |err| return err;
-                    return result;
+                    return pass.returnValue(try branch.run(pass), estimated);
                 }
             };
         }
 
         pub const Piece = partition.Piece;
-        pub const Options = approximation.Options;
-        pub const Linearization = approximation.Result;
+        pub const Options = if (dim == 1) approximation.Options else approximation.Field.Options;
+        pub const Linearization = if (dim == 1) approximation.Result else approximation.Field;
 
         /// Direct scales borrow their stops. Their coordinate is the input.
         pub fn fromScale(scale: Scale, space: Color.Space, domain: Interval) !Self {
@@ -237,11 +246,23 @@ pub fn ColorFunction(comptime dim: usize) type {
             }
         };
 
-        /// The resulting RGB scale is valid on this function's domain. Release
-        /// it with result.deinit(allocator). RGB table inputs remain borrowed.
+        /// One axis yields an ordered scale, two a cover by closed bilinear
+        /// patches. Release with result.deinit(allocator). RGB tables stay borrowed.
         /// Estimates require explicit opt-in; a failed proof returns no prefix.
         pub fn linearize(self: *const Self, allocator: std.mem.Allocator, options: Options) !Linearization {
-            if (dim != 1) @compileError("linearization requires an ordered interval");
+            if (dim == 2) {
+                var box: Box = undefined;
+                inline for (self.domain, &box) |d, *axis| {
+                    if (!d.left_closed or !d.right_closed) return error.InvalidDomain;
+                    axis.* = .{ .lo = d.low, .hi = d.high };
+                }
+                var proof = try options.proof();
+                var points = try Points.init(self, &proof.remaining);
+                defer points.deinit();
+                var boxes = try Boxes.init(self, &proof.remaining);
+                defer boxes.deinit();
+                return approximation.Field.build(allocator, options, &proof, &points, &boxes, box);
+            }
             const formula = switch (self.source) {
                 .table => |p| return approximation.palette(allocator, p.scale, p.space, .{ self.domain.low, self.domain.high }, options),
                 .formula => |f| f,

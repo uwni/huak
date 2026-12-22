@@ -10,6 +10,9 @@ pub fn Operations(comptime T: type) type {
     const Transform = space.Transform(T);
     return struct {
         pub const Channels = [4]T;
+        // A point owns four numbers. Borrow immutable coefficient nets so
+        // validation never has to stage a copy of the input channels.
+        const Input = if (point) Channels else *const Channels;
 
         pub fn fixed(color: Color) Channels {
             var result: Channels = undefined;
@@ -38,7 +41,7 @@ pub fn Operations(comptime T: type) type {
 
         /// Inputs are in model order, hue in radians and straight alpha last.
         pub inline fn make(model: Color.Model, inputs: Channels) !Channels {
-            return construct(false, model, inputs);
+            return construct(false, model, if (point) inputs else &inputs);
         }
 
         /// A caller that already owns the four inputs can reuse their storage.
@@ -52,14 +55,14 @@ pub fn Operations(comptime T: type) type {
         fn construct(
             comptime in_place: bool,
             model: Color.Model,
-            inputs: if (in_place) *Channels else Channels,
+            inputs: if (in_place) *Channels else Input,
         ) !(if (in_place) void else Channels) {
             try unit(&inputs[3]);
             const rgb = switch (model) {
                 .rgb => {
                     for (inputs[0..3]) |*x| try unit(x);
                     if (in_place) return;
-                    return inputs;
+                    return if (point) inputs else inputs.*;
                 },
                 inline .hsl, .hsv => |m| blk: {
                     if (point and !std.math.isFinite(inputs[0])) return error.InvalidColor;
@@ -92,10 +95,10 @@ pub fn Operations(comptime T: type) type {
 
         /// At weight 1 the point evaluator returns the original endpoint.
         /// The interior expression can differ from it by two roundings.
-        pub fn interpolate(a: T, b: T, t: T) !T {
+        pub fn interpolate(a: anytype, b: @TypeOf(a), t: T) !T {
             var result = try Transform.lerp(a, b, t);
             if (!point) {
-                if (t.range.hi == 1) include(&result, b, 4 * std.math.floatEps(f64));
+                if (t.range.hi == 1) include(&result, Transform.lift(b), 4 * std.math.floatEps(f64));
                 result.range.lo = @max(0, result.range.lo);
                 result.range.hi = @min(1, result.range.hi);
             }

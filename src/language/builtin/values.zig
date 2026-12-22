@@ -57,7 +57,7 @@ pub const color = .{
     .oklab = .{ .args = .{ .lightness = .number, .a = .number, .b = .number, .alpha = .number }, .minimum = 3, .result = .color },
     .oklch = .{ .args = .{ .lightness = .number, .chroma = .number, .hue = .angle, .alpha = .number }, .minimum = 3, .result = .color },
     .mix = .{ .args = .{ .a = .color, .b = .color, .t = .number }, .named = .{ .space = .string }, .minimum = 3, .result = .color },
-    .sample = .{ .args = .{ .colors = .list, .value = .number }, .named = .{ .levels = .list, .space = .string }, .minimum = 2, .result = .color },
+    .sample = .{ .args = .{ .colors = .any, .value = .number }, .named = .{ .levels = .list, .space = .string }, .minimum = 2, .result = .color },
 };
 
 pub const expr = .{

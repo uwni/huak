@@ -67,7 +67,7 @@ fn footprint(allocator: std.mem.Allocator, input: Path.Source, pen: *const Displ
     if (shape.segments.len == 0) return null;
     // The RGB palette and mesh are borrowed until the workspace is reset.
     // Split the channel budget if both approximations are needed.
-    const budget = if (ink.space == .oklab and axis == .arc_length) ink.color_tolerance * 0.5 else ink.color_tolerance;
+    const budget = if (ink.space == .oklab) PathGradient.interpolationBudget(ink.coordinate, ink.color_tolerance) else ink.color_tolerance;
     const scale = if (ink.space == .rgb) ink.scale else (linearize.palette(allocator, ink.scale, ink.space, null, .{
         .tolerance = budget,
         .max_segments = geometry.max_segments,

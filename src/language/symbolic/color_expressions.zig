@@ -190,7 +190,7 @@ pub fn Colors(comptime Analysis: type) type {
         pub fn literal(self: *Self, v: bc.Value) !Value {
             return switch (v) {
                 .int, .number, .boolean => .{ .number = try .literal(v) },
-                .handle => self.add(.{ .fixed = try conversions.color(self.runtime, v) }),
+                .handle => if (v.handle.kind == .gradient) .{ .captured = v } else self.add(.{ .fixed = try conversions.color(self.runtime, v) }),
                 .quantity => .{ .angle = .{ .number = try conversions.angular(v) } },
                 .string, .list, .function, .omitted => .{ .captured = v },
                 else => error.Unsupported,
@@ -214,17 +214,16 @@ pub fn Colors(comptime Analysis: type) type {
             };
         }
 
-        pub const Palette = struct { scale: Scale, space: Color.Space };
+        pub const Palette = color.Palette;
 
-        fn decodeScale(self: *Self, allocator: std.mem.Allocator, args: []const Value) !Scale {
-            const levels = optional(args, 2);
+        fn decodeScale(self: *Self, allocator: std.mem.Allocator, colors: Value, levels: ?Value) !Scale {
             var scale: Scale = undefined;
-            if (args[0] == .captured and (levels == null or levels.? == .captured)) {
-                scale = try paints.readScale(self.runtime, allocator, try args[0].data(), if (levels) |v| try v.data() else null);
+            if (colors == .captured and (levels == null or levels.? == .captured)) {
+                scale = try paints.readScale(self.runtime, allocator, colors.captured, if (levels) |v| v.captured else null);
             } else {
                 // List literals can be built in the function itself. Only a fixed
                 // palette has fixed breakpoints in the palette's input coordinate.
-                const cs = try self.list(args[0]);
+                const cs = try self.list(colors);
                 const inks = try allocator.alloc(Color, cs.len);
                 for (cs, inks) |c, *dest| {
                     const node = (try Graph.expression(&self.graph.nodes.items[try c.id()])).*;
@@ -240,15 +239,31 @@ pub fn Colors(comptime Analysis: type) type {
                     scale.positions = positions;
                 }
             }
+            if (levels != null) {
+                const stops: style.Gradient.Stops = .{ .levels = scale.positions, .colors = scale.colors };
+                try stops.validate();
+            } else try scale.validate();
             return scale;
         }
 
-        /// Immediate sampling and interval splitting consume a full
-        /// palette here. Stored tables are validated by Graph.Builder.
-        pub fn palette(self: *Self, allocator: std.mem.Allocator, args: []const Value) !Palette {
-            const scale = try self.decodeScale(allocator, args);
-            try scale.validate();
-            return .{ .scale = scale, .space = try space(args, 3) };
+        /// A split only retains its resolved pairs. Whole tables that escape
+        /// binding must own their arrays independently of the VM.
+        pub fn palette(self: *Self, args: []const Value, comptime lifetime: enum { temporary, retained }) !Palette {
+            const allocator = if (lifetime == .retained) self.output else self.arena;
+            const levels = optional(args, 2);
+            if (args[0] == .captured) {
+                const options = levels != null or optional(args, 3) != null;
+                if (try paints.sampledGradient(self.runtime, args[0].captured, options)) |ink| {
+                    // A remap also checks the input domain. Treating its
+                    // scale as a function of the original input is unsound.
+                    if (ink.coordinate == .mapped_source) return error.Unsupported;
+                    return .{
+                        .scale = if (lifetime == .retained) try ink.scale.dupe(allocator) else ink.scale,
+                        .space = ink.space,
+                    };
+                }
+            }
+            return .{ .scale = try self.decodeScale(allocator, args[0], levels), .space = try space(args, 3) };
         }
 
         fn list(self: *Self, v: Value) ![]const Value {
@@ -269,16 +284,21 @@ pub fn Colors(comptime Analysis: type) type {
             if (params.variadic != null) return error.Unsupported;
             const prior = if (f == .bound) f.bound else null;
             const labels = if (prior) |p| p.names else &.{};
-            var binding = try arguments.Binding(Value).init(self.arena, params, labels, incoming.len, names);
-            if (prior) |p| {
-                if (p.arguments.len != labels.len) return error.Unsupported;
-                for (labels, p.arguments) |label, arg| try binding.priorArgument(label, try self.literal(arg));
-            }
-            for (incoming, 0..) |arg, i| _ = try binding.supply(if (names.len > 0) names[i] else null, arg);
+            const captured = if (prior) |p| p.arguments else &.{};
+            if (captured.len != labels.len) return error.Unsupported;
+            // As for bytecode parameters, resolve indices first. A named
+            // override never needs a node for the displaced capture.
+            var binding = try arguments.Binding(usize).init(self.arena, params, labels, incoming.len, names);
+            for (labels, 0..) |label, i| try binding.priorArgument(label, i);
+            for (0..incoming.len) |i| _ = try binding.supply(if (names.len > 0) names[i] else null, i);
             const args = try self.arena.alloc(Value, binding.count);
-            for (args, 0..) |*dest, i| dest.* = binding.slots[i].value() orelse switch (params.missing(i)) {
-                .omitted => .{ .captured = .omitted },
-                else => return error.Unsupported,
+            for (args, 0..) |*dest, i| dest.* = switch (binding.slots[i]) {
+                .bound => |index| try self.literal(captured[index]),
+                .supplied => |index| incoming[index],
+                .empty => switch (params.missing(i)) {
+                    .omitted => .{ .captured = .omitted },
+                    else => return error.Unsupported,
+                },
             };
             return .{ .id = id, .args = args };
         }
@@ -347,12 +367,11 @@ pub fn Colors(comptime Analysis: type) type {
                 .mix => try self.add(.{ .mix = .{ .a = try args[0].id(), .b = try args[1].id(), .weight = try args[2].operand(), .space = try space(args, 3) } }),
                 .sample => blk: {
                     const input = try args[1].operand();
-                    if (!partitioned and input == .ref) break :blk try self.add(.{ .sample = .{
-                        .stops = try self.decodeScale(self.output, args),
-                        .coordinate = input,
-                        .space = try space(args, 3),
-                    } });
-                    const pal = try self.palette(self.arena, args);
+                    if (!partitioned and input == .ref) {
+                        const pal = try self.palette(args, .retained);
+                        break :blk Value{ .ink = try self.graph.appendSample(self.arena, pal, input, Interpreter.max_work) };
+                    }
+                    const pal = try self.palette(args, .temporary);
                     if (partitioned and input == .ref) return try @import("color_intervals.zig").Cuts(Self).sample(self, terms, pal, input, domain);
                     const at = try style.Gradient.Coordinate.scalar(try constant(input));
                     break :blk try self.add(.{ .fixed = pal.scale.sample(at, pal.space) });

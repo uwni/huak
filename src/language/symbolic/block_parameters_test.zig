@@ -259,7 +259,7 @@ test "symbolic color, angle and scalar arguments reuse only selected values acro
     for ([_]bool{ false, true }) |opt| try withVm(source, opt, {}, checkColors);
 }
 
-fn seriesBody(a: Allocator, n: usize, comptime ink: bool) ![]const u8 {
+pub fn seriesBody(a: Allocator, n: usize, comptime ink: bool) ![]const u8 {
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(a, if (ink) "p0:=color.rgb(x,y,0)\nr:=color.rgb(0,x,y)\n" else "p0:=x\n");
     for (0..n) |i| {

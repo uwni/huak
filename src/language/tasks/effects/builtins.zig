@@ -23,6 +23,10 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
             if (arguments.len != 1 or !simpleType(arguments[0].kind)) self.observes_identity = true;
         },
         .solver, .unknown, .equation, .solve, .value, .expr_symbol, .expr_equal, .expr_partition, .expr_solve, .expr_roots => self.safe = false,
+        // Symbolic binding reads the defining program and its captured values.
+        .gradient_source, .gradient_arclength => {
+            if (arguments.len == 0 or !arguments[0].kind.unwrap().is(.list)) self.safe = false;
+        },
         // A script's random stream advances in source order, including
         // calls through aliases and helpers. It cannot be replayed by workers.
         .seed, .random, .randint, .randn => self.safe = false,
@@ -91,10 +95,15 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
                 result.fresh_owner = result.kind.isObject() or result.kind.is(.any);
                 if (!result.kind.is(.path) and !result.kind.is(.path_or_shape) and !result.kind.isObject() and !result.kind.is(.any)) self.safe = false;
                 if (id == .mapped) {
-                    if (arguments[1].callable) |function| switch (function) {
-                        .bytecode => |index| _ = self.mergeCall(index),
-                        .native, .bound => self.safe = false,
-                    } else if (!arguments[1].kind.unwrap().is(.transform)) self.safe = false;
+                    for (arguments[1..], 1..) |arg, i| {
+                        if (i == 1) {
+                            if (arg.kind.unwrap().is(.transform)) continue;
+                        } else if (!signature.args[i].is(.function)) continue;
+                        if (arg.callable) |function| switch (function) {
+                            .bytecode => |index| _ = self.mergeCall(index),
+                            .native, .bound => self.safe = false,
+                        } else self.safe = false;
+                    }
                 }
             }
         },

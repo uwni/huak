@@ -164,10 +164,9 @@ fn copyKnots(self: *Storage, src: ?*const Path.KnotTable) Error!u32 {
     self.annotation_bytes += table.entries.items.len * @sizeOf(Path.KnotTable.Knot);
     return @intCast(self.annotations.items.len);
 }
-fn attach(self: *Storage, ref: *PathRef, spans: []const Path.Source.Span) Error!void {
+fn attach(self: *Storage, ref: *PathRef, owned: []Path.Source.Span) Error!void {
     if (self.annotations.items.len >= std.math.maxInt(u32)) return error.InvalidPath;
     try self.annotations.ensureUnusedCapacity(self.allocator, 1);
-    const owned = try self.allocator.dupe(Path.Source.Span, spans);
     self.annotations.appendAssumeCapacity(.{ .trace = .{ .spans = owned, .knots = ref.annotation } });
     self.annotation_bytes += std.mem.sliceAsBytes(owned).len;
     ref.annotation = @intCast(self.annotations.items.len);
@@ -191,7 +190,7 @@ pub fn range(self: *const Storage, reference: PathRef) Error!Path.View {
 /// The plain entry points pass null at compile time. No trace validation,
 /// allocation or rollback checkpoint is needed for those insertions.
 pub inline fn path(self: *Storage, value: *const Path, spans: ?[]const Path.Source.Span, style_value: *const Style, transform: g.Transform) Error!PathCommand {
-    if (spans) |records| return self.sourced(.{ .path = value.*, .spans = records }, style_value, transform);
+    if (spans) |records| return self.sourced(value, records, style_value, transform);
     return self.record(value, style_value, transform);
 }
 fn record(self: *Storage, value: *const Path, style_value: *const Style, transform: g.Transform) Error!PathCommand {
@@ -200,13 +199,20 @@ fn record(self: *Storage, value: *const Path, style_value: *const Style, transfo
     const reference = try self.store(value.segments.view(), value.knots);
     return .{ .path = reference, .style = paint, .transform = transform };
 }
-fn sourced(self: *Storage, input: Path.Source, style_value: *const Style, transform: g.Transform) Error!PathCommand {
-    _ = try input.cursor();
+/// Copy existing intervals or construct them directly in the annotation
+/// allocation. The input reader is borrowed only until insertion returns.
+pub fn sourced(self: *Storage, value: *const Path, source: anytype, style_value: *const Style, transform: g.Transform) !PathCommand {
+    const spans = if (@TypeOf(source) == []const Path.Source.Span) blk: {
+        const input: Path.Source = .{ .path = value.*, .spans = source };
+        _ = try input.cursor();
+        break :blk try self.allocator.dupe(Path.Source.Span, source);
+    } else try Path.Source.parameters(self.allocator, value, source);
+    errdefer self.allocator.free(spans);
     const previous = self.mark();
     errdefer self.truncateGeometry(previous);
-    var command = try self.record(&input.path, style_value, transform);
+    var command = try self.record(value, style_value, transform);
     errdefer self.styles.release(command.style);
-    try self.attach(&command.path, input.spans.?);
+    try self.attach(&command.path, spans);
     return command;
 }
 /// Inputs have passed validateScope; the caller has reserved its node/command.
@@ -281,7 +287,11 @@ pub fn copyPath(self: *Storage, geometry: Geometry, value: PathCommand, ownershi
 }
 fn copyAnnotated(self: *Storage, segments: Path.View, extra: Geometry.Metadata) Error!PathRef {
     var reference = try self.storeMode(segments, extra.knots, true);
-    if (extra.spans) |spans| try self.attach(&reference, spans);
+    if (extra.spans) |spans| {
+        const owned = try self.allocator.dupe(Path.Source.Span, spans);
+        errdefer self.allocator.free(owned);
+        try self.attach(&reference, owned);
+    }
     return reference;
 }
 pub fn copyScope(self: *Storage, geometry: Geometry, value: Scope) Error!Scope {

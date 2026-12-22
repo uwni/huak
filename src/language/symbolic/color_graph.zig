@@ -12,6 +12,9 @@ const Scale = style.Gradient.Scale;
 const Allocator = std.mem.Allocator;
 pub const Id = u32;
 
+/// The validated table and interpolation space of a scalar lookup.
+pub const Palette = struct { scale: Scale, space: Color.Space };
+
 fn Expression(comptime Stops: type) type {
     return union(enum) {
         fixed: Color,
@@ -109,11 +112,20 @@ fn Graph(comptime dim: usize, comptime Stops: type, comptime conditional: bool) 
             }
 
             pub fn append(self: *Builder, work: Allocator, slot: Slot, limit: usize) !Id {
+                return self.push(.external, work, slot, limit);
+            }
+
+            /// Binding checked the palette under its own level contract.
+            pub fn appendSample(self: *Builder, work: Allocator, table: Palette, coordinate: expr.Operand, limit: usize) !Id {
+                return self.push(.builder, work, .{ .sample = .{ .stops = table.scale, .space = table.space, .coordinate = coordinate } }, limit);
+            }
+
+            fn push(self: *Builder, comptime origin: Origin, work: Allocator, slot: Slot, limit: usize) !Id {
                 const index = self.nodes.items.len;
                 if (index >= limit) return error.ExpressionLimit;
                 // Invalid tables fail on the current path before the slot
                 // becomes visible. Symbol slots carry no expression.
-                if (Stops == Scale) if (expression(&slot) catch null) |node| {
+                if (origin == .external and Stops == Scale) if (expression(&slot) catch null) |node| {
                     if (node.* == .sample) try node.sample.stops.validate();
                 };
                 try self.nodes.append(work, slot);
@@ -155,26 +167,20 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
         cache: memo.Local(Value),
         ramps: if (point) void else memo.Local(Ramp),
 
-        // A returned aggregate needs a direct result location. Staging
-        // initialized inline memo tables in a local pass duplicates them
-        // on the caller's stack, particularly for tensor bounds.
-        inline fn frame(allocator: Allocator, graph: G, work: *usize, comptime storage: enum { value, in_place }) Self {
-            return .{
-                .scalars = .init(allocator, graph.bindings, work),
-                .nodes = graph.nodes,
-                .cache = if (storage == .value) .{} else undefined,
-                .ramps = if (point) {} else if (storage == .value) .{} else undefined,
-            };
-        }
-
         pub fn init(allocator: Allocator, graph: G, work: *usize) Self {
-            return frame(allocator, graph, work, .value);
+            return .{
+                .nodes = graph.nodes,
+                .scalars = .init(allocator, graph.bindings, work),
+                .cache = .{},
+                .ramps = if (point) {} else .{},
+            };
         }
 
         /// Initialize only occupancy and spill storage at the final
         /// address. A by-value temporary can copy the unused color nets.
         pub fn initInPlace(self: *Self, allocator: Allocator, graph: G, work: *usize) void {
-            self.* = frame(allocator, graph, work, .in_place);
+            self.nodes = graph.nodes;
+            self.scalars.initInPlace(allocator, graph.bindings, work);
             self.cache.init();
             if (!point) self.ramps.init();
         }
@@ -197,6 +203,21 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
             return self.visit(root, 0);
         }
 
+        /// A return also depends on preceding guards and eager checks.
+        /// Preserve the cached root's own provenance for other consumers.
+        pub inline fn returnValue(self: *Self, root: Id, estimated: bool) Error!Value {
+            if (point) return self.evaluate(root);
+            const inherited = estimated or self.scalars.estimated;
+            if (dim == 2 and !inherited) return self.evaluate(root);
+            var answer = self.evaluate(root);
+            if (answer) |*channels| {
+                if (inherited) for (channels) |*v| {
+                    v.estimated = true;
+                };
+            } else |err| return err;
+            return answer;
+        }
+
         pub fn bindSymbol(self: *Self, symbol: Id, source: Id) !void {
             if (!conditional) @compileError("only a conditional graph has color symbols");
             if (symbol >= self.nodes.len or source >= symbol or self.nodes[symbol] != null) return error.InvalidExpression;
@@ -215,8 +236,9 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
         // A fixed node keeps its prepared transform across boxes. For a
         // table only the last pair per node is retained. Distinct intervals
         // in a validated table have distinct left positions, even at jumps.
-        fn ramp(self: *Self, id: Id, pair: Scale.Pair) !Ramp {
-            const cached = self.ramps.get(id);
+        // Compose consumes the prepared transform before the next lookup.
+        fn ramp(self: *Self, id: Id, pair: Scale.Pair) !*const Ramp {
+            const cached = self.ramps.getPtr(id);
             if (cached) |hit| {
                 if (Stops == Scale.Pair or hit.pair.positions[0] == pair.positions[0]) return hit;
             }
@@ -226,7 +248,7 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
             } else {
                 try self.ramps.put(self.scalars.allocator, id, value);
             }
-            return value;
+            return self.ramps.getPtr(id).?;
         }
 
         fn lookup(self: *Self, id: Id, stops: *const Stops, coordinate: Scalars.Value, space: Color.Space) !Value {

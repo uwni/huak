@@ -49,23 +49,28 @@ noinline fn direction(angle: f64) @Vector(2, f64) {
 pub fn Transform(comptime T: type) type {
     return struct {
         const Triple = [3]T;
-        fn number(x: f64) T {
-            return if (T == f64) x else .constant(x);
+        pub fn lift(x: anytype) T {
+            return if (T == f64 or @TypeOf(x) == T) x else .constant(x);
         }
+
+        // The transform fixes each operator. Specialize before passing a
+        // whole coefficient net through the dynamic arithmetic dispatcher.
         fn add(a: T, b: T) !T {
-            return if (T == f64) a + b else a.binary(.add, b);
+            return if (T == f64) a + b else @call(.always_inline, T.binary, .{ a, .add, b });
         }
         fn sub(a: T, b: T) !T {
-            return if (T == f64) a - b else a.binary(.subtract, b);
+            return if (T == f64) a - b else @call(.always_inline, T.binary, .{ a, .subtract, b });
         }
-        fn mul(a: T, b: T) !T {
-            return if (T == f64) a * b else a.binary(.multiply, b);
+        fn mul(a: anytype, b: T) !T {
+            if (T == f64) return a * b;
+            if (@TypeOf(a) == f64) return b.scaled(a);
+            return @call(.always_inline, T.binary, .{ a, .multiply, b });
         }
         fn apply(comptime matrix: Matrix, v: Triple) !Triple {
             var out: Triple = undefined;
             inline for (matrix, &out) |row, *x| {
-                const first = if (row[0] == 1) v[0] else try mul(number(row[0]), v[0]);
-                x.* = try add(try add(first, try mul(number(row[1]), v[1])), try mul(number(row[2]), v[2]));
+                const first = if (row[0] == 1) v[0] else try mul(row[0], v[0]);
+                x.* = try add(try add(first, try mul(row[1], v[1])), try mul(row[2], v[2]));
             }
             return out;
         }
@@ -102,11 +107,14 @@ pub fn Transform(comptime T: type) type {
             return fromLab(.{ l, try mul(c, cosine), try mul(c, sine) });
         }
 
-        pub fn lerp(a: T, b: T, u: T) !T {
-            return add(a, try mul(try sub(b, a), u));
+        // Stop endpoints are scalars even on a parameter box. A varying
+        // endpoint carries a full bound. Subtract in the endpoint domain.
+        pub fn lerp(a: anytype, b: @TypeOf(a), u: T) !T {
+            const d = try Transform(@TypeOf(a)).sub(b, a);
+            return add(lift(a), try mul(d, u));
         }
 
-        pub fn interpolate(left: Triple, right: Triple, t: T) !Triple {
+        pub fn interpolate(left: anytype, right: @TypeOf(left), t: T) !Triple {
             var out: Triple = undefined;
             for (&out, left, right) |*x, a, b| x.* = try lerp(a, b, t);
             return out;
@@ -135,7 +143,7 @@ pub fn Transform(comptime T: type) type {
         fn radiusFactor(c: T) !T {
             if (T == f64) return @min(c, 1 - c);
             if (c.range.hi <= 0.5) return c;
-            if (c.range.lo >= 0.5) return sub(number(1), c);
+            if (c.range.lo >= 0.5) return sub(lift(1), c);
             return .interval(.{ .lo = @min(c.range.lo, 1 - c.range.hi), .hi = 0.5 }, c.estimated);
         }
 
@@ -145,7 +153,7 @@ pub fn Transform(comptime T: type) type {
                     const radius = try mul(saturation, try radiusFactor(component));
                     break :blk .{ try sub(component, radius), try add(component, radius) };
                 },
-                .hsv => .{ try mul(component, try sub(number(1), saturation)), component },
+                .hsv => .{ try mul(component, try sub(lift(1), saturation)), component },
                 else => @compileError("expected a cylindrical RGB model"),
             };
             var out: Triple = undefined;

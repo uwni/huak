@@ -102,7 +102,7 @@ test "solved and unannotated instances retain their own knot witnesses and page 
     try scene.nodes.ensureUnusedCapacity(a, 1);
     try scene.links.ensureUnusedCapacity(a, 1);
     const bytes = scene.allocatedBytes();
-    try t.expect(try Scene.ownership.reserveNode(&scene, &same, bytes));
+    try t.expect(try Scene.ownership.reserveNode(&scene, &same, false, bytes));
     const second = try scene.addPath(null, &same, &.{ .fill = .black }, .translation(15, 0));
     try t.expectEqual(bytes, scene.allocatedBytes());
     try t.expectEqual(original, (try scene.getNode(second)).path.path);

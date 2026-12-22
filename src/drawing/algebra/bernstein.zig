@@ -228,18 +228,29 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
             try self.check();
         }
 
-        pub fn mul(p: *const Self, q: *const Self) !Self {
-            const degree = p.net.productDegree(&q.net) orelse return error.DegreeLimit;
-            var product: Self = .{ .net = .{ .degree = degree } };
-            const m = p.net.magnitude();
+        inline fn productError(q: *const Self, degree: Grid.Degree, m: f64, error_m: f64) f64 {
             const n = q.net.magnitude();
             // Each output ordinate is a convex sum. Bound its number of
             // terms by the product of the result extents. Each extra axis
             // contributes a weight division and a multiplication.
             var terms: usize = 1;
             inline for (degree) |d| terms *= d + 1;
-            product.uncertainty = (m + p.uncertainty) * q.uncertainty + n * p.uncertainty +
-                rounding((m + p.uncertainty) * (n + q.uncertainty), (3 + 2 * dim) * terms);
+            return (m + error_m) * q.uncertainty + n * error_m +
+                rounding((m + error_m) * (n + q.uncertainty), (3 + 2 * dim) * terms);
+        }
+
+        pub fn scaled(q: *const Self, factor: f64) !Self {
+            var product: Self = .{ .net = .{ .degree = q.net.degree } };
+            product.uncertainty = q.productError(q.net.degree, @abs(factor), 0);
+            q.net.accumulateScaled(factor, &product.net);
+            try product.check();
+            return product;
+        }
+
+        pub fn mul(p: *const Self, q: *const Self) !Self {
+            const degree = p.net.productDegree(&q.net) orelse return error.DegreeLimit;
+            var product: Self = .{ .net = .{ .degree = degree } };
+            product.uncertainty = q.productError(degree, p.net.magnitude(), p.uncertainty);
             p.net.accumulateProduct(&q.net, &product.net);
             try product.check();
             return product;

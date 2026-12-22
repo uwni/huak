@@ -4,6 +4,7 @@ const std = @import("std");
 const Color = @import("Color.zig");
 const Coordinate = @import("Coordinate.zig");
 const Bound = @import("../expr/scalar_bound.zig").Bound;
+const Axes = @import("../subdivision.zig").Axes;
 const transform = @import("space.zig");
 const transfer = @import("transfer.zig");
 const eps = std.math.floatEps(f64);
@@ -15,8 +16,8 @@ pub fn Interpolant(comptime dim: usize) type {
     const Range = Bound(dim).Range;
     return struct {
         const Self = @This();
-        pub const Point = if (dim == 1) f64 else [dim]f64;
-        pub const Box = if (dim == 1) Range else [dim]Range;
+        pub const Point = Axes(dim, f64);
+        pub const Box = Axes(dim, Range);
         pub const Corners = [1 << dim]Color;
 
         domain: Box,
@@ -97,11 +98,7 @@ pub fn LabRamp(comptime dim: usize) type {
         correction: [2][3]f64,
 
         fn lightChannels(labs: [2][3]f64, t: T) ![3]T {
-            var endpoints: [2][3]T = undefined;
-            for (&endpoints, labs) |*row, lab| {
-                for (row, lab) |*x, v| x.* = .constant(v);
-            }
-            return Box.lightFromLab(try Box.interpolate(endpoints[0], endpoints[1], t));
+            return Box.lightFromLab(try Box.interpolate(labs[0], labs[1], t));
         }
 
         pub fn init(pair: Scale.Pair) !Self {
@@ -162,7 +159,7 @@ pub fn LabRamp(comptime dim: usize) type {
                 if (weight.range.lo == 0) Math.include(&result[i], .constant(self.pair.colors[0].values()[i]), self.correction[0][i]);
                 if (weight.range.hi == 1) Math.include(&result[i], .constant(self.pair.colors[1].values()[i]), self.correction[1][i]);
             }
-            result[3] = try Math.interpolate(.constant(self.pair.colors[0].a), .constant(self.pair.colors[1].a), weight);
+            result[3] = try Math.interpolate(self.pair.colors[0].a, self.pair.colors[1].a, weight);
             return result;
         }
     };

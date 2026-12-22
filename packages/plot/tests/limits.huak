@@ -36,21 +36,24 @@ export corners := auto_chart(square,2)
 export duplicate := chart(identical,-2,400pt,400pt)
 export bound := chart(bounded,-2,400pt,400pt)
 
-fn paths(f:function, reverse:bool)->list
+fn paths(f:function, reverse:bool; stroke:pen? = none)->list
     v := panels.View(source: Panel(), layers: [], origin: (0pt,0pt), size: (400pt,400pt), x: scales.Domain(kind:"linear",low:-2,high:2,reversed:reverse), y: scales.Domain(kind:"linear",low:-1,high:2))
     dst := picture()
-    paint_layer(dst,v,Graph(f,[-2,2],samples:1),rgb(0,0,0),1pt)
+    paint_layer(dst,v,Graph(f,[-2,2],samples:1,pen:stroke),rgb(0,0,0),1pt)
     return dst.paths
 end
+clock := pen(gradient.source([rgb(1,0,0),rgb(0,0,1)],levels:[-2,2]),1pt)
 for reverse in [false,true] do
-    p := paths(arcs,reverse)
-    assert(len(p)==2)
-    for path_item in p do
-        x0 := point_at(path_item,0).x
-        x1 := point_at(path_item,len(measure(path_item).curves)).x
-        assert(math.abs(math.abs(x1-x0)-100pt)<1e-6pt)
+    for p in [paths(arcs,reverse), paths(arcs,reverse,stroke:clock)] do
+        assert(len(p)==2)
+        for path_item in p do
+            x0 := point_at(path_item,0).x
+            x1 := point_at(path_item,len(measure(path_item).curves)).x
+            assert(math.abs(math.abs(x1-x0)-100pt)<1e-6pt)
+        end
     end
 end
-m := paths(maximum,false)
-assert(len(m)==2 and math.abs(point_at(m[1],0).x-250pt)<1e-6pt)
+for m in [paths(maximum,false),paths(maximum,false,stroke:clock)] do
+    assert(len(m)==2 and math.abs(point_at(m[1],0).x-250pt)<1e-6pt)
+end
 print("plot endpoint checks passed")

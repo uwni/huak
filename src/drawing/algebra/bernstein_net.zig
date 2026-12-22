@@ -273,9 +273,21 @@ pub fn Net(comptime dim: usize, comptime max_degree: usize) type {
         }
 
         pub fn scaleInto(self: *const Self, factor: f64, out: *Self) void {
+            self.scale(factor, out, .write);
+        }
+
+        /// A degree-zero factor contributes one term of weight one to
+        /// every active ordinate. Keep the sum's initial +0 for signed zeros.
+        pub fn accumulateScaled(self: *const Self, factor: f64, out: *Self) void {
+            std.debug.assert(std.meta.eql(self.degree, out.degree));
+            self.scale(factor, out, .add);
+        }
+
+        inline fn scale(self: *const Self, factor: f64, out: *Self, comptime mode: enum { write, add }) void {
             out.degree = self.degree;
             for (0..self.rows()) |i| for (self.row(i), out.rowMut(i)) |c, *v| {
-                v.* = c * factor;
+                const term = c * factor;
+                v.* = if (mode == .add) v.* + term else term;
             };
         }
 

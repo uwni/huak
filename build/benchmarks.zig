@@ -12,7 +12,7 @@ const runProgram = executables.runProgram;
 const desktopExecutable = executables.desktopExecutable;
 const runInstalled = executables.runInstalled;
 
-const Bench = enum { algebra, precision, lift, ribbon, visibility, expr, scalar, conditions, symbolic, colors, color_function, color_math, color_graph, regions, regions_compare, path_storage, offset, compare, drawing, typst, language, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
+const Bench = enum { algebra, precision, lift, ribbon, visibility, expr, scalar, conditions, symbolic, colors, subdivision, color_function, color_math, color_graph, regions, regions_compare, path_storage, offset, compare, drawing, typst, language, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
 
 fn wants(selected: []const Bench, target: Bench) bool {
     return std.mem.findScalar(Bench, selected, target) != null;
@@ -46,6 +46,7 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
         .{ .id = .language, .source = "bench/language.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .expr, .source = "bench/expr.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .colors, .source = "bench/colors.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .subdivision, .source = "bench/subdivision.zig", .imports = &.{ modules.drawing, metrics } },
         .{ .id = .color_function, .source = "bench/color_function.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .symbolic, .source = "bench/symbolic.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .pen_motion, .source = "bench/pen_motion.zig", .imports = &.{modules.huak} },

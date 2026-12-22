@@ -143,6 +143,55 @@ test "symbolic box proofs observe only executed locals and reset estimates witho
     for ([_]bool{ false, true }) |opt| try withVm(source, opt, {}, checkEager);
 }
 
+fn checkDiscarded(_: void, rt: *Runtime, vm: *Machine) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ip: usize = 0;
+    const f = vm.getGlobal("paint").?;
+    const c = try Curve.bind(a, rt, vm, f.function, unit, &ip);
+    const d = try Field.bind(a, rt, vm, vm.getGlobal("field").?.function, square, &ip);
+    // At 2^40 the spacing is 2^-12. Both ends are exact, but adding
+    // x rounds to 2^40 + 1, so the observed input is 1 + 3 * 2^-14.
+    const x = 1 - 0x1p-14;
+    try t.expectEqual(Color.black, try c.sample(0.5));
+    try t.expectError(error.InvalidColor, d.sample(.{ 0, x }));
+    try t.expectError(error.InvalidColor, c.sample(x));
+    try t.expectError(error.InvalidColor, c.bounds(.point(x)));
+    try t.expectError(error.Subdivide, c.bounds(full));
+    try t.expectError(error.InvalidColor, c.linearize(a, .{}));
+    const safe = try Curve.bind(a, rt, vm, vm.getGlobal("safe").?.function, unit, &ip);
+    const line = try safe.linearize(a, .{ .max_work = 0 });
+    try t.expectEqual(0, line.max_error);
+    try t.expectError(error.RuntimeFailed, vm.invokeFunction(f, &.{.{ .number = x }}));
+}
+
+test "symbolic color checks on discarded affine values include the interior" {
+    inline for (.{
+        "color.rgb(w,0,0)",
+        "color.mix(k,k,w)",
+        "color.mix(color.rgb(w,0,0),k,1.0)",
+    }) |observation| {
+        const input =
+            \\fn surface(y:float,x:float)->color
+            \\    k:=color.rgb(0,0,0)
+            \\    w:=((1099511627776.0+x)-1099511627776.0-x)*4.0+x
+            \\    discarded:=
+        ++ observation ++ "\n" ++
+            \\    return k
+            \\end
+            \\fn exact(x:float)->color
+            \\    unused:=color.rgb(1.0-x,0,0)
+            \\    return color.rgb(0,0,0)
+            \\end
+            \\field:=surface
+            \\paint:=surface.with(0.0)
+            \\safe:=exact
+        ;
+        for ([_]bool{ false, true }) |opt| try withVm(input, opt, {}, checkDiscarded);
+    }
+}
+
 const Proof = @import("../../drawing/style/linearize.zig").Proof;
 const Interpolant = @import("../../drawing/style/color_bounds.zig").Interpolant;
 

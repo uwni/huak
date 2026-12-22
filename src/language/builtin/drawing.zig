@@ -19,8 +19,8 @@ pub const pen = .{
 pub const gradient = .{
     .gradient_linear = .{ .name = "linear", .args = .{ .start = .vec2, .end = .vec2, .colors = .list }, .named = .{ .offsets = .list }, .minimum = 3, .result = .gradient },
     .gradient_radial = .{ .name = "radial", .args = .{ .center = .vec2, .radius = .length, .colors = .list }, .named = .{ .offsets = .list }, .minimum = 3, .result = .gradient },
-    .gradient_arclength = .{ .name = "arclength", .args = .{ .colors = .list }, .named = .{ .scope = .string, .levels = .list, .space = .string }, .minimum = 1, .result = .gradient },
-    .gradient_source = .{ .name = "source", .args = .{ .colors = .list }, .named = .{ .from = .list, .to = .list, .levels = .list, .space = .string }, .minimum = 1, .result = .gradient },
+    .gradient_arclength = .{ .name = "arclength", .args = .{ .colors = .any }, .named = .{ .scope = .string, .levels = .list, .space = .string, .tolerance = .number }, .minimum = 1, .result = .gradient },
+    .gradient_source = .{ .name = "source", .args = .{ .colors = .any }, .named = .{ .from = .list, .to = .list, .levels = .list, .space = .string, .domain = .list, .tolerance = .number }, .minimum = 1, .result = .gradient },
     .gradient_patches = .{ .name = "patches", .args = .{ .points = .list, .values = .list, .colors = .list, .levels = .list, .tolerance = .number }, .named = .{ .margin = .length }, .minimum = 5, .result = .gradient },
     .gradient_fan = .{ .name = "fan", .args = .{ .center = .vec2, .points = .list, .values = .list, .colors = .list, .levels = .list, .tolerance = .number }, .minimum = 6, .result = .gradient },
 };
@@ -33,7 +33,7 @@ pub const picture = .{
 pub const object = .{
     .bounds = .{ .args = .{ .object = .any }, .minimum = 1, .result = .list },
     .region = .{ .args = .{ .object = .any }, .named = .{ .tolerance = .length }, .minimum = 1, .result = .path },
-    .draw = .{ .args = .{ .curve = .path, .pen = .pen, .transform = .transform }, .minimum = 1, .result = .object },
+    .draw = .{ .args = .{ .curve = .path, .pen = .pen, .transform = .transform }, .named = .{ .parameters = .list }, .minimum = 1, .result = .object },
     .fill = .{ .args = .{ .curve = .path, .paint = .paint, .transform = .transform }, .minimum = 1, .result = .object },
     .filldraw = .{ .args = .{ .curve = .path, .paint = .paint, .pen = .pen, .transform = .transform }, .minimum = 3, .result = .object },
     .label = .{ .args = .{ .body = .text, .position = .vec2, .transform = .transform }, .minimum = 2, .result = .object },

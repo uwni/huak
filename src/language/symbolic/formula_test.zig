@@ -24,7 +24,7 @@ const source =
     \\end
     \\scalar:=surface.with(2)
     \\ramp:=[color.rgb(0,0,0),color.rgb(1,0,0),color.rgb(0,0,1),color.rgb(1,1,1)]
-    \\S:=color.sample.with(ramp,levels:[0,0.25,0.25,1])
+    \\S:=color.sample.with(gradient.source(ramp,levels:[0,0.25,0.25,1]))
     \\fn ink(a:float,x:float,y:float;alpha:float=0.75,flip:bool=true)->color
     \\    if flip and x<y then return color.rgb(0,0,0) end
     \\    c:=color.rgb(x,y,a,alpha)
@@ -245,6 +245,14 @@ test "symbolic frozen decision graph outlives the engine and VM across points, b
 const invalid =
     \\c:=[color.rgb(1,0,0),color.rgb(0,0,1)]
     \\bad:=color.sample.with(c,levels:[1,0])
+    \\repeat:=color.sample.with(c,levels:[0,0])
+    \\gradient_table:=gradient.source(c,levels:[0,0])
+    \\overridden:=color.sample.with(gradient_table,levels:[0,1])
+    \\recolored:=color.sample.with(gradient_table,space:"oklab")
+    \\remapped:=color.sample.with(gradient.source(c,from:[0,1],to:[1,0]))
+    \\fn local(x:float)->color return color.sample([color.rgb(1,0,0),color.rgb(0,0,1)],x,levels:[0,0]) end
+    \\fn captured(x:float)->color return repeat(x) end
+    \\fn replace(x:float)->color return repeat(x,levels:[0,1]) end
     \\fn direct(x:float)->color return bad(x) end
     \\fn fixed(x:float)->color return bad(0.5) end
     \\fn guarded(x:float,y:float)->color
@@ -253,6 +261,9 @@ const invalid =
     \\end
     \\table:=direct
     \\literal:=fixed
+    \\inline_table:=local
+    \\duplicate:=captured
+    \\rebound:=replace
     \\choice:=guarded
 ;
 
@@ -261,10 +272,17 @@ fn checkTables(_: void, rt: *Runtime, vm: *Machine) !void {
     defer arena.deinit();
     const a = arena.allocator();
     var ip: usize = 0;
-    for ([_][]const u8{ "table", "literal" }) |name| {
+    const unit: ColorFunction(1).Domain = .{ .low = 0, .high = 1 };
+    for ([_][]const u8{ "repeat", "overridden", "recolored" }) |name| {
+        try t.expectError(error.InvalidStyle, ColorFunction(1).bind(a, rt, vm, vm.getGlobal(name).?.function, unit, &ip));
+    }
+    try t.expectError(error.Unsupported, ColorFunction(1).bind(a, rt, vm, vm.getGlobal("remapped").?.function, unit, &ip));
+    const rebound = try ColorFunction(1).bind(a, rt, vm, vm.getGlobal("rebound").?.function, unit, &ip);
+    try t.expectEqual(Color{ .r = 0.75, .b = 0.25 }, try rebound.sample(0.25));
+    for ([_][]const u8{ "table", "literal", "inline_table", "duplicate" }) |name| {
         const f = vm.getGlobal(name).?.function;
         try t.expectError(error.InvalidStyle, Formula(1).bind(a, rt, vm, f, &ip));
-        try t.expectError(error.InvalidStyle, ColorFunction(1).bind(a, rt, vm, f, .{ .low = 0, .high = 1 }, &ip));
+        try t.expectError(error.InvalidStyle, ColorFunction(1).bind(a, rt, vm, f, unit, &ip));
     }
     const f = vm.getGlobal("choice").?;
     const blocks = try Program(analysis.Formula(2, .conditional)).bind(a, rt, vm, f.function, &ip);

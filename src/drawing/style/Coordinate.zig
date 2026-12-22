@@ -70,7 +70,7 @@ pub fn arcLengthAt(measure: *const Measure, index: usize, length: f64, scope: Sc
 /// interval. Adjacent commands can jump in time across a closed dash seam.
 pub fn source(span: Span, local: f64) Error!Coordinate {
     if (!std.math.isFinite(local) or !std.math.isFinite(span.begin) or !std.math.isFinite(span.end)) return error.NonFinite;
-    if (local < 0 or local > 1 or span.begin > span.end) return error.InvalidParameter;
+    if (local < 0 or local > 1) return error.InvalidParameter;
     return scalar(span.at(local));
 }
 

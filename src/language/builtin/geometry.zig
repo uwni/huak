@@ -54,7 +54,7 @@ pub const transform = .{
     .inverse = .{ .args = .{ .transform = .transform }, .minimum = 1, .result = .transform },
     .apply = .{ .args = .{ .transform = .transform, .point = .vector }, .minimum = 2, .result = .any },
     .transformed = .{ .args = .{ .object = .any, .transform = .transform }, .minimum = 2, .result = .any },
-    .mapped = .{ .args = .{ .object = .any, .mapping = .any, .context = .any }, .named = .{ .tolerance = .length, .max_step = .length }, .minimum = 2, .result = .any },
+    .mapped = .{ .args = .{ .object = .any, .mapping = .any, .context = .any }, .named = .{ .tolerance = .length, .max_step = .length, .parameter = .function }, .minimum = 2, .result = .any },
     .bent = .{ .args = .{ .object = .any, .guide = .path, .offset = .length }, .named = .{ .tolerance = .length }, .minimum = 2, .result = .any },
     .matrix = .{ .args = .{ .a = .number, .b = .number, .c = .number, .d = .number, .e = .length, .f = .length }, .minimum = 6, .result = .transform },
 };

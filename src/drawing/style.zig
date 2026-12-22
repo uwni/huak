@@ -26,6 +26,11 @@ pub const Paint = union(enum) {
         };
     }
 
+    pub fn usesSource(self: *const Paint) bool {
+        const ink = self.pathGradient() orelse return false;
+        return ink.coordinate != .arc_length;
+    }
+
     pub fn validate(self: *const Paint, component: Style.Component) !void {
         switch (self.*) {
             .color => |color| if (!color.valid()) return error.InvalidColor,

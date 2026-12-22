@@ -23,6 +23,18 @@ const lengthPoints = conversions.lengthPoints;
 const checkedIndex = conversions.checkedIndex;
 const point = conversions.point;
 
+const Parameters = struct {
+    values: types.List,
+
+    pub fn len(self: Parameters) usize {
+        return self.values.len();
+    }
+
+    pub fn at(self: Parameters, index: usize) !f64 {
+        return numeric(self.values.get(index));
+    }
+};
+
 /// Accumulated display clip. The scene stores one root path, so each call
 /// intersects the current path with the new region before replacing it.
 fn intersectClip(self: *Runtime, instance: Instance, region: *const Path) !void {
@@ -190,7 +202,12 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                         .filldraw => .{ .fill = try conversions.paint(self, arg.paint), .pen = try conversions.penValue(self, arg.pen) },
                         else => unreachable,
                     };
-                    break :result object_handles.pathObject(self, &path_, &style, if (arg.transform) |placement| try conversions.transformValue(self, placement) else .{});
+                    const placement: g.Transform = if (arg.transform) |value| try conversions.transformValue(self, value) else .{};
+                    if (id == .draw and arg.parameters != null) {
+                        const endpoints = Parameters{ .values = try sequence(arg.parameters.?) };
+                        break :result object_handles.pathObject(self, &path_, &style, placement, endpoints);
+                    }
+                    break :result object_handles.pathObject(self, &path_, &style, placement, {});
                 },
                 .label => result: {
                     const i = try checkedIndex(arg.body, .text, self.texts.items.len);
@@ -208,7 +225,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                         .fill = if (arg.fill) |fill| try conversions.paint(self, fill) else if (arg.pen != null) null else .black,
                         .pen = if (arg.pen) |pen| try conversions.penValue(self, pen) else null,
                     };
-                    return object_handles.pathObject(self, &curve, &style, .{});
+                    return object_handles.pathObject(self, &curve, &style, .{}, {});
                 },
                 .text => {
                     if (arg.fill != null or arg.pen != null) return error.InvalidStyle;

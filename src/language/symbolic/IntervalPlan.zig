@@ -50,7 +50,7 @@ pub const Branch = struct {
     }
 };
 
-// A nonlinear local can fail inside a branch even if it is unused by
+// A local can fail inside a branch even if it is unused by
 // the return. Share the prefix of eager computations at each fork.
 const Check = struct {
     previous: ?*const Check,
@@ -59,7 +59,7 @@ const Check = struct {
     fn inspect(analysis: *partition.Analysis, graph: partition.View, domain: Interval, v: Colors.Observation) !bool {
         return switch (v) {
             .scalar => |id| (try analysis.scalars.describe(graph.program, graph.variable, .{ .ref = id }, domain)).kind == .curve,
-            .ink => |id| (try analysis.describe(graph, id, domain)).kind == .curve,
+            .ink => |id| try analysis.needsCheck(graph, id, domain),
         };
     }
 };

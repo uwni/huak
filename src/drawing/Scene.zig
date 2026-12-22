@@ -215,18 +215,27 @@ pub fn commit(self: *Scene, parent: ?Index, index: Index) Index {
 }
 
 pub fn addPath(self: *Scene, parent: ?Index, path: *const Path, style: *const DisplayList.Style, transform: g.Transform) !Index {
-    return self.insertPath(parent, path, null, style, transform);
+    return self.insertPath(parent, path, {}, style, transform);
 }
 
 pub fn addSource(self: *Scene, parent: ?Index, input: Path.Source, style: *const DisplayList.Style, transform: g.Transform) !Index {
-    return self.insertPath(parent, &input.path, input.spans, style, transform);
+    const spans = input.spans orelse return self.addPath(parent, &input.path, style, transform);
+    return self.insertPath(parent, &input.path, spans, style, transform);
 }
 
-inline fn insertPath(self: *Scene, parent: ?Index, path: *const Path, spans: ?[]const Path.Source.Span, style: *const DisplayList.Style, transform: g.Transform) !Index {
+pub fn addParameterizedPath(self: *Scene, parent: ?Index, path: *const Path, endpoints: anytype, style: *const DisplayList.Style, transform: g.Transform) !Index {
+    return self.insertPath(parent, path, endpoints, style, transform);
+}
+
+inline fn insertPath(self: *Scene, parent: ?Index, path: *const Path, source: anytype, style: *const DisplayList.Style, transform: g.Transform) !Index {
     const index = try self.reserve(parent);
     try Storage.validateDrawing(path, style, transform);
     try self.nodes.ensureUnusedCapacity(self.storage.allocator, 1);
-    self.nodes.appendAssumeCapacity(.{ .path = try self.storage.path(path, spans, style, transform) });
+    const command = if (@TypeOf(source) == void)
+        try self.storage.path(path, null, style, transform)
+    else
+        try self.storage.sourced(path, source, style, transform);
+    self.nodes.appendAssumeCapacity(.{ .path = command });
     return self.commit(parent, index);
 }
 

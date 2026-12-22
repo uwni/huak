@@ -9,8 +9,9 @@ const Allocator = std.mem.Allocator;
 path: Path,
 spans: ?[]const Span = null,
 
-/// One interval per command, in global drawable-segment time of the first
-/// path. Keep both ends: dashes can jump across a closed seam without a move.
+/// An oriented affine parameter interval per command. Its default is the
+/// first path's drawable-segment time. Explicit parameter values may run
+/// backwards or stand still. Dashes can jump across a seam without a move.
 /// A move or a redundant close has a point interval. In a flattened chord
 /// the endpoints correspond exactly, interior interpolation is approximate.
 pub const Span = struct {
@@ -19,8 +20,10 @@ pub const Span = struct {
     end: f64,
 
     pub fn at(self: Span, u: f64) f64 {
+        if (u == 0) return self.begin;
         if (u == 1) return self.end;
-        return self.begin + (self.end - self.begin) * u;
+        const width = self.end - self.begin;
+        return if (std.math.isFinite(width)) self.begin + width * u else self.begin * (1 - u) + self.end * u;
     }
 
     pub fn portion(self: Span, a: f64, b: f64) Span {
@@ -31,13 +34,17 @@ pub const Span = struct {
     /// of the original parameter. Existing point spans (dots) stay points.
     pub fn cut(self: Span, a: f64, b: f64) error{PrecisionRange}!Span {
         const part = self.portion(a, b);
-        if (self.begin != self.end and !(part.begin < part.end)) return error.PrecisionRange;
+        if (std.math.order(self.begin, self.end) != std.math.order(part.begin, part.end)) return error.PrecisionRange;
         return part;
     }
 
     pub fn split(self: Span) ?[2]Span {
-        const mid = self.begin * 0.5 + self.end * 0.5;
-        if (self.begin != self.end and (mid <= self.begin or mid >= self.end)) return null;
+        if (self.begin == self.end) return .{ self, self };
+        return self.splitAt(self.begin * 0.5 + self.end * 0.5);
+    }
+
+    pub fn splitAt(self: Span, mid: f64) ?[2]Span {
+        if (!(mid > @min(self.begin, self.end) and mid < @max(self.begin, self.end))) return null;
         return .{ .{ .contour = self.contour, .begin = self.begin, .end = mid }, .{ .contour = self.contour, .begin = mid, .end = self.end } };
     }
 };
@@ -91,22 +98,39 @@ pub fn cursor(self: Source) error{InvalidPath}!Cursor(.spans) {
 /// Identity operations can keep the compact command bank and any existing
 /// intervals intact. Only an untraced input needs its initial clock read.
 pub fn cloneTrace(self: Source, allocator: Allocator) !Trace {
-    var reader = try self.cursor();
+    _ = try self.cursor();
     var path = try self.path.clone(allocator);
     errdefer path.deinit();
     if (self.spans) |spans| return .{ .path = path, .spans = try allocator.dupe(Span, spans) };
+    return .{ .path = path, .spans = try parameters(allocator, &path, {}) };
+}
+
+/// Read one endpoint parameter per command. A move starts a new interval
+/// chain. Omit the endpoint reader to use the drawable-segment clock.
+pub fn parameters(allocator: Allocator, path: *const Path, endpoints: anytype) ![]Span {
+    const explicit = @TypeOf(endpoints) != void;
+    if (explicit and endpoints.len() != path.segments.len) return error.InvalidParameterCount;
     const spans = try allocator.alloc(Span, path.segments.len);
     errdefer allocator.free(spans);
+    var reader: Cursor(.spans) = .{};
     var current: ?Path.Point = null;
     var start: Path.Point = .zero;
     for (spans, 0..) |*span, i| {
         const tag = path.segments.tag(i);
         if (tag != .move and current == null) return error.InvalidPath;
-        span.* = reader.next(tag, current, start).interval;
+        const step = reader.next(tag, current, start);
+        span.* = step.interval;
+        if (explicit) {
+            const t = try endpoints.at(i);
+            if (!std.math.isFinite(t)) return error.NonFinite;
+            span.begin = if (tag == .move) t else spans[i - 1].end;
+            span.end = t;
+            if (!step.advances and span.begin != t) return error.InvalidParameter;
+        }
         current = path.segments.endPoint(i);
         if (tag == .move) start = current.?;
     }
-    return .{ .path = path, .spans = spans };
+    return spans;
 }
 
 /// Reads one interval per input command. The immediate path's segment clock

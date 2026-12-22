@@ -51,10 +51,9 @@ fn spatialTransform(self: *Runtime, value: Affine3) !Value {
     return conversions.store(self, Transform, &self.transforms, .{ .spatial = matrix }, .transform);
 }
 
-pub fn mapObject(self: *Runtime, machine: *Machine, args: []const Value) !Value {
+pub fn mapObject(self: *Runtime, machine: *Machine, arg: builtin.Arguments(.mapped)) !Value {
     // No operand slices or mutable picture commands may be borrowed across
     // script callbacks: they can grow the VM stack and runtime registries.
-    const arg = builtin.arguments(.mapped, args);
     const object = arg.object;
     const function = arg.mapping;
     const context = arg.context;
@@ -63,10 +62,13 @@ pub fn mapObject(self: *Runtime, machine: *Machine, args: []const Value) !Value 
     if (arg.max_step) |value| options.max_step = try lengthPoints(value);
     try options.validate();
     const affine = if (function.valueType().is(.transform)) try conversions.transformValue(self, function) else null;
-    if (affine == null and function != .function) return error.TypeMismatch;
-    const operator: @import("Mapping.zig") = .{ .machine = machine, .function = function, .context = context };
+    if ((affine == null or arg.parameter != null) and function != .function) return error.TypeMismatch;
+    const Mapping = @import("Mapping.zig");
+    const operator: Mapping = .{ .machine = machine, .function = function, .context = context };
+    const parametric: ?Mapping.Parametric = if (arg.parameter) |q| .{ .mapping = operator, .argument = q } else null;
     if (object.valueType().is(.path)) {
         const source = try self.path(object);
+        if (parametric) |op| return self.pathResult(try mapping.parametric(.none, self.gpa, source, op, options));
         return self.pathResult(if (affine) |t| try source.transformed(self.gpa, t) else try mapping.mapped(self.gpa, source, operator, options));
     }
     if (affine) |t| return transformedObject(self, object, t);
@@ -74,7 +76,10 @@ pub fn mapObject(self: *Runtime, machine: *Machine, args: []const Value) !Value 
     defer selected.deinit();
     var snapshot = try geometry_outline.extract(self.gpa, .{ .picture = &selected.picture }, null);
     defer snapshot.deinit();
-    return object_handles.objectResult(self, try mapping.picture(self.scene_allocator, &snapshot, operator, options));
+    return object_handles.objectResult(self, if (parametric) |op|
+        try mapping.parametricPicture(self.scene_allocator, &snapshot, op, options)
+    else
+        try mapping.picture(self.scene_allocator, &snapshot, operator, options));
 }
 
 pub fn transformedObject(self: *Runtime, object: Value, transform: g.Transform) !Value {
@@ -142,7 +147,6 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             const original = try vector(arg.point);
             return .{ .vec2 = if (original.dimension.eql(.scalar)) .{ .x = result.x, .y = result.y } else types.Vec2.fromPoint(result) };
         },
-        .mapped => return error.CallbackUnavailable,
         .bent => {
             const offset = if (arg.offset) |given| try lengthPoints(given) else 0;
             const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else g.curve_tolerance;

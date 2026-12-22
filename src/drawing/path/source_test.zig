@@ -73,6 +73,79 @@ const Identity = struct {
     }
 };
 
+test "source intervals fit in the original parameter and split in the sampling coordinate" {
+    var grid = Path.init(a);
+    defer grid.deinit();
+    try grid.moveTo(.zero);
+    try grid.lineTo(.{ .x = 1, .y = 0 });
+    const Axis = struct {
+        reverse: bool,
+        pub fn parameter(self: @This(), p: Path.Point) !f64 {
+            const u = if (self.reverse) 1 - p.x else p.x;
+            return u * u;
+        }
+        pub fn point(_: @This(), x: f64) !Path.Point {
+            return .{ .x = x, .y = @sqrt(x) };
+        }
+    };
+    const options: mapping.Options = .{ .tolerance = 1e-6 };
+    for ([_]bool{ false, true }) |reverse| {
+        const axis: Axis = .{ .reverse = reverse };
+        var traced = try mapping.parametric(.spans, a, grid, axis, options);
+        defer traced.deinit();
+        var plain = try mapping.parametric(.none, a, grid, axis, options);
+        defer plain.deinit();
+        try t.expect(plain.segments.eql(traced.path.segments.view()));
+        var quarter = false;
+        for (traced.spans[1..], 1..) |span, i| {
+            try t.expectEqual(traced.spans[i - 1].end, span.begin);
+            try t.expectEqual(reverse, span.begin > span.end);
+            if (@abs(span.end - 0.25) < 1e-14) quarter = true;
+            const sample = try plain.pointAt(@as(f64, @floatFromInt(i - 1)) + 0.5);
+            try t.expectApproxEqAbs(span.at(0.5), sample.x, 1e-14);
+            try t.expectApproxEqAbs(@sqrt(sample.x), sample.y, options.tolerance);
+        }
+        try t.expect(quarter);
+        try t.expectError(error.GeometryWorkLimit, mapping.parametric(.spans, a, grid, axis, .{ .max_depth = 0 }));
+    }
+}
+
+test "source intervals can decrease or stand still through mapping, flattening and dash cuts" {
+    var path = Path.init(a);
+    defer path.deinit();
+    try path.moveTo(.zero);
+    try path.lineTo(.{ .x = 1, .y = 0 });
+    try path.lineTo(.{ .x = 1, .y = 1 });
+    const input: Source = .{ .path = path, .spans = &.{
+        .{ .contour = 0, .begin = 3, .end = 3 },
+        .{ .contour = 0, .begin = 3, .end = -1 },
+        .{ .contour = 0, .begin = -1, .end = -1 },
+    } };
+    const Bend = struct {
+        pub fn point(_: @This(), p: Path.Point) !Path.Point {
+            return .{ .x = 100 * p.x, .y = 100 * (p.x * p.x * p.x * p.x + p.y) };
+        }
+    };
+    var warped = try mapping.withSource(a, input, Bend{}, .{ .max_step = 0.1 });
+    defer warped.deinit();
+    var flat = try flattening.withSource(a, warped.source(), opts);
+    defer flat.deinit();
+    var dashed = try pen.dashedWithSource(a, flat.source(), &.{ 7, 3 }, 1, .{});
+    defer dashed.deinit();
+    for ([_]Source.Trace{ warped, flat, dashed }) |trace| {
+        var held = false;
+        var descending = false;
+        for (trace.spans, 0..) |span, i| {
+            const point = trace.path.segments.endPoint(i).?;
+            try t.expectApproxEqAbs(3 - 0.04 * point.x, span.end, 1e-12);
+            try t.expect(span.begin >= span.end);
+            if (point.y > 100 and trace.path.segments.tag(i) != .move) held = held or span.begin == span.end;
+            descending = descending or span.begin > span.end;
+        }
+        try t.expect(held and descending);
+    }
+}
+
 test "source intervals count lifts, explicit stationary segments, implicit closing lines and arcs" {
     var p = Path.init(a);
     defer p.deinit();

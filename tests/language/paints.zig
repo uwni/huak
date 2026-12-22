@@ -129,6 +129,69 @@ test "path gradient preserves source time through DSL mapping, dash cuts and exp
     }
 }
 
+test "source gradient evaluates a color function on its declared domain before tracing the stroke" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const source =
+        \\import paint.*
+        \\import transform.mapped
+        \\fn ink(t:float) -> color
+        \\    u := (3-t)/4
+        \\    return color.rgb(0.75-0.5*u,0.25+u*u/2,0.25+0.5*u)
+        \\end
+        \\fn stretch(p:vec2) -> vec2 return (2*p.x,p.y) end
+        \\g := gradient.source(ink, domain:[-1,3], tolerance:0.0001)
+        \\p := pen(g, 2pt, dash:[5pt,3pt])
+        \\ts := [3,2,-1]
+        \\line := draw(path([(0pt,6pt),(8pt,6pt),(32pt,6pt)]),p,parameters:ts)
+        \\ts[1] = 100
+        \\traced := mapped(line,stretch,max_step:1pt)
+        \\remapped := gradient.source(ink,from:[0,1],to:[3,-1],tolerance:0.0001)
+        \\arc := gradient.arclength(ink)
+        \\direct := color.sample(g,2)
+        \\indirect := color.sample(remapped,0.25)
+        \\flag := p.uses_source and not pen(arc).uses_source
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try harness.compileModulesOptimized(&library, source, &.{}, optimize);
+        defer program.deinit();
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer machine.deinit();
+        try execute(&machine);
+        const direct = runtime.colors.items[machine.getGlobal("direct").?.handle.index];
+        const indirect = runtime.colors.items[machine.getGlobal("indirect").?.handle.index];
+        try t.expectEqual(direct, indirect);
+        try t.expectApproxEqAbs(0.625, direct.r, 1e-12);
+        try t.expectApproxEqAbs(0.28125, direct.g, 0.0001);
+        try t.expect(machine.getGlobal("flag").?.boolean);
+        var view = try scene.view(machine.getGlobal("traced").?);
+        defer view.deinit();
+        try t.expectEqual(1, scene.count(&view, .path));
+        for (view.picture.commands.items) |command| {
+            if (command != .path) continue;
+            const input = try view.picture.geometry().sourceView(t.allocator, command.path.path);
+            try t.expect(input.spans.?.len > 3);
+            for (input.spans.?, 0..) |span, i| {
+                const x = input.path.segments.endPoint(i).?.x;
+                try t.expectApproxEqAbs(3 - x / 16, span.end, 1e-12);
+            }
+            var workspace = std.heap.ArenaAllocator.init(t.allocator);
+            defer workspace.deinit();
+            const bound = (try huak.core.pen.resolvePaint(&workspace, input, &command.path.style.pen.?, .{})).?;
+            const mesh = bound.style.gradientFor(.fill).?.color_patches;
+            try t.expect(mesh.points.len > 8);
+            for (mesh.points, mesh.colors) |*net, corners| {
+                const u = net[0].x / 64;
+                try t.expectApproxEqAbs(0.75 - 0.5 * u, corners[0].r, 1e-10);
+                try t.expectApproxEqAbs(0.25 + u * u / 2, corners[0].g, 0.0001);
+                try t.expectApproxEqAbs(0.25 + 0.5 * u, corners[0].b, 1e-10);
+            }
+        }
+    }
+}
+
 test "gradients are checked where they are built and where a paint is used" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
@@ -138,6 +201,11 @@ test "gradients are checked where they are built and where a paint is used" {
         .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0),color.rgb(0,0,1)],offsets:[0,0.5])", "InvalidStyle" },
         .{ "gradient.radial((0,0),0pt,[color.rgb(1,0,0),color.rgb(0,0,1)])", "InvalidRadius" },
         .{ "gradient.arclength([])", "InvalidStyle" },
+        .{ "fn f(t:float)->color v:=math.sin(12.566370614359172*t); return color.rgb(v*v,0,0) end\ngradient.source(f)", "Uncertified" },
+        .{ "object.draw(path([(0,0),(1,0)]),parameters:[1])", "InvalidParameterCount" },
+        .{ "gradient.source([color.rgb(1,0,0)],domain:[0,1])", "InvalidGradientDomain" },
+        .{ "fn f(t:float)->color return color.rgb(t,0,0) end\ngradient.source(f,space:\"oklab\")", "InvalidStyle" },
+        .{ "fn f(t:float)->color return color.rgb(t,0,0) end\ngradient.source(f,from:[0,1],to:[0,1],domain:[0,1])", "InvalidGradientDomain" },
         .{ "gradient.arclength([color.rgb(1,0,0)],scope:\"segment\")", "InvalidGradientScope" },
         .{ "gradient.source([color.rgb(1,0,0)],space:\"lab\")", "InvalidColorSpace" },
         .{ "gradient.source([color.rgb(1,0,0)],levels:[])", "InvalidStyle" },

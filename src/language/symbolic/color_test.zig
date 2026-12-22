@@ -101,7 +101,7 @@ test "color function retains an isolated point independent of both limits" {
 
 const steps =
     \\c := [color.rgb(0,0,0),color.rgb(1,0,0),color.rgb(0,0,1),color.rgb(1,1,1)]
-    \\S := color.sample.with(c,levels:[0,0.25,0.25,1])
+    \\S := color.sample.with(gradient.source(c,levels:[0,0.25,0.25,1]))
     \\
 ;
 

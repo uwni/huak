@@ -110,19 +110,19 @@ pub fn storeScene(self: *Runtime, value: Scene) !*SceneOwner {
     return target;
 }
 
-fn objectStorage(self: *Runtime, curve: ?*const Path) !*SceneOwner {
+fn objectStorage(self: *Runtime, curve: ?*const Path, comptime traced: bool) !*SceneOwner {
     const page_budget = 64 * 1024;
     if (self.object_storage) |index| {
         const owner = self.scene_values.items[index];
         // Bound array growth before insertion consumes the page budget.
         // An oversized object occupies a fresh page of its own. Styles and
         // tracks added later count toward the next insertion's budget.
-        if (try Scene.ownership.reserveNode(&owner.scene, curve, page_budget -| owner.animation_state.allocatedBytes())) return owner;
+        if (try Scene.ownership.reserveNode(&owner.scene, curve, traced, page_budget -| owner.animation_state.allocatedBytes())) return owner;
     }
     var fresh: Scene = .{ .storage = .initWithMeshes(self.scene_allocator, self.backends.meshes) };
     // Apply the same bounded growth to the first object. A path larger than
     // the entire page may still be stored alone.
-    _ = Scene.ownership.reserveNode(&fresh, curve, page_budget) catch |err| {
+    _ = Scene.ownership.reserveNode(&fresh, curve, traced, page_budget) catch |err| {
         fresh.deinit();
         return err;
     };
@@ -131,13 +131,18 @@ fn objectStorage(self: *Runtime, curve: ?*const Path) !*SceneOwner {
     return owner;
 }
 
-pub fn pathObject(self: *Runtime, curve: *const Path, style: *const DisplayList.Style, transform: g.Transform) !Value {
-    const owner = try objectStorage(self, curve);
-    return .{ .object = .{ .owner = owner, .index = try owner.scene.addPath(null, curve, style, transform) } };
+pub fn pathObject(self: *Runtime, path: *const Path, style: *const DisplayList.Style, transform: g.Transform, endpoints: anytype) !Value {
+    const traced = @TypeOf(endpoints) != void;
+    const owner = try objectStorage(self, path, traced);
+    const index = if (traced)
+        try owner.scene.addParameterizedPath(null, path, endpoints, style, transform)
+    else
+        try owner.scene.addPath(null, path, style, transform);
+    return .{ .object = .{ .owner = owner, .index = index } };
 }
 
 pub fn labelObject(self: *Runtime, reference: u32, position: g.Point, transform: g.Transform) !Value {
-    const owner = try objectStorage(self, null);
+    const owner = try objectStorage(self, null, false);
     return .{ .object = .{ .owner = owner, .index = try owner.scene.label(null, reference, self.texts.items[reference].metrics, position, transform) } };
 }
 

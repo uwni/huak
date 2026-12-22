@@ -3,15 +3,15 @@
 const std = @import("std");
 const style = @import("../style.zig");
 const Field = @import("../algebra.zig").bernstein.Net(2, 3);
-const mesh = @import("../color_patches.zig");
+const Split = @import("../subdivision.zig").Split;
 const enclosure = @import("../enclosure.zig");
 const Gradient = style.Gradient;
 const Color = style.Color;
 const Enclosure = enclosure.Enclosure(2);
 const Rgba = enclosure.Rgba;
 
-pub fn variation(net: *const [16]f64) mesh.Split {
-    var split: mesh.Split = .{ .u = false, .v = false };
+pub fn variation(net: *const [16]f64) Split {
+    var split: Split = .{};
     for (net, 0..) |x, k| {
         split.u = split.u or x != net[k % 4];
         split.v = split.v or x != net[k - k % 4];

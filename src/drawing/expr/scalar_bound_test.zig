@@ -1,6 +1,35 @@
 const std = @import("std");
 const Bound = @import("scalar_bound.zig").Bound(1);
 
+test "scalar multiplication by a known factor agrees with the full Bernstein product" {
+    const t = std.testing;
+    inline for (.{ 1, 2 }) |dim| {
+        const B = @import("scalar_bound.zig").Bound(dim);
+        const x = B.variable(0, 0, 1);
+        const xy = if (dim == 1) x else try x.binary(.multiply, B.variable(1, -0.75, 0.5));
+        var full = xy;
+        for (1..6) |_| full = try full.binary(.multiply, xy);
+        try t.expectEqual(@as(@TypeOf(full.poly.net.degree), @splat(6)), full.poly.net.degree);
+        full.estimated = true;
+        var sparse = xy;
+        sparse.poly.net.coeff[2] = std.math.nan(f64);
+        const residual = B.interval(.{ .lo = -0.25, .hi = 1 }, true);
+        var overflow = x;
+        overflow.poly.uncertainty = std.math.floatMax(f64);
+        for ([_]B{ .constant(-0.0), sparse, full, residual, overflow }) |a| {
+            for ([_]f64{ -2, -0.0, 0, 0x1p-1074, 0.3, 1 }) |k| {
+                const expected = try B.constant(k).binary(.multiply, a);
+                const actual = try a.scaled(k);
+                try t.expectEqualDeep(expected, actual);
+                for (0..expected.poly.net.rows()) |i| {
+                    try t.expectEqualSlices(u8, std.mem.sliceAsBytes(expected.poly.net.row(i)), std.mem.sliceAsBytes(actual.poly.net.row(i)));
+                }
+            }
+        }
+        try t.expectError(error.Subdivide, B.variable(0, 0, std.math.floatMax(f64)).scaled(2));
+    }
+}
+
 test "scalar bound join keeps shared parameter dependence and independent estimate status" {
     const t = std.testing;
     inline for (.{ 1, 2 }) |dim| {

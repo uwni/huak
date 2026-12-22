@@ -11,6 +11,24 @@ fn sample(pixels: []const u8, x: usize, y: usize, expected: [3]u8) !void {
     }
 }
 
+fn redBlue(t: f64) [3]u8 {
+    const b: u8 = @intFromFloat(@round(t * 255));
+    return .{ 255 - b, 0, b };
+}
+
+pub fn source(pixels: []const u8) !void {
+    // Invert the reversed log axis at pixel centers, independently of
+    // the adaptive path. The parametric line has x(t) = t^2.
+    for ([_]usize{ 29, 56, 86, 126, 163 }) |col| {
+        const u = (190 - (@as(f64, @floatFromInt(col)) + 0.5)) / 177;
+        const x = std.math.pow(f64, 100, u);
+        const curve: usize = @intFromFloat(187 - 177 * (0.15 + 0.16 * u));
+        try sample(pixels, col, curve, redBlue(x / 128));
+        try sample(pixels, col, if (x < 10) 54 else 27, redBlue(x / 128));
+        try sample(pixels, col, 89, redBlue((@sqrt(x) - 1) / 9));
+    }
+}
+
 pub fn fade(pixels: []const u8) !void {
     // Blue over red. Opacity reaches 50% at a quarter of the panel height
     // and 2/3 halfway up, independently of the height of either run.

@@ -65,6 +65,34 @@ test "color math constructs all models on intervals and rectangles" {
     }
 }
 
+test "color math interpolates fixed Lab and alpha endpoints like constant bounds" {
+    const left = [3]f64{ 0.7, -0.125, 0 };
+    const right = [3]f64{ 0.4, 0.125, -0.25 };
+    inline for (.{ 1, 2 }) |dim| {
+        const B = Bound(dim);
+        const Box = @import("space.zig").Transform(B);
+        const Math = Color.Bounds(dim);
+        var a: [3]B = undefined;
+        var b: [3]B = undefined;
+        for (&a, &b, left, right) |*x, *y, l, r| {
+            x.* = .constant(l);
+            y.* = .constant(r);
+        }
+        const x = B.variable(0, 0, 1);
+        const y = B.variable(dim - 1, 0, 1);
+        const weight = try x.binary(.multiply, y);
+        for ([_]B{ .constant(0), .constant(1), weight, .interval(.{ .lo = 0.2, .hi = 0.7 }, true) }) |u| {
+            const fixed = try Box.interpolate(left, right, u);
+            const lifted = try Box.interpolate(a, b, u);
+            const alpha: f64 = 0.3;
+            const end: f64 = 0;
+            const actual = fixed ++ [1]B{try Math.interpolate(alpha, end, u)};
+            const expected = lifted ++ [1]B{try Math.interpolate(B.constant(alpha), B.constant(end), u)};
+            try sameBounds(dim, &expected, &actual);
+        }
+    }
+}
+
 test "color math mixes varying endpoints and nonlinear weights with straight alpha" {
     inline for (.{ 1, 2 }) |dim| {
         const B = Bound(dim);

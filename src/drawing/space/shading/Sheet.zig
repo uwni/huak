@@ -208,7 +208,7 @@ fn halvings(self: *const Sheet, side: f64) u6 {
 fn halves(a: std.mem.Allocator, list: *std.ArrayList(Square), square: Square) Error!void {
     if (@rem(square.size, 6) != 0) return error.FieldLimit;
     const half = @divExact(square.size, 2);
-    for ([4][2]i64{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |at| try list.append(a, .{ .cell = square.cell, .i = square.i + at[0] * half, .j = square.j + at[1] * half, .size = half });
+    for (@import("../../subdivision.zig").quadrants) |at| try list.append(a, .{ .cell = square.cell, .i = square.i + at[0] * half, .j = square.j + at[1] * half, .size = half });
 }
 
 fn refine(self: *Sheet, squares: []const Square) Error!void {

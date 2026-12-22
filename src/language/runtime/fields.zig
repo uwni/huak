@@ -36,6 +36,7 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
             } };
         },
         .pen_paint => conversions.paintResult(self, (try conversions.penValue(self, object)).paint),
+        .pen_uses_source => .{ .boolean = (try conversions.penValue(self, object)).paint.usesSource() },
         .text_width, .text_height, .text_baseline => {
             const metrics = (try conversions.textValue(self, object)).metrics;
             return lengthResult(switch (spec.id) {

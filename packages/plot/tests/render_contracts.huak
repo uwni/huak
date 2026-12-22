@@ -2,6 +2,14 @@ import "../plot.huak" as plot
 import "../plot.huak".*
 import colors.{white, red, blue, alpha}
 
+fn sweep(x:float) -> float return 0.15+0.08*math.log10(x) end
+fn distance(t:float) -> vec2 return (t*t, 0.55) end
+fn shelf(x:float) -> float
+    if x < 10 then return 0.75 end
+    return 0.9
+end
+fn by_x(t:float) -> color return color.rgb(1-t/128, 0, t/128) end
+
 fn probe(kind:string) -> picture
     fig := Figure(200pt, 200pt, margin: 0pt, background: white)
     ax := add_panel(fig, Panel(y: Scale(limits: [0, 1])))
@@ -24,6 +32,14 @@ fn probe(kind:string) -> picture
             wash := plot.linear((0, 0), (0, 1), [blue.alpha(0), blue.alpha(0.5), blue], offsets: [0, 0.25, 1])
             +area x [0, 0.4, 0.5, 0.6, 1] y [0.6, 0.6, none, 1, 1] filled wash named typ[Price]
             legend inside(x: 0)
+        elseif kind == "source" then
+            xscale "log10"
+            xlim [1, 100]
+            ax.x.reverse = true
+            ink := pen(gradient.source(by_x, domain: [1, 100]), 8pt)
+            +Graph(sweep, [0.1, 1000], samples: 2, pen: ink)
+            +Graph(shelf, [0.1, 1000], samples: 1, pen: ink)
+            +Parametric(distance, [1, 10], samples: 2, pen: pen(gradient.source([color.rgb(1,0,0), color.rgb(0,0,1)], levels: [1, 10]), 8pt))
         elseif kind == "ramp" then
             // A horizontal gradient must not restart after a break.
             xlim [0, 1]
@@ -44,6 +60,7 @@ export logarithmic := probe("logarithmic")
 export crossing := probe("crossing")
 export fade := probe("fade")
 export ramp := probe("ramp")
+export source := probe("source")
 
 // Translucent, wide butt-capped ticks make gaps and double paint visible.
 export joined := block

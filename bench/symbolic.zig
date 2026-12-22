@@ -24,13 +24,23 @@ const source =
     \\    return color.rgb(y,1-y,x)
     \\end
     \\c:=[color.hex("000"),color.hex("f00"),color.hex("00f"),color.hex("fff")]
-    \\s:=color.sample.with(c, levels:[0,0.25,0.25,1])
+    \\s:=color.sample.with(gradient.source(c, levels:[0,0.25,0.25,1]))
     \\fn fold(x:float)->color return s((2*x-1)^2) end
+    \\fn observe(x:float)->color
+    \\    discarded:=color.rgb(1-x,x,1-x)
+    \\    return color.rgb(0,0,0)
+    \\end
+    \\fn rounded(x:float)->color
+    \\    discarded:=color.rgb(((4.0+x)-4.0-x)*4.0+x,0,0)
+    \\    return color.rgb(0,0,0)
+    \\end
     \\simple:=direct
     \\partial:=curve.with(1.0)
     \\forks:=branches
     \\many:=levels
     \\palette:=fold
+    \\bounded:=observe
+    \\guarded:=rounded
 ;
 
 const Result = struct { pieces: usize, scalars: usize, colors: usize, hash: u64 };
@@ -52,7 +62,7 @@ fn bind(a: Allocator, rt: *l.Runtime, vm: *l.Machine, f: l.types.Function) !Resu
     return .{ .pieces = formula.plan.branches.len, .scalars = formula.graph.bindings.program.nodes.len, .colors = formula.graph.nodes.len, .hash = h.final() };
 }
 
-const Measurements = [5]struct { result: Result, calls: usize, bytes: usize, peak: usize };
+const Measurements = [7]struct { result: Result, calls: usize, bytes: usize, peak: usize };
 
 fn run(init: std.process.Init, lib: *typst.Library, program: *const l.bytecode.Program, counter: ?*Counter, entries: *Measurements) !void {
     const a = if (counter) |c| c.allocator() else init.gpa;
@@ -61,7 +71,7 @@ fn run(init: std.process.Init, lib: *typst.Library, program: *const l.bytecode.P
     var vm = try l.Machine.init(a, program, rt.host(), .{});
     defer vm.deinit();
     _ = try vm.execute(&.{});
-    inline for (.{ "simple", "partial", "forks", "many", "palette" }, .{ 1024, 512, 256, 32, 128 }, .{ 1, 1, 4, 65, 3 }, entries) |name, count, pieces, *measured| {
+    inline for (.{ "simple", "partial", "forks", "many", "palette", "bounded", "guarded" }, .{ 1024, 512, 256, 32, 128, 512, 512 }, .{ 1, 1, 4, 65, 3, 1, 1 }, entries) |name, count, pieces, *measured| {
         const f = vm.getGlobal(name).?.function;
         if (counter) |c| c.* = .{ .backing = init.gpa, .live = c.live, .peak = c.live };
         const base = if (counter) |c| c.live else 0;

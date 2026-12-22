@@ -22,4 +22,6 @@ test {
     _ = @import("symbolic/color_test.zig");
     _ = @import("symbolic/color_graph_test.zig");
     _ = @import("symbolic/color_function_test.zig");
+    _ = @import("symbolic/box_cover_test.zig");
+    _ = @import("symbolic/field_test.zig");
 }

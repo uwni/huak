@@ -1,6 +1,7 @@
 // Draw a prepared function on one retained view. Only an unresolved
 // interval needs adaptive mapping. A jump never enters its source path.
-import math.{min, max}
+import math.{abs, min, max}
+import color.sample
 import assertions.assert
 import expr.partition
 import geometry.circle
@@ -16,7 +17,7 @@ end
 
 // Make dx/dt vanish at a vertical tangent. This keeps the endpoint
 // without exhausting the adaptive mapper's depth on sqrt(x).
-fn vertical_point(p:vec2, context:CurveMap) -> vec2
+fn vertical_grid(p:vec2, context:CurveMap) -> vec2
     span := context.stop-context.start
     t := (p.x-context.start)/span
     u := t*t
@@ -24,24 +25,43 @@ fn vertical_point(p:vec2, context:CurveMap) -> vec2
         if context.slow_start then u = u*(3-2*t)
         else u = t*(2-t) end
     end
-    if t <= 0 or t >= 1 then return graph_point(p, context) end
-    return graph_point((context.start+span*u, 0pt), context)
+    if t <= 0 or t >= 1 then return p end
+    return (context.start+span*u, 0pt)
 end
 
+fn vertical_point(p:vec2, context:CurveMap) -> vec2
+    return graph_point(vertical_grid(p, context), context)
+end
+
+// The display grid can round to the other side of a known boundary.
+// Interior samples use its inverse directly, without a second VM call.
 fn graph_point(p:vec2, context:CurveMap) -> vec2
     panel := context.panel
     x := scales.value_at(panel.x, p.x/1pt)
-    // The adaptive grid is already clipped. Only rounded endpoints can
-    // select the wrong side of a boundary.
     piece := context.piece
     if piece != none then
-        if x <= context.low or p.x == context.a then return affine_point(panel, context.low, piece["first"]) end
-        if x >= context.high or p.x == context.b then return affine_point(panel, context.high, piece["last"]) end
+        if x <= context.low or p.x == context.a then return graph_at(context.low, context) end
+        if x >= context.high or p.x == context.b then return graph_at(context.high, context) end
     elseif x < context.low then x = context.low
     elseif x > context.high then x = context.high end
     f := context.f
     y:float := f(x)
     return affine_point(panel, x, y)
+end
+
+// Raw arguments are already inside the piece. At its endpoints use
+// the analysis' one-sided value even when f(x) is undefined or jumps.
+fn graph_at(x:float, context:CurveMap) -> vec2
+    piece := context.piece
+    y:float := block
+        if piece != none then
+            if x == context.low then return piece["first"] end
+            if x == context.high then return piece["last"] end
+        end
+        f := context.f
+        return f(x)
+    end
+    return affine_point(context.panel, x, y)
 end
 
 fn parametric_point(p:vec2, context:CurveMap) -> vec2
@@ -50,6 +70,15 @@ fn parametric_point(p:vec2, context:CurveMap) -> vec2
     f := context.f
     q:vec2 := f(min(max(low+(high-low)*(p.x/1pt), low), high))
     return affine_point(context.panel, q.x, q.y)
+end
+
+// The original grid chooses each subdivision, including at a vertical
+// tangent. On a traced graph the cubic itself is fitted in data x.
+fn argument(p:vec2, context:CurveMap) -> float
+    if p.x == context.a then return context.low end
+    if p.x == context.b then return context.high end
+    if context.slow_start or context.slow_stop then p = vertical_grid(p, context) end
+    return min(max(scales.value_at(context.panel.x, p.x/1pt), context.low), context.high)
 end
 
 fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, high:float, piece:dict?)
@@ -73,7 +102,6 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
         if s > start and s < stop then grid += [(s*1pt, 0pt)] end
     end
     grid += [(stop*1pt, 0pt)]
-    source := path(grid)
     slow_start := false
     slow_stop := false
     if piece != none then
@@ -87,14 +115,54 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
         if slow_start or slow_stop then point = vertical_point end
     end
     context := CurveMap(panel, item.f, low, high, piece, a*1pt, b*1pt, start*1pt, stop*1pt, slow_start, slow_stop)
-    append(dst, draw(mapped(source, point, context, tolerance: item.tolerance, max_step: 1pt), stroke))
+    if stroke.uses_source then
+        if item.kind == "prepared_graph" then
+            source := draw(path(grid), stroke)
+            append(dst, mapped(source, graph_at, context, parameter: argument, tolerance: item.tolerance, max_step: 1pt))
+        else
+            parameters := []
+            for p in grid do parameters += [low+(high-low)*(p.x/1pt)] end
+            parameters[len(grid)-1] = high
+            source := draw(path(grid), stroke, parameters:)
+            append(dst, mapped(source, point, context, tolerance: item.tolerance, max_step: 1pt))
+        end
+    else
+        append(dst, draw(mapped(path(grid), point, context, tolerance: item.tolerance, max_step: 1pt), stroke))
+    end
 end
 
-fn flush(dst:picture, points:list, stroke:pen)
-    if len(points) > 1 then append(dst, draw(path(points), stroke)) end
+fn step_vertex(panel:View, x:any, y:any) -> vec2
+    return (x*1pt, panel.origin.y+panel.size.y*scales.coordinate(panel.y, y))
+end
+
+fn step_point(p:vec2, panel:View) -> vec2
+    return (panel.origin.x+panel.size.x*scales.coordinate(panel.x, p.x/1pt), p.y)
+end
+
+fn flush(dst:picture, points:list, stroke:pen, panel:View, tolerance:length)
+    if len(points) < 2 then return end
+    if not stroke.uses_source then
+        append(dst, draw(path(points), stroke))
+        return
+    end
+    // On affine axes preserve exact lines, joins and stationary steps.
+    // Otherwise x is linear in data coordinates only, so map it there.
+    parameters := []
+    for p in points do parameters += [p.x/1pt] end
+    if panel.x.kind == "linear" then
+        for i in 0:len(points)-1 do points[i] = step_point(points[i], panel) end
+        append(dst, draw(path(points), stroke, parameters:))
+    else
+        step := 1pt
+        for p in points do step = max(step, max(abs(p.x), abs(p.y))) end
+        source := draw(path(points), stroke, parameters:)
+        append(dst, mapped(source, step_point, panel, tolerance:, max_step: step))
+    end
 end
 
 fn staircase(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, high:float)
+    vertex := affine_point
+    if stroke.uses_source then vertex = step_vertex end
     points := []
     xs := item.xs
     ys := item.ys
@@ -102,13 +170,15 @@ fn staircase(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float,
     stop := len(xs)
     if low > item.low then first = scales.searchsorted(xs, low) end
     if high < item.high then stop = scales.searchsorted(xs, high, right: true) end
-    if xs[first] > low then points += [affine_point(panel, low, ys[first-1])] end
-    for i in first:stop-1 do points += [affine_point(panel, xs[i], ys[i])] end
-    if xs[stop-1] < high then points += [affine_point(panel, high, ys[stop-1])] end
-    flush(dst, points, stroke)
+    if xs[first] > low then points += [vertex(panel, low, ys[first-1])] end
+    for i in first:stop-1 do points += [vertex(panel, xs[i], ys[i])] end
+    if xs[stop-1] < high then points += [vertex(panel, high, ys[stop-1])] end
+    flush(dst, points, stroke, panel, item.tolerance)
 end
 
 fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:length, low:float, high:float)
+    vertex := affine_point
+    if stroke.uses_source then vertex = step_vertex end
     points := []
     last := 0.0
     clipped := false
@@ -139,14 +209,15 @@ fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:le
             on_left := i > 0 and pieces[i-1]["high"] == a and pieces[i-1]["last"] == value
             on_right := i+1 < len(pieces) and pieces[i+1]["low"] == a and pieces[i+1]["first"] == value
             if not on_left and not on_right then
-                flush(dst, points, stroke)
+                flush(dst, points, stroke, panel, item.tolerance)
                 points = []
                 dot := circle(affine_point(panel, a, value), max(width, 1pt))
-                append(dst, fill(dot, stroke.paint))
+                if stroke.uses_source then append(dst, fill(dot, sample(stroke.paint, a)))
+                else append(dst, fill(dot, stroke.paint)) end
             end
         elseif b > low and a < high then
             if kind == "curve" or (kind == "linear" and (not linear or piece["uncertainty"] > budget)) then
-                flush(dst, points, stroke)
+                flush(dst, points, stroke, panel, item.tolerance)
                 points = []
                 adaptive(dst, panel, item, stroke, a, b, piece)
             else
@@ -155,19 +226,24 @@ fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:le
                 if a < low then a = low; first = f(a) end
                 if b > high then b = high; final = f(b) end
                 if len(points) > 0 and (last != first or piece["left"] == "gap") then
-                    flush(dst, points, stroke)
+                    flush(dst, points, stroke, panel, item.tolerance)
                     points = []
                 end
-                end_point := affine_point(panel, b, final)
+                end_point := vertex(panel, b, final)
                 // An isolated segment has no join to preserve or simplify.
                 if len(points) == 0 and (i+1 == len(pieces) or piece["right"] == "jump" or piece["right"] == "gap") then
-                    append(dst, draw(path(affine_point(panel, a, first), end_point), stroke))
+                    start_point := vertex(panel, a, first)
+                    if stroke.uses_source then
+                        flush(dst, [start_point, end_point], stroke, panel, item.tolerance)
+                    else
+                        append(dst, draw(path(start_point, end_point), stroke))
+                    end
                     continue
                 end
                 if len(points) > 0 and piece["continues"] and (kind == "constant" or (not clipped and b == piece["high"])) then
                     points[len(points)-1] = end_point
                 else
-                    if len(points) == 0 then points += [affine_point(panel, a, first)] end
+                    if len(points) == 0 then points += [vertex(panel, a, first)] end
                     points += [end_point]
                 end
                 last = final
@@ -175,7 +251,7 @@ fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:le
             end
         end
     end
-    flush(dst, points, stroke)
+    flush(dst, points, stroke, panel, item.tolerance)
 end
 
 export fn paint(dst:picture, panel:View, layer:any, stroke:pen, width:length)

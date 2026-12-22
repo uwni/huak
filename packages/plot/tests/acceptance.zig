@@ -22,7 +22,7 @@ pub fn main(init: std.process.Init) !void {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions", "waveforms", "domains", "stock", "sankey" };
+    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions", "chirplet", "waveforms", "domains", "stock", "sankey" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);
@@ -67,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
     try raster.verifyMarkerGap(try check.read("target/acceptance/marker-gap.ppm"));
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
-    const Probe = enum { linear, logarithmic, crossing, fade, ramp, shared, joined };
+    const Probe = enum { linear, logarithmic, crossing, fade, ramp, source, shared, joined };
     const probes = std.enums.values(Probe);
     var cmd: [2 + probes.len][]const u8 = undefined;
     cmd[0] = "run";
@@ -87,6 +87,7 @@ pub fn main(init: std.process.Init) !void {
             .joined => try raster.verifyTerminalTicks(ppm),
             .fade => try gradients.fade(try raster.probePixels(ppm)),
             .ramp => try gradients.ramp(try raster.probePixels(ppm)),
+            .source => try gradients.source(try raster.probePixels(ppm)),
         }
     }
     try contains(try check.huak(&.{ "run", "tests/axes.huak", "--output=target/acceptance/axes.pdf" }, true), "axis checks passed");

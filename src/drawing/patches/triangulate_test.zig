@@ -4,7 +4,7 @@ const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
 const t = std.testing;
 const patches = @import("../patches.zig");
-const Builder = @import("Builder.zig");
+const Plane = @import("Refinement.zig").Plane;
 
 /// Bézier coefficients of the bicubic through `samples` at u, v in
 /// {0, 1/3, 2/3, 1}, row-major like the coefficients.
@@ -49,7 +49,7 @@ fn spherePatch(a0: f64, a1: f64, b0: f64, b1: f64) struct { points: [16]g.Point,
 /// Linear interpolation of the triangulation at `point`, or null outside it.
 fn shade(result: patches.Triangulated, point: g.Point) ?f64 {
     for (result.triangles) |triangle| {
-        const plane = Builder.Plane.through(
+        const plane = Plane.through(
             .{ .point = result.points[triangle[0]], .value = result.values[triangle[0]] },
             .{ .point = result.points[triangle[1]], .value = result.values[triangle[1]] },
             .{ .point = result.points[triangle[2]], .value = result.values[triangle[2]] },

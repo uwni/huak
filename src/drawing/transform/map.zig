@@ -24,40 +24,66 @@ pub const Options = struct {
 /// `operator.point(Point) !Point` maps ordinary coordinates. The caller owns
 /// its context; the result owns all geometry. No callback is retained.
 pub fn mapped(allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options) !Path {
-    return build(.none, allocator, source, operator, options, .{});
+    return build(.none, false, allocator, source, operator, options, .{});
 }
 
 /// Retain the source interval of each accepted cubic. The operator still
 /// sees only points, and runs exactly as often as for a plain mapping.
 pub fn withSource(allocator: std.mem.Allocator, source: Source, operator: anytype, options: Options) !Source.Trace {
-    return build(.spans, allocator, source.path, operator, options, try source.cursor());
+    return build(.spans, false, allocator, source.path, operator, options, try source.cursor());
 }
 
-fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options, reader: Source.Cursor(mode)) !Source.Builder(mode).Result {
+/// Subdivision follows the input grid. Each accepted piece interpolates
+/// point(t) in t itself. parameter(p) must be strictly monotone along
+/// each drawable edge. It need only be evaluated at subdivision knots.
+pub fn parametric(comptime output: Source.Mode, allocator: std.mem.Allocator, grid: Path, operator: anytype, options: Options) !Source.Builder(output).Result {
+    return build(output, true, allocator, grid, operator, options, .{});
+}
+
+fn build(comptime output_mode: Source.Mode, comptime reparameterize: bool, allocator: std.mem.Allocator, source: Path, operator: anytype, options: Options, reader: Source.Cursor(if (reparameterize) .spans else output_mode)) !Source.Builder(output_mode).Result {
+    // A scalar fit needs the argument interval while building, even for a
+    // geometry-only result. Plain point maps have neither input nor output.
+    const mode: Source.Mode = if (reparameterize) .spans else output_mode;
     var cursor = reader;
     try options.validate();
     if (source.segments.len > options.max_segments) return error.GeometryWorkLimit;
     const Mapper = struct {
-        output: Source.Builder(mode),
+        output: Source.Builder(output_mode),
         operator: @TypeOf(operator),
         options: Options,
         visits: usize = 0,
+        previous: if (reparameterize) f64 else void = if (reparameterize) undefined else {},
 
-        fn point(self: *@This(), p: g.Point) !g.Point {
+        fn parameter(self: *@This(), p: g.Point) !f64 {
             if (!p.isFinite()) return error.NonFinite;
+            const t = try self.operator.parameter(p);
+            if (!std.math.isFinite(t)) return error.NonFinite;
+            return t;
+        }
+
+        fn point(self: *@This(), p: if (reparameterize) f64 else g.Point) !g.Point {
+            if (!reparameterize and !p.isFinite()) return error.NonFinite;
             const out = try self.operator.point(p);
             if (!out.isFinite()) return error.NonFinite;
             return out;
+        }
+
+        inline fn at(self: *@This(), source_curve: anytype, interval: mode.Interval(), u: f64) !g.Point {
+            if (reparameterize) return self.point(interval.at(u));
+            const arc = @TypeOf(source_curve) == Path.Arc;
+            if (u == 0) return self.point(if (arc) source_curve.start else source_curve.p0);
+            if (u == 1) return self.point(if (arc) source_curve.end else source_curve.p3);
+            return self.point(source_curve.at(u));
         }
 
         fn cubic(self: *@This(), source_curve: anytype, depth: usize, interval: mode.Interval()) anyerror!void {
             const is_arc = @TypeOf(source_curve) == Path.Arc;
             self.visits += 1;
             if (self.visits > self.options.max_segments *| 2) return error.GeometryWorkLimit;
-            const p0 = try self.point(if (is_arc) source_curve.start else source_curve.p0);
-            const p3 = try self.point(if (is_arc) source_curve.end else source_curve.p3);
-            const a = (try self.point(source_curve.at(1.0 / 3.0))).sub(p0);
-            const b = (try self.point(source_curve.at(2.0 / 3.0))).sub(p0);
+            const p0 = try self.at(source_curve, interval, 0);
+            const p3 = try self.at(source_curve, interval, 1);
+            const a = (try self.at(source_curve, interval, 1.0 / 3.0)).sub(p0);
+            const b = (try self.at(source_curve, interval, 2.0 / 3.0)).sub(p0);
             const c = p3.sub(p0);
             // Cubic interpolation at four equally spaced parameters, using
             // relative coordinates to avoid cancellation at large origins.
@@ -65,15 +91,18 @@ fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, source: Path,
             const controls = if (is_arc) source_curve.cubic() else source_curve;
             var accept = @max(controls.p0.distance(controls.p1), @max(controls.p1.distance(controls.p2), controls.p2.distance(controls.p3))) <= self.options.max_step;
             for ([_]f64{ 0.25, 0.5, 0.75 }) |t| {
-                if ((try self.point(source_curve.at(t))).distance(curve.at(t)) > self.options.tolerance) accept = false;
+                if ((try self.at(source_curve, interval, t)).distance(curve.at(t)) > self.options.tolerance) accept = false;
             }
             if (accept) {
                 if (self.output.path.segments.len >= self.options.max_segments) return error.GeometryWorkLimit;
-                try self.output.cubicTo(curve, interval);
+                try self.output.cubicTo(curve, if (output_mode == .none) {} else interval);
             } else {
                 if (depth >= self.options.max_depth) return error.GeometryWorkLimit;
                 const halves = if (is_arc) .{ .left = source_curve.subsegment(0, 0.5), .right = source_curve.subsegment(0.5, 1) } else source_curve.split(0.5);
-                const parts = mode.split(interval) orelse return error.GeometryWorkLimit;
+                const parts = if (reparameterize)
+                    interval.splitAt(try self.parameter(if (is_arc) halves.left.end else halves.left.p3)) orelse return error.PrecisionRange
+                else
+                    mode.split(interval) orelse return error.GeometryWorkLimit;
                 try self.cubic(halves.left, depth + 1, parts[0]);
                 try self.cubic(halves.right, depth + 1, parts[1]);
             }
@@ -85,12 +114,24 @@ fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, source: Path,
     var start: g.Point = .zero;
     var source_iter = source.segments.iterator();
     while (source_iter.next()) |segment| {
-        const step = cursor.next(segment, current, start);
+        var step = cursor.next(segment, current, start);
+        if (reparameterize) {
+            if (segment != .move and current == null) return error.InvalidPath;
+            const next = if (segment == .move or step.advances)
+                try mapper.parameter(source.segments.endPoint(source_iter.index - 1) orelse start)
+            else
+                mapper.previous;
+            const last = if (segment == .move) next else mapper.previous;
+            if (step.advances and last == next) return error.PrecisionRange;
+            step.interval.begin = last;
+            step.interval.end = next;
+            mapper.previous = next;
+        }
         switch (segment) {
             .move => |p| {
                 current = p;
                 start = p;
-                try mapper.output.moveTo(try mapper.point(p), step.interval);
+                try mapper.output.moveTo(try mapper.point(if (reparameterize) step.interval.end else p), if (output_mode == .none) {} else step.interval);
             },
             .line, .close => {
                 const from = current orelse return error.InvalidPath;
@@ -98,7 +139,7 @@ fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, source: Path,
                 if (step.advances) try mapper.cubic(g.Cubic.line(from, to), 0, step.interval);
                 current = to;
                 if (segment == .close) {
-                    try mapper.output.close(mode.point(step.interval, 1));
+                    try mapper.output.close(if (output_mode == .none) {} else mode.point(step.interval, 1));
                     current = null;
                 }
             },
@@ -121,6 +162,14 @@ fn build(comptime mode: Source.Mode, allocator: std.mem.Allocator, source: Path,
 /// Native labels need explicit outlines first; implicit text conversion would
 /// lose selectable PDF text. No source command or borrowed style is changed.
 pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operator: anytype, options: Options) !DisplayList {
+    return mapPicture(false, allocator, source, operator, options);
+}
+
+pub fn parametricPicture(allocator: std.mem.Allocator, source: *const DisplayList, operator: anytype, options: Options) !DisplayList {
+    return mapPicture(true, allocator, source, operator, options);
+}
+
+fn mapPicture(comptime reparameterize: bool, allocator: std.mem.Allocator, source: *const DisplayList, operator: anytype, options: Options) !DisplayList {
     try options.validate();
     if (source.scope_depth != 0) return error.UnbalancedGroups;
     try outline.ensureWithinBudget(source);
@@ -140,8 +189,12 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
             };
             return .{ .operator = op, .transform = transform, .inverse = inverse };
         }
-        pub fn point(self: @This(), p: g.Point) !g.Point {
-            return self.inverse.apply(try self.operator.point(self.transform.apply(p)));
+        pub fn parameter(self: @This(), p: g.Point) !f64 {
+            return self.operator.parameter(self.transform.apply(p));
+        }
+        pub fn point(self: @This(), p: if (reparameterize) f64 else g.Point) !g.Point {
+            const argument = if (reparameterize) p else self.transform.apply(p);
+            return self.inverse.apply(try self.operator.point(argument));
         }
         fn localOptions(self: @This(), options_: Options) Options {
             // Largest singular value of a 2x2 matrix: world-space tolerance
@@ -165,7 +218,11 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
                 const local = Path.borrowed(allocator, try source.range(reference));
                 var remaining = options;
                 remaining.max_segments -= result.storage.segments.len;
-                clip = try mapped(allocator, local, coordinates, coordinates.localOptions(remaining));
+                const settings = coordinates.localOptions(remaining);
+                clip = if (reparameterize)
+                    try parametric(.none, allocator, local, coordinates, settings)
+                else
+                    try mapped(allocator, local, coordinates, settings);
             };
             try result.beginScope(group.transform, clip);
         },
@@ -183,9 +240,12 @@ pub fn picture(allocator: std.mem.Allocator, source: *const DisplayList, operato
             var remaining = options;
             remaining.max_segments -= result.storage.segments.len;
             const settings = coordinates.localOptions(remaining);
-            const ink = if (draw.style.pen) |*pen| pen.paint.pathGradient() else null;
-            if (input.spans != null or (ink != null and ink.?.coordinate != .arc_length)) {
-                var bent = try withSource(allocator, input, coordinates, settings);
+            const needs_source = if (draw.style.pen) |*pen| pen.paint.usesSource() else false;
+            if (reparameterize or input.spans != null or needs_source) {
+                var bent = if (reparameterize)
+                    try parametric(.spans, allocator, input.path, coordinates, settings)
+                else
+                    try withSource(allocator, input, coordinates, settings);
                 defer bent.deinit();
                 try result.addSource(bent.source(), draw.style.*, draw.transform);
             } else {

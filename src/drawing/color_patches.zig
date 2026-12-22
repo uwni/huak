@@ -12,6 +12,8 @@
 //! than `max_depth` times.
 const std = @import("std");
 const g = @import("geometry.zig");
+const subdivision = @import("subdivision.zig");
+const Split = subdivision.Split;
 const style = @import("style.zig");
 const enclosure = @import("enclosure.zig");
 const fields = @import("color_patches/field.zig");
@@ -51,7 +53,11 @@ pub fn plane(lo: g.Point, hi: g.Point) [16]g.Point {
 
 /// Corner order of `ColorPatches.colors`: (u, v) = (0, 0), (0, 1), (1, 1),
 /// (1, 0), and the indices of those corners in a net.
-pub const corner_index = [4]u8{ 0, 3, 15, 12 };
+pub const corner_index = blk: {
+    var indices: [4]u8 = undefined;
+    for (&indices, subdivision.corners) |*k, c| k.* = 12 * @as(u8, c[0]) + 3 * @as(u8, c[1]);
+    break :blk indices;
+};
 
 /// The net of a patch's restriction to [u0, u1] x [v0, v1]. Point i * 4 + j
 /// weighs B_i(u) B_j(v).
@@ -118,27 +124,32 @@ pub const Builder = struct {
     }
 };
 
-/// The parameters a piece varies in.
-pub const Split = struct { u: bool, v: bool };
-
 /// Whether values at the corners, in net corner order, vary in u and in v.
 pub fn variation(comptime T: type, corners: [4]T) Split {
-    const eql = std.meta.eql;
-    return .{ .u = !eql(corners[0], corners[3]) or !eql(corners[1], corners[2]), .v = !eql(corners[0], corners[1]) or !eql(corners[3], corners[2]) };
+    var active: [2]bool = @splat(false);
+    inline for (0..2) |axis| {
+        inline for (comptime subdivision.edges(axis)) |e| {
+            active[axis] = active[axis] or !std.meta.eql(corners[e[0]], corners[e[1]]);
+        }
+    }
+    return .{ .u = active[0], .v = active[1] };
 }
 
-/// Splits [u0, u1] x [v0, v1] of a patch until `context.accept(u, v)` holds,
-/// in halves along each parameter in `split`, the ones the patch varies in,
-/// and hands each accepted piece to `context.emit(u, v)`: in increasing v
-/// and then u, the order in which a PDF patch mesh paints a patch.
+/// A successful fit is consumed immediately, before any recursive call
+/// reuses worker scratch. Keep PDF paint order and charge a quad as one level.
 pub fn subdivide(context: anytype, split: Split, u: [2]f64, v: [2]f64, depth: usize) Error!void {
-    if (try context.accept(u, v)) return context.emit(u, v);
-    if (depth == max_depth or (!split.u and !split.v)) return error.GeometryWorkLimit;
-    const um = (u[0] + u[1]) / 2;
-    const vm = (v[0] + v[1]) / 2;
-    const us: []const [2]f64 = if (split.u) &.{ .{ u[0], um }, .{ um, u[1] } } else &.{u};
-    const vs: []const [2]f64 = if (split.v) &.{ .{ v[0], vm }, .{ vm, v[1] } } else &.{v};
-    for (vs) |part_v| for (us) |part_u| try subdivide(context, split, part_u, part_v, depth + 1);
+    if (try context.tryEmit(u, v)) return;
+    const children = split.children();
+    if (depth == max_depth or children.len == 0) return error.GeometryWorkLimit;
+    // Unit patch midpoints are exact dyadics at every supported depth.
+    const grid: subdivision.Grid = .{
+        .u = subdivision.Grid.lines(u[0], u[1], (u[0] + u[1]) * 0.5, split.u),
+        .v = subdivision.Grid.lines(v[0], v[1], (v[0] + v[1]) * 0.5, split.v),
+    };
+    for (children) |child| {
+        const part = grid.child(child);
+        try subdivide(context, split, part[0], part[1], depth + 1);
+    }
 }
 
 /// What colors patches: a field colored by stops, with sixteen coefficients
@@ -263,7 +274,7 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
         combine: Combine,
         tolerance: f64,
 
-        pub fn accept(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
+        pub fn tryEmit(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
             const leaves = self.leaves;
             for (self.colorings, leaves[0..self.colorings.len], 0..) |coloring, *leaf, index| switch (coloring) {
                 .field => |field| {
@@ -283,9 +294,12 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
             } else {
                 composite = self.combine.color(Enclosure, leaves[0..self.colorings.len]);
             }
-            return @max(composite.r.interpolationError(), composite.g.interpolationError(), composite.b.interpolationError()) <= self.tolerance;
+            const bound = @max(composite.r.interpolationError(), composite.g.interpolationError(), composite.b.interpolationError());
+            if (!(bound <= self.tolerance)) return false;
+            try self.emit(u, v);
+            return true;
         }
-        pub fn emit(self: *const @This(), u: [2]f64, v: [2]f64) Error!void {
+        fn emit(self: *const @This(), u: [2]f64, v: [2]f64) Error!void {
             var corners: [4][]Rgba(Real) = undefined;
             for (&corners, 0..) |*corner, i| corner.* = self.corner_buffer[i * self.colorings.len ..][0..self.colorings.len];
             var result: [4]Color = undefined;

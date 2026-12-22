@@ -2,6 +2,7 @@
 //! The builder may still append nodes, so every observation uses a view
 //! of the current prefixes. Frozen graphs no longer need this analysis.
 const std = @import("std");
+const ranges = @import("../../drawing/expr/range.zig");
 const expr = @import("../../drawing/expr.zig");
 const style = @import("../../drawing/style.zig");
 const memo = @import("../../drawing/expr/memo.zig");
@@ -29,6 +30,8 @@ const Ends = struct {
     first: Color,
     last: Color,
     kind: Piece.Kind = .constant,
+    // A valid output need not imply valid operands, even at weight zero.
+    check_inputs: bool = false,
     uncertainty: f64 = 0,
 };
 
@@ -55,14 +58,31 @@ pub const Analysis = struct {
         self.scalars.deinit();
     }
 
-    pub fn describe(self: *Analysis, graph: View, root: Id, domain: Interval) !Piece {
+    fn analyze(self: *Analysis, graph: View, root: Id, domain: Interval, proof: ?*ranges.Evaluator) !Ends {
         // Like the scalar graph, nodes only append. Locals, mix operands
         // and the return can therefore reuse values in this domain.
         if (self.domain_key == null or !std.meta.eql(self.domain_key.?, domain)) {
             self.cache.clearRetainingCapacity();
             self.domain_key = domain;
         }
-        const value = try self.visit(graph, root, domain, 0);
+        return self.visit(graph, root, domain, proof, 0);
+    }
+
+    pub fn needsCheck(self: *Analysis, graph: View, root: Id, domain: Interval) !bool {
+        var estimated = false;
+        var proof: ranges.Evaluator = .{
+            .program = graph.program,
+            .variable = graph.variable.index,
+            .estimated = &estimated,
+            .remaining = &self.scalars.remaining,
+        };
+        proof.start(.{ .lo = domain.low, .hi = domain.high });
+        const value = try self.analyze(graph, root, domain, &proof);
+        return domain.low != domain.high and (value.kind == .curve or value.check_inputs);
+    }
+
+    pub fn describe(self: *Analysis, graph: View, root: Id, domain: Interval) !Piece {
+        const value = try self.analyze(graph, root, domain, null);
         return .{
             .domain = domain,
             .first = value.first,
@@ -76,7 +96,23 @@ pub const Analysis = struct {
         return self.scalars.describe(graph.program, graph.variable, input, domain);
     }
 
-    fn visit(self: *Analysis, graph: View, id: Id, d: Interval, depth: usize) !Ends {
+    // For an exact affine input the checked endpoints bound its image.
+    // Otherwise enclose the rounded operations in the VM's original order.
+    // A failed proof keeps the observation in the plan.
+    fn needsUnitCheck(proof: ?*ranges.Evaluator, input: Operand, p: *const expr.partition.Piece) !bool {
+        if (p.kind != .linear or p.uncertainty == 0) return false;
+        const ev = proof orelse return true;
+        const r = ev.visit(input.ref.index) catch |err| switch (err) {
+            error.ExpressionLimit => return err,
+            else => return true,
+        };
+        if (ev.estimated.*) return true;
+        const limits = expr.Bounds(1).Value.interval(r, false);
+        Color.Bounds(1).unit(&limits) catch return true;
+        return false;
+    }
+
+    fn visit(self: *Analysis, graph: View, id: Id, d: Interval, proof: ?*ranges.Evaluator, depth: usize) !Ends {
         if (self.cache.get(id)) |result| return result;
         if (depth > 64 or self.scalars.remaining == 0) return error.ExpressionLimit;
         self.scalars.remaining -= 1;
@@ -86,6 +122,7 @@ pub const Analysis = struct {
                 var a: [4]f64 = undefined;
                 var b: [4]f64 = undefined;
                 var kind: Piece.Kind = .constant;
+                var check_inputs = false;
                 var uncertainty: f64 = 0;
                 for (channels.inputs, 0..) |input, i| {
                     const p = try self.scalar(graph, input, d);
@@ -94,13 +131,14 @@ pub const Analysis = struct {
                     uncertainty = @max(uncertainty, p.uncertainty);
                     if (p.kind == .curve) kind = .curve;
                     if (p.kind == .linear and kind == .constant) kind = .affine;
+                    if (channels.model == .rgb) check_inputs = check_inputs or try needsUnitCheck(proof, input, &p);
                 }
                 if (kind != .constant and channels.model != .rgb) kind = .curve;
-                break :blk .{ .first = try Color.make(channels.model, a), .last = try Color.make(channels.model, b), .kind = kind, .uncertainty = uncertainty };
+                break :blk .{ .first = try Color.make(channels.model, a), .last = try Color.make(channels.model, b), .kind = kind, .check_inputs = check_inputs, .uncertainty = uncertainty };
             },
             .mix => |mix| blk: {
-                const a = try self.visit(graph, mix.a, d, depth + 1);
-                const b = try self.visit(graph, mix.b, d, depth + 1);
+                const a = try self.visit(graph, mix.a, d, proof, depth + 1);
+                const b = try self.visit(graph, mix.b, d, proof, depth + 1);
                 const w = try self.scalar(graph, mix.weight, d);
                 const fixed = a.kind == .constant and b.kind == .constant;
                 const constant_weight = w.kind == .constant;
@@ -111,6 +149,7 @@ pub const Analysis = struct {
                     .first = try Color.mix(a.first, b.first, w.first, mix.space),
                     .last = try Color.mix(a.last, b.last, w.last, mix.space),
                     .kind = if (fixed and constant_weight) .constant else if (affine) .affine else .curve,
+                    .check_inputs = a.check_inputs or b.check_inputs or try needsUnitCheck(proof, mix.weight, &w),
                     .uncertainty = @max(a.uncertainty, b.uncertainty) + w.uncertainty,
                 };
             },

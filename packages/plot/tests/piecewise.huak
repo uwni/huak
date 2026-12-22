@@ -81,6 +81,10 @@ bent := paint(unit_view, Graph(joined.with(1.0000000000000004), [0, 1]))
 assert(len(bent) == 1 and len(measure(bent[0]).curves) == 2, "one ulp of deviation is a corner")
 point := statistics.prepare([Graph(isolated, [0, 1])], none, none, [0])[0]
 assert(point.ys[2] == 7 and len(paint(unit_view, point)) == 3, "isolated value is visible and contributes to the range")
+traced := pen(gradient.source([rgb(1,0,0),rgb(0,0,1)],levels:[0,9]),1pt)
+assert(len(paint(unit_view, Graph(isolated, [0,1], pen:traced))) == 3, "an isolated point samples its argument")
+corner := paint(unit_view, Graph(joined.with(1.0000000000000004), [0,1], pen:traced))
+assert(len(corner) == 1 and len(measure(corner[0]).curves) == 2, "tracing preserves exact piece boundaries")
 both := paint(unit_view, Graph(mixed, [0, 1], samples: 2))
 assert(len(both) == 2, "adaptive mapping stops before the jump")
 check(both[0], len(measure(both[0]).curves), 25, 6.25)
@@ -93,6 +97,11 @@ assert(calls == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "one call per integer including 
 assert(held.xs == [0, 1, 1, 2, 2, 4, 4, 5, 5, 7, 7, 8, 8, 9])
 stairs := paint(view(ax, 0, 10), held)
 assert(len(stairs) == 1 and len(measure(stairs[0]).curves) == 13, "only changes add knots")
+held.pen = traced
+colored := paint(view(ax, 0, 10), held)
+held.pen = none
+assert(len(colored) == 1 and len(measure(colored[0]).curves) == 13, "tracing preserves stationary steps")
+for i in 0:13 do check(colored[0], i, 10*held.xs[i], 100*held.ys[i]) end
 for i in 0:13 do check(stairs[0], i, 10*held.xs[i], 100*held.ys[i]) end
 left := paint(view(ax, 0, 2.5), held)
 right := paint(view(ax, 6.5, 9, reverse: true), held)

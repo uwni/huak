@@ -5,6 +5,8 @@ const style = @import("../style.zig");
 const Color = style.Color;
 const Scale = style.Gradient.Scale;
 const boxes = @import("color_bounds.zig");
+const subdivision = @import("../subdivision.zig");
+pub const Field = @import("linearize/Field.zig");
 const Chord = boxes.Interpolant(1);
 const Stop = struct { position: f64, color: Color };
 const Table = std.MultiArrayList(Stop);
@@ -51,7 +53,7 @@ pub const Proof = struct {
         self.estimated = true;
     }
 
-    fn charge(self: *Proof) !void {
+    pub fn charge(self: *Proof) !void {
         if (self.remaining == 0) return error.WorkLimit;
         self.remaining -= 1;
     }
@@ -59,22 +61,91 @@ pub const Proof = struct {
     /// Test the original candidate on a subbox of its domain. A null
     /// result means the requested tolerance was not established here.
     pub fn testBox(self: *Proof, comptime dim: usize, source: anytype, candidate: *const boxes.Interpolant(dim), box: boxes.Interpolant(dim).Box) !?f64 {
+        return self.check(dim, source, candidate, box, {});
+    }
+
+    /// Only the adaptive surface builder needs directional information.
+    /// Other queries keep no hint and visit no extra coefficients.
+    pub fn check(self: *Proof, comptime dim: usize, source: anytype, candidate: *const boxes.Interpolant(dim), box: boxes.Interpolant(dim).Box, bend: anytype) !?f64 {
         try self.charge();
-        const channels: Color.Bounds(dim).Channels = source.evaluate(box) catch |err| switch (err) {
-            error.Subdivide => return null,
-            else => return err,
+        const worst = if (dim == 1) single: {
+            const channels = source.evaluate(box) catch |err| switch (err) {
+                error.Subdivide => return null,
+                else => return err,
+            };
+            const corners = candidate.restrict(box);
+            break :single try deviation(dim, self, &channels, &corners);
+        } else cover: {
+            var probe: PatchTest(@TypeOf(bend)) = .{ .candidate = candidate, .box = box, .tolerance = self.tolerance, .bend = bend };
+            source.visit(box, &probe) catch |err| switch (err) {
+                error.Subdivide => return null,
+                else => return err,
+            };
+            if (probe.corners == null) return null;
+            if (probe.estimated) try self.noteEstimate();
+            break :cover probe.worst;
         };
         const rounding = boxes.Interpolant(dim).rounding;
-        const corners = candidate.restrict(box);
-        var worst: f64 = 0;
-        inline for (&channels, 0..) |*channel, i| {
-            if (channel.estimated) try self.noteEstimate();
-            var values: [corners.len]f64 = undefined;
-            inline for (&values, &corners) |*dest, *c| dest.* = c.values()[i];
-            worst = @max(worst, channel.deviation(values, self.tolerance - rounding));
-        }
         const bound = std.math.nextAfter(f64, worst + rounding, std.math.inf(f64));
         return if (bound <= self.tolerance) bound else null;
+    }
+
+    inline fn deviation(comptime dim: usize, proof: anytype, channels: *const Color.Bounds(dim).Channels, corners: *const boxes.Interpolant(dim).Corners) !f64 {
+        var worst: f64 = 0;
+        inline for (channels, 0..) |*channel, i| {
+            if (channel.estimated) try proof.noteEstimate();
+            var values: [corners.len]f64 = undefined;
+            inline for (&values, corners) |*dest, *c| dest.* = c.values()[i];
+            worst = @max(worst, channel.deviation(values, proof.tolerance - boxes.Interpolant(dim).rounding));
+        }
+        return worst;
+    }
+
+    /// Compare each possible result to the same restricted interpolant.
+    /// Merging the channel polynomials first loses their relation to it.
+    fn PatchTest(comptime Hint: type) type {
+        return struct {
+            const Self = @This();
+            const Model = boxes.Interpolant(2);
+            bend: Hint,
+            candidate: *const Model,
+            box: Model.Box,
+            corners: ?Model.Corners = null,
+            tolerance: f64,
+            estimated: bool = false,
+            worst: f64 = 0,
+
+            // A partial cover establishes nothing, including the provenance
+            // of the final bound. Commit estimates only on a complete visit.
+            fn noteEstimate(self: *Self) !void {
+                self.estimated = true;
+            }
+
+            pub fn include(self: *Self, channels: *const Color.Bounds(2).Channels) !void {
+                if (self.corners == null) self.corners = self.candidate.restrict(self.box);
+                const bound = try deviation(2, self, channels, &self.corners.?);
+                self.worst = @max(self.worst, bound);
+                // A normalized polynomial's curvature is useful for choosing
+                // a cut, never a certificate on its remainder or other arms.
+                if (Hint != void and bound > self.tolerance - Model.rounding) {
+                    inline for (0..2) |axis| for (channels) |*c| {
+                        self.bend[axis] = @max(self.bend[axis], c.poly.net.curvature(axis));
+                    };
+                }
+            }
+        };
+    }
+
+    /// Shrink only the proof domain. An unsuccessful half cannot be
+    /// compensated by a tighter bound on the other half.
+    pub fn prove(self: *Proof, comptime dim: usize, source: anytype, candidate: *const boxes.Interpolant(dim), box: boxes.Interpolant(dim).Box, axis: u1, comptime depth: u8) !?f64 {
+        if (try self.testBox(dim, source, candidate, box)) |bound| return bound;
+        if (depth == 0) return null;
+        const parts = subdivision.bisect(dim, box, axis) orelse return null;
+        const next = if (dim == 1) 0 else 1 - axis;
+        const a = try self.prove(dim, source, candidate, parts[0], next, depth - 1) orelse return null;
+        const b = try self.prove(dim, source, candidate, parts[1], next, depth - 1) orelse return null;
+        return @max(a, b);
     }
 };
 
@@ -112,33 +183,17 @@ pub const Builder = struct {
         try self.table.append(self.allocator, .{ .position = x, .color = color });
     }
 
-    fn midpoint(lo: f64, hi: f64) f64 {
-        return if (std.math.isFinite(hi - lo)) lo + (hi - lo) * 0.5 else (lo + hi) * 0.5;
-    }
-
-    // Bounded proof subdivision preserves the original chord. The small
-    // depth is independent of output depth and limits speculative work.
-    fn prove(self: *Builder, source: anytype, chord: *const Chord, lo: f64, hi: f64, comptime depth: u8) !?f64 {
-        if (try self.proof.testBox(1, source, chord, .{ .lo = lo, .hi = hi })) |bound| return bound;
-        if (depth == 0) return null;
-        const mid = midpoint(lo, hi);
-        if (!(lo < mid and mid < hi)) return null;
-        const left = try self.prove(source, chord, lo, mid, depth - 1) orelse return null;
-        const right = try self.prove(source, chord, mid, hi, depth - 1) orelse return null;
-        return @max(left, right);
-    }
-
     // A sampled violation rules out a chord immediately. Never accept
     // based on the sample alone, even when no midpoint is representable.
     fn assess(self: *Builder, source: anytype, chord: Chord, center: *Stop) !?f64 {
         const lo = chord.domain.lo;
         const hi = chord.domain.hi;
-        const mid = midpoint(lo, hi);
+        const mid = subdivision.midpoint(lo, hi);
         if (!(lo < mid and mid < hi)) return try self.proof.testBox(1, source, &chord, chord.domain) orelse error.PrecisionRange;
         try self.proof.charge();
         center.* = .{ .position = mid, .color = try source.sample(mid) };
         if (center.color.maxDiff(chord.at(mid)) > self.proof.tolerance) return null;
-        return self.prove(source, &chord, lo, hi, 2);
+        return self.proof.prove(1, source, &chord, chord.domain, 0, 2);
     }
 
     /// Append after an already emitted first stop. The DFS stack holds

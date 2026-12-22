@@ -24,12 +24,32 @@ fn Pass(comptime dim: usize, comptime T: type) type {
         bindings: expr.Bindings(dim),
         allocator: Allocator,
         remaining: *usize,
-        inputs: [dim]T = undefined,
-        cache: @import("memo.zig").Local(T) = .{},
+        // Axis symbols are ordinary memoized nodes. Keep only the raw
+        // coordinates here, not a second copy of every coefficient net.
+        inputs: [dim]Input = undefined,
+        cache: @import("memo.zig").Local(T),
         estimated: if (point) void else bool = if (point) {} else false,
 
+        // A returned pass needs a direct result location. Embedded passes
+        // can leave the entire memo uninitialized until it is in place.
+        inline fn frame(allocator: Allocator, bindings: expr.Bindings(dim), remaining: *usize, comptime storage: enum { value, in_place }) Self {
+            return .{
+                .allocator = allocator,
+                .bindings = bindings,
+                .remaining = remaining,
+                .cache = if (storage == .value) .{} else undefined,
+            };
+        }
+
         pub fn init(allocator: Allocator, bindings: expr.Bindings(dim), remaining: *usize) Self {
-            return .{ .allocator = allocator, .bindings = bindings, .remaining = remaining };
+            return frame(allocator, bindings, remaining, .value);
+        }
+
+        /// The embedding graph already owns the final cache storage.
+        /// Initialize its keys and spill table without staging node values.
+        pub inline fn initInPlace(self: *Self, allocator: Allocator, bindings: expr.Bindings(dim), remaining: *usize) void {
+            self.* = frame(allocator, bindings, remaining, .in_place);
+            self.cache.init();
         }
 
         pub fn deinit(self: *Self) void {
@@ -49,9 +69,7 @@ fn Pass(comptime dim: usize, comptime T: type) type {
                 }
             }
             self.cache.clearRetainingCapacity();
-            inline for (coordinates, 0..) |x, axis| {
-                self.inputs[axis] = if (point) x else .variable(axis, x.lo, x.hi);
-            }
+            self.inputs = coordinates;
             if (!point) self.estimated = false;
         }
 
@@ -121,7 +139,10 @@ fn Pass(comptime dim: usize, comptime T: type) type {
             const result: T = switch (node.op) {
                 .symbol => blk: {
                     inline for (0..dim) |axis| {
-                        if (i == self.bindings.indices[axis]) break :blk self.inputs[axis];
+                        if (i == self.bindings.indices[axis]) {
+                            const x = self.inputs[axis];
+                            break :blk if (point) x else .variable(axis, x.lo, x.hi);
+                        }
                     }
                     return error.Unsupported;
                 },

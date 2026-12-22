@@ -15,6 +15,15 @@ pub const Mapping = union(enum) {
     arc_length: Gradient.Coordinate.Scope,
     source,
     mapped_source: Domain,
+
+    /// The input is already an oriented source parameter or a normalized
+    /// distance. Only a declared affine correspondence changes its value.
+    pub fn apply(self: *const Mapping, value: Gradient.Coordinate) !Gradient.Coordinate {
+        return switch (self.*) {
+            .source, .arc_length => value,
+            .mapped_source => |d| value.remap(d.from, d.to),
+        };
+    }
 };
 
 coordinate: Mapping,
@@ -22,6 +31,12 @@ scale: Gradient.Scale,
 space: Color.Space = .rgb,
 /// Per-channel interpolation tolerance, independent of geometry tolerance.
 color_tolerance: f64 = Color.tolerance,
+
+/// Only a distance axis needs a second approximation after converting
+/// to an RGB scale. Source parameters are affine on each ribbon strip.
+pub fn interpolationBudget(mapping: Mapping, tolerance: f64) f64 {
+    return if (mapping == .arc_length) tolerance * 0.5 else tolerance;
+}
 
 pub fn validate(self: *const PathGradient) !void {
     try self.scale.validate();

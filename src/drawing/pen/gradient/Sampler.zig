@@ -16,13 +16,12 @@ const Mesh = @import("Mesh.zig");
 const Sampler = @This();
 
 pub const Axis = union(enum) {
-    source: struct { input: Path.Source, domain: ?PathGradient.Domain },
+    source: struct { input: Path.Source, mapping: PathGradient.Mapping },
     arc_length: struct { metric: Measure, scope: Coordinate.Scope },
 
     pub fn init(allocator: std.mem.Allocator, input: Path.Source, mapping: PathGradient.Mapping, options: Options) !Axis {
         return switch (mapping) {
-            .source => .{ .source = .{ .input = input, .domain = null } },
-            .mapped_source => |domain| .{ .source = .{ .input = input, .domain = domain } },
+            .source, .mapped_source => .{ .source = .{ .input = input, .mapping = mapping } },
             .arc_length => |scope| .{ .arc_length = .{ .metric = try dash.measure(allocator, input.path, options), .scope = scope } },
         };
     }
@@ -47,11 +46,7 @@ pub const Axis = union(enum) {
 
     fn at(self: *const Axis, span: Span, u: f64) !Coordinate {
         switch (self.*) {
-            .source => |source| {
-                const time = try Coordinate.source(span, u);
-                const domain = source.domain orelse return time;
-                return time.remap(domain.from, domain.to);
-            },
+            .source => |*source| return source.mapping.apply(try Coordinate.source(span, u)),
             .arc_length => |*arc| {
                 const distance = try arc.metric.distanceAtTime(span.at(u));
                 return Coordinate.arcLengthAt(&arc.metric, span.contour, distance, arc.scope);
