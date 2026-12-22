@@ -126,6 +126,7 @@ pub fn pdfPatches(self: *Builder, path_: *const c.TypstPath, evenodd: bool, patc
 
 /// Colors at patch corners become a one-page PDF graphic of one mesh.
 pub fn pdfColors(self: *Builder, path_: *const c.TypstPath, evenodd: bool, patches: Gradient.ColorPatches, transform: g.Transform, id: u64) !void {
+    if (!patches.hasInk()) return;
     try preparePdf(self);
     const encoded = try mesh_pdf.encodeColors(self.arena.child_allocator, self.pdf_workspace.?, patches, path_.segments[0..path_.segment_count], evenodd);
     try placeMesh(self, encoded.pdf, encoded.bounds, transform, id);

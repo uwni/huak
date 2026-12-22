@@ -2,9 +2,8 @@
 //! (u, v) in the unit square to the sum of `points[k][i * 4 + j]`
 //! B_i(u) B_j(v), and its color there interpolates `colors[k]`, given at
 //! (u, v) = (0, 0), (0, 1), (1, 1) and (1, 0), bilinearly in u and v: what
-//! a PDF patch mesh with colors at its corners draws. Only the patches
-//! paint, later ones over earlier ones. Every color is opaque: flattening
-//! transparency makes these where two fields on the same patches combine.
+//! a PDF patch mesh with colors at its corners draws (with optional alpha
+//! mask when translucent). Only the patches paint, later ones over earlier ones.
 const std = @import("std");
 const g = @import("../geometry.zig");
 const drawing_style = @import("../style.zig");
@@ -25,11 +24,16 @@ pub fn isOpaque(self: ColorPatches) bool {
     return drawing_style.allOpaque(std.mem.bytesAsSlice(Color, std.mem.sliceAsBytes(self.colors)));
 }
 
+pub fn hasInk(self: ColorPatches) bool {
+    for (self.colors) |corners| for (corners) |color| if (color.a > 0) return true;
+    return false;
+}
+
 pub fn validate(self: ColorPatches) error{ InvalidStyle, InvalidColor, NonFinite }!void {
     if (self.points.len == 0 or self.points.len != self.colors.len) return error.InvalidStyle;
     if (!std.math.isFinite(self.margin) or !(self.margin >= 0)) return error.InvalidStyle;
     for (self.points) |patch| for (patch) |point| if (!point.isFinite()) return error.NonFinite;
-    for (self.colors) |corners| for (corners) |color| if (!color.valid() or color.a != 1) return error.InvalidColor;
+    for (self.colors) |corners| for (corners) |color| if (!color.valid()) return error.InvalidColor;
 }
 
 pub const Shared = Store.Shared(ColorPatches);

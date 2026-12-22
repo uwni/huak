@@ -184,6 +184,7 @@ fn triangulateColorPieces(
 /// SVG has no mesh shading: rasterized into a clipped bitmap by default, or
 /// split into scalar-line pieces and triangulated when `svg_mesh == .triangles`.
 pub fn svgColors(self: *Builder, clip: Clip, patches: Gradient.ColorPatches, transform: g.Transform, id: u64) !void {
+    if (!patches.hasInk()) return;
     switch (self.svg_mesh) {
         .raster => |dpi| return svgRaster(self, clip, .{ .color_patches = patches }, dpi, transform, id),
         .triangles => {},
@@ -330,7 +331,7 @@ fn svgTriangles(self: *Builder, clip: Clip, mesh: field.Colored, transform: g.Tr
 
 /// Typst clips with the nonzero rule. The region union of an even-odd
 /// path is a nonzero path covering the same area.
-fn nonzeroClip(self: *Builder, clip: Clip) !*const c.TypstPath {
+pub fn nonzeroClip(self: *Builder, clip: Clip) !*const c.TypstPath {
     if (!clip.evenodd) return clip.native;
     const scratch = self.arena.child_allocator;
     const source = Path.borrowed(scratch, clip.source);

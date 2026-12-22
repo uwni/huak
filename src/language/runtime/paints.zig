@@ -8,6 +8,7 @@ const Value = types.Value;
 const Runtime = @import("../Runtime.zig");
 const Machine = @import("../Machine.zig");
 const ColorFunction = @import("../color_function.zig").ColorFunction(1);
+const ColorFunction2 = @import("../color_function.zig").ColorFunction(2);
 const conversions = @import("conversions.zig");
 const numeric = conversions.numeric;
 const sequence = conversions.sequence;
@@ -86,6 +87,11 @@ pub fn invoke(self: *Runtime, machine: ?*const Machine, comptime id: builtin.Id,
             return conversions.adoptGradient(self, .{ .patches = adopted });
         },
         .gradient_fan => .{ .fan = try fan(self, arg) },
+        .gradient_field => {
+            const adopted = try fieldGradient(self, machine, arg);
+            errdefer adopted.deinit(self.gpa);
+            return conversions.adoptGradient(self, adopted);
+        },
         else => comptime unreachable,
     };
     // The constructor owns its arrays until the runtime accepts them. Only
@@ -130,6 +136,53 @@ fn pathGradient(self: *Runtime, machine: ?*const Machine, comptime id: builtin.I
     const budget = Gradient.PathGradient.interpolationBudget(mapping, tolerance);
     const line = try f.linearize(a, .{ .tolerance = budget });
     return .{ .coordinate = mapping, .scale = try line.scale.dupe(self.gpa), .color_tolerance = budget };
+}
+
+/// Evaluates a 2D symbolic color function on its declared parameter rectangle
+/// and maps the certified patches (or clipped smooth pieces) affinely onto
+/// `[start, end]` in local drawing coordinates.
+fn fieldGradient(self: *Runtime, machine: ?*const Machine, arg: builtin.Arguments(.gradient_field)) !Gradient {
+    if (arg.colors != .function) return error.TypeMismatch;
+    const start = try point(arg.start);
+    const end = try point(arg.end);
+    if (!start.isFinite() or !end.isFinite()) return error.NonFinite;
+    if (start.x == end.x or start.y == end.y) return error.InvalidStyle;
+    const x_span = if (arg.x) |v| try interval(v) else .{ 0, 1 };
+    const y_span = if (arg.y) |v| try interval(v) else .{ 0, 1 };
+    for ([_][2]f64{ x_span, y_span }) |span| {
+        if (!std.math.isFinite(span[0]) or !std.math.isFinite(span[1]) or span[0] == span[1]) {
+            return error.InvalidGradientDomain;
+        }
+    }
+    const tolerance = if (arg.tolerance) |v| try numeric(v) else Color.tolerance;
+    const boundary_tolerance = if (arg.boundary_tolerance) |v| try numeric(v) else 1e-4;
+    if (!std.math.isFinite(boundary_tolerance) or !(boundary_tolerance > 0)) return error.InvalidTolerance;
+    const allow_estimates = if (arg.allow_estimates) |v| try conversions.boolean(v) else false;
+    const sx = (end.x - start.x) / (x_span[1] - x_span[0]);
+    const sy = (end.y - start.y) / (y_span[1] - y_span[0]);
+    const param_to_world: g.Transform = .{
+        .a = sx,
+        .d = sy,
+        .e = start.x - sx * x_span[0],
+        .f = start.y - sy * y_span[0],
+    };
+    if (!param_to_world.isFinite()) return error.NonFinite;
+
+    var scratch = std.heap.ArenaAllocator.init(self.gpa);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var ip: usize = 0;
+    const domain: ColorFunction2.Domain = .{
+        .{ .low = @min(x_span[0], x_span[1]), .high = @max(x_span[0], x_span[1]) },
+        .{ .low = @min(y_span[0], y_span[1]), .high = @max(y_span[0], y_span[1]) },
+    };
+    const f = try ColorFunction2.bind(a, self, machine orelse return error.CallbackUnavailable, arg.colors.function, domain, &ip);
+    const linearized = try f.linearize(a, .{
+        .tolerance = tolerance,
+        .boundary_tolerance = boundary_tolerance,
+        .allow_estimates = allow_estimates,
+    });
+    return Gradient.ColorField.fromLinearization(self.gpa, self.backends.meshes, &linearized, param_to_world);
 }
 
 fn coordinate(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Gradient.PathGradient.Mapping {

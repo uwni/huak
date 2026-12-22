@@ -110,6 +110,7 @@ pub fn shares(self: anytype, a: u32, b: u32) bool {
         .linear, .radial, .path => unreachable,
         .patches, .color_patches => if (netsOf(second)) |nets| sameBits(netsOf(first).?, nets) else false,
         .fan => |conic| second.* == .fan and conic.center.eql(second.fan.center) and sameBits(conic.points, second.fan.points),
+        .field => false,
     };
 }
 
@@ -266,6 +267,7 @@ pub fn composite(self: anytype, value: *const Expr, paints: Varying, geometry: u
             break :ramp if (frame.?.radial) .{ .radial = output } else .{ .linear = output };
         },
         .patches, .fan, .color_patches => try meshes.compositeMesh(self, value, ids, where) orelse return null,
+        .field => try meshes.compositeField(self, value, ids, where) orelse return null,
     };
     return result;
 }

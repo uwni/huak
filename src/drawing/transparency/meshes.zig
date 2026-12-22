@@ -205,3 +205,86 @@ fn adoptColorPatches(self: anytype, store: *Gradient.Store, patches: Gradient.Co
     try self.adopted_colors.append(self.arena, shared);
     return shared.view();
 }
+
+/// Flattens a single `ColorField` composited with solid paints and layer
+/// opacities over the paper: solid pieces composite directly and patch pieces
+/// composite bilinearly over the shared corner nets.
+pub fn compositeField(self: anytype, value: *const Expr, ids: []const u32, where: Where) !?Gradient {
+    _ = where;
+    std.debug.assert(ids.len == 1);
+    const source = paintOf(self, ids[0]).gradient.field;
+    const store = self.options.meshes;
+    const target = if (store) |s| s.lockedAllocator() else self.arena;
+
+    var clips = try source.clips.clone(target);
+    errdefer if (store != null) clips.deinit(target);
+    const pieces = try target.alloc(Gradient.ColorField.Piece, source.pieces.len);
+    errdefer if (store != null) target.free(pieces);
+
+    var leaf: [1]Rgba(Real) = undefined;
+    for (source.pieces, pieces) |piece, *out| {
+        out.* = piece;
+        if (piece.fill == .solid) {
+            enclosure.constantsInto(Real, piece.fill.solid, &leaf[0]);
+            var result: Rgba(Real) = undefined;
+            composedInto(self, Real, value, ids, &leaf, &result);
+            out.fill = .{ .solid = opaqueColor(result) };
+        }
+    }
+
+    var pts: [][16]g.Point = &.{};
+    errdefer if (store != null) target.free(pts);
+    var cols: [][4]Color = &.{};
+    errdefer if (store != null) target.free(cols);
+    if (source.points.len != 0) {
+        const coloring = [_]color_patches.Coloring{.{ .corners = source.colors }};
+        const exact = try @import("proof_budget.zig").prove(self.gpa, @import("bilinear.zig").exact, .{ self, value, ids, &coloring, source.points.len });
+        if (exact) {
+            if (source.points.len > outline.max_items) return error.GeometryWorkLimit;
+            pts = try target.dupe([16]g.Point, source.points);
+            cols = try target.alloc([4]Color, source.colors.len);
+            mapCorners(self, value, ids, &coloring, &leaf, cols);
+        } else {
+            self.approximations.mesh = true;
+            const Flattening = @TypeOf(self);
+            const Combine = struct {
+                flattener: Flattening,
+                value: *const Expr,
+                ids: []const u32,
+
+                pub fn colorInto(context: @This(), comptime T: type, colors: []const Rgba(T), out: *Rgba(T)) void {
+                    composedInto(context.flattener, T, context.value, context.ids, colors, out);
+                }
+            };
+            var all_pts: std.ArrayList([16]g.Point) = .empty;
+            errdefer if (store != null) all_pts.deinit(target);
+            var all_cols: std.ArrayList([4]Color) = .empty;
+            errdefer if (store != null) all_cols.deinit(target);
+            const opts: color_patches.ComposeOptions = .{ .tolerance = Color.tolerance, .max_patches = outline.max_items, .workers = self.options.workers };
+            const combiner: Combine = .{ .flattener = self, .value = value, .ids = ids };
+            for (pieces) |*piece| {
+                if (piece.fill != .patches) continue;
+                const r = piece.fill.patches;
+                const sub = source.patchesOf(r);
+                const start: u32 = @intCast(all_pts.items.len);
+                const sub_col = [_]color_patches.Coloring{.{ .corners = sub.colors }};
+                const owned = try color_patches.compose(self.gpa, sub.points, &sub_col, combiner, opts);
+                defer owned.deinit(self.gpa);
+                if (all_pts.items.len + owned.points.len > outline.max_items) return error.GeometryWorkLimit;
+                try all_pts.appendSlice(target, owned.points);
+                try all_cols.appendSlice(target, owned.colors);
+                piece.fill = .{ .patches = .{ .start = start, .len = @intCast(owned.points.len) } };
+            }
+            pts = if (store != null) try all_pts.toOwnedSlice(target) else all_pts.items;
+            cols = if (store != null) try all_cols.toOwnedSlice(target) else all_cols.items;
+        }
+    }
+    const raw: Gradient.ColorField = .{ .clips = clips, .pieces = pieces, .points = pts, .colors = cols };
+    if (store) |s| {
+        const shared = try Gradient.ColorField.Shared.adopt(self.gpa, s, raw);
+        errdefer shared.release();
+        try self.adopted_fields.append(self.arena, shared);
+        return .{ .field = shared.view() };
+    }
+    return .{ .field = raw };
+}

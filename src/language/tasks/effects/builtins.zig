@@ -24,6 +24,7 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
         },
         .solver, .unknown, .equation, .solve, .value, .expr_symbol, .expr_equal, .expr_partition, .expr_solve, .expr_roots => self.safe = false,
         // Symbolic binding reads the defining program and its captured values.
+        .gradient_field => self.safe = false,
         .gradient_source, .gradient_arclength => {
             if (arguments.len == 0 or !arguments[0].kind.unwrap().is(.list)) self.safe = false;
         },

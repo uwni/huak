@@ -51,37 +51,70 @@ pub const Encoded = struct {
     bounds: g.BBox,
 };
 
+const AlphaMode = union(enum) {
+    @"opaque",
+    constant: f64,
+    varying,
+};
+
+fn alphaMode(patches: Gradient.ColorPatches) AlphaMode {
+    const first = patches.colors[0][0].a;
+    for (patches.colors) |corners| {
+        for (corners) |color| {
+            if (color.a != first) return .varying;
+        }
+    }
+    return if (first == 1) .@"opaque" else .{ .constant = first };
+}
+
 /// Patches with colors at their corners, and their exact curved clip, as a
-/// one-page PDF: one type 7 mesh with RGB at every corner, which readers
-/// interpolate bilinearly, and neither a function nor a soft mask, so the
-/// page holds nothing translucent. Inputs are borrowed for the call.
+/// one-page PDF: opaque patches emit one PDF 1.3 RGB type 7 mesh without a
+/// function or soft mask; constant-alpha patches add a PDF 1.4 /ExtGState;
+/// varying-alpha patches add a DeviceGray type 7 luminosity soft mask without
+/// any /Function (compatible with macOS Quartz). Inputs are borrowed.
 pub fn encodeColors(allocator: std.mem.Allocator, workspace: *Workspace, patches: Gradient.ColorPatches, clip: []const Segment, evenodd: bool) !Encoded {
     patches.validate() catch return error.InvalidMesh;
     const bounds = try controlBounds(patches.points);
     if (clip.len == 0) return error.InvalidPath;
     const unit: Unit = .{ .origin = bounds.min, .size = bounds.max.sub(bounds.min) };
-    var pdf = try std.Io.Writer.Allocating.initCapacity(allocator, 1024 +| clip.len *| 96 +| patches.points.len *| color_record / 2);
+    const mode = alphaMode(patches);
+    const per_patch = if (mode == .varying) (color_record + patch_record) / 2 else color_record / 2;
+    var pdf = try std.Io.Writer.Allocating.initCapacity(allocator, 1536 +| clip.len *| 96 +| patches.points.len *| per_patch);
     errdefer pdf.deinit();
-    writeColors(&pdf, workspace, patches, clip, unit, evenodd) catch |err| return switch (err) {
+    writeColors(&pdf, workspace, patches, clip, unit, evenodd, mode) catch |err| return switch (err) {
         error.WriteFailed => error.OutOfMemory,
         else => |other| other,
     };
     return .{ .pdf = try pdf.toOwnedSlice(), .bounds = bounds };
 }
 
-/// Catalog, pages, page, its content, then the mesh.
-fn writeColors(pdf: *std.Io.Writer.Allocating, workspace: *Workspace, patches: Gradient.ColorPatches, clip: []const Segment, unit: Unit, evenodd: bool) !void {
+/// Catalog, pages, page, its content, RGB mesh, and (for varying alpha) the
+/// DeviceGray alpha mesh and its transparency-group form.
+fn writeColors(pdf: *std.Io.Writer.Allocating, workspace: *Workspace, patches: Gradient.ColorPatches, clip: []const Segment, unit: Unit, evenodd: bool, mode: AlphaMode) !void {
     const w = &pdf.writer;
-    var offsets: [5]usize = undefined;
+    var offsets: [7]usize = undefined;
     var objects: Objects = .{ .pdf = pdf, .offsets = &offsets };
-    // Type 7 shadings need PDF 1.3.
-    try w.writeAll("%PDF-1.3\n%\x80\x80\x80\x80\n\n");
+    // Type 7 shadings need PDF 1.3; transparency / soft masks need PDF 1.4.
+    try w.writeAll(if (mode == .@"opaque") "%PDF-1.3\n%\x80\x80\x80\x80\n\n" else "%PDF-1.4\n%\x80\x80\x80\x80\n\n");
     try objects.dictionary("<</Type/Catalog/Pages 2 0 R>>");
     try objects.dictionary("<</Type/Pages/Kids[3 0 R]/Count 1>>");
-    try objects.dictionary("<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]/Contents 4 0 R/Resources<</Shading<</Mesh 5 0 R>>>>>>");
+    switch (mode) {
+        .@"opaque" => try objects.dictionary("<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]/Contents 4 0 R/Resources<</Shading<</Mesh 5 0 R>>>>>>"),
+        .constant => |a| {
+            try objects.begin();
+            try w.writeAll("<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]/Contents 4 0 R/Resources<</ExtGState<</Alpha<</ca ");
+            try syntax.real(w, a);
+            try w.writeAll("/CA ");
+            try syntax.real(w, a);
+            try objects.end(">>>>/Shading<</Mesh 5 0 R>>>>>>");
+        },
+        .varying => try objects.dictionary("<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]/Contents 4 0 R/Resources<</ExtGState<</Alpha<</SMask<</Type/Mask/S/Luminosity/G 7 0 R>>>>>>/Shading<</Mesh 5 0 R>>>>>>"),
+    }
     var content = try objects.beginStream("");
     try syntax.path(w, clip, unit);
-    try w.writeAll(if (evenodd) "\nW*\nn\n/Mesh sh" else "\nW\nn\n/Mesh sh");
+    try w.writeAll(if (evenodd) "\nW*\nn\n" else "\nW\nn\n");
+    if (mode != .@"opaque") try w.writeAll("/Alpha gs\n");
+    try w.writeAll("/Mesh sh");
     try objects.endStream(&content);
     var mesh = try objects.beginStream("/ShadingType 7/ColorSpace/DeviceRGB/BitsPerCoordinate 24/BitsPerComponent 16/BitsPerFlag 8/Decode[0 1 0 1 0 1 0 1 0 1]/Filter/FlateDecode");
     const Colors = struct {
@@ -96,6 +129,24 @@ fn writeColors(pdf: *std.Io.Writer.Allocating, workspace: *Workspace, patches: G
     };
     try compressRecords([3]u16, workspace, w, patches.points.len, Colors{ .patches = patches, .unit = unit });
     try objects.endStream(&mesh);
+    if (mode == .varying) {
+        var alpha_mesh = try objects.beginStream("/ShadingType 7/ColorSpace/DeviceGray/BitsPerCoordinate 24/BitsPerComponent 16/BitsPerFlag 8/Decode[0 1 0 1 0 1]/Filter/FlateDecode");
+        const Alphas = struct {
+            patches: Gradient.ColorPatches,
+            unit: Unit,
+            pub fn record(self: @This(), index: usize) Record(u16) {
+                var result: Record(u16) = undefined;
+                for (self.patches.points[index], &result.points) |point, *out| out.* = .{ quantize(u24, self.unit.x(point.x)), quantize(u24, self.unit.y(point.y)) };
+                for (self.patches.colors[index], &result.corners) |color, *out| out.* = quantize(u16, color.a);
+                return result;
+            }
+        };
+        try compressRecords(u16, workspace, w, patches.points.len, Alphas{ .patches = patches, .unit = unit });
+        try objects.endStream(&alpha_mesh);
+        var mask_group = try objects.beginStream("/Type/XObject/Subtype/Form/BBox[0 0 1 1]/Group<</Type/Group/S/Transparency/CS/DeviceGray>>/Resources<</Shading<</Mask 6 0 R>>>>");
+        try w.writeAll("/Mask sh");
+        try objects.endStream(&mask_group);
+    }
     try objects.finish();
 }
 

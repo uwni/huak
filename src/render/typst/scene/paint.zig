@@ -59,18 +59,20 @@ pub fn paint(self: *Builder, shape: Shape, style_ref: StyleRef, transform: g.Tra
     const path_ = try shape.native(self);
     if (style_.gradientFor(.fill)) |value| if (value.isMesh()) {
         const evenodd = style_.fill_rule == .evenodd;
-        if (self.pdf) switch (value.*) {
+        if (value.* == .field) {
+            try paintField(self, shape, path_, evenodd, value.field, transform, id);
+        } else if (self.pdf) switch (value.*) {
             .patches => |patches| try pdf_graphics.pdfPatches(self, path_, evenodd, patches, transform, id),
             .fan => |conic| try pdf_graphics.pdfFan(self, path_, evenodd, conic, transform, id),
             .color_patches => |patches| try pdf_graphics.pdfColors(self, path_, evenodd, patches, transform, id),
-            .linear, .radial, .path => unreachable,
+            .linear, .radial, .field, .path => unreachable,
         } else {
             const clip: svg_meshes.Clip = .{ .native = path_, .source = try shape.boundary(self.picture), .evenodd = evenodd };
             switch (value.*) {
                 .patches => |patches| try svg_meshes.svgPatches(self, clip, patches, transform, id),
                 .fan => |conic| try svg_meshes.svgFan(self, clip, conic, transform, id),
                 .color_patches => |patches| try svg_meshes.svgColors(self, clip, patches, transform, id),
-                .linear, .radial, .path => unreachable,
+                .linear, .radial, .field, .path => unreachable,
             }
         }
         if (style_.pen) |pen| try paint(self, .{ .encoded = path_ }, .{ .transient = &.{ .pen = pen } }, transform, 0);
@@ -102,6 +104,54 @@ pub fn paint(self: *Builder, shape: Shape, style_ref: StyleRef, transform: g.Tra
     raw.kind = c.TYPST_ITEM_PATH;
     raw.path = path_;
     try self.append(raw);
+}
+
+/// Renders a piecewise-smooth `ColorField` clipped to the target shape:
+/// solid pieces emit native vector paths; patch pieces reuse the PDF/SVG
+/// `ColorPatches` encoders clipped to each piece's exact vector contour.
+fn paintField(self: *Builder, shape: Shape, path_: *const c.TypstPath, evenodd: bool, field: Gradient.ColorField, transform: g.Transform, id: u64) !void {
+    if (!field.hasInk()) return;
+    const outer_clip = if (evenodd)
+        try svg_meshes.nonzeroClip(self, .{ .native = path_, .source = try shape.boundary(self.picture), .evenodd = true })
+    else
+        path_;
+    try self.levels.append(self.arena.allocator(), .{ .transform = transform });
+    errdefer {
+        var abandoned = self.levels.pop().?;
+        abandoned.items.deinit(self.arena.child_allocator);
+    }
+    for (field.pieces) |piece| {
+        const clip_view = field.clipOf(piece);
+        const piece_native = try native_records.pathData(self, try native_records.encodePath(self.arena.allocator(), clip_view));
+        switch (piece.fill) {
+            .solid => |color| {
+                if (color.a == 0) continue;
+                var raw = std.mem.zeroes(c.TypstSceneItem);
+                raw.kind = c.TYPST_ITEM_PATH;
+                raw.transform = native_records.nativeTransform(.{});
+                raw.path = piece_native;
+                raw.style = try native_records.style(self, &.{ .fill = .{ .color = color } });
+                try self.append(raw);
+            },
+            .patches => |range| {
+                const cp = field.patchesOf(range);
+                if (!cp.hasInk()) continue;
+                if (self.pdf) {
+                    try pdf_graphics.pdfColors(self, piece_native, false, cp, .{}, 0);
+                } else {
+                    try svg_meshes.svgColors(self, .{ .native = piece_native, .source = clip_view, .evenodd = false }, cp, .{}, 0);
+                }
+            },
+        }
+    }
+    var level = self.levels.pop().?;
+    defer level.items.deinit(self.arena.child_allocator);
+    if (level.items.items.len == 0) return;
+    var outer = try native_records.item(self, transform, null, id, null);
+    outer.kind = c.TYPST_ITEM_SCENE;
+    outer.scene = try native_records.childScene(self, level.items.items);
+    outer.clip = outer_clip;
+    try self.append(outer);
 }
 
 /// The patches of a paint that paint any color: those where its stops are

@@ -23,6 +23,7 @@ pub const gradient = .{
     .gradient_source = .{ .name = "source", .args = .{ .colors = .any }, .named = .{ .from = .list, .to = .list, .levels = .list, .space = .string, .domain = .list, .tolerance = .number }, .minimum = 1, .result = .gradient },
     .gradient_patches = .{ .name = "patches", .args = .{ .points = .list, .values = .list, .colors = .list, .levels = .list, .tolerance = .number }, .named = .{ .margin = .length }, .minimum = 5, .result = .gradient },
     .gradient_fan = .{ .name = "fan", .args = .{ .center = .vec2, .points = .list, .values = .list, .colors = .list, .levels = .list, .tolerance = .number }, .minimum = 6, .result = .gradient },
+    .gradient_field = .{ .name = "field", .args = .{ .start = .vec2, .end = .vec2, .colors = .function }, .named = .{ .x = .list, .y = .list, .tolerance = .number, .boundary_tolerance = .number, .allow_estimates = .boolean }, .minimum = 3, .result = .gradient },
 };
 
 pub const picture = .{

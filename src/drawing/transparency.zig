@@ -250,7 +250,7 @@ pub fn opaqueColor(color: Rgba(Real)) Color {
 pub fn rampOf(gradient: *const Gradient) ?Gradient.Ramp {
     return switch (gradient.*) {
         .linear, .radial => |ramp| ramp,
-        .patches, .fan, .color_patches, .path => null,
+        .patches, .fan, .color_patches, .field, .path => null,
     };
 }
 
@@ -259,7 +259,7 @@ pub fn netsOf(gradient: *const Gradient) ?[]const [16]g.Point {
     return switch (gradient.*) {
         .patches => |patches| patches.points,
         .color_patches => |patches| patches.points,
-        .linear, .radial, .fan, .path => null,
+        .linear, .radial, .fan, .field, .path => null,
     };
 }
 
@@ -307,6 +307,7 @@ fn Flattener(comptime Labels: type) type {
         /// Color-patch arrays adopted into `options.meshes`, released once
         /// the output picture has taken its own references.
         adopted_colors: std.ArrayList(*Gradient.ColorPatches.Shared) = .empty,
+        adopted_fields: std.ArrayList(*Gradient.ColorField.Shared) = .empty,
         /// The glyphs a text resolves into, and the pictures they view.
         glyphs: std.AutoHashMapUnmanaged(u32, []const u32) = .empty,
         resolved: std.ArrayList(*DisplayList) = .empty,
@@ -314,6 +315,7 @@ fn Flattener(comptime Labels: type) type {
 
         fn deinit(self: *Self) void {
             for (self.adopted_colors.items) |shared| shared.release();
+            for (self.adopted_fields.items) |shared| shared.release();
             inline for (.{ &self.shapes, &self.clip_regions, &self.coverages, &self.leaf_coverages, &self.visible, &self.tracings }) |table| {
                 var values = table.valueIterator();
                 while (values.next()) |path| {

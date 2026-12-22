@@ -180,7 +180,59 @@ test "colors at patch corners make one RGB mesh without a function or a soft mas
     try testing.expectEqual(color_record, records.len);
     // After the flag and sixteen points, the corners p00, p03, p33, p30.
     try testing.expectEqualSlices(u8, &.{ 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }, records[97..]);
-    try testing.expectError(error.InvalidMesh, encodeColors(testing.allocator, workspace, .{ .points = &.{patch.points}, .colors = &.{.{ .{ .a = 0.5 }, .{}, .{}, .{} }} }, &clip, true));
+    try testing.expectError(error.InvalidMesh, encodeColors(testing.allocator, workspace, .{ .points = &.{patch.points}, .colors = &.{.{ .{ .a = -0.1 }, .{}, .{}, .{} }} }, &clip, true));
+}
+
+test "translucent color patches emit PDF 1.4 constant alpha or luminosity soft mask without /Function" {
+    const workspace = try testing.allocator.create(Workspace);
+    defer testing.allocator.destroy(workspace);
+    const clip = square(.{ .{ 10, 20 }, .{ 30, 20 }, .{ 30, 60 }, .{ 10, 60 } });
+    const patch = affinePatch();
+
+    // Constant alpha uses /ExtGState without a soft mask.
+    const constant_corners = [4]Color{
+        .{ .r = 1, .a = 0.5 },
+        .{ .g = 1, .a = 0.5 },
+        .{ .b = 1, .a = 0.5 },
+        .{ .r = 1, .g = 1, .b = 1, .a = 0.5 },
+    };
+    const const_enc = try encodeColors(testing.allocator, workspace, .{ .points = &.{patch.points}, .colors = &.{constant_corners} }, &clip, false);
+    defer testing.allocator.free(const_enc.pdf);
+    try testing.expect(std.mem.startsWith(u8, const_enc.pdf, "%PDF-1.4\n"));
+    try testing.expect(std.mem.find(u8, const_enc.pdf, "/Alpha<</ca 0.5/CA 0.5>>") != null);
+    try testing.expect(std.mem.find(u8, const_enc.pdf, "/SMask") == null);
+    try testing.expect(std.mem.find(u8, const_enc.pdf, "/Function") == null);
+    try testing.expectEqualStrings("0 0 m\n1 0 l\n1 1 l\n0 1 l\nh\nW\nn\n/Alpha gs\n/Mesh sh", try streamOf(const_enc.pdf, 4));
+
+    // Varying alpha adds a DeviceGray type 7 alpha mesh wrapped in a luminosity /SMask.
+    const varying_corners = [4]Color{
+        .{ .r = 1, .a = 0 },
+        .{ .g = 1, .a = 0.5 },
+        .{ .b = 1, .a = 1 },
+        .{ .r = 1, .g = 1, .b = 1, .a = 1 },
+    };
+    const var_enc = try encodeColors(testing.allocator, workspace, .{ .points = &.{patch.points}, .colors = &.{varying_corners} }, &clip, true);
+    defer testing.allocator.free(var_enc.pdf);
+    try testing.expect(std.mem.startsWith(u8, var_enc.pdf, "%PDF-1.4\n"));
+    try testing.expect(std.mem.find(u8, var_enc.pdf, "/SMask<</Type/Mask/S/Luminosity/G 7 0 R>>") != null);
+    try testing.expect(std.mem.find(u8, var_enc.pdf, "/Function") == null);
+    try testing.expect(std.mem.find(u8, var_enc.pdf, "xref\n0 8\n") != null);
+    try testing.expectEqualStrings("/Mask sh", try streamOf(var_enc.pdf, 7));
+    const alpha_records = try inflate(try streamOf(var_enc.pdf, 6));
+    defer testing.allocator.free(alpha_records);
+    try testing.expectEqual(patch_record, alpha_records.len);
+    try testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, alpha_records[97..99], .big));
+    try testing.expectEqual(quantize(u16, 0.5), std.mem.readInt(u16, alpha_records[99..101], .big));
+    try testing.expectEqual(@as(u16, 0xffff), std.mem.readInt(u16, alpha_records[101..103], .big));
+    try testing.expectEqual(@as(u16, 0xffff), std.mem.readInt(u16, alpha_records[103..105], .big));
+
+    const exercise = struct {
+        fn run(allocator: std.mem.Allocator, ws: *Workspace, segs: []const syntax.Segment, p: [16]g.Point, cols: [4]Color) !void {
+            const out = try encodeColors(allocator, ws, .{ .points = &.{p}, .colors = &.{cols} }, segs, false);
+            allocator.free(out.pdf);
+        }
+    }.run;
+    try testing.checkAllAllocationFailures(testing.allocator, exercise, .{ workspace, @as([]const syntax.Segment, &clip), patch.points, varying_corners });
 }
 
 test "a patch sharing an edge with the previous one names it with a flag" {

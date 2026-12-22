@@ -50,6 +50,7 @@ const Budget = struct {
             .patches => |patches| patches.points.len * 16 + patches.stops.levels.len,
             .fan => |conic| conic.points.len + conic.stops.levels.len,
             .color_patches => |patches| patches.points.len * 20,
+            .field => |field| field.clips.len + field.pieces.len + field.points.len * 20,
             .linear, .radial => |ramp| ramp.colors.len + ramp.offsets.len,
             .path => |path| path.scale.colors.len + path.scale.positions.len,
         });

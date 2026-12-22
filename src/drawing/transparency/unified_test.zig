@@ -116,3 +116,41 @@ test "nested uniform grids use the finest knots and non-nested grids retain the 
         try check(path, &.{ base, veil }, .linear);
     }
 }
+
+test "translucent ColorField flattens solid and varying-alpha patch pieces accurately" {
+    var left = try Path.rectangle(a, .zero, 48, 96);
+    defer left.deinit();
+    var right = try Path.rectangle(a, .{ .x = 48, .y = 0 }, 48, 96);
+    defer right.deinit();
+    var box = try Path.rectangle(a, .zero, 96, 96);
+    defer box.deinit();
+
+    var clips: @import("../path/Segments.zig") = .empty;
+    defer clips.deinit(a);
+    try clips.appendView(a, left.segments.view());
+    const right_start: u32 = @intCast(clips.len);
+    try clips.appendView(a, right.segments.view());
+
+    const net = fixture.plane(.{ .x = 48, .y = 0 }, 48, 96);
+    const cols = [4]Color{
+        .{ .r = 0, .g = 0.2, .b = 1, .a = 0.25 },
+        .{ .r = 0, .g = 0.8, .b = 1, .a = 0.75 },
+        .{ .r = 0.4, .g = 0.8, .b = 0.6, .a = 1 },
+        .{ .r = 0.4, .g = 0.2, .b = 0.6, .a = 0.5 },
+    };
+    const pieces = [_]Gradient.ColorField.Piece{
+        .{ .clip_start = 0, .clip_len = right_start, .fill = .{ .solid = .{ .r = 1, .g = 0, .b = 0, .a = 0.5 } } },
+        .{ .clip_start = right_start, .clip_len = @intCast(clips.len - right_start), .fill = .{ .patches = .{ .start = 0, .len = 1 } } },
+    };
+    const field: Gradient = .{ .field = .{ .clips = clips, .pieces = &pieces, .points = &.{net}, .colors = &.{cols} } };
+    var source = DisplayList.init(a);
+    defer source.deinit();
+    try source.addPath(box, .{ .fill = .{ .gradient = &field } }, .{});
+
+    var store = DisplayList.MeshStore.init(a);
+    defer store.deinit();
+    var flat = try t.flatten(a, &source, .{ .paper = .white, .meshes = &store }, null);
+    defer flat.deinit();
+    try fixture.expectOpaque(&flat);
+    try fixture.expectSameColors(&source, &flat, .white, .{ .min = .zero, .max = end }, 16);
+}

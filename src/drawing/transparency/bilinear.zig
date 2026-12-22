@@ -98,7 +98,6 @@ fn unchanged(paints: []const mesh.Coloring, k: usize) bool {
 }
 
 pub fn exact(scratch: *std.heap.ArenaAllocator, self: anytype, value: *const Expr, ids: []const u32, paints: []const mesh.Coloring, count: usize) !bool {
-    if (ids.len == 1 and paints[0] == .corners) return true;
     const a = scratch.allocator();
     for (0..count) |k| {
         // Expression and stop tables are invariant within this call.

@@ -107,6 +107,25 @@ fn gradientAt(gradient: *const Gradient, local: g.Point) ?Color {
             const k, const u, const v = topmostPatch(patches.points, local) orelse return null;
             return Color.bilinear(patches.colors[k], u, v);
         },
+        .field => |field| {
+            var i = field.pieces.len;
+            while (i > 0) {
+                i -= 1;
+                const piece = field.pieces[i];
+                const clip = Path.borrowed(testing.allocator, field.clipOf(piece));
+                const winding = regions.windingAt(clip, local) catch return null;
+                if (winding == 0) continue;
+                return switch (piece.fill) {
+                    .solid => |color| color,
+                    .patches => |range| blk: {
+                        const sub = field.patchesOf(range);
+                        const k, const u, const v = topmostPatch(sub.points, local) orelse break :blk null;
+                        break :blk Color.bilinear(sub.colors[k], u, v);
+                    },
+                };
+            }
+            return null;
+        },
         .fan => |conic| return conic.stops.at(conic_mesh.evaluate(conic, local) orelse return null),
     }
 }

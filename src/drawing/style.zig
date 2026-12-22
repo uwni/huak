@@ -50,19 +50,27 @@ pub const Paint = union(enum) {
     }
 
     pub fn hasInk(self: *const Paint) bool {
-        for (self.palette()) |color| if (color.a > 0) return true;
-        return false;
+        return switch (self.*) {
+            .color => |color| color.a > 0,
+            .gradient => |gradient| gradient.hasInk(),
+        };
     }
 
     /// Whether every color it paints is opaque.
     pub fn isOpaque(self: *const Paint) bool {
-        return allOpaque(self.palette());
+        return switch (self.*) {
+            .color => |color| color.a == 1,
+            .gradient => |gradient| gradient.isOpaque(),
+        };
     }
 
     /// The color an interface that also takes a gradient still asks for:
     /// its color, or the gradient's first.
     pub fn fallback(self: *const Paint) Color {
-        return self.palette()[0];
+        return switch (self.*) {
+            .color => |color| color,
+            .gradient => |gradient| gradient.fallback(),
+        };
     }
 
     pub fn hash(self: *const Paint, seed: u64) u64 {
@@ -176,6 +184,7 @@ pub const Gradient = union(enum) {
     /// A scalar field around a center through color stops (see `Conic`).
     fan: Conic,
     color_patches: ColorPatches,
+    field: ColorField,
     path: PathGradient,
 
     const sampling = @import("style/sampling.zig");
@@ -190,6 +199,7 @@ pub const Gradient = union(enum) {
     pub const Conic = @import("style/Conic.zig");
 
     pub const ColorPatches = @import("style/ColorPatches.zig");
+    pub const ColorField = @import("style/ColorField.zig");
     pub const PathGradient = @import("style/PathGradient.zig");
 
     pub const Store = @import("style/Store.zig");
@@ -205,6 +215,7 @@ pub const Gradient = union(enum) {
             .patches => |patches| return .{ .patches = try patches.pooled(allocator, store) },
             .fan => |conic| return .{ .fan = try conic.dupe(allocator) },
             .color_patches => |patches| return .{ .color_patches = try patches.pooled(allocator, store) },
+            .field => |field| return .{ .field = try field.pooled(allocator, store) },
             .path => |path| return .{ .path = try path.dupe(allocator) },
             inline .linear, .radial => |ramp, tag| {
                 const scale = try ramp.scale().dupe(allocator);
@@ -219,6 +230,7 @@ pub const Gradient = union(enum) {
             .patches => |patches| patches.shared.?.release(),
             .fan => |conic| conic.free(allocator),
             .color_patches => |patches| patches.shared.?.release(),
+            .field => |field| field.shared.?.release(),
             .linear, .radial => |ramp| ramp.scale().free(allocator),
             .path => |path| path.scale.free(allocator),
         }
@@ -229,26 +241,44 @@ pub const Gradient = union(enum) {
             .patches => |patches| patches.points.len * (@sizeOf([16]g.Point) + @sizeOf([16]f64)) + patches.stops.levels.len * (@sizeOf(f64) + @sizeOf(Color)),
             .fan => |conic| conic.points.len * (@sizeOf(g.Point) + @sizeOf(f64)) + conic.stops.levels.len * (@sizeOf(f64) + @sizeOf(Color)),
             .color_patches => |patches| patches.points.len * (@sizeOf([16]g.Point) + @sizeOf([4]Color)),
+            .field => |field| field.dataSize(),
             .linear, .radial => |ramp| ramp.scale().dataSize(),
             .path => |path| path.scale.dataSize(),
         };
     }
 
     /// The colors it interpolates between: its stops, or its patches'
-    /// corners.
+    /// corners. For piecewise `ColorField`, prefer `hasInk`/`isOpaque`/`fallback`.
     pub fn palette(self: Gradient) []const Color {
         return switch (self) {
             .patches => |patches| patches.stops.colors,
             .fan => |conic| conic.stops.colors,
             .color_patches => |patches| std.mem.bytesAsSlice(Color, std.mem.sliceAsBytes(patches.colors)),
+            .field => |field| std.mem.bytesAsSlice(Color, std.mem.sliceAsBytes(field.colors)),
             .linear, .radial => |ramp| ramp.colors,
             .path => |path| path.scale.colors,
         };
     }
 
+    pub fn hasInk(self: Gradient) bool {
+        if (self == .field) return self.field.hasInk();
+        for (self.palette()) |color| if (color.a > 0) return true;
+        return false;
+    }
+
+    pub fn isOpaque(self: Gradient) bool {
+        if (self == .field) return self.field.isOpaque();
+        return allOpaque(self.palette());
+    }
+
+    pub fn fallback(self: Gradient) Color {
+        if (self == .field) return self.field.fallback();
+        return self.palette()[0];
+    }
+
     pub fn kind(self: *const Gradient) enum { ramp, mesh, path } {
         return switch (self.*) {
-            .patches, .fan, .color_patches => .mesh,
+            .patches, .fan, .color_patches, .field => .mesh,
             .linear, .radial => .ramp,
             .path => .path,
         };
@@ -275,6 +305,10 @@ pub const Gradient = union(enum) {
                 const digest = patches.digest();
                 h = hashBytes(h, std.mem.asBytes(&digest));
             },
+            .field => |field| {
+                const digest = field.digest();
+                h = hashBytes(h, std.mem.asBytes(&digest));
+            },
             .linear, .radial => |ramp| {
                 h = hashBytes(h, bits(&ramp.start));
                 h = hashBytes(h, bits(&ramp.end));
@@ -291,6 +325,7 @@ pub const Gradient = union(enum) {
             .fan => |conic| conic.eql(b.fan),
             .path => |*path| path.eql(&b.path),
             .color_patches => |patches| patches.eql(b.color_patches),
+            .field => |field| field.eql(b.field),
             inline .linear, .radial => |ramp, tag| {
                 const other = @field(b.*, @tagName(tag));
                 return std.mem.eql(u8, bits(&ramp.start), bits(&other.start)) and std.mem.eql(u8, bits(&ramp.end), bits(&other.end)) and
@@ -358,6 +393,7 @@ fn dense(comptime T: type) bool {
 }
 
 test {
+    _ = @import("style/ColorField.zig");
     _ = @import("style/color_math_test.zig");
     _ = @import("style/linearize.zig");
     _ = @import("style/transfer.zig");
