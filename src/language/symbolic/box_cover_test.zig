@@ -68,6 +68,26 @@ const source =
     \\    if y<0.5 then return color.rgb(v,0,0) end
     \\    return color.rgb(0,v,0)
     \\end
+    \\fn merged_guarded(x:float,y:float)->color
+    \\    d:=block
+    \\        if x<y then return y-x end
+    \\        return x-y
+    \\    end
+    \\    return color.rgb(d,0,0)
+    \\end
+    \\fn guarded_root(x:float,y:float)->color
+    \\    if x<y then return color.rgb(math.sqrt(y-x),0,0) end
+    \\    return color.rgb(math.sqrt(x-y),0,0)
+    \\end
+    \\fn disk_guarded(x:float,y:float)->color
+    \\    if x*x+y*y<=0.25 then return color.rgb(0.1+(0.25-x*x-y*y),0,0) end
+    \\    return color.rgb(0,0,0)
+    \\end
+    \\fn precomputed_guarded(x:float,y:float)->color
+    \\    d:=y-x
+    \\    if x<y then return color.rgb(d,0,0) end
+    \\    return color.rgb(-d,0,0)
+    \\end
     \\smooth:=seam
     \\step:=jump
     \\isolated:=line
@@ -78,6 +98,10 @@ const source =
     \\multiple:=joined
     \\wave:=trig
     \\powers:=exponent
+    \\merged_safe:=merged_guarded
+    \\root_safe:=guarded_root
+    \\disk_safe:=disk_guarded
+    \\pre_safe:=precomputed_guarded
 ;
 
 fn bind(a: std.mem.Allocator, rt: *Runtime, vm: *Machine, name: []const u8) !Field {
@@ -158,7 +182,7 @@ fn checkCrease(_: void, rt: *Runtime, vm: *Machine) !void {
     var proof = try Proof.init(.{ .tolerance = 0.001 });
     var boxes = try Field.Boxes.init(&field, &proof.remaining);
     defer boxes.deinit();
-    for ([_]f64{ 0.25, 1.0 / 1024.0 }) |width| {
+    for ([_]f64{ 0.25, 1.0 / 200.0, 1.0 / 256.0, 1.0 / 1024.0 }) |width| {
         const low = 0.25;
         const high = low + width;
         const patch: Patch = .{ .domain = @splat(.{ .lo = low, .hi = high }), .colors = .{
@@ -166,7 +190,8 @@ fn checkCrease(_: void, rt: *Runtime, vm: *Machine) !void {
         } };
         const bound = try proof.testBox(2, &boxes, &patch, patch.domain);
         // Along the diagonal min(x,y) differs from its bilinear fit
-        // by width*u*(1-u). The center witnesses the maximum.
+        // by width*u*(1-u). The center witnesses the maximum width/4.
+        // Guard-aware Lagrangian certificates prove width = 1/256 directly.
         if (width / 4 > proof.tolerance) {
             try t.expectEqual(null, bound);
         } else {
@@ -270,4 +295,31 @@ test "box cover consumes a linear budget on successive unresolved color diamonds
         const code = try a.print("fn series(x:float,y:float)->color\n{s}end\nchain:=series\n", .{body});
         try withVm(code, false, n, series);
     }
+}
+
+fn checkGuardedValidity(_: void, rt: *Runtime, vm: *Machine) !void {
+    var memory = std.heap.ArenaAllocator.init(t.allocator);
+    defer memory.deinit();
+    const a = memory.allocator();
+    const half: Patch = .{ .domain = full, .colors = @splat(.{ .r = 0.5 }) };
+    for ([_][]const u8{ "guarded", "merged_safe", "root_safe", "pre_safe" }) |name| {
+        const f = try bind(a, rt, vm, name);
+        var proof = try Proof.init(.{ .tolerance = 0.501 });
+        var boxes = try Field.Boxes.init(&f, &proof.remaining);
+        defer boxes.deinit();
+        const bound = (try proof.testBox(2, &boxes, &half, full)) orelse return error.MissingProof;
+        try t.expect(bound >= 0.5 and bound <= proof.tolerance);
+        proof.tolerance = 0.499;
+        try t.expectEqual(null, try proof.testBox(2, &boxes, &half, full));
+    }
+    const disk = try bind(a, rt, vm, "disk_safe");
+    var proof = try Proof.init(.{ .tolerance = 0.4 });
+    var boxes = try Field.Boxes.init(&disk, &proof.remaining);
+    defer boxes.deinit();
+    const bound = (try proof.testBox(2, &boxes, &black, full)) orelse return error.MissingProof;
+    try t.expect(bound >= 0.35 and bound <= proof.tolerance);
+}
+
+test "box cover certifies guarded validity across linear, merged, root and nonlinear guards" {
+    for ([_]bool{ false, true }) |opt| try withVm(source, opt, {}, checkGuardedValidity);
 }

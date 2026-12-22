@@ -66,6 +66,19 @@ pub fn Memo(comptime Value: type, comptime slots: usize) type {
             }
         }
 
+        /// Reserve an uninitialized slot for a new key. Existing pointers into
+        /// spill expire if the spill table grows.
+        pub inline fn reserve(self: *Self, allocator: Allocator, id: u32) !*Value {
+            const i = id % slots;
+            if (self.ids[i] != vacant) {
+                const entry = try self.spill.getOrPut(allocator, id);
+                std.debug.assert(!entry.found_existing);
+                return entry.value_ptr;
+            }
+            self.ids[i] = id;
+            return &self.values[i];
+        }
+
         pub inline fn put(self: *Self, allocator: Allocator, id: u32, value: Value) !void {
             const i = id % slots;
             if (self.ids[i] != vacant) return self.spill.putNoClobber(allocator, id, value);

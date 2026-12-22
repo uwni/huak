@@ -13,6 +13,7 @@ const analysis = @import("symbolic/analysis.zig");
 const partition = @import("symbolic/color_partition.zig");
 const Branch = @import("symbolic/IntervalPlan.zig").Branch;
 const approximation = @import("../drawing/style/linearize.zig");
+const field_regions = @import("symbolic/field_regions.zig");
 const BoxCover = @import("symbolic/BoxCover.zig");
 const Color = style.Color;
 const Coordinate = style.Gradient.Coordinate;
@@ -261,7 +262,7 @@ pub fn ColorFunction(comptime dim: usize) type {
                 defer points.deinit();
                 var boxes = try Boxes.init(self, &proof.remaining);
                 defer boxes.deinit();
-                return approximation.Field.build(allocator, options, &proof, &points, &boxes, box);
+                return field_regions.build(allocator, self, options, &proof, &points, &boxes, box);
             }
             const formula = switch (self.source) {
                 .table => |p| return approximation.palette(allocator, p.scale, p.space, .{ self.domain.low, self.domain.high }, options),

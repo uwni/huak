@@ -1,8 +1,13 @@
-//! A cover by bilinear interpolants in the original parameters. Adjacent
-//! leaves may have unequal sizes. Both error bounds apply on a shared edge.
+//! A cover of a closed parameter rectangle by bilinear interpolants and
+//! optional clipped piecewise-smooth regions. All patches live in one
+//! contiguous slice; smooth fields emit no regions and pay zero clip cost.
 const std = @import("std");
+const g = @import("../../geometry.zig");
+const Path = @import("../../path/Path.zig");
+const region_ops = @import("../../region/root.zig");
 const linear = @import("../linearize.zig");
 const subdivision = @import("../../subdivision.zig");
+const region_fill = @import("region_fill.zig");
 const Grid = subdivision.Grid;
 const Split = subdivision.Split;
 const Color = @import("../Color.zig");
@@ -10,12 +15,17 @@ const Field = @This();
 const Allocator = std.mem.Allocator;
 
 pub const Patch = @import("../color_bounds.zig").Interpolant(2);
+pub const buildInRegion = region_fill.buildInRegion;
+pub const boxDisjointFromClip = region_fill.boxDisjointFromClip;
 
 pub const Options = struct {
     const defaults: linear.Options = .{};
     tolerance: f64 = defaults.tolerance,
+    /// Maximum allowed geometric error on traced nonlinear branch boundaries.
+    boundary_tolerance: f64 = 1e-4,
     max_depth: usize = defaults.max_depth,
     max_patches: usize = 1 << 20,
+    max_regions: usize = 1024,
     max_work: usize = defaults.max_work,
     allow_estimates: bool = false,
 
@@ -24,13 +34,74 @@ pub const Options = struct {
     }
 };
 
+/// Range of patches inside `Field.patches` belonging to one clipped region.
+pub const PatchSlice = struct {
+    start: u32,
+    len: u32,
+};
+
+pub const Fill = union(enum) {
+    solid: Color,
+    patches: PatchSlice,
+};
+
+/// One smooth piece of a piecewise-smooth 2D field.
+/// `clip` is a closed CCW `Path` inside the domain (nonzero fill rule).
+pub const Region = struct {
+    clip: Path,
+    fill: Fill,
+    bbox: g.BBox,
+    /// True when all active boundary predicates of this region are non-strict
+    /// (<=, >=, ==); false when at least one active boundary predicate is strict.
+    closed_boundary: bool = true,
+};
+
 patches: []const Patch,
+regions: []const Region = &.{},
 max_error: f64,
+max_boundary_error: f64 = 0,
 estimated: bool,
 
 pub fn deinit(self: *Field, allocator: Allocator) void {
+    for (self.regions) |*r| {
+        var clip = r.clip;
+        clip.deinit();
+    }
+    if (self.regions.len != 0) allocator.free(self.regions);
     allocator.free(self.patches);
     self.* = undefined;
+}
+
+/// Evaluate the piecewise approximation at a point inside the domain.
+/// Closed-boundary regions are consulted before open-boundary regions on ties.
+pub fn colorAt(self: *const Field, point: Patch.Point) !?Color {
+    if (self.regions.len == 0) {
+        return patchColorAt(self.patches, point);
+    }
+    const pt: g.Point = .{ .x = point[0], .y = point[1] };
+    inline for ([_]bool{ true, false }) |closed_pass| {
+        for (self.regions) |*r| {
+            if (r.closed_boundary != closed_pass) continue;
+            if (pt.x < r.bbox.min.x or pt.x > r.bbox.max.x or pt.y < r.bbox.min.y or pt.y > r.bbox.max.y) continue;
+            const inside = (try region_ops.windingAt(r.clip, pt)) != 0 or (closed_pass and region_fill.pointOnBoundary(&r.clip, pt));
+            if (!inside) continue;
+            return switch (r.fill) {
+                .solid => |c| c,
+                .patches => |s| patchColorAt(self.patches[s.start..][0..s.len], point),
+            };
+        }
+    }
+    return null;
+}
+
+fn patchColorAt(patches: []const Patch, point: Patch.Point) ?Color {
+    for (patches) |*patch| {
+        const u, const v = patch.domain;
+        if (u.lo <= point[0] and point[0] <= u.hi and v.lo <= point[1] and point[1] <= v.hi) {
+            return patch.at(point);
+        }
+    }
+    return null;
 }
 
 fn sample(proof: *linear.Proof, points: anytype, point: Patch.Point) !Color {
@@ -42,7 +113,6 @@ fn root(proof: *linear.Proof, points: anytype, box: Patch.Box) !Patch {
     var patch: Patch = .{ .domain = box, .colors = undefined };
     const u = [2]f64{ box[0].lo, box[0].hi };
     const v = [2]f64{ box[1].lo, box[1].hi };
-    // A collapsed axis has only one distinct coordinate.
     const du: usize = @intFromBool(u[0] != u[1]);
     const dv: usize = @intFromBool(v[0] != v[1]);
     var values: [2][2]Color = undefined;
@@ -58,9 +128,6 @@ const Cell = struct {
     level: usize = 0,
     depths: [2]usize = .{ 0, 0 },
 
-    // The polynomial part alone suggests an axis when its normalized
-    // second derivative bound / 8 exceeds tolerance. Inconclusive covers
-    // (including guards) refine the less subdivided available direction.
     fn choose(self: *const Cell, bend: [2]f64, tolerance: f64, mid: [2]f64) !Split {
         var active: [2]bool = undefined;
         inline for (self.patch.domain, mid, &active) |span, m, *able| able.* = span.lo < m and m < span.hi;
@@ -73,8 +140,6 @@ const Cell = struct {
     }
 };
 
-/// All new points of one split fit in a 3 by 3 stencil. Child patches
-/// inherit its values, including both copies of every interior edge.
 const Stencil = struct {
     grid: Grid,
     split: Split,

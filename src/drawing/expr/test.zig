@@ -188,7 +188,7 @@ test "large expression at the work limit retains shared roots and rejects excess
         try t.expectEqual(1, c.remaining);
         _ = try c.compile(.{ .integer = 6 });
         try t.expectError(error.ExpressionLimit, c.compile(.{ .integer = 7 }));
-        try t.expectEqual(p.net.coeff, (try c.compile(.{ .ref = root })).poly.net.coeff);
+        try t.expectEqualSlices(f64, p.net.row(0), (try c.compile(.{ .ref = root })).poly.net.row(0));
     }
     var chain: expr.Builder = .{ .max_nodes = 65_536 };
     defer chain.deinit(a);

@@ -2,6 +2,18 @@ const std = @import("std");
 const expr = @import("../expr.zig");
 const units = @import("../units.zig");
 
+fn expectEqualValue(expected: anytype, actual: @TypeOf(expected)) !void {
+    const t = std.testing;
+    if (@TypeOf(expected) == f64) return t.expectEqual(expected, actual);
+    try t.expectEqual(expected.range, actual.range);
+    try t.expectEqual(expected.estimated, actual.estimated);
+    try t.expectEqual(expected.poly.uncertainty, actual.poly.uncertainty);
+    try t.expectEqual(expected.poly.net.degree, actual.poly.net.degree);
+    for (0..expected.poly.net.rows()) |i| {
+        try t.expectEqualSlices(u8, std.mem.sliceAsBytes(expected.poly.net.row(i)), std.mem.sliceAsBytes(actual.poly.net.row(i)));
+    }
+}
+
 test "interval bounds reuse scalar roots and preserve cancellation and subdivision" {
     const t = std.testing;
     const a = t.allocator;
@@ -22,7 +34,7 @@ test "interval bounds reuse scalar roots and preserve cancellation and subdivisi
     try pass.start(.{.{ .lo = 3, .hi = 4 }});
     const square = try pass.evaluate(y);
     const work = remaining;
-    try t.expectEqualDeep(square, try pass.evaluate(y));
+    try expectEqualValue(square, try pass.evaluate(y));
     try t.expectEqual(work, remaining);
     try t.expect(!pass.estimated);
     const d = square.deviation(.{ 9, 16 }, 0.26);
@@ -109,7 +121,7 @@ test "derived symbols bind once per domain without changing the independent axes
         const model = try p.evaluate(.{ .ref = xy });
         const before = work;
         try p.bindSymbol(z, xy.index);
-        try t.expectEqualDeep(model, try p.evaluate(.{ .ref = z }));
+        try expectEqualValue(model, try p.evaluate(.{ .ref = z }));
         try t.expectEqual(before - 1, work);
         try t.expectError(error.InvalidExpression, p.bindSymbol(z, x.index));
         _ = try p.evaluate(.{ .ref = out });
@@ -120,7 +132,7 @@ test "derived symbols bind once per domain without changing the independent axes
         try t.expectError(error.ExpressionLimit, p.bindSymbol(z, y.index));
         work = 1;
         try p.bindSymbol(z, y.index);
-        try t.expectEqualDeep(try p.evaluate(.{ .ref = y }), try p.evaluate(.{ .ref = z }));
+        try expectEqualValue(try p.evaluate(.{ .ref = y }), try p.evaluate(.{ .ref = z }));
     }
 }
 

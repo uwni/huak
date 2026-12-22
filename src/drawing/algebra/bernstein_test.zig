@@ -71,12 +71,12 @@ test "elevation, sum, product and constant quotient enclose independent point va
     const P = b.Polynomial(1, 12);
     const t = P.variable(0, 0, 1);
     var one_minus_t = try P.constant(1);
-    try one_minus_t.combine(.subtract, t);
+    try one_minus_t.combine(.subtract, &t);
     var p = try t.mul(&one_minus_t);
     try testing.expectEqualSlices(f64, &.{ 0, 0.5, 0 }, p.net.coeff[0..3]);
     try p.elevate(0, 6);
     var q = try p.mul(&p);
-    try q.combine(.add, t);
+    try q.combine(.add, &t);
     try q.divideByConstant(&try P.constant(3));
     try testing.expectEqual(12, q.net.degree[0]);
     for (0..65) |i| {
@@ -135,8 +135,8 @@ test "Bernstein tensor arithmetic and restriction enclose independent high preci
     try testing.expectEqual([4]f64{ 0, 0, 1, 0 }, uv.net.corners());
     try testing.expectEqual(0, uv.net.interpolationError());
     var f = try uv.mul(&u);
-    try f.combine(.subtract, try v.mul(&v));
-    try f.combine(.add, u);
+    try f.combine(.subtract, &try v.mul(&v));
+    try f.combine(.add, &u);
     try f.divideByConstant(&try Q.constant(7));
     try f.elevate(0, 6);
     try f.elevate(1, 4);

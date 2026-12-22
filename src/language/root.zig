@@ -24,4 +24,5 @@ test {
     _ = @import("symbolic/color_function_test.zig");
     _ = @import("symbolic/box_cover_test.zig");
     _ = @import("symbolic/field_test.zig");
+    _ = @import("symbolic/field_regions_test.zig");
 }

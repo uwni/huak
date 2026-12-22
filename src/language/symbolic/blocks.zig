@@ -350,6 +350,23 @@ pub fn Blocks(comptime Engine: type) type {
             if (params.symbols != 0) try params.bindSymbols(&self.inputs, next.ordinal, pass);
         }
 
+        /// Populate `out[id]` with the scalar relation defining boolean `id`,
+        /// or null when `id` comes from a block parameter or boolean select.
+        pub fn fillRelations(self: *const Self, out: []?expr.Id) void {
+            @memset(out, null);
+            for (self.blocks) |block| {
+                var id = block.first_id + block.parameters.booleans;
+                for (self.operations[block.first..][0..block.len]) |op| {
+                    switch (op.kind) {
+                        .eager => continue,
+                        .relation => |r| out[id] = r,
+                        .select => {},
+                    }
+                    id += 1;
+                }
+            }
+        }
+
         /// The same operations run after either a single transfer or a join.
         /// Only the consumer of the exit decides how to handle uncertainty.
         pub inline fn execute(self: *const Self, index: u16, pass: anytype, values: []?bool, ip: *usize) !Exit {

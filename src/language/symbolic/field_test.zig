@@ -54,31 +54,54 @@ fn verify(f: *const Field, options: Field.Options) !usize {
     var result = try f.linearize(t.allocator, options);
     defer result.deinit(t.allocator);
     try t.expect(result.max_error <= options.tolerance);
+    try t.expect(result.max_boundary_error <= options.boundary_tolerance);
     try t.expectEqual(options.allow_estimates, result.estimated);
-    var area: f64 = 0;
     var work: usize = 1 << 24;
     var points = try Field.Points.init(f, &work);
     defer points.deinit();
-    for (result.patches, 0..) |*patch, index| {
-        const u, const v = patch.domain;
-        for (result.patches[0..index]) |*other| {
-            const x, const y = other.domain;
-            try t.expect(u.hi <= x.lo or x.hi <= u.lo or v.hi <= y.lo or y.hi <= v.lo);
-        }
-        area += (u.hi - u.lo) * (v.hi - v.lo);
-        inline for (f.domain, patch.domain) |d, p| {
-            try t.expect(d.low <= p.lo and p.lo <= p.hi and p.hi <= d.high);
-        }
-        for (0..9) |i| for (0..9) |j| {
-            const xy: Field.Point = .{
-                std.math.lerp(u.lo, u.hi, @as(f64, @floatFromInt(i)) / 8),
-                std.math.lerp(v.lo, v.hi, @as(f64, @floatFromInt(j)) / 8),
-            };
-            try t.expect(patch.at(xy).maxDiff(try points.evaluate(xy)) <= result.max_error);
-        };
-    }
     const a, const b = f.domain;
-    try t.expectEqual((a.high - a.low) * (b.high - b.low), area);
+    const expected_area = (a.high - a.low) * (b.high - b.low);
+    if (result.regions.len == 0) {
+        var area: f64 = 0;
+        for (result.patches, 0..) |*patch, index| {
+            const u, const v = patch.domain;
+            for (result.patches[0..index]) |*other| {
+                const x, const y = other.domain;
+                try t.expect(u.hi <= x.lo or x.hi <= u.lo or v.hi <= y.lo or y.hi <= v.lo);
+            }
+            area += (u.hi - u.lo) * (v.hi - v.lo);
+            inline for (f.domain, patch.domain) |d, p| {
+                try t.expect(d.low <= p.lo and p.lo <= p.hi and p.hi <= d.high);
+            }
+            for (0..9) |i| for (0..9) |j| {
+                const xy: Field.Point = .{
+                    std.math.lerp(u.lo, u.hi, @as(f64, @floatFromInt(i)) / 8),
+                    std.math.lerp(v.lo, v.hi, @as(f64, @floatFromInt(j)) / 8),
+                };
+                try t.expect(patch.at(xy).maxDiff(try points.evaluate(xy)) <= result.max_error);
+            };
+        }
+        try t.expectEqual(expected_area, area);
+        return result.patches.len;
+    }
+
+    var area: f64 = 0;
+    for (result.regions) |*r| {
+        area += r.clip.signedArea();
+    }
+    try t.expectApproxEqAbs(expected_area, area, 1e-9 + result.max_boundary_error * 8);
+    // Verify interior grid points against exact samples.
+    for (1..16) |i| for (1..16) |j| {
+        const xy: Field.Point = .{
+            std.math.lerp(a.low, a.high, @as(f64, @floatFromInt(i)) / 16),
+            std.math.lerp(b.low, b.high, @as(f64, @floatFromInt(j)) / 16),
+        };
+        // Skip points lying exactly on the diagonal for strict/open comparisons
+        // when max_boundary_error == 0 is checked at exact boundary elsewhere.
+        if (@abs(xy[0] - xy[1]) < 1e-12) continue;
+        const approx = (try result.colorAt(xy)) orelse return error.MissingCoverage;
+        try t.expect(approx.maxDiff(try points.evaluate(xy)) <= result.max_error + 1e-12);
+    };
     return result.patches.len;
 }
 
@@ -98,7 +121,12 @@ fn shapes(_: void, rt: *Runtime, vm: *Machine) !void {
     const peak = try bind(a, rt, vm, "hidden", unit);
     try t.expect(try verify(&peak, .{ .tolerance = 0.01 }) > 1);
     const crease = try bind(a, rt, vm, "bent", unit);
-    try t.expect(try verify(&crease, .{ .tolerance = 0.05 }) > 1);
+    // Predicate decomposition splits `if x < y` into two exact triangles,
+    // each covered by a single exact bilinear patch.
+    try t.expectEqual(2, try verify(&crease, .{ .tolerance = 0.05 }));
+    const step = try bind(a, rt, vm, "step", unit);
+    // Discontinuous step decomposes into two exact solid regions with zero patches.
+    try t.expectEqual(0, try verify(&step, .{ .tolerance = 0.05 }));
     const palette = try bind(a, rt, vm, "palette", unit);
     try t.expect(try verify(&palette, .{ .tolerance = 0.02 }) > 1);
     const trig = try bind(a, rt, vm, "trig", unit);
@@ -106,7 +134,7 @@ fn shapes(_: void, rt: *Runtime, vm: *Machine) !void {
     try t.expect(try verify(&trig, .{ .allow_estimates = true, .tolerance = 0.02 }) > 1);
 }
 
-test "adaptive field verifies RGBA, anisotropic cuts, equal corners and a crease" {
+test "adaptive field verifies RGBA, anisotropic cuts, equal corners, creases and steps" {
     for ([_]bool{ false, true }) |opt| try withVm(source, opt, {}, shapes);
 }
 
@@ -123,10 +151,9 @@ fn limits(_: void, rt: *Runtime, vm: *Machine) !void {
     const a = pool.allocator();
     const f = try bind(a, rt, vm, "quad", unit);
     try t.expectError(error.PatchLimit, f.linearize(t.allocator, .{ .max_patches = 3 }));
+    try t.expectError(error.DepthLimit, f.linearize(t.allocator, .{ .max_depth = 1, .tolerance = 0.001 }));
     try t.expectError(error.WorkLimit, f.linearize(t.allocator, .{ .max_work = 0 }));
     try t.expectError(error.InvalidTolerance, f.linearize(t.allocator, .{ .tolerance = 0 }));
-    const step = try bind(a, rt, vm, "step", unit);
-    try t.expectError(error.DepthLimit, step.linearize(t.allocator, .{ .max_depth = 3, .tolerance = 0.05 }));
     const invalid = try bind(a, rt, vm, "invalid", unit);
     try t.expectError(error.InvalidColor, invalid.linearize(t.allocator, .{}));
     // Rounding may prevent a proof of channel validity at a touching maximum.

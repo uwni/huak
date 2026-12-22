@@ -8,13 +8,15 @@ const Allocator = std.mem.Allocator;
 
 /// Both motion compilation and affine graph recognition use this polynomial
 /// arithmetic, including the same degree, division and uncertainty checks.
-pub fn binary(comptime P: type, kind: @import("../units.zig").Arithmetic, a: P, b: P) !P {
-    var result = a;
+pub fn binary(comptime P: type, kind: @import("../units.zig").Arithmetic, a: *const P, b: *const P) !P {
+    if (kind == .multiply) return a.mul(b);
+    var result: P = undefined;
+    a.copyInto(&result);
     switch (kind) {
         .add, .subtract => try result.combine(if (kind == .add) .add else .subtract, b),
-        .multiply => return a.mul(&b),
-        .divide => try result.divideByConstant(&b),
+        .divide => try result.divideByConstant(b),
         .power, .remainder => return error.NotPolynomial,
+        .multiply => unreachable,
     }
     return result;
 }
@@ -101,7 +103,7 @@ pub fn Compiler(comptime max_degree: usize, comptime max_depth: usize) type {
                     const right = try self.visit(node.data.inputs[1]);
                     if (left.symbol != null and right.symbol != null and left.symbol != right.symbol) return error.MultipleSymbols;
                     if (left.symbol == null) left.symbol = right.symbol;
-                    left.poly = try binary(P, kind, left.poly, right.poly);
+                    left.poly = try binary(P, kind, &left.poly, &right.poly);
                     break :blk left;
                 },
                 .extremum => return error.NotPolynomial,

@@ -86,7 +86,7 @@ pub fn encodedBound(x: anytype) !@TypeOf(x) {
     const lo = x.range.lo;
     const hi = x.range.hi;
     if (x.isPoint() or hi <= 0 or lo >= 1) return .interval(.point(encoded(lo)), x.estimated);
-    if (lo >= 0 and hi <= toe) return x.binary(.multiply, .constant(gain));
+    if (lo >= 0 and hi <= toe) return x.binary(.multiply, &.constant(gain));
     // Include both one-sided values. The decimal toe is not the exact
     // intersection of the two formulas. Never assume continuity there.
     const slack = 32 * eps;

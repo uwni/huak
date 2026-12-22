@@ -267,6 +267,7 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
             if (self.cache.get(id)) |v| return v;
             if (self.scalars.remaining.* == 0 or depth > 64) return error.ExpressionLimit;
             self.scalars.remaining.* -= 1;
+            const prior_guarded = if (!point and dim == 2) self.scalars.used_guards else false;
             // The estimate of one root must be independent of which other
             // roots were queried first. A shortcut can discard an input
             // color but still rely on its domain check.
@@ -279,16 +280,35 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
                     for (c.inputs, &channels) |input, *v| v.* = try self.scalars.evaluate(input);
                     if (point) break :blk try Color.make(c.model, channels);
                     for (&channels) |*v| inherited = inherited or v.estimated;
-                    try Math.convertInPlace(c.model, &channels);
+                    Math.convertInPlace(c.model, &channels) catch |err| {
+                        if (dim == 2 and (err == error.Subdivide or err == error.InvalidColor) and self.scalars.active_guards.len != 0) {
+                            var tightened = false;
+                            for (c.inputs, &channels) |input, *v| {
+                                const idx: ?u32 = if (input == .ref) input.ref.index else null;
+                                if (try self.scalars.tightenBound(idx, v)) tightened = true;
+                            }
+                            if (tightened) {
+                                self.scalars.used_guards = true;
+                                try Math.convertInPlace(c.model, &channels);
+                            } else return err;
+                        } else return err;
+                    };
                     break :blk channels;
                 },
                 .mix => |m| blk: {
-                    const w = try self.scalars.evaluate(m.weight);
+                    var w = try self.scalars.evaluate(m.weight);
+                    const w_idx: ?u32 = if (m.weight == .ref) m.weight.ref.index else null;
                     if (!point) inherited = w.estimated;
                     if (!point and m.space == .oklab) {
                         if (self.fixed(m.a)) |left| if (self.fixed(m.b)) |right| {
                             const pair: Scale.Pair = .{ .colors = .{ left, right }, .positions = .{ 0, 1 } };
-                            break :blk try (try self.ramp(id, pair)).compose(w);
+                            break :blk (try self.ramp(id, pair)).compose(w) catch |err| ramp_err: {
+                                if (dim == 2 and err == error.Subdivide and self.scalars.active_guards.len != 0 and try self.scalars.tightenBound(w_idx, &w)) {
+                                    self.scalars.used_guards = true;
+                                    break :ramp_err try (try self.ramp(id, pair)).compose(w);
+                                }
+                                return err;
+                            };
                         };
                     }
                     const a = try self.visit(m.a, depth + 1);
@@ -296,7 +316,14 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
                     if (!point) for (&a, &b) |*l, *r| {
                         inherited = inherited or l.estimated or r.estimated;
                     };
-                    break :blk if (point) try Color.mix(a, b, w, m.space) else try Math.mix(a, b, w, m.space);
+                    if (point) break :blk try Color.mix(a, b, w, m.space);
+                    break :blk Math.mix(a, b, w, m.space) catch |err| mix_err: {
+                        if (dim == 2 and err == error.Subdivide and self.scalars.active_guards.len != 0 and try self.scalars.tightenBound(w_idx, &w)) {
+                            self.scalars.used_guards = true;
+                            break :mix_err try Math.mix(a, b, w, m.space);
+                        }
+                        return err;
+                    };
                 },
                 .sample => |*s| blk: {
                     const q = try self.scalars.evaluate(s.coordinate);
@@ -308,6 +335,8 @@ fn Pass(comptime dim: usize, comptime Stops: type, comptime conditional: bool, c
                 v.estimated = v.estimated or inherited;
                 self.scalars.estimated = self.scalars.estimated or v.estimated;
             };
+            // Do not publish guard-dependent validations into the shared cache.
+            if (!point and dim == 2 and self.scalars.used_guards and !prior_guarded) return result;
             try self.cache.put(self.scalars.allocator, id, result);
             return result;
         }

@@ -58,8 +58,28 @@ pub fn Net(comptime dim: usize, comptime max_degree: usize) type {
         pub const Degree = [dim]usize;
         pub const Corners = [1 << dim]f64;
 
-        coeff: [capacity]f64 = @splat(0),
+        coeff: [capacity]f64 = undefined,
         degree: Degree = @splat(0),
+
+        /// Copy only active ordinates. One-dimensional nets fit in registers.
+        pub inline fn copyInto(self: *const Self, out: *Self) void {
+            if (dim == 1) {
+                out.* = self.*;
+                return;
+            }
+            out.degree = self.degree;
+            if (self.degree[0] <= 1 and self.degree[1] <= 1) {
+                out.coeff[0] = self.coeff[0];
+                if (self.degree[1] != 0) out.coeff[1] = self.coeff[1];
+                if (self.degree[0] != 0) {
+                    out.coeff[width] = self.coeff[width];
+                    if (self.degree[1] != 0) out.coeff[width + 1] = self.coeff[width + 1];
+                }
+                return;
+            }
+            const end = self.degree[0] * width + self.degree[1] + 1;
+            @memcpy(out.coeff[0..end], self.coeff[0..end]);
+        }
 
         /// Collapse each row and then the first axis. The active prefix is
         /// the only scratch needed for an interval.
@@ -278,16 +298,15 @@ pub fn Net(comptime dim: usize, comptime max_degree: usize) type {
 
         /// A degree-zero factor contributes one term of weight one to
         /// every active ordinate. Keep the sum's initial +0 for signed zeros.
-        pub fn accumulateScaled(self: *const Self, factor: f64, out: *Self) void {
-            std.debug.assert(std.meta.eql(self.degree, out.degree));
-            self.scale(factor, out, .add);
+        pub fn scaleZeroSumInto(self: *const Self, factor: f64, out: *Self) void {
+            self.scale(factor, out, .zero_sum);
         }
 
-        inline fn scale(self: *const Self, factor: f64, out: *Self, comptime mode: enum { write, add }) void {
+        inline fn scale(self: *const Self, factor: f64, out: *Self, comptime mode: enum { write, zero_sum }) void {
             out.degree = self.degree;
             for (0..self.rows()) |i| for (self.row(i), out.rowMut(i)) |c, *v| {
                 const term = c * factor;
-                v.* = if (mode == .add) v.* + term else term;
+                v.* = if (mode == .zero_sum) 0.0 + term else term;
             };
         }
 
@@ -344,8 +363,12 @@ pub fn Net(comptime dim: usize, comptime max_degree: usize) type {
             return buf;
         }
 
-        fn clear(self: *Self, degree: Degree) void {
+        pub fn clear(self: *Self, degree: Degree) void {
             self.degree = degree;
+            if (dim == 1) {
+                @memset(&self.coeff, 0);
+                return;
+            }
             const end = offset(last, self.rows() - 1) + degree[last] + 1;
             @memset(self.coeff[0..end], 0);
         }

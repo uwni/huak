@@ -74,14 +74,17 @@ pub const Proof = struct {
                 else => return err,
             };
             const corners = candidate.restrict(box);
-            break :single try deviation(dim, self, &channels, &corners);
+            break :single try deviation(dim, self, &channels, &corners, {});
         } else cover: {
             var probe: PatchTest(@TypeOf(bend)) = .{ .candidate = candidate, .box = box, .tolerance = self.tolerance, .bend = bend };
             source.visit(box, &probe) catch |err| switch (err) {
                 error.Subdivide => return null,
                 else => return err,
             };
-            if (probe.corners == null) return null;
+            if (probe.corners == null) {
+                if (probe.empty_guard) return 0;
+                return null;
+            }
             if (probe.estimated) try self.noteEstimate();
             break :cover probe.worst;
         };
@@ -90,13 +93,18 @@ pub const Proof = struct {
         return if (bound <= self.tolerance) bound else null;
     }
 
-    inline fn deviation(comptime dim: usize, proof: anytype, channels: *const Color.Bounds(dim).Channels, corners: *const boxes.Interpolant(dim).Corners) !f64 {
+    inline fn deviation(comptime dim: usize, proof: anytype, channels: *const Color.Bounds(dim).Channels, corners: *const boxes.Interpolant(dim).Corners, guards: anytype) !f64 {
         var worst: f64 = 0;
+        const limit = proof.tolerance - boxes.Interpolant(dim).rounding;
         inline for (channels, 0..) |*channel, i| {
             if (channel.estimated) try proof.noteEstimate();
             var values: [corners.len]f64 = undefined;
             inline for (&values, corners) |*dest, *c| dest.* = c.values()[i];
-            worst = @max(worst, channel.deviation(values, proof.tolerance - boxes.Interpolant(dim).rounding));
+            const d = if (@TypeOf(guards) == void)
+                channel.deviation(values, limit)
+            else
+                channel.deviationConstrained(values, guards, limit);
+            worst = @max(worst, d);
         }
         return worst;
     }
@@ -113,6 +121,7 @@ pub const Proof = struct {
             corners: ?Model.Corners = null,
             tolerance: f64,
             estimated: bool = false,
+            empty_guard: bool = false,
             worst: f64 = 0,
 
             // A partial cover establishes nothing, including the provenance
@@ -121,9 +130,13 @@ pub const Proof = struct {
                 self.estimated = true;
             }
 
+            pub fn noteEmpty(self: *Self) void {
+                self.empty_guard = true;
+            }
+
             pub fn include(self: *Self, channels: *const Color.Bounds(2).Channels) !void {
                 if (self.corners == null) self.corners = self.candidate.restrict(self.box);
-                const bound = try deviation(2, self, channels, &self.corners.?);
+                const bound = try deviation(2, self, channels, &self.corners.?, {});
                 self.worst = @max(self.worst, bound);
                 // A normalized polynomial's curvature is useful for choosing
                 // a cut, never a certificate on its remainder or other arms.
@@ -132,6 +145,33 @@ pub const Proof = struct {
                         self.bend[axis] = @max(self.bend[axis], c.poly.net.curvature(axis));
                     };
                 }
+            }
+
+            /// Lazy guard path: try the unconstrained check first and only
+            /// materialize path guards if the unconstrained bound exceeds tolerance.
+            pub fn includeGuarded(self: *Self, channels: *const Color.Bounds(2).Channels, lazy_guards: anytype) !void {
+                if (self.corners == null) self.corners = self.candidate.restrict(self.box);
+                const limit = self.tolerance - Model.rounding;
+                const unconstrained = try deviation(2, self, channels, &self.corners.?, {});
+                const bound = if (unconstrained > limit)
+                    (try self.certifyWithGuards(channels, lazy_guards)) orelse return
+                else
+                    unconstrained;
+                self.worst = @max(self.worst, bound);
+                if (Hint != void and bound > limit) {
+                    inline for (0..2) |axis| for (channels) |*c| {
+                        self.bend[axis] = @max(self.bend[axis], c.poly.net.curvature(axis));
+                    };
+                }
+            }
+
+            noinline fn certifyWithGuards(self: *Self, channels: *const Color.Bounds(2).Channels, lazy_guards: anytype) !?f64 {
+                var local: std.meta.Child(std.meta.Child(@TypeOf(lazy_guards.cached))) = undefined;
+                const resolved = lazy_guards.materializeInto(&local);
+                if (resolved.empty) return null;
+                const guards = resolved.guards();
+                if (guards.len == 0) return try deviation(2, self, channels, &self.corners.?, {});
+                return try deviation(2, self, channels, &self.corners.?, guards);
             }
         };
     }

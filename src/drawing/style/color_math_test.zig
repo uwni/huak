@@ -80,7 +80,7 @@ test "color math interpolates fixed Lab and alpha endpoints like constant bounds
         }
         const x = B.variable(0, 0, 1);
         const y = B.variable(dim - 1, 0, 1);
-        const weight = try x.binary(.multiply, y);
+        const weight = try x.binary(.multiply, &y);
         for ([_]B{ .constant(0), .constant(1), weight, .interval(.{ .lo = 0.2, .hi = 0.7 }, true) }) |u| {
             const fixed = try Box.interpolate(left, right, u);
             const lifted = try Box.interpolate(a, b, u);
@@ -101,7 +101,7 @@ test "color math mixes varying endpoints and nonlinear weights with straight alp
         const y = B.variable(dim - 1, 0, 1);
         const first = try Math.make(.rgb, .{ x, .constant(0.5), y, .constant(0) });
         const last = try Math.make(.rgb, .{ .constant(1), y, .constant(0.25), .constant(1) });
-        const xy = try x.binary(.multiply, y);
+        const xy = try x.binary(.multiply, &y);
         const half = B.constant(0.5);
         for (std.enums.values(Color.Space)) |space| {
             const mixed = try Math.mix(first, last, xy, space);

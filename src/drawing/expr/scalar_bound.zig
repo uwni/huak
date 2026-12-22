@@ -13,16 +13,41 @@ pub fn Bound(comptime dim: usize) type {
     // A product of two cubics, with bounded storage even for a deep DAG.
     const max_degree = 6;
     const P = @import("../algebra.zig").bernstein.Polynomial(dim, max_degree);
+    const constrained = @import("../algebra.zig").constrained;
     return struct {
         const Self = @This();
         pub const Range = ranges.Range;
         pub const Error = ranges.Error;
+        pub const Guard = constrained.Guard(dim, max_degree);
+        pub const Constrained = constrained.Constrained(dim, max_degree);
         const eps = std.math.floatEps(f64);
         const inf = std.math.inf(f64);
 
         range: Range,
         poly: P,
         estimated: bool = false,
+
+        pub inline fn copyInto(self: *const Self, out: *Self) void {
+            out.range = self.range;
+            self.poly.copyInto(&out.poly);
+            out.estimated = self.estimated;
+        }
+
+        pub inline fn setConstant(self: *Self, value: f64) void {
+            std.debug.assert(std.math.isFinite(value));
+            self.range = .point(value);
+            self.poly.net.setConstant(value);
+            self.poly.uncertainty = 0;
+            self.estimated = false;
+        }
+
+        pub inline fn setVariable(self: *Self, comptime axis: usize, lo: f64, hi: f64) void {
+            if (lo == hi) return self.setConstant(lo);
+            self.range = .{ .lo = lo, .hi = hi };
+            self.poly.net.setAxis(axis, lo, hi);
+            self.poly.uncertainty = 0;
+            self.estimated = false;
+        }
 
         pub fn constant(value: f64) Self {
             return .{ .range = .point(value), .poly = P.constant(value) catch unreachable };
@@ -103,7 +128,8 @@ pub fn Bound(comptime dim: usize) type {
             const shift = (residual.lo + residual.hi) * 0.5;
             const radius = (residual.hi - residual.lo) * 0.5;
             if (!(radius + slack < fallback.poly.uncertainty)) return fallback;
-            var p = self.poly;
+            var p: P = undefined;
+            self.poly.copyInto(&p);
             var magnitude: f64 = 0;
             for (0..p.net.rows()) |i| for (p.net.rowMut(i)) |*c| {
                 const u = (c.* - self.range.lo) / width;
@@ -125,8 +151,9 @@ pub fn Bound(comptime dim: usize) type {
         /// scalar program. An unrepresentable model gives no evidence.
         pub fn compareModels(a: *const Self, op: expr.Comparison, b: *const Self) ?bool {
             std.debug.assert(!a.estimated and !b.estimated);
-            var difference = a.poly;
-            difference.combine(.subtract, b.poly) catch return null;
+            var difference: P = undefined;
+            a.poly.copyInto(&difference);
+            difference.combine(.subtract, &b.poly) catch return null;
             const lo, const hi = difference.net.hull();
             const hull: Range = .{ .lo = lo, .hi = hi };
             const radius = difference.uncertainty;
@@ -136,11 +163,12 @@ pub fn Bound(comptime dim: usize) type {
 
         /// A restricted extremum stores the active formula first. Retain its
         /// polynomial only when it wins throughout the box, including ties.
-        pub fn extremum(a: Self, kind: expr.Extremum, b: Self) Self {
+        pub fn extremum(a: *const Self, kind: expr.Extremum, b: *const Self) Self {
             const estimated = a.estimated or b.estimated;
             if (a.range.compare(kind.first(), b.range)) |selection| {
                 if (selection.truth) {
-                    var result = a;
+                    var result: Self = undefined;
+                    a.copyInto(&result);
                     result.estimated = estimated;
                     return result;
                 }
@@ -148,21 +176,26 @@ pub fn Bound(comptime dim: usize) type {
             return interval(.{ .lo = kind.apply(a.range.lo, b.range.lo), .hi = kind.apply(a.range.hi, b.range.hi) }, estimated);
         }
 
-        pub fn unary(a: Self, op: units.Unary) Error!Self {
+        pub fn unary(a: *const Self, op: units.Unary) Error!Self {
             const r = try Range.unary(op, a.range);
             if (a.isPoint()) return interval(r, a.estimated);
             const x = a.range.lo;
             const y = a.range.hi;
             switch (op) {
                 .negate => {
-                    var p = a.poly;
+                    var p: P = undefined;
+                    a.poly.copyInto(&p);
                     for (0..p.net.rows()) |i| for (p.net.rowMut(i)) |*c| {
                         c.* = -c.*;
                     };
                     return enclosed(r, p, a.estimated);
                 },
                 .abs => {
-                    if (x >= 0) return a;
+                    if (x >= 0) {
+                        var result: Self = undefined;
+                        a.copyInto(&result);
+                        return result;
+                    }
                     if (y <= 0) return a.unary(.negate);
                 },
                 .sqrt => {
@@ -192,7 +225,7 @@ pub fn Bound(comptime dim: usize) type {
             return enclosed(r, p, self.estimated);
         }
 
-        pub fn binary(a: Self, op: units.Arithmetic, b: Self) Error!Self {
+        pub fn binary(a: *const Self, op: units.Arithmetic, b: *const Self) Error!Self {
             if (op == .power) return power(a, b);
             const estimated = a.estimated or b.estimated;
             // Specialize the new consumer here. Sharing an out-of-line range
@@ -216,11 +249,11 @@ pub fn Bound(comptime dim: usize) type {
                 const p = a.poly.mul(&inverse.poly) catch return interval(r, estimated);
                 return enclosed(r, p, estimated);
             }
-            const p = bernstein.binary(P, op, a.poly, b.poly) catch return interval(r, estimated);
+            const p = bernstein.binary(P, op, &a.poly, &b.poly) catch return interval(r, estimated);
             return enclosed(r, p, estimated);
         }
 
-        fn power(a: Self, b: Self) Error!Self {
+        fn power(a: *const Self, b: *const Self) Error!Self {
             if (!b.isPoint()) return error.Unsupported;
             const n = b.range.lo;
             // The scalar interpreter accepts integral powers. For the small
@@ -254,6 +287,30 @@ pub fn Bound(comptime dim: usize) type {
             if (box <= tolerance) return box;
             const difference = self.poly.residual(corners) catch return box;
             return @min(box, refine(&difference, 0, tolerance));
+        }
+
+        /// Guard-constrained deviation on the subset of the box where all
+        /// polynomial guards hold. Identical to `deviation` when guards are empty.
+        pub fn deviationConstrained(self: *const Self, corners: P.Corners, guards: []const Guard, tolerance: f64) f64 {
+            if (guards.len == 0) return self.deviation(corners, tolerance);
+            const low = std.mem.min(f64, &corners);
+            const high = std.mem.max(f64, &corners);
+            const box = std.math.nextAfter(f64, @max(@abs(self.range.lo - high), @abs(self.range.hi - low)), inf);
+            if (box <= tolerance) return box;
+            const difference = self.poly.residual(corners) catch return box;
+            return @min(box, Constrained.maxAbs(&difference, guards, tolerance));
+        }
+
+        /// Tighten the scalar's range under polynomial guards, intersecting with
+        /// the executed range. Returns null when infeasibility is proved.
+        pub fn constrainedRange(self: *const Self, guards: []const Guard) ?Range {
+            if (guards.len == 0) return self.range;
+            const ext = Constrained.extremes(&self.poly, guards);
+            if (ext.empty) return null;
+            const lo = @max(self.range.lo, ext.lo);
+            const hi = @min(self.range.hi, ext.hi);
+            if (lo > hi) return null;
+            return .{ .lo = lo, .hi = hi };
         }
 
         // One bisection per nonlinear axis, at most two leaves on an

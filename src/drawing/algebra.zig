@@ -6,6 +6,7 @@ pub const sturm = @import("algebra/sturm.zig");
 pub const bezout = @import("algebra/bezout.zig");
 pub const filtered_roots = @import("algebra/filtered_roots.zig");
 pub const bernstein = @import("algebra/bernstein.zig");
+pub const constrained = @import("algebra/constrained.zig");
 pub const DoubleDouble = @import("algebra/DoubleDouble.zig");
 pub const Rational = @import("algebra/Rational.zig");
 pub const quadratic = @import("algebra/quadratic.zig");

@@ -72,7 +72,8 @@ noinline fn tensor(_: Allocator, i: usize) !u64 {
 noinline fn bernstein(_: Allocator, i: usize) !u64 {
     const P = core.algebra.bernstein.Polynomial(1, 12);
     var term = P.variable(0, 0, 1);
-    try term.combine(.add, try P.constant(@as(f64, @floatFromInt(i % 67)) / 100));
+    const offset = try P.constant(@as(f64, @floatFromInt(i % 67)) / 100);
+    try term.combine(.add, &offset);
     const pair = try term.mul(&term);
     const cube = try pair.mul(&term);
     const sixth = try cube.mul(&cube);
@@ -86,11 +87,11 @@ noinline fn bernstein(_: Allocator, i: usize) !u64 {
 fn joins(init: std.process.Init, comptime dim: usize, comptime count: usize, comptime form: enum { linear, elevated, mixed }, name: []const u8) !void {
     const B = core.expr.Bounds(dim).Value;
     const x = B.variable(0, 0, 0.5);
-    const base = if (dim == 1) x else try x.binary(.multiply, .variable(1, 0, 1));
+    const base = if (dim == 1) x else try x.binary(.multiply, &.variable(1, 0, 1));
     var inputs: [count]B = undefined;
     var refs: [count]*const B = undefined;
     for (&inputs, &refs, 0..) |*p, *ref, i| {
-        p.* = try base.binary(.add, .constant(@as(f64, @floatFromInt(i)) * 0x1p-16));
+        p.* = try base.binary(.add, &.constant(@as(f64, @floatFromInt(i)) * 0x1p-16));
         if (form == .elevated or (form == .mixed and i % 2 != 0)) {
             inline for (0..dim) |axis| try p.poly.elevate(axis, 6);
         }

@@ -63,18 +63,23 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
     return struct {
         const Self = @This();
         pub const Corners = Grid.Corners;
-        net: Grid = .{},
+        net: Grid = undefined,
         uncertainty: f64 = 0,
+
+        pub inline fn copyInto(self: *const Self, out: *Self) void {
+            self.net.copyInto(&out.net);
+            out.uncertainty = self.uncertainty;
+        }
 
         pub fn constant(value: f64) !Self {
             if (!std.math.isFinite(value)) return error.NonFinite;
-            var result: Self = .{};
+            var result: Self = .{ .uncertainty = 0 };
             result.net.setConstant(value);
             return result;
         }
 
         pub fn variable(comptime axis: usize, lo: f64, hi: f64) Self {
-            var result: Self = .{};
+            var result: Self = .{ .uncertainty = 0 };
             result.net.setAxis(axis, lo, hi);
             return result;
         }
@@ -96,8 +101,9 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
 
         pub fn split(self: *const Self, comptime axis: usize, t: f64) ![2]Self {
             if (!(t >= 0 and t <= 1)) return error.PrecisionRange;
-            var left: Self = .{ .uncertainty = self.splitError(axis, self.net.magnitude()) };
-            var right = left;
+            const err = self.splitError(axis, self.net.magnitude());
+            var left: Self = .{ .uncertainty = err };
+            var right: Self = .{ .uncertainty = err };
             self.net.splitInto(axis, t, &left.net, &right.net);
             try left.check();
             try right.check();
@@ -107,10 +113,11 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
         /// Subtract the supplied multilinear interpolant. In particular,
         /// its corners may come from a larger proof domain.
         pub fn residual(self: *const Self, corners: Corners) !Self {
-            var p = self.*;
-            var q: Self = .{};
+            var p: Self = undefined;
+            self.copyInto(&p);
+            var q: Self = .{ .uncertainty = 0 };
             q.net.setCorners(corners);
-            try p.combine(.subtract, q);
+            try p.combine(.subtract, &q);
             return p;
         }
 
@@ -125,7 +132,8 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
             // Keep only the required half. In-place subdivision reads
             // one independent line at a time and preserves all degrees.
             const scale = self.net.magnitude();
-            var p = self.*;
+            var p: Self = undefined;
+            self.copyInto(&p);
             if (hi != 1) {
                 p.uncertainty = p.splitError(axis, scale);
                 p.net.splitInto(axis, hi, &p.net, null);
@@ -178,7 +186,7 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
                 // An already aligned net is read directly, with no copy.
                 var lifted: Self = undefined;
                 const q = if (std.meta.eql(p.net.degree, h.degree)) p else blk: {
-                    lifted = p.*;
+                    p.copyInto(&lifted);
                     inline for (h.degree, 0..) |n, axis| {
                         if (p.net.degree[axis] > n) return error.DegreeLimit;
                         lifted.raise(axis, n);
@@ -216,12 +224,19 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
             }
         };
 
-        pub fn combine(self: *Self, op: enum { add, subtract }, other: Self) !void {
-            var q = other;
+        pub fn combine(self: *Self, op: enum { add, subtract }, other: *const Self) !void {
+            var lifted: Self = undefined;
+            var q: *const Self = other;
             inline for (0..dim) |axis| {
                 const degree = @max(self.net.degree[axis], q.net.degree[axis]);
                 self.raise(axis, degree);
-                q.raise(axis, degree);
+                if (q.net.degree[axis] < degree) {
+                    if (dim == 1 or q == other) {
+                        other.copyInto(&lifted);
+                        q = &lifted;
+                    }
+                    lifted.raise(axis, degree);
+                }
             }
             self.uncertainty += q.uncertainty + rounding(self.net.magnitude() + q.net.magnitude() + self.uncertainty + q.uncertainty, 2);
             self.net.alignedSumInto(&q.net, op == .subtract, &self.net);
@@ -240,17 +255,16 @@ pub fn Polynomial(comptime dim: usize, comptime max_degree: usize) type {
         }
 
         pub fn scaled(q: *const Self, factor: f64) !Self {
-            var product: Self = .{ .net = .{ .degree = q.net.degree } };
-            product.uncertainty = q.productError(q.net.degree, @abs(factor), 0);
-            q.net.accumulateScaled(factor, &product.net);
+            var product: Self = .{ .uncertainty = q.productError(q.net.degree, @abs(factor), 0) };
+            q.net.scaleZeroSumInto(factor, &product.net);
             try product.check();
             return product;
         }
 
         pub fn mul(p: *const Self, q: *const Self) !Self {
             const degree = p.net.productDegree(&q.net) orelse return error.DegreeLimit;
-            var product: Self = .{ .net = .{ .degree = degree } };
-            product.uncertainty = q.productError(degree, p.net.magnitude(), p.uncertainty);
+            var product: Self = .{ .uncertainty = q.productError(degree, p.net.magnitude(), p.uncertainty) };
+            product.net.clear(degree);
             p.net.accumulateProduct(&q.net, &product.net);
             try product.check();
             return product;

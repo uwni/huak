@@ -81,8 +81,8 @@ pub fn fraction(x: anytype, positions: [2]f64) !@TypeOf(x) {
     const half = !std.math.isFinite(hi - lo);
     const a = if (half) lo / 2 else lo;
     const b = if (half) hi / 2 else hi;
-    const input = if (half) try x.binary(.divide, .constant(2)) else x;
-    return (try input.binary(.subtract, .constant(a))).binary(.divide, .constant(b - a));
+    const input = if (half) try x.binary(.divide, &.constant(2)) else x;
+    return (try input.binary(.subtract, &.constant(a))).binary(.divide, &.constant(b - a));
 }
 
 pub fn LabRamp(comptime dim: usize) type {

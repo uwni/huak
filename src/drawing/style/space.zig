@@ -56,15 +56,15 @@ pub fn Transform(comptime T: type) type {
         // The transform fixes each operator. Specialize before passing a
         // whole coefficient net through the dynamic arithmetic dispatcher.
         fn add(a: T, b: T) !T {
-            return if (T == f64) a + b else @call(.always_inline, T.binary, .{ a, .add, b });
+            return if (T == f64) a + b else @call(.always_inline, T.binary, .{ &a, .add, &b });
         }
         fn sub(a: T, b: T) !T {
-            return if (T == f64) a - b else @call(.always_inline, T.binary, .{ a, .subtract, b });
+            return if (T == f64) a - b else @call(.always_inline, T.binary, .{ &a, .subtract, &b });
         }
         fn mul(a: anytype, b: T) !T {
             if (T == f64) return a * b;
             if (@TypeOf(a) == f64) return b.scaled(a);
-            return @call(.always_inline, T.binary, .{ a, .multiply, b });
+            return @call(.always_inline, T.binary, .{ &a, .multiply, &b });
         }
         fn apply(comptime matrix: Matrix, v: Triple) !Triple {
             var out: Triple = undefined;

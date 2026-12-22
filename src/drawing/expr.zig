@@ -11,6 +11,7 @@ pub const bernstein = @import("expr/bernstein.zig");
 pub const partition = @import("expr/partition.zig");
 pub const Solver = @import("expr/Solver.zig");
 pub const roots = @import("expr/roots.zig");
+pub const gradient = @import("expr/gradient.zig");
 const evaluation = @import("expr/evaluation.zig");
 pub const PointValues = evaluation.PointValues;
 pub const Bounds = evaluation.Bounds;

@@ -215,7 +215,7 @@ const Extent = struct {
         }
         var result: Extent = .{ .ends = .{ a.ends[0].binary(op, b.ends[0], .left), a.ends[1].binary(op, b.ends[1], .right) } };
         if (a.line != null and b.line != null and (op != .divide or b.line.?.net.degree[0] == 0)) {
-            result.line = expr.bernstein.binary(Line, op, a.line.?, b.line.?) catch |err| switch (err) {
+            result.line = expr.bernstein.binary(Line, op, &a.line.?, &b.line.?) catch |err| switch (err) {
                 error.DegreeLimit, error.NotPolynomial, error.PrecisionRange, error.NonConstantDivisor => null,
                 error.NonFinite => return error.NonFinite,
                 error.DivisionByZero => return error.DivisionByZero,

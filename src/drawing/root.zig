@@ -11,6 +11,7 @@ pub const crossings = @import("path/crossings.zig");
 pub const Lift = @import("path/Lift.zig");
 pub const Visibility = @import("Visibility.zig");
 pub const region = @import("region/root.zig");
+pub const implicit = @import("implicit.zig");
 pub const solver = @import("solver.zig");
 pub const hobby = @import("path/hobby.zig");
 pub const DisplayList = @import("DisplayList.zig");

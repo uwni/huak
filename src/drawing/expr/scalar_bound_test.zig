@@ -1,14 +1,25 @@
 const std = @import("std");
 const Bound = @import("scalar_bound.zig").Bound(1);
 
+fn expectEqualBound(expected: anytype, actual: @TypeOf(expected)) !void {
+    const t = std.testing;
+    try t.expectEqual(expected.range, actual.range);
+    try t.expectEqual(expected.estimated, actual.estimated);
+    try t.expectEqual(expected.poly.uncertainty, actual.poly.uncertainty);
+    try t.expectEqual(expected.poly.net.degree, actual.poly.net.degree);
+    for (0..expected.poly.net.rows()) |i| {
+        try t.expectEqualSlices(u8, std.mem.sliceAsBytes(expected.poly.net.row(i)), std.mem.sliceAsBytes(actual.poly.net.row(i)));
+    }
+}
+
 test "scalar multiplication by a known factor agrees with the full Bernstein product" {
     const t = std.testing;
     inline for (.{ 1, 2 }) |dim| {
         const B = @import("scalar_bound.zig").Bound(dim);
         const x = B.variable(0, 0, 1);
-        const xy = if (dim == 1) x else try x.binary(.multiply, B.variable(1, -0.75, 0.5));
+        const xy = if (dim == 1) x else try x.binary(.multiply, &B.variable(1, -0.75, 0.5));
         var full = xy;
-        for (1..6) |_| full = try full.binary(.multiply, xy);
+        for (1..6) |_| full = try full.binary(.multiply, &xy);
         try t.expectEqual(@as(@TypeOf(full.poly.net.degree), @splat(6)), full.poly.net.degree);
         full.estimated = true;
         var sparse = xy;
@@ -18,12 +29,9 @@ test "scalar multiplication by a known factor agrees with the full Bernstein pro
         overflow.poly.uncertainty = std.math.floatMax(f64);
         for ([_]B{ .constant(-0.0), sparse, full, residual, overflow }) |a| {
             for ([_]f64{ -2, -0.0, 0, 0x1p-1074, 0.3, 1 }) |k| {
-                const expected = try B.constant(k).binary(.multiply, a);
+                const expected = try B.constant(k).binary(.multiply, &a);
                 const actual = try a.scaled(k);
-                try t.expectEqualDeep(expected, actual);
-                for (0..expected.poly.net.rows()) |i| {
-                    try t.expectEqualSlices(u8, std.mem.sliceAsBytes(expected.poly.net.row(i)), std.mem.sliceAsBytes(actual.poly.net.row(i)));
-                }
+                try expectEqualBound(expected, actual);
             }
         }
         try t.expectError(error.Subdivide, B.variable(0, 0, std.math.floatMax(f64)).scaled(2));
@@ -36,17 +44,17 @@ test "scalar bound join keeps shared parameter dependence and independent estima
         const B = @import("scalar_bound.zig").Bound(dim);
         const a = B.variable(0, 0, 0.5);
         const offset: f64 = 0x1p-10;
-        const b = try a.binary(.add, .constant(offset));
+        const b = try a.binary(.add, &.constant(offset));
         const c = B.variable(0, offset / 2, 0.5 + offset / 2);
         try t.expectEqual(null, B.join(&.{}));
-        try t.expectEqualDeep(b, B.join(&.{&b}).?);
+        try expectEqualBound(b, B.join(&.{&b}).?);
         const result = B.join(&.{ &a, &b, &c }).?;
-        try t.expectEqualDeep(result, B.join(&.{ &c, &b, &a, &a }).?);
+        try expectEqualBound(result, B.join(&.{ &c, &b, &a, &a }).?);
         try t.expectEqual(B.Range{ .lo = 0, .hi = 0.5 + offset }, result.range);
         try t.expect(!result.estimated);
         const error_bound = result.deviation(c.poly.net.corners(), offset);
         try t.expect(error_bound >= offset / 2 and error_bound < offset / 2 + 1e-12);
-        const residual = try result.binary(.subtract, a);
+        const residual = try result.binary(.subtract, &a);
         try t.expect(residual.range.lo >= -1e-12 and residual.range.hi <= offset + 1e-12);
         var e = a;
         e.estimated = true;
@@ -64,9 +72,9 @@ test "tensor bound join compresses once across all alternatives in the original 
     // every coefficient before the third input arrived.
     const x = B.variable(0, 0, 1);
     const y = B.variable(1, 0, 1);
-    const xy = try x.binary(.multiply, y);
+    const xy = try x.binary(.multiply, &y);
     const result = B.join(&.{ &x, &xy, &y }).?;
-    try t.expectEqualDeep(result, B.join(&.{ &xy, &y, &x }).?);
+    try expectEqualBound(result, B.join(&.{ &xy, &y, &x }).?);
     try t.expectEqual([2]usize{ 1, 1 }, result.poly.net.degree);
     try t.expect(result.poly.uncertainty >= 0.5 and result.poly.uncertainty < 0.5 + 1e-12);
     for (0..17) |i| for (0..17) |j| {
@@ -85,8 +93,8 @@ test "scalar bound join preserves the full range and later estimates if the poly
     const b = B.variable(1, 1, 2);
     const last = B.interval(.point(3), true);
     const fallback = B.interval(.{ .lo = -1, .hi = 3 }, true);
-    try t.expectEqualDeep(fallback, B.join(&.{ &wide, &b, &last }).?);
-    try t.expectEqualDeep(fallback, B.join(&.{ &b, &wide, &last }).?);
+    try expectEqualBound(fallback, B.join(&.{ &wide, &b, &last }).?);
+    try expectEqualBound(fallback, B.join(&.{ &b, &wide, &last }).?);
     try t.expect(!B.join(&.{ &wide, &b }).?.estimated);
 }
 
@@ -95,7 +103,7 @@ test "scalar secants remain conservative when curvature would underflow" {
     const x = Bound.variable(0, 1e240, 4e240);
     const y = try x.unary(.sqrt);
     try t.expect(y.deviation(.{ 1e120, 2e120 }, 0) >= @sqrt(2.5e240) - 1.5e120);
-    const q = try Bound.constant(1e240).binary(.divide, x);
+    const q = try Bound.constant(1e240).binary(.divide, &x);
     try t.expect(q.deviation(.{ 1, 0.25 }, 0) >= 0.625 - 0.4);
 }
 
@@ -105,7 +113,7 @@ test "small integral powers cover the executed result for both signs and subnorm
         const n: f64 = @floatFromInt(i);
         for ([_]f64{ 1, 1e-52, 1e-105, 1e-159, 1e48 }) |k| {
             const x = Bound.variable(0, -k, 2 * k);
-            const y = try x.binary(.power, .constant(n));
+            const y = try x.binary(.power, &.constant(n));
             try t.expect(!y.estimated);
             for (0..65) |j| {
                 const u = @as(f64, @floatFromInt(j)) / 64;
@@ -124,12 +132,12 @@ test "tensor bounds retain the candidate when refining a single curved axis" {
     const B = @import("scalar_bound.zig").Bound(2);
     const u = B.variable(0, 0, 1);
     const v = B.variable(1, 0, 1);
-    const xy = try u.binary(.multiply, v);
+    const xy = try u.binary(.multiply, &v);
     const corners = [4]f64{ 0, 0, 1, 0 };
     try t.expect(!xy.estimated);
     try t.expect(xy.deviation(corners, 0) < 1e-12);
     inline for (.{ u, v }, 0..) |x, axis| {
-        const f = try xy.binary(.multiply, x);
+        const f = try xy.binary(.multiply, &x);
         // u^2 v - uv and uv^2 - uv have maximum deviation 1/4.
         try t.expect(f.deviation(corners, 0) >= 0.25);
         const err = f.deviation(corners, 0.26);
@@ -147,18 +155,18 @@ test "tensor scalar bounds enclose nonlinear operations, execution rounding and 
     const B = @import("scalar_bound.zig").Bound(2);
     const u = B.variable(0, 0, 1);
     const v = B.variable(1, 0, 1);
-    const product = try u.binary(.multiply, v);
+    const product = try u.binary(.multiply, &v);
     const root = try product.unary(.sqrt);
-    const ratio = try root.binary(.divide, try u.binary(.add, .constant(1)));
+    const ratio = try root.binary(.divide, &try u.binary(.add, &.constant(1)));
     try t.expect(!ratio.estimated);
     try t.expect((try ratio.unary(.cos)).estimated);
-    try t.expectError(error.Subdivide, u.binary(.divide, v));
-    const sixth = try product.binary(.power, .constant(6));
-    const seventh = try sixth.binary(.multiply, product);
+    try t.expectError(error.Subdivide, u.binary(.divide, &v));
+    const sixth = try product.binary(.power, &.constant(6));
+    const seventh = try sixth.binary(.multiply, &product);
     try t.expect(seventh.poly.net.isConstant());
     try t.expect(seventh.range.lo == 0 and seventh.range.hi == 1);
     const big = B.constant(0x1p52);
-    const rounded = try (try big.binary(.add, product)).binary(.subtract, big);
+    const rounded = try (try big.binary(.add, &product)).binary(.subtract, &big);
     try t.expect(rounded.deviation(.{ 0, 0, 1, 0 }, 0) >= 0.5);
     for (0..17) |i| for (0..17) |j| {
         const x = @as(f64, @floatFromInt(i)) / 16;
@@ -176,7 +184,7 @@ test "joint tensor refinement proves the original bilinear fit on all four boxes
     const B = @import("scalar_bound.zig").Bound(2);
     const x = B.variable(0, 0, 1);
     const y = B.variable(1, 0, 1);
-    const f = try (try x.binary(.multiply, x)).binary(.add, try y.binary(.multiply, y));
+    const f = try (try x.binary(.multiply, &x)).binary(.add, &try y.binary(.multiply, &y));
     // Residual x²-x + y²-y peaks in magnitude at the center. A single
     // axis split only reduces the initial control bound from 1 to 3/4.
     const d = f.deviation(.{ 0, 1, 2, 1 }, 0.51);
