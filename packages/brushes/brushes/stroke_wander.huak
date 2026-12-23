@@ -81,9 +81,7 @@ fn cuts_on_contour(curves:list) -> list
                     roots += [min(r, s), max(r, s)]
                 end
             end
-            for t in roots do
-                if t > 0 and t < 1 and i+t > i and i+t < i+1 then cuts += [Cut(time: i+t, corner: false)] end
-            end
+            cuts += [Cut(time: i+t, corner: false) for t in roots if t > 0 and t < 1 and i+t > i and i+t < i+1]
         end
         terminal := w
         if terminal == 0 then terminal = v end
@@ -147,16 +145,12 @@ fn wave_piece(guide:path, edge:measure, available:length, waves:list, shortest:l
     anchor := a
     across_offset := width/2
     if not forward then axis = -axis; anchor = b; across_offset = -width/2 end
-    active := []
-    for w in waves do
-        if 2*w.period <= available and ((forward and w.minus != 0pt) or (not forward and w.plus != 0pt)) then active += [w] end
-    end
+    active := [w for w in waves if 2*w.period <= available and ((forward and w.minus != 0pt) or (not forward and w.plus != 0pt))]
     if len(active) == 0 then return guide end
     context := Span(edge:, origin: dot(anchor, axis), across: dot(anchor, (-axis.y, axis.x))+across_offset, width:, forward:, waves: active, amount:)
     steps := int(max(2, ceil(4*length/shortest)))
     assert(steps <= MAX_SEGMENTS, "seal spectrum exceeds the geometry segment limit")
-    points := []
-    for i in 0:steps do points += [(length*(i/steps), 0pt)] end
+    points := [(length*(i/steps), 0pt) for i in 0:steps]
     return mapped(path(points), displaced, context, tolerance: min(width, shortest)*0.0005)
 end
 
@@ -224,8 +218,7 @@ export fn stroke_wander(shape:path, width:length, amount:float, spectrum:list) -
     boxes := contour_boxes(boundaries)
     strength := amount
     for attempt in 1:4 do
-        parts := []
-        for boundary in boundaries do parts += [wave_contour(boundary, waves, shortest, width, strength)] end
+        parts := [wave_contour(boundary, waves, shortest, width, strength) for boundary in boundaries]
         candidate := region_union(compound(parts), compound([]))
         contours := subpaths(candidate)
         if same_contours(contours, boxes, exteriors, width/2) then return candidate end

@@ -142,9 +142,7 @@ end
 // every other line here is a stroke.
 fn fills(content:object) -> list
     if content.kind == "picture" then
-        result := []
-        for child in content.children do result += fills(child) end
-        return result
+        return [item for child in content.children for item in fills(child)]
     end
     if content.kind == "path" and content.fill != false then return [content] end
     return []

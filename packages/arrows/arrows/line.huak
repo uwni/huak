@@ -47,12 +47,8 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
     if toe != none then ended = ended+1 end
     laid := []
     // How far from the start, and from the end, each strand runs clear.
-    starts := []
-    backs := []
-    for offset in strands do
-        starts += [0pt]
-        backs += [0pt]
-    end
+    starts := [0pt for offset in strands]
+    backs := [0pt for offset in strands]
     from:length? := none
     to:length? := none
     if toe != none then
@@ -62,7 +58,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
         laid += placed(shape, curve, total, 0pt, true)
         extra := overshoot(pen, outward)
         ends := necks(shape, style, strands)
-        for i in 0:len(strands)-1 do starts[i] = ends[i]+extra end
+        starts = [d+extra for d in ends]
         from = reach(shape)
     end
     if tip != none then
@@ -72,7 +68,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
         laid += placed(shape, curve, total, total, false)
         extra := overshoot(pen, onward)
         ends := necks(shape, style, strands)
-        for i in 0:len(strands)-1 do backs[i] = ends[i]+extra end
+        backs = [d+extra for d in ends]
         to = total-reach(shape)
     end
     for item in marks do
@@ -84,8 +80,7 @@ export fn line(curve:path, pen:pen; tip:function? = none, toe:function? = none, 
     end
     // Each strand is taken from the curve itself and then decorated between
     // the marks, as Fletcher decorates each extruded stroke on its own.
-    own := []
-    for i in 0:len(strands)-1 do own += shaft(curve, pen, total, strands[i], starts[i], total-backs[i], decoration, from, to) end
+    own := [piece for i in 0:len(strands)-1 for piece in shaft(curve, pen, total, strands[i], starts[i], total-backs[i], decoration, from, to)]
     under := []
     over := []
     for item in laid do sort(item, paint, own, under, over) end
@@ -170,12 +165,8 @@ end
 // end lies inside the mark's ink. The one place that decides where a shaft
 // meets its mark.
 fn necks(shape:Mark, style:Line, offsets:list) -> list
-    result := []
     shape_neck := shape.neck
-    if shape_neck != none then
-        for offset in offsets do result += [shape_neck] end
-        return result
-    end
+    if shape_neck != none then return [shape_neck for offset in offsets] end
     // A mark that keeps its shape stays straight where the strands beside
     // the line's own curve bend, so only a mark that bends with the line
     // meets them where its ink says.
@@ -185,8 +176,7 @@ fn necks(shape:Mark, style:Line, offsets:list) -> list
     ink := covering(shape, style.paint)
     box := bounds(ink)
     assert(len(box) == 2, "a mark that names no neck needs ink for the shaft to end in")
-    for offset in offsets do result += [inside(ink, box, style.thickness, offset)] end
-    return result
+    return [inside(ink, box, style.thickness, offset) for offset in offsets]
 end
 
 // How far behind the tip a mark ends a strand `offset` to the left of its
@@ -316,12 +306,8 @@ end
 // The region a piece's stroke covers, contour by contour, wound
 // counterclockwise like every region.
 fn outlines(piece:Piece) -> list
-    ranges := []
     spans:list := contour_ranges(piece.path)
-    for i in 0:len(spans)-1 do
-        span:list := spans[i]
-        ranges += [[i, span[0], span[1]]]
-    end
+    ranges := [[i, spans[i][0], spans[i][1]] for i in 0:len(spans)-1]
     return stroke_sections(piece.path, nib(piece), ranges)
 end
 

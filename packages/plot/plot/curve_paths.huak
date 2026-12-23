@@ -120,8 +120,7 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
             source := draw(path(grid), stroke)
             append(dst, mapped(source, graph_at, context, parameter: argument, tolerance: item.tolerance, max_step: 1pt))
         else
-            parameters := []
-            for p in grid do parameters += [low+(high-low)*(p.x/1pt)] end
+            parameters := [low+(high-low)*(p.x/1pt) for p in grid]
             parameters[len(grid)-1] = high
             source := draw(path(grid), stroke, parameters:)
             append(dst, mapped(source, point, context, tolerance: item.tolerance, max_step: 1pt))
@@ -147,11 +146,9 @@ fn flush(dst:picture, points:list, stroke:pen, panel:View, tolerance:length)
     end
     // On affine axes preserve exact lines, joins and stationary steps.
     // Otherwise x is linear in data coordinates only, so map it there.
-    parameters := []
-    for p in points do parameters += [p.x/1pt] end
+    parameters := [p.x/1pt for p in points]
     if panel.x.kind == "linear" then
-        for i in 0:len(points)-1 do points[i] = step_point(points[i], panel) end
-        append(dst, draw(path(points), stroke, parameters:))
+        append(dst, draw(path([step_point(p, panel) for p in points]), stroke, parameters:))
     else
         step := 1pt
         for p in points do step = max(step, max(abs(p.x), abs(p.y))) end
@@ -171,7 +168,7 @@ fn staircase(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float,
     if low > item.low then first = scales.searchsorted(xs, low) end
     if high < item.high then stop = scales.searchsorted(xs, high, right: true) end
     if xs[first] > low then points += [vertex(panel, low, ys[first-1])] end
-    for i in first:stop-1 do points += [vertex(panel, xs[i], ys[i])] end
+    points += [vertex(panel, xs[i], ys[i]) for i in first:stop-1]
     if xs[stop-1] < high then points += [vertex(panel, high, ys[stop-1])] end
     flush(dst, points, stroke, panel, item.tolerance)
 end

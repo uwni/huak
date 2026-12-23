@@ -27,11 +27,7 @@ fn indexed_fibre(profile:list, reference:string, at:any = grid(0, 0); style:Styl
     pins := terminals("A", "B", reach: 5*m)
     trace(art, path(pins[0].point, pins[1].point), s)
     append(art, optical_fibre_mark(m, style: s), translate((-m, 0pt)))
-    pts := []
-    for p in profile do
-        v:vec2 := p
-        pts += [(v.x*m, v.y*m)]
-    end
+    pts := [(p.x*m, p.y*m) for p in profile]
     trace(art, path(pts), s)
     if reference == "S01320" then
         trace(art, path((3*m, -m), (3*m, m)), s)
@@ -105,23 +101,20 @@ end
 
 // Local vectors point from the centre toward the branch ports, top to bottom.
 fn fan_rays(dir:int, ways:int?, directions:list?) -> list
-    n := ways ?? 2
-    if directions != none then
-        n = len(directions)
-        assert(ways == none or ways == n, "optical branch directions must match ways")
+    if directions == none then
+        n := ways ?? 2
+        assert(n >= 2, "optical splitter/combiner needs at least two ways")
+        return [(dir*cos(45deg-90deg*i/(n-1)), sin(45deg-90deg*i/(n-1))) for i in 0:n-1]
     end
+    n := len(directions)
+    assert(ways == none or ways == n, "optical branch directions must match ways")
     assert(n >= 2, "optical splitter/combiner needs at least two ways")
     rays := []
     for i in 0:n-1 do
-        if directions == none then
-            a := 45deg-90deg*i/(n-1)
-            rays += [(dir*cos(a), sin(a))]
-        else
-            ray := unit(directions[i])
-            assert(dir*ray.x > 0, "optical branches must point toward the curved side")
-            assert(i == 0 or ray.y < rays[i-1].y, "optical branches must run from top to bottom")
-            rays += [ray]
-        end
+        ray := unit(directions[i])
+        assert(dir*ray.x > 0, "optical branches must point toward the curved side")
+        assert(i == 0 or ray.y < rays[i-1].y, "optical branches must run from top to bottom")
+        rays += [ray]
     end
     return rays
 end

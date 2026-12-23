@@ -51,7 +51,7 @@ export fn prepare(batch:BarCaptions, fig:Figure, ax:Panel)
     end
     size := spec.font_size ?? ax.font_size ?? fig.font_size
     theme := theme_for(spec, fig, size)
-    for d in batch.data do batch.bodies += [caption(spec, d, size, theme)] end
+    batch.bodies += [caption(spec, d, size, theme) for d in batch.data]
 end
 
 // a and b are opposite projected corners, ordered from base to tip.

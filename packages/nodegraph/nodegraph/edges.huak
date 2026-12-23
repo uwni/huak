@@ -110,7 +110,7 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
     first = defocused(first, item.first, objects, last)
     last = defocused(last, item.last, objects, start_center)
     points := [first]
-    for i in 0:len(item.via)-1 do points += layout.resolve(item.via[i], objects, cells, axes) end
+    points += [layout.resolve(v, objects, cells, axes) for v in item.via]
     corner:string := item.corner
     assert(corner == "none" or corner == "horizontal" or corner == "vertical", "corner must be none, horizontal or vertical")
     if corner == "horizontal" then points += (last.x, first.y) end
@@ -163,10 +163,7 @@ end
 export fn resolve(items:list, prepared:layout.LayoutResult) -> list
     objects := layout.Geometry(objects: copy(prepared.geometry.objects), by_name: copy(prepared.geometry.by_name), cells: prepared.cells, axes: prepared.axes)
     result := []
-    pending := []
-    for i in 0:len(items)-1 do
-        if items[i].kind == "edge" then pending += [i] end
-    end
+    pending := [i for i in 0:len(items)-1 if items[i].kind == "edge"]
     while len(pending) > 0 do
         waiting := []
         for source_index in pending do

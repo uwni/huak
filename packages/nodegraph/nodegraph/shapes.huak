@@ -125,16 +125,10 @@ export fn ellipse_shape(center:vec2, size:vec2, factor:float = 1) -> path
 end
 
 fn oriented(points:list, dir:string) -> list
-    flip := dir == "left" or dir == "right"
-    rotate := dir == "left" or dir == "bottom"
-    result := []
-    for i in 0:len(points)-1 do
-        p:vec2 := points[i]
-        if flip then p = (p.y, p.x) end
-        if rotate then p = (-p.x, -p.y) end
-        result += [p]
-    end
-    return result
+    if dir == "right" then return [(p.y, p.x) for p in points] end
+    if dir == "left" then return [(-p.y, -p.x) for p in points] end
+    if dir == "bottom" then return [(-p.x, -p.y) for p in points] end
+    return points
 end
 
 export fn cylinder_rim(size:vec2, shape:Cylinder = Cylinder()) -> length
@@ -242,9 +236,7 @@ export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) 
     else
         panic("unsupported nodegraph shape: " + kind)
     end
-    moved := []
-    for i in 0:len(points)-1 do moved += center+points[i] end
-    return path(moved, true)
+    return path([center+p for p in points], true)
 end
 
 export fn text_center(dst:object, body:text, center:vec2, angle:angle = 0deg)

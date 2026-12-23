@@ -44,16 +44,11 @@ fn make_chart(kind:string, count:int) -> picture
     elseif kind == "levels" then
         plotting a do +graph levels over [0, count-1] end
     elseif kind == "heatmap" then
-        rows := []
-        for y in 0:99 do
-            row := []
-            for x in 0:99 do row += [math.sin((x+y)*3deg)] end
-            rows += [row]
-        end
+        rows := [[math.sin((x+y)*3deg) for x in 0:99] for y in 0:99]
         plotting a do +heatmap rows; colorbar "right" end
     else
-        x := []; y := []
-        for i in 0:count-1 do x += [float(i)]; y += [math.sin(i*1deg)] end
+        x := [float(i) for i in 0:count-1]
+        y := [math.sin(i*1deg) for i in 0:count-1]
         plotting a do
             if kind == "scatter" then +scatter x x y y
             else +lines x x y y end
@@ -62,6 +57,5 @@ fn make_chart(kind:string, count:int) -> picture
     return render f
 end
 
-plots := []
-for i in 1:batch do plots += [make_chart(kind, count)] end
+plots := [make_chart(kind, count) for i in 1:batch]
 default plots[0]

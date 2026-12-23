@@ -41,10 +41,7 @@ end
 // Kahn traversal assigns the longest upstream distance, even for an
 // unordered edge list. Only sinks move to the final column.
 fn columns(nodes:list) -> list
-    queue := []
-    for node in nodes do
-        if node.pending == 0 then queue += [node] end
-    end
+    queue := [node for node in nodes if node.pending == 0]
     last := 0
     i := 0
     while i < len(queue) do
@@ -59,8 +56,7 @@ fn columns(nodes:list) -> list
         i = i+1
     end
     assert(i == len(nodes), "sankey flows must be acyclic")
-    result := []
-    for j in 0:last do result += [[]] end
+    result := [[] for j in 0:last]
     for node in nodes do
         if len(node.outgoing) == 0 then node.depth = last end
         column:list := result[node.depth]

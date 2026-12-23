@@ -9,12 +9,7 @@ import "../nodegraph.huak".{Anchor, Node, Scene, Edge, absolute, relative, port}
 radius := 32pt
 rim := circle((0pt, 0pt), radius)
 count := 84
-roots := []
-for i in 0:count-1 do
-    t := (i+0.5+0.25*sin(i*103deg))/count
-    root := point_at(rim, t*len(rim))
-    roots += [Anchor("hair"+str(i), root, port: true)]
-end
+roots := [Anchor("hair"+str(i), point_at(rim, (i+0.5+0.25*sin(i*103deg))/count*len(rim)), port: true) for i in 0:count-1]
 
 ink := rgb(0.08, 0.28, 0.39)
 d := Scene(margin: 4pt)

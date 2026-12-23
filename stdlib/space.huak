@@ -75,7 +75,7 @@ end
 export fn surface(rows:list) -> shape
     assert(len(rows) >= 2, "a surface needs at least two rows")
     arguments := [len(rows), len(rows[0])]
-    for row in rows do arguments += row end
+    arguments += [point for row in rows for point in row]
     return Shape("grid", arguments)
 end
 
@@ -126,9 +126,7 @@ end
 
 export fn silhouette(projection:Projection) -> path
     // Visible faces tile the image. Normalize their shared borders in one pass.
-    paths := []
-    for face in projection.visible_faces do paths += [face.region] end
-    return region(compound(paths))
+    return region(compound([face.region for face in projection.visible_faces]))
 end
 
 // Smooth light replaces the isophote bands with continuous fields on the
@@ -150,17 +148,15 @@ export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:boo
     field_arg:any := false
     if field != none then field_arg = field end
     result := project_scene(shapes, view.azimuth, view.elevation, view.focus, tolerance, faces, light_arg, spot, isophotes, smooth, field_arg, field_tolerance, field_step)
-    layers := []
     count:int := result[2]
-    for i in 0:count-1 do layers += [Layer()] end
+    layers := [Layer() for i in 0:count-1]
     for row in result[0] do
         line := Line(curve: row[0], source: row[1], kind: row[2], visible: row[3] == 0, other_source: row[4])
         lines += [line]
         if faces then layers[count-1-row[3]].lines += [line] end
     end
     for row in result[1] do
-        shades := []
-        for band in row[4] do shades += [Shade(region: band[0], diffuse: band[1])] end
+        shades := [Shade(region: band[0], diffuse: band[1]) for band in row[4]]
         highlight:path? := none
         if row[5] != false then highlight = row[5] end
         fields:SmoothField? := none

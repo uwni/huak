@@ -7,12 +7,7 @@ export fn get(dictionary:dict, key:string, fallback:any) -> any
 end
 
 export fn values(dictionary:dict) -> list
-    names := keys(dictionary)
-    result := []
-    for i in 0:len(names)-1 do
-        result += [dictionary[names[i]]]
-    end
-    return result
+    return [dictionary[name] for name in keys(dictionary)]
 end
 
 // Persistent updates copy the outer dictionary and preserve nested references.

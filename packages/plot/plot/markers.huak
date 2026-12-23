@@ -86,10 +86,7 @@ end
 fn clearance(symbol:Marker, shape:path, ink:color) -> path
     sample := picture()
     paint(sample, symbol, shape, (0pt, 0pt), ink)
-    outer := []
-    for contour in subpaths(region(sample)) do
-        if signed_area(contour) > 0 then outer += [contour] end
-    end
+    outer := [contour for contour in subpaths(region(sample)) if signed_area(contour) > 0]
     return offset(compound(outer), symbol.gap, join: "round")
 end
 
@@ -99,8 +96,7 @@ export fn finish(dst:picture, strokes:picture, symbol:Marker?, positions:list, i
     shape := prepare(symbol)
     if strokes != dst and symbol.gap > 0pt and len(positions) > 0 then
         mask := clearance(symbol, shape, ink)
-        holes := []
-        for p in positions do holes += [transformed(mask, translate(p))] end
+        holes := [transformed(mask, translate(p)) for p in positions]
         exclude(dst, [strokes], compound(holes))
     end
     for p in positions do paint(dst, symbol, shape, p, ink) end

@@ -21,10 +21,7 @@ fn add_legends(panel:View, index:int)
     body:text? := item.label
     if body != none then panel.legends += [LegendEntry(index, body)] end
     if kind == "segments" and item.ends != none then
-        for endpoint in [item.ends.start, item.ends.finish] do
-            label:text? := endpoint.label
-            if label != none then panel.legends += [LegendEntry(index, label, endpoint:)] end
-        end
+        panel.legends += [LegendEntry(index, endpoint.label, endpoint:) for endpoint in [item.ends.start, item.ends.finish] if endpoint.label != none]
     end
 end
 

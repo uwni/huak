@@ -20,13 +20,11 @@ fn check(device:Node, expected:list)
         if a.port then pins[a.name] = a.point end
     end
     assert(len(pins) == len(expected))
+    ports := [device.port(name) for name in expected]
+    wires := [c.wire(p, relative(p, (30pt, 0pt))) for p in ports]
+    for wire in wires do assert(wire.marks == []) end
     items := [device]
-    for name in expected do
-        p := device.port(name)
-        wire := c.wire(p, relative(p, (30pt, 0pt)))
-        assert(wire.marks == [])
-        items += [wire]
-    end
+    items += wires
     g := ng.geometry(items)
     for i in 0:len(expected)-1 do
         curve := g.objects[i+1].curve

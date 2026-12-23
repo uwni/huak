@@ -194,17 +194,10 @@ export fn decade_ticks(s:Domain, multipliers:list, budget:int = 2048) -> list
 end
 
 export fn minor_ticks(s:Domain, major:list) -> list
-    result := []
-    if s.kind == "category" then return result end
+    if s.kind == "category" then return [] end
     if s.kind == "log10" then
         assert(s.high-s.low < 512, "too many logarithmic minor ticks")
-        for value in decade_ticks(s, [2, 3, 4, 5, 6, 7, 8, 9], 4104) do
-            if index(major, value) < 0 then result += [value] end
-        end
-    else
-        for i in 1:len(major)-1 do
-            for j in 1:4 do result += [major[i-1]+(major[i]-major[i-1])*j/5] end
-        end
+        return [value for value in decade_ticks(s, [2, 3, 4, 5, 6, 7, 8, 9], 4104) if index(major, value) < 0]
     end
-    return result
+    return [major[i-1]+(major[i]-major[i-1])*j/5 for i in 1:len(major)-1 for j in 1:4]
 end

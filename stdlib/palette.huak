@@ -13,9 +13,7 @@ end
 export fn steps(colors:list, count:int; space:string = "rgb") -> list
     assert(count > 0, "palette steps must be positive")
     if count == 1 then return [sample(colors, 0.5, space: space)] end
-    result := []
-    for i in 0:count-1 do result += sample(colors, i/(count-1), space: space) end
-    return result
+    return [sample(colors, i/(count-1), space: space) for i in 0:count-1]
 end
 
 export fn reversed(colors:list) -> list

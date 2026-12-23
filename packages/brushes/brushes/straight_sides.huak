@@ -16,9 +16,7 @@ end
 // Equal contour counts alone can hide a lost stroke replaced by a small island.
 // Match each original contour once, within the largest allowed local change.
 export fn contour_boxes(boundaries:list) -> list
-    boxes := []
-    for boundary in boundaries do boxes += [bounds(boundary)] end
-    return boxes
+    return [bounds(boundary) for boundary in boundaries]
 end
 
 export fn same_contours(boundaries:list, boxes:list, exteriors:int, tolerance:length) -> bool

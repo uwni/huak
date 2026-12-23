@@ -66,16 +66,17 @@ fn automatic(r:TickSet) -> list
     return result
 end
 
+fn in_piece(scale:scales.Domain, value:any) -> bool
+    t := scales.coordinate(scale, value)
+    return t >= 0 and t <= 1
+end
+
 fn resolve_minors(r:TickSet)
     setting:any := r.spec.minor
     if setting == true then
         r.minor = []
         for piece in r.partition.pieces do
-            local := []
-            for value in r.major do
-                t := scales.coordinate(piece.scale, value)
-                if t >= 0 and t <= 1 then local += [value] end
-            end
+            local := [value for value in r.major if in_piece(piece.scale, value)]
             r.minor += scales.minor_ticks(piece.scale, local)
         end
     elseif setting != false then
@@ -104,11 +105,9 @@ export fn refine(sets:list) -> bool
         if r.fixed or r.fit >= r.count then continue end
         r.count = r.fit
         if r.domain.kind == "category" then
-            thinned := []
             cats := r.domain.categories
             stride:int := max(1, int(ceil(float(len(cats))/r.count)))
-            for i in 0:stride:len(cats)-1 do thinned += [cats[i]] end
-            r.major = thinned
+            r.major = [cats[i] for i in 0:stride:len(cats)-1]
         else r.major = automatic(r) end
         resolve_minors(r)
         changed = true

@@ -107,12 +107,8 @@ end
 // The highlight's whites over the glint, and their levels: nine stops follow
 // the glow's square within 1/256 of its opacity.
 fn glow_stops() -> list
-    whites := []
-    levels := []
-    for k in 0:8 do
-        levels += [k / 8]
-        whites += [rgb(1, 1, 1, glow(k / 8))]
-    end
+    levels := [k / 8 for k in 0:8]
+    whites := [rgb(1, 1, 1, glow(k / 8)) for k in 0:8]
     return [whites, levels]
 end
 GLOW_STOPS := glow_stops()
@@ -142,8 +138,7 @@ fn smooth_light(face:VisibleFace, field:SmoothField, ink:color) -> picture
         end
         return result
     end
-    glows := []
-    for glint in field.glint do glows += [glow(glint)] end
+    glows := [glow(glint) for glint in field.glint]
     shine := false
     for g in glows do if g > 0 then shine = true end end
     if field.kind == "constant" then
@@ -157,8 +152,7 @@ fn smooth_light(face:VisibleFace, field:SmoothField, ink:color) -> picture
             stops := profile_stops(field, colors, SHADE_LEVELS)
             append(result, fill(face.region, gradient.linear(start, stop, stops[0], offsets: stops[1])))
             if shine then
-                whites := []
-                for g in glows do whites += [rgb(1, 1, 1, g)] end
+                whites := [rgb(1, 1, 1, g) for g in glows]
                 append(result, fill(face.region, gradient.linear(start, stop, whites, offsets: field.positions)))
             end
         end

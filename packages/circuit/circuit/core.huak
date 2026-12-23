@@ -223,9 +223,7 @@ end
 
 export fn numbered(prefix:string, count:int; start:int = 0) -> list
     assert(count >= 0, "pin count must be nonnegative")
-    names := []
-    for i in 0:count-1 do names += [prefix+str(start+i)] end
-    return names
+    return [prefix+str(start+i) for i in 0:count-1]
 end
 
 fn span(count:int, pitch:length) -> length

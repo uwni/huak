@@ -17,14 +17,8 @@ end
 
 // The x spans of the separate pieces of ink inside `window`, in order.
 fn spans(content:object, window:path) -> list
-    result := []
-    for piece in subpaths(region_intersection(ink(content), window)) do
-        box := bounds(piece)
-        low:vec2 := box[0]
-        high:vec2 := box[1]
-        result += [[low.x, high.x, low.y, high.y]]
-    end
-    return result
+    boxes := [bounds(piece) for piece in subpaths(region_intersection(ink(content), window))]
+    return [[box[0].x, box[1].x, box[0].y, box[1].y] for box in boxes]
 end
 
 // Whether two objects put down the same pieces of ink inside `window`, to

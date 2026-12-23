@@ -46,12 +46,10 @@ end
 // A half-step at each end meets the straight leads on the centreline.
 export fn zigzag(width:length, height:length; bends:int = 6, first_up:bool = true) -> path
     assert(bends > 0 and width > 0pt and height > 0pt, "zigzag needs positive dimensions and bend count")
-    points := [(-width/2, 0pt)]
     rise := height/2
     if not first_up then rise = -rise end
-    for i in 0:bends-1 do
-        points += [((2*i+1-bends)*width/(2*bends), (1-2*(i%2))*rise)]
-    end
+    points := [(-width/2, 0pt)]
+    points += [((2*i+1-bends)*width/(2*bends), (1-2*(i%2))*rise) for i in 0:bends-1]
     points += [(width/2, 0pt)]
     return path(points)
 end

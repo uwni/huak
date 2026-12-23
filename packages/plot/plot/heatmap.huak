@@ -6,7 +6,7 @@ import "scales.huak".degenerate_pad
 
 fn edges(supplied:list, count:int) -> list
     result := copy(supplied)
-    if len(result) == 0 then for i in 0:count do result += [float(i)] end end
+    if len(result) == 0 then result = [float(i) for i in 0:count] end
     assert(len(result) == count+1, "heatmap edges do not match matrix dimensions")
     for i in 1:len(result)-1 do assert(result[i] > result[i-1], "heatmap edges must increase") end
     return result

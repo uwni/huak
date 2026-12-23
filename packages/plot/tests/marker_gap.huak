@@ -97,8 +97,8 @@ assert(len(region_intersection(region(render nearby), rectangle(center(nearby)-(
 // and put the same gap in the legend sample.
 dense := Figure(800pt, 140pt, background: none)
 row := add_panel(dense, Panel(x: Scale(limits: [-1, 50]), y: Scale(limits: [0, 1]), legend: inside(x: 0)))
-xs := []; ys := []
-for i in 0:49 do xs += [i]; ys += [0.3] end
+xs := [i for i in 0:49]
+ys := [0.3 for i in 0:49]
 dot := marker("circle", size: 6pt, gap: 1pt, pen: pen(rgb(0, 0, 0), 1pt))
 plotting row do
     +Lines(xs, ys, marker: dot, dash: [7pt, 1pt], label: typ[Samples])

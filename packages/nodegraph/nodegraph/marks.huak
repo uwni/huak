@@ -181,18 +181,18 @@ fn stroked(curve:path, line:tips.Line) -> tips.Piece
     return tips.Piece(path: curve, stroke: line.paint, width: line.thickness, cap: "round", join: "round")
 end
 
+fn moved_piece(item:tips.Piece, m:transform) -> tips.Piece
+    piece := copy(item)
+    piece.path = transformed(piece.path, m)
+    return piece
+end
+
 // A mark turned to point back at its line: its pieces mirrored end for end
 // within the length its ink spans.
 fn pointed(pieces:list, rev:bool) -> list
     if not rev then return pieces end
     mirror := compose(scale(-1, 1), translate((-length_of(pieces), 0pt)))
-    result := []
-    for item in pieces do
-        piece:tips.Piece := copy(item)
-        piece.path = transformed(piece.path, mirror)
-        result += [piece]
-    end
-    return result
+    return [moved_piece(item, mirror) for item in pieces]
 end
 
 // How far behind the tip the ink of a mark's pieces reaches.
@@ -295,14 +295,7 @@ end
 fn repeated(line:tips.Line; mark:function, count:int) -> tips.Mark
     shape:tips.Mark := mark(line)
     spacing := apart(line)
-    pieces := []
-    for k in 0:count-1 do
-        for item in shape.pieces do
-            piece:tips.Piece := copy(item)
-            piece.path = transformed(piece.path, translate((-k*spacing, 0pt)))
-            pieces += [piece]
-        end
-    end
+    pieces := [moved_piece(item, translate((-k*spacing, 0pt))) for k in 0:count-1 for item in shape.pieces]
     neck := tips.neck(shape, line)
     shift := (count-1)*spacing
     pieces += [tips.Piece(path: path((-neck-shift, 0pt), (-neck, 0pt)), stroke: line.paint, width: line.thickness)]

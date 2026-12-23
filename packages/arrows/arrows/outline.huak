@@ -36,12 +36,7 @@ end
 // The points mirrored end for end within a mark `length` long, so that it
 // points back at its line.
 export fn reflected(points:list, length:length) -> list
-    result := []
-    for point in points do
-        p:vec2 := point
-        result += [(-length-p.x, p.y)]
-    end
-    return result
+    return [(-length-p.x, p.y) for p in points]
 end
 
 // A closed polygon inked as a mark: filled with the line's paint (fill true),

@@ -52,13 +52,11 @@ fn tick_text(r:AxisLayout, values:list, font:length, tick_style:typ.module?) -> 
         return supplied
     end
     if not r.spec.labels_visible then return [] end
-    result := []
     format := r.spec.format
-    for value in values do
-        if r.mapping.domain.kind == "category" then result += [labels.literal(str(value), size, style)]
-        else result += [labels.number(value, size, format, style)] end
+    if r.mapping.domain.kind == "category" then
+        return [labels.literal(str(value), size, style) for value in values]
     end
-    return result
+    return [labels.number(value, size, format, style) for value in values]
 end
 
 // The final span includes equal-aspect fitting and the margins of peers

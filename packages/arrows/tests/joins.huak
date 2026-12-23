@@ -32,9 +32,7 @@ end
 
 // The ink of several objects together.
 fn inks(objects:list) -> path
-    regions := []
-    for item in objects do regions += [region(item)] end
-    return region_union(compound(regions), compound([]))
+    return region_union(compound([region(item) for item in objects]), compound([]))
 end
 
 // What of a shaft shows beside a head, to within the region operations'

@@ -44,10 +44,7 @@ near(ng.anchor(g, "link", "end"), ng.anchor(g, "box", "north"))
 
 // Nonuniform angular samples on a circle, connected by scene handle. No
 // port or custom anchor changes the component's outline or grid footprint.
-roots := []
-for angle in [6deg, 19deg, 78deg, 211deg] do
-    roots += [Anchor(str(angle), 17pt*(cos(angle), sin(angle)), port: true)]
-end
+roots := [Anchor(str(angle), 17pt*(cos(angle), sin(angle)), port: true) for angle in [6deg, 19deg, 78deg, 211deg]]
 d := Scene()
 handles := []
 ng.drawing d do

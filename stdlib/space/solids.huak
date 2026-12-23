@@ -121,19 +121,19 @@ fn solids(faces:list, inks:list, piece:string, tones:Tones = Tones()) -> list
         ink:color := inks[source]
         opaque := with_alpha(ink, 1)
         body := picture()
-        pieces := []
-        for face in faces do
-            if face.source == source then
-                if piece == "light" then
-                    append(body, face_light(face, opaque))
-                elseif piece == "faces" then
-                    pieces += [face_piece(face, opaque, tones)]
-                else
-                    for row in tone_rows(face, tones) do pieces += [[row[0], tone(opaque, row[0]), row[1]]] end
-                end
+        if piece == "light" then
+            for face in faces do
+                if face.source == source then append(body, face_light(face, opaque)) end
             end
+        else
+            pieces := []
+            if piece == "faces" then
+                pieces = [face_piece(face, opaque, tones) for face in faces if face.source == source]
+            else
+                pieces = [[row[0], tone(opaque, row[0]), row[1]] for face in faces if face.source == source for row in tone_rows(face, tones)]
+            end
+            for row in tiers(pieces) do append(body, fill(row[1], row[0])) end
         end
-        for row in tiers(pieces) do append(body, fill(row[1], row[0])) end
         if len(body.children) > 0 then
             if ink.a < 1 then opacity(body, ink.a) end
             bodies += [body]
@@ -224,8 +224,7 @@ export fn colored(faces:list, colors:list, levels:list; light:bool = false, behi
     drawn := picture()
     alpha := uniform_alpha(colors)
     if alpha >= 0 then
-        opaque := []
-        for c in colors do opaque += [with_alpha(c, 1)] end
+        opaque := [with_alpha(c, 1) for c in colors]
         for face in faces do append_field_face(drawn, face, opaque, levels, light, true, paper) end
         if alpha < 1 and len(drawn.children) > 0 then opacity(drawn, alpha) end
     else

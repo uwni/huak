@@ -2,33 +2,29 @@ import paint.*
 import math.{floor}
 import "../nodegraph.huak".{diagram, grid, absolute, Node, Edge, Mark, Rect, Circle, Ellipse, Pill, Parallelogram, Trapezium, Diamond, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, stretched_glyph}
 
-shape_list := [Rect(), Circle(), Ellipse(), Pill(), Parallelogram(), Trapezium(), Diamond(), Triangle(), House(), Chevron(), Hexagon(), Octagon(), Cylinder()]
-nodes := []
-i := 0
-for s in shape_list do
-    title:string := s.kind
-    nodes += [Node(typ[#huak.title], grid(i%4, int(floor(i/4))), name: title, shape: s, thickness: 0.6pt, fill: rgb(0.94, 0.97, 1))]
-    i = i + 1
+fn label_text(title:string) -> text
+    return typ[#huak.title]
 end
+
+shape_list := [Rect(), Circle(), Ellipse(), Pill(), Parallelogram(), Trapezium(), Diamond(), Triangle(), House(), Chevron(), Hexagon(), Octagon(), Cylinder()]
+nodes := [
+    Node(label_text(shape_list[i].kind), grid(i%4, int(floor(i/4))), name: shape_list[i].kind, shape: shape_list[i], thickness: 0.6pt, fill: rgb(0.94, 0.97, 1))
+    for i in 0:len(shape_list)-1
+]
 export shapes := diagram(nodes)
 default shapes
 
 types := ["head", "doublehead", "triplehead", "harpoon", "straight", "solid", "stealth", "latex", "cone", "circle", "square", "diamond", "bar", "doublebar", "triplebar", "cross", "slash", "bracket", "parenthesis", "hook", "hooks", "n", "n?", "n!", "1", "1?", "1!", "crowfoot"]
-items := []
-i = 0
-for title in types do
-    a := absolute((0pt, -i*28pt))
-    b := absolute((160pt, -i*28pt))
-    items += [Edge(a, b, marks: [Mark(title)], mark_size: 7pt, label: typ[#huak.title], label_pos: 0.35)]
-    i = i + 1
-end
-export marks := diagram(items)
+export marks := diagram([
+    Edge(absolute((0pt, -i*28pt)), absolute((160pt, -i*28pt)), marks: [Mark(types[i])], mark_size: 7pt, label: label_text(types[i]), label_pos: 0.35)
+    for i in 0:len(types)-1
+])
 
-items = []
-for i in 0:2 do
-    kind:string := ["wave", "zigzag", "coil"][i]
-    items += [Edge(absolute((0pt, -i*35pt)), absolute((160pt, -i*35pt)), decoration: kind, label: typ[#huak.kind], bend: 10deg)]
-end
+dec_kinds := ["wave", "zigzag", "coil"]
+items := [
+    Edge(absolute((0pt, -i*35pt)), absolute((160pt, -i*35pt)), decoration: dec_kinds[i], label: label_text(dec_kinds[i]), bend: 10deg)
+    for i in 0:len(dec_kinds)-1
+]
 // A double line as tikz-cd draws one (TikZ's `double equal sign distance`):
 // the centres of its two lines lie 0.45ex apart, in the x-height of the font
 // the labels are set in.
@@ -37,10 +33,8 @@ items += [Edge(absolute((0pt, -105pt)), absolute((160pt, -105pt)), extrude: [-0.
 items += [Edge(absolute((0pt, -140pt)), absolute((160pt, -140pt)), dash: [4pt, 2pt], label: typ[dashed])]
 export decorations := diagram(items)
 
-items = []
-for i in 0:2 do
-    kind:string := ["brace", "bracket", "paren"][i]
-    glyph := stretched_glyph(kind, 90pt)
-    items += [Node(glyph, grid(0, i), name: kind, shape: none)]
-end
-export stretched := diagram(items)
+glyph_kinds := ["brace", "bracket", "paren"]
+export stretched := diagram([
+    Node(stretched_glyph(glyph_kinds[i], 90pt), grid(0, i), name: glyph_kinds[i], shape: none)
+    for i in 0:len(glyph_kinds)-1
+])

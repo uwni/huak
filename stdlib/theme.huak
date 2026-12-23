@@ -21,10 +21,7 @@ end
 
 export fn dark() -> Theme
     import colors.{graphite, muscovite, chalk}
-    series := palette.huak()
-    for i in 0:len(series)-1 do
-        series[i] = mix(series[i], muscovite, 0.42, space: "oklab")
-    end
+    series := [mix(c, muscovite, 0.42, space: "oklab") for c in palette.huak()]
     return Theme(
         paper: graphite,
         ink: chalk,

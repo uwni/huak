@@ -65,8 +65,7 @@ for kind in kinds do
             content := drawn(guide, [model.Mark(kind, position: position, reverse: position == 0, size: 18pt, bend: enabled == 1, stroke: red, fill: red)], 1.2pt)
             parts := content.children[0].children
             shaft := ink_of(parts[0])
-            regions := []
-            for part in parts[1:] do regions += [region(part)] end
+            regions := [region(part) for part in parts[1:]]
             head := region_union(compound(regions), compound([]))
             near_tip := circle(curves.position(guide, position).point, 1.2pt)
             assert(len(region_difference(region_intersection(shaft, near_tip), offset(head, 0.001pt))) == 0, "the final shaft must not protrude beside an arrow tip")

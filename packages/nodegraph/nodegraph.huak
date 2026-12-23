@@ -112,9 +112,7 @@ fn prepared_items(items:list, node_defocus:float) -> list
             assert(not dict_contains(names, enc.name), "duplicate diagram object name: " + enc.name)
             names[enc.name] = true
             assert(len(enc.members) > 0, "enclose needs at least one node")
-            member_names := []
-            for m in enc.members do member_names += [member_name(m)] end
-            enc.members = member_names
+            enc.members = [member_name(m) for m in enc.members]
             if enc.defocus == none then enc.defocus = node_defocus end
             result += [enc]
         else
@@ -139,11 +137,9 @@ fn prepared_items(items:list, node_defocus:float) -> list
                 end
                 assert(found, "automatic edge end has no following node")
             end
-            resolved_via := []
-            for v in e.via do resolved_via += [endpoint(v)] end
             e.first = first
             e.last = last
-            e.via = resolved_via
+            e.via = [endpoint(v) for v in e.via]
             result += [e]
         end
     end

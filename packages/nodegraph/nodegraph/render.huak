@@ -324,7 +324,7 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     rendered_strands := []
     plain_strands := []
     if (collect_strands and decoration == none) or (crossing and not has_bridge) then
-        for offset in strands do plain_strands += [tips.strand(curve, offset)] end
+        plain_strands = [tips.strand(curve, offset) for offset in strands]
     end
     if collect_strands then
         if decoration != none then rendered_strands = reshaped else rendered_strands = plain_strands end
@@ -334,9 +334,8 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
         assert(gap > 0pt, "crossing_width must be positive")
         clearance_curves := plain_strands
         if has_bridge then clearance_curves = reshaped end
-        for clearance_curve in clearance_curves do
-            below += region_union(stroke_outline(clearance_curve, pen(ink, gap, cap: "round", join: "round", miter_limit: 4, dash:, dash_phase: phase)), compound([]))
-        end
+        clearance_pen := pen(ink, gap, cap: "round", join: "round", miter_limit: 4, dash:, dash_phase: phase)
+        below += [region_union(stroke_outline(clearance_curve, clearance_pen), compound([])) for clearance_curve in clearance_curves]
     end
     result := picture()
     append(result, content)
@@ -352,6 +351,11 @@ end
 
 fn item_layer(item:any) -> float
     return item.source.layer
+end
+
+fn paint_item(item:any) -> PaintedObject
+    if item.kind == "edge" then return edge_object(item) end
+    return node_object(item)
 end
 
 // Paints resolved nodes and edges in layer order so any edge with `bridge`
@@ -374,17 +378,14 @@ export fn render_items(items:list, extras:list = [], margin:length = 0pt) -> pic
             if item.kind == "edge" then
                 painted := edge_object(item, under, true)
                 pictures += [painted]
-                for strand in painted.strands do under += [strand] end
+                under += painted.strands
             else
                 pictures += [node_object(item)]
             end
         end
     else
-        for item in items do
-            if item.kind == "edge" then pictures += [edge_object(item)]
-            else pictures += [node_object(item)] end
-        end
+        pictures = [paint_item(item) for item in items]
     end
-    for extra in extras do pictures += [extra] end
+    pictures += extras
     return compose_objects(pictures, margin)
 end

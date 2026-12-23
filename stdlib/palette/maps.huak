@@ -5,9 +5,7 @@
 import color.hex
 
 fn decode(values:list) -> list
-    result := []
-    for value in values do result += hex(value) end
-    return result
+    return [hex(value) for value in values]
 end
 
 export fn magma() -> list

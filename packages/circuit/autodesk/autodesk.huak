@@ -49,7 +49,6 @@ export fn symbol(id:string, at:any = grid(0, 0); stroke:color = rgb(0, 0, 0), th
             assert(dict_contains(available, key), "unknown visible attribute "+key+" on "+id)
         end
     end
-    anchors := []
     art := render(record["items"], elements, unit, stroke, thickness, attributes, defaults)
     // Keep the DWG insertion point fixed. Only the symmetric layout frame
     // is derived from the bounds, including off-centre pins and lettering.
@@ -59,12 +58,14 @@ export fn symbol(id:string, at:any = grid(0, 0); stroke:color = rgb(0, 0, 0), th
         width = max(width, 2*abs(p.x))
         height = max(height, 2*abs(p.y))
     end
-    for entry in record["anchors"] do
-        p := point(entry["point"], unit)
-        anchors += [Anchor(entry["name"], p, port: entry["port"])]
-        if entry["port"] then
-            width = max(width, 2*abs(p.x))
-            height = max(height, 2*abs(p.y))
+    anchors := [
+        Anchor(entry["name"], point(entry["point"], unit), port: entry["port"])
+        for entry in record["anchors"]
+    ]
+    for a in anchors do
+        if a.port then
+            width = max(width, 2*abs(a.point.x))
+            height = max(height, 2*abs(a.point.y))
         end
     end
     return Node(typ[], at, shape: none, width:, height:, anchors:, content: art, stroke:, thickness:, cap: "round", join: "round")

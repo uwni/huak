@@ -72,11 +72,8 @@ export fn rays(line:Line; count:int = 4, length:length? = none, phase:angle? = n
     if count == 4 then default_phase = 45deg end
     first:angle := phase ?? default_phase
     center := (ahead(align, 2*l)-l, 0pt)
-    pieces := []
-    for i in 0:count-1 do
-        direction := first+360deg*i/count
-        pieces += [traced(path(center, center+(cos(direction), sin(direction))*l), line)]
-    end
+    angles := [first+360deg*i/count for i in 0:count-1]
+    pieces := [traced(path(center, center+(cos(direction), sin(direction))*l), line) for direction in angles]
     axis:vec2? := none
     if center.x != 0pt then axis = center end
     return Mark(pieces: pieces, back: -center.x, axis:, bend: false)

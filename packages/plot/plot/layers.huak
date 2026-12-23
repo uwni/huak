@@ -318,9 +318,8 @@ end
 // One stretch of a band: the lower line forward, then the upper line back.
 fn shade(dst:picture, lower:list, upper:list, interior:any, frame:View)
     if len(lower) > 1 then
-        outline := []
-        outline += lower
-        for j in len(upper)-1:-1:0 do outline += [upper[j]] end
+        outline := copy(lower)
+        outline += [upper[j] for j in len(upper)-1:-1:0]
         append(dst, relative_fill(path(outline, true), interior, frame.origin, frame.size))
     end
 end

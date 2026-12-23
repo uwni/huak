@@ -56,11 +56,7 @@ end
 
 // Generate ordinary anchors along any vector, including diagonals.
 export fn linear_anchors(names:list, first:vec2, step:vec2; port:bool = false) -> list
-    points := []
-    for i in 0:len(names)-1 do
-        points += [Anchor(names[i], first+step*i, port:)]
-    end
-    return points
+    return [Anchor(names[i], first+step*i, port:) for i in 0:len(names)-1]
 end
 
 export struct Node(body:text, position:any)

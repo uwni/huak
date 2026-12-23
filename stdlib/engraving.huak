@@ -66,10 +66,7 @@ fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
     assert(radius > 0pt, "sphere radius must be positive")
     assert(lines >= 4, "sphere needs at least four shading intervals")
     spacing := 2 * radius / lines
-    positions := []
-    for i in 0:24 do
-        positions += float(i) / 24
-    end
+    positions := [float(i) / 24 for i in 0:24]
     result := picture()
     clip(result, circle(center, radius))
     drawing result do

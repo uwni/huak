@@ -70,8 +70,7 @@ export fn aligned(shape:Mark) -> Mark
     distance := norm(axis)
     assert(distance > 0pt, "a mark's axis must be distinct from its tip")
     turn := rotate(-atan2(-axis.y, -axis.x))
-    pieces := []
-    for piece in shape.pieces do pieces += [moved(piece, turn)] end
+    pieces := [moved(piece, turn) for piece in shape.pieces]
     return Mark(pieces:, back: shape.back, axis: (-distance, 0pt), neck: shape.neck, bend: shape.bend)
 end
 
@@ -92,7 +91,7 @@ fn lined_up(line:Line; parts:list) -> Mark
     for part in parts do
         draw_part:function := part
         shape := aligned(draw_part(line))
-        for piece in shape.pieces do pieces += [moved(piece, translate((-position, 0pt)))] end
+        pieces += [moved(piece, translate((-position, 0pt))) for piece in shape.pieces]
         point := shape.axis
         if point != none then axis = point-(position, 0pt) end
         shape_neck := shape.neck

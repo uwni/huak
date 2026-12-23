@@ -64,15 +64,11 @@ export fn histogram(values:list; bins:int = 10, normalization:string = "count", 
             pad := degenerate_pad(low)
             low = low-pad; high = high+pad
         end
-        for i in 0:bins do
-            fraction := float(i)/bins
-            boundaries += [low*(1-fraction)+high*fraction]
-        end
+        boundaries = [low*(1-float(i)/bins)+high*(float(i)/bins) for i in 0:bins]
     end
     assert(len(boundaries) >= 2, "histogram requires at least two edges")
     for i in 1:len(boundaries)-1 do assert(boundaries[i] > boundaries[i-1], "histogram edges must increase") end
-    counts := []
-    for i in 1:len(boundaries)-1 do counts += [0.0] end
+    counts := [0.0 for i in 1:len(boundaries)-1]
     included := 0
     for value in valid do
         if value >= boundaries[0] and value <= boundaries[len(boundaries)-1] then
@@ -92,8 +88,7 @@ export fn histogram(values:list; bins:int = 10, normalization:string = "count", 
 end
 
 export fn area(xs:list, ys:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:any = none, clip:bool = true, x:Scale? = none, y:Scale? = none, legend_line:bool = true) -> Band
-    lower := []
-    for value in ys do lower += [baseline] end
+    lower := [baseline for value in ys]
     return Band(xs, lower, ys, label:, color:, filled:, fill:, clip:, x:, y:, legend_line:)
 end
 
@@ -201,8 +196,11 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
         elseif item.kind == "hist" then
             h:Hist := item
             stat := histogram(h.values, bins: h.bins, normalization: h.normalization, edges: h.edges)
-            x := []; right := []; bottom := []
-            for i in 0:len(stat["values"])-1 do x += [stat["edges"][i]]; right += [stat["edges"][i+1]]; bottom += [0.0] end
+            edges := stat["edges"]
+            bins := len(stat["values"])
+            x := [edges[i] for i in 0:bins-1]
+            right := [edges[i+1] for i in 0:bins-1]
+            bottom := [0.0 for i in 0:bins-1]
             result += [Rectangles(xs: x, ys: bottom, x1: right, y1: stat["values"], label: h.label, color: h.color, filled: h.filled, fill: h.fill, pen: h.pen, clip: h.clip, legend_line: h.legend_line)]
             result_indices += [series_index]
         elseif src_x != none then
@@ -296,7 +294,7 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                             end
                             x += [center-half]; x1 += [center+half]; y += [q1]; y1 += [q3]
                             anchors += [anchor]
-                            for j in 0:4 do segment_anchors += [anchor] end
+                            segment_anchors += [anchor for j in 0:4]
                             segments_x += [center-half, center, center, center-half/2, center-half/2]
                             ends_x += [center+half, center, center, center+half/2, center+half/2]
                             segments_y += [q2, q1, q3, low, high]; ends_y += [q2, low, high, low, high]

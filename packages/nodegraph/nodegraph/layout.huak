@@ -115,7 +115,7 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
             e:model.Edge := item
             points += grid_points(e.first)
             points += grid_points(e.last)
-            for j in 0:len(e.via)-1 do points += grid_points(e.via[j]) end
+            points += [p for v in e.via for p in grid_points(v)]
         end
     end
     if len(points) == 0 then points += (0, 0) end
@@ -126,10 +126,7 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
         high = max(high, int(ceil(axis_value(points[i], axis))))
     end
     assert(high-low <= 4096, "elastic grid exceeds 4096 cells per axis")
-    result := []
-    for index in low:high do
-        result += [AxisCell(index: index, center: 0pt, width: minimum)]
-    end
+    result := [AxisCell(index: index, center: 0pt, width: minimum) for index in low:high]
     for item in items do
         if item.kind == "node" then
             n:model.Node := item
@@ -334,10 +331,7 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
     assert(spacing.x >= 0pt and spacing.y >= 0pt and cell_size.x >= 0pt and cell_size.y >= 0pt, "grid spacing and cell size must be nonnegative")
     cells := [axis_cells(items, 0, spacing.x, cell_size.x, axes[0]), axis_cells(items, 1, spacing.y, cell_size.y, axes[1])]
     result := Geometry(cells: cells, axes: axes)
-    pending := []
-    for i in 0:len(items)-1 do
-        if items[i].kind != "edge" then pending += [items[i]] end
-    end
+    pending := [item for item in items if item.kind != "edge"]
     while len(pending) > 0 do
         waiting := []
         for i in 0:len(pending)-1 do

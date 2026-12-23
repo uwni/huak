@@ -35,7 +35,7 @@ fn slices(contour:path, low:vec2, high:vec2) -> list
     tail:path := parts[last]
     if point_at(tail, len(tail)) != point_at(parts[0], 0) then return parts end
     result := [joined(tail, parts[0])]
-    for i in 1:last-1 do result += [parts[i]] end
+    result += [parts[i] for i in 1:last-1]
     return result
 end
 
@@ -170,10 +170,7 @@ export fn connect(objects:object...) -> picture
         source:object := objects[i]
         adjusted:path? := none
         if source.pen != false and source.fill == false and len(inks[i]) > 0 then
-            targets := []
-            for j in 0:len(inks)-1 do
-                if i != j then targets += [inks[j]] end
-            end
+            targets := [inks[j] for j in 0:len(inks)-1 if i != j]
             adjusted = trim_extend(inks[i], source.paths[0], targets, targets)
         end
         if adjusted == none then

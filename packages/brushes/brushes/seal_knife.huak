@@ -34,7 +34,7 @@ fn chip(edge:measure, center:length, opening:length, profile:list) -> path
         upper += samples[i][1] + normal * depth
         lower += samples[i][1] - normal * depth
     end
-    for i in last-1:-1:1 do upper += lower[i] end
+    upper += [lower[i] for i in last-1:-1:1]
     return path(upper, true)
 end
 
@@ -70,10 +70,7 @@ fn corner_masks(boundary:path, width:length, strength:float, law:samples.Distrib
         sides[0] = Flank(a: last.a, b: first.b, direction: unit(first.b-last.a), begin: last.begin-travel, finish: first.finish)
         sides = sides[0:len(sides)-2]
     end
-    arms := []
-    for side in sides do
-        if norm(side.b-side.a) >= 0.8*width then arms += side end
-    end
+    arms := [side for side in sides if norm(side.b-side.a) >= 0.8*width]
     if len(arms) < 2 then return end
     for i in 0:len(arms)-1 do
         a:Flank := arms[i]
@@ -220,7 +217,7 @@ fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> p
         if (cap == "square" or (cap == "round" and cap_roundness > 0)) and not contour_ranges(part)[0][2] then
             ends := samples_at_length(edge, [0pt, edge.length])
             if cap == "round" then
-                for sample in ends do caps += [round_cap(sample, radius, cap_roundness)] end
+                caps += [round_cap(sample, radius, cap_roundness) for sample in ends]
             else
                 a := ends[0][1]
                 b := ends[1][1]

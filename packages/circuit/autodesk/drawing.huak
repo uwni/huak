@@ -24,13 +24,14 @@ fn segment(v:list, next:list, u:length) -> path
 end
 
 fn poly(vertices:list, loop:bool, u:length) -> path
-    points := []
     curved := false
     for v in vertices do
-        points += [point(v, u)]
-        if len(v) > 2 then curved = true end
+        if len(v) > 2 then
+            curved = true
+            break
+        end
     end
-    if not curved then return path(points, loop) end
+    if not curved then return path([point(v, u) for v in vertices], loop) end
     curve := segment(vertices[0], vertices[1], u)
     for i in 1:len(vertices)-2 do
         curve = joined(curve, segment(vertices[i], vertices[i+1], u))
@@ -80,8 +81,7 @@ fn boundary(item:list, u:length) -> path
 end
 
 fn shading(item:list, u:length, ink:color, width:length) -> object
-    paths := []
-    for loop in item[1] do paths += [boundary(loop, u)] end
+    paths := [boundary(loop, u) for loop in item[1]]
     area:path := paths[0]
     if len(paths) > 1 then area = region_union(compound(paths), compound([]), fill_rule: "evenodd") end
     if item[0] == "hatch" then return fill(area, ink) end
@@ -126,8 +126,7 @@ fn element(item:list, u:length, ink:color, thickness:length) -> object
     if kind == "ground" then return c.ground_bars(params["step"]*u, count: params["count"], style:) end
     if kind == "cross" then return c.polarity(params["size"]*u, style:) end
     curve := contour(kind, params, u)
-    dash := []
-    for value in item[3] do dash += [value*u] end
+    dash := [value*u for value in item[3]]
     brush := pen(ink, width, cap: "round", join: "round", dash:)
     if kind == "arc_arrow" then
         head := arrows.triangle.with(length: params["length"]*u, width: params["width"]*u)

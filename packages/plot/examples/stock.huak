@@ -13,8 +13,7 @@ prices := [
     103.82, 103.56, 103.18, 103.44, 102.96, 103.14, 103.67, 103.52, 103.93, 104.14,
     103.86, 104.33, 104.59, 104.32, 104.87, 104.78, 104.38, 104.55, 104.68,
 ]
-minutes := []
-for i in 0:len(prices)-1 do minutes += [5*i] end
+minutes := [5*i for i in 0:len(prices)-1]
 last := prices[len(prices)-1]
 gain := 100*(last/prices[0]-1)
 teal := color.hex("#008769")

@@ -93,8 +93,7 @@ fn domains(inputs:list) -> list
         units := input.source.conversion
         if units != none then
             inverse := units.inverse
-            target := inputs[input.parent].values
-            for value in input.values do target += [inverse(value)] end
+            inputs[input.parent].values += [inverse(value) for value in input.values]
         end
     end
     result := []
@@ -207,7 +206,7 @@ fn prepare_layers(panel:Panel, inputs:list) -> Prepared
         result.groups += [group]
         ordered += [[]]
     end
-    for axis in panel.axes do result.axis_scales += [slot(inputs, axis.scale)] end
+    result.axis_scales = [slot(inputs, axis.scale) for axis in panel.axes]
     for key in keys(groups) do
         group:Group := groups[key]
         expanded := statistics.expand(group.layers, inputs[group.x].kind, inputs[group.y].kind, group.indices)
@@ -285,9 +284,7 @@ export fn prepare(fig:Figure) -> list
         view := View(source: panel, layers: data.layers, series_indices: data.indices, x:, y:, domains: resolved)
         bind(view, x, true)
         bind(view, y, false)
-        for group in data.groups do
-            view.bindings += [Binding(bind(view, resolved[group.x], true), bind(view, resolved[group.y], false))]
-        end
+        view.bindings = [Binding(bind(view, resolved[group.x], true), bind(view, resolved[group.y], false)) for group in data.groups]
         for j in 0:len(panel.axes)-1 do
             spec:Axis := panel.axes[j]
             m := bind(view, resolved[data.axis_scales[j]], horizontal(spec.side))

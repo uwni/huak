@@ -107,20 +107,17 @@ export fn compose_objects(objects:list, margin:length = 0pt) -> picture
     // The canvas covers every drawn object plus the margin. Hidden floating
     // items and the debug overlay never size it, and an empty diagram is
     // still a valid minimal canvas.
+    boxes := [bounds(item.content) for item in ordered]
     has_bounds := false
     low := (0pt, 0pt)
     high := (0pt, 0pt)
-    boxes := []
     for i in 0:len(ordered)-1 do
-        box := bounds(ordered[i].content)
-        boxes += [box]
-        if not ordered[i].off_canvas then
-            if len(box) > 0 then
-                if not has_bounds then low = box[0]; high = box[1]; has_bounds = true
-                else
-                    low = (min(low.x, box[0].x), min(low.y, box[0].y))
-                    high = (max(high.x, box[1].x), max(high.y, box[1].y))
-                end
+        box := boxes[i]
+        if not ordered[i].off_canvas and len(box) > 0 then
+            if not has_bounds then low = box[0]; high = box[1]; has_bounds = true
+            else
+                low = (min(low.x, box[0].x), min(low.y, box[0].y))
+                high = (max(high.x, box[1].x), max(high.y, box[1].y))
             end
         end
     end
@@ -131,10 +128,7 @@ export fn compose_objects(objects:list, margin:length = 0pt) -> picture
     for i in 0:len(ordered)-1 do
         if ordered[i] == none then continue end
         source:object := ordered[i].content
-        holes := []
-        for j in i+1:len(ordered)-1 do
-            if ordered[j] != none and len(ordered[j].clearance) > 0 then holes += ordered[j].clearance end
-        end
+        holes := [ordered[j].clearance for j in i+1:len(ordered)-1 if ordered[j] != none and len(ordered[j].clearance) > 0]
         if len(holes) > 0 then source = cut(source, compound(holes)) end
         append(content, copy(source))
     end

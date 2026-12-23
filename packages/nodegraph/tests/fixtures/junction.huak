@@ -25,8 +25,6 @@ assert(norm(point_at(route_edge(scene, handles[3]), 0)-(center-(0pt, 2pt))) < 0.
 // All four wires share one named dot, including a wire that clears below it.
 hub := nodegraph.junction(absolute((0pt, 0pt)), name: "hub", radius: 4pt, color: rgb(0, 0.5, 1))
 wires := [hub]
-for end_point in [(20pt, 0pt), (0pt, 20pt), (-20pt, 0pt), (0pt, -20pt)] do
-    wires += [Edge(hub, absolute(end_point), marks: [], crossing: true)]
-end
+wires += [Edge(hub, absolute(end_point), marks: [], crossing: true) for end_point in [(20pt, 0pt), (0pt, 20pt), (-20pt, 0pt), (0pt, -20pt)]]
 default nodegraph.diagram(wires)
 print("junction checks passed")

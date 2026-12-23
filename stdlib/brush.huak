@@ -10,17 +10,10 @@ import assertions.assert
 fn tapered(curve:path, width:length, steps:int) -> path
     assert(width >= 0pt, "tapered width must be nonnegative")
     assert(steps >= 2, "tapered needs at least two intervals")
-    positions := []
-    widths := []
-    for i in 0:steps do
-        u := float(i) / steps
-        positions += u
-        if i == 0 or i == steps then
-            widths += 0pt
-        else
-            widths += width * max(0, sin(PI * u))
-        end
-    end
+    positions := [float(i) / steps for i in 0:steps]
+    widths := [0pt]
+    widths += [width * max(0, sin(PI * (float(i) / steps))) for i in 1:steps-1]
+    widths += 0pt
     return profile_outline(curve, positions, widths, cap: "round", join: "round")
 end
 export tapered
