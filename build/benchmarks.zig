@@ -18,7 +18,7 @@ fn wants(selected: []const Bench, target: Bench) bool {
     return std.mem.findScalar(Bench, selected, target) != null;
 }
 
-pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fixtures: Fixtures, cli: *std.Build.Step.InstallArtifact, backend: *std.Build.Step, desktop: Import) void {
+pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fixtures: Fixtures, cli: *std.Build.Step.InstallArtifact, desktop: Import) void {
     const step = b.step("bench", "Run benchmarks (select with -Dbench=...)");
     const selected = b.option([]const Bench, "bench", "Benchmarks to run (repeatable)") orelse {
         step.dependOn(&b.addFail("select a benchmark with -Dbench=<name> (see zig build -h)").step);
@@ -67,7 +67,7 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
         const copies = b.addInstallArtifact(desktopExecutable(b, config, "bench-copies", "bench/copies.zig", &.{ modules.native, modules.huak, desktop, metrics }), .{});
         if (wants(selected, .build_copies)) step.dependOn(&copies.step);
         if (wants(selected, .copies)) {
-            const copies_run = runInstalled(b, config, copies, null);
+            const copies_run = runInstalled(b, config, copies);
             copies_run.addPassthruArgs();
             step.dependOn(&copies_run.step);
         }
@@ -87,7 +87,6 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
         space_run.addFileArg2(b.graph.path(.install_bin, cli.artifact.name), .{});
         space_run.step.dependOn(&cli.step);
         space_run.step.dependOn(config.typst.install);
-        space_run.step.dependOn(backend);
         space_run.addPassthruArgs();
         step.dependOn(&space_run.step);
     }

@@ -128,7 +128,7 @@ pub fn engineModules(
     const space_c: Import = .{ .name = "space_c", .module = projection.mod };
     const drawing: Import = .{
         .name = "drawing",
-        .module = module(b, target, optimize, "src/drawing/root.zig", &.{ workers, space_c, loader }),
+        .module = module(b, target, optimize, "src/drawing/root.zig", &.{ workers, space_c }),
     };
     const engine = engineModule(b, public, "huak", .{
         .root_source_file = b.path("src/huak.zig"),
@@ -137,7 +137,6 @@ pub fn engineModules(
         .imports = &.{
             drawing,
             native,
-            loader,
             xml,
             standard_library,
             csv,

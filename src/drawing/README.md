@@ -4,7 +4,7 @@
 
 ## 依赖边界
 
-- **允许依赖**：Zig 标准库、`workers`、`space_c`（OCCT 投影 C 头文件翻译）、`shared_library`。
+- **允许依赖**：Zig 标准库、`workers`、`space_c`（OCCT 投影 C 头文件翻译）。
 - **编译期禁止**：禁止依赖 `language`、`render`、`libtypst`、`huak_std`、`csvzero`、`xml_parser`。
 - **对外唯一入口**：[root.zig](root.zig)（即 `huak.core`）。外部模块不得通过相对路径直接导入本目录内部文件。
 

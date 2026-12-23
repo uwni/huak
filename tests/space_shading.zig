@@ -1,5 +1,5 @@
-//! Smooth light fields against exact light, through the desktop projection
-//! library. For each scene, on a grid of points inside each front region, the
+//! Smooth light fields against exact light, through the statically linked
+//! projection adapter. For each scene, on a grid of points inside each front region, the
 //! field as an output paints it is compared with n·l and the glint where the
 //! line of sight first meets a surface: the constant, the profile, a fan
 //! both as a PDF patch mesh paints it and as the triangles other outputs
@@ -24,14 +24,7 @@ const overhead: [3]f64 = .{ -1.0 / 3.0, -2.0 / 3.0, 1 };
 
 pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(a);
-    if (args.len != 2) {
-        std.debug.print("usage: {s} PROJECTION_LIBRARY\n", .{args[0]});
-        return error.InvalidArguments;
-    }
-    var library = try huak.Projection.open(args[1]);
-    defer library.close();
-    var scenes: Scenes = .{ .a = a, .vtable = library.vtable };
+    var scenes: Scenes = .{ .a = a, .vtable = huak.Projection.linked() };
 
     // The scene of examples/space/highlight.huak.
     {

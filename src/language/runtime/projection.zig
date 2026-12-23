@@ -60,7 +60,7 @@ fn failure(rt: *Runtime, err: Model.Error, message: *const Model.Message) error{
 /// projected.
 pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.project_scene), machine: ?*Machine) !Value {
     const backend = rt.backends.projection orelse {
-        rt.native_message = "3D projection is unavailable: no compatible OCCT projection backend is loaded";
+        rt.native_message = "3D projection is unavailable: no OCCT projection backend is configured";
         return error.ProjectionUnavailable;
     };
     var arena = std.heap.ArenaAllocator.init(rt.gpa);

@@ -16,24 +16,17 @@ allocator: std.mem.Allocator,
 io: std.Io,
 library_path: []const u8,
 typesetter: typst.Error!typst.Library,
-projection: ?huak.Projection,
 options: flags.Options,
 package_paths: huak.tooling.SourceLoader.PackagePaths,
 stroke_cache: ?huak.language.Runtime.StrokeCache,
 
 pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options, package_paths: huak.tooling.SourceLoader.PackagePaths) Session {
     const library_path = options.library orelse @import("host_options").library_path;
-    const backend_name = @import("host_options").projection_library_path;
-    const projection: ?huak.Projection = huak.Projection.open(backend_name) catch |err| unavailable_backend: {
-        if (err != error.LibraryNotFound) std.debug.print("huak: incompatible 3D projection library '{s}'\n", .{backend_name});
-        break :unavailable_backend null;
-    };
     return .{
         .allocator = allocator,
         .io = io,
         .library_path = library_path,
         .typesetter = typst.Library.open(library_path),
-        .projection = projection,
         .options = options,
         .package_paths = package_paths,
         .stroke_cache = if (options.command == .watch) .{ .allocator = allocator, .budget = 4 * 1024 * 1024 } else null,
@@ -43,7 +36,6 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, options: flags.Options, pa
 pub fn deinit(self: *Session) void {
     if (self.stroke_cache) |*cache| cache.deinit();
     if (self.typesetter) |*library| library.deinit() else |_| {}
-    if (self.projection) |*backend| backend.close();
     self.* = undefined;
 }
 
@@ -96,10 +88,9 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.SourceLoad
         // A library supplied by path can re-export symbols from another image.
         if (self.options.library) |file| try output_paths.checkInput(self.io, &destinations, file, report);
         if (library.image_path) |file| try output_paths.checkInput(self.io, &destinations, file, report);
-        if (self.projection) |backend| try output_paths.checkInput(self.io, &destinations, backend.path, report);
         break :evaluate try execution.execute(self.allocator, self.io, .{
             .typst = library,
-            .projection = if (self.projection) |backend| backend.vtable else null,
+            .projection = huak.Projection.linked(),
             .meshes = &meshes,
             .workers = workers,
             .stroke_cache = if (self.stroke_cache) |*cache| cache else null,

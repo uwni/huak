@@ -353,7 +353,7 @@ fn checkReadmeFile(allocator: std.mem.Allocator, full_path: []const u8, failures
 
     const parent = std.Io.Dir.path.dirname(full_path) orelse ".";
     if (!isHistoricalBenchDir(parent)) {
-        for ([_][]const u8{ "zig build test-", "zig build bench-", "bench-plot", "-Docct" }) |retired| {
+        for ([_][]const u8{ "zig build test-", "zig build bench-", "bench-plot", "-Docct", "space-backend", "run-space-loader" }) |retired| {
             if (std.mem.find(u8, bytes, retired) != null) {
                 std.debug.print("retired build reference '{s}' in {s}\n", .{ retired, full_path });
                 failures.* += 1;

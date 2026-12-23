@@ -78,7 +78,6 @@ pub fn build(b: *std.Build) void {
             "Override the installed tools' default libtypst name or path",
         ) orelse runtime_name,
     );
-    runtime_options.addOption([]const u8, "projection_library_path", backend.runtime_name);
     const desktop: Import = .{
         .name = "host_options",
         .module = runtime_options.createModule(),
@@ -87,15 +86,14 @@ pub fn build(b: *std.Build) void {
         b,
         config,
         modules,
+        backend,
         desktop,
         tools,
     );
-    b.getInstallStep().dependOn(backend.install);
     const run = executables.runInstalled(
         b,
         config,
         cli,
-        backend.install,
     );
     run.addPassthruArgs();
     b.step("run", "Run the huak script CLI").dependOn(&run.step);
@@ -124,7 +122,6 @@ pub fn build(b: *std.Build) void {
         modules,
         fixtures,
         cli,
-        backend.install,
         desktop,
     );
     tests.addTests(

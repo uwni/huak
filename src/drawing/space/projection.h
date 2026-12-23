@@ -455,7 +455,7 @@ typedef struct {
                  HuakRegions *, char *error, size_t capacity);
 } HuakProjectionV8;
 
-/* The table is immutable and valid until the library is unloaded. Incompatible
+/* The table is immutable and valid for the lifetime of the process. Incompatible
    changes to the table or any input/output structure require a new entry point. */
 const HuakProjectionV8 *huak_space_api_v8(void);
 #ifdef __cplusplus

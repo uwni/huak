@@ -3,6 +3,7 @@ const std = @import("std");
 const Import = std.Build.Module.Import;
 const Configuration = @import("Configuration.zig");
 const module_graph = @import("modules.zig");
+const space_build = @import("space.zig");
 const module = module_graph.module;
 const Modules = module_graph.Modules;
 const Fixtures = module_graph.Fixtures;
@@ -45,6 +46,7 @@ pub fn addCli(
     b: *std.Build,
     config: Configuration,
     modules: Modules,
+    backend: space_build.Backend,
     desktop: Import,
     tools: *std.Build.Step,
 ) *std.Build.Step.InstallArtifact {
@@ -60,8 +62,10 @@ pub fn addCli(
             modules.clap,
         },
     );
+    backend.linkInto(app);
     const install = b.addInstallArtifact(app, .{});
     tools.dependOn(&install.step);
+    tools.dependOn(backend.licenses);
     return install;
 }
 
@@ -69,13 +73,11 @@ pub fn runInstalled(
     b: *std.Build,
     config: Configuration,
     app: *std.Build.Step.InstallArtifact,
-    backend: ?*std.Build.Step,
 ) *std.Build.Step.Run {
     const command = std.Build.Step.Run.create(b, b.fmt("run {s}", .{app.artifact.name}));
     command.addFileArg2(b.graph.path(.install_bin, app.artifact.name), .{});
     command.step.dependOn(&app.step);
     command.step.dependOn(config.typst.install);
-    if (backend) |install| command.step.dependOn(install);
     return command;
 }
 
@@ -196,7 +198,7 @@ pub fn addExamples(
             .{},
         );
         install.dependOn(&artifact.step);
-        const run = runInstalled(b, config, artifact, null);
+        const run = runInstalled(b, config, artifact);
         run.addPassthruArgs();
         b.step(spec.step, spec.description).dependOn(&run.step);
     }

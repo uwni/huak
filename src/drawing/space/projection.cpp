@@ -383,8 +383,7 @@ int rays(HuakView *view, const HuakXY *points, size_t count, HuakShapeHits *out,
 }
 } // namespace
 
-extern "C" __attribute__((visibility("default")))
-const HuakProjectionV8 *huak_space_api_v8() {
+extern "C" const HuakProjectionV8 *huak_space_api_v8() {
   static const HuakProjectionV8 api{
       HUAK_SPACE_ABI_VERSION, sizeof(HuakProjectionV8),
       build,       releaseModel, shape,     same,        face,

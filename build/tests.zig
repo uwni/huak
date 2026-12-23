@@ -142,8 +142,8 @@ pub fn addVsCodeTest(b: *std.Build, tests: *std.Build.Step, vsix: std.Build.Lazy
         diff.addDirectoryArg(installed.path(b, dir));
         tests.dependOn(&diff.step);
     }
-    // No --libtypst or library search path override. Both shipped libraries
-    // must be discoverable relative to the extracted executable.
+    // No --libtypst or library search path override. The shipped libtypst
+    // library must be discoverable relative to the extracted executable.
     const render = std.Build.Step.Run.create(b, "render with bundled huak");
     render.stdio = .inherit;
     render.addFileArg(installed.path(b, "bin/huak"));
@@ -159,18 +159,13 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
         for (backend.checks) |check| all_tests.dependOn(check);
     }
     if (!wants(selected, &.{.space})) return;
-    // Smooth light against exact light, through the built library.
-    const shading = b.addRunArtifact(b.addExecutable(.{ .name = "space-shading", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "tests/space_shading.zig", &.{ modules.huak, modules.space_c }) }));
-    shading.addFileArg2(backend.library, .{});
-    shading.has_side_effects = true;
+    // Smooth light against exact light, through the statically linked adapter.
+    const shading_exe = b.addExecutable(.{ .name = "space-shading", .use_llvm = config.use_llvm, .root_module = module(b, config.target, config.optimize, "tests/space_shading.zig", &.{ modules.huak, modules.space_c }) });
+    backend.linkInto(shading_exe);
+    const shading = b.addRunArtifact(shading_exe);
     all_tests.dependOn(&shading.step);
-    // The CLI and the adapter laid out in the cache as they are installed, so
-    // the CLI finds the adapter through its rpath.
-    const tree = b.addWriteFiles();
-    const huak = tree.addCopyFile(cli.getEmittedBin(), b.fmt("bin/{s}", .{cli.name}));
-    _ = tree.addCopyFile(backend.library, b.fmt("lib/{s}", .{backend.name}));
     for (space_contracts.names) |name| {
-        const projection = runStagedCli(b, config, cli.name, huak, b.path(b.fmt("tests/fixtures/space/{s}.huak", .{name})));
+        const projection = runCli(b, config, cli, b.path(b.fmt("tests/fixtures/space/{s}.huak", .{name})));
         for ([_][]const u8{ "svg", "pdf" }) |extension| {
             projection.addArg("--output");
             const output = projection.addOutputFileArg2(b.fmt("{s}.{s}", .{ name, extension }), .{});
@@ -190,7 +185,7 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
         .{ .name = "painter-colored-flat.pdf", .colored = "true", .translucent = "false" },
         .{ .name = "painter-colored-trans.pdf", .colored = "true", .translucent = "true" },
     }) |case| {
-        const run = runStagedCli(b, config, cli.name, huak, b.path("tests/space_shading/painter.huak"));
+        const run = runCli(b, config, cli, b.path("tests/space_shading/painter.huak"));
         run.addArgs(&.{ "--param", b.fmt("colored={s}", .{case.colored}), "--param", b.fmt("translucent={s}", .{case.translucent}) });
         run.addArg("--output");
         const pdf = run.addOutputFileArg2(case.name, .{});
@@ -199,16 +194,13 @@ pub fn addSpaceTests(b: *std.Build, config: Configuration, modules: Modules, cli
     all_tests.dependOn(&painter_check.step);
 }
 
-fn runStagedCli(b: *std.Build, config: Configuration, cli_name: []const u8, huak: std.Build.LazyPath, script: std.Build.LazyPath) *std.Build.Step.Run {
-    const run = std.Build.Step.Run.create(b, b.fmt("run {s}", .{cli_name}));
-    run.addFileArg2(huak, .{});
+fn runCli(b: *std.Build, config: Configuration, cli: *std.Build.Step.Compile, script: std.Build.LazyPath) *std.Build.Step.Run {
+    const run = b.addRunArtifact(cli);
     run.addArg("run");
     run.addFileArg(script);
     run.addArg("--libtypst");
     run.addFileArg(config.typst.library);
     config.typst.loadIn(run);
-    // Loading the adapter and its OCCT dependencies as installed is part of the test.
-    run.has_side_effects = true;
     return run;
 }
 

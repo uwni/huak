@@ -44,7 +44,7 @@ Embedded `typ[…]` and `typ.module[…]` highlighting reuses the Typst grammar 
 
 Run `zig build vscode-install` from the repository root to build and install the extension in the default VS Code profile. To target an existing named profile, run `zig build vscode-install -Dvscode-profile="Work"`. Repeating the command updates both the extension and its engine, even at the same extension version. It leaves your VS Code settings and workspace binaries unchanged.
 
-Both `vscode-install` and `vscode-package` build the host desktop runtime in a separate prefix with ReleaseFast, independent of the outer build's optimization mode. The VSIX contains `huak`, `huak-lsp`, `huak-fmt`, libtypst, the 3D projection library and its license files. Use `-Dlibtypst=/absolute/path/to/library` to supply a prebuilt libtypst.
+Both `vscode-install` and `vscode-package` build the host desktop runtime in a separate prefix with ReleaseFast, independent of the outer build's optimization mode. The VSIX contains `huak` (with OCCT 3D projection statically linked), `huak-lsp`, `huak-fmt`, libtypst and the OCCT license files. Use `-Dlibtypst=/absolute/path/to/library` to supply a prebuilt libtypst.
 
 Packaging requires the desktop build toolchain and `zip`. Installation also needs `code` on PATH. Run `zig build vscode-package` to produce `zig-out/huak.vsix` without installing it. Use the package on a matching OS and architecture. To install a prebuilt release, run `code --install-extension huak-0.2.8.vsix`.
 

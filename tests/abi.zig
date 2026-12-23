@@ -6,11 +6,27 @@ const binding = @import("typst_binding");
 const c = typst.c;
 const options = @import("test_options");
 
-test "an absent or incompatible optional projection library cannot supply a function table" {
+test "projection table validation rejects incompatible versions sizes and missing entries" {
     const Projection = @import("huak").Projection;
-    try t.expectError(error.InvalidLibraryPath, Projection.open("valid.dylib\x00suffix"));
-    try t.expectError(error.LibraryNotFound, Projection.open("missing-projection-backend/no-library"));
-    try t.expectError(error.IncompatibleProjection, Projection.open(options.library_path));
+    var table = std.mem.zeroes(Projection.VTable);
+    inline for (@typeInfo(Projection.VTable).@"struct".field_names) |name| {
+        if (@typeInfo(@TypeOf(@field(table, name))) == .optional) @field(table, name) = @ptrFromInt(0x1000);
+    }
+    table.abi_version = Projection.abi_version;
+    table.size = @sizeOf(Projection.VTable);
+    try Projection.check(&table);
+
+    var wrong_major = table;
+    wrong_major.abi_version = Projection.abi_version ^ 0x00010000;
+    try t.expectError(error.IncompatibleProjection, Projection.check(&wrong_major));
+
+    var too_small = table;
+    too_small.size = @sizeOf(Projection.VTable) - 1;
+    try t.expectError(error.IncompatibleProjection, Projection.check(&too_small));
+
+    var missing_entry = table;
+    missing_entry.build = null;
+    try t.expectError(error.IncompatibleProjection, Projection.check(&missing_entry));
 }
 
 fn check(library: *typst.Library, status: c.TypstStatus, report: *?*c.TypstDiagnostics) !void {

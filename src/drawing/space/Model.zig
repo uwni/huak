@@ -5,7 +5,7 @@
 const std = @import("std");
 const c = @import("space_c");
 const shading = @import("shading.zig");
-const VTable = @import("Projection.zig").VTable;
+const VTable = @import("projection.zig").VTable;
 const Model = @This();
 pub const results = @import("model/results.zig");
 const queries = @import("model/surface_queries.zig");

@@ -38,7 +38,7 @@ zig-out/bin/huak run circle.huak --output circle.svg --output circle.pdf
 
 动态库安装在 `zig-out/lib/`。单独构建它用 `zig build libtypst`。将 `run` 换成 `watch`，保存脚本时就会重新生成图形。
 
-运行 `zig build vscode-install` 在默认配置文件中安装或更新 [VS Code 扩展](editors/vscode/README.md)。它为本机单独构建 ReleaseFast 引擎，将命令行工具、语言服务器、格式化器、libtypst 和三维投影库一起装进扩展。指定已有配置文件可用 `zig build vscode-install -Dvscode-profile="Work"`。手动设置的工具路径优先，清空这些设置即可使用内置版本。
+运行 `zig build vscode-install` 在默认配置文件中安装或更新 [VS Code 扩展](editors/vscode/README.md)。它为本机单独构建 ReleaseFast 引擎，将命令行工具、语言服务器、格式化器和 libtypst 一起装进扩展。指定已有配置文件可用 `zig build vscode-install -Dvscode-profile="Work"`。手动设置的工具路径优先，清空这些设置即可使用内置版本。
 
 PDF 的生成工具信息写作 `huak <版本> (Typst <版本>)`，同时记录在 `Creator` 和 XMP `CreatorTool` 中；Typst 版本来自实际加载的 libtypst。
 
@@ -80,10 +80,10 @@ huak watch figure.huak --warnings-as-errors --output figure.pdf
 
 二维和三维路径共用 `--`、`&` 和 Bézier 构造器。用 `space` 拉伸、旋转、扫掠或放样轮廓，再将模型投影成二维路径。棱线、曲面轮廓和模型交线可分别设置线型。画半透明表面时按 `projection.layers` 从远到近填色、描边。[同一条圆弧生成曲面和实体](examples/space/profiles.huak) · [圆柱穿过透明球](examples/space/solids.huak) · [圆环与贴面螺旋](examples/space/torus.huak)
 
-桌面版启动时自动加载三维投影库 `libhuak_space`。该库由 `zig build` 从 `build.zig.zon` 锁定的源码直接编译并静态链接 OCCT 8.0.2 建模工具包，无需安装 CMake 或系统 OCCT 运行库；只画二维图时也可单独运行 `zig build tools`。[OCCT 8.0.2](https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V8_0_2) · [许可证与声明](src/drawing/space/licenses/) · [三维接口与构建说明](src/drawing/space/README.md)
+桌面版 `huak` 直接静态链接三维投影适配层与 OCCT 8.0.2 建模工具包（由 `zig build` 从 `build.zig.zon` 锁定的源码编译），无需安装 CMake、系统 OCCT 运行库或额外的投影动态库。[OCCT 8.0.2](https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V8_0_2) · [许可证与声明](src/drawing/space/licenses/) · [三维接口与构建说明](src/drawing/space/README.md)
 
 ```sh
-zig build space-backend
+zig build install
 zig-out/bin/huak run examples/space/torus.huak --output torus.svg --output torus.pdf
 ```
 

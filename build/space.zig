@@ -1,8 +1,6 @@
-//! Builds `libhuak_space` (with OCCT statically linked) and its C++ unit/loader tests.
+//! Builds the static `huak_space` projection adapter (against OCCT) and its C++ unit tests.
 const std = @import("std");
 const occt_build = @import("occt.zig");
-const Configuration = @import("Configuration.zig");
-const LazyPath = std.Build.LazyPath;
 const Step = std.Build.Step;
 
 pub const adapter_sources = [_][]const u8{
@@ -52,12 +50,18 @@ const adapter_flags = [_][]const u8{
 };
 
 pub const Backend = struct {
-    install: *Step,
+    archive: *std.Build.Step.Compile,
+    occt: occt_build.Library,
+    licenses: *Step,
     checks: []const *Step,
-    library: LazyPath,
-    name: []const u8,
-    /// The name passed to `dlopen` by the CLI (`@rpath/...` on macOS).
-    runtime_name: []const u8,
+
+    /// Statically link the C++ projection adapter and OCCT into an executable.
+    pub fn linkInto(self: Backend, exe: *std.Build.Step.Compile) void {
+        exe.root_module.link_libcpp = true;
+        exe.root_module.linkLibrary(self.archive);
+        exe.root_module.linkLibrary(self.occt.archive);
+        exe.link_gc_sections = true;
+    }
 };
 
 pub fn build(
@@ -66,33 +70,16 @@ pub fn build(
     optimize: std.lang.Optimize,
     occt: occt_build.Library,
 ) Backend {
-    const step = b.step("space-backend", "Build and install the native OCCT projection library");
-    const name = Configuration.sharedLibraryName(target, "huak_space");
-    const runtime_name = Configuration.runtimeLibraryName(b, target, name);
-    const shared_mod = adapterModule(b, target, optimize, occt);
-    const library = b.addLibrary(.{
+    const archive = b.addLibrary(.{
         .name = "huak_space",
-        .linkage = .dynamic,
-        .root_module = shared_mod,
-    });
-    library.link_gc_sections = true;
-    if (target.result.os.tag == .macos) {
-        library.install_name = runtime_name;
-    }
-
-    const install = b.addInstallArtifact(library, .{});
-    step.dependOn(&install.step);
-    step.dependOn(&b.addInstallDirectory(.{
-        .source_dir = b.path("src/drawing/space/licenses"),
-        .install_dir = .prefix,
-        .install_subdir = "share/licenses/huak/occt",
-    }).step);
-
-    const objects = b.addLibrary(.{
-        .name = "huak_space_objects",
         .linkage = .static,
         .root_module = adapterModule(b, target, optimize, occt),
     });
+    const licenses = &b.addInstallDirectory(.{
+        .source_dir = b.path("src/drawing/space/licenses"),
+        .install_dir = .prefix,
+        .install_subdir = "share/licenses/huak/occt",
+    }).step;
 
     var checks: std.ArrayList(*Step) = .empty;
     for ([_]struct { name: []const u8, source: []const u8 }{
@@ -111,7 +98,7 @@ pub fn build(
             .file = b.path(spec.source),
             .flags = &adapter_flags,
         });
-        test_mod.linkLibrary(objects);
+        test_mod.linkLibrary(archive);
         occt.linkInto(test_mod);
         const exe = b.addExecutable(.{
             .name = spec.name,
@@ -121,34 +108,11 @@ pub fn build(
         checks.append(b.allocator, &b.addRunArtifact(exe).step) catch @panic("OOM");
     }
 
-    const loader_mod = b.createModule(.{
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .link_libcpp = true,
-    });
-    loader_mod.addCSourceFile(.{
-        .file = b.path("tests/space_loader.cpp"),
-        .flags = &.{ "-std=c++17", "-fexceptions" },
-    });
-    const loader = b.addExecutable(.{
-        .name = "space_loader",
-        .root_module = loader_mod,
-    });
-    const run_loader = b.addRunArtifact(loader);
-    run_loader.addFileArg(library.getEmittedBin());
-    checks.append(b.allocator, &run_loader.step) catch @panic("OOM");
-
-    const custom_loader = b.addRunArtifact(loader);
-    custom_loader.addPassthruArgs();
-    b.step("run-space-loader", "Verify a packaged projection shared library with space_loader").dependOn(&custom_loader.step);
-
     return .{
-        .install = step,
+        .archive = archive,
+        .occt = occt,
+        .licenses = licenses,
         .checks = checks.items,
-        .library = library.getEmittedBin(),
-        .name = name,
-        .runtime_name = runtime_name,
     };
 }
 
