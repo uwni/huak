@@ -117,6 +117,35 @@ pub fn parseRange(self: *Parser, start: *ast.Expr, allow_open_end: bool) anyerro
     return .{ .start = start, .stop = second };
 }
 
+pub const ForHeader = struct { name: []const u8, name_span: ast.Span, iterable: ast.Iterable };
+
+pub fn parseForHeader(self: *Parser) anyerror!ForHeader {
+    const name = try self.expect(.identifier, "expected loop variable");
+    _ = try self.expect(.kw_in, "expected 'in' after loop variable");
+    const first = try expression(self, 0);
+    const iterable: ast.Iterable = if (self.current.kind == .colon) .{ .range = try parseRange(self, first, false) } else .{ .collection = first };
+    return .{ .name = self.text(name), .name_span = name.span, .iterable = iterable };
+}
+
+fn parseComprehension(self: *Parser, start: ast.Span, element: *ast.Expr) anyerror!*ast.Expr {
+    var clauses: std.ArrayList(ast.ComprehensionClause) = .empty;
+    while (self.current.kind == .kw_for or self.current.kind == .kw_if) {
+        if (self.current.kind == .kw_for) {
+            try self.advance();
+            const header = try parseForHeader(self);
+            try clauses.append(self.allocator, .{ .for_clause = .{ .name = header.name, .name_span = header.name_span, .iterable = header.iterable } });
+        } else {
+            try self.advance();
+            const condition = try expression(self, 0);
+            try clauses.append(self.allocator, .{ .if_clause = condition });
+        }
+    }
+    if (self.current.kind == .comma)
+        return self.fail(self.current.span, "trailing commas and comma-separated clauses are not allowed in list comprehensions", .{});
+    const finish = try self.expect(.rbracket, "expected ']' after list comprehension");
+    return self.createExpr(.join(start, finish.span), .{ .comprehension = .{ .element = element, .clauses = try clauses.toOwnedSlice(self.allocator) } });
+}
+
 pub fn prefix(self: *Parser) anyerror!*ast.Expr {
     const token = self.current;
     const literal = self.text(token);
@@ -198,12 +227,21 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
         },
         .lbracket => {
             try self.advance();
+            if (self.current.kind == .rbracket) {
+                const finish = self.current;
+                try self.advance();
+                return self.createExpr(.join(token.span, finish.span), .{ .list = &.{} });
+            }
+            const first = try expression(self, 0);
+            if (self.current.kind == .kw_for) return parseComprehension(self, token.span, first);
             var values: std.ArrayList(*ast.Expr) = .empty;
-            if (self.current.kind != .rbracket) while (true) {
-                try values.append(self.allocator, try expression(self, 0));
-                if (!try self.accept(.comma)) break;
+            try values.append(self.allocator, first);
+            while (try self.accept(.comma)) {
                 if (self.current.kind == .rbracket) break;
-            };
+                try values.append(self.allocator, try expression(self, 0));
+            }
+            if (self.current.kind == .kw_for)
+                return self.fail(self.current.span, "cannot mix comma-separated list elements with a comprehension", .{});
             const finish = try self.expect(.rbracket, "expected ']' after array");
             return self.createExpr(.join(token.span, finish.span), .{ .list = try values.toOwnedSlice(self.allocator) });
         },

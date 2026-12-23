@@ -540,3 +540,71 @@ test "nested expanded defaults control headers and multiline value colons indent
         \\
     );
 }
+
+test "list comprehensions preserve handwritten line breaks and do not open block indentation" {
+    try expectFormat(
+        \\squares:=[i^2 for i in 1:10]
+        \\positive:=[x for x in squares if x>0]
+        \\
+    ,
+        \\squares := [i^2 for i in 1:10]
+        \\positive := [x for x in squares if x > 0]
+        \\
+    );
+    try expectFormat(
+        \\import math.{cos, sin}
+        \\r:=10mm
+        \\points:=[
+        \\(r * cos(t), r * sin(t))
+        \\for t in 0deg:10deg:350deg
+        \\if t<180deg
+        \\]
+        \\after:=1
+        \\
+    ,
+        \\import math.{cos, sin}
+        \\r := 10mm
+        \\points := [
+        \\    (r * cos(t), r * sin(t))
+        \\    for t in 0deg:10deg:350deg
+        \\    if t < 180deg
+        \\]
+        \\after := 1
+        \\
+    );
+    try expectFormat(
+        \\import paint.*
+        \\xs:=[
+        \\block
+        \\if i>1 then
+        \\return i*2
+        \\else
+        \\return i
+        \\end
+        \\end
+        \\for i in 1:3
+        \\if i!=2
+        \\]
+        \\pic:=drawing picture(10, 10) do
+        \\+draw circle((0, 0), 2)
+        \\end
+        \\
+    ,
+        \\import paint.*
+        \\xs := [
+        \\    block
+        \\        if i > 1 then
+        \\            return i*2
+        \\        else
+        \\            return i
+        \\        end
+        \\    end
+        \\    for i in 1:3
+        \\    if i != 2
+        \\]
+        \\pic := drawing picture(10, 10) do
+        \\    +draw circle((0, 0), 2)
+        \\end
+        \\
+    );
+}

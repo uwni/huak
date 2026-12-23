@@ -125,7 +125,7 @@ pub fn mixfixCall(self: *Parser, head: ast.OperatorName, found: []const MixfixLo
             var token = self.current;
             while (token.kind == .newline) token = try look.next();
             if (!hasWord(alive, index, self.text(token)) and switch (self.current.kind) {
-                .newline, .semicolon, .eof, .kw_end, .kw_else, .kw_elseif, .kw_then, .kw_do, .comma, .rparen, .rbracket, .rbrace => true,
+                .newline, .semicolon, .eof, .kw_end, .kw_else, .kw_elseif, .kw_then, .kw_do, .kw_for, .kw_if, .comma, .rparen, .rbracket, .rbrace => true,
                 else => false,
             }) {
                 // Omitted clauses name no template when several are in play.

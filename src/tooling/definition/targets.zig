@@ -182,6 +182,12 @@ pub fn expressionTarget(self: Query, expr: *const ast.Expr) ?Target {
             }
             if (self.token.kind == .identifier or Lexer.isOperator(self.token.kind)) return operator(self, call.operator, .callable);
         },
+        .comprehension => |comp| {
+            for (comp.clauses) |clause| if (clause == .for_clause) {
+                const item = clause.for_clause;
+                if (self.contains(item.name_span)) return .{ .unit = self.unit, .span = item.name_span };
+            };
+        },
         else => {},
     }
     return null;

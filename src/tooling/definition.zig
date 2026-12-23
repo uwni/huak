@@ -72,6 +72,7 @@ pub fn uriForPath(arena: std.mem.Allocator, path: []const u8) ![]const u8 {
 test {
     _ = @import("definition/cursor.zig");
     _ = @import("tests/definition/navigation.zig");
+    _ = @import("tests/definition/comprehensions.zig");
     _ = @import("tests/definition/records.zig");
     _ = @import("tests/definition/native.zig");
     _ = @import("tests/definition/modules.zig");

@@ -12,13 +12,14 @@ pub const DelimiterRole = enum {
     param_list,
     arg_list,
     list,
+    comprehension,
     dict,
     import_list,
 
     pub fn isCommaList(self: DelimiterRole) bool {
         return switch (self) {
             .arg_list, .dict, .import_list, .list, .param_list => true,
-            .none, .other => false,
+            .comprehension, .none, .other => false,
         };
     }
 
@@ -26,7 +27,7 @@ pub const DelimiterRole = enum {
         return switch (self) {
             .arg_list, .param_list => kind == .rparen,
             .dict, .import_list => kind == .rbrace,
-            .list => kind == .rbracket,
+            .list, .comprehension => kind == .rbracket,
             .none, .other => false,
         };
     }
@@ -47,6 +48,7 @@ pub const Token = struct {
     layout: ListLayout = .compact,
     value_colon: bool = false,
     param_semicolon: bool = false,
+    comprehension_clause: bool = false,
 };
 
 pub fn horizontal(byte: u8) bool {
@@ -136,9 +138,9 @@ pub const Trivia = struct {
 };
 
 /// Tokenize `input` (collapsing native `source_blocks` into opaque tokens),
-/// classify every delimiter pair using the parsed AST, mark syntactic colons
-/// and parameter semicolons, and decide compact vs. expanded layout for every
-/// trailing-comma-capable delimited list.
+/// classify every delimiter pair using the parsed AST, mark syntactic colons,
+/// parameter semicolons and comprehension clauses, and decide compact vs.
+/// expanded layout for every trailing-comma-capable delimited list.
 pub fn analyze(
     allocator: std.mem.Allocator,
     input: []const u8,
@@ -200,6 +202,7 @@ fn collectAstRoles(
                         try self.roles.put(self.allocator, span.end, .arg_list);
                     },
                     .list => try self.roles.put(self.allocator, expr.span.end, .list),
+                    .comprehension => try self.roles.put(self.allocator, expr.span.end, .comprehension),
                     else => {},
                 },
                 .statement => |stmt| switch (stmt.value) {
@@ -265,9 +268,11 @@ pub const Scope = union(enum) {
     },
 };
 
-/// Advances a block/delimiter scope stack for `kind` at `index`.
-/// Returns the popped `.delim` scope when `kind` closes a matching delimiter.
-pub fn stepScope(allocator: std.mem.Allocator, scopes: *std.ArrayList(Scope), kind: Lexer.Kind, index: usize) !?Scope {
+/// Advances a block/delimiter scope stack for `token` at `index`.
+/// Returns the popped `.delim` scope when `token` closes a matching delimiter.
+pub fn stepScope(allocator: std.mem.Allocator, scopes: *std.ArrayList(Scope), token: Token, index: usize) !?Scope {
+    const kind = token.kind orelse return null;
+    if (token.comprehension_clause) return null;
     if (opensDelimiter(kind)) {
         try scopes.append(allocator, .{ .delim = .{ .open = index } });
     } else if (closesDelimiter(kind)) {
@@ -320,7 +325,14 @@ fn markAndResolveLayouts(allocator: std.mem.Allocator, input: []const u8, tokens
         }
 
         const unwrapped = token.kind orelse continue;
-        if (try stepScope(allocator, &scopes, unwrapped, index)) |closed| {
+        if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .delim) {
+            const role = tokens[scopes.items[scopes.items.len - 1].delim.open].role;
+            if (role == .comprehension and (unwrapped == .kw_for or unwrapped == .kw_if)) {
+                token.comprehension_clause = true;
+                continue;
+            }
+        }
+        if (try stepScope(allocator, &scopes, token.*, index)) |closed| {
             const active = closed.delim;
             const open_tok = &tokens[active.open];
             if (open_tok.role.isCommaList()) {

@@ -1,4 +1,4 @@
-//! Branches, loops, and return, break and continue.
+//! Branches, loops, list comprehensions, and return, break and continue.
 const std = @import("std");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
@@ -20,7 +20,6 @@ pub const Loop = struct {
     stack_depth: usize,
 };
 
-/// Returns, loop exits, conditionals and loops.
 pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
@@ -45,7 +44,10 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             }
         },
         .break_loop, .continue_loop => {
-            if (context.loops.items.len == 0) return self.fail(span, "{s} is only valid inside a loop", .{if (statement_.value == .break_loop) "break" else "continue"});
+            const word = if (statement_.value == .break_loop) "break" else "continue";
+            if (context.comprehension_loop_base) |base| if (context.loops.items.len <= base)
+                return self.fail(span, "{s} is not allowed inside a list comprehension", .{word});
+            if (context.loops.items.len == 0) return self.fail(span, "{s} is only valid inside a loop", .{word});
             const loop = context.loops.items[context.loops.items.len - 1];
 
             // Expressions may contain blocks. Discard their unfinished
@@ -130,69 +132,144 @@ fn finishLoop(_: *Compiler, context: *Context, loop: *Loop, continue_target: usi
     _ = context.loops.pop();
 }
 
+const IterationState = struct {
+    binding: Binding,
+    current_slot: u32,
+    stop_slot: u32,
+    step_slot: u32,
+
+    fn begin(self: *Compiler, context: *Context, name_span: Span, iterable: ast.Iterable, span: Span) anyerror!IterationState {
+        const binding: Binding = .{ .symbol = context.locals.get(name_span.start).?, .local = true, .declaration = name_span.start };
+        const kind: Type = switch (iterable) {
+            .range => |range| range_type: {
+                const first = try expressions.compileExpression(self, context, range.start);
+                try self.require(.scalar, first, range.start.span);
+                const stop = try expressions.compileExpression(self, context, range.stop.?);
+                try self.require(.scalar, stop, range.stop.?.span);
+                const step = if (range.step) |expression| try expressions.compileExpression(self, context, expression) else step_type: {
+                    try context.constant(.{ .int = 1 }, span);
+                    break :step_type Type.int;
+                };
+                try self.require(.scalar, step, span);
+                _ = try operators.binaryType(self, .less_equal, first, stop, span);
+                _ = try operators.binaryType(self, .add, first, step, span);
+                break :range_type if (first.is(.any) or stop.is(.any) or step.is(.any)) .any else if (first.is(.int) and stop.is(.int) and step.is(.int)) .int else if (first.eql(stop) and first.eql(step)) first else if (first.is(.int) or first.is(.number)) .number else .scalar;
+            },
+            .collection => |expression| collection_type: {
+                const collection = try expressions.compileExpression(self, context, expression);
+                if (!collection.is(.list) and !collection.is(.any))
+                    return self.fail(expression.span, "for requires a list or numeric range, found {f}", .{self.fmtType(collection)});
+                break :collection_type .any;
+            },
+        };
+        // Iteration state belongs to this activation's locals, not the user
+        // variable. Rebinding that variable never changes the next element.
+        const state_kind: Type = if (iterable == .range) kind else .any;
+        const current_slot = try context.temporary(state_kind, span);
+        const stop_slot = try context.temporary(state_kind, span);
+        const step_slot = try context.temporary(state_kind, span);
+        _ = try context.emit(.iterate_init, @intFromBool(iterable == .collection), 0, span);
+        _ = try context.emit(.store_local, step_slot, 0, span);
+        _ = try context.emit(.store_local, stop_slot, 0, span);
+        _ = try context.emit(.store_local, current_slot, 0, span);
+        context.locals.getPtr(binding.declaration).?.kind = kind;
+        context.locals.getPtr(binding.declaration).?.inferable = false;
+        context.local_types.items[binding.symbol.index] = kind;
+        return .{ .binding = binding, .current_slot = current_slot, .stop_slot = stop_slot, .step_slot = step_slot };
+    }
+
+    fn emitTest(self: IterationState, context: *Context, span: Span) !struct { head: usize, exit: u32 } {
+        const head = context.code.len;
+        _ = try context.emit(.load_local, self.current_slot, 0, span);
+        _ = try context.emit(.load_local, self.stop_slot, 0, span);
+        _ = try context.emit(.load_local, self.step_slot, 0, span);
+        _ = try context.emit(.iterate_test, 0, 0, span);
+        const exit = try context.emit(.jump_if_false, 0, 0, span);
+        try context.store(self.binding, span);
+        return .{ .head = head, .exit = exit };
+    }
+
+    fn emitAdvanceAndExit(self: IterationState, compiler: *Compiler, context: *Context, head: usize, exit: u32, entry_depth: usize, span: Span) !usize {
+        const advance = context.code.len;
+        _ = try context.emit(.load_local, self.current_slot, 0, span);
+        _ = try context.emit(.load_local, self.stop_slot, 0, span);
+        _ = try context.emit(.load_local, self.step_slot, 0, span);
+        _ = try context.emit(.iterate_advance, 0, 0, span);
+        const at_end = try context.emit(.jump_if_false, 0, 0, span);
+        _ = try context.emit(.store_local, self.current_slot, 0, span);
+        _ = try context.emit(.jump, try compiler.narrow(head, span), 0, span);
+        // Both iterator exits leave a value that must be discarded.
+        try context.patch(at_end, context.code.len);
+        try context.patch(exit, context.code.len);
+        context.stack_depth = entry_depth + 1;
+        _ = try context.emit(.pop, 0, 0, span);
+        return advance;
+    }
+};
+
 fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.Stmt, "value"), "for_loop"), span: Span) anyerror!void {
-    const binding: Binding = .{ .symbol = context.locals.get(loop_.name_span.start).?, .local = true, .declaration = loop_.name_span.start };
-    const kind: Type = switch (loop_.iterable) {
-        .range => |range| range_type: {
-            const first = try expressions.compileExpression(self, context, range.start);
-            try self.require(.scalar, first, range.start.span);
-            const stop = try expressions.compileExpression(self, context, range.stop.?);
-            try self.require(.scalar, stop, range.stop.?.span);
-            const step = if (range.step) |expression| try expressions.compileExpression(self, context, expression) else step_type: {
-                try context.constant(.{ .int = 1 }, span);
-                break :step_type Type.int;
-            };
-            try self.require(.scalar, step, span);
-            _ = try operators.binaryType(self, .less_equal, first, stop, span);
-            _ = try operators.binaryType(self, .add, first, step, span);
-            break :range_type if (first.is(.any) or stop.is(.any) or step.is(.any)) .any else if (first.is(.int) and stop.is(.int) and step.is(.int)) .int else if (first.eql(stop) and first.eql(step)) first else if (first.is(.int) or first.is(.number)) .number else .scalar;
-        },
-        .collection => |expression| collection_type: {
-            const collection = try expressions.compileExpression(self, context, expression);
-            if (!collection.is(.list) and !collection.is(.any))
-                return self.fail(expression.span, "for requires a list or numeric range, found {f}", .{self.fmtType(collection)});
-            break :collection_type .any;
-        },
-    };
-    // Iteration state belongs to this activation's locals, not the user
-    // variable. Rebinding that variable never changes the next element.
-    const state_kind: Type = if (loop_.iterable == .range) kind else .any;
-    const current_slot = try context.temporary(state_kind, span);
-    const stop_slot = try context.temporary(state_kind, span);
-    const step_slot = try context.temporary(state_kind, span);
-    _ = try context.emit(.iterate_init, @intFromBool(loop_.iterable == .collection), 0, span);
-    _ = try context.emit(.store_local, step_slot, 0, span);
-    _ = try context.emit(.store_local, stop_slot, 0, span);
-    _ = try context.emit(.store_local, current_slot, 0, span);
-    context.locals.getPtr(binding.declaration).?.kind = kind;
-    context.locals.getPtr(binding.declaration).?.inferable = false;
-    context.local_types.items[binding.symbol.index] = kind;
+    const state = try IterationState.begin(self, context, loop_.name_span, loop_.iterable, span);
     // Drop body-mutated narrowings after evaluating the iterable so calls in
     // the iterable already invalidated globals before snapshotting `before_body`.
     try context.type_env.invalidateLoop(context, loop_.body);
     const before_body = try context.type_env.snapshot(self.build.syntax_allocator);
     const loop = try newLoop(self, context);
-    const head = context.code.len;
-    _ = try context.emit(.load_local, current_slot, 0, span);
-    _ = try context.emit(.load_local, stop_slot, 0, span);
-    _ = try context.emit(.load_local, step_slot, 0, span);
-    _ = try context.emit(.iterate_test, 0, 0, span);
-    const exit = try context.emit(.jump_if_false, 0, 0, span);
-    try context.store(binding, span);
+    const test_step = try state.emitTest(context, span);
     try statements.compileStatements(self, context, loop_.body);
-    const advance = context.code.len;
-    _ = try context.emit(.load_local, current_slot, 0, span);
-    _ = try context.emit(.load_local, stop_slot, 0, span);
-    _ = try context.emit(.load_local, step_slot, 0, span);
-    _ = try context.emit(.iterate_advance, 0, 0, span);
-    const at_end = try context.emit(.jump_if_false, 0, 0, span);
-    _ = try context.emit(.store_local, current_slot, 0, span);
-    _ = try context.emit(.jump, try self.narrow(head, span), 0, span);
-    // Both iterator exits leave a value that must be discarded.
-    try context.patch(at_end, context.code.len);
-    try context.patch(exit, context.code.len);
-    context.stack_depth = loop.stack_depth + 1;
-    _ = try context.emit(.pop, 0, 0, span);
+    const advance = try state.emitAdvanceAndExit(self, context, test_step.head, test_step.exit, loop.stack_depth, span);
     try finishLoop(self, context, loop, advance);
     context.type_env.restore(before_body);
+}
+
+pub fn compileComprehension(self: *Compiler, context: *Context, comp: @FieldType(@FieldType(ast.Expr, "value"), "comprehension"), span: Span) anyerror!Type {
+    const result_slot = try context.temporary(.list, span);
+    _ = try context.emit(.make_list, 0, 0, span);
+    _ = try context.emit(.store_local, result_slot, 0, span);
+
+    const saved_base = context.comprehension_loop_base;
+    context.comprehension_loop_base = context.loops.items.len;
+    defer context.comprehension_loop_base = saved_base;
+
+    try compileComprehensionClauses(self, context, result_slot, comp.element, comp.clauses, span);
+    _ = try context.emit(.load_local, result_slot, 0, span);
+    return .list;
+}
+
+fn compileComprehensionClauses(
+    self: *Compiler,
+    context: *Context,
+    result_slot: u32,
+    element: *ast.Expr,
+    clauses: []const ast.ComprehensionClause,
+    span: Span,
+) anyerror!void {
+    if (clauses.len == 0) {
+        _ = try context.emit(.load_local, result_slot, 0, element.span);
+        _ = try expressions.compileExpression(self, context, element);
+        _ = try context.emit(.list_append_items, 1, try self.narrow(element.span.start, element.span), element.span);
+        return;
+    }
+    const alloc = self.build.syntax_allocator;
+    switch (clauses[0]) {
+        .for_clause => |clause| {
+            const state = try IterationState.begin(self, context, clause.name_span, clause.iterable, span);
+            try context.type_env.invalidateComprehensionBody(context, clauses[1..], element);
+            const before_body = try context.type_env.snapshot(alloc);
+            const entry_depth = context.stack_depth;
+            const test_step = try state.emitTest(context, span);
+            try compileComprehensionClauses(self, context, result_slot, element, clauses[1..], span);
+            _ = try state.emitAdvanceAndExit(self, context, test_step.head, test_step.exit, entry_depth, span);
+            context.type_env.restore(before_body);
+        },
+        .if_clause => |condition| {
+            try self.require(.boolean, try expressions.compileExpression(self, context, condition), condition.span);
+            const cond_facts = try TypeEnv.extractFacts(self, context, condition);
+            const skip = try context.emit(.jump_if_false, 0, 0, condition.span);
+            const after_cond = try context.type_env.snapshot(alloc);
+            try context.type_env.apply(alloc, cond_facts.when_true);
+            try compileComprehensionClauses(self, context, result_slot, element, clauses[1..], span);
+            try context.patch(skip, context.code.len);
+            context.type_env.restore(after_cond);
+        },
+    }
 }

@@ -82,6 +82,7 @@ pub const Expr = struct {
         string: []const u8,
         name: []const u8,
         list: []const *Expr,
+        comprehension: struct { element: *Expr, clauses: []const ComprehensionClause },
         dict: []const DictEntry,
         vector: struct { x: *Expr, y: *Expr, z: ?*Expr = null },
         unary: struct { op: Unary, operand: *Expr },
@@ -202,6 +203,10 @@ pub const ImportForm = union(enum) {
     selected: []const ImportBinding,
 };
 pub const Iterable = union(enum) { range: Range, collection: *Expr };
+pub const ComprehensionClause = union(enum) {
+    for_clause: struct { name: []const u8, name_span: Span, iterable: Iterable },
+    if_clause: *Expr,
+};
 pub const Stmt = struct {
     span: Span,
     value: union(enum) {
@@ -243,6 +248,24 @@ pub fn walkStatements(visitor: anytype, statements: []const *Stmt) anyerror!void
     for (statements) |statement| try walk(visitor, .{ .statement = statement });
 }
 
+pub fn walkIterable(visitor: anytype, iterable: Iterable) anyerror!void {
+    switch (iterable) {
+        .range => |range| {
+            try walk(visitor, .{ .expression = range.start });
+            if (range.step) |expr| try walk(visitor, .{ .expression = expr });
+            try walk(visitor, .{ .expression = range.stop.? });
+        },
+        .collection => |expr| try walk(visitor, .{ .expression = expr }),
+    }
+}
+
+pub fn walkComprehensionClauses(visitor: anytype, clauses: []const ComprehensionClause) anyerror!void {
+    for (clauses) |clause| switch (clause) {
+        .for_clause => |item| try walkIterable(visitor, item.iterable),
+        .if_clause => |condition| try walk(visitor, .{ .expression = condition }),
+    };
+}
+
 pub fn walk(visitor: anytype, node: Node) anyerror!void {
     if (!try visitor.enter(node)) return;
     try walkChildren(visitor, node);
@@ -281,14 +304,7 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
                 try walkStatements(visitor, value.body);
             },
             .for_loop => |value| {
-                switch (value.iterable) {
-                    .range => |range| {
-                        try walk(visitor, .{ .expression = range.start });
-                        if (range.step) |expr| try walk(visitor, .{ .expression = expr });
-                        try walk(visitor, .{ .expression = range.stop.? });
-                    },
-                    .collection => |expr| try walk(visitor, .{ .expression = expr }),
-                }
+                try walkIterable(visitor, value.iterable);
                 try walkStatements(visitor, value.body);
             },
             .return_value => |value| if (value) |expr| {
@@ -304,6 +320,10 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
             .grouped => |value| try walk(visitor, .{ .expression = value }),
             .list => |values| for (values) |value| {
                 try walk(visitor, .{ .expression = value });
+            },
+            .comprehension => |comp| {
+                try walk(visitor, .{ .expression = comp.element });
+                try walkComprehensionClauses(visitor, comp.clauses);
             },
             .dict => |values| for (values) |value| {
                 try walk(visitor, .{ .expression = value.value });

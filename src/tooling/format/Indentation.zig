@@ -83,6 +83,7 @@ pub fn advance(self: *Indentation, allocator: std.mem.Allocator, line_tokens: []
         previous = if (last) |item| item.kind else null;
         last = token;
         const kind = token.kind orelse continue;
+        if (token.comprehension_clause) continue;
         if (kind == .kw_for or kind == .kw_while) {
             try self.pending_loops.append(allocator, .{ .depth = depth, .scope_len = self.scopes.items.len });
             continue;

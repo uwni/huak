@@ -91,7 +91,14 @@ pub fn symbolDetail(arena: std.mem.Allocator, query: Query, identity: ModuleGrap
 }
 
 fn describeStatements(arena: std.mem.Allocator, body: []const *ast.Stmt, span: ast.Span) anyerror!?[]const u8 {
-    if (SyntaxAt.find(body, span).statement) |statement| {
+    const found = SyntaxAt.find(body, span);
+    if (found.node) |node| if (node == .expression and node.expression.value == .comprehension) {
+        for (node.expression.value.comprehension.clauses) |clause| if (clause == .for_clause) {
+            if (clause.for_clause.name_span.start == span.start)
+                return try arena.print("for {s}", .{clause.for_clause.name});
+        };
+    };
+    if (found.statement) |statement| {
         switch (statement.value) {
             .structure => |structure| {
                 for (structure.fields) |field| if (field.span.start == span.start)
@@ -124,6 +131,7 @@ fn describeStatements(arena: std.mem.Allocator, body: []const *ast.Stmt, span: a
                 try arena.print("param {s}: {f}", .{ parameter.name, annotation_ })
             else
                 try arena.print("param {s}", .{parameter.name}),
+            .for_loop => |loop| if (loop.name_span.start == span.start) return try arena.print("for {s}", .{loop.name}),
             else => {},
         }
     }

@@ -13,6 +13,7 @@ const units = @import("drawing").units;
 const operators = @import("operators.zig");
 const calls = @import("calls.zig");
 const blocks = @import("blocks.zig");
+const control = @import("control.zig");
 const typst = @import("typst.zig");
 const modules = @import("modules.zig");
 const Compiler = @import("Compiler.zig");
@@ -36,6 +37,7 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
         .path_literal => return compilePathLiteral(self, context, expression_),
         .cycle => return self.fail(span, "cycle is only valid at the end of a path literal", .{}),
         .integer, .float, .quantity, .boolean, .none, .string, .list, .dict, .vector => return compileLiteral(self, context, expression_),
+        .comprehension => |comp| return control.compileComprehension(self, context, comp, span),
         .name => |name| return compileName(self, context, name, span),
         .unary, .binary => return operators.compileOperator(self, context, expression_),
         .call => |call| return calls.compileCallExpression(self, context, call, span),

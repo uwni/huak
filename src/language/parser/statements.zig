@@ -70,14 +70,11 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
         },
         .kw_for => {
             try self.advance();
-            const name = try self.expect(.identifier, "expected loop variable");
-            _ = try self.expect(.kw_in, "expected 'in' after loop variable");
-            const first = try expressions.expression(self, 0);
-            const iterable: ast.Iterable = if (self.current.kind == .colon) .{ .range = try expressions.parseRange(self, first, false) } else .{ .collection = first };
+            const header = try expressions.parseForHeader(self);
             try self.controlDelimiter(.kw_do, "expected 'do' after for iterable");
             const statements = try body(self);
             const finish = try self.expect(.kw_end, "expected 'end' for for");
-            return self.createStmt(.join(start, finish.span), .{ .for_loop = .{ .name = self.text(name), .name_span = name.span, .iterable = iterable, .body = statements } });
+            return self.createStmt(.join(start, finish.span), .{ .for_loop = .{ .name = header.name, .name_span = header.name_span, .iterable = header.iterable, .body = statements } });
         },
         .kw_break => {
             try self.advance();

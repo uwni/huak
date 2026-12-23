@@ -167,6 +167,7 @@ headers: ?Headers = null,
 mixfix_boundary: ?struct { words: []const []const u8, nesting: usize } = null,
 mixfix_argument_nesting: ?usize = null,
 source_block_sink: ?*std.ArrayList(source.Span) = null,
+source_block_cache: ?*std.AutoHashMapUnmanaged(usize, usize) = null,
 
 pub fn init(allocator: std.mem.Allocator, input: []const u8, options: Options, diagnostic: *?source.Diagnostic) !Parser {
     var lexer: Lexer = .{ .source = input, .diagnostic = diagnostic };

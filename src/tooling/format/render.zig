@@ -132,8 +132,7 @@ const Renderer = struct {
     fn emitToken(self: *Renderer, token: Token, index: usize) !void {
         try self.line_buf.appendSlice(self.allocator, self.input[token.span.start..token.span.end]);
         try self.line_tokens.append(self.allocator, token);
-        const kind = token.kind orelse return;
-        _ = try structure.stepScope(self.allocator, &self.enclosing, kind, index);
+        _ = try structure.stepScope(self.allocator, &self.enclosing, token, index);
     }
 
     fn emitGap(self: *Renderer, left: Token, right: Token, left_index: usize, raw: []const u8) !void {

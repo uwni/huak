@@ -73,12 +73,20 @@ pub fn typstBlock(self: *Parser) anyerror!TypstBlock {
     };
     const provider = configured orelse return self.fail(start, "embedded Typst requires a native source-block provider", .{});
     const remaining = self.lexer.source[beginning..];
-    const known = if (self.headers) |*headers| headers.sourceBlockLength(self.lexer.source, beginning) else null;
-    const length = known orelse provider.block(remaining) catch |err| {
-        if (err == error.OutOfMemory) return err;
-        const failure = self.fail(start, "cannot parse Typst block: {s}", .{@errorName(err)});
-        self.diagnostic.*.?.cause = .{ .source_block = err };
-        return failure;
+    const known = (if (self.headers) |*headers| headers.sourceBlockLength(self.lexer.source, beginning) else null) orelse
+        (if (self.source_block_cache) |cache| cache.get(beginning) else null);
+    const length = known orelse blk: {
+        const len = provider.block(remaining) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            const failure = self.fail(start, "cannot parse Typst block: {s}", .{@errorName(err)});
+            self.diagnostic.*.?.cause = .{ .source_block = err };
+            return failure;
+        };
+        if (len < 2 or len > remaining.len or remaining[len - 1] != ']') {
+            return self.fail(start, "Typst source-block provider returned an invalid range", .{});
+        }
+        if (self.source_block_cache) |cache| try cache.put(self.allocator, beginning, len);
+        break :blk len;
     };
     if (length < 2 or length > remaining.len or remaining[length - 1] != ']') {
         return self.fail(start, "Typst source-block provider returned an invalid range", .{});
@@ -97,6 +105,18 @@ pub fn acceptTypMember(self: *Parser, member: []const u8) anyerror!?source.Span 
     try self.advance();
     try self.advance();
     return self.current.span;
+}
+
+/// Advances past a non-`typ.show` expression or type annotation starting at `typ`:
+/// `typ[...]`, `typ.module[...]`, `typ.metrics`, or `typ.module` as a type name.
+pub fn skipTypstExpression(self: *Parser) anyerror!void {
+    if (try acceptTypMember(self, "metrics") != null) {
+        try self.advance();
+    } else if (try acceptTypMember(self, "module") == null or self.lexer.startsBlock('[')) {
+        _ = try typstBlock(self);
+    } else {
+        try self.advance();
+    }
 }
 
 /// `typ[markup]`, `typ.module[file content]` or `typ.metrics`.

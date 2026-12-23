@@ -81,29 +81,41 @@ pub fn invalidateGlobals(self: *TypeEnv) void {
 /// body performs calls) so loop back-edges cannot observe stale narrowings.
 pub fn invalidateLoop(self: *TypeEnv, context: *Context, body: []const *ast.Stmt) !void {
     if (self.narrowed.count() == 0) return;
-    var visitor = struct {
-        env: *TypeEnv,
-        ctx: *Context,
-        pub fn enter(v: *@This(), node: ast.Node) !bool {
-            switch (node) {
-                .statement => |stmt| switch (stmt.value) {
-                    .assignment => |assignment| if (!assignment.declaration) {
-                        if (v.ctx.resolve(assignment.name, stmt.span)) |binding| {
-                            _ = v.env.narrowed.remove(keyOf(binding));
-                        }
-                    },
-                    else => {},
-                },
-                .expression => |expr| switch (expr.value) {
-                    .call, .mixfix_call, .expansion => v.env.invalidateGlobals(),
-                    else => {},
-                },
-            }
-            return true;
-        }
-    }{ .env = self, .ctx = context };
+    var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
     try ast.walkStatements(&visitor, body);
 }
+
+/// Drop narrowings for bindings mutated by the remaining clauses or element
+/// expression of a list comprehension loop.
+pub fn invalidateComprehensionBody(self: *TypeEnv, context: *Context, clauses: []const ast.ComprehensionClause, element: *ast.Expr) !void {
+    if (self.narrowed.count() == 0) return;
+    var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
+    try ast.walkComprehensionClauses(&visitor, clauses);
+    try ast.walk(&visitor, .{ .expression = element });
+}
+
+const InvalidationVisitor = struct {
+    env: *TypeEnv,
+    ctx: *Context,
+
+    pub fn enter(v: *@This(), node: ast.Node) !bool {
+        switch (node) {
+            .statement => |stmt| switch (stmt.value) {
+                .assignment => |assignment| if (!assignment.declaration) {
+                    if (v.ctx.resolve(assignment.name, stmt.span)) |binding| {
+                        _ = v.env.narrowed.remove(keyOf(binding));
+                    }
+                },
+                else => {},
+            },
+            .expression => |expr| switch (expr.value) {
+                .call, .mixfix_call, .expansion => v.env.invalidateGlobals(),
+                else => {},
+            },
+        }
+        return true;
+    }
+};
 
 pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
     var result: Map = .{};

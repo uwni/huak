@@ -3,6 +3,7 @@
 test {
     _ = @import("language/animation.zig");
     _ = @import("language/animation_snapshots.zig");
+    _ = @import("language/comprehensions.zig");
     _ = @import("language/constant_propagation.zig");
     _ = @import("language/drawing_blocks.zig");
     _ = @import("language/mixfix.zig");

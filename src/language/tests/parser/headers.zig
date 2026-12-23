@@ -228,6 +228,9 @@ test "scanner scope ordering supports indexed lookup at every source byte" {
         "fn empty() end\nif true then else end\nfor i in 0:1 do end",
         "fn outer(a:int) if a>0 then for i in 0:2 do drawing p do end end elseif a<0 then while false do end else end return a end",
         "if true then if false then else end elseif false then else drawing p do if true then end end end\nfn sibling() return 1 end",
+        "xs := [i * j for i in 1:3 if i > 0 for j in 1:i if j < 3]\nfn after() return 1 end",
+        "m := [[i + j for j in 1:i] for i in 1:3]\ns := [block for k in 1:i do if k == 1 then end end; return i end for i in 1:3]",
+        "dup := [i for i in 1:3 for i in 1:i]\nnext := [y for y in [x * 2 for x in 1:3]]",
     };
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -258,4 +261,35 @@ test "scanner scope ordering supports indexed lookup at every source byte" {
         }
         try std.testing.expectEqual(@as(ScopeId, 0), headers.scopeAt(std.math.maxInt(usize)));
     }
+}
+
+test "comprehension header pre-pass caches Typst blocks once and isolates malformed comprehensions" {
+    const Counter = struct {
+        calls: usize = 0,
+        fn block(ctx: *anyopaque, input: []const u8) !usize {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+            const end = std.mem.findScalar(u8, input, ']') orelse return error.InvalidBlock;
+            return end + 1;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    // Nested comprehensions containing Typst blocks must invoke provider.block once per block.
+    var counter: Counter = .{};
+    var diagnostic: ?source.Diagnostic = null;
+    const options: Options = .{ .source_parser = .{ .ptr = &counter, .vtable = &.{ .block = Counter.block } } };
+    const nested = "rows := [[typ[#huak.i, #huak.j] for j in 1:2] for i in 1:2]\nmod := [typ.module[#let x = huak.i] for i in 1:2]\n";
+    const headers = try scanHeaders(arena.allocator(), nested, options, &diagnostic);
+    try std.testing.expectEqual(@as(usize, 2), counter.calls);
+    try std.testing.expectEqual(@as(usize, 2), headers.source_blocks.len);
+
+    // Malformed comprehension inside a function must not push stray frames or corrupt outer scopes.
+    const broken = "fn first() -> list\n    xs := [1, 2 for i in 1:3]\n    return xs\nend\nfn second() -> int\n    return 1\nend\n";
+    const broken_headers = try scanHeaders(arena.allocator(), broken, .{}, &diagnostic);
+    const second_pos = std.mem.find(u8, broken, "return 1").?;
+    const second_scope = broken_headers.scopeAt(second_pos);
+    try std.testing.expect(broken_headers.scopes[second_scope].kind == .function);
+    try std.testing.expectEqual(@as(?ScopeId, 0), broken_headers.scopes[second_scope].parent);
 }

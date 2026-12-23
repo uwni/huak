@@ -111,11 +111,17 @@ pub const DefaultReferences = struct {
         const expression = node.expression;
         switch (expression.value) {
             .name => |name| {
-                for (self.parameters) |param| if (std.mem.eql(u8, param.name, name))
-                    return self.compiler.fail(expression.span, "function default cannot reference parameter '{s}'", .{name});
-                if (namedConstant(name) == null or self.compiler.environment.unit.resolverAt(expression.span.start).readable(0, name) != null) self.dynamic = true;
+                const unit = self.compiler.environment.unit;
+                const scope = unit.scopeAt(expression.span.start);
+                const readable = unit.resolverAt(expression.span.start).readable(scope, name);
+                const local_shadow = readable != null and readable.? == .ordinary and readable.?.ordinary.scope != 0;
+                if (!local_shadow) {
+                    for (self.parameters) |param| if (std.mem.eql(u8, param.name, name))
+                        return self.compiler.fail(expression.span, "function default cannot reference parameter '{s}'", .{name});
+                    if (namedConstant(name) == null or unit.resolverAt(expression.span.start).readable(0, name) != null) self.dynamic = true;
+                }
             },
-            .call, .mixfix_call, .block, .expansion, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
+            .call, .mixfix_call, .block, .expansion, .comprehension, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
             else => {},
         }
         return true;

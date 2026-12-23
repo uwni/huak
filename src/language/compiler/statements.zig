@@ -22,7 +22,7 @@ pub fn compileStatements(self: *Compiler, context: *Context, statements_: []cons
 
 fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, declaration: bool, span: Span) !void {
     const binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
-    if (binding.local and span.start < binding.declaration)
+    if (!declaration and binding.local and span.start < binding.symbol.available_after)
         return self.fail(span, "local variable assigned before its declaration", .{});
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
     // A module assigned to a name is named after it, like a file.

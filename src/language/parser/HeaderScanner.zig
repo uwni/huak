@@ -5,6 +5,7 @@ const Parser = @import("../Parser.zig");
 const statements = @import("statements.zig");
 const typst = @import("typst.zig");
 const declarations = @import("declarations.zig");
+const comprehension_headers = @import("comprehension_headers.zig");
 const HeaderScanner = @This();
 const Scope = Parser.Scope;
 const Local = Parser.Local;
@@ -36,6 +37,7 @@ typst_declarations: std.ArrayList(ScopedHeader) = .empty,
 records: std.ArrayList(ScopedHeader) = .empty,
 expansions: std.ArrayList(ScopedHeader) = .empty,
 source_blocks: std.ArrayList(source.Span) = .empty,
+probed_source_blocks: std.AutoHashMapUnmanaged(usize, usize) = .{},
 active: ScopeId = 0,
 statement_start: bool = true,
 
@@ -49,7 +51,11 @@ pub fn scan(self: *HeaderScanner) !Headers {
     // Attach only after the scanner reaches its final address. Calls made
     // inside function defaults and record fields use this sink too.
     self.parser.source_block_sink = &self.source_blocks;
-    defer self.parser.source_block_sink = null;
+    self.parser.source_block_cache = &self.probed_source_blocks;
+    defer {
+        self.parser.source_block_sink = null;
+        self.parser.source_block_cache = null;
+    }
     while (self.parser.current.kind != .eof) try self.scanToken();
     const scopes = try self.allocator.alloc(Scope, self.scopes.items.len);
     for (self.scopes.items, scopes) |*draft, *scope| {
@@ -59,7 +65,7 @@ pub fn scan(self: *HeaderScanner) !Headers {
     return .{ .scopes = scopes, .imports = try self.imports.toOwnedSlice(self.allocator), .operators = try self.operators.toOwnedSlice(self.allocator), .typst_declarations = try self.typst_declarations.toOwnedSlice(self.allocator), .records = try self.records.toOwnedSlice(self.allocator), .expansions = try self.expansions.toOwnedSlice(self.allocator), .source_identity = self.parser.lexer.source, .source_blocks = try self.source_blocks.toOwnedSlice(self.allocator) };
 }
 
-fn scanToken(self: *HeaderScanner) anyerror!void {
+pub fn scanToken(self: *HeaderScanner) anyerror!void {
     const token = self.parser.current;
     switch (token.kind) {
         // typ.show is a lexical declaration; typ[…] and typ.module[…] are
@@ -68,11 +74,9 @@ fn scanToken(self: *HeaderScanner) anyerror!void {
         .kw_typ => {
             if (self.parser.lexer.startsMember("show")) {
                 try self.typst_declarations.append(self.allocator, .{ .scope = self.active, .statement = try statements.statement(&self.parser) });
-            } else if (try typst.acceptTypMember(&self.parser, "metrics") != null) {
-                try self.parser.advance();
-            } else if (try typst.acceptTypMember(&self.parser, "module") == null or self.parser.lexer.startsBlock('[')) {
-                _ = try typst.typstBlock(&self.parser);
-            } else try self.parser.advance();
+            } else {
+                try typst.skipTypstExpression(&self.parser);
+            }
             self.statement_start = false;
             return;
         },
@@ -128,14 +132,16 @@ fn scanToken(self: *HeaderScanner) anyerror!void {
             return;
         },
         .kw_if => {
-            try self.push(.conditional);
+            if (self.parser.lexer.nesting == self.parser.lexer.newline_nesting) try self.push(.conditional);
             self.statement_start = false;
         },
         .kw_for, .kw_while => {
-            try self.push(.loop);
-            if (token.kind == .kw_for) {
-                const name = try self.parser.peek();
-                if (name.kind == .identifier) self.frames.items[self.frames.items.len - 1].variable = .{ .name = self.parser.text(name), .span = name.span };
+            if (self.parser.lexer.nesting == self.parser.lexer.newline_nesting) {
+                try self.push(.loop);
+                if (token.kind == .kw_for) {
+                    const name = try self.parser.peek();
+                    if (name.kind == .identifier) self.frames.items[self.frames.items.len - 1].variable = .{ .name = self.parser.text(name), .span = name.span };
+                }
             }
             self.statement_start = false;
         },
@@ -202,6 +208,14 @@ fn scanToken(self: *HeaderScanner) anyerror!void {
                 const next = try self.parser.peek();
                 if (next.kind == .declare or next.kind == .colon)
                     try self.nameInScope(.{ .name = self.parser.text(token), .span = token.span });
+            }
+            self.statement_start = false;
+        },
+        .lbracket => {
+            if (try comprehension_headers.peek(self)) |plan| {
+                defer self.allocator.free(plan.clauses);
+                try comprehension_headers.scan(self, plan);
+                return;
             }
             self.statement_start = false;
         },
@@ -276,11 +290,20 @@ fn push(self: *HeaderScanner, kind: @FieldType(Frame, "kind")) !void {
     try self.frames.append(self.allocator, .{ .kind = kind, .parent = self.active, .nesting = self.parser.lexer.nesting, .newline_nesting = self.parser.lexer.newline_nesting });
 }
 
-fn open(self: *HeaderScanner, kind: @FieldType(Scope, "kind"), start: usize) !ScopeId {
+pub fn open(self: *HeaderScanner, kind: @FieldType(Scope, "kind"), start: usize) !ScopeId {
     const index = std.math.cast(ScopeId, self.scopes.items.len) orelse return self.parser.fail(self.parser.current.span, "too many lexical scopes", .{});
     try self.scopes.append(self.allocator, .{ .value = .{ .parent = self.active, .kind = kind, .body = .{ .start = start, .end = self.parser.lexer.source.len }, .ordinary_names = &.{} } });
     self.active = index;
     return index;
+}
+
+pub fn addLocal(self: *HeaderScanner, scope: ScopeId, name: Local) !void {
+    for (self.scopes.items[scope].names.items) |existing| if (std.mem.eql(u8, existing.name, name.name)) return;
+    try self.scopes.items[scope].names.append(self.allocator, name);
+}
+
+pub fn setScopeEnd(self: *HeaderScanner, scope: ScopeId, end: usize) void {
+    self.scopes.items[scope].value.body.end = end;
 }
 
 fn closeBody(self: *HeaderScanner, frame_index: usize, end: usize) void {

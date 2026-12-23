@@ -48,7 +48,7 @@ fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Ty
         return Type.coalesce(left, right);
     }
     if (inner.value == .dict) return .dict;
-    if (inner.value == .list) return .list;
+    if (inner.value == .list or inner.value == .comprehension) return .list;
     if (inner.value == .vector) return if (inner.value.vector.z == null) .vec2 else .vec3;
     if (inner.value == .member) {
         const member = inner.value.member;

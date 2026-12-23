@@ -63,23 +63,36 @@ pub const Declarations = struct {
         } else if (global) try declareGlobal(self.compiler, name, kind, readonly, inferable, span);
     }
     pub fn enter(self: *Declarations, node: ast.Node) !bool {
-        if (node != .statement) return true;
-        const statement = node.statement;
-        switch (statement.value) {
-            .function, .structure, .expand_block => return false,
-            .assignment => |value| if (value.declaration) {
-                try self.declare(value.name, if (value.annotation) |annotation| try self.compiler.typeOf(annotation) else .any, false, value.annotation == null, statement.span);
+        switch (node) {
+            .statement => |statement| switch (statement.value) {
+                .function, .structure, .expand_block => return false,
+                .assignment => |value| if (value.declaration) {
+                    try self.declare(value.name, if (value.annotation) |annotation| try self.compiler.typeOf(annotation) else .any, false, value.annotation == null, statement.span);
+                },
+                .parameter => |value| if (self.context == null) {
+                    try self.declare(value.name, try parameterType(self.compiler, value), true, false, statement.span);
+                },
+                .exported => |value| if (value.value != null) {
+                    try self.declare(value.names[0].name, .any, false, true, statement.span);
+                },
+                .for_loop => |value| if (self.context) |context| {
+                    try declareLocal(self.compiler, context, value.name, .any, true, value.name_span);
+                },
+                else => {},
             },
-            .parameter => |value| if (self.context == null) {
-                try self.declare(value.name, try parameterType(self.compiler, value), true, false, statement.span);
+            .expression => |expression| switch (expression.value) {
+                .comprehension => |comp| if (self.context) |context| {
+                    for (comp.clauses) |clause| if (clause == .for_clause) {
+                        const item = clause.for_clause;
+                        try declareLocal(self.compiler, context, item.name, .any, true, item.name_span);
+                        // Comprehension variables are lexically excluded from their own iterable
+                        // but are visible in the preceding element expression, so do not gate
+                        // reads by source offset.
+                        context.locals.getPtr(item.name_span.start).?.available_after = 0;
+                    };
+                },
+                else => {},
             },
-            .exported => |value| if (value.value != null) {
-                try self.declare(value.names[0].name, .any, false, true, statement.span);
-            },
-            .for_loop => |value| if (self.context) |context| {
-                try declareLocal(self.compiler, context, value.name, .any, true, value.name_span);
-            },
-            else => {},
         }
         return true;
     }
