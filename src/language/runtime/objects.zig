@@ -1,11 +1,11 @@
 //! Language-owned drawing storage and immutable render selections. Object
 //! identity survives placement; selection borrows geometry and animation keys.
 const std = @import("std");
-const Scene = @import("../../drawing/Scene.zig");
+const Scene = @import("drawing").Scene;
 const AnimationState = @import("../AnimationState.zig");
 const core_animation = @import("../../animation/root.zig");
 const evaluate = @import("../../animation/evaluate.zig");
-const Path = @import("../../drawing/path/Path.zig");
+const Path = @import("drawing").Path;
 
 pub const Owner = struct {
     scene: Scene,
@@ -184,7 +184,7 @@ test "animation follows object placement across stores without ID collisions" {
 
 /// A rendering job owns references to these allocations, never a mutable VM.
 pub const Storage = struct {
-    picture: @import("../../drawing/Storage.zig"),
+    picture: @import("drawing").Storage,
     animation_state: AnimationState,
 
     pub fn deinit(self: *Storage) void {

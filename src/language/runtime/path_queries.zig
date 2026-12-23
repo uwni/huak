@@ -1,10 +1,10 @@
 //! Builtins for measuring, sampling, intersecting, crossing and bounding paths.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../../drawing/geometry.zig");
-const Path = @import("../../drawing/path/Path.zig");
-const Measure = @import("../../drawing/path/Measure.zig");
-const path_crossings = @import("../../drawing/path/crossings.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
+const Measure = @import("drawing").Measure;
+const path_crossings = @import("drawing").crossings;
 const types = @import("../types.zig");
 const units = types.units;
 const builtin = @import("../builtin.zig");

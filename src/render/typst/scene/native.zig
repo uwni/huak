@@ -2,10 +2,10 @@
 const std = @import("std");
 const typst = @import("libtypst");
 const c = typst.c;
-const g = @import("../../../drawing/geometry.zig");
-const DisplayList = @import("../../../drawing/DisplayList.zig");
-const Gradient = @import("../../../drawing/style.zig").Gradient;
-const Path = @import("../../../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Gradient = @import("drawing").style.Gradient;
+const Path = @import("drawing").Path;
 const svg_animation = @import("../../svg/animation.zig");
 const typst_scene = @import("../scene.zig");
 const Builder = typst_scene.Builder;
@@ -300,7 +300,7 @@ test "builder path and style caches reuse native records without aliasing transi
     const NativeSegments = @import("NativeSegments.zig");
     const paint_routes = @import("paint.zig");
     const strokes_mod = @import("strokes.zig");
-    const pens = @import("../../../drawing/pen/root.zig");
+    const pens = @import("drawing").pen;
     const a = t.allocator;
     var circle = try Path.circle(a, .zero, 3);
     defer circle.deinit();

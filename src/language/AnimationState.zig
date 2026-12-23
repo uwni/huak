@@ -3,10 +3,10 @@
 //! history; never renders frame samples.
 const std = @import("std");
 const core = @import("../animation/root.zig");
-const geometry = @import("../drawing/geometry.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
-const Path = @import("../drawing/path/Path.zig");
-const Scene = @import("../drawing/Scene.zig");
+const geometry = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
+const Scene = @import("drawing").Scene;
 const types = @import("types.zig");
 pub const Clip = @import("AnimationClip.zig");
 const TargetValue = Clip.TargetValue;

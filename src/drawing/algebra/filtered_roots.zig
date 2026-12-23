@@ -4,7 +4,7 @@
 //! once. No approximate root is accepted on an unclassified interval.
 const std = @import("std");
 const Ball = @import("Ball.zig");
-const bernstein = @import("bernstein.zig");
+const bernstein = @import("bernstein/root.zig");
 const eps = std.math.floatEps(f64);
 
 pub const Estimate = struct {

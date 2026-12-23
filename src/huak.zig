@@ -1,7 +1,7 @@
 //! Programmatic drawing API. Geometry and animation tracks are independent
 //! of the native typesetter; the backend explicitly uses libtypst.
-pub const core = @import("drawing/root.zig");
-pub const Projection = @import("drawing/space/Projection.zig");
+pub const core = @import("drawing");
+pub const Projection = core.space.Projection;
 pub const language = @import("language/root.zig");
 pub const diagnostics = @import("diagnostics.zig");
 pub const tooling = @import("tooling.zig");

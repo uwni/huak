@@ -1,8 +1,8 @@
 //! Typeset text: the registry entries, anchors, and the metric builtins.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../../drawing/geometry.zig");
-const DisplayList = @import("../../drawing/DisplayList.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const Value = types.Value;

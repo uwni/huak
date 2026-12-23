@@ -2,6 +2,9 @@
 pub const geometry = @import("geometry.zig");
 pub const algebra = @import("algebra.zig");
 pub const expr = @import("expr.zig");
+pub const style = @import("style.zig");
+pub const subdivision = @import("subdivision.zig");
+pub const Storage = @import("Storage.zig");
 pub const Path = @import("path/Path.zig");
 pub const path_construct = @import("path/construct.zig");
 pub const path_fillet = @import("path/fillet.zig");
@@ -25,7 +28,13 @@ pub const color_patches = @import("color_patches.zig");
 pub const enclosure = @import("enclosure.zig");
 pub const units = @import("units.zig");
 pub const pen = @import("pen/root.zig");
-pub const shading = @import("space/shading.zig");
+pub const space = struct {
+    pub const Projection = @import("space/Projection.zig");
+    pub const Model = @import("space/Model.zig");
+    pub const linework = @import("space/linework.zig");
+    pub const shading = @import("space/shading.zig");
+};
+pub const shading = space.shading;
 
 test {
     @import("std").testing.refAllDecls(@This());

@@ -1,10 +1,10 @@
 //! Builtins for pictures and drawing objects.
-const g = @import("../../drawing/geometry.zig");
-const Path = @import("../../drawing/path/Path.zig");
-const DisplayList = @import("../../drawing/DisplayList.zig");
-const Scene = @import("../../drawing/Scene.zig");
-const regions = @import("../../drawing/region/root.zig");
-const transparency = @import("../../drawing/transparency.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
+const DisplayList = @import("drawing").DisplayList;
+const Scene = @import("drawing").Scene;
+const regions = @import("drawing").region;
+const transparency = @import("drawing").transparency;
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const renderer = @import("../../render/root.zig");

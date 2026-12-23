@@ -4,7 +4,7 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 const algebra = @import("../algebra.zig");
 const equation = @import("equation.zig");
-const Hit = @import("cubic_intersect.zig").Intersection;
+const Hit = @import("cubic/intersect.zig").Intersection;
 const Allocator = std.mem.Allocator;
 const Pair = @This();
 

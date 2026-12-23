@@ -1,6 +1,6 @@
 //! Builtins of the math namespace and vectors.
 const std = @import("std");
-const g = @import("../../drawing/geometry.zig");
+const g = @import("drawing").geometry;
 const types = @import("../types.zig");
 const units = types.units;
 const numeric_ops = @import("../numeric.zig");

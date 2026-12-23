@@ -1,7 +1,7 @@
 //! Spatial strip binning for Bézier patch meshes, preserving exact painter's
 //! order within every horizontal strip.
 const std = @import("std");
-const g = @import("../../../drawing/geometry.zig");
+const g = @import("drawing").geometry;
 
 /// Maps horizontal strips to the sorted indices of patches overlapping them.
 pub const StripIndex = struct {

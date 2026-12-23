@@ -313,5 +313,5 @@ pub fn splitArrayInto(src: *const [16]f64, along_s: bool, out0: *[16]f64, out1: 
 }
 
 test {
-    _ = @import("patches/triangulate_test.zig");
+    _ = @import("tests/patches/triangulate.zig");
 }

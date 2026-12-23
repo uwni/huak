@@ -212,5 +212,5 @@ pub fn appendList(self: *Storage, a: Allocator, input: List) Allocator.Error!voi
 }
 
 test {
-    _ = @import("list_storage_test.zig");
+    _ = @import("../tests/types/list_storage.zig");
 }

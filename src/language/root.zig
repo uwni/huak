@@ -4,8 +4,8 @@ pub const bytecode = @import("bytecode.zig");
 pub const types = @import("types.zig");
 pub const Machine = @import("Machine.zig");
 pub const Runtime = @import("Runtime.zig");
-pub const ColorFunction = @import("color_function.zig").ColorFunction;
-pub const ColorGraph = @import("symbolic/color_graph.zig").ColorGraph;
+pub const ColorFunction = @import("color/function.zig").ColorFunction;
+pub const ColorGraph = @import("color/graph.zig").ColorGraph;
 pub const OutputBatch = @import("OutputBatch.zig");
 pub const tasks = @import("tasks.zig");
 
@@ -19,10 +19,14 @@ test {
     _ = tasks;
     _ = @import("optimizer.zig");
     _ = @import("symbolic/interpreter.zig");
-    _ = @import("symbolic/color_test.zig");
-    _ = @import("symbolic/color_graph_test.zig");
-    _ = @import("symbolic/color_function_test.zig");
-    _ = @import("symbolic/box_cover_test.zig");
-    _ = @import("symbolic/field_test.zig");
-    _ = @import("symbolic/field_regions_test.zig");
+    _ = @import("tests/symbolic/boolean.zig");
+    _ = @import("tests/symbolic/blocks.zig");
+    _ = @import("tests/symbolic/block_parameters.zig");
+    _ = @import("tests/color/formula.zig");
+    _ = @import("tests/color/color.zig");
+    _ = @import("tests/color/graph.zig");
+    _ = @import("tests/color/function.zig");
+    _ = @import("tests/color/box_cover.zig");
+    _ = @import("tests/color/field.zig");
+    _ = @import("tests/color/field_regions.zig");
 }

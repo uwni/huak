@@ -240,7 +240,7 @@ fn neighbor(pieces: []const prep.Piece, index: usize, forward: bool, closed: boo
 }
 
 test {
-    _ = @import("sections/ranges_test.zig");
-    _ = @import("sections/partition_test.zig");
-    _ = @import("sections/trefoil_test.zig");
+    _ = @import("../tests/pen/sections/ranges.zig");
+    _ = @import("../tests/pen/sections/partition.zig");
+    _ = @import("../tests/pen/sections/trefoil.zig");
 }

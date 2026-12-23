@@ -29,6 +29,7 @@ pub const Fixtures = struct {
 const EngineModules = struct {
     binding: Import,
     native: Import,
+    drawing: Import,
     huak: Import,
     build_options: Import,
     workers: Import,
@@ -119,39 +120,46 @@ pub fn engineModules(
             .optimize = optimize,
         }),
     };
+    const projection: Translator = .init(b.dependency("translate_c", .{}), .{
+        .c_source_file = b.path("src/drawing/space/projection.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const space_c: Import = .{ .name = "space_c", .module = projection.mod };
+    const drawing: Import = .{
+        .name = "drawing",
+        .module = module(b, target, optimize, "src/drawing/root.zig", &.{ workers, space_c, loader }),
+    };
     const engine = engineModule(b, public, "huak", .{
         .root_source_file = b.path("src/huak.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
+            drawing,
             native,
             loader,
             xml,
             standard_library,
             csv,
             workers,
+            space_c,
         },
     });
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", @import("../build.zig.zon").version);
     const build_options_import: Import = .{ .name = "build_options", .module = build_options.createModule() };
     engine.module.addImport(build_options_import.name, build_options_import.module);
-    const projection: Translator = .init(b.dependency("translate_c", .{}), .{
-        .c_source_file = b.path("src/drawing/space/projection.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    engine.module.addImport("space_c", projection.mod);
     return .{
         .binding = binding,
         .native = native,
+        .drawing = drawing,
         .huak = engine,
         .build_options = build_options_import,
         .workers = workers,
         .standard_library = standard_library,
         .csv = csv,
         .xml = xml,
-        .space_c = .{ .name = "space_c", .module = projection.mod },
+        .space_c = space_c,
     };
 }
 
@@ -177,17 +185,12 @@ pub fn addModules(b: *std.Build, config: Configuration) Modules {
         }).module("clap"),
     };
 
-    const drawing: Import = .{
-        .name = "drawing",
-        .module = module(b, config.target, config.optimize, "src/drawing/root.zig", &.{engine.workers}),
-    };
-
     const tooling = b.addModule("huak_tooling", .{
         .root_source_file = b.path("src/tooling.zig"),
         .target = config.target,
         .optimize = config.optimize,
         .link_libc = true,
-        .imports = &.{ engine.standard_library, engine.csv, engine.build_options },
+        .imports = &.{ engine.drawing, engine.standard_library, engine.csv, engine.build_options },
     });
 
     const defaults = b.addOptions();
@@ -207,7 +210,7 @@ pub fn addModules(b: *std.Build, config: Configuration) Modules {
         },
         .xml = engine.xml,
         .clap = clap,
-        .drawing = drawing,
+        .drawing = engine.drawing,
         .workers = engine.workers,
         .space_c = engine.space_c,
     };

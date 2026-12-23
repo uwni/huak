@@ -1,6 +1,6 @@
 //! Builtin Huak value and constraint types.
 const std = @import("std");
-const units = @import("../../drawing/units.zig");
+const units = @import("drawing").units;
 const Type = @import("kind.zig").Type;
 
 pub const Builtin = enum(u8) {

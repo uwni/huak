@@ -201,6 +201,6 @@ pub fn certify(a: Allocator, ribbon: *const Ribbon, lift: *const Lift, options: 
 }
 
 test {
-    _ = @import("visibility/test.zig");
+    _ = @import("tests/visibility.zig");
     _ = @import("visibility/native.zig");
 }

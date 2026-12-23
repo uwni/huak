@@ -5,5 +5,5 @@ pub const Executor = @import("tasks/Executor.zig");
 test {
     _ = @import("tasks/effects.zig");
     _ = @import("tasks/plan.zig");
-    _ = @import("tasks/planning_test.zig");
+    _ = @import("tests/tasks/planning.zig");
 }

@@ -3,9 +3,9 @@
 //! attributes stay static without single-track special cases.
 const std = @import("std");
 const animation = @import("../../animation/root.zig");
-const g = @import("../../drawing/geometry.zig");
-const DisplayList = @import("../../drawing/DisplayList.zig");
-const Path = @import("../../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
 
 /// Radix for base-36 content-hash identifiers (`huak-k…`, `huak-a…`, `huak-e…`).
 pub const id_radix = 36;
@@ -306,7 +306,7 @@ test "channelChanges treats single and multi-track channels uniformly" {
 test "CSS and SMIL use one matched cubic layout for all keys and circular routes keep direction" {
     const t = std.testing;
     const svg = @import("animation.zig");
-    const fixture = @import("animation/testing.zig").fixture;
+    const fixture = @import("../tests/svg/animation/testing.zig").fixture;
     var small = try Path.arcs.arc(t.allocator, .zero, 1, 0, 0.5);
     defer small.deinit();
     var large = try Path.arcs.arc(t.allocator, .zero, 10000, 0, -Path.Arc.quarter);

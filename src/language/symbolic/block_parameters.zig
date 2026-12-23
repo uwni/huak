@@ -2,7 +2,7 @@
 //! Boolean destinations are implicit consecutive definition IDs. A scalar
 //! or color destination is a fresh symbol in its own expression graph.
 const std = @import("std");
-const expr = @import("../../drawing/expr.zig");
+const expr = @import("drawing").expr;
 const logic = @import("boolean.zig");
 const Budget = @import("bindings.zig").Budget;
 

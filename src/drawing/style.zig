@@ -6,6 +6,9 @@ const Motion = @import("pen/Motion.zig");
 pub const Pool = @import("style/Pool.zig");
 
 pub const Color = @import("style/Color.zig");
+pub const linearize = @import("style/linearize.zig");
+pub const color_bounds = @import("style/color_bounds.zig");
+pub const palette_bounds = @import("style/palette_bounds.zig");
 const strokes = @import("pen/stroke.zig");
 pub const Cap = strokes.Cap;
 pub const Join = strokes.Join;
@@ -394,10 +397,10 @@ fn dense(comptime T: type) bool {
 
 test {
     _ = @import("style/ColorField.zig");
-    _ = @import("style/color_math_test.zig");
+    _ = @import("tests/style/color_math.zig");
     _ = @import("style/linearize.zig");
     _ = @import("style/transfer.zig");
-    _ = @import("style/sampling_test.zig");
+    _ = @import("tests/style/sampling.zig");
     _ = @import("style/Pool.zig");
-    _ = @import("style/pool_test.zig");
+    _ = @import("tests/style/pool.zig");
 }

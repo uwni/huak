@@ -1,8 +1,8 @@
 //! Analytical conic gradient wedge preparation and strip evaluation onto a
 //! 2x2 SSAA premultiplied RGBA strip buffer.
 const std = @import("std");
-const g = @import("../../../drawing/geometry.zig");
-const Gradient = @import("../../../drawing/style.zig").Gradient;
+const g = @import("drawing").geometry;
+const Gradient = @import("drawing").style.Gradient;
 const scan = @import("scan.zig");
 
 /// Precomputed non-step wedge of a conic gradient for analytical evaluation.

@@ -1,13 +1,13 @@
 //! Editable outline snapshots of labels and pictures, shared by region, outlines, object paths and the label resolver.
 const std = @import("std");
 const typst = @import("libtypst");
-const Path = @import("../../drawing/path/Path.zig");
-const DisplayList = @import("../../drawing/DisplayList.zig");
-const geometry_outline = @import("../../drawing/outline.zig");
+const Path = @import("drawing").Path;
+const DisplayList = @import("drawing").DisplayList;
+const geometry_outline = @import("drawing").outline;
 const outline = @import("../../text/outline.zig");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
-const testOwner = @import("testing.zig").testOwner;
+const testOwner = @import("../tests/runtime/testing.zig").testOwner;
 const Value = types.Value;
 const Type = types.Type;
 const Runtime = @import("../Runtime.zig");

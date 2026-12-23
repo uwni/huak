@@ -473,9 +473,9 @@ fn onlyPath(scene: *const Scene, index: Index, found: *?Object) error{InvalidObj
 
 test {
     _ = @import("scene/snapshots.zig");
-    _ = @import("scene/placement_test.zig");
-    _ = @import("scene/exclusions_test.zig");
+    _ = @import("tests/scene/placement.zig");
+    _ = @import("tests/scene/exclusions.zig");
     _ = @import("scene/cloning.zig");
     _ = @import("scene/ownership.zig");
-    _ = @import("scene/instances_test.zig");
+    _ = @import("tests/scene/instances.zig");
 }

@@ -1,7 +1,7 @@
 //! Interval solving and formula construction use the same scalar operands.
 //! Only ordered intervals need a solver. Conditional execution suspends on relations.
-const expr = @import("../../drawing/expr.zig");
-const units = @import("../../drawing/units.zig");
+const expr = @import("drawing").expr;
+const units = @import("drawing").units;
 const expressions = @import("scalar.zig");
 const Operand = expr.Operand;
 

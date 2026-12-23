@@ -3,12 +3,12 @@
 //! `AnimationState`.
 const std = @import("std");
 const core = @import("../animation/root.zig");
-const geometry = @import("../drawing/geometry.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
-const Path = @import("../drawing/path/Path.zig");
+const geometry = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
 const types = @import("types.zig");
 const Value = types.Value;
-const units = @import("../drawing/units.zig");
+const units = @import("drawing").units;
 const Runtime = @import("Runtime.zig");
 const conversions = @import("runtime/conversions.zig");
 

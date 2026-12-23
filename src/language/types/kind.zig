@@ -1,6 +1,6 @@
 //! Static Huak type system: builtins, nominal structs, and single-layer optionals `T?`.
 const std = @import("std");
-const units = @import("../../drawing/units.zig");
+const units = @import("drawing").units;
 pub const Builtin = @import("builtin.zig").Builtin;
 
 /// A non-optional value type: either a builtin or a nominal struct index.

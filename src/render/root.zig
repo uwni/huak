@@ -2,9 +2,9 @@
 //! to callers; every invocation owns its native document and result buffer.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../drawing/geometry.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
-const DrawingScene = @import("../drawing/Scene.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const DrawingScene = @import("drawing").Scene;
 const animation = @import("../animation/root.zig");
 const Workers = @import("workers");
 const backend = @import("typst/scene.zig");

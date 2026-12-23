@@ -270,7 +270,7 @@ pub fn bit(index: usize) u16 {
 test {
     _ = @import("intersections/sect.zig");
     _ = @import("intersections/shared_coordinate.zig");
-    _ = @import("intersections/storage_test.zig");
-    _ = @import("intersections/lines_test.zig");
-    _ = @import("intersections/curves_test.zig");
+    _ = @import("../../tests/region/pathops/intersections/storage.zig");
+    _ = @import("../../tests/region/pathops/intersections/lines.zig");
+    _ = @import("../../tests/region/pathops/intersections/curves.zig");
 }

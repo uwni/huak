@@ -1,14 +1,14 @@
 //! Layers and mesh paints as one-page PDFs that Typst imports.
 const typst = @import("libtypst");
 const c = typst.c;
-const g = @import("../../../drawing/geometry.zig");
-const DisplayList = @import("../../../drawing/DisplayList.zig");
-const Gradient = @import("../../../drawing/style.zig").Gradient;
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Gradient = @import("drawing").style.Gradient;
 const mesh_pdf = @import("../../pdf/mesh.zig");
-const fan_mesh = @import("../../../drawing/conic.zig");
-const color_patches = @import("../../../drawing/color_patches.zig");
+const fan_mesh = @import("drawing").conic;
+const color_patches = @import("drawing").color_patches;
 /// Upper bound on PDF color patches emitted for a single mesh or conic paint.
-const geometry_limit = @import("../../../drawing/outline.zig").max_items;
+const geometry_limit = @import("drawing").outline.max_items;
 const typst_scene = @import("../scene.zig");
 const native_records = @import("native.zig");
 const paint_routes = @import("paint.zig");

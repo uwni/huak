@@ -1,10 +1,10 @@
 //! Physical pens resolved with the existing geometry algorithms. Ordinary
 //! strokes already have a native representation and need no intermediate plan.
 const std = @import("std");
-const g = @import("../../drawing/geometry.zig");
-const DisplayList = @import("../../drawing/DisplayList.zig");
-const Path = @import("../../drawing/path/Path.zig");
-const pens = @import("../../drawing/pen/root.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
+const pens = @import("drawing").pen;
 
 pub fn checkOutputPrecision(path: *const Path, tolerance: f64) !void {
     var magnitude: f64 = 0;

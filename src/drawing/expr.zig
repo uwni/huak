@@ -12,6 +12,8 @@ pub const partition = @import("expr/partition.zig");
 pub const Solver = @import("expr/Solver.zig");
 pub const roots = @import("expr/roots.zig");
 pub const gradient = @import("expr/gradient.zig");
+pub const memo = @import("expr/memo.zig");
+pub const range = @import("expr/range.zig");
 const evaluation = @import("expr/evaluation.zig");
 pub const PointValues = evaluation.PointValues;
 pub const Bounds = evaluation.Bounds;
@@ -293,10 +295,10 @@ pub const Builder = struct {
 };
 
 test {
-    _ = @import("expr/evaluation_test.zig");
-    _ = @import("expr/comparison_test.zig");
-    _ = @import("expr/scalar_bound_test.zig");
+    _ = @import("tests/expr/evaluation.zig");
+    _ = @import("tests/expr/comparison.zig");
+    _ = @import("tests/expr/scalar_bound.zig");
     _ = partition;
     _ = Solver;
-    _ = @import("expr/test.zig");
+    _ = @import("tests/expr.zig");
 }

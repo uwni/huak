@@ -5,7 +5,7 @@ const std = @import("std");
 const bc = @import("../bytecode.zig");
 const builtins = @import("../builtin.zig");
 const Parameters = @import("Parameters.zig");
-const expr = @import("../../drawing/expr.zig");
+const expr = @import("drawing").expr;
 const expressions = @import("scalar.zig");
 const analysis = @import("analysis.zig");
 const control = @import("blocks.zig");
@@ -354,11 +354,4 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             }
         }
     };
-}
-
-test {
-    _ = @import("formula_test.zig");
-    _ = @import("boolean_test.zig");
-    _ = @import("blocks_test.zig");
-    _ = @import("block_parameters_test.zig");
 }

@@ -156,5 +156,5 @@ test "formatter indents structs and distinguishes value colons from types and sl
 }
 
 test {
-    _ = @import("format/layout_test.zig");
+    _ = @import("tests/format/layout.zig");
 }

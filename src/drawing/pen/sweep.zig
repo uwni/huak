@@ -127,8 +127,8 @@ fn tracePolynomial(a: std.mem.Allocator, path: Path, nib: Nib, motion: *const Mo
 
 test {
     _ = @import("sweep_patch.zig");
-    _ = @import("sweep/frame_test.zig");
-    _ = @import("sweep/corner_test.zig");
+    _ = @import("../tests/pen/sweep/frame.zig");
+    _ = @import("../tests/pen/sweep/corner.zig");
 }
 
 test "continuous growing disk includes tangent contacts outside the transverse width" {

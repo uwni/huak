@@ -1,6 +1,6 @@
 //! Synchronous point-function bridge. Curve reconstruction stays in drawing;
 //! script execution, limits and diagnostics stay in the existing VM.
-const geometry = @import("../../drawing/geometry.zig");
+const geometry = @import("drawing").geometry;
 const Machine = @import("../Machine.zig");
 const types = @import("../types.zig");
 

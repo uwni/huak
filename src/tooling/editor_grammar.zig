@@ -8,7 +8,7 @@ const std = @import("std");
 const Lexer = @import("../language/Lexer.zig");
 const parser_typst = @import("../language/parser/typst.zig");
 const source = @import("../language/source.zig");
-const units = @import("../drawing/units.zig");
+const units = @import("drawing").units;
 const format = @import("format.zig");
 const Allocator = std.mem.Allocator;
 

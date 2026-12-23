@@ -5,5 +5,5 @@ pub const paths = @import("packages/paths.zig");
 pub const operations = @import("packages/operations.zig");
 
 test {
-    _ = @import("packages/packages_test.zig");
+    _ = @import("tests/packages.zig");
 }

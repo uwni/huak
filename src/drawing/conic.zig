@@ -247,5 +247,5 @@ fn vertex(allocator: std.mem.Allocator, points: *std.ArrayList(g.Point), values:
 }
 
 test {
-    _ = @import("conic/lowering_test.zig");
+    _ = @import("tests/conic/lowering.zig");
 }

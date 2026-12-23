@@ -267,6 +267,6 @@ test "polygon outlines borrow nib vertices and retain validation order" {
 }
 
 test {
-    _ = @import("envelope/disk_test.zig");
-    _ = @import("outline/styles_test.zig");
+    _ = @import("../tests/pen/envelope/disk.zig");
+    _ = @import("../tests/pen/outline/styles.zig");
 }

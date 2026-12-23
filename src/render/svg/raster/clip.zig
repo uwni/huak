@@ -2,8 +2,8 @@
 //! Tracks which subpixel centers lie inside the clip path so edge dilation
 //! never bleeds into genuinely transparent areas inside the clip.
 const std = @import("std");
-const g = @import("../../../drawing/geometry.zig");
-const Path = @import("../../../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
 
 /// One directed non-horizontal segment in subpixel coordinates (y-down).
 pub const Edge = struct {

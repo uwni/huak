@@ -323,6 +323,6 @@ pub const Curve = union(enum) {
 test {
     _ = @import("curve/axis_roots.zig");
     _ = @import("curve/hull.zig");
-    _ = @import("curve/intercept_test.zig");
-    _ = @import("curve/evaluation_test.zig");
+    _ = @import("../../tests/region/pathops/curve/intercept.zig");
+    _ = @import("../../tests/region/pathops/curve/evaluation.zig");
 }

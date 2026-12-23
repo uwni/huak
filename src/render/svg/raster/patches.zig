@@ -4,10 +4,10 @@
 //! its own 4 control points and evaluates points in a canonical endpoint order,
 //! so adjacent patches share bit-identical edge vertices with zero T-junctions.
 const std = @import("std");
-const g = @import("../../../drawing/geometry.zig");
-const style = @import("../../../drawing/style.zig");
-const patch_mesh = @import("../../../drawing/patches.zig");
-const bernstein = @import("../../../drawing/algebra.zig").bernstein;
+const g = @import("drawing").geometry;
+const style = @import("drawing").style;
+const patch_mesh = @import("drawing").patches;
+const bernstein = @import("drawing").algebra.bernstein;
 const scan = @import("scan.zig");
 const Color = style.Color;
 const Gradient = style.Gradient;
@@ -173,7 +173,7 @@ const CubicRamp = struct {
     colors: *const [2]Color,
 
     fn init(values: *const [16]f64, stops: Gradient.Stops) ?CubicRamp {
-        const variation = @import("../../../drawing/color_patches/field.zig").variation(values);
+        const variation = @import("drawing").color_patches.field.variation(values);
         if (variation.u and variation.v) return null;
         const i, const j = stops.scale().spanAfter(std.mem.min(f64, values));
         if (i == j or std.mem.max(f64, values) > stops.levels[j]) return null;

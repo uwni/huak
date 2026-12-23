@@ -192,6 +192,6 @@ test "group limits and every allocation failure release table storage" {
 }
 
 test {
-    _ = @import("precedence/binding_test.zig");
-    _ = @import("precedence/mixfix_test.zig");
+    _ = @import("tests/precedence/binding.zig");
+    _ = @import("tests/precedence/mixfix.zig");
 }

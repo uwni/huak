@@ -297,5 +297,5 @@ pub fn palette(allocator: Allocator, scale: Scale, space: Color.Space, domain: ?
 }
 
 test {
-    _ = @import("linearize_test.zig");
+    _ = @import("../tests/style/linearize.zig");
 }

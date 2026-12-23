@@ -299,6 +299,6 @@ fn localTolerance(tolerance: f64, transform: g.Transform) !f64 {
 }
 
 test {
-    _ = @import("coverage/paint_test.zig");
-    _ = @import("coverage/picture_test.zig");
+    _ = @import("../tests/region/coverage/paint.zig");
+    _ = @import("../tests/region/coverage/picture.zig");
 }

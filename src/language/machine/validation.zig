@@ -1,6 +1,6 @@
 //! Checking values against declared types: finite and ownership validation of graphs, coercion, typed reads and parameter text.
 const std = @import("std");
-const units = @import("../../drawing/units.zig");
+const units = @import("drawing").units;
 const bytecode = @import("../bytecode.zig");
 const types = @import("../types.zig");
 const Value = types.Value;

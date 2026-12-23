@@ -57,8 +57,8 @@ pub const Join = @import("stroke.zig").Join;
 test {
     _ = Motion;
     _ = Ribbon;
-    _ = @import("gradient/stroke_test.zig");
-    _ = @import("gradient/binding_test.zig");
+    _ = @import("../tests/pen/gradient/stroke.zig");
+    _ = @import("../tests/pen/gradient/binding.zig");
     _ = @import("nib.zig");
     _ = @import("outline.zig");
     _ = @import("dash.zig");

@@ -5,8 +5,8 @@ pub const Budget = @import("algebra/Budget.zig");
 pub const sturm = @import("algebra/sturm.zig");
 pub const bezout = @import("algebra/bezout.zig");
 pub const filtered_roots = @import("algebra/filtered_roots.zig");
-pub const bernstein = @import("algebra/bernstein.zig");
-pub const constrained = @import("algebra/constrained.zig");
+pub const bernstein = @import("algebra/bernstein/root.zig");
+pub const constrained = @import("algebra/bernstein/constrained.zig");
 pub const DoubleDouble = @import("algebra/DoubleDouble.zig");
 pub const Rational = @import("algebra/Rational.zig");
 pub const quadratic = @import("algebra/quadratic.zig");
@@ -36,7 +36,7 @@ test "work budgets are shared and never wrap on failure" {
 
 test {
     @import("std").testing.refAllDecls(@This());
-    _ = @import("algebra/exact_test.zig");
+    _ = @import("tests/algebra/exact.zig");
 }
 
 // Order binary64 values by numerical value, counting -0 and +0 once.

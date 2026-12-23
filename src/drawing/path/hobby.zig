@@ -349,6 +349,6 @@ fn solveCyclic(work: []Row) Error!void {
 }
 
 test {
-    _ = @import("hobby/reference_test.zig");
-    _ = @import("hobby/properties_test.zig");
+    _ = @import("../tests/path/hobby/reference.zig");
+    _ = @import("../tests/path/hobby/properties.zig");
 }

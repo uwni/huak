@@ -14,12 +14,12 @@ const Solver = @import("native/Solver.zig");
 const Allocator = std.mem.Allocator;
 
 test {
-    _ = @import("native/events_test.zig");
-    _ = @import("native/incidence_test.zig");
-    _ = @import("native/continuation_test.zig");
-    _ = @import("native/joint_test.zig");
-    _ = @import("native/merge_test.zig");
-    _ = @import("native/support_test.zig");
+    _ = @import("../tests/visibility/native/events.zig");
+    _ = @import("../tests/visibility/native/incidence.zig");
+    _ = @import("../tests/visibility/native/continuation.zig");
+    _ = @import("../tests/visibility/native/joint.zig");
+    _ = @import("../tests/visibility/native/merge.zig");
+    _ = @import("../tests/visibility/native/support.zig");
 }
 
 pub fn solve(a: Allocator, r: *const Ribbon, lift: *const Lift, options: Visibility.Options, policy: Visibility.Policy) !Visibility.Result {
@@ -86,7 +86,7 @@ test "visibility separates disjoint source windows without creating caps at bran
     const a = std.testing.allocator;
     const Path = @import("../path/Path.zig");
     const Measure = @import("../path/Measure.zig");
-    const loop = @import("../path/crossings/testing.zig").loop;
+    const loop = @import("../tests/path/crossings/testing.zig").loop;
     var path = try Path.fromCubics(a, &.{loop}, false);
     defer path.deinit();
     var m = try Measure.init(a, path, .{});

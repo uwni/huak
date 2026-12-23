@@ -299,7 +299,7 @@ pub fn bounds(self: *const Ribbon, lift: *const Lift, part: Tile) !Enclosure {
 }
 
 test {
-    _ = @import("ribbon/test.zig");
-    _ = @import("ribbon/branches_test.zig");
-    _ = @import("ribbon/range_test.zig");
+    _ = @import("../tests/pen/ribbon.zig");
+    _ = @import("../tests/pen/ribbon/branches.zig");
+    _ = @import("../tests/pen/ribbon/range.zig");
 }

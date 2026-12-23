@@ -5,9 +5,9 @@
 const std = @import("std");
 const animation = @import("root.zig");
 const motion = @import("motion.zig");
-const g = @import("../drawing/geometry.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
-const Path = @import("../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
 
 /// Normalized time of a track `seconds` into its stage. A loop restarts at
 /// every whole duration, shifted by the track's phase. A single run shows its

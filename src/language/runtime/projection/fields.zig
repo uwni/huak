@@ -3,11 +3,11 @@ const std = @import("std");
 const Machine = @import("../../Machine.zig");
 const convert = @import("../conversions.zig");
 const types = @import("../../types.zig");
-const units = @import("../../../drawing/units.zig");
-const g = @import("../../../drawing/geometry.zig");
-const shading = @import("../../../drawing/space/shading.zig");
-const Model = @import("../../../drawing/space/Model.zig");
-const linework = @import("../../../drawing/space/linework.zig");
+const units = @import("drawing").units;
+const g = @import("drawing").geometry;
+const shading = @import("drawing").space.shading;
+const Model = @import("drawing").space.Model;
+const linework = @import("drawing").space.linework;
 const Value = types.Value;
 
 /// Smooth light stays within one 256th of n·l and of the glint wherever an

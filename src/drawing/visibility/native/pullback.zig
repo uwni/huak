@@ -15,7 +15,7 @@ const Exit = @import("Boundary.zig").Exit;
 const carrier = @import("carrier.zig");
 const Allocator = std.mem.Allocator;
 const Order = std.math.Order;
-const cubic = @import("../../path/cubic_eliminate.zig");
+const cubic = @import("../../path/cubic/eliminate.zig");
 const Chord = @import("../../pen/Ribbon.zig").Chord;
 
 // For a degree d source, a homogeneous offset coordinate has

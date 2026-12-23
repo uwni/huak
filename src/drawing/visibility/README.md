@@ -55,7 +55,7 @@ defer result.deinit();
 
 `algebra.quadratic` 用 a + b√d 表示实二次扩域中的量，允许不同的根式以及嵌套根式。每个非平凡扩张都要求 d > 0。符号比较先看 a 和 b 的符号，只有相抵时才计算 a² − b²d，逐层消去根式。根式之间允许有代数依赖。表达式结构只用于对齐运算，区间重叠也不能证明同根。参见 [CGAL 的二次扩域比较](https://doc.cgal.org/latest/Number_types/classCGAL_1_1Sqrt__extension.html)。
 
-同一条多项式曲线可以由不同的子段或相反的方向给出。`path/cubic_eliminate.zig` 复用消元中的有理参数式取得候选仿射变换，再将它代回两坐标，逐项精确验证 A(t) = B(h + kt)。这一验证采用 [Comparing Bézier curves and surfaces for coincidence](https://debian.fmi.uni-sofia.bg/~krassivl/PUBLICATIONS/BGSIAM%202015/SIAM_2015%20TensorProduct%20LAST.pdf#page=4) 的重参数化恒等判据。只有求交时才构造完整的消元多项式。局部排列还要证明两个单值参数窗在变换后有公共参数，并核对实际偏移方向和每片的有效域。这样既保留了自交处的不同经过，也允许多条裁剪边使用同一支撑。正规圆笔的法向随方向反转，固定笔尖的横向坐标由笔尖自身的射线决定。
+同一条多项式曲线可以由不同的子段或相反的方向给出。`path/cubic/eliminate.zig` 复用消元中的有理参数式取得候选仿射变换，再将它代回两坐标，逐项精确验证 A(t) = B(h + kt)。这一验证采用 [Comparing Bézier curves and surfaces for coincidence](https://debian.fmi.uni-sofia.bg/~krassivl/PUBLICATIONS/BGSIAM%202015/SIAM_2015%20TensorProduct%20LAST.pdf#page=4) 的重参数化恒等判据。只有求交时才构造完整的消元多项式。局部排列还要证明两个单值参数窗在变换后有公共参数，并核对实际偏移方向和每片的有效域。这样既保留了自交处的不同经过，也允许多条裁剪边使用同一支撑。正规圆笔的法向随方向反转，固定笔尖的横向坐标由笔尖自身的射线决定。
 
 固定凸笔尖在一段支撑不变的参数窗内有两个原始支撑顶点 P 和 Q。以 r 表示材料的参考半宽，横向位置 u 对应的平移为 ((r−u)P + (r+u)Q)/(2r)。在 ±r 上直接得到原顶点。端帽和转角的平直扇片也保留原顶点、扇心和对应的参考尺度。区间包围、精确求交和轮廓输出据此计算，不把归一化方向与半宽的浮点乘积当作原始输入。这个做法参考了 [Attene 的间接谓词](https://arxiv.org/abs/2105.09772)。它适用于不同笔尖或不同中心线形成同一条投影边界的情况。
 

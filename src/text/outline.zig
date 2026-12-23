@@ -4,9 +4,9 @@
 const std = @import("std");
 const typst = @import("libtypst");
 const c = typst.c;
-const g = @import("../drawing/geometry.zig");
-const Path = @import("../drawing/path/Path.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
+const DisplayList = @import("drawing").DisplayList;
 
 pub const PartKind = enum { glyph, shape, clip_begin, clip_end };
 

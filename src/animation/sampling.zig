@@ -3,8 +3,8 @@
 //! interval. This bounds spatial Bezier error at those times; it is not a
 //! proof over time for an arbitrary caller-supplied function.
 const std = @import("std");
-const g = @import("../drawing/geometry.zig");
-const Path = @import("../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
 const animation = @import("root.zig");
 
 pub const Options = struct {

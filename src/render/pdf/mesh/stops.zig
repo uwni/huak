@@ -1,10 +1,10 @@
 //! How the page paints the stops over the field: the stop plan, the base fill, color ramps, opacity and coverage masks, and their transfer functions.
 const std = @import("std");
-const style = @import("../../../drawing/style.zig");
+const style = @import("drawing").style;
 const Gradient = style.Gradient;
 const Color = style.Color;
 const Patches = Gradient.Patches;
-const color_patches = @import("../../../drawing/color_patches.zig");
+const color_patches = @import("drawing").color_patches;
 const syntax = @import("../syntax.zig");
 const Segment = syntax.Segment;
 const real = syntax.real;

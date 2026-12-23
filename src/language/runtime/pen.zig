@@ -1,9 +1,9 @@
 //! Builtins for pens, pen paths and offsets, envelopes, stroke outlines and sections; pen motion and pen storage.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../../drawing/geometry.zig");
-const DisplayList = @import("../../drawing/DisplayList.zig");
-const pen_geometry = @import("../../drawing/pen/root.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const pen_geometry = @import("drawing").pen;
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const Value = types.Value;

@@ -2,9 +2,9 @@
 //! exact-sized copies of its inputs and output. The VM always gets a fresh
 //! path, so eviction never depends on the lifetime of a build or a task.
 const std = @import("std");
-const Path = @import("../../drawing/path/Path.zig");
-const style = @import("../../drawing/style.zig");
-const geometry = @import("../../drawing/pen/root.zig");
+const Path = @import("drawing").Path;
+const style = @import("drawing").style;
+const geometry = @import("drawing").pen;
 const Allocator = std.mem.Allocator;
 const Cache = @This();
 

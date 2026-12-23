@@ -10,8 +10,8 @@
 //! mesh group without antialiasing; the group's exact clip keeps the outline
 //! smooth.
 const std = @import("std");
-const g = @import("../../drawing/geometry.zig");
-const Color = @import("../../drawing/style.zig").Color;
+const g = @import("drawing").geometry;
+const Color = @import("drawing").style.Color;
 
 /// Native scene tag of the group holding one mesh's triangles. Typst writes
 /// it as `data-typst-label`.

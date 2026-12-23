@@ -16,7 +16,7 @@ const Point = g.Point;
 pub const Builder = @import("envelope/Builder.zig");
 pub const disk = @import("envelope/disk.zig");
 pub const Tip = union(enum) { polygon: []const Point, disk: f64 };
-const testing = @import("envelope/testing.zig");
+const testing = @import("../tests/pen/envelope/testing.zig");
 const test_nib = testing.test_nib;
 const testWinding = testing.testWinding;
 
@@ -323,6 +323,6 @@ test "full strokes reuse a middle smooth knot and release rotation storage on ev
 }
 
 test {
-    _ = @import("envelope/origin_test.zig");
-    _ = @import("envelope/directed_test.zig");
+    _ = @import("../tests/pen/envelope/origin.zig");
+    _ = @import("../tests/pen/envelope/directed.zig");
 }

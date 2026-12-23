@@ -2,9 +2,9 @@
 //! hint. Times are normalized to [0, 1]; lengths and angles use the geometry
 //! core's units and radians.
 const std = @import("std");
-const g = @import("../drawing/geometry.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
-const Path = @import("../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
 
 pub fn Key(comptime T: type) type {
     return struct { time: f64, value: T };
@@ -296,5 +296,5 @@ pub fn morphCount(keys: []const PathKey, index: usize) !usize {
 }
 
 test {
-    _ = @import("root_test.zig");
+    _ = @import("tests/animation.zig");
 }

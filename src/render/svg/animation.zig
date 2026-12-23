@@ -4,12 +4,12 @@
 //! the document.
 const std = @import("std");
 const a = @import("../../animation/root.zig");
-const Path = @import("../../drawing/path/Path.zig");
+const Path = @import("drawing").Path;
 const SmilEncoder = @import("SmilEncoder.zig");
 const CssEncoder = @import("CssEncoder.zig");
 const values = @import("values.zig");
 const target_index = @import("animation/targets.zig");
-const testing = @import("animation/testing.zig");
+const testing = @import("../tests/svg/animation/testing.zig");
 const Range = target_index.Range;
 const bindTargets = target_index.bindTargets;
 const paint_properties = target_index.paint_properties;
@@ -331,8 +331,8 @@ test {
     _ = SmilEncoder;
     _ = CssEncoder;
     _ = @import("values.zig");
-    _ = @import("animation/targets_test.zig");
-    _ = @import("animation/paths_test.zig");
-    _ = @import("animation/groups_test.zig");
-    _ = @import("animation/css_test.zig");
+    _ = @import("../tests/svg/animation/targets.zig");
+    _ = @import("../tests/svg/animation/paths.zig");
+    _ = @import("../tests/svg/animation/groups.zig");
+    _ = @import("../tests/svg/animation/css.zig");
 }

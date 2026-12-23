@@ -3,7 +3,7 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 const Point = g.Point;
 const Path = @import("Path.zig");
-const cubic_roots = @import("cubic_roots.zig");
+const cubic_roots = @import("cubic/roots.zig");
 const cubicRootsUnit = cubic_roots.cubicRootsUnit;
 const bezierPolynomial = cubic_roots.bezierPolynomial;
 

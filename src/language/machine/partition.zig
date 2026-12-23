@@ -6,7 +6,7 @@ const types = @import("../types.zig");
 const Value = types.Value;
 const Machine = @import("../Machine.zig");
 const namedDict = @import("aggregates.zig").namedDict;
-const math = @import("../../drawing/expr.zig").partition;
+const math = @import("drawing").expr.partition;
 const analysis = @import("../partition.zig");
 
 fn string(text: []const u8) Value {

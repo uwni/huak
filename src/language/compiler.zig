@@ -11,7 +11,7 @@ pub const ResolvedSource = ModuleGraph.ResolvedSource;
 pub const ImportResolver = ModuleGraph.ImportResolver;
 pub const SourceParser = Parser.SourceParser;
 const lowering = @import("compiler/lowering.zig");
-const testing = @import("compiler/testing.zig");
+const testing = @import("tests/compiler/testing.zig");
 const lowerGraph = lowering.lowerGraph;
 const ModuleTestSources = testing.ModuleTestSources;
 pub const CompileOptions = struct {
@@ -212,17 +212,17 @@ fn emptyTypstFixture(_: *anyopaque, input: []const u8) !usize {
 }
 
 test {
-    _ = @import("compiler/aggregates_test.zig");
-    _ = @import("compiler/blocks_test.zig");
-    _ = @import("compiler/calls_test.zig");
-    _ = @import("compiler/defaults_test.zig");
-    _ = @import("compiler/exports_test.zig");
-    _ = @import("compiler/imports_test.zig");
-    _ = @import("compiler/expressions_test.zig");
-    _ = @import("compiler/infix_test.zig");
-    _ = @import("compiler/mixfix_test.zig");
-    _ = @import("compiler/named_params_test.zig");
-    _ = @import("compiler/optional_test.zig");
-    _ = @import("compiler/typst_reads_test.zig");
-    _ = @import("compiler/typst_show_test.zig");
+    _ = @import("tests/compiler/aggregates.zig");
+    _ = @import("tests/compiler/blocks.zig");
+    _ = @import("tests/compiler/calls.zig");
+    _ = @import("tests/compiler/defaults.zig");
+    _ = @import("tests/compiler/exports.zig");
+    _ = @import("tests/compiler/imports.zig");
+    _ = @import("tests/compiler/expressions.zig");
+    _ = @import("tests/compiler/infix.zig");
+    _ = @import("tests/compiler/mixfix.zig");
+    _ = @import("tests/compiler/named_params.zig");
+    _ = @import("tests/compiler/optional.zig");
+    _ = @import("tests/compiler/typst_reads.zig");
+    _ = @import("tests/compiler/typst_show.zig");
 }

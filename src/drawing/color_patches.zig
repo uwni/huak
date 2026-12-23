@@ -26,6 +26,7 @@ const Rgba = enclosure.Rgba;
 
 /// Color patches lowered to pieces whose colors lie along lines.
 pub const scalar = @import("color_patches/scalar.zig");
+pub const field = fields;
 
 pub const Error = error{ InvalidPatches, GeometryWorkLimit, OutOfMemory };
 pub const ComposeError = Error || std.Io.Cancelable;
@@ -187,7 +188,7 @@ const max_chunks = 32;
 fn composeInto(builder: *Builder, nets: []const [16]g.Point, colorings: []const Coloring, combine: anytype, options: ComposeOptions) ComposeError!void {
     if (!(options.tolerance > 0) or colorings.len == 0) return error.InvalidPatches;
     for (colorings) |coloring| switch (coloring) {
-        .field => |field| if (field.values.len != nets.len) return error.InvalidPatches,
+        .field => |f| if (f.values.len != nets.len) return error.InvalidPatches,
         .corners => |corners| if (corners.len != nets.len) return error.InvalidPatches,
     };
     if (nets.len > builder.max_patches) return error.GeometryWorkLimit;
@@ -277,10 +278,10 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
         pub fn tryEmit(self: *const @This(), u: [2]f64, v: [2]f64) Error!bool {
             const leaves = self.leaves;
             for (self.colorings, leaves[0..self.colorings.len], 0..) |coloring, *leaf, index| switch (coloring) {
-                .field => |field| {
-                    const net = fields.restrict(&field.values[self.patch], u, v);
-                    fields.encloseInto(field.stops, net, index, leaf);
-                    for (corner_index, 0..) |k, j| enclosure.constantsInto(Real, field.stops.at(net[k]), &self.corner_buffer[j * self.colorings.len + index]);
+                .field => |f| {
+                    const net = fields.restrict(&f.values[self.patch], u, v);
+                    fields.encloseInto(f.stops, net, index, leaf);
+                    for (corner_index, 0..) |k, j| enclosure.constantsInto(Real, f.stops.at(net[k]), &self.corner_buffer[j * self.colorings.len + index]);
                 },
                 .corners => |corners| {
                     const samples = Color.bilinearCorners(corners[self.patch], u, v);
@@ -319,7 +320,7 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
         var split: Split = .{ .u = false, .v = false };
         for (colorings) |coloring| {
             const varies = switch (coloring) {
-                .field => |field| fields.variation(&field.values[k]),
+                .field => |f| fields.variation(&f.values[k]),
                 .corners => |corners| variation(Color, corners[k]),
             };
             split = .{ .u = split.u or varies.u, .v = split.v or varies.v };
@@ -345,6 +346,6 @@ pub fn fromField(allocator: std.mem.Allocator, patches: Gradient.Patches, tolera
 }
 
 test {
-    _ = @import("color_patches/compose_test.zig");
-    _ = @import("color_patches/scalar_test.zig");
+    _ = @import("tests/color_patches/compose.zig");
+    _ = @import("tests/color_patches/scalar.zig");
 }

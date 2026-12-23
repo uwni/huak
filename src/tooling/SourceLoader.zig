@@ -311,7 +311,7 @@ fn readManifestFile(self: *SourceLoader, scratch: std.mem.Allocator, path: []con
 
 test {
     _ = Manifest;
-    _ = @import("source_loader/manifest_test.zig");
-    _ = @import("source_loader/packages_test.zig");
-    _ = @import("source_loader/overrides_test.zig");
+    _ = @import("tests/source_loader/manifest.zig");
+    _ = @import("tests/source_loader/packages.zig");
+    _ = @import("tests/source_loader/overrides.zig");
 }

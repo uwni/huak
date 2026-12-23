@@ -1,7 +1,7 @@
 //! Syntax-only nodes. All slices and nodes belong to the parser arena.
 const std = @import("std");
 const source = @import("source.zig");
-const units = @import("../drawing/units.zig");
+const units = @import("drawing").units;
 pub const Span = source.Span;
 
 /// How deeply syntax may nest. Parsing, the regrouping of operators and

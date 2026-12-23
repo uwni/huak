@@ -1,7 +1,7 @@
 //! The VM owns ordinary values and equality. This adapter selects the
 //! domain for operators involving native unknowns and checks task ownership.
 const std = @import("std");
-const expr = @import("../../drawing/expr.zig");
+const expr = @import("drawing").expr;
 const Runtime = @import("../Runtime.zig");
 const Machine = @import("../Machine.zig");
 const Value = @import("../types.zig").Value;

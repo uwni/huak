@@ -322,7 +322,7 @@ test "names follow the rules they name, not the document or its order" {
 test "a motion keeps its start distance inline for pages that stop the animation" {
     var css: CssEncoder = .init(std.testing.allocator);
     defer css.deinit();
-    const line = @import("../../drawing/path/Path.zig").View.literal(&.{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 100, .y = 0 } } });
+    const line = @import("drawing").Path.View.literal(&.{ .{ .move = .{ .x = 0, .y = 0 } }, .{ .line = .{ .x = 100, .y = 0 } } });
     const from_start = [_]animation.ScalarKey{ .{ .time = 0, .value = 0 }, .{ .time = 1, .value = 1 } };
     var track: animation.Track = .{ .target = 1, .timing = .{ .duration_seconds = 4, .repeat = true }, .property = .{ .motion = .{ .path = line, .keys = &from_start, .rotate = .none } } };
     _ = try css.element(&.{&track});

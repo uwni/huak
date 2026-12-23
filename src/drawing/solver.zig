@@ -364,5 +364,5 @@ pub const Solver = struct {
 };
 
 test {
-    _ = @import("solver_test.zig");
+    _ = @import("tests/solver.zig");
 }

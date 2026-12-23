@@ -169,8 +169,8 @@ pub fn compactConstants(allocator: Allocator, functions: []bc.Function, constant
 }
 
 test {
-    _ = @import("optimizer/folding_test.zig");
-    _ = @import("optimizer/elision_test.zig");
-    _ = @import("optimizer/pool_test.zig");
-    _ = @import("optimizer/pipeline_test.zig");
+    _ = @import("tests/optimizer/folding.zig");
+    _ = @import("tests/optimizer/elision.zig");
+    _ = @import("tests/optimizer/pool.zig");
+    _ = @import("tests/optimizer/pipeline.zig");
 }

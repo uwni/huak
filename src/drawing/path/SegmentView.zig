@@ -2,7 +2,7 @@
 //! stay absolute, so slicing any span only advances its command pointer.
 const std = @import("std");
 const Point = @import("../geometry.zig").Point;
-const Arc = @import("Arc.zig");
+const Arc = @import("arc/Arc.zig");
 const Segments = @import("Segments.zig");
 const View = @This();
 

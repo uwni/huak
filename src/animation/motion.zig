@@ -1,8 +1,8 @@
 //! Arc-length positioning for the static fallback of native motion animation.
 //! Geometry only: no renderer, Typst types, or serialized graphics are involved.
 const std = @import("std");
-const g = @import("../drawing/geometry.zig");
-const Path = @import("../drawing/path/Path.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
 
 pub const Pose = struct { position: g.Point, angle: f64 };
 pub const Error = std.mem.Allocator.Error || error{

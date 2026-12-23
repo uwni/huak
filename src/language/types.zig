@@ -1,7 +1,7 @@
 //! Values exchanged between the bytecode VM and the drawing runtime.
 const std = @import("std");
-const g = @import("../drawing/geometry.zig");
-pub const units = @import("../drawing/units.zig");
+const g = @import("drawing").geometry;
+pub const units = @import("drawing").units;
 const kind = @import("types/kind.zig");
 
 pub const Builtin = kind.Builtin;
@@ -79,7 +79,7 @@ pub const Handle = struct {
     }
 
     /// The receiving program validates the owner, index and scalar/relationship kind.
-    pub fn expressionId(self: Handle) !@import("../drawing/expr.zig").Id {
+    pub fn expressionId(self: Handle) !@import("drawing").expr.Id {
         if (self.kind != .expr and self.kind != .relation) return error.TypeMismatch;
         return .{ .owner = self.owner, .index = std.math.cast(u32, self.index) orelse return error.InvalidExpression };
     }
@@ -186,7 +186,7 @@ pub const Value = union(enum) {
     function: Function,
     object: Object,
 
-    pub fn expressionOperand(self: Value) !@import("../drawing/expr.zig").Operand {
+    pub fn expressionOperand(self: Value) !@import("drawing").expr.Operand {
         return switch (self) {
             .int => |i| .{ .integer = i },
             .number => |x| .{ .quantity = .{ .value = x } },

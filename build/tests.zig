@@ -73,7 +73,6 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         .{ .source = "stdlib/catalog.zig", .id = .stdlib_catalog, .imports = &.{}, .native = false },
         .{ .source = "tests/region/regressions.zig", .id = .region, .imports = &.{fixtures.regions}, .native = false },
         .{ .source = "tests/region.zig", .id = .region_operations, .imports = &.{modules.drawing}, .native = false },
-        .{ .source = "src/drawing/root.zig", .id = .geometry, .imports = &.{modules.workers}, .native = false },
         .{ .source = "src/concurrency/Workers.zig", .id = .concurrency, .imports = &.{}, .native = false },
     };
     inline for (suites) |suite| {
@@ -87,6 +86,9 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
     }
     if (wants(selected, &.{.cli_options})) {
         all_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "cli_options", .root_module = cli_options_mod, .use_llvm = config.use_llvm, .filters = filters })).step);
+    }
+    if (wants(selected, &.{.geometry})) {
+        all_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "geometry", .root_module = modules.drawing.module, .use_llvm = config.use_llvm, .filters = filters })).step);
     }
     if (wants(selected, &.{ .backend, .language, .animation })) {
         const pure = b.addRunArtifact(b.addTest(.{ .name = "backend", .root_module = modules.huak.module, .use_llvm = config.use_llvm, .filters = filters }));

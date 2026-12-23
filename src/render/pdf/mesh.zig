@@ -12,8 +12,8 @@
 //! Geometry and colors come from the caller, not from lighting.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../../drawing/geometry.zig");
-const style = @import("../../drawing/style.zig");
+const g = @import("drawing").geometry;
+const style = @import("drawing").style;
 const Gradient = style.Gradient;
 const Patches = Gradient.Patches;
 
@@ -24,7 +24,7 @@ const Objects = syntax.Objects;
 pub const Workspace = syntax.Workspace;
 const mesh_records = @import("mesh/records.zig");
 const stop_plan = @import("mesh/stops.zig");
-const fixtures = @import("mesh/fixtures.zig");
+const fixtures = @import("../tests/pdf/mesh/fixtures.zig");
 const color_record = mesh_records.color_record;
 const Record = mesh_records.Record;
 const quantize = mesh_records.quantize;
@@ -345,5 +345,5 @@ test "invalid clips are rejected before any output" {
 
 test {
     _ = @import("mesh/records.zig");
-    _ = @import("mesh/stops_test.zig");
+    _ = @import("../tests/pdf/mesh/stops.zig");
 }

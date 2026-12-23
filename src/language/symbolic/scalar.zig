@@ -4,7 +4,7 @@
 const std = @import("std");
 const bc = @import("../bytecode.zig");
 const numeric = @import("../numeric.zig");
-const expr = @import("../../drawing/expr.zig");
+const expr = @import("drawing").expr;
 
 /// Intervals and single formulas keep a native bool. Only conditional
 /// execution has nonliteral booleans on its operand stack.

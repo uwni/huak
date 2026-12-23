@@ -1,6 +1,6 @@
 //! Reading a field of a native value: the host field callback.
 const std = @import("std");
-const g = @import("../../drawing/geometry.zig");
+const g = @import("drawing").geometry;
 const types = @import("../types.zig");
 const renderer = @import("../../render/root.zig");
 const Value = types.Value;

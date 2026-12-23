@@ -427,5 +427,5 @@ pub const Layout = struct {
 };
 
 test {
-    _ = @import("lift/test.zig");
+    _ = @import("../tests/path/lift.zig");
 }

@@ -327,5 +327,5 @@ fn times(a: [2]f64, b: [2]f64) [2]f64 {
 }
 
 test {
-    _ = @import("enclosure_test.zig");
+    _ = @import("tests/enclosure.zig");
 }

@@ -255,5 +255,5 @@ pub fn runGraph(
 }
 
 test {
-    _ = @import("workers/scheduling_test.zig");
+    _ = @import("tests/scheduling.zig");
 }

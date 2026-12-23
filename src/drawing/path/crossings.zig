@@ -6,7 +6,7 @@ const Path = @import("Path.zig");
 const Allocator = std.mem.Allocator;
 const Sources = @import("crossings/Sources.zig");
 const self_intersection = @import("crossings/self_intersection.zig");
-const arc_intersect = @import("arc_intersect.zig");
+const arc_intersect = @import("arc/intersect.zig");
 
 pub const Branch = struct {
     path: usize,
@@ -136,6 +136,6 @@ fn transverse(first: [2]g.Point, second: [2]g.Point) !void {
 }
 
 test {
-    _ = @import("crossings/self_intersection_test.zig");
-    _ = @import("crossings/events_test.zig");
+    _ = @import("../tests/path/crossings/self_intersection.zig");
+    _ = @import("../tests/path/crossings/events.zig");
 }

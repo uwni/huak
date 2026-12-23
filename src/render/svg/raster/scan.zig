@@ -1,8 +1,8 @@
 //! Watertight fixed-point triangle scan-conversion with top-left fill convention
 //! onto a 2x2 SSAA premultiplied RGBA strip buffer.
 const std = @import("std");
-const g = @import("../../../drawing/geometry.zig");
-const style = @import("../../../drawing/style.zig");
+const g = @import("drawing").geometry;
+const style = @import("drawing").style;
 const Color = style.Color;
 
 /// Sub-subpixel fixed-point precision: 1/16 of a subpixel (= 1/32 of an output pixel).

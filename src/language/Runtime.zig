@@ -2,10 +2,10 @@
 //! The VM sees typed indices. Typst and geometry owners never cross the DSL API.
 const std = @import("std");
 const typst = @import("libtypst");
-const Path = @import("../drawing/path/Path.zig");
-const Measure = @import("../drawing/path/Measure.zig");
-const DisplayList = @import("../drawing/DisplayList.zig");
-const constraints = @import("../drawing/solver.zig");
+const Path = @import("drawing").Path;
+const Measure = @import("drawing").Measure;
+const DisplayList = @import("drawing").DisplayList;
+const constraints = @import("drawing").solver;
 const outline = @import("../text/outline.zig");
 const Machine = @import("Machine.zig");
 const types = @import("types.zig");
@@ -27,7 +27,7 @@ const formatValue = formatting.formatValue;
 const Transform = @import("runtime/transforms.zig").Transform;
 const Clip = @import("AnimationState.zig").Clip;
 const Variable = solver.Variable;
-const expr = @import("../drawing/expr.zig");
+const expr = @import("drawing").expr;
 const Solved = solver.Solved;
 const Text = typeset_text.Text;
 const Anchor = typeset_text.Anchor;
@@ -51,7 +51,7 @@ pub const StrokeCache = @import("runtime/StrokeCache.zig");
 /// Host-owned services borrowed until this execution ends.
 pub const Backends = struct {
     typst: *typst.Library,
-    projection: ?*const @import("../drawing/space/Projection.zig").VTable = null,
+    projection: ?*const @import("drawing").space.Projection.VTable = null,
     /// Scene storages attached to one store share mesh arrays. Like the
     /// library, it stays at a stable address until this Runtime and every
     /// exported result are freed. Without a store each picture copies meshes.
@@ -126,7 +126,7 @@ colors: std.ArrayList(DisplayList.Color) = .empty,
 /// Handle indices retain constructor identity. Immutable payloads are shared
 /// by value, and a fork borrows the parent's prefix of stable pointers.
 pens: std.ArrayList(*const DisplayList.Pen) = .empty,
-pen_styles: @import("../drawing/style.zig").Pool,
+pen_styles: @import("drawing").style.Pool,
 /// Individually allocated with their own arrays.
 gradients: std.ArrayList(*DisplayList.Gradient) = .empty,
 transforms: std.ArrayList(Transform) = .empty,
@@ -383,10 +383,10 @@ test {
     _ = @import("runtime/paints.zig");
     _ = @import("runtime/pen.zig");
     _ = @import("runtime/expressions.zig");
-    _ = @import("runtime/paths_test.zig");
+    _ = @import("tests/runtime/paths.zig");
     _ = @import("runtime/path_queries.zig");
     _ = @import("runtime/regions.zig");
     _ = @import("runtime/outlines.zig");
-    _ = @import("runtime/pictures_test.zig");
+    _ = @import("tests/runtime/pictures.zig");
     _ = @import("runtime/animation.zig");
 }

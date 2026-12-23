@@ -3,7 +3,7 @@
 //! edges pass arguments by ordinal, even for two edges from one block.
 const std = @import("std");
 const bc = @import("../bytecode.zig");
-const expr = @import("../../drawing/expr.zig");
+const expr = @import("drawing").expr;
 const logic = @import("boolean.zig");
 const frame = @import("block_frame.zig");
 const numeric = @import("../numeric.zig");

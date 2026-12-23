@@ -471,5 +471,5 @@ pub fn blockLayout(comptime Block: type, allocator: std.mem.Allocator, code: []c
 }
 
 test {
-    _ = @import("bytecode_test.zig");
+    _ = @import("tests/bytecode.zig");
 }

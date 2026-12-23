@@ -388,9 +388,9 @@ fn Flattener(comptime Labels: type) type {
 // Tests
 
 test {
-    _ = @import("transparency/translucency_test.zig");
-    _ = @import("transparency/gradients_test.zig");
-    _ = @import("transparency/ramps_test.zig");
-    _ = @import("transparency/unified_test.zig");
-    _ = @import("transparency/text_test.zig");
+    _ = @import("tests/transparency/translucency.zig");
+    _ = @import("tests/transparency/gradients.zig");
+    _ = @import("tests/transparency/ramps.zig");
+    _ = @import("tests/transparency/unified.zig");
+    _ = @import("tests/transparency/text.zig");
 }

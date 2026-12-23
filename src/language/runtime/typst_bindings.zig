@@ -4,8 +4,8 @@ const std = @import("std");
 const native = @import("libtypst");
 const Machine = @import("../Machine.zig");
 const Parser = @import("../Parser.zig");
-const units = @import("../../drawing/units.zig");
-const Color = @import("../../drawing/DisplayList.zig").Color;
+const units = @import("drawing").units;
+const Color = @import("drawing").DisplayList.Color;
 const c = native.c;
 
 /// Every record and string is borrowed until the native layout call returns.

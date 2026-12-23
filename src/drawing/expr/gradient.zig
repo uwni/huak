@@ -352,5 +352,5 @@ fn applyExtremum(kind: expr.Extremum, a: Value, b: Value) Value {
 }
 
 test {
-    _ = @import("gradient_test.zig");
+    _ = @import("../tests/expr/gradient.zig");
 }

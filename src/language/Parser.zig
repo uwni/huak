@@ -271,12 +271,12 @@ test "scope lookup preserves empty equal-start nested sibling and outside bounda
 test {
     _ = @import("parser/imports.zig");
     _ = @import("parser/calls.zig");
-    _ = @import("parser/expressions_test.zig");
-    _ = @import("parser/statements_test.zig");
-    _ = @import("parser/declarations_test.zig");
-    _ = @import("parser/operators_test.zig");
-    _ = @import("parser/mixfix_lookup_test.zig");
-    _ = @import("parser/typst_test.zig");
-    _ = @import("parser/headers_test.zig");
-    _ = @import("parser/source_blocks_test.zig");
+    _ = @import("tests/parser/expressions.zig");
+    _ = @import("tests/parser/statements.zig");
+    _ = @import("tests/parser/declarations.zig");
+    _ = @import("tests/parser/operators.zig");
+    _ = @import("tests/parser/mixfix_lookup.zig");
+    _ = @import("tests/parser/typst.zig");
+    _ = @import("tests/parser/headers.zig");
+    _ = @import("tests/parser/source_blocks.zig");
 }

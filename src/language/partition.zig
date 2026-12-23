@@ -3,7 +3,7 @@
 //! public summaries are materialized by the VM.
 const std = @import("std");
 const bc = @import("bytecode.zig");
-const expr = @import("../drawing/expr.zig");
+const expr = @import("drawing").expr;
 const Interpreter = @import("symbolic/interpreter.zig").Scalar;
 const Polynomial = @import("symbolic/interpreter.zig").Polynomial;
 const Value = Interpreter.Value;

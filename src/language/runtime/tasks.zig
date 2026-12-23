@@ -6,7 +6,7 @@ const Runtime = @import("../Runtime.zig");
 const typesetting = @import("typesetting.zig");
 const typeset_text = @import("typeset_text.zig");
 const types = @import("../types.zig");
-const Scene = @import("../../drawing/Scene.zig");
+const Scene = @import("drawing").Scene;
 const Workers = @import("workers");
 
 /// Each registry's length when a child was forked, named like the Runtime
@@ -235,5 +235,5 @@ pub fn adopt(parent: *Runtime, child: *Runtime, value: types.Value) !types.Value
 }
 
 test {
-    _ = @import("tasks_test.zig");
+    _ = @import("../tests/runtime/tasks.zig");
 }

@@ -380,5 +380,5 @@ pub fn quadraticRoots(a: f64, b: f64, c: f64, roots: *[2]f64) usize {
 }
 
 test {
-    _ = @import("geometry_test.zig");
+    _ = @import("tests/geometry.zig");
 }

@@ -1,10 +1,10 @@
 //! Builtins for coverage regions, boolean operations, offsets, width-based stroke outlines and rectangle clipping.
 const std = @import("std");
 const typst = @import("libtypst");
-const g = @import("../../drawing/geometry.zig");
-const pen_geometry = @import("../../drawing/pen/root.zig");
-const regions = @import("../../drawing/region/root.zig");
-const region_geometry = @import("../../drawing/region/coverage.zig");
+const g = @import("drawing").geometry;
+const pen_geometry = @import("drawing").pen;
+const regions = @import("drawing").region;
+const region_geometry = @import("drawing").region.coverage;
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const Value = types.Value;

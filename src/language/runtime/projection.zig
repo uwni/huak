@@ -7,11 +7,11 @@ const Machine = @import("../Machine.zig");
 const convert = @import("conversions.zig");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
-const Path = @import("../../drawing/path/Path.zig");
+const Path = @import("drawing").Path;
 const c = @import("space_c");
-const shading = @import("../../drawing/space/shading.zig");
-const Model = @import("../../drawing/space/Model.zig");
-const linework = @import("../../drawing/space/linework.zig");
+const shading = @import("drawing").space.shading;
+const Model = @import("drawing").space.Model;
+const linework = @import("drawing").space.linework;
 const Value = types.Value;
 
 pub const Graph = @import("projection/Graph.zig");

@@ -149,6 +149,6 @@ pub fn rewrite(allocator: Allocator, code: []const bc.Instruction, pool_allocato
 }
 
 test {
-    _ = @import("propagation_test.zig");
-    _ = @import("propagation_limits_test.zig");
+    _ = @import("../tests/optimizer/propagation.zig");
+    _ = @import("../tests/optimizer/propagation_limits.zig");
 }

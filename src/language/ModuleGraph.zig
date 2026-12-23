@@ -217,10 +217,10 @@ test "namespace paths and exports release every partial allocation" {
 test {
     _ = @import("module_graph/loading.zig");
     _ = packages;
-    _ = @import("module_graph/packages_test.zig");
+    _ = @import("tests/module_graph/packages.zig");
     _ = @import("module_graph/symbols.zig");
     _ = @import("module_graph/exports.zig");
     _ = @import("module_graph/MixfixContext.zig");
-    _ = @import("module_graph/records_test.zig");
-    _ = @import("module_graph/native_test.zig");
+    _ = @import("tests/module_graph/records.zig");
+    _ = @import("tests/module_graph/native.zig");
 }

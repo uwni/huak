@@ -243,5 +243,5 @@ test "dash allocation failures release subdivision and closed-seam buffers" {
 }
 
 test {
-    _ = @import("dash/placement_test.zig");
+    _ = @import("../tests/pen/dash/placement.zig");
 }

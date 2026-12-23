@@ -189,5 +189,5 @@ fn polygon(source: Path) !Polygon {
 }
 
 test {
-    _ = @import("fillet_test.zig");
+    _ = @import("../tests/path/fillet.zig");
 }

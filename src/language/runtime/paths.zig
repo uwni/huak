@@ -1,10 +1,10 @@
 //! Builtins for path construction and editing.
 const std = @import("std");
-const g = @import("../../drawing/geometry.zig");
-const Path = @import("../../drawing/path/Path.zig");
-const path_construct = @import("../../drawing/path/construct.zig");
-const path_fillet = @import("../../drawing/path/fillet.zig");
-const hobby = @import("../../drawing/path/hobby.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
+const path_construct = @import("drawing").path_construct;
+const path_fillet = @import("drawing").path_fillet;
+const hobby = @import("drawing").hobby;
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const Value = types.Value;

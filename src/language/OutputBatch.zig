@@ -3,7 +3,7 @@
 //! last selected picture finishes; no VM, Program or engine is borrowed.
 const std = @import("std");
 const typst = @import("libtypst");
-const Scene = @import("../drawing/Scene.zig");
+const Scene = @import("drawing").Scene;
 const objects = @import("runtime/objects.zig");
 const renderer = @import("../render/root.zig");
 const Workers = @import("workers");

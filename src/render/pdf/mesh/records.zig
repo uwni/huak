@@ -1,12 +1,12 @@
 //! Type 7 mesh records: their layout, shared-edge flags, quantization and deflate streaming.
 const std = @import("std");
 const flate = std.compress.flate;
-const g = @import("../../../drawing/geometry.zig");
-const style = @import("../../../drawing/style.zig");
+const g = @import("drawing").geometry;
+const style = @import("drawing").style;
 const Gradient = style.Gradient;
 const Color = style.Color;
 const Patches = Gradient.Patches;
-const color_patches = @import("../../../drawing/color_patches.zig");
+const color_patches = @import("drawing").color_patches;
 const syntax = @import("../syntax.zig");
 const Workspace = syntax.Workspace;
 /// Corners in record order, p00, p03, p33, p30: the order in which color
@@ -14,7 +14,7 @@ const Workspace = syntax.Workspace;
 const corner_order = color_patches.corner_index;
 const testing = std.testing;
 const mesh = @import("../mesh.zig");
-const fixtures = @import("fixtures.zig");
+const fixtures = @import("../../tests/pdf/mesh/fixtures.zig");
 const Unit = mesh.Unit;
 const square = fixtures.square;
 const affinePatch = fixtures.affinePatch;

@@ -1,7 +1,7 @@
 //! Exact scalar arithmetic shared by the executor and compile-time optimizer.
 const std = @import("std");
 const Op = @import("bytecode.zig").Op;
-const Comparison = @import("../drawing/expr.zig").Comparison;
+const Comparison = @import("drawing").expr.Comparison;
 const types = @import("types.zig");
 const Value = types.Value;
 const units = types.units;
@@ -10,7 +10,7 @@ pub const NumericError = error{ Overflow, DivisionByZero, NonFinite };
 pub const ValueError = NumericError || units.Error || error{TypeMismatch};
 pub const CompareError = NumericError || units.Error || error{ IncompatibleValues, NotOrderable };
 
-pub fn extremum(kind: @import("../drawing/expr.zig").Extremum, a: Value, b: Value) !Value {
+pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Value {
     const order = try units.compare(try types.asQuantity(a), try types.asQuantity(b));
     return if (kind.first().matches(order)) a else b;
 }

@@ -7,11 +7,11 @@
 //! bilinear dark/transparent fringes.
 const std = @import("std");
 const Workers = @import("workers");
-const g = @import("../../drawing/geometry.zig");
-const Path = @import("../../drawing/path/Path.zig");
-const Scene = @import("../../drawing/Scene.zig");
-const style = @import("../../drawing/style.zig");
-const units = @import("../../drawing/units.zig");
+const g = @import("drawing").geometry;
+const Path = @import("drawing").Path;
+const Scene = @import("drawing").Scene;
+const style = @import("drawing").style;
+const units = @import("drawing").units;
 const Gradient = style.Gradient;
 const clip_mask = @import("raster/clip.zig");
 const conic_raster = @import("raster/conic.zig");
@@ -454,5 +454,5 @@ fn dilateGutter(allocator: std.mem.Allocator, rgba: []u8, flags: []u8, width_px:
 }
 
 test {
-    _ = @import("raster/raster_test.zig");
+    _ = @import("../tests/svg/raster.zig");
 }

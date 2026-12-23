@@ -154,5 +154,5 @@ fn emptyPartition(allocator: Allocator, has_zero: bool, estimated: bool) Partiti
 test {
     _ = gradient;
     _ = fit;
-    _ = @import("implicit/test.zig");
+    _ = @import("tests/implicit.zig");
 }

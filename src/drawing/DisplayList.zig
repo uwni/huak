@@ -290,5 +290,5 @@ pub fn pathBounds(segments: Path.View, stroke: ?Pen, transform: g.Transform) Err
 
 test {
     _ = @import("display_list/copy.zig");
-    _ = @import("display_list/commands_test.zig");
+    _ = @import("tests/display_list/commands.zig");
 }

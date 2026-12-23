@@ -1,5 +1,5 @@
 //! The linear solver: expressions, variables, solutions, the host's linear operators and the solver builtins.
-const constraints = @import("../../drawing/solver.zig");
+const constraints = @import("drawing").solver;
 const bc = @import("../bytecode.zig");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");

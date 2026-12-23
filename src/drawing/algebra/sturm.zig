@@ -421,5 +421,5 @@ pub fn isolate(arena: Allocator, gpa: Allocator, p: Coefficients, lo: f64, hi: f
 }
 
 test {
-    _ = @import("sturm_test.zig");
+    _ = @import("../tests/algebra/sturm.zig");
 }

@@ -5,7 +5,7 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 pub const Point = g.Point;
 pub const Cubic = g.Cubic;
-pub const Arc = @import("Arc.zig");
+pub const Arc = @import("arc/Arc.zig");
 pub const CircleInfo = arcs.CircleInfo;
 pub const circleInfo = arcs.circleInfo;
 pub const circle = arcs.circle;
@@ -16,11 +16,11 @@ pub const SegmentFrame = @import("SegmentFrame.zig");
 pub const CurveReader = @import("CurveReader.zig");
 pub const Source = @import("Source.zig");
 pub const flattening = @import("flatten.zig");
-pub const arcs = @import("arcs.zig");
+pub const arcs = @import("arc/arcs.zig");
 pub const contours = @import("contours.zig");
 pub const trim = @import("trim.zig");
 pub const intersect = @import("intersect.zig");
-pub const cubic_intersect = @import("cubic_intersect.zig");
+pub const cubic_intersect = @import("cubic/intersect.zig");
 const place = @import("placement.zig");
 const segmentBounds = place.segmentBounds;
 const segmentFinite = place.segmentFinite;
@@ -461,17 +461,17 @@ pub fn pointAt(self: Path, time: f64) PathError!Point {
 }
 
 test {
-    _ = @import("segments_test.zig");
-    _ = @import("source_test.zig");
+    _ = @import("../tests/path/segments.zig");
+    _ = @import("../tests/path/source.zig");
     _ = @import("SegmentFrame.zig");
-    _ = @import("arcs.zig");
-    _ = @import("arc_test.zig");
-    _ = @import("trim_test.zig");
-    _ = @import("cubic_intersect_test.zig");
-    _ = @import("topology_test.zig");
-    _ = @import("intersect_test.zig");
-    _ = @import("contours_test.zig");
-    _ = @import("edit_test.zig");
-    _ = @import("knots_test.zig");
-    _ = @import("queries_test.zig");
+    _ = @import("arc/arcs.zig");
+    _ = @import("../tests/path/arc.zig");
+    _ = @import("../tests/path/trim.zig");
+    _ = @import("../tests/path/cubic/intersect.zig");
+    _ = @import("../tests/path/topology.zig");
+    _ = @import("../tests/path/intersect.zig");
+    _ = @import("../tests/path/contours.zig");
+    _ = @import("../tests/path/edit.zig");
+    _ = @import("../tests/path/knots.zig");
+    _ = @import("../tests/path/queries.zig");
 }

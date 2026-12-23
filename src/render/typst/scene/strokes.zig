@@ -2,10 +2,10 @@
 const std = @import("std");
 const typst = @import("libtypst");
 const c = typst.c;
-const g = @import("../../../drawing/geometry.zig");
-const DisplayList = @import("../../../drawing/DisplayList.zig");
-const Path = @import("../../../drawing/path/Path.zig");
-const pens = @import("../../../drawing/pen/root.zig");
+const g = @import("drawing").geometry;
+const DisplayList = @import("drawing").DisplayList;
+const Path = @import("drawing").Path;
+const pens = @import("drawing").pen;
 const physical = @import("../pen.zig");
 const typst_scene = @import("../scene.zig");
 const native_records = @import("native.zig");
@@ -98,7 +98,7 @@ pub fn resolvedPath(self: *Builder, draw: *const DisplayList.PathCommand, stroke
 
 test "mixed nib and ordinary paths convert only referenced intervals" {
     const t = std.testing;
-    const nibs = @import("../../../drawing/pen/root.zig");
+    const nibs = @import("drawing").pen;
     const source = Path.View.literal(&.{
         .{ .move = .{ .x = 10, .y = 20 } }, .{ .line = .{ .x = 50, .y = 20 } },
         .{ .move = .{ .x = 10, .y = 40 } }, .{ .line = .{ .x = 50, .y = 40 } },

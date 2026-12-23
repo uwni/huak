@@ -5,7 +5,7 @@ const std = @import("std");
 const Runtime = @import("../../Runtime.zig");
 const convert = @import("../conversions.zig");
 const types = @import("../../types.zig");
-const Path = @import("../../../drawing/path/Path.zig");
+const Path = @import("drawing").Path;
 const c = @import("space_c");
 const Value = types.Value;
 const Graph = @This();
@@ -29,7 +29,7 @@ fn xy(p: Path.Point) c.HuakXY {
 fn profile(a: std.mem.Allocator, shape: *c.HuakModelShape, curve: Path) !void {
     // The general OCCT profile stream accepts polynomial spans only.
     if (curve.hasArcs()) {
-        var polynomial = try curve.toCubics(a, @import("../../../drawing/geometry.zig").curve_tolerance);
+        var polynomial = try curve.toCubics(a, @import("drawing").geometry.curve_tolerance);
         defer polynomial.deinit();
         return profile(a, shape, polynomial);
     }

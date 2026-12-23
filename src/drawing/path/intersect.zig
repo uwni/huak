@@ -3,10 +3,10 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 const Point = g.Point;
 const Path = @import("Path.zig");
-const cubic_intersect = @import("cubic_intersect.zig");
+const cubic_intersect = @import("cubic/intersect.zig");
 const CurveReader = @import("CurveReader.zig");
 const Intersection = cubic_intersect.Intersection;
-const arc_intersect = @import("arc_intersect.zig");
+const arc_intersect = @import("arc/intersect.zig");
 
 /// Keep the native tag until after dispatch. Authored cubic controls
 /// remain polynomial even if they equal the rounded thirds of a line.
