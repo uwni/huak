@@ -263,6 +263,17 @@ pub const Outline = struct {
 
 pub const Sample = struct { point: g.Point, value: f64 };
 
+/// The patch point at (u, v).
+pub fn evalPoint(patch: *const [16]g.Point, u: f64, v: f64) g.Point {
+    const bu = bernstein.cubicWeights(u);
+    const bv = bernstein.cubicWeights(v);
+    var point = g.Point.zero;
+    for (0..4) |i| for (0..4) |j| {
+        point = point.add(patch[i * 4 + j].scale(bu[i] * bv[j]));
+    };
+    return point;
+}
+
 /// The patch point and field value at (u, v).
 pub fn evaluate(patch: *const [16]g.Point, field: *const [16]f64, u: f64, v: f64) Sample {
     const bu = bernstein.cubicWeights(u);
@@ -287,36 +298,18 @@ pub fn evalScalar(c: *const [16]f64, u: f64, v: f64) f64 {
     return value;
 }
 
-/// Exact midpoint de Casteljau split of a scalar cubic Bézier curve.
-fn splitCubic(c: [4]f64) [2][4]f64 {
-    const q0 = 0.5 * (c[0] + c[1]);
-    const q1 = 0.5 * (c[1] + c[2]);
-    const q2 = 0.5 * (c[2] + c[3]);
-    const r0 = 0.5 * (q0 + q1);
-    const r1 = 0.5 * (q1 + q2);
-    const mid = 0.5 * (r0 + r1);
-    return .{ .{ c[0], q0, r0, mid }, .{ mid, r1, q2, c[3] } };
-}
-
 /// Exact midpoint de Casteljau split of a 4x4 scalar tensor-product Bézier net.
 pub fn splitArrayInto(src: *const [16]f64, along_s: bool, out0: *[16]f64, out1: *[16]f64) void {
+    const net: bernstein.Net(2, 3) = .{ .coeff = src.*, .degree = .{ 3, 3 } };
+    var left: bernstein.Net(2, 3) = undefined;
+    var right: bernstein.Net(2, 3) = undefined;
     if (along_s) {
-        for (0..4) |j| {
-            const parts = splitCubic(.{ src[j], src[4 + j], src[8 + j], src[12 + j] });
-            for (0..4) |i| {
-                out0[i * 4 + j] = parts[0][i];
-                out1[i * 4 + j] = parts[1][i];
-            }
-        }
+        net.splitInto(0, 0.5, &left, &right);
     } else {
-        for (0..4) |i| {
-            const parts = splitCubic(.{ src[i * 4], src[i * 4 + 1], src[i * 4 + 2], src[i * 4 + 3] });
-            for (0..4) |j| {
-                out0[i * 4 + j] = parts[0][j];
-                out1[i * 4 + j] = parts[1][j];
-            }
-        }
+        net.splitInto(1, 0.5, &left, &right);
     }
+    out0.* = left.coeff;
+    out1.* = right.coeff;
 }
 
 test {

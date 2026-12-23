@@ -22,7 +22,7 @@ test "color coordinates separate position, length and source time on x = t cubed
     const sample = try measure.sample(0.125);
     try t.expectEqual(0.5, sample.time);
     const spatial = try Coordinate.spatial(.linear, ramp.start, ramp.end, sample.point);
-    const length = try Coordinate.arcLength(&measure, sample, .contour);
+    const length = try Coordinate.arcLengthAt(&measure, sample.contour, sample.distance, .contour);
     var trace = try (Path.Source{ .path = path }).cloneTrace(t.allocator);
     defer trace.deinit();
     const source = try Coordinate.source(trace.spans[1], sample.time);
@@ -48,14 +48,14 @@ test "color coordinates distinguish the two ends of a lift and stationary contou
     const samples = try measure.samples(t.allocator, 3);
     defer t.allocator.free(samples);
     for (samples, [_]f64{ 0, 0.5, 1, 0, 0.5, 1, 0, 0, 0 }) |s, local| {
-        try t.expectEqual(local, (try Coordinate.arcLength(&measure, s, .contour)).value);
-        try t.expectEqual(s.u, (try Coordinate.arcLength(&measure, s, .path)).value);
+        try t.expectEqual(local, (try Coordinate.arcLengthAt(&measure, s.contour, s.distance, .contour)).value);
+        try t.expectEqual(s.u, (try Coordinate.arcLengthAt(&measure, s.contour, s.distance, .path)).value);
     }
     var invalid = samples[0];
     invalid.contour = 1;
-    try t.expectError(error.InvalidParameter, Coordinate.arcLength(&measure, invalid, .contour));
+    try t.expectError(error.InvalidParameter, Coordinate.arcLengthAt(&measure, invalid.contour, invalid.distance, .contour));
     invalid.contour = 9;
-    try t.expectError(error.InvalidParameter, Coordinate.arcLength(&measure, invalid, .path));
+    try t.expectError(error.InvalidParameter, Coordinate.arcLengthAt(&measure, invalid.contour, invalid.distance, .path));
 }
 
 test "color coordinates follow the original parameter across mapped, flattened and dashed pieces" {
@@ -73,7 +73,7 @@ test "color coordinates follow the original parameter across mapped, flattened a
     defer mapped.deinit();
     var flat = try Path.flattening.withSource(a, mapped.source(), .{ .tolerance = 0.005, .length_tolerance = 0.005, .max_segments = 4096, .max_depth = 24 });
     defer flat.deinit();
-    var dashed = try @import("../pen/root.zig").dashedWithSource(a, flat.source(), &.{ 1, 0.5 }, 0, .{});
+    var dashed = try @import("../pen/dash.zig").withSource(a, flat.source(), &.{ 1, 0.5 }, 0, .{});
     defer dashed.deinit();
     const spectrum: Scale = .{ .colors = &.{ .{ .r = 1 }, .{ .b = 1 } }, .positions = &.{ 30, 70 } };
     try spectrum.validate();
@@ -92,7 +92,7 @@ test "color coordinates follow the original parameter across mapped, flattened a
 test "color coordinates preserve both values at a wrapped dash seam" {
     var square = try Path.rectangle(t.allocator, .zero, 10, 10);
     defer square.deinit();
-    var dashed = try @import("../pen/root.zig").dashedWithSource(t.allocator, .{ .path = square }, &.{ 15, 10 }, 0, .{});
+    var dashed = try @import("../pen/dash.zig").withSource(t.allocator, .{ .path = square }, &.{ 15, 10 }, 0, .{});
     defer dashed.deinit();
     const end = try Coordinate.source(dashed.spans[2], 1);
     const start = try Coordinate.source(dashed.spans[3], 0);

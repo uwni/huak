@@ -24,7 +24,7 @@ const source_roots = [_][]const u8{
     "examples",
 };
 
-const zig_roots = [_][]const u8{
+pub const zig_roots = [_][]const u8{
     "src",
     "cli",
     "apps",
@@ -47,7 +47,7 @@ const allowed_js_prefixes = [_][]const u8{
     "apps/playground/site/",
 };
 
-fn skippedDirectory(name: []const u8) bool {
+pub fn skippedDirectory(name: []const u8) bool {
     return std.mem.eql(u8, name, "target") or
         std.mem.eql(u8, name, ".zig-cache") or
         std.mem.eql(u8, name, "zig-out") or
@@ -80,12 +80,27 @@ fn disallowedScript(path: []const u8) bool {
     return false;
 }
 
-/// Matches `read_as_source` in `.githooks/pre-commit` (plus untracked local `.vsix` artifacts).
+const local_artifact_extensions = [_][]const u8{ ".vsix", ".log" };
+
+const ignored_extensions = [_][]const u8{
+    ".lock", ".svg", ".png", ".jpg", ".jpeg", ".otf", ".ttf", ".pdf", ".csv",
+};
+
+const ignored_path_patterns = [_][]const u8{
+    "package-lock.json | */package-lock.json",
+    "bench/*/results/*.json",
+    "tests/fixtures/*.json",
+    "libtypst/include/libtypst.h",
+    "licenses/* | */licenses/*",
+};
+
+/// Matches `read_as_source` in `.githooks/pre-commit`, plus untracked local
+/// `.vsix`/`.log` artifacts (which the hook bans from being staged).
 fn readAsSource(path: []const u8) bool {
-    const ignored_extensions = [_][]const u8{
-        ".lock", ".svg", ".png", ".jpg", ".jpeg", ".otf", ".ttf", ".pdf", ".csv", ".vsix", ".log",
-    };
     for (ignored_extensions) |ext| {
+        if (endsWithIgnoreCase(path, ext)) return false;
+    }
+    for (local_artifact_extensions) |ext| {
         if (endsWithIgnoreCase(path, ext)) return false;
     }
     if (std.ascii.eqlIgnoreCase(path, "package-lock.json") or endsWithIgnoreCase(path, "/package-lock.json")) return false;
@@ -186,8 +201,10 @@ test "source files stay within the 20,000-byte limit and ban script files" {
 
     const hook = @embedFile("pre_commit_hook");
     try t.expect(std.mem.find(u8, hook, "limit=20000") != null);
-    try t.expect(std.mem.find(u8, hook, "package-lock.json | */package-lock.json") != null);
-    for (banned_script_extensions) |ext| {
+    for (ignored_path_patterns) |pattern| {
+        try t.expect(std.mem.find(u8, hook, pattern) != null);
+    }
+    for (banned_script_extensions ++ local_artifact_extensions ++ ignored_extensions) |ext| {
         var pat: [16]u8 = undefined;
         const needle = try std.mem.print(&pat, "*{s}", .{ext});
         try t.expect(std.mem.find(u8, hook, needle) != null);
@@ -195,6 +212,10 @@ test "source files stay within the 20,000-byte limit and ban script files" {
     for (allowed_js_prefixes) |prefix| {
         try t.expect(std.mem.find(u8, hook, prefix) != null);
     }
+}
+
+test {
+    _ = @import("repo_hygiene/zig_format.zig");
 }
 
 test "tests and benchmarks do not import application entrypoints and Zig avoids legacy C imports" {

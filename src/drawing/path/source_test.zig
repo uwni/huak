@@ -6,7 +6,7 @@ const Path = @import("Path.zig");
 const Source = Path.Source;
 const mapping = @import("../transform/map.zig");
 const flattening = Path.flattening;
-const pen = @import("../pen/root.zig");
+const dash = @import("../pen/dash.zig");
 const opts: flattening.Options = .{ .tolerance = 0.01, .length_tolerance = 0.01, .max_depth = 24, .max_segments = 65536 };
 
 const Warp = struct {
@@ -53,16 +53,16 @@ test "source intervals compose in either order after nonuniform adaptive mapping
     try t.expect(flat.spans.len > mapped.spans.len);
     try checkTime(flat);
     const pattern = &[_]f64{ 7, 3 };
-    var d = try pen.dashedWithSource(a, flat.source(), pattern, 1, .{});
+    var d = try dash.withSource(a, flat.source(), pattern, 1, .{});
     defer d.deinit();
     try checkTime(d);
-    var cuts = try pen.dashedWithSource(a, mapped.source(), pattern, 1, .{});
+    var cuts = try dash.withSource(a, mapped.source(), pattern, 1, .{});
     defer cuts.deinit();
     try checkTime(cuts);
     var chords = try flattening.withSource(a, cuts.source(), opts);
     defer chords.deinit();
     try checkTime(chords);
-    var copy = try pen.dashedWithSource(a, chords.source(), &.{}, 0, .{});
+    var copy = try dash.withSource(a, chords.source(), &.{}, 0, .{});
     defer copy.deinit();
     try t.expectEqualSlices(Source.Span, chords.spans, copy.spans);
 }
@@ -130,7 +130,7 @@ test "source intervals can decrease or stand still through mapping, flattening a
     defer warped.deinit();
     var flat = try flattening.withSource(a, warped.source(), opts);
     defer flat.deinit();
-    var dashed = try pen.dashedWithSource(a, flat.source(), &.{ 7, 3 }, 1, .{});
+    var dashed = try dash.withSource(a, flat.source(), &.{ 7, 3 }, 1, .{});
     defer dashed.deinit();
     for ([_]Source.Trace{ warped, flat, dashed }) |trace| {
         var held = false;
@@ -192,7 +192,7 @@ test "source intervals survive a dash seam without interpolating across it" {
     try p.lineTo(.{ .x = 10, .y = 10 });
     try p.lineTo(.{ .x = 0, .y = 10 });
     try p.close();
-    var cuts = try pen.dashedWithSource(a, .{ .path = p }, &.{ 15, 10 }, 0, .{});
+    var cuts = try dash.withSource(a, .{ .path = p }, &.{ 15, 10 }, 0, .{});
     defer cuts.deinit();
     try t.expectEqualSlices(Source.Span, &.{
         .{ .contour = 0, .begin = 2.5, .end = 2.5 },
@@ -204,7 +204,7 @@ test "source intervals survive a dash seam without interpolating across it" {
     var again = try mapping.withSource(a, cuts.source(), Identity{}, .{ .max_step = 10 });
     defer again.deinit();
     try t.expectEqualSlices(Source.Span, cuts.spans, again.spans);
-    var dots = try pen.dashedWithSource(a, again.source(), &.{ 0, 4 }, 0, .{});
+    var dots = try dash.withSource(a, again.source(), &.{ 0, 4 }, 0, .{});
     defer dots.deinit();
     try t.expect(dots.spans.len > 2);
     for (dots.spans, 0..) |span, i| {
@@ -223,7 +223,7 @@ fn exercise(allocator: std.mem.Allocator) !void {
     defer m.deinit();
     var f = try flattening.withSource(allocator, m.source(), opts);
     defer f.deinit();
-    var d = try pen.dashedWithSource(allocator, f.source(), &.{ 5, 1 }, 0, .{});
+    var d = try dash.withSource(allocator, f.source(), &.{ 5, 1 }, 0, .{});
     defer d.deinit();
     try t.expectEqual(Source.Span{ .contour = 0, .begin = 2, .end = 2 }, d.spans[d.spans.len - 1]);
 }
@@ -247,7 +247,7 @@ test "source intervals reject mismatches and exhausted precision without partial
     const truncated: Source = .{ .path = p, .spans = &.{} };
     try t.expectError(error.InvalidPath, mapping.withSource(a, truncated, Identity{}, .{}));
     try t.expectError(error.InvalidPath, flattening.withSource(a, truncated, opts));
-    try t.expectError(error.InvalidPath, pen.dashedWithSource(a, truncated, &.{}, 0, .{}));
+    try t.expectError(error.InvalidPath, dash.withSource(a, truncated, &.{}, 0, .{}));
 
     // The next needed bisection would collapse one nonzero interval.
     const narrow: Source = .{ .path = p, .spans = &.{
@@ -256,7 +256,7 @@ test "source intervals reject mismatches and exhausted precision without partial
     } };
     try t.expectError(error.GeometryWorkLimit, mapping.withSource(a, narrow, Identity{}, .{}));
     try t.expectError(error.StrokeWorkLimit, flattening.withSource(a, narrow, opts));
-    try t.expectError(error.PrecisionRange, pen.dashedWithSource(a, narrow, &.{ 1, 1 }, 0, .{}));
+    try t.expectError(error.PrecisionRange, dash.withSource(a, narrow, &.{ 1, 1 }, 0, .{}));
 
     var times: std.ArrayList(f64) = .empty;
     defer times.deinit(a);
@@ -324,7 +324,7 @@ test "source intervals on an empty dash pattern clone either native time or supp
     try path.close();
     try path.moveTo(.zero);
     try path.close();
-    var first = try pen.dashedWithSource(a, .{ .path = path }, &.{}, 0, .{});
+    var first = try dash.withSource(a, .{ .path = path }, &.{}, 0, .{});
     defer first.deinit();
     try t.expectEqualSlices(Source.Span, &.{
         .{ .contour = 0, .begin = 0, .end = 0 },
@@ -333,7 +333,7 @@ test "source intervals on an empty dash pattern clone either native time or supp
         .{ .contour = 1, .begin = 2, .end = 2 },
         .{ .contour = 1, .begin = 2, .end = 2 },
     }, first.spans);
-    var second = try pen.dashedWithSource(a, first.source(), &.{}, 0, .{});
+    var second = try dash.withSource(a, first.source(), &.{}, 0, .{});
     defer second.deinit();
     try t.expect(first.spans.ptr != second.spans.ptr);
     try t.expect(!first.path.segments.overlaps(second.path.segments.view()));

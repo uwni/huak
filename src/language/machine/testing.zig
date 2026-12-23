@@ -138,7 +138,7 @@ pub const TypstBatchProbe = struct {
     pub fn compile(input: []const u8, optimize: bool) !bytecode.Program {
         const compiler = @import("../compiler.zig");
         var diagnostic: ?source.Diagnostic = null;
-        return compiler.compile(std.testing.allocator, input, "typst-batch-vm.huak", .{ .optimize = optimize, .source_parser = @import("../Parser.zig").TestSourceParser.parser }, &diagnostic) catch |err| {
+        return compiler.compile(std.testing.allocator, input, "typst-batch-vm.huak", .{ .optimize = optimize, .source_parser = @import("../parser/testing.zig").TestSourceParser.parser }, &diagnostic) catch |err| {
             if (diagnostic) |detail| std.debug.print("{s}\n", .{detail.text()});
             return err;
         };

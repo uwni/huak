@@ -130,9 +130,9 @@ test "eraser keeps live siblings in paint order with parent-space dashed strokes
             \\end
             \\assert(not ink(plate,5pt,10pt) and ink(plate,5pt,14pt))
             \\assert(not ink(plate,22pt,14pt) and ink(plate,22pt,19pt))
-            \\stops:=[[0,2pt],[0.5,14pt],[1,2pt]]
-            \\pressure:=pen(rgb(0,0,1),profile:stops,join:"round")
-            \\stops += [1,99pt]
+            \\stops:=[[0,2],[0.5,14],[1,2]]
+            \\pressure:=pen(rgb(0,0,1),motion:[["scale",stops]])
+            \\stops += [1,99]
             \\reference_mask:=rectangle((0pt,0pt),44pt,20pt) filled rgb(1,0,0)
             \\export profiled:=picture(44pt,20pt)
             \\drawing profiled do

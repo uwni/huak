@@ -278,10 +278,6 @@ fn project(self: *const Ribbon, p: Patch, part: Tile) !Projection {
 
 /// A halo uses the limiting depth at its open edge, never the depth of
 /// the adjoining ink. A support chord uses its projected normal width.
-pub fn depthRange(self: *const Ribbon, lift: *const Lift, part: Tile) !Bounds {
-    return self.depthBounds(lift, try self.checked(part), part);
-}
-
 fn depthBounds(self: *const Ribbon, lift: *const Lift, p: Patch, part: Tile) !Bounds {
     if (lift.layout != self.layout) return error.InvalidParameter;
     const span = p.clockRange(self, part.t);

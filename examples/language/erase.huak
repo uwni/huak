@@ -63,8 +63,8 @@ chisel := makepen((-7pt, -2pt) -- (-4pt, -4pt) -- (7pt, 2pt) -- (5pt, 5pt) -- cy
 italic := pencircle(12pt, ink).transformed(scale(1, 0.25)).transformed(rotate(35deg))
 broken_italic := pen(ink, cap: "butt", dash: [17pt, 8pt], dash_phase: 3pt, nib: italic)
 
-// Each stop pairs a fraction of the contour's arc length with a full width.
-pressure := pen(ink, tolerance: 0.01pt, profile: [[0, 1pt], [0.22, 15pt], [0.51, 3pt], [0.76, 12pt], [1, 1pt]])
+// Each stop scales the default 1pt circular pen at that fraction of arc length.
+pressure := pen(ink, tolerance: 0.01pt, motion: [["scale", [[0, 1], [0.22, 15], [0.51, 3], [0.76, 12], [1, 1]]]])
 
 twist := moving() do
     return (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (135deg * t))

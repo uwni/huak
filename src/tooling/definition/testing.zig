@@ -21,7 +21,7 @@ pub const Fixture = struct {
     }
 
     pub fn lookup(self: *const Fixture, allocator: std.mem.Allocator, query: []const u8) !?Location {
-        const frontend: Frontend = .{ .allocator = allocator, .io = std.testing.io, .source_parser = @import("../../language/Parser.zig").TestSourceParser.parser, .overlay = .{ .ptr = @constCast(self), .vtable = &.{ .resolve = resolve } } };
+        const frontend: Frontend = .{ .allocator = allocator, .io = std.testing.io, .source_parser = @import("../../language/parser/testing.zig").TestSourceParser.parser, .overlay = .{ .ptr = @constCast(self), .vtable = &.{ .resolve = resolve } } };
         const offset = std.mem.findLast(u8, self.source, query) orelse return error.MissingTestQuery;
         return find(&frontend, allocator, self.source, self.name, offset);
     }

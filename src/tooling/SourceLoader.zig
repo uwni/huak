@@ -6,12 +6,11 @@ const compiler = @import("../language/compiler.zig");
 const source = @import("../language/source.zig");
 const packages = @import("../language/ModuleGraph.zig").packages;
 const pkg_paths = @import("packages/paths.zig");
-const Manifest = @import("source_loader/Manifest.zig");
+pub const Manifest = @import("source_loader/Manifest.zig");
 const Policy = @import("../diagnostics.zig").Policy;
 
 const SourceLoader = @This();
 pub const PackagePaths = pkg_paths.PackagePaths;
-pub const manifest_file_name = Manifest.file_name;
 
 /// Physical path of an editor buffer or stdin input, resolving the nearest
 /// existing parent when the file has not been saved yet.

@@ -260,7 +260,7 @@ test "text batch failures across expanded template modules locate the template o
         var diagnostic: ?@import("../source.zig").Diagnostic = null;
         var program = try compiler.compile(std.testing.allocator, root_src, "root-batch.huak", .{
             .optimize = optimize,
-            .source_parser = @import("../Parser.zig").TestSourceParser.parser,
+            .source_parser = @import("../parser/testing.zig").TestSourceParser.parser,
             .import_resolver = .{ .ptr = &marker, .vtable = &.{ .resolve = Resolver.resolve } },
         }, &diagnostic);
         defer program.deinit();

@@ -29,6 +29,16 @@ pub const adapter_sources = [_][]const u8{
     "contour_pieces.cpp",
 };
 
+pub const adapter_headers = [_][]const u8{
+    "space.hxx",
+    "projection.h",
+    "view.hxx",
+    "sights.hxx",
+    "arranging.hxx",
+    "contours.hxx",
+    "contour_function.hxx",
+};
+
 const adapter_flags = [_][]const u8{
     "-std=c++17",
     "-fexceptions",

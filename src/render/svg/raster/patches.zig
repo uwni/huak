@@ -111,20 +111,6 @@ fn evalCanonicalEdge(c: [4]g.Point, k: usize, n: usize) g.Point {
     return evalCubic(c, t);
 }
 
-fn evalPatchPoint(net: *const [16]g.Point, u: f64, v: f64) g.Point {
-    const bu = bernstein.cubicWeights(u);
-    const bv = bernstein.cubicWeights(v);
-    var x: f64 = 0;
-    var y: f64 = 0;
-    for (0..4) |i| for (0..4) |j| {
-        const w = bu[i] * bv[j];
-        const p = net[i * 4 + j];
-        x += p.x * w;
-        y += p.y * w;
-    };
-    return .{ .x = x, .y = y };
-}
-
 fn patchBoundaryCurves(net: *const [16]g.Point) struct {
     bottom: [4]g.Point,
     top: [4]g.Point,
@@ -259,7 +245,7 @@ fn emitConforming(
             } else {
                 for (1..nu) |i| {
                     const u = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(nu));
-                    curr_row[i] = V.init(evalPatchPoint(net, u, v), u, v);
+                    curr_row[i] = V.init(patch_mesh.evalPoint(net, u, v), u, v);
                 }
             }
             for (0..nu) |i| {
@@ -290,7 +276,7 @@ fn emitConforming(
         const v = @as(f64, @floatFromInt(jj + 1)) / @as(f64, @floatFromInt(nv));
         for (0..in_w) |ii| {
             const u = @as(f64, @floatFromInt(ii + 1)) / @as(f64, @floatFromInt(nu));
-            curr_row[ii] = V.init(evalPatchPoint(net, u, v), u, v);
+            curr_row[ii] = V.init(patch_mesh.evalPoint(net, u, v), u, v);
         }
         if (jj == 0) @memcpy(inner_bot[0..in_w], curr_row[0..in_w]);
         if (jj + 1 == in_h) @memcpy(inner_top[0..in_w], curr_row[0..in_w]);
@@ -306,21 +292,19 @@ fn emitConforming(
     }
 
     var outer: [max_subdiv + 1]V = undefined;
-    // Bottom edge: u = 0 -> 1, v = 0.
     for (0..n_bot + 1) |k| {
         const u = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n_bot));
         outer[k] = V.init(evalCanonicalEdge(edges.bottom, k, n_bot), u, 0);
     }
     zipEdge(strip, outer[0 .. n_bot + 1], inner_bot[0..in_w], nu, eval);
 
-    // Right edge: v = 0 -> 1, u = 1.
     for (0..n_right + 1) |k| {
         const v = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n_right));
         outer[k] = V.init(evalCanonicalEdge(edges.right, k, n_right), 1, v);
     }
     zipEdge(strip, outer[0 .. n_right + 1], inner_right[0..in_h], nv, eval);
 
-    // Top edge: u = 1 -> 0, v = 1 (reversed inner_top to match CCW perimeter).
+    // Reverse top and left rings to keep a CCW perimeter for zipEdge.
     for (0..n_top + 1) |k| {
         const idx = n_top - k;
         const u = @as(f64, @floatFromInt(idx)) / @as(f64, @floatFromInt(n_top));
@@ -330,7 +314,6 @@ fn emitConforming(
     for (0..in_w) |ii| rev_top[ii] = inner_top[in_w - 1 - ii];
     zipEdge(strip, outer[0 .. n_top + 1], rev_top[0..in_w], nu, eval);
 
-    // Left edge: v = 1 -> 0, u = 0 (reversed inner_left to match CCW perimeter).
     for (0..n_left + 1) |k| {
         const idx = n_left - k;
         const v = @as(f64, @floatFromInt(idx)) / @as(f64, @floatFromInt(n_left));

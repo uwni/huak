@@ -67,7 +67,7 @@ pub fn engineModules(
         .target = target,
         .optimize = optimize,
     });
-    
+
     const binding = engineModule(b, public, "typst_binding", .{
         .root_source_file = b.path("src/typst/binding.zig"),
         .target = target,

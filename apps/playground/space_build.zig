@@ -1,7 +1,9 @@
 //! Link the prebuilt OCCT WASI kernel with the C++ headers and exception ABI
 //! it was built against. The drawing adapter is shared with the desktop.
 const std = @import("std");
-const adapter_sources = @import("../../build/space.zig").adapter_sources;
+const space_build = @import("../../build/space.zig");
+const adapter_sources = space_build.adapter_sources;
+const adapter_headers = space_build.adapter_headers;
 
 pub fn link(b: *std.Build, kernel: *std.Build.Module, root: std.Build.LazyPath) void {
     const sdk = root.path(b, "wasi-sdk");
@@ -18,7 +20,7 @@ pub fn link(b: *std.Build, kernel: *std.Build.Module, root: std.Build.LazyPath) 
         cc.addDirectoryArg2(root.path(b, "occt-headers-wasm"), .{});
         cc.addArg("-c");
         cc.addFileArg(b.path("src/drawing/space").path(b, file));
-        for ([_][]const u8{ "space.hxx", "projection.h", "view.hxx", "sights.hxx", "arranging.hxx", "contours.hxx", "contour_function.hxx" }) |header|
+        for (adapter_headers) |header|
             cc.addFileInput(b.path("src/drawing/space").path(b, header));
         cc.addArg("-o");
         kernel.addObjectFile(cc.addOutputFileArg2(b.fmt("{s}.o", .{part}), .{}));

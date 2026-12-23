@@ -65,7 +65,7 @@ test "ribbon native preimages survive a self crossing and reordered heights" {
     slice.t = B.point(0.25);
     const image = try r.projection(slice);
     try t.expect(image.xy.contains(over.point));
-    try t.expect((try r.depthRange(&z, slice)).low > (try r.depthRange(&other, slice)).high);
+    try t.expect((try r.bounds(&z, slice)).depth.low > (try r.bounds(&other, slice)).depth.high);
     const sec = try r.section(&other, 0, 0.25);
     try t.expectEqual(over.point, (try sec.at(0)).point);
     try t.expectApproxEqAbs(under.depth, sec.height.value, 1e-12);

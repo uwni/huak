@@ -152,7 +152,6 @@ fn sample(paint: Linear, point: g.Point) @Vector(4, f64) {
 
 test "a gradient along the color line reproduces Gouraud interpolation" {
     const points = [3]g.Point{ .{ .x = 3, .y = -2 }, .{ .x = 41, .y = 7 }, .{ .x = 12, .y = 33 } };
-    // Colors on the line low + s * (high - low), including alpha.
     const low = Color{ .r = 0.2, .g = 0.1, .b = 0.6, .a = 0.9 };
     const high = Color{ .r = 0.9, .g = 0.8, .b = 0.3, .a = 0.5 };
     var colors: [3]Color = undefined;

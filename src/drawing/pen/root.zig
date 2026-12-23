@@ -16,7 +16,6 @@ pub const strokeOutline = @import("outline.zig").strokeOutline;
 pub const EnvelopeOptions = @import("envelope.zig").Options;
 pub const envelope = @import("envelope.zig").envelope;
 pub const dashed = @import("dash.zig").dashed;
-pub const dashedWithSource = @import("dash.zig").withSource;
 pub const sections = @import("sections.zig");
 pub const profileOutline = @import("../region/root.zig").profileStroke;
 pub fn motionOutline(allocator: std.mem.Allocator, path: Path, pen: *const Pen, options: StrokeOptions) !Path {

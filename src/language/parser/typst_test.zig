@@ -6,7 +6,7 @@ const Parser = @import("../Parser.zig");
 const Options = Parser.Options;
 const scanHeaders = Parser.scanHeaders;
 const ScopeId = Parser.ScopeId;
-const TestSourceParser = Parser.TestSourceParser;
+const TestSourceParser = @import("testing.zig").TestSourceParser;
 
 test "native Typst ellipses remain opaque inside variadic functions" {
     const Blocks = struct {

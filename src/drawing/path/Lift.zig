@@ -76,17 +76,17 @@ fn height(self: *const Lift, metric: *const Measure, where: Branch) !Jet {
 /// tails are monotone. Only the end samples and enclosed knots can be
 /// extrema. Keep the unwrapped end distance when enumerating knots.
 pub fn heightRange(self: *const Lift, from: Branch, end: f64) !Bounds {
-    return (try self.enclose(from, end, true, null)).height;
+    return (try self.enclose(from, end, null)).height;
 }
 
 pub const Range = struct { height: Bounds, rate: Bounds = Bounds.point(0) };
 
 /// Height and dh/dt use the same measured interval and knot indices.
 pub fn jetRange(self: *const Lift, from: Branch, end: f64, work: *usize) !Range {
-    return self.enclose(from, end, true, work);
+    return self.enclose(from, end, work);
 }
 
-fn enclose(self: *const Lift, from: Branch, end: f64, comptime value: bool, work: ?*usize) !Range {
+fn enclose(self: *const Lift, from: Branch, end: f64, work: ?*usize) !Range {
     if (!(from.time <= end)) return error.InvalidParameter;
     const metric = try self.layout.metric(from);
     const domain = try metric.contourRange(from.contour);
@@ -101,7 +101,6 @@ fn enclose(self: *const Lift, from: Branch, end: f64, comptime value: bool, work
     const first = after(nodes, lo);
     const last = if (hi == lo) first else after(nodes, hi);
     const rate = if (work) |budget| try @import("lift/rate.zig").range(self, track, metric, from.time, end, start, hi, first, last, budget) else Bounds.point(0);
-    if (!value) return .{ .height = undefined, .rate = rate };
     // Evaluating the wrapped span at c.end has exactly the same offset
     // from its left knot as c.begin. Do not wrap the interval itself.
     var result = Bounds.point((try self.interpolate(track, nodes, lo, first)).value);
@@ -197,12 +196,6 @@ fn interpolate(self: *const Lift, track: Track, nodes: []const Knot, s: f64, nex
     const jet = span.profile.at(self.levels[nodes[i].slot], self.levels[span.next.slot], span.length, offset);
     if (!std.math.isFinite(jet.value) or !std.math.isFinite(jet.slope) or !std.math.isFinite(jet.second)) return error.ResolutionLimit;
     return jet;
-}
-
-/// Range of dh/dt on the native clock, including both one-sided
-/// derivatives at every measured edge and profile boundary.
-pub fn rateRange(self: *const Lift, from: Branch, end: f64, work: *usize) !Bounds {
-    return (try self.enclose(from, end, false, work)).rate;
 }
 
 /// A knot retains the original pair and side after contour sorting.

@@ -81,7 +81,7 @@ test "lift native self intersection separates visits without changing XY" {
     const d1 = try m.distanceAtTime(h.second.time);
     try t.expectApproxEqAbs(0.5 - ((try m.distanceAtTime(0.42)) - d0) / (d1 - d0), sample.height.value, 1e-13);
     var work: usize = 5000;
-    const rates = try lifted.rateRange(branch(0, 0.25), 0.75, &work);
+    const rates = (try lifted.jetRange(branch(0, 0.25), 0.75, &work)).rate;
     try t.expect(rates.high < 0);
     for (m.edges) |edge| {
         const mid = (edge.start_time + edge.end_time) * 0.5;
@@ -146,12 +146,10 @@ test "lift closed contour is periodic, invariant under a seam shift, reversal an
     defer y.deinit();
     var work: usize = 100000;
     for (m.edges) |edge| {
-        const rates = try x.rateRange(branch(0, edge.start_time), edge.end_time, &work);
         const jet = try x.jetRange(branch(0, edge.start_time), edge.end_time, &work);
-        try t.expectEqual(rates, jet.rate);
         try t.expectEqual(try x.heightRange(branch(0, edge.start_time), edge.end_time), jet.height);
         const h = try x.heightAt(branch(0, (edge.start_time + edge.end_time) / 2));
-        try t.expect(rates.contains(h.slope * ((edge.end - edge.begin) / (edge.end_time - edge.start_time))));
+        try t.expect(jet.rate.contains(h.slope * ((edge.end - edge.begin) / (edge.end_time - edge.start_time))));
     }
     for (0..257) |i| {
         const time = @as(f64, @floatFromInt(i)) / 64;

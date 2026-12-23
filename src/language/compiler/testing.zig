@@ -1,6 +1,6 @@
 //! Helpers shared by the compiler tests: global types, in-memory modules, and Typst compilation and request checks.
 const std = @import("std");
-const Parser = @import("../Parser.zig");
+const parser_testing = @import("../parser/testing.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
 const builtin = @import("../builtin.zig");
@@ -37,7 +37,7 @@ pub const ModuleTestSources = struct {
 };
 
 pub fn typstOptions(optimize: bool) CompileOptions {
-    return .{ .optimize = optimize, .source_parser = Parser.TestSourceParser.parser };
+    return .{ .optimize = optimize, .source_parser = parser_testing.TestSourceParser.parser };
 }
 
 pub fn typstCompile(allocator: std.mem.Allocator, input: []const u8, optimize: bool) !bc.Program {

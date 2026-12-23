@@ -3,7 +3,7 @@
 //! metrics and animation. See `../builtin.zig`.
 
 pub const pen = .{
-    .pen = .{ .implicit = true, .args = .{ .paint = .paint, .width = .length }, .named = .{ .cap = .string, .join = .string, .miter_limit = .number, .dash = .list, .dash_phase = .length, .nib = .pen, .profile = .list, .motion = .list, .tolerance = .length }, .minimum = 1, .result = .pen },
+    .pen = .{ .implicit = true, .args = .{ .paint = .paint, .width = .length }, .named = .{ .cap = .string, .join = .string, .miter_limit = .number, .dash = .list, .dash_phase = .length, .nib = .pen, .motion = .list, .tolerance = .length }, .minimum = 1, .result = .pen },
     .pencircle = .{ .args = .{ .diameter = .length, .paint = .paint }, .minimum = 0, .result = .pen },
     .pensquare = .{ .args = .{ .width = .length, .paint = .paint }, .minimum = 0, .result = .pen },
     .makepen = .{ .args = .{ .outline = .path, .paint = .paint }, .minimum = 1, .result = .pen },

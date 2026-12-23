@@ -48,24 +48,21 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
                 // this constructor independently specifies all paint state.
                 value.nib = try (try conversions.penValue(self, nib)).fixedNib();
             }
-            const legacy = arg.profile != null;
             var motion: pen_geometry.Motion = undefined;
             var buffer: pen_geometry.Motion.Buffer = undefined;
-            if (legacy or arg.motion != null) {
-                if (legacy and (arg.width != null or value.nib != null or arg.motion != null) or value.dash.len != 0) {
-                    self.native_message = "profile supplies the full width of a solid circular pen; motion uses a solid base nib";
+            if (arg.motion) |spec| {
+                if (value.dash.len != 0) {
+                    self.native_message = "motion uses a solid base nib";
                     return error.InvalidPen;
                 }
-                if ((arg.cap != null and (!legacy or value.cap != .round)) or
-                    (arg.join != null and (!legacy or value.join != .round)) or arg.miter_limit != null)
-                {
+                if (arg.cap != null or arg.join != null or arg.miter_limit != null) {
                     self.native_message = "the moving nib defines its own ends and corners";
                     return error.InvalidPen;
                 }
                 value.cap = .round;
                 value.join = .round;
                 const tolerance = if (arg.tolerance) |given| try lengthPoints(given) else g.curve_tolerance;
-                motion = readMotion(self, &buffer, scratch, if (legacy) arg.profile.? else arg.motion.?, legacy, tolerance) catch |err| {
+                motion = readMotion(self, &buffer, scratch, spec, tolerance) catch |err| {
                     self.native_message = switch (err) {
                         error.InvalidFrameCorner => "frame corner must be strict, rotate, or overlap",
                         error.ConflictingFrameCorners => "path frames in one motion must use the same corner policy",
@@ -76,7 +73,6 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
                         error.DimensionMismatch => "scaling requires a dimensionless expression and rotation requires an angle or radians",
                         else => "motion requires a bounded polynomial or ordered [fraction,value] keys, nonnegative scale controls, and a positive physical tolerance",
                     };
-                    if (legacy and err == error.InvalidMotion) return error.InvalidProfile;
                     return err;
                 };
                 value.motion = &motion;
@@ -148,41 +144,37 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
     }
 }
 
-fn readMotion(self: *const Runtime, buffer: *pen_geometry.Motion.Buffer, arena: std.mem.Allocator, input: Value, legacy: bool, tolerance: f64) !pen_geometry.Motion {
+fn readMotion(self: *const Runtime, buffer: *pen_geometry.Motion.Buffer, arena: std.mem.Allocator, input: Value, tolerance: f64) !pen_geometry.Motion {
     const Motion = pen_geometry.Motion;
     const values = try sequence(input);
-    const tracks = try buffer.begin(arena, if (legacy) 1 else values.len());
+    const tracks = try buffer.begin(arena, values.len());
     var compiler: Motion.Compiler = undefined;
     compiler.init(self.gpa, self.expressionProgram());
     defer compiler.deinit();
     var corner: ?Motion.Corner = null;
     for (tracks, 0..) |*track, i| {
-        var stops = values;
-        var kind: Motion.Kind = .scale;
-        if (!legacy) {
-            const op = try sequence(values.get(i));
-            if (op.len() == 0) return error.InvalidMotion;
-            kind = std.meta.stringToEnum(Motion.Kind, try string(op.get(0))) orelse return error.InvalidMotion;
-            if (kind == .path_frame) {
-                if (op.len() > 2) return error.InvalidMotion;
-                const mode: Motion.Corner = if (op.len() == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op.get(1))) orelse return error.InvalidFrameCorner;
-                if (corner != null and corner.? != mode) return error.ConflictingFrameCorners;
-                corner = mode;
-                track.* = .{ .kind = kind, .first = buffer.keys.items.len, .len = 0 };
-                continue;
-            }
-            if (op.len() != 2) return error.InvalidMotion;
-            const operand = op.get(1);
-            stops = types.sequence(operand) orelse {
-                track.* = try compiler.append(buffer, kind, try operand.expressionOperand());
-                continue;
-            };
+        const op = try sequence(values.get(i));
+        if (op.len() == 0) return error.InvalidMotion;
+        const kind = std.meta.stringToEnum(Motion.Kind, try string(op.get(0))) orelse return error.InvalidMotion;
+        if (kind == .path_frame) {
+            if (op.len() > 2) return error.InvalidMotion;
+            const mode: Motion.Corner = if (op.len() == 1) .strict else std.meta.stringToEnum(Motion.Corner, try string(op.get(1))) orelse return error.InvalidFrameCorner;
+            if (corner != null and corner.? != mode) return error.ConflictingFrameCorners;
+            corner = mode;
+            track.* = .{ .kind = kind, .first = buffer.keys.items.len, .len = 0 };
+            continue;
         }
+        if (op.len() != 2) return error.InvalidMotion;
+        const operand = op.get(1);
+        const stops = types.sequence(operand) orelse {
+            track.* = try compiler.append(buffer, kind, try operand.expressionOperand());
+            continue;
+        };
         track.* = .{ .kind = kind, .first = buffer.keys.items.len, .len = stops.len() };
         for (try buffer.addKeys(stops.len()), 0..) |*key, j| {
             const pair = try sequence(stops.get(j));
             if (pair.len() != 2) return error.InvalidMotion;
-            const v = if (legacy) try lengthPoints(pair.get(1)) else if (kind == .rotate) try angular(pair.get(1)) else try numeric(pair.get(1));
+            const v = if (kind == .rotate) try angular(pair.get(1)) else try numeric(pair.get(1));
             key.* = .{ .t = try numeric(pair.get(0)), .value = v };
         }
     }

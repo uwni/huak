@@ -49,13 +49,9 @@ pub fn spatial(kind: enum { linear, radial }, start: Point, end: Point, point: P
 
 pub const Scope = enum { path, contour };
 
-/// Choose the extent before cutting dashes. The sample's contour disambiguates
-/// the two sides of a pen lift, even at identical cumulative distances.
-pub fn arcLength(measure: *const Measure, sample: Measure.Sample, scope: Scope) Error!Coordinate {
-    return arcLengthAt(measure, sample.contour, sample.distance, scope);
-}
-
 /// Resolve an already measured distance without reconstructing a point and tangent.
+/// Choose the extent before cutting dashes; `index` disambiguates the two sides
+/// of a pen lift, even at identical cumulative distances.
 pub fn arcLengthAt(measure: *const Measure, index: usize, length: f64, scope: Scope) Error!Coordinate {
     if (index >= measure.contours.len) return error.InvalidParameter;
     if (!std.math.isFinite(length)) return error.NonFinite;

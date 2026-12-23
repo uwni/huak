@@ -216,7 +216,7 @@ test "gradients are checked where they are built and where a paint is used" {
         .{ "gradient.source([color.rgb(1,0,0)],from:[1,1],to:[4,36])", "InvalidParameter" },
         .{ "object.fill(geometry.circle((0,0),1),gradient.source([color.rgb(1,0,0)]))", "PathGradientRequiresStroke" },
         .{ "object(geometry.circle((0,0),1),fill:gradient.arclength([color.rgb(1,0,0)]))", "PathGradientRequiresStroke" },
-        .{ "pen(gradient.source([color.rgb(1,0,0),color.rgb(0,0,1)]),profile:[[0,1pt],[1,2pt]])", "InvalidPen" },
+        .{ "pen(gradient.source([color.rgb(1,0,0),color.rgb(0,0,1)]),motion:[[\"scale\",[[0,1],[1,2]]]])", "InvalidPen" },
         .{ "gradient.fan((0,0),[(1,0),(0,1)],[0,1,2],[color.rgb(1,0,0),color.rgb(0,0,1)],[0,1],0.01)", "InvalidStyle" },
         .{ "gradient.patches([(0,0)],[0],[color.rgb(1,0,0)],[0],0.01)", "InvalidStyle" },
     };
