@@ -35,69 +35,46 @@ pub fn scene(self: *Builder, items: []const c.TypstSceneItem, size: c.TypstPoint
     return result orelse error.InvalidResult;
 }
 
-pub const PathCache = struct {
-    const capacity = 4;
-    const Entry = struct { source: u32, first: usize, count: usize, native: *const c.TypstPath };
+fn LruCache(comptime Key: type, comptime Val: type) type {
+    return struct {
+        const Self = @This();
+        const capacity = 4;
+        pub const Value = Val;
+        const Entry = struct { key: Key, value: Val };
 
-    entries: [capacity]Entry = undefined,
-    len: u8 = 0,
+        entries: [capacity]Entry = undefined,
+        len: u8 = 0,
 
-    pub fn get(self: *PathCache, range: DisplayList.PathRef) ?*const c.TypstPath {
-        for (self.entries[0..self.len], 0..) |entry, i| {
-            if (entry.source == range.source and entry.first == range.first and entry.count == range.count) {
-                if (i != 0) {
-                    var j = i;
-                    while (j > 0) : (j -= 1) self.entries[j] = self.entries[j - 1];
-                    self.entries[0] = entry;
+        pub fn get(self: *Self, key: Key) ?Val {
+            for (self.entries[0..self.len], 0..) |entry, i| {
+                if (std.meta.eql(entry.key, key)) {
+                    if (i != 0) {
+                        var j = i;
+                        while (j > 0) : (j -= 1) self.entries[j] = self.entries[j - 1];
+                        self.entries[0] = entry;
+                    }
+                    return entry.value;
                 }
-                return entry.native;
             }
+            return null;
         }
-        return null;
-    }
 
-    pub fn put(self: *PathCache, range: DisplayList.PathRef, native: *const c.TypstPath) void {
-        const keep = @min(@as(usize, self.len), capacity - 1);
-        var i = keep;
-        while (i > 0) : (i -= 1) self.entries[i] = self.entries[i - 1];
-        self.entries[0] = .{ .source = range.source, .first = range.first, .count = range.count, .native = native };
-        if (self.len < capacity) self.len += 1;
-    }
-};
-
-pub const StyleCache = struct {
-    const capacity = 4;
-    pub const Value = struct {
-        style: *const c.TypstStyle,
-        options: ?*const c.TypstSceneItemOptions,
+        pub fn put(self: *Self, key: Key, value: Val) void {
+            const keep = @min(@as(usize, self.len), capacity - 1);
+            var i = keep;
+            while (i > 0) : (i -= 1) self.entries[i] = self.entries[i - 1];
+            self.entries[0] = .{ .key = key, .value = value };
+            if (self.len < capacity) self.len += 1;
+        }
     };
-    const Entry = struct { source: *const DisplayList.Style, value: Value };
+}
 
-    entries: [capacity]Entry = undefined,
-    len: u8 = 0,
+pub const PathCache = LruCache(DisplayList.PathRef, *const c.TypstPath);
 
-    pub fn get(self: *StyleCache, source: *const DisplayList.Style) ?Value {
-        for (self.entries[0..self.len], 0..) |entry, i| {
-            if (entry.source == source) {
-                if (i != 0) {
-                    var j = i;
-                    while (j > 0) : (j -= 1) self.entries[j] = self.entries[j - 1];
-                    self.entries[0] = entry;
-                }
-                return entry.value;
-            }
-        }
-        return null;
-    }
-
-    pub fn put(self: *StyleCache, source: *const DisplayList.Style, value: Value) void {
-        const keep = @min(@as(usize, self.len), capacity - 1);
-        var i = keep;
-        while (i > 0) : (i -= 1) self.entries[i] = self.entries[i - 1];
-        self.entries[0] = .{ .source = source, .value = value };
-        if (self.len < capacity) self.len += 1;
-    }
-};
+pub const StyleCache = LruCache(*const DisplayList.Style, struct {
+    style: *const c.TypstStyle,
+    options: ?*const c.TypstSceneItemOptions,
+});
 
 pub fn path(self: *Builder, range: DisplayList.PathRef) !*const c.TypstPath {
     if (self.path_cache.get(range)) |cached| return cached;

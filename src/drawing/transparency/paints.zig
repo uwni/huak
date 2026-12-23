@@ -267,7 +267,7 @@ pub fn composite(self: anytype, value: *const Expr, paints: Varying, geometry: u
             break :ramp if (frame.?.radial) .{ .radial = output } else .{ .linear = output };
         },
         .patches, .fan, .color_patches => try meshes.compositeMesh(self, value, ids, where) orelse return null,
-        .field => try meshes.compositeField(self, value, ids, where) orelse return null,
+        .field => try meshes.compositeField(self, value, ids),
     };
     return result;
 }

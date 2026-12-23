@@ -114,7 +114,7 @@ test "manifest errors are reported where they are written" {
     ;
     try expectFailure(twice, std.mem.findLast(u8, twice, "\"@uwni/arrows\"").?, "dependency '@uwni/arrows' is declared twice");
 
-    // Step 2 registry & remote dependency validation.
+    // Registry and remote dependency validation.
     const insecure_reg = ".{ .registries = .{ .{ .name = \"uwni\", .url = \"http://example.com/reg\" } } }";
     try expectFailure(insecure_reg, find(u8, insecure_reg, "\"http://").?, "registry 'uwni' URL must use https://");
     const dup_reg = ".{ .registries = .{ .{ .name = \"uwni\", .url = \"https://a.example/r\" }, .{ .name = \"uwni\", .url = \"https://b.example/r\" } } }";

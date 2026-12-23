@@ -3,17 +3,8 @@ import assertions.assert
 import geometry.rectangle
 import "@uwni/nodegraph".{Anchor, Node, grid}
 import "../core.huak".{Style, bank, extent, legend, numbered, pin_pitch, schematic_step, trace}
-import "../parts.huak".bubble
+import "../parts.huak".{d_flip_flop_symbol, logic_output}
 import "grid.huak".symbol
-
-fn output(art:picture, inverted:bool, style:Style) -> Anchor
-    u := schematic_step(style)
-    x := 16*u
-    if inverted then x = bubble(art, (x, 0pt), style).x end
-    y := Anchor("Y", (26*u, 0pt), port: true)
-    trace(art, path((x, 0pt), y.point), style)
-    return y
-end
 
 fn qualifier(kind:string, n:int) -> text
     if kind == "and" then return typ[#text("&")] end
@@ -30,7 +21,7 @@ fn rectangular(at:any, pins:list, h:length, label:text, inverted:bool, style:Sty
         p:vec2 := pin.point
         trace(art, path(p, (-16*u, p.y)), style)
     end
-    pins += [output(art, inverted, style)]
+    pins += [logic_output(art, inverted, style)]
     return symbol(at, (52*u, 2*h), pins, style, outline: rectangle((-16*u, -h), 32*u, 2*h), content: art)
 end
 
@@ -59,19 +50,5 @@ export xor_gate := gate.with("xor", false)
 export xnor_gate := gate.with("xor", true)
 
 export fn d_flip_flop(at:any = grid(0, 0); style:Style = Style()) -> Node
-    u := schematic_step(style)
-    outline := rectangle((-21*u, -21*u), 42*u, 42*u)
-    pins := [
-        Anchor("D", (-21*u, 10*u), port: true),
-        Anchor("CLK", (-21*u, -10*u), port: true),
-        Anchor("Q", (21*u, 10*u), port: true),
-        Anchor("Qbar", (21*u, -10*u), port: true),
-    ]
-    art := picture()
-    trace(art, path([(-21*u, -6*u), (-14*u, -10*u), (-21*u, -14*u)]), style)
-    legend(art, typ[D], (-13*u, 10*u), style)
-    legend(art, typ[Q], (13*u, 10*u), style)
-    legend(art, typ[Q], (13*u, -10*u), style)
-    trace(art, path((10*u, -5*u), (16*u, -5*u)), style)
-    return symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
+    return d_flip_flop_symbol(at, style)
 end

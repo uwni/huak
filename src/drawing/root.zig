@@ -34,7 +34,6 @@ pub const space = struct {
     pub const linework = @import("space/linework.zig");
     pub const shading = @import("space/shading.zig");
 };
-pub const shading = space.shading;
 
 test {
     @import("std").testing.refAllDecls(@This());

@@ -12,7 +12,7 @@ const Scalar = expr.Bounds(2).Value;
 const Pass = @import("graph.zig").Conditional(2).Bounds;
 const Transfer = blocks.Transfer;
 const GuardSet = guards_mod.GuardSet;
-pub const LazyGuards = guards_mod.LazyGuards;
+const LazyGuards = guards_mod.LazyGuards;
 const Allocator = std.mem.Allocator;
 const Self = @This();
 

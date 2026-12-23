@@ -21,14 +21,14 @@ export fn lift(curves:list, samples:list; crossings:list = [], height:length = 1
 end
 
 // visible returns ink regions. Stroke clips can extend beyond the ink.
-export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001, layers:bool = false, grants:list? = none, certified:bool = true) -> list
+export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001, layers:bool = false, grants:list? = none) -> list
     assert(len(curves) == len(strokes), "visible needs one pen per path")
     assert(gap >= 0pt, "visible gap must be nonnegative")
     assert(tolerance > 0pt, "weave tolerance must be positive")
     return visible_regions(curves, crossings, strokes, gap, signed_ids: true, tolerance: tolerance, depth_tolerance: depth_tolerance, layers: layers, grants: grants)
 end
 
-export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth:bool = true, depth_tolerance:float = 0.001, certified:bool = true) -> picture
+export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001) -> picture
     assert(gap >= 0pt, "weave gap must be nonnegative")
     curves := []
     strokes := []

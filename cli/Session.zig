@@ -47,7 +47,7 @@ pub fn deinit(self: *Session) void {
     self.* = undefined;
 }
 
-pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.Frontend.Observer) !void {
+pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.SourceLoader.Observer) !void {
     var destinations = try output_paths.validate(self.io, report.allocator, self.options.outputs, report);
     defer destinations.deinit(report.allocator);
     const path = self.options.script.?;

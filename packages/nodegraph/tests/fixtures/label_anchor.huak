@@ -1,7 +1,8 @@
-import paint.{bounds, label}
+import paint.bounds
 import assertions.assert
-import math.{norm}
 import "../../nodegraph.huak".*
+bare := bounds(diagram([Edge(absolute((0pt, 0pt)), absolute((80pt, 0pt)))]))
 e := Edge(absolute((0pt, 0pt)), absolute((80pt, 0pt)), label: typ[L], label_anchor: "ne")
-assert(len(bounds(diagram([e]))) == 2, "corner label anchor must render")
+with_label := bounds(diagram([e]))
+assert(with_label[1].y - with_label[0].y > bare[1].y - bare[0].y, "corner label anchor must expand vertical bounds beyond bare edge")
 print("label anchor checks passed")

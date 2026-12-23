@@ -32,12 +32,6 @@ pub const Part = struct {
     pub fn clusterText(self: *const Part) []const u8 {
         return self.run_text[self.cluster_start..self.cluster_end];
     }
-
-    /// Obtain independent geometry with placement already applied. The caller
-    /// chooses paints when combining this with other geometry.
-    fn transformedPath(self: *const Part, allocator: std.mem.Allocator) !Path {
-        return self.path.transformed(allocator, self.transform);
-    }
 };
 
 pub const Label = struct {
@@ -86,7 +80,7 @@ pub const Label = struct {
                         hidden_at = depth;
                         continue;
                     }
-                    var clip = try part.transformedPath(target.storage.allocator);
+                    var clip = try part.path.transformed(target.storage.allocator, part.transform);
                     defer clip.deinit();
                     try clip.transform(position);
                     try target.beginScopeView(.{}, &clip);
@@ -223,12 +217,11 @@ const Extractor = struct {
             end = value.cluster_end;
             if (start > end or end > run_text.len or !boundary(run_text, start) or !boundary(run_text, end)) return error.InvalidResult;
         }
-        const resolved_style = if (kind == .clip_begin or kind == .clip_end) DisplayList.Style{} else try self.style(value, dashes);
+        const resolved_style = if (kind == .clip_begin or kind == .clip_end) DisplayList.Style{} else try extractStyle(value, dashes);
         try self.parts.append(self.allocator, .{ .path = path, .transform = placement, .style = resolved_style, .kind = kind, .glyph_id = if (glyph) value.glyph_id else std.math.maxInt(u32), .run_index = run_index, .run_text = run_text, .cluster_start = start, .cluster_end = end, .advance = advance });
     }
 
-    fn style(self: *Extractor, value: *const c.TypstOutlinedPath, dashes: []const f64) !DisplayList.Style {
-        _ = self;
+    fn extractStyle(value: *const c.TypstOutlinedPath, dashes: []const f64) !DisplayList.Style {
         if (value.flags & ~@as(u32, c.TYPST_STYLE_FILL | c.TYPST_STYLE_STROKE) != 0) return error.InvalidResult;
         const rule: DisplayList.FillRule = switch (value.fill_rule) {
             c.TYPST_FILL_NONZERO => .nonzero,

@@ -3,6 +3,7 @@
 //! cells share bit-identical endpoints and interior grid half-edges cancel cleanly.
 const std = @import("std");
 const g = @import("../geometry.zig");
+const affine = @import("affine.zig");
 const contour = @import("contour.zig");
 const Context = contour.Context;
 const Cell = contour.Cell;
@@ -42,52 +43,26 @@ fn evalGridVal(ctx: *Context, gp: [2]u32) !f64 {
     return v;
 }
 
+fn tryEvalPoint(ctx: *Context, p: Point) !?f64 {
+    return ctx.evalPoint(p) catch |err| switch (err) {
+        error.DivisionByZero, error.NonFinite => null,
+        else => return err,
+    };
+}
+
+const ContextEval = struct {
+    ctx: *Context,
+    pub fn tryEval(self: ContextEval, p: Point) !?f64 {
+        return tryEvalPoint(self.ctx, p);
+    }
+};
+
 fn getCrossingVertex(ctx: *Context, a: [2]u32, va: f64, b: [2]u32, vb: f64) !u32 {
     const key = edgeKey(a, b);
     if (ctx.vertex_map.get(key)) |id| return id;
-    const vertical = a[0] == b[0];
-    var p0 = Point{ .x = ctx.xAt(a[0]), .y = ctx.yAt(a[1]) };
-    var p1 = Point{ .x = ctx.xAt(b[0]), .y = ctx.yAt(b[1]) };
-    var f0 = va;
-    var f1 = vb;
-    if ((vertical and p0.y > p1.y) or (!vertical and p0.x > p1.x)) {
-        std.mem.swap(Point, &p0, &p1);
-        std.mem.swap(f64, &f0, &f1);
-    }
-    const fixed = if (vertical) p0.x else p0.y;
-    var lo = if (vertical) p0.y else p0.x;
-    var hi = if (vertical) p1.y else p1.x;
-    var iter: usize = 0;
-    var root_pt: Point = undefined;
-    var exact = false;
-    while (iter < 54) : (iter += 1) {
-        const span = hi - lo;
-        if (span <= 1e-13 * @max(1.0, @abs(lo), @abs(hi))) break;
-        const mid = lo + span * 0.5;
-        if (!(lo < mid and mid < hi)) break;
-        const cand = if (iter % 2 == 0 and f1 != f0) blk: {
-            const s = lo + span * std.math.clamp(f0 / (f0 - f1), 0.05, 0.95);
-            break :blk if (lo < s and s < hi) s else mid;
-        } else mid;
-        const pt: Point = if (vertical) .{ .x = fixed, .y = cand } else .{ .x = cand, .y = fixed };
-        const fc = ctx.evalPoint(pt) catch break;
-        if (fc == 0) {
-            root_pt = pt;
-            exact = true;
-            break;
-        }
-        if ((f0 < 0) == (fc < 0)) {
-            lo = cand;
-            f0 = fc;
-        } else {
-            hi = cand;
-            f1 = fc;
-        }
-    }
-    if (!exact) {
-        const c = lo + (hi - lo) * 0.5;
-        root_pt = if (vertical) .{ .x = fixed, .y = c } else .{ .x = c, .y = fixed };
-    }
+    const p0: Point = .{ .x = ctx.xAt(a[0]), .y = ctx.yAt(a[1]) };
+    const p1: Point = .{ .x = ctx.xAt(b[0]), .y = ctx.yAt(b[1]) };
+    const root_pt = try affine.refineAxisEdge(ContextEval{ .ctx = ctx }, p0, va, p1, vb, 54, 1e-13);
     const id: u32 = @intCast(ctx.vertices.items.len);
     try ctx.vertices.append(ctx.allocator, root_pt);
     try ctx.vertex_map.put(ctx.allocator, key, id);
@@ -166,7 +141,7 @@ pub fn emitLeaf(ctx: *Context, kind: LeafKind, cell: Cell, neighbors: [4]u32) !v
             const y1 = ctx.yAt(cell.y + cell.size);
             const gv = (try ctx.evalGrad(.{ .{ .lo = x0, .hi = x1 }, .{ .lo = y0, .hi = y1 } })) orelse return;
             if (!std.math.isFinite(gv.v.lo) or !std.math.isFinite(gv.v.hi)) return;
-            const mv = ctx.evalPoint(.{ .x = (x0 + x1) * 0.5, .y = (y0 + y1) * 0.5 }) catch return;
+            const mv = (try tryEvalPoint(ctx, .{ .x = (x0 + x1) * 0.5, .y = (y0 + y1) * 0.5 })) orelse return;
             if (mv < 0) return emitBoundaryRegion(ctx, .neg, bv);
             if (mv > 0) return emitBoundaryRegion(ctx, .pos, bv);
             ctx.has_zero = true;
@@ -193,7 +168,7 @@ pub fn emitLeaf(ctx: *Context, kind: LeafKind, cell: Cell, neighbors: [4]u32) !v
     const cx = (ctx.xAt(cell.x) + ctx.xAt(cell.x + cell.size)) * 0.5;
     const cy = (ctx.yAt(cell.y) + ctx.yAt(cell.y + cell.size)) * 0.5;
     if (!has_neg and !has_pos) {
-        const mv = ctx.evalPoint(.{ .x = cx, .y = cy }) catch 0;
+        const mv = (try tryEvalPoint(ctx, .{ .x = cx, .y = cy })) orelse 0;
         if (mv < 0) return emitBoundaryRegion(ctx, .neg, bv);
         if (mv > 0) return emitBoundaryRegion(ctx, .pos, bv);
         ctx.has_zero_plateau = true;
@@ -222,7 +197,7 @@ pub fn emitLeaf(ctx: *Context, kind: LeafKind, cell: Cell, neighbors: [4]u32) !v
     for (0..rlen) |i| {
         const j = (i + 1) % rlen;
         const is_neg = if (ring[i].sign < 0 or ring[j].sign < 0) true else if (ring[i].sign > 0 or ring[j].sign > 0) false else blk: {
-            if (center_neg_cached == null) center_neg_cached = (ctx.evalPoint(.{ .x = cx, .y = cy }) catch 0) <= 0;
+            if (center_neg_cached == null) center_neg_cached = ((try tryEvalPoint(ctx, .{ .x = cx, .y = cy })) orelse 0) <= 0;
             break :blk center_neg_cached.?;
         };
         edge_neg[i] = is_neg;
@@ -250,7 +225,7 @@ pub fn emitLeaf(ctx: *Context, kind: LeafKind, cell: Cell, neighbors: [4]u32) !v
     if (na == 1) {
         try ctx.internal_edges.append(ctx.allocator, .{ as[0], bs[0] });
     } else if (na == 2) {
-        const center_neg = center_neg_cached orelse ((ctx.evalPoint(.{ .x = cx, .y = cy }) catch 0) <= 0);
+        const center_neg = center_neg_cached orelse (((try tryEvalPoint(ctx, .{ .x = cx, .y = cy })) orelse 0) <= 0);
         const cross = (first_a_before_b == center_neg);
         try ctx.internal_edges.append(ctx.allocator, .{ as[0], if (cross) bs[1] else bs[0] });
         try ctx.internal_edges.append(ctx.allocator, .{ as[1], if (cross) bs[0] else bs[1] });

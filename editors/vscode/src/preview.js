@@ -84,11 +84,11 @@ class Preview {
             watch.on('exit', result => {
                 if (!session.stopping && !session.error) this.fail(session, session.lastStderr.trim() || `Huak watch exited (${result.signal || result.code}).`);
             });
-            return { name: session.name, label: session.label, source: uri.toString(), directory, outputPath: session.outputPath, previewPath: session.outputPath };
+            return { name: session.name, label: session.label, source: uri.toString(), directory, outputPath: session.outputPath };
         });
     }
 
-    async event(session, event) {
+    event(session, event) {
         if (this.session !== session || session.closed) return;
         if (event.event === 'build_start') {
             session.status = 'Rendering…';
@@ -100,7 +100,6 @@ class Preview {
             if (!event.outputs.some(output => output.name === session.name && path.resolve(output.path) === session.outputPath)) throw new Error('Huak watch did not produce the requested preview.');
             // Watch publishes this single output atomically and keeps it on a
             // failed build, so the published file is already the last good SVG.
-            if (this.session !== session || session.closed) return;
             session.revision += 1;
             session.status = `Rendered in ${event.duration_ms.toFixed(1)} ms · watching saved changes`;
             session.error = '';
@@ -110,7 +109,7 @@ class Preview {
 
     fail(session, message) {
         if (this.session !== session || session.closed) return;
-        session.status = 'Render failed · showing the last successful image';
+        session.status = session.revision ? 'Render failed · showing the last successful image' : 'Render failed';
         session.error = message;
         this.output.appendLine(message);
         this.update(session);

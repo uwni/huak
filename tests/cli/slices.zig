@@ -1,10 +1,10 @@
 const h = @import("harness.zig");
 
-const invalid_syntax = [_][]const u8{
-    "xs:=[1,2]; print(xs[0,1])",
-    "xs:=[1,2]; print(xs[[0,1]])",
-    "xs:=[1,2]; print(xs[:])",
-    "xs:=[1,2]; print(xs[0:1:])",
+const invalid_syntax = [_]struct { source: []const u8, message: []const u8 }{
+    .{ .source = "xs:=[1,2]; print(xs[0,1])", .message = "expected ']' after index" },
+    .{ .source = "xs:=[1,2]; print(xs[[0,1]])", .message = "expected int, found list" },
+    .{ .source = "xs:=[1,2]; print(xs[:])", .message = "expected an expression" },
+    .{ .source = "xs:=[1,2]; print(xs[0:1:])", .message = "expected an expression" },
 };
 const invalid_runtime = [_]struct { source: []const u8, message: []const u8 }{
     .{ .source = "xs:=[1,2]; print(xs[0:0:1])", .message = "step must not be zero" },
@@ -54,9 +54,11 @@ pub fn run(ctx: *h.Harness) !void {
     try @import("std").testing.expectEqualSlices(u8, serial, parallel);
     try h.contains(try ctx.pdfText("slices.pdf", false), "Slice paths");
     try h.contains((try ctx.command("disassemble", path, &.{}, true)).stdout, "slice");
-    for (invalid_syntax, 0..) |source, index| {
-        const script = try ctx.script(try ctx.fmt("slices/syntax-{d}", .{index}), source);
-        _ = try ctx.command("check", script, &.{}, false);
+    for (invalid_syntax, 0..) |item, index| {
+        const script = try ctx.script(try ctx.fmt("slices/syntax-{d}", .{index}), item.source);
+        const failure = try ctx.command("check", script, &.{}, false);
+        try h.contains(failure.stderr, item.message);
+        try h.output(failure, "");
     }
     for (invalid_runtime, 0..) |item, index| {
         const script = try ctx.script(try ctx.fmt("slices/runtime-{d}", .{index}), item.source);

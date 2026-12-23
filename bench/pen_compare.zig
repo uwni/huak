@@ -23,7 +23,7 @@ fn native(init: std.process.Init, case: inputs.Case, repeats: usize) !void {
     const ready = std.Io.Clock.awake.now(init.io);
     for (0..repeats) |_| {
         const next = switch (case.mode) {
-            .envelope => try @call(.never_inline, core.pen.envelope, .{ a, nib, source, core.pen.EnvelopeOptions{ .join = .round } }),
+            .envelope => try @call(.never_inline, core.pen.envelope, .{ a, nib, source, core.pen.StrokeOptions{ .join = .round } }),
             .stroke => try @call(.never_inline, core.pen.strokeOutline, .{ a, nib, source, core.pen.StrokeOptions{ .join = .round, .cap = .round } }),
         };
         result.deinit();

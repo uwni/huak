@@ -19,9 +19,6 @@ pub unsafe extern "C" fn typst_context_create(
         call(diagnostics, || {
             output(out)?;
             let config: TypstContextOptions = options(config)?;
-            if config.flags & !crate::context::CONTEXT_FLAGS != 0 {
-                return Err(Error::unsupported("unknown context flags"));
-            }
             let fonts = values(config.fonts, config.font_count, "fonts")?
                 .iter()
                 .map(|font| Ok(values(font.data.data, font.data.len, "font bytes")?.to_vec()))

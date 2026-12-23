@@ -219,7 +219,9 @@ pub fn fromLinearization(
         const start: u32 = @intCast(clips.len);
         const view = region.clip.segments.view();
         for (0..view.len) |i| {
-            clips.appendAssumeCapacity(transformSegment(view.get(i), param_to_world));
+            var seg = view.get(i);
+            Path.placement.mapSegment(&seg, &param_to_world);
+            clips.appendAssumeCapacity(seg);
         }
         piece.* = .{
             .clip_start = start,
@@ -254,20 +256,6 @@ fn fillPatches(src: []const LinearField.Patch, transform: g.Transform, pts: [][1
         net.* = color_patches.plane(lo, hi);
         corners.* = patch.colors;
     }
-}
-
-fn transformSegment(segment: Path.Segment, transform: g.Transform) Path.Segment {
-    return switch (segment) {
-        .move => |p| .{ .move = transform.apply(p) },
-        .line => |p| .{ .line = transform.apply(p) },
-        .cubic => |c| .{ .cubic = .{
-            .c1 = transform.apply(c.c1),
-            .c2 = transform.apply(c.c2),
-            .end = transform.apply(c.end),
-        } },
-        .arc => |arc| .{ .arc = arc.transformed(transform) },
-        .close => .close,
-    };
 }
 
 test "ColorField adopts, shares through Store, validates and cleans up across OOM" {

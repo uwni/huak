@@ -10,8 +10,8 @@ const implicit = @import("../implicit.zig");
 const Allocator = std.mem.Allocator;
 const Point = g.Point;
 
-pub const Box = implicit.Box;
-pub const Partition = implicit.Partition;
+const Box = implicit.Box;
+const Partition = implicit.Partition;
 
 /// Build a closed CCW rectangle path for `box`.
 pub fn rectPath(allocator: Allocator, box: Box) !Path {
@@ -78,10 +78,7 @@ pub fn tryPartition(
     var has_pos = false;
     var has_zero = false;
     for (corners, 0..) |pt, i| {
-        const v = evalDiff(&pts, rel, left_lit, right_lit, pt) catch |err| switch (err) {
-            error.DivisionByZero, error.NonFinite => return null,
-            else => return err,
-        };
+        const v = (try tryEvalDiff(&pts, rel, left_lit, right_lit, pt)) orelse return null;
         vals[i] = v;
         if (v < 0) has_neg = true else if (v > 0) has_pos = true else has_zero = true;
     }
@@ -124,7 +121,8 @@ pub fn tryPartition(
             cut_len += 1;
         }
         if ((vals[i] < 0 and vals[j] > 0) or (vals[i] > 0 and vals[j] < 0)) {
-            const c = try refineEdgeRoot(&pts, rel, left_lit, right_lit, corners[i], vals[i], corners[j], vals[j]);
+            const eval: DiffEval = .{ .pts = &pts, .rel = rel, .left_lit = left_lit, .right_lit = right_lit };
+            const c = try refineAxisEdge(eval, corners[i], vals[i], corners[j], vals[j], 60, 1e-14);
             crossings[i] = c;
             if (cut_len < 2) {
                 cut_pts[cut_len] = c;
@@ -138,7 +136,7 @@ pub fn tryPartition(
     if (cut_len == 2) {
         for ([_]f64{ 1.0 / 3.0, 2.0 / 3.0 }) |t_sample| {
             const pt = Point.lerp(cut_pts[0], cut_pts[1], t_sample);
-            const mv = evalDiff(&pts, rel, left_lit, right_lit, pt) catch return null;
+            const mv = (try tryEvalDiff(&pts, rel, left_lit, right_lit, pt)) orelse return null;
             if (@abs(mv) > 1e-11 * @max(1.0, scale)) return null;
         }
     }
@@ -159,6 +157,30 @@ pub fn tryPartition(
     };
 }
 
+const DiffEval = struct {
+    pts: *expr.PointValues(2),
+    rel: expr.Relation,
+    left_lit: ?f64,
+    right_lit: ?f64,
+
+    pub fn tryEval(self: DiffEval, p: Point) !?f64 {
+        return tryEvalDiff(self.pts, self.rel, self.left_lit, self.right_lit, p);
+    }
+};
+
+fn tryEvalDiff(
+    pts: *expr.PointValues(2),
+    rel: expr.Relation,
+    left_lit: ?f64,
+    right_lit: ?f64,
+    p: Point,
+) !?f64 {
+    return evalDiff(pts, rel, left_lit, right_lit, p) catch |err| switch (err) {
+        error.DivisionByZero, error.NonFinite => null,
+        else => return err,
+    };
+}
+
 fn evalDiff(
     pts: *expr.PointValues(2),
     rel: expr.Relation,
@@ -174,16 +196,15 @@ fn evalDiff(
     return d;
 }
 
-/// Refine the root along an axis-aligned box edge, preserving the constant coordinate bit-for-bit.
-fn refineEdgeRoot(
-    pts: *expr.PointValues(2),
-    rel: expr.Relation,
-    left_lit: ?f64,
-    right_lit: ?f64,
+/// Refine the root along an axis-aligned edge, preserving the constant coordinate bit-for-bit.
+pub fn refineAxisEdge(
+    eval: anytype,
     a: Point,
     va: f64,
     b: Point,
     vb: f64,
+    max_iters: usize,
+    rel_tol: f64,
 ) !Point {
     const horizontal = a.y == b.y;
     const fixed = if (horizontal) a.y else a.x;
@@ -198,9 +219,9 @@ fn refineEdgeRoot(
 
     // Secant estimate + safeguarded bisection to binary64 precision.
     var iter: usize = 0;
-    while (iter < 60) : (iter += 1) {
+    while (iter < max_iters) : (iter += 1) {
         const span = hi - lo;
-        if (span <= 1e-14 * @max(1.0, @abs(lo), @abs(hi))) break;
+        if (span <= rel_tol * @max(1.0, @abs(lo), @abs(hi))) break;
         const mid_b = lo + span * 0.5;
         if (!(lo < mid_b and mid_b < hi)) break;
         const cand = if (iter % 2 == 0 and fhi != flo) blk: {
@@ -210,7 +231,7 @@ fn refineEdgeRoot(
         } else mid_b;
 
         const pt: Point = if (horizontal) .{ .x = cand, .y = fixed } else .{ .x = fixed, .y = cand };
-        const fc = evalDiff(pts, rel, left_lit, right_lit, pt) catch break;
+        const fc = (try eval.tryEval(pt)) orelse break;
         if (fc == 0) return pt;
         if ((flo < 0) == (fc < 0)) {
             lo = cand;

@@ -27,6 +27,11 @@ pub fn from_frame(frame: &Frame) -> PagedDocument {
     )
 }
 
+pub fn svg_frame(frame: &Frame) -> Vec<u8> {
+    let page = page_from_frame(frame.clone());
+    typst_svg::svg(&page, &typst_svg::SvgOptions::default()).into_bytes()
+}
+
 pub fn svg(document: &PagedDocument, page: usize) -> Result<Vec<u8>, Error> {
     let page = document
         .pages()
@@ -138,8 +143,7 @@ mod tests {
     #[test]
     fn native_frame_exports_real_svg_and_pdf() {
         let frame = frame();
-        let page = page_from_frame(frame.clone());
-        let svg = typst_svg::svg(&page, &typst_svg::SvgOptions::default()).into_bytes();
+        let svg = svg_frame(&frame);
         assert!(svg.starts_with(b"<svg") && svg.ends_with(b"</svg>"));
         assert!(svg.windows(b"<path".len()).any(|part| part == b"<path"));
         let document = from_frame(&frame);

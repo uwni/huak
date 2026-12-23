@@ -1,10 +1,16 @@
-import paint.bounds
-import text.{width, height}
+import object.{bounds, region}
+import geometry.signed_area
+import math.abs
 import assertions.assert
 import "../../nodegraph.huak".*
-n := Node(typ[DB], absolute((0pt, 0pt)), name: "db", shape: Cylinder(rings: [-8pt, 8pt]), width: 60pt, height: 40pt)
+plain := Node(typ[DB], absolute((0pt, 0pt)), name: "plain", shape: Cylinder(), width: 60pt, height: 40pt, thickness: 1pt)
+n := Node(typ[DB], absolute((0pt, 0pt)), name: "db", shape: Cylinder(rings: [-8pt, 8pt]), width: 60pt, height: 40pt, thickness: 1pt)
 p := diagram([n])
-assert(len(bounds(p)) == 2, "cylinder rings must render")
+b := bounds(p)
+assert(b[1].x - b[0].x >= 59pt and b[1].y - b[0].y >= 39pt, "cylinder rings must span declared dimensions")
+assert(abs(signed_area(region(p))) > abs(signed_area(region(diagram([plain])))), "cylinder rings must add visible stroke ink")
+tilted := Node(typ[DB], absolute((100pt, 0pt)), name: "tilt", shape: Cylinder(tilt: 20deg), width: 60pt, height: 40pt, thickness: 1pt)
+tb := bounds(diagram([tilted]))
+assert(tb[1].x - tb[0].x >= 59pt and tb[1].y - tb[0].y >= 39pt, "tilted cylinder must span declared dimensions")
+assert(abs(signed_area(region(diagram([tilted])))) != abs(signed_area(region(diagram([plain])))), "tilted cylinder must alter rim geometry")
 print("cylinder checks passed")
-tilted := Node(typ[DB], absolute((100pt, 0pt)), name: "tilt", shape: Cylinder(tilt: 20deg), width: 60pt, height: 40pt)
-assert(len(bounds(diagram([tilted]))) == 2, "tilted cylinder must render")

@@ -21,10 +21,10 @@ pub const contours = @import("contours.zig");
 pub const trim = @import("trim.zig");
 pub const intersect = @import("intersect.zig");
 pub const cubic_intersect = @import("cubic/intersect.zig");
-const place = @import("placement.zig");
-const segmentBounds = place.segmentBounds;
-const segmentFinite = place.segmentFinite;
-const mapSegment = place.mapSegment;
+pub const placement = @import("placement.zig");
+const segmentBounds = placement.segmentBounds;
+const segmentFinite = placement.segmentFinite;
+const mapSegment = placement.mapSegment;
 pub const Segments = @import("Segments.zig");
 pub const View = @import("SegmentView.zig");
 pub const Tag = View.Tag;
@@ -238,8 +238,8 @@ pub fn bounds(self: Path) ?g.BBox {
 }
 
 /// Bounds of drawable segments after placement. A move alone has no ink.
-pub fn paintedBounds(segments: View, placement: g.Transform) error{NonFinite}!?g.BBox {
-    return segmentBounds(segments, placement, .ink);
+pub fn paintedBounds(segments: View, matrix: g.Transform) error{NonFinite}!?g.BBox {
+    return segmentBounds(segments, matrix, .ink);
 }
 
 /// Algebraic area with every subpath implicitly closed. Counterclockwise

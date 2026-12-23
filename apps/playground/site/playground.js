@@ -34,7 +34,10 @@ worker.onmessage = ({ data }) => {
     preview.src = download.href = url;
     preview.hidden = download.hidden = false;
 };
-worker.onerror = event => { status.textContent = event.message || "Could not start the rendering worker."; };
+worker.onerror = event => {
+    render.disabled = false;
+    status.textContent = event.message || "Could not start the rendering worker.";
+};
 render.onclick = run;
 
 async function loadExamples() {
@@ -59,7 +62,10 @@ try {
     if (!response.ok) throw new Error("Could not load the example.");
     editor = await createEditor(document.querySelector("#source"), await response.text());
     run();
-    loadExamples().catch(error => { example.options[0].text = error.message; });
+    loadExamples().catch(error => {
+        example.title = error.message;
+        if (!status.textContent) status.textContent = error.message;
+    });
 } catch (error) {
     status.textContent = error.message;
 }

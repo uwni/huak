@@ -13,11 +13,11 @@ const invalid = [_]struct { expression: []const u8, message: []const u8 }{
     .{ .expression = "samples_at_length(curve,[0pt,11pt])", .message = "InvalidParameter" },
     .{ .expression = "intersection_times(curve,cross,tolerance:0pt)", .message = "NonFinite" },
 };
-const invalid_units = [_][]const u8{
-    "sample_at_length(curve,1deg)",
-    "sample_at_fraction(curve,1pt)",
-    "sample_at_fraction(curve,0.5,tolerance:1deg)",
-    "intersection_times(curve,cross,tolerance:1deg)",
+const invalid_units = [_]struct { expression: []const u8, message: []const u8 }{
+    .{ .expression = "sample_at_length(curve,1deg)", .message = "expected length, found angle" },
+    .{ .expression = "sample_at_fraction(curve,1pt)", .message = "expected number, found length" },
+    .{ .expression = "sample_at_fraction(curve,0.5,tolerance:1deg)", .message = "expected length, found angle" },
+    .{ .expression = "intersection_times(curve,cross,tolerance:1deg)", .message = "expected length, found angle" },
 };
 pub const process_count = 3 + invalid.len + invalid_units.len;
 
@@ -98,11 +98,12 @@ pub fn run(ctx: *h.Harness) !void {
         try h.contains(failure.stderr, case.message);
         try h.output(failure, "");
     }
-    for (invalid_units, 0..) |expression, index| {
-        const source = try ctx.fmt("{s}{s}\n", .{ preamble, expression });
+    for (invalid_units, 0..) |case, index| {
+        const source = try ctx.fmt("{s}{s}\n", .{ preamble, case.expression });
         const file = try ctx.script(try ctx.fmt("path_queries/units-{d}", .{index}), source);
         const failure = try ctx.command("check", file, &.{}, false);
         try h.contains(failure.stderr, try ctx.fmt("{s}:2:", .{file}));
+        try h.contains(failure.stderr, case.message);
         try h.output(failure, "");
     }
 }

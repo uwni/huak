@@ -1,5 +1,5 @@
 import assertions.assert
-import math.{min, max}
+import math.max
 import geometry.{rectangle, bezier, closed, joined}
 import object.{append, fill}
 import colors.alpha

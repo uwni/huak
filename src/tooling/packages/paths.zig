@@ -76,6 +76,11 @@ pub fn accessOk(io: std.Io, dir: std.Io.Dir, name: []const u8) bool {
     return true;
 }
 
+pub fn fail(allocator: std.mem.Allocator, detail: ?*?[]const u8, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {
+    if (detail) |slot| slot.* = allocator.print(fmt, args) catch return error.OutOfMemory;
+    return err;
+}
+
 fn env(environ: std.process.Environ, key: []const u8) ?[]const u8 {
     if (builtin.os.tag == .windows) return null;
     const value = environ.getPosix(key) orelse return null;

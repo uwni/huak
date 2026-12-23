@@ -2,7 +2,6 @@
 const std = @import("std");
 const typst = @import("libtypst");
 const g = @import("drawing").geometry;
-const pen_geometry = @import("drawing").pen;
 const regions = @import("drawing").region;
 const region_geometry = @import("drawing").region.coverage;
 const types = @import("../types.zig");
@@ -36,7 +35,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
             if (arg.join) |join| options.join = std.meta.stringToEnum(regions.Join, try string(join)) orelse return error.InvalidJoin;
             if (arg.miter_limit) |limit| options.miter_limit = try numeric(limit);
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);
-            return self.pathResult(try pen_geometry.profileOutline(self.gpa, try self.path(arg.curve), positions, widths, options));
+            return self.pathResult(try regions.profileStroke(self.gpa, try self.path(arg.curve), positions, widths, options));
         },
         .region => {
             var options: regions.Options = .{};

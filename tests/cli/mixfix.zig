@@ -1,22 +1,22 @@
 const h = @import("harness.zig");
 
-const invalid = [_][]const u8{
-    "import geometry.joined; mixfix _ joined _ in path",
-    "import paint.joined; a:=path((0,0),(1,1)); b:=path((1,1),(2,2)); result:=a joined b",
-    "import paint.joined; a:=path((0,0),(1,1)); b:=path((1,1),(2,2)); result:=a joined & b",
-    "import paint.joined as glue; a:=path((0,0),(1,1)); b:=path((1,1),(2,2)); result:=a glue b",
-    "import paint.*; curve:=circle with radius 2mm center (0mm,0mm)",
-    "import paint.*; curve:=circle with center (0mm,0mm)",
-    "fn f(a:int,b:int)->int return a+b end; mixfix(f) f with _ _ in unary",
-    "fn f(a:int)->int return a end; mixfix(f) f with _ ending in unary",
-    "fn f(a:int)->int return a end; mixfix(f) f with _ mm _ in unary",
-    "fn f(a:int)->int return a end; mixfix(f) f with _ other _ in unary",
-    "mixfix(absent) absent with _ in unary",
-    "fn f(a:int)->int return a end; if true then mixfix(f) f with _ in unary end; f with 1",
-    "import \"library.huak\" as lib; mixfix(lib.private) hidden _ in unary",
-    "import \"library.huak\" as lib; mixfix(lib.combine) wrong _ in unary",
-    "import \"library.huak\" as lib; mixfix(lib.combine.with(1)) wrong _ in unary",
-    "import \"library.huak\" as lib; mixfix(lib.combine) triple _ and_value _ and_value _ in unary; value:=combine(1,2,3)",
+const invalid = [_]struct { source: []const u8, message: []const u8 }{
+    .{ .source = "import geometry.joined; mixfix _ joined _ in path", .message = "expected '(' before mixfix target" },
+    .{ .source = "import paint.joined; a:=path((0,0),(1,1)); b:=path((1,1),(2,2)); result:=a joined b", .message = "no matching mixfix declaration for 'joined'" },
+    .{ .source = "import paint.joined; a:=path((0,0),(1,1)); b:=path((1,1),(2,2)); result:=a joined & b", .message = "no matching mixfix declaration for 'joined'" },
+    .{ .source = "import paint.joined as glue; a:=path((0,0),(1,1)); b:=path((1,1),(2,2)); result:=a glue b", .message = "no matching mixfix declaration for 'glue'" },
+    .{ .source = "import paint.*; curve:=circle with radius 2mm center (0mm,0mm)", .message = "expected mixfix word 'center'" },
+    .{ .source = "import paint.*; curve:=circle with center (0mm,0mm)", .message = "function 'circle' expects 2 arguments, found 1" },
+    .{ .source = "fn f(a:int,b:int)->int return a+b end; mixfix(f) f with _ _ in unary", .message = "mixfix arguments must be preceded by a word" },
+    .{ .source = "fn f(a:int)->int return a end; mixfix(f) f with _ ending in unary", .message = "mixfix template must end with an '_' argument" },
+    .{ .source = "fn f(a:int)->int return a end; mixfix(f) f with _ mm _ in unary", .message = "unit 'mm' cannot be a mixfix word" },
+    .{ .source = "fn f(a:int)->int return a end; mixfix(f) f with _ other _ in unary", .message = "mixfix function 'f' does not accept 2 arguments" },
+    .{ .source = "mixfix(absent) absent with _ in unary", .message = "mixfix binding requires a callable function 'absent'" },
+    .{ .source = "fn f(a:int)->int return a end; if true then mixfix(f) f with _ in unary end; f with 1", .message = "no matching mixfix declaration for 'with'" },
+    .{ .source = "import \"library.huak\" as lib; mixfix(lib.private) hidden _ in unary", .message = "does not export 'private'" },
+    .{ .source = "import \"library.huak\" as lib; mixfix(lib.combine) wrong _ in unary", .message = "mixfix function 'combine' does not accept 1 arguments" },
+    .{ .source = "import \"library.huak\" as lib; mixfix(lib.combine.with(1)) wrong _ in unary", .message = "expected ')' after mixfix target" },
+    .{ .source = "import \"library.huak\" as lib; mixfix(lib.combine) triple _ and_value _ and_value _ in unary; value:=combine(1,2,3)", .message = "unknown function 'combine'" },
 };
 pub const process_count = 8 + invalid.len;
 
@@ -172,8 +172,10 @@ pub fn run(ctx: *h.Harness) !void {
     _ = try ctx.command("check", example, &.{}, true);
     _ = try ctx.command("run", example, &.{ "--output", "mixfix-defaults.svg" }, true);
     _ = try ctx.svg("mixfix-defaults.svg");
-    for (invalid, 0..) |source, index| {
-        const script = try ctx.script(try ctx.fmt("mixfix/invalid-{d}", .{index}), source);
-        _ = try ctx.command("check", script, &.{}, false);
+    for (invalid, 0..) |case, index| {
+        const script = try ctx.script(try ctx.fmt("mixfix/invalid-{d}", .{index}), case.source);
+        const failure = try ctx.command("check", script, &.{}, false);
+        try h.contains(failure.stderr, case.message);
+        try h.output(failure, "");
     }
 }

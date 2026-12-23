@@ -101,7 +101,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .envelope => {
             const brush = try conversions.penValue(self, arg.pen);
-            var config: pen_geometry.EnvelopeOptions = .{ .cap = brush.cap, .join = brush.join, .miter_limit = brush.miter_limit };
+            var config: pen_geometry.StrokeOptions = .{ .cap = brush.cap, .join = brush.join, .miter_limit = brush.miter_limit };
             if (arg.tolerance) |given| config.tolerance = try lengthPoints(given);
             const result = pen_geometry.envelope(self.gpa, try brush.fixedNib(), try self.path(arg.curve), config) catch |err| {
                 if (err == error.EllipticalPen) self.native_message = "envelope requires a polygonal pen; use pensquare or makepen";

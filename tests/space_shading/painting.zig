@@ -1,7 +1,7 @@
 //! What a field paints at a point, the way a PDF patch mesh and the other outputs draw it.
 const std = @import("std");
 const huak = @import("huak");
-const shading = huak.core.shading;
+const shading = huak.core.space.shading;
 const g = huak.core.geometry;
 const patch_mesh = huak.core.patches;
 const fan_mesh = huak.core.conic;

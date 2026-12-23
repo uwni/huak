@@ -8,6 +8,7 @@ const source = @import("../../language/source.zig");
 const hash_util = @import("hash.zig");
 const paths = @import("paths.zig");
 const urls = @import("urls.zig");
+const fail = paths.fail;
 
 pub const max_archive_bytes: usize = 64 * 1024 * 1024;
 const tree_limits: hash_util.Limits = .{ .max_entries = 16 * 1024, .max_bytes = 256 * 1024 * 1024 };
@@ -150,9 +151,4 @@ fn verifyPackage(io: std.Io, allocator: std.mem.Allocator, pkg_dir: std.Io.Dir, 
         return fail(allocator, detail, error.PackageNameMismatch, "archive holds package '{s}', expected '{s}'", .{ manifest.fields.name orelse "(unnamed)", expected_name });
     const entry_name = try packages.entryFile(a, expected_name);
     if (!paths.accessOk(io, pkg_dir, entry_name)) return fail(allocator, detail, error.FileNotFound, "archive has no entry file '{s}'", .{entry_name});
-}
-
-fn fail(allocator: std.mem.Allocator, detail: *?[]const u8, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {
-    detail.* = allocator.print(fmt, args) catch return error.OutOfMemory;
-    return err;
 }

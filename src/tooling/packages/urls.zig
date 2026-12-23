@@ -90,9 +90,9 @@ pub fn filePathFromUrl(allocator: std.mem.Allocator, raw_url: []const u8) ![]u8 
     const parsed = try parseChecked(raw_url, false);
     if (parsed.scheme != .file) return error.InvalidUrl;
     const decoded = try decodeComponent(allocator, parsed.uri.path);
-    defer decoded.deinit(allocator);
+    errdefer decoded.deinit(allocator);
     if (!std.Io.Dir.path.isAbsolute(decoded.bytes) or std.mem.findScalar(u8, decoded.bytes, 0) != null) return error.InvalidUrl;
-    return allocator.dupe(u8, decoded.bytes);
+    return if (decoded.allocated) @constCast(decoded.bytes) else allocator.dupe(u8, decoded.bytes);
 }
 
 pub fn validSubpath(subpath: []const u8) bool {

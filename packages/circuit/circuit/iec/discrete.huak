@@ -1,39 +1,18 @@
 // IEC 60617 discrete components (grid-backed S-codes + gridless general symbols).
-import assertions.assert
-import geometry.{circle, point_at, rectangle, reverse}
-import math.{lerp, max, sqrt}
+import geometry.{circle, rectangle}
+import math.{max, sqrt}
 import object.append
-import transform.{compose, rotate, transformed, translate}
+import transform.translate
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "../core.huak".{Style, arrow, check_spacing, modulus, optical_style, schematic_step, terminals, trace, with_leads}
-import "../parts.huak".{diode_body, ground_bars, plates, polarity, radiation_pair, winding}
+import "../core.huak".{Style, arrow, check_spacing, modulus, schematic_step, terminals, trace}
+import "../parts.huak".{body_span, continuous_symbol, diode_body, fuse_symbol, ground_symbol, pair_symbol, plates, polarity, radiation_pair, transformer_windings, winding}
 import "grid.huak".symbol
-
-fn span(style:Style) -> length
-    return 48*schematic_step(style)
-end
-
-fn pair(at:any, art:picture, gap:length, height:length, style:Style; left:string = "A", right:string = "B", outline:path? = none, extra:list = []) -> Node
-    pins := terminals(left, right, reach: span(style)/2)
-    trace(art, path(pins[0].point, (-gap, 0pt)), style)
-    trace(art, path((gap, 0pt), pins[1].point), style)
-    pins += extra
-    return symbol(at, (span(style), height), pins, style, content: art, outline:)
-end
-
-fn continuous(at:any, body:path, height:length, style:Style; art:picture = picture(), right:string = "B", extra:list = [], outline:path? = none, reach:length? = none) -> Node
-    r := reach ?? span(style)/2
-    pins := terminals("A", right, reach: r)
-    trace(art, with_leads(pins[0].point, body, pins[1].point), style)
-    pins += extra
-    return symbol(at, (2*r, height), pins, style, content: art, outline:)
-end
 
 fn resistance(variable:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
     art := picture()
     extra := []
-    box_height := span(style)/4
+    box_height := body_span(style)/4
     height := box_height
     if variable then
         w := Anchor("W", (24*u, 24*u), port: true)
@@ -42,9 +21,9 @@ fn resistance(variable:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
         height = 2*w.point.y
     end
     check_spacing(box_height, style)
-    half := (span(style)-box_height)/2
+    half := (body_span(style)-box_height)/2
     box := rectangle((-half, -box_height/2), 2*half, box_height)
-    return pair(at, art, half, height, style, outline: box, extra:)
+    return pair_symbol(at, art, half, height, style, outline: box, extra:)
 end
 
 export resistor := resistance.with(false)
@@ -58,9 +37,9 @@ fn capacitance(polar:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     art := plates(2*gap, 2*h, style:)
     if polar then
         append(art, polarity(6*u, style:), translate((-11*u, 7*u)))
-        return pair(at, art, gap, 2*h, style, left: "+", right: "-")
+        return pair_symbol(at, art, gap, 2*h, style, left: "+", right: "-")
     end
-    return pair(at, art, gap, 2*h, style)
+    return pair_symbol(at, art, gap, 2*h, style)
 end
 
 export capacitor := capacitance.with(false)
@@ -79,7 +58,6 @@ end
 export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turns:int = 4, primary_taps:dict = {}, secondary_taps:dict = {}, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
-    pins := []
     column := m
     reach := 3*m
     half_height := max(primary_turns, secondary_turns)*m/2
@@ -87,26 +65,7 @@ export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turn
     secondary := primary
     if primary_turns != secondary_turns then secondary = winding(m, turns: secondary_turns) end
     check_spacing(2*column-m, style)
-    for row in [[-1, "P", primary, primary_turns, primary_taps], [1, "S", secondary, secondary_turns, secondary_taps]] do
-        side:int := row[0]
-        prefix:string := row[1]
-        coils:path := row[2]
-        count:int := row[3]
-        taps:dict := row[4]
-        coil := transformed(coils, compose(rotate(side*90deg), translate((side*column, 0pt))))
-        if side == 1 then coil = reverse(coil) end
-        top := Anchor(prefix+"1", (side*reach, point_at(coil, 0).y), port: true)
-        bottom := Anchor(prefix+"2", (side*reach, point_at(coil, len(coil)).y), port: true)
-        pins += [top, bottom]
-        trace(art, with_leads(top.point, coil, bottom.point), style)
-        for name in taps.keys() do
-            turn:int := taps[name]
-            assert(turn > 0 and turn < count, "tap must be between two turns")
-            p := lerp(top.point, bottom.point, turn/count)
-            pins += [Anchor(name, p, port: true)]
-            trace(art, path((side*column, p.y), p), style)
-        end
-    end
+    pins := transformer_windings(art, column, reach, primary, primary_turns, primary_taps, secondary, secondary_turns, secondary_taps, style)
     return symbol(at, (2*reach, 2*half_height), pins, style, content: art, grid_reference: "S00842")
 end
 
@@ -116,7 +75,7 @@ export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = Style()
     tip := (7*u, 10*u)
     if closed then tip = (10*u, 0pt) end
     trace(art, path((-10*u, 0pt), tip), style)
-    return pair(at, art, 10*u, 20*u, style)
+    return pair_symbol(at, art, 10*u, 20*u, style)
 end
 
 export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()) -> Node
@@ -147,9 +106,7 @@ export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()
 end
 
 export fn fuse(at:any = grid(0, 0); style:Style = Style()) -> Node
-    u := schematic_step(style)
-    check_spacing(5*u, style)
-    return continuous(at, path((-13*u, 0pt), (13*u, 0pt)), 10*u, style, outline: rectangle((-13*u, -5*u), 26*u, 10*u))
+    return fuse_symbol(at, style)
 end
 
 // S00965 p.808: lamp.
@@ -176,7 +133,7 @@ export fn zener(at:any = grid(0, 0); style:Style = Style()) -> Node
     h := 12*u
     bar := path([(x, -h), (x, h), (6*u, h)])
     art := diode_body(2*x, 2*h, cathode: bar, style:)
-    return continuous(at, path((-x, 0pt), (x, 0pt)), 24*u, style, right: "K", art:)
+    return continuous_symbol(at, path((-x, 0pt), (x, 0pt)), 24*u, style, right: "K", art:)
 end
 
 fn optical_diode(direction:angle, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -197,7 +154,7 @@ export fn battery(at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
     check_spacing(6*u, style)
     art := plates(6*u, 48*u, second: 24*u, style:)
-    return pair(at, art, 3*u, 48*u, style, left: "+", right: "-")
+    return pair_symbol(at, art, 3*u, 48*u, style, left: "+", right: "-")
 end
 
 fn source(current:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -227,11 +184,5 @@ export voltage_source := source.with(false)
 export current_source := source.with(true)
 
 export fn ground(at:any = grid(0, 0); style:Style = Style()) -> Node
-    step := 6*schematic_step(style)
-    check_spacing(step, style)
-    art := picture()
-    pin := Anchor("GND", (0pt, 3*step), port: true)
-    trace(art, path(pin.point, (0pt, -step)), style)
-    append(art, ground_bars(step, style:), translate((0pt, -step)))
-    return symbol(at, (6*step, 6*step), [pin], style, content: art)
+    return ground_symbol(at, 6, style)
 end

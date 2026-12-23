@@ -35,16 +35,17 @@ pub fn diagnoseAll(self: *Session, frontend: *const Frontend, writer: *std.Io.Wr
 fn diagnostics(self: *Session, frontend: *const Frontend, uri: []const u8, document: *const Document, writer: *std.Io.Writer) !void {
     var diagnostic: ?compiler.Diagnostic = null;
     frontend.check(document.text, document.path, &diagnostic) catch |err| {
-        if (err != error.OutOfMemory and diagnostic != null) {
+        if (err == error.OutOfMemory) return err;
+        if (diagnostic != null) {
             var bundle = try bundles.fromDiagnostic(frontend.allocator, document.path, document.text, &diagnostic.?);
-            defer bundle.deinit(self.frontend.allocator);
+            defer bundle.deinit(frontend.allocator);
             return publishBundle(self, uri, document, bundle, writer);
         }
-        var wip = try std.zig.ErrorBundle.Wip.init(self.frontend.allocator);
+        var wip = try std.zig.ErrorBundle.Wip.init(frontend.allocator);
         defer wip.deinit();
         try wip.addRootErrorMessage(.{ .msg = try wip.addString(@errorName(err)) });
         var bundle = try wip.toOwnedBundle("");
-        defer bundle.deinit(self.frontend.allocator);
+        defer bundle.deinit(frontend.allocator);
         return publishBundle(self, uri, document, bundle, writer);
     };
     try writeMessage(self.frontend.allocator, writer, .{ .jsonrpc = "2.0", .method = "textDocument/publishDiagnostics", .params = .{ .uri = uri, .version = document.version, .diagnostics = [_]bool{} } });
@@ -103,7 +104,10 @@ fn relatedLocation(self: *Session, allocator: std.mem.Allocator, bundle: std.zig
     if (!std.Io.Dir.path.isAbsolute(path)) return null;
     var content: ?[]const u8 = null;
     if (self.openDocument(path)) |entry| return .{ .uri = entry.key_ptr.*, .range = locationRange(bundle, loc, entry.value_ptr.text) };
-    if (loc.source_line == 0) content = std.Io.Dir.cwd().readFileAlloc(self.frontend.io, path, allocator, .limited(16 * 1024 * 1024)) catch null;
+    if (loc.source_line == 0) content = std.Io.Dir.cwd().readFileAlloc(self.frontend.io, path, allocator, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => null,
+    };
     return .{ .uri = try definitions.uriForPath(allocator, path), .range = locationRange(bundle, loc, content) };
 }
 

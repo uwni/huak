@@ -35,5 +35,7 @@ assert(abs(g[3].top-20pt) < 0.001pt)
 assert(g[0].outgoing[0].finish == g[1].top)
 
 p := sankey(flows, labels: false, colors: [blue], opacity: 0.5)
+pb := bounds(p)
+assert(len(p.children) > 0 and pb[1].x - pb[0].x > 0pt and pb[1].y - pb[0].y > 0pt)
 assert(len(flows) == 3 and flows[2].color == blue)
 print("plot sankey checks passed")

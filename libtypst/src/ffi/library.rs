@@ -109,46 +109,36 @@ pub unsafe extern "C" fn typst_member_uses_release(value: *const TypstMemberUses
 /// Do not mutate the returned string views or use them after unloading the library.
 #[no_mangle]
 pub unsafe extern "C" fn typst_version_info(out: *mut TypstVersionInfo) -> TypstStatus {
-    if check_ptr(out, "version output").is_err() {
-        return TYPST_INVALID_ARGUMENT;
-    }
     unsafe {
-        out.write(TypstVersionInfo::default());
-    }
-    match catch_unwind(|| TypstVersionInfo {
-        abi_major: TYPST_ABI_VERSION >> 16,
-        abi_minor: TYPST_ABI_VERSION & 0xffff,
-        capabilities: TYPST_CAP_PDF
-            | TYPST_CAP_BATCH_LAYOUT
-            | TYPST_CAP_NATIVE_SCENE
-            | TYPST_CAP_TEXT_OUTLINE
-            | TYPST_CAP_LAYOUT_BINDINGS
-            | TYPST_CAP_PDF_IMPORT
-            | TYPST_CAP_LAYOUT_TEMPLATES
-            | TYPST_CAP_LAYOUT_LABELS
-            | TYPST_CAP_BINDING_MODULES
-            | TYPST_CAP_SHOW_VALUES
-            | TYPST_CAP_MEMBER_USES
-            | TYPST_CAP_MODULE_HANDLES
-            | TYPST_CAP_PDF_CREATOR
-            | TYPST_CAP_GRADIENT_STOPS
-            | TYPST_CAP_PDF_PAGE_OPACITY
-            | TYPST_CAP_RASTER_IMAGE
-            | TYPST_CAP_TEXT_METRICS
-            | crate::context::FONT_DISCOVERY,
-        library_version: TypstStr::view(env!("CARGO_PKG_VERSION")),
-        typst_version: TypstStr::view(typst_core::utils::version().raw()),
-    }) {
-        Ok(value) => {
-            unsafe {
-                out.write(value);
-            }
-            TYPST_OK
-        }
-        Err(payload) => {
-            discard_panic(payload);
-            TYPST_PANIC
-        }
+        call(ptr::null_mut(), || {
+            check_ptr(out, "version output")?;
+            out.write(TypstVersionInfo::default());
+            out.write(TypstVersionInfo {
+                abi_major: TYPST_ABI_VERSION >> 16,
+                abi_minor: TYPST_ABI_VERSION & 0xffff,
+                capabilities: TYPST_CAP_PDF
+                    | TYPST_CAP_BATCH_LAYOUT
+                    | TYPST_CAP_NATIVE_SCENE
+                    | TYPST_CAP_TEXT_OUTLINE
+                    | TYPST_CAP_LAYOUT_BINDINGS
+                    | TYPST_CAP_PDF_IMPORT
+                    | TYPST_CAP_LAYOUT_TEMPLATES
+                    | TYPST_CAP_LAYOUT_LABELS
+                    | TYPST_CAP_BINDING_MODULES
+                    | TYPST_CAP_SHOW_VALUES
+                    | TYPST_CAP_MEMBER_USES
+                    | TYPST_CAP_MODULE_HANDLES
+                    | TYPST_CAP_PDF_CREATOR
+                    | TYPST_CAP_GRADIENT_STOPS
+                    | TYPST_CAP_PDF_PAGE_OPACITY
+                    | TYPST_CAP_RASTER_IMAGE
+                    | TYPST_CAP_TEXT_METRICS
+                    | crate::context::FONT_DISCOVERY,
+                library_version: TypstStr::view(env!("CARGO_PKG_VERSION")),
+                typst_version: TypstStr::view(typst_core::utils::version().raw()),
+            });
+            Ok(Report::default())
+        })
     }
 }
 
@@ -156,11 +146,10 @@ pub unsafe extern "C" fn typst_version_info(out: *mut TypstVersionInfo) -> Typst
 /// This does not release live layouts, scenes, fonts, documents or buffers.
 #[no_mangle]
 pub extern "C" fn typst_cache_evict(max_age: u32) -> TypstStatus {
-    match catch_unwind(|| comemo::evict(max_age as usize)) {
-        Ok(()) => TYPST_OK,
-        Err(payload) => {
-            discard_panic(payload);
-            TYPST_PANIC
-        }
+    unsafe {
+        call(ptr::null_mut(), || {
+            comemo::evict(max_age as usize);
+            Ok(Report::default())
+        })
     }
 }

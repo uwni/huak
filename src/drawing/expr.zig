@@ -37,6 +37,17 @@ pub const Comparison = enum {
             .greater_equal => order != .lt,
         };
     }
+
+    pub fn negate(op: Comparison) Comparison {
+        return switch (op) {
+            .equal => .not_equal,
+            .not_equal => .equal,
+            .less => .greater_equal,
+            .less_equal => .greater,
+            .greater => .less_equal,
+            .greater_equal => .less,
+        };
+    }
 };
 pub const Relation = struct { op: Comparison, left: Id, right: Id };
 pub const Extremum = enum {

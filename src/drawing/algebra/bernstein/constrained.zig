@@ -50,8 +50,6 @@ pub const Extremes = struct {
 pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
     const P = bernstein.Polynomial(dim, max_degree);
     const G = Guard(dim, max_degree);
-    const Grid = P.Corners;
-    _ = Grid;
     return struct {
         /// Proves emptiness if any guard is impossible, or if Projected
         /// Polyhedron contraction collapses any axis to an empty interval.
@@ -87,8 +85,8 @@ pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
             lo = @max(lo, std.math.nextAfter(f64, t_lo - target.uncertainty, -inf));
             hi = @min(hi, std.math.nextAfter(f64, t_hi + target.uncertainty, inf));
 
-            if (lagrangianUpper(target, active_guards)) |u| hi = @min(hi, u);
-            if (lagrangianLower(target, active_guards)) |l| lo = @max(lo, l);
+            if (lagrangianBound(target, active_guards, true)) |u| hi = @min(hi, u);
+            if (lagrangianBound(target, active_guards, false)) |l| lo = @max(lo, l);
             if (lo > hi) return .{ .lo = inf, .hi = -inf, .empty = true };
             return .{ .lo = lo, .hi = hi };
         }
@@ -189,13 +187,8 @@ pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
             if (!any_feasible) return false;
 
             const inv_n = 1.0 / @as(f64, @floatFromInt(n));
-            // Lower bound on t: for every i with mins[i] <= 0 and every j < i
-            // with mins[j] > 0, the chord (j/n, mins[j]) -> (i/n, mins[i]) lies
-            // on or above the lower convex hull, so its zero crossing is a valid
-            // lower bound for any root to the right of j/n. Specifically, the
-            // leftmost zero crossing of the lower convex hull is the minimum
-            // crossing over all chords joining (0, mins[0]) (or any positive left
-            // prefix) to a non-positive point, minimized over i!
+            // Leftmost zero crossing of the lower convex hull: minimum crossing
+            // over chords from a positive ordinate j < i to a non-positive i.
             var lo: f64 = 0;
             if (mins[0] > 0) {
                 var best: f64 = 1;
@@ -274,11 +267,10 @@ pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
             return .{ .restricted = true, .len = count };
         }
 
-        /// Certify upper bound on `poly` via f(x) <= f(x) - sum lambda_k g_k(x)
-        /// with lambda_k >= 0. Uses coordinate descent (up to 2 passes) to pick
-        /// candidate multipliers, then certifies every combination with full
-        /// Bernstein rounding bounds.
-        fn lagrangianUpper(poly: *const P, guards: []const G) ?f64 {
+        /// Certify upper (f - sum lambda_k g_k) or lower (f + sum lambda_k g_k)
+        /// bound with lambda_k >= 0 via up to 2 coordinate-descent passes and
+        /// full Bernstein rounding bounds.
+        fn lagrangianBound(poly: *const P, guards: []const G, comptime upper: bool) ?f64 {
             var cur: P = undefined;
             poly.copyInto(&cur);
             var changed = false;
@@ -286,15 +278,19 @@ pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
             for (0..passes) |_| {
                 var improved = false;
                 for (guards) |*g| {
-                    const lambda = optimalMultiplier(&cur, &g.poly, true) orelse continue;
+                    const lambda = optimalMultiplier(&cur, &g.poly, upper) orelse continue;
                     if (!(lambda > 0) or !std.math.isFinite(lambda)) continue;
                     var next: P = undefined;
                     cur.copyInto(&next);
                     const scaled = g.poly.scaled(lambda) catch continue;
-                    next.combine(.subtract, &scaled) catch continue;
-                    _, const old_hi = cur.net.hull();
-                    _, const new_hi = next.net.hull();
-                    if (new_hi + next.uncertainty < old_hi + cur.uncertainty) {
+                    next.combine(if (upper) .subtract else .add, &scaled) catch continue;
+                    const old_lo, const old_hi = cur.net.hull();
+                    const new_lo, const new_hi = next.net.hull();
+                    const better = if (upper)
+                        new_hi + next.uncertainty < old_hi + cur.uncertainty
+                    else
+                        new_lo - next.uncertainty > old_lo - cur.uncertainty;
+                    if (better) {
                         next.copyInto(&cur);
                         changed = true;
                         improved = true;
@@ -303,39 +299,11 @@ pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
                 if (!improved) break;
             }
             if (!changed) return null;
-            _, const hi = cur.net.hull();
-            return std.math.nextAfter(f64, hi + cur.uncertainty, inf);
-        }
-
-        /// Certify lower bound on `poly` via f(x) >= f(x) + sum lambda_k g_k(x)
-        /// with lambda_k >= 0.
-        fn lagrangianLower(poly: *const P, guards: []const G) ?f64 {
-            var cur: P = undefined;
-            poly.copyInto(&cur);
-            var changed = false;
-            const passes: usize = if (guards.len > 1) 2 else 1;
-            for (0..passes) |_| {
-                var improved = false;
-                for (guards) |*g| {
-                    const lambda = optimalMultiplier(&cur, &g.poly, false) orelse continue;
-                    if (!(lambda > 0) or !std.math.isFinite(lambda)) continue;
-                    var next: P = undefined;
-                    cur.copyInto(&next);
-                    const scaled = g.poly.scaled(lambda) catch continue;
-                    next.combine(.add, &scaled) catch continue;
-                    const old_lo, _ = cur.net.hull();
-                    const new_lo, _ = next.net.hull();
-                    if (new_lo - next.uncertainty > old_lo - cur.uncertainty) {
-                        next.copyInto(&cur);
-                        changed = true;
-                        improved = true;
-                    }
-                }
-                if (!improved) break;
-            }
-            if (!changed) return null;
-            const lo, _ = cur.net.hull();
-            return std.math.nextAfter(f64, lo - cur.uncertainty, -inf);
+            const lo, const hi = cur.net.hull();
+            return if (upper)
+                std.math.nextAfter(f64, hi + cur.uncertainty, inf)
+            else
+                std.math.nextAfter(f64, lo - cur.uncertainty, -inf);
         }
 
         /// Exact 1D convex minimax over the aligned Bernstein ordinates:
@@ -373,22 +341,17 @@ pub fn Constrained(comptime dim: usize, comptime max_degree: usize) type {
             var lambda: f64 = 0;
             for (0..n) |_| {
                 var max_val: f64 = -inf;
-                var min_slope: f64 = inf;
                 var max_slope: f64 = -inf;
                 var active_i: usize = 0;
                 for (0..n) |k| {
                     const v = intercepts[k] + slopes[k] * lambda;
                     if (v > max_val) {
                         max_val = v;
-                        min_slope = slopes[k];
                         max_slope = slopes[k];
                         active_i = k;
-                    } else if (v == max_val) {
-                        if (slopes[k] < min_slope) min_slope = slopes[k];
-                        if (slopes[k] > max_slope) {
-                            max_slope = slopes[k];
-                            active_i = k;
-                        }
+                    } else if (v == max_val and slopes[k] > max_slope) {
+                        max_slope = slopes[k];
+                        active_i = k;
                     }
                 }
                 // Subdifferential contains 0 or is strictly increasing => optimal.

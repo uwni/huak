@@ -23,7 +23,7 @@ pub fn pointOnBoundary(clip: *const Path, pt: g.Point) bool {
             start = p;
         },
         .line => |p| {
-            if (pointOnSegment(cur, p, pt, eps)) return true;
+            if (g.distanceToSegment(pt, cur, p) <= eps) return true;
             cur = p;
         },
         .cubic => |c| {
@@ -41,20 +41,11 @@ pub fn pointOnBoundary(clip: *const Path, pt: g.Point) bool {
             cur = a.end;
         },
         .close => {
-            if (!cur.eql(start) and pointOnSegment(cur, start, pt, eps)) return true;
+            if (!cur.eql(start) and g.distanceToSegment(pt, cur, start) <= eps) return true;
             cur = start;
         },
     };
     return false;
-}
-
-fn pointOnSegment(a: g.Point, b: g.Point, p: g.Point, eps: f64) bool {
-    if (p.x < @min(a.x, b.x) - eps or p.x > @max(a.x, b.x) + eps or p.y < @min(a.y, b.y) - eps or p.y > @max(a.y, b.y) + eps) return false;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = std.math.hypot(dx, dy);
-    if (len == 0) return a.distance(p) <= eps;
-    return @abs((p.x - a.x) * dy - (p.y - a.y) * dx) <= eps * len;
 }
 
 /// Strictly sound check: returns true only when `box` is proved completely

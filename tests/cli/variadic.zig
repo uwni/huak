@@ -1,12 +1,12 @@
 const h = @import("harness.zig");
 
-const invalid = [_][]const u8{
-    "line((0,0),(1,1))",
-    "fn typed(values:int...) end; typed(1,\"wrong\")",
-    "fn invalid(values..., last:int) end",
-    "fn invalid(value) end",
-    "fn invalid(first:int,first...) end",
-    "fn required(first:int,rest...) end; required()",
+const invalid = [_]struct { source: []const u8, message: []const u8 }{
+    .{ .source = "line((0,0),(1,1))", .message = "unknown function 'line'" },
+    .{ .source = "fn typed(values:int...) end; typed(1,\"wrong\")", .message = "expected int, found string" },
+    .{ .source = "fn invalid(values..., last:int) end", .message = "a variadic parameter must be the last positional parameter" },
+    .{ .source = "fn invalid(value) end", .message = "fixed function parameters need a type annotation" },
+    .{ .source = "fn invalid(first:int,first...) end", .message = "duplicate parameter 'first'" },
+    .{ .source = "fn required(first:int,rest...) end; required()", .message = "function 'required' expects at least 1 arguments, found 0" },
 };
 pub const process_count = 3 + invalid.len;
 
@@ -42,8 +42,10 @@ pub fn run(ctx: *h.Harness) !void {
     _ = try ctx.svg("variadic.svg");
     try h.contains(try ctx.pdfText("variadic.pdf", false), "Variadic paths");
     try h.contains((try ctx.command("disassemble", path, &.{}, true)).stdout, "call");
-    for (invalid, 0..) |source, index| {
-        const script = try ctx.script(try ctx.fmt("variadic/invalid-{d}", .{index}), source);
-        try h.output(try ctx.command("check", script, &.{}, false), "");
+    for (invalid, 0..) |case, index| {
+        const script = try ctx.script(try ctx.fmt("variadic/invalid-{d}", .{index}), case.source);
+        const failure = try ctx.command("check", script, &.{}, false);
+        try h.contains(failure.stderr, case.message);
+        try h.output(failure, "");
     }
 }

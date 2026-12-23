@@ -11,14 +11,13 @@ const Frontend = @This();
 /// Parsed source and AST borrow the caller's arena. Imported syntax is
 /// resolved through the same loader and native Typst parser as compilation.
 pub const Syntax = struct { source_text: []const u8, script: ast.Script };
-pub const Observer = SourceLoader.Observer;
 allocator: std.mem.Allocator,
 io: std.Io,
 /// Embedded syntax is a borrowed host service.
 source_parser: anyerror!?compiler.SourceParser = null,
 /// Borrowed during source requests, for example unsaved editor documents.
 overlay: ?compiler.ImportResolver = null,
-dependency_observer: ?Observer = null,
+dependency_observer: ?SourceLoader.Observer = null,
 package_paths: SourceLoader.PackagePaths = .{},
 /// Optional build-local destination for the entry's runtime policy. Graph
 /// queries and formatting have no need to discover runtime configuration.

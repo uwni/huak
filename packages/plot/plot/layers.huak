@@ -1,5 +1,5 @@
 // Painting data layers, also in pieces between axis breaks.
-import math.{min, max}
+import math.min
 import assertions.assert
 import palette
 import geometry.{rectangle}

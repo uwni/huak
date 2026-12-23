@@ -89,16 +89,14 @@ fn worst(patches: Owned, want: anytype) !f64 {
 }
 
 const Over = struct {
-    pub fn color(_: @This(), comptime T: type, colors: []const Rgba(T)) Rgba(T) {
+    pub fn colorInto(_: @This(), comptime T: type, colors: []const Rgba(T), out: *Rgba(T)) void {
         // Translucent colors[1] over opaque colors[0].
         const top = colors[1];
         const rest = T.constant(1).sub(top.a);
-        var result: Rgba(T) = undefined;
         inline for (.{ "r", "g", "b" }) |channel| {
-            @field(result, channel) = @field(top, channel).mul(top.a).add(rest.mul(@field(colors[0], channel)));
+            @field(out, channel) = @field(top, channel).mul(top.a).add(rest.mul(@field(colors[0], channel)));
         }
-        result.a = T.constant(1);
-        return result;
+        out.a = T.constant(1);
     }
 };
 

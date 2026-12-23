@@ -226,20 +226,20 @@ fn buildPiecewise(
                 if ((try thin_zero.findInteriorPoint(&item.clip, item.bbox)) != null) return err;
             },
             .branch => |b| {
-                if (relations[b.test_id]) |rel_id| {
-                    const part = try cache.get(bindings, rel_id, box, implicit_opts, &proof.remaining);
-                    if (part.estimated) try proof.noteEstimate();
-                    max_boundary_error = @max(max_boundary_error, part.max_boundary_error);
-                    const r = try bindings.program.relation(rel_id);
-                    try splitByRelation(allocator, &work, &item, b.test_id, b.yes, b.no, r, part, region_opts, min_area, options, function, points, relations, box);
-                } else if (leaf_query.resolveUndecidedRelation(plan, item.facts, relations, b.test_id)) |rel_test_id| {
-                    const rel_id = relations[rel_test_id].?;
-                    const part = try cache.get(bindings, rel_id, box, implicit_opts, &proof.remaining);
-                    if (part.estimated) try proof.noteEstimate();
-                    max_boundary_error = @max(max_boundary_error, part.max_boundary_error);
-                    const r = try bindings.program.relation(rel_id);
+                const target: ?struct { test_id: logic.Id, yes: blocks.Transfer, no: blocks.Transfer } = if (relations[b.test_id] != null)
+                    .{ .test_id = b.test_id, .yes = b.yes, .no = b.no }
+                else if (leaf_query.resolveUndecidedRelation(plan, item.facts, relations, b.test_id)) |rel_test_id|
                     // Re-enter the current block once the underlying relation is fixed.
-                    try splitByRelation(allocator, &work, &item, rel_test_id, item.edge, item.edge, r, part, region_opts, min_area, options, function, points, relations, box);
+                    .{ .test_id = rel_test_id, .yes = item.edge, .no = item.edge }
+                else
+                    null;
+                if (target) |t| {
+                    const rel_id = relations[t.test_id].?;
+                    const part = try cache.get(bindings, rel_id, box, implicit_opts, &proof.remaining);
+                    if (part.estimated) try proof.noteEstimate();
+                    max_boundary_error = @max(max_boundary_error, part.max_boundary_error);
+                    const r = try bindings.program.relation(rel_id);
+                    try splitByRelation(allocator, &work, &item, t.test_id, t.yes, t.no, r, part, region_opts, min_area, options, function, points, box);
                 } else {
                     if (leaves.items.len >= options.max_regions) return error.RegionLimit;
                     try leaves.append(allocator, .{
@@ -288,7 +288,6 @@ fn assembleField(
             .function = function,
             .points = points,
             .facts = leaf.facts,
-            .relations = relations,
         };
         var leaf_boxes: leaf_query.LeafBoxes(@TypeOf(function), @TypeOf(boxes)) = .{
             .function = function,
@@ -364,12 +363,11 @@ fn splitByRelation(
     options: Field.Options,
     function: anytype,
     points: anytype,
-    relations: []const ?expr.Id,
     domain_box: Box,
 ) !void {
     if ((r.op == .equal or r.op == .not_equal) and part.zero_is_thin and part.has_zero) {
         const eq_truth = (r.op == .equal);
-        try thin_zero.checkThinZero(allocator, &item.clip, item.bbox, item.facts, test_id, r, part, eq_truth, options, function, points, relations, domain_box);
+        try thin_zero.checkThinZero(allocator, &item.clip, item.bbox, item.facts, test_id, r, part, eq_truth, options, function, points, domain_box);
         const main_truth = !eq_truth;
         const main_edge = if (main_truth) yes_edge else no_edge;
         try pushChild(allocator, work, item, try item.clip.clone(allocator), main_edge, test_id, main_truth, item.closed_boundary, min_area);

@@ -47,7 +47,7 @@ impl Context {
         flags: u32,
     ) -> Result<Self, Error> {
         if flags & !CONTEXT_FLAGS != 0 {
-            return Err(Error::invalid("unknown context flags"));
+            return Err(Error::unsupported("unknown context flags"));
         }
 
         let mut store = FontStore::new();

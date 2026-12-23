@@ -72,6 +72,18 @@ fn select(self: anytype, comptime T: type, items: []const T, kept: []const usize
     return result;
 }
 
+fn Combiner(comptime Flattening: type) type {
+    return struct {
+        flattener: Flattening,
+        value: *const Expr,
+        ids: []const u32,
+
+        pub fn colorInto(context: @This(), comptime T: type, colors: []const Rgba(T), out: *Rgba(T)) void {
+            composedInto(context.flattener, T, context.value, context.ids, colors, out);
+        }
+    };
+}
+
 const Mapping = @import("axis.zig").Mapping;
 
 const Scalar = struct { stops: Gradient.Stops, tolerance: f64 };
@@ -157,18 +169,8 @@ pub fn compositeMesh(self: anytype, value: *const Expr, ids: []const u32, where:
         return .{ .color_patches = .{ .points = shown, .colors = colors, .margin = margin } };
     }
     self.approximations.mesh = true;
-    const Flattening = @TypeOf(self);
-    const Combine = struct {
-        flattener: Flattening,
-        value: *const Expr,
-        ids: []const u32,
-
-        pub fn colorInto(context: @This(), comptime T: type, colors: []const Rgba(T), out: *Rgba(T)) void {
-            composedInto(context.flattener, T, context.value, context.ids, colors, out);
-        }
-    };
     const opts: color_patches.ComposeOptions = .{ .tolerance = Color.tolerance, .max_patches = outline.max_items, .workers = self.options.workers };
-    const combiner: Combine = .{ .flattener = self, .value = value, .ids = ids };
+    const combiner: Combiner(@TypeOf(self)) = .{ .flattener = self, .value = value, .ids = ids };
     if (self.options.meshes) |store| {
         const target = store.lockedAllocator();
         const owned = try color_patches.compose(target, shown, colorings, combiner, opts);
@@ -209,8 +211,7 @@ fn adoptColorPatches(self: anytype, store: *Gradient.Store, patches: Gradient.Co
 /// Flattens a single `ColorField` composited with solid paints and layer
 /// opacities over the paper: solid pieces composite directly and patch pieces
 /// composite bilinearly over the shared corner nets.
-pub fn compositeField(self: anytype, value: *const Expr, ids: []const u32, where: Where) !?Gradient {
-    _ = where;
+pub fn compositeField(self: anytype, value: *const Expr, ids: []const u32) !Gradient {
     std.debug.assert(ids.len == 1);
     const source = paintOf(self, ids[0]).gradient.field;
     const store = self.options.meshes;
@@ -246,22 +247,12 @@ pub fn compositeField(self: anytype, value: *const Expr, ids: []const u32, where
             mapCorners(self, value, ids, &coloring, &leaf, cols);
         } else {
             self.approximations.mesh = true;
-            const Flattening = @TypeOf(self);
-            const Combine = struct {
-                flattener: Flattening,
-                value: *const Expr,
-                ids: []const u32,
-
-                pub fn colorInto(context: @This(), comptime T: type, colors: []const Rgba(T), out: *Rgba(T)) void {
-                    composedInto(context.flattener, T, context.value, context.ids, colors, out);
-                }
-            };
             var all_pts: std.ArrayList([16]g.Point) = .empty;
             errdefer if (store != null) all_pts.deinit(target);
             var all_cols: std.ArrayList([4]Color) = .empty;
             errdefer if (store != null) all_cols.deinit(target);
             const opts: color_patches.ComposeOptions = .{ .tolerance = Color.tolerance, .max_patches = outline.max_items, .workers = self.options.workers };
-            const combiner: Combine = .{ .flattener = self, .value = value, .ids = ids };
+            const combiner: Combiner(@TypeOf(self)) = .{ .flattener = self, .value = value, .ids = ids };
             for (pieces) |*piece| {
                 if (piece.fill != .patches) continue;
                 const r = piece.fill.patches;

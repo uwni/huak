@@ -162,8 +162,7 @@ pub const Coloring = union(enum) {
 
 /// Colors at the corners of `nets`, within `options.tolerance` of a composite of
 /// colorings of them: `combine.colorInto(comptime T, colors: []const Rgba(T),
-/// out: *Rgba(T))` (or `combine.color(comptime T, colors: []const Rgba(T))
-/// Rgba(T)`) gives the opaque color where the colorings have `colors`,
+/// out: *Rgba(T))` gives the opaque color where the colorings have `colors`,
 /// computed with T either `enclosure.Real` or `enclosure.Enclosure(2)`, of
 /// degree at most `enclosure.max_degree` in each parameter. Arrays are owned
 /// by `allocator`.
@@ -259,7 +258,6 @@ fn composeParallel(builder: *Builder, nets: []const [16]g.Point, colorings: []co
 
 fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end: usize, colorings: []const Coloring, combine: anytype, tolerance: f64) Error!void {
     const Combine = @TypeOf(combine);
-    const has_into = @hasDecl(Combine, "colorInto");
     // One scratch buffer per worker, reused by every subdivision.
     const leaves_buffer = try builder.allocator.alloc(Rgba(Enclosure), colorings.len);
     defer builder.allocator.free(leaves_buffer);
@@ -290,11 +288,7 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
                 },
             };
             var composite: Rgba(Enclosure) = undefined;
-            if (has_into) {
-                self.combine.colorInto(Enclosure, leaves[0..self.colorings.len], &composite);
-            } else {
-                composite = self.combine.color(Enclosure, leaves[0..self.colorings.len]);
-            }
+            self.combine.colorInto(Enclosure, leaves[0..self.colorings.len], &composite);
             const bound = @max(composite.r.interpolationError(), composite.g.interpolationError(), composite.b.interpolationError());
             if (!(bound <= self.tolerance)) return false;
             try self.emit(u, v);
@@ -306,11 +300,7 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
             var result: [4]Color = undefined;
             for (&corners, &result) |corner, *color| {
                 var composite: Rgba(Real) = undefined;
-                if (has_into) {
-                    self.combine.colorInto(Real, corner[0..self.colorings.len], &composite);
-                } else {
-                    composite = self.combine.color(Real, corner[0..self.colorings.len]);
-                }
+                self.combine.colorInto(Real, corner[0..self.colorings.len], &composite);
                 color.* = .{ .r = std.math.clamp(composite.r.value, 0, 1), .g = std.math.clamp(composite.g.value, 0, 1), .b = std.math.clamp(composite.b.value, 0, 1) };
             }
             try self.builder.add(subnet(self.net, u, v), result);
@@ -335,8 +325,8 @@ fn composeRange(builder: *Builder, nets: []const [16]g.Point, start: usize, end:
 pub fn fromField(allocator: std.mem.Allocator, patches: Gradient.Patches, tolerance: f64, max_patches: usize) Error!Owned {
     if (!patches.stops.isOpaque()) return error.InvalidPatches;
     const Itself = struct {
-        pub fn color(_: @This(), comptime T: type, colors: []const Rgba(T)) Rgba(T) {
-            return colors[0];
+        pub fn colorInto(_: @This(), comptime T: type, colors: []const Rgba(T), out: *Rgba(T)) void {
+            out.* = colors[0];
         }
     };
     return compose(allocator, patches.points, &.{.{ .field = .{ .values = patches.values, .stops = patches.stops } }}, Itself{}, .{ .tolerance = tolerance, .max_patches = max_patches }) catch |err| switch (err) {

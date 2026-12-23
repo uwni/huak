@@ -151,33 +151,26 @@ pub fn compare(a: *const NodePatch, b: *const NodePatch, scale: f64) Relation {
     if (b.z_max <= a.z_min) return .b_behind_a;
     if (separated2D(a, b)) return .disjoint;
 
-    if (b.nz > 0) {
-        const nb: space_shading.Vec3 = .{ b.nx, b.ny, b.nz };
-        var amin = space_shading.dot(nb, .{ a.px[0], a.py[0], a.pz[0] });
-        var amax = amin;
-        for (1..16) |k| {
-            const d = space_shading.dot(nb, .{ a.px[k], a.py[k], a.pz[k] });
-            amin = @min(amin, d);
-            amax = @max(amax, d);
-        }
-        if (amax <= b.d_min) return .a_behind_b;
-        if (amin >= b.d_max) return .b_behind_a;
-    }
-    if (a.nz > 0) {
-        const na: space_shading.Vec3 = .{ a.nx, a.ny, a.nz };
-        var bmin = space_shading.dot(na, .{ b.px[0], b.py[0], b.pz[0] });
-        var bmax = bmin;
-        for (1..16) |k| {
-            const d = space_shading.dot(na, .{ b.px[k], b.py[k], b.pz[k] });
-            bmin = @min(bmin, d);
-            bmax = @max(bmax, d);
-        }
-        if (bmax <= a.d_min) return .b_behind_a;
-        if (bmin >= a.d_max) return .a_behind_b;
-    }
+    if (planeOrder(b, a)) |rel| return rel;
+    if (planeOrder(a, b)) |rel| return if (rel == .a_behind_b) .b_behind_a else .a_behind_b;
 
     if (a.sheet == b.sheet and sharedSameSheetEdge(a, b, scale)) return .disjoint;
     return overlapDepth(a, b, scale);
+}
+
+fn planeOrder(ref: *const NodePatch, other: *const NodePatch) ?Relation {
+    if (!(ref.nz > 0)) return null;
+    const n: space_shading.Vec3 = .{ ref.nx, ref.ny, ref.nz };
+    var min_d = space_shading.dot(n, .{ other.px[0], other.py[0], other.pz[0] });
+    var max_d = min_d;
+    for (1..16) |k| {
+        const d = space_shading.dot(n, .{ other.px[k], other.py[k], other.pz[k] });
+        min_d = @min(min_d, d);
+        max_d = @max(max_d, d);
+    }
+    if (max_d <= ref.d_min) return .a_behind_b;
+    if (min_d >= ref.d_max) return .b_behind_a;
+    return null;
 }
 
 fn separated2D(a: *const NodePatch, b: *const NodePatch) bool {
@@ -235,36 +228,30 @@ fn sameCtrl3(a: *const NodePatch, ia: usize, b: *const NodePatch, ib: usize, tol
     return @abs(a.px[ia] - b.px[ib]) <= tol and @abs(a.py[ia] - b.py[ib]) <= tol and @abs(a.pz[ia] - b.pz[ib]) <= tol;
 }
 
-fn overlapDepth(a: *const NodePatch, b: *const NodePatch, scale: f64) Relation {
+fn probeInto(src: *const NodePatch, dst: *const NodePatch, sign: f64, scale: f64, eps_z: f64, min_dz: *f64, max_dz: *f64, hits: *usize) bool {
     const probes = [4]f64{ 0.05, 0.35, 0.65, 0.95 };
+    for (probes) |s| for (probes) |t| {
+        const p = evalPoint(src, s, t);
+        if (p[0] < dst.x_min - 1e-9 or p[0] > dst.x_max + 1e-9 or p[1] < dst.y_min - 1e-9 or p[1] > dst.y_max + 1e-9) continue;
+        if (invertPatch(dst, p[0], p[1], scale)) |zd| {
+            const dz = sign * (p[2] - zd);
+            hits.* += 1;
+            min_dz.* = @min(min_dz.*, dz);
+            max_dz.* = @max(max_dz.*, dz);
+            if (min_dz.* < -eps_z and max_dz.* > eps_z) return true;
+        }
+    };
+    return false;
+}
+
+fn overlapDepth(a: *const NodePatch, b: *const NodePatch, scale: f64) Relation {
     const eps_z = 1e-9 * scale;
     var min_dz = std.math.inf(f64);
     var max_dz = -std.math.inf(f64);
     var hits: usize = 0;
 
-    for (probes) |s| for (probes) |t| {
-        const p = evalPoint(a, s, t);
-        if (p[0] < b.x_min - 1e-9 or p[0] > b.x_max + 1e-9 or p[1] < b.y_min - 1e-9 or p[1] > b.y_max + 1e-9) continue;
-        if (invertPatch(b, p[0], p[1], scale)) |zb| {
-            const dz = p[2] - zb;
-            hits += 1;
-            min_dz = @min(min_dz, dz);
-            max_dz = @max(max_dz, dz);
-            if (min_dz < -eps_z and max_dz > eps_z) return .straddle;
-        }
-    };
-
-    for (probes) |s| for (probes) |t| {
-        const p = evalPoint(b, s, t);
-        if (p[0] < a.x_min - 1e-9 or p[0] > a.x_max + 1e-9 or p[1] < a.y_min - 1e-9 or p[1] > a.y_max + 1e-9) continue;
-        if (invertPatch(a, p[0], p[1], scale)) |za| {
-            const dz = za - p[2];
-            hits += 1;
-            min_dz = @min(min_dz, dz);
-            max_dz = @max(max_dz, dz);
-            if (min_dz < -eps_z and max_dz > eps_z) return .straddle;
-        }
-    };
+    if (probeInto(a, b, 1.0, scale, eps_z, &min_dz, &max_dz, &hits)) return .straddle;
+    if (probeInto(b, a, -1.0, scale, eps_z, &min_dz, &max_dz, &hits)) return .straddle;
 
     if (hits == 0) {
         const ox = 0.5 * (@max(a.x_min, b.x_min) + @min(a.x_max, b.x_max));

@@ -83,19 +83,10 @@ pub const Workspace = struct {
 /// Triangles keep the order of their patches, so later patches still paint
 /// over earlier ones.
 pub fn triangulate(allocator: std.mem.Allocator, points: []const [16]g.Point, values: []const [16]f64, options: Options) Error!Triangulated {
-    if (points.len != values.len or points.len >= std.math.maxInt(u32) or !std.math.isFinite(options.tolerance) or !(options.tolerance > 0)) return error.InvalidPatches;
-    for (points, values) |*patch, *field| {
-        for (patch) |point| if (!point.isFinite()) return error.InvalidPatches;
-        for (field) |value| if (!std.math.isFinite(value)) return error.InvalidPatches;
-    }
-    var builder: Builder = .{ .allocator = allocator, .points = points, .values = values, .options = options };
-    defer builder.deinit();
-    try builder.identifyEdges();
-    // Every patch places its cells' corners before any triangle is made, so
-    // each cell sees the nodes its neighbours put on its sides.
-    for (0..points.len) |patch| try builder.split(@intCast(patch));
-    for (builder.cells.items) |cell| try builder.emit(cell);
-    return builder.finish();
+    var workspace = Workspace.init(allocator);
+    defer workspace.deinit();
+    _ = try workspace.triangulate(points, values, options);
+    return workspace.builder.finish();
 }
 
 /// The band within `margin` of an outline traced only that accurately, where

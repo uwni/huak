@@ -1,6 +1,6 @@
 // Paint policy. Each output object is clipped at most once against later
 // clearances, avoiding a clip nesting depth proportional to diagram size.
-import math.{abs, atan2, cos, dot, max, min, norm, sin, unit}
+import math.{abs, atan2, cos, dot, norm, sin, unit}
 import object.{append, bounds, draw, fill, region}
 import transform.{apply, compose, rotate, transformed, translate}
 import geometry.{arclength, compound, contour_ranges, offset, point_at, rectangle, region_union, sample_at_length, tangent_at}

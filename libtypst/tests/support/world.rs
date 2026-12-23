@@ -11,16 +11,6 @@ use typst_core::{
     Library, LibraryExt, World,
 };
 
-pub const MIXED_SOURCE: &str = r##"
-#set page(width: auto, height: auto, margin: 8pt)
-#set text(font: "Libertinus Serif", size: 12pt)
-C ABI café Ω
-
-$ integral_0^1 x^2 dif x = 1/3 $
-
-#rect(width: 72pt, height: 16pt, fill: rgb("68a8d8"), stroke: 0.5pt)
-"##;
-
 pub struct Resources {
     pub library: LazyHash<Library>,
     pub book: LazyHash<FontBook>,
@@ -62,11 +52,6 @@ impl MemoryWorld {
             source,
             file,
         }
-    }
-
-    pub fn replace_source(&mut self, text: &str) {
-        self.source.replace(text);
-        self.file = Bytes::from_string(self.source.clone());
     }
 }
 

@@ -4,7 +4,7 @@ import geometry.rectangle
 import math.{max, sqrt}
 import object.append
 import transform.translate
-import "@uwni/nodegraph".{Anchor, Node, grid, linear_anchors}
+import "@uwni/nodegraph".{Anchor, Node, grid}
 import "../core.huak".{Style, arrow, bank, check_spacing, default_unit_length, extent, legend, modulus, numbered, pin_pitch, schematic_step, trace, unit}
 import "../parts.huak".{amplification_triangle, polarity}
 import "grid.huak".symbol

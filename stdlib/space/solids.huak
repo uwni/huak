@@ -107,13 +107,8 @@ fn tiers(pieces:list) -> list
         end
         lightest += [[paint, compound(reach)]]
     end
-    result := []
-    i := len(lightest) - 1
-    while i >= 0 do
-        result += [lightest[i]]
-        i = i - 1
-    end
-    return result
+    if len(lightest) == 0 then return [] end
+    return lightest[len(lightest)-1:-1:0]
 end
 
 // The solids of `faces`, one from each ink, by `piece`: "light" shades each
@@ -202,6 +197,23 @@ fn uniform_alpha(colors:list) -> float
     return alpha
 end
 
+fn append_field_face(drawn:picture, face:any, colors:list, levels:list, light:bool, flatten_piece:bool, paper:color)
+    field:SmoothField? := face.field
+    assert(field != none, "colored needs a projection with a field")
+    if field == none then return end
+    assert(len(field.values) > 0, "colored needs a projection with a field")
+    painted := fill(face.region, gradient.patches(field.points, field.values, colors, levels, field.tolerance, margin: field.margin))
+    if light and flatten_piece then
+        piece := picture()
+        append(piece, painted)
+        append(piece, light_over(face))
+        append(drawn, flatten_transparency(piece, paper:))
+    else
+        append(drawn, painted)
+        if light then append(drawn, light_over(face)) end
+    end
+end
+
 // Colors faces by the field projected with `field` (see `project`): its
 // value through `colors` at `levels`, as `gradient.patches` maps them. With
 // `light`, the projection's smooth light shades the colors as `shaded`
@@ -214,32 +226,10 @@ export fn colored(faces:list, colors:list, levels:list; light:bool = false, behi
     if alpha >= 0 then
         opaque := []
         for c in colors do opaque += [with_alpha(c, 1)] end
-        for face in faces do
-            field:SmoothField? := face.field
-            assert(field != none, "colored needs a projection with a field")
-            if field != none then
-                assert(len(field.values) > 0, "colored needs a projection with a field")
-                if light then
-                    piece := picture()
-                    append(piece, fill(face.region, gradient.patches(field.points, field.values, opaque, levels, field.tolerance, margin: field.margin)))
-                    append(piece, light_over(face))
-                    append(drawn, flatten_transparency(piece, paper:))
-                else
-                    append(drawn, fill(face.region, gradient.patches(field.points, field.values, opaque, levels, field.tolerance, margin: field.margin)))
-                end
-            end
-        end
+        for face in faces do append_field_face(drawn, face, opaque, levels, light, true, paper) end
         if alpha < 1 and len(drawn.children) > 0 then opacity(drawn, alpha) end
-        return composed(behind, [drawn], paper, translucent, mesh_rasterize:, mesh_dpi:)
-    end
-    for face in faces do
-        field:SmoothField? := face.field
-        assert(field != none, "colored needs a projection with a field")
-        if field != none then
-            assert(len(field.values) > 0, "colored needs a projection with a field")
-            append(drawn, fill(face.region, gradient.patches(field.points, field.values, colors, levels, field.tolerance, margin: field.margin)))
-            if light then append(drawn, light_over(face)) end
-        end
+    else
+        for face in faces do append_field_face(drawn, face, colors, levels, light, false, paper) end
     end
     return composed(behind, [drawn], paper, translucent, mesh_rasterize:, mesh_dpi:)
 end

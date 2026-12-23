@@ -1,21 +1,21 @@
 const h = @import("harness.zig");
 
-const invalid = [_][]const u8{
-    "fn local() import \"first.huak\".value end; print(value)",
-    "if true then import \"first.huak\" as inside end; print(inside.value)",
-    "if true then import \"first.huak\".value as branch else print(branch) end",
-    "if true then import \"first.huak\".value; import \"second.huak\".value end",
-    "if false then import \"first.huak\".hidden end",
-    "if true then export hidden:=1 end",
-    "fn identity(x:int)->int return x end; if true then mixfix(identity) identity _ in unary end; print(identity 1)",
-    "outer:=1; if true then import \"second.huak\".value as outer; outer=2 end",
-    "missing=1",
-    "value:=1; value:=2",
-    "value:int=1",
-    "if true then value:=1 end; print(value)",
-    "for value in [1] do end; print(value)",
-    "import drawing.drawing;drawing picture() do value:=1 end; print(value)",
-    "for i in 0:2 do value:=value+1 end",
+const invalid = [_]struct { source: []const u8, message: []const u8 }{
+    .{ .source = "fn local() import \"first.huak\".value end; print(value)", .message = "unknown name 'value'" },
+    .{ .source = "if true then import \"first.huak\" as inside end; print(inside.value)", .message = "unknown name 'inside'" },
+    .{ .source = "if true then import \"first.huak\".value as branch else print(branch) end", .message = "unknown name 'branch'" },
+    .{ .source = "if true then import \"first.huak\".value; import \"second.huak\".value end", .message = "conflicting imported name 'value'" },
+    .{ .source = "if false then import \"first.huak\".hidden end", .message = "does not export 'hidden'" },
+    .{ .source = "if true then export hidden:=1 end", .message = "export declarations must be at script top level" },
+    .{ .source = "fn identity(x:int)->int return x end; if true then mixfix(identity) identity _ in unary end; print(identity 1)", .message = "expected ')' after arguments" },
+    .{ .source = "outer:=1; if true then import \"second.huak\".value as outer; outer=2 end", .message = "cannot assign readonly parameter 'outer'" },
+    .{ .source = "missing=1", .message = "name 'missing' is not an assignable value" },
+    .{ .source = "value:=1; value:=2", .message = "duplicate declaration 'value'" },
+    .{ .source = "value:int=1", .message = "expected ':=' after variable annotation" },
+    .{ .source = "if true then value:=1 end; print(value)", .message = "unknown name 'value'" },
+    .{ .source = "for value in [1] do end; print(value)", .message = "unknown name 'value'" },
+    .{ .source = "import drawing.drawing;drawing picture() do value:=1 end; print(value)", .message = "unknown name 'value'" },
+    .{ .source = "for i in 0:2 do value:=value+1 end", .message = "unknown name 'value'" },
 };
 pub const process_count = 5 + invalid.len;
 
@@ -96,8 +96,10 @@ pub fn run(ctx: *h.Harness) !void {
     try h.output(try ctx.command("run", not_called, &.{ "--output", "scopes-lazy.svg" }, true), "");
     const early = try ctx.script("scopes/early", "fn bad()->int return value; import \"first.huak\".value end; print(bad())");
     try h.contains((try ctx.command("run", early, &.{}, false)).stderr, "unknown name 'value'");
-    for (invalid, 0..) |source, index| {
-        const script = try ctx.script(try ctx.fmt("scopes/invalid-{d}", .{index}), source);
-        try h.output(try ctx.command("check", script, &.{}, false), "");
+    for (invalid, 0..) |case, index| {
+        const script = try ctx.script(try ctx.fmt("scopes/invalid-{d}", .{index}), case.source);
+        const failure = try ctx.command("check", script, &.{}, false);
+        try h.contains(failure.stderr, case.message);
+        try h.output(failure, "");
     }
 }

@@ -3,16 +3,16 @@ const std = @import("std");
 const h = @import("harness.zig");
 const t = std.testing;
 
-const invalid = [_][]const u8{
-    "import \"library.huak\".hidden",
-    "import \"library.huak\".{make, missing}",
-    "import \"library.huak\".{add as same, twice as same}",
-    "import \"library.huak\".{}",
-    "import \"library.huak\".make\ndefault library.make(10mm)",
-    "import paint.picture;import \"library.huak\".*\nfn make(width:length)->picture return picture(width,10mm) end",
-    "fn one()->int return 1 end\nexport one, one",
-    "fn one()->int return 1 end\nexport one, missing",
-    "if true then export fn local()->int return 1 end end",
+const invalid = [_]struct { source: []const u8, message: []const u8 }{
+    .{ .source = "import \"library.huak\".hidden", .message = "does not export 'hidden'" },
+    .{ .source = "import \"library.huak\".{make, missing}", .message = "does not export 'missing'" },
+    .{ .source = "import \"library.huak\".{add as same, twice as same}", .message = "duplicate imported name 'same'" },
+    .{ .source = "import \"library.huak\".{}", .message = "expected an exported member name" },
+    .{ .source = "import \"library.huak\".make\ndefault library.make(10mm)", .message = "function 'make' expects 1 arguments, found 2" },
+    .{ .source = "import paint.picture;import \"library.huak\".*\nfn make(width:length)->picture return picture(width,10mm) end", .message = "function 'make' conflicts with an imported binding" },
+    .{ .source = "fn one()->int return 1 end\nexport one, one", .message = "duplicate export 'one'" },
+    .{ .source = "fn one()->int return 1 end\nexport one, missing", .message = "unknown exported variable or function 'missing'" },
+    .{ .source = "if true then export fn local()->int return 1 end end", .message = "functions must be declared at script top level" },
 };
 pub const process_count = 8 + invalid.len;
 
@@ -73,8 +73,10 @@ pub fn run(ctx: *h.Harness) !void {
     _ = try ctx.command("run", group, &.{ "--output", "infix-paint.svg" }, true);
     _ = try ctx.svg("infix-paint.svg");
 
-    for (invalid, 0..) |source, index| {
-        const path = try ctx.script(try ctx.fmt("imports/invalid-{d}", .{index}), source);
-        try h.output(try ctx.command("check", path, &.{}, false), "");
+    for (invalid, 0..) |case, index| {
+        const path = try ctx.script(try ctx.fmt("imports/invalid-{d}", .{index}), case.source);
+        const failure = try ctx.command("check", path, &.{}, false);
+        try h.contains(failure.stderr, case.message);
+        try h.output(failure, "");
     }
 }

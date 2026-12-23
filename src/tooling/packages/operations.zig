@@ -8,6 +8,7 @@ const RegistryEntry = @import("RegistryEntry.zig");
 const archive = @import("archive.zig");
 const paths = @import("paths.zig");
 const urls = @import("urls.zig");
+const fail = paths.fail;
 
 pub const AddOptions = struct {
     registry_url: []const u8,
@@ -141,7 +142,10 @@ fn fetchBytes(io: std.Io, allocator: std.mem.Allocator, environ_map: ?*const std
     defer client.deinit();
     var proxy_arena: std.heap.ArenaAllocator = .init(allocator);
     defer proxy_arena.deinit();
-    if (environ_map) |env| client.initDefaultProxies(proxy_arena.allocator(), env) catch {};
+    if (environ_map) |env| client.initDefaultProxies(proxy_arena.allocator(), env) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {},
+    };
 
     const uri = std.Uri.parse(raw_url) catch return fail(allocator, detail, error.InvalidUrl, "invalid URL: '{s}'", .{raw_url});
     var req = client.request(.GET, uri, .{}) catch |err|
@@ -239,9 +243,4 @@ fn writeManifestAtomic(io: std.Io, allocator: std.mem.Allocator, path: []const u
     defer atomic.deinit(io);
     try atomic.file.writeStreamingAll(io, buf.written());
     try atomic.replace(io);
-}
-
-fn fail(allocator: std.mem.Allocator, detail: *?[]const u8, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {
-    detail.* = allocator.print(fmt, args) catch return error.OutOfMemory;
-    return err;
 }

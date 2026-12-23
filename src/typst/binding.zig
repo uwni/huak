@@ -58,11 +58,6 @@ pub fn compatible(version: u32, capabilities: u64) bool {
     return compatibleVersion(version) and capabilities & required_capabilities == required_capabilities;
 }
 
-pub fn load(dynamic: *std.DynLib) Error!Functions {
-    var info: c.TypstVersionInfo = undefined;
-    return bind(dynamic, &info);
-}
-
 pub fn bind(dynamic: anytype, info: *c.TypstVersionInfo) Error!Functions {
     const version_function = dynamic.lookup(*const @TypeOf(c.typst_abi_version), "typst_abi_version") orelse return error.MissingSymbol;
     const version = version_function();

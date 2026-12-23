@@ -1,21 +1,12 @@
 // IEEE 315 / ANSI Y32.2 distinctive-shape logic gates and flip-flop.
 import assertions.assert
-import geometry.{arc, bezier, closed, intersections, joined, rectangle}
+import geometry.{arc, bezier, closed, intersections, joined}
 import transform.{scale, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "../core.huak".{Style, bank, extent, legend, numbered, pin_pitch, schematic_step, symbol, trace}
-import "../parts.huak".bubble
+import "../core.huak".{Style, bank, extent, numbered, pin_pitch, schematic_step, symbol, trace}
+import "../parts.huak".{d_flip_flop_symbol, logic_output}
 
 ieee_default := Style(standard: "ieee")
-
-fn output(art:picture, inverted:bool, style:Style) -> Anchor
-    u := schematic_step(style)
-    x := 16*u
-    if inverted then x = bubble(art, (x, 0pt), style).x end
-    y := Anchor("Y", (26*u, 0pt), port: true)
-    trace(art, path((x, 0pt), y.point), style)
-    return y
-end
 
 fn unary(inverted:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
     u := schematic_step(style)
@@ -23,7 +14,7 @@ fn unary(inverted:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
     a := Anchor("A", (-26*u, 0pt), port: true)
     trace(art, path(a.point, (-14*u, 0pt)), style)
     outline := path([(-14*u, 16*u), (16*u, 0pt), (-14*u, -16*u)], true)
-    return symbol(at, (52*u, 32*u), [a, output(art, inverted, style)], style, outline:, content: art)
+    return symbol(at, (52*u, 32*u), [a, logic_output(art, inverted, style)], style, outline:, content: art)
 end
 
 export buffer := unary.with(false)
@@ -56,7 +47,7 @@ fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length
         assert(len(hits) == 1, "gate lead must meet the input edge once")
         trace(art, path(p, hits[0]), style)
     end
-    pins += [output(art, inverted, style)]
+    pins += [logic_output(art, inverted, style)]
     return symbol(at, (52*u, 2*h), pins, style, outline: closed(joined(front, back)), content: art)
 end
 
@@ -68,19 +59,5 @@ export xor_gate := gate.with("xor", false)
 export xnor_gate := gate.with("xor", true)
 
 export fn d_flip_flop(at:any = grid(0, 0); style:Style = ieee_default) -> Node
-    u := schematic_step(style)
-    outline := rectangle((-21*u, -21*u), 42*u, 42*u)
-    pins := [
-        Anchor("D", (-21*u, 10*u), port: true),
-        Anchor("CLK", (-21*u, -10*u), port: true),
-        Anchor("Q", (21*u, 10*u), port: true),
-        Anchor("Qbar", (21*u, -10*u), port: true),
-    ]
-    art := picture()
-    trace(art, path([(-21*u, -6*u), (-14*u, -10*u), (-21*u, -14*u)]), style)
-    legend(art, typ[D], (-13*u, 10*u), style)
-    legend(art, typ[Q], (13*u, 10*u), style)
-    legend(art, typ[Q], (13*u, -10*u), style)
-    trace(art, path((10*u, -5*u), (16*u, -5*u)), style)
-    return symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
+    return d_flip_flop_symbol(at, style)
 end

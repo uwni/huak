@@ -22,6 +22,10 @@ test "library and compiled bytecode are reused across isolated native runtime ex
         \\object.append(pic, object.label(t, (10,10)))
     );
     defer program.deinit();
+    var svg_small: ?[]u8 = null;
+    defer if (svg_small) |bytes| t.allocator.free(bytes);
+    var svg_large: ?[]u8 = null;
+    defer if (svg_large) |bytes| t.allocator.free(bytes);
     for (0..4) |i| {
         var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
         defer runtime.deinit();
@@ -31,8 +35,16 @@ test "library and compiled bytecode are reused across isolated native runtime ex
         _ = try machine.execute(&.{.{ .name = "n", .value = value }});
         var svg = try runtime.render(machine.getGlobal("pic").?, .svg);
         defer svg.deinit();
-        try t.expect(svg.bytes().len > 100);
+        try t.expect(std.mem.startsWith(u8, svg.bytes(), "<svg"));
+        try t.expect(std.mem.endsWith(u8, svg.bytes(), "</svg>"));
+        const slot = if (i % 2 == 0) &svg_small else &svg_large;
+        if (slot.*) |prev| {
+            try t.expectEqualSlices(u8, prev, svg.bytes());
+        } else {
+            slot.* = try t.allocator.dupe(u8, svg.bytes());
+        }
     }
+    try t.expect(!std.mem.eql(u8, svg_small.?, svg_large.?));
 }
 
 test "runtime copies inputs before lazy engine creation and retains native diagnostic" {
@@ -57,7 +69,19 @@ test "runtime copies inputs before lazy engine creation and retains native diagn
     try execute(&machine);
     var pdf = try runtime.render(machine.getGlobal("pic").?, .pdf);
     defer pdf.deinit();
-    try t.expect(pdf.bytes().len > 500);
+    try t.expect(std.mem.startsWith(u8, pdf.bytes(), "%PDF-"));
+    // Trigger a native Typst compilation failure and confirm diagnostic is retained.
+    var bad_program = try compile(&library,
+        \\t:=typ[
+        \\#undefined_typst_symbol
+        \\]
+    );
+    defer bad_program.deinit();
+    var bad_machine = try l.Machine.init(t.allocator, &bad_program, runtime.host(), .{});
+    defer bad_machine.deinit();
+    try t.expectError(error.RuntimeFailed, bad_machine.execute(&.{}));
+    try t.expect(bad_machine.failure != null);
+    try t.expect(std.mem.find(u8, bad_machine.failure.?.native_message, "undefined_typst_symbol") != null);
 }
 
 test "deep or exponentially shared lists have bounded formatting work" {
@@ -79,7 +103,10 @@ test "deep or exponentially shared lists have bounded formatting work" {
     }
     const text = try l.Runtime.formatting.formatValue(t.allocator, .{ .vec2 = .{ .x = 1e308, .y = 1e-308 } });
     defer t.allocator.free(text);
-    try t.expect(text.len > 0);
+    try t.expect(std.mem.startsWith(u8, text, "(") and std.mem.endsWith(u8, text, ")"));
+    const sep = std.mem.find(u8, text, ", ") orelse return error.TestUnexpectedResult;
+    try t.expectEqual(@as(f64, 1e308), try std.fmt.parseFloat(f64, text[1..sep]));
+    try t.expectEqual(@as(f64, 1e-308), try std.fmt.parseFloat(f64, text[sep + 2 .. text.len - 1]));
 }
 
 test "default output retains its picture while named outputs read the final binding" {
@@ -99,10 +126,13 @@ test "default output retains its picture while named outputs read the final bind
     );
     defer program.deinit();
     try t.expectEqual(@as(usize, 2), program.exports.len);
+    var saw_first = false;
+    var saw_alias = false;
     for (program.exports) |exposed| {
-        try t.expect(std.mem.eql(u8, exposed.name, "first") or std.mem.eql(u8, exposed.name, "default") or std.mem.eql(u8, exposed.name, "alias"));
+        if (std.mem.eql(u8, exposed.name, "first")) saw_first = true else if (std.mem.eql(u8, exposed.name, "alias")) saw_alias = true else return error.TestUnexpectedResult;
         try t.expectEqualStrings(exposed.name, program.global_names[exposed.target.global]);
     }
+    try t.expect(saw_first and saw_alias);
     var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
     defer runtime.deinit();
     var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});

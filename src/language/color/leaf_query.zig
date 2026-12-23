@@ -118,6 +118,30 @@ pub fn resolveUndecidedRelation(plan: anytype, facts: []const ?bool, relations: 
     return null;
 }
 
+fn stepLockedBlock(plan: anytype, edge: blocks.Transfer, state: anytype, predicates: []?bool, facts: []const ?bool) !@TypeOf(plan.blocks[0].exit) {
+    const block = &plan.blocks[edge.target];
+    const params = block.parameters;
+    params.bindBooleans(plan.inputs.predicates, edge.ordinal, predicates, block.first_id);
+    if (params.symbols != 0) try params.bindSymbols(&plan.inputs, edge.ordinal, state);
+    var id = block.first_id + params.booleans;
+    for (plan.operations[block.first..][0..block.len]) |op| {
+        switch (op.kind) {
+            .eager => |v| {
+                try v.check(state);
+                continue;
+            },
+            .relation => |r| {
+                predicates[id] = facts[id] orelse try state.scalars.compare(r);
+            },
+            .select => |choice| {
+                predicates[id] = facts[id] orelse choice.result(predicates);
+            },
+        }
+        id += 1;
+    }
+    return block.exit;
+}
+
 /// Point evaluator locked to a leaf region's known predicate outcomes.
 pub fn LeafPoints(comptime FuncPtr: type, comptime PointsPtr: type) type {
     return struct {
@@ -125,34 +149,13 @@ pub fn LeafPoints(comptime FuncPtr: type, comptime PointsPtr: type) type {
         function: FuncPtr,
         points: PointsPtr,
         facts: []const ?bool,
-        relations: []const ?expr.Id,
 
         pub fn evaluate(self: *Self, point: Field.Patch.Point) !Color {
             const plan = &self.function.source.program.plan;
             try self.points.state.start(point);
             var next_edge: blocks.Transfer = .{ .target = 0, .ordinal = 0 };
             while (true) {
-                const block = &plan.blocks[next_edge.target];
-                const params = block.parameters;
-                params.bindBooleans(plan.inputs.predicates, next_edge.ordinal, self.points.predicates, block.first_id);
-                if (params.symbols != 0) try params.bindSymbols(&plan.inputs, next_edge.ordinal, &self.points.state);
-                var id = block.first_id + params.booleans;
-                for (plan.operations[block.first..][0..block.len]) |op| {
-                    switch (op.kind) {
-                        .eager => |v| {
-                            try v.check(&self.points.state);
-                            continue;
-                        },
-                        .relation => |r| {
-                            self.points.predicates[id] = self.facts[id] orelse try self.points.state.scalars.compare(r);
-                        },
-                        .select => |choice| {
-                            self.points.predicates[id] = self.facts[id] orelse choice.result(self.points.predicates);
-                        },
-                    }
-                    id += 1;
-                }
-                switch (block.exit) {
+                switch (try stepLockedBlock(plan, next_edge, &self.points.state, self.points.predicates, self.facts)) {
                     .returned => |root_id| return self.points.state.returnValue(root_id, false),
                     .failure => |err| return err,
                     .jump => |to| next_edge = to,
@@ -182,87 +185,74 @@ pub fn LeafBoxes(comptime FuncPtr: type, comptime BoxesPtr: type) type {
             try self.boxes.state.start(box);
             const sm = self.boxes.state.scalars.cache.mark();
             const cm = self.boxes.state.cache.mark();
-            var materialized: box_guards.Materialized = undefined;
-            var has_materialized = false;
-            var retried = false;
+            self.followLocked(plan, consumer, null) catch |err| {
+                const retryable = err == error.Subdivide or err == error.InvalidColor or err == error.PrecisionRange;
+                if (retryable and self.guards.len != 0) {
+                    return self.retryGuarded(plan, consumer, sm, cm, err);
+                }
+                return err;
+            };
+        }
+
+        // Isolate the ~7 KB Materialized buffer off the hot unguarded frame.
+        noinline fn retryGuarded(
+            self: *Self,
+            plan: anytype,
+            consumer: anytype,
+            sm: @TypeOf(self.boxes.state.scalars.cache.mark()),
+            cm: @TypeOf(self.boxes.state.cache.mark()),
+            original_err: anyerror,
+        ) !void {
+            self.boxes.state.cache.rewind(cm);
+            self.boxes.state.scalars.cache.rewind(sm);
+            try self.populateGuardOperands();
+            const materialized = box_guards.materialize(self.relations, self.guards, &self.boxes.state);
+            if (materialized.empty) {
+                const RawConsumer = @TypeOf(consumer);
+                const Consumer = if (@typeInfo(RawConsumer) == .pointer) std.meta.Child(RawConsumer) else RawConsumer;
+                if (@hasDecl(Consumer, "noteEmpty")) consumer.noteEmpty();
+                return;
+            }
+            if (materialized.len == 0) return original_err;
+            self.boxes.state.scalars.active_guards = materialized.slice();
+            self.boxes.state.scalars.used_guards = false;
             defer {
                 self.boxes.state.scalars.active_guards = &.{};
                 self.boxes.state.scalars.used_guards = false;
             }
-            while (true) {
-                const outcome = self.followLocked(plan, consumer, if (has_materialized) &materialized else null);
-                if (outcome) |_| return else |err| {
-                    const retryable = err == error.Subdivide or err == error.InvalidColor or err == error.PrecisionRange;
-                    if (retryable and !retried and self.guards.len != 0) {
-                        self.boxes.state.cache.rewind(cm);
-                        self.boxes.state.scalars.cache.rewind(sm);
-                        self.populateGuardOperands();
-                        materialized = box_guards.materialize(self.relations, self.guards, &self.boxes.state);
-                        if (materialized.empty) {
-                            const RawConsumer = @TypeOf(consumer);
-                            const Consumer = if (@typeInfo(RawConsumer) == .pointer) std.meta.Child(RawConsumer) else RawConsumer;
-                            if (@hasDecl(Consumer, "noteEmpty")) consumer.noteEmpty();
-                            return;
-                        }
-                        if (materialized.len != 0) {
-                            has_materialized = true;
-                            self.boxes.state.scalars.active_guards = materialized.slice();
-                            self.boxes.state.scalars.used_guards = false;
-                            retried = true;
-                            continue;
-                        }
-                    }
-                    return err;
-                }
-            }
+            return self.followLocked(plan, consumer, &materialized);
         }
 
         /// True iff the leaf's active guards prove `box` contains no feasible points.
         pub fn isEmpty(self: *Self, box: Box) !bool {
             if (self.guards.len == 0) return false;
             try self.boxes.state.start(box);
-            self.populateGuardOperands();
+            try self.populateGuardOperands();
             return box_guards.materialize(self.relations, self.guards, &self.boxes.state).empty;
         }
 
-        fn populateGuardOperands(self: *Self) void {
+        fn populateGuardOperands(self: *Self) !void {
             const p = self.boxes.state.scalars.bindings.program;
             for (self.guards.items[0..self.guards.len]) |fact| {
                 const rel_id = self.relations[fact.id] orelse continue;
                 const r = p.relation(rel_id) catch continue;
-                _ = self.boxes.state.scalars.evaluate(.{ .ref = r.left }) catch {};
-                _ = self.boxes.state.scalars.evaluate(.{ .ref = r.right }) catch {};
+                for ([_]expr.Id{ r.left, r.right }) |operand| {
+                    _ = self.boxes.state.scalars.evaluate(.{ .ref = operand }) catch |err| switch (err) {
+                        error.OutOfMemory, error.ExpressionLimit => return err,
+                        else => {},
+                    };
+                }
             }
         }
 
         fn followLocked(self: *Self, plan: anytype, consumer: anytype, materialized: ?*const box_guards.Materialized) !void {
             var next_edge: blocks.Transfer = .{ .target = 0, .ordinal = 0 };
             while (true) {
-                const block = &plan.blocks[next_edge.target];
-                const params = block.parameters;
-                params.bindBooleans(plan.inputs.predicates, next_edge.ordinal, self.boxes.predicates, block.first_id);
-                if (params.symbols != 0) try params.bindSymbols(&plan.inputs, next_edge.ordinal, &self.boxes.state);
-                var id = block.first_id + params.booleans;
-                for (plan.operations[block.first..][0..block.len]) |op| {
-                    switch (op.kind) {
-                        .eager => |v| {
-                            try v.check(&self.boxes.state);
-                            continue;
-                        },
-                        .relation => |r| {
-                            self.boxes.predicates[id] = self.facts[id] orelse try self.boxes.state.scalars.compare(r);
-                        },
-                        .select => |choice| {
-                            self.boxes.predicates[id] = self.facts[id] orelse choice.result(self.boxes.predicates);
-                        },
-                    }
-                    id += 1;
-                }
-                switch (block.exit) {
+                switch (try stepLockedBlock(plan, next_edge, &self.boxes.state, self.boxes.predicates, self.facts)) {
                     .returned => |root_id| {
                         const channels = try self.boxes.state.returnValue(root_id, false);
                         if (self.guards.len != 0) {
-                            self.populateGuardOperands();
+                            try self.populateGuardOperands();
                             var lazy: box_guards.LazyGuards = .{
                                 .relations = self.relations,
                                 .set = self.guards,

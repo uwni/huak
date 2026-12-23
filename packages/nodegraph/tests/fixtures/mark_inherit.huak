@@ -1,7 +1,10 @@
 import paint.bounds
 import assertions.assert
 import "../../nodegraph.huak".*
+bare := bounds(diagram([Edge(absolute((0pt, 0pt)), absolute((40pt, 0pt)), marks: [])]))
+direct := bounds(diagram([Edge(absolute((0pt, 0pt)), absolute((40pt, 0pt)), marks: [Mark("head", position: 1, reverse: false)])]))
 e := Edge(absolute((0pt, 0pt)), absolute((40pt, 0pt)), marks: [Mark("alias", position: 1, reverse: false, inherit: "head")])
-p := diagram([e])
-assert(len(bounds(p)) == 2, "inherited mark must render")
+with_mark := bounds(diagram([e]))
+assert(with_mark[1].y - with_mark[0].y > bare[1].y - bare[0].y, "inherited arrowhead mark must expand vertical bounds beyond bare shaft")
+assert(with_mark[0] == direct[0] and with_mark[1] == direct[1], "inherited mark must match direct head mark bounds")
 print("mark inherit checks passed")

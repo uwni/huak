@@ -120,7 +120,7 @@ fn certifyCubic(
     if (!bezier.isFinite()) return std.math.inf(f64);
     if (clip_box) |box| {
         if (!box.contains(bezier.p0) or !box.contains(bezier.p1) or !box.contains(bezier.p2) or !box.contains(bezier.p3)) {
-            _ = worstSampleSplit(points, u, bezier, split);
+            worstSampleSplit(points, u, bezier, split);
             return std.math.inf(f64);
         }
     }
@@ -152,7 +152,7 @@ fn certifyCubic(
     return worst;
 }
 
-fn worstSampleSplit(points: []const Point, u: []const f64, bezier: Cubic, split: *usize) f64 {
+fn worstSampleSplit(points: []const Point, u: []const f64, bezier: Cubic, split: *usize) void {
     var worst: f64 = 0;
     for (1..points.len - 1) |i| {
         const d = bezier.at(u[i]).distance(points[i]);
@@ -161,7 +161,6 @@ fn worstSampleSplit(points: []const Point, u: []const f64, bezier: Cubic, split:
             split.* = i;
         }
     }
-    return worst;
 }
 
 fn generateBezier(points: []const Point, u: []const f64, t1: Point, t2: Point) Cubic {
@@ -269,7 +268,8 @@ fn inwardTangent(points: []const Point, comptime end: enum { head, tail }) Point
 }
 
 fn unit(v: Point) Point {
-    return v.normalized() catch .{ .x = 1, .y = 0 };
+    const len = v.norm();
+    return if (std.math.isFinite(len) and len > 0) .{ .x = v.x / len, .y = v.y / len } else .{ .x = 1, .y = 0 };
 }
 
 test "certified cubic fit bounds continuous error and stays inside clip box" {

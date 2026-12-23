@@ -1,7 +1,9 @@
 //! Deterministic content hash (`sha256-<64 lowercase hex>`) of an unpacked
 //! package directory, independent of archive container, timestamps, and order.
 const std = @import("std");
+const paths = @import("paths.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
+const report = paths.fail;
 
 const prefix = "sha256-";
 pub const Formatted = [prefix.len + Sha256.digest_length * 2]u8;
@@ -112,9 +114,4 @@ fn symlinkWithinRoot(link_rel_path: []const u8, target: []const u8) bool {
         if (depth < 0) return false;
     }
     return true;
-}
-
-fn report(allocator: std.mem.Allocator, detail: ?*?[]const u8, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {
-    if (detail) |slot| slot.* = allocator.print(fmt, args) catch return error.OutOfMemory;
-    return err;
 }

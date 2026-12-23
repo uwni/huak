@@ -1,12 +1,13 @@
 // Reusable local artwork. The parent supplies the placement, terminals,
 // external leads and any extra contacts or annotations.
 import assertions.assert
-import geometry.{arc, bezier, circle, joined, rectangle}
-import math.{PI, atan2, floor, sqrt}
+import geometry.{arc, bezier, circle, joined, point_at, rectangle, reverse}
+import math.{PI, atan2, floor, lerp, max, sqrt}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/arrows" as tips
-import "core.huak".{Style, arrow, check_spacing, modulus, round_style, schematic_step, trace, triangle_tip, unit}
+import "@uwni/nodegraph".{Anchor, Node}
+import "core.huak".{Style, arrow, bank, check_spacing, default_unit_length, extent, legend, modulus, pin_pitch, round_style, schematic_step, symbol, terminals, trace, triangle_tip, unit, with_leads}
 
 // The external connection point follows the far edge of the inversion bubble.
 export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2
@@ -258,4 +259,107 @@ export fn hatched_rod(width:length, height:length, style:Style) -> picture
         trace(art, path((x-height/2, -height/2), (x+height/2, height/2)), style)
     end
     return art
+end
+
+export fn body_span(style:Style) -> length
+    return 48*schematic_step(style)
+end
+
+export fn pair_symbol(at:any, art:picture, gap:length, height:length, style:Style; left:string = "A", right:string = "B", outline:path? = none, extra:list = []) -> Node
+    pins := terminals(left, right, reach: body_span(style)/2)
+    trace(art, path(pins[0].point, (-gap, 0pt)), style)
+    trace(art, path((gap, 0pt), pins[1].point), style)
+    pins += extra
+    return symbol(at, (body_span(style), height), pins, style, content: art, outline:)
+end
+
+export fn continuous_symbol(at:any, body:path, height:length, style:Style; art:picture = picture(), right:string = "B", extra:list = [], outline:path? = none, reach:length? = none) -> Node
+    r := reach ?? body_span(style)/2
+    pins := terminals("A", right, reach: r)
+    trace(art, with_leads(pins[0].point, body, pins[1].point), style)
+    pins += extra
+    return symbol(at, (2*r, height), pins, style, content: art, outline:)
+end
+
+export fn transformer_windings(art:picture, column:length, reach:length, primary:path, primary_turns:int, primary_taps:dict, secondary:path, secondary_turns:int, secondary_taps:dict, style:Style) -> list
+    pins := []
+    for row in [[-1, "P", primary, primary_turns, primary_taps], [1, "S", secondary, secondary_turns, secondary_taps]] do
+        side:int := row[0]
+        prefix:string := row[1]
+        coils:path := row[2]
+        count:int := row[3]
+        taps:dict := row[4]
+        coil := transformed(coils, compose(rotate(side*90deg), translate((side*column, 0pt))))
+        if side == 1 then coil = reverse(coil) end
+        top := Anchor(prefix+"1", (side*reach, point_at(coil, 0).y), port: true)
+        bottom := Anchor(prefix+"2", (side*reach, point_at(coil, len(coil)).y), port: true)
+        pins += [top, bottom]
+        trace(art, with_leads(top.point, coil, bottom.point), style)
+        for name in taps.keys() do
+            turn:int := taps[name]
+            assert(turn > 0 and turn < count, "tap must be between two turns")
+            p := lerp(top.point, bottom.point, turn/count)
+            pins += [Anchor(name, p, port: true)]
+            trace(art, path((side*column, p.y), p), style)
+        end
+    end
+    return pins
+end
+
+export fn fuse_symbol(at:any, style:Style) -> Node
+    u := schematic_step(style)
+    check_spacing(5*u, style)
+    return continuous_symbol(at, path((-13*u, 0pt), (13*u, 0pt)), 10*u, style, outline: rectangle((-13*u, -5*u), 26*u, 10*u))
+end
+
+export fn ground_symbol(at:any, step_units:int, style:Style) -> Node
+    step := step_units*schematic_step(style)
+    check_spacing(step, style)
+    art := picture()
+    pin := Anchor("GND", (0pt, 3*step), port: true)
+    trace(art, path(pin.point, (0pt, -step)), style)
+    append(art, ground_bars(step, style:), translate((0pt, -step)))
+    return symbol(at, (6*step, 6*step), [pin], style, content: art)
+end
+
+export fn ic_symbol(body:text, at:any, left:list, right:list, top:list, bottom:list, pitch:length?, style:Style) -> Node
+    u := schematic_step(style)
+    spacing := pin_pitch(pitch, style)
+    factor := unit(style)/default_unit_length
+    width := extent(max(len(top), len(bottom)), spacing, max(44*u, body.width*factor+16*u), style)
+    height := extent(max(len(left), len(right)), spacing, max(32*u, body.height*factor+16*u), style)
+    pins := bank(left, (-width/2, 0pt), spacing)
+    pins += bank(right, (width/2, 0pt), spacing)
+    pins += bank(top, (0pt, height/2), spacing, horizontal: true)
+    pins += bank(bottom, (0pt, -height/2), spacing, horizontal: true)
+    art := picture()
+    legend(art, body, (0pt, 0pt), style)
+    return symbol(at, (width, height), pins, style, content: art, outline: rectangle((-width/2, -height/2), width, height))
+end
+
+export fn logic_output(art:picture, inverted:bool, style:Style) -> Anchor
+    u := schematic_step(style)
+    x := 16*u
+    if inverted then x = bubble(art, (x, 0pt), style).x end
+    y := Anchor("Y", (26*u, 0pt), port: true)
+    trace(art, path((x, 0pt), y.point), style)
+    return y
+end
+
+export fn d_flip_flop_symbol(at:any, style:Style) -> Node
+    u := schematic_step(style)
+    outline := rectangle((-21*u, -21*u), 42*u, 42*u)
+    pins := [
+        Anchor("D", (-21*u, 10*u), port: true),
+        Anchor("CLK", (-21*u, -10*u), port: true),
+        Anchor("Q", (21*u, 10*u), port: true),
+        Anchor("Qbar", (21*u, -10*u), port: true),
+    ]
+    art := picture()
+    trace(art, path([(-21*u, -6*u), (-14*u, -10*u), (-21*u, -14*u)]), style)
+    legend(art, typ[D], (-13*u, 10*u), style)
+    legend(art, typ[Q], (13*u, 10*u), style)
+    legend(art, typ[Q], (13*u, -10*u), style)
+    trace(art, path((10*u, -5*u), (16*u, -5*u)), style)
+    return symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
 end

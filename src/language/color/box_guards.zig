@@ -91,14 +91,7 @@ pub fn materialize(relations: []const ?expr.Id, set: GuardSet, pass: *const Pass
     for (set.items[0..set.len]) |fact| {
         const rel_id = relations[fact.id] orelse continue;
         const r = p.relation(rel_id) catch continue;
-        const op: expr.Comparison = if (fact.truth) r.op else switch (r.op) {
-            .equal => .not_equal,
-            .not_equal => .equal,
-            .less => .greater_equal,
-            .less_equal => .greater,
-            .greater => .less_equal,
-            .greater_equal => .less,
-        };
+        const op: expr.Comparison = if (fact.truth) r.op else r.op.negate();
         if (op == .not_equal) continue;
 
         const left_lit = p.nodes[r.left.index].comparisonLiteral() catch continue;

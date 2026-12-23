@@ -40,15 +40,13 @@ export fn ic(body:text, at:any = grid(0, 0); left:list = [], right:list = [], to
     return make(body, at, left:, right:, top:, bottom:, pitch:, style:)
 end
 
-export fn mux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
-    make:function := resolve("mux", style)
+fn selector_dispatch(name:string, n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
     return make(n, at, pitch:, style:)
 end
 
-export fn demux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
-    make:function := resolve("demux", style)
-    return make(n, at, pitch:, style:)
-end
+export mux := selector_dispatch.with("mux")
+export demux := selector_dispatch.with("demux")
 
 export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = Style()) -> Node
     make:function := resolve("inductor", style)
@@ -146,15 +144,14 @@ export fn waveguide_mode(at:any = grid(0, 0); mode:text? = none, style:Style = S
     return make(at, mode:, style:)
 end
 
-export fn mode_suppressor(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("mode_suppressor", style)
+fn label_dispatch(name:string, at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
     return make(at, label:, style:)
 end
 
-export fn mode_filter(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("mode_filter", style)
-    return make(at, label:, style:)
-end
+export mode_suppressor := label_dispatch.with("mode_suppressor")
+export mode_filter := label_dispatch.with("mode_filter")
+export turnstile_antenna := label_dispatch.with("turnstile_antenna")
 
 export fn directional_phase_changer(at:any = grid(0, 0); phase:text? = none, style:Style = Style()) -> Node
     make:function := resolve("directional_phase_changer", style)
@@ -176,35 +173,26 @@ export fn polarization_rotator(at:any = grid(0, 0); angle:text? = none, style:St
     return make(at, angle:, style:)
 end
 
-export fn delay_line_detached(at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("delay_line_detached", style)
+fn delay_pair_dispatch(name:string, at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
     return make(at, first_delay:, second_delay:, style:)
 end
 
-export fn delay_line_tapped(at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("delay_line_tapped", style)
-    return make(at, first_delay:, second_delay:, style:)
-end
+export delay_line_detached := delay_pair_dispatch.with("delay_line_detached")
+export delay_line_tapped := delay_pair_dispatch.with("delay_line_tapped")
 
 export fn radar_antenna(at:any = grid(0, 0); elevation:text? = none, azimuth:text? = none, style:Style = Style()) -> Node
     make:function := resolve("radar_antenna", style)
     return make(at, elevation:, azimuth:, style:)
 end
 
-export fn turnstile_antenna(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("turnstile_antenna", style)
-    return make(at, label:, style:)
-end
-
-export fn sine_generator(at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("sine_generator", style)
+fn frequency_dispatch(name:string, at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
+    make:function := resolve(name, style)
     return make(at, frequency:, style:)
 end
 
-export fn sawtooth_generator(at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
-    make:function := resolve("sawtooth_generator", style)
-    return make(at, frequency:, style:)
-end
+export sine_generator := frequency_dispatch.with("sine_generator")
+export sawtooth_generator := frequency_dispatch.with("sawtooth_generator")
 
 fn pair_label_dispatch(name:string, at:any = grid(0, 0); from:text? = none, to:text? = none, style:Style = Style()) -> Node
     make:function := resolve(name, style)

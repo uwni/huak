@@ -35,14 +35,7 @@ pub fn maskFor(
     truth: bool,
     region_opts: region_ops.Options,
 ) !Path {
-    const eff: expr.Comparison = if (truth) op else switch (op) {
-        .equal => .not_equal,
-        .not_equal => .equal,
-        .less => .greater_equal,
-        .less_equal => .greater,
-        .greater => .less_equal,
-        .greater_equal => .less,
-    };
+    const eff: expr.Comparison = if (truth) op else op.negate();
     return switch (eff) {
         .less => part.negative.clone(allocator),
         .greater => part.positive.clone(allocator),
@@ -90,7 +83,6 @@ pub fn checkThinZero(
     options: Field.Options,
     function: anytype,
     points: anytype,
-    relations: []const ?expr.Id,
     domain_box: Box,
 ) !void {
     const eq_facts = try allocator.dupe(?bool, facts);
@@ -104,13 +96,11 @@ pub fn checkThinZero(
         .function = function,
         .points = points,
         .facts = eq_facts,
-        .relations = relations,
     };
     var ne_eval: leaf_query.LeafPoints(@TypeOf(function), @TypeOf(points)) = .{
         .function = function,
         .points = points,
         .facts = ne_facts,
-        .relations = relations,
     };
 
     var tested: usize = 0;
@@ -141,12 +131,10 @@ pub fn checkThinZero(
                 },
                 .close => continue,
             };
-            if (!pointNearClip(clip, bbox, pt, options.boundary_tolerance)) continue;
+            if (!try pointNearClip(clip, bbox, pt, options.boundary_tolerance)) continue;
             if (!try isNearZero(points, r, pt, domain_box, options.boundary_tolerance)) continue;
             tested += 1;
-            const c_eq = eq_eval.evaluate(.{ pt.x, pt.y }) catch return error.UnrepresentablePoint;
-            const c_ne = ne_eval.evaluate(.{ pt.x, pt.y }) catch return error.UnrepresentablePoint;
-            if (c_eq.maxDiff(c_ne) > options.tolerance) return error.UnrepresentablePoint;
+            try checkProbe(&eq_eval, &ne_eval, pt, options.tolerance);
             if (tested >= 16) break;
         }
         if (tested >= 16) break;
@@ -162,30 +150,46 @@ pub fn checkThinZero(
         };
         for (probes) |pt| {
             if (!try isNearZero(points, r, pt, domain_box, options.boundary_tolerance)) continue;
-            const c_eq = eq_eval.evaluate(.{ pt.x, pt.y }) catch return error.UnrepresentablePoint;
-            const c_ne = ne_eval.evaluate(.{ pt.x, pt.y }) catch return error.UnrepresentablePoint;
-            if (c_eq.maxDiff(c_ne) > options.tolerance) return error.UnrepresentablePoint;
+            try checkProbe(&eq_eval, &ne_eval, pt, options.tolerance);
         }
     }
+}
+
+fn checkProbe(eq_eval: anytype, ne_eval: anytype, pt: g.Point, tolerance: f64) !void {
+    const c_eq = eq_eval.evaluate(.{ pt.x, pt.y }) catch |err| switch (err) {
+        error.OutOfMemory, error.ExpressionLimit => return err,
+        else => return error.UnrepresentablePoint,
+    };
+    const c_ne = ne_eval.evaluate(.{ pt.x, pt.y }) catch |err| switch (err) {
+        error.OutOfMemory, error.ExpressionLimit => return err,
+        else => return error.UnrepresentablePoint,
+    };
+    if (c_eq.maxDiff(c_ne) > tolerance) return error.UnrepresentablePoint;
 }
 
 fn isNearZero(points: anytype, r: expr.Relation, pt: g.Point, box: Box, boundary_tol: f64) !bool {
     const x = std.math.clamp(pt.x, box[0].lo, box[0].hi);
     const y = std.math.clamp(pt.y, box[1].lo, box[1].hi);
     try points.state.start(.{ x, y });
-    const l = points.state.scalars.evaluate(.{ .ref = r.left }) catch return false;
-    const rv = points.state.scalars.evaluate(.{ .ref = r.right }) catch return false;
+    const l = points.state.scalars.evaluate(.{ .ref = r.left }) catch |err| switch (err) {
+        error.OutOfMemory, error.ExpressionLimit => return err,
+        else => return false,
+    };
+    const rv = points.state.scalars.evaluate(.{ .ref = r.right }) catch |err| switch (err) {
+        error.OutOfMemory, error.ExpressionLimit => return err,
+        else => return false,
+    };
     const scale = @max(1.0, @abs(l), @abs(rv));
     return @abs(l - rv) <= @max(1e-9, boundary_tol * 4.0) * scale;
 }
 
-fn pointNearClip(clip: *const Path, bbox: g.BBox, pt: g.Point, tol: f64) bool {
+fn pointNearClip(clip: *const Path, bbox: g.BBox, pt: g.Point, tol: f64) !bool {
     const pad = @max(1e-9, tol);
     if (pt.x < bbox.min.x - pad or pt.x > bbox.max.x + pad or pt.y < bbox.min.y - pad or pt.y > bbox.max.y + pad) return false;
-    if ((region_ops.windingAt(clip.*, pt) catch 0) != 0) return true;
+    if ((try region_ops.windingAt(clip.*, pt)) != 0) return true;
     const offsets = [_][2]f64{ .{ pad, 0 }, .{ -pad, 0 }, .{ 0, pad }, .{ 0, -pad } };
     for (offsets) |d| {
-        if ((region_ops.windingAt(clip.*, .{ .x = pt.x + d[0], .y = pt.y + d[1] }) catch 0) != 0) return true;
+        if ((try region_ops.windingAt(clip.*, .{ .x = pt.x + d[0], .y = pt.y + d[1] })) != 0) return true;
     }
     return false;
 }

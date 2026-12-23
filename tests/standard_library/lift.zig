@@ -157,7 +157,7 @@ test "visibility depth envelopes expose one vector mask per native source" {
             \\assert(len(v) == 2)
             \\assert(abs(abs(signed_area(v[0]))-20) < 1e-8)
             \\assert(abs(abs(signed_area(v[1]))-12) < 1e-8)
-            \\strict := visible([a,b], [p,p], crossings: [[-1],[]], certified: true)
+            \\strict := visible([a,b], [p,p], crossings: [[-1],[]])
             \\assert(abs(abs(signed_area(strict[0]))-12) < 0.02)
             \\assert(abs(abs(signed_area(strict[1]))-20) < 0.02)
             \\r := visible([a,b], [p,p], crossings: [[-1],[]], grants: [[0,1]])
@@ -165,16 +165,11 @@ test "visibility depth envelopes expose one vector mask per native source" {
             \\l := visible([a,b], [p,p], layers: true, grants: [])
             \\assert(abs(abs(signed_area(l[0]))-20) < 1e-8)
             \\assert(abs(abs(signed_area(l[1]))-20) < 1e-8)
-            \\pic := weave(depth: true) do
+            \\pic := weave do
             \\    +draw a with p crossings [1]
             \\    +draw b with p
             \\end
             \\assert(len(pic.children) == 2)
-            \\native := weave(certified: true) do
-            \\    +draw a with p crossings [-1]
-            \\    +draw b with p
-            \\end
-            \\assert(len(native.children) == 2)
         , optimize);
         defer program.deinit();
         var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});

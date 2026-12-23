@@ -46,7 +46,6 @@ const typstMetrics = typesetting.typstMetrics;
 const checkedIndex = conversions.checkedIndex;
 pub const SceneOwner = @import("runtime/objects.zig").Owner;
 pub const Format = renderer.Format;
-pub const Output = renderer.Output;
 pub const StrokeCache = @import("runtime/StrokeCache.zig");
 /// Host-owned services borrowed until this execution ends.
 pub const Backends = struct {
@@ -286,7 +285,7 @@ pub fn nativeDiagnostic(self: *const Runtime) []const u8 {
     return self.native_message;
 }
 
-pub fn render(self: *Runtime, value: Value, format: Format) !Output {
+pub fn render(self: *Runtime, value: Value, format: Format) !renderer.Output {
     if (self.outputs_taken) return error.InvalidState;
     const target = try object_handles.objectValue(self, value, false);
     var selected = try target.owner.viewWithBounds(self.gpa, target.index, renderer.FrameBounds{ .frames = self.frames.items });
@@ -348,8 +347,6 @@ pub fn from(ctx: ?*anyopaque) *Runtime {
 fn diagnostic(ctx: ?*anyopaque) []const u8 {
     return from(ctx).native_message;
 }
-
-pub const color = conversions.color;
 
 pub fn path(self: *Runtime, value: Value) !Path {
     return self.path_values.items[try checkedIndex(value, .path, self.path_values.items.len)];

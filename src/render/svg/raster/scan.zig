@@ -40,17 +40,17 @@ fn premultiplied(r: f32, g_: f32, b: f32, a: f32) [4]f32 {
 
 /// Composites straight-alpha `src` over premultiplied `dst` in channel space.
 pub inline fn blendOver(dst: *[4]f32, src: Color) void {
-    blendRgba(dst, @floatCast(src.r), @floatCast(src.g), @floatCast(src.b), @floatCast(src.a));
-}
-
-inline fn blendRgba(dst: *[4]f32, r: f32, g_: f32, b: f32, a: f32) void {
+    const a: f32 = @floatCast(src.a);
     if (a <= 0) return;
+    const r: f32 = @floatCast(src.r);
+    const g_: f32 = @floatCast(src.g);
+    const b: f32 = @floatCast(src.b);
     if (a >= 1) {
         dst.* = .{ r, g_, b, 1 };
         return;
     }
-    const src = premultiplied(r, g_, b, a);
-    for (dst, src) |*channel, value| channel.* = value + channel.* * (1.0 - a);
+    const pm = premultiplied(r, g_, b, a);
+    for (dst, pm) |*channel, value| channel.* = value + channel.* * (1.0 - a);
 }
 
 const FixedPoint = struct { x: i64, y: i64 };
@@ -158,86 +158,66 @@ pub fn triangle(strip: *const Strip, v0_in: Vertex, v1_in: Vertex, v2_in: Vertex
     const px0: i64 = @as(i64, sx0) * fixed_step + fixed_half;
     const py0: i64 = @as(i64, sy0) * fixed_step + fixed_half;
 
-    var row0 = edgeEval128(f1, f2, px0, py0);
-    var row1 = edgeEval128(f2, f0, px0, py0);
-    var row2 = edgeEval128(f0, f1, px0, py0);
+    const row0 = edgeEval128(f1, f2, px0, py0);
+    const row1 = edgeEval128(f2, f0, px0, py0);
+    const row2 = edgeEval128(f0, f1, px0, py0);
 
     // Fast i64 stepping when values fit safely inside i64.
-    const fits_i64 = max_abs <= 1.0e7;
-    if (fits_i64) {
-        var r0: i64 = @intCast(row0);
-        var r1: i64 = @intCast(row1);
-        var r2: i64 = @intCast(row2);
-        const sx_0: i64 = @intCast(step_x0);
-        const sx_1: i64 = @intCast(step_x1);
-        const sx_2: i64 = @intCast(step_x2);
-        const sy_0: i64 = @intCast(step_y0);
-        const sy_1: i64 = @intCast(step_y1);
-        const sy_2: i64 = @intCast(step_y2);
-        const b0: i64 = @intCast(bias0);
-        const b1: i64 = @intCast(bias1);
-        const b2: i64 = @intCast(bias2);
-
-        var sy = sy0;
-        while (sy < sy1) : (sy += 1) {
-            var e0 = r0;
-            var e1 = r1;
-            var e2 = r2;
-            const row_base = @as(usize, sy - strip.sy_start) * strip.sub_w;
-            var sx = sx0;
-            while (sx < sx1) : (sx += 1) {
-                if (((e0 + b0) | (e1 + b1) | (e2 + b2)) >= 0) {
-                    if ((e0 | e1 | e2) >= 0) {
-                        const w0 = @as(f64, @floatFromInt(e0)) * inv_area;
-                        const w1 = @as(f64, @floatFromInt(e1)) * inv_area;
-                        shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, w0, w1, 1.0 - w0 - w1);
-                    } else {
-                        const c0 = @max(@as(i64, 0), e0);
-                        const c1 = @max(@as(i64, 0), e1);
-                        const c2 = @max(@as(i64, 0), e2);
-                        const inv_w = 1.0 / @as(f64, @floatFromInt(c0 + c1 + c2));
-                        shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, @as(f64, @floatFromInt(c0)) * inv_w, @as(f64, @floatFromInt(c1)) * inv_w, @as(f64, @floatFromInt(c2)) * inv_w);
-                    }
-                }
-                e0 += sx_0;
-                e1 += sx_1;
-                e2 += sx_2;
-            }
-            r0 += sy_0;
-            r1 += sy_1;
-            r2 += sy_2;
-        }
-        return;
+    if (max_abs <= 1.0e7) {
+        stepTriangle(i64, strip, v0, v1, v2, inv_area, sx0, sx1, sy0, sy1, .{ @intCast(row0), @intCast(row1), @intCast(row2) }, .{ @intCast(step_x0), @intCast(step_x1), @intCast(step_x2) }, .{ @intCast(step_y0), @intCast(step_y1), @intCast(step_y2) }, .{ @intCast(bias0), @intCast(bias1), @intCast(bias2) }, shader);
+    } else {
+        stepTriangle(i128, strip, v0, v1, v2, inv_area, sx0, sx1, sy0, sy1, .{ row0, row1, row2 }, .{ step_x0, step_x1, step_x2 }, .{ step_y0, step_y1, step_y2 }, .{ bias0, bias1, bias2 }, shader);
     }
+}
 
+inline fn stepTriangle(
+    comptime Int: type,
+    strip: *const Strip,
+    v0: Vertex,
+    v1: Vertex,
+    v2: Vertex,
+    inv_area: f64,
+    sx0: u32,
+    sx1: u32,
+    sy0: u32,
+    sy1: u32,
+    row_init: [3]Int,
+    step_x: [3]Int,
+    step_y: [3]Int,
+    bias: [3]Int,
+    shader: anytype,
+) void {
+    var r0 = row_init[0];
+    var r1 = row_init[1];
+    var r2 = row_init[2];
     var sy = sy0;
     while (sy < sy1) : (sy += 1) {
-        var e0 = row0;
-        var e1 = row1;
-        var e2 = row2;
+        var e0 = r0;
+        var e1 = r1;
+        var e2 = r2;
         const row_base = @as(usize, sy - strip.sy_start) * strip.sub_w;
         var sx = sx0;
         while (sx < sx1) : (sx += 1) {
-            if (e0 + bias0 >= 0 and e1 + bias1 >= 0 and e2 + bias2 >= 0) {
-                if (e0 >= 0 and e1 >= 0 and e2 >= 0) {
+            if (((e0 + bias[0]) | (e1 + bias[1]) | (e2 + bias[2])) >= 0) {
+                if ((e0 | e1 | e2) >= 0) {
                     const w0 = @as(f64, @floatFromInt(e0)) * inv_area;
                     const w1 = @as(f64, @floatFromInt(e1)) * inv_area;
                     shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, w0, w1, 1.0 - w0 - w1);
                 } else {
-                    const c0 = @max(@as(i128, 0), e0);
-                    const c1 = @max(@as(i128, 0), e1);
-                    const c2 = @max(@as(i128, 0), e2);
+                    const c0 = @max(@as(Int, 0), e0);
+                    const c1 = @max(@as(Int, 0), e1);
+                    const c2 = @max(@as(Int, 0), e2);
                     const inv_w = 1.0 / @as(f64, @floatFromInt(c0 + c1 + c2));
                     shade(shader, &strip.pixels[row_base + sx], v0, v1, v2, @as(f64, @floatFromInt(c0)) * inv_w, @as(f64, @floatFromInt(c1)) * inv_w, @as(f64, @floatFromInt(c2)) * inv_w);
                 }
             }
-            e0 += step_x0;
-            e1 += step_x1;
-            e2 += step_x2;
+            e0 += step_x[0];
+            e1 += step_x[1];
+            e2 += step_x[2];
         }
-        row0 += step_y0;
-        row1 += step_y1;
-        row2 += step_y2;
+        r0 += step_y[0];
+        r1 += step_y[1];
+        r2 += step_y[2];
     }
 }
 

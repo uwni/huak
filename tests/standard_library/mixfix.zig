@@ -237,19 +237,20 @@ test "composed pictures are independent snapshots and word roles preserve target
         var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
         defer machine.deinit();
         try execute(&machine);
-        for ([_][]const u8{
-            "import drawing.drawing; drawing picture() do draw((0,0)--(1,1)) end",
-            "import drawing.drawing; drawing picture() do fill(geometry.circle((0,0),1)) end",
-            "import drawing.drawing; drawing picture() do filldraw(geometry.circle((0,0),1),color.rgb(0,0,0),pen(color.rgb(1,0,0))) end",
-            "import drawing.drawing; drawing picture() do label(typ[Title],(0,0)) end",
-            "import paint.append;import paint\nmixfix(append) append _ in logical_or\nappend paint.sphere 1mm",
-            "import drawing.drawing;import paint.{path, fill, picture};import paint\npic:=picture(640, 480); drawing pic do; fill path((0,0),(1,1)) paint.shifted (0,0);end",
-            "import drawing.drawing;import paint.picture;import paint\npic:=picture(640, 480); drawing pic do; paint.at typ[Missing position];end",
-            "import paint\nvalue:=paint.brush.rainbow",
-        }) |invalid| {
+        for ([_]struct { source: []const u8, message: []const u8 }{
+            .{ .source = "import drawing.drawing; drawing picture() do draw((0,0)--(1,1)) end", .message = "unknown function 'draw'" },
+            .{ .source = "import drawing.drawing; drawing picture() do fill(geometry.circle((0,0),1)) end", .message = "unknown function 'fill'" },
+            .{ .source = "import drawing.drawing; drawing picture() do filldraw(geometry.circle((0,0),1),color.rgb(0,0,0),pen(color.rgb(1,0,0))) end", .message = "unknown function 'filldraw'" },
+            .{ .source = "import drawing.drawing; drawing picture() do label(typ[Title],(0,0)) end", .message = "unknown function 'label'" },
+            .{ .source = "import paint.append;import paint\nmixfix(append) append _ in logical_or\nappend paint.sphere 1mm", .message = "mixfix function 'append' does not accept 1 arguments" },
+            .{ .source = "import drawing.drawing;import paint.{path, fill, picture};import paint\npic:=picture(640, 480); drawing pic do; fill path((0,0),(1,1)) paint.shifted (0,0);end", .message = "expected object, found path" },
+            .{ .source = "import drawing.drawing;import paint.picture;import paint\npic:=picture(640, 480); drawing pic do; paint.at typ[Missing position];end", .message = "expected a newline or ';' between statements" },
+            .{ .source = "import paint\nvalue:=paint.brush.rainbow", .message = "does not export 'brush'" },
+        }) |case| {
             var diagnostic: ?l.compiler.Diagnostic = null;
-            try t.expectError(error.LanguageError, l.compiler.compile(t.allocator, invalid, "invalid-drawing-notation.huak", .{ .optimize = optimize, .source_parser = .init(&library) }, &diagnostic));
+            try t.expectError(error.LanguageError, l.compiler.compile(t.allocator, case.source, "invalid-drawing-notation.huak", .{ .optimize = optimize, .source_parser = .init(&library) }, &diagnostic));
             try t.expect(diagnostic != null);
+            try t.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
         }
     }
 }

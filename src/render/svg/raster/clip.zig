@@ -111,13 +111,8 @@ pub const Mask = struct {
         @memset(bits, 0);
         if (self.edges.len == 0) return;
 
-        // First collect edges overlapping [sy_start + 0.5, sy_start + rows - 0.5].
-        const strip_top = @as(f64, @floatFromInt(sy_start)) + 0.5;
-        const strip_bot = @as(f64, @floatFromInt(sy_start + rows)) - 0.5;
-
         for (0..rows) |r| {
             const y = @as(f64, @floatFromInt(sy_start + @as(u32, @intCast(r)))) + 0.5;
-            if (y < strip_top or y > strip_bot) continue;
             crossings.clearRetainingCapacity();
 
             for (self.edges) |edge| {

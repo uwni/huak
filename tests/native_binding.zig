@@ -9,7 +9,8 @@ fn native() !binding.Functions {
     // Native worker and TLS destructors can reference this mapping. Individual
     // objects are released below; the DSO remains resident until process exit.
     var dynamic = try std.DynLib.open(options.library_path);
-    return binding.load(&dynamic);
+    var info: c.TypstVersionInfo = undefined;
+    return binding.bind(&dynamic, &info);
 }
 
 fn check(functions: *const binding.Functions, status: c.TypstStatus, diagnostics: *?*c.TypstDiagnostics) !void {

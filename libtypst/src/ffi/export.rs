@@ -124,8 +124,7 @@ pub unsafe extern "C" fn typst_layout_export_svg(
         call(diagnostics, || {
             output(out)?;
             let layout = required(layout, "layout")?;
-            let page = crate::export::page_from_frame(layout.inner.frame.clone());
-            let bytes = typst_svg::svg(&page, &typst_svg::SvgOptions::default()).into_bytes();
+            let bytes = crate::export::svg_frame(&layout.inner.frame);
             out.write(owned(TypstBuffer { inner: bytes }));
             Ok(Report::default())
         })
@@ -172,8 +171,7 @@ pub unsafe extern "C" fn typst_scene_export_svg(
         call(diagnostics, || {
             output(out)?;
             let scene = required(scene, "scene")?;
-            let page = crate::export::page_from_frame(scene.inner.frame.clone());
-            let bytes = typst_svg::svg(&page, &typst_svg::SvgOptions::default()).into_bytes();
+            let bytes = crate::export::svg_frame(&scene.inner.frame);
             out.write(owned(TypstBuffer { inner: bytes }));
             Ok(Report::default())
         })

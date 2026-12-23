@@ -14,8 +14,8 @@ const Model = @import("drawing").space.Model;
 const linework = @import("drawing").space.linework;
 const Value = types.Value;
 
-pub const Graph = @import("projection/Graph.zig");
-pub const fields = @import("projection/fields.zig");
+const Graph = @import("projection/Graph.zig");
+const fields = @import("projection/fields.zig");
 
 fn point(p: c.HuakXY) Path.Point {
     return .{ .x = p.x, .y = p.y };
