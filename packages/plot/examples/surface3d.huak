@@ -1,0 +1,51 @@
+import "../plot.huak".*
+import math.cos
+import color.rgb
+import palette
+import space
+
+fn ripple(x:float, y:float) -> float
+    r2 := x*x+y*y
+    return cos(1.8*x*1rad)*cos(1.8*y*1rad)/(1+0.5*r2)
+end
+
+fig := figure with width 18cm height 8.5cm
+smooth_ax := add_panel3d(fig, Panel3D(
+    cell: (0, 0),
+    camera: space.orthographic(-55deg, 30deg),
+))
+linear_ax := add_panel3d(fig, Panel3D(
+    cell: (0, 1),
+    camera: space.orthographic(-55deg, 30deg),
+))
+
+plotting3d smooth_ax do
+    title typ[Smooth Function Surface]
+    +Axis3D("x", smooth_ax.x, ticks: Ticks(step: 1), label: typ[$x$])
+    +Axis3D("y", smooth_ax.y, ticks: Ticks(step: 1), label: typ[$y$])
+    +Axis3D("z", smooth_ax.z, ticks: Ticks(step: 0.5), label: typ[$z$])
+    +Graph3D(ripple, [-2.0, 2.0], [-2.0, 2.0], samples: 12, colormap: palette.diverging(), clim: [-0.8, 1.0])
+    colorbar "right"
+end
+
+grid := [
+    [0.2, 0.5, 0.7, 0.4, 0.1],
+    [0.4, 1.1, 1.4, 0.9, 0.3],
+    [0.6, 1.3, none, 1.2, 0.5],
+    [0.3, 0.8, 1.0, 0.7, 0.2],
+]
+
+plotting3d linear_ax do
+    title typ[Linear Facets with Missing Cell]
+    +Axis3D("x", linear_ax.x, ticks: Ticks(step: 1), label: typ[Col])
+    +Axis3D("y", linear_ax.y, ticks: Ticks(step: 1), label: typ[Row])
+    +Axis3D("z", linear_ax.z, ticks: Ticks(step: 0.5), label: typ[Height])
+    +Surface3D(grid, interpolation: "linear", light: true, mesh: pen(rgb(0.15, 0.15, 0.18, 0.45), 0.4pt), colormap: palette.viridis(), clim: [0, 1.5])
+    colorbar "right"
+end
+
+fig.grids += [
+    Grid(ticks: Ticks(step: 0.5), z: smooth_ax.z, across: [smooth_ax]),
+    Grid(ticks: Ticks(step: 0.5), z: linear_ax.z, across: [linear_ax]),
+]
+default render fig

@@ -1,23 +1,29 @@
 // A render owns one domain per Scale, projected per panel and direction.
 import assertions.assert
-import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, Cells, horizontal, validate_cell, default_break_gap}
+import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, ColorScale, horizontal, validate_cell, default_break_gap}
+import "model3d.huak".{Panel3D, Axis3D, validate_panel3d}
 import "axes.huak".AxisLayout
+import "axes3d.huak".{Axis3DLayout, Fit3D}
 import "breaks.huak".Mapping
 export Mapping
 import "breaks.huak" as cuts
 import "scales.huak" as scales
 import "statistics.huak" as statistics
+import "prepare3d.huak" as prepare3d
 
 export struct LegendEntry(index:int, label:text)
     endpoint:Endpoint? = none
 end
 
 export struct View
-    source:Panel
+    source:any
     layers:list
     series_indices:list = []
     x:scales.Domain
     y:scales.Domain
+    z:scales.Domain? = none
+    is_3d:bool = false
+    fit3d:Fit3D? = none
     axes:list = []
     // Shared figure domains include conversions used only by a grid.
     domains:list = []
@@ -41,7 +47,7 @@ export struct View
     title_offset:length = 0pt
     color_offset:length = 0pt
     color_right:length = 0pt
-    color_layer:Cells? = none
+    color_layer:ColorScale? = none
     color_ticks:list = []
     color_labels:list = []
 end
@@ -176,6 +182,7 @@ end
 // Expansion can produce several primitives per input. Use the original index
 // to recover both the insertion order and the coordinate binding.
 struct Group(x:int, y:int)
+    z:int = -1
     layers:list = []
     indices:list = []
 end
@@ -183,6 +190,8 @@ end
 // Resolve object identities to dense indices while collecting observations.
 // The second pass only reads these indices and cannot register a new scale.
 struct Prepared(x:int, y:int)
+    z:int = -1
+    is_3d:bool = false
     axis_scales:list = []
     layers:list = []
     indices:list = []
@@ -226,7 +235,47 @@ fn prepare_layers(panel:Panel, inputs:list) -> Prepared
     return result
 end
 
+fn prepare_layers3d(panel:Panel3D, inputs:list) -> Prepared
+    groups := {}
+    ordered := []
+    result := Prepared(slot(inputs, panel.x), slot(inputs, panel.y), z: slot(inputs, panel.z), is_3d: true)
+    for i in 0:len(panel.layers)-1 do
+        layer:any := panel.layers[i]
+        x := result.x; y := result.y; z := result.z
+        if layer.x != none then x = slot(inputs, layer.x) end
+        if layer.y != none then y = slot(inputs, layer.y) end
+        if layer.z != none then z = slot(inputs, layer.z) end
+        key := str(x)+"/"+str(y)+"/"+str(z)
+        if not dict_contains(groups, key) then groups[key] = Group(x, y, z:) end
+        group:Group := groups[key]
+        group.layers += [layer]
+        group.indices += [i]
+        result.groups += [group]
+        ordered += [[]]
+    end
+    result.axis_scales = [slot(inputs, axis.scale) for axis in panel.axes]
+    for key in keys(groups) do
+        group:Group := groups[key]
+        expanded := prepare3d.expand3d(group.layers, inputs[group.x].kind, inputs[group.y].kind, group.indices)
+        for j in 0:len(expanded.layers)-1 do
+            ordered[expanded.indices[j]] += [expanded.layers[j]]
+        end
+    end
+    for i in 0:len(ordered)-1 do
+        group:Group := result.groups[i]
+        for item in ordered[i] do
+            prepare3d.collect3d(inputs[group.x], item, "x")
+            prepare3d.collect3d(inputs[group.y], item, "y")
+            prepare3d.collect3d(inputs[group.z], item, "z")
+            result.layers += [item]
+            result.indices += [i]
+        end
+    end
+    return result
+end
+
 export struct Binding(x:Mapping, y:Mapping)
+    z:Mapping? = none
 end
 
 fn bind(view:View, domain:scales.Domain, along_x:bool) -> Mapping
@@ -260,37 +309,71 @@ export fn projection(view:View, scale:Scale, along_x:bool) -> Mapping?
     return none
 end
 
+export fn projection3d(view:View, scale:Scale, axis:string) -> Mapping?
+    want := view.maps[0]
+    if axis == "y" then want = view.maps[1]
+    elseif axis == "z" then want = view.maps[2] end
+    if same_ref(want.domain.spec, scale) then return want end
+    for r in view.axes do
+        if r.spec.axis == axis and same_ref(r.mapping.domain.spec, scale) then return r.mapping end
+    end
+    for domain in view.domains do
+        if not same_ref(domain.spec, scale) then continue end
+        if same_ref(root(domain), root(want.domain)) then return Mapping(domain, axis != "z") end
+    end
+    return none
+end
+
 export fn prepare(fig:Figure) -> list
     assert(fig.width > 0pt and fig.height > 0pt, "figure dimensions must be positive")
     inputs := []; prepared := []
     for i in 0:len(fig.panels)-1 do
-        panel:Panel := fig.panels[i]
-        validate_cell(panel.cell)
-        for j in 0:i-1 do assert(fig.panels[j].cell != panel.cell, "panel cell is already occupied") end
-        prepared += [prepare_layers(panel, inputs)]
+        panel:any := fig.panels[i]
+        if panel.kind == "panel3d" then
+            p3:Panel3D := panel
+            validate_panel3d(p3)
+            for j in 0:i-1 do assert(fig.panels[j].cell != p3.cell, "panel cell is already occupied") end
+            prepared += [prepare_layers3d(p3, inputs)]
+        else
+            p2:Panel := panel
+            validate_cell(p2.cell)
+            for j in 0:i-1 do assert(fig.panels[j].cell != p2.cell, "panel cell is already occupied") end
+            prepared += [prepare_layers(p2, inputs)]
+        end
     end
     for grid in fig.grids do
-        for scale in [grid.x, grid.y] do
+        for scale in [grid.x, grid.y, grid.z] do
             if scale != none and scale.conversion != none then slot(inputs, scale) end
         end
     end
     resolved := domains(inputs)
     views := []
     for i in 0:len(fig.panels)-1 do
-        panel:Panel := fig.panels[i]
+        panel:any := fig.panels[i]
         data:Prepared := prepared[i]
         x := resolved[data.x]
         y := resolved[data.y]
-        view := View(source: panel, layers: data.layers, series_indices: data.indices, x:, y:, domains: resolved)
-        bind(view, x, true)
-        bind(view, y, false)
-        view.bindings = [Binding(bind(view, resolved[group.x], true), bind(view, resolved[group.y], false)) for group in data.groups]
-        for j in 0:len(panel.axes)-1 do
-            spec:Axis := panel.axes[j]
-            m := bind(view, resolved[data.axis_scales[j]], horizontal(spec.side))
-            view.axes += [AxisLayout(spec, m)]
+        if data.is_3d then
+            p3:Panel3D := panel
+            z := resolved[data.z]
+            view := View(source: p3, layers: data.layers, series_indices: data.indices, x:, y:, z:, is_3d: true, domains: resolved)
+            view.maps += [Mapping(x, true), Mapping(y, true), Mapping(z, false)]
+            view.bindings = [Binding(Mapping(resolved[group.x], true), Mapping(resolved[group.y], true), z: Mapping(resolved[group.z], false)) for group in data.groups]
+            view.axes = [Axis3DLayout(p3.axes[j], Mapping(resolved[data.axis_scales[j]], p3.axes[j].axis != "z")) for j in 0:len(p3.axes)-1]
+            views += [view]
+        else
+            p2:Panel := panel
+            view := View(source: p2, layers: data.layers, series_indices: data.indices, x:, y:, domains: resolved)
+            bind(view, x, true)
+            bind(view, y, false)
+            view.bindings = [Binding(bind(view, resolved[group.x], true), bind(view, resolved[group.y], false)) for group in data.groups]
+            for j in 0:len(p2.axes)-1 do
+                spec:Axis := p2.axes[j]
+                m := bind(view, resolved[data.axis_scales[j]], horizontal(spec.side))
+                view.axes += [AxisLayout(spec, m)]
+            end
+            views += [view]
         end
-        views += [view]
     end
     return views
 end
@@ -321,15 +404,8 @@ export fn affine_point(panel:View, x:any, y:any) -> vec2
 end
 
 fn raw_value(scale:scales.Domain, item:any, value:float, dimension:string, row:int) -> float
-    if scale.kind == "category" and item.category_dimension == dimension then
-        cats:list := item.categories
-        local:int := item.category_indices[row]
-        assert(local >= 0 and local < len(cats), "category geometry exceeds its cell")
-        mapped := scales.index(scale.categories, cats[local])
-        assert(mapped >= 0, "unknown shared category")
-        return float(mapped)+value-local
-    end
-    return value
+    if scale.kind != "category" or item.category_dimension != dimension then return value end
+    return scales.category_value(scale, item.categories, item.category_indices, value, row)
 end
 
 export fn raw_point(panel:View, item:any, x:float, y:float, row:int) -> vec2

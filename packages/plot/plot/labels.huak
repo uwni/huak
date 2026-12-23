@@ -68,6 +68,19 @@ export fn place(dst:picture, body:text, point:vec2, anchor:vec2 = (0.5, 0.5), an
     append(dst, item, translate(point-origin))
 end
 
+export fn tick_labels(values:list, domain_kind:string, supplied:list?, visible:bool, format:string, size:length, style:typ.module?) -> list
+    assert(size > 0pt, "font size must be positive")
+    if supplied != none then
+        assert(len(supplied) == len(values), "tick positions and labels differ in length")
+        return supplied
+    end
+    if not visible then return [] end
+    if domain_kind == "category" then
+        return [literal(str(value), size, style) for value in values]
+    end
+    return [number(value, size, format, style) for value in values]
+end
+
 export fn extent(body:text, angle:angle = 0deg) -> vec2
     box := bounds(transformed(label(body, (0pt, 0pt)), rotate(angle)))
     return box[1]-box[0]

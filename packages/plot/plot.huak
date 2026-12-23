@@ -4,16 +4,19 @@ import "plot/position.huak".{Position, inside, outside}
 export Position, inside, outside
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
 import "plot/model.huak".{Figure, Panel, Scale, Ticks, Axis, Grid, Marker, BarLabels, BarDatum, GrowFromBaseline, Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_panel, derived, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, on_scales, arrowed}
+import "plot/model3d.huak".{Panel3D, Axis3D, Heatmap3D, Bar3D, Surface3D, Graph3D, add_panel3d, insert3d}
+import space
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
 import "plot/fills.huak".linear
 import "plot/statistics.huak".{area, where_above, where_below}
-export Figure, Panel, Scale, Ticks, Axis, Grid, Marker, BarLabels, BarDatum, GrowFromBaseline
+export Figure, Panel, Panel3D, Scale, Ticks, Axis, Axis3D, Grid, Marker, BarLabels, BarDatum, GrowFromBaseline
 export Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
-export add_panel, derived, area, where_above, where_below
+export Heatmap3D, Bar3D, Surface3D, Graph3D
+export add_panel, add_panel3d, derived, area, where_above, where_below
 export on_scales, arrowed
 export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels
-export insert, marker, custom_marker, render, linear
+export insert, insert3d, marker, custom_marker, render, linear
 
 precedence attributes
     below logical_or
@@ -24,14 +27,19 @@ precedence insertion
 end
 mixfix(Figure) figure with width _ height _ in unary
 mixfix(Axis) axis _ on _ in unary
+mixfix(Axis3D) axis3d _ on _ in unary
 mixfix(Lines) lines x _ y _ in unary
 mixfix(Scatter) scatter x _ y _ in unary
 mixfix(Dumbbell) dumbbell categories _ from _ to _ in unary
 mixfix(Graph) graph _ over _ in unary
+mixfix(Graph3D) graph3d _ over _ by _ in unary
 mixfix(Parametric) parametric _ over _ in unary
 mixfix(Bar) bar categories _ values _ in unary
+mixfix(Bar3D) bar3d x _ y _ z _ in unary
 mixfix(Hist) hist _ in unary
 mixfix(Heatmap) heatmap _ in unary
+mixfix(Heatmap3D) heatmap3d _ in unary
+mixfix(Surface3D) surface3d _ in unary
 mixfix(Errorbars) errorbars x _ y _ errors _ in unary
 mixfix(Band) band x _ lower _ upper _ in unary
 mixfix(area) area x _ y _ in unary
@@ -81,6 +89,44 @@ export expand_block plotting(target:Panel)
     mixfix(yscale) yscale _ in logical_or
     mixfix(xlim) xlim _ in logical_or
     mixfix(ylim) ylim _ in logical_or
+    mixfix(legend) legend _ in logical_or
+    mixfix(colorbar) colorbar _ in logical_or
+    ...
+    return target
+end
+
+fn set_title3d(target:Panel3D, value:text); target.title = value; end
+fn set_xscale3d(target:Panel3D, value:string); target.x.kind = value; end
+fn set_yscale3d(target:Panel3D, value:string); target.y.kind = value; end
+fn set_zscale3d(target:Panel3D, value:string); target.z.kind = value; end
+fn set_xlim3d(target:Panel3D, value:list); target.x.limits = value; end
+fn set_ylim3d(target:Panel3D, value:list); target.y.limits = value; end
+fn set_zlim3d(target:Panel3D, value:list); target.z.limits = value; end
+fn set_view3d(target:Panel3D, value:space.Camera); target.camera = value; end
+fn set_legend3d(target:Panel3D, value:Position?); target.legend = value; end
+fn set_colorbar3d(target:Panel3D, value:string); target.colorbar = value; end
+
+export expand_block plotting3d(target:Panel3D)
+    add := insert3d.with(target)
+    title := set_title3d.with(target)
+    xscale := set_xscale3d.with(target)
+    yscale := set_yscale3d.with(target)
+    zscale := set_zscale3d.with(target)
+    xlim := set_xlim3d.with(target)
+    ylim := set_ylim3d.with(target)
+    zlim := set_zlim3d.with(target)
+    view := set_view3d.with(target)
+    legend := set_legend3d.with(target)
+    colorbar := set_colorbar3d.with(target)
+    mixfix(add) + _ in insertion
+    mixfix(title) title _ in logical_or
+    mixfix(xscale) xscale _ in logical_or
+    mixfix(yscale) yscale _ in logical_or
+    mixfix(zscale) zscale _ in logical_or
+    mixfix(xlim) xlim _ in logical_or
+    mixfix(ylim) ylim _ in logical_or
+    mixfix(zlim) zlim _ in logical_or
+    mixfix(view) view _ in logical_or
     mixfix(legend) legend _ in logical_or
     mixfix(colorbar) colorbar _ in logical_or
     ...

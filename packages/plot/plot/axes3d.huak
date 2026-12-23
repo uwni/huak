@@ -1,0 +1,271 @@
+// 3D box frame, camera-adaptive back walls, 3D axis edges, ticks and Typst labels.
+import assertions.assert
+import math.{min, max, abs, norm}
+import space
+import object.{append, draw}
+import "model.huak".Figure
+import "model3d.huak".{Panel3D, Axis3D}
+import "scales.huak" as scales
+import "breaks.huak".Mapping
+import "ticks.huak" as selections
+import "labels.huak" as labels
+
+export struct Axis3DLayout(spec:Axis3D, mapping:Mapping)
+    ticks:selections.TickSet? = none
+    bodies:list = []
+    measured_ticks:list? = none
+    max_w:length = 0pt
+    max_h:length = 0pt
+end
+
+// Camera-determined back walls and front axis edges in normalized [0, 1]^3.
+export struct BoxFrame
+    u_back:float
+    v_back:float
+    w_back:float
+    u_front:float
+    v_front:float
+    w_front:float
+    z_edge_u:float
+    z_edge_v:float
+end
+
+// Solved 2D placement of a 3D box inside its panel cell.
+export struct Fit3D
+    scale_pt:length
+    center_2d:vec2
+    frame:BoxFrame
+end
+
+export fn world_point(u:float, v:float, w:float, ratio:vec3, scale_pt:length) -> vec3
+    return ((u-0.5)*scale_pt*ratio.x, (v-0.5)*scale_pt*ratio.y, (w-0.5)*scale_pt*ratio.z)
+end
+
+fn box_frame(camera:space.Camera, ratio:vec3) -> BoxFrame
+    f := space.camera_frame(camera)
+    ub := 1.0
+    if f.eye.x >= 0 then ub = 0.0 end
+    vb := 1.0
+    if f.eye.y >= 0 then vb = 0.0 end
+    wb := 1.0
+    if f.eye.z >= 0 then wb = 0.0 end
+    uf := 1.0-ub
+    vf := 1.0-vb
+    wf := 1.0-wb
+    // Pick the leftmost silhouette vertical edge for the Z axis.
+    p_a := space.project_point(world_point(ub, vf, 0.5, ratio, 1pt), space.orthographic(camera.azimuth, camera.elevation))
+    p_b := space.project_point(world_point(uf, vb, 0.5, ratio, 1pt), space.orthographic(camera.azimuth, camera.elevation))
+    zu := ub; zv := vf
+    if p_b.x < p_a.x then zu = uf; zv = vb end
+    return BoxFrame(u_back: ub, v_back: vb, w_back: wb, u_front: uf, v_front: vf, w_front: wf, z_edge_u: zu, z_edge_v: zv)
+end
+
+// Normalized endpoints [start, end] and outward 3D hint for an axis edge.
+fn edge_ends(axis:string, frame:BoxFrame) -> list
+    if axis == "x" then
+        return [(0.0, frame.v_front, frame.w_back), (1.0, frame.v_front, frame.w_back), (0.0, 2*frame.v_front-1, 0.0)]
+    elseif axis == "y" then
+        return [(frame.u_front, 0.0, frame.w_back), (frame.u_front, 1.0, frame.w_back), (2*frame.u_front-1, 0.0, 0.0)]
+    end
+    return [(frame.z_edge_u, frame.z_edge_v, 0.0), (frame.z_edge_u, frame.z_edge_v, 1.0), (0.0, 0.0, 0.0)]
+end
+
+fn outward_2d(axis:string, frame:BoxFrame, camera:space.Camera, ratio:vec3, scale_pt:length) -> vec2
+    if axis == "z" then return (-1.0, 0.0) end
+    ends := edge_ends(axis, frame)
+    a:vec3 := ends[0]; b:vec3 := ends[1]; d:vec3 := ends[2]
+    mid := ((a.x+b.x)/2, (a.y+b.y)/2, (a.z+b.z)/2)
+    p0 := space.project_point(world_point(mid.x, mid.y, mid.z, ratio, scale_pt), camera)
+    p1 := space.project_point(world_point(mid.x+d.x*0.1, mid.y+d.y*0.1, mid.z+d.z*0.1, ratio, scale_pt), camera)
+    delta := p1-p0
+    mag := norm(delta)
+    if mag > 1e-6pt then return (delta.x/mag, delta.y/mag) end
+    return (0.0, -1.0)
+end
+
+fn label_anchor(axis:string, out:vec2) -> vec2
+    if axis == "z" then return (1.0, 0.5) end
+    ax := 0.5
+    if out.x < -0.25 then ax = 1.0
+    elseif out.x > 0.25 then ax = 0.0 end
+    ay := 0.5
+    if out.y < -0.25 then ay = 1.0
+    elseif out.y > 0.25 then ay = 0.0 end
+    return (ax, ay)
+end
+
+export fn prepare(r:Axis3DLayout, sets:list, cell:vec2)
+    r.measured_ticks = none
+    r.ticks = none
+    spec := r.spec.ticks
+    if spec == none then
+        assert(r.spec.labels == none, "axis tick labels require ticks")
+        return
+    end
+    selected := selections.bind(sets, spec, r.mapping, cell)
+    if r.spec.labels != none then selected.fixed = true end
+    r.ticks = selected
+end
+
+fn tick_text(r:Axis3DLayout, values:list, font:length, tick_style:typ.module?) -> list
+    return labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
+end
+
+export fn measure(r:Axis3DLayout, font:length, tick_style:typ.module?)
+    spec := r.spec
+    assert(spec.tick_size >= 0pt, "tick size must be nonnegative")
+    selected := r.ticks
+    if selected != none then
+        measured := r.measured_ticks
+        if measured != none and same_ref(measured, selected.major) then return end
+        r.measured_ticks = selected.major
+        r.bodies = tick_text(r, selected.major, font, tick_style)
+    else r.bodies = [] end
+    r.max_w = 0pt; r.max_h = 0pt
+    if spec.labels_visible then
+        for body in r.bodies do
+            ext := labels.extent(body)
+            r.max_w = max(r.max_w, ext.x)
+            r.max_h = max(r.max_h, ext.y)
+        end
+    end
+end
+
+fn corner_bounds(camera:space.Camera, ratio:vec3, scale_pt:length) -> list
+    pts := [space.project_point(world_point(u, v, w, ratio, scale_pt), camera) for u in [0.0, 1.0] for v in [0.0, 1.0] for w in [0.0, 1.0]]
+    lo:vec2 := pts[0]; hi:vec2 := pts[0]
+    for p in pts do
+        lo = (min(lo.x, p.x), min(lo.y, p.y))
+        hi = (max(hi.x, p.x), max(hi.y, p.y))
+    end
+    return [lo, hi]
+end
+
+export fn fit_box(origin:vec2, size:vec2, panel:Panel3D, axes:list) -> Fit3D
+    camera := panel.camera
+    ratio := panel.box_ratio
+    frame := box_frame(camera, ratio)
+    ortho := space.orthographic(camera.azimuth, camera.elevation)
+    pad_l := 4pt; pad_r := 4pt; pad_b := 4pt; pad_t := 4pt
+    for item in axes do
+        r:Axis3DLayout := item
+        spec := r.spec
+        out := outward_2d(spec.axis, frame, ortho, ratio, 1pt)
+        tick := 0pt
+        if r.ticks != none and spec.ticks_visible then tick = spec.tick_size end
+        heading := spec.label
+        if spec.axis == "z" then
+            reach_x := tick+4pt+r.max_w
+            if heading != none then reach_x = reach_x+labels.extent(heading, 90deg).x+8pt end
+            pad_l = max(pad_l, reach_x)
+            pad_t = max(pad_t, r.max_h*0.5+2pt)
+            pad_b = max(pad_b, r.max_h*0.5+2pt)
+        else
+            // Horizontal axes place ticks along slanted front edges and title at midpoint.
+            tick_y := (tick+4pt)*abs(out.y)+r.max_h
+            title_y := tick_y
+            if heading != none then
+                hext := labels.extent(heading)
+                title_y = tick_y+hext.y+6pt
+            end
+            if out.y < -0.1 then pad_b = max(pad_b, title_y*0.85) end
+            if out.y > 0.1 then pad_t = max(pad_t, title_y*0.85) end
+            if out.x < -0.15 then pad_l = max(pad_l, r.max_w*0.7+tick+4pt) end
+            if out.x > 0.15 then pad_r = max(pad_r, r.max_w*0.7+tick+4pt) end
+        end
+    end
+    avail := (size.x-pad_l-pad_r, size.y-pad_b-pad_t)
+    assert(avail.x > 10pt and avail.y > 10pt, "figure is too small for 3D axes and labels")
+    unit_box := corner_bounds(ortho, ratio, 1pt)
+    uw := unit_box[1].x-unit_box[0].x
+    uh := unit_box[1].y-unit_box[0].y
+    assert(uw > 1e-6pt and uh > 1e-6pt, "degenerate 3D camera projection")
+    scale_pt := min(avail.x/(uw/1pt), avail.y/(uh/1pt))
+    if camera.focus > 0pt then
+        // Ensure all 8 corners remain strictly in front of the perspective eye.
+        f := space.camera_frame(camera)
+        max_z := (abs(f.eye.x)*ratio.x+abs(f.eye.y)*ratio.y+abs(f.eye.z)*ratio.z)*0.5
+        if max_z > 0 then
+            cap := camera.focus*0.75/max_z
+            scale_pt = min(scale_pt, cap)
+        end
+        for step in 0:3 do
+            cur := corner_bounds(camera, ratio, scale_pt)
+            cw := cur[1].x-cur[0].x
+            ch := cur[1].y-cur[0].y
+            if cw > 1e-6pt and ch > 1e-6pt then
+                factor := min(avail.x/cw, avail.y/ch)
+                scale_pt = scale_pt*factor
+                if max_z > 0 then scale_pt = min(scale_pt, camera.focus*0.8/max_z) end
+            end
+        end
+    end
+    final_box := corner_bounds(camera, ratio, scale_pt)
+    inner_center := origin+(pad_l+avail.x/2, pad_b+avail.y/2)
+    box_center := (final_box[0]+final_box[1])/2
+    return Fit3D(scale_pt:, center_2d: inner_center-box_center, frame:)
+end
+
+fn edge_point(axis:string, frame:BoxFrame, t:float, ratio:vec3, scale_pt:length) -> vec3
+    if axis == "x" then return world_point(t, frame.v_front, frame.w_back, ratio, scale_pt) end
+    if axis == "y" then return world_point(frame.u_front, t, frame.w_back, ratio, scale_pt) end
+    return world_point(frame.z_edge_u, frame.z_edge_v, t, ratio, scale_pt)
+end
+
+// Paint 3D axis shafts, outward ticks, Typst tick labels and axis titles in 2D
+// at the exact projected positions matching space.project.
+export fn paint_axes(dst:picture, panel:Panel3D, fit:Fit3D, axes:list, fig:Figure)
+    camera := panel.camera
+    ratio := panel.box_ratio
+    frame := fit.frame
+    scale_pt := fit.scale_pt
+    center := fit.center_2d
+    default_ink := pen(fig.ink, 0.7pt)
+    for item in axes do
+        r:Axis3DLayout := item
+        spec := r.spec
+        stroke := spec.pen ?? default_ink
+        p0 := center+space.project_point(edge_point(spec.axis, frame, 0.0, ratio, scale_pt), camera)
+        p1 := center+space.project_point(edge_point(spec.axis, frame, 1.0, ratio, scale_pt), camera)
+        if spec.line_visible then
+            append(dst, draw(path(p0, p1), stroke))
+        end
+        out := outward_2d(spec.axis, frame, camera, ratio, scale_pt)
+        anchor := label_anchor(spec.axis, out)
+        selected := r.ticks
+        tick := spec.tick_size
+        if selected != none then
+            values := selected.major
+            for i in 0:len(values)-1 do
+                t := scales.coordinate(r.mapping.domain, values[i])
+                if t >= -1e-9 and t <= 1+1e-9 then
+                    at := center+space.project_point(edge_point(spec.axis, frame, t, ratio, scale_pt), camera)
+                    if spec.ticks_visible and tick > 0pt then
+                        append(dst, draw(path(at, at+out*tick), stroke))
+                    end
+                    if spec.labels_visible and i < len(r.bodies) then
+                        labels.place(dst, r.bodies[i], at+out*(tick+3pt), anchor)
+                    end
+                end
+            end
+            for value in selected.minor do
+                t := scales.coordinate(r.mapping.domain, value)
+                if t >= -1e-9 and t <= 1+1e-9 and spec.ticks_visible and tick > 0pt then
+                    at := center+space.project_point(edge_point(spec.axis, frame, t, ratio, scale_pt), camera)
+                    append(dst, draw(path(at, at+out*(tick*0.5)), stroke))
+                end
+            end
+        end
+        heading := spec.label
+        if heading != none then
+            mid := (p0+p1)/2
+            rot := 0deg
+            offset := tick+4pt+r.max_w*abs(out.x)+r.max_h*abs(out.y)+7pt
+            if spec.axis == "z" then
+                rot = 90deg
+                offset = tick+4pt+r.max_w+7pt
+            end
+            labels.place(dst, heading, mid+out*offset, anchor, rot)
+        end
+    end
+end

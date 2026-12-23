@@ -1,0 +1,43 @@
+import "../plot.huak".*
+import palette
+import space
+
+data := [
+    [0, 1, 2, 3],
+    [1, 2, none, 4],
+    [2, 3, 4, 5],
+]
+xs := Scale()
+ys := Scale()
+ticks := Ticks(step: 1)
+
+fig := figure with width 18cm height 8.5cm
+left := add_panel(fig, Panel(cell: (0, 0), x: xs, y: ys))
+right := add_panel3d(fig, Panel3D(
+    cell: (0, 1),
+    x: xs,
+    y: ys,
+    camera: space.orthographic(-52deg, 28deg),
+))
+
+plotting left do
+    title typ[2D Heatmap]
+    +Axis("bottom", xs, ticks:, label: typ[Column])
+    +Axis("left", ys, ticks:, label: typ[Row])
+    +Heatmap(data, colormap: palette.viridis(), clim: [0, 5])
+end
+
+plotting3d right do
+    title typ[3D Heatmap]
+    +Axis3D("x", xs, ticks:, label: typ[Column])
+    +Axis3D("y", ys, ticks:, label: typ[Row])
+    +Axis3D("z", right.z, ticks: Ticks(step: 1), label: typ[Value])
+    +Heatmap3D(data, colormap: palette.viridis(), clim: [0, 5])
+    colorbar "right"
+end
+
+fig.grids += [
+    Grid(ticks:, x: xs, y: ys, across: [right]),
+    Grid(ticks: Ticks(step: 1), z: right.z, across: [right]),
+]
+default render fig

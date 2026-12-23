@@ -6,7 +6,9 @@ import "guides.huak" as guides
 import "position.huak" as positions
 import assertions.assert
 import "model.huak".{Figure, horizontal}
+import "model3d.huak".color_scale_of
 import "axes.huak" as axes
+import "axes3d.huak" as axes3d
 import "ticks.huak" as ticks
 import "breaks.huak" as cuts
 import "grids.huak" as grids
@@ -17,7 +19,7 @@ import "panels.huak".{View, LegendEntry}
 fn add_legends(panel:View, index:int)
     item:any := panel.layers[index]
     kind:string := item.kind
-    if kind == "annotation" or kind == "cells" or kind == "raw_scatter" then return end
+    if kind == "annotation" or kind == "cells" or kind == "raw_scatter" or kind == "heatmap3d" then return end
     body:text? := item.label
     if body != none then panel.legends += [LegendEntry(index, body)] end
     if kind == "segments" and item.ends != none then
@@ -28,6 +30,7 @@ end
 title_margin := 3pt
 
 fn axis_extent(panel:View, side:string) -> length
+    if panel.is_3d then return 0pt end
     extent := 0pt
     for r in panel.axes do
         if r.spec.side == side and (r.spec.at == none or r.reserve) then extent = max(extent, r.offset+r.extent) end
@@ -40,19 +43,23 @@ fn measure(panel:View, fig:Figure)
     size := ax.font_size ?? fig.font_size
     style := ax.tick_style ?? fig.tick_style
     panel.left = 10pt; panel.right = 10pt; panel.bottom = 10pt; panel.top = 10pt
-    depths := {}
-    for r in panel.axes do
-        side := r.spec.side
-        axes.measure(r, size, style)
-        r.offset = 0pt
-        if r.spec.at != none and not r.reserve then continue end
-        if r.spec.at == none and dict_contains(depths, side) then r.offset = depths[side] end
-        depth := r.offset+r.depth
-        if r.spec.at == none then depths[side] = depth end
-        if side == "left" then panel.left = max(panel.left, depth)
-        elseif side == "right" then panel.right = max(panel.right, depth)
-        elseif side == "bottom" then panel.bottom = max(panel.bottom, depth)
-        else panel.top = max(panel.top, depth) end
+    if panel.is_3d then
+        for r in panel.axes do axes3d.measure(r, size, style) end
+    else
+        depths := {}
+        for r in panel.axes do
+            side := r.spec.side
+            axes.measure(r, size, style)
+            r.offset = 0pt
+            if r.spec.at != none and not r.reserve then continue end
+            if r.spec.at == none and dict_contains(depths, side) then r.offset = depths[side] end
+            depth := r.offset+r.depth
+            if r.spec.at == none then depths[side] = depth end
+            if side == "left" then panel.left = max(panel.left, depth)
+            elseif side == "right" then panel.right = max(panel.right, depth)
+            elseif side == "bottom" then panel.bottom = max(panel.bottom, depth)
+            else panel.top = max(panel.top, depth) end
+        end
     end
     heading := ax.title
     gap := ax.title_gap
@@ -74,13 +81,14 @@ fn measure(panel:View, fig:Figure)
     if colorbar != none then
         assert(colorbar == "right" or colorbar == "bottom", "colorbar position must be right or bottom")
         for item in panel.layers do
-            if item.kind == "cells" then
-                assert(panel.color_layer == none, "colorbar requires exactly one heatmap per panel")
-                panel.color_layer = item
+            cs := color_scale_of(item)
+            if cs != none then
+                assert(panel.color_layer == none, "colorbar requires exactly one heatmap or color-mapped layer per panel")
+                panel.color_layer = cs
             end
         end
         layer := panel.color_layer
-        assert(layer != none, "colorbar requires a heatmap")
+        assert(layer != none, "colorbar requires a heatmap or color-mapped layer")
         if layer != none then
             limits := layer.clim
             panel.color_ticks = scales.ticks(scales.resolve(limits, "linear", limits), 4)
@@ -133,13 +141,13 @@ end
 fn align_margins(panels:list)
     for panel in panels do
         for other in panels do
-            if other.source.cell.y == panel.source.cell.y then
+            if other.source.cell.y == panel.source.cell.y and other.is_3d == panel.is_3d then
                 panel.left = max(panel.left, other.left)
                 panel.right = max(panel.right, other.right)
             end
             if other.source.cell.x == panel.source.cell.x then
                 panel.top = max(panel.top, other.top)
-                panel.bottom = max(panel.bottom, other.bottom)
+                if other.is_3d == panel.is_3d then panel.bottom = max(panel.bottom, other.bottom) end
             end
         end
     end
@@ -155,11 +163,15 @@ export fn layout(fig:Figure, panels:list, colors:list? = none) -> list
     assert(cell.x > 0pt and cell.y > 0pt, "figure is too small for panels")
     sets := []
     for panel in panels do
-        for axis in panel.axes do axes.prepare(axis, sets, cell) end
-        if panel.source.equal then
-            for i in 0:1 do
-                m := panel.maps[i]
-                m.partition = cuts.partition(m.domain, cuts.span(cell, m.along_x))
+        if panel.is_3d then
+            for axis in panel.axes do axes3d.prepare(axis, sets, cell) end
+        else
+            for axis in panel.axes do axes.prepare(axis, sets, cell) end
+            if panel.source.equal then
+                for i in 0:1 do
+                    m := panel.maps[i]
+                    m.partition = cuts.partition(m.domain, cuts.span(cell, m.along_x))
+                end
             end
         end
         position := panel.source.legend
@@ -184,6 +196,7 @@ export fn layout(fig:Figure, panels:list, colors:list? = none) -> list
         again = ticks.refine(sets)
         if again then continue end
         for panel in panels do
+            if panel.is_3d then continue end
             for m in panel.maps do
                 m.partition = cuts.partition(m.domain, cuts.span(panel.size, m.along_x))
             end
@@ -215,7 +228,9 @@ fn place(fig:Figure, panels:list, cell:vec2)
         panel.size = cell-(left+panel.right, panel.top+bottom)
         assert(panel.size.x > 10pt and panel.size.y > 10pt, "figure is too small for axis labels")
         panel.origin = (margin+panel.source.cell.y*(cell.x+gap)+left, fig.height-margin-(panel.source.cell.x+1)*cell.y-panel.source.cell.x*gap+bottom)
-        if panel.source.equal then
+        if panel.is_3d then
+            panel.fit3d = axes3d.fit_box(panel.origin, panel.size, panel.source, panel.axes)
+        elseif panel.source.equal then
             assert(panel.x.kind == "linear" and panel.y.kind == "linear", "equal aspect requires linear axes")
             ranges := []; gaps := []
             for i in 0:1 do
@@ -236,6 +251,8 @@ fn place(fig:Figure, panels:list, cell:vec2)
         if position != none and panel.legend_body != none then
             panel.legend_origin = panel.origin+positions.offset(position, panel.size, panel.legend_size, panel.legend_depth)
         end
-        for r in panel.axes do axes.constrain(r, panel.size) end
+        if not panel.is_3d then
+            for r in panel.axes do axes.constrain(r, panel.size) end
+        end
     end
 end

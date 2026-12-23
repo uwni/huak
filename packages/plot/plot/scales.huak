@@ -104,6 +104,17 @@ export fn coordinate(s:Domain, value:any) -> float
     return t
 end
 
+export fn category_value(scale:Domain, cats:list, cat_indices:list, value:float, row:int) -> float
+    if scale.kind == "category" and len(cats) > 0 then
+        local:int := cat_indices[row]
+        assert(local >= 0 and local < len(cats), "category geometry exceeds its cell")
+        mapped := index(scale.categories, cats[local])
+        assert(mapped >= 0, "unknown shared category")
+        return float(mapped)+value-local
+    end
+    return value
+end
+
 export fn numeric_coordinate(s:Domain, value:float) -> float
     if s.kind != "category" then return coordinate(s, value) end
     t := (value-s.low)/(s.high-s.low)

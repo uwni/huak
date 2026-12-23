@@ -1,0 +1,127 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as panels
+import "../plot/model3d.huak".Boxes3D
+import assertions.assert
+import color.rgb
+import math.cos
+import palette
+import space
+
+// 1) Shared Scale between 2D Panel and 3D Panel3D in the same Figure.
+data := [[0, 1, 2], [1, none, 4]]
+xs := Scale()
+ys := Scale()
+fig := Figure(440pt, 220pt)
+p2 := add_panel(fig, Panel(cell: (0, 0), x: xs, y: ys))
+p3 := add_panel3d(fig, Panel3D(cell: (0, 1), x: xs, y: ys))
+plotting p2 do
+    +Axis("bottom", xs, ticks: Ticks())
+    +Axis("left", ys, ticks: Ticks())
+    +Heatmap(data, colormap: palette.viridis(), clim: [0, 4])
+end
+plotting3d p3 do
+    title typ[3D]
+    +Axis3D("x", xs, ticks: Ticks())
+    +Axis3D("y", ys, ticks: Ticks())
+    +Axis3D("z", p3.z, ticks: Ticks())
+    +Heatmap3D(data, colormap: palette.viridis(), clim: [0, 4])
+    colorbar "right"
+end
+fig.grids += [Grid(ticks: Ticks(), x: xs, y: ys, across: [p2, p3])]
+views := panels.prepare(fig)
+assert(views[0].x.low == views[1].x.low and views[0].x.high == views[1].x.high, "2D and 3D share x domain")
+assert(views[0].y.low == views[1].y.low and views[0].y.high == views[1].y.high, "2D and 3D share y domain")
+assert(views[1].z.low <= 0 and views[1].z.high >= 4, "3D z domain includes baseline and peak")
+pic := render(fig)
+assert(len(pic.children) > 0, "mixed 2D/3D render produces content")
+
+// 2) Negative bars and vertical gradient mode on Heatmap3D, unequal edges, tight Lego mode.
+fig_neg := Figure(320pt, 240pt)
+p_neg := add_panel3d(fig_neg)
+plotting3d p_neg do
+    +Axis3D("x", p_neg.x, ticks: Ticks())
+    +Axis3D("y", p_neg.y, ticks: Ticks())
+    +Axis3D("z", p_neg.z, ticks: Ticks())
+    +Heatmap3D([[-2, 1], [0, 3]], xedges: [0, 1, 3], yedges: [0, 2, 3], baseline: 0.5, gap: (0, 0), color_mode: "gradient", colormap: palette.diverging())
+    colorbar "bottom"
+end
+v_neg := panels.prepare(fig_neg)
+assert(v_neg[0].z.low <= -2 and v_neg[0].z.high >= 3, "negative bars extend below baseline")
+assert(len(render(fig_neg).children) > 0, "gradient tight heatmap3d renders")
+
+// 3) Bar3D categorical + stacked positive/negative + legend.
+fig_bar := Figure(340pt, 240pt)
+p_bar := add_panel3d(fig_bar)
+plotting3d p_bar do
+    +Axis3D("x", p_bar.x, ticks: Ticks())
+    +Axis3D("y", p_bar.y, ticks: Ticks())
+    +Axis3D("z", p_bar.z, ticks: Ticks())
+    +bar3d x ["A", "B"] y ["R1", "R2"] z [4, -3] stacked "s" named typ[First]
+    +bar3d x ["A", "B"] y ["R1", "R2"] z [6, -2] stacked "s" named typ[Second]
+    legend outside("right")
+end
+v_bar := panels.prepare(fig_bar)
+b0:Boxes3D := v_bar[0].layers[0]
+b1:Boxes3D := v_bar[0].layers[1]
+assert(b0.z0[0] == 0 and b0.z1[0] == 4 and b1.z0[0] == 4 and b1.z1[0] == 10, "positive 3D stacking")
+assert(b0.z0[1] == 0 and b0.z1[1] == -3 and b1.z0[1] == -3 and b1.z1[1] == -5, "negative 3D stacking")
+assert(len(render(fig_bar).children) > 0, "stacked bar3d renders")
+
+// 4) Graph3D smooth (default unlit + reversed z) and Surface3D linear with missing hole + mesh + solid lit surface.
+fn bowl(x:float, y:float) -> float
+    return x*x+y*y+cos(x*1rad)
+end
+fig_surf := Figure(380pt, 240pt)
+ps := add_panel3d(fig_surf, Panel3D(cell: (0, 0)))
+pl := add_panel3d(fig_surf, Panel3D(cell: (0, 1)))
+ps.z.reverse = true
+plotting3d ps do
+    +Axis3D("x", ps.x, ticks: Ticks())
+    +Axis3D("y", ps.y, ticks: Ticks())
+    +Axis3D("z", ps.z, ticks: Ticks())
+    +graph3d bowl over [-1.5, 1.5] by [-1.5, 1.5]
+    colorbar "right"
+end
+plotting3d pl do
+    +Axis3D("x", pl.x, ticks: Ticks())
+    +Axis3D("y", pl.y, ticks: Ticks())
+    +Axis3D("z", pl.z, ticks: Ticks())
+    +Surface3D([[0, 1, 2], [1, none, 3], [2, 3, 4]], interpolation: "linear", color: rgb(0.2, 0.5, 0.7), light: true, mesh: pen(rgb(0, 0, 0), 0.3pt))
+end
+assert(len(render(fig_surf).children) > 0, "smooth and linear surfaces render")
+
+// 5) Perspective camera without lighting/field renders cleanly, and multiple camera octants work.
+for cam in [
+    space.perspective(-50deg, 25deg, 600pt),
+    space.orthographic(40deg, 25deg),
+    space.orthographic(140deg, 25deg),
+    space.orthographic(-140deg, -20deg),
+] do
+    fc := Figure(220pt, 180pt)
+    pc := add_panel3d(fc, Panel3D(camera: cam))
+    plotting3d pc do
+        +Axis3D("x", pc.x, ticks: Ticks())
+        +Axis3D("y", pc.y, ticks: Ticks())
+        +Axis3D("z", pc.z, ticks: Ticks())
+        +Heatmap3D([[1, 2], [3, 4]], shading: "none")
+    end
+    assert(len(render(fc).children) > 0, "camera view renders")
+end
+
+// 6) DSL plotting3d commands: view, xlim, ylim, zlim, zscale.
+fig_dsl := Figure(240pt, 200pt)
+pd := add_panel3d(fig_dsl)
+plotting3d pd do
+    view space.orthographic(-45deg, 30deg)
+    xscale "linear"
+    yscale "linear"
+    zscale "log10"
+    xlim [0, 3]
+    ylim [0, 3]
+    zlim [1, 100]
+    +Axis3D("z", pd.z, ticks: Ticks(decades: [1]))
+    +Bar3D([1, 2], [1, 2], [10, 50], baseline: 1)
+end
+assert(len(render(fig_dsl).children) > 0, "log10 zscale bar3d renders")
+
+print("plot3d checks passed")

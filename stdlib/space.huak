@@ -94,15 +94,37 @@ export fn perspective(azimuth:angle, elevation:angle, focus:length) -> Camera
     return Camera(azimuth:, elevation:, focus:)
 end
 
-// The direction toward a light that keeps its place on the page whatever the
-// camera: `right` and `up` lie in the page and `out` points at the reader.
-// The default comes from the upper left, in front of the page.
-export fn page_light(view:Camera, right:float = -0.55, up:float = 0.6, out:float = 0.58) -> vec3
+export struct Frame
+    x:vec3
+    y:vec3
+    eye:vec3
+end
+
+export fn camera_frame(view:Camera) -> Frame
     sa := sin(view.azimuth)
     ca := cos(view.azimuth)
     se := sin(view.elevation)
     ce := cos(view.elevation)
-    return (-right*sa - up*se*ca + out*ce*ca, right*ca - up*se*sa + out*ce*sa, up*ce + out*se)
+    return Frame(x: (-sa, ca, 0), y: (-se*ca, -se*sa, ce), eye: (ce*ca, ce*sa, se))
+end
+
+export fn project_point(point:vec3, view:Camera) -> vec2
+    f := camera_frame(view)
+    px := point.x*f.x.x + point.y*f.x.y + point.z*f.x.z
+    py := point.x*f.y.x + point.y*f.y.y + point.z*f.y.z
+    if view.focus == 0pt then return (px, py) end
+    pz := point.x*f.eye.x + point.y*f.eye.y + point.z*f.eye.z
+    denom := 1 - pz/view.focus
+    assert(denom > 0, "point lies behind or on the perspective eye")
+    return (px/denom, py/denom)
+end
+
+// The direction toward a light that keeps its place on the page whatever the
+// camera: `right` and `up` lie in the page and `out` points at the reader.
+// The default comes from the upper left, in front of the page.
+export fn page_light(view:Camera, right:float = -0.55, up:float = 0.6, out:float = 0.58) -> vec3
+    f := camera_frame(view)
+    return (right*f.x.x + up*f.y.x + out*f.eye.x, right*f.x.y + up*f.y.y + out*f.eye.y, right*f.x.z + up*f.y.z + out*f.eye.z)
 end
 
 export struct Line

@@ -1,15 +1,31 @@
 import math.{min, max}
 import palette
 import assertions.assert
-import "model.huak".{Heatmap, Cells}
+import "model.huak".{Heatmap, Cells, ColorScale}
 import "scales.huak".degenerate_pad
 
-fn edges(supplied:list, count:int) -> list
+export fn edges(supplied:list, count:int, label:string = "heatmap") -> list
     result := copy(supplied)
     if len(result) == 0 then result = [float(i) for i in 0:count] end
-    assert(len(result) == count+1, "heatmap edges do not match matrix dimensions")
-    for i in 1:len(result)-1 do assert(result[i] > result[i-1], "heatmap edges must increase") end
+    assert(len(result) == count+1, label+" edges do not match matrix dimensions")
+    for i in 1:len(result)-1 do assert(result[i] > result[i-1], label+" edges must increase") end
     return result
+end
+
+export fn color_scale(low:float, high:float, has_data:bool, clim:list?, colormap:list?) -> ColorScale
+    lo := low; hi := high
+    if not has_data then lo = 0.0; hi = 1.0 end
+    if lo == hi then
+        pad := degenerate_pad(lo)
+        lo = lo-pad; hi = hi+pad
+    end
+    limits := clim ?? [lo, hi]
+    assert(len(limits) == 2 and limits[0] < limits[1], "color limits must be increasing")
+    stops := colormap ?? palette.sequential()
+    assert(len(stops) >= 2, "colormap requires at least two stops")
+    // Check even stops outside the sampled part of the data range.
+    for stop in stops do ink:color := stop end
+    return ColorScale(limits, stops)
 end
 
 export fn prepare(item:Heatmap) -> Cells
@@ -32,20 +48,11 @@ export fn prepare(item:Heatmap) -> Cells
             end
         end
     end
-    if low == high then
-        pad := degenerate_pad(low)
-        low = low-pad; high = high+pad
-    end
-    limits := item.clim ?? [low, high]
-    assert(len(limits) == 2 and limits[0] < limits[1], "color limits must be increasing")
-    stops := item.colormap ?? palette.sequential()
-    assert(len(stops) >= 2, "colormap requires at least two stops")
-    // Check even stops outside the sampled part of the data range.
-    for stop in stops do ink:color := stop end
-    return Cells(xs: x, ys: y, x1: x1, y1: y1, z: z, clim: limits, colormap: stops, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip)
+    cs := color_scale(low, high, len(z) > 0, item.clim, item.colormap)
+    return Cells(xs: x, ys: y, x1: x1, y1: y1, z: z, clim: cs.clim, colormap: cs.colormap, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip)
 end
 
-export fn normalized(item:Cells, value:float) -> float
-    limits := item.clim
+export fn normalized(item:any, value:float) -> float
+    limits:list := item.clim
     return (value/2-limits[0]/2)/(limits[1]/2-limits[0]/2)
 end

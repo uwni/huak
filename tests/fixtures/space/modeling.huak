@@ -55,6 +55,21 @@ assert(len(faces) == 1 and len(subpaths(faces[0].region)) == 2, "inner contour s
 edge := bezier((0, 0, 0), (1, 2, 3), (3, 2, 1), (4, 4, 4))
 assert(len(s.project([edge], view, faces: false).lines) == 1)
 
+// Verify project_point matches OCCT HLRAlgo_Projector for orthographic and perspective cameras.
+for cam in [view, s.perspective(-42deg, 24deg, 180pt)] do
+    a3 := (12pt, -7pt, 9pt)
+    b3 := (-5pt, 14pt, -3pt)
+    seg := s.project([a3 -- b3], cam, faces: false).lines
+    assert(len(seg) == 1)
+    p0 := point_at(seg[0].curve, 0)
+    p1 := point_at(seg[0].curve, 1)
+    q0 := s.project_point(a3, cam)
+    q1 := s.project_point(b3, cam)
+    match_fwd := abs(p0.x - q0.x) < tol and abs(p0.y - q0.y) < tol and abs(p1.x - q1.x) < tol and abs(p1.y - q1.y) < tol
+    match_rev := abs(p0.x - q1.x) < tol and abs(p0.y - q1.y) < tol and abs(p1.x - q0.x) < tol and abs(p1.y - q0.y) < tol
+    assert(match_fwd or match_rev, "project_point matches space.project")
+end
+
 axis := compose(translate((0, 0, -28mm)), rotate(58deg, axis: (0, 1, 0)))
 tube := transformed(s.cylinder(9mm, 56mm), axis)
 ball := transformed(s.sphere(18mm), translate((3mm, 4mm, 0)))
@@ -78,8 +93,8 @@ for line in projection.lines do
         assert(line.source == 0 and line.other_source == 1)
         if line.visible then front_section = true else rear_section = true end
     else if line.kind == "outline" then silhouette = true
-        else if line.kind == "edge" then ridge = true
-            end end end
+    else if line.kind == "edge" then ridge = true
+    end end end
 end
 assert(front_section and rear_section and silhouette and ridge)
 

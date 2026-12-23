@@ -18,17 +18,19 @@ import "layers.huak".{series_color, series_pen, series_marker}
 export fn decorations(dst:picture, panel:View, fig:Figure)
     ax := panel.source
     o := panel.origin; s := panel.size
-    ink := pen(fig.ink, 0.6pt)
-    for r in panel.axes do
-        axes.paint(dst, r, o, s, ink)
-    end
-    // A frame is independent of the axes and follows the default axes.
-    for side in ax.frame do
-        m := panel.maps[0]; start := o; distance := 0pt
-        if not horizontal(side) then m = panel.maps[1] end
-        if side == "top" then distance = s.y; start = o+(0pt, distance) end
-        if side == "right" then distance = s.x; start = o+(distance, 0pt) end
-        if not axes.occupies(panel.axes, m.along_x, distance) then axes.spine(dst, m, start, ink) end
+    if not panel.is_3d then
+        ink := pen(fig.ink, 0.6pt)
+        for r in panel.axes do
+            axes.paint(dst, r, o, s, ink)
+        end
+        // A frame is independent of the axes and follows the default axes.
+        for side in ax.frame do
+            m := panel.maps[0]; start := o; distance := 0pt
+            if not horizontal(side) then m = panel.maps[1] end
+            if side == "top" then distance = s.y; start = o+(0pt, distance) end
+            if side == "right" then distance = s.x; start = o+(distance, 0pt) end
+            if not axes.occupies(panel.axes, m.along_x, distance) then axes.spine(dst, m, start, ink) end
+        end
     end
     heading := ax.title
     if heading != none then
@@ -87,6 +89,14 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
                 if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
                 axes.segment(strokes, a, b, stroke); axes.segment(strokes, a-cap, a+cap, stroke); axes.segment(strokes, b-cap, b+cap, stroke)
+            elseif kind == "boxes3d" or kind == "grid_surface3d" then
+                corner := at+(2pt, -3pt)
+                shape := rectangle(corner, 20pt, 6pt)
+                swatch := ink
+                if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
+                append(dst, fill(shape, swatch))
+                outline:pen? := item.pen
+                if outline != none then append(dst, draw(shape, outline)) end
             elseif kind == "rectangles" or kind == "band" then
                 corner := at+(2pt, -3pt)
                 extent := (20pt, 6pt)

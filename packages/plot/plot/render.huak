@@ -11,6 +11,7 @@ import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 import "bar_labels.huak" as bar_labels
 import "grids.huak" as grids
+import "render3d.huak" as render3d
 
 export fn render(fig:Figure) -> picture
     colors := fig.palette ?? palette.huak()
@@ -26,6 +27,10 @@ export fn render(fig:Figure) -> picture
     if bg != none then append(dst, fill(rectangle((0pt, 0pt), fig.width, fig.height), bg)) end
     grids.paint(dst, fig, grid_layouts)
     for panel in panels do
+        if panel.is_3d then
+            render3d.paint(dst, fig, panel, grids.entries3d(grid_layouts, fig, panel), colors)
+            continue
+        end
         clipped_group:picture? := none
         for i in 0:len(panel.layers)-1 do
             item:any := panel.layers[i]

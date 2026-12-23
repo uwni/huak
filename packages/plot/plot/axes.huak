@@ -43,20 +43,7 @@ export fn prepare(r:AxisLayout, sets:list, cell:vec2)
 end
 
 fn tick_text(r:AxisLayout, values:list, font:length, tick_style:typ.module?) -> list
-    size := r.spec.font_size ?? font
-    style := r.spec.tick_style ?? tick_style
-    assert(size > 0pt, "font size must be positive")
-    supplied := r.spec.labels
-    if supplied != none then
-        assert(len(supplied) == len(values), "tick positions and labels differ in length")
-        return supplied
-    end
-    if not r.spec.labels_visible then return [] end
-    format := r.spec.format
-    if r.mapping.domain.kind == "category" then
-        return [labels.literal(str(value), size, style) for value in values]
-    end
-    return [labels.number(value, size, format, style) for value in values]
+    return labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
 end
 
 // The final span includes equal-aspect fitting and the margins of peers

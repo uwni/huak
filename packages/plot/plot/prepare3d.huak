@@ -1,0 +1,277 @@
+// Preparing 3D statistical layers into normalized Boxes3D and GridSurface3D
+// primitives, reusing shared category, colormap and scale observation rules.
+import math.{min, max, log10, pow}
+import assertions.assert
+import "model.huak".{ColorScale, interval_bounds}
+import "model3d.huak".{Heatmap3D, Bar3D, Surface3D, Graph3D, Boxes3D, GridSurface3D, validate_layer3d}
+import "scales.huak".index
+import "heatmap.huak" as heat
+import "statistics.huak".PreparedGroup
+
+fn grid_nodes(supplied:list, count:int, label:string) -> list
+    result := copy(supplied)
+    if len(result) == 0 then result = [float(i) for i in 0:count-1] end
+    assert(len(result) == count, label+" coordinates do not match matrix dimensions")
+    for i in 1:len(result)-1 do assert(result[i] > result[i-1], label+" coordinates must increase") end
+    return result
+end
+
+fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
+    values := item.values
+    rows := len(values); cols := 0
+    if rows > 0 then cols = len(values[0]) end
+    xs := heat.edges(item.xedges, cols, "heatmap3d")
+    ys := heat.edges(item.yedges, rows, "heatmap3d")
+    x0 := []; x1 := []; y0 := []; y1 := []; z0 := []; z1 := []; zs := []
+    low := 0.0; high := 1.0; found := false
+    gx_frac := item.gap.x/2
+    gy_frac := item.gap.y/2
+    base := item.baseline
+    for r in 0:rows-1 do
+        assert(len(values[r]) == cols, "heatmap3d matrix must be rectangular")
+        for c in 0:cols-1 do
+            cell:any := values[r][c]
+            if cell != none then
+                n:float := cell
+                if not found then low = n; high = n; found = true
+                else low = min(low, n); high = max(high, n) end
+                wx := xs[c+1]-xs[c]
+                wy := ys[r+1]-ys[r]
+                x0 += [xs[c]+wx*gx_frac]; x1 += [xs[c+1]-wx*gx_frac]
+                y0 += [ys[r]+wy*gy_frac]; y1 += [ys[r+1]-wy*gy_frac]
+                z0 += [base]; z1 += [n]; zs += [n]
+            end
+        end
+    end
+    cs:ColorScale? := none
+    if item.color == none or item.colormap != none then
+        cs = heat.color_scale(low, high, found, item.clim, item.colormap)
+    end
+    return Boxes3D(
+        x0:,
+        x1:,
+        y0:,
+        y1:,
+        z0:,
+        z1:,
+        values: zs,
+        xextent: xs,
+        yextent: ys,
+        color_scale: cs,
+        color: item.color,
+        shading: item.shading,
+        color_mode: item.color_mode,
+        pen: item.pen,
+        edges: item.edges,
+    )
+end
+
+fn prepare_surface3d(values:list, xs_in:list, ys_in:list, interpolation:string, colormap:list?, clim:list?, solid_color:color?, light:bool, stroke:pen?, mesh:pen?, label:text?, legend_line:bool) -> GridSurface3D
+    rows := len(values)
+    assert(rows >= 2, "surface3d requires at least two rows")
+    cols := len(values[0])
+    assert(cols >= 2, "surface3d requires at least two columns")
+    xs := grid_nodes(xs_in, cols, "surface3d")
+    ys := grid_nodes(ys_in, rows, "surface3d")
+    clean := []
+    low := 0.0; high := 1.0; found := false
+    for r in 0:rows-1 do
+        assert(len(values[r]) == cols, "surface3d matrix must be rectangular")
+        row := []
+        for c in 0:cols-1 do
+            cell:any := values[r][c]
+            if cell == none then
+                assert(interpolation != "smooth", "smooth surface does not support missing values; use interpolation: \"linear\"")
+                row += [none]
+            else
+                n:float := cell
+                if not found then low = n; high = n; found = true
+                else low = min(low, n); high = max(high, n) end
+                row += [n]
+            end
+        end
+        clean += [row]
+    end
+    cs:ColorScale? := none
+    if solid_color == none or colormap != none then
+        cs = heat.color_scale(low, high, found, clim, colormap)
+    end
+    return GridSurface3D(
+        xs:,
+        ys:,
+        values: clean,
+        interpolation:,
+        color_scale: cs,
+        color: solid_color,
+        light:,
+        pen: stroke,
+        mesh:,
+        label:,
+        legend_line:,
+    )
+end
+
+fn sample_axis(interval:list, count:int, kind:string?) -> list
+    bounds := interval_bounds("graph3d", interval)
+    lo:float := bounds[0]; hi:float := bounds[1]
+    if kind == "log10" then
+        assert(lo > 0 and hi > 0, "logarithmic axis requires positive data")
+        a := log10(lo); b := log10(hi)
+        return [pow(10, a+(b-a)*i/(count-1)) for i in 0:count-1]
+    end
+    return [lo+(hi-lo)*i/(count-1) for i in 0:count-1]
+end
+
+fn prepare_graph3d(item:Graph3D, xscale:string?, yscale:string?) -> GridSurface3D
+    nx := item.samples
+    ny := item.y_samples ?? nx
+    xs := sample_axis(item.x_interval, nx, xscale)
+    ys := sample_axis(item.y_interval, ny, yscale)
+    f := item.f
+    rows := [[f(x, y) for x in xs] for y in ys]
+    return prepare_surface3d(rows, xs, ys, item.interpolation, item.colormap, item.clim, item.color, item.light, item.pen, item.mesh, item.label, item.legend_line)
+end
+
+fn is_category_scale(kind:string?) -> bool
+    return (kind ?? "category") == "category"
+end
+
+fn coord_pos(value:any, cats:list) -> float
+    if len(cats) == 0 then return float(value) end
+    return float(index(cats, value))
+end
+
+export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> PreparedGroup
+    xc := []; yc := []
+    x_cat := is_category_scale(xscale)
+    y_cat := is_category_scale(yscale)
+    for item in layers do
+        if item.kind == "bar3d" then
+            b:Bar3D := item
+            if x_cat then
+                for v in b.xs do if v != none and index(xc, v) < 0 then xc += [v] end end
+            end
+            if y_cat then
+                for v in b.ys do if v != none and index(yc, v) < 0 then yc += [v] end end
+            end
+        end
+    end
+    result := []; result_indices := []
+    stacks := []; stack_values := []
+    for number in 0:len(layers)-1 do
+        item:any := layers[number]
+        validate_layer3d(item)
+        series_index := number
+        if len(indices) > 0 then series_index = indices[number] end
+        if item.kind == "heatmap3d" then
+            result += [prepare_heatmap3d(item)]
+            result_indices += [series_index]
+        elseif item.kind == "surface3d" then
+            s:Surface3D := item
+            result += [prepare_surface3d(s.values, s.xs, s.ys, s.interpolation, s.colormap, s.clim, s.color, s.light, s.pen, s.mesh, s.label, s.legend_line)]
+            result_indices += [series_index]
+        elseif item.kind == "graph3d" then
+            result += [prepare_graph3d(item, xscale, yscale)]
+            result_indices += [series_index]
+        else
+            b:Bar3D := item
+            assert(not x_cat or b.dx <= 1, "bar3d width dx must not exceed 1 on a category scale")
+            assert(not y_cat or b.dy <= 1, "bar3d width dy must not exceed 1 on a category scale")
+            x0 := []; x1 := []; y0 := []; y1 := []; z0 := []; z1 := []; zs := []
+            cat_ix := []; cat_iy := []
+            low := 0.0; high := 1.0; found := false
+            hx := b.dx/2; hy := b.dy/2
+            stack := b.stack
+            for i in 0:len(b.xs)-1 do
+                if b.xs[i] == none or b.ys[i] == none or b.zs[i] == none then continue end
+                cx := coord_pos(b.xs[i], xc)
+                cy := coord_pos(b.ys[i], yc)
+                val:float := b.zs[i]
+                base := b.baseline
+                slot := -1
+                if stack != none then
+                    assert(base == 0, "stacked bars require zero baseline")
+                    for k in 0:len(stacks)-1 do
+                        key := stacks[k]
+                        if key[0] == stack and key[1] == b.xs[i] and key[2] == b.ys[i] and key[3] == (val >= 0) then slot = k end
+                    end
+                    if slot < 0 then
+                        stacks += [[stack, b.xs[i], b.ys[i], val >= 0]]
+                        stack_values += [0.0]; slot = len(stacks)-1
+                    end
+                    base = stack_values[slot]
+                end
+                tip := base+val
+                if slot >= 0 then stack_values[slot] = tip end
+                if not found then low = tip; high = tip; found = true
+                else low = min(low, tip); high = max(high, tip) end
+                x0 += [cx-hx]; x1 += [cx+hx]
+                y0 += [cy-hy]; y1 += [cy+hy]
+                z0 += [base]; z1 += [tip]; zs += [tip]
+                if x_cat then cat_ix += [int(cx)] end
+                if y_cat then cat_iy += [int(cy)] end
+            end
+            cs:ColorScale? := none
+            if b.colormap != none and b.color == none then
+                cs = heat.color_scale(low, high, found, b.clim, b.colormap)
+            end
+            result += [Boxes3D(
+                x0:,
+                x1:,
+                y0:,
+                y1:,
+                z0:,
+                z1:,
+                values: zs,
+                categories_x: xc,
+                categories_y: yc,
+                cat_ix:,
+                cat_iy:,
+                color_scale: cs,
+                color: b.color,
+                shading: b.shading,
+                color_mode: b.color_mode,
+                pen: b.pen,
+                edges: b.edges,
+                label: b.label,
+                legend_line: b.legend_line,
+            )]
+            result_indices += [series_index]
+        end
+    end
+    return PreparedGroup(layers: result, indices: result_indices)
+end
+
+export fn collect3d(input:any, item:any, axis:string)
+    result := input.values
+    kind:string := item.kind
+    if kind == "boxes3d" then
+        b:Boxes3D := item
+        if axis == "x" then
+            if len(b.categories_x) > 0 then
+                input.categorical = true
+                result += b.categories_x
+            elseif len(b.xextent) > 0 then
+                result += b.xextent
+            else
+                result += b.x0; result += b.x1
+            end
+        elseif axis == "y" then
+            if len(b.categories_y) > 0 then
+                input.categorical = true
+                result += b.categories_y
+            elseif len(b.yextent) > 0 then
+                result += b.yextent
+            else
+                result += b.y0; result += b.y1
+            end
+        else
+            result += b.z0; result += b.z1
+        end
+    elseif kind == "grid_surface3d" then
+        s:GridSurface3D := item
+        if axis == "x" then result += s.xs
+        elseif axis == "y" then result += s.ys
+        else result += [v for row in s.values for v in row if v != none] end
+    end
+end

@@ -438,6 +438,9 @@ export struct PreparedCurve
     kind:string = "graph"
 end
 
+export struct ColorScale(clim:list, colormap:list)
+end
+
 export struct Panel
     cell:vec2 = (0, 0)
     x:Scale = Scale()
@@ -454,12 +457,14 @@ export struct Panel
     tick_style:typ.module? = none
     layers:list = []
     axes:list = []
+    kind:string = "panel"
 end
 
 export struct Grid
     across:list
     x:Scale? = none
     y:Scale? = none
+    z:Scale? = none
     ticks:Ticks
     level:string = "major"
     pen:pen? = none
@@ -568,7 +573,7 @@ end
 
 export fn named(item:any, body:text) -> any
     kind:string := item.kind
-    assert(kind != "annotation" and kind != "heatmap", kind + " layers take no legend label")
+    assert(kind != "annotation" and kind != "heatmap" and kind != "heatmap3d", kind + " layers take no legend label")
     result := copy(item)
     result.label = body
     return result
@@ -636,7 +641,9 @@ export fn grouped(item:Bar, name:string) -> Bar
     return result
 end
 
-export fn stacked(item:Bar, name:string) -> Bar
+export fn stacked(item:any, name:string) -> any
+    kind:string := item.kind
+    assert(kind == "bar" or kind == "bar3d", kind + " takes no stack")
     result := copy(item)
     result.stack = name
     return result

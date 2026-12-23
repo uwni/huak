@@ -17,12 +17,12 @@ pub fn main(init: std.process.Init) !void {
         "--output=corners=target/acceptance/corners.svg", "--output=duplicate=target/acceptance/duplicate.pdf",
         "--output=bound=target/acceptance/bound.svg",
     }, true), "plot endpoint checks passed");
-    const suites = [_][]const u8{ "core", "statistics", "layout", "shared_grid", "ticks", "curves", "piecewise", "domains", "sankey", "legend", "bar_entrance" };
+    const suites = [_][]const u8{ "core", "statistics", "layout", "shared_grid", "ticks", "curves", "piecewise", "domains", "sankey", "legend", "bar_entrance", "plot3d" };
     for (suites) |name| {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "markers", "composition", "four_sides", "broken_axes", "functions", "chirplet", "waveforms", "domains", "stock", "sankey" };
+    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "heatmap3d", "bar3d", "surface3d", "markers", "composition", "four_sides", "broken_axes", "functions", "chirplet", "waveforms", "domains", "stock", "sankey" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);

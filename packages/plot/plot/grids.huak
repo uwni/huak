@@ -3,13 +3,14 @@
 import assertions.assert
 import colors.alpha
 import math.abs
-import "model.huak".{Scale, Figure, Grid, Panel}
+import "model.huak".{Scale, Figure, Grid}
 import "ticks.huak" as selections
 import "breaks.huak".{Mapping, span, Interval, position}
-import "panels.huak".{View, projection}
+import "panels.huak".{View, projection, projection3d}
 import "axes.huak".{segment, occupies}
+import "scales.huak" as scales
 
-fn member(views:list, panel:Panel) -> View
+fn member(views:list, panel:any) -> View
     i := 0
     while i < len(views) and not same_ref(views[i].source, panel) do i = i+1 end
     assert(i < len(views), "grid panel belongs to another figure")
@@ -23,6 +24,11 @@ fn order(view:View, along_x:bool) -> int
 end
 
 struct GridLayout(spec:Grid, targets:list, reference:Mapping, ticks:selections.TickSet)
+    is_3d:bool = false
+    axis:string = ""
+end
+
+export struct Grid3DEntry(axis:string, domain:scales.Domain, ticks:list, pen:pen)
 end
 
 fn bind(layouts:list, views:list, grid:Grid, scale:Scale, along_x:bool, sets:list, cell:vec2)
@@ -30,6 +36,7 @@ fn bind(layouts:list, views:list, grid:Grid, scale:Scale, along_x:bool, sets:lis
     reference:Mapping? := none
     for target in grid.across do
         view := member(views, target)
+        if view.is_3d then continue end
         mapping := projection(view, scale, along_x)
         assert(mapping != none, "grid scale is not used in the requested direction by every panel")
         if reference == none then reference = mapping end
@@ -47,16 +54,44 @@ fn bind(layouts:list, views:list, grid:Grid, scale:Scale, along_x:bool, sets:lis
     end
 end
 
+fn bind3d(layouts:list, views:list, grid:Grid, scale:Scale, axis:string, sets:list, cell:vec2)
+    seen := []
+    for target in grid.across do
+        view := member(views, target)
+        if not view.is_3d then continue end
+        for prev in seen do assert(not same_ref(prev, target), "grid repeats a panel") end
+        seen += [target]
+        mapping := projection3d(view, scale, axis)
+        assert(mapping != none, "grid scale is not used in the requested direction by every panel")
+        if mapping != none then
+            layouts += [GridLayout(grid, [view], mapping, selections.bind(sets, grid.ticks, mapping, cell), is_3d: true, axis:)]
+        end
+    end
+end
+
 export fn prepare(fig:Figure, views:list, sets:list, cell:vec2) -> list
     result := []
     for item in fig.grids do
         grid:Grid := item
-        x := grid.x; y := grid.y
-        assert(x != none or y != none, "grid requires an x or y scale")
+        x := grid.x; y := grid.y; z := grid.z
+        assert(x != none or y != none or z != none, "grid requires an x or y scale")
         assert(len(grid.across) > 0, "grid requires at least one panel")
         assert(grid.level == "major" or grid.level == "minor", "grid level must be major or minor")
-        if x != none then bind(result, views, grid, x, true, sets, cell) end
-        if y != none then bind(result, views, grid, y, false, sets, cell) end
+        has_2d := false; has_3d := false
+        for target in grid.across do
+            v := member(views, target)
+            if v.is_3d then has_3d = true else has_2d = true end
+        end
+        assert(z == none or not has_2d, "z grid requires a 3D panel")
+        if has_2d then
+            if x != none then bind(result, views, grid, x, true, sets, cell) end
+            if y != none then bind(result, views, grid, y, false, sets, cell) end
+        end
+        if has_3d then
+            if x != none then bind3d(result, views, grid, x, "x", sets, cell) end
+            if y != none then bind3d(result, views, grid, y, "y", sets, cell) end
+            if z != none then bind3d(result, views, grid, z, "z", sets, cell) end
+        end
     end
     return result
 end
@@ -130,14 +165,28 @@ fn draw_lines(dst:picture, layout:GridLayout, ink:pen)
     end
 end
 
+fn grid_pen(grid:Grid, fig:Figure) -> pen
+    return grid.pen ?? block
+        if grid.level == "minor" then return pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt) end
+        return pen(fig.grid_color, 0.4pt)
+    end
+end
+
+fn grid_ticks(layout:GridLayout) -> list
+    if layout.spec.level == "minor" then return layout.ticks.minor end
+    return layout.ticks.major
+end
+
+export fn entries3d(layouts:list, fig:Figure, view:View) -> list
+    return [Grid3DEntry(layout.axis, layout.reference.domain, grid_ticks(layout), grid_pen(layout.spec, fig)) for layout in layouts if layout.is_3d and same_ref(layout.targets[0], view)]
+end
+
 export fn paint(dst:picture, fig:Figure, layouts:list, foreground:bool = false)
     for item in layouts do
-        grid:Grid := item.spec
+        layout:GridLayout := item
+        if layout.is_3d then continue end
+        grid:Grid := layout.spec
         if grid.foreground != foreground then continue end
-        ink := grid.pen ?? block
-            if grid.level == "minor" then return pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt) end
-            return pen(fig.grid_color, 0.4pt)
-        end
-        draw_lines(dst, item, ink)
+        draw_lines(dst, layout, grid_pen(grid, fig))
     end
 end
