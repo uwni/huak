@@ -7,21 +7,40 @@ const engineModules = module_graph.engineModules;
 const module = module_graph.module;
 const editor_grammar = executables.editor_grammar;
 
-pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step {
+pub fn addPlayground(
+    b: *std.Build,
+    host_target: std.Build.ResolvedTarget,
+    filters: []const []const u8,
+) *std.Build.Step {
     const step = b.step("playground", "Build the standalone browser Playground");
-    const occt = b.option(
-        []const u8,
-        "wasm-occt",
-        "Directory containing the optional OCCT WASI kernel and its matching toolchain",
-    );
+    // Only resolve the lazy WASI OCCT packages when targeting WASI; host
+    // invocations (`zig build playground` or `zig build test -Dsuite=playground`)
+    // delegate to `-Dtarget=wasm32-wasi` so desktop builds never fetch WASI deps.
+    if (host_target.result.os.tag != .wasi) {
+        const build_cmd = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "playground", "-Dtarget=wasm32-wasi", "-p" });
+        build_cmd.setCwd(b.path("."));
+        build_cmd.has_side_effects = true;
+        const staged = build_cmd.addOutputDirectoryArg("playground");
+        step.dependOn(&b.addInstallDirectory(.{
+            .source_dir = staged.path(b, "playground"),
+            .install_dir = .prefix,
+            .install_subdir = "playground",
+        }).step);
+
+        const test_cmd = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "test", "-Dsuite=playground", "-Dtarget=wasm32-wasi" });
+        test_cmd.setCwd(b.path("."));
+        test_cmd.has_side_effects = true;
+        for (filters) |filter| test_cmd.addArg(b.fmt("-Dtest-filter={s}", .{filter}));
+        return &test_cmd.step;
+    }
+
     const target = b.resolveTargetQuery(.{
         .cpu_arch = .wasm32,
         .os_tag = .wasi,
-        .cpu_features_add = if (occt != null) std.Target.wasm.featureSet(&.{.exception_handling}) else .empty,
+        .cpu_features_add = std.Target.wasm.featureSet(&.{.exception_handling}),
     });
     const modules = engineModules(b, target, .ReleaseSmall, false);
-
-    if (occt) |prefix| @import("../apps/playground/space_build.zig").link(b, modules.huak.module, b.graph.cwdRelativePath(prefix));
+    @import("../apps/playground/space_build.zig").link(b, modules.huak.module);
 
     const app = b.addExecutable(.{
         .name = "huak",
@@ -34,9 +53,6 @@ pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step
         ),
         .use_llvm = true,
     });
-    const options = b.addOptions();
-    options.addOption(bool, "has_projection", occt != null);
-    app.root_module.addOptions("playground_options", options);
     const wasi = b.dependency("browser_wasi", .{});
 
     step.dependOn(&b.addInstallDirectory(.{
@@ -71,8 +87,7 @@ pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step
     tests.step.dependOn(&cargo.step);
     tests.stack_size = 8 * 1024 * 1024;
 
-    const check = b.addSystemCommand(&.{"wasmtime"});
-    if (occt != null) check.addArg("-Wexceptions=y");
+    const check = b.addSystemCommand(&.{ "wasmtime", "-Wexceptions=y" });
     check.addArtifactArg(tests);
 
     app.root_module.export_symbol_names = &.{ "huak_input", "huak_set_files", "huak_render", "huak_result", "huak_result_len" };
@@ -100,14 +115,33 @@ pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step
             &.{},
         ),
     }));
-    const sources = b.addWriteFiles().addCopyDirectory(
+    const sources = b.addWriteFiles();
+    _ = sources.addCopyDirectory(
         b.path("examples"),
         "examples",
         .{ .include_extensions = &.{ ".huak", ".csv", ".json" } },
     );
-    catalog.addDirectoryArg2(sources, .{});
+    const packages = [_][]const u8{ "arrows", "brushes", "circuit", "nodegraph", "plot" };
+    for (packages) |pkg| {
+        const root = b.fmt("packages/{s}", .{pkg});
+        _ = sources.addCopyFile(b.path(b.fmt("{s}/huak.zon", .{root})), b.fmt("{s}/huak.zon", .{root}));
+        _ = sources.addCopyFile(b.path(b.fmt("{s}/{s}.huak", .{ root, pkg })), b.fmt("{s}/{s}.huak", .{ root, pkg }));
+        _ = sources.addCopyDirectory(
+            b.path(b.fmt("{s}/{s}", .{ root, pkg })),
+            b.fmt("{s}/{s}", .{ root, pkg }),
+            .{ .include_extensions = &.{ ".huak", ".csv", ".json" } },
+        );
+        _ = sources.addCopyDirectory(
+            b.path(b.fmt("{s}/examples", .{root})),
+            b.fmt("{s}/examples", .{root}),
+            .{ .include_extensions = &.{ ".huak", ".csv", ".json" } },
+        );
+    }
+    for ([_][]const u8{ "distribution.csv", "spectrum.csv" }) |data| {
+        _ = sources.addCopyFile(b.path(b.fmt("packages/brushes/{s}", .{data})), b.fmt("packages/brushes/{s}", .{data}));
+    }
+    catalog.addDirectoryArg(sources.getDirectory());
     const index = catalog.addOutputFileArg2("examples.json", .{});
-    if (occt != null) catalog.addArg("--space");
     tests.root_module.addAnonymousImport(
         "example-catalog",
         .{ .root_source_file = index },
@@ -117,7 +151,7 @@ pub fn addPlayground(b: *std.Build, filters: []const []const u8) *std.Build.Step
         .{ .root_source_file = b.path("tests/fixtures/space/contracts.zig") },
     );
 
-    if (occt != null) step.dependOn(&b.addInstallDirectory(.{
+    step.dependOn(&b.addInstallDirectory(.{
         .source_dir = b.path("src/drawing/space/licenses"),
         .install_dir = .prefix,
         .install_subdir = "playground/licenses/occt",

@@ -45,6 +45,41 @@
             .hash = "N-V-__8AAJih9wuXlAW36odxfaw7P052zMb53Rl0Rp_n1NnA",
             .lazy = true,
         },
+        .occt_wasm = .{
+            .url = "https://github.com/SecondMouseAU/OCCTSwift/releases/download/kernel-8.0.2-c2/libOCCT-wasm.tar.gz",
+            .hash = "N-V-__8AADm0xwrs-qL1NTSsVoBfa7bvNigkUdTRDgF8i8hn",
+            .lazy = true,
+        },
+        .occtswift = .{
+            .url = "git+https://github.com/SecondMouseAU/OCCTSwift?ref=v4.0.2#84b6c83bceed90f5f29a388b8756d7b5f369acd5",
+            .hash = "N-V-__8AAMdLWgT_VeRN9lnEfZAdVECAnjjEg0Of3tcjwOll",
+            .lazy = true,
+        },
+        .swift_wasm_sdk = .{
+            .url = "https://download.swift.org/swift-6.4.0-release/wasm-sdk/swift-6.4.0-RELEASE/swift-6.4.0-RELEASE_wasm.artifactbundle.tar.gz",
+            .hash = "N-V-__8AAJkSJBWrjVZSW_T2XRwANZrjTJs8sed3gJyc-RJk",
+            .lazy = true,
+        },
+        .wasi_sdk_arm64_macos = .{
+            .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-macos.tar.gz",
+            .hash = "N-V-__8AAConfyPwwYANGzftpCAQ6TJ4UHpR9JraDYei4avf",
+            .lazy = true,
+        },
+        .wasi_sdk_x86_64_macos = .{
+            .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-macos.tar.gz",
+            .hash = "N-V-__8AACO7hyNqP2D_4xOuepEI6FkGlfrY6UXHWJXb-snW",
+            .lazy = true,
+        },
+        .wasi_sdk_x86_64_linux = .{
+            .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz",
+            .hash = "N-V-__8AALbOECXG57X-DtuAIroQzz-H-3vtEavLY_Ltu2vy",
+            .lazy = true,
+        },
+        .wasi_sdk_arm64_linux = .{
+            .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-linux.tar.gz",
+            .hash = "N-V-__8AANbDeCUGDOp-zfs09J-uqxfoSYAPtx2yfxWBsOp1",
+            .lazy = true,
+        },
     },
     .paths = .{
         "build.zig",

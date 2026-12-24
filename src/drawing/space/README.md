@@ -261,31 +261,22 @@ Open CASCADE Technology is licensed under LGPL 2.1 with the Open CASCADE
 exception; desktop builds install the [notice and license texts](licenses/)
 alongside `huak` for LGPL 2.1 §6(a) compliance.
 
-## Optional Playground build
+## Playground
 
-The public Playground defaults to the 2D build. To reproduce the single-threaded WASI
-test, prepare a local directory with the following layout. Use the checksums in the
-upstream [kernel pin](https://github.com/SecondMouseAU/OCCTSwift/blob/v4.0.0-kernel.8/Scripts/wasm-kernel-pin.txt)
-and [toolchain pins](https://github.com/SecondMouseAU/OCCTSwift/blob/v4.0.0-kernel.8/Scripts/wasm-toolchain-versions.txt).
-
-| Local path | Contents |
-| --- | --- |
-| `libOCCT-wasm.a`, `occt-headers-wasm/` | Extract `libOCCT-wasm.tar.gz` from [OCCTSwift v4.0.0-kernel.8](https://github.com/SecondMouseAU/OCCTSwift/releases/tag/v4.0.0-kernel.8), based on OCCT 8.0.1 |
-| `wasi-std-threading.hpp` | [The matching single-threaded OCCT build header](https://github.com/SecondMouseAU/OCCTSwift/blob/v4.0.0-kernel.8/Scripts/wasm-shims/wasi-std-threading.hpp) |
-| `WASI.sdk/` | The `wasm32-unknown-wasip1/WASI.sdk` directory inside the pinned Swift 6.4 Wasm SDK |
-| `wasi-sdk/` | Extract [WASI SDK 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34) for the build host here |
+The browser Playground always builds with 3D projection, all `examples/`
+(including `examples/space/`), and all bundled `packages/` examples. Its
+WASI OCCT 8.0.2 kernel ([OCCTSwift kernel-8.0.2-c2](https://github.com/SecondMouseAU/OCCTSwift/releases/tag/kernel-8.0.2-c2)),
+single-threaded shim, Swift 6.4 `WASI.sdk` sysroot, and host WASI SDK 34
+toolchain are hash-locked in `build.zig.zon` and fetched automatically by
+`zig build playground` (or `zig build test -Dsuite=playground`):
 
 ```sh
-zig build playground test -Dsuite=playground -Dwasm-occt=/path/to/toolkit --prefix target/playground-3d
+zig build playground test -Dsuite=playground -Dtarget=wasm32-wasi
 ```
 
-This produces one Wasm module, using the same drawing adapter as the desktop. The check
-runs the modeling, visibility and lighting tests and renders the 3D examples through the Playground
-entry point. This build requires WebAssembly exception handling.
-
-The Wasm module statically incorporates OCCT and OCCTSwift modifications. For redistribution
-under LGPL 2.1 §6(a), supply the matching OCCT sources and patches, the Huak application
-source or linkable objects, and the instructions and materials needed to relink. The
-[pinned kernel build](https://github.com/SecondMouseAU/OCCTSwift/tree/v4.0.0-kernel.8/Scripts)
-identifies the upstream sources, patches and build procedure. The local test install copies
-the license texts; packaging corresponding sources for public distribution is a separate step.
+This produces one Wasm module sharing the desktop drawing adapter, runs the 3D
+contracts and renders all 2D, package and 3D examples. Requires WebAssembly
+exception handling (`try_table`/`exnref`). Under LGPL 2.1 §6(a), the install
+copies `licenses/occt/` and the
+[pinned kernel scripts](https://github.com/SecondMouseAU/OCCTSwift/tree/v4.0.2/Scripts)
+identify the OCCT sources, patches and relinking procedure.

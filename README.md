@@ -139,7 +139,7 @@ rustup target add wasm32-wasip1
 zig build playground
 ```
 
-将静态 HTTP 服务器的根目录设为 `zig-out/playground/`，在浏览器打开服务地址。从 **Examples** 下拉列表选择示例即可编辑并渲染，选回 **Scratchpad** 可继续编辑原稿。构建时会自动收录 `examples/` 下的 `.huak` 脚本，`lib/` 子目录里的模块供示例导入。
+将静态 HTTP 服务器的根目录设为 `zig-out/playground/`，在浏览器打开服务地址。从 **Examples** 下拉列表选择示例即可编辑并渲染，选回 **Scratchpad** 可继续编辑原稿。构建时会自动收录 `examples/`（含 `space/` 三维示例）与 `packages/*/examples/` 下的 `.huak` 示例及 `@uwni/*` 包源码。
 
 ## 颜色、色板与主题
 

@@ -170,15 +170,9 @@ inline double apart(const gp_Pnt2d &a, const gp_Pnt2d &b, const gp_Pnt2d &c, con
 
 // How far along two segments, as parts of them, they stand nearest each
 // other: where they cross, otherwise where an end of one stands nearest the
-// other.
+// other. The crossing candidate is checked by its actual point distance so
+// cancellation noise in near-parallel segments cannot beat a closer endpoint.
 inline std::pair<double, double> nearestAlong(const gp_Pnt2d &a, const gp_Pnt2d &b, const gp_Pnt2d &c, const gp_Pnt2d &d) {
-  const gp_Vec2d ab(a, b), cd(c, d), ac(a, c);
-  const double turned = ab.Crossed(cd);
-  if (std::abs(turned) > gp::Resolution()) {
-    const double s = ac.Crossed(cd) / turned, r = ac.Crossed(ab) / turned;
-    if (s >= 0 && s <= 1 && r >= 0 && r <= 1)
-      return {s, r};
-  }
   std::pair<double, double> best{0, along(a, c, d)};
   double least = apart(a, c, d);
   if (const double away = apart(b, c, d); away < least) {
@@ -189,8 +183,18 @@ inline std::pair<double, double> nearestAlong(const gp_Pnt2d &a, const gp_Pnt2d 
     least = away;
     best = {along(c, a, b), 0};
   }
-  if (const double away = apart(d, a, b); away < least)
+  if (const double away = apart(d, a, b); away < least) {
+    least = away;
     best = {along(d, a, b), 1};
+  }
+  const gp_Vec2d ab(a, b), cd(c, d), ac(a, c);
+  const double turned = ab.Crossed(cd);
+  if (std::abs(turned) > gp::Resolution()) {
+    const double s = ac.Crossed(cd) / turned, r = ac.Crossed(ab) / turned;
+    if (s >= 0 && s <= 1 && r >= 0 && r <= 1 &&
+        a.Translated(ab * s).Distance(c.Translated(cd * r)) < least)
+      return {s, r};
+  }
   return best;
 }
 } // namespace huak::space

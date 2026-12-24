@@ -40,12 +40,39 @@ worker.onerror = event => {
 };
 render.onclick = run;
 
+function groupOf(path) {
+    if (path.startsWith("packages/")) {
+        const parts = path.split("/");
+        return { group: `packages/${parts[1]}`, label: parts.slice(3).join("/") };
+    }
+    if (path.startsWith("space/")) return { group: "3D Space", label: path.slice("space/".length) };
+    return { group: "Examples", label: path };
+}
+
 async function loadExamples() {
     const response = await fetch("./examples.json");
     if (!response.ok) throw new Error("Could not load repository examples.");
     const bytes = await response.arrayBuffer();
     const { entries, files } = JSON.parse(new TextDecoder().decode(bytes));
-    for (const path of entries) example.add(new Option(path, path));
+    const groups = new Map();
+    for (const path of entries) {
+        const { group, label } = groupOf(path);
+        let parent = groups.get(group);
+        if (!parent) {
+            parent = document.createElement("optgroup");
+            parent.label = group;
+            groups.set(group, parent);
+        }
+        parent.append(new Option(label, path));
+    }
+    for (const label of ["Examples", "3D Space"]) {
+        const parent = groups.get(label);
+        if (parent) {
+            example.append(parent);
+            groups.delete(label);
+        }
+    }
+    for (const parent of groups.values()) example.append(parent);
     worker.postMessage({ catalog: bytes }, [bytes]);
 
     example.onchange = () => {

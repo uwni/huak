@@ -22,7 +22,7 @@ pub fn build(b: *std.Build) void {
     const suites = b.option([]const tests.Suite, "suite", "Test suites to run (repeatable)");
     addVsCode(b, prebuilt, if (tests.wantsOptIn(suites, .vscode)) test_step else null);
     const test_filters = b.option([]const []const u8, "test-filter", "Filter unit test names (repeatable)") orelse &.{};
-    const playground_test = playground.addPlayground(b, test_filters);
+    const playground_test = playground.addPlayground(b, target, test_filters);
     if (tests.wantsOptIn(suites, .playground)) test_step.dependOn(playground_test);
     switch (target.result.os.tag) {
         .macos, .linux => {},

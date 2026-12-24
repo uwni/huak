@@ -7,7 +7,7 @@ const lang = huak.language;
 const diagnostics = huak.tooling.diagnostics;
 const allocator = std.heap.c_allocator;
 const Files = std.json.ArrayHashMap([]const u8);
-const Catalog = struct { files: Files, entries: []const []const u8 };
+const Catalog = struct { files: Files, packages: Files = .{}, entries: []const []const u8 };
 
 var library = typst.Library.linked();
 var input: []u8 = &.{};
@@ -31,9 +31,15 @@ export fn huak_set_files() bool {
 }
 
 fn resolveFile(context: *anyopaque, arena: std.mem.Allocator, importer: []const u8, path: []const u8) !lang.compiler.ResolvedSource {
-    const catalog: *const Files = @ptrCast(@alignCast(context));
+    const catalog: *const Catalog = @ptrCast(@alignCast(context));
     const name = try std.Io.Dir.path.resolveAllocPosix(arena, &.{ std.Io.Dir.path.dirnamePosix(importer) orelse ".", path });
-    return .{ .name = name, .source = catalog.map.get(name) orelse return error.FileNotFound };
+    return .{ .name = name, .source = catalog.files.map.get(name) orelse return error.FileNotFound };
+}
+
+fn resolvePackage(context: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8, _: *?lang.compiler.Diagnostic) !lang.compiler.ResolvedSource {
+    const catalog: *const Catalog = @ptrCast(@alignCast(context));
+    const entry = catalog.packages.map.get(path) orelse return error.PackageNotDeclared;
+    return .{ .name = entry, .source = catalog.files.map.get(entry) orelse return error.FileNotFound };
 }
 
 /// The input starts with filename_len bytes of relative path, followed by the edited source.
@@ -58,7 +64,7 @@ fn render(filename: []const u8, source: []const u8) !huak.render.Output {
     var detail: ?lang.compiler.Diagnostic = null;
     var program = lang.compiler.compile(allocator, source, filename, .{
         .source_parser = .init(&library),
-        .import_resolver = if (examples) |*catalog| .{ .ptr = &catalog.value.files, .vtable = &.{ .resolve = resolveFile } } else null,
+        .import_resolver = if (examples) |*catalog| .{ .ptr = &catalog.value, .vtable = &.{ .resolve = resolveFile, .package = resolvePackage } } else null,
     }, &detail) catch |err| {
         if (detail) |*d| try writeReport(diagnostics.fromDiagnostic(allocator, filename, source, d));
         return err;
@@ -77,7 +83,7 @@ fn render(filename: []const u8, source: []const u8) !huak.render.Output {
     defer scratch.deinit();
     var runtime = try lang.Runtime.initWithBackends(allocator, allocator, .{
         .typst = &library,
-        .projection = if (@import("playground_options").has_projection) huak.Projection.linked() else null,
+        .projection = huak.Projection.linked(),
     }, .{
         .inputs = try lang.Runtime.Options.scriptInputs(scratch.allocator(), &machine),
     });
@@ -136,20 +142,35 @@ test "all published examples render through the worker interface" {
     try std.testing.expect(huak_set_files());
     const catalog = examples.?.value;
     try std.testing.expect(catalog.entries.len > 0);
-    if (catalog.files.map.get("space/torus.huak")) |torus| {
-        const start = std.Io.Clock.awake.now(std.testing.io);
-        @memcpy(huak_input(torus.len).?[0..torus.len], torus);
-        try std.testing.expect(huak_render(0));
-        const elapsed = start.durationTo(std.Io.Clock.awake.now(std.testing.io));
-        std.debug.print("first torus script to SVG: {d} ms\n", .{elapsed.toMilliseconds()});
-        const contracts = @import("space_contracts");
-        inline for (contracts.names) |name| {
-            const contract = contracts.source(name);
-            @memcpy(huak_input(contract.len).?[0..contract.len], contract);
-            if (!huak_render(0)) {
-                std.debug.print("{s}: {s}\n", .{ name, result() });
-                return error.ProjectionContractFailed;
-            }
+    const scratchpad_pkg =
+        \\import "@uwni/plot".*
+        \\fig := figure with width 8cm height 5cm
+        \\ax := add_panel(fig, Panel())
+        \\plotting ax do
+        \\    +Lines([0, 1, 2], [0, 1, 0.5])
+        \\end
+        \\default render(fig)
+    ;
+    @memcpy(huak_input(scratchpad_pkg.len).?[0..scratchpad_pkg.len], scratchpad_pkg);
+    if (!huak_render(0)) {
+        std.debug.print("scratchpad package import: {s}\n", .{result()});
+        return error.ExampleRenderFailed;
+    }
+    try std.testing.expect(std.mem.find(u8, result(), "<svg") != null);
+
+    const torus = catalog.files.map.get("space/torus.huak").?;
+    const start = std.Io.Clock.awake.now(std.testing.io);
+    @memcpy(huak_input(torus.len).?[0..torus.len], torus);
+    try std.testing.expect(huak_render(0));
+    const elapsed = start.durationTo(std.Io.Clock.awake.now(std.testing.io));
+    std.debug.print("first torus script to SVG: {d} ms\n", .{elapsed.toMilliseconds()});
+    const contracts = @import("space_contracts");
+    inline for (contracts.names) |name| {
+        const contract = contracts.source(name);
+        @memcpy(huak_input(contract.len).?[0..contract.len], contract);
+        if (!huak_render(0)) {
+            std.debug.print("{s}: {s}\n", .{ name, result() });
+            return error.ProjectionContractFailed;
         }
     }
     for (catalog.entries) |path| {

@@ -12,6 +12,7 @@ LGPL 2.1 §6(a), Huak's complete corresponding source code and build scripts
 are distributed as open source so users can modify OCCT and rebuild/relink
 `huak` directly with `zig build`.
 
-The optional local WASI build uses the OCCT 8.0.1 port and single-threaded
-header from OCCTSwift (also LGPL 2.1). The kernel build, sources and patches
-are identified at https://github.com/SecondMouseAU/OCCTSwift/tree/v4.0.0-kernel.8
+The WASI Playground build uses the OCCT 8.0.2 port and single-threaded header
+from OCCTSwift (also LGPL 2.1). The kernel build, sources and patches are
+identified at https://github.com/SecondMouseAU/OCCTSwift/tree/v4.0.2
+(release tag kernel-8.0.2-c2).

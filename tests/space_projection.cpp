@@ -130,6 +130,21 @@ int arrangeCloseCrossing() {
   }
   return 0;
 }
+
+int nearestAlongCollinearNoise() {
+  // Two collinear segments tilted by ~cos(90deg) = 6.12323e-17, where
+  // ab.Crossed(cd) can leave a non-zero rounding residual on non-FMA targets.
+  const gp_Pnt2d a(6.123233995736766e-16, 10.0), b(0.0, 0.0);
+  const gp_Pnt2d c(1.2246467991473532e-16, 2.0), d(4.898587196589413e-16, 8.0);
+  const auto [s, r] = huak::space::nearestAlong(a, b, c, d);
+  const gp_Pnt2d p = a.Translated(gp_Vec2d(a, b) * s);
+  const gp_Pnt2d q = c.Translated(gp_Vec2d(c, d) * r);
+  if (p.Distance(q) > 1e-12) {
+    std::fprintf(stderr, "nearestAlong collinear noise: distance=%g s=%g r=%g\n", p.Distance(q), s, r);
+    return 1;
+  }
+  return 0;
+}
 } // namespace
 
-int main() { return boundaryContract() + arrangeCloseCrossing() == 0 ? 0 : 1; }
+int main() { return boundaryContract() + arrangeCloseCrossing() + nearestAlongCollinearNoise() == 0 ? 0 : 1; }
