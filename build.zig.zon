@@ -57,27 +57,27 @@
         },
         .swift_wasm_sdk = .{
             .url = "https://download.swift.org/swift-6.4.0-release/wasm-sdk/swift-6.4.0-RELEASE/swift-6.4.0-RELEASE_wasm.artifactbundle.tar.gz",
-            .hash = "N-V-__8AAJkSJBWrjVZSW_T2XRwANZrjTJs8sed3gJyc-RJk",
+            .hash = "N-V-__8AAJkSJBUsTu9Q_YRO5rxzmZZ8Y4Mtmo_4QGCbWfJ2",
             .lazy = true,
         },
         .wasi_sdk_arm64_macos = .{
             .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-macos.tar.gz",
-            .hash = "N-V-__8AAConfyPwwYANGzftpCAQ6TJ4UHpR9JraDYei4avf",
+            .hash = "N-V-__8AAConfyMQdnRWc6HPt6Uf4xzr1bSQWIZYcwpp2iO7",
             .lazy = true,
         },
         .wasi_sdk_x86_64_macos = .{
             .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-macos.tar.gz",
-            .hash = "N-V-__8AACO7hyNqP2D_4xOuepEI6FkGlfrY6UXHWJXb-snW",
+            .hash = "N-V-__8AACO7hyPJWLZp2An7iliHgI--LkUbP3-jScJhe5fT",
             .lazy = true,
         },
         .wasi_sdk_x86_64_linux = .{
             .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz",
-            .hash = "N-V-__8AALbOECXG57X-DtuAIroQzz-H-3vtEavLY_Ltu2vy",
+            .hash = "N-V-__8AALbOECWI-td_R86ystO8gtaXDft4pamp1I6h1IkH",
             .lazy = true,
         },
         .wasi_sdk_arm64_linux = .{
             .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-arm64-linux.tar.gz",
-            .hash = "N-V-__8AANbDeCUGDOp-zfs09J-uqxfoSYAPtx2yfxWBsOp1",
+            .hash = "N-V-__8AANbDeCVowrNdgmZM76kZvwezNs4Donrl_h50kkNm",
             .lazy = true,
         },
     },
