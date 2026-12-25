@@ -92,6 +92,72 @@ pub fn main(init: std.process.Init) !void {
         const errors = try scenes.check("cylinder", nodes.items, &roots, -80, 36, overhead, 20, null);
         if (errors.profiles == 0 or errors.constants == 0) return fail("cylinder: {d} profiles, {d} constant fields", .{ errors.profiles, errors.constants });
     }
+    // External occluder box partially covering an oblique torus so adjacent
+    // regions at covering == 2 have self_ordinal == 0 vs self_ordinal == 1.
+    {
+        var nodes: std.ArrayList(c.HuakModelShape) = .empty;
+        const torus = try add(a, &nodes, shape(c.HUAK_TORUS, &.{ 21, 8 }));
+        const plate = try add(a, &nodes, try box(a, 34, 34, 2));
+        const roots = [_]usize{
+            torus,
+            try add(a, &nodes, try moved(a, plate, .{ -17, -28, 22 })),
+        };
+        const errors = try scenes.check("torus behind box", nodes.items, &roots, -80, 36, overhead, 24, null);
+        if (errors.max_covering < 3 or errors.max_self_ordinal < 1) return fail("torus behind box: max_cov={d}, max_so={d}", .{ errors.max_covering, errors.max_self_ordinal });
+    }
+    // Single 3-fold self-overlapping S-wave surface (self_ordinal = 0, 1, 2 on
+    // the same facing): verifies middle sheet isolation and cross-rim splitting.
+    {
+        var nodes: std.ArrayList(c.HuakModelShape) = .empty;
+        const rows: usize = 5;
+        const cols: usize = 41;
+        const pts = try a.alloc(c.HuakXYZ, rows * cols);
+        for (0..rows) |r| {
+            const v = -1.0 + 2.0 * @as(f64, @floatFromInt(r)) / @as(f64, @floatFromInt(rows - 1));
+            for (0..cols) |col| {
+                const u = -2.3 * std.math.pi + 4.6 * std.math.pi * @as(f64, @floatFromInt(col)) / @as(f64, @floatFromInt(cols - 1));
+                pts[r * cols + col] = .{ .xyz = .{ 14.0 * @sin(u), 18.0 * v, -7.0 * u + 2.0 * v } };
+            }
+        }
+        const roots = [_]usize{try add(a, &nodes, gridSurface(rows, cols, pts))};
+        const errors = try scenes.check("three-fold wave", nodes.items, &roots, -85, 82, overhead, 24, null);
+        if (errors.max_self_ordinal < 2) return fail("three-fold wave: expected self_ordinal >= 2, got {d}", .{errors.max_self_ordinal});
+    }
+    // Canonical Whitney cusp pleat where two same-facing sheets and one
+    // opposite-facing sheet pinch together at (u, v) = (0, 0).
+    {
+        var nodes: std.ArrayList(c.HuakModelShape) = .empty;
+        const rows: usize = 17;
+        const cols: usize = 17;
+        const pts = try a.alloc(c.HuakXYZ, rows * cols);
+        for (0..rows) |r| {
+            const v = -1.1 + 2.2 * @as(f64, @floatFromInt(r)) / @as(f64, @floatFromInt(rows - 1));
+            for (0..cols) |col| {
+                const u = -1.0 + 2.0 * @as(f64, @floatFromInt(col)) / @as(f64, @floatFromInt(cols - 1));
+                pts[r * cols + col] = .{ .xyz = .{ 18.0 * u, 16.0 * (v * v * v - 1.2 * u * v), 12.0 * v } };
+            }
+        }
+        const roots = [_]usize{try add(a, &nodes, gridSurface(rows, cols, pts))};
+        const errors = try scenes.check("whitney cusp", nodes.items, &roots, -90, 90, overhead, 0, null);
+        if (errors.max_self_ordinal < 1) return fail("whitney cusp: expected self_ordinal >= 1, got {d}", .{errors.max_self_ordinal});
+    }
+    // Open double-sided curved sheet showing both front and back layers.
+    {
+        var nodes: std.ArrayList(c.HuakModelShape) = .empty;
+        const rows: usize = 13;
+        const cols: usize = 13;
+        const pts = try a.alloc(c.HuakXYZ, rows * cols);
+        for (0..rows) |r| {
+            const v = -1.0 + 2.0 * @as(f64, @floatFromInt(r)) / @as(f64, @floatFromInt(rows - 1));
+            for (0..cols) |col| {
+                const u = -1.0 + 2.0 * @as(f64, @floatFromInt(col)) / @as(f64, @floatFromInt(cols - 1));
+                pts[r * cols + col] = .{ .xyz = .{ 20.0 * u, 16.0 * v, 8.0 * @sin(2.0 * u) + 5.0 * @cos(1.5 * v) } };
+            }
+        }
+        const roots = [_]usize{try add(a, &nodes, gridSurface(rows, cols, pts))};
+        const errors = try scenes.check("open wave", nodes.items, &roots, -70, 20, overhead, 24, null);
+        if (errors.max_covering < 1) return fail("open wave: expected multiple layers, got {d}", .{errors.max_covering});
+    }
     // A sheet finer than the patch budget reports the limit.
     {
         var nodes: std.ArrayList(c.HuakModelShape) = .empty;
@@ -110,6 +176,13 @@ fn shape(kind: c_int, args: []const f64) c.HuakModelShape {
     result.u[0] = 1;
     result.v[1] = 1;
     @memcpy(result.args[0..args.len], args);
+    return result;
+}
+
+fn gridSurface(rows: usize, cols: usize, points: []const c.HuakXYZ) c.HuakModelShape {
+    var result = shape(c.HUAK_GRID, &.{ @floatFromInt(rows), @floatFromInt(cols) });
+    result.points = points.ptr;
+    result.count = points.len;
     return result;
 }
 

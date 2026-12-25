@@ -18,10 +18,9 @@ pub fn request(self: *Sheet, uv: g.Point, place: u8) !u32 {
     return id;
 }
 
-/// Evaluates the requested nodes, with the script's field. OCCT's
-/// `CSLib::Normal` resolves singular poles and cone apices directly; if a
-/// normal is still undefined, returns `UndefinedNormal`.
-pub fn flush(self: *Sheet) Error!void {
+/// Evaluates `surfaces.look` on requested nodes without running the script's
+/// scalar sampler yet.
+pub fn flushLook(self: *Sheet) Error!void {
     const fresh = self.nodes.items[self.pending..];
     if (fresh.len == 0) return;
     self.pending = self.nodes.items.len;
@@ -36,11 +35,30 @@ pub fn flush(self: *Sheet) Error!void {
         n.* = self.shading.node(n.uv, point, n.place);
         if (n.singular) return error.UndefinedNormal;
     }
-    try self.shading.sample(tmp, fresh);
+}
+
+/// Evaluates the script's scalar field on nodes whose geometry is already known.
+pub fn flushSample(self: *Sheet) Error!void {
+    const fresh = self.nodes.items[self.sampled..self.pending];
+    if (fresh.len == 0) return;
+    self.sampled = self.pending;
+    try self.shading.sample(self.shading.allocator, fresh);
+}
+
+/// Evaluates the requested nodes, with the script's field. OCCT's
+/// `CSLib::Normal` resolves singular poles and cone apices directly; if a
+/// normal is still undefined, returns `UndefinedNormal`.
+pub fn flush(self: *Sheet) Error!void {
+    try flushLook(self);
+    try flushSample(self);
 }
 
 pub fn inFront(self: *const Sheet, corner: Corner) bool {
     return self.nodes.items[corner.node].facing > 0;
+}
+
+pub fn inBack(self: *const Sheet, corner: Corner) bool {
+    return self.nodes.items[corner.node].facing < 0;
 }
 
 /// `to` moved by whole periods to lie nearest `from`.

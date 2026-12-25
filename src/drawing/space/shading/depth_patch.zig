@@ -123,7 +123,7 @@ pub const NodePatch = struct {
         return self.subdiv_depth < max_subdiv_depth and @max(self.x_max - self.x_min, self.y_max - self.y_min) > min_size;
     }
 
-    pub fn subdivideInto(self: *const NodePatch, out: *[2]NodePatch) void {
+    pub fn splitAxis(self: *const NodePatch) bool {
         const span_s = @max(
             std.math.hypot(self.px[12] - self.px[0], self.py[12] - self.py[0]),
             std.math.hypot(self.px[15] - self.px[3], self.py[15] - self.py[3]),
@@ -132,7 +132,11 @@ pub const NodePatch = struct {
             std.math.hypot(self.px[3] - self.px[0], self.py[3] - self.py[0]),
             std.math.hypot(self.px[15] - self.px[12], self.py[15] - self.py[12]),
         );
-        const along_s = span_s >= span_t;
+        return span_s >= span_t;
+    }
+
+    pub fn subdivideInto(self: *const NodePatch, out: *[2]NodePatch) void {
+        const along_s = self.splitAxis();
         patch_math.splitArrayInto(&self.px, along_s, &out[0].px, &out[1].px);
         patch_math.splitArrayInto(&self.py, along_s, &out[0].py, &out[1].py);
         patch_math.splitArrayInto(&self.pz, along_s, &out[0].pz, &out[1].pz);
@@ -331,7 +335,7 @@ fn checkBoundaryCrossings(a: *const NodePatch, b: *const NodePatch, scale: f64, 
     }
 }
 
-fn evalPoint(p: *const NodePatch, s: f64, t: f64) [3]f64 {
+pub fn evalPoint(p: *const NodePatch, s: f64, t: f64) [3]f64 {
     const bs = bernstein.cubicWeights(s);
     const bt = bernstein.cubicWeights(t);
     var x: f64 = 0;
@@ -347,30 +351,14 @@ fn evalPoint(p: *const NodePatch, s: f64, t: f64) [3]f64 {
     return .{ x, y, z };
 }
 
-fn invertPatch(p: *const NodePatch, x: f64, y: f64, scale: f64) ?f64 {
-    var best_i: usize = 1;
-    var best_j: usize = 1;
-    var best_d2 = std.math.inf(f64);
-    for (0..4) |i| for (0..4) |j| {
-        const k = i * 4 + j;
-        const dx = p.px[k] - x;
-        const dy = p.py[k] - y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < best_d2) {
-            best_d2 = d2;
-            best_i = i;
-            best_j = j;
-        }
-    };
-    const starts = [2][2]f64{
-        .{ std.math.clamp(@as(f64, @floatFromInt(best_i)) / 3.0, 0.05, 0.95), std.math.clamp(@as(f64, @floatFromInt(best_j)) / 3.0, 0.05, 0.95) },
-        .{ 0.5, 0.5 },
-    };
+pub const InvertHit = struct { s: f64, t: f64, z: f64 };
+
+fn invertPatchWithStarts(p: *const NodePatch, x: f64, y: f64, scale: f64, starts: []const [2]f64) ?InvertHit {
     const tol = 1e-9 * scale;
     for (starts) |start| {
         var s = start[0];
         var t = start[1];
-        for (0..12) |_| {
+        for (0..14) |_| {
             const bs = bernstein.cubicWeights(s);
             const bt = bernstein.cubicWeights(t);
             const dbs = bernstein.cubicDerivatives(s);
@@ -395,7 +383,9 @@ fn invertPatch(p: *const NodePatch, x: f64, y: f64, scale: f64) ?f64 {
             };
             if (@abs(ex) + @abs(ey) <= tol) {
                 if (s >= -1e-6 and s <= 1 + 1e-6 and t >= -1e-6 and t <= 1 + 1e-6) {
-                    return patch_math.evalScalar(&p.pz, std.math.clamp(s, 0, 1), std.math.clamp(t, 0, 1));
+                    const cs = std.math.clamp(s, 0, 1);
+                    const ct = std.math.clamp(t, 0, 1);
+                    return .{ .s = cs, .t = ct, .z = patch_math.evalScalar(&p.pz, cs, ct) };
                 }
                 break;
             }
@@ -406,4 +396,45 @@ fn invertPatch(p: *const NodePatch, x: f64, y: f64, scale: f64) ?f64 {
         }
     }
     return null;
+}
+
+fn nearestControlStart(p: *const NodePatch, x: f64, y: f64) [2]f64 {
+    var best_i: usize = 1;
+    var best_j: usize = 1;
+    var best_d2 = std.math.inf(f64);
+    for (0..4) |i| for (0..4) |j| {
+        const k = i * 4 + j;
+        const dx = p.px[k] - x;
+        const dy = p.py[k] - y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            best_i = i;
+            best_j = j;
+        }
+    };
+    return .{
+        std.math.clamp(@as(f64, @floatFromInt(best_i)) / 3.0, 0.05, 0.95),
+        std.math.clamp(@as(f64, @floatFromInt(best_j)) / 3.0, 0.05, 0.95),
+    };
+}
+
+/// Robust 2D Newton inversion returning `(s, t, z)` for multi-layer depth rank
+/// queries, falling back to 4 interior quadrant starts for curved or collapsed
+/// contour patches.
+pub fn invertPatchHit(p: *const NodePatch, x: f64, y: f64, scale: f64) ?InvertHit {
+    const starts = [6][2]f64{
+        nearestControlStart(p, x, y),
+        .{ 0.5, 0.35 },
+        .{ 0.15, 0.15 },
+        .{ 0.85, 0.15 },
+        .{ 0.15, 0.85 },
+        .{ 0.85, 0.85 },
+    };
+    return invertPatchWithStarts(p, x, y, scale, &starts);
+}
+
+fn invertPatch(p: *const NodePatch, x: f64, y: f64, scale: f64) ?f64 {
+    const starts = [2][2]f64{ nearestControlStart(p, x, y), .{ 0.5, 0.5 } };
+    return if (invertPatchWithStarts(p, x, y, scale, &starts)) |hit| hit.z else null;
 }

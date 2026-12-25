@@ -123,6 +123,28 @@ fn locate(points: *const [16]g.Point, p: g.Point) ?[2]f64 {
     var box_: g.BBox = .fromPoint(points[0]);
     for (points) |q| box_ = box_.include(q);
     if (!box_.expanded(1e-9).contains(p)) return null;
+    // Bernstein convex-hull separating-axis pre-reject: if all 16 control
+    // points lie on one side of a corner-quad edge and `p` lies strictly on
+    // the opposite side, `p` is provably outside the patch.
+    const corners = [4]g.Point{ points[0], points[12], points[15], points[3] };
+    for (0..4) |k| {
+        const a = corners[k];
+        const b = corners[(k + 1) % 4];
+        const e = b.sub(a);
+        const len = e.norm();
+        if (!(len > 1e-12)) continue;
+        const nx = -e.y / len;
+        const ny = e.x / len;
+        var min_d = std.math.inf(f64);
+        var max_d = -std.math.inf(f64);
+        for (points) |q| {
+            const d = (q.x - a.x) * nx + (q.y - a.y) * ny;
+            min_d = @min(min_d, d);
+            max_d = @max(max_d, d);
+        }
+        const dp = (p.x - a.x) * nx + (p.y - a.y) * ny;
+        if (dp < min_d - 1e-9 or dp > max_d + 1e-9) return null;
+    }
     const step = 1e-6;
     const flat: [16]f64 = @splat(0);
     for ([_][2]f64{ .{ 0.5, 0.5 }, .{ 0.15, 0.15 }, .{ 0.85, 0.15 }, .{ 0.15, 0.85 }, .{ 0.85, 0.85 } }) |start| {

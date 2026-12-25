@@ -13,11 +13,9 @@
 //! evaluated together before the next step reads them.
 const std = @import("std");
 const g = @import("../geometry.zig");
-const cylinder = @import("shading/cylinder.zig");
-const cone = @import("shading/cone.zig");
+const Path = @import("../path/Path.zig");
 const Node = @import("shading/Node.zig");
-const Sheet = @import("shading/Sheet.zig");
-const regionFields = Sheet.regionFields;
+const emit = @import("shading/emit.zig");
 
 pub const Vec3 = [3]f64;
 
@@ -350,53 +348,27 @@ pub const Shading = struct {
         for (owners.items, found) |owner, value| nodes[owner].value = value;
     }
 
-    /// One field per region. `regions` bound the planar regions where `face`
-    /// is the front surface, and `sides` are the sides of it they show;
-    /// profile samples and patches go to `out`. A plane's light is
-    /// constant, a cylinder's a profile and a cone's a fan, but the script's
-    /// field can vary every way: with it every face gets patches.
-    ///
-    /// A face that shows one side is shaded from that side. A face that
-    /// shows both, as an open sheet may, gets a sheet for each side, and
-    /// each region the cells of both that nothing of the face lies in front
-    /// of: where a sheet folds away at its outline, the side beyond is
-    /// behind the side before.
-    pub fn fields(self: *Shading, out: *Output, whole: Face, sides: Sides, regions: []const g.BBox, single_layer: bool, result: []Field) Error!void {
-        std.debug.assert(regions.len == result.len);
-        @memset(result, .none);
-        if (regions.len == 0) return;
-        var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        defer arena.deinit();
-        const scratch = arena.allocator();
-        const info = try self.surfaces.info(whole);
-        const both = sides.front and sides.back;
-        const face: Face = .{ .source = whole.source, .index = whole.index, .back = sides.back and !sides.front };
-        if (self.scalar == null and !both) switch (info.kind) {
-            .planar => {
-                var center: [1]Node = undefined;
-                try self.evaluate(scratch, face, &.{.{ .x = (info.u[0] + info.u[1]) / 2, .y = (info.v[0] + info.v[1]) / 2 }}, &center);
-                if (center[0].singular) return error.UndefinedNormal;
-                @memset(result, .{ .constant = center[0].shine });
-                return;
-            },
-            .cylindrical => if (try cylinder.profile(self, scratch, out, face, info)) |field| {
-                @memset(result, field);
-                return;
-            },
-            .conical => if (try cone.fan(self, scratch, out, face, info)) |field| {
-                @memset(result, field);
-                return;
-            },
-            else => {},
-        };
-        var sheets: [2]Sheet = undefined;
-        const count: usize = if (both) 2 else 1;
-        for (sheets[0..count], 0..) |*sheet, k| {
-            sheet.* = try .init(self, scratch, if (both) .{ .source = face.source, .index = face.index, .back = k == 1 } else face, info);
-            try sheet.build();
-        }
-        try regionFields(self, sheets[0..count], scratch, out, regions, result, single_layer and !both);
+    /// One field per front and back region of `whole` across all layers.
+    pub fn faceFields(
+        self: *Shading,
+        out: *Output,
+        whole: Face,
+        front_reqs: []const RegionRequest,
+        front_out: []Field,
+        back_reqs: []const RegionRequest,
+        back_out: []Field,
+    ) Error!void {
+        return emit.faceFields(self, out, whole, front_reqs, front_out, back_reqs, back_out);
     }
+};
+
+/// One projected single-sided region requesting a smooth field.
+pub const RegionRequest = struct {
+    bounds: g.BBox,
+    outline: ?Path = null,
+    seeds: []const g.Point = &.{},
+    self_ordinal: usize = 0,
+    single_layer: bool = false,
 };
 
 /// The sides of a face that show: the front, where its normal points at
@@ -407,4 +379,5 @@ test {
     _ = @import("shading/patches.zig");
     _ = @import("shading/grid.zig");
     _ = @import("shading/depth_order.zig");
+    _ = @import("shading/rank_peel.zig");
 }

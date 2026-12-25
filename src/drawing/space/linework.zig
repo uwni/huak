@@ -6,6 +6,7 @@
 const std = @import("std");
 const c = @import("space_c");
 const g = @import("../geometry.zig");
+const Path = @import("../path/Path.zig");
 const Model = @import("Model.zig");
 const shading = @import("shading.zig");
 const Work = @import("linework/Work.zig");
@@ -25,6 +26,7 @@ pub const Face = struct {
     face: usize,
     sides: shading.Sides,
     single_layer: bool = false,
+    self_ordinal: usize = 0,
     start: usize,
     count: usize,
     covering: usize,
@@ -34,6 +36,8 @@ pub const Face = struct {
     lobe_count: usize,
     shade_start: usize,
     shade_count: usize,
+    seed_start: usize = 0,
+    seed_count: usize = 0,
 };
 pub const Spot = struct { center: g.Point, u: g.Point, v: g.Point };
 pub const Shade = struct { start: usize, count: usize, diffuse: f64 };
@@ -48,6 +52,8 @@ pub const Linework = struct {
     frame: c.HuakFrame = undefined,
     /// The bounds of each face record's region, with its tolerance.
     bounds: std.ArrayList(?g.BBox) = .empty,
+    /// Arrangement-cell `(u, v)` seeds for `self_ordinal > 0` smooth regions.
+    seeds: std.ArrayList(g.Point) = .empty,
 
     pub fn deinit(self: *Linework, allocator: std.mem.Allocator) void {
         self.commands.deinit(allocator);
@@ -56,6 +62,7 @@ pub const Linework = struct {
         self.lobes.deinit(allocator);
         self.shades.deinit(allocator);
         self.bounds.deinit(allocator);
+        self.seeds.deinit(allocator);
         self.* = undefined;
     }
 };
@@ -111,26 +118,96 @@ pub fn project(allocator: std.mem.Allocator, view_: *Model.View, options: Option
     return result;
 }
 
-/// The smooth fields of each front region, from the consecutive records of
-/// one face's regions at a time, with the sides of it they show; other
-/// records get none.
+fn commandsToPath(allocator: std.mem.Allocator, commands: []const c.HuakPathCommand) shading.Error!Path {
+    var path = Path.init(allocator);
+    errdefer path.deinit();
+    for (commands) |cmd| {
+        const res = switch (cmd.op) {
+            c.HUAK_MOVE => path.moveTo(.{ .x = cmd.p[0].x, .y = cmd.p[0].y }),
+            c.HUAK_LINE => path.lineTo(.{ .x = cmd.p[0].x, .y = cmd.p[0].y }),
+            c.HUAK_BEZIER => path.cubicTo(
+                .{ .x = cmd.p[0].x, .y = cmd.p[0].y },
+                .{ .x = cmd.p[1].x, .y = cmd.p[1].y },
+                .{ .x = cmd.p[2].x, .y = cmd.p[2].y },
+            ),
+            else => path.close(),
+        };
+        res catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.SurfaceQueryFailed,
+        };
+    }
+    return path;
+}
+
+/// The smooth fields of every projected face region across all covering layers,
+/// grouped by `(source, face)` so analytic fast paths and two-sided `Sheet`
+/// geometry are built once per face and shared across layers.
 pub fn smoothFields(work: *const Linework, lighting: *shading.Shading, out: *shading.Output, fields: []shading.Field) shading.Error!void {
     std.debug.assert(fields.len == work.faces.items.len);
     @memset(fields, .none);
     const records = work.faces.items;
-    const inf = std.math.inf(f64);
-    var start: usize = 0;
-    while (start < records.len) {
-        const first = records[start];
-        var end = start + 1;
-        while (end < records.len and records[end].covering == first.covering and records[end].source == first.source and records[end].face == first.face) end += 1;
-        if (first.covering == 0) {
-            // A region without geometry bounds nothing.
-            const bounds = try lighting.allocator.alloc(g.BBox, end - start);
-            defer lighting.allocator.free(bounds);
-            for (work.bounds.items[start..end], bounds) |found, *box| box.* = found orelse .{ .min = .{ .x = inf, .y = inf }, .max = .{ .x = -inf, .y = -inf } };
-            try lighting.fields(out, .{ .source = first.source, .index = first.face }, first.sides, bounds, first.single_layer, fields[start..end]);
+    if (records.len == 0) return;
+    var arena: std.heap.ArenaAllocator = .init(lighting.allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+
+    const order = try scratch.alloc(usize, records.len);
+    for (order, 0..) |*slot, i| slot.* = i;
+    std.mem.sort(usize, order, records, struct {
+        fn less(all: []const Face, a: usize, b: usize) bool {
+            const ra = all[a];
+            const rb = all[b];
+            if (ra.source != rb.source) return ra.source < rb.source;
+            if (ra.face != rb.face) return ra.face < rb.face;
+            if (ra.sides.back != rb.sides.back) return !ra.sides.back and rb.sides.back;
+            if (ra.covering != rb.covering) return ra.covering < rb.covering;
+            return a < b;
         }
+    }.less);
+
+    const inf = std.math.inf(f64);
+    const empty_box: g.BBox = .{ .min = .{ .x = inf, .y = inf }, .max = .{ .x = -inf, .y = -inf } };
+    var front_reqs: std.ArrayList(shading.RegionRequest) = .empty;
+    var back_reqs: std.ArrayList(shading.RegionRequest) = .empty;
+    var front_indices: std.ArrayList(usize) = .empty;
+    var back_indices: std.ArrayList(usize) = .empty;
+
+    var start: usize = 0;
+    while (start < order.len) {
+        const first = records[order[start]];
+        var end = start + 1;
+        while (end < order.len and records[order[end]].source == first.source and records[order[end]].face == first.face) end += 1;
+        front_reqs.clearRetainingCapacity();
+        back_reqs.clearRetainingCapacity();
+        front_indices.clearRetainingCapacity();
+        back_indices.clearRetainingCapacity();
+
+        for (order[start..end]) |idx| {
+            const rec = records[idx];
+            std.debug.assert(rec.sides.front != rec.sides.back);
+            const needs_outline = !rec.single_layer and rec.self_ordinal > 0;
+            const outline: ?Path = if (needs_outline) try commandsToPath(scratch, work.commands.items[rec.start..][0..rec.count]) else null;
+            const req: shading.RegionRequest = .{
+                .bounds = work.bounds.items[idx] orelse empty_box,
+                .outline = outline,
+                .seeds = work.seeds.items[rec.seed_start..][0..rec.seed_count],
+                .self_ordinal = rec.self_ordinal,
+                .single_layer = rec.single_layer,
+            };
+            if (rec.sides.back) {
+                try back_reqs.append(scratch, req);
+                try back_indices.append(scratch, idx);
+            } else {
+                try front_reqs.append(scratch, req);
+                try front_indices.append(scratch, idx);
+            }
+        }
+        const front_out = try scratch.alloc(shading.Field, front_reqs.items.len);
+        const back_out = try scratch.alloc(shading.Field, back_reqs.items.len);
+        try lighting.faceFields(out, .{ .source = first.source, .index = first.face }, front_reqs.items, front_out, back_reqs.items, back_out);
+        for (front_indices.items, front_out) |idx, field| fields[idx] = field;
+        for (back_indices.items, back_out) |idx, field| fields[idx] = field;
         start = end;
     }
 }

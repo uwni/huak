@@ -106,4 +106,27 @@ end
 scene := s.project([plate, dome], view, light: sun, smooth: true, field: height, field_tolerance: 0.2)
 ramp := [rgb(0.97, 0.97, 0.97), rgb(0.92, 0.40, 0.19)]
 assert(len(s.colored(scene.visible_faces, ramp, [0, 12], light: true).children) > 0, "light over the colors")
-default s.colored(scene.visible_faces, ramp, [0, 12])
+
+// Multi-layer smooth shading and scalar fields: every layer (including hidden
+// back walls and self-occluded torus tubes) carries a valid field and renders
+// cleanly with translucent per-layer compositing.
+glass_ring := transformed(s.torus(21pt, 8pt), translate((95pt, 10pt, 0pt)))
+glass_view := s.orthographic(-80deg, 36deg)
+glass := s.project([glass_ring], glass_view, light: sun, spot: 24deg, smooth: true, field: height, field_tolerance: 0.5)
+assert(len(glass.layers) >= 4, "oblique torus has at least 4 depth layers")
+for layer in glass.layers do
+    for face in layer.faces do
+        assert(face.field != none and face.field.kind == "patches", "every layer carries smooth field patches")
+    end
+end
+glass_ramp := [rgb(0.18, 0.48, 0.78, 0.45), rgb(0.92, 0.40, 0.19, 0.45)]
+glass_pic := picture()
+for layer in glass.layers do
+    append(glass_pic, s.colored(layer.faces, glass_ramp, [-15, 15], light: true, translucent: true))
+end
+assert(len(glass_pic.children) >= 4, "multi-layer translucent colored composition")
+
+default drawing picture() do
+    +s.colored(scene.visible_faces, ramp, [0, 12])
+    +glass_pic
+end

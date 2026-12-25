@@ -33,6 +33,8 @@ const Errors = struct {
     cut: f64 = 0,
     profiles: usize = 0,
     constants: usize = 0,
+    max_covering: usize = 0,
+    max_self_ordinal: usize = 0,
 };
 
 pub const Scenes = struct {
@@ -68,19 +70,17 @@ pub const Scenes = struct {
             return err;
         };
 
-        // Sample points inside each front region.
+        // Sample points inside every projected region across all layers.
         const Point = struct { at: g.Point, region: usize };
         var points: std.ArrayList(Point) = .empty;
         var result: Errors = .{};
         const fans = try a.alloc(?Fan, records.len);
         @memset(fans, null);
         for (records, fields, 0..) |record, field, index| {
-            if (record.covering != 0) {
-                if (field != .none) return fail("{s}: hidden region {d} has a field", .{ name, index });
-                continue;
-            }
+            result.max_covering = @max(result.max_covering, record.covering);
+            result.max_self_ordinal = @max(result.max_self_ordinal, record.self_ordinal);
             switch (field) {
-                .none => return fail("{s}: front region {d} has no field", .{ name, index }),
+                .none => return fail("{s}: region {d} (covering {d}) has no field", .{ name, index, record.covering }),
                 .constant => result.constants += 1,
                 .profile => result.profiles += 1,
                 .fan => result.fans += 1,
@@ -93,7 +93,7 @@ pub const Scenes = struct {
             const bounds = band.bounds;
             if (field == .fan) {
                 const fan: Fan = try .init(a, &out, field.fan, bounds);
-                std.debug.print("{s}: region {d} fan on {d} rays: n·l as {d} patches or {d} triangles, glint stopping at {d:.3} as {d} patches or {d} triangles\n", .{ name, index, fan.rays, fan.patches[0].len, fan.triangles[0].triangles.len, fan.cut, fan.patches[1].len, fan.triangles[1].triangles.len });
+                std.debug.print("{s}: region {d} (cov {d}, back {}) fan on {d} rays: n·l as {d} patches or {d} triangles, glint stopping at {d:.3} as {d} patches or {d} triangles\n", .{ name, index, record.covering, record.sides.back, fan.rays, fan.patches[0].len, fan.triangles[0].triangles.len, fan.cut, fan.patches[1].len, fan.triangles[1].triangles.len });
                 result.cut = @max(result.cut, fan.cut);
                 fans[index] = fan;
             }
@@ -104,41 +104,50 @@ pub const Scenes = struct {
                 try points.append(a, .{ .at = p, .region = index });
             };
         }
-        // The front surface at each point, and its normal there.
+        // The `covering`-th surface along the ray at each point, and its oriented normal.
         const screen = try a.alloc(c.HuakXY, points.items.len);
         for (screen, points.items) |*s, point| s.* = .{ .x = point.at.x, .y = point.at.y };
         const found = view.rays(screen) catch |err| return report(err, &message);
-        const Front = struct { face: shading.Face, uv: g.Point };
-        const fronts = try a.alloc(?Front, points.items.len);
-        for (fronts, 0..) |*front, k| {
-            front.* = null;
-            var best: ?c.HuakShapeHit = null;
-            var tied = false;
-            for (found.row(k)) |hit| {
-                if (best == null or hit.depth > best.?.depth) {
-                    tied = best != null and hit.depth - best.?.depth <= 1e-7;
-                    best = hit;
-                } else if (best.?.depth - hit.depth <= 1e-7) tied = true;
-            }
-            // A line along the edge of two faces shows either.
-            if (tied) continue;
-            const hit = best orelse continue;
-            front.* = .{ .face = .{ .source = hit.source, .index = hit.face }, .uv = .{ .x = hit.u, .y = hit.v } };
+        const Target = struct { face: shading.Face, uv: g.Point };
+        const targets = try a.alloc(?Target, points.items.len);
+        var sorted_hits: std.ArrayList(c.HuakShapeHit) = .empty;
+        for (targets, points.items, 0..) |*target, point, k| {
+            target.* = null;
+            const record = records[point.region];
+            const row = found.row(k);
+            if (record.covering >= row.len) continue;
+            sorted_hits.clearRetainingCapacity();
+            try sorted_hits.appendSlice(a, row);
+            std.mem.sort(c.HuakShapeHit, sorted_hits.items, {}, struct {
+                fn nearer(_: void, x: c.HuakShapeHit, y: c.HuakShapeHit) bool {
+                    return x.depth > y.depth;
+                }
+            }.nearer);
+            const cov = record.covering;
+            const hit = sorted_hits.items[cov];
+            const tied_prev = cov > 0 and sorted_hits.items[cov - 1].depth - hit.depth <= 1e-7;
+            const tied_next = cov + 1 < sorted_hits.items.len and hit.depth - sorted_hits.items[cov + 1].depth <= 1e-7;
+            if (tied_prev or tied_next) continue;
+            target.* = .{
+                .face = .{ .source = hit.source, .index = hit.face, .back = record.sides.back },
+                .uv = .{ .x = hit.u, .y = hit.v },
+            };
         }
         const normals = try a.alloc(?[3]f64, points.items.len);
         @memset(normals, null);
         var surfaces = view.surfaces();
-        for (model.shapes, 0..) |shape_, source| for (0..shape_.faces) |face| {
+        for (model.shapes, 0..) |shape_, source| for (0..shape_.faces) |face| for ([_]bool{ false, true }) |back| {
             var uv: std.ArrayList(g.Point) = .empty;
             var owners: std.ArrayList(usize) = .empty;
-            for (fronts, 0..) |front, k| {
-                const f = front orelse continue;
-                if (f.face.source != source or f.face.index != face) continue;
+            for (targets, 0..) |target, k| {
+                const f = target orelse continue;
+                if (f.face.source != source or f.face.index != face or f.face.back != back) continue;
                 try uv.append(a, f.uv);
                 try owners.append(a, k);
             }
+            if (uv.items.len == 0) continue;
             const seen = try a.alloc(shading.Look, uv.items.len);
-            surfaces.look(a, .{ .source = source, .index = face }, uv.items, seen) catch return report(error.ProjectionFailed, &message);
+            surfaces.look(a, .{ .source = source, .index = face, .back = back }, uv.items, seen) catch return report(error.ProjectionFailed, &message);
             for (owners.items, seen) |k, look| normals[k] = look.normal;
         };
 
@@ -149,14 +158,14 @@ pub const Scenes = struct {
         const Worst = struct { errors: [4]f64 = @splat(0), samples: usize = 0 };
         const worst = try a.alloc(Worst, records.len);
         @memset(worst, .{});
-        for (points.items, fronts, normals) |point, front, normal| {
+        for (points.items, targets, normals) |point, target, normal| {
             const record = records[point.region];
-            const f = front orelse continue;
+            const f = target orelse continue;
             if (f.face.source != record.source or f.face.index != record.face) continue;
             const n = normal orelse continue;
             const diffuse = dot(n, sun);
             const glint = if (light.spot > 0) (dot(n, half) - cutoff) / (1 - cutoff) else -1;
-            const painted = paint(fields[point.region], &out, fans[point.region], point.at) orelse return fail("{s}: region {d} leaves ({d}, {d}) uncovered", .{ name, point.region, point.at.x, point.at.y });
+            const painted = paint(fields[point.region], &out, fans[point.region], point.at) orelse return fail("{s}: region {d} (cov {d}, so {d}) leaves ({d}, {d}) uncovered", .{ name, point.region, record.covering, record.self_ordinal, point.at.x, point.at.y });
             const w = &worst[point.region];
             w.samples += 1;
             for (painted, 0..) |shine, k| {
@@ -172,8 +181,7 @@ pub const Scenes = struct {
         var largest: [4]f64 = @splat(0);
         var samples: usize = 0;
         for (records, fields, worst, 0..) |record, field, w, index| {
-            if (record.covering != 0) continue;
-            std.debug.print("{s}: region {d} (shape {d} face {d}, {s}): {d} samples, n·l error {d:.6} (others {d:.6}), glint error {d:.6} (others {d:.6})\n", .{ name, index, record.source, record.face, @tagName(field), w.samples, w.errors[0], w.errors[1], w.errors[2], w.errors[3] });
+            std.debug.print("{s}: region {d} (cov {d}, so {d}, back {}, shape {d} face {d}, {s}): {d} samples, n·l error {d:.6} (others {d:.6}), glint error {d:.6} (others {d:.6})\n", .{ name, index, record.covering, record.self_ordinal, record.sides.back, record.source, record.face, @tagName(field), w.samples, w.errors[0], w.errors[1], w.errors[2], w.errors[3] });
             samples += w.samples;
             for (&largest, w.errors) |*l, e| l.* = @max(l.*, e);
         }

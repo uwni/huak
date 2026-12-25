@@ -1,4 +1,4 @@
-//! Smooth light and script-defined scalar fields for projected front regions.
+//! Smooth light and script-defined scalar fields for projected regions across all layers.
 const std = @import("std");
 const Machine = @import("../../Machine.zig");
 const convert = @import("../conversions.zig");
@@ -155,8 +155,8 @@ pub fn pageExtent(work: *const linework.Linework) f64 {
     return @max(box.max.x - box.min.x, box.max.y - box.min.y);
 }
 
-/// The smooth fields of each front region: its light, without bands, and
-/// the script's field.
+/// The smooth fields of every projected region across all layers: its light,
+/// without bands, and the script's field.
 pub fn shade(scratch: std.mem.Allocator, view: *Model.View, work: *const linework.Linework, light: ?linework.Light, tolerance: f64, scalar: ?shading.Scalar, out_fields: []shading.Field, shaded: *shading.Output) shading.Error!void {
     const sun: shading.Vec3 = if (light) |l| shading.unit(l.direction) else .{ 0, 0, 0 };
     const spot = if (light) |l| l.spot else 0;

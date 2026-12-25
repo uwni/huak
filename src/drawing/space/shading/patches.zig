@@ -22,12 +22,18 @@ pub const side_controls = [4][4]usize{ .{ 0, 4, 8, 12 }, .{ 12, 13, 14, 15 }, .{
 pub const side_ends = [4][2]usize{ .{ 0, 1 }, .{ 1, 2 }, .{ 3, 2 }, .{ 0, 3 } };
 
 /// A tensor-product patch together with its exact camera-space depth z
-/// (increasing toward the viewer) at its 16 Bernstein control points.
+/// (increasing toward the viewer) at its 16 Bernstein control points, its
+/// unwrapped UV corners, owning cell index, and owned skirt range.
 pub const DepthPatch = struct {
     patch: Patch,
     pz: [16]f64,
+    uv: [4]g.Point = @splat(.zero),
+    cell: u32 = 0,
+    skirt_start: u32 = 0,
+    skirt_len: u8 = 0,
     sheet: u8 = 0,
     facing_flipped: bool = false,
+    light_strays: bool = false,
 };
 
 /// A skirt patch together with the mean depth along its contour/boundary edge.
@@ -148,7 +154,7 @@ fn clampUv(self: *const Sheet, uv: g.Point) g.Point {
 
 /// Projects the 1/3 and 2/3 nodes of on-contour edges onto n·v = 0 via OCCT
 /// `roots` along cell-scaled perpendicular brackets in (u, v).
-fn projectContourThirds(self: *Sheet, list: []const ContourThird) Error!void {
+pub fn projectContourThirds(self: *Sheet, list: []const ContourThird) Error!void {
     if (list.len == 0) return;
     const a = self.allocator;
     const Pending = struct { node: u32, mid: g.Point, perp: g.Point, nlen: f64 };
@@ -193,7 +199,7 @@ fn projectContourThirds(self: *Sheet, list: []const ContourThird) Error!void {
 /// Fills the 4 interior sample nodes of every non-aligned piece using discrete
 /// Coons interpolation of its 4 boundary edges in (u, v), so interior samples
 /// conform smoothly to projected curved contour edges.
-fn fillInteriorSamples(self: *Sheet, placed: []const Placed, ids: [][16]u32) !void {
+pub fn fillInteriorSamples(self: *Sheet, placed: []const Placed, ids: [][16]u32) !void {
     for (placed, ids) |p, *id| {
         const a, const b, const c, const d = p.piece;
         const aligned = a.lattice and b.lattice and c.lattice and d.lattice and
@@ -228,6 +234,11 @@ pub fn depthPatches(self: *Sheet, placed: []const Placed, fine: bool, out: []Dep
     try projectContourThirds(self, contour_list.items);
     try fillInteriorSamples(self, placed, ids);
     try lattice_nodes.flush(self);
+    assembleDepthPatches(self, placed, ids, fine, out, strays);
+}
+
+/// Assembles `DepthPatch`es from already-flushed sample `ids`.
+pub fn assembleDepthPatches(self: *const Sheet, placed: []const Placed, ids: []const [16]u32, fine: bool, out: []DepthPatch, strays: []f64) void {
     const sheet_id: u8 = if (self.face.back) 1 else 0;
     for (placed, ids, out, strays) |p, id, *dp, *stray| {
         const highlight = fine and self.cells[p.cell].gleams;
@@ -255,11 +266,34 @@ pub fn depthPatches(self: *Sheet, placed: []const Placed, fine: bool, out: []Dep
         patch.diffuse = coefficients(diffuse);
         patch.glint = coefficients(glint);
         patch.values = coefficients(field);
+        const base_uv = self.nodes.items[id[0]].uv;
+        const uv: [4]g.Point = .{
+            base_uv,
+            lattice_nodes.near(self, base_uv, self.nodes.items[id[12]].uv),
+            lattice_nodes.near(self, base_uv, self.nodes.items[id[15]].uv),
+            lattice_nodes.near(self, base_uv, self.nodes.items[id[3]].uv),
+        };
+        // Sample points sit at thirds (1/3, 2/3), where a quadratic bump reaches
+        // 8/9 of its (1/2) midpoint peak in 1D (64/81 ≈ 0.79 in 2D). Checking at
+        // 0.75 * accuracy bounds the true interior midpoint error within accuracy.
+        const light_limit = 0.75 * self.shading.accuracy;
+        var light_strays = straying(diffuse) > light_limit;
+        if (highlight and !light_strays) {
+            var all_lit = true;
+            for (diffuse) |d| if (!(d > 0)) {
+                all_lit = false;
+                break;
+            };
+            if (all_lit and straying(glint) > light_limit) light_strays = true;
+        }
         dp.* = .{
             .patch = patch,
             .pz = coefficients(zs),
+            .uv = uv,
+            .cell = @intCast(p.cell),
             .sheet = sheet_id,
             .facing_flipped = flipped,
+            .light_strays = light_strays,
         };
         stray.* = straying(field);
     }

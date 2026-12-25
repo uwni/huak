@@ -9,7 +9,6 @@ const lattice_nodes = @import("nodes.zig");
 const contour = @import("contour.zig");
 const patches = @import("patches.zig");
 const grid = @import("grid.zig");
-const depth_order = @import("depth_order.zig");
 const Node = @import("Node.zig");
 const Sheet = @This();
 const Shading = space_shading.Shading;
@@ -18,8 +17,6 @@ const Info = space_shading.Info;
 const Error = space_shading.Error;
 const DepthPatch = patches.DepthPatch;
 const SkirtPatch = patches.SkirtPatch;
-const Output = space_shading.Output;
-const Field = space_shading.Field;
 const max_steps = space_shading.max_steps;
 const side_ends = patches.side_ends;
 const on_contour = Node.on_contour;
@@ -45,8 +42,10 @@ n: i64,
 nu: i64,
 nv: i64,
 nodes: std.ArrayList(Node) = .empty,
-/// Nodes from this index on await evaluation.
+/// Nodes from this index on await `surfaces.look` evaluation.
 pending: usize = 0,
+/// Nodes from this index on await script scalar sampling.
+sampled: usize = 0,
 lattice: std.AutoHashMapUnmanaged([2]i64, u32) = .empty,
 /// The node where n·v vanishes on a side, and the nodes a third and two
 /// thirds of the way along a side, keyed by the side's ordered nodes.
@@ -98,6 +97,30 @@ pub fn init(shading: *const Shading, allocator: std.mem.Allocator, face: Face, i
     };
 }
 
+/// Creates a sibling sheet for the opposite face side reusing this sheet's
+/// curvature-graded grid and lattice dimensions.
+pub fn initFromGrid(self: *const Sheet, face: Face) Error!Sheet {
+    const cells = try self.allocator.alloc(Cell, self.cu * self.cv);
+    @memset(cells, .{});
+    return .{
+        .shading = self.shading,
+        .allocator = self.allocator,
+        .face = face,
+        .u = self.u,
+        .v = self.v,
+        .period = self.period,
+        .edges = self.edges,
+        .cu = self.cu,
+        .cv = self.cv,
+        .turn = self.turn,
+        .m = self.m,
+        .n = self.n,
+        .nu = self.nu,
+        .nv = self.nv,
+        .cells = cells,
+    };
+}
+
 /// The parameter at lattice step `w` along u (axis 0) or v (axis 1), from 0
 /// to nu or nv: linear within each curvature-graded cell.
 pub fn parameter(self: *const Sheet, axis: usize, w: i64) f64 {
@@ -111,7 +134,7 @@ pub fn parameter(self: *const Sheet, axis: usize, w: i64) f64 {
 }
 
 /// The cell at (i, j), wrapping around periodic parameters; null outside.
-fn cellAt(self: *const Sheet, i: i64, j: i64) ?usize {
+pub fn cellAt(self: *const Sheet, i: i64, j: i64) ?usize {
     const cu: i64 = @intCast(self.cu);
     const cv: i64 = @intCast(self.cv);
     const ci = if (self.period[0] > 0) @mod(i, cu) else i;
@@ -120,44 +143,45 @@ fn cellAt(self: *const Sheet, i: i64, j: i64) ?usize {
     return @intCast(cj * cu + ci);
 }
 
-pub fn build(self: *Sheet) Error!void {
-    const a = self.allocator;
-    const quads = try a.alloc(Placed, self.cells.len);
+pub fn makeCoarseQuads(self: *Sheet) Error![]Placed {
+    const quads = try self.allocator.alloc(Placed, self.cells.len);
     for (quads, 0..) |*quad, index| {
         const i: i64 = @intCast(index % self.cu);
         const j: i64 = @intCast(index / self.cu);
         quad.* = .{ .cell = index, .group = index, .piece = try lattice_nodes.square(self, i * self.n, j * self.n, self.n) };
     }
+    return quads;
+}
+
+pub fn build(self: *Sheet) Error!void {
+    const a = self.allocator;
+    const quads = try self.makeCoarseQuads();
     try lattice_nodes.flush(self);
     var front: std.ArrayList(Placed) = .empty;
     try contour.frontPieces(self, quads, &front);
-    for (front.items) |placed| self.cells[placed.cell].front = true;
     const coarse = try a.alloc(DepthPatch, front.items.len);
     const offs = try a.alloc(f64, front.items.len);
     try patches.depthPatches(self, front.items, false, coarse, offs);
+    try self.finishCoarseAndRefine(quads, front.items, coarse, offs);
+}
+
+/// Attaches coarse `DepthPatch`es and their skirts to cells, then refines
+/// gleaming, straying, or facing-flipped cells. Shared by single-side `build`
+/// and two-sided `pair.build`.
+pub fn finishCoarseAndRefine(self: *Sheet, quads: []const Placed, front_pieces: []const Placed, coarse: []DepthPatch, offs: []const f64) Error!void {
+    const a = self.allocator;
+    for (front_pieces) |placed| self.cells[placed.cell].front = true;
     const stray = try a.alloc(f64, self.cells.len);
     @memset(stray, 0);
     const flipped = try a.alloc(bool, self.cells.len);
     @memset(flipped, false);
-    var max_skirts: usize = 0;
-    for (front.items) |placed| for (side_ends) |ends| {
-        const p = self.nodes.items[placed.piece[ends[0]].node];
-        const q = self.nodes.items[placed.piece[ends[1]].node];
-        if (p.place & q.place & (on_contour | on_bounds) != 0) max_skirts += 1;
-    };
-    try self.patch_nodes.ensureUnusedCapacity(a, front.items.len);
-    try self.skirts.ensureUnusedCapacity(a, max_skirts);
-    for (front.items, coarse, offs) |placed, *dp, off| {
+    try self.patch_nodes.ensureUnusedCapacity(a, front_pieces.len);
+    for (front_pieces, coarse, offs) |placed, *dp, off| {
         const cell = &self.cells[placed.cell];
         stray[placed.cell] = @max(stray[placed.cell], off);
-        if (dp.facing_flipped) flipped[placed.cell] = true;
+        if (dp.facing_flipped or dp.light_strays) flipped[placed.cell] = true;
+        try self.addSkirtsForPiece(cell, placed.piece, dp);
         self.addPatch(cell, dp);
-        for (side_ends, 0..) |ends, side| {
-            const p = self.nodes.items[placed.piece[ends[0]].node];
-            const q = self.nodes.items[placed.piece[ends[1]].node];
-            if (p.place & q.place & (on_contour | on_bounds) == 0) continue;
-            if (skirt(dp.*, side, self.shading.tolerance)) |made| self.addSkirt(cell, made);
-        }
     }
     var squares: std.ArrayList(Square) = .empty;
     for (quads) |quad| {
@@ -232,7 +256,7 @@ fn refine(self: *Sheet, squares: []const Square) Error!void {
         @memset(flipped, false);
         for (placed.items, finer, found) |p, *dp, s| {
             off[p.group] = @max(off[p.group], s);
-            if (dp.facing_flipped) flipped[p.group] = true;
+            if (dp.facing_flipped or dp.light_strays) flipped[p.group] = true;
         }
         var next: std.ArrayList(Square) = .empty;
         const split_group = try a.alloc(bool, pending.len);
@@ -258,6 +282,7 @@ fn refine(self: *Sheet, squares: []const Square) Error!void {
                 cell.patch_tail = no_patch;
                 cell.patch_count = 0;
             }
+            try self.addSkirtsForPiece(cell, p.piece, dp);
             self.addPatch(cell, dp);
         }
         pending = next.items;
@@ -298,22 +323,20 @@ pub const Piece = [4]Corner;
 
 pub const Placed = struct { cell: usize, group: usize = 0, piece: Piece };
 
-const no_patch = std.math.maxInt(u32);
-const PatchNode = struct { dp: *const DepthPatch, next: u32 };
+pub const no_patch = std.math.maxInt(u32);
+pub const PatchNode = struct { dp: *const DepthPatch, next: u32 };
 
-const Cell = struct {
+pub const Cell = struct {
     patch_head: u32 = no_patch,
     patch_tail: u32 = no_patch,
     patch_count: u32 = 0,
-    skirt_start: u32 = 0,
-    skirt_len: u32 = 0,
     bounds: ?g.BBox = null,
     front: bool = false,
     gleams: bool = false,
     refined: bool = false,
 };
 
-fn addPatch(self: *Sheet, cell: *Cell, dp: *const DepthPatch) void {
+pub fn addPatch(self: *Sheet, cell: *Cell, dp: *const DepthPatch) void {
     const id: u32 = @intCast(self.patch_nodes.items.len);
     self.patch_nodes.appendAssumeCapacity(.{ .dp = dp, .next = no_patch });
     if (cell.patch_tail == no_patch) {
@@ -327,103 +350,20 @@ fn addPatch(self: *Sheet, cell: *Cell, dp: *const DepthPatch) void {
     cell.bounds = if (cell.bounds) |bounds| bounds.unite(box) else box;
 }
 
-fn addSkirt(self: *Sheet, cell: *Cell, sp: SkirtPatch) void {
-    if (cell.skirt_len == 0) cell.skirt_start = @intCast(self.skirts.items.len);
-    std.debug.assert(cell.skirt_start + cell.skirt_len == self.skirts.items.len);
-    self.skirts.appendAssumeCapacity(sp);
-    cell.skirt_len += 1;
-    const box = g.BBox.fromSlice(&sp.patch.points);
-    cell.bounds = if (cell.bounds) |bounds| bounds.unite(box) else box;
-}
-
-/// Emits patches for each of `regions`. Non-self-occluding single-layer faces
-/// take the fast path with zero depth-ordering work; self-occluding or
-/// two-sided faces sort all patches overlapping each region strictly far to
-/// near with Newell, Newell & Sancha (1972).
-pub fn regionFields(self: *Shading, sheets: []const Sheet, scratch: std.mem.Allocator, out: *Output, regions: []const g.BBox, result: []Field, single_layer: bool) Error!void {
-    if (single_layer) {
-        std.debug.assert(sheets.len == 1);
-        const sheet = &sheets[0];
-        const member = try scratch.alloc(bool, sheet.cells.len);
-        var primary: std.ArrayList(usize) = .empty;
-        var members: std.ArrayList(usize) = .empty;
-        for (regions, result) |box, *field| {
-            @memset(member, false);
-            primary.clearRetainingCapacity();
-            for (sheet.cells, 0..) |cell, index| {
-                const bounds = cell.bounds orelse continue;
-                if (!cell.front or !box.overlaps(bounds, 0)) continue;
-                member[index] = true;
-                try primary.append(scratch, index);
-            }
-            members.clearRetainingCapacity();
-            try members.appendSlice(scratch, primary.items);
-            for (primary.items) |index| {
-                const i: i64 = @intCast(index % sheet.cu);
-                const j: i64 = @intCast(index / sheet.cu);
-                for ([3]i64{ -1, 0, 1 }) |dj| for ([3]i64{ -1, 0, 1 }) |di| {
-                    const neighbour = sheet.cellAt(i + di, j + dj) orelse continue;
-                    if (member[neighbour] or !sheet.cells[neighbour].front) continue;
-                    member[neighbour] = true;
-                    try members.append(scratch, neighbour);
-                };
-            }
-            if (members.items.len == 0) continue;
-            std.mem.sort(usize, members.items, {}, std.sort.asc(usize));
-            var total: usize = 0;
-            for (primary.items) |index| total += sheet.cells[index].skirt_len;
-            for (members.items) |index| total += sheet.cells[index].patch_count;
-            if (total > self.budget) return error.ShadingLimit;
-            const start = out.patches.items.len;
-            try out.patches.ensureUnusedCapacity(self.allocator, total);
-            for (primary.items) |index| {
-                const c = sheet.cells[index];
-                for (sheet.skirts.items[c.skirt_start..][0..c.skirt_len]) |*sp| out.patches.appendAssumeCapacity(sp.patch);
-            }
-            for (members.items) |index| {
-                var cur = sheet.cells[index].patch_head;
-                while (cur != no_patch) {
-                    const node = sheet.patch_nodes.items[cur];
-                    out.patches.appendAssumeCapacity(node.dp.patch);
-                    cur = node.next;
-                }
-            }
-            self.budget -= total;
-            field.* = .{ .patches = .{ .start = start, .count = total } };
+fn addSkirtsForPiece(self: *Sheet, cell: *Cell, piece: Piece, dp: *DepthPatch) !void {
+    const start: u32 = @intCast(self.skirts.items.len);
+    var count: u8 = 0;
+    for (side_ends, 0..) |ends, side| {
+        const p = self.nodes.items[piece[ends[0]].node];
+        const q = self.nodes.items[piece[ends[1]].node];
+        if (p.place & q.place & (on_contour | on_bounds) == 0) continue;
+        if (skirt(dp.*, side, self.shading.tolerance)) |made| {
+            try self.skirts.append(self.allocator, made);
+            count += 1;
+            const box = g.BBox.fromSlice(&made.patch.points);
+            cell.bounds = if (cell.bounds) |bounds| bounds.unite(box) else box;
         }
-        return;
     }
-
-    var skirts_list: std.ArrayList(*const SkirtPatch) = .empty;
-    var depth_list: std.ArrayList(*const DepthPatch) = .empty;
-    for (regions, result) |box, *field| {
-        skirts_list.clearRetainingCapacity();
-        depth_list.clearRetainingCapacity();
-        for (sheets) |*sheet| for (sheet.cells) |cell| {
-            const bounds = cell.bounds orelse continue;
-            if (!cell.front or !box.overlaps(bounds, 0)) continue;
-            for (sheet.skirts.items[cell.skirt_start..][0..cell.skirt_len]) |*sp| {
-                if (box.overlaps(g.BBox.fromSlice(&sp.patch.points), 0)) try skirts_list.append(scratch, sp);
-            }
-            var cur = cell.patch_head;
-            while (cur != no_patch) {
-                const node = sheet.patch_nodes.items[cur];
-                if (box.overlaps(g.BBox.fromSlice(&node.dp.patch.points), 0)) try depth_list.append(scratch, node.dp);
-                cur = node.next;
-            }
-        };
-        if (depth_list.items.len == 0 and skirts_list.items.len == 0) continue;
-        std.mem.sort(*const SkirtPatch, skirts_list.items, {}, struct {
-            fn farther(_: void, a: *const SkirtPatch, b: *const SkirtPatch) bool {
-                return a.depth < b.depth;
-            }
-        }.farther);
-        if (skirts_list.items.len + depth_list.items.len > self.budget) return error.ShadingLimit;
-        const start = out.patches.items.len;
-        try out.patches.ensureUnusedCapacity(self.allocator, skirts_list.items.len + depth_list.items.len);
-        for (skirts_list.items) |sp| out.patches.appendAssumeCapacity(sp.patch);
-        self.budget -= skirts_list.items.len;
-        try depth_order.emit(self.allocator, scratch, depth_list.items, self.tolerance, &self.budget, &out.patches);
-        field.* = .{ .patches = .{ .start = start, .count = out.patches.items.len - start } };
-    }
+    dp.skirt_start = start;
+    dp.skirt_len = count;
 }

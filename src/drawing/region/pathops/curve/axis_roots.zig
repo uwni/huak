@@ -116,11 +116,22 @@ pub fn axisIntersect(self: curves.Cubic, axis: curves.Axis, intercept: f64, out:
     var c = coefficients(self, axis);
     c[3] -= intercept;
     const count = roots.cubicValidT(c[0], c[1], c[2], c[3], out);
-    for (out[0..count]) |t| if (!n.approximatelyEqual(curves.coordinate(self.ptAtT(t), axis), intercept)) {
+    const p0 = curves.coordinate(self.points[0], axis) - intercept;
+    const p3 = curves.coordinate(self.points[3], axis) - intercept;
+    const sign_change = (p0 < 0 and p3 > 0) or (p0 > 0 and p3 < 0);
+    const lower_scale = @max(@abs(c[1]), @max(@abs(c[2]), @abs(c[3])));
+    var fallback = (sign_change and (count % 2 == 0)) or (c[0] != 0 and @abs(c[0]) <= 1e-2 * lower_scale);
+    if (!fallback) {
+        for (out[0..count]) |t| if (!n.approximatelyEqual(curves.coordinate(self.ptAtT(t), axis), intercept)) {
+            fallback = true;
+            break;
+        };
+    }
+    if (fallback) {
         var extremes: [2]f64 = undefined;
         const extreme_count = self.findExtrema(axis, &extremes);
         return searchRoots(self, extremes[0..extreme_count], intercept, axis, out);
-    };
+    }
     return count;
 }
 
@@ -206,4 +217,19 @@ test "cubic intercept bound falls back outside the unit interval and for nonfini
         try std.testing.expectEqual(inf, disabled);
         try std.testing.expectEqual(atIntercept(curve, intercept, 0.5, .x, intercept), atInterceptWithinBound(curve, intercept, 0.5, .x, intercept, disabled));
     }
+}
+
+test "nearly-quadratic cubic axisIntersect recovers root lost to Cardano cancellation" {
+    // Captured silhouette crescent arc where |a| << |b| causes Cardano's r^2 - q^3
+    // to cancel and flip sign, dropping the monotone interior root in (0, 1).
+    const curve: curves.Cubic = .{ .points = .{
+        .{ .x = -48.3912, .y = 3.6744 },
+        .{ .x = -48.4498, .y = 3.7785 },
+        .{ .x = -48.4766, .y = 3.8307 },
+        .{ .x = -48.4718, .y = 3.8309 },
+    } };
+    var out: [3]f64 = undefined;
+    const count = axisIntersect(curve, .y, 3.7761, &out);
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expectApproxEqAbs(@as(f64, 3.7761), curve.ptAtT(out[0]).y, 1e-12);
 }

@@ -1,6 +1,7 @@
 const std = @import("std");
 const c = @import("space_c");
 const Model = @import("../Model.zig");
+const shading = @import("../shading.zig");
 const linework = @import("../linework.zig");
 const lines = @import("lines.zig");
 const regions = @import("regions.zig");
@@ -126,42 +127,44 @@ pub fn fillFaces(self: *Work, drawn: Drawn) Model.Error!void {
     }
 }
 
-/// Writes the regions of the faces for smooth light: one record for
-/// each connected part of the region of a face behind as many layers,
-/// with its bounds, so that each can carry its own light. The records
-/// of one face behind as many layers follow each other.
+/// Writes the regions of the faces for smooth light and scalar fields: one
+/// record for each sheet-continuous connected part behind as many layers, with
+/// its bounds, `self_ordinal`, `single_layer` flag, and (for `self_ordinal > 0`)
+/// constituent `HuakLayer` UV seeds.
 pub fn fillParts(self: *Work, drawn: Drawn) Model.Error!void {
-    const found = try regions.bodies(self, drawn);
-    if (found.keys.len == 0) return;
+    const found = try regions.sheets(self, drawn);
+    if (found.parts.len == 0) return;
     const parts = try self.view.regionsOf(found.sets.offsets.items, found.sets.arcs.items, self.tolerance, false);
     const out = self.out;
-    for (found.keys, 0..) |key, set| {
-        const sides = found.shown.of(key);
-        const single = if (key.covering == 0) isSingleLayer(drawn, key, sides) else false;
+    for (found.parts, 0..) |part, set| {
+        const key = part.key;
+        const sides: shading.Sides = .{ .front = !key.back, .back = key.back };
+        const seed_start = out.seeds.items.len;
+        if (part.seed_count > 0) try out.seeds.appendSlice(self.allocator, found.seeds[part.seed_start..][0..part.seed_count]);
         for (parts.sets[set]..parts.sets[set + 1]) |region| {
             const start = out.commands.items.len;
             try out.commands.appendSlice(self.allocator, parts.outlines.row(region));
-            try out.faces.append(self.allocator, .{ .source = key.source, .face = key.face, .sides = sides, .single_layer = single, .start = start, .count = out.commands.items.len - start, .covering = key.covering, .spot_start = start, .spot_count = 0, .lobe_start = 0, .lobe_count = 0, .shade_start = out.shades.items.len, .shade_count = 0 });
+            try out.faces.append(self.allocator, .{
+                .source = key.source,
+                .face = key.face,
+                .sides = sides,
+                .single_layer = part.single_layer,
+                .self_ordinal = key.self_ordinal,
+                .start = start,
+                .count = out.commands.items.len - start,
+                .covering = key.covering,
+                .spot_start = start,
+                .spot_count = 0,
+                .lobe_start = 0,
+                .lobe_count = 0,
+                .shade_start = out.shades.items.len,
+                .shade_count = 0,
+                .seed_start = seed_start,
+                .seed_count = part.seed_count,
+            });
             try out.bounds.append(self.allocator, parts.bound(region));
         }
     }
-}
-
-/// Whether `key`'s face shows only one side and never has two layers of
-/// that side stacked over any cell of the arrangement.
-fn isSingleLayer(drawn: Drawn, key: regions.Key, sides: @import("../shading.zig").Sides) bool {
-    if (sides.front and sides.back) return false;
-    const cell_count = if (drawn.cells.layers.offsets.len > 0) drawn.cells.layers.offsets.len - 1 else 0;
-    for (0..cell_count) |ci| {
-        var count: usize = 0;
-        for (drawn.cells.layers.row(ci)) |layer| {
-            if (layer.source != key.source or layer.face != key.face) continue;
-            const shown = if (layer.facing < 0) sides.back else sides.front;
-            if (shown) count += 1;
-            if (count > 1) return false;
-        }
-    }
-    return true;
 }
 
 /// A curve whose image divides the plane: an edge of a shape, a face's

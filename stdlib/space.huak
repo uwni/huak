@@ -151,14 +151,14 @@ export fn silhouette(projection:Projection) -> path
     return region(compound([face.region for face in projection.visible_faces]))
 end
 
-// Smooth light replaces the isophote bands with continuous fields on the
-// front faces; each region then shows one sheet of its face.
+// Smooth light replaces the isophote bands with continuous fields across all
+// projected layers; each region shows one sheet of its face.
 //
 // `field` is the script's own field on the faces: a function
 // `f(point:vec3, normal:vec3) -> float` of a point of a face, in world
-// coordinates, and the unit normal of the side that shows there. Each front
-// region gets patches carrying it, sampled at least every `field_step` on
-// the page, by default a 32nd of what the faces cover, and finer where the
+// coordinates, and the unit normal of the side that shows there. Every region
+// in every layer gets patches carrying it, sampled at least every `field_step`
+// on the page, by default a 32nd of what the faces cover, and finer where the
 // patches' corner values stray from it by more than `field_tolerance` at
 // their samples (see `colored`). The samples judge the patches: a change
 // narrower than the step may go unseen. A field needs an orthographic

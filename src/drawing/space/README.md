@@ -69,9 +69,9 @@ below), and fits an ellipse to each connected projected highlight, with the
 area and principal moments OCCT measures, for the radial color falloff and
 clips it to the visible highlight boundary. See the [highlight example](../../../examples/space/highlight.huak).
 
-With `smooth:true` the light is continuous instead of banded, and each front
-region becomes its own face carrying a field of n·l and of the gleam
-(`shading.zig`). Huak computes the fields; OCCT evaluates surfaces, their
+With `smooth:true` the light is continuous instead of banded, and every
+projected region across all `covering` layers becomes its own single-sided
+face carrying a field of n·l and of the gleam (`shading.zig`). Huak computes the fields; OCCT evaluates surfaces, their
 normals (with `CSLib::Normal` at singularities) and normal derivatives, and
 finds where the contour crosses each cell side, all in batches. A plane's field is constant; a cylinder seen across its axis
 varies along one direction, as a profile of samples. A cone's rulings meet
@@ -95,13 +95,18 @@ their front part cut along `n·v = 0` with contour thirds projected onto
 `n·v = 0`; skirts extend contour and boundary sides past the outline tolerance.
 SVG rasterizes mesh fills at `mesh_dpi` (default 300 DPI, 2×2 SSAA in `src/render/svg/raster.zig`) clipped to the vector path, or subdivides into triangles (`src/drawing/patches.zig`) when `mesh_rasterize: false`.
 
-An open sheet may show its back, the side its normal points away from; which
-side a line of sight meets is the arrangement's to tell. A single-sided face
-with at most one layer over any arrangement cell emits its patches directly.
-Self-occluding or two-sided faces sort skirts beneath real patches and order
-all patches far-to-near in camera `(x, y, z)` via Newell, Newell & Sancha
-(1972) (`shading/depth_patch.zig`, `shading/depth_order.zig`), halving
-straddling pairs or cycles via de Casteljau subdivision.
+Smooth regions are grouped into single-sided sheet-continuous components
+(`linework/regions.zig`) keyed by `{ covering, source, face, back, self_ordinal }`.
+When both sides of a face appear across layers, `shading/pair.zig` shares one
+curvature grid, coarse `look`, and contour `roots` pass. `self_ordinal == 0`
+regions merge across internal arcs (avoiding seams on unstroked opaque tori)
+and emit via `single_layer` or Newell (1972) ordering (`shading/emit.zig`,
+`shading/depth_patch.zig`, `shading/depth_order.zig`). `self_ordinal > 0`
+regions never cross boundary or silhouette-fold barriers, guaranteeing one
+smooth sheet over `int(R)`, and peel only that sheet via UV-seed anchoring,
+2D Newton depth-rank checks, mixed-rank de Casteljau subdivision (Whitney
+cusps), and 1-ring periodic UV sliver closure (`shading/rank_peel.zig`,
+`shading/peel_support.zig`).
 
 The script may give a field of its own, `f(point, normal)`, with the point
 in world coordinates and the normal of the side that shows. The engine
