@@ -110,33 +110,40 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  docs:
-    needs: build
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash
-    env:
-      RUSTUP_TOOLCHAIN: "1.92.0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore cached libtypst.so for stdlib docs
+        if: matrix.platform == 'linux-x86_64'
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        id: libtypst-so
         with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: huak-linux-x86_64
-          path: dist-huak
-      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          path: libtypst/target/release/libtypst.so
+          key: libtypst-so-linux-x86_64-${{ hashFiles('libtypst/Cargo.toml', 'libtypst/Cargo.lock', 'libtypst/src/**', 'libtypst/include/**') }}
+      - name: Install Rust for libtypst rebuild
+        if: matrix.platform == 'linux-x86_64' && steps.libtypst-so.outputs.cache-hit != 'true'
+        env:
+          RUSTUP_TOOLCHAIN: "1.92.0"
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.platform == 'linux-x86_64' && steps.libtypst-so.outputs.cache-hit != 'true'
+        env:
+          RUSTUP_TOOLCHAIN: "1.92.0"
         with:
           workspaces: libtypst
       - name: Build libtypst for PDF generation
+        if: matrix.platform == 'linux-x86_64' && steps.libtypst-so.outputs.cache-hit != 'true'
         working-directory: libtypst
+        env:
+          RUSTUP_TOOLCHAIN: "1.92.0"
         run: cargo build --locked --release --lib
+      - name: Save libtypst.so cache
+        if: matrix.platform == 'linux-x86_64' && steps.libtypst-so.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: libtypst/target/release/libtypst.so
+          key: ${{ steps.libtypst-so.outputs.cache-primary-key }}
       - name: Build standard library reference PDF
+        if: matrix.platform == 'linux-x86_64'
         run: |
           mkdir -p doc-stage
-          tar -xf dist-huak/huak-linux-x86_64.tar.gz -C doc-stage
           cat <<'EOF' > doc-stage/huak-stdlib.huak
           //! Huak Standard Library reference documentation.
           //!
@@ -148,12 +155,14 @@ jobs:
           export import drawing
           export import space
           EOF
-          doc-stage/huak doc doc-stage/huak-stdlib.huak \
+          zig-out/bin/huak doc doc-stage/huak-stdlib.huak \
             --format pdf \
             --output huak-stdlib.pdf \
             --libtypst libtypst/target/release/libtypst.so
           test -s huak-stdlib.pdf
+          rm -rf doc-stage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform == 'linux-x86_64'
         with:
           name: huak-stdlib-doc
           path: huak-stdlib.pdf
@@ -162,7 +171,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, docs]
+    needs: build
     permissions:
       contents: write
     uses: ./.github/workflows/publish-nightly.yml

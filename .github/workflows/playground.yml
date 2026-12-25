@@ -3,6 +3,23 @@ name: Deploy Playground to GitHub Pages
 on:
   push:
     branches: [main]
+    paths:
+      - 'build.zig'
+      - 'build.zig.zon'
+      - 'build/**'
+      - 'src/**'
+      - 'stdlib/**'
+      - 'libtypst/**'
+      - '!libtypst/**/*.md'
+      - 'apps/playground/**'
+      - 'examples/**'
+      - 'packages/**/*.huak'
+      - 'packages/**/huak.zon'
+      - 'packages/**/*.csv'
+      - 'packages/**/*.json'
+      - 'editors/vscode/syntaxes/huak.tmLanguage.json'
+      - 'tests/fixtures/space/contracts.zig'
+      - '.github/workflows/playground.yml'
   workflow_dispatch:
 
 permissions: {}
