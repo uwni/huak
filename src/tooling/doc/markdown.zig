@@ -2,6 +2,7 @@
 //! Preserves code blocks, inline code, math (`$...$`), and lists; maps common
 //! Typst headings, emphasis, links, and Huak doc fence tags to Markdown.
 const std = @import("std");
+const ExampleKind = @import("model.zig").ExampleKind;
 
 pub fn fromTypst(allocator: std.mem.Allocator, typst: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -19,7 +20,7 @@ pub fn fromTypst(allocator: std.mem.Allocator, typst: []const u8) ![]u8 {
                 const indent = line[0 .. line.len - trimmed.len];
                 const tag = std.mem.trim(u8, trimmed[3..], " \t\r");
                 try out.appendSlice(allocator, indent);
-                if (std.mem.eql(u8, tag, "example") or std.mem.eql(u8, tag, "huak-ignore")) {
+                if (ExampleKind.fromFenceTag(tag) != null) {
                     try out.appendSlice(allocator, "```huak");
                 } else {
                     try out.appendSlice(allocator, trimmed);

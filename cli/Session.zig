@@ -101,7 +101,7 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.SourceLoad
     try outputs.write(self.io, self.allocator, &batch, self.options.outputs, workers, path, publication, report);
 }
 
-fn reportTypesetterLoadFailure(self: *const Session, cause: anyerror, report: *Report) error{Reported} {
+pub fn reportTypesetterLoadFailure(self: *const Session, cause: anyerror, report: *Report) error{Reported} {
     return report.fail("huak: cannot load libtypst '{s}': {s}", .{ self.library_path, @errorName(cause) });
 }
 

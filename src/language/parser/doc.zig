@@ -10,7 +10,7 @@ pub const Target = enum { statement, field };
 
 /// Whether `source[prev_end..next_start]` crosses exactly one line break with
 /// only horizontal whitespace (no blank lines and no ordinary `//` comments).
-pub fn isContiguousLineGap(text: []const u8, prev_end: usize, next_start: usize) bool {
+fn isContiguousLineGap(text: []const u8, prev_end: usize, next_start: usize) bool {
     if (next_start < prev_end or next_start > text.len) return false;
     var newlines: usize = 0;
     for (text[prev_end..next_start]) |byte| switch (byte) {
@@ -22,7 +22,7 @@ pub fn isContiguousLineGap(text: []const u8, prev_end: usize, next_start: usize)
 }
 
 /// Whether the token at `start` is the first non-whitespace item on its line.
-pub fn startsOwnLine(text: []const u8, start: usize) bool {
+fn startsOwnLine(text: []const u8, start: usize) bool {
     var pos = start;
     while (pos > 0) {
         pos -= 1;

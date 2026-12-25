@@ -133,7 +133,7 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
     var detail: clap.Diagnostic = .{};
     var main_parser: clap.streaming.Clap(clap.Help, clap.args.SliceIterator) = .{ .params = &main_params, .iter = &iterator, .diagnostic = &detail };
     const first = (main_parser.next() catch |err| return clapFailure(allocator, diagnostic, detail, err)) orelse
-        return fail(allocator, diagnostic, "expected run, watch, check, disassemble, add or fetch", .{});
+        return fail(allocator, diagnostic, "expected run, watch, check, disassemble, doc, add or fetch", .{});
     if (first.param.names.long != null) {
         if (args.len != 1) return fail(allocator, diagnostic, "help does not accept other arguments", .{});
         return .{ .command = .help };

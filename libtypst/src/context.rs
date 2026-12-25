@@ -29,6 +29,7 @@ pub(crate) struct Resources {
     /// font book and loads discovered fonts on first use.
     pub(crate) fonts: FontStore,
     files: HashMap<FileId, MemoryFile>,
+    pub(crate) html_enabled: bool,
 }
 
 struct MemoryFile {
@@ -122,8 +123,9 @@ impl Context {
             );
         }
 
+        let html_enabled = flags & TYPST_CONTEXT_HTML != 0;
         let mut builder = Library::builder().with_inputs(inputs);
-        if flags & TYPST_CONTEXT_HTML != 0 {
+        if html_enabled {
             builder = builder.with_features(Features::from_iter([Feature::Html]));
         }
         let mut library = builder.build();
@@ -142,6 +144,7 @@ impl Context {
                 library: LazyHash::new(library),
                 fonts: store,
                 files: memory_files,
+                html_enabled,
             }),
         })
     }

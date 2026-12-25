@@ -50,17 +50,18 @@ pub fn checkGraph(allocator: std.mem.Allocator, graph: *const ModuleGraph) !void
 }
 
 /// Check `graph` once and return the formatted static type of every exported
-/// global value in every module, keyed by `(module_index, export_name)`.
+/// global value in each module, indexed by module index.
 /// All temporary lowering storage is released before returning.
 pub fn checkGraphExportTypes(
     allocator: std.mem.Allocator,
     out_arena: std.mem.Allocator,
     graph: *const ModuleGraph,
-) !std.AutoHashMapUnmanaged(u64, []const u8) {
+) ![]std.StringHashMapUnmanaged([]const u8) {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const build = try lowerGraph(graph, arena.allocator(), arena.allocator());
-    var result: std.AutoHashMapUnmanaged(u64, []const u8) = .{};
+    const result = try out_arena.alloc(std.StringHashMapUnmanaged([]const u8), build.modules.len);
+    @memset(result, .{});
     for (build.modules, 0..) |mod, mod_idx| {
         for (mod.exports) |exposed| {
             if (exposed.target != .global) continue;
@@ -70,16 +71,10 @@ pub fn checkGraphExportTypes(
                 .records = build.records.items,
                 .function_types = build.function_types.items,
             }});
-            try result.put(out_arena, exportTypeKey(@intCast(mod_idx), exposed.name), formatted);
+            try result[mod_idx].put(out_arena, exposed.name, formatted);
         }
     }
     return result;
-}
-
-pub fn exportTypeKey(module_index: u32, name: []const u8) u64 {
-    var h = std.hash.Wyhash.init(module_index);
-    h.update(name);
-    return h.final();
 }
 
 pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8, options: CompileOptions, diagnostic: *?Diagnostic) !bc.Program {

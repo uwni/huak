@@ -108,4 +108,19 @@ pub fn run(context: *h.Harness) !void {
     const broken_file = try context.path("pkg/broken.huak");
     const failed = try context.invoke(&.{ "doc", broken_file, "--check", "--libtypst", context.library }, false);
     try h.contains(failed.stderr, "doc example #1");
+
+    // 6. `--no-examples` skips executing ```example``` blocks and omits rendered assets.
+    const no_ex_typ = try context.path("out_no_ex/shapes.typ");
+    _ = try context.invoke(&.{ "doc", pkg_dir, "--no-examples", "--output", no_ex_typ, "--libtypst", context.library }, true);
+    const no_ex_bytes = try context.read("out_no_ex/shapes.typ");
+    try t.expect(std.mem.find(u8, no_ex_bytes, "#huak_example(") == null);
+    try context.absent("out_no_ex/assets/example-001.svg");
+
+    // 7. Malformed sibling `huak.zon` in single-file mode surfaces its diagnostic instead of being ignored.
+    try dir.createDirPath(t.io, "badpkg");
+    try context.write("badpkg/huak.zon", ".{ .name = \"badpkg\", .bogus = 1 }\n");
+    try context.write("badpkg/badpkg.huak", "export x := 1\n");
+    const bad_file = try context.path("badpkg/badpkg.huak");
+    const bad_manifest = try context.invoke(&.{ "doc", bad_file, "--check", "--libtypst", context.library }, false);
+    try h.contains(bad_manifest.stderr, "bogus");
 }

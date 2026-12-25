@@ -9,13 +9,13 @@ const hover = @import("hover.zig");
 const doc_signature = @import("../doc/signature.zig");
 const Query = @import("Query.zig");
 const under_cursor = @import("cursor.zig");
-const nativeFunctionText = hover.nativeFunctionText;
-const nativeConstantText = hover.nativeConstantText;
+const nativeFunctionText = doc_signature.nativeFunctionText;
+const nativeConstantText = doc_signature.nativeConstantText;
 const symbolDetail = hover.symbolDetail;
 const SyntaxAt = under_cursor.SyntaxAt;
 const ungroup = ast.ungroup;
 const recordAt = records.recordAt;
-const builtinText = hover.builtinText;
+const builtinText = doc_signature.builtinText;
 
 pub const Completion = struct {
     label: []const u8,

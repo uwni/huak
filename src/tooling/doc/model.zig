@@ -63,7 +63,20 @@ pub const ModuleDoc = struct {
     items: []const Item = &.{},
 };
 
-pub const ExampleKind = enum { check, render, ignore };
+pub const ExampleKind = enum {
+    check,
+    render,
+    ignore,
+
+    /// Map a fenced code block language tag in `///` / `//!` doc markup to its
+    /// Huak example handling mode, or null for non-Huak fences.
+    pub fn fromFenceTag(tag: []const u8) ?ExampleKind {
+        if (std.mem.eql(u8, tag, "example")) return .render;
+        if (std.mem.eql(u8, tag, "huak")) return .check;
+        if (std.mem.eql(u8, tag, "huak-ignore")) return .ignore;
+        return null;
+    }
+};
 
 pub const Example = struct {
     id: usize,
@@ -104,14 +117,7 @@ pub const FenceIterator = struct {
             self.pos = next_pos;
             if (!std.mem.startsWith(u8, trimmed, "```")) continue;
             const tag = std.mem.trim(u8, trimmed[3..], " \t");
-            const kind: ExampleKind = if (std.mem.eql(u8, tag, "example"))
-                .render
-            else if (std.mem.eql(u8, tag, "huak"))
-                .check
-            else if (std.mem.eql(u8, tag, "huak-ignore"))
-                .ignore
-            else
-                continue;
+            const kind = ExampleKind.fromFenceTag(tag) orelse continue;
             const code_start = self.pos;
             var code_end = self.text.len;
             var block_end = self.text.len;

@@ -12,7 +12,6 @@ const Query = @import("Query.zig");
 const under_cursor = @import("cursor.zig");
 const lookup = definition.lookup;
 const Target = definition.Target;
-const NativeConstant = definition.NativeConstant;
 const SyntaxAt = under_cursor.SyntaxAt;
 
 pub const Info = struct {
@@ -28,7 +27,7 @@ pub fn inspect(frontend: *const Frontend, arena: std.mem.Allocator, text: []cons
     const name = symbol.identifier orelse return null;
     const signature = builtins.implicit(name) orelse return null;
     return .{
-        .signature = try builtinText(arena, signature),
+        .signature = try doc_signature.builtinText(arena, signature),
         .doc = if (signature.doc.len != 0) signature.doc else null,
     };
 }
@@ -47,9 +46,9 @@ fn inspectTarget(arena: std.mem.Allocator, graph: ?*const ModuleGraph, target: T
         .namespace => |namespace| .{ .signature = try arena.print("{s} — native functions and constants", .{namespace.name()}) },
         .function => |id| blk: {
             const sig = builtins.signature(id);
-            break :blk .{ .signature = try nativeFunctionText(arena, sig), .doc = if (sig.doc.len != 0) sig.doc else null };
+            break :blk .{ .signature = try doc_signature.nativeFunctionText(arena, sig), .doc = if (sig.doc.len != 0) sig.doc else null };
         },
-        .constant => |constant| .{ .signature = try nativeConstantText(arena, constant) },
+        .constant => |constant| .{ .signature = try doc_signature.nativeConstantText(arena, constant) },
     };
     if (target.unit.file_value) |value| return .{ .signature = try arena.print("{s}: {s}", .{ target.unit.name, value.valueType().name() }) };
     if (target.module_start) {
@@ -59,64 +58,18 @@ fn inspectTarget(arena: std.mem.Allocator, graph: ?*const ModuleGraph, target: T
     const hide_underscore = if (graph) |g| target.unit != g.units.items[0] else false;
     if (try inspectStatements(arena, graph, target.unit, target.unit.script.statements, target.span, hide_underscore)) |info| return info;
     if (builtins.lookup(target.unit.source_text[target.span.start..target.span.end])) |signature| return .{
-        .signature = try builtinText(arena, signature),
+        .signature = try doc_signature.builtinText(arena, signature),
         .doc = if (signature.doc.len != 0) signature.doc else null,
     };
     return null;
 }
 
-pub fn builtinText(arena: std.mem.Allocator, signature: builtins.Signature) ![]u8 {
-    return builtinNamedText(arena, signature, signature.name);
-}
-
-fn builtinNamedText(arena: std.mem.Allocator, signature: builtins.Signature, name: []const u8) ![]u8 {
-    var text: std.Io.Writer.Allocating = .init(arena);
-    errdefer text.deinit();
-    try text.writer.print("fn {s}(", .{name});
-    const positional = signature.positional_count;
-    for (signature.args[0..positional], 0..) |argument, index| {
-        if (index != 0) try text.writer.writeAll(", ");
-        if (index < signature.parameter_names.len) try text.writer.print("{s}: ", .{signature.parameter_names[index]});
-        try text.writer.print("{s}{s}", .{ argument.name(), if (index >= signature.minimum) "?" else "" });
-    }
-    if (signature.variadic) |element| {
-        if (positional != 0) try text.writer.writeAll(", ");
-        try text.writer.print("{s}...", .{element.name()});
-    }
-    if (positional < signature.args.len) {
-        try text.writer.writeAll("; ");
-        for (signature.args[positional..], positional..) |argument, index| {
-            if (index != positional) try text.writer.writeAll(", ");
-            if (index < signature.parameter_names.len) try text.writer.print("{s}: ", .{signature.parameter_names[index]});
-            try text.writer.print("{s}?", .{argument.name()});
-        }
-    }
-    try text.writer.print(") -> {s}", .{signature.result.name()});
-    return text.toOwnedSlice();
-}
-
-pub fn nativeFunctionText(arena: std.mem.Allocator, signature: builtins.Signature) ![]u8 {
-    const name = if (signature.namespace) |namespace|
-        try arena.print("{s}.{s}", .{ namespace.name(), signature.name })
-    else
-        signature.name;
-    return builtinNamedText(arena, signature, name);
-}
-
-pub fn nativeConstantText(arena: std.mem.Allocator, constant: NativeConstant) ![]const u8 {
-    const value = builtins.namespaceConstant(constant.namespace, constant.name) orelse return "unknown native constant";
-    return switch (value) {
-        .number => |number| arena.print("{s}.{s}: number = {d}", .{ constant.namespace.name(), constant.name, number }),
-        else => arena.print("{s}.{s}: {s}", .{ constant.namespace.name(), constant.name, value.valueType().name() }),
-    };
-}
-
 pub fn symbolDetail(arena: std.mem.Allocator, query: Query, identity: ModuleGraph.lexical.Identity) ![]const u8 {
     if (identity.kind == .namespace)
         return arena.print("module {s}", .{query.graph.units.items[identity.module].name});
-    if (identity.kind == .builtin) if (builtins.identity(identity.name)) |signature| return nativeFunctionText(arena, signature);
+    if (identity.kind == .builtin) if (builtins.identity(identity.name)) |signature| return doc_signature.nativeFunctionText(arena, signature);
     if (query.targetIdentity(identity)) |target| {
-        if (target.native) |native| if (native == .constant) return nativeConstantText(arena, native.constant);
+        if (target.native) |native| if (native == .constant) return doc_signature.nativeConstantText(arena, native.constant);
         if (try inspectStatements(arena, query.graph, target.unit, target.unit.script.statements, target.span, true)) |info| return info.signature;
     }
     return "Huak symbol";
@@ -182,7 +135,7 @@ fn formatTypedBinding(arena: std.mem.Allocator, source_text: []const u8, prefix:
     if (annotation) |ann| {
         var text: std.Io.Writer.Allocating = .init(arena);
         try text.writer.print("{s}{s}: ", .{ prefix, name });
-        try doc_signature.writeAnnotation(&text.writer, source_text, ann);
+        try ann.writeSource(&text.writer, source_text);
         return text.toOwnedSlice();
     }
     return arena.print("{s}{s}", .{ prefix, name });

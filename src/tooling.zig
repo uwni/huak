@@ -13,10 +13,11 @@ pub const outputs = @import("tooling/outputs.zig");
 pub const definition = @import("tooling/definition.zig");
 pub const semantic_tokens = @import("tooling/semantic_tokens.zig");
 pub const editor_grammar = @import("tooling/editor_grammar.zig");
-pub const doc_markdown = @import("tooling/doc/markdown.zig");
-pub const doc_signature = @import("tooling/doc/signature.zig");
-pub const doc_extract = @import("tooling/doc/extract.zig");
-pub const doc_render = @import("tooling/doc/render_typst.zig");
+pub const doc = struct {
+    pub const model = @import("tooling/doc/model.zig");
+    pub const extract = @import("tooling/doc/extract.zig").extract;
+    pub const renderTypst = @import("tooling/doc/render_typst.zig").renderTypst;
+};
 
 test {
     _ = SourceLoader;
@@ -31,8 +32,8 @@ test {
     _ = definition;
     _ = semantic_tokens;
     _ = editor_grammar;
-    _ = doc_markdown;
-    _ = doc_signature;
-    _ = doc_extract;
-    _ = doc_render;
+    _ = @import("tooling/doc/markdown.zig");
+    _ = @import("tooling/doc/signature.zig");
+    _ = @import("tooling/doc/render_typst.zig");
+    _ = @import("tooling/tests/doc/extract.zig");
 }

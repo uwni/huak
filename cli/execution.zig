@@ -29,20 +29,8 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, backends: language.Runt
     for (overrides, options.parameters) |*to, from| to.* = .{ .name = from.name, .value = from.value };
     machine.prepareParameters(overrides) catch |err| return report.machineFailure(&machine, path, source, err);
     const inputs = try language.Runtime.Options.scriptInputs(scratch, &machine);
-    const fonts = try scratch.alloc(typst.FontSource, options.fonts.len);
-    for (fonts, options.fonts) |*font, font_path| {
-        const bytes = std.Io.Dir.cwd().readFileAlloc(io, font_path, scratch, .unlimited) catch |err| {
-            return report.fail("huak: cannot read font '{s}': {s}", .{ font_path, @errorName(err) });
-        };
-        font.* = .{ .data = bytes };
-    }
-    // Discovery skips a missing directory; name a mistyped --font-path instead.
-    for (options.font_dirs) |font_dir| {
-        const directory = std.Io.Dir.cwd().openDir(io, font_dir, .{}) catch |err| {
-            return report.fail("huak: cannot open font directory '{s}': {s}", .{ font_dir, @errorName(err) });
-        };
-        directory.close(io);
-    }
+    const fonts = try loadFonts(io, scratch, options.fonts, report);
+    try checkFontDirs(io, options.font_dirs, report);
     var runtime = try language.Runtime.initWithBackends(allocator, std.heap.c_allocator, backends, .{
         .font_sources = fonts,
         .font_dirs = options.font_dirs,
@@ -73,4 +61,25 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, backends: language.Runt
         }
     }
     return runtime.takeOutputs(targets);
+}
+
+pub fn loadFonts(io: std.Io, allocator: std.mem.Allocator, font_paths: []const []const u8, report: *Report) ![]const typst.FontSource {
+    const fonts = try allocator.alloc(typst.FontSource, font_paths.len);
+    for (fonts, font_paths) |*font, font_path| {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, font_path, allocator, .unlimited) catch |err| {
+            return report.fail("huak: cannot read font '{s}': {s}", .{ font_path, @errorName(err) });
+        };
+        font.* = .{ .data = bytes };
+    }
+    return fonts;
+}
+
+pub fn checkFontDirs(io: std.Io, font_dirs: []const []const u8, report: *Report) !void {
+    // Discovery skips a missing directory; name a mistyped --font-path instead.
+    for (font_dirs) |font_dir| {
+        const directory = std.Io.Dir.cwd().openDir(io, font_dir, .{}) catch |err| {
+            return report.fail("huak: cannot open font directory '{s}': {s}", .{ font_dir, @errorName(err) });
+        };
+        directory.close(io);
+    }
 }

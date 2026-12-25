@@ -9,6 +9,10 @@ pub const Span = source.Span;
 /// out of stack.
 pub const max_depth = 256;
 
+/// Default maximum byte budget for single-line source snippets (`type(...)`,
+/// parameter/field defaults) rendered in hover and package docs.
+pub const max_compact_snippet_bytes: usize = 48;
+
 pub const Unary = enum { negate, positive, logical_not };
 pub const Binary = enum { add, subtract, multiply, divide, remainder, power, equal, not_equal, less, less_equal, greater, greater_equal, logical_and, logical_or, coalesce };
 pub const PathJoin = enum { straight, smooth };
@@ -190,7 +194,7 @@ pub const Annotation = struct {
             .type_of => |expr| {
                 try out.writeAll("type(");
                 if (source_text) |text| {
-                    try writeCompactSnippet(out, text, expr.span, 48);
+                    try writeCompactSnippet(out, text, expr.span, max_compact_snippet_bytes);
                 } else {
                     try out.writeAll("…");
                 }

@@ -192,4 +192,18 @@ test "export import, export precedence, typed export, and public export order" {
     try std.testing.expectEqualStrings("styling", keys[2]);
     try std.testing.expectEqualStrings("LIMIT", keys[3]);
     try std.testing.expectEqualStrings("sub", keys[4]);
+
+    // Wildcard `export import "sub.huak".*` preserves source export order and compiles cleanly.
+    var star_graph = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, resolver_, &diagnostic);
+    try star_graph.root("star.huak",
+        \\export import "sub.huak".*
+        \\export TAIL := 1
+    );
+    const star_keys = star_graph.units.items[0].public_names.keys();
+    try std.testing.expectEqual(@as(usize, 4), star_keys.len);
+    try std.testing.expectEqualStrings("alpha", star_keys[0]);
+    try std.testing.expectEqualStrings("beta", star_keys[1]);
+    try std.testing.expectEqualStrings("Box", star_keys[2]);
+    try std.testing.expectEqualStrings("TAIL", star_keys[3]);
+    try @import("../compiler.zig").checkGraph(std.testing.allocator, &star_graph);
 }

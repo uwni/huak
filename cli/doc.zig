@@ -8,8 +8,8 @@ const Session = @import("Session.zig");
 const Report = @import("Report.zig");
 const execution = @import("execution.zig");
 const Manifest = huak.tooling.SourceLoader.Manifest;
-const doc_extract = huak.tooling.doc_extract;
-const doc_render = huak.tooling.doc_render;
+const doc_api = huak.tooling.doc;
+const doc_model = doc_api.model;
 
 const SelfPackageOverlay = struct {
     package_name: []const u8,
@@ -32,7 +32,7 @@ const SelfPackageOverlay = struct {
 const ResolvedTarget = struct {
     entry_path: []const u8,
     package_dir: []const u8,
-    meta: doc_extract.Metadata,
+    meta: doc_model.Metadata,
 };
 
 pub fn run(session: *Session, report: *Report) !void {
@@ -50,7 +50,7 @@ pub fn run(session: *Session, report: *Report) !void {
         .package_paths = session.package_paths,
     };
     var diagnostic: ?huak.language.compiler.Diagnostic = null;
-    const pkg = doc_extract.extract(&frontend, arena, entry_source, target.entry_path, target.meta, &diagnostic) catch |err| {
+    const pkg = doc_api.extract(&frontend, arena, entry_source, target.entry_path, target.meta, &diagnostic) catch |err| {
         if (diagnostic) |*detail| {
             report.print(target.entry_path, entry_source, detail);
             return error.Reported;
@@ -60,7 +60,7 @@ pub fn run(session: *Session, report: *Report) !void {
 
     const format = resolveFormat(session.options);
     const virtual_files, const rendered_flags = try processExamples(session, arena, target, entry_source, pkg, report);
-    const typst_source = try doc_render.renderTypst(arena, pkg, rendered_flags);
+    const typst_source = try doc_api.renderTypst(arena, pkg, rendered_flags);
 
     const out_path: ?[]const u8 = session.options.doc_output orelse if (session.options.doc_check) null else try defaultOutputPath(arena, pkg.meta.name, format);
 
@@ -79,13 +79,9 @@ pub fn run(session: *Session, report: *Report) !void {
         return;
     }
 
-    const library = if (session.typesetter) |*lib| lib else |err| return report.fail("huak: cannot load libtypst '{s}': {s}", .{ session.library_path, @errorName(err) });
-    const fonts = try loadFonts(io, arena, session.options.fonts, report);
-    for (session.options.font_dirs) |font_dir| {
-        const dir = std.Io.Dir.cwd().openDir(io, font_dir, .{}) catch |err|
-            return report.fail("huak: cannot open font directory '{s}': {s}", .{ font_dir, @errorName(err) });
-        dir.close(io);
-    }
+    const library = if (session.typesetter) |*lib| lib else |err| return session.reportTypesetterLoadFailure(err, report);
+    const fonts = try execution.loadFonts(io, arena, session.options.fonts, report);
+    try execution.checkFontDirs(io, session.options.font_dirs, report);
 
     const target_input = [_]typst.Input{.{ .key = "huak-target", .value = if (format == .html) "html" else "paged" }};
     var engine = library.createEngineWithOptions(&.{
@@ -96,29 +92,16 @@ pub fn run(session: *Session, report: *Report) !void {
         .html = format == .html,
         .files = virtual_files,
         .inputs = &target_input,
-    }) catch |err| {
-        var msg = library.lastError() catch null;
-        defer if (msg) |*m| m.deinit();
-        if (msg) |*m| if (m.bytes().len != 0) return report.fail("huak doc: {s}", .{m.bytes()});
-        return report.fail("huak doc: cannot initialize Typst engine: {s}", .{@errorName(err)});
-    };
+    }) catch |err| return reportTypstError(library, report, "cannot initialize Typst engine", err);
     defer engine.deinit();
 
     switch (format) {
         .pdf => {
-            var document = engine.compile(typst_source) catch |err| {
-                var msg = library.lastError() catch null;
-                defer if (msg) |*m| m.deinit();
-                if (msg) |*m| if (m.bytes().len != 0) return report.fail("huak doc: Typst compilation failed:\n{s}", .{m.bytes()});
-                return report.fail("huak doc: Typst compilation failed: {s}", .{@errorName(err)});
-            };
+            var document = engine.compile(typst_source) catch |err|
+                return reportTypstError(library, report, "Typst compilation failed", err);
             defer document.deinit();
-            var pdf = document.exportPdfWithOptions(.{ .creator = "huak doc" }) catch |err| {
-                var msg = library.lastError() catch null;
-                defer if (msg) |*m| m.deinit();
-                if (msg) |*m| if (m.bytes().len != 0) return report.fail("huak doc: PDF export failed: {s}", .{m.bytes()});
-                return report.fail("huak doc: PDF export failed: {s}", .{@errorName(err)});
-            };
+            var pdf = document.exportPdfWithOptions(.{ .creator = "huak doc" }) catch |err|
+                return reportTypstError(library, report, "PDF export failed", err);
             defer pdf.deinit();
             if (out_path) |path| {
                 try writeFileCreatingParents(io, path, pdf.bytes(), report);
@@ -126,12 +109,8 @@ pub fn run(session: *Session, report: *Report) !void {
             }
         },
         .html => {
-            var html = engine.compileHtml(typst_source) catch |err| {
-                var msg = library.lastError() catch null;
-                defer if (msg) |*m| m.deinit();
-                if (msg) |*m| if (m.bytes().len != 0) return report.fail("huak doc: HTML compilation failed:\n{s}", .{m.bytes()});
-                return report.fail("huak doc: HTML compilation failed: {s}", .{@errorName(err)});
-            };
+            var html = engine.compileHtml(typst_source) catch |err|
+                return reportTypstError(library, report, "HTML compilation failed", err);
             defer html.deinit();
             if (out_path) |path| {
                 try writeFileCreatingParents(io, path, html.bytes(), report);
@@ -142,12 +121,19 @@ pub fn run(session: *Session, report: *Report) !void {
     }
 }
 
+fn reportTypstError(library: *typst.Library, report: *Report, context: []const u8, err: anyerror) error{Reported} {
+    var msg = library.lastError() catch null;
+    defer if (msg) |*m| m.deinit();
+    if (msg) |*m| if (m.bytes().len != 0) return report.fail("huak doc: {s}:\n{s}", .{ context, m.bytes() });
+    return report.fail("huak doc: {s}: {s}", .{ context, @errorName(err) });
+}
+
 fn processExamples(
     session: *Session,
     arena: std.mem.Allocator,
     target: ResolvedTarget,
     entry_source: []const u8,
-    pkg: doc_extract.PackageDoc,
+    pkg: doc_model.PackageDoc,
     report: *Report,
 ) !struct { []const typst.VirtualFile, []const bool } {
     const count = pkg.examples.len;
@@ -170,12 +156,14 @@ fn processExamples(
     const virtual_path = try std.Io.Dir.path.join(arena, &.{ target.package_dir, "__doc_example__.huak" });
     var files: std.ArrayList(typst.VirtualFile) = .empty;
     const workers = huak.Workers.init(session.io, session.options.jobs);
+    var render_scratch: std.heap.ArenaAllocator = .init(session.allocator);
+    defer render_scratch.deinit();
 
     for (pkg.examples, 0..) |example, idx| {
         if (example.kind == .ignore) continue;
         const label = try arena.print("{s} (doc example #{d} in {s})", .{ target.entry_path, example.id, example.owner });
         if (example.kind == .check or !session.options.doc_render_examples) {
-            if (session.options.doc_check or example.kind == .render) {
+            if (session.options.doc_check) {
                 var diag: ?huak.language.compiler.Diagnostic = null;
                 frontend.check(example.code, virtual_path, &diag) catch |err| {
                     if (diag) |*detail| {
@@ -189,7 +177,7 @@ fn processExamples(
             continue;
         }
         // Execute ```example``` block and capture its default output as in-memory SVG.
-        const library = if (session.typesetter) |*lib| lib else |err| return report.fail("huak: cannot load libtypst '{s}': {s}", .{ session.library_path, @errorName(err) });
+        const library = if (session.typesetter) |*lib| lib else |err| return session.reportTypesetterLoadFailure(err, report);
         var diag: ?huak.language.compiler.Diagnostic = null;
         var program = frontend.compile(example.code, virtual_path, &diag) catch |err| {
             if (diag) |*detail| {
@@ -214,8 +202,7 @@ fn processExamples(
         }, &program, run_opts, label, example.code, report);
         defer batch.deinit();
 
-        var render_scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-        defer render_scratch.deinit();
+        _ = render_scratch.reset(.retain_capacity);
         var render_diag: ?typst.Buffer = null;
         defer if (render_diag) |*m| m.deinit();
         var svg = batch.render(render_scratch.allocator(), 0, .svg, workers, &render_diag) catch |err| {
@@ -232,6 +219,17 @@ fn processExamples(
     return .{ try files.toOwnedSlice(arena), rendered };
 }
 
+fn parseManifestOrFail(arena: std.mem.Allocator, manifest_path: []const u8, bytes: [:0]const u8, report: *Report) !Manifest {
+    var fail_diag: ?huak.language.compiler.Diagnostic = null;
+    return Manifest.parse(arena, manifest_path, bytes, &fail_diag) catch |err| {
+        if (fail_diag) |*detail| {
+            report.print(manifest_path, bytes, detail);
+            return error.Reported;
+        }
+        return report.fail("{s}: invalid manifest: {s}", .{ manifest_path, @errorName(err) });
+    };
+}
+
 fn resolveTarget(io: std.Io, arena: std.mem.Allocator, input_path: []const u8, report: *Report) !ResolvedTarget {
     const canonical = std.Io.Dir.cwd().realPathFileAlloc(io, input_path, arena) catch |err|
         return report.fail("{s}: cannot open path: {s}", .{ input_path, @errorName(err) });
@@ -242,14 +240,7 @@ fn resolveTarget(io: std.Io, arena: std.mem.Allocator, input_path: []const u8, r
         const manifest_path = try std.Io.Dir.path.join(arena, &.{ canonical, Manifest.file_name });
         const manifest_bytes = std.Io.Dir.cwd().readFileAllocOptions(io, manifest_path, arena, .limited(Manifest.max_bytes), .of(u8), 0) catch |err|
             return report.fail("{s}: cannot read {s}: {s}", .{ input_path, Manifest.file_name, @errorName(err) });
-        var fail_diag: ?huak.language.compiler.Diagnostic = null;
-        const manifest = Manifest.parse(arena, manifest_path, manifest_bytes, &fail_diag) catch |err| {
-            if (fail_diag) |*detail| {
-                report.print(manifest_path, manifest_bytes, detail);
-                return error.Reported;
-            }
-            return report.fail("{s}: invalid manifest: {s}", .{ manifest_path, @errorName(err) });
-        };
+        const manifest = try parseManifestOrFail(arena, manifest_path, manifest_bytes, report);
         const pkg_name = manifest.fields.name orelse
             return report.fail("{s}: manifest must declare `.name` for `huak doc`", .{manifest_path});
         const entry_name = try arena.print("{s}.huak", .{pkg_name});
@@ -265,24 +256,28 @@ fn resolveTarget(io: std.Io, arena: std.mem.Allocator, input_path: []const u8, r
                 .repository = manifest.fields.repository,
             },
         };
-    } else |_| {}
+    } else |err| switch (err) {
+        error.NotDir => {},
+        else => return report.fail("{s}: cannot inspect path: {s}", .{ input_path, @errorName(err) }),
+    }
 
     // Single `.huak` file mode: optionally inherit metadata from sibling `huak.zon`.
     const dir = std.Io.Dir.path.dirname(canonical) orelse ".";
     const stem = std.Io.Dir.path.stem(canonical);
-    var meta: doc_extract.Metadata = .{ .name = stem };
+    var meta: doc_model.Metadata = .{ .name = stem };
     const manifest_path = try std.Io.Dir.path.join(arena, &.{ dir, Manifest.file_name });
     if (std.Io.Dir.cwd().readFileAllocOptions(io, manifest_path, arena, .limited(Manifest.max_bytes), .of(u8), 0)) |bytes| {
-        var fail_diag: ?huak.language.compiler.Diagnostic = null;
-        if (Manifest.parse(arena, manifest_path, bytes, &fail_diag)) |manifest| {
-            if (manifest.fields.name) |n| if (std.mem.eql(u8, n, stem)) {
-                meta.version = manifest.fields.version;
-                meta.description = manifest.fields.description;
-                meta.license = manifest.fields.license;
-                meta.repository = manifest.fields.repository;
-            };
-        } else |_| {}
-    } else |_| {}
+        const manifest = try parseManifestOrFail(arena, manifest_path, bytes, report);
+        if (manifest.fields.name) |n| if (std.mem.eql(u8, n, stem)) {
+            meta.version = manifest.fields.version;
+            meta.description = manifest.fields.description;
+            meta.license = manifest.fields.license;
+            meta.repository = manifest.fields.repository;
+        };
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => return report.fail("{s}: cannot read {s}: {s}", .{ manifest_path, Manifest.file_name, @errorName(err) }),
+    }
     return .{ .entry_path = canonical, .package_dir = dir, .meta = meta };
 }
 
@@ -303,16 +298,6 @@ fn defaultOutputPath(arena: std.mem.Allocator, pkg_name: []const u8, format: fla
         .typst => "typ",
     };
     return arena.print("{s}.{s}", .{ pkg_name, ext });
-}
-
-fn loadFonts(io: std.Io, arena: std.mem.Allocator, font_paths: []const []const u8, report: *Report) ![]const typst.FontSource {
-    const fonts = try arena.alloc(typst.FontSource, font_paths.len);
-    for (fonts, font_paths) |*font, font_path| {
-        const bytes = std.Io.Dir.cwd().readFileAlloc(io, font_path, arena, .unlimited) catch |err|
-            return report.fail("huak: cannot read font '{s}': {s}", .{ font_path, @errorName(err) });
-        font.* = .{ .data = bytes };
-    }
-    return fonts;
 }
 
 fn writeFileCreatingParents(io: std.Io, path: []const u8, bytes: []const u8, report: *Report) !void {

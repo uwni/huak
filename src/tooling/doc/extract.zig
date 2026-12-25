@@ -10,20 +10,8 @@ const compiler = @import("../../language/compiler.zig");
 const ModuleGraph = @import("../../language/ModuleGraph.zig");
 const Frontend = @import("../Frontend.zig");
 const Query = @import("../definition/Query.zig");
-const hover = @import("../definition/hover.zig");
 const sig = @import("signature.zig");
-pub const model = @import("model.zig");
-pub const Metadata = model.Metadata;
-pub const ItemKind = model.ItemKind;
-pub const FieldDoc = model.FieldDoc;
-pub const CommandDoc = model.CommandDoc;
-pub const Item = model.Item;
-pub const ModuleDoc = model.ModuleDoc;
-pub const ExampleKind = model.ExampleKind;
-pub const Example = model.Example;
-pub const PackageDoc = model.PackageDoc;
-pub const Fence = model.Fence;
-pub const FenceIterator = model.FenceIterator;
+const model = @import("model.zig");
 
 /// Parse, check, and extract complete documentation for `entry_path`.
 /// Every returned slice lives in `arena`.
@@ -32,17 +20,17 @@ pub fn extract(
     arena: std.mem.Allocator,
     source_text: []const u8,
     entry_path: []const u8,
-    meta: Metadata,
+    meta: model.Metadata,
     diagnostic: *?source.Diagnostic,
-) !PackageDoc {
+) !model.PackageDoc {
     const graph = try frontend.graph(arena, source_text, entry_path, diagnostic);
-    var export_types = try compiler.checkGraphExportTypes(frontend.allocator, arena, &graph);
+    const export_types = try compiler.checkGraphExportTypes(frontend.allocator, arena, &graph);
     var visited: std.AutoHashMapUnmanaged(u32, void) = .{};
-    var examples: std.ArrayList(Example) = .empty;
+    var examples: std.ArrayList(model.Example) = .empty;
     var ctx: Extractor = .{
         .arena = arena,
         .graph = &graph,
-        .export_types = &export_types,
+        .export_types = export_types,
         .visited = &visited,
         .examples = &examples,
     };
@@ -57,11 +45,11 @@ pub fn extract(
 const Extractor = struct {
     arena: std.mem.Allocator,
     graph: *const ModuleGraph,
-    export_types: *const std.AutoHashMapUnmanaged(u64, []const u8),
+    export_types: []const std.StringHashMapUnmanaged([]const u8),
     visited: *std.AutoHashMapUnmanaged(u32, void),
-    examples: *std.ArrayList(Example),
+    examples: *std.ArrayList(model.Example),
 
-    fn extractModule(self: *Extractor, unit_index: u32, display_name: []const u8, depth: usize) anyerror!ModuleDoc {
+    fn extractModule(self: *Extractor, unit_index: u32, display_name: []const u8, depth: usize) anyerror!model.ModuleDoc {
         try self.visited.put(self.arena, unit_index, {});
         const unit = self.graph.units.items[unit_index];
         const mod_doc = if (unit.script.doc) |span| try parser_doc.extractText(self.arena, unit.source_text, span) else null;
@@ -89,7 +77,7 @@ const Extractor = struct {
             .token = .{ .kind = .identifier, .span = .{ .start = 0, .end = 0 } },
             .name = "",
         };
-        var items: std.ArrayList(Item) = .empty;
+        var items: std.ArrayList(model.Item) = .empty;
         for (unit.public_names.keys(), unit.public_names.values()) |pub_name, pub_sym| {
             const item = try self.extractItem(unit, query, pub_name, pub_sym, override_docs.get(pub_name), depth);
             try items.append(self.arena, item);
@@ -109,24 +97,26 @@ const Extractor = struct {
         pub_sym: ModuleGraph.PublicSymbol,
         override_doc_span: ?source.Span,
         depth: usize,
-    ) anyerror!Item {
+    ) anyerror!model.Item {
         const override_doc = if (override_doc_span) |s| try parser_doc.extractText(self.arena, owner_unit.source_text, s) else null;
         const identity = pub_sym.identity;
         const target = owner_query.targetIdentity(identity);
 
-        // Resolve kind, signature, original doc, struct fields, and expand_block commands.
-        var kind: ItemKind = .value;
+        // Pass 1: resolve item header metadata and own doc BEFORE recursing into
+        // fields, block commands, or submodules so example indices stay in strict
+        // preorder matching `render_typst.zig`.
+        var kind: model.ItemKind = .value;
         var signature: []const u8 = pub_name;
         var orig_doc: ?[]const u8 = null;
-        var fields: []const FieldDoc = &.{};
-        var commands: []const CommandDoc = &.{};
-        var submodule: ?*const ModuleDoc = null;
         var pos_param_names: []const []const u8 = &.{};
+        var target_stmt: ?*const ast.Stmt = null;
+        var target_unit: ?*const ModuleGraph.Unit = null;
+        var expand_submodule = false;
 
         if (identity.kind == .builtin) {
             kind = .builtin;
             if (builtins.identity(identity.name)) |b_sig| {
-                signature = try hover.nativeFunctionText(self.arena, b_sig);
+                signature = try sig.nativeFunctionText(self.arena, b_sig);
                 if (b_sig.doc.len != 0) orig_doc = b_sig.doc;
                 pos_param_names = b_sig.parameter_names[0..@min(b_sig.positional_count, b_sig.parameter_names.len)];
             }
@@ -134,36 +124,37 @@ const Extractor = struct {
             kind = .namespace;
             const child_unit = self.graph.units.items[identity.module];
             signature = try self.arena.print("module {s}", .{pub_name});
-            if (child_unit.script.doc) |span| orig_doc = try parser_doc.extractText(self.arena, child_unit.source_text, span);
-            if (depth < 2 and child_unit.native_namespace == null and child_unit.file_value == null and !self.visited.contains(identity.module)) {
-                const sub_ptr = try self.arena.create(ModuleDoc);
-                sub_ptr.* = try self.extractModule(identity.module, pub_name, depth + 1);
-                submodule = sub_ptr;
+            expand_submodule = depth < 2 and child_unit.native_namespace == null and child_unit.file_value == null and !self.visited.contains(identity.module);
+            // When the submodule is expanded inline, `sub.doc` owns `child_unit.script.doc`
+            // exclusively so it is neither collected nor rendered twice.
+            if (!expand_submodule) {
+                if (child_unit.script.doc) |span| orig_doc = try parser_doc.extractText(self.arena, child_unit.source_text, span);
             }
         } else if (target) |t| {
             if (t.native) |native| switch (native) {
                 .function => |id| {
                     kind = .builtin;
                     const b_sig = builtins.signature(id);
-                    signature = try hover.nativeFunctionText(self.arena, b_sig);
+                    signature = try sig.nativeFunctionText(self.arena, b_sig);
                     if (b_sig.doc.len != 0) orig_doc = b_sig.doc;
                     pos_param_names = b_sig.parameter_names[0..@min(b_sig.positional_count, b_sig.parameter_names.len)];
                 },
                 .constant => |constant| {
                     kind = .value;
-                    signature = try hover.nativeConstantText(self.arena, constant);
+                    signature = try sig.nativeConstantText(self.arena, constant);
                 },
                 .namespace => |ns| {
                     kind = .namespace;
                     signature = try self.arena.print("module {s}", .{ns.name()});
                 },
             } else if (Query.statementForTarget(t)) |stmt| {
+                target_stmt = stmt;
+                target_unit = t.unit;
                 if (stmt.doc) |span| orig_doc = try parser_doc.extractText(self.arena, t.unit.source_text, span);
                 switch (stmt.value) {
                     .structure => |st| {
                         kind = .structure;
                         signature = try sig.formatStruct(self.arena, t.unit.source_text, stmt, true);
-                        fields = try self.extractFields(t.unit.source_text, pub_name, st);
                         pos_param_names = try self.collectStructPositionalNames(st);
                     },
                     .function => |func| {
@@ -171,10 +162,9 @@ const Extractor = struct {
                         signature = try sig.formatFunction(self.arena, t.unit.source_text, stmt);
                         pos_param_names = try self.collectFnPositionalNames(func.params);
                     },
-                    .expand_block => |eb| {
+                    .expand_block => {
                         kind = .expand_block;
                         signature = try sig.formatFunction(self.arena, t.unit.source_text, stmt);
-                        commands = try self.extractBlockCommands(t.unit, owner_query.inUnit(t.unit), eb.body);
                     },
                     .precedence_group => |group| {
                         kind = .precedence;
@@ -199,8 +189,28 @@ const Extractor = struct {
             }
         }
 
+        // Strict preorder: 1) item.doc, 2) fields, 3) commands, 4) submodule.
         const final_doc = override_doc orelse orig_doc;
         if (final_doc) |text| try self.collectExamples(pub_name, text);
+
+        var fields: []const model.FieldDoc = &.{};
+        var commands: []const model.CommandDoc = &.{};
+        if (target_stmt) |stmt| {
+            const unit = target_unit.?;
+            switch (stmt.value) {
+                .structure => |st| fields = try self.extractFields(unit.source_text, pub_name, st),
+                .expand_block => |eb| commands = try self.extractBlockCommands(unit, owner_query.inUnit(unit), pub_name, eb.body),
+                else => {},
+            }
+        }
+
+        var submodule: ?*const model.ModuleDoc = null;
+        if (expand_submodule) {
+            const sub_ptr = try self.arena.create(model.ModuleDoc);
+            sub_ptr.* = try self.extractModule(identity.module, pub_name, depth + 1);
+            submodule = sub_ptr;
+        }
+
         const mixfix = try sig.formatMixfixForms(self.arena, pub_sym.mixfix, pos_param_names);
         return .{
             .name = pub_name,
@@ -221,7 +231,7 @@ const Extractor = struct {
         name: []const u8,
         annotation: ?ast.Annotation,
         value: ?*const ast.Expr,
-    ) !struct { kind: ItemKind, signature: []const u8 } {
+    ) !struct { kind: model.ItemKind, signature: []const u8 } {
         if (value) |expr| {
             if (try sig.formatPartialCall(self.arena, query, name, expr)) |partial_sig| {
                 return .{ .kind = .function, .signature = partial_sig };
@@ -231,9 +241,11 @@ const Extractor = struct {
         try out.writer.writeAll(name);
         if (annotation) |ann| {
             try out.writer.writeAll(": ");
-            try sig.writeAnnotation(&out.writer, unit.source_text, ann);
-        } else if (self.export_types.get(compiler.exportTypeKey(unit.index, name))) |inferred| {
-            try out.writer.print(": {s}", .{inferred});
+            try ann.writeSource(&out.writer, unit.source_text);
+        } else if (unit.index < self.export_types.len) {
+            if (self.export_types[unit.index].get(name)) |inferred| {
+                try out.writer.print(": {s}", .{inferred});
+            }
         }
         if (value) |expr| {
             try out.writer.writeAll(" = ");
@@ -247,13 +259,13 @@ const Extractor = struct {
         source_text: []const u8,
         struct_name: []const u8,
         st: @FieldType(@FieldType(ast.Stmt, "value"), "structure"),
-    ) ![]const FieldDoc {
-        var list: std.ArrayList(FieldDoc) = .empty;
+    ) ![]const model.FieldDoc {
+        var list: std.ArrayList(model.FieldDoc) = .empty;
         for (st.fields, 0..) |field, i| {
             const positional = i < st.positional_count;
             if (!positional and sig.isHiddenField(field.name)) continue;
             var type_buf: std.Io.Writer.Allocating = .init(self.arena);
-            try sig.writeAnnotation(&type_buf.writer, source_text, field.annotation);
+            try field.annotation.writeSource(&type_buf.writer, source_text);
             const default_str: ?[]const u8 = if (field.default) |def| blk: {
                 var def_buf: std.Io.Writer.Allocating = .init(self.arena);
                 try sig.writeDefault(&def_buf.writer, source_text, def.span);
@@ -279,10 +291,11 @@ const Extractor = struct {
         self: *Extractor,
         unit: *const ModuleGraph.Unit,
         query: Query,
+        block_name: []const u8,
         body: []const *ast.Stmt,
-    ) ![]const CommandDoc {
+    ) ![]const model.CommandDoc {
         var bindings: std.StringHashMapUnmanaged(*const ast.Stmt) = .{};
-        var list: std.ArrayList(CommandDoc) = .empty;
+        var list: std.ArrayList(model.CommandDoc) = .empty;
         for (body) |stmt| {
             if (stmt.value == .insertion) break;
             switch (stmt.value) {
@@ -300,6 +313,10 @@ const Extractor = struct {
                                 cmd_doc = try parser_doc.extractText(self.arena, unit.source_text, span);
                             };
                         }
+                    }
+                    if (cmd_doc) |text| {
+                        const owner = try self.arena.print("{s} ({s})", .{ block_name, syntax });
+                        try self.collectExamples(owner, text);
                     }
                     try list.append(self.arena, .{ .syntax = syntax, .signature = cmd_sig, .doc = cmd_doc });
                 },
@@ -319,6 +336,8 @@ const Extractor = struct {
             if (already) continue;
             const cmd_sig = try sig.formatPartialCall(self.arena, query, name, stmt.value.assignment.value);
             const cmd_doc = try parser_doc.extractText(self.arena, unit.source_text, doc_span);
+            const owner = try self.arena.print("{s}.{s}", .{ block_name, name });
+            try self.collectExamples(owner, cmd_doc);
             try list.append(self.arena, .{ .syntax = name, .signature = cmd_sig, .doc = cmd_doc });
         }
         return list.toOwnedSlice(self.arena);
@@ -337,7 +356,7 @@ const Extractor = struct {
     }
 
     fn collectExamples(self: *Extractor, owner: []const u8, doc_text: []const u8) !void {
-        var it: FenceIterator = .{ .text = doc_text };
+        var it: model.FenceIterator = .{ .text = doc_text };
         while (it.next()) |fence| {
             const id = self.examples.items.len + 1;
             const asset_path = try self.arena.print("assets/example-{d:0>3}.svg", .{id});
@@ -351,52 +370,3 @@ const Extractor = struct {
         }
     }
 };
-
-test "extract preserves export order, expands mixfix slots, hides _fields, and collects examples" {
-    const source_text =
-        \\//! Demo package for geometry helpers.
-        \\//!
-        \\//! ```example
-        \\//! default picture(40pt, 40pt)
-        \\//! ```
-        \\
-        \\/// A styled circle.
-        \\export struct Dot(
-        \\    /// Radius of the dot.
-        \\    radius: length = 3pt,
-        \\)
-        \\    /// Fill color.
-        \\    fill: color? = none
-        \\    /// Internal discriminant.
-        \\    _kind: string = "dot"
-        \\end
-        \\
-        \\mixfix(Dot) dot radius _ in unary
-        \\
-        \\/// Default spacing constant.
-        \\export GAP := 4pt
-        \\
-        \\fn make_dot(radius: length, label: string = "") -> Dot
-        \\    Dot(radius)
-        \\end
-        \\
-        \\/// Quick small dot.
-        \\export tiny_dot := make_dot.with(1pt)
-        \\
-    ;
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
-    var diagnostic: ?source.Diagnostic = null;
-    const pkg = try extract(&frontend, arena.allocator(), source_text, "/tmp/demo.huak", .{ .name = "demo", .version = "0.1.0" }, &diagnostic);
-    try std.testing.expectEqual(@as(usize, 3), pkg.root.items.len);
-    try std.testing.expectEqualStrings("Dot", pkg.root.items[0].name);
-    try std.testing.expectEqual(@as(usize, 2), pkg.root.items[0].fields.len);
-    try std.testing.expectEqualStrings("dot radius <radius>", pkg.root.items[0].mixfix[0]);
-    try std.testing.expectEqualStrings("GAP", pkg.root.items[1].name);
-    try std.testing.expectEqualStrings("GAP: length = 4pt", pkg.root.items[1].signature);
-    try std.testing.expectEqualStrings("tiny_dot", pkg.root.items[2].name);
-    try std.testing.expectEqualStrings("fn tiny_dot(label: string = \"\") -> Dot", pkg.root.items[2].signature);
-    try std.testing.expectEqual(@as(usize, 1), pkg.examples.len);
-    try std.testing.expectEqual(ExampleKind.render, pkg.examples[0].kind);
-}

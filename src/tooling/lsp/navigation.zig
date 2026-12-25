@@ -6,6 +6,7 @@ const locations = @import("../position.zig");
 const definitions = @import("../definition.zig");
 const builtins = @import("../../language/builtin.zig");
 const doc_markdown = @import("../doc/markdown.zig");
+const doc_signature = @import("../doc/signature.zig");
 const Lexer = @import("../../language/Lexer.zig");
 const parser_typst = @import("../../language/parser/typst.zig");
 const Json = std.json.Value;
@@ -45,7 +46,7 @@ pub fn completion(self: *Session, frontend: *const Frontend, params: Json, id: J
         const present = for (items.items) |candidate| {
             if (std.mem.eql(u8, candidate.label, signature.name)) break true;
         } else false;
-        if (!present) try items.append(arena.allocator(), .{ .label = signature.name, .kind = 3, .detail = try definitions.hover.builtinText(arena.allocator(), signature) });
+        if (!present) try items.append(arena.allocator(), .{ .label = signature.name, .kind = 3, .detail = try doc_signature.builtinText(arena.allocator(), signature) });
     };
     for (Lexer.keywords.keys()) |name| try items.append(arena.allocator(), .{ .label = name, .kind = 14, .detail = "Huak keyword" });
     inline for (parser_typst.subforms) |sub| try items.append(arena.allocator(), .{ .label = "typ." ++ sub.member, .kind = 14, .detail = "Huak keyword" });

@@ -10,7 +10,6 @@ const Query = @import("../definition/Query.zig");
 const definition = @import("../definition.zig");
 const ungroup = ast.ungroup;
 
-pub const max_default_len = 48;
 const max_partial_depth = 16;
 
 /// Struct body named fields prefixed with `_` (excluding bare `_`) are hidden
@@ -20,11 +19,27 @@ pub fn isHiddenField(name: []const u8) bool {
 }
 
 pub fn writeDefault(writer: *std.Io.Writer, source_text: []const u8, span: source.Span) !void {
-    try ast.writeCompactSnippet(writer, source_text, span, max_default_len);
+    try ast.writeCompactSnippet(writer, source_text, span, ast.max_compact_snippet_bytes);
 }
 
-pub fn writeAnnotation(writer: *std.Io.Writer, source_text: []const u8, annotation: ast.Annotation) !void {
-    try annotation.writeSource(writer, source_text);
+pub fn builtinText(arena: std.mem.Allocator, signature: builtins.Signature) ![]u8 {
+    return formatPartialBuiltin(arena, signature.name, signature, 0, &.{});
+}
+
+pub fn nativeFunctionText(arena: std.mem.Allocator, signature: builtins.Signature) ![]u8 {
+    const name = if (signature.namespace) |namespace|
+        try arena.print("{s}.{s}", .{ namespace.name(), signature.name })
+    else
+        signature.name;
+    return formatPartialBuiltin(arena, name, signature, 0, &.{});
+}
+
+pub fn nativeConstantText(arena: std.mem.Allocator, constant: definition.NativeConstant) ![]const u8 {
+    const value = builtins.namespaceConstant(constant.namespace, constant.name) orelse return "unknown native constant";
+    return switch (value) {
+        .number => |number| arena.print("{s}.{s}: number = {d}", .{ constant.namespace.name(), constant.name, number }),
+        else => arena.print("{s}.{s}: {s}", .{ constant.namespace.name(), constant.name, value.valueType().name() }),
+    };
 }
 
 pub fn formatFunction(arena: std.mem.Allocator, source_text: []const u8, statement: *const ast.Stmt) ![]u8 {
@@ -60,7 +75,7 @@ pub fn formatStruct(arena: std.mem.Allocator, source_text: []const u8, statement
 pub fn formatField(arena: std.mem.Allocator, source_text: []const u8, struct_name: []const u8, field: ast.RecordField) ![]u8 {
     var text: std.Io.Writer.Allocating = .init(arena);
     try text.writer.print("{s}.{s}: ", .{ struct_name, field.name });
-    try writeAnnotation(&text.writer, source_text, field.annotation);
+    try field.annotation.writeSource(&text.writer, source_text);
     return text.toOwnedSlice();
 }
 
@@ -142,7 +157,7 @@ fn isBound(names: []const []const u8, name: []const u8) bool {
 
 fn writeFieldDecl(writer: *std.Io.Writer, source_text: []const u8, field: ast.RecordField) !void {
     try writer.print("{s}: ", .{field.name});
-    try writeAnnotation(writer, source_text, field.annotation);
+    try field.annotation.writeSource(writer, source_text);
     if (field.default) |def| {
         try writer.writeAll(" = ");
         try writeDefault(writer, source_text, def.span);
@@ -185,7 +200,7 @@ fn formatAstCallable(
         try text.writer.writeAll(parameter.name);
         if (parameter.annotation) |ann| {
             try text.writer.writeAll(": ");
-            try writeAnnotation(&text.writer, source_text, ann);
+            try ann.writeSource(&text.writer, source_text);
         }
         if (parameter.variadic) try text.writer.writeAll("...");
         if (parameter.default) |def| {
@@ -195,7 +210,7 @@ fn formatAstCallable(
     }
     try text.writer.writeAll(") -> ");
     if (result) |ann| {
-        try writeAnnotation(&text.writer, source_text, ann);
+        try ann.writeSource(&text.writer, source_text);
     } else {
         try text.writer.writeAll("unit");
     }
@@ -290,7 +305,7 @@ pub fn formatParam(arena: std.mem.Allocator, source_text: []const u8, param: @Fi
     try out.writer.print("param {s}", .{param.name});
     if (param.annotation) |ann| {
         try out.writer.writeAll(": ");
-        try writeAnnotation(&out.writer, source_text, ann);
+        try ann.writeSource(&out.writer, source_text);
     }
     if (param.default) |def| {
         try out.writer.writeAll(" = ");

@@ -33,6 +33,11 @@ impl Context {
         source: &str,
         source_name: &str,
     ) -> Result<(Vec<u8>, Report), Error> {
+        if !self.resources.html_enabled {
+            return Err(Error::invalid(
+                "HTML compilation requires a context created with TYPST_CONTEXT_HTML",
+            ));
+        }
         let world = self.world(source, source_name)?;
         let result = typst_core::compile::<HtmlDocument>(&world);
         let mut report = Report::from_native(&world, &result.warnings, usize::MAX);
@@ -115,5 +120,13 @@ mod tests {
         assert!(html.contains("<h2") || html.contains("<h1"));
         assert!(html.contains("<math"));
         assert!(html.contains("data:image/svg+xml") || html.contains("<svg"));
+    }
+
+    #[test]
+    fn html_compilation_requires_html_context_flag() {
+        let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+        let err = context.compile_html("Hello", "doc.typ").unwrap_err();
+        assert_eq!(err.status, crate::abi::TYPST_INVALID_ARGUMENT);
+        assert!(err.report.entries[0].message.contains("TYPST_CONTEXT_HTML"));
     }
 }
