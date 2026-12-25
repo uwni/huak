@@ -27,12 +27,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMPONENT: ${{ inputs.component }}
         run: |
+          shopt -s nullglob
+          assets=(./*.tar.gz ./*.pdf)
+          if (( ${#assets[@]} == 0 )); then
+            echo "No release assets found in dist/" >&2
+            exit 1
+          fi
           tag="$COMPONENT-nightly-$GITHUB_SHA"
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
             if [[ "$draft" == false ]]; then exit 0; fi
-            gh release upload "$tag" ./*.tar.gz --clobber
+            gh release upload "$tag" "${assets[@]}" --clobber
             gh release edit "$tag" --draft=false
           else
-            gh release create "$tag" ./*.tar.gz --target "$GITHUB_SHA" --prerelease --latest=false \
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "$COMPONENT nightly ${GITHUB_SHA:0:12}" --notes "Built from $GITHUB_SHA."
           fi

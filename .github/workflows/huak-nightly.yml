@@ -110,8 +110,59 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  publish:
+  docs:
     needs: build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: "1.92.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: huak-linux-x86_64
+          path: dist-huak
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: libtypst
+      - name: Build libtypst for PDF generation
+        working-directory: libtypst
+        run: cargo build --locked --release --lib
+      - name: Build standard library reference PDF
+        run: |
+          mkdir -p doc-stage
+          tar -xf dist-huak/huak-linux-x86_64.tar.gz -C doc-stage
+          cat <<'EOF' > doc-stage/huak-stdlib.huak
+          //! Huak Standard Library reference documentation.
+          //!
+          //! Includes all modules re-exported by `std` as well as the opt-in
+          //! `colors`, `drawing`, and `space` modules.
+
+          export import std.*
+          export import colors
+          export import drawing
+          export import space
+          EOF
+          doc-stage/huak doc doc-stage/huak-stdlib.huak \
+            --format pdf \
+            --output huak-stdlib.pdf \
+            --libtypst libtypst/target/release/libtypst.so
+          test -s huak-stdlib.pdf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: huak-stdlib-doc
+          path: huak-stdlib.pdf
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    needs: [build, docs]
     permissions:
       contents: write
     uses: ./.github/workflows/publish-nightly.yml
