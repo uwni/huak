@@ -1,4 +1,5 @@
-// Each weave block collects its own strands and returns their woven picture.
+//! Planar strand weaving with transparent underpass gaps and 3D centerline lifting.
+
 import color.rgb
 import object as objects
 import assertions.assert
@@ -11,16 +12,22 @@ fn collect(curves:list, strokes:list, declarations:list, curve:path, stroke:pen?
     declarations += [copy(visits)]
 end
 
-// Sample the lifted centerlines in input order. Each location contains
-// the zero-based path, zero-based contour and path-global segment time.
-// Signed IDs follow the same rules as draw ... crossings, one list per path.
+/// Sample lifted 3D centerlines for `curves` at `samples` in input order.
+///
+/// Each entry in `samples` is `[path_index, contour_index, segment_time]`
+/// (zero-based). `crossings` gives one list of signed crossing IDs per curve
+/// (positive passes over, negative under). Requires positive `height` and `tolerance`.
 export fn lift(curves:list, samples:list; crossings:list = [], height:length = 1pt, tolerance:length = 0.001pt) -> list
     assert(height > 0pt, "weave height must be positive")
     assert(tolerance > 0pt, "weave tolerance must be positive")
     lift_samples(curves, crossings, samples, height, signed_ids: true, tolerance: tolerance)
 end
 
-// visible returns ink regions. Stroke clips can extend beyond the ink.
+/// Compute the visible ink regions for each curve in `curves` stroked with the
+/// matching pen in `strokes`, using signed crossing IDs in `crossings`.
+///
+/// Requires `len(curves) == len(strokes)`, nonnegative `gap`, and positive
+/// `tolerance`.
 export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001, layers:bool = false, grants:list? = none) -> list
     assert(len(curves) == len(strokes), "visible needs one pen per path")
     assert(gap >= 0pt, "visible gap must be nonnegative")
@@ -28,13 +35,20 @@ export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1
     visible_regions(curves, crossings, strokes, gap, signed_ids: true, tolerance: tolerance, depth_tolerance: depth_tolerance, layers: layers, grants: grants)
 end
 
+/// Collect strands inside the block and return a `picture` with transparent
+/// gaps where underpassing strands cross beneath overpassing ones.
+///
+/// Each strand is added with `+draw curve with stroke crossings [...]`, where
+/// positive IDs pass over and negative IDs pass under.
 export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001) -> picture
     assert(gap >= 0pt, "weave gap must be nonnegative")
     curves := []
     strokes := []
     declarations := []
     add := collect.with(curves, strokes, declarations)
+    /// Add a woven strand with its pen and signed crossing IDs (`+id` over, `-id` under).
     mixfix(add) +draw _ with _ crossings _ in unary
+    /// Construct a plain stroked object (`object.draw`) without registering a woven strand.
     mixfix(objects.draw) draw _ with _ in logical_or
     ...
     assert(tolerance > 0pt, "weave tolerance must be positive")

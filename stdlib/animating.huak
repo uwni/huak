@@ -1,9 +1,17 @@
+//! Staged animation block syntax, property animation commands, and standard
+//! cubic-bezier easing presets.
+//!
+//! Re-exports `animate`, `motion`, `eased`, `trigger`, and `snapshot` from the
+//! native `animation` module, along with infix `eased` and `motion ... along ... over ...`.
+
 import animation as core
 import animation.{animate, motion, eased, trigger, snapshot}
 
-// W3C CSS Easing Functions Level 1 standard cubic-bezier control points.
+/// W3C CSS Easing Functions Level 1 `ease-in` cubic-bezier control points.
 export ease_in     := [0.42, 0.0, 1.0,  1.0]
+/// W3C CSS Easing Functions Level 1 `ease-out` cubic-bezier control points.
 export ease_out    := [0.0,  0.0, 0.58, 1.0]
+/// W3C CSS Easing Functions Level 1 `ease-in-out` cubic-bezier control points.
 export ease_in_out := [0.42, 0.0, 0.58, 1.0]
 
 precedence clip_action
@@ -36,8 +44,16 @@ fn set_prop(property:string, obj:object, value:any) -> clip
     core.animate(obj, property, value, 0)
 end
 
+/// Sequence animation clips on `target` inside the block and return `target`.
+///
+/// Prefix `+` appends a clip sequentially (or in parallel inside `together`).
+/// Provides `animate <obj> <prop> (to <val> | from <start> to <end> | keys <list>) over <dur>`
+/// for `translate`, `rotate`, `scale`, `opacity`, `fill`, `stroke`, `stroke_width`,
+/// and `path`, plus instant `set <obj> <prop> <val>` for `opacity`, `fill`,
+/// `stroke`, `stroke_width`, and `path`.
 export expand_block animating(target:picture)
     add     := core.append.with(target)
+    /// Insert a stage trigger anchor on `target` (cannot be used inside `together`).
     trigger := core.trigger.with(target)
     a_tr    := animate_prop.with("translate")
     a_rot   := animate_prop.with("rotate")
@@ -61,6 +77,7 @@ export expand_block animating(target:picture)
     s_sw    := set_prop.with("stroke_width")
     s_path  := set_prop.with("path")
 
+    /// Append an animation clip to `target`.
     mixfix(add)    + _                                      in clip_insertion
     mixfix(a_tr)   animate _ translate to _ over _          in clip_action
     mixfix(f_tr)   animate _ translate from _ to _ over _   in clip_action
@@ -95,6 +112,8 @@ export expand_block animating(target:picture)
     target
 end
 
+/// Group animation clips appended to `target` inside the block so they start
+/// in parallel rather than sequentially.
 export expand_block together(target:picture)
     core.begin_parallel(target)
     ...

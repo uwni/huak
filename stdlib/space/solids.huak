@@ -1,5 +1,6 @@
-// Solids in tones, in flat colors or in their light, each one layer flattened
-// onto the paper, and faces colored by the script's field.
+//! Solid coloring and shading functions for projected 3D faces.
+//! `Tones`, `toned`, `flat`, `shaded`, and `colored` are re-exported by `space`.
+
 import geometry.{compound, signed_area}
 import math.abs
 import object.{fill, append, opacity, flatten_transparency}
@@ -8,13 +9,12 @@ import colors.alpha as with_alpha
 import assertions.assert
 import "std/space/light.huak".{VisibleFace, SmoothField, tone, face_light, light_over}
 
-// Tones for `toned` and `flat`. `cuts` are the isophotes to project with: how
-// far a surface must face the light, from 0 (edge on) to 1 (facing it), for
-// the next tone to begin. `levels` holds one tone for each cut, as a step
-// from the ink toward black (negative) or white; the first also covers what
-// faces away from the light.
+/// Isophote tone thresholds and corresponding tint/shade levels for `toned`
+/// and `flat`.
 export struct Tones
+    /// Diffuse isophote cuts in `[0, 1]` passed to `project(..., isophotes: tones.cuts)`.
     cuts:list = [0, 0.15, 0.6, 0.93]
+    /// One `tone` level per cut: negative darkens toward black, positive lightens toward white.
     levels:list = [-0.30, 0.06, 0.40, 0.66]
 end
 
@@ -161,33 +161,31 @@ fn composed(behind:object?, drawn:list, paper:color, translucent:bool; mesh_rast
     if translucent then result else flatten_transparency(result, paper:) end
 end
 
-// Colors faces in a few tones with hard edges: each face is cut where its
-// tone changes. Project with a light and `isophotes: tones.cuts`. `inks`
-// holds one ink for each projected shape. A highlight from `spot` is not
-// drawn: the last tone stands for it.
-//
-// `behind` is a picture of what lies under the faces, such as the lines
-// they hide; it is drawn first. Each solid is one layer at its ink's
-// opacity, so an ink that is not opaque lets what is under it show. By
-// default the result is flattened onto `paper` (see
-// `object.flatten_transparency`) and nothing in it is translucent; with
-// `translucent` the layers stay as they are and `paper` is not used.
+/// Color `faces` in hard-edged tone bands cut where the diffuse light crosses
+/// `tones.cuts`.
+///
+/// Project with a directional light and `isophotes: tones.cuts`. `inks` holds
+/// one color per projected shape; specular highlights from `spot` are omitted.
+/// `behind` is drawn first (e.g. hidden lines). Each solid is composited at its
+/// ink's alpha and flattened onto `paper` unless `translucent` is true.
 export fn toned(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
     composed(behind, solids(faces, inks, "tones", tones), paper, translucent)
 end
 
-// Colors each face in one color: the average of the tones `toned` gives it,
-// by the area each takes on the page. `behind`, `paper` and `translucent`
-// work as in `toned`.
+/// Color each face in one solid color equal to the area-weighted average of its
+/// `toned` bands on the page. `behind`, `paper`, and `translucent` work as in
+/// `toned`.
 export fn flat(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
     composed(behind, solids(faces, inks, "faces", tones), paper, translucent)
 end
 
-// Shades faces in their light: continuously when projected with `smooth`,
-// otherwise in the isophote bands, with the highlight of `spot` in white over
-// them. Project with a light. `inks`, `behind`, `paper` and `translucent`
-// work as in `toned`. `mesh_rasterize` and `mesh_dpi` configure SVG mesh fills
-// on the returned picture; PDF export always uses native patch shading.
+/// Shade `faces` in their directional light: continuously when projected with
+/// `smooth: true`, otherwise in isophote bands with `spot` highlights overlaid
+/// in white.
+///
+/// `inks`, `behind`, `paper`, and `translucent` work as in `toned`.
+/// `mesh_rasterize` and `mesh_dpi` configure SVG mesh fills on the returned
+/// picture; PDF export always uses native patch shading.
 export fn shaded(faces:list, inks:list; behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     composed(behind, solids(faces, inks, "light"), paper, translucent, mesh_rasterize:, mesh_dpi:)
 end
@@ -218,12 +216,12 @@ fn append_field_face(drawn:picture, face:any, colors:list, levels:list, light:bo
     end
 end
 
-// Colors faces by the field projected with `field` (see `project`): its
-// value through `colors` at `levels`, as `gradient.patches` maps them. With
-// `light`, the projection's smooth light shades the colors as `shaded`
-// tones an ink, with the highlight over them. `behind`, `paper` and
-// `translucent` work as in `toned`; `mesh_rasterize` and `mesh_dpi` work as
-// in `shaded`.
+/// Color `faces` by the scalar `field` passed to `project`, mapping field
+/// values through `colors` at `levels` via `gradient.patches`.
+///
+/// When `light` is true, overlays smooth directional lighting and highlights.
+/// `behind`, `paper`, and `translucent` work as in `toned`; `mesh_rasterize`
+/// and `mesh_dpi` work as in `shaded`.
 export fn colored(faces:list, colors:list, levels:list; light:bool = false, behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     drawn := picture()
     alpha := uniform_alpha(colors)

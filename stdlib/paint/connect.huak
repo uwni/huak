@@ -1,6 +1,8 @@
-// Trim or extend flat stroke ends to the facing edge of another object.
-// Work on the actual ink in drawing coordinates, including the pen and
-// every transform. A cap supplies both sides even under a shear.
+//! Local flat-cap stroke trimming and extension against facing object edges.
+//!
+//! Operates on actual ink regions in drawing coordinates, preserving transforms
+//! (including shear). Re-exported as `paint.connect`.
+
 import assertions.assert
 import math.{abs, dot, max, min, norm, unit}
 import transform.{inverse, matrix, transformed}
@@ -115,9 +117,12 @@ fn change(target:path, part:path, from_start:bool, world:transform, half:length)
     [transformed(add, world), transformed(cut, world)]
 end
 
-// A renderer may already have filled an outline (for example a shaft
-// and its marks in one paint). Its centreline is still known there.
-// Both forms share this operation. Only the two terminal caps may change.
+/// Locally trim or extend flat terminal caps of open contours in `ink` (whose
+/// centerline is `curve`) to meet the first matching facing edge in `starts`
+/// (at contour start) or `finishes` (at contour end).
+///
+/// Each element of `starts` and `finishes` is a target ink region (`path`).
+/// Returns the updated ink region, or `none` if no cap changed.
 export fn trim_extend(ink:path, curve:path, starts:list, finishes:list) -> path?
     result := ink
     changed := false
@@ -154,8 +159,13 @@ export fn trim_extend(ink:path, curve:path, starts:list, finishes:list) -> path?
     if changed then result else none end
 end
 
-// All contacts use the inputs as drawn. Later ends cannot snap to ink
-// introduced by earlier changes. The source scene is never reparented.
+/// Trim or extend flat-capped stroked (unfilled) path objects in `objects`
+/// (at least two static path objects) so their ends meet the facing edges of
+/// the other objects, returning a new `picture`.
+///
+/// Contacts are computed against the original inputs as drawn; source objects
+/// are never mutated or reparented. Non-stroked or unchanged inputs are copied
+/// via `snapshot`.
 export fn connect(objects:object...) -> picture
     assert(len(objects) >= 2, "connect needs at least two objects")
     inks := []

@@ -1,3 +1,8 @@
+//! Infix boolean operations on closed 2D paths and 3D model shapes.
+//!
+//! `inter` binds tighter than `union`, `minus`, and `xor`; all four are
+//! left-associative and bind below `path` and above `comparison`.
+
 import geometry.{region_union as union, region_intersection as inter, region_difference as minus, region_xor as xor}
 
 precedence region_sum
@@ -15,4 +20,12 @@ mixfix(union) _ union _ in region_sum
 mixfix(inter) _ inter _ in region_overlap
 mixfix(minus) _ minus _ in region_sum
 mixfix(xor) _ xor _ in region_sum
-export union, inter, minus, xor
+
+/// Boolean union of two closed 2D paths or two 3D shapes.
+export union
+/// Boolean intersection of two closed 2D paths or two 3D shapes.
+export inter
+/// Boolean difference (`first` minus `second`) of two closed 2D paths or two 3D shapes.
+export minus
+/// Symmetric difference of two closed 2D paths.
+export xor

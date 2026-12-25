@@ -1,10 +1,15 @@
+//! Linear constraint block syntax over the native `solver` and `expr` modules.
+
 import solver as systems
 import expr as symbolic
 
-// Rebind `==` lexically inside the block so constraints read as equations,
-// while ordinary equality outside the block keeps its usual meaning.
+/// Add linear equations to `target` using `==` inside the block, then solve
+/// and return the solution.
+///
+/// Outside the block, `==` keeps its ordinary equality meaning.
 export expand_block solving(target:solver)
     constrain := symbolic.equal.with(target:)
+    /// Add an equality constraint `lhs == rhs` to `target`.
     mixfix(constrain) _ == _ in equality
     ...
     systems.solve(target)

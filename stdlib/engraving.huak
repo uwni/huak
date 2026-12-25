@@ -1,13 +1,20 @@
+//! Hatching, stippling, and line-shaded solid illustrations built from native
+//! geometry and clipping.
+
 import drawing.drawing
 import math.{sin, cos, sqrt, max, norm, dot, ceil}
 import geometry.{circle, sample_path}
 import object.bounds
 import pen.profile_outline
 import object.{clip, draw, fill}
-// Engraving recipes. Sampling, clipping and stroke expansion remain native
-// geometry mechanisms; density, lighting and mark placement are policies here.
 import assertions.assert
 
+/// Fill `region` with parallel lines at `angle`, spaced by `spacing` and drawn
+/// at `width` in `ink`, clipped to `region`.
+///
+/// When `origin` is given, one line of the family passes through `origin` so
+/// adjacent hatched regions stay aligned. Returns an empty picture when
+/// `width == 0pt`.
 fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color; origin:vec2? = none) -> object
     assert(spacing > 0pt, "hatch spacing must be positive")
     assert(width >= 0pt, "hatch width must be nonnegative")
@@ -38,7 +45,9 @@ fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color; orig
 end
 export hatch
 
-// Uniform staggered dot screen, with deterministic placement.
+/// Fill `region` with a deterministic staggered grid of filled circles of
+/// `radius` in `ink`, spaced by `spacing` (alternating rows offset by
+/// `spacing / 2`), clipped to `region`.
 fn dots(region:path, spacing:length, radius:length, ink:color) -> object
     assert(spacing > 0pt, "dot spacing must be positive")
     assert(radius > 0pt, "dot radius must be positive")
@@ -62,6 +71,8 @@ fn dots(region:path, spacing:length, radius:length, ink:color) -> object
 end
 export dots
 
+/// Draw a shaded sphere at `center` of `radius` using `lines - 1` horizontal
+/// variable-width strokes in `ink` (at least 4 intervals), clipped to the disk.
 fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
     assert(radius > 0pt, "sphere radius must be positive")
     assert(lines >= 4, "sphere needs at least four shading intervals")
@@ -96,8 +107,12 @@ fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
 end
 export sphere
 
-// Longitudinal hatching on a tube of constant diameter. Each contour is
-// handled separately, including across pen-up moves in a compound path.
+/// Draw a constant-diameter tube along `curve` with `stripes - 1` longitudinal
+/// shaded strokes in `ink` sampled at `steps` points per contour, clipped to
+/// the tube's rounded outline.
+///
+/// Requires `diameter > 0pt`, `stripes >= 3`, and `steps >= 2`. Each contour
+/// in a compound path is hatched separately.
 fn tube(curve:path, diameter:length, ink:color, stripes:int, steps:int) -> object
     assert(diameter > 0pt, "tube diameter must be positive")
     assert(stripes >= 3, "tube needs at least three stripes")

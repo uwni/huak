@@ -1,4 +1,11 @@
-// Single colors for drawing. The native constructors retain their identity.
+//! Named colors and color adjustment helpers, re-exporting native constructors
+//! from `color` (`rgb`, `hex`, `hsl`, `hsv`, `oklab`, `oklch`, `mix`, `sample`).
+//!
+//! Includes standard CSS named colors (`black` through `navy`) and Huak's sRGB
+//! interpretations of traditional mineral pigments (`ultramarine` through
+//! `chalk`). Opt-in by direct import so non-drawing scripts avoid allocating
+//! color handles.
+
 import color.*
 export rgb, hex, hsl, hsv, oklab, oklch, mix, sample
 
@@ -20,26 +27,38 @@ export brown := hex("a52a2a")
 export teal := hex("008080")
 export navy := hex("000080")
 
-// Huak's sRGB interpretations of mineral pigments. The two whites give
-// cool and warm tints respectively, without changing opacity.
-export ultramarine := hex("3157a4") // 群青
-export cinnabar := hex("d4442c")    // 朱砂
-export malachite := hex("148565")   // 石绿
-export azurite := hex("187aa5")     // 石青
-export orpiment := hex("f4c637")    // 雌黄
-export ochre := hex("ad641e")       // 黄赭石
-export graphite := hex("212121")    // 石墨
-export muscovite := hex("edf2f4")   // 白云母粉
-export chalk := hex("faf5e9")       // 白垩
+/// Mineral pigment: ultramarine blue.
+export ultramarine := hex("3157a4")
+/// Mineral pigment: cinnabar red.
+export cinnabar := hex("d4442c")
+/// Mineral pigment: malachite green.
+export malachite := hex("148565")
+/// Mineral pigment: azurite blue.
+export azurite := hex("187aa5")
+/// Mineral pigment: orpiment yellow.
+export orpiment := hex("f4c637")
+/// Mineral pigment: yellow ochre.
+export ochre := hex("ad641e")
+/// Mineral pigment: graphite dark gray, used as default ink in `theme.light`.
+export graphite := hex("212121")
+/// Mineral pigment: cool muscovite white, used for tinting in `theme.dark`.
+export muscovite := hex("edf2f4")
+/// Mineral pigment: warm chalk white, used as default paper in `theme.light`.
+export chalk := hex("faf5e9")
 
+/// Return `ink` with its alpha channel replaced by `opacity`.
 export fn alpha(ink:color, opacity:float) -> color
     rgb(ink.r, ink.g, ink.b, opacity)
 end
 
+/// Mix `ink` toward white by `amount` in `space` (`"rgb"` or `"oklab"`),
+/// preserving `ink`'s original alpha.
 export fn lighten(ink:color, amount:float; space:string = "rgb") -> color
     mix(ink, alpha(white, ink.a), amount, space: space)
 end
 
+/// Mix `ink` toward black by `amount` in `space` (`"rgb"` or `"oklab"`),
+/// preserving `ink`'s original alpha.
 export fn darken(ink:color, amount:float; space:string = "rgb") -> color
     mix(ink, alpha(black, ink.a), amount, space: space)
 end

@@ -1,24 +1,37 @@
-// Drawing roles belong to the caller. No active theme or global color cycle.
+//! Drawing color themes with semantic roles.
+//!
+//! Themes are ordinary mutable values passed explicitly when drawing; there is
+//! no global active theme or implicit color cycle.
+
 import color.mix
 import palette
 
-// Resolve each swatch when its default is needed. Importing std alone
-// must not allocate drawing handles.
+/// Semantic color roles for a drawing. Defaults match `light()`.
 export struct Theme
+    /// Background / paper fill color.
     paper:color = block import colors; colors.chalk end
+    /// Primary foreground ink for text and main linework.
     ink:color = block import colors; colors.graphite end
+    /// Primary emphasis color.
     primary:color = block import colors; colors.ultramarine end
+    /// Secondary emphasis color.
     secondary:color = block import colors; colors.malachite end
+    /// Highlight or callout color.
     accent:color = block import colors; colors.cinnabar end
+    /// Subdued ink for annotations and secondary labels.
     muted:color = block import colors; mix(colors.graphite, colors.muscovite, 0.37) end
+    /// Faint line color for grids and guides.
     grid:color = block import colors; mix(colors.graphite, colors.chalk, 0.86) end
+    /// Categorical color list for parallel data series.
     series:list = palette.huak()
 end
 
+/// Light theme on warm chalk paper with graphite ink and mineral pigment roles.
 export fn light() -> Theme
     Theme()
 end
 
+/// Dark theme on graphite paper with chalk ink and muscovite-tinted pigment roles.
 export fn dark() -> Theme
     import colors.{graphite, muscovite, chalk}
     series := [mix(c, muscovite, 0.42, space: "oklab") for c in palette.huak()]
@@ -34,6 +47,7 @@ export fn dark() -> Theme
     )
 end
 
+/// Neutral grayscale theme on white paper with a 5-step series.
 export fn monochrome() -> Theme
     import colors.{graphite, white}
     gray := mix.with(graphite, white)

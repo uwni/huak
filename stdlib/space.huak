@@ -1,4 +1,10 @@
-// Script-built boundary geometry. Projection preserves the source list index.
+//! 3D boundary modeling, hidden-line/hidden-surface projection, and shading
+//! backed by OCCT.
+//!
+//! Opt-in by direct import (`import space as s`). Re-exports `Shape`, `Shade`,
+//! `SmoothField`, `VisibleFace`, `Tones`, `toned`, `flat`, `shaded`, and
+//! `colored`.
+
 import projection.{project_scene, model_shape as Shape}
 import geometry.{compound, rectangle}
 import math.{sin, cos}
@@ -10,67 +16,88 @@ import "std/space/solids.huak".{Tones, toned, flat, shaded, colored}
 export Shape
 export Shade, SmoothField, VisibleFace, Tones, toned, flat, shaded, colored
 
+/// Construct an analytic ring torus around the Z axis with major and minor radii.
 export fn torus(major:length, minor:length) -> shape
     Shape("torus", [major, minor])
 end
 
+/// Construct an analytic sphere of `radius` centered at the origin.
 export fn sphere(radius:length) -> shape
     Shape("sphere", [radius])
 end
 
+/// Construct an analytic cylinder of `radius` and `height` along `+Z`.
 export fn cylinder(radius:length, height:length) -> shape
     Shape("cylinder", [radius, height])
 end
 
+/// Construct an analytic cone or frustum along `+Z` with base radius `base`,
+/// top radius `top` (`0pt` for a pointed cone), and `height`.
 export fn cone(base:length, height:length; top:length = 0pt) -> shape
     Shape("cone", [base, top, height])
 end
 
+/// Construct a curve in the native `(u, v)` parameter space of `surface`'s
+/// zero-based `face`.
 export fn on_surface(surface:shape, uv:path; face:int = 0) -> shape
     Shape("surface_curve", [surface, uv, face])
 end
 
+/// 3D placement plane mapping 2D `(x, y)` to `origin + x * u + y * v`.
 export struct Plane
+    /// World-space origin of the plane.
     origin:vec3 = (0, 0, 0)
+    /// Local `+x` axis vector.
     u:vec3 = (1, 0, 0)
+    /// Local `+y` axis vector.
     v:vec3 = (0, 1, 0)
 end
 
+/// Place a 2D `path` in 3D space on `plane`, preserving lines and Bézier controls.
 export fn profile(curve:path; plane:Plane = Plane()) -> shape
     Shape("profile", [curve, plane.origin, plane.u, plane.v])
 end
 
+/// Build a planar face from a closed 2D contour on `plane` (a compound path may
+/// supply an outer boundary followed by oppositely oriented holes), or from a
+/// positioned 3D profile.
 export fn face(profile:any; plane:Plane = Plane()) -> shape
     Shape("face", [profile, plane.origin, plane.u, plane.v])
 end
 
+/// Extrude `profile` along `displacement`. Open curves produce sheets; closed
+/// planar contours or faces produce solids. 2D paths are placed on `plane`.
 export fn extrude(profile:any, displacement:vec3; plane:Plane = Plane()) -> shape
     Shape("extrude", [profile, plane.origin, plane.u, plane.v, displacement])
 end
 
-// The default meridian uses radius and height as its two coordinates.
+/// Revolve `profile` by `angle` about the line through `center` along `axis`.
+/// By default, 2D paths lie in the XZ plane (radius and height).
 export fn revolve(profile:any, angle:angle = 360deg; axis:vec3 = (0, 0, 1), center:vec3 = (0, 0, 0), plane:Plane = Plane(v: (0, 0, 1))) -> shape
     Shape("revolve", [profile, plane.origin, plane.u, plane.v, center, axis, angle])
 end
 
+/// Construct an axis-aligned solid box from `(0, 0, 0)` to `(width, depth, height)`.
+/// All three dimensions must be positive.
 export fn box(width:length, depth:length, height:length) -> shape
     assert(width > 0pt and depth > 0pt and height > 0pt, "box dimensions must be positive")
     extrude(rectangle((0pt, 0pt), width, depth), (0pt, 0pt, height))
 end
 
+/// Sweep `profile` along a connected, tangent-continuous `guide` curve.
 export fn sweep(profile:any, guide:any) -> shape
     Shape("sweep", [profile, guide])
 end
 
+/// Join successive cross-sections in `sections` into an uncapped shell, or into
+/// a capped solid when `solid` is true.
 export fn loft(sections:list; solid:bool = false) -> shape
     if solid then Shape("solid_loft", sections) else Shape("loft", sections) end
 end
 
-// A surface through a grid of points: `rows` lists the rows, each of as
-// many points, at least two rows of two. It is the C2 B-spline surface OCCT
-// interpolates through them all (GeomAPI_PointsToBSplineSurface), one face
-// whose parameters run along the rows and across them. A graph z = f(x, y),
-// a parametric surface or measured heights are grids of their points.
+/// Interpolate a $C^2$ B-spline surface face through a grid of 3D points
+/// (`GeomAPI_PointsToBSplineSurface`). `rows` must have at least two rows of
+/// at least two points each.
 export fn surface(rows:list) -> shape
     assert(len(rows) >= 2, "a surface needs at least two rows")
     arguments := [len(rows), len(rows[0])]
@@ -78,27 +105,38 @@ export fn surface(rows:list) -> shape
     Shape("grid", arguments)
 end
 
+/// Camera specification looking at the world origin.
 export struct Camera
+    /// Horizontal viewing angle around the Z axis.
     azimuth:angle
+    /// Vertical elevation angle above the XY plane.
     elevation:angle
+    /// Focal distance; `0pt` selects orthographic projection, positive selects perspective.
     focus:length
 end
 
+/// Construct an orthographic `Camera` (`focus: 0pt`) looking at the origin.
 export fn orthographic(azimuth:angle = 35deg, elevation:angle = 30deg) -> Camera
     Camera(azimuth:, elevation:, focus: 0pt)
 end
 
+/// Construct a perspective `Camera` looking at the origin with positive `focus`.
 export fn perspective(azimuth:angle, elevation:angle, focus:length) -> Camera
     assert(focus > 0pt, "perspective focus must be positive")
     Camera(azimuth:, elevation:, focus:)
 end
 
+/// Orthonormal world-space basis of a camera view.
 export struct Frame
+    /// Unit vector pointing right on the page.
     x:vec3
+    /// Unit vector pointing up on the page.
     y:vec3
+    /// Unit vector pointing toward the viewer.
     eye:vec3
 end
 
+/// Compute the orthonormal world-space `Frame` for `view`.
 export fn camera_frame(view:Camera) -> Frame
     sa := sin(view.azimuth)
     ca := cos(view.azimuth)
@@ -107,6 +145,8 @@ export fn camera_frame(view:Camera) -> Frame
     Frame(x: (-sa, ca, 0), y: (-se*ca, -se*sa, ce), eye: (ce*ca, ce*sa, se))
 end
 
+/// Project a 3D `point` into 2D page coordinates under `view`.
+/// Fails if `point` lies on or behind a perspective camera's eye plane.
 export fn project_point(point:vec3, view:Camera) -> vec2
     f := camera_frame(view)
     px := point.x*f.x.x + point.y*f.x.y + point.z*f.x.z
@@ -118,50 +158,66 @@ export fn project_point(point:vec3, view:Camera) -> vec2
     (px/denom, py/denom)
 end
 
-// The direction toward a light that keeps its place on the page whatever the
-// camera: `right` and `up` lie in the page and `out` points at the reader.
-// The default comes from the upper left, in front of the page.
+/// Direction toward a light fixed in page coordinates regardless of `view`:
+/// `right` and `up` lie in the page and `out` points toward the reader.
+/// Defaults to upper-left, in front of the page.
 export fn page_light(view:Camera, right:float = -0.55, up:float = 0.6, out:float = 0.58) -> vec3
     f := camera_frame(view)
     (right*f.x.x + up*f.y.x + out*f.eye.x, right*f.x.y + up*f.y.y + out*f.eye.y, right*f.x.z + up*f.y.z + out*f.eye.z)
 end
 
+/// A projected 2D curve segment from `project`.
 export struct Line
+    /// Projected 2D cubic path.
     curve:path
+    /// Zero-based index of the originating shape in `shapes`.
     source:int
+    /// Geometry kind: `"edge"`, `"outline"`, `"intersection"`, `"smooth"`, `"seam"`, or `"curve"`.
     kind:string
+    /// Whether this segment lies in the unoccluded front layer.
     visible:bool
+    /// Zero-based index of the second shape for `"intersection"` lines, or `-1` otherwise.
     other_source:int = -1
 end
 
+/// One depth layer of a `Projection` in back-to-front paint order.
+/// Fill `faces` before stroking `lines`.
 export struct Layer
+    /// `VisibleFace` fragments at this depth.
     faces:list = []
+    /// `Line` segments at this depth, ordered back-to-front.
     lines:list = []
 end
 
+/// Result of `project`.
 export struct Projection
+    /// All projected `Line` segments across all layers.
     lines:list
+    /// `VisibleFace` fragments in the unoccluded front layer (empty when `faces: false`).
     visible_faces:list
+    /// `Layer` entries in back-to-front paint order.
     layers:list
 end
 
+/// Return the combined 2D silhouette path of `projection.visible_faces`,
+/// including any visible holes. Empty if projected with `faces: false`.
 export fn silhouette(projection:Projection) -> path
     // Visible faces tile the image. Normalize their shared borders in one pass.
     region(compound([face.region for face in projection.visible_faces]))
 end
 
-// Smooth light replaces the isophote bands with continuous fields across all
-// projected layers; each region shows one sheet of its face.
-//
-// `field` is the script's own field on the faces: a function
-// `f(point:vec3, normal:vec3) -> float` of a point of a face, in world
-// coordinates, and the unit normal of the side that shows there. Every region
-// in every layer gets patches carrying it, sampled at least every `field_step`
-// on the page, by default a 32nd of what the faces cover, and finer where the
-// patches' corner values stray from it by more than `field_tolerance` at
-// their samples (see `colored`). The samples judge the patches: a change
-// narrower than the step may go unseen. A field needs an orthographic
-// camera, and smooth light or none.
+/// Project `shapes` under `view` with hidden-line and hidden-surface removal.
+///
+/// - `tolerance`: drawing tolerance for converting projected curves to cubic paths.
+/// - `faces`: pass `false` for linework only (`visible_faces` will be empty).
+/// - `light`, `spot`, `isophotes`: directional light vector, highlight half-angle,
+///   and diffuse isophote cuts for banded shading.
+/// - `smooth`: replace isophote bands with continuous `SmoothField` shading
+///   across all layers.
+/// - `field`: custom scalar callback `f(point: vec3, normal: vec3) -> float`
+///   evaluated on each face in world coordinates (requires an orthographic
+///   camera and `smooth: true` or no light), sampled at least every `field_step`
+///   and refined to `field_tolerance` for use with `colored`.
 export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:vec3? = none, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:(fn(vec3, vec3) -> float)? = none, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
     lines := []
     light_arg:any := false

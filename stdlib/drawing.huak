@@ -1,11 +1,18 @@
+//! Scoped drawing block syntax and targeted object erasure.
+
 import object as objects
 
 fn insert(target:picture, source:object) -> void
     objects.append(target, source)
 end
 
-// Freeze membership, retaining live object handles. Only the path and the
-// optional brush remain open when the returned function is called.
+/// Return a callable that erases regions from `targets` directly inside `parent`.
+///
+/// The target list is shallow-copied at creation time while keeping live object
+/// handles. When `brush` is given, each call sweeps `brush` along the supplied
+/// path (ignoring color and opacity); when omitted, the path is erased directly
+/// as a closed region. Pass `brush:` on a call to override the brush for that
+/// call only.
 export fn eraser(parent:picture, targets:list, brush:pen? = none) -> fn(path; brush:pen = _)
     erase := objects.exclude.with(parent, copy(targets))
     if brush != none then erase.with(brush:) else erase end
@@ -15,11 +22,19 @@ precedence insertion
     below logical_or
 end
 
+/// Build a picture by appending objects with prefix `+` inside the block, then
+/// return `target`.
+///
+/// Inside the block, `eraser` is pre-bound to `target`.
 export expand_block drawing(target:picture)
     add := insert.with(target)
+    /// Create an eraser pre-bound to `target`.
     eraser := eraser.with(target)
+    /// Append an object to `target`.
     mixfix(add) + _ in insertion
+    /// Construct a stroked path object (`object.draw`).
     mixfix(objects.draw) draw _ with _ in logical_or
+    /// Construct a filled path object (`object.fill`).
     mixfix(objects.fill) fill _ in logical_or
     ...
     target

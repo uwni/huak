@@ -1,15 +1,23 @@
-// A palette is an ordinary list of colors. Each factory returns a new list.
+//! Categorical palettes, continuous colormaps, and sampling helpers.
+//!
+//! Each preset factory returns a fresh `list` of `color` values. Re-exports
+//! `color.sample` and the 33-stop colormaps from `std/palette/maps.huak`.
+
 import assertions.assert
 import color.{hex, mix, sample}
 import "std/palette/maps.huak".{viridis, plasma, magma, inferno, cividis, turbo, twilight, coolwarm}
 export sample, viridis, plasma, magma, inferno, cividis, turbo, twilight, coolwarm
 
+/// Return `colors[index % len(colors)]`. Requires a nonempty list and
+/// nonnegative `index`.
 export fn pick(colors:list, index:int) -> color
     assert(len(colors) > 0, "palette must not be empty")
     assert(index >= 0, "palette index must be nonnegative")
     colors[index % len(colors)]
 end
 
+/// Sample `count` evenly spaced colors across `colors` from 0 to 1 (inclusive)
+/// in `space`. When `count == 1`, returns the midpoint color at 0.5.
 export fn steps(colors:list, count:int; space:string = "rgb") -> list
     assert(count > 0, "palette steps must be positive")
     if count == 1 then
@@ -19,11 +27,15 @@ export fn steps(colors:list, count:int; space:string = "rgb") -> list
     end
 end
 
+/// Return a shallow copy of `colors` in reverse order.
 export fn reversed(colors:list) -> list
     colors[len(colors)-1:-1:0]
 end
 
 // Import the swatches only when drawing. Loading std alone needs no color handles.
+
+/// Huak's 6-color categorical series derived from mineral pigments
+/// (ultramarine, cinnabar, malachite, rose, gold, sky).
 export fn huak() -> list
     import colors.{ultramarine, cinnabar, malachite, azurite, orpiment, ochre, muscovite, chalk}
     rose := mix(mix(cinnabar, ultramarine, 0.46, space: "oklab"), chalk, 0.23)
@@ -32,6 +44,7 @@ export fn huak() -> list
     [ultramarine, cinnabar, malachite, rose, gold, sky]
 end
 
+/// Huak's 5-stop sequential ramp from dark slate-blue to warm pale yellow.
 export fn sequential() -> list
     import colors.{graphite, ultramarine, azurite, malachite, orpiment, chalk}
     [
@@ -43,40 +56,45 @@ export fn sequential() -> list
     ]
 end
 
+/// Huak's 3-stop diverging ramp: ultramarine, chalk, cinnabar.
 export fn diverging() -> list
     import colors.{ultramarine, chalk, cinnabar}
     [ultramarine, chalk, cinnabar]
 end
 
+/// 2-stop grayscale ramp from `black` to `white`.
 export fn grayscale() -> list
     import colors.{black, white}
     [black, white]
 end
 
+/// 6-stop RGB rainbow ramp: red, yellow, lime, cyan, blue, magenta.
 export fn rainbow() -> list
     import colors.{red, yellow, lime, cyan, blue, magenta}
     [red, yellow, lime, cyan, blue, magenta]
 end
 
-// Okabe & Ito, Color Universal Design. https://jfly.uni-koeln.de/color/
+/// 8-color colorblind-safe categorical palette (Okabe & Ito, Color Universal Design).
 export fn okabe_ito() -> list
     [hex("e69f00"), hex("56b4e9"), hex("009e73"), hex("f0e442"), hex("0072b2"), hex("d55e00"), hex("cc79a7"), hex("000000")]
 end
 
-// Tableau 10. https://d3js.org/d3-scale-chromatic/categorical
+/// 10-color categorical palette (Tableau 10).
 export fn tableau10() -> list
     [hex("4e79a7"), hex("f28e2c"), hex("e15759"), hex("76b7b2"), hex("59a14f"), hex("edc949"), hex("af7aa1"), hex("ff9da7"), hex("9c755f"), hex("bab0ab")]
 end
 
-// ColorBrewer, Cynthia Brewer, Mark Harrower & Penn State. https://colorbrewer2.org/
+/// 9-color qualitative palette (ColorBrewer Set1).
 export fn set1() -> list
     [hex("e41a1c"), hex("377eb8"), hex("4daf4a"), hex("984ea3"), hex("ff7f00"), hex("ffff33"), hex("a65628"), hex("f781bf"), hex("999999")]
 end
 
+/// 9-color light qualitative palette (ColorBrewer Pastel1).
 export fn pastel() -> list
     [hex("fbb4ae"), hex("b3cde3"), hex("ccebc5"), hex("decbe4"), hex("fed9a6"), hex("ffffcc"), hex("e5d8bd"), hex("fddaec"), hex("f2f2f2")]
 end
 
+/// 11-stop diverging red-to-blue ramp (ColorBrewer RdBu).
 export fn rd_bu() -> list
     [hex("67001f"), hex("b2182b"), hex("d6604d"), hex("f4a582"), hex("fddbc7"), hex("f7f7f7"), hex("d1e5f0"), hex("92c5de"), hex("4393c3"), hex("2166ac"), hex("053061")]
 end

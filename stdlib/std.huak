@@ -1,4 +1,10 @@
-// Standard library root. Modules retain their own public names and identity.
+//! Standard library root re-exporting native domain modules and bundled
+//! Huak modules under their canonical module identities.
+//!
+//! `colors`, `drawing`, and `space` are opt-in and imported directly rather
+//! than through `std`, so math-only scripts can load `std` without allocating
+//! drawing handles.
+
 import math
 import geometry
 import color

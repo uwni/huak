@@ -1,4 +1,6 @@
-// A face in its light: the palette over n·l, gradient stops, and the highlight.
+//! Projected face lighting data structures and shading helpers.
+//! `Shade`, `SmoothField`, and `VisibleFace` are re-exported by `space`.
+
 import geometry.circle
 import transform.matrix
 import object.{fill, append, flatten_transparency}
@@ -8,55 +10,67 @@ import colors.{lighten, darken}
 import palette.sample
 import assertions.assert
 
+/// One diffuse isophote band on a projected face.
 export struct Shade
+    /// 2D region of the band.
     region:path
+    /// Diffuse irradiance value (`n·l`) represented by this band.
     diffuse:float
 end
 
-// The continuous fields on a projected face (in any layer), from
-// project(..., smooth: true) or project(..., field: f): its light, and the
-// script's field.
-// Diffuse is n·l. Glint is 1 at the center of the highlight and positive
-// inside it, and at most 0 outside it. A "constant" field has one sample. A
-// "profile" varies only along start -> stop, with positions from 0 to 1. A
-// "fan" is constant along each ray from center and, between consecutive
-// points, linear along the chord joining them (see gradient.fan): one
-// value of each light for each of points, all around the center; accuracy is
-// what an output may add to it. "patches" carry sixteen control points each,
-// and sixteen coefficients of each light and of the field (see
-// gradient.patches); they are finer where the highlight can reach and where
-// the field strays from them. They extend past the face's region and stay
-// within accuracy of the light and within tolerance of the field, except
-// within margin of the region's outline, which is traced only that
-// accurately. A fan's or patches' glint is empty where the highlight shows
-// nowhere, their diffuse without a light, and values without a field; with
-// a field every face has patches.
+/// Continuous lighting and/or user scalar field on a projected face from
+/// `project(..., smooth: true)` or `project(..., field: f)`.
+///
+/// `kind` is `"constant"`, `"profile"`, `"fan"`, or `"patches"`. `diffuse`
+/// holds `n·l` samples/coefficients, `glint` holds specular gleam values (`1`
+/// at peak, positive inside the highlight, `<= 0` outside), and `values` holds
+/// custom `field` coefficients when present.
 export struct SmoothField
+    /// Representation kind: `"constant"`, `"profile"`, `"fan"`, or `"patches"`.
     kind:string
+    /// Diffuse light (`n·l`) samples or patch coefficients (empty without a light).
     diffuse:list
+    /// Specular gleam samples or patch coefficients (empty where no highlight appears).
     glint:list
+    /// Start point for `"profile"` linear gradients.
     start:vec2? = none
+    /// End point for `"profile"` linear gradients.
     stop:vec2? = none
+    /// Normalized stop positions in `[0, 1]` for `"profile"`.
     positions:list = []
+    /// Apex point for `"fan"` gradients.
     center:vec2? = none
+    /// Boundary points (`"fan"`) or 16-point Bézier patch control points (`"patches"`).
     points:list = []
+    /// Maximum lighting approximation error for `"fan"` or `"patches"`.
     accuracy:float = 0
+    /// Outline margin outside which `"patches"` stay within `accuracy` and `tolerance`.
     margin:length = 0pt
+    /// Custom `field` patch coefficients (empty when no `field` was projected).
     values:list = []
+    /// Approximation tolerance for `values`.
     tolerance:float = 0
 end
 
+/// A projected face fragment within a `Layer`.
 export struct VisibleFace
+    /// 2D clipped region of this face fragment (including holes).
     region:path
+    /// Zero-based index of the originating shape in `shapes`.
     source:int
+    /// Zero-based face index within the originating shape.
     face:int
+    /// Banded `Shade` entries when projected with a light and `smooth: false`.
     shades:list = []
+    /// Clipped highlight boundary path when `spot > 0deg` and `smooth: false`.
     highlight:path? = none
+    /// Fitted highlight ellipses `[center, u, v]` for radial glow rendering.
     lobes:list = []
+    /// Continuous `SmoothField` when projected with `smooth: true` or `field`.
     field:SmoothField? = none
 end
 
-// Palette choice is independent of the geometric light and gleam boundaries.
+/// Shift `ink` toward black when `level < 0` or toward white when `level >= 0`.
 export fn tone(ink:color, level:float) -> color
     if level < 0 then darken(ink, -level) else lighten(ink, level) end
 end
@@ -159,8 +173,8 @@ fn smooth_light(face:VisibleFace, field:SmoothField, ink:color) -> picture
     result
 end
 
-// A face in its light: continuous with smooth light, otherwise in the
-// isophote bands, with the highlight in white over them.
+/// Render a single `VisibleFace` in `ink`: continuous shading when `face.field`
+/// is present, otherwise banded isophotes with specular highlight overlay.
 export fn face_light(face:VisibleFace, ink:color) -> picture
     field := face.field
     if field != none then return smooth_light(face, field, ink) end
@@ -189,9 +203,8 @@ export fn face_light(face:VisibleFace, ink:color) -> picture
     result
 end
 
-// The light as layers over colors that vary across a face: black fading
-// out from n·l = 0 to the ink's own level, then white fading in to n·l = 1,
-// as `shade_stops` tones one ink, and the highlight's whites over them.
+/// Render lighting and specular highlight as translucent patch overlays for a
+/// face with a `"patches"` `SmoothField` (used by `colored(..., light: true)`).
 export fn light_over(face:VisibleFace) -> picture
     result := picture()
     field := face.field
@@ -208,6 +221,7 @@ export fn light_over(face:VisibleFace) -> picture
     result
 end
 
+/// Decode a raw native projection smooth-field row into a `SmoothField`.
 export fn smooth_field(row:list) -> SmoothField
     if row[0] == "constant" then
         SmoothField(kind: "constant", diffuse: [row[1]], glint: [row[2]])

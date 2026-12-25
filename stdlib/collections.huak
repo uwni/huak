@@ -1,21 +1,28 @@
-// Primitive operations remain available in the default builtin prelude.
+//! Dictionary lookup and non-mutating update helpers, plus re-exported
+//! collection primitives (`len`, `copy`, `dict_contains`, `dict_remove`, `keys`).
+
 export len, copy, dict_contains, dict_remove, keys
 
+/// Return `dictionary[key]` if present, otherwise `fallback`.
 export fn get(dictionary:dict, key:string, fallback:any) -> any
     if dict_contains(dictionary, key) then dictionary[key] else fallback end
 end
 
+/// Return a list of `dictionary`'s values in key insertion order.
 export fn values(dictionary:dict) -> list
     [dictionary[name] for name in keys(dictionary)]
 end
 
-// Persistent updates copy the outer dictionary and preserve nested references.
+/// Return a shallow copy of `dictionary` with `key` set to `value`.
+/// Nested mutable values remain shared.
 export fn setting(dictionary:dict, key:string, value:any) -> dict
     result := copy(dictionary)
     result[key] = value
     result
 end
 
+/// Return a shallow copy of `first` updated with all entries from `second`.
+/// Keys present in both take the value from `second`.
 export fn merged(first:dict, second:dict) -> dict
     result := copy(first)
     names := keys(second)
@@ -26,6 +33,8 @@ export fn merged(first:dict, second:dict) -> dict
     result
 end
 
+/// Return a shallow copy of `dictionary` filled with missing entries from `fallback`.
+/// Existing keys in `dictionary` are preserved.
 export fn defaults(dictionary:dict, fallback:dict) -> dict
     result := copy(dictionary)
     names := keys(fallback)
