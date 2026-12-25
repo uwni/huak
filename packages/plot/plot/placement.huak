@@ -6,9 +6,9 @@ import "guides.huak" as guides
 import "position.huak" as positions
 import assertions.assert
 import "model.huak".{Figure, horizontal}
-import "model3d.huak".color_scale_of
+import "plot3d/model.huak".color_scale_of
 import "axes.huak" as axes
-import "axes3d.huak" as axes3d
+import "plot3d/axes.huak" as axes3d
 import "ticks.huak" as ticks
 import "breaks.huak" as cuts
 import "grids.huak" as grids
@@ -19,7 +19,7 @@ import "panels.huak".{View, LegendEntry}
 fn add_legends(panel:View, index:int)
     item:any := panel.layers[index]
     kind:string := item.kind
-    if kind == "annotation" or kind == "cells" or kind == "raw_scatter" or kind == "heatmap3d" then return end
+    if kind == "annotation" or kind == "cells" or kind == "raw_scatter" then return end
     body:text? := item.label
     if body != none then panel.legends += [LegendEntry(index, body)] end
     if kind == "segments" and item.ends != none then

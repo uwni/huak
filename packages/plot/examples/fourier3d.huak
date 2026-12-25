@@ -2,12 +2,10 @@
 // time-domain sum in front, odd harmonics as translucent curtains behind,
 // and the discrete frequency-amplitude spectrum as stem impulses on the side wall.
 import "../plot.huak".*
-import math.sin
+import math.{sin, PI as pi}
 import color.rgb
 import colors.darken
 import space
-
-pi := 3.141592653589793
 
 n_pts := 96
 ts := [2*pi*i/(n_pts-1) for i in 0:n_pts-1]
@@ -32,7 +30,11 @@ ax := add_panel3d(fig, Panel3D(
     camera: space.orthographic(-56deg, 25deg),
     box_ratio: (1.25, 1.0, 0.68),
 ))
-
+fig.grids += [
+    Grid(ticks: Ticks(values: [0, pi/2, pi, 3*pi/2, 2*pi]), x: ax.x, across: [ax]),
+    Grid(ticks: Ticks(values: [0, 1, 2, 3, 4]), y: ax.y, across: [ax]),
+    Grid(ticks: Ticks(step: 0.5), z: ax.z, across: [ax]),
+]
 plotting3d ax do
     title typ[Fourier Series Decomposition of a Square Wave]
     xlim [0, 2*pi]
@@ -81,9 +83,5 @@ plotting3d ax do
     legend outside("right")
 end
 
-fig.grids += [
-    Grid(ticks: Ticks(values: [0, pi/2, pi, 3*pi/2, 2*pi]), x: ax.x, across: [ax]),
-    Grid(ticks: Ticks(values: [0, 1, 2, 3, 4]), y: ax.y, across: [ax]),
-    Grid(ticks: Ticks(step: 0.5), z: ax.z, across: [ax]),
-]
+
 default render fig

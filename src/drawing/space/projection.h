@@ -244,15 +244,18 @@ typedef struct {
 #define HUAK_SIDE_BOTH 3
 /* An image that runs along an arc: the part [first, last] of the image's
    planar curve that the arc covers; where the image's own curve stands over
-   the arc's middle, its screen position (x, y), depth and 3D tolerance; the
-   faces the curve lies on, as root shape and face index (HUAK_NO_FACE where
-   fewer); which side(s) of the arc each face's local sheet occupies
-   (HUAK_SIDE_*); and how that face's oriented normal turns toward the viewer
-   there (1 toward, -1 away, 0 along a silhouette fold or undefined). */
+   the arc's middle, its screen position (x, y), midpoint depth, exact depths
+   at `first` and `last`, 3D tolerance, and arrangement vertex indices at
+   `first` and `last`; the faces the curve lies on, as root shape and face
+   index (HUAK_NO_FACE where fewer); which side(s) of the arc each face's
+   local sheet occupies (HUAK_SIDE_*); and how that face's oriented normal
+   turns toward the viewer there (1 toward, -1 away, 0 along a silhouette fold
+   or undefined). */
 typedef struct {
   size_t image;
   double first, last;
-  double x, y, depth, tolerance;
+  double x, y, depth, first_depth, last_depth, tolerance, first_tol, last_tol;
+  size_t first_vertex, last_vertex;
   size_t source[2], face[2];
   int side[2], facing[2];
 } HuakArcOrigin;
@@ -267,6 +270,7 @@ typedef struct {
   const HuakArc *items;
   const HuakArcOrigin *origins;
   size_t count;
+  size_t vertex_count;
 } HuakArcs;
 /* The cells of an arrangement: the parts of the plane that its arcs
    bound, one for each closed path of arcs around such a part, so that a

@@ -17,7 +17,7 @@
 // where it turns, and its parts on either side of a turn are related as two
 // images are. What is too short for OCCT to tell from its ends is no arc:
 // its ends are one point.
-#include "space.hxx"
+#include "../space.hxx"
 #include <BOPTools_AlgoTools.hxx>
 #include <BSplCLib.hxx>
 #include <BRep_Builder.hxx>

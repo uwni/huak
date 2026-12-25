@@ -1,6 +1,6 @@
 // Arranging the images: where their curves meet, the edges and layers they
 // bound, and the view's arcs.
-#include "view.hxx"
+#include "../view.hxx"
 
 namespace {
 // The points of the image where the curves of the tools on faces end in
@@ -39,10 +39,10 @@ std::vector<Meeting> meetingsOf(HuakView *view, const size_t *tools, size_t coun
 }
 
 // Parameter of `c3d` on [a, b] matching `point` for image `imageIndex` at `over`.
-double edgeParameter(HuakView *view, size_t imageIndex, double over, const gp_Pnt &point,
+double edgeParameter(HuakView *view, size_t imageIndex, double over, double lineAlpha, const gp_Pnt &point,
                      const Handle(Geom_Curve) &c3d, double a, double b) {
   if (element(view->sources, imageIndex, "image").line)
-    return std::clamp(a + (b - a) * view->alongLine(imageIndex, over), a, b);
+    return std::clamp(a + (b - a) * lineAlpha, a, b);
   const double clamped = std::clamp(over, a, b);
   if (c3d->Value(clamped).Distance(point) <= Precision::Confusion())
     return clamped;
@@ -250,6 +250,7 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
     items.reserve(pieces.size());
     auto &rows = view->result(view->arcOrigins);
     rows.reserve(pieces.size());
+    size_t vertexCount = 0;
     for (auto &piece : pieces) {
       HuakView::Arc arc;
       arc.edge = std::move(piece.edge);
@@ -286,8 +287,9 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
         const bool keeps = BRep_Tool::Curve(arc.edge, f, l) == BRep_Tool::Curve(edges[part.tool], f, l) &&
                            std::abs(part.first - arc.first) <= Precision::PConfusion() &&
                            std::abs(part.last - arc.last) <= Precision::PConfusion();
-        arc.along.push_back({images[part.tool], part.first, part.last, keeps, 0});
+        arc.along.push_back({images[part.tool], part.first, part.last, part.first_vertex, part.last_vertex, keeps, 0});
         arc.along.back().middle = onImage(view, arc, arc.along.back(), arc.middle);
+        vertexCount = std::max(vertexCount, std::max(part.first_vertex, part.last_vertex) + 1);
       }
       gp_Pnt2d at;
       gp_Vec2d tangent;
@@ -298,15 +300,29 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
       const size_t first = rows.size();
       for (const auto &along : arc.along) {
         const double over = along.middle;
-        const gp_Pnt point = view->spacePoint(along.image, over);
-        const HuakLook seen = view->look(point);
+        double firstLeaves = arc.tailLeaves, lastLeaves = arc.headLeaves;
+        if (!along.keeps) {
+          const gp_Pnt2d pFirst = view->plane(along.image)->Value(along.first);
+          const bool reversed = pFirst.Distance(arc.head) < pFirst.Distance(arc.tail);
+          firstLeaves = onImage(view, arc, along, reversed ? arc.headLeaves : arc.tailLeaves);
+          lastLeaves = onImage(view, arc, along, reversed ? arc.tailLeaves : arc.headLeaves);
+        }
+        const auto sample = view->sampleAlong(along.image, along.first, over, along.last, firstLeaves, lastLeaves);
+        const gp_Pnt &point = sample.point;
+        const HuakLook &seen = sample.seen;
         HuakArcOrigin origin{along.image,
                              along.first,
                              along.last,
                              seen.x,
                              seen.y,
                              seen.depth,
+                             sample.first_depth,
+                             sample.last_depth,
                              view->curveTolerance(along.image),
+                             sample.first_tol,
+                             sample.last_tol,
+                             along.first_vertex,
+                             along.last_vertex,
                              {HUAK_NO_FACE, HUAK_NO_FACE},
                              {HUAK_NO_FACE, HUAK_NO_FACE},
                              {HUAK_SIDE_NONE, HUAK_SIDE_NONE},
@@ -322,7 +338,7 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
           gp_Vec ray = view->toward(point);
           if (!c3d.IsNull() && ray.Magnitude() > gp::Resolution()) {
             ray.Normalize();
-            const double eParam = edgeParameter(view, along.image, over, point, c3d, a, b);
+            const double eParam = edgeParameter(view, along.image, over, sample.line_alpha, point, c3d, a, b);
             const double scale =
                 view->projector.Perspective()
                     ? 1.0 / std::max(gp::Resolution(), 1.0 - seen.depth / view->projector.Focus())
@@ -345,7 +361,7 @@ int arrange(HuakView *view, const size_t *images, size_t count, const HuakCut *c
       items.push_back({first, rows.size() - first});
       view->arcs.push_back(std::move(arc));
     }
-    *out = {items.data(), rows.data(), items.size()};
+    *out = {items.data(), rows.data(), items.size(), vertexCount};
   });
 }
 } // namespace huak::space::entry

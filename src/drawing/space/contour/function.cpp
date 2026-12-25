@@ -1,7 +1,7 @@
 // OCCT's contour function, computed as Contap_SurfFunction computes it, with
 // the most the rounding of that computation may leave its value from the
 // function's.
-#include "contour_function.hxx"
+#include "function.hxx"
 #include <Contap_HContTool.hxx>
 #include <Contap_SurfProps.hxx>
 #include <limits>

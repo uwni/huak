@@ -103,8 +103,7 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
             const name: []const u8 = switch (value.valueType()) {
                 .builtin => |b| b.name(),
                 .nominal => |index| self.program.records[index].name,
-                .function_signature => "function",
-                .optional => unreachable,
+                .function_signature, .optional => unreachable,
             };
             return .{ .string = name };
         },

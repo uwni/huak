@@ -8,13 +8,13 @@
 //! mixed-rank patches (such as Whitney cusps), and 1-ring periodic UV-neighbor
 //! closure for boundary-band slivers.
 const std = @import("std");
-const g = @import("../../geometry.zig");
-const space_shading = @import("../shading.zig");
-const Sheet = @import("Sheet.zig");
-const lattice_nodes = @import("nodes.zig");
-const patches_mod = @import("patches.zig");
-const depth_patch = @import("depth_patch.zig");
-const support = @import("peel_support.zig");
+const g = @import("../../../geometry.zig");
+const space_shading = @import("../../shading.zig");
+const Sheet = @import("../Sheet.zig");
+const lattice_nodes = @import("../nodes.zig");
+const patches_mod = @import("../patches.zig");
+const depth_patch = @import("../depth/patch.zig");
+const support = @import("support.zig");
 const Shading = space_shading.Shading;
 const Output = space_shading.Output;
 const Field = space_shading.Field;

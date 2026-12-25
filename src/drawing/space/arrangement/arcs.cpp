@@ -1,5 +1,6 @@
 // The arcs that come out, with their parts and polylines.
 #include "arranging.hxx"
+#include <limits>
 
 namespace huak::space {
 // Each image's pieces between its cuts; the pieces that are one curve of
@@ -139,6 +140,14 @@ bool Arranging::cover() {
 std::vector<ArcPiece> Arranging::emit() {
   std::vector<ArcPiece> result;
   result.reserve(bundles.size());
+  std::vector<size_t> vertexId(meets.size(), std::numeric_limits<size_t>::max());
+  size_t nextVertex = 0;
+  const auto idOf = [&](size_t raw) {
+    const size_t s = standing(raw);
+    if (vertexId[s] == std::numeric_limits<size_t>::max())
+      vertexId[s] = nextVertex++;
+    return vertexId[s];
+  };
   for (const auto &[lead, members] : bundles) {
     const auto &piece = pieces[lead];
     ArcPiece arc;
@@ -148,7 +157,7 @@ std::vector<ArcPiece> Arranging::emit() {
       const auto &other = pieces[member];
       if (!(other.from == piece.from && other.to == piece.to) && !(other.from == piece.to && other.to == piece.from))
         throw std::runtime_error("images that run along each other are cut at different places");
-      arc.parts.push_back({other.tool, other.lo, other.hi});
+      arc.parts.push_back({other.tool, other.lo, other.hi, idOf(other.from), idOf(other.to)});
     }
     arc.edge = edgeOf(piece, tolerance);
     // The arc's polyline is its image's, between its ends.

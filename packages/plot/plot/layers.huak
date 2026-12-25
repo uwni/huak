@@ -2,6 +2,7 @@
 import math.min
 import assertions.assert
 import palette
+import colors.{alpha, darken}
 import geometry.{rectangle}
 import object.{append, draw, fill, clip as clip_picture}
 import transform.translate
@@ -19,9 +20,15 @@ import "heatmap.huak" as heat
 import "curve_paths.huak" as curve_paths
 import "panels.huak".{View, Mapping, affine_point, raw_point, errorbar_upper}
 
-export fn series_color(item:any, series_index:int, colors:list) -> color
+export fn series_color(item:any, series_index:int, colors:list, default_ink:color? = none) -> color
     kind:string := item.kind
     if kind != "annotation" and kind != "cells" and item.color != none then return item.color end
+    if kind == "curve3d" or kind == "ribbon3d" then
+        role:string := item.ink_role
+        if role == "ridge" then return (default_ink ?? palette.pick(colors, series_index)).alpha(0.75) end
+        if role == "slice" then return palette.pick(colors, item.palette_index) end
+        if role == "slice_ridge" then return darken(palette.pick(colors, item.palette_index), 0.25) end
+    end
     palette.pick(colors, series_index)
 end
 

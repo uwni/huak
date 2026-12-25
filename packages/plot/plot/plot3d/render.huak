@@ -1,0 +1,235 @@
+// 3D statistical scene projection and layered painting via stdlib/space (OCCT).
+// All 3D occlusion, intersections and shading are delegated to space.project.
+import math.{max, abs, norm}
+import color.rgb
+import colors.{lighten, darken}
+import palette
+import space
+import geometry.point_at
+import object.{append, draw, fill}
+import transform.translate
+import "../model.huak".Figure
+import "model.huak".{Panel3D, Ribbon3D}
+import "../scales.huak" as scales
+import "../markers.huak" as markers
+import "../layers.huak".series_color
+import "axes.huak" as axes3d
+import "axes.huak".Fit3D
+import "scene.huak" as scene3d
+import "geometry.huak" as geom3d
+import "geometry.huak".{SourceStyle, MarkerItem}
+
+// Capture-free scalar field callback for space.project(..., field:).
+fn world_z_pt(p:vec3, n:vec3) -> float
+    p.z/1pt
+end
+
+// Gentle diffuse shading for planar 3D bars and facets so colors stay readable.
+fn diffuse_color(ink:color, d:float) -> color
+    dark := darken(ink, 0.28)
+    bright := lighten(ink, 0.16)
+    palette.sample([dark, ink, bright], d, levels: [-0.2, 0.45, 1.0])
+end
+
+fn dist_to_line(q:vec2, a:vec2, b:vec2) -> float
+    denom := norm(b-a)/1pt
+    if denom < 1e-9 then return 1e9 end
+    dx := (b.x-a.x)/1pt; dy := (b.y-a.y)/1pt
+    qx := (q.x-a.x)/1pt; qy := (q.y-a.y)/1pt
+    abs(qx*dy-qy*dx)/denom
+end
+
+fn is_diagonal_edge(curve:path, tri:list) -> bool
+    if len(tri) != 3 then return false end
+    a:vec2 := tri[0]; b:vec2 := tri[1]; c:vec2 := tri[2]
+    q0 := point_at(curve, 0)
+    q1 := point_at(curve, 1)
+    d_diag := dist_to_line(q0, a, b)+dist_to_line(q1, a, b)
+    d_e1 := dist_to_line(q0, a, c)+dist_to_line(q1, a, c)
+    d_e2 := dist_to_line(q0, b, c)+dist_to_line(q1, b, c)
+    d_diag < d_e1 and d_diag < d_e2
+end
+
+// Compare color ramps by RGBA value (color handles are compared by identity).
+fn same_colors(a:list, b:list) -> bool
+    if len(a) != len(b) then return false end
+    for i in 0:len(a)-1 do
+        ca:color := a[i]; cb:color := b[i]
+        if ca.r != cb.r or ca.g != cb.g or ca.b != cb.b or ca.a != cb.a then return false end
+    end
+    true
+end
+
+// True iff any data face (excluding walls/grids/curves/probes) has alpha < 1.
+// Walls sit behind all data so translucent walls alone need only the front layer.
+fn has_translucent(styles:list) -> bool
+    for item in styles do
+        st:SourceStyle := item
+        if st.kind == "curve" or st.kind == "wall" or st.kind == "marker_probe" then continue end
+        if st.kind == "field_face" then
+            for c in st.ramp_colors do
+                col:color := c
+                if col.a < 1 then return true end
+            end
+        elseif st.ink.a < 1 then
+            return true
+        end
+    end
+    false
+end
+
+fn all_fields_planar(styles:list) -> bool
+    for item in styles do
+        st:SourceStyle := item
+        if st.kind == "field_face" and not st.planar then return false end
+    end
+    true
+end
+
+fn paint_line_edge(scene:picture, line:space.Line, st:SourceStyle)
+    stroke := st.stroke
+    if stroke != none and not is_diagonal_edge(line.curve, st.skip_diag) then
+        append(scene, draw(line.curve, stroke))
+    end
+end
+
+export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colors:list)
+    panel:Panel3D := panel_view.source
+    fit:Fit3D := panel_view.fit3d
+    shapes := []
+    styles := []
+    need_light := false
+    need_field := false
+    // Place data shapes before grids and walls: at equal depth (such as a
+    // zero-height tile on the floor), earlier input shapes paint in front.
+    for i in 0:len(panel_view.layers)-1 do
+        item:any := panel_view.layers[i]
+        binding := panel_view.bindings[panel_view.series_indices[i]]
+        xd:scales.Domain := binding.x.domain
+        yd:scales.Domain := binding.y.domain
+        zd:scales.Domain := binding.z.domain
+        ink := series_color(item, panel_view.series_indices[i], colors, fig.ink)
+        flags := [false, false]
+        if item.kind == "boxes3d" then
+            flags = scene3d.add_boxes(shapes, styles, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, fig)
+        elseif item.kind == "grid_surface3d" then
+            flags = scene3d.add_surface(shapes, styles, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, panel.camera)
+        elseif item.kind == "curve3d" then
+            geom3d.add_curve(shapes, styles, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, fig, panel.camera)
+        elseif item.kind == "ribbon3d" then
+            r:Ribbon3D := item
+            ramp := []
+            rcs := r.color_scale
+            if rcs != none then ramp = scene3d.field_ramp(rcs, zd, panel.box_ratio.z, fit.scale_pt) end
+            flags = geom3d.add_ribbon(shapes, styles, r, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, ramp)
+        elseif item.kind == "points3d" then
+            geom3d.add_points(shapes, styles, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, panel.camera)
+        end
+        if flags[0] then need_light = true end
+        if flags[1] then need_field = true end
+    end
+    // Order: data < walls < grids. At distinct 3D depths space.project sorts
+    // lines back-to-front; at equal depth on a wall, earlier shapes paint on top.
+    scene3d.add_walls(shapes, styles, panel, fit, fig)
+    scene3d.add_grids(shapes, styles, fit, panel, grid_entries)
+    if len(shapes) == 0 then
+        axes3d.paint_axes(dst, panel, fit, panel_view.axes, fig)
+        return
+    end
+    light_dir:vec3? := none
+    if need_light then light_dir = panel.light ?? space.page_light(panel.camera) end
+    proj := if need_field then
+        z_span := (fit.scale_pt/1pt)*panel.box_ratio.z
+        tol := max(1e-3, z_span/128)
+        // Affine Z on planar faces needs no pre-halving; curved surfaces keep
+        // space.project's default field_step so localized Z peaks are resolved.
+        step := if all_fields_planar(styles) then fit.scale_pt*max(panel.box_ratio.x, max(panel.box_ratio.y, panel.box_ratio.z)) else 0pt end
+        space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: need_light, field: world_z_pt, field_tolerance: tol, field_step: step)
+    elseif need_light then
+        space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: true)
+    else
+        space.project(shapes, panel.camera, faces: true)
+    end
+    scene := picture()
+    paper := fig.background ?? rgb(1, 1, 1)
+    translucent := has_translucent(styles)
+    all_inks := [st.ink for st in styles]
+    layer_list := proj.layers
+    if not translucent and len(layer_list) > 0 then
+        layer_list = [layer_list[len(layer_list)-1]]
+    end
+    // Assign each marker probe to its single frontmost visible layer so markers
+    // straddling a translucent curtain edge are never painted twice.
+    marker_layer := [-1 for s in styles]
+    for li in 0:len(layer_list)-1 do
+        for line in layer_list[li].lines do
+            if not translucent and not line.visible then continue end
+            if styles[line.source].kind == "marker_probe" then marker_layer[line.source] = li end
+        end
+    end
+    for li in 0:len(layer_list)-1 do
+        layer := layer_list[li]
+        // 1) Layer faces (2D-disjoint), batching field_faces with identical RGBA ramps & levels.
+        solid_lit := []
+        field_groups := []
+        for face in layer.faces do
+            st:SourceStyle := styles[face.source]
+            if st.kind == "wall" then
+                append(scene, fill(face.region, st.ink))
+            elseif st.kind == "field_face" then
+                if face.field != none and len(st.ramp_colors) >= 2 then
+                    if st.planar and st.light and len(face.field.diffuse) > 0 then
+                        lit_ramp := [diffuse_color(c, face.field.diffuse[0]) for c in st.ramp_colors]
+                        append(scene, space.colored([face], lit_ramp, st.ramp_levels, light: false, paper:, translucent:))
+                    else
+                        placed := false
+                        for grp in field_groups do
+                            if grp[3] == st.light and grp[2] == st.ramp_levels and same_colors(grp[1], st.ramp_colors) then
+                                grp[0] += [face]
+                                placed = true
+                                break
+                            end
+                        end
+                        if not placed then field_groups += [[[face], st.ramp_colors, st.ramp_levels, st.light]] end
+                    end
+                else
+                    append(scene, fill(face.region, st.ink))
+                end
+            elseif st.kind == "box" then
+                if st.light and face.field != none and len(face.field.diffuse) > 0 then
+                    append(scene, fill(face.region, diffuse_color(st.ink, face.field.diffuse[0])))
+                else
+                    append(scene, fill(face.region, st.ink))
+                end
+            elseif st.kind == "solid_surface" then
+                if st.light and face.field != none then solid_lit += [face]
+                else append(scene, fill(face.region, st.ink)) end
+            end
+        end
+        for grp in field_groups do
+            append(scene, space.colored(grp[0], grp[1], grp[2], light: grp[3], paper:, translucent:))
+        end
+        if len(solid_lit) > 0 then
+            append(scene, space.shaded(solid_lit, all_inks, paper:, translucent:))
+        end
+        // 2) Layer lines in space.project's own back-to-front 3D depth order.
+        for line in layer.lines do
+            if not translucent and not line.visible then continue end
+            st:SourceStyle := styles[line.source]
+            if st.kind == "curve" then
+                stroke := st.stroke
+                if stroke != none then append(scene, draw(line.curve, stroke)) end
+            elseif st.edges and (line.kind == "edge" or line.kind == "outline") then
+                paint_line_edge(scene, line, st)
+            end
+        end
+        // 3) 2D screen-space markers anchored to probes in this layer.
+        for si in 0:len(styles)-1 do
+            if marker_layer[si] != li then continue end
+            m := styles[si].marker
+            if m != none then markers.paint(scene, m.symbol, markers.prepare(m.symbol, m.size), m.pos, m.ink) end
+        end
+    end
+    append(dst, scene, translate(fit.center_2d))
+    axes3d.paint_axes(dst, panel, fit, panel_view.axes, fig)
+end

@@ -1,200 +1,13 @@
-// Preparing 3D statistical layers into normalized Boxes3D and GridSurface3D
-// primitives, reusing shared category, colormap and scale observation rules.
-import math.{min, max, log10, pow}
-import palette
-import colors.darken
+// Preparing 3D statistical layers into normalized Boxes3D, GridSurface3D,
+// Curve3D, Ribbon3D, and Points3D primitives with shared scale rules.
+import math.{log10, pow}
 import assertions.assert
-import "model.huak".{ColorScale, interval_bounds}
-import "model3d.huak".{Heatmap3D, Bar3D, Surface3D, Graph3D, Lines3D, Band3D, Scatter3D, Waterfall3D, Boxes3D, GridSurface3D, Curve3D, Ribbon3D, Points3D, validate_layer3d}
-import "scales.huak".index
-import "heatmap.huak" as heat
-import "statistics.huak".PreparedGroup
-
-fn broadcast_columns(cols:list, label:string) -> list
-    n := -1
-    for col in cols do
-        if typeof(col) == "list" then
-            m := len(col)
-            if n < 0 then n = m else assert(m == n, label+" data lengths differ") end
-        end
-    end
-    assert(n >= 0, label+" requires at least one list coordinate")
-    result := []
-    for col in cols do
-        if typeof(col) == "list" then result += [col]
-        else result += [[col for i in 0:n-1]] end
-    end
-    result
-end
-
-fn prepare_lines3d(item:Lines3D) -> Curve3D
-    cols := broadcast_columns([item.xs, item.ys, item.zs], "lines3d")
-    Curve3D(
-        xs: cols[0],
-        ys: cols[1],
-        zs: cols[2],
-        interpolation: item.interpolation,
-        color: item.color,
-        pen: item.pen,
-        width: item.width,
-        dash: item.dash,
-        marker: item.marker,
-        label: item.label,
-        legend_line: item.legend_line,
-    )
-end
-
-fn prepare_band3d(item:Band3D) -> Ribbon3D
-    cols := broadcast_columns([item.xs, item.ys, item.lower, item.upper], "band3d")
-    lo_col:list := cols[2]
-    hi_col:list := cols[3]
-    cs:ColorScale? := none
-    if item.colormap != none then
-        low := 0.0; high := 1.0; found := false
-        for i in 0:len(lo_col)-1 do
-            if cols[0][i] == none or cols[1][i] == none or lo_col[i] == none or hi_col[i] == none then continue end
-            a:float := lo_col[i]; b:float := hi_col[i]
-            if not found then low = min(a, b); high = max(a, b); found = true
-            else low = min(low, min(a, b)); high = max(high, max(a, b)) end
-        end
-        cs = heat.color_scale(low, high, found, item.clim, item.colormap)
-    end
-    Ribbon3D(
-        xs: cols[0],
-        ys: cols[1],
-        lower: lo_col,
-        upper: hi_col,
-        interpolation: item.interpolation,
-        color_scale: cs,
-        color: item.color,
-        filled: item.filled,
-        fill: item.fill,
-        opacity: item.opacity,
-        light: item.light,
-        label: item.label,
-        legend_line: item.legend_line,
-    )
-end
-
-fn prepare_scatter3d(item:Scatter3D) -> Points3D
-    cols := broadcast_columns([item.xs, item.ys, item.zs], "scatter3d")
-    n := len(cols[0])
-    assert(len(item.sizes) == 0 or len(item.sizes) == n, "scatter3d sizes length differs from data")
-    assert(len(item.colors) == 0 or len(item.colors) == n, "scatter3d colors length differs from data")
-    Points3D(
-        xs: cols[0],
-        ys: cols[1],
-        zs: cols[2],
-        color: item.color,
-        filled: item.filled,
-        fill: item.fill,
-        stroked: item.stroked,
-        pen: item.pen,
-        marker: item.marker,
-        sizes: item.sizes,
-        colors: item.colors,
-        stem: item.stem,
-        baseline: item.baseline,
-        stem_axis: item.stem_axis,
-        stem_pen: item.stem_pen,
-        label: item.label,
-        legend_line: item.legend_line,
-    )
-end
-
-fn prepare_waterfall3d(w:Waterfall3D) -> list
-    values := w.values
-    rows := len(values)
-    assert(rows >= 1, "waterfall3d requires at least one row")
-    cols := len(values[0])
-    assert(cols >= 1, "waterfall3d requires at least one column")
-    if w.slice == "y" then assert(cols >= 2, "waterfall3d requires at least two columns per y-slice")
-    else assert(rows >= 2, "waterfall3d requires at least two rows per x-slice") end
-    xs := grid_nodes(w.xs, cols, "waterfall3d")
-    ys := grid_nodes(w.ys, rows, "waterfall3d")
-    low := 0.0; high := 1.0; found := false
-    for r in 0:rows-1 do
-        assert(len(values[r]) == cols, "waterfall3d matrix must be rectangular")
-        for c in 0:cols-1 do
-            cell:any := values[r][c]
-            if cell != none then
-                n:float := cell
-                if not found then low = n; high = n; found = true
-                else low = min(low, n); high = max(high, n) end
-            end
-        end
-    end
-    use_gradient := w.color_mode == "gradient" and (w.color == none or w.colormap != none)
-    cs:ColorScale? := none
-    if use_gradient then
-        cs = heat.color_scale(low, high, found, w.clim, w.colormap)
-    end
-    n_slices := if w.slice == "y" then rows else cols end
-    out := []
-    for k in 0:n_slices-1 do
-        sx := if w.slice == "y" then xs else [xs[k] for r in 0:rows-1] end
-        sy := if w.slice == "y" then [ys[k] for c in 0:cols-1] else ys end
-        sz := if w.slice == "y" then values[k] else [values[r][k] for r in 0:rows-1] end
-        s_lo := [w.baseline for i in 0:len(sz)-1]
-        slice_color:color? := w.color
-        slice_idx := -1
-        if w.color_mode == "slice" and w.color == none then
-            cmap := w.colormap
-            if cmap != none then
-                t := if n_slices <= 1 then 0.5 else float(k)/(n_slices-1) end
-                slice_color = palette.sample(cmap, t)
-            else
-                slice_idx = k
-            end
-        end
-        first_label:text? := if k == 0 then w.label else none end
-        if w.filled then
-            out += [Ribbon3D(
-                xs: sx,
-                ys: sy,
-                lower: s_lo,
-                upper: sz,
-                interpolation: w.interpolation,
-                color_scale: cs,
-                color: slice_color,
-                filled: true,
-                opacity: w.opacity,
-                light: w.light,
-                slice_index: slice_idx,
-                label: first_label,
-                legend_line: w.legend_line,
-            )]
-        end
-        if w.edges then
-            ridge_color:color? := none
-            ridge_idx := -2
-            if slice_color != none then ridge_color = darken(slice_color, 0.25); ridge_idx = -1
-            elseif slice_idx >= 0 then ridge_idx = slice_idx end
-            edge_label:text? := if not w.filled and k == 0 then w.label else none end
-            out += [Curve3D(
-                xs: sx,
-                ys: sy,
-                zs: sz,
-                interpolation: w.interpolation,
-                color: ridge_color,
-                pen: w.pen,
-                width: 0.75pt,
-                slice_index: ridge_idx,
-                label: edge_label,
-                legend_line: w.legend_line,
-            )]
-        end
-    end
-    out
-end
-
-fn grid_nodes(supplied:list, count:int, label:string) -> list
-    result := copy(supplied)
-    if len(result) == 0 then result = [float(i) for i in 0:count-1] end
-    assert(len(result) == count, label+" coordinates do not match matrix dimensions")
-    for i in 1:len(result)-1 do assert(result[i] > result[i-1], label+" coordinates must increase") end
-    result
-end
+import "../model.huak".{ColorScale, interval_bounds}
+import "model.huak".{Heatmap3D, Bar3D, Surface3D, Graph3D, Boxes3D, GridSurface3D, Curve3D, Ribbon3D, Points3D, validate_layer3d}
+import "../scales.huak".{index, category_position}
+import "../heatmap.huak" as heat
+import "slices.huak" as slices3d
+import "../statistics.huak".PreparedGroup
 
 fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
     values := item.values
@@ -203,7 +16,7 @@ fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
     xs := heat.edges(item.xedges, cols, "heatmap3d")
     ys := heat.edges(item.yedges, rows, "heatmap3d")
     x0 := []; x1 := []; y0 := []; y1 := []; z0 := []; z1 := []; zs := []
-    low := 0.0; high := 1.0; found := false
+    span := heat.ValueRange()
     gx_frac := item.gap.x/2
     gy_frac := item.gap.y/2
     base := item.baseline
@@ -213,8 +26,7 @@ fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
             cell:any := values[r][c]
             if cell != none then
                 n:float := cell
-                if not found then low = n; high = n; found = true
-                else low = min(low, n); high = max(high, n) end
+                heat.observe(span, n)
                 wx := xs[c+1]-xs[c]
                 wy := ys[r+1]-ys[r]
                 x0 += [xs[c]+wx*gx_frac]; x1 += [xs[c+1]-wx*gx_frac]
@@ -225,7 +37,7 @@ fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
     end
     cs:ColorScale? := none
     if item.color == none or item.colormap != none then
-        cs = heat.color_scale(low, high, found, item.clim, item.colormap)
+        cs = heat.color_scale(span.low, span.high, span.found, item.clim, item.colormap)
     end
     Boxes3D(
         x0:,
@@ -251,10 +63,10 @@ fn prepare_surface3d(values:list, xs_in:list, ys_in:list, interpolation:string, 
     assert(rows >= 2, "surface3d requires at least two rows")
     cols := len(values[0])
     assert(cols >= 2, "surface3d requires at least two columns")
-    xs := grid_nodes(xs_in, cols, "surface3d")
-    ys := grid_nodes(ys_in, rows, "surface3d")
+    xs := heat.grid_nodes(xs_in, cols, "surface3d")
+    ys := heat.grid_nodes(ys_in, rows, "surface3d")
     clean := []
-    low := 0.0; high := 1.0; found := false
+    span := heat.ValueRange()
     for r in 0:rows-1 do
         assert(len(values[r]) == cols, "surface3d matrix must be rectangular")
         row := []
@@ -265,8 +77,7 @@ fn prepare_surface3d(values:list, xs_in:list, ys_in:list, interpolation:string, 
                 row += [none]
             else
                 n:float := cell
-                if not found then low = n; high = n; found = true
-                else low = min(low, n); high = max(high, n) end
+                heat.observe(span, n)
                 row += [n]
             end
         end
@@ -274,7 +85,7 @@ fn prepare_surface3d(values:list, xs_in:list, ys_in:list, interpolation:string, 
     end
     cs:ColorScale? := none
     if solid_color == none or colormap != none then
-        cs = heat.color_scale(low, high, found, clim, colormap)
+        cs = heat.color_scale(span.low, span.high, span.found, clim, colormap)
     end
     GridSurface3D(
         xs:,
@@ -317,10 +128,6 @@ fn is_category_scale(kind:string?) -> bool
     (kind ?? "category") == "category"
 end
 
-fn coord_pos(value:any, cats:list) -> float
-    if len(cats) == 0 then float(value) else float(index(cats, value)) end
-end
-
 export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> PreparedGroup
     xc := []; yc := []
     x_cat := is_category_scale(xscale)
@@ -354,17 +161,16 @@ export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, in
             result += [prepare_graph3d(item, xscale, yscale)]
             result_indices += [series_index]
         elseif item.kind == "lines3d" then
-            result += [prepare_lines3d(item)]
+            result += [slices3d.prepare_lines3d(item)]
             result_indices += [series_index]
         elseif item.kind == "band3d" then
-            result += [prepare_band3d(item)]
+            result += [slices3d.prepare_band3d(item)]
             result_indices += [series_index]
         elseif item.kind == "scatter3d" then
-            result += [prepare_scatter3d(item)]
+            result += [slices3d.prepare_scatter3d(item)]
             result_indices += [series_index]
         elseif item.kind == "waterfall3d" then
-            slices := prepare_waterfall3d(item)
-            for s_item in slices do
+            for s_item in slices3d.prepare_waterfall3d(item) do
                 result += [s_item]
                 result_indices += [series_index]
             end
@@ -374,13 +180,13 @@ export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, in
             assert(not y_cat or b.dy <= 1, "bar3d width dy must not exceed 1 on a category scale")
             x0 := []; x1 := []; y0 := []; y1 := []; z0 := []; z1 := []; zs := []
             cat_ix := []; cat_iy := []
-            low := 0.0; high := 1.0; found := false
+            span := heat.ValueRange()
             hx := b.dx/2; hy := b.dy/2
             stack := b.stack
             for i in 0:len(b.xs)-1 do
                 if b.xs[i] == none or b.ys[i] == none or b.zs[i] == none then continue end
-                cx := coord_pos(b.xs[i], xc)
-                cy := coord_pos(b.ys[i], yc)
+                cx := category_position(b.xs[i], xc)
+                cy := category_position(b.ys[i], yc)
                 val:float := b.zs[i]
                 base := b.baseline
                 slot := -1
@@ -398,8 +204,7 @@ export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, in
                 end
                 tip := base+val
                 if slot >= 0 then stack_values[slot] = tip end
-                if not found then low = tip; high = tip; found = true
-                else low = min(low, tip); high = max(high, tip) end
+                heat.observe(span, tip)
                 x0 += [cx-hx]; x1 += [cx+hx]
                 y0 += [cy-hy]; y1 += [cy+hy]
                 z0 += [base]; z1 += [tip]; zs += [tip]
@@ -408,7 +213,7 @@ export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, in
             end
             cs:ColorScale? := none
             if b.colormap != none and b.color == none then
-                cs = heat.color_scale(low, high, found, b.clim, b.colormap)
+                cs = heat.color_scale(span.low, span.high, span.found, b.clim, b.colormap)
             end
             result += [Boxes3D(
                 x0:,
@@ -437,13 +242,9 @@ export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, in
     PreparedGroup(layers: result, indices: result_indices)
 end
 
-fn collect_non_none(input:any, values:list)
-    for v in values do
-        if v != none then
-            if typeof(v) == "string" then input.categorical = true end
-            input.values += [v]
-        end
-    end
+fn push_axis_value(input:any, v:any)
+    if typeof(v) == "string" then input.categorical = true end
+    input.values += [v]
 end
 
 export fn collect3d(input:any, item:any, axis:string)
@@ -479,23 +280,35 @@ export fn collect3d(input:any, item:any, axis:string)
         else result += [v for row in s.values for v in row if v != none] end
     elseif kind == "curve3d" then
         c:Curve3D := item
-        if axis == "x" then collect_non_none(input, c.xs)
-        elseif axis == "y" then collect_non_none(input, c.ys)
-        else collect_non_none(input, c.zs) end
+        for i in 0:len(c.xs)-1 do
+            if c.xs[i] == none or c.ys[i] == none or c.zs[i] == none then continue end
+            if axis == "x" then push_axis_value(input, c.xs[i])
+            elseif axis == "y" then push_axis_value(input, c.ys[i])
+            else push_axis_value(input, c.zs[i]) end
+        end
     elseif kind == "ribbon3d" then
         r:Ribbon3D := item
-        if axis == "x" then collect_non_none(input, r.xs)
-        elseif axis == "y" then collect_non_none(input, r.ys)
-        else
-            collect_non_none(input, r.lower)
-            collect_non_none(input, r.upper)
+        for i in 0:len(r.xs)-1 do
+            if r.xs[i] == none or r.ys[i] == none or r.lower[i] == none or r.upper[i] == none then continue end
+            if axis == "x" then push_axis_value(input, r.xs[i])
+            elseif axis == "y" then push_axis_value(input, r.ys[i])
+            else
+                push_axis_value(input, r.lower[i])
+                push_axis_value(input, r.upper[i])
+            end
         end
     elseif kind == "points3d" then
         p:Points3D := item
-        if axis == "x" then collect_non_none(input, p.xs)
-        elseif axis == "y" then collect_non_none(input, p.ys)
-        else collect_non_none(input, p.zs) end
-        if p.stem and p.stem_axis == axis and len(p.xs) > 0 then
+        valid := 0
+        for i in 0:len(p.xs)-1 do
+            if p.xs[i] == none or p.ys[i] == none or p.zs[i] == none then continue end
+            valid = valid+1
+            if axis == "x" then push_axis_value(input, p.xs[i])
+            elseif axis == "y" then push_axis_value(input, p.ys[i])
+            else push_axis_value(input, p.zs[i]) end
+        end
+        if p.stem and p.stem_axis == axis and valid > 0 then
+            assert(not input.categorical and input.kind != "category", "scatter3d stem requires a numeric stem_axis")
             input.values += [p.baseline]
         end
     end

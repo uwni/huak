@@ -241,14 +241,22 @@ test "typeof returns runtime type names for primitives, collections, and structs
     const dict_val = try aggregates.makeDict(&machine, &.{});
     const rec_val = try aggregates.makeRecord(&machine, 0, &.{.{ .int = 7 }});
     const cases = [_]struct { val: Value, name: []const u8 }{
+        .{ .val = .unit, .name = "unit" },
         .{ .val = .{ .int = 3 }, .name = "int" },
         .{ .val = .{ .number = 1.5 }, .name = "number" },
+        .{ .val = .{ .quantity = .{ .value = 10, .dimension = .distance } }, .name = "length" },
+        .{ .val = .{ .quantity = .{ .value = 1, .dimension = .rotation } }, .name = "angle" },
+        .{ .val = .{ .quantity = .{ .value = 4, .dimension = .{ .length = 2 } } }, .name = "quantity" },
         .{ .val = .{ .boolean = true }, .name = "boolean" },
         .{ .val = .{ .string = "[1]" }, .name = "string" },
+        .{ .val = .{ .vec2 = .{ .x = 1, .y = 2 } }, .name = "vec2" },
+        .{ .val = .{ .vec3 = .{ .x = 1, .y = 2, .z = 3 } }, .name = "vec3" },
         .{ .val = .none, .name = "none" },
         .{ .val = list_val, .name = "list" },
         .{ .val = dict_val, .name = "dict" },
         .{ .val = rec_val, .name = "Tag" },
+        .{ .val = .{ .function = .{ .bytecode = 0 } }, .name = "function" },
+        .{ .val = .{ .handle = .{ .kind = .color, .index = 0 } }, .name = "color" },
     };
     for (cases) |tc| {
         const res = (try builtin_calls.coreBuiltin(&machine, .typeof, &.{tc.val})).?;

@@ -365,7 +365,7 @@ pub const Sides = struct { front: bool = false, back: bool = false };
 test {
     _ = @import("shading/patches.zig");
     _ = @import("shading/grid.zig");
-    _ = @import("shading/depth_order.zig");
-    _ = @import("shading/rank_peel.zig");
+    _ = @import("shading/depth/order.zig");
+    _ = @import("shading/peel/rank.zig");
     _ = @import("../tests/space/shading.zig");
 }

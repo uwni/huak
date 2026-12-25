@@ -3,12 +3,12 @@ import assertions.assert
 import math.{min, max, abs, norm}
 import space
 import object.{append, draw}
-import "model.huak".Figure
-import "model3d.huak".{Panel3D, Axis3D}
-import "scales.huak" as scales
-import "breaks.huak".Mapping
-import "ticks.huak" as selections
-import "labels.huak" as labels
+import "../model.huak".Figure
+import "model.huak".{Panel3D, Axis3D}
+import "../scales.huak" as scales
+import "../breaks.huak".Mapping
+import "../ticks.huak" as selections
+import "../labels.huak" as labels
 
 export struct Axis3DLayout(spec:Axis3D, mapping:Mapping)
     ticks:selections.TickSet? = none

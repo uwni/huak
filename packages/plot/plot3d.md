@@ -35,3 +35,5 @@ default render fig
 - `Heatmap3D(values)`：直接承接 `Heatmap` 的二维数据与 `xedges`/`yedges`/`colormap`/`clim`，默认按高度取色标单色 + 打光 + 留缝（`gap: (0.18, 0.18)`），可选 `gap: (0, 0)`、`shading: "none"` 或 `color_mode: "gradient"`。见[三维热图示例](examples/heatmap3d.huak)。
 - `Bar3D(xs, ys, zs)`：2D `Bar` 的三维推广，默认分类轴，支持正负堆叠（`stack:` / `stacked`）与系列图例。见[三维堆叠柱状图示例](examples/bar3d.huak)。
 - `Surface3D(values)` 与 `Graph3D(f, x_interval, y_interval)`：默认光滑 B 样条曲面（`space.surface`）、默认无光以忠实色标；可开启 `light: true`，或切 `interpolation: "linear"` 支持缺测空洞与 `mesh:` 网格线。见[三维曲面示例](examples/surface3d.huak)。
+- `Lines3D(xs, ys, zs)`、`Band3D(xs, ys, lower, upper)`（快捷函数 `area3d`）与 `Scatter3D(xs, ys, zs)`：原生三维曲线、平/弯帘幕带（纯填色、不含描边）与散点/脉冲针（`stem: true`、`stem_axis: "x"|"y"|"z"`）；任意坐标轴传标量时自动广播到该平面，默认 `"linear"` 插值，可选 `interpolation: "smooth"`。见[傅立叶级数分解示例](examples/fourier3d.huak)。
+- `Waterfall3D(values)`：与 `Heatmap3D` / `Surface3D` 共用二维矩阵与色标约定，默认按行沿 `x` 切片（`slice: "y"`，可切 `"x"`）、按高度连续渐变 + 不透明遮挡 + 顶部脊线，支持 `opacity` 半透明、`interpolation: "smooth"` 及 `color_mode: "slice"` 按切片着色。见[时频瀑布图示例](examples/waterfall3d.huak)。

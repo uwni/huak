@@ -15,7 +15,7 @@
 // intersector does. That intersector seeds its solver from every edge of a
 // coarse polyhedron that passes near the line, a hundred seeds and more
 // where a line crosses a free-form face at a slant.
-#include "space.hxx"
+#include "../space.hxx"
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BVH_BoxSet.hxx>

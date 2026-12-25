@@ -4,6 +4,31 @@ import assertions.assert
 import "model.huak".{Heatmap, Cells, ColorScale}
 import "scales.huak".degenerate_pad
 
+export struct ValueRange
+    low:float = 0.0
+    high:float = 1.0
+    found:bool = false
+end
+
+export fn observe(r:ValueRange, v:float)
+    if not r.found then r.low = v; r.high = v; r.found = true
+    else r.low = min(r.low, v); r.high = max(r.high, v) end
+end
+
+export fn grid_nodes(supplied:list, count:int, label:string) -> list
+    result := copy(supplied)
+    if len(result) == 0 then result = [float(i) for i in 0:count-1] end
+    assert(len(result) == count, label+" coordinates do not match matrix dimensions")
+    for i in 1:len(result)-1 do assert(result[i] > result[i-1], label+" coordinates must increase") end
+    result
+end
+
+export fn validate_colormap(stops:list)
+    assert(len(stops) >= 2, "colormap requires at least two stops")
+    // Check even stops outside the sampled part of the data range.
+    for stop in stops do ink:color := stop end
+end
+
 export fn edges(supplied:list, count:int, label:string = "heatmap") -> list
     result := copy(supplied)
     if len(result) == 0 then result = [float(i) for i in 0:count] end
@@ -22,9 +47,7 @@ export fn color_scale(low:float, high:float, has_data:bool, clim:list?, colormap
     limits := clim ?? [lo, hi]
     assert(len(limits) == 2 and limits[0] < limits[1], "color limits must be increasing")
     stops := colormap ?? palette.sequential()
-    assert(len(stops) >= 2, "colormap requires at least two stops")
-    // Check even stops outside the sampled part of the data range.
-    for stop in stops do ink:color := stop end
+    validate_colormap(stops)
     ColorScale(limits, stops)
 end
 

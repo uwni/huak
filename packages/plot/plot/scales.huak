@@ -21,6 +21,10 @@ export fn index(values:list, value:any) -> int
     -1
 end
 
+export fn category_position(value:any, cats:list) -> float
+    if len(cats) == 0 then float(value) else float(index(cats, value)) end
+end
+
 // The first index >= value, or > value with right. Equal coordinates
 // stay together even when an interval ends exactly at a jump.
 export fn searchsorted(values:list, value:any; right:bool = false) -> int

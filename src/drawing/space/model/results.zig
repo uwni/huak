@@ -38,6 +38,7 @@ fn boxOf(box: c.HuakBox) ?g.BBox {
 pub const Arcs = struct {
     arcs: []const c.HuakArc,
     origins: []const c.HuakArcOrigin,
+    vertex_count: usize,
 
     pub fn along(self: Arcs, k: usize) []const c.HuakArcOrigin {
         return self.origins[self.arcs[k].first_origin..][0..self.arcs[k].origin_count];

@@ -45,7 +45,10 @@ in the same visibility calculation. Source and face indices start at zero.
 - `orthographic(azimuth,elevation)` and `perspective(azimuth,elevation,focus)` look at
   the origin. Keep the geometry and its control points in front of the perspective eye.
 - `result.layers` is in **back-to-front paint order**. In each layer, fill its `faces`
-  first and stroke its `lines` next. Each face fragment carries its original `source`
+  first and stroke its `lines` next; within each layer, `lines` are ordered
+  back-to-front by 3D depth at arrangement crossings and coincident arcs (with
+  earlier input shapes painting in front at equal depth, splitting cyclic 3D
+  overlaps where needed). Each face fragment carries its original `source`
   and `face` indices and its 2D `region`, including holes. Ordinary RGBA fills then
   composite in SVG and PDF. See the [intersecting plates](../../../examples/space/plates.huak)
   and [sphere pierced by a cylinder](../../../examples/space/solids.huak).
@@ -101,12 +104,12 @@ When both sides of a face appear across layers, `shading/pair.zig` shares one
 curvature grid, coarse `look`, and contour `roots` pass. `self_ordinal == 0`
 regions merge across internal arcs (avoiding seams on unstroked opaque tori)
 and emit via `single_layer` or Newell (1972) ordering (`shading/emit.zig`,
-`shading/depth_patch.zig`, `shading/depth_order.zig`). `self_ordinal > 0`
+`shading/depth/patch.zig`, `shading/depth/order.zig`). `self_ordinal > 0`
 regions never cross boundary or silhouette-fold barriers, guaranteeing one
 smooth sheet over `int(R)`, and peel only that sheet via UV-seed anchoring,
 2D Newton depth-rank checks, mixed-rank de Casteljau subdivision (Whitney
-cusps), and 1-ring periodic UV sliver closure (`shading/rank_peel.zig`,
-`shading/peel_support.zig`).
+cusps), and 1-ring periodic UV sliver closure (`shading/peel/rank.zig`,
+`shading/peel/support.zig`).
 
 The script may give a field of its own, `f(point, normal)`, with the point
 in world coordinates and the normal of the side that shows. The engine
@@ -150,10 +153,10 @@ inside its opacity layer.
 
 Contours, the outlines where lines of sight graze a face, its isophotes and
 the boundaries of its highlights, are marched on a grid of the face's
-parameters (`contours.cpp`), with OCCT's contour function deciding the side of
+parameters (`contour/contours.cpp`), with OCCT's contour function deciding the side of
 each node and placing every point. The function is computed from OCCT's own
 point and normal exactly as `Contap_SurfFunction` computes it
-(`contour_function.cpp`; `tests/space_contour_function.cpp` compares the two
+(`contour/function.cpp`; `tests/space_contour_function.cpp` compares the two
 bit for bit), because the bound on its rounding needs the normal's length,
 which `Contap_SurfFunction` does not give. That bound follows from floating-point filter error analysis of the
 computation, from the lengths of the normal and the line of sight, and every
@@ -173,7 +176,7 @@ face's edges, at its singular points and where the contour crosses itself.
 Projection (`linework.zig`) draws each curve whole where its own shape decides
 its visibility, and otherwise splits it wherever it crosses another curve's
 image or pierces another shape, ranking each piece by the sheets in front of
-its middle. The adapter arranges the images in the plane (`arrangement.cpp`):
+its middle. The adapter arranges the images in the plane (`arrangement/arrange.cpp`):
 they meet where they come within their tolerances, run along each other
 where they are proven to stay within them, and are cut wherever they meet,
 so that the arcs between the vertices bound the cells of the plane. One line
@@ -184,11 +187,11 @@ preserves the boundary relationship at isophote tangencies; lighting does not
 turn silhouettes into interior cut edges.
 
 A view asks where its lines of sight meet the faces through one index of
-their images (`sights.cpp`), built on its first such question: the middles
+their images (`sights/sights.cpp`), built on its first such question: the middles
 of arcs and the points of cells ask it. A plane,
 quadric or torus face is asked of OCCT's line and face intersector only
 where its box holds the point. Any other face keeps a grid of its
-parameters (`sights_grid.cpp`), halved where its cells bend, each cell's
+parameters (`sights/grid.cpp`), halved where its cells bend, each cell's
 image widened by how far the surface may stand off its triangles, as
 OCCT's polyhedron estimates it, in OCCT's BVH; each triangle near the point
 starts OCCT's curve and surface solver once, and OCCT's classifier keeps the

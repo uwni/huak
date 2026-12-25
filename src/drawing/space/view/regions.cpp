@@ -1,6 +1,6 @@
 // The closed loops the arcs bound, as paths and as faces with their bounds
 // and moments.
-#include "view.hxx"
+#include "../view.hxx"
 #include <Geom2d_BezierCurve.hxx>
 #include <Geom2d_Line.hxx>
 #include <Geom_Plane.hxx>

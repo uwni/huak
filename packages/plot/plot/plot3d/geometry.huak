@@ -1,0 +1,443 @@
+// 3D curve, ribbon/curtain and scatter/stem geometry builders for space.project.
+import assertions.assert
+import math.{sqrt, min, max, abs, norm, dot}
+import color.rgb
+import colors.alpha as with_alpha
+import space
+import geometry.path
+import "../model.huak".{Figure, Marker}
+import "model.huak".{Curve3D, Ribbon3D, Points3D}
+import "../scales.huak" as scales
+import "../markers.huak" as markers
+import "../layers.huak".series_marker
+import "axes.huak".world_point
+
+// A 2D marker attached to a 3D probe shape so space.project resolves occlusion.
+export struct MarkerItem
+    pos:vec2
+    symbol:Marker
+    size:length? = none
+    ink:color
+end
+
+// Describes how each projected shape source index is painted after space.project.
+export struct SourceStyle(kind:string)
+    ink:color = rgb(0, 0, 0)
+    stroke:pen? = none
+    ramp_colors:list = []
+    ramp_levels:list = []
+    light:bool = false
+    planar:bool = false
+    edges:bool = false
+    skip_diag:list = []
+    marker:MarkerItem? = none
+end
+
+// OCCT Precision::Confusion() is 1e-7pt; keep deduplication at or below it
+// and always preserve the exact last vertex so wire endpoints never drift.
+dedupe_eps := 1e-7pt
+
+fn dedupe_points(pts:list) -> list
+    n := len(pts)
+    if n <= 1 then return copy(pts) end
+    out := [pts[0]]
+    for i in 1:n-1 do
+        p:vec3 := pts[i]
+        if norm(p-out[len(out)-1]) > dedupe_eps then out += [p] end
+    end
+    if len(out) >= 2 then out[len(out)-1] = pts[n-1] end
+    out
+end
+
+fn dedupe_pair(lo_pts:list, hi_pts:list) -> list
+    n := len(lo_pts)
+    assert(n == len(hi_pts), "ribbon lower and upper point lengths differ")
+    if n <= 1 then return [copy(lo_pts), copy(hi_pts)] end
+    out_lo := [lo_pts[0]]
+    out_hi := [hi_pts[0]]
+    for i in 1:n-1 do
+        p_lo:vec3 := lo_pts[i]; p_hi:vec3 := hi_pts[i]
+        if norm(p_lo-out_lo[len(out_lo)-1]) > dedupe_eps or norm(p_hi-out_hi[len(out_hi)-1]) > dedupe_eps then
+            out_lo += [p_lo]; out_hi += [p_hi]
+        end
+    end
+    if len(out_lo) >= 2 then
+        out_lo[len(out_lo)-1] = lo_pts[n-1]
+        out_hi[len(out_hi)-1] = hi_pts[n-1]
+    end
+    [out_lo, out_hi]
+end
+
+fn join_balanced(wires:list, lo:int, hi:int) -> shape
+    if lo == hi then return wires[lo] end
+    mid := int((lo+hi)/2)
+    space.Shape("joined", [join_balanced(wires, lo, mid), join_balanced(wires, mid+1, hi)])
+end
+
+fn clamp_monotone(tz:float, s0:float, s1:float) -> float
+    if s0*s1 <= 0 then return 0.0 end
+    lim := 3.0*min(abs(s0), abs(s1))
+    if tz > lim then return lim end
+    if tz < -lim then return -lim end
+    tz
+end
+
+// Centripetal Catmull-Rom 3D cubic Bézier control quads [[p0, c1, c2, p3], ...].
+// With `clamp_z`, applies Fritsch-Carlson monotone Z clamping so smooth planar
+// curtains stay within [min(p0.z, p3.z), max(p0.z, p3.z)] and never cross a flat baseline.
+fn catmull_rom_cubics(pts:list, clamp_z:bool) -> list
+    n := len(pts)
+    assert(n >= 2, "smooth curve requires at least two points")
+    if n == 2 then
+        p0:vec3 := pts[0]; p3:vec3 := pts[1]
+        return [[p0, p0+(p3-p0)/3, p3-(p3-p0)/3, p3]]
+    end
+    dts := [sqrt(max(norm(pts[i+1]-pts[i])/1pt, 1e-12)) for i in 0:n-2]
+    tangents := []
+    for i in 0:n-1 do
+        if i == 0 then
+            tangents += [(pts[1]-pts[0])/dts[0]]
+        elseif i == n-1 then
+            tangents += [(pts[n-1]-pts[n-2])/dts[n-2]]
+        else
+            dt0:float := dts[i-1]; dt1:float := dts[i]
+            v0 := (pts[i]-pts[i-1])/dt0
+            v1 := (pts[i+1]-pts[i])/dt1
+            tan := (v0*dt1+v1*dt0)/(dt0+dt1)
+            if clamp_z then
+                tz := clamp_monotone(tan.z/1pt, v0.z/1pt, v1.z/1pt)*1pt
+                tan = (tan.x, tan.y, tz)
+            end
+            tangents += [tan]
+        end
+    end
+    [[pts[i], pts[i]+tangents[i]*(dts[i]/3), pts[i+1]-tangents[i+1]*(dts[i]/3), pts[i+1]] for i in 0:n-2]
+end
+
+fn smooth_wire(pts:list, clamp_z:bool) -> shape
+    if len(pts) == 2 then return pts[0] -- pts[1] end
+    segs := [space.Shape("cubic", quad) for quad in catmull_rom_cubics(pts, clamp_z)]
+    join_balanced(segs, 0, len(segs)-1)
+end
+
+fn build_wire(raw_pts:list, interpolation:string, clamp_z:bool = false) -> shape?
+    pts := dedupe_points(raw_pts)
+    if len(pts) < 2 then return none end
+    if interpolation == "smooth" then return smooth_wire(pts, clamp_z) end
+    path(pts)
+end
+
+fn cross3(a:vec3, b:vec3) -> vec3
+    (a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x)
+end
+
+fn to_unitless(v:vec3) -> vec3
+    (v.x/1pt, v.y/1pt, v.z/1pt)
+end
+
+// True iff all points lie on one well-defined non-degenerate plane.
+// Rejects purely collinear point sets (which cannot bound a valid space.face).
+fn is_coplanar(pts:list) -> bool
+    n := len(pts)
+    if n < 3 then return false end
+    origin := to_unitless(pts[0])
+    u1 := (0.0, 0.0, 0.0)
+    have_u1 := false
+    normal := (0.0, 0.0, 0.0)
+    have_n := false
+    for i in 1:n-1 do
+        v := to_unitless(pts[i])-origin
+        vn := norm(v)
+        if vn <= 1e-7 then continue end
+        if not have_u1 then
+            u1 = v/vn; have_u1 = true
+        elseif not have_n then
+            c := cross3(u1, v)
+            cn := norm(c)
+            if cn > 1e-5*vn then normal = c/cn; have_n = true end
+        else
+            if abs(dot(v, normal)) > 1e-4*max(vn, 1.0) then return false end
+        end
+    end
+    have_n
+end
+
+// True iff `pts` progresses monotonically along the single straight segment
+// from `pts[0]` to `pts[n-1]` without backtracking or bending.
+fn is_monotone_segment(pts:list) -> bool
+    n := len(pts)
+    if n <= 2 then return true end
+    a := to_unitless(pts[0])
+    dir := to_unitless(pts[n-1])-a
+    dn := norm(dir)
+    if dn <= 1e-7 then return false end
+    u := dir/dn
+    prev_proj := 0.0
+    for i in 1:n-1 do
+        v := to_unitless(pts[i])-a
+        if norm(cross3(v, u)) > 1e-4*max(dn, 1.0) then return false end
+        proj := dot(v, u)
+        if proj < prev_proj-1e-6 or proj > dn+1e-6 then return false end
+        prev_proj = proj
+    end
+    true
+end
+
+// Depth bias toward the camera along the viewing ray (zero screen-space shift
+// for both orthographic and perspective cameras).
+fn view_bias(p:vec3, camera:space.Camera, amount:length) -> vec3
+    f := space.camera_frame(camera)
+    if camera.focus == 0pt then return f.eye*amount end
+    eye_pos := f.eye*camera.focus
+    ray := eye_pos-p
+    d := norm(ray)
+    if d <= 1e-6pt then return f.eye*amount end
+    ray*(amount/d)
+end
+
+fn add_marker_probe(shapes:list, styles:list, p_world:vec3, camera:space.Camera, symbol:Marker, size:length?, ink:color)
+    f := space.camera_frame(camera)
+    eps := 0.02pt
+    p := p_world+view_bias(p_world, camera, eps)
+    dx := f.x*eps
+    shapes += [(p-dx) -- (p+dx)]
+    styles += [SourceStyle("marker_probe", marker: MarkerItem(pos: space.project_point(p_world, camera), symbol:, size:, ink:))]
+end
+
+export fn add_curve(shapes:list, styles:list, c:Curve3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, fig:Figure, camera:space.Camera)
+    // Round caps close microscopic corner gaps between consecutive projected edges.
+    stroke := c.pen ?? pen(ink, c.width ?? fig.line_width, dash: c.dash, cap: "round", join: "round")
+    sym := c.marker
+    run := []
+    for i in 0:len(c.xs)-1 do
+        if c.xs[i] == none or c.ys[i] == none or c.zs[i] == none then
+            w := build_wire(run, c.interpolation)
+            if w != none then
+                shapes += [w]
+                styles += [SourceStyle("curve", ink:, stroke:)]
+            end
+            run = []
+        else
+            p := world_point(scales.coordinate(xd, c.xs[i]), scales.coordinate(yd, c.ys[i]), scales.coordinate(zd, c.zs[i]), ratio, scale_pt)
+            run += [p+view_bias(p, camera, 0.01pt)]
+            if sym != none then add_marker_probe(shapes, styles, p, camera, sym, none, ink) end
+        end
+    end
+    w := build_wire(run, c.interpolation)
+    if w != none then
+        shapes += [w]
+        styles += [SourceStyle("curve", ink:, stroke:)]
+    end
+end
+
+fn tri_nondegenerate(a:vec3, b:vec3, c:vec3) -> bool
+    norm(cross3(to_unitless(b-a), to_unitless(c-a))) > 1e-8
+end
+
+fn emit_linear_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+    paired := dedupe_pair(raw_lo, raw_hi)
+    lo_pts:list := paired[0]; hi_pts:list := paired[1]
+    n := len(lo_pts)
+    if n < 2 then return end
+    all_pts := copy(lo_pts)
+    all_pts += hi_pts
+    if is_coplanar(all_pts) then
+        ring := copy(lo_pts)
+        ring += [hi_pts[i] for i in n-1:-1:0]
+        clean := dedupe_points(ring)
+        if len(clean) >= 2 and norm(clean[len(clean)-1]-clean[0]) <= dedupe_eps then
+            clean = clean[0:len(clean)-2]
+        end
+        if len(clean) >= 3 and is_coplanar(clean) then
+            shapes += [space.face(path(clean, true))]
+            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+        end
+        return
+    end
+    for i in 0:n-2 do
+        a:vec3 := lo_pts[i]; b:vec3 := lo_pts[i+1]
+        c:vec3 := hi_pts[i+1]; d:vec3 := hi_pts[i]
+        if tri_nondegenerate(a, b, c) then
+            shapes += [space.face(a -- b -- c -- cycle)]
+            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+        end
+        if tri_nondegenerate(a, c, d) then
+            shapes += [space.face(a -- c -- d -- cycle)]
+            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+        end
+    end
+end
+
+fn eval_cubic3(quad:list, t:float) -> vec3
+    u := 1-t
+    quad[0]*(u*u*u)+quad[1]*(3*u*u*t)+quad[2]*(3*u*t*t)+quad[3]*(t*t*t)
+end
+
+// Synchronized sampling along both splines so pinched curved ribbons keep exact
+// 1-to-1 correspondence between lower and upper vertices.
+fn sample_smooth_pair(lo_pts:list, hi_pts:list, sub:int) -> list
+    lo_cubics := catmull_rom_cubics(lo_pts, false)
+    hi_cubics := catmull_rom_cubics(hi_pts, false)
+    out_lo := [lo_pts[0]]
+    out_hi := [hi_pts[0]]
+    for i in 0:len(lo_cubics)-1 do
+        for k in 1:sub do
+            t := float(k)/sub
+            out_lo += [eval_cubic3(lo_cubics[i], t)]
+            out_hi += [eval_cubic3(hi_cubics[i], t)]
+        end
+    end
+    [out_lo, out_hi]
+end
+
+fn emit_smooth_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+    paired := dedupe_pair(raw_lo, raw_hi)
+    lo_pts:list := paired[0]; hi_pts:list := paired[1]
+    n := len(lo_pts)
+    if n < 2 then return end
+    all_pts := copy(lo_pts)
+    all_pts += hi_pts
+    if is_coplanar(all_pts) then
+        top_pts := dedupe_points(hi_pts)
+        if len(top_pts) < 2 then return end
+        top_w := smooth_wire(top_pts, true)
+        rev_lo := [lo_pts[i] for i in n-1:-1:0]
+        bot_pts := dedupe_points(rev_lo)
+        bot_w:shape? := if len(bot_pts) < 2 then none
+            elseif is_monotone_segment(bot_pts) then bot_pts[0] -- bot_pts[len(bot_pts)-1]
+            else smooth_wire(bot_pts, true) end
+        t_start:vec3 := top_pts[0]; t_end:vec3 := top_pts[len(top_pts)-1]
+        b_start:vec3 := if len(bot_pts) > 0 then bot_pts[0] else rev_lo[0] end
+        b_end:vec3 := if len(bot_pts) > 0 then bot_pts[len(bot_pts)-1] else rev_lo[n-1] end
+        parts := [top_w]
+        if norm(t_end-b_start) > 1e-8pt then parts += [t_end -- b_start] end
+        if bot_w != none then parts += [bot_w] end
+        if norm(b_end-t_start) > 1e-8pt then parts += [b_end -- t_start] end
+        if len(parts) >= 2 then
+            shapes += [space.face(join_balanced(parts, 0, len(parts)-1))]
+            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+        end
+        return
+    end
+    pinched := false
+    for i in 0:n-1 do
+        if norm(hi_pts[i]-lo_pts[i]) <= 1e-4pt then pinched = true end
+        if i > 0 and (norm(lo_pts[i]-lo_pts[i-1]) <= dedupe_eps or norm(hi_pts[i]-hi_pts[i-1]) <= dedupe_eps) then pinched = true end
+    end
+    if not pinched then
+        lo_w := smooth_wire(lo_pts, false)
+        hi_w := smooth_wire(hi_pts, false)
+        shapes += [space.loft([lo_w, hi_w])]
+        styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: false)]
+        return
+    end
+    sampled := sample_smooth_pair(lo_pts, hi_pts, 4)
+    emit_linear_ribbon_subrun(shapes, styles, sampled[0], sampled[1], kind, fill_color, ramp_colors, ramp_levels, light)
+end
+
+fn emit_ribbon_subrun(shapes:list, styles:list, sub_lo:list, sub_hi:list, interpolation:string, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+    if interpolation == "smooth" then
+        emit_smooth_ribbon_subrun(shapes, styles, sub_lo, sub_hi, kind, fill_color, ramp_colors, ramp_levels, light)
+    else
+        emit_linear_ribbon_subrun(shapes, styles, sub_lo, sub_hi, kind, fill_color, ramp_colors, ramp_levels, light)
+    end
+end
+
+fn emit_ribbon_run(shapes:list, styles:list, lo_pts:list, hi_pts:list, diffs:list, interpolation:string, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+    n := len(lo_pts)
+    if n < 2 then return end
+    sub_lo := [lo_pts[0]]
+    sub_hi := [hi_pts[0]]
+    sign := 0
+    if diffs[0] > 1e-9 then sign = 1 elseif diffs[0] < -1e-9 then sign = -1 end
+    for i in 0:n-2 do
+        d0:float := diffs[i]
+        d1:float := diffs[i+1]
+        s1 := 0
+        if d1 > 1e-9 then s1 = 1 elseif d1 < -1e-9 then s1 = -1 end
+        if sign != 0 and s1 != 0 and sign != s1 then
+            // Split cleanly at the zero crossing so the polygon never self-intersects.
+            t := d0/(d0-d1)
+            mid_lo := lo_pts[i]+(lo_pts[i+1]-lo_pts[i])*t
+            mid_hi := hi_pts[i]+(hi_pts[i+1]-hi_pts[i])*t
+            sub_lo += [mid_lo]; sub_hi += [mid_hi]
+            emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, kind, fill_color, ramp_colors, ramp_levels, light)
+            sub_lo = [mid_lo, lo_pts[i+1]]
+            sub_hi = [mid_hi, hi_pts[i+1]]
+            sign = s1
+        elseif sign != 0 and s1 == 0 then
+            // Split at zero-touch vertices (e.g., [1, 0, 1]) to avoid pinched figure-8 wires.
+            sub_lo += [lo_pts[i+1]]; sub_hi += [hi_pts[i+1]]
+            emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, kind, fill_color, ramp_colors, ramp_levels, light)
+            sub_lo = [lo_pts[i+1]]; sub_hi = [hi_pts[i+1]]
+            sign = 0
+        elseif sign == 0 and s1 == 0 then
+            // Skip flat zero-height prefix/plateau segments cleanly.
+            sub_lo = [lo_pts[i+1]]; sub_hi = [hi_pts[i+1]]
+        else
+            sub_lo += [lo_pts[i+1]]; sub_hi += [hi_pts[i+1]]
+            if sign == 0 then sign = s1 end
+        end
+    end
+    if sign != 0 then
+        emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, kind, fill_color, ramp_colors, ramp_levels, light)
+    end
+end
+
+export fn add_ribbon(shapes:list, styles:list, r:Ribbon3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, ramp:list) -> list
+    if not r.filled then return [false, false] end
+    base_c := r.fill ?? r.color ?? ink
+    fill_color := with_alpha(base_c, base_c.a*r.opacity)
+    use_field := len(ramp) == 2
+    ramp_colors := []; ramp_levels := []
+    if use_field then
+        ramp_colors = [with_alpha(c, c.a*r.opacity) for c in ramp[0]]
+        ramp_levels = ramp[1]
+    end
+    kind := if use_field then "field_face" else "solid_surface" end
+    lo_pts := []; hi_pts := []; diffs := []
+    for i in 0:len(r.xs)-1 do
+        if r.xs[i] == none or r.ys[i] == none or r.lower[i] == none or r.upper[i] == none then
+            emit_ribbon_run(shapes, styles, lo_pts, hi_pts, diffs, r.interpolation, kind, fill_color, ramp_colors, ramp_levels, r.light)
+            lo_pts = []; hi_pts = []; diffs = []
+        else
+            u := scales.coordinate(xd, r.xs[i])
+            v := scales.coordinate(yd, r.ys[i])
+            w0 := scales.coordinate(zd, r.lower[i])
+            w1 := scales.coordinate(zd, r.upper[i])
+            lo_pts += [world_point(u, v, w0, ratio, scale_pt)]
+            hi_pts += [world_point(u, v, w1, ratio, scale_pt)]
+            diffs += [w1-w0]
+        end
+    end
+    emit_ribbon_run(shapes, styles, lo_pts, hi_pts, diffs, r.interpolation, kind, fill_color, ramp_colors, ramp_levels, r.light)
+    [r.light, use_field]
+end
+
+export fn add_points(shapes:list, styles:list, p:Points3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, camera:space.Camera)
+    sym := series_marker(p) ?? markers.marker()
+    for i in 0:len(p.xs)-1 do
+        if p.xs[i] == none or p.ys[i] == none or p.zs[i] == none then continue end
+        u := scales.coordinate(xd, p.xs[i])
+        v := scales.coordinate(yd, p.ys[i])
+        w := scales.coordinate(zd, p.zs[i])
+        tip := world_point(u, v, w, ratio, scale_pt)
+        pt_color := ink
+        if len(p.colors) > 0 then pt_color = p.colors[i] end
+        pt_size:length? := none
+        if len(p.sizes) > 0 then pt_size = p.sizes[i] end
+        if p.stem then
+            bu := u; bv := v; bw := w
+            if p.stem_axis == "x" then bu = scales.coordinate(xd, p.baseline)
+            elseif p.stem_axis == "y" then bv = scales.coordinate(yd, p.baseline)
+            else bw = scales.coordinate(zd, p.baseline) end
+            root := world_point(bu, bv, bw, ratio, scale_pt)
+            if norm(tip-root) > 1e-4pt then
+                stem_stroke := p.stem_pen ?? pen(pt_color, 0.85pt)
+                shapes += [(root+view_bias(root, camera, 0.01pt)) -- (tip+view_bias(tip, camera, 0.01pt))]
+                styles += [SourceStyle("curve", ink: pt_color, stroke: stem_stroke)]
+            end
+        end
+        add_marker_probe(shapes, styles, tip, camera, sym, pt_size, pt_color)
+    end
+end

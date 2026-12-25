@@ -1,6 +1,6 @@
 // The space curves of the shapes, and their images and pieces: edges, rims,
 // sections, projections, piercings, approximations and contours.
-#include "view.hxx"
+#include "../view.hxx"
 
 namespace huak::space::entry {
 int curves(HuakView *view, size_t source, HuakIndices *out, char *error,

@@ -1,6 +1,6 @@
 // Where lines of sight meet faces (sights.hxx).
 #include "sights.hxx"
-#include "view.hxx"
+#include "../view.hxx"
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>

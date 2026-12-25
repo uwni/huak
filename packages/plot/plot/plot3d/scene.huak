@@ -1,0 +1,195 @@
+// 3D scene shape builders for walls, background grids, bars/boxes, and surfaces.
+import assertions.assert
+import math.{min, abs}
+import color.mix
+import colors.alpha
+import palette
+import space
+import transform.{transformed, translate}
+import "../model.huak".{Figure, ColorScale}
+import "model.huak".{Panel3D, Boxes3D, GridSurface3D}
+import "../scales.huak" as scales
+import "../heatmap.huak" as heat
+import "axes.huak".{Fit3D, world_point}
+import "geometry.huak".SourceStyle
+
+// Maps a ColorScale's stops into strictly increasing world Z levels (in pt)
+// matching the layer's Z scale (linear, reversed, or logarithmic).
+export fn field_ramp(cs:ColorScale, z_domain:scales.Domain, ratio_z:float, scale_pt:length) -> list
+    stops := cs.colormap
+    count := len(stops)
+    lo:float := cs.clim[0]; hi:float := cs.clim[1]
+    colors := copy(stops)
+    scale_num := scale_pt/1pt
+    levels := [(scales.coordinate(z_domain, lo+(hi-lo)*i/(count-1))-0.5)*scale_num*ratio_z for i in 0:count-1]
+    if levels[0] > levels[count-1] then
+        colors = colors[count-1:-1:0]
+        levels = levels[count-1:-1:0]
+    end
+    [colors, levels]
+end
+
+fn wall_fill(panel:Panel3D, fig:Figure) -> color
+    custom := panel.wall_color
+    if custom != none then return custom end
+    bg := fig.background
+    if bg != none then return mix(bg, fig.grid_color, 0.22) end
+    fig.grid_color.alpha(0.18)
+end
+
+export fn add_walls(shapes:list, styles:list, panel:Panel3D, fit:Fit3D, fig:Figure)
+    if not panel.walls then return end
+    frame := fit.frame
+    r := panel.box_ratio
+    s := fit.scale_pt
+    fill_c := wall_fill(panel, fig)
+    rim_pen := pen(fig.grid_color, 0.45pt)
+    w0 := world_point(0, 0, frame.w_back, r, s)
+    w1 := world_point(1, 0, frame.w_back, r, s)
+    w2 := world_point(1, 1, frame.w_back, r, s)
+    w3 := world_point(0, 1, frame.w_back, r, s)
+    shapes += [space.face(w0 -- w1 -- w2 -- w3 -- cycle)]
+    styles += [SourceStyle("wall", ink: fill_c, stroke: rim_pen, edges: true)]
+    x0 := world_point(frame.u_back, 0, 0, r, s)
+    x1 := world_point(frame.u_back, 1, 0, r, s)
+    x2 := world_point(frame.u_back, 1, 1, r, s)
+    x3 := world_point(frame.u_back, 0, 1, r, s)
+    shapes += [space.face(x0 -- x1 -- x2 -- x3 -- cycle)]
+    styles += [SourceStyle("wall", ink: fill_c, stroke: rim_pen, edges: true)]
+    y0 := world_point(0, frame.v_back, 0, r, s)
+    y1 := world_point(1, frame.v_back, 0, r, s)
+    y2 := world_point(1, frame.v_back, 1, r, s)
+    y3 := world_point(0, frame.v_back, 1, r, s)
+    shapes += [space.face(y0 -- y1 -- y2 -- y3 -- cycle)]
+    styles += [SourceStyle("wall", ink: fill_c, stroke: rim_pen, edges: true)]
+end
+
+export fn add_grids(shapes:list, styles:list, fit:Fit3D, panel:Panel3D, grid_entries:list)
+    frame := fit.frame
+    r := panel.box_ratio
+    s := fit.scale_pt
+    for entry in grid_entries do
+        stroke:pen := entry.pen
+        axis:string := entry.axis
+        domain:scales.Domain := entry.domain
+        for tick in entry.ticks do
+            t := scales.coordinate(domain, tick)
+            if t < -1e-9 or t > 1+1e-9 then continue end
+            if axis == "x" then
+                shapes += [world_point(t, 0, frame.w_back, r, s) -- world_point(t, 1, frame.w_back, r, s)]
+                styles += [SourceStyle("curve", stroke:)]
+                shapes += [world_point(t, frame.v_back, 0, r, s) -- world_point(t, frame.v_back, 1, r, s)]
+                styles += [SourceStyle("curve", stroke:)]
+            elseif axis == "y" then
+                shapes += [world_point(0, t, frame.w_back, r, s) -- world_point(1, t, frame.w_back, r, s)]
+                styles += [SourceStyle("curve", stroke:)]
+                shapes += [world_point(frame.u_back, t, 0, r, s) -- world_point(frame.u_back, t, 1, r, s)]
+                styles += [SourceStyle("curve", stroke:)]
+            else
+                shapes += [world_point(frame.u_back, 0, t, r, s) -- world_point(frame.u_back, 1, t, r, s)]
+                styles += [SourceStyle("curve", stroke:)]
+                shapes += [world_point(0, frame.v_back, t, r, s) -- world_point(1, frame.v_back, t, r, s)]
+                styles += [SourceStyle("curve", stroke:)]
+            end
+        end
+    end
+end
+
+export fn add_boxes(shapes:list, styles:list, b:Boxes3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, fig:Figure) -> list
+    need_light := b.shading != "none"
+    need_field := b.color_mode == "gradient"
+    cs := b.color_scale
+    ramp_colors := []; ramp_levels := []
+    if need_field then
+        assert(cs != none, "color_mode \"gradient\" requires a colormap")
+        if cs != none then
+            ramp := field_ramp(cs, zd, ratio.z, scale_pt)
+            ramp_colors = ramp[0]; ramp_levels = ramp[1]
+        end
+    end
+    edge_pen:pen? := none
+    if b.edges then edge_pen = b.pen ?? pen(fig.ink.alpha(0.35), 0.35pt) end
+    for i in 0:len(b.values)-1 do
+        u0 := scales.numeric_coordinate(xd, scales.category_value(xd, b.categories_x, b.cat_ix, b.x0[i], i))
+        u1 := scales.numeric_coordinate(xd, scales.category_value(xd, b.categories_x, b.cat_ix, b.x1[i], i))
+        v0 := scales.numeric_coordinate(yd, scales.category_value(yd, b.categories_y, b.cat_iy, b.y0[i], i))
+        v1 := scales.numeric_coordinate(yd, scales.category_value(yd, b.categories_y, b.cat_iy, b.y1[i], i))
+        w0 := scales.numeric_coordinate(zd, b.z0[i])
+        w1 := scales.numeric_coordinate(zd, b.z1[i])
+        dx := abs(u1-u0)*scale_pt*ratio.x
+        dy := abs(v1-v0)*scale_pt*ratio.y
+        dz := abs(w1-w0)*scale_pt*ratio.z
+        if dx <= 1e-4pt or dy <= 1e-4pt then continue end
+        ox := (min(u0, u1)-0.5)*scale_pt*ratio.x
+        oy := (min(v0, v1)-0.5)*scale_pt*ratio.y
+        oz := (min(w0, w1)-0.5)*scale_pt*ratio.z
+        bar_color := ink
+        if cs != none then bar_color = palette.sample(cs.colormap, heat.normalized(cs, b.values[i])) end
+        if dz > 1e-4pt then
+            shapes += [transformed(space.box(dx, dy, dz), translate((ox, oy, oz)))]
+        else
+            p0 := (ox, oy, oz); p1 := (ox+dx, oy, oz); p2 := (ox+dx, oy+dy, oz); p3 := (ox, oy+dy, oz)
+            shapes += [space.face(p0 -- p1 -- p2 -- p3 -- cycle)]
+        end
+        if need_field then
+            styles += [SourceStyle("field_face", ink: bar_color, stroke: edge_pen, ramp_colors:, ramp_levels:, light: need_light, planar: true, edges: b.edges)]
+        else
+            styles += [SourceStyle("box", ink: bar_color, stroke: edge_pen, light: need_light, planar: true, edges: b.edges)]
+        end
+    end
+    [need_light, need_field]
+end
+
+fn surface_point(xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, x:any, y:any, val:any, ratio:vec3, scale_pt:length) -> vec3?
+    if val == none then return none end
+    world_point(scales.coordinate(xd, x), scales.coordinate(yd, y), scales.coordinate(zd, val), ratio, scale_pt)
+end
+
+export fn add_surface(shapes:list, styles:list, surf:GridSurface3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, camera:space.Camera) -> list
+    rows := len(surf.ys)
+    cols := len(surf.xs)
+    pts := [[surface_point(xd, yd, zd, surf.xs[c], surf.ys[r], surf.values[r][c], ratio, scale_pt) for c in 0:cols-1] for r in 0:rows-1]
+    cs := surf.color_scale
+    use_field := cs != none
+    use_light := surf.light
+    ramp_colors := []; ramp_levels := []
+    if cs != none then
+        ramp := field_ramp(cs, zd, ratio.z, scale_pt)
+        ramp_colors = ramp[0]; ramp_levels = ramp[1]
+    end
+    kind := if use_field then "field_face" else "solid_surface" end
+    mesh_pen := surf.mesh
+    if mesh_pen != none then
+        assert(surf.interpolation == "linear", "surface mesh wireframe requires interpolation: \"linear\"")
+    end
+    if surf.interpolation == "smooth" then
+        shapes += [space.surface(pts)]
+        styles += [SourceStyle(kind, ink:, stroke: surf.pen, ramp_colors:, ramp_levels:, light: use_light, edges: surf.pen != none)]
+    else
+        edge_pen := mesh_pen ?? surf.pen
+        draw_edges := edge_pen != none
+        for r in 0:rows-2 do
+            for c in 0:cols-2 do
+                p00:any := pts[r][c]
+                p10:any := pts[r][c+1]
+                p11:any := pts[r+1][c+1]
+                p01:any := pts[r+1][c]
+                if p00 == none or p10 == none or p11 == none or p01 == none then continue end
+                diag1 := []; diag2 := []
+                if draw_edges then
+                    q00 := space.project_point(p00, camera)
+                    q10 := space.project_point(p10, camera)
+                    q11 := space.project_point(p11, camera)
+                    q01 := space.project_point(p01, camera)
+                    diag1 = [q00, q11, q10]
+                    diag2 = [q00, q11, q01]
+                end
+                shapes += [space.face(p00 -- p10 -- p11 -- cycle)]
+                styles += [SourceStyle(kind, ink:, stroke: edge_pen, ramp_colors:, ramp_levels:, light: use_light, planar: true, edges: draw_edges, skip_diag: diag1)]
+                shapes += [space.face(p00 -- p11 -- p01 -- cycle)]
+                styles += [SourceStyle(kind, ink:, stroke: edge_pen, ramp_colors:, ramp_levels:, light: use_light, planar: true, edges: draw_edges, skip_diag: diag2)]
+            end
+        end
+    end
+    [use_light, use_field]
+end

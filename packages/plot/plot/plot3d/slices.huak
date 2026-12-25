@@ -1,0 +1,179 @@
+// Preparing 3D curves, ribbons/curtains, scatter/stems, and matrix waterfalls
+// into normalized Curve3D, Ribbon3D, and Points3D primitives.
+import palette
+import colors.darken
+import assertions.assert
+import "../model.huak".ColorScale
+import "model.huak".{Lines3D, Band3D, Scatter3D, Waterfall3D, Curve3D, Ribbon3D, Points3D, validate_broadcast}
+import "../heatmap.huak" as heat
+
+fn broadcast_columns(cols:list, label:string) -> list
+    n := validate_broadcast(cols, label)
+    [if typeof(col) == "list" then col else [col for i in 0:n-1] end for col in cols]
+end
+
+export fn prepare_lines3d(item:Lines3D) -> Curve3D
+    cols := broadcast_columns([item.xs, item.ys, item.zs], "lines3d")
+    Curve3D(
+        xs: cols[0],
+        ys: cols[1],
+        zs: cols[2],
+        interpolation: item.interpolation,
+        color: item.color,
+        pen: item.pen,
+        width: item.width,
+        dash: item.dash,
+        marker: item.marker,
+        label: item.label,
+        legend_line: item.legend_line,
+    )
+end
+
+export fn prepare_band3d(item:Band3D) -> Ribbon3D
+    cols := broadcast_columns([item.xs, item.ys, item.lower, item.upper], "band3d")
+    lo_col:list := cols[2]
+    hi_col:list := cols[3]
+    cs:ColorScale? := none
+    if item.colormap != none then
+        span := heat.ValueRange()
+        for i in 0:len(lo_col)-1 do
+            if cols[0][i] == none or cols[1][i] == none or lo_col[i] == none or hi_col[i] == none then continue end
+            heat.observe(span, float(lo_col[i]))
+            heat.observe(span, float(hi_col[i]))
+        end
+        cs = heat.color_scale(span.low, span.high, span.found, item.clim, item.colormap)
+    end
+    Ribbon3D(
+        xs: cols[0],
+        ys: cols[1],
+        lower: lo_col,
+        upper: hi_col,
+        interpolation: item.interpolation,
+        color_scale: cs,
+        color: item.color,
+        filled: item.filled,
+        fill: item.fill,
+        opacity: item.opacity,
+        light: item.light,
+        label: item.label,
+        legend_line: item.legend_line,
+    )
+end
+
+export fn prepare_scatter3d(item:Scatter3D) -> Points3D
+    cols := broadcast_columns([item.xs, item.ys, item.zs], "scatter3d")
+    Points3D(
+        xs: cols[0],
+        ys: cols[1],
+        zs: cols[2],
+        color: item.color,
+        filled: item.filled,
+        fill: item.fill,
+        stroked: item.stroked,
+        pen: item.pen,
+        marker: item.marker,
+        sizes: item.sizes,
+        colors: item.colors,
+        stem: item.stem,
+        baseline: item.baseline,
+        stem_axis: item.stem_axis,
+        stem_pen: item.stem_pen,
+        label: item.label,
+        legend_line: item.legend_line,
+    )
+end
+
+export fn prepare_waterfall3d(w:Waterfall3D) -> list
+    values := w.values
+    rows := len(values)
+    assert(rows >= 1, "waterfall3d requires at least one row")
+    cols := len(values[0])
+    assert(cols >= 1, "waterfall3d requires at least one column")
+    if w.slice == "y" then assert(cols >= 2, "waterfall3d requires at least two columns per y-slice")
+    else assert(rows >= 2, "waterfall3d requires at least two rows per x-slice") end
+    xs := heat.grid_nodes(w.xs, cols, "waterfall3d")
+    ys := heat.grid_nodes(w.ys, rows, "waterfall3d")
+    span := heat.ValueRange()
+    for r in 0:rows-1 do
+        assert(len(values[r]) == cols, "waterfall3d matrix must be rectangular")
+        for c in 0:cols-1 do
+            cell:any := values[r][c]
+            if cell != none then heat.observe(span, float(cell)) end
+        end
+    end
+    use_gradient := w.color_mode == "gradient" and (w.color == none or w.colormap != none)
+    cs:ColorScale? := none
+    if use_gradient then
+        cs = heat.color_scale(span.low, span.high, span.found, w.clim, w.colormap)
+    else
+        cmap := w.colormap
+        if cmap != none then heat.validate_colormap(cmap) end
+    end
+    n_slices := if w.slice == "y" then rows else cols end
+    out := []
+    for k in 0:n_slices-1 do
+        sx := if w.slice == "y" then xs else [xs[k] for r in 0:rows-1] end
+        sy := if w.slice == "y" then [ys[k] for c in 0:cols-1] else ys end
+        sz := if w.slice == "y" then values[k] else [values[r][k] for r in 0:rows-1] end
+        s_lo := [w.baseline for i in 0:len(sz)-1]
+        slice_color:color? := w.color
+        ribbon_role := ""
+        pal_idx := -1
+        if w.color_mode == "slice" and w.color == none then
+            cmap := w.colormap
+            if cmap != none then
+                t := if n_slices <= 1 then 0.5 else float(k)/(n_slices-1) end
+                slice_color = palette.sample(cmap, t)
+            else
+                ribbon_role = "slice"
+                pal_idx = k
+            end
+        end
+        first_label:text? := if k == 0 then w.label else none end
+        if w.filled then
+            out += [Ribbon3D(
+                xs: sx,
+                ys: sy,
+                lower: s_lo,
+                upper: sz,
+                interpolation: w.interpolation,
+                color_scale: cs,
+                color: slice_color,
+                filled: true,
+                opacity: w.opacity,
+                light: w.light,
+                ink_role: ribbon_role,
+                palette_index: pal_idx,
+                label: first_label,
+                legend_line: w.legend_line,
+            )]
+        end
+        if w.edges then
+            ridge_color:color? := none
+            ridge_role := "ridge"
+            ridge_pal := -1
+            if slice_color != none then
+                ridge_color = darken(slice_color, 0.25)
+                ridge_role = ""
+            elseif ribbon_role == "slice" then
+                ridge_role = "slice_ridge"
+                ridge_pal = pal_idx
+            end
+            edge_label:text? := if not w.filled and k == 0 then w.label else none end
+            out += [Curve3D(
+                xs: sx,
+                ys: sy,
+                zs: sz,
+                interpolation: w.interpolation,
+                color: ridge_color,
+                pen: w.pen,
+                width: 0.75pt,
+                ink_role: ridge_role,
+                palette_index: ridge_pal,
+                label: edge_label,
+                legend_line: w.legend_line,
+            )]
+        end
+    end
+    out
+end

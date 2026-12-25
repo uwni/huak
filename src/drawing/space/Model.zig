@@ -259,6 +259,10 @@ pub const View = struct {
         if (total != 0 and found.origins == null) return self.model.rejected();
         const origins = items(c.HuakArcOrigin, found.origins, total);
         for (origins) |origin| {
+            if (origin.first_vertex >= found.vertex_count or origin.last_vertex >= found.vertex_count) return self.model.rejected();
+            if (!std.math.isFinite(origin.depth) or !std.math.isFinite(origin.first_depth) or !std.math.isFinite(origin.last_depth) or
+                !std.math.isFinite(origin.first_tol) or !std.math.isFinite(origin.last_tol))
+                return self.model.rejected();
             for (0..2) |slot| {
                 if (origin.source[slot] == c.HUAK_NO_FACE) {
                     if (origin.face[slot] != c.HUAK_NO_FACE or origin.side[slot] != c.HUAK_SIDE_NONE or origin.facing[slot] != 0)
@@ -277,7 +281,7 @@ pub const View = struct {
                 }
             }
         }
-        return .{ .arcs = arcs, .origins = origins };
+        return .{ .arcs = arcs, .origins = origins, .vertex_count = found.vertex_count };
     }
 
     /// The cells of the latest arrangement, of `arcs` arcs, with the layers

@@ -77,11 +77,13 @@ inline void closeLoop(std::vector<HuakPathCommand> &commands, size_t start) {
   last.p[last.op == HUAK_BEZIER ? 2 : 0] = commands[start].p[0];
   commands.push_back({HUAK_CLOSE, {}});
 }
-// The part of an image that an arc comes from: the image's index, and the
-// range of its curve along the arc.
+// The part of an image that an arc comes from: the image's index, the range of
+// its curve along the arc, and the arrangement vertex indices at `first` and
+// `last`.
 struct ToolPart {
   size_t tool;
   double first, last;
+  size_t first_vertex, last_vertex;
 };
 // An arc of an arrangement of images: an edge of the plane with a vertex at
 // each end, which arcs that meet there share, and the parts of the images

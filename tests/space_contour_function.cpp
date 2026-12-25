@@ -8,7 +8,7 @@
 // takes OCCT's point and normal as exact and covers the arithmetic done on
 // them, so at every point the value must lie within it of the function's
 // exact value at that point and normal.
-#include "../src/drawing/space/contour_function.hxx"
+#include "../src/drawing/space/contour/function.hxx"
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <Contap_SurfFunction.hxx>

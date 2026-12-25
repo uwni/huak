@@ -219,3 +219,7 @@ pub fn smoothFields(work: *const Linework, lighting: *shading.Shading, out: *sha
         start = end;
     }
 }
+
+test {
+    _ = @import("linework/order.zig");
+}

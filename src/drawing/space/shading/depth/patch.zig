@@ -3,10 +3,10 @@
 //! supporting-plane slab test, exact 2D Newton inversion on overlap samples,
 //! boundary segment crossings, and exact midpoint de Casteljau subdivision.
 const std = @import("std");
-const space_shading = @import("../shading.zig");
-const patches_mod = @import("patches.zig");
-const patch_math = @import("../../patches.zig");
-const bernstein = @import("../../algebra.zig").bernstein;
+const space_shading = @import("../../shading.zig");
+const patches_mod = @import("../patches.zig");
+const patch_math = @import("../../../patches.zig");
+const bernstein = @import("../../../algebra.zig").bernstein;
 const Patch = space_shading.Patch;
 const DepthPatch = patches_mod.DepthPatch;
 const side_controls = patches_mod.side_controls;

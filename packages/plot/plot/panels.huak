@@ -1,15 +1,15 @@
 // A render owns one domain per Scale, projected per panel and direction.
 import assertions.assert
 import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, ColorScale, horizontal, validate_cell, default_break_gap}
-import "model3d.huak".{Panel3D, Axis3D, validate_panel3d}
+import "plot3d/model.huak".{Panel3D, Axis3D, validate_panel3d}
 import "axes.huak".AxisLayout
-import "axes3d.huak".{Axis3DLayout, Fit3D}
+import "plot3d/axes.huak".{Axis3DLayout, Fit3D}
 import "breaks.huak".Mapping
 export Mapping
 import "breaks.huak" as cuts
 import "scales.huak" as scales
 import "statistics.huak" as statistics
-import "prepare3d.huak" as prepare3d
+import "plot3d/prepare.huak" as prepare3d
 
 export struct LegendEntry(index:int, label:text)
     endpoint:Endpoint? = none

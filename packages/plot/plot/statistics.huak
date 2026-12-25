@@ -3,7 +3,7 @@ import math.{min, max, floor, ceil}
 import assertions.assert
 import "model.huak".{Scale, Band, Bar, BarCaptions, BarDatum, BarGrowth, Boxplot, Dumbbell, Endpoint, Endpoints, Hist, Rectangles, Segments, RawScatter, validate_layer}
 import "markers.huak".marker
-import "scales.huak".{index, degenerate_pad, searchsorted}
+import "scales.huak".{index, degenerate_pad, searchsorted, category_position}
 import "heatmap.huak" as heat
 import "curves.huak" as curves
 
@@ -119,10 +119,6 @@ fn category_values(item:any) -> list?
     if item.kind == "bar" then return item.xs end
     if item.kind == "boxplot" or item.kind == "dumbbell" then return item.categories end
     none
-end
-
-fn category_position(value:any, cats:list) -> float
-    if len(cats) == 0 then float(value) else float(index(cats, value)) end
 end
 
 // Keep each pair in input order. The first observation can be the larger one.

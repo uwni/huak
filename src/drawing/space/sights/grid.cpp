@@ -2,7 +2,7 @@
 // (sights.hxx): where it starts, where it is halved, and how far the image
 // of the surface may stand beyond the image of each cell's triangles.
 #include "sights.hxx"
-#include "view.hxx"
+#include "../view.hxx"
 #include <BRepTopAdaptor_TopolTool.hxx>
 #include <CSLib.hxx>
 #include <NCollection_Array1.hxx>

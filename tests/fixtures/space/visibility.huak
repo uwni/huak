@@ -9,11 +9,15 @@ top := s.orthographic(-90deg, 90deg)
 ring := s.torus(30pt, 8pt)
 coil := s.on_surface(ring, (0, 0) -- (2*PI, 12*PI))
 axis := (-55pt, 0, -12pt) -- (55pt, 0, -12pt)
-ends := [-55pt, -38pt, -22pt, 22pt, 38pt, 55pt]
+// Projection emits lines back-to-front: hidden (covering == 1) before visible
+// (covering == 0), and within each covering level far-to-near.
+axis_vis_ends := [[-55pt, -38pt], [-22pt, 22pt], [38pt, 55pt]]
+axis_hid_ends := [[-38pt, -22pt], [22pt, 38pt]]
 tol := 0.0001pt
 for order in [[ring, coil, axis], [axis, coil, ring]] do
     projection := s.project(order, top, tolerance: tol, faces: false)
-    axis_index := 0
+    axis_hid := 0
+    axis_vis := 0
     front := 0
     back := 0
     for line in projection.lines do
@@ -22,14 +26,20 @@ for order in [[ring, coil, axis], [axis, coil, ring]] do
                 if line.visible then front = front + 1 else back = back + 1 end
             else
                 box := bounds(line.curve)
-                assert(abs(box[0].x - ends[axis_index]) < tol, "axis start")
-                assert(abs(box[1].x - ends[axis_index+1]) < tol, "axis end")
-                assert(line.visible == (axis_index % 2 == 0), "axis visibility")
-                axis_index = axis_index + 1
+                if not line.visible then
+                    assert(axis_vis == 0, "hidden axis segments precede visible segments")
+                    assert(abs(box[0].x - axis_hid_ends[axis_hid][0]) < tol, "hidden axis start")
+                    assert(abs(box[1].x - axis_hid_ends[axis_hid][1]) < tol, "hidden axis end")
+                    axis_hid = axis_hid + 1
+                else
+                    assert(abs(box[0].x - axis_vis_ends[axis_vis][0]) < tol, "visible axis start")
+                    assert(abs(box[1].x - axis_vis_ends[axis_vis][1]) < tol, "visible axis end")
+                    axis_vis = axis_vis + 1
+                end
             end
         end
     end
-    assert(axis_index == 5 and front == 6 and back == 6, "ring visibility")
+    assert(axis_hid == 2 and axis_vis == 3 and front == 6 and back == 6, "ring visibility")
 end
 
 rect := rectangle((-55pt, -55pt), 110pt, 110pt)
@@ -160,9 +170,30 @@ tile := rectangle((0, 0), 10pt, 10pt)
 tiles := [s.face(tile), s.face(tile, plane: s.Plane(origin: (5pt, 0, 1pt))), s.face(tile, plane: s.Plane(origin: (25pt, 0, 0)))]
 islands := s.project(tiles, top).silhouette()
 assert(len(subpaths(islands)) == 2 and abs(arclength(islands)-90pt) < tol, "overlapping tiles merge and the disjoint tile stays separate")
-for line in s.project([(-5, 0, 0) -- (5, 0, 0), (0, -5, 1) -- (0, 5, 1)], top, faces: false).lines do
-    assert(line.kind == "curve" and line.visible, "crossing ink in the image is not a model intersection")
+// Crossing 3D curves: rear curve paints before front curve regardless of input
+// order, without fragmenting either curve; coplanar curves paint earlier input
+// in front; a cyclic 3-rod weave splits to honor front-over-back at all 3 crossings.
+rear_c := (-5pt, 0, 0) -- (5pt, 0, 0)
+front_c := (0, -5pt, 1pt) -- (0, 5pt, 1pt)
+for pair in [[rear_c, front_c], [front_c, rear_c]] do
+    cross_proj := s.project(pair, top, faces: false)
+    assert(len(cross_proj.lines) == 2, "crossing curves re-merge unbroken")
+    for line in cross_proj.lines do
+        assert(line.kind == "curve" and line.visible, "crossing ink in the image is not a model intersection")
+    end
+    // Rear curve has y == 0 (bounds width 10pt, height 0); front curve has x == 0.
+    b0 := bounds(cross_proj.lines[0].curve)
+    b1 := bounds(cross_proj.lines[1].curve)
+    assert(abs(b0[1].x - b0[0].x - 10pt) < tol and abs(b1[1].y - b1[0].y - 10pt) < tol, "rear curve precedes front curve")
 end
+coplanar_proj := s.project([(-5pt, 0, 0) -- (5pt, 0, 0), (0, -5pt, 0) -- (0, 5pt, 0)], top, faces: false)
+assert(len(coplanar_proj.lines) == 2 and coplanar_proj.lines[0].source == 1 and coplanar_proj.lines[1].source == 0,
+    "coplanar crossing curves paint earlier input source in front")
+rod_a := (-6pt, -3pt, -2pt) -- (6pt, -3pt, 2pt)
+rod_b := (4pt, -6pt, -2pt) -- (-2pt, 6pt, 2pt)
+rod_c := (0pt, 6pt, -2pt) -- (-4pt, -6pt, 2pt)
+weave := s.project([rod_a, rod_b, rod_c], top, faces: false)
+assert(len(weave.lines) >= 4, "3-rod cyclic depth overlap splits to resolve all crossings")
 // The oblique sheets exchange places at x=0 while the flat one stays between them.
 opposite := s.face(rect, plane: s.Plane(u: (1, 0, -0.5)))
 for order in [[tilted, flat, opposite], [opposite, flat, tilted]] do

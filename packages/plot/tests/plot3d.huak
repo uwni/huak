@@ -1,6 +1,6 @@
 import "../plot.huak".*
 import "../plot/panels.huak" as panels
-import "../plot/model3d.huak".Boxes3D
+import "../plot/plot3d/model.huak".Boxes3D
 import assertions.assert
 import color.rgb
 import math.cos
@@ -184,5 +184,37 @@ plotting3d pw2 do
     legend outside("right")
 end
 assert(len(render(fig_wf).children) > 0, "Waterfall3D gradient and slice modes render cleanly")
+
+// 9) Regression cases: zero-touch ribbons, flat-baseline smooth peak (monotone Z),
+// pinched curved smooth ribbon with repeated lower points, degenerate constant-(x,y) ribbon,
+// row-wise none skipping on log10 axis, Waterfall3D legend color consistency, and perspective curves.
+fig_reg := Figure(440pt, 240pt)
+pr1 := add_panel3d(fig_reg, Panel3D(cell: (0, 0)))
+pr2 := add_panel3d(fig_reg, Panel3D(cell: (0, 1), camera: space.perspective(-52deg, 25deg, 600pt)))
+plotting3d pr1 do
+    +Axis3D("x", pr1.x, ticks: Ticks())
+    +Axis3D("y", pr1.y, ticks: Ticks())
+    +Axis3D("z", pr1.z, ticks: Ticks())
+    // Zero-touch in linear and smooth modes + flat-baseline smooth peak.
+    +area3d([0, 1, 2], 0.0, [1.0, 0.0, 1.0], baseline: 0.0, color: rgb(0.2, 0.4, 0.8), opacity: 0.5)
+    +area3d([0, 1, 2, 3, 4], 1.0, [0.0, 0.0, 1.2, 0.0, 0.0], baseline: 0.0, interpolation: "smooth", color: rgb(0.2, 0.7, 0.4), opacity: 0.6)
+    // Pinched curved smooth ribbon with repeated endpoints + degenerate constant-(x,y) ribbon.
+    +Band3D([0.0, 0.0, 1.0, 2.0], [2.0, 2.0, 2.5, 3.0], [0.0, 0.0, 0.1, 0.0], [0.0, 0.0, 1.0, 0.0], interpolation: "smooth", color: rgb(0.8, 0.4, 0.2), opacity: 0.6)
+    +Band3D([1.0, 1.0, 1.0], [3.5, 3.5, 3.5], [0.0, 0.0, 0.0], [0.5, 1.0, 0.5], color: rgb(0.5, 0.5, 0.5))
+    // Waterfall3D legend consistency at series_index > 0 with filled: false and color_mode: "slice".
+    +Waterfall3D([[0.2, 0.8], [0.4, 0.6]], ys: [4.0, 4.5], filled: false, label: typ[WireOnly])
+    +Waterfall3D([[0.3, 0.9], [0.5, 0.7]], ys: [5.0, 5.5], color_mode: "slice", label: typ[SliceMode])
+    legend outside("right")
+end
+plotting3d pr2 do
+    zscale "log10"
+    +Axis3D("x", pr2.x, ticks: Ticks())
+    +Axis3D("y", pr2.y, ticks: Ticks())
+    +Axis3D("z", pr2.z, ticks: Ticks(decades: [1]))
+    // Row 0 has x = none and z = -5: row-wise skipping must ignore z = -5 on log10 axis.
+    +Lines3D([none, 1.0, 2.0], 0.0, [-5.0, 2.0, 10.0], marker: marker("circle", size: 3.5pt))
+    +Scatter3D([none, 1.5, 2.5], 1.0, [-3.0, 4.0, 20.0], stem: true, baseline: 1.0)
+end
+assert(len(render(fig_reg).children) > 0, "Plot3D regression cases render cleanly")
 
 print("plot3d checks passed")

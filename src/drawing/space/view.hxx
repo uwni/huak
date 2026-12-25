@@ -1,7 +1,7 @@
 #pragma once
 // The view the projection entries share, and the helpers that check their
 // arguments and report OCCT's failures through the table's status codes.
-#include "sights.hxx"
+#include "sights/sights.hxx"
 #include "space.hxx"
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -154,6 +154,7 @@ struct HuakView {
     struct Along {
       size_t image;
       double first, last;
+      size_t first_vertex, last_vertex;
       bool keeps;
       // Where the image passes the arc's middle.
       double middle;
@@ -234,31 +235,58 @@ struct HuakView {
   double curveTolerance(size_t index) const {
     return BRep_Tool::Tolerance(curves[element(sources, index, "image").curve]);
   }
-  // Along a straight curve, as a part of it, the point whose image the
-  // image of the curve has at parameter t. A camera with an eye does not
-  // show a part of the curve as that part of its image.
-  double alongLine(size_t index, double t) {
+  struct ArcSample {
+    gp_Pnt point;
+    HuakLook seen;
+    double first_depth, last_depth;
+    double first_tol, last_tol;
+    double line_alpha;
+  };
+  // Evaluates an image's 3D midpoint, screen projection, exact camera depths
+  // at `first` and `last`, and vertex-reach depth uncertainties at `firstLeaves`
+  // and `lastLeaves` with a single curve lookup.
+  ArcSample sampleAlong(size_t index, double first, double middle, double last,
+                        double firstLeaves, double lastLeaves) {
     const auto &source = element(sources, index, "image");
-    double a, b;
-    const auto curve = BRep_Tool::Curve(curves[source.curve], a, b);
-    gp_Pnt p = curve->Value(a), q = curve->Value(b);
-    const gp_Pnt2d shown = plane(index)->Value(t);
-    projector.Transform(p);
-    projector.Transform(q);
-    const double scale = projector.Perspective() ? 1 - p.Z() / projector.Focus() : 1;
-    const double shrink = projector.Perspective() ? -(q.Z() - p.Z()) / projector.Focus() : 0;
-    const double x = (q.X() - p.X()) - shown.X() * shrink, y = (q.Y() - p.Y()) - shown.Y() * shrink;
-    return std::abs(x) >= std::abs(y) ? (shown.X() * scale - p.X()) / x : (shown.Y() * scale - p.Y()) / y;
-  }
-  // The point of an image's curve in space where the image has parameter t.
-  gp_Pnt spacePoint(size_t index, double t) {
-    const auto &source = element(sources, index, "image");
-    if (!source.line)
-      return spline(source.curve)->Value(t);
+    const double baseTol = curveTolerance(index);
+    if (!source.line) {
+      const auto &sp = spline(source.curve);
+      const double lo = sp->FirstParameter(), hi = sp->LastParameter();
+      const gp_Pnt mid = sp->Value(std::clamp(middle, lo, hi));
+      const double fd = depth(sp->Value(std::clamp(first, lo, hi)));
+      const double ld = depth(sp->Value(std::clamp(last, lo, hi)));
+      const double fl = depth(sp->Value(std::clamp(firstLeaves, lo, hi)));
+      const double ll = depth(sp->Value(std::clamp(lastLeaves, lo, hi)));
+      return {mid, look(mid), fd, ld, std::max(baseTol, std::abs(fl - fd)),
+              std::max(baseTol, std::abs(ll - ld)), 0.0};
+    }
     double a, b;
     const auto curve = BRep_Tool::Curve(curves[source.curve], a, b);
     const gp_Pnt p = curve->Value(a), q = curve->Value(b);
-    return gp_Pnt(p.XYZ() + (q.XYZ() - p.XYZ()) * alongLine(index, t));
+    gp_Pnt pc = p, qc = q;
+    projector.Transform(pc);
+    projector.Transform(qc);
+    const double scale = projector.Perspective() ? 1 - pc.Z() / projector.Focus() : 1;
+    const double shrink = projector.Perspective() ? -(qc.Z() - pc.Z()) / projector.Focus() : 0;
+    const double dx = qc.X() - pc.X(), dy = qc.Y() - pc.Y(), dz = qc.Z() - pc.Z();
+    const auto &pl = plane(index);
+    const auto alphaAt = [&](double t, gp_Pnt2d &shown) {
+      shown = pl->Value(t);
+      const double x = dx - shown.X() * shrink, y = dy - shown.Y() * shrink;
+      return std::abs(x) >= std::abs(y) ? (shown.X() * scale - pc.X()) / x : (shown.Y() * scale - pc.Y()) / y;
+    };
+    gp_Pnt2d sFirst, sMid, sLast, sFl, sLl;
+    const double af = alphaAt(first, sFirst);
+    const double am = alphaAt(middle, sMid);
+    const double al = alphaAt(last, sLast);
+    const double afl = alphaAt(firstLeaves, sFl);
+    const double all = alphaAt(lastLeaves, sLl);
+    const double fd = pc.Z() + dz * af;
+    const double ld = pc.Z() + dz * al;
+    const double ft = std::max(baseTol, std::abs(dz * (afl - af)));
+    const double lt = std::max(baseTol, std::abs(dz * (all - al)));
+    const gp_Pnt mid(p.XYZ() + (q.XYZ() - p.XYZ()) * am);
+    return {mid, {sMid.X(), sMid.Y(), pc.Z() + dz * am}, fd, ld, ft, lt, am};
   }
   const TopoDS_Edge &curve(size_t index) const {
     return element(curves, index, "curve");

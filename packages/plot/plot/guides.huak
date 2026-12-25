@@ -56,7 +56,7 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
         i := entry.index
         item:any := panel.layers[i]
         kind:string := item.kind
-        ink := series_color(item, panel.series_indices[i], colors)
+        ink := series_color(item, panel.series_indices[i], colors, fig.ink)
         at := (0pt, 0pt)
         symbol := series_marker(item)
         strokes := dst
@@ -93,13 +93,11 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
                 corner := at+(2pt, -3pt)
                 shape := rectangle(corner, 20pt, 6pt)
                 swatch := ink
+                if kind == "ribbon3d" and item.fill != none then swatch = item.fill end
+                if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
                 if kind == "ribbon3d" then
-                    if item.fill != none then swatch = item.fill end
-                    if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
-                    swatch = swatch.alpha(swatch.a*item.opacity)
-                    if item.filled then append(dst, fill(shape, swatch)) end
+                    if item.filled then append(dst, fill(shape, swatch.alpha(swatch.a*item.opacity))) end
                 else
-                    if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
                     append(dst, fill(shape, swatch))
                     outline:pen? := item.pen
                     if outline != none then append(dst, draw(shape, outline)) end

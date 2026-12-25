@@ -1,5 +1,5 @@
 // The cells of the arrangement and the layers over each.
-#include "view.hxx"
+#include "../view.hxx"
 
 namespace {
 // The direction from the vertex at `centre` toward an arc's point at t,

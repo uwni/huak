@@ -11,7 +11,7 @@ import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 import "bar_labels.huak" as bar_labels
 import "grids.huak" as grids
-import "render3d.huak" as render3d
+import "plot3d/render.huak" as render3d
 
 export fn render(fig:Figure) -> picture
     colors := fig.palette ?? palette.huak()

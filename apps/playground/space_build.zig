@@ -34,7 +34,9 @@ pub fn link(b: *std.Build, kernel: *std.Build.Module) void {
     const occt_headers = occt_wasm.?.path("occt-headers-wasm");
 
     for (adapter_sources) |file| {
-        const part = std.Io.Dir.path.stem(file);
+        const stem = file[0 .. file.len - std.Io.Dir.path.extension(file).len];
+        const part = b.allocator.dupe(u8, stem) catch @panic("OOM");
+        std.mem.replaceScalar(u8, part, '/', '-');
         const cc = std.Build.Step.Run.create(b, b.fmt("compile OCCT WASI {s}", .{part}));
         cc.addFileArg(wasi_sdk.?.path("bin/clang++"));
         cc.addArgs(&.{

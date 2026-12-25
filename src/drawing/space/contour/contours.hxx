@@ -2,8 +2,8 @@
 // What the contour tracer's translation units share: OCCT's contour
 // function on the face's parameters, the samples traced and the curves
 // fitted to them, the edges built from those, and the trace on a grid.
-#include "contour_function.hxx"
-#include "space.hxx"
+#include "function.hxx"
+#include "../space.hxx"
 #include <Adaptor2d_Curve2d.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepTools.hxx>

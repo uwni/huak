@@ -6,10 +6,10 @@
 //! `depth_patch.zig`, batch de Casteljau subdivision of mutually straddling
 //! pairs, and Kahn's topological sort with Newell §3 cycle-breaking.
 const std = @import("std");
-const g = @import("../../geometry.zig");
-const space_shading = @import("../shading.zig");
-const patches_mod = @import("patches.zig");
-const depth_patch = @import("depth_patch.zig");
+const g = @import("../../../geometry.zig");
+const space_shading = @import("../../shading.zig");
+const patches_mod = @import("../patches.zig");
+const depth_patch = @import("patch.zig");
 const Patch = space_shading.Patch;
 const DepthPatch = patches_mod.DepthPatch;
 const Error = space_shading.Error;

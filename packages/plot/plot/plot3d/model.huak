@@ -2,8 +2,8 @@
 // Figure and space.Camera with the 2D plot package and stdlib/space.
 import assertions.assert
 import space
-import "position.huak".Position
-import "model.huak".{Figure, Scale, Ticks, ColorScale, Marker, validate_cell, interval_bounds}
+import "../position.huak".Position
+import "../model.huak".{Figure, Scale, Ticks, ColorScale, Marker, validate_cell, interval_bounds}
 
 export struct Axis3D(axis:string, scale:Scale)
     ticks:Ticks? = none
@@ -260,7 +260,8 @@ export struct Curve3D
     width:length? = none
     dash:list = []
     marker:Marker? = none
-    slice_index:int = -1
+    ink_role:string = ""
+    palette_index:int = -1
     label:text? = none
     legend_line:bool = true
     kind:string = "curve3d"
@@ -278,7 +279,8 @@ export struct Ribbon3D
     fill:color? = none
     opacity:float = 1.0
     light:bool = false
-    slice_index:int = -1
+    ink_role:string = ""
+    palette_index:int = -1
     label:text? = none
     legend_line:bool = true
     kind:string = "ribbon3d"
@@ -322,46 +324,78 @@ export fn add_panel3d(fig:Figure, panel:Panel3D = Panel3D()) -> Panel3D
     panel
 end
 
+fn validate_interpolation(label:string, mode:string)
+    assert(mode == "linear" or mode == "smooth", "unknown "+label+" interpolation: "+mode)
+end
+
+fn validate_opacity(label:string, value:float)
+    assert(value > 0 and value <= 1, label+" opacity must be in (0, 1]")
+end
+
+fn validate_box_style(shading:string, color_mode:string)
+    assert(shading == "flat" or shading == "smooth" or shading == "none", "unknown 3D shading: "+shading)
+    assert(color_mode == "bar" or color_mode == "gradient", "unknown 3D color_mode: "+color_mode)
+end
+
+export fn validate_broadcast(cols:list, label:string) -> int
+    n := -1
+    for col in cols do
+        t := typeof(col)
+        if t == "list" then
+            m := len(col)
+            if n < 0 then n = m else assert(m == n, label+" data lengths differ") end
+        else
+            assert(t == "int" or t == "number" or t == "string", label+" scalar coordinate must be a number or string")
+        end
+    end
+    assert(n >= 0, label+" requires at least one list coordinate")
+    n
+end
+
 export fn validate_layer3d(item:any)
     kind:string := item.kind
     assert(kind == "heatmap3d" or kind == "bar3d" or kind == "surface3d" or kind == "graph3d" or kind == "lines3d" or kind == "band3d" or kind == "scatter3d" or kind == "waterfall3d", "layer kind "+kind+" requires a 2D panel")
     if kind == "heatmap3d" then
         h:Heatmap3D := item
         assert(h.gap.x >= 0 and h.gap.x < 1 and h.gap.y >= 0 and h.gap.y < 1, "heatmap3d gap must be in [0, 1)")
-        assert(h.shading == "flat" or h.shading == "smooth" or h.shading == "none", "unknown 3D shading: "+h.shading)
-        assert(h.color_mode == "bar" or h.color_mode == "gradient", "unknown 3D color_mode: "+h.color_mode)
+        validate_box_style(h.shading, h.color_mode)
     elseif kind == "bar3d" then
         b:Bar3D := item
         assert(len(b.xs) == len(b.ys) and len(b.xs) == len(b.zs), "bar3d data lengths differ")
         assert(b.dx > 0 and b.dy > 0, "bar3d width must be positive")
-        assert(b.shading == "flat" or b.shading == "smooth" or b.shading == "none", "unknown 3D shading: "+b.shading)
-        assert(b.color_mode == "bar" or b.color_mode == "gradient", "unknown 3D color_mode: "+b.color_mode)
+        validate_box_style(b.shading, b.color_mode)
     elseif kind == "surface3d" then
         s:Surface3D := item
-        assert(s.interpolation == "smooth" or s.interpolation == "linear", "unknown surface3d interpolation: "+s.interpolation)
+        validate_interpolation("surface3d", s.interpolation)
     elseif kind == "graph3d" then
         g:Graph3D := item
         _ := interval_bounds("graph3d", g.x_interval)
         _ = interval_bounds("graph3d", g.y_interval)
         ny := g.y_samples ?? g.samples
         assert(g.samples >= 2 and ny >= 2, "graph3d samples must be at least 2")
-        assert(g.interpolation == "smooth" or g.interpolation == "linear", "unknown graph3d interpolation: "+g.interpolation)
+        validate_interpolation("graph3d", g.interpolation)
     elseif kind == "lines3d" then
         l:Lines3D := item
-        assert(l.interpolation == "linear" or l.interpolation == "smooth", "unknown lines3d interpolation: "+l.interpolation)
+        _ := validate_broadcast([l.xs, l.ys, l.zs], "lines3d")
+        validate_interpolation("lines3d", l.interpolation)
     elseif kind == "band3d" then
         b:Band3D := item
-        assert(b.interpolation == "linear" or b.interpolation == "smooth", "unknown band3d interpolation: "+b.interpolation)
-        assert(b.opacity > 0 and b.opacity <= 1, "band3d opacity must be in (0, 1]")
+        _ := validate_broadcast([b.xs, b.ys, b.lower, b.upper], "band3d")
+        validate_interpolation("band3d", b.interpolation)
+        validate_opacity("band3d", b.opacity)
     elseif kind == "scatter3d" then
         s:Scatter3D := item
+        n := validate_broadcast([s.xs, s.ys, s.zs], "scatter3d")
+        assert(len(s.sizes) == 0 or len(s.sizes) == n, "scatter3d sizes length differs from data")
+        assert(len(s.colors) == 0 or len(s.colors) == n, "scatter3d colors length differs from data")
         assert(s.stem_axis == "x" or s.stem_axis == "y" or s.stem_axis == "z", "unknown scatter3d stem_axis: "+s.stem_axis)
     elseif kind == "waterfall3d" then
         w:Waterfall3D := item
         assert(w.slice == "x" or w.slice == "y", "unknown waterfall3d slice axis: "+w.slice)
-        assert(w.interpolation == "linear" or w.interpolation == "smooth", "unknown waterfall3d interpolation: "+w.interpolation)
+        validate_interpolation("waterfall3d", w.interpolation)
         assert(w.color_mode == "gradient" or w.color_mode == "slice", "unknown waterfall3d color_mode: "+w.color_mode)
-        assert(w.opacity > 0 and w.opacity <= 1, "waterfall3d opacity must be in (0, 1]")
+        validate_opacity("waterfall3d", w.opacity)
+        assert(w.filled or w.edges, "waterfall3d requires filled or edges")
     end
 end
 

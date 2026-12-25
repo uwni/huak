@@ -2,13 +2,13 @@
 // left: opaque height-colored waterfall slices with colorbar;
 // right: translucent smooth slices revealing occluded rear spectral peaks.
 import "../plot.huak".*
-import math.{pow, sin}
+import math.{pow, sin, E}
 import palette
 import space
 
 fn gauss(x:float, mu:float, sigma:float) -> float
     d := (x-mu)/sigma
-    pow(2.718281828459045, -0.5*d*d)
+    pow(E, -0.5*d*d)
 end
 
 n_freq := 37
