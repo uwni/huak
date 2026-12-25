@@ -1,4 +1,4 @@
-//! Runtime assertion helpers built on the VM `panic` primitive.
+//! Assertion helpers built on the VM `panic` primitive.
 
 /// Abort script execution with `message` if `condition` is false.
 export fn assert(condition:bool, message:string = "assertion failed")
