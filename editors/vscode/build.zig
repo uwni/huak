@@ -51,6 +51,8 @@ pub fn build(b: *std.Build) !void {
         \\  <Default Extension="txt" ContentType="text/plain"/>
         \\  <Default Extension="dylib" ContentType="application/octet-stream"/>
         \\  <Default Extension="so" ContentType="application/octet-stream"/>
+        \\  <Default Extension="dll" ContentType="application/octet-stream"/>
+        \\  <Default Extension="exe" ContentType="application/octet-stream"/>
         \\</Types>
     );
     _ = files.addCopyFile(b.path("package.json"), "extension/package.json");
@@ -73,9 +75,13 @@ pub fn build(b: *std.Build) !void {
             .exclude_extensions = &.{ ".ts", ".map", ".tsbuildinfo" },
         });
     }
-    const zip = b.addSystemCommand(&.{ "zip", "-q", "-X", "-r" });
-    zip.setCwd(files.getDirectory());
-    const vsix = zip.addOutputFileArg("huak.vsix");
-    zip.addArg(".");
+    const use_7z = b.graph.host.result.os.tag == .windows and b.findProgram(.{ .names = &.{"zip"} }) == null;
+    const archive = if (use_7z)
+        b.addSystemCommand(&.{ "7z", "a", "-tzip", "-bso0", "-bsp0" })
+    else
+        b.addSystemCommand(&.{ "zip", "-q", "-X", "-r" });
+    archive.setCwd(files.getDirectory());
+    const vsix = archive.addOutputFileArg("huak.vsix");
+    archive.addArg(".");
     b.getInstallStep().dependOn(&b.addInstallFile(vsix, "huak.vsix").step);
 }

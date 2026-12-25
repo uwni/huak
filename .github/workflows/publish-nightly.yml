@@ -28,7 +28,7 @@ jobs:
           COMPONENT: ${{ inputs.component }}
         run: |
           shopt -s nullglob
-          assets=(./*.tar.gz ./*.pdf)
+          assets=(./*.tar.gz ./*.pdf ./*.vsix)
           if (( ${#assets[@]} == 0 )); then
             echo "No release assets found in dist/" >&2
             exit 1
