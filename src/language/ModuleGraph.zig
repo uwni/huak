@@ -45,7 +45,7 @@ pub const Unit = struct {
     headers: Parser.Headers,
     scopes: []lexical.Symbols,
     imports: std.ArrayList(Import) = .empty,
-    public_names: std.StringArrayHashMapUnmanaged(PublicSymbol) = .{},
+    public_names: std.array_hash_map.String(PublicSymbol) = .empty,
     loading: bool = true,
     native_namespace: ?Namespace = null,
     file_value: ?@import("data.zig").FileValue = null,
