@@ -83,6 +83,7 @@ fn measure(panel:View, fig:Figure)
         for item in panel.layers do
             cs := color_scale_of(item)
             if cs != none then
+                if panel.color_layer != none and same_ref(cs, panel.color_layer) then continue end
                 assert(panel.color_layer == none, "colorbar requires exactly one heatmap or color-mapped layer per panel")
                 panel.color_layer = cs
             end

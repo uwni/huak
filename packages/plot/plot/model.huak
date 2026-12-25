@@ -605,9 +605,9 @@ end
 
 export fn stroked(item:any, ink:pen) -> any
     kind:string := item.kind
-    assert(kind != "band" and kind != "annotation", kind + " takes no stroke pen")
+    assert(kind != "band" and kind != "band3d" and kind != "annotation", kind + " takes no stroke pen")
     result := copy(item)
-    if kind == "marker" or kind == "scatter" then result.stroked = true end
+    if kind == "marker" or kind == "scatter" or kind == "scatter3d" then result.stroked = true end
     result.pen = ink
     result
 end

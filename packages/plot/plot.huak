@@ -4,7 +4,7 @@ import "plot/position.huak".{Position, inside, outside}
 export Position, inside, outside
 // Independent plotting package. Call forms are ordinary exported mixfix roles.
 import "plot/model.huak".{Figure, Panel, Scale, Ticks, Axis, Grid, Marker, BarLabels, BarDatum, GrowFromBaseline, Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric, add_panel, derived, named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels, insert, on_scales, arrowed}
-import "plot/model3d.huak".{Panel3D, Axis3D, Heatmap3D, Bar3D, Surface3D, Graph3D, add_panel3d, insert3d}
+import "plot/model3d.huak".{Panel3D, Axis3D, Heatmap3D, Bar3D, Surface3D, Graph3D, Lines3D, Band3D, Scatter3D, Waterfall3D, area3d, add_panel3d, insert3d}
 import space
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
@@ -12,7 +12,7 @@ import "plot/fills.huak".linear
 import "plot/statistics.huak".{area, where_above, where_below}
 export Figure, Panel, Panel3D, Scale, Ticks, Axis, Axis3D, Grid, Marker, BarLabels, BarDatum, GrowFromBaseline
 export Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
-export Heatmap3D, Bar3D, Surface3D, Graph3D
+export Heatmap3D, Bar3D, Surface3D, Graph3D, Lines3D, Band3D, Scatter3D, Waterfall3D, area3d
 export add_panel, add_panel3d, derived, area, where_above, where_below
 export on_scales, arrowed
 export named, marked, sized, colored, filled, stroked, dashed, grouped, stacked, with_labels
@@ -40,6 +40,11 @@ mixfix(Hist) hist _ in unary
 mixfix(Heatmap) heatmap _ in unary
 mixfix(Heatmap3D) heatmap3d _ in unary
 mixfix(Surface3D) surface3d _ in unary
+mixfix(Lines3D) lines3d x _ y _ z _ in unary
+mixfix(Band3D) band3d x _ y _ lower _ upper _ in unary
+mixfix(area3d) area3d x _ y _ z _ in unary
+mixfix(Scatter3D) scatter3d x _ y _ z _ in unary
+mixfix(Waterfall3D) waterfall3d _ in unary
 mixfix(Errorbars) errorbars x _ y _ errors _ in unary
 mixfix(Band) band x _ lower _ upper _ in unary
 mixfix(area) area x _ y _ in unary

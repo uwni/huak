@@ -229,3 +229,29 @@ test "aggregate VM every allocation failure releases mixed graphs and argument b
     program.argument_bindings = &.{.{ .slots = &.{ 1, 0 }, .parameter_count = 2 }};
     try std.testing.checkAllAllocationFailures(std.testing.allocator, aggregateAllocationProbe, .{&program});
 }
+
+test "typeof returns runtime type names for primitives, collections, and structs" {
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    program.records = &.{.{ .name = "Tag", .fields = &.{.{ .name = "x", .kind = .int, .span = .{ .start = 0, .end = 0 } }} }};
+    var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer machine.deinit();
+    const items = [_]Value{.{ .int = 1 }};
+    const list_val = types.listView(&items);
+    const dict_val = try aggregates.makeDict(&machine, &.{});
+    const rec_val = try aggregates.makeRecord(&machine, 0, &.{.{ .int = 7 }});
+    const cases = [_]struct { val: Value, name: []const u8 }{
+        .{ .val = .{ .int = 3 }, .name = "int" },
+        .{ .val = .{ .number = 1.5 }, .name = "number" },
+        .{ .val = .{ .boolean = true }, .name = "boolean" },
+        .{ .val = .{ .string = "[1]" }, .name = "string" },
+        .{ .val = .none, .name = "none" },
+        .{ .val = list_val, .name = "list" },
+        .{ .val = dict_val, .name = "dict" },
+        .{ .val = rec_val, .name = "Tag" },
+    };
+    for (cases) |tc| {
+        const res = (try builtin_calls.coreBuiltin(&machine, .typeof, &.{tc.val})).?;
+        try std.testing.expectEqualStrings(tc.name, res.string);
+    }
+}

@@ -3,7 +3,7 @@
 import assertions.assert
 import space
 import "position.huak".Position
-import "model.huak".{Figure, Scale, Ticks, ColorScale, validate_cell, interval_bounds}
+import "model.huak".{Figure, Scale, Ticks, ColorScale, Marker, validate_cell, interval_bounds}
 
 export struct Axis3D(axis:string, scale:Scale)
     ticks:Ticks? = none
@@ -99,6 +99,93 @@ export struct Graph3D(f:fn(float, float) -> float, x_interval:list, y_interval:l
     kind:string = "graph3d"
 end
 
+// 3D polyline or smooth space curve. Scalar coordinates broadcast to fix a
+// plane (e.g., y = c pins the curve to a slice plane).
+export struct Lines3D(xs:any, ys:any, zs:any)
+    interpolation:string = "linear"
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    marker:Marker? = none
+    x:Scale? = none
+    y:Scale? = none
+    z:Scale? = none
+    legend_line:bool = true
+    kind:string = "lines3d"
+end
+
+// 3D filled curtain or ribbon between `lower` and `upper` Z curves. Supports
+// planar slices (scalar x or y) and curved 3D ribbons; pure fill, no stroke.
+export struct Band3D(xs:any, ys:any, lower:any, upper:any)
+    interpolation:string = "linear"
+    label:text? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    opacity:float = 1.0
+    colormap:list? = none
+    clim:list? = none
+    light:bool = false
+    x:Scale? = none
+    y:Scale? = none
+    z:Scale? = none
+    legend_line:bool = true
+    kind:string = "band3d"
+end
+
+export fn area3d(xs:any, ys:any, zs:any; baseline:float = 0.0, interpolation:string = "linear", label:text? = none, color:color? = none, filled:bool = true, fill:color? = none, opacity:float = 1.0, colormap:list? = none, clim:list? = none, light:bool = false, x:Scale? = none, y:Scale? = none, z:Scale? = none, legend_line:bool = true) -> Band3D
+    Band3D(xs, ys, baseline, zs, interpolation:, label:, color:, filled:, fill:, opacity:, colormap:, clim:, light:, x:, y:, z:, legend_line:)
+end
+
+// 3D scatter markers with optional drop-line stems (e.g., discrete spectra).
+export struct Scatter3D(xs:any, ys:any, zs:any)
+    label:text? = none
+    color:color? = none
+    filled:bool? = none
+    fill:color? = none
+    stroked:bool? = none
+    pen:pen? = none
+    marker:Marker? = none
+    sizes:list = []
+    colors:list = []
+    stem:bool = false
+    baseline:float = 0.0
+    stem_axis:string = "z"
+    stem_pen:pen? = none
+    x:Scale? = none
+    y:Scale? = none
+    z:Scale? = none
+    legend_line:bool = true
+    kind:string = "scatter3d"
+end
+
+// 3D waterfall chart over a rectangular matrix: slices along y (rows) or x
+// (columns) combining Band3D curtains with Lines3D top ridges.
+export struct Waterfall3D(values:list)
+    xs:list = []
+    ys:list = []
+    slice:string = "y"
+    baseline:float = 0.0
+    interpolation:string = "linear"
+    colormap:list? = none
+    clim:list? = none
+    color:color? = none
+    color_mode:string = "gradient"
+    opacity:float = 1.0
+    light:bool = false
+    filled:bool = true
+    edges:bool = true
+    pen:pen? = none
+    label:text? = none
+    x:Scale? = none
+    y:Scale? = none
+    z:Scale? = none
+    legend_line:bool = true
+    kind:string = "waterfall3d"
+end
+
 export struct Panel3D
     cell:vec2 = (0, 0)
     x:Scale = Scale()
@@ -163,6 +250,61 @@ export struct GridSurface3D
     kind:string = "grid_surface3d"
 end
 
+export struct Curve3D
+    xs:list
+    ys:list
+    zs:list
+    interpolation:string = "linear"
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    marker:Marker? = none
+    slice_index:int = -1
+    label:text? = none
+    legend_line:bool = true
+    kind:string = "curve3d"
+end
+
+export struct Ribbon3D
+    xs:list
+    ys:list
+    lower:list
+    upper:list
+    interpolation:string = "linear"
+    color_scale:ColorScale? = none
+    color:color? = none
+    filled:bool = true
+    fill:color? = none
+    opacity:float = 1.0
+    light:bool = false
+    slice_index:int = -1
+    label:text? = none
+    legend_line:bool = true
+    kind:string = "ribbon3d"
+end
+
+export struct Points3D
+    xs:list
+    ys:list
+    zs:list
+    color:color? = none
+    filled:bool? = none
+    fill:color? = none
+    stroked:bool? = none
+    pen:pen? = none
+    marker:Marker? = none
+    sizes:list = []
+    colors:list = []
+    stem:bool = false
+    baseline:float = 0.0
+    stem_axis:string = "z"
+    stem_pen:pen? = none
+    label:text? = none
+    legend_line:bool = true
+    kind:string = "points3d"
+end
+
 fn validate_axis3d(axis:string)
     assert(axis == "x" or axis == "y" or axis == "z", "unknown 3D axis: "+axis)
 end
@@ -182,7 +324,7 @@ end
 
 export fn validate_layer3d(item:any)
     kind:string := item.kind
-    assert(kind == "heatmap3d" or kind == "bar3d" or kind == "surface3d" or kind == "graph3d", "layer kind "+kind+" requires a 2D panel")
+    assert(kind == "heatmap3d" or kind == "bar3d" or kind == "surface3d" or kind == "graph3d" or kind == "lines3d" or kind == "band3d" or kind == "scatter3d" or kind == "waterfall3d", "layer kind "+kind+" requires a 2D panel")
     if kind == "heatmap3d" then
         h:Heatmap3D := item
         assert(h.gap.x >= 0 and h.gap.x < 1 and h.gap.y >= 0 and h.gap.y < 1, "heatmap3d gap must be in [0, 1)")
@@ -204,6 +346,22 @@ export fn validate_layer3d(item:any)
         ny := g.y_samples ?? g.samples
         assert(g.samples >= 2 and ny >= 2, "graph3d samples must be at least 2")
         assert(g.interpolation == "smooth" or g.interpolation == "linear", "unknown graph3d interpolation: "+g.interpolation)
+    elseif kind == "lines3d" then
+        l:Lines3D := item
+        assert(l.interpolation == "linear" or l.interpolation == "smooth", "unknown lines3d interpolation: "+l.interpolation)
+    elseif kind == "band3d" then
+        b:Band3D := item
+        assert(b.interpolation == "linear" or b.interpolation == "smooth", "unknown band3d interpolation: "+b.interpolation)
+        assert(b.opacity > 0 and b.opacity <= 1, "band3d opacity must be in (0, 1]")
+    elseif kind == "scatter3d" then
+        s:Scatter3D := item
+        assert(s.stem_axis == "x" or s.stem_axis == "y" or s.stem_axis == "z", "unknown scatter3d stem_axis: "+s.stem_axis)
+    elseif kind == "waterfall3d" then
+        w:Waterfall3D := item
+        assert(w.slice == "x" or w.slice == "y", "unknown waterfall3d slice axis: "+w.slice)
+        assert(w.interpolation == "linear" or w.interpolation == "smooth", "unknown waterfall3d interpolation: "+w.interpolation)
+        assert(w.color_mode == "gradient" or w.color_mode == "slice", "unknown waterfall3d color_mode: "+w.color_mode)
+        assert(w.opacity > 0 and w.opacity <= 1, "waterfall3d opacity must be in (0, 1]")
     end
 end
 
@@ -221,6 +379,6 @@ end
 export fn color_scale_of(item:any) -> ColorScale?
     kind:string := item.kind
     if kind == "cells" then return ColorScale(item.clim, item.colormap) end
-    if kind == "boxes3d" or kind == "grid_surface3d" then return item.color_scale end
+    if kind == "boxes3d" or kind == "grid_surface3d" or kind == "ribbon3d" then return item.color_scale end
     none
 end

@@ -124,4 +124,65 @@ plotting3d pd do
 end
 assert(len(render(fig_dsl).children) > 0, "log10 zscale bar3d renders")
 
+// 7) Lines3D & Band3D scalar broadcasting (planar slices + zero crossings +
+// curved 3D ribbons in linear and smooth modes + category scalar "[A]").
+fig_p2 := Figure(420pt, 240pt)
+p_slice := add_panel3d(fig_p2, Panel3D(cell: (0, 0)))
+p_curve := add_panel3d(fig_p2, Panel3D(cell: (0, 1)))
+plotting3d p_slice do
+    +Axis3D("x", p_slice.x, ticks: Ticks())
+    +Axis3D("y", p_slice.y, ticks: Ticks())
+    +Axis3D("z", p_slice.z, ticks: Ticks())
+    // Scalar category string shaped like a list must stay a scalar, not a list.
+    +area3d([0, 1, 2, 3], "[A]", [-1.0, 1.5, -0.5, 2.0], baseline: 0.0, opacity: 0.45, color: rgb(0.2, 0.5, 0.8), label: typ[Wave])
+    +lines3d x [0, 1, 2, 3] y "[A]" z [-1.0, 1.5, -0.5, 2.0] named typ[Ridge] dashed [3pt, 2pt]
+    +band3d x [0, 1, 2, 3] y "[B]" lower [0.0, 0.2, 0.1, 0.0] upper [0.8, 1.2, 0.9, 1.4] filled rgb(0.8, 0.4, 0.2)
+    +Scatter3D(3.0, ["[A]", "[B]"], [2.0, 1.4], stem: true, baseline: 0.0, sizes: [4pt, 5pt], colors: [rgb(0.8, 0.2, 0.2), rgb(0.2, 0.6, 0.3)], label: typ[Peaks])
+    legend outside("right")
+end
+v_p2 := panels.prepare(fig_p2)
+assert(v_p2[0].y.kind == "category" and len(v_p2[0].y.categories) == 2, "scalar string broadcasts to category axis")
+assert(v_p2[0].z.low <= -1.0 and v_p2[0].z.high >= 2.0, "oscillating band z range")
+
+// Curved 3D helix ribbon (both x and y vary) + smooth curve + none gaps + x-axis stem.
+hx := [cos(i*0.5*1rad) for i in 0:10]
+hy := [math.sin(i*0.5*1rad) for i in 0:10]
+hz := [0.2*i for i in 0:10]
+plotting3d p_curve do
+    +Axis3D("x", p_curve.x, ticks: Ticks())
+    +Axis3D("y", p_curve.y, ticks: Ticks())
+    +Axis3D("z", p_curve.z, ticks: Ticks())
+    +Band3D(hx, hy, [0.0 for i in 0:10], hz, interpolation: "smooth", colormap: palette.viridis(), opacity: 0.7)
+    +Lines3D([0.0, 0.5, none, 0.8, 1.0], [0.0, 0.2, 0.3, 0.4, 0.5], [0.2, 0.8, 0.5, 1.1, 1.5], interpolation: "smooth", marker: marker("diamond", size: 4pt))
+    +Scatter3D([0.6, 0.9], [0.2, -0.3], [1.0, 1.4], stem: true, stem_axis: "x", baseline: -1.0)
+    colorbar "right"
+end
+assert(len(render(fig_p2).children) > 0, "Lines3D, Band3D, Scatter3D render cleanly")
+
+// 8) Waterfall3D: default gradient + colorbar, slice: "x", slice color_mode,
+// translucent smooth mode, and missing cells.
+wf_mat := [
+    [0.2, 0.8, 1.2, 0.5],
+    [0.1, 0.5, none, 0.9],
+    [0.3, 1.1, 0.9, 0.4],
+]
+fig_wf := Figure(440pt, 220pt)
+pw1 := add_panel3d(fig_wf, Panel3D(cell: (0, 0)))
+pw2 := add_panel3d(fig_wf, Panel3D(cell: (0, 1)))
+plotting3d pw1 do
+    +Axis3D("x", pw1.x, ticks: Ticks())
+    +Axis3D("y", pw1.y, ticks: Ticks())
+    +Axis3D("z", pw1.z, ticks: Ticks())
+    +waterfall3d wf_mat
+    colorbar "right"
+end
+plotting3d pw2 do
+    +Axis3D("x", pw2.x, ticks: Ticks())
+    +Axis3D("y", pw2.y, ticks: Ticks())
+    +Axis3D("z", pw2.z, ticks: Ticks())
+    +Waterfall3D(wf_mat, slice: "x", color_mode: "slice", interpolation: "smooth", opacity: 0.7, label: typ[Slices])
+    legend outside("right")
+end
+assert(len(render(fig_wf).children) > 0, "Waterfall3D gradient and slice modes render cleanly")
+
 print("plot3d checks passed")

@@ -1,0 +1,69 @@
+// STFT time-frequency waterfall charts from a 2D spectrogram matrix:
+// left: opaque height-colored waterfall slices with colorbar;
+// right: translucent smooth slices revealing occluded rear spectral peaks.
+import "../plot.huak".*
+import math.{pow, sin}
+import palette
+import space
+
+fn gauss(x:float, mu:float, sigma:float) -> float
+    d := (x-mu)/sigma
+    pow(2.718281828459045, -0.5*d*d)
+end
+
+n_freq := 37
+n_time := 11
+freqs := [float(i)/(n_freq-1)*10.0 for i in 0:n_freq-1]
+times := [float(j)/(n_time-1)*5.0 for j in 0:n_time-1]
+
+// Dual chirp plus a mid-band transient pulse.
+spec := []
+for j in 0:n_time-1 do
+    t := times[j]
+    f1 := 1.8+1.15*t
+    f2 := 8.2-0.75*t+0.4*sin(t*1.2*1rad)
+    pulse := 0.72*gauss(t, 2.5, 0.65)
+    row := []
+    for i in 0:n_freq-1 do
+        f := freqs[i]
+        v := 0.54*gauss(f, f1, 0.52)+0.40*gauss(f, f2, 0.62)+0.42*pulse*gauss(f, 5.0, 0.42)+0.03
+        row += [v]
+    end
+    spec += [row]
+end
+
+fig := figure with width 19cm height 8.8cm
+left := add_panel3d(fig, Panel3D(
+    cell: (0, 0),
+    camera: space.orthographic(-56deg, 28deg),
+    box_ratio: (1.15, 1.0, 0.7),
+))
+right := add_panel3d(fig, Panel3D(
+    cell: (0, 1),
+    camera: space.orthographic(-56deg, 28deg),
+    box_ratio: (1.15, 1.0, 0.7),
+))
+
+plotting3d left do
+    title typ[STFT Waterfall (Opaque)]
+    +Axis3D("x", left.x, ticks: Ticks(step: 2), label: typ[Frequency (kHz)])
+    +Axis3D("y", left.y, ticks: Ticks(step: 1), label: typ[Time (s)])
+    +Axis3D("z", left.z, ticks: Ticks(step: 0.25), label: typ[Power])
+    +Waterfall3D(spec, xs: freqs, ys: times, colormap: palette.viridis(), clim: [0.0, 1.0])
+    colorbar "right"
+end
+
+plotting3d right do
+    title typ[Translucent Smooth Slices]
+    +Axis3D("x", right.x, ticks: Ticks(step: 2), label: typ[Frequency (kHz)])
+    +Axis3D("y", right.y, ticks: Ticks(step: 1), label: typ[Time (s)])
+    +Axis3D("z", right.z, ticks: Ticks(step: 0.25), label: typ[Power])
+    +Waterfall3D(spec, xs: freqs, ys: times, interpolation: "smooth", opacity: 0.72, colormap: palette.viridis(), clim: [0.0, 1.0])
+    colorbar "right"
+end
+
+fig.grids += [
+    Grid(ticks: Ticks(step: 0.25), z: left.z, across: [left]),
+    Grid(ticks: Ticks(step: 0.25), z: right.z, across: [right]),
+]
+default render fig

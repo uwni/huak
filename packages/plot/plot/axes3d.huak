@@ -165,14 +165,16 @@ export fn fit_box(origin:vec2, size:vec2, panel:Panel3D, axes:list) -> Fit3D
             // Horizontal axes place ticks along slanted front edges and title at midpoint.
             tick_y := (tick+4pt)*abs(out.y)+r.max_h
             title_y := tick_y
+            title_x := r.max_w*0.65+tick+4pt
             if heading != none then
                 hext := labels.extent(heading)
                 title_y = tick_y+hext.y+6pt
+                title_x = max(title_x, hext.x*0.35+r.max_w*0.5*abs(out.x)+tick+6pt)
             end
             if out.y < -0.1 then pad_b = max(pad_b, title_y*0.85) end
             if out.y > 0.1 then pad_t = max(pad_t, title_y*0.85) end
-            if out.x < -0.15 then pad_l = max(pad_l, r.max_w*0.7+tick+4pt) end
-            if out.x > 0.15 then pad_r = max(pad_r, r.max_w*0.7+tick+4pt) end
+            if out.x < -0.15 then pad_l = max(pad_l, title_x) end
+            if out.x > 0.15 then pad_r = max(pad_r, title_x) end
         end
     end
     avail := (size.x-pad_l-pad_r, size.y-pad_b-pad_t)

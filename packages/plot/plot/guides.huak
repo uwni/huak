@@ -77,26 +77,33 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
                 markers.endpoints(dst, strokes, ends, [a], [b], ink)
             end
         elseif item.legend_line then
-            if kind == "lines" or kind == "errorbars" then strokes = markers.underlay(dst, symbol) end
+            if kind == "lines" or kind == "errorbars" or kind == "curve3d" then strokes = markers.underlay(dst, symbol) end
             if kind == "arrow" or kind == "lines" or kind == "hline" or kind == "vline" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(strokes, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
-            elseif kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
+            elseif kind == "curve3d" or kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
                 stroke := series_pen(item, ink, fig.line_width)
-                arrows.stroke(dst, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, "none", 6pt, none)
+                arrows.stroke(strokes, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, "none", 6pt, none)
             elseif kind == "errorbars" then
                 stroke := series_pen(item, ink, fig.line_width)
                 a := at+(12pt, -5pt); b := at+(12pt, 5pt); cap := (3pt, 0pt)
                 if item.orientation == "horizontal" then a = at+(3pt, 0pt); b = at+(21pt, 0pt); cap = (0pt, 3pt) end
                 axes.segment(strokes, a, b, stroke); axes.segment(strokes, a-cap, a+cap, stroke); axes.segment(strokes, b-cap, b+cap, stroke)
-            elseif kind == "boxes3d" or kind == "grid_surface3d" then
+            elseif kind == "boxes3d" or kind == "grid_surface3d" or kind == "ribbon3d" then
                 corner := at+(2pt, -3pt)
                 shape := rectangle(corner, 20pt, 6pt)
                 swatch := ink
-                if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
-                append(dst, fill(shape, swatch))
-                outline:pen? := item.pen
-                if outline != none then append(dst, draw(shape, outline)) end
+                if kind == "ribbon3d" then
+                    if item.fill != none then swatch = item.fill end
+                    if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
+                    swatch = swatch.alpha(swatch.a*item.opacity)
+                    if item.filled then append(dst, fill(shape, swatch)) end
+                else
+                    if item.color_scale != none then swatch = palette.sample(item.color_scale.colormap, 0.5) end
+                    append(dst, fill(shape, swatch))
+                    outline:pen? := item.pen
+                    if outline != none then append(dst, draw(shape, outline)) end
+                end
             elseif kind == "rectangles" or kind == "band" then
                 corner := at+(2pt, -3pt)
                 extent := (20pt, 6pt)

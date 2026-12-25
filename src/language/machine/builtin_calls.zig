@@ -98,6 +98,16 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
             const key = templates.SequenceKey.of;
             return .{ .boolean = std.meta.eql(key(arg.left), key(arg.right)) };
         },
+        .typeof => {
+            const value = builtin.arguments(.typeof, args).value;
+            const name: []const u8 = switch (value.valueType()) {
+                .builtin => |b| b.name(),
+                .nominal => |index| self.program.records[index].name,
+                .function_signature => "function",
+                .optional => unreachable,
+            };
+            return .{ .string = name };
+        },
         .copy => {
             const original = builtin.arguments(.copy, args).value;
             if (original != .object) return try aggregates.copyValue(self, original);

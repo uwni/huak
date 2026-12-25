@@ -17,6 +17,7 @@ pub const prelude = .{
     .dict_keys = .{ .name = "keys", .implicit = true, .args = .{ .dictionary = .dict }, .minimum = 1, .result = .list },
     .copy = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .any },
     .same_ref = .{ .implicit = true, .args = .{ .left = .any, .right = .any }, .minimum = 2, .result = .boolean },
+    .typeof = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .string },
 };
 
 pub const math = .{

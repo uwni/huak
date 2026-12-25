@@ -22,7 +22,7 @@ pub fn main(init: std.process.Init) !void {
         const output = try check.huak(&.{ "run", try check.fmt("tests/{s}.huak", .{name}) }, true);
         try contains(output, "checks passed");
     }
-    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "heatmap3d", "bar3d", "surface3d", "markers", "composition", "four_sides", "broken_axes", "functions", "chirplet", "waveforms", "domains", "stock", "sankey" };
+    const examples = [_][]const u8{ "basic", "axes", "shared_grid", "interior_axes", "secondary_scale", "statistical", "bar_labels", "dumbbell", "heatmap", "heatmap3d", "bar3d", "surface3d", "fourier3d", "waterfall3d", "markers", "composition", "four_sides", "broken_axes", "functions", "chirplet", "waveforms", "domains", "stock", "sankey" };
     for (examples) |name| {
         const source = try check.fmt("examples/{s}.huak", .{name});
         _ = try check.huak(&.{ "check", source }, true);

@@ -35,12 +35,11 @@ end
 
 export fn series_marker(item:any) -> Marker?
     kind:string := item.kind
-    if kind == "lines" or kind == "errorbars" then
+    if kind == "lines" or kind == "errorbars" or kind == "curve3d" then
         item.marker
-    elseif kind == "scatter" then
-        s:Scatter := item
-        symbol := s.marker ?? markers.marker()
-        markers.inherited(symbol, filled: s.filled, fill: s.fill, stroked: s.stroked, pen: s.pen)
+    elseif kind == "scatter" or kind == "points3d" then
+        symbol := item.marker ?? markers.marker()
+        markers.inherited(symbol, filled: item.filled, fill: item.fill, stroked: item.stroked, pen: item.pen)
     elseif kind == "raw_scatter" then
         rs:RawScatter := item
         symbol := rs.marker ?? markers.marker("circle", size: 3pt)

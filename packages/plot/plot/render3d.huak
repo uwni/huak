@@ -10,27 +10,18 @@ import geometry.point_at
 import object.{append, draw, fill}
 import transform.{transformed, translate}
 import "model.huak".{Figure, ColorScale}
-import "model3d.huak".{Panel3D, Boxes3D, GridSurface3D}
+import "model3d.huak".{Panel3D, Boxes3D, GridSurface3D, Curve3D, Ribbon3D, Points3D}
 import "scales.huak" as scales
 import "heatmap.huak" as heat
+import "markers.huak" as markers
 import "axes3d.huak" as axes3d
 import "axes3d.huak".{Fit3D, world_point}
+import "geometry3d.huak" as geom3d
+import "geometry3d.huak".{SourceStyle, MarkerItem}
 
 // Capture-free scalar field callback for space.project(..., field:).
 fn world_z_pt(p:vec3, n:vec3) -> float
     p.z/1pt
-end
-
-// Describes how each projected shape source index is painted after space.project.
-struct SourceStyle(kind:string)
-    ink:color = rgb(0, 0, 0)
-    stroke:pen? = none
-    ramp_colors:list = []
-    ramp_levels:list = []
-    light:bool = false
-    planar:bool = false
-    edges:bool = false
-    skip_diag:list = []
 end
 
 // Maps a ColorScale's stops into strictly increasing world Z levels (in pt)
@@ -241,10 +232,12 @@ fn is_diagonal_edge(curve:path, tri:list) -> bool
     d_diag < d_e1 and d_diag < d_e2
 end
 
+// True iff any data face (excluding background walls/curves) has alpha < 1.
+// Walls sit behind all data so translucent walls alone need only the front layer.
 fn has_translucent(styles:list) -> bool
     for item in styles do
         st:SourceStyle := item
-        if st.kind == "curve" then continue end
+        if st.kind == "curve" or st.kind == "wall" or st.kind == "marker_probe" then continue end
         if st.ink.a < 1 then return true end
         for c in st.ramp_colors do
             col:color := c
@@ -259,6 +252,7 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     fit:Fit3D := panel_view.fit3d
     shapes := []
     styles := []
+    marker_items := []
     need_light := false
     need_field := false
     // Place data shapes before grids and walls: at equal depth (such as a
@@ -276,6 +270,24 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
             flags = add_boxes(shapes, styles, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, fig)
         elseif item.kind == "grid_surface3d" then
             flags = add_surface(shapes, styles, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, panel.camera)
+        elseif item.kind == "curve3d" then
+            c:Curve3D := item
+            c_ink := ink
+            if c.color == none then
+                if c.slice_index == -2 then c_ink = fig.ink.alpha(0.75)
+                elseif c.slice_index >= 0 then c_ink = darken(palette.pick(colors, c.slice_index), 0.25) end
+            end
+            geom3d.add_curve(shapes, styles, marker_items, c, xd, yd, zd, panel.box_ratio, fit.scale_pt, c_ink, fig, panel.camera)
+        elseif item.kind == "ribbon3d" then
+            r:Ribbon3D := item
+            r_ink := ink
+            if r.color == none and r.slice_index >= 0 then r_ink = palette.pick(colors, r.slice_index) end
+            ramp := []
+            rcs := r.color_scale
+            if rcs != none then ramp = field_ramp(rcs, zd, panel.box_ratio.z, fit.scale_pt) end
+            flags = geom3d.add_ribbon(shapes, styles, r, xd, yd, zd, panel.box_ratio, fit.scale_pt, r_ink, ramp)
+        elseif item.kind == "points3d" then
+            geom3d.add_points(shapes, styles, marker_items, item, xd, yd, zd, panel.box_ratio, fit.scale_pt, ink, panel.camera)
         end
         if flags[0] then need_light = true end
         if flags[1] then need_field = true end
@@ -291,7 +303,8 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     proj := if need_field then
         z_span := (fit.scale_pt/1pt)*panel.box_ratio.z
         tol := max(1e-3, z_span/128)
-        space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: need_light, field: world_z_pt, field_tolerance: tol)
+        step := fit.scale_pt*max(panel.box_ratio.x, max(panel.box_ratio.y, panel.box_ratio.z))
+        space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: need_light, field: world_z_pt, field_tolerance: tol, field_step: step)
     elseif need_light then
         space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: true)
     else
@@ -301,12 +314,20 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     paper := fig.background ?? rgb(1, 1, 1)
     translucent := has_translucent(styles)
     all_inks := [st.ink for st in styles]
+    marker_by_source := {}
+    for mi in 0:len(marker_items)-1 do
+        m:MarkerItem := marker_items[mi]
+        marker_by_source[str(m.source)] = mi
+    end
     layer_list := proj.layers
     if not translucent and len(layer_list) > 0 then
         layer_list = [layer_list[len(layer_list)-1]]
     end
     for layer in layer_list do
         solid_lit := []
+        // Batch unlit field_faces that share the exact same color ramp and levels
+        // into one space.colored call per layer (avoids duplicate embedded PDFs).
+        field_groups := []
         for face in layer.faces do
             st:SourceStyle := styles[face.source]
             if st.kind == "wall" then
@@ -317,7 +338,17 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
                         lit_ramp := [diffuse_color(c, face.field.diffuse[0]) for c in st.ramp_colors]
                         append(scene, space.colored([face], lit_ramp, st.ramp_levels, light: false, paper:, translucent:))
                     else
-                        append(scene, space.colored([face], st.ramp_colors, st.ramp_levels, light: st.light, paper:, translucent:))
+                        placed := false
+                        for grp in field_groups do
+                            if grp[3] == st.light and grp[1] == st.ramp_colors and grp[2] == st.ramp_levels then
+                                grp[0] += [face]
+                                placed = true
+                                break
+                            end
+                        end
+                        if not placed then
+                            field_groups += [[[face], st.ramp_colors, st.ramp_levels, st.light]]
+                        end
                     end
                 else
                     append(scene, fill(face.region, st.ink))
@@ -336,13 +367,24 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
                 end
             end
         end
+        for grp in field_groups do
+            append(scene, space.colored(grp[0], grp[1], grp[2], light: grp[3], paper:, translucent:))
+        end
         if len(solid_lit) > 0 then
             append(scene, space.shaded(solid_lit, all_inks, paper:, translucent:))
         end
+        painted_markers := {}
         for line in layer.lines do
             if not translucent and not line.visible then continue end
             st:SourceStyle := styles[line.source]
-            if st.kind == "curve" then
+            if st.kind == "marker_probe" then
+                key := str(line.source)
+                if not dict_contains(painted_markers, key) and dict_contains(marker_by_source, key) then
+                    painted_markers[key] = true
+                    m:MarkerItem := marker_items[marker_by_source[key]]
+                    markers.paint(scene, m.symbol, markers.prepare(m.symbol, m.size), m.pos, m.ink)
+                end
+            elseif st.kind == "curve" then
                 stroke := st.stroke
                 if stroke != none then append(scene, draw(line.curve, stroke)) end
             elseif st.edges and (line.kind == "edge" or line.kind == "outline") then

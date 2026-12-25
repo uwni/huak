@@ -53,7 +53,7 @@ fn invokeNamed(self: *Runtime, a: std.mem.Allocator, machine: ?*Machine, comptim
         .path => unreachable,
         .project_scene => return @import("projection.zig").project(self, a, arg, machine),
         .model_shape => return conversions.modelResult(self, std.meta.stringToEnum(Model.Kind, try string(arg.kind)) orelse return error.InvalidModelShape, try sequence(arg.arguments)),
-        .panic, .dict_contains, .dict_remove, .dict_keys, .same_ref, .seed, .random, .randint, .randn, .expr_partition, .expr_solve, .expr_roots => return error.InvalidBuiltin,
+        .panic, .dict_contains, .dict_remove, .dict_keys, .same_ref, .typeof, .seed, .random, .randint, .randn, .expr_partition, .expr_solve, .expr_roots => return error.InvalidBuiltin,
         .outlines => return outlines.extractOutlines(self, arg.object),
         .print, .to_int, .to_number, .to_string => return formatting.invoke(self, a, id, arg),
         .sin, .cos, .tan, .gamma, .lgamma, .beta, .erf, .erfc, .sqrt, .abs, .log, .log10, .floor, .ceil, .round, .min, .max, .pow, .atan2, .vec2, .vec3, .dot, .norm, .unit, .lerp => return math.invoke(id, arg),
