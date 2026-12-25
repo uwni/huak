@@ -23,5 +23,5 @@ export expand_block drawing(target:picture)
     mixfix(objects.draw) draw _ with _ in logical_or
     mixfix(objects.fill) fill _ in logical_or
     ...
-    return target
+    target
 end

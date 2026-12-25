@@ -170,14 +170,8 @@ const decisions = source ++
     \\    if not skip then return color.rgb(1,0,0) end
     \\    if x<0 then unused:=1/0 end
     \\    p:=x<0.5 and y<0.75
-    \\    u:=block
-    \\        if p then return x end
-    \\        return y
-    \\    end
-    \\    c:=block
-    \\        if y<0.5 then return S(u) end
-    \\        return color.rgb(u,y,0)
-    \\    end
+    \\    u:=if p then x else y end
+    \\    c:=if y<0.5 then S(u) else color.rgb(u,y,0) end
     \\    if p==(x<y) then return c end
     \\    return color.mix(c,S(x),u)
     \\end

@@ -16,55 +16,29 @@ const Allocator = std.mem.Allocator;
 
 const source =
     \\fn value_at(x:float,y:float)->float
-    \\    r:=block
-    \\        if x<0 then return y/x end
-    \\        if x==0 then return 0.25 end
-    \\        return x*y
-    \\    end
-    \\    s:=block
-    \\        if r<0 then return -r end
-    \\        return r+y
-    \\    end
+    \\    r:=if x<0 then y/x elseif x==0 then 0.25 else x*y end
+    \\    s:=if r<0 then -r else r+y end
     \\    return s*s+r
     \\end
     \\fn signed_zero(x:float,y:float)->float
-    \\    return block
-    \\        if x<y then return -0.0 end
-    \\        return 0.0
-    \\    end
+    \\    return if x<y then -0.0 else 0.0 end
     \\end
     \\fn raw_int(x:float,y:float)->float
-    \\    v:=block
-    \\        if x<y then return 9007199254740993 end
-    \\        return 9007199254740992
-    \\    end
+    \\    v:=if x<y then 9007199254740993 else 9007199254740992 end
     \\    return v-9007199254740992
     \\end
     \\fn tint(x:float,y:float)->color
-    \\    u:=block
-    \\        if x<0.5 then return x*x end
-    \\        return y
-    \\    end
-    \\    c:=block
-    \\        if y<0.25 then return color.rgb(x,u,0.25) end
-    \\        if y<0.75 then return color.rgb(0,y,u,0.75) end
-    \\        return color.rgb(1,0,0)
-    \\    end
+    \\    u:=if x<0.5 then x*x else y end
+    \\    c:=if y<0.25 then color.rgb(x,u,0.25) elseif y<0.75 then color.rgb(0,y,u,0.75) else color.rgb(1,0,0) end
     \\    other:=color.sample([color.rgb(0,0,1),color.rgb(1,1,0)],u)
     \\    return color.mix(c,other,u)
     \\end
     \\fn hue(x:float,y:float)->color
-    \\    a:=block
-    \\        if x<y then return 120deg end
-    \\        return x*300deg
-    \\    end
+    \\    a:=if x<y then 120deg else x*300deg end
     \\    return color.hsl(a,1,0.5,y)
     \\end
     \\fn safe(x:float,y:float)->color
-    \\    a:=block
-    \\        if x==0 then return color.rgb(1,y,0) end
-    \\        return color.rgb(y/x,0,0)
-    \\    end
+    \\    a:=if x==0 then color.rgb(1,y,0) else color.rgb(y/x,0,0) end
     \\    return color.mix(a,a,y,space:"oklab")
     \\end
     \\curve:=value_at
@@ -230,7 +204,7 @@ fn checkColors(_: void, rt: *Runtime, vm: *Machine) !void {
             try points.start(.{ x, y });
             if (std.mem.eql(u8, name, "guarded") and x > 0 and y > x) {
                 try t.expectError(error.InvalidColor, flow.run(&points, values, &ip));
-                try t.expectEqual(.store_local, engine.function.code[ip].op);
+                try t.expectEqual(.call_builtin, engine.function.code[ip].op);
                 continue;
             }
             const expected = try conversions.color(rt, try call(vm, f, x, y));
@@ -263,11 +237,11 @@ pub fn seriesBody(a: Allocator, n: usize, comptime ink: bool) ![]const u8 {
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(a, if (ink) "p0:=color.rgb(x,y,0)\nr:=color.rgb(0,x,y)\n" else "p0:=x\n");
     for (0..n) |i| {
-        try text.print(a, "p{d}:=block\nif x>{d} then ", .{ i + 1, @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n)) });
+        try text.print(a, "p{d}:=if x>{d} then ", .{ i + 1, @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n)) });
         try text.print(a, if (ink)
-            "return color.mix(p{d},r,0.25) end\nreturn color.mix(r,p{d},0.5)\nend\n"
+            "color.mix(p{d},r,0.25) else color.mix(r,p{d},0.5) end\n"
         else
-            "return p{d}+y end\nreturn p{d}-y\nend\n", .{ i, i });
+            "p{d}+y else p{d}-y end\n", .{ i, i });
     }
     try text.print(a, "return p{d}\n", .{n});
     return text.items;

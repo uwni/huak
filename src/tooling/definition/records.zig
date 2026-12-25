@@ -51,6 +51,14 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
             for (parent.statement.value.structure.fields) |field| if (std.mem.eql(u8, field.name, member_.name))
                 return recordForAnnotation(self.inUnit(parent.unit), field.annotation);
         },
+        .block => |body| if (body.len != 0 and body[body.len - 1].value == .expression)
+            return recordForExpression(self, body[body.len - 1].value.expression, depth + 1),
+        .conditional => |cond| if (cond.otherwise) |otherwise| {
+            for (cond.branches) |branch| if (branch.body.len != 0 and branch.body[branch.body.len - 1].value == .expression)
+                if (recordForExpression(self, branch.body[branch.body.len - 1].value.expression, depth + 1)) |found| return found;
+            if (otherwise.len != 0 and otherwise[otherwise.len - 1].value == .expression)
+                return recordForExpression(self, otherwise[otherwise.len - 1].value.expression, depth + 1);
+        },
         else => {},
     }
     return null;

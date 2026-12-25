@@ -29,8 +29,7 @@ test "block equality dispatches known structures, linear equations and symbolic 
         \\assert(value(answer,x) == 3 and answer.rank == 1)
         \\fn preserve(r:relation) -> relation return r end
         \\r := moving() do
-        \\    if 4 == 5 then return t == (1/0) end
-        \\    return t == 9007199254740993
+        \\    if 4 == 5 then t == (1/0) else t == 9007199254740993 end
         \\end
         \\assert(preserve(r) == r and u == u and u != symbolic.symbol())
     ;
@@ -62,7 +61,7 @@ test "bound expr arguments retain their inputs and independent moving blocks com
         \\u := expr.symbol()
         \\shift := offset.with(u)
         \\stretch := scaling x shift(1) y shift(2)
-        \\turn := moving() do return rotation by (-(90deg*t)) end
+        \\turn := moving() do rotation by (-(90deg*t)) end
         \\nib := pen(rgb(0,0,0), motion:(stretch followed by turn))
     ;
     for ([_]bool{ false, true }) |optimize| {

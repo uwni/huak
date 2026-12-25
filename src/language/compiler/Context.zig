@@ -14,7 +14,6 @@ const TypeEnv = @import("TypeEnv.zig");
 const Context = @This();
 const Symbol = symbols.Symbol;
 const Loop = control.Loop;
-const ReturnBlock = blocks.ReturnBlock;
 const Expansion = blocks.Expansion;
 const TypstRead = typst.TypstRead;
 const Binding = symbols.Binding;
@@ -27,18 +26,18 @@ type_env: TypeEnv = .{},
 loops: std.ArrayList(*Loop) = .empty,
 comprehension_loop_base: ?usize = null,
 entry: bool,
+allow_return: bool,
 result: Type,
 block_depth: usize = 0,
 stack_depth: usize = 0,
-return_block: ?*ReturnBlock = null,
 expansion: ?*Expansion = null,
 insertion: ?*Expansion = null,
 /// Huak values read by Typst code in this body, checked again once its
 /// forward declarations are inferred.
 typst_reads: std.ArrayList(TypstRead) = .empty,
 
-pub fn init(compiler: *Compiler, entry: bool, result: Type) Context {
-    return .{ .compiler = compiler, .entry = entry, .result = result };
+pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) Context {
+    return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result };
 }
 pub fn emit(self: *Context, op: bc.Op, a: u32, b: u32, span: Span) !u32 {
     const index = try self.compiler.narrow(self.code.len, span);

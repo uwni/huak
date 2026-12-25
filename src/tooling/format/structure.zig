@@ -154,10 +154,12 @@ pub fn analyze(
 
     var ast_roles: std.AutoHashMapUnmanaged(usize, DelimiterRole) = .{};
     defer ast_roles.deinit(allocator);
-    try collectAstRoles(allocator, script, &ast_roles);
+    var conditional_starts: std.AutoHashMapUnmanaged(usize, void) = .{};
+    defer conditional_starts.deinit(allocator);
+    try collectAstRoles(allocator, script, &ast_roles, &conditional_starts);
 
     try pairAndClassify(allocator, tokens.items, &ast_roles);
-    try markAndResolveLayouts(allocator, input, tokens.items);
+    try markAndResolveLayouts(allocator, input, tokens.items, &conditional_starts);
     return tokens.toOwnedSlice(allocator);
 }
 
@@ -188,10 +190,12 @@ fn collectAstRoles(
     allocator: std.mem.Allocator,
     script: ast.Script,
     roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
+    conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
 ) !void {
     const Collector = struct {
         allocator: std.mem.Allocator,
         roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
+        conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
 
         pub fn enter(self: *@This(), node: ast.Node) !bool {
             switch (node) {
@@ -203,6 +207,7 @@ fn collectAstRoles(
                     },
                     .list => try self.roles.put(self.allocator, expr.span.end, .list),
                     .comprehension => try self.roles.put(self.allocator, expr.span.end, .comprehension),
+                    .conditional => try self.conditional_starts.put(self.allocator, expr.span.start, {}),
                     else => {},
                 },
                 .statement => |stmt| switch (stmt.value) {
@@ -215,7 +220,7 @@ fn collectAstRoles(
             return true;
         }
     };
-    var collector: Collector = .{ .allocator = allocator, .roles = roles };
+    var collector: Collector = .{ .allocator = allocator, .roles = roles, .conditional_starts = conditional_starts };
     try ast.walkStatements(&collector, script.statements);
 }
 
@@ -306,7 +311,12 @@ pub fn isCommaListBoundary(tokens: []const Token, open_index: usize, left_index:
         is_right_param_semi;
 }
 
-fn markAndResolveLayouts(allocator: std.mem.Allocator, input: []const u8, tokens: []Token) !void {
+fn markAndResolveLayouts(
+    allocator: std.mem.Allocator,
+    input: []const u8,
+    tokens: []Token,
+    conditional_starts: *const std.AutoHashMapUnmanaged(usize, void),
+) !void {
     var scopes: std.ArrayList(Scope) = .empty;
     defer scopes.deinit(allocator);
 
@@ -327,7 +337,7 @@ fn markAndResolveLayouts(allocator: std.mem.Allocator, input: []const u8, tokens
         const unwrapped = token.kind orelse continue;
         if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .delim) {
             const role = tokens[scopes.items[scopes.items.len - 1].delim.open].role;
-            if (role == .comprehension and (unwrapped == .kw_for or unwrapped == .kw_if)) {
+            if (role == .comprehension and (unwrapped == .kw_for or (unwrapped == .kw_if and !conditional_starts.contains(token.span.start)))) {
                 token.comprehension_clause = true;
                 continue;
             }

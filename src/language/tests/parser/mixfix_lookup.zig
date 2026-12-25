@@ -127,9 +127,9 @@ test "standalone prefix discovery respects block boundaries and callable data na
     var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
     const script = try parser.parse();
     const statements = script.statements[0].value.function.body;
-    const conditional = statements[0].value.conditional;
+    const conditional = statements[0].value.expression.value.conditional;
     try std.testing.expect(conditional.branches[0].body[2].value.assignment.value.value == .mixfix_call);
-    try std.testing.expect(conditional.otherwise[0].value.assignment.value.value == .call);
+    try std.testing.expect(conditional.otherwise.?[0].value.assignment.value.value == .call);
     try std.testing.expect(statements[1].value.assignment.value.value == .call);
 }
 

@@ -33,10 +33,7 @@ const source =
     \\    return color.rgb(0,0,0)
     \\end
     \\fn coupled(x:float,y:float)->color
-    \\    a:=block
-    \\        if x<y then return 1.0 end
-    \\        return 0.0
-    \\    end
+    \\    a:=if x<y then 1.0 else 0.0 end
     \\    return color.rgb(a*(1-a),0,0)
     \\end
     \\fn crease(x:float,y:float)->color
@@ -44,10 +41,7 @@ const source =
     \\    return color.rgb(y,0,0)
     \\end
     \\fn joined(x:float,y:float)->color
-    \\    a:=block
-    \\        if x<y then return 0.125 end
-    \\        return 0.25
-    \\    end
+    \\    a:=if x<y then 0.125 else 0.25 end
     \\    p:=x<0.5 and y<0.75
     \\    if p then return color.rgb(a,0,0.5) end
     \\    return color.rgb(a,0,0)
@@ -60,19 +54,13 @@ const source =
     \\    return color.rgb(0,0,0)
     \\end
     \\fn exponent(x:float,y:float)->color
-    \\    n:=block
-    \\        if x<y then return 2.0 end
-    \\        return 3.0
-    \\    end
+    \\    n:=if x<y then 2.0 else 3.0 end
     \\    v:=x^n
     \\    if y<0.5 then return color.rgb(v,0,0) end
     \\    return color.rgb(0,v,0)
     \\end
     \\fn merged_guarded(x:float,y:float)->color
-    \\    d:=block
-    \\        if x<y then return y-x end
-    \\        return x-y
-    \\    end
+    \\    d:=if x<y then y-x else x-y end
     \\    return color.rgb(d,0,0)
     \\end
     \\fn guarded_root(x:float,y:float)->color

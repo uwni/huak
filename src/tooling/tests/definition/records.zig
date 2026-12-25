@@ -186,3 +186,48 @@ test "optional annotations preserve hover types completions and qualified go-to-
     try std.testing.expectEqual(@as(usize, 1), var_items.len);
     try std.testing.expectEqualStrings("radius", var_items[0].label);
 }
+
+test "record field navigation, completion, and inlay hints work through if and block expressions" {
+    const input =
+        \\struct Box
+        \\    width:int = 1
+        \\    height:int = 2
+        \\end
+        \\fn choose(flag:bool) -> Box
+        \\    if flag then
+        \\        Box(width: 10)
+        \\    else
+        \\        block
+        \\            b := Box(height: 20)
+        \\            b
+        \\        end
+        \\    end
+        \\end
+        \\chosen := if true then
+        \\    Box(width: 3)
+        \\else
+        \\    Box(width: 4)
+        \\end
+        \\w := chosen.width
+        \\
+    ;
+    const fixture: Fixture = .{ .source = input };
+    try fixture.expect("width\n", "file:///tmp/definition.huak", input, "width:int");
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+    const comp_src = input ++ "h := chosen.";
+    const items = try complete(&frontend, arena.allocator(), comp_src, fixture.name, comp_src.len);
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    var diagnostic: ?@import("../../../language/source.zig").Diagnostic = null;
+    const graph = try frontend.graph(arena.allocator(), input, fixture.name, &diagnostic);
+    const hints = try @import("../../inlay_hints.zig").collect(arena.allocator(), input, graph.units.items[0].script.statements, "file:///tmp/definition.huak", .{ .start = 0, .end = input.len });
+    var saw_if = false;
+    var saw_block = false;
+    for (hints) |hint| {
+        if (std.mem.eql(u8, hint.label[0].value, "if")) saw_if = true;
+        if (std.mem.eql(u8, hint.label[0].value, "block")) saw_block = true;
+    }
+    try std.testing.expect(saw_if);
+    try std.testing.expect(saw_block);
+}

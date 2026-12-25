@@ -23,7 +23,7 @@ test "explicit partial application retains values and ordinary mixfix calls" {
         \\fourth := block
         \\    add := add.with(1,c:3)
         \\    mixfix(add) add _ in unary
-        \\    return add 2
+        \\    add 2
         \\end
         \\size := len.with("abc")
         \\fifth := size()
@@ -34,7 +34,7 @@ test "explicit partial application retains values and ordinary mixfix calls" {
         \\fn mark(value:int) -> int; events+=value; return value; end
         \\fn deferred(a:int; b:int=block
         \\    local:=mark(8)
-        \\    return local+1
+        \\    local+1
         \\end) -> int; return a+b; end
         \\ready := deferred.with(mark(1))
         \\before := len(events)

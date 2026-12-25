@@ -272,6 +272,7 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
             const finish = try self.expect(.kw_end, "expected 'end' for block");
             return self.createExpr(.join(token.span, finish.span), .{ .block = body_ });
         },
+        .kw_if => return statements.conditional(self),
         .kw_typ => return typst.typstExpression(self),
         .ellipsis => return self.fail(token.span, "spread expressions are not supported; '...' is only valid as a parameter suffix or block insertion", .{}),
         else => return self.fail(token.span, "expected an expression", .{}),

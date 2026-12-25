@@ -288,16 +288,14 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     end
     light_dir:vec3? := none
     if need_light then light_dir = panel.light ?? space.page_light(panel.camera) end
-    proj := block
-        if need_field then
-            z_span := (fit.scale_pt/1pt)*panel.box_ratio.z
-            tol := max(1e-3, z_span/128)
-            return space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: need_light, field: world_z_pt, field_tolerance: tol)
-        end
-        if need_light then
-            return space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: true)
-        end
-        return space.project(shapes, panel.camera, faces: true)
+    proj := if need_field then
+        z_span := (fit.scale_pt/1pt)*panel.box_ratio.z
+        tol := max(1e-3, z_span/128)
+        space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: need_light, field: world_z_pt, field_tolerance: tol)
+    elseif need_light then
+        space.project(shapes, panel.camera, faces: true, light: light_dir, smooth: true)
+    else
+        space.project(shapes, panel.camera, faces: true)
     end
     scene := picture()
     paper := fig.background ?? rgb(1, 1, 1)

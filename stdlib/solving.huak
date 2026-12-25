@@ -7,5 +7,5 @@ export expand_block solving(target:solver)
     constrain := symbolic.equal.with(target:)
     mixfix(constrain) _ == _ in equality
     ...
-    return systems.solve(target)
+    systems.solve(target)
 end

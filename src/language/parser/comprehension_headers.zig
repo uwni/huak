@@ -21,12 +21,79 @@ pub const Plan = struct {
     clauses: []ClausePlan,
 };
 
+const BlockEntry = struct { kind: enum { loop_pending, block }, nesting: usize };
+
+/// Whether the current `.kw_if` token opens a conditional expression (`if ... then ... end`)
+/// rather than a comprehension filter clause (`if <cond>`).
+fn isConditionalIf(allocator: std.mem.Allocator, parser_ptr: *const Parser, depth: usize) !bool {
+    if (depth > 64) return false;
+    var scratch_diag: ?source.Diagnostic = null;
+    var copy = parser_ptr.*;
+    copy.source_block_sink = null;
+    copy.diagnostic = &scratch_diag;
+    const base_nesting = copy.lexer.nesting;
+    copy.advance() catch |err| return if (err == error.OutOfMemory) err else false;
+    var blocks: std.ArrayList(BlockEntry) = .empty;
+    defer blocks.deinit(allocator);
+    while (copy.current.kind != .eof) {
+        const token = copy.current;
+        if (token.kind == .kw_typ) {
+            if (copy.lexer.startsMember("show")) {
+                copy.advance() catch |err| return if (err == error.OutOfMemory) err else false;
+            } else {
+                typst.skipTypstExpression(&copy) catch |err| return if (err == error.OutOfMemory) err else false;
+            }
+            continue;
+        }
+        if (copy.lexer.nesting < base_nesting) return false;
+        if (blocks.items.len == 0 and copy.lexer.nesting == base_nesting) {
+            switch (token.kind) {
+                .kw_then => return true,
+                .kw_for, .kw_end, .kw_else, .kw_elseif, .comma, .semicolon => return false,
+                .kw_if => {
+                    if (try isConditionalIf(allocator, &copy, depth + 1)) {
+                        try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                    } else return false;
+                },
+                .kw_block, .kw_do => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
+                else => {},
+            }
+        } else if (blocks.items.len != 0) {
+            const at_stmt = copy.lexer.nesting == blocks.items[blocks.items.len - 1].nesting;
+            if (at_stmt) {
+                switch (token.kind) {
+                    .kw_for, .kw_while => try blocks.append(allocator, .{ .kind = .loop_pending, .nesting = copy.lexer.nesting }),
+                    .kw_do => {
+                        if (blocks.items[blocks.items.len - 1].kind == .loop_pending) {
+                            blocks.items[blocks.items.len - 1].kind = .block;
+                        } else {
+                            try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                        }
+                    },
+                    .kw_block, .kw_if, .kw_fn, .kw_expand_block, .kw_struct, .kw_precedence => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
+                    .kw_end => _ = blocks.pop(),
+                    else => {},
+                }
+            } else {
+                switch (token.kind) {
+                    .kw_block, .kw_do => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
+                    .kw_if => if (try isConditionalIf(allocator, &copy, depth + 1)) {
+                        try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                    },
+                    else => {},
+                }
+            }
+        }
+        copy.advance() catch |err| return if (err == error.OutOfMemory) err else false;
+    }
+    return false;
+}
+
 /// Look ahead from '[' to see whether it opens a list comprehension and, if so,
 /// record its top-level `for` variables and where each variable enters scope for
 /// subsequent clauses. Any syntax/lexer error returns null so the main parser
 /// reports the authoritative diagnostic.
 pub fn peek(self: *HeaderScanner) !?Plan {
-    const BlockEntry = struct { kind: enum { loop_pending, block }, nesting: usize };
     var scratch_diag: ?source.Diagnostic = null;
     var copy = self.parser;
     copy.source_block_sink = null;
@@ -99,6 +166,11 @@ pub fn peek(self: *HeaderScanner) !?Plan {
                     continue;
                 },
                 .kw_if => {
+                    if (try isConditionalIf(self.allocator, &copy, 0)) {
+                        try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                        copy.advance() catch |err| return if (err == error.OutOfMemory) err else null;
+                        continue;
+                    }
                     if (clauses.items.len == 0) {
                         clauses.deinit(self.allocator);
                         return null;
@@ -129,6 +201,9 @@ pub fn peek(self: *HeaderScanner) !?Plan {
         } else {
             switch (token.kind) {
                 .kw_block, .kw_do => try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
+                .kw_if => if (try isConditionalIf(self.allocator, &copy, 0)) {
+                    try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                },
                 else => {},
             }
         }
@@ -188,7 +263,7 @@ pub fn scan(self: *HeaderScanner, plan: Plan) anyerror!void {
             self.statement_start = false;
             continue;
         }
-        if (at_top and self.parser.current.kind == .kw_if) {
+        if (at_top and self.parser.current.kind == .kw_if and !try isConditionalIf(self.allocator, &self.parser, 0)) {
             try self.parser.advance();
             self.statement_start = false;
             continue;

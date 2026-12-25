@@ -181,7 +181,7 @@ fn exprMayMutateGlobals(expression_: *const ast.Expr) bool {
             if (self.mutates) return false;
             switch (node) {
                 .expression => |expr| switch (expr.value) {
-                    .call, .mixfix_call, .expansion, .block => {
+                    .call, .mixfix_call, .expansion, .block, .conditional => {
                         self.mutates = true;
                         return false;
                     },

@@ -45,7 +45,7 @@ fn prefixDrawingAllocationExercise(allocator: std.mem.Allocator) !void {
     var program = try compile(allocator,
         \\expand_block drawing(target:picture)
         \\    ...
-        \\    return target
+        \\    target
         \\end
         \\import object.{fill, draw}; import geometry.reverse
         \\mixfix(draw) draw _ in logical_or
@@ -62,7 +62,7 @@ fn prefixDrawingAllocationExercise(allocator: std.mem.Allocator) !void {
     , "allocation-prefix.huak", .{}, &diagnostic);
     defer program.deinit();
     try std.testing.expectEqual(precedence.builtinId(.logical_or), program.exports[0].mixfix[0][0].group);
-    try std.testing.expectEqual(@as(usize, 4), program.functions[program.entry].local_types.len);
+    try std.testing.expectEqual(@as(usize, 2), program.functions[program.entry].local_types.len);
 }
 
 test "prefix declarations and drawing targets release every failed compilation allocation" {
@@ -105,11 +105,11 @@ test "symbolic mixfix is lexical and nested expansion forwards its insertion" {
         \\fn difference(a:int,b:int)->int return a-b end
         \\a := block
         \\    mixfix(twice) + _ in unary
-        \\    return +3 + 4
+        \\    +3 + 4
         \\end
         \\b := block
         \\    mixfix(difference) _ + _ in addition
-        \\    return 20 + 2*3
+        \\    20 + 2*3
         \\end
         \\c := +3 + 4
         \\events := []

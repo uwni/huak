@@ -25,21 +25,21 @@ test "typ.metrics follows the typ.show rules in scope as typ content does" {
         \\bold := typ.module[#let style(body) = strong(body)]
         \\shown := block
         \\    typ.show large.style
-        \\    return typ.metrics
+        \\    typ.metrics
         \\end
         \\// The rule nearer the content takes precedence, as for typ content.
         \\nested := block
         \\    typ.show large.style
         \\    inner := block
         \\        typ.show small.style
-        \\        return typ.metrics
+        \\        typ.metrics
         \\    end
-        \\    return inner
+        \\    inner
         \\end
         \\assert(nested.size == 8pt)
         \\strong := block
         \\    typ.show bold.style
-        \\    return typ.metrics
+        \\    typ.metrics
         \\end
         \\// A rule applies only within its block.
         \\assert(typ.metrics.size == 11pt)

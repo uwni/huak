@@ -202,7 +202,7 @@ test "imports become visible after declarations and preserve earlier outer bindi
     try std.testing.expect(unit.resolverAt(0).callable(0, "act").member == null);
     const outer = unit.resolverAt(unit.imports.items[0].span.end).callable(0, "act").member.?.identity;
     for (unit.script.statements[1..]) |conditional| {
-        const body = conditional.value.conditional.branches[0].body;
+        const body = conditional.value.expression.value.conditional.branches[0].body;
         const before = body[0].value.assignment.value;
         const after = body[2].value.assignment.value;
         const id = unit.scopeAt(before.span.start);

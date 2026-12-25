@@ -32,7 +32,7 @@ test "importing a .typ file creates one typ.module per run, shared by aliases an
         \\plain := typ[Hello]
         \\shown := block
         \\    typ.show large.style
-        \\    return typ[Hello]
+        \\    typ[Hello]
         \\end
         \\direct := typ[#assert(huak.selected.size == 30pt);#huak.theme.style[Hello]]
         \\ratio := shown.width / plain.width
@@ -95,7 +95,7 @@ test "a typ.module is evaluated when it is made and reused by the modules and bl
         \\plain:=typ[Hello]
         \\shown:=block
         \\    typ.show theme.style
-        \\    return typ[Hello]
+        \\    typ[Hello]
         \\end
         \\ratio:=shown.width/plain.width
         \\again:=typ[#assert(huak.base.scale == 30pt and huak.theme.style != none)Hello]
@@ -179,7 +179,7 @@ test "typ.module values carry data snapshots into other modules and nest by scop
         \\typed: typ.module := Styled(theme: loud).theme
         \\typed_text:=block
         \\    typ.show typed.style
-        \\    return typ[hello]
+        \\    typ[hello]
         \\end
         \\imported:=typ[#import huak: loud;#loud.style[hello]]
         \\assert(abs(typed_text.width-big.width) < 0.001pt, "a typ.module passes through typed fields and declarations")

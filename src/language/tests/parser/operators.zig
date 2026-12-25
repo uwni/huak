@@ -154,7 +154,7 @@ test "mixfix labels stop only their current argument and parentheses isolate nes
     try std.testing.expect(first.args[1].value == .index);
     const second = script.statements[2].value.assignment.value.value.mixfix_call;
     try std.testing.expect(second.args[0].value.grouped.value == .mixfix_call);
-    const branch = script.statements[3].value.conditional.branches[0].body;
+    const branch = script.statements[3].value.expression.value.conditional.branches[0].body;
     try std.testing.expectEqual(@as(u64, 3), branch[1].value.assignment.value.value.mixfix_call.args[0].value.integer);
     try std.testing.expectEqual(@as(u64, 5), script.statements[4].value.assignment.value.value.mixfix_call.args[0].value.integer);
 }

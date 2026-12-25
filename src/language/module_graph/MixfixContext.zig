@@ -203,10 +203,10 @@ test "lexical function imports replace prefix roles and imported data shadows ca
         \\outside:=wrap 5
     );
     const script = graph.units.items[0].script;
-    const ordinary = script.statements[1].value.conditional.branches[0].body[1].value.assignment.value;
+    const ordinary = script.statements[1].value.expression.value.conditional.branches[0].body[1].value.assignment.value;
     try std.testing.expect(ordinary.value == .call);
     try std.testing.expectEqual(@as(usize, 2), ordinary.value.call.args.len);
-    const mixed = script.statements[2].value.conditional.branches[0].body[1].value.assignment.value;
+    const mixed = script.statements[2].value.expression.value.conditional.branches[0].body[1].value.assignment.value;
     try std.testing.expect(mixed.value == .name);
     const unit = graph.units.items[0];
     try std.testing.expect(unit.resolverAt(mixed.span.start).callable(unit.scopeAt(mixed.span.start), "act").shadowed);

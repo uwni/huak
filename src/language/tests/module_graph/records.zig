@@ -121,12 +121,12 @@ test "record import type and callable channels follow lexical shadowing" {
     const unit = graph.units.items[0];
     const resolver = unit.resolver();
     const outer = resolver.typeSymbol(0, "Style").?.identity;
-    const conditional = unit.script.statements[1].value.conditional;
+    const conditional = unit.script.statements[1].value.expression.value.conditional;
     const inside_scope = unit.scopeAt(conditional.branches[0].body[0].span.start);
     const inside = resolver.typeSymbol(inside_scope, "Style").?.identity;
     try std.testing.expect(!lexical.sameIdentity(outer, inside));
     try std.testing.expect(lexical.sameIdentity(inside, resolver.callable(inside_scope, "Style").member.?.identity));
-    const sibling_scope = unit.scopeAt(conditional.otherwise[0].span.start);
+    const sibling_scope = unit.scopeAt(conditional.otherwise.?[0].span.start);
     try std.testing.expect(lexical.sameIdentity(outer, resolver.typeSymbol(sibling_scope, "Style").?.identity));
     try std.testing.expect(lexical.sameIdentity(outer, resolver.typeSymbol(unit.scopeAt(unit.script.statements[2].span.start), "Style").?.identity));
 }

@@ -19,10 +19,7 @@ export fn render(fig:Figure) -> picture
     panels := prepare(fig)
     grid_layouts := layout(fig, panels, colors)
     // auto_bounds crops the output to the drawn content instead of the figure.
-    dst := block
-        if fig.auto_bounds then return picture() end
-        return picture(fig.width, fig.height)
-    end
+    dst := if fig.auto_bounds then picture() else picture(fig.width, fig.height) end
     bg := fig.background
     if bg != none then append(dst, fill(rectangle((0pt, 0pt), fig.width, fig.height), bg)) end
     grids.paint(dst, fig, grid_layouts)

@@ -145,11 +145,14 @@ end
 // What lies under, then `drawn` in order. Unless `translucent`, transparency
 // is flattened onto `paper`.
 fn composed(behind:object?, drawn:list, paper:color, translucent:bool; mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
-    result := block
-        if mesh_rasterize != none and mesh_dpi != none then return picture(mesh_rasterize:, mesh_dpi:) end
-        if mesh_rasterize != none then return picture(mesh_rasterize:) end
-        if mesh_dpi != none then return picture(mesh_dpi:) end
-        return picture()
+    result := if mesh_rasterize != none and mesh_dpi != none then
+        picture(mesh_rasterize:, mesh_dpi:)
+    elseif mesh_rasterize != none then
+        picture(mesh_rasterize:)
+    elseif mesh_dpi != none then
+        picture(mesh_dpi:)
+    else
+        picture()
     end
     if behind != none then append(result, copy(behind)) end
     for item in drawn do append(result, item) end

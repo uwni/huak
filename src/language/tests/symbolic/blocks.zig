@@ -55,11 +55,7 @@ const source =
     \\fn join(x:float,y:float)->bool
     \\    p:=x>0
     \\    q:=y>0
-    \\    u:=block
-    \\        if p then return not q end
-    \\        if q then return true end
-    \\        return x<y
-    \\    end
+    \\    u:=if p then not q elseif q then true else x<y end
     \\    return (u==p)!=(q and x!=y)
     \\end
     \\fn shared(x:float,y:float)->bool
@@ -90,10 +86,7 @@ const source =
     \\end
     \\fn same(x:float,y:float)->bool
     \\    p:=y<0
-    \\    r:=block
-    \\        if x<0 then return p end
-    \\        return p
-    \\    end
+    \\    r:=if x<0 then p else p end
     \\    return r==p
     \\end
     \\fn fail(x:float,y:float)->bool
@@ -102,10 +95,7 @@ const source =
     \\    return y<v
     \\end
     \\fn pieces(x:float,y:float)->bool
-    \\    v:=block
-    \\        if x<0 then return x end
-    \\        return y
-    \\    end
+    \\    v:=if x<0 then x else y end
     \\    return v>0
     \\end
     \\fn ignored(x:float,y:float)->bool

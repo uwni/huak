@@ -74,7 +74,7 @@ export joined := block
         +Axis("bottom", minor, ticks: Ticks(values: [], minor: [0, 1]), at: 90, tick_direction: "in", tick_size: 20pt, labels_visible: false, pen: ink)
         +Axis("bottom", edges, ticks: ends, at: 40, tick_direction: "both", tick_size: 20pt, labels_visible: false, pen: ink)
     end
-    return render(Figure(200pt, 200pt, background: white, panels: [a]))
+    render(Figure(200pt, 200pt, background: white, panels: [a]))
 end
 
 // One stroke behind the data, spanning both interior margins and the gutter.
@@ -85,7 +85,7 @@ export shared := block
     b := Panel(x: time, cell: (1, 0))
     insert(a, Lines([-10, 10], [0.5, 0.5], color: blue, width: 4pt))
     insert(a, Axis("left", a.y, at: 1, labels_visible: false, ticks_visible: false, pen: pen(blue, 2pt, dash: [5pt, 5pt])))
-    return render(Figure(200pt, 200pt, background: white, gap: 20pt, panels: [a, b],
+    render(Figure(200pt, 200pt, background: white, gap: 20pt, panels: [a, b],
         grids: [Grid(x: time, ticks: marks, across: [b, a], pen: pen(red, 2pt)),
             Grid(x: time, ticks: marks, across: [a, b], level: "minor", foreground: true, pen: pen(red, 2pt))]))
 end

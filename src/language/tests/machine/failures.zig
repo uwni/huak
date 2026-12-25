@@ -253,7 +253,7 @@ test "cross-module calls and expanded templates report exact origin modules and 
         \\export expand_block guarded(limit:int)
         \\  checked := 10 / limit
         \\  ...
-        \\  return checked
+        \\  checked
         \\end
     ;
     const Resolver = struct {

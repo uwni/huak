@@ -76,11 +76,11 @@ test "explicit control delimiters support nested bodies on one line" {
     try std.testing.expectEqual(@as(usize, 1), script.statements.len);
     const loop = script.statements[0].value.for_loop;
     try std.testing.expectEqual(@as(u64, 2), loop.iterable.range.step.?.value.integer);
-    const nested = loop.body[0].value.while_loop.body[0].value.conditional;
+    const nested = loop.body[0].value.while_loop.body[0].value.expression.value.conditional;
     try std.testing.expectEqual(@as(usize, 2), nested.branches.len);
     try std.testing.expect(nested.branches[0].body[0].value == .continue_loop);
     try std.testing.expect(nested.branches[1].body[0].value == .break_loop);
-    try std.testing.expectEqual(@as(usize, 1), nested.otherwise.len);
+    try std.testing.expectEqual(@as(usize, 1), nested.otherwise.?.len);
 }
 
 test "all block heads accept inline and multiline bodies without line-boundary rules" {
@@ -91,7 +91,7 @@ test "all block heads accept inline and multiline bodies without line-boundary r
         .{ .inline_ = "precedence custom above addition;associativity left end", .multiline = "precedence custom\nabove addition\nassociativity left\nend", .kind = .precedence_group },
         .{ .inline_ = "precedence empty end", .multiline = "precedence empty\nend", .kind = .precedence_group },
         .{ .inline_ = "block mixfix(draw) draw _ in logical_or;draw curve end", .multiline = "block\nmixfix(draw) draw _ in logical_or\ndraw curve\nend", .kind = .expression },
-        .{ .inline_ = "if ready then end", .multiline = "if ready\nthen\nend", .kind = .conditional },
+        .{ .inline_ = "if ready then end", .multiline = "if ready\nthen\nend", .kind = .expression },
         .{ .inline_ = "for i in 1:3 do end", .multiline = "for i in 1:3\ndo\nend", .kind = .for_loop },
         .{ .inline_ = "while ready do end", .multiline = "while ready\ndo\nend", .kind = .while_loop },
     };
@@ -126,9 +126,10 @@ test "control bodies allow empty blocks and optional separators after their deli
     , .{}, &diagnostic);
     const script = try parser.parse();
     try std.testing.expectEqual(@as(usize, 4), script.statements.len);
-    try std.testing.expectEqual(@as(usize, 0), script.statements[0].value.conditional.branches[0].body.len);
-    try std.testing.expectEqual(@as(usize, 2), script.statements[1].value.conditional.branches.len);
-    try std.testing.expectEqual(@as(usize, 0), script.statements[1].value.conditional.otherwise.len);
+    try std.testing.expectEqual(@as(usize, 0), script.statements[0].value.expression.value.conditional.branches[0].body.len);
+    try std.testing.expect(script.statements[0].value.expression.value.conditional.otherwise == null);
+    try std.testing.expectEqual(@as(usize, 2), script.statements[1].value.expression.value.conditional.branches.len);
+    try std.testing.expectEqual(@as(usize, 0), script.statements[1].value.expression.value.conditional.otherwise.?.len);
     try std.testing.expectEqual(@as(usize, 0), script.statements[2].value.while_loop.body.len);
     try std.testing.expectEqual(@as(usize, 0), script.statements[3].value.for_loop.body.len);
 }

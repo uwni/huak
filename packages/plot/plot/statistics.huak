@@ -244,10 +244,7 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
                     end
                 end
             end
-            src_y:list := block
-                if item.kind == "boxplot" then return item.samples end
-                return item.ys
-            end
+            src_y:list := if item.kind == "boxplot" then item.samples else item.ys end
             x := []; y := []; x1 := []; y1 := []
             anchors := []; segment_anchors := []; outlier_anchors := []
             segments_x := []; segments_y := []; ends_x := []; ends_y := []

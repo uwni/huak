@@ -132,7 +132,7 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
             return;
         },
         .kw_if => {
-            if (self.parser.lexer.nesting == self.parser.lexer.newline_nesting) try self.push(.conditional);
+            try self.push(.conditional);
             self.statement_start = false;
         },
         .kw_for, .kw_while => {
@@ -174,6 +174,9 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
                     if (token.kind == .kw_else) {
                         const scope = try self.open(.branch, token.span.end);
                         self.frames.items[index].scope = scope;
+                        self.parser.lexer.newline_nesting = self.parser.lexer.nesting;
+                    } else {
+                        self.parser.lexer.newline_nesting = self.frames.items[index].newline_nesting;
                     }
                 }
             }

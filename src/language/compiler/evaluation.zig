@@ -121,7 +121,7 @@ pub const DefaultReferences = struct {
                     if (namedConstant(name) == null or unit.resolverAt(expression.span.start).readable(0, name) != null) self.dynamic = true;
                 }
             },
-            .call, .mixfix_call, .block, .expansion, .comprehension, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
+            .call, .mixfix_call, .block, .conditional, .expansion, .comprehension, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
             else => {},
         }
         return true;

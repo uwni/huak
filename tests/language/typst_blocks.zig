@@ -68,7 +68,7 @@ test "native Typst blocks control wrapping and embed code and math without DSL w
         \\large:=typ.module[#let style(body) = {set text(size:20pt); body}]
         \\c:=block
         \\    typ.show large.style
-        \\    return typ[#huak.words.word[seed]]
+        \\    typ[#huak.words.word[seed]]
         \\end
         \\assert(c.width>1.9*a.width)
         \\pic:=picture(640, 480); object.append(pic, object.label(a, (10,20))); object.append(pic, object.label(c, (10,50)))

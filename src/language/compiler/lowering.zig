@@ -97,7 +97,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     const locations = try build.locations.addManyAsSlice(build.syntax_allocator, compiler.output.items.len);
     try groups.collectPrecedence(&compiler);
     try symbols.collectGlobals(&compiler, unit.script.statements);
-    var entry = Context.init(&compiler, true, .unit);
+    var entry = Context.init(&compiler, true, false, .unit);
     if (unit.file_value) |value| {
         const span: Span = .{ .start = 0, .end = unit.source_text.len };
         const name = ModuleGraph.Unit.value_export;
@@ -125,21 +125,40 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         const statement = declaration.?;
         const function = statement.value.function;
         const result = compiler.output.items[index].result;
-        var context = Context.init(&compiler, false, result);
+        var context = Context.init(&compiler, false, true, result);
         for (0..function.params.len) |slot| {
             const parameter = ast.parameterAtSlot(function.params, slot);
             try symbols.declareLocal(&compiler, &context, parameter.name, compiler.output.items[index].parameters[slot], false, parameter.span);
         }
         try symbols.collectLocals(&compiler, &context, function.body);
-        try statements.compileStatements(&compiler, &context, function.body);
-        try typst.checkTypstReads(&compiler, &context);
-        if (!result.is(.unit) and !definitelyReturns(function.body)) return compiler.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, compiler.fmtType(result) });
-        try context.constant(.unit, statement.span);
-        _ = try context.emit(.return_value, 0, 0, statement.span);
+        if (result.is(.unit)) {
+            try statements.compileStatements(&compiler, &context, function.body);
+            try typst.checkTypstReads(&compiler, &context);
+            if (!definitelyReturns(function.body)) {
+                try context.constant(.unit, statement.span);
+                _ = try context.emit(.return_value, 0, 0, statement.span);
+            }
+        } else if (definitelyReturns(function.body)) {
+            try statements.compileStatements(&compiler, &context, function.body);
+            try typst.checkTypstReads(&compiler, &context);
+        } else if (function.body.len != 0 and statements.isValueStatement(function.body[function.body.len - 1])) {
+            const last = function.body[function.body.len - 1];
+            try statements.compileStatements(&compiler, &context, function.body[0 .. function.body.len - 1]);
+            context.block_depth += 1;
+            const actual = try expressions.compileExpression(&compiler, &context, last.value.expression);
+            context.block_depth -= 1;
+            try compiler.require(result, actual, last.span);
+            _ = try context.emit(.return_value, 0, 0, last.span);
+            try typst.checkTypstReads(&compiler, &context);
+        } else {
+            try statements.compileStatements(&compiler, &context, function.body);
+            try typst.checkTypstReads(&compiler, &context);
+            return compiler.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, compiler.fmtType(result) });
+        }
         try context.finish(&compiler.output.items[index], &locations[index]);
     }
     for (compiler.expression_defaults.items) |default| {
-        var context = Context.init(&compiler, false, default.kind);
+        var context = Context.init(&compiler, false, false, default.kind);
         var declarations: symbols.Declarations = .{ .compiler = &compiler, .context = &context };
         try ast.walk(&declarations, .{ .expression = default.expression });
         const actual = try expressions.compileExpression(&compiler, &context, default.expression);

@@ -172,7 +172,7 @@ test "typ.metrics hands the host the shows a typ block there gets and ends a bat
         \\a:=typ[A]
         \\m:=block
         \\    typ.show inner.style
-        \\    return typ.metrics
+        \\    typ.metrics
         \\end
         \\b:=typ[B]
         \\c:=typ[C]

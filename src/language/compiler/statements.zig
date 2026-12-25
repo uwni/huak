@@ -20,6 +20,36 @@ pub fn compileStatements(self: *Compiler, context: *Context, statements_: []cons
     for (statements_) |statement| try compileStatement(self, context, statement);
 }
 
+pub fn isValueStatement(stmt: *const ast.Stmt) bool {
+    if (stmt.value != .expression) return false;
+    const expr = stmt.value.expression;
+    if (expr.value == .conditional and expr.value.conditional.otherwise == null) return false;
+    return true;
+}
+
+/// Compile a statement body in value context (used by `block`, `if` expression
+/// branches, and `expand_block` templates/tail insertions).
+pub fn compileBodyValue(self: *Compiler, context: *Context, body: []const *ast.Stmt, span: Span) anyerror!bc.Type {
+    context.block_depth += 1;
+    defer context.block_depth -= 1;
+    if (definitelyExits(body)) {
+        for (body) |stmt| try compileStatement(self, context, stmt);
+        try context.constant(.unit, span);
+        return .any;
+    }
+    if (body.len == 0) {
+        try context.constant(.unit, span);
+        return .unit;
+    }
+    for (body[0 .. body.len - 1]) |stmt| try compileStatement(self, context, stmt);
+    const last = body[body.len - 1];
+    if (last.value == .insertion) return blocks.compileInsertionValue(self, context, last.span);
+    if (isValueStatement(last)) return expressions.compileExpression(self, context, last.value.expression);
+    try compileStatement(self, context, last);
+    try context.constant(.unit, span);
+    return .unit;
+}
+
 fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, declaration: bool, span: Span) !void {
     const binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     if (!declaration and binding.local and span.start < binding.symbol.available_after)
@@ -46,8 +76,12 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
     const span = statement_.span;
     switch (statement_.value) {
         .expression => |expression| {
-            _ = try expressions.compileExpression(self, context, expression);
-            _ = try context.emit(.pop, 0, 0, span);
+            if (expression.value == .conditional) {
+                try control.compileConditionalStmt(self, context, expression.value.conditional, span);
+            } else {
+                _ = try expressions.compileExpression(self, context, expression);
+                _ = try context.emit(.pop, 0, 0, span);
+            }
         },
         .expand_block, .default_output, .exported, .parameter, .function, .structure, .precedence_group => try compileDeclaration(self, context, statement_),
         .insertion => try blocks.compileInsertion(self, context, span),
@@ -67,7 +101,7 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
         // is checked here, where template bodies still see the expansion's
         // locals, and loaded again by each typ block in its scope.
         .typst_show => |path| _ = try typst.typstShowBase(self, context, path, span),
-        .return_value, .break_loop, .continue_loop, .conditional, .while_loop, .for_loop => try control.compileControl(self, context, statement_),
+        .return_value, .break_loop, .continue_loop, .while_loop, .for_loop => try control.compileControl(self, context, statement_),
     }
 }
 
@@ -121,6 +155,23 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
     switch (statement_.value) {
         .expand_block => |definition| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "expand_block declarations must be at script top level", .{});
+            var check = struct {
+                found: ?Span = null,
+                pub fn enter(visitor: *@This(), node: ast.Node) !bool {
+                    if (visitor.found != null) return false;
+                    if (node == .statement) switch (node.statement.value) {
+                        .return_value => {
+                            visitor.found = node.statement.span;
+                            return false;
+                        },
+                        .function, .expand_block => return false,
+                        else => {},
+                    };
+                    return true;
+                }
+            }{};
+            try ast.walkStatements(&check, definition.body);
+            if (check.found) |ret_span| return self.fail(ret_span, "return is not allowed in an expand_block definition; use a tail expression instead", .{});
             if (definition.exported) try modules.exportName(self, definition.name, span, span, .block);
         },
         .default_output => |value| {
@@ -173,16 +224,51 @@ fn definitelyLeaves(statements: []const *ast.Stmt, include_loop_exits: bool) boo
     for (statements) |statement| switch (statement.value) {
         .return_value => return true,
         .break_loop, .continue_loop => if (include_loop_exits) return true,
-        .conditional => |conditional| {
-            if (conditional.otherwise.len == 0 or !definitelyLeaves(conditional.otherwise, include_loop_exits)) continue;
-            var all = true;
-            for (conditional.branches) |branch| if (!definitelyLeaves(branch.body, include_loop_exits)) {
-                all = false;
-                break;
-            };
-            if (all) return true;
+        .expression => |expr| if (exprDefinitelyLeaves(expr, include_loop_exits)) return true,
+        .assignment => |assignment| if (exprDefinitelyLeaves(assignment.value, include_loop_exits)) return true,
+        else => {},
+    };
+    return false;
+}
+
+pub fn templateReachesInsertion(body: []const *ast.Stmt) bool {
+    for (body) |stmt| switch (stmt.value) {
+        .insertion => return true,
+        .expression => |expr| {
+            const inner = ungroup(expr);
+            if (inner.value == .block and templateReachesInsertion(inner.value.block)) return true;
         },
         else => {},
     };
     return false;
+}
+
+fn exprDefinitelyLeaves(expr_: *const ast.Expr, include_loop_exits: bool) bool {
+    const expr = ungroup(expr_);
+    return switch (expr.value) {
+        .block => |body| definitelyLeaves(body, include_loop_exits),
+        .conditional => |conditional| blk: {
+            if (conditional.branches.len != 0 and exprDefinitelyLeaves(conditional.branches[0].condition, include_loop_exits)) break :blk true;
+            const otherwise = conditional.otherwise orelse break :blk false;
+            if (!definitelyLeaves(otherwise, include_loop_exits)) break :blk false;
+            for (conditional.branches) |branch| if (!definitelyLeaves(branch.body, include_loop_exits)) break :blk false;
+            break :blk true;
+        },
+        .expansion => |invocation| blk: {
+            for (invocation.args) |arg| if (exprDefinitelyLeaves(arg, include_loop_exits)) break :blk true;
+            break :blk templateReachesInsertion(invocation.definition.value.expand_block.body) and
+                definitelyLeaves(invocation.body, include_loop_exits);
+        },
+        .unary => |u| exprDefinitelyLeaves(u.operand, include_loop_exits),
+        .binary => |b| blk: {
+            if (exprDefinitelyLeaves(b.left, include_loop_exits)) break :blk true;
+            if (b.op == .logical_and or b.op == .logical_or or b.op == .coalesce) break :blk false;
+            break :blk exprDefinitelyLeaves(b.right, include_loop_exits);
+        },
+        .call => |c| blk: {
+            for (c.args) |arg| if (exprDefinitelyLeaves(arg, include_loop_exits)) break :blk true;
+            break :blk false;
+        },
+        else => false,
+    };
 }

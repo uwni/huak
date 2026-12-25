@@ -67,7 +67,7 @@ broken_italic := pen(ink, cap: "butt", dash: [17pt, 8pt], dash_phase: 3pt, nib: 
 pressure := pen(ink, tolerance: 0.01pt, motion: [["scale", [[0, 1], [0.22, 15], [0.51, 3], [0.76, 12], [1, 1]]]])
 
 twist := moving() do
-    return (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (135deg * t))
+    (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (135deg * t))
 end
 turning := pen(ink, nib: chisel, motion: twist, tolerance: 0.01pt)
 

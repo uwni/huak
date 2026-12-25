@@ -6,6 +6,7 @@ const builtin = @import("../builtin.zig");
 const Type = bc.Type;
 const modules = @import("modules.zig");
 const calls = @import("calls.zig");
+const statements = @import("statements.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const ungroup = ast.ungroup;
@@ -50,6 +51,22 @@ fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Ty
     if (inner.value == .dict) return .dict;
     if (inner.value == .list or inner.value == .comprehension) return .list;
     if (inner.value == .vector) return if (inner.value.vector.z == null) .vec2 else .vec3;
+    if (inner.value == .block) return bodyTailType(self, context, inner.value.block);
+    if (inner.value == .conditional) {
+        const cond = inner.value.conditional;
+        const otherwise = cond.otherwise orelse return null;
+        var result: ?Type = null;
+        for (cond.branches) |branch| {
+            if (statements.definitelyExits(branch.body)) continue;
+            const kind = bodyTailType(self, context, branch.body) orelse return null;
+            result = if (result) |prev| Type.join(prev, kind) else kind;
+        }
+        if (!statements.definitelyExits(otherwise)) {
+            const kind = bodyTailType(self, context, otherwise) orelse return null;
+            result = if (result) |prev| Type.join(prev, kind) else kind;
+        }
+        return result;
+    }
     if (inner.value == .member) {
         const member = inner.value.member;
         if (ungroup(member.object).value == .name) {
@@ -95,4 +112,12 @@ fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Ty
         };
     }
     return null;
+}
+
+fn bodyTailType(self: *Compiler, context: *Context, body: []const *ast.Stmt) ?Type {
+    if (statements.definitelyExits(body)) return null;
+    if (body.len == 0) return .unit;
+    const last = body[body.len - 1];
+    if (!statements.isValueStatement(last)) return .unit;
+    return expressionType(self, context, last.value.expression);
 }

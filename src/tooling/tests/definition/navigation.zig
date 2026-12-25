@@ -221,7 +221,7 @@ test "nested drawing modules preserve imported mixfix and infix navigation" {
     const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
     const detail = (try describe(&frontend, arena.allocator(), input, fixture.name, std.mem.find(u8, input, "center (0,0)").?)).?;
     try std.testing.expect(std.mem.startsWith(u8, detail, "fn geometry.circle("));
-    const template = "export expand_block drawing(target:int)\nplace:=len.with(\"abc\")\nmixfix(place) place _ in unary\n...\nreturn target\nend\n";
+    const template = "export expand_block drawing(target:int)\nplace:=len.with(\"abc\")\nmixfix(place) place _ in unary\n...\ntarget\nend\n";
     const caller = "import \"/tmp/commands.huak\".drawing as paint\nanswer:=paint 3 do\nplace()\nend\n";
     const expanded: Fixture = .{ .source = caller, .files = &.{.{ .name = "/tmp/commands.huak", .source = template }} };
     try expanded.expect("paint 3", "file:///tmp/commands.huak", template, "drawing");
@@ -229,7 +229,7 @@ test "nested drawing modules preserve imported mixfix and infix navigation" {
     const symbolic: Fixture = .{ .source = "fn subtract(a:int,b:int)->int return a-b end\nmixfix(subtract) _ + _ in addition\nx:=8+3\n" };
     try symbolic.expect("+ _", "file:///tmp/definition.huak", symbolic.source, "subtract(a");
     try symbolic.expect("+3", "file:///tmp/definition.huak", symbolic.source, "subtract(a");
-    const bound: Fixture = .{ .source = "fn command(value:int)->int return value end\nanswer:=block\ncommand:=command.with(value:1)\nreturn command()\nend\n" };
+    const bound: Fixture = .{ .source = "fn command(value:int)->int return value end\nanswer:=block\ncommand:=command.with(value:1)\ncommand()\nend\n" };
     try bound.expect("command.with", "file:///tmp/definition.huak", bound.source, "command(value");
     try bound.expect("command()", "file:///tmp/definition.huak", bound.source, "command:=");
 }

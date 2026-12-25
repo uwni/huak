@@ -113,6 +113,7 @@ pub const Expr = struct {
         /// starts in, under the `typ.show` rules in scope.
         typst_metrics,
         block: []const *Stmt,
+        conditional: Conditional,
         expansion: struct { name: OperatorName, definition: *Stmt, module: u32, args: []const *Expr, argument_names: []const ?[]const u8, args_span: ?Span = null, body: []const *Stmt, scope: u32 },
     },
 };
@@ -195,6 +196,7 @@ pub fn parameterAtSlot(params: []const Parameter, slot: usize) Parameter {
 }
 pub const RecordField = struct { name: []const u8, annotation: Annotation, default: ?*Expr = null, span: Span };
 pub const Branch = struct { condition: *Expr, body: []const *Stmt };
+pub const Conditional = struct { branches: []const Branch, otherwise: ?[]const *Stmt };
 pub const ExportName = struct { name: []const u8, span: Span };
 pub const ImportBinding = struct { name: []const u8, alias: []const u8, span: Span };
 pub const ImportForm = union(enum) {
@@ -220,7 +222,6 @@ pub const Stmt = struct {
         expand_block: struct { name: []const u8, params: []const Parameter, result: ?Annotation, body: []const *Stmt, exported: bool = false },
         insertion,
         structure: struct { name: []const u8, fields: []const RecordField, positional_count: usize = 0, exported: bool = false },
-        conditional: struct { branches: []const Branch, otherwise: []const *Stmt },
         while_loop: struct { condition: *Expr, body: []const *Stmt },
         for_loop: struct { name: []const u8, name_span: Span, iterable: Iterable, body: []const *Stmt },
         break_loop,
@@ -292,13 +293,6 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
             .structure => |value| for (value.fields) |field| {
                 if (field.default) |expr| try walk(visitor, .{ .expression = expr });
             },
-            .conditional => |value| {
-                for (value.branches) |branch| {
-                    try walk(visitor, .{ .expression = branch.condition });
-                    try walkStatements(visitor, branch.body);
-                }
-                try walkStatements(visitor, value.otherwise);
-            },
             .while_loop => |value| {
                 try walk(visitor, .{ .expression = value.condition });
                 try walkStatements(visitor, value.body);
@@ -352,6 +346,13 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
             },
             .member => |value| try walk(visitor, .{ .expression = value.object }),
             .block => |body| try walkStatements(visitor, body),
+            .conditional => |value| {
+                for (value.branches) |branch| {
+                    try walk(visitor, .{ .expression = branch.condition });
+                    try walkStatements(visitor, branch.body);
+                }
+                if (value.otherwise) |otherwise| try walkStatements(visitor, otherwise);
+            },
             .expansion => |value| {
                 for (value.args) |arg| try walk(visitor, .{ .expression = arg });
                 try walkStatements(visitor, value.body);

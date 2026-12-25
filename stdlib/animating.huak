@@ -92,7 +92,7 @@ export expand_block animating(target:picture)
     mixfix(s_sw)   set _ stroke_width _                     in clip_action
     mixfix(s_path) set _ path _                             in clip_action
     ...
-    return target
+    target
 end
 
 export expand_block together(target:picture)

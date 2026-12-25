@@ -99,10 +99,13 @@ pub fn run(ctx: *h.Harness) !void {
         \\    +draw a
         \\end
         \\assert(len(plate.children)==3)
-        \\early := weave do
-        \\    +draw a
-        \\    return picture()
+        \\fn early_weave(p:path) -> picture
+        \\    weave do
+        \\        +draw p
+        \\        return picture()
+        \\    end
         \\end
+        \\early := early_weave(a)
         \\assert(len(early.children)==0)
     );
     _ = try ctx.command("run", blocks, &.{}, true);

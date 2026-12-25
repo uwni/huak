@@ -316,15 +316,15 @@ test "nested compact and expanded lists compose like zig fmt" {
 
 test "nested block expressions and loop headers inside expanded lists indent accurately" {
     try expectFormat(
-        \\fn with_block(a:int = block;x := 1;return x;end; b:int = 2,) -> int return a+b end
+        \\fn with_block(a:int = block;x := 1;x;end; b:int = 2,) -> int return a+b end
         \\fn take(x:int, y:int) -> int return x+y end
         \\fn run() -> int
         \\v := take(
         \\block
         \\if true then
-        \\return 1
+        \\1
         \\else
-        \\return 2
+        \\2
         \\end
         \\end,
         \\1 +
@@ -339,7 +339,7 @@ test "nested block expressions and loop headers inside expanded lists indent acc
         \\
     ,
         \\fn with_block(
-        \\    a:int = block;x := 1;return x;end;
+        \\    a:int = block;x := 1;x;end;
         \\    b:int = 2,
         \\) -> int return a+b end
         \\fn take(x:int, y:int) -> int return x+y end
@@ -347,9 +347,9 @@ test "nested block expressions and loop headers inside expanded lists indent acc
         \\    v := take(
         \\        block
         \\            if true then
-        \\                return 1
+        \\                1
         \\            else
-        \\                return 2
+        \\                2
         \\            end
         \\        end,
         \\        1 +
@@ -577,9 +577,9 @@ test "list comprehensions preserve handwritten line breaks and do not open block
         \\xs:=[
         \\block
         \\if i>1 then
-        \\return i*2
+        \\i*2
         \\else
-        \\return i
+        \\i
         \\end
         \\end
         \\for i in 1:3
@@ -594,9 +594,9 @@ test "list comprehensions preserve handwritten line breaks and do not open block
         \\xs := [
         \\    block
         \\        if i > 1 then
-        \\            return i*2
+        \\            i*2
         \\        else
-        \\            return i
+        \\            i
         \\        end
         \\    end
         \\    for i in 1:3
@@ -605,6 +605,56 @@ test "list comprehensions preserve handwritten line breaks and do not open block
         \\pic := drawing picture(10, 10) do
         \\    +draw circle((0, 0), 2)
         \\end
+        \\
+    );
+}
+
+test "if expressions in assignments, calls, and comprehensions format and indent cleanly" {
+    try expectFormat(
+        \\fn pick(x:int,y:int)->int
+        \\if x>y then
+        \\x
+        \\else
+        \\y
+        \\end
+        \\end
+        \\a:=if true then
+        \\1
+        \\else
+        \\2
+        \\end
+        \\b:=pick(
+        \\if true then
+        \\3
+        \\else
+        \\4
+        \\end,
+        \\5,
+        \\)
+        \\c:=[if i>1 then i*2 else i end for i in 1:3 if if true then i!=2 else true end]
+        \\
+    ,
+        \\fn pick(x:int, y:int)->int
+        \\    if x > y then
+        \\        x
+        \\    else
+        \\        y
+        \\    end
+        \\end
+        \\a := if true then
+        \\    1
+        \\else
+        \\    2
+        \\end
+        \\b := pick(
+        \\    if true then
+        \\        3
+        \\    else
+        \\        4
+        \\    end,
+        \\    5,
+        \\)
+        \\c := [if i > 1 then i*2 else i end for i in 1:3 if if true then i != 2 else true end]
         \\
     );
 }

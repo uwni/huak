@@ -5,13 +5,13 @@ import palette
 // Resolve each swatch when its default is needed. Importing std alone
 // must not allocate drawing handles.
 export struct Theme
-    paper:color = block import colors; return colors.chalk end
-    ink:color = block import colors; return colors.graphite end
-    primary:color = block import colors; return colors.ultramarine end
-    secondary:color = block import colors; return colors.malachite end
-    accent:color = block import colors; return colors.cinnabar end
-    muted:color = block import colors; return mix(colors.graphite, colors.muscovite, 0.37) end
-    grid:color = block import colors; return mix(colors.graphite, colors.chalk, 0.86) end
+    paper:color = block import colors; colors.chalk end
+    ink:color = block import colors; colors.graphite end
+    primary:color = block import colors; colors.ultramarine end
+    secondary:color = block import colors; colors.malachite end
+    accent:color = block import colors; colors.cinnabar end
+    muted:color = block import colors; mix(colors.graphite, colors.muscovite, 0.37) end
+    grid:color = block import colors; mix(colors.graphite, colors.chalk, 0.86) end
     series:list = palette.huak()
 end
 

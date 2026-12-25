@@ -302,3 +302,29 @@ test "expr.partition differentiates the active arms through second order" {
         \\assert(partition(jump,-1,2000)["status"]=="limit")
     , null);
 }
+
+test "expr.partition, expr.solve, and expr.roots support tail-expression and if-expression functions" {
+    try run(
+        \\import expr.{partition, solve, roots}
+        \\import assertions.assert
+        \\fn piecewise(x:float) -> float
+        \\    if x < 0 then -x else x * x end
+        \\end
+        \\fn band(x:float) -> bool
+        \\    y := if x < 0 then -x else x end
+        \\    y < 1
+        \\end
+        \\fn poly(x:float) -> float
+        \\    block
+        \\        v := x * x - 4
+        \\        v
+        \\    end
+        \\end
+        \\parts := partition(piecewise, -2, 2)["pieces"]
+        \\assert(len(parts) == 2 and parts[0]["right"] == "corner" and parts[1]["left"] == "corner")
+        \\sol := solve(band, -3, 3)["intervals"]
+        \\assert(len(sol) == 1 and sol[0]["low"] == -1 and sol[0]["high"] == 1)
+        \\rts := roots(poly, -3, 3)["intervals"]
+        \\assert(len(rts) == 2 and rts[0]["low"] == -2 and rts[1]["low"] == 2)
+    , null);
+}

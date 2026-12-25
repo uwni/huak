@@ -27,7 +27,7 @@ test "standard root exports module namespaces and preserves nested native and so
             \\a:=native_disk((0,0),10); b:=native_disk((4,0),10)
             \\remainder:=block
             \\    import regions.minus
-            \\    return a minus b
+            \\    a minus b
             \\end
             \\import regions.minus as cut_by
             \\ensure(minus(7,3)==4 and len(remainder)>0 and len(a minus b)==len(remainder))

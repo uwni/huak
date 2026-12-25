@@ -154,7 +154,7 @@ test "drawing inserts only explicit plus expressions and retains object handles"
         \\    drawing target do
         \\        ...
         \\    end
-        \\    return target
+        \\    target
         \\end
         \\fn make()->object
         \\    ignored := fill(circle((80,80),4))
@@ -185,7 +185,8 @@ test "drawing inserts only explicit plus expressions and retains object handles"
         \\assert(outer.children==[child,title,item])
         \\remove(item)
         \\assert(item.parent==false)
-        \\insertion_result := drawing plate do return +item end
+        \\insertion_result:any := none
+        \\drawing plate do insertion_result = +item end
         \\assert(plate.children==[outer,item])
         \\dup:=copy(item)
         \\assert(dup!=item)

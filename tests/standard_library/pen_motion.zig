@@ -17,7 +17,7 @@ test "motion expressions retain units and composition order through painted and 
             \\import paint.*; import std.pen_motion.*; import pen.pensquare; import assertions.assert
             \\t := 7
             \\turn := moving() do
-            \\    return (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (90deg * t))
+            \\    (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (90deg * t))
             \\end
             \\assert(t + 3 == 10)
             \\nib := pen(rgb(0.2,0.4,0.7), nib:pensquare(4pt), motion:turn, tolerance:0.01pt)

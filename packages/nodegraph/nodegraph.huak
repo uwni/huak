@@ -264,7 +264,7 @@ export expand_block drawing(target:Scene)
     add := insert.with(target)
     mixfix(add) + _ in insertion
     ...
-    return finish(target)
+    finish(target)
 end
 
 mixfix(diagram) diagram of _ in unary

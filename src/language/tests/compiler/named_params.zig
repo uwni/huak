@@ -113,7 +113,7 @@ test "mixfix and expand_block enforce named parameter rules and punning" {
         \\    sum := seed
         \\    for i in 0:len(extra)-1 do sum = sum + extra[i] end
         \\    ...
-        \\    return sum * mult + offset
+        \\    sum * mult + offset
         \\end
         \\offset := 4
         \\first := tally(1, 2, 3, offset:) do

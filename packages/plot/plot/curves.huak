@@ -69,10 +69,7 @@ export fn prepare(item:any, xscale:string; range_points:bool = true) -> Prepared
     bounds := interval_bounds(kind, item.interval)
     low:float := bounds[0]
     high:float := bounds[1]
-    func:function := block
-        if kind == "parametric" then return item.c end
-        return item.f
-    end
+    func:function := if kind == "parametric" then item.c else item.f end
     count:int := item.samples
     assert(count > 0, "samples must be positive")
     assert(item.tolerance == none or item.tolerance > 0pt, "InvalidTolerance")
@@ -85,14 +82,15 @@ export fn prepare(item:any, xscale:string; range_points:bool = true) -> Prepared
     // Numeric axes already have [low,high]. Only sampled curves and
     // categorical axes need a second copy of the explicit abscissas.
     keep_x := xscale == "category"
-    pieces:list := block
-        if kind != "graph" then return [] end
+    pieces:list := if kind != "graph" then
+        []
+    else
         result := partition(func, low, high)
         assert(result["status"] != "limit", "graph partition exceeded its analysis budget")
         assert(result["status"] != "empty", "graph has no defined points in its interval")
         held = result["status"] == "integer"
         keep_x = keep_x or result["status"] == "partial"
-        return result["pieces"]
+        result["pieces"]
     end
     if held then
         hold(func, item.interval, xs, ys)

@@ -65,7 +65,7 @@ pub fn run(ctx: *h.Harness) !void {
     const gradient = try ctx.script("envelopes/gradient",
         \\import paint.*; import pen.pensquare; import std.pen_motion.*; import assertions.assert
         \\param tolerance:length = 0.01pt
-        \\motion := moving() do return scaling x (1 + t) y (1 + t) end
+        \\motion := moving() do scaling x (1 + t) y (1 + t) end
         \\stops := [rgb(0,0,0),rgb(1,0,0)]
         \\brush := pen(gradient.linear((100pt,6pt),(110pt,6pt),stops),nib:pensquare(1pt),motion:motion,tolerance:tolerance)
         \\plain := pen(stops[0],nib:pensquare(1pt),motion:motion,tolerance:tolerance)

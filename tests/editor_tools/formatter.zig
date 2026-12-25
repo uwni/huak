@@ -216,7 +216,7 @@ test "formatter normalizes named parameter semicolons and keeps punning compact"
         \\end
         \\fn pure(;a:int,b:bool=false)->int return a end
         \\fn spread(head:int,rest:int...;sep:string=",")->int return head end
-        \\fn with_block(a:int=block;x:=1;return x;end;b:int=2)->int return a+b end
+        \\fn with_block(a:int=block;x:=1;x;end;b:int=2)->int return a+b end
         \\expand_block panel(x:int;flag:bool=false)
         \\...
         \\end
@@ -230,7 +230,7 @@ test "formatter normalizes named parameter semicolons and keeps punning compact"
         \\end
         \\fn pure(; a:int, b:bool = false)->int return a end
         \\fn spread(head:int, rest:int...; sep:string = ",")->int return head end
-        \\fn with_block(a:int = block;x := 1;return x;end; b:int = 2)->int return a+b end
+        \\fn with_block(a:int = block;x := 1;x;end; b:int = 2)->int return a+b end
         \\expand_block panel(x:int; flag:bool = false)
         \\    ...
         \\end

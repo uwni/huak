@@ -235,7 +235,7 @@ test "exported block templates preserve definition and caller scopes through ali
         \\    place:=put.with(target)
         \\    mixfix(place) place _ in unary
         \\    ...
-        \\    return target["sum"]+extra+offset
+        \\    target["sum"]+extra+offset
         \\end
         },
         .{ .name = "/native/facade.huak", .source = "import \"builder.huak\".collect as gather; export gather" },
@@ -257,7 +257,7 @@ test "exported block templates preserve definition and caller scopes through ali
         \\expand_block later(input:int)
         \\    import math.abs
         \\    ...
-        \\    return int(abs(-input))+value
+        \\    int(abs(-input))+value
         \\end
     ;
     for ([_]bool{ false, true }) |optimize| {

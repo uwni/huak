@@ -44,22 +44,6 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
         },
         .kw_struct => return declarations.structure(self),
         .kw_param => return declarations.scriptParameter(self),
-        .kw_if => {
-            var branches: std.ArrayList(ast.Branch) = .empty;
-            while (true) {
-                try self.advance();
-                const condition = try expressions.expression(self, 0);
-                try self.controlDelimiter(.kw_then, "expected 'then' after if or elseif condition");
-                try branches.append(self.allocator, .{ .condition = condition, .body = try body(self) });
-                if (self.current.kind != .kw_elseif) break;
-            }
-            var otherwise: []const *ast.Stmt = &.{};
-            if (try self.accept(.kw_else)) {
-                otherwise = try body(self);
-            }
-            const finish = try self.expect(.kw_end, "expected 'end' for if");
-            return self.createStmt(.join(start, finish.span), .{ .conditional = .{ .branches = try branches.toOwnedSlice(self.allocator), .otherwise = otherwise } });
-        },
         .kw_while => {
             try self.advance();
             const condition = try expressions.expression(self, 0);
@@ -133,6 +117,35 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
             return self.createStmt(expr.span, .{ .expression = expr });
         },
     }
+}
+
+/// `if cond then body [elseif cond then body]* [else body] end` in both
+/// statement and expression positions.
+pub fn conditional(self: *Parser) anyerror!*ast.Expr {
+    const start = self.current.span;
+    const newline_nesting = self.lexer.newline_nesting;
+    defer self.lexer.newline_nesting = newline_nesting;
+    var branches: std.ArrayList(ast.Branch) = .empty;
+    while (true) {
+        self.lexer.newline_nesting = newline_nesting;
+        try self.advance();
+        const condition = try expressions.expression(self, 0);
+        while (self.current.kind == .newline) try self.advance();
+        if (self.current.kind != .kw_then) return self.fail(self.current.span, "expected 'then' after if or elseif condition", .{});
+        self.lexer.newline_nesting = self.lexer.nesting;
+        try self.advance();
+        try branches.append(self.allocator, .{ .condition = condition, .body = try body(self) });
+        if (self.current.kind != .kw_elseif) break;
+    }
+    var otherwise: ?[]const *ast.Stmt = null;
+    if (self.current.kind == .kw_else) {
+        self.lexer.newline_nesting = self.lexer.nesting;
+        try self.advance();
+        otherwise = try body(self);
+    }
+    self.lexer.newline_nesting = newline_nesting;
+    const finish = try self.expect(.kw_end, "expected 'end' for if");
+    return self.createExpr(.join(start, finish.span), .{ .conditional = .{ .branches = try branches.toOwnedSlice(self.allocator), .otherwise = otherwise } });
 }
 
 /// A declaration enters scope after its initializer. Record the exact range

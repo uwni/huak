@@ -48,5 +48,5 @@ export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth_
             objects.append(target, objects.draw(curves[i], strokes[i]))
         end
     end
-    return result
+    result
 end

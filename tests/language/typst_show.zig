@@ -47,7 +47,7 @@ test "Typst show rules keep frame snapshots and body-local changes isolated" {
         \\}]
         \\d:=block
         \\ typ.show large.style
-        \\ return typ[
+        \\ typ[
         \\ #huak.words.word("Same Ω")
         \\]
         \\end

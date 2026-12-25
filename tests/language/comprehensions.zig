@@ -34,7 +34,7 @@ test "list comprehensions work with geometry paths, drawing blocks, and verified
         \\        want_i := expected_i[idx]
         \\        want_j := expected_j[idx]
         \\        mod := mods[idx]
-        \\        return typ[
+        \\        typ[
         \\            #assert.eq(huak.i, huak.want_i)
         \\            #assert.eq(huak.j, huak.want_j)
         \\            #assert.eq(huak.mod.tag, str(huak.want_i) + "," + str(huak.want_j))

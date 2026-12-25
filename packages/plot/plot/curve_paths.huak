@@ -53,13 +53,13 @@ end
 // the analysis' one-sided value even when f(x) is undefined or jumps.
 fn graph_at(x:float, context:CurveMap) -> vec2
     piece := context.piece
-    y:float := block
-        if piece != none then
-            if x == context.low then return piece["first"] end
-            if x == context.high then return piece["last"] end
-        end
+    y:float := if piece != none and x == context.low then
+        piece["first"]
+    elseif piece != none and x == context.high then
+        piece["last"]
+    else
         f := context.f
-        return f(x)
+        f(x)
     end
     return affine_point(context.panel, x, y)
 end
@@ -183,15 +183,16 @@ fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:le
     // Reserve both endpoint and interior roundoff on the plotted y scale.
     budget := (panel.y.high/2-panel.y.low/2)*(item.tolerance/panel.size.y)
     f := item.f
-    pieces:list := block
-        if not item.singular then return item.pieces end
+    pieces:list := if not item.singular then
+        item.pieces
+    else
         // Restrict to the visible y interval before the mapper asks
         // for a value at a pole. Each retained view has its own limits.
         y0 := scales.value_at(panel.y, 0)
         y1 := scales.value_at(panel.y, 1)
         result := partition(f, low, high, ymin: min(y0, y1), ymax: max(y0, y1))
         assert(result["status"] != "limit" and result["status"] != "unsupported", "cannot isolate visible graph intervals")
-        return result["pieces"]
+        result["pieces"]
     end
     for i in 0:len(pieces)-1 do
         piece:dict := pieces[i]
@@ -252,11 +253,10 @@ fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:le
 end
 
 export fn paint(dst:picture, panel:View, layer:any, stroke:pen, width:length)
-    item:PreparedCurve := block
-        if layer.kind == "graph" or layer.kind == "parametric" then
-            return prepare(layer, panel.x.kind, range_points: false)
-        end
-        return layer
+    item:PreparedCurve := if layer.kind == "graph" or layer.kind == "parametric" then
+        prepare(layer, panel.x.kind, range_points: false)
+    else
+        layer
     end
     if not item.held and len(item.pieces) == 0 then
         adaptive(dst, panel, item, stroke, item.low, item.high, none)

@@ -257,7 +257,7 @@ test "comprehension if clauses narrow optional types in element and later clause
         \\fn bad_mut() -> list
         \\    x: int? := 5
         \\    if x != none then
-        \\        return [block v := x + i; x = none; return v end for i in 1:3]
+        \\        return [block v := x + i; x = none; v end for i in 1:3]
         \\    end
         \\    return []
         \\end
@@ -279,7 +279,7 @@ test "comprehensions support block bodies, isolate break and continue, and work 
         \\            if k == 3 then break end
         \\            total = total + k
         \\        end
-        \\        return total
+        \\        total
         \\    end
         \\    for i in 1:4
         \\]
@@ -338,7 +338,7 @@ test "comprehension element blocks can reassign loop variables and use omitted-c
         \\mixfix(make_list) pair _ plus _ in unary
         \\
         \\// Reassigning the loop variable inside an element block does not corrupt iteration state.
-        \\mutated := [block i = i * 10; return i + 1 end for i in 1:3]
+        \\mutated := [block i = i * 10; i + 1 end for i in 1:3]
         \\// Multi-clause mixfix with omitted optional trailing clause before `for` and `if`.
         \\with_omitted_for := [scaled i for i in 1:3]
         \\with_omitted_if := [x for x in pair 4 if x > 0]

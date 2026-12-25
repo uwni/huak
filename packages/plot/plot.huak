@@ -92,7 +92,7 @@ export expand_block plotting(target:Panel)
     mixfix(legend) legend _ in logical_or
     mixfix(colorbar) colorbar _ in logical_or
     ...
-    return target
+    target
 end
 
 fn set_title3d(target:Panel3D, value:text); target.title = value; end
@@ -130,5 +130,5 @@ export expand_block plotting3d(target:Panel3D)
     mixfix(legend) legend _ in logical_or
     mixfix(colorbar) colorbar _ in logical_or
     ...
-    return target
+    target
 end

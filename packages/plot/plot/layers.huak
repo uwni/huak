@@ -116,9 +116,10 @@ end
 // Keep the projected baseline fixed. All bars in a layer share one scale
 // track, including stacked segments whose individual bases must also move.
 fn growing_bars(dst:picture, panel:View, growth:BarGrowth) -> picture
-    pivot := block
-        if growth.horizontal then return (panel.origin.x+panel.size.x*scales.numeric_coordinate(panel.x, growth.baseline), 0pt) end
-        return (0pt, panel.origin.y+panel.size.y*scales.numeric_coordinate(panel.y, growth.baseline))
+    pivot := if growth.horizontal then
+        (panel.origin.x+panel.size.x*scales.numeric_coordinate(panel.x, growth.baseline), 0pt)
+    else
+        (0pt, panel.origin.y+panel.size.y*scales.numeric_coordinate(panel.y, growth.baseline))
     end
     start := (1, 0)
     if growth.horizontal then start = (0, 1) end

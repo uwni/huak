@@ -40,7 +40,7 @@ test "optional types, none defaults, equality, coercion and struct fields" {
         \\x = none
         \\x_after := x ?? 3pt
         \\from_block := block
-        \\    if eq_none then return 7pt else return none end
+        \\    if eq_none then 7pt else none end
         \\end
         \\block_val := from_block ?? 1pt
     ;
@@ -185,8 +185,8 @@ test "control-flow narrowing works across if, else, elseif, guards, logical ops,
         \\    return copy(b ?? Box(size: 2pt)).size
         \\end
         \\fn mixed_block(flag: bool) -> any
-        \\    return block
-        \\        if flag then return none else return end
+        \\    block
+        \\        if flag then none else end
         \\    end
         \\end
         \\g: length? := 8pt
@@ -264,7 +264,7 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
         .{ .source = "x: int? := 1\nif x != none then\n    for i in 0:1 do\n        y := x + 1\n        x = none\n    end\nend\n", .expected = "does not accept int? and int" },
         .{ .source = "g: int? := 1\nfn clear() -> bool; g = none; return true; end\nif g != none then _ := true and clear(); y := g + 1 end\n", .expected = "does not accept int? and int" },
         .{ .source = "g: int? := 1\nfn clear() -> int; g = none; return 1; end\nif g != none then\n    for i in 0:clear() do _ := i end\n    y := g + 1\nend\n", .expected = "does not accept int? and int" },
-        .{ .source = "x: int? := 1\ny: int? := none\n_ := x ?? (block; y = 2; return 0; end)\nz := y + 1\n", .expected = "does not accept int? and int" },
+        .{ .source = "x: int? := 1\ny: int? := none\n_ := x ?? (block; y = 2; 0; end)\nz := y + 1\n", .expected = "does not accept int? and int" },
         .{ .source = "f: function? := none\ny := f(1)\n", .expected = "binding 'f' is not callable" },
         .{ .source = "g: int? := 1\nfn clear() -> int; g = none; return 0; end\nx: int? := none\nif g != none then _ := x ?? clear(); y := g + 1 end\n", .expected = "does not accept int? and int" },
     };

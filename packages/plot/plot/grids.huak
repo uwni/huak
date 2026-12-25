@@ -166,9 +166,10 @@ fn draw_lines(dst:picture, layout:GridLayout, ink:pen)
 end
 
 fn grid_pen(grid:Grid, fig:Figure) -> pen
-    return grid.pen ?? block
-        if grid.level == "minor" then return pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt) end
-        return pen(fig.grid_color, 0.4pt)
+    return grid.pen ?? if grid.level == "minor" then
+        pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt)
+    else
+        pen(fig.grid_color, 0.4pt)
     end
 end
 
