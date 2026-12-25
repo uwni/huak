@@ -10,22 +10,27 @@ const Span = source.Span;
 const expressions = @import("expressions.zig");
 const inference = @import("inference.zig");
 const modules = @import("modules.zig");
+const lowering = @import("lowering.zig");
+const template_calls = @import("template_calls.zig");
+const function_values = @import("function_values.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const CallableTarget = modules.CallableTarget;
 const CallTarget = modules.CallTarget;
 const ungroup = ast.ungroup;
 
+pub const functionValue = function_values.functionValue;
+
 fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     const target = imported_symbol.target;
     if (target == .global) {
         const kind = self.build.types.items[target.global];
-        if (!kind.is(.function) and !kind.is(.any)) return self.fail(span, "export '{s}' is not callable", .{call.name});
+        if (!kind.isCallable() and !kind.is(.any)) return self.fail(span, "export '{s}' is not callable", .{call.name});
         if (imported_symbol.module) |module| try context.checkImport(module, imported_symbol.initializer, span);
         _ = try context.emit(.load_global, target.global, 0, span);
-        return dynamicCall(self, context, call, skip, span);
+        return function_values.callFunctionValue(self, context, kind, call, skip, span);
     }
-    if (target != .function and target != .builtin and target != .record) return self.fail(span, "export '{s}' is not a function or struct", .{call.name});
+    if (target != .function and target != .template and target != .builtin and target != .record) return self.fail(span, "export '{s}' is not a function or struct", .{call.name});
     if (imported_symbol.module) |module| try context.checkImport(module, imported_symbol.initializer, span);
     return compileCall(self, context, target, call, skip, span);
 }
@@ -34,23 +39,7 @@ pub fn callFunction(self: *const Compiler, index: u32) bc.Function {
     return if (index < self.function_base) self.build.functions.items[index] else self.output.items[index - self.function_base];
 }
 
-pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, span: Span) !Type {
-    const value: @import("../types.zig").Function = switch (target) {
-        .function => |index| .{ .bytecode = index },
-        .builtin => |id| .{ .native = @backingInt(id) },
-        else => return self.fail(span, "only functions can be used as callable values", .{}),
-    };
-    try context.constant(.{ .function = value }, span);
-    return .function;
-}
-
-fn dynamicCall(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) !Type {
-    for (call.args[skip..]) |arg| _ = try expressions.compileExpression(self, context, arg);
-    _ = try context.emit(.call_value, try callNames(self, call.argument_names, skip, span), try self.narrow(call.args.len - skip, span), span);
-    return .any;
-}
-
-fn callNames(self: *Compiler, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
+pub fn callNames(self: *Compiler, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
     if (names.len == 0) return 0;
     try self.build.argument_names.append(self.allocator, try self.allocator.dupe(?[]const u8, names[skip..]));
     return self.narrow(self.build.argument_names.items.len, span);
@@ -58,7 +47,10 @@ fn callNames(self: *Compiler, names: []const ?[]const u8, skip: usize, span: Spa
 
 fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     switch (target) {
+        .template => |template_id| return template_calls.compileTemplateCall(self, context, template_id, call, skip, span),
         inline .function, .builtin => |index, kind| {
+            if (kind == .function and index >= self.function_base)
+                try lowering.ensureConcreteFunctionCompiled(self, index - self.function_base, span);
             const callee = if (kind == .function) callFunction(self, index) else builtin.signature(index);
             const params = if (kind == .function) arguments.Parameters.bytecode(callee) else arguments.Parameters.native(callee);
             const args = call.args[skip..];
@@ -115,7 +107,7 @@ pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldTyp
             error.TooManyArguments => return self.fail(argument.span, "too many positional arguments for '{s}'", .{call.name}),
             error.DuplicateArgument => return self.fail(argument.span, "argument '{s}' supplied more than once", .{label.?}),
         };
-        try self.require(parameters.kind(destination), try expressions.compileExpression(self, context, argument), argument.span);
+        try self.require(parameters.kind(destination), try expressions.compileExpressionWithExpected(self, context, argument, parameters.kind(destination)), argument.span);
         try slots.append(self.allocator, try self.narrow(destination, argument.span));
     }
     for (binding.slots[0..binding.count], 0..) |slot, index| {
@@ -155,19 +147,14 @@ fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: 
     }
     for (args, 0..) |argument, i| {
         const kind = if (i < fixed.len) fixed[i] else variadic.?;
-        try self.require(kind, try expressions.compileExpression(self, context, argument), argument.span);
+        try self.require(kind, try expressions.compileExpressionWithExpected(self, context, argument, kind), argument.span);
     }
 }
 
 /// A call: partial application, native namespaces, module members, bindings and declared functions.
 pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), span: Span) anyerror!Type {
     if (call.qualified) |name| return compileResolvedCall(self, context, try modules.qualifiedTarget(self, name.*), call, 0, span);
-    if (call.dot and std.mem.eql(u8, call.name, "with")) {
-        try self.require(.function, try expressions.compileExpression(self, context, call.args[0]), call.args[0].span);
-        for (call.args[1..]) |arg| _ = try expressions.compileExpression(self, context, arg);
-        _ = try context.emit(.bind_function, try callNames(self, call.argument_names, 1, span), try self.narrow(call.args.len - 1, span), span);
-        return .function;
-    }
+    if (call.dot and std.mem.eql(u8, call.name, "with")) return function_values.compileWithCall(self, context, call, span);
     if (call.dot and call.args.len != 0 and ungroup(call.args[0]).value == .name) {
         if (modules.defaultNamespace(self, context, ungroup(call.args[0]).value.name, span)) |native| {
             const signature = builtin.namespaceLookup(native, call.name) orelse return self.fail(span, "{s} has no function '{s}'", .{ native.name(), call.name });
@@ -181,9 +168,9 @@ pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldTyp
     const scoped_call = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), call.name);
     if (context.resolve(call.name, span)) |binding| {
         const kind = context.type_env.typeOf(binding);
-        if (!kind.is(.function) and !kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
+        if (!kind.isCallable() and !kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
         try context.load(binding, span);
-        return dynamicCall(self, context, call, 0, span);
+        return function_values.callFunctionValue(self, context, kind, call, 0, span);
     }
     if (scoped_call.shadowed) return self.fail(span, "binding '{s}' is not callable", .{call.name});
     const target = (if (scoped_call.namespace) |owner| modules.namespaceCallTarget(self, owner, call.name) else modules.callTarget(self, call.name, scoped_call.member)) orelse {

@@ -144,24 +144,86 @@ pub const DictEntry = struct {
     value: *Expr,
     span: Span,
 };
+pub const FunctionTypeParam = struct {
+    name: ?[]const u8 = null,
+    annotation: *const Annotation,
+    span: Span,
+    named: bool = false,
+    optional: bool = false,
+    variadic: bool = false,
+};
+
+pub const FunctionTypeAnnotation = struct {
+    params: []const FunctionTypeParam,
+    result: ?*const Annotation = null,
+};
+
 pub const Annotation = struct {
-    name: []const u8,
     span: Span,
     optional: bool = false,
+    value: union(enum) {
+        named: []const u8,
+        function: FunctionTypeAnnotation,
+        inferred,
+        type_of: *Expr,
+    },
+
+    pub fn namedType(self: Annotation) ?[]const u8 {
+        return switch (self.value) {
+            .named => |n| n,
+            else => null,
+        };
+    }
 
     pub fn format(self: Annotation, out: *std.Io.Writer) std.Io.Writer.Error!void {
-        try out.writeAll(self.name);
-        if (self.optional) try out.writeByte('?');
+        switch (self.value) {
+            .named => |n| {
+                try out.writeAll(n);
+                if (self.optional) try out.writeByte('?');
+            },
+            .inferred => try out.writeByte('_'),
+            .type_of => {
+                try out.writeAll("type(…)");
+                if (self.optional) try out.writeByte('?');
+            },
+            .function => |sig| {
+                if (self.optional) try out.writeByte('(');
+                try out.writeAll("fn(");
+                var in_named = false;
+                for (sig.params, 0..) |param, index| {
+                    if (param.named and !in_named) {
+                        in_named = true;
+                        try out.writeAll("; ");
+                    } else if (index != 0) {
+                        try out.writeAll(", ");
+                    }
+                    if (param.name) |n| try out.print("{s}: ", .{n});
+                    try out.print("{f}", .{param.annotation.*});
+                    if (param.variadic) try out.writeAll("...");
+                    if (param.optional) try out.writeAll(" = _");
+                }
+                try out.writeByte(')');
+                if (sig.result) |res| try out.print(" -> {f}", .{res.*});
+                if (self.optional) try out.writeAll(")?");
+            },
+        }
     }
 };
 pub const Parameter = struct {
     name: []const u8,
-    annotation: Annotation,
+    annotation: ?Annotation,
     span: Span,
     variadic: bool = false,
     named: bool = false,
     default: ?*Expr = null,
 };
+
+/// Whether a function declaration omits at least one fixed parameter type
+/// annotation and is therefore a call-site monomorphized template.
+pub fn isPolymorphic(params: []const Parameter) bool {
+    for (params) |parameter| if (parameter.annotation == null) return true;
+    return false;
+}
 
 /// Index of the variadic parameter in `params`, if any.
 pub fn variadicIndex(params: []const Parameter) ?usize {

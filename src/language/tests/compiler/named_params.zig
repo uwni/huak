@@ -166,13 +166,13 @@ test "strict positional-only and named-only rules are enforced at compile time a
     }
 
     const runtime_errors = [_]struct { input: []const u8, message: []const u8 }{
-        .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; g := f; x := g(a: 1)", .message = "positional-only" },
-        .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; g := f.with(a: 1)", .message = "positional-only" },
-        .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; g := f; x := g(1, 2)", .message = "TooManyArguments" },
-        .{ .input = "fn f(a:int; b:int) -> int return a+b end; g := f; x := g(1)", .message = "missing required named argument 'b'" },
-        .{ .input = "fn f(a:int; b:int) -> int return a+b end; g := f.with(1); x := g()", .message = "missing required named argument 'b'" },
-        .{ .input = "p := picture; x := p(width: 10)", .message = "positional-only" },
-        .{ .input = "import geometry.smooth; s := smooth; x := s([(0,0),(1,1)], true)", .message = "TooManyArguments" },
+        .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; g:function := f; x := g(a: 1)", .message = "positional-only" },
+        .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; g:function := f; h := g.with(a: 1)", .message = "positional-only" },
+        .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; g:function := f; x := g(1, 2)", .message = "TooManyArguments" },
+        .{ .input = "fn f(a:int; b:int) -> int return a+b end; g:function := f; x := g(1)", .message = "missing required named argument 'b'" },
+        .{ .input = "fn f(a:int; b:int) -> int return a+b end; g:function := f.with(1); x := g()", .message = "missing required named argument 'b'" },
+        .{ .input = "p:function := picture; x := p(width: 10)", .message = "positional-only" },
+        .{ .input = "import geometry.smooth; s:function := smooth; x := s([(0,0),(1,1)], true)", .message = "TooManyArguments" },
     };
     for (runtime_errors) |case| {
         for ([_]bool{ false, true }) |optimize| {

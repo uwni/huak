@@ -43,7 +43,7 @@ test "mapped callbacks are reentrant snapshot source pictures and preserve diagn
         .{ .source = "fn broken(p:vec2)->vec2 while true do end; return p end; result:=transform.mapped(path((0,0)),broken)", .message = "instruction limit", .steps = 100 },
         .{ .source = "fn wrong(p:vec2)->int return 1 end; result:=transform.mapped(path((0,0)),wrong)", .message = "PointMappingMustReturnVec2" },
         .{ .source = "fn same(p:vec2)->vec2 return p end; result:=transform.mapped(path((0,0),(1,0)),same,max_step:0pt)", .message = "InvalidTolerance" },
-        .{ .source = "f:=math.sin; result:=f()", .message = "invalid argument count" },
+        .{ .source = "f:function:=math.sin; result:=f()", .message = "invalid argument count" },
         .{ .source = "result:=transform.inverse(transform.scale(0,1))", .message = "SingularTransform" },
         .{ .source = "result:=transform.inverse(transform.translate((1pt,2pt,3pt)))", .message = "ExpectedPlanarTransform" },
         .{ .source = "import transform.bent; result:=bent(path((0,0)),path((0,0)))", .message = "InvalidBendGuide" },

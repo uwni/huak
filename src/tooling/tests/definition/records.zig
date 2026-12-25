@@ -231,3 +231,35 @@ test "record field navigation, completion, and inlay hints work through if and b
     try std.testing.expect(saw_if);
     try std.testing.expect(saw_block);
 }
+
+test "function types and polymorphic type(x) results support hover, navigation, and member completion" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+    const input =
+        \\struct Box
+        \\    width:int
+        \\    tag:string = ""
+        \\end
+        \\struct Hook
+        \\    cb:(fn(Box; label:string = _) -> Box?)? = none
+        \\end
+        \\fn tagged(item, t:string) -> type(item)
+        \\    out := copy(item)
+        \\    out.tag = t
+        \\    out
+        \\end
+        \\b := tagged(Box(width: 4), "ok")
+        \\w := b.width
+        \\
+    ;
+    const fixture: Fixture = .{ .source = input };
+    try fixture.expect("Box; label", "file:///tmp/definition.huak", input, "Box\n");
+    try fixture.expect("width\n", "file:///tmp/definition.huak", input, "width:int");
+    const fn_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "tagged(Box").?)).?;
+    try std.testing.expectEqualStrings("fn tagged(item, t: string) -> type(…)", fn_hover);
+    const comp_src = input ++ "\nv := b.";
+    const items = try complete(&frontend, a, comp_src, fixture.name, comp_src.len);
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+}

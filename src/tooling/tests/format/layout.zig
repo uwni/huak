@@ -658,3 +658,35 @@ test "if expressions in assignments, calls, and comprehensions format and indent
         \\
     );
 }
+
+test "function type annotations and polymorphic signatures preserve indentation and semicolon spacing" {
+    try expectFormat(
+        \\struct Hook
+        \\f:(fn(int;tag:string=_)->string?)?=none
+        \\end
+        \\fn tagged(item, t:string)->type(item)
+        \\out:=copy(item)
+        \\out.tag=t
+        \\out
+        \\end
+        \\fn id(x)->type(x)
+        \\x
+        \\end
+        \\g:fn(int)->int:=id
+        \\
+    ,
+        \\struct Hook
+        \\    f:(fn(int; tag:string = _)->string?)? = none
+        \\end
+        \\fn tagged(item, t:string)->type(item)
+        \\    out := copy(item)
+        \\    out.tag = t
+        \\    out
+        \\end
+        \\fn id(x)->type(x)
+        \\    x
+        \\end
+        \\g:fn(int)->int := id
+        \\
+    );
+}

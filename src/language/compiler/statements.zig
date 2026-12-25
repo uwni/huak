@@ -50,19 +50,37 @@ pub fn compileBodyValue(self: *Compiler, context: *Context, body: []const *ast.S
     return .unit;
 }
 
-fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, value: *ast.Expr, declaration: bool, span: Span) !void {
-    const binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
+fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, span: Span) !void {
+    var binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     if (!declaration and binding.local and span.start < binding.symbol.available_after)
         return self.fail(span, "local variable assigned before its declaration", .{});
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
+    if (declaration and annotation != null and symbols.hasTypeOfAnnotation(annotation.?)) {
+        const resolved = try self.typeOfInContext(context, annotation.?);
+        binding.symbol.kind = resolved;
+        binding.symbol.inferable = false;
+        if (binding.local) {
+            context.locals.getPtr(binding.declaration).?.kind = resolved;
+            context.locals.getPtr(binding.declaration).?.inferable = false;
+            context.local_types.items[binding.symbol.index] = resolved;
+        } else if (!context.type_only) {
+            self.environment.globals.getPtr(name).?.kind = resolved;
+            self.environment.globals.getPtr(name).?.inferable = false;
+            self.global_types.items[binding.symbol.index - self.global_base] = resolved;
+        }
+    }
+    const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
     // A module assigned to a name is named after it, like a file.
-    const actual = if (value.value == .typst_module) try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name) else try expressions.compileExpression(self, context, value);
+    const actual = if (value.value == .typst_module)
+        try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
+    else
+        try expressions.compileExpressionWithExpected(self, context, value, expected);
     if (binding.symbol.inferable) {
         if (binding.local) {
             context.locals.getPtr(binding.declaration).?.kind = actual;
             context.locals.getPtr(binding.declaration).?.inferable = false;
             context.local_types.items[binding.symbol.index] = actual;
-        } else {
+        } else if (!context.type_only) {
             self.environment.globals.getPtr(name).?.kind = actual;
             self.environment.globals.getPtr(name).?.inferable = false;
             self.global_types.items[binding.symbol.index - self.global_base] = actual;
@@ -85,7 +103,7 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
         },
         .expand_block, .default_output, .exported, .parameter, .function, .structure, .precedence_group => try compileDeclaration(self, context, statement_),
         .insertion => try blocks.compileInsertion(self, context, span),
-        .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.value, assignment.declaration, span),
+        .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, span),
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
         .imported => {
             if (modules.importInitializer(self, span)) |module| _ = try context.emit(.import_module, module, 0, span);
@@ -116,8 +134,9 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
                     const object = try expressions.compileExpression(self, context, member.object);
                     const field_index = try self.recordField(object, member.name, target.span);
                     if (field_index == null and !object.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object), member.name });
-                    const actual = try expressions.compileExpression(self, context, assignment.value);
-                    if (field_index) |index| try self.require(self.build.records.items[object.recordIndex().?].fields[index].kind, actual, assignment.value.span);
+                    const expected_field: ?bc.Type = if (field_index) |index| self.build.records.items[object.recordIndex().?].fields[index].kind else null;
+                    const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, expected_field);
+                    if (expected_field) |kind| try self.require(kind, actual, assignment.value.span);
                     _ = try context.emit(.set_field, try self.addConstant(.{ .string = member.name }, target.span), if (field_index) |index| try self.narrow(index + 1, target.span) else 0, span);
                 },
                 .index => |index| {
@@ -185,7 +204,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .exported => |exported| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
-            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, value, true, span);
+            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, null, value, true, span);
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {

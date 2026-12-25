@@ -30,10 +30,10 @@ export struct Scale
     conversion:Conversion? = none
 end
 
-export struct Conversion(base:Scale, forward:function, inverse:function)
+export struct Conversion(base:Scale, forward:fn(float) -> float, inverse:fn(float) -> float)
 end
 
-export fn derived(base:Scale; forward:function, inverse:function) -> Scale
+export fn derived(base:Scale; forward:fn(float) -> float, inverse:fn(float) -> float) -> Scale
     return Scale(conversion: Conversion(base, forward, inverse))
 end
 
@@ -126,7 +126,7 @@ end
 export struct BarLabels
     values:list? = none
     texts:list? = none
-    formatter:function? = none
+    formatter:(fn(BarDatum) -> string?)? = none
     position:string = "auto"
     gap:length = 3pt
     rotation:angle = 0deg
@@ -315,7 +315,7 @@ export struct Graph(f:function, interval:list)
     kind:string = "graph"
 end
 
-export struct Parametric(c:function, interval:list)
+export struct Parametric(c:fn(float) -> vec2, interval:list)
     tolerance:length? = none
     samples:int = 32
     label:text? = none
@@ -556,60 +556,50 @@ export fn insert(target:Panel, item:any)
     end
 end
 
-export fn on_scales(item:any, x:Scale, y:Scale) -> any
+export fn on_scales(item, x:Scale, y:Scale) -> type(item)
     result := copy(item)
     result.x = x
     result.y = y
-    return result
+    result
 end
 
-export fn arrowed(item:any, ends:string) -> any
-    kind:string := item.kind
-    assert(kind == "lines" or kind == "arrow" or kind == "vline" or kind == "hline" or kind == "axis", "arrowed requires a line or arrow layer")
+export fn arrowed(item, ends:string) -> type(item)
     result := copy(item)
     result.arrow = ends
-    return result
+    result
 end
 
-export fn named(item:any, body:text) -> any
-    kind:string := item.kind
-    assert(kind != "annotation" and kind != "heatmap" and kind != "heatmap3d", kind + " layers take no legend label")
+export fn named(item, body:text) -> type(item)
     result := copy(item)
     result.label = body
-    return result
+    result
 end
 
-export fn marked(item:any, symbol:Marker) -> any
-    kind:string := item.kind
-    assert(kind == "lines" or kind == "scatter" or kind == "dumbbell" or kind == "errorbars" or kind == "boxplot", kind + " layers take no markers or arrows")
+export fn marked(item, symbol:Marker) -> type(item)
     result := copy(item)
     result.marker = symbol
-    return result
+    result
 end
 
 export fn sized(symbol:Marker, size:length) -> Marker
     assert(size > 0pt, "marker size must be positive")
     result := copy(symbol)
     result.size = size
-    return result
+    result
 end
 
-export fn colored(item:any, c:color) -> any
-    kind:string := item.kind
-    assert(kind != "annotation" and kind != "heatmap", kind + " layers take no series color")
+export fn colored(item, c:color) -> type(item)
     result := copy(item)
     result.color = c
-    return result
+    result
 end
 
-export fn filled(item:any, paint:any) -> any
-    kind:string := item.kind
-    assert(kind == "marker" or kind == "scatter" or kind == "bar" or kind == "hist" or kind == "band" or kind == "boxplot", kind + " takes no fill")
+export fn filled(item, paint:any) -> type(item)
     assert(paint != none, "filled requires a color or gradient")
     result := copy(item)
     result.filled = true
     result.fill = paint
-    return result
+    result
 end
 
 export fn stroked(item:any, ink:pen) -> any
@@ -618,33 +608,29 @@ export fn stroked(item:any, ink:pen) -> any
     result := copy(item)
     if kind == "marker" or kind == "scatter" then result.stroked = true end
     result.pen = ink
-    return result
+    result
 end
 
-export fn dashed(item:any, pattern:list) -> any
-    kind:string := item.kind
-    assert(kind == "lines" or kind == "dumbbell" or kind == "errorbars" or kind == "hline" or kind == "vline" or kind == "arrow" or kind == "graph" or kind == "parametric", kind + " takes no dash pattern")
+export fn dashed(item, pattern:list) -> type(item)
     result := copy(item)
     result.dash = pattern
-    return result
+    result
 end
 
 export fn with_labels(item:Bar, labels:BarLabels) -> Bar
     result := copy(item)
     result.labels = labels
-    return result
+    result
 end
 
 export fn grouped(item:Bar, name:string) -> Bar
     result := copy(item)
     result.group = name
-    return result
+    result
 end
 
-export fn stacked(item:any, name:string) -> any
-    kind:string := item.kind
-    assert(kind == "bar" or kind == "bar3d", kind + " takes no stack")
+export fn stacked(item, name:string) -> type(item)
     result := copy(item)
     result.stack = name
-    return result
+    result
 end

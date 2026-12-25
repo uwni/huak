@@ -77,6 +77,7 @@ pub fn mayHandle(kind: bc.Type) bool {
             .unit, .none, .int, .number, .length, .angle, .quantity, .scalar, .boolean, .string, .vec2, .vec3, .list, .dict => false,
             else => true,
         },
+        .function_signature => true,
         .nominal => false,
         .optional => unreachable,
     };

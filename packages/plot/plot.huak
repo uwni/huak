@@ -66,13 +66,16 @@ mixfix(where_below) _ where _ < _ in attributes
 mixfix(arrowed) _ arrowed _ in attributes
 mixfix(render) render _ in unary
 
-fn set_title(target:Panel, value:text); target.title = value; end
-fn set_xscale(target:Panel, value:string); target.x.kind = value; end
-fn set_yscale(target:Panel, value:string); target.y.kind = value; end
-fn set_xlim(target:Panel, value:list); target.x.limits = value; end
-fn set_ylim(target:Panel, value:list); target.y.limits = value; end
-fn set_legend(target:Panel, value:Position?); target.legend = value; end
-fn set_colorbar(target:Panel, value:string); target.colorbar = value; end
+fn set_title(target, value:text); target.title = value; end
+fn set_xscale(target, value:string); target.x.kind = value; end
+fn set_yscale(target, value:string); target.y.kind = value; end
+fn set_zscale(target, value:string); target.z.kind = value; end
+fn set_xlim(target, value:list); target.x.limits = value; end
+fn set_ylim(target, value:list); target.y.limits = value; end
+fn set_zlim(target, value:list); target.z.limits = value; end
+fn set_view(target:Panel3D, value:space.Camera); target.camera = value; end
+fn set_legend(target, value:Position?); target.legend = value; end
+fn set_colorbar(target, value:string); target.colorbar = value; end
 
 export expand_block plotting(target:Panel)
     add := insert.with(target)
@@ -95,29 +98,18 @@ export expand_block plotting(target:Panel)
     target
 end
 
-fn set_title3d(target:Panel3D, value:text); target.title = value; end
-fn set_xscale3d(target:Panel3D, value:string); target.x.kind = value; end
-fn set_yscale3d(target:Panel3D, value:string); target.y.kind = value; end
-fn set_zscale3d(target:Panel3D, value:string); target.z.kind = value; end
-fn set_xlim3d(target:Panel3D, value:list); target.x.limits = value; end
-fn set_ylim3d(target:Panel3D, value:list); target.y.limits = value; end
-fn set_zlim3d(target:Panel3D, value:list); target.z.limits = value; end
-fn set_view3d(target:Panel3D, value:space.Camera); target.camera = value; end
-fn set_legend3d(target:Panel3D, value:Position?); target.legend = value; end
-fn set_colorbar3d(target:Panel3D, value:string); target.colorbar = value; end
-
 export expand_block plotting3d(target:Panel3D)
     add := insert3d.with(target)
-    title := set_title3d.with(target)
-    xscale := set_xscale3d.with(target)
-    yscale := set_yscale3d.with(target)
-    zscale := set_zscale3d.with(target)
-    xlim := set_xlim3d.with(target)
-    ylim := set_ylim3d.with(target)
-    zlim := set_zlim3d.with(target)
-    view := set_view3d.with(target)
-    legend := set_legend3d.with(target)
-    colorbar := set_colorbar3d.with(target)
+    title := set_title.with(target)
+    xscale := set_xscale.with(target)
+    yscale := set_yscale.with(target)
+    zscale := set_zscale.with(target)
+    xlim := set_xlim.with(target)
+    ylim := set_ylim.with(target)
+    zlim := set_zlim.with(target)
+    view := set_view.with(target)
+    legend := set_legend.with(target)
+    colorbar := set_colorbar.with(target)
     mixfix(add) + _ in insertion
     mixfix(title) title _ in logical_or
     mixfix(xscale) xscale _ in logical_or

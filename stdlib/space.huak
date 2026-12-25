@@ -163,7 +163,7 @@ end
 // their samples (see `colored`). The samples judge the patches: a change
 // narrower than the step may go unseen. A field needs an orthographic
 // camera, and smooth light or none.
-export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:vec3? = none, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:function? = none, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
+export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:vec3? = none, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:(fn(vec3, vec3) -> float)? = none, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
     lines := []
     light_arg:any := false
     if light != none then light_arg = light end

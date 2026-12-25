@@ -119,8 +119,12 @@ fn describeStatements(arena: std.mem.Allocator, body: []const *ast.Stmt, span: a
                 return try text.toOwnedSlice();
             },
             inline .function, .expand_block => |function| {
-                for (function.params) |parameter| if (parameter.span.start == span.start)
-                    return try arena.print("parameter {s}: {f}", .{ parameter.name, parameter.annotation });
+                for (function.params) |parameter| if (parameter.span.start == span.start) {
+                    return if (parameter.annotation) |ann|
+                        try arena.print("parameter {s}: {f}", .{ parameter.name, ann })
+                    else
+                        try arena.print("parameter {s}", .{parameter.name});
+                };
                 return try functionText(arena, statement);
             },
             .assignment => |assignment| return if (assignment.annotation) |annotation_|
@@ -153,7 +157,11 @@ pub fn functionText(arena: std.mem.Allocator, statement: *const ast.Stmt) ![]con
         } else if (index != 0) {
             try text.writer.writeAll(", ");
         }
-        try text.writer.print("{s}: {f}{s}{s}", .{ parameter.name, parameter.annotation, if (parameter.variadic) "..." else "", if (parameter.default != null) " = …" else "" });
+        if (parameter.annotation) |ann| {
+            try text.writer.print("{s}: {f}{s}{s}", .{ parameter.name, ann, if (parameter.variadic) "..." else "", if (parameter.default != null) " = …" else "" });
+        } else {
+            try text.writer.print("{s}{s}{s}", .{ parameter.name, if (parameter.variadic) "..." else "", if (parameter.default != null) " = …" else "" });
+        }
     }
     if (function.result) |annotation_| try text.writer.print(") -> {f}", .{annotation_}) else try text.writer.writeAll(") -> unit");
     return text.toOwnedSlice();

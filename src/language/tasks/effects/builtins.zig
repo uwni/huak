@@ -81,7 +81,7 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
                     .text, .object, .picture => self.uses_typst = true,
                     else => self.safe = false,
                 },
-                .nominal, .optional => self.safe = false,
+                .nominal, .function_signature, .optional => self.safe = false,
             }
         },
         .transformed => {
@@ -120,7 +120,7 @@ fn simpleType(kind: Type) bool {
             .unit, .none, .boolean, .string, .vec2, .vec3, .object, .picture => true,
             else => false,
         },
-        .nominal, .optional => false,
+        .nominal, .function_signature, .optional => false,
     };
 }
 

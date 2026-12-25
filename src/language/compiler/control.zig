@@ -8,6 +8,7 @@ const Span = source.Span;
 const expressions = @import("expressions.zig");
 const statements = @import("statements.zig");
 const operators = @import("operators.zig");
+const specialize = @import("specialize.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
@@ -27,13 +28,18 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (!context.allow_return) return self.fail(span, "return is only valid inside a function", .{});
             const entry_depth = context.stack_depth;
             defer context.stack_depth = entry_depth;
-            const actual = if (value) |expression| try expressions.compileExpression(self, context, expression) else blk: {
+            const expected: ?Type = if (context.infer_result) null else context.result;
+            const actual = if (value) |expression| try expressions.compileExpressionWithExpected(self, context, expression, expected) else blk: {
                 try context.constant(.unit, span);
                 break :blk Type.unit;
             };
-            try self.require(context.result, actual, span);
+            if (context.infer_result) {
+                context.inferred_result = specialize.joinResult(context.inferred_result, actual);
+            } else {
+                try self.require(context.result, actual, span);
+            }
             if (entry_depth > 0) {
-                const slot = try context.temporary(context.result, span);
+                const slot = try context.temporary(if (context.infer_result) actual else context.result, span);
                 _ = try context.emit(.store_local, slot, 0, span);
                 while (context.stack_depth > 0) _ = try context.emit(.pop, 0, 0, span);
                 _ = try context.emit(.load_local, slot, 0, span);

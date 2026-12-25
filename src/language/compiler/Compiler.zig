@@ -11,6 +11,9 @@ const modules = @import("modules.zig");
 const groups = @import("groups.zig");
 const symbols = @import("symbols.zig");
 const lowering = @import("lowering.zig");
+const specialize = @import("specialize.zig");
+const Context = @import("Context.zig");
+const function_types = @import("../function_types.zig");
 const Compiler = @This();
 const Environment = symbols.Environment;
 const ExpressionDefault = symbols.ExpressionDefault;
@@ -23,14 +26,17 @@ global_names: std.ArrayList([]const u8) = .empty,
 global_types: std.ArrayList(Type) = .empty,
 readonly_globals: std.ArrayList(bool) = .empty,
 declarations: std.ArrayList(?*ast.Stmt) = .empty,
+inferred_state: std.ArrayList(enum { ready, pending, compiling }) = .empty,
 expression_defaults: std.ArrayList(ExpressionDefault) = .empty,
 output: std.ArrayList(bc.Function) = .empty,
+output_locations: std.ArrayList([]bc.Location) = .empty,
 constants: std.ArrayList(Value) = .empty,
 parameters: std.ArrayList(bc.Parameter) = .empty,
 exports: std.ArrayList(bc.Export) = .empty,
 export_names: std.StringHashMapUnmanaged(void) = .{},
 default_output: ?bc.Output = null,
 expression_depth: usize = 0,
+instantiation_depth: usize = 0,
 build: *Build,
 global_base: u32,
 function_base: u32,
@@ -51,32 +57,85 @@ pub fn fail(self: *Compiler, span: Span, comptime format: []const u8, args: anyt
 pub fn narrow(self: *Compiler, value: usize, span: Span) !u32 {
     return std.math.cast(u32, value) orelse self.fail(span, "program exceeds bytecode index capacity", .{});
 }
-pub fn typeOf(self: *Compiler, annotation: ast.Annotation) !Type {
-    const base = try baseTypeOf(self, annotation);
+pub fn internFunctionType(self: *Compiler, sig: function_types.FunctionType) !u32 {
+    return function_types.intern(self.allocator, &self.build.function_types, sig);
+}
+
+pub fn typeOf(self: *Compiler, annotation: ast.Annotation) anyerror!Type {
+    return typeOfInContext(self, null, annotation);
+}
+
+pub fn typeOfInContext(self: *Compiler, context: ?*Context, annotation: ast.Annotation) anyerror!Type {
+    const base = try baseTypeOf(self, context, annotation);
     if (!annotation.optional) return base;
-    return base.optionalOf() orelse self.fail(annotation.span, "type '{s}' cannot be optional", .{annotation.name});
+    if (base.optionalOf()) |opt| return opt;
+    if (annotation.namedType()) |raw| return self.fail(annotation.span, "type '{s}' cannot be optional", .{raw});
+    return self.fail(annotation.span, "type '{f}' cannot be optional", .{self.fmtType(base)});
 }
-fn baseTypeOf(self: *Compiler, annotation: ast.Annotation) !Type {
-    if (Type.parse(annotation.name)) |kind| return kind;
-    if (std.mem.findScalarLast(u8, annotation.name, '.')) |dot| {
-        const owner = modules.imported(self, annotation.name[0..dot], annotation.span) orelse return self.fail(annotation.span, "unknown type namespace '{s}'", .{annotation.name[0..dot]});
-        const exposed = try modules.importedExport(self, owner, annotation.name[dot + 1 ..], annotation.span);
-        if (exposed.target == .record) return Type.record(exposed.target.record);
-    } else if (self.environment.unit.resolverAt(annotation.span.start).typeSymbol(self.environment.unit.scopeAt(annotation.span.start), annotation.name)) |member| {
-        if (member.module == self.environment.module_index) {
-            if (self.environment.records.get(member.name)) |index| return Type.record(index);
-        } else {
-            const exposed = modules.memberExport(self, member);
-            if (exposed.target == .record) return Type.record(exposed.target.record);
-        }
+
+fn baseTypeOf(self: *Compiler, context: ?*Context, annotation: ast.Annotation) anyerror!Type {
+    switch (annotation.value) {
+        .inferred => return self.fail(annotation.span, "'_' is only valid as an inferred function return type", .{}),
+        .type_of => |expr| return specialize.evalTypeOf(self, context, expr),
+        .function => |sig_ann| {
+            const syntax = self.build.syntax_allocator;
+            var fixed_count: usize = 0;
+            var pos_count: usize = 0;
+            var variadic: ?Type = null;
+            for (sig_ann.params) |p| {
+                if (p.variadic) {
+                    variadic = try typeOfInContext(self, context, p.annotation.*);
+                } else {
+                    fixed_count += 1;
+                    if (!p.named) pos_count += 1;
+                }
+            }
+            const params = try syntax.alloc(function_types.Param, fixed_count);
+            var next: usize = 0;
+            for (sig_ann.params) |p| {
+                if (p.variadic) continue;
+                params[next] = .{
+                    .name = if (p.named) p.name else null,
+                    .kind = try typeOfInContext(self, context, p.annotation.*),
+                    .optional = p.optional,
+                };
+                next += 1;
+            }
+            const result = if (sig_ann.result) |res| try typeOfInContext(self, context, res.*) else Type.unit;
+            const id = try self.internFunctionType(.{
+                .params = params,
+                .positional_count = pos_count,
+                .variadic = variadic,
+                .result = result,
+            });
+            return Type.functionSignature(id);
+        },
+        .named => |raw_name| {
+            if (Type.parse(raw_name)) |kind| return kind;
+            if (std.mem.findScalarLast(u8, raw_name, '.')) |dot| {
+                const owner = modules.imported(self, raw_name[0..dot], annotation.span) orelse return self.fail(annotation.span, "unknown type namespace '{s}'", .{raw_name[0..dot]});
+                const exposed = try modules.importedExport(self, owner, raw_name[dot + 1 ..], annotation.span);
+                if (exposed.target == .record) return Type.record(exposed.target.record);
+            } else if (self.environment.unit.resolverAt(annotation.span.start).typeSymbol(self.environment.unit.scopeAt(annotation.span.start), raw_name)) |member| {
+                if (member.module == self.environment.module_index) {
+                    if (self.environment.records.get(member.name)) |index| return Type.record(index);
+                } else {
+                    const exposed = modules.memberExport(self, member);
+                    if (exposed.target == .record) return Type.record(exposed.target.record);
+                }
+            }
+            return self.fail(annotation.span, "unknown type '{s}'", .{raw_name});
+        },
     }
-    return self.fail(annotation.span, "unknown type '{s}'", .{annotation.name});
 }
+
 pub fn fmtType(self: *const Compiler, kind: Type) bc.TypeFormatter {
-    return bc.fmtType(self.build.records.items, kind);
+    return bc.fmtType(self.build.records.items, self.build.function_types.items, kind);
 }
+
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
-    if (!Type.acceptsStatic(expected, actual)) return self.fail(span, "expected {f}, found {f}", .{ self.fmtType(expected), self.fmtType(actual) });
+    if (!function_types.acceptsType(self.build.function_types.items, expected, actual, true))
+        return self.fail(span, "expected {f}, found {f}", .{ self.fmtType(expected), self.fmtType(actual) });
 }
 pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {
     const index = try self.narrow(self.constants.items.len + self.constant_base, span);

@@ -72,7 +72,7 @@ test "record aliases and reexports retain the original nominal declaration ident
     }
     try std.testing.expectEqual(base.index, root_source.resolver().namespace(0, "styles").?);
     try std.testing.expect(root_source.resolver().typeSymbol(0, "Hidden") == null);
-    try std.testing.expectEqualStrings("styles.Style", root_source.script.statements[4].value.function.params[0].annotation.name);
+    try std.testing.expectEqualStrings("styles.Style", root_source.script.statements[4].value.function.params[0].annotation.?.namedType().?);
 }
 
 test "different modules keep same-named records nominally distinct and reject conflicting aliases" {

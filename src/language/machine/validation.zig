@@ -2,6 +2,7 @@
 const std = @import("std");
 const units = @import("drawing").units;
 const bytecode = @import("../bytecode.zig");
+const function_types = @import("../function_types.zig");
 const types = @import("../types.zig");
 const Value = types.Value;
 const Type = types.Type;
@@ -33,19 +34,28 @@ pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []con
     };
 }
 
+fn acceptsRuntimeValue(self: *Machine, expected: Type, value: Value) Error!bool {
+    if (Type.accepts(expected, value.valueType())) return true;
+    if (value != .function) return false;
+    const sig_id = expected.unwrap().functionIndex() orelse return false;
+    if (sig_id >= self.program.function_types.len) return false;
+    var arena: std.heap.ArenaAllocator = .init(self.gpa);
+    defer arena.deinit();
+    const actual_sig = (try function_types.fromRuntimeValue(arena.allocator(), self.program, value.function)) orelse return false;
+    return function_types.acceptsSignature(self.program.function_types, self.program.function_types[sig_id], actual_sig, false);
+}
+
 pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
-    const actual = value.valueType();
-    if (!Type.accepts(expected, actual))
-        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(actual) });
+    if (!try acceptsRuntimeValue(self, expected, value))
+        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(value.valueType()) });
     try checkFinite(self, value);
     return convertValidated(self, value, expected);
 }
 
 /// Coerces a value whose reachable graph has already been validated.
 pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value {
-    const actual = value.valueType();
-    if (!Type.accepts(expected, actual))
-        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(actual) });
+    if (!try acceptsRuntimeValue(self, expected, value))
+        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(value.valueType()) });
     return convertValidated(self, value, expected);
 }
 
@@ -170,7 +180,7 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
             .record => |record_value| {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
                 for (descriptor.fields, record_value.fields) |field, field_value| {
-                    if (!Type.accepts(field.kind, field_value.valueType())) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(field_value.valueType()) });
+                    if (!try acceptsRuntimeValue(self, field.kind, field_value)) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(field_value.valueType()) });
                 }
                 try checkChildren(self, &pending, .{ .view = record_value.fields }, external);
             },

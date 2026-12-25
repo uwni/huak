@@ -43,7 +43,7 @@ test "export function modifiers and name lists preserve existing declaration sha
     try std.testing.expectEqual(@as(usize, 0), declaration.span.start);
     try std.testing.expectEqualStrings("doubled", declaration.value.function.name);
     try std.testing.expectEqualStrings("x", declaration.value.function.params[0].name);
-    try std.testing.expectEqualStrings("int", declaration.value.function.result.?.name);
+    try std.testing.expectEqualStrings("int", declaration.value.function.result.?.namedType().?);
     try std.testing.expect(!script.statements[1].value.function.exported);
     const names = script.statements[2].value.exported.names;
     try std.testing.expectEqual(@as(usize, 3), names.len);
@@ -69,18 +69,18 @@ test "function rest parameters preserve element annotations and complete source 
     try std.testing.expectEqual(@as(usize, 1), inferred.len);
     try std.testing.expect(inferred[0].variadic);
     try std.testing.expectEqualStrings("args", inferred[0].name);
-    try std.testing.expectEqualStrings("any", inferred[0].annotation.name);
-    try std.testing.expectEqualStrings("args", input[inferred[0].annotation.span.start..inferred[0].annotation.span.end]);
+    try std.testing.expectEqualStrings("any", inferred[0].annotation.?.namedType().?);
+    try std.testing.expectEqualStrings("args", input[inferred[0].annotation.?.span.start..inferred[0].annotation.?.span.end]);
     try std.testing.expectEqualStrings("args...", input[inferred[0].span.start..inferred[0].span.end]);
     const typed = script.statements[1].value.function;
     try std.testing.expect(typed.exported);
     try std.testing.expectEqual(@as(usize, 2), typed.params.len);
     try std.testing.expect(!typed.params[0].variadic);
-    try std.testing.expectEqualStrings("string", typed.params[0].annotation.name);
+    try std.testing.expectEqualStrings("string", typed.params[0].annotation.?.namedType().?);
     try std.testing.expect(typed.params[1].variadic);
-    try std.testing.expectEqualStrings("vec2", typed.params[1].annotation.name);
+    try std.testing.expectEqualStrings("vec2", typed.params[1].annotation.?.namedType().?);
     try std.testing.expectEqualStrings("points:vec2...", input[typed.params[1].span.start..typed.params[1].span.end]);
-    try std.testing.expectEqualStrings("list", typed.result.?.name);
+    try std.testing.expectEqualStrings("list", typed.result.?.namedType().?);
     try std.testing.expect(!script.statements[2].value.function.params[0].variadic);
 }
 
@@ -104,15 +104,15 @@ test "rest parameters allow no fixed prefix and multiline typed declarations" {
 test "rest parameter declarations reject missing names types and following parameters" {
     const cases = [_]struct { input: []const u8, message: []const u8 }{
         .{ .input = "fn missing(...) end", .message = "expected parameter name" },
-        .{ .input = "fn untyped(value) end", .message = "fixed function parameters need a type annotation" },
+        .{ .input = "expand_block untyped(value) ... end", .message = "fixed expand_block parameters need a type annotation" },
         .{ .input = "fn missing_type(value:...) end", .message = "expected a type name" },
         .{ .input = "fn following(rest..., value:int) end", .message = "must be the last" },
         .{ .input = "fn multiple(first..., second...) end", .message = "must be the last" },
         .{ .input = "fn trailing_semi(rest...;) end", .message = "expected named parameter after ';'" },
         .{ .input = "fn named_rest(; rest...) end", .message = "variadic parameter must appear before ';'" },
         .{ .input = "fn repeated(rest......) end", .message = "must be the last" },
-        .{ .input = "fn fixed(value,rest...) end", .message = "fixed function parameters need a type annotation" },
-        .{ .input = "fn old_dots(rest..) end", .message = "fixed function parameters need a type annotation" },
+        .{ .input = "expand_block fixed(value,rest...) ... end", .message = "fixed expand_block parameters need a type annotation" },
+        .{ .input = "fn old_dots(rest..) end", .message = "expected ')' after parameters" },
     };
     for (cases) |case| {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -182,12 +182,12 @@ test "struct declarations retain typed fields defaults qualified types and expor
     try std.testing.expect(structure_.fields[0].default == null);
     try std.testing.expectEqualStrings("color: color", input[structure_.fields[0].span.start..structure_.fields[0].span.end]);
     try std.testing.expect(structure_.fields[1].default.?.value == .quantity);
-    try std.testing.expectEqualStrings("palette.Base", structure_.fields[2].annotation.name);
+    try std.testing.expectEqualStrings("palette.Base", structure_.fields[2].annotation.namedType().?);
     try std.testing.expectEqualStrings("weight", structure_.fields[2].default.?.value.call.argument_names[1].?);
     try std.testing.expectEqual(@as(usize, 0), script.statements[1].value.structure.fields.len);
-    try std.testing.expectEqualStrings("palette.Style", script.statements[2].value.parameter.annotation.?.name);
-    try std.testing.expectEqualStrings("palette.Style", script.statements[3].value.function.params[0].annotation.name);
-    try std.testing.expectEqualStrings("palette.Style", script.statements[3].value.function.result.?.name);
+    try std.testing.expectEqualStrings("palette.Style", script.statements[2].value.parameter.annotation.?.namedType().?);
+    try std.testing.expectEqualStrings("palette.Style", script.statements[3].value.function.params[0].annotation.?.namedType().?);
+    try std.testing.expectEqualStrings("palette.Style", script.statements[3].value.function.result.?.namedType().?);
 }
 
 test "named parameter declarations parse semicolon sections variadic coexistence and trailing commas" {

@@ -146,7 +146,7 @@ test "typ.module keeps opaque Typst code and Typst blocks record the huak member
     var frontend = try Parser.init(arena.allocator(), input, options, &diagnostic);
     const script = try frontend.parse();
     const function = script.statements[0].value.function;
-    try std.testing.expectEqualStrings("typ.module", function.result.?.name);
+    try std.testing.expectEqualStrings("typ.module", function.result.?.namedType().?);
     const module = function.body[0].value.return_value.?.value.typst_module;
     try std.testing.expectEqualStrings("[#let style(body) = text(huak.size, body) end struct Bogus import fake typ.show field]", module.code);
     try std.testing.expectEqual(@as(usize, 1), module.uses.len);
@@ -186,8 +186,8 @@ test "typ.module names the type in declaration and field annotations" {
     try std.testing.expectEqual(@as(usize, 0), headers.source_blocks.len);
     var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
     const script = try parser.parse();
-    try std.testing.expectEqualStrings("typ.module", script.statements[0].value.assignment.annotation.?.name);
-    try std.testing.expectEqualStrings("typ.module", script.statements[1].value.structure.fields[0].annotation.name);
+    try std.testing.expectEqualStrings("typ.module", script.statements[0].value.assignment.annotation.?.namedType().?);
+    try std.testing.expectEqualStrings("typ.module", script.statements[1].value.structure.fields[0].annotation.namedType().?);
     for ([_][]const u8{ "x: typ := y", "x: typ.show := y", "x: typ.module.style := y" }) |invalid| {
         var broken = try Parser.init(arena.allocator(), invalid, .{}, &diagnostic);
         try std.testing.expectError(error.LanguageError, broken.parse());

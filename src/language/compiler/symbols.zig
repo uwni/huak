@@ -21,6 +21,7 @@ pub const ExpressionDefault = struct { expression: *ast.Expr, function: u32, kin
 pub const Environment = struct {
     globals: Names = .{},
     functions: std.StringHashMapUnmanaged(u32) = .{},
+    templates: std.StringHashMapUnmanaged(u32) = .{},
     records: std.StringHashMapUnmanaged(u32) = .{},
     group_names: std.StringHashMapUnmanaged(u32) = .{},
     unit: *ModuleGraph.Unit,
@@ -67,7 +68,14 @@ pub const Declarations = struct {
             .statement => |statement| switch (statement.value) {
                 .function, .structure, .expand_block => return false,
                 .assignment => |value| if (value.declaration) {
-                    try self.declare(value.name, if (value.annotation) |annotation| try self.compiler.typeOf(annotation) else .any, false, value.annotation == null, statement.span);
+                    const has_type_of = if (value.annotation) |ann| hasTypeOfAnnotation(ann) else false;
+                    // Local `type(expr)` annotations are resolved at the assignment site once
+                    // preceding declarations have been inferred.
+                    const kind = if (value.annotation) |annotation|
+                        (if (has_type_of) Type.any else try self.compiler.typeOf(annotation))
+                    else
+                        Type.any;
+                    try self.declare(value.name, kind, false, value.annotation == null or has_type_of, statement.span);
                 },
                 .parameter => |value| if (self.context == null) {
                     try self.declare(value.name, try parameterType(self.compiler, value), true, false, statement.span);
@@ -148,6 +156,7 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
                 .local_types = &.{},
                 .span = field.span,
             });
+            try self.output_locations.append(self.build.syntax_allocator, &.{});
             try self.expression_defaults.append(self.allocator, .{ .expression = expression, .function = function, .kind = kind, .span = field.span });
         }
     }
@@ -168,7 +177,20 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
             const kind = self.output.items[function_index].parameters[slot];
             @constCast(self.output.items[function_index].default_functions)[slot] = index;
             try self.output.append(self.build.syntax_allocator, .{ .module = self.environment.module_index, .name = try self.allocator.print("<{s}.{s} default>", .{ function.name, param.name }), .code = &.{}, .parameters = &.{}, .result = kind, .local_types = &.{}, .span = param.span });
+            try self.output_locations.append(self.build.syntax_allocator, &.{});
             try self.expression_defaults.append(self.allocator, .{ .expression = expression, .function = index, .kind = kind, .span = param.span });
         }
     }
+}
+
+pub fn hasTypeOfAnnotation(annotation: ast.Annotation) bool {
+    return switch (annotation.value) {
+        .type_of => true,
+        .function => |sig| blk: {
+            for (sig.params) |p| if (hasTypeOfAnnotation(p.annotation.*)) break :blk true;
+            if (sig.result) |res| if (hasTypeOfAnnotation(res.*)) break :blk true;
+            break :blk false;
+        },
+        else => false,
+    };
 }

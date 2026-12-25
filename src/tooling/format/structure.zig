@@ -49,6 +49,7 @@ pub const Token = struct {
     value_colon: bool = false,
     param_semicolon: bool = false,
     comprehension_clause: bool = false,
+    function_type_kw: bool = false,
 };
 
 pub fn horizontal(byte: u8) bool {
@@ -253,6 +254,7 @@ fn classifyPair(
     close_kind: Lexer.Kind,
     ast_roles: *const std.AutoHashMapUnmanaged(usize, DelimiterRole),
 ) DelimiterRole {
+    if (close_kind == .rparen and open_index >= 1 and tokens[open_index - 1].kind == .kw_fn) return .param_list;
     if (close_kind == .rparen and open_index >= 2 and tokens[open_index - 1].kind == .identifier) {
         if (tokens[open_index - 2].kind) |keyword| switch (keyword) {
             .kw_expand_block, .kw_fn, .kw_struct => return .param_list,
@@ -277,7 +279,7 @@ pub const Scope = union(enum) {
 /// Returns the popped `.delim` scope when `token` closes a matching delimiter.
 pub fn stepScope(allocator: std.mem.Allocator, scopes: *std.ArrayList(Scope), token: Token, index: usize) !?Scope {
     const kind = token.kind orelse return null;
-    if (token.comprehension_clause) return null;
+    if (token.comprehension_clause or token.function_type_kw) return null;
     if (opensDelimiter(kind)) {
         try scopes.append(allocator, .{ .delim = .{ .open = index } });
     } else if (closesDelimiter(kind)) {
@@ -335,6 +337,10 @@ fn markAndResolveLayouts(
         }
 
         const unwrapped = token.kind orelse continue;
+        if (unwrapped == .kw_fn and index + 1 < tokens.len and tokens[index + 1].kind == .lparen) {
+            token.function_type_kw = true;
+            continue;
+        }
         if (scopes.items.len != 0 and scopes.items[scopes.items.len - 1] == .delim) {
             const role = tokens[scopes.items[scopes.items.len - 1].delim.open].role;
             if (role == .comprehension and (unwrapped == .kw_for or (unwrapped == .kw_if and !conditional_starts.contains(token.span.start)))) {

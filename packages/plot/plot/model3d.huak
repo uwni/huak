@@ -81,7 +81,7 @@ export struct Surface3D(values:list)
 end
 
 // 3D function surface z = f(x, y) over [x0, x1] x [y0, y1].
-export struct Graph3D(f:function, x_interval:list, y_interval:list)
+export struct Graph3D(f:fn(float, float) -> float, x_interval:list, y_interval:list)
     samples:int = 20
     y_samples:int? = none
     interpolation:string = "smooth"

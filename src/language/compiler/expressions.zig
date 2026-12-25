@@ -20,6 +20,10 @@ const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 
 pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+    return compileExpressionWithExpected(self, context, expression_, null);
+}
+
+pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Type {
     self.expression_depth += 1;
     defer self.expression_depth -= 1;
     if (self.expression_depth > ast.max_depth) return self.fail(expression_.span, "expression tree exceeds compilation depth {d}", .{ast.max_depth});
@@ -28,20 +32,20 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
             if (self.diagnostic.*) |*detail| if (detail.fileName() == null) detail.setSource(self.environment.unit.name, self.environment.unit.source_text);
             return err;
         };
-        return compileExpression(self, context, resolved);
+        return compileExpressionWithExpected(self, context, resolved, expected);
     }
     const span = expression_.span;
     switch (expression_.value) {
-        .grouped => |inner| return compileExpression(self, context, inner),
+        .grouped => |inner| return compileExpressionWithExpected(self, context, inner, expected),
         .mixfix_call, .path_join => unreachable,
         .path_literal => return compilePathLiteral(self, context, expression_),
         .cycle => return self.fail(span, "cycle is only valid at the end of a path literal", .{}),
         .integer, .float, .quantity, .boolean, .none, .string, .list, .dict, .vector => return compileLiteral(self, context, expression_),
         .comprehension => |comp| return control.compileComprehension(self, context, comp, span),
-        .name => |name| return compileName(self, context, name, span),
+        .name => |name| return compileName(self, context, name, expected, span),
         .unary, .binary => return operators.compileOperator(self, context, expression_),
         .call => |call| return calls.compileCallExpression(self, context, call, span),
-        .index, .slice, .member => return compileAccess(self, context, expression_),
+        .index, .slice, .member => return compileAccess(self, context, expression_, expected),
         .expansion => |invocation| return blocks.compileExpansion(self, context, invocation, span),
         .block => |body| return blocks.compileBlock(self, context, body, span),
         .conditional => |conditional| return control.compileConditionalExpr(self, context, conditional, span),
@@ -118,7 +122,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
 }
 
 /// A name: a binding, a named constant, or a callable target as a function value.
-fn compileName(self: *Compiler, context: *Context, name: []const u8, span: Span) anyerror!Type {
+fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?Type, span: Span) anyerror!Type {
     if (context.resolve(name, span)) |binding| {
         try context.load(binding, span);
         return context.type_env.typeOf(binding);
@@ -131,13 +135,13 @@ fn compileName(self: *Compiler, context: *Context, name: []const u8, span: Span)
     const resolved = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), name);
     if (!resolved.shadowed) if (modules.callTarget(self, name, resolved.member)) |target| {
         if (resolved.member) |member| if (member.module != self.environment.module_index) try context.checkImport(member.module, member.initializer, span);
-        return calls.functionValue(self, context, target, span);
+        return calls.functionValue(self, context, target, expected, span);
     };
     return self.fail(span, "unknown name '{s}'", .{name});
 }
 
 /// Index, slice and member access.
-fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Type {
     const span = expression_.span;
     switch (expression_.value) {
         .index => |index| {
@@ -169,14 +173,14 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr) any
                         try context.constant(value, span);
                         return value.valueType();
                     }
-                    if (builtin.namespaceLookup(native, member.name)) |signature| return calls.functionValue(self, context, .{ .builtin = signature.id }, span);
+                    if (builtin.namespaceLookup(native, member.name)) |signature| return calls.functionValue(self, context, .{ .builtin = signature.id }, expected, span);
                     return self.fail(span, "{s} has no readable member '{s}'", .{ native.name(), member.name });
                 }
             }
             if (modules.moduleExpression(self, member.object)) |module_index| {
                 const exposed = try modules.importedExport(self, module_index, member.name, span);
                 try context.checkImport(module_index, modules.moduleInitializer(self, member.object), span);
-                if (exposed.target != .global) return calls.functionValue(self, context, exposed.target, span);
+                if (exposed.target != .global) return calls.functionValue(self, context, exposed.target, expected, span);
                 _ = try context.emit(.load_global, exposed.target.global, 0, span);
                 return self.build.types.items[exposed.target.global];
             }

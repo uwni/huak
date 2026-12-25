@@ -86,12 +86,13 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     const constants = try memory.dupe(bc.Value, build.constants.items);
     const parameters = try build.parameters.toOwnedSlice(memory);
     const records = try build.records.toOwnedSlice(memory);
+    const function_types = try build.function_types.toOwnedSlice(memory);
     const argument_bindings = try build.argument_bindings.toOwnedSlice(memory);
     const groups = try memory.dupe(bc.PrecedenceGroup, build.precedence.groups.items);
     const global_names = try build.names.toOwnedSlice(memory);
     const global_types = try build.types.toOwnedSlice(memory);
     const readonly = try build.readonly.toOwnedSlice(memory);
-    var program: bc.Program = .{ .arena = undefined, .source_text = build.modules[0].source_text, .name = build.modules[0].name, .functions = functions, .constants = constants, .records = records, .argument_bindings = argument_bindings, .parameters = parameters, .exports = build.modules[0].exports, .outputs = build.outputs, .modules = build.modules, .groups = groups, .global_names = global_names, .global_types = global_types, .readonly_globals = readonly, .entry = build.modules[0].entry };
+    var program: bc.Program = .{ .arena = undefined, .source_text = build.modules[0].source_text, .name = build.modules[0].name, .functions = functions, .constants = constants, .records = records, .function_types = function_types, .argument_bindings = argument_bindings, .parameters = parameters, .exports = build.modules[0].exports, .outputs = build.outputs, .modules = build.modules, .groups = groups, .global_names = global_names, .global_types = global_types, .readonly_globals = readonly, .entry = build.modules[0].entry };
     program.argument_names = try build.argument_names.toOwnedSlice(memory);
     // Planning works in the caller's allocator and releases its state here;
     // only the regions join Program memory.
@@ -224,6 +225,7 @@ test {
     _ = @import("tests/compiler/mixfix.zig");
     _ = @import("tests/compiler/named_params.zig");
     _ = @import("tests/compiler/optional.zig");
+    _ = @import("tests/compiler/polymorphism.zig");
     _ = @import("tests/compiler/typst_reads.zig");
     _ = @import("tests/compiler/typst_show.zig");
 }

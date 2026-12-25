@@ -6,7 +6,7 @@ end
 
 // Freeze membership, retaining live object handles. Only the path and the
 // optional brush remain open when the returned function is called.
-export fn eraser(parent:picture, targets:list, brush:pen? = none) -> function
+export fn eraser(parent:picture, targets:list, brush:pen? = none) -> fn(path; brush:pen = _)
     erase := objects.exclude.with(parent, copy(targets))
     if brush != none then return erase.with(brush:) end
     return erase

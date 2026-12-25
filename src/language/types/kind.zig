@@ -3,44 +3,53 @@ const std = @import("std");
 const units = @import("drawing").units;
 pub const Builtin = @import("builtin.zig").Builtin;
 
-/// A non-optional value type: either a builtin or a nominal struct index.
-/// Carrying this as the payload of `Type.optional` makes nested `T??` unrepresentable.
+/// A non-optional value type: a builtin, a nominal struct, or an interned
+/// function signature. Carrying this as the payload of `Type.optional` makes
+/// nested `T??` unrepresentable.
 pub const NonOptional = union(enum) {
     builtin: Builtin,
     nominal: u32,
+    function_signature: u32,
 
     pub fn eql(a: NonOptional, b: NonOptional) bool {
         return switch (a) {
             .builtin => |left| switch (b) {
                 .builtin => |right| left == right,
-                .nominal => false,
+                .nominal, .function_signature => false,
             },
             .nominal => |left| switch (b) {
                 .nominal => |right| left == right,
-                .builtin => false,
+                .builtin, .function_signature => false,
+            },
+            .function_signature => |left| switch (b) {
+                .function_signature => |right| left == right,
+                .builtin, .nominal => false,
             },
         };
     }
 
-    fn asType(self: NonOptional) Type {
+    pub fn asType(self: NonOptional) Type {
         return switch (self) {
             .builtin => |b| .{ .builtin = b },
             .nominal => |index| .{ .nominal = index },
+            .function_signature => |index| .{ .function_signature = index },
         };
     }
 
     fn isOptionalable(self: NonOptional) bool {
         return switch (self) {
             .builtin => |b| b != .any and b != .unit and b != .none,
-            .nominal => true,
+            .nominal, .function_signature => true,
         };
     }
 };
 
-/// Structured Huak type: a builtin, a nominal struct, or a single-layer optional `T?`.
+/// Structured Huak type: a builtin, a nominal struct, an interned function
+/// signature, or a single-layer optional `T?`.
 pub const Type = union(enum) {
     builtin: Builtin,
     nominal: u32,
+    function_signature: u32,
     optional: NonOptional,
 
     pub const any: Type = .{ .builtin = .any };
@@ -91,10 +100,15 @@ pub const Type = union(enum) {
         return .{ .nominal = index };
     }
 
+    pub fn functionSignature(index: u32) Type {
+        return .{ .function_signature = index };
+    }
+
     pub fn optionalOf(self: Type) ?Type {
         const inner: NonOptional = switch (self) {
             .builtin => |b| .{ .builtin = b },
             .nominal => |index| .{ .nominal = index },
+            .function_signature => |index| .{ .function_signature = index },
             .optional => return null,
         };
         if (!inner.isOptionalable()) return null;
@@ -111,6 +125,10 @@ pub const Type = union(enum) {
                 .nominal => |right| left == right,
                 else => false,
             },
+            .function_signature => |left| switch (b) {
+                .function_signature => |right| left == right,
+                else => false,
+            },
             .optional => |left| switch (b) {
                 .optional => |right| left.eql(right),
                 else => false,
@@ -125,10 +143,18 @@ pub const Type = union(enum) {
         };
     }
 
+    pub fn isCallable(self: Type) bool {
+        return switch (self) {
+            .builtin => |b| b == .function,
+            .function_signature => true,
+            else => false,
+        };
+    }
+
     pub fn builtinKind(self: Type) ?Builtin {
         return switch (self) {
             .builtin => |b| b,
-            .nominal, .optional => null,
+            .nominal, .function_signature, .optional => null,
         };
     }
 
@@ -150,13 +176,22 @@ pub const Type = union(enum) {
         };
     }
 
+    pub fn functionIndex(self: Type) ?u32 {
+        return switch (self) {
+            .function_signature => |index| index,
+            else => null,
+        };
+    }
+
     pub fn name(self: Type) []const u8 {
         return switch (self) {
             .builtin => |b| b.name(),
             .nominal => "struct",
+            .function_signature => "function",
             .optional => |inner| switch (inner) {
                 .builtin => |b| b.optionalName(),
                 .nominal => "struct?",
+                .function_signature => "function?",
             },
         };
     }
@@ -168,26 +203,34 @@ pub const Type = union(enum) {
     pub fn fieldType(self: Type, field: []const u8) ?Type {
         return switch (self) {
             .builtin => |b| b.fieldType(field),
-            .nominal, .optional => null,
+            .nominal, .function_signature, .optional => null,
         };
     }
 
-    /// Exact runtime/compile-time assignability rule (single source of truth).
+    /// Exact runtime/compile-time assignability rule (single source of truth
+    /// when no function-signature table is needed). Structural function
+    /// subtyping lives in `function_types.acceptsType`.
     pub fn accepts(expected: Type, actual: Type) bool {
         if (expected.is(.any) or actual.is(.any)) return true;
         return switch (expected) {
             .optional => |exp| switch (actual) {
                 .builtin => |act| act == .none or accepts(exp.asType(), .{ .builtin = act }),
                 .nominal => |act| accepts(exp.asType(), .{ .nominal = act }),
+                .function_signature => |act| accepts(exp.asType(), .{ .function_signature = act }),
                 .optional => |act| accepts(exp.asType(), act.asType()),
             },
             .builtin => |exp| switch (actual) {
                 .builtin => |act| exp.accepts(act),
+                .function_signature => exp == .function,
                 .nominal, .optional => false,
             },
             .nominal => |exp| switch (actual) {
                 .nominal => |act| exp == act,
-                .builtin, .optional => false,
+                .builtin, .function_signature, .optional => false,
+            },
+            .function_signature => |exp| switch (actual) {
+                .function_signature => |act| exp == act,
+                .builtin, .nominal, .optional => false,
             },
         };
     }
@@ -202,12 +245,13 @@ pub const Type = union(enum) {
     /// Strictest shared non-optional supertype without unitless-to-quantity coercion.
     pub fn common(a: Type, b: Type) ?Type {
         if (a.eql(b)) return a;
+        if (a.isCallable() and b.isCallable()) return .function;
         return switch (a) {
             .builtin => |left| switch (b) {
                 .builtin => |right| if (left.common(right)) |merged| .{ .builtin = merged } else null,
-                .nominal, .optional => null,
+                .nominal, .function_signature, .optional => null,
             },
-            .nominal, .optional => null,
+            .nominal, .function_signature, .optional => null,
         };
     }
 
@@ -220,7 +264,7 @@ pub const Type = union(enum) {
                 .any => .any,
                 else => null,
             },
-            .nominal => null,
+            .nominal, .function_signature => null,
             .optional => |inner| {
                 if (right.is(.any)) return .any;
                 if (right.is(.none)) return left;
@@ -275,14 +319,14 @@ pub const Type = union(enum) {
     pub fn isTypstPassable(self: Type) bool {
         return switch (self) {
             .builtin => |b| b.isTypstPassable(),
-            .nominal, .optional => false,
+            .nominal, .function_signature, .optional => false,
         };
     }
 
     pub fn isCliParameter(self: Type) bool {
         return switch (self) {
             .builtin => |b| b.isCliParameter(),
-            .nominal, .optional => false,
+            .nominal, .function_signature, .optional => false,
         };
     }
 

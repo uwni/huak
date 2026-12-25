@@ -4,7 +4,7 @@ const invalid = [_]struct { source: []const u8, message: []const u8 }{
     .{ .source = "line((0,0),(1,1))", .message = "unknown function 'line'" },
     .{ .source = "fn typed(values:int...) end; typed(1,\"wrong\")", .message = "expected int, found string" },
     .{ .source = "fn invalid(values..., last:int) end", .message = "a variadic parameter must be the last positional parameter" },
-    .{ .source = "fn invalid(value) end", .message = "fixed function parameters need a type annotation" },
+    .{ .source = "expand_block invalid(value) ... end", .message = "fixed expand_block parameters need a type annotation" },
     .{ .source = "fn invalid(first:int,first...) end", .message = "duplicate parameter 'first'" },
     .{ .source = "fn required(first:int,rest...) end; required()", .message = "function 'required' expects at least 1 arguments, found 0" },
 };

@@ -59,6 +59,7 @@ pub fn callTarget(self: *const Compiler, name: []const u8, member_: ?*const Modu
         return if (self.environment.records.get(member.name)) |index| .{ .record = index } else null;
     }
     if (self.environment.functions.get(name)) |index| return .{ .function = index };
+    if (self.environment.templates.get(name)) |index| return .{ .template = index };
     return if (prelude(self, name)) |signature| .{ .builtin = signature.id } else null;
 }
 
@@ -105,7 +106,7 @@ pub fn collectImportedSymbols(self: *Compiler) !void {
 }
 
 fn checkImportedFunction(self: *Compiler, id: Parser.ScopeId, name: []const u8, exposed: bc.Export, span: Span) !void {
-    const callable = exposed.target == .function or exposed.target == .builtin or exposed.target == .record;
+    const callable = exposed.target == .function or exposed.target == .template or exposed.target == .builtin or exposed.target == .record;
     if (callable and namedConstant(name) != null)
         return self.fail(span, "imported function '{s}' conflicts with a builtin", .{name});
     if (callable) {
@@ -129,7 +130,10 @@ pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span
     const target: @FieldType(bc.Export, "target") = if (explicit_kind == .block or (call.member != null and call.member.?.identity.kind == .block))
         .{ .block = if (call.member) |member| member.identity.module else self.environment.module_index }
     else if (explicit_kind == .function)
-        .{ .function = self.environment.functions.get(name).? }
+        if (self.environment.functions.get(name)) |index|
+            .{ .function = index }
+        else
+            .{ .template = self.environment.templates.get(name).? }
     else if (explicit_kind == .record)
         .{ .record = self.environment.records.get(name).? }
     else if (self.environment.globals.get(name)) |binding|
@@ -140,6 +144,8 @@ pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span
         .{ .namespace = module_index }
     else if (self.environment.functions.get(name)) |function|
         .{ .function = function }
+    else if (self.environment.templates.get(name)) |template|
+        .{ .template = template }
     else if (self.environment.records.get(name)) |record|
         .{ .record = record }
     else if (imported_function) |exposed|
@@ -152,7 +158,7 @@ pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span
         .{ .builtin = signature.id }
     else
         return self.fail(name_span, "unknown exported variable or function '{s}'", .{name});
-    const callable = target == .function or target == .builtin or target == .record;
+    const callable = target == .function or target == .template or target == .builtin or target == .record;
     var forms: [2][]const bc.MixfixForm = .{ &.{}, &.{} };
     if (callable) for (0..2) |index| {
         if (call.mixfix[index].len != 0) {

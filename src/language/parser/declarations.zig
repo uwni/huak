@@ -5,10 +5,11 @@ const source = @import("../source.zig");
 const Parser = @import("../Parser.zig");
 const statements = @import("statements.zig");
 const expressions = @import("expressions.zig");
-const typst = @import("typst.zig");
+const annotations = @import("annotations.zig");
 const HeaderScanner = @import("HeaderScanner.zig");
+pub const parseAnnotation = annotations.parseAnnotation;
 
-const FunctionHeader = struct { name: []const u8, params: []const ast.Parameter, result: ?ast.Annotation, span: source.Span };
+const FunctionHeader = struct { name: []const u8, params: []const ast.Parameter, result: ?ast.Annotation, span: source.Span, body_start: usize };
 
 /// `fn` or `expand_block`: a header, a body and `end`.
 pub fn functionDeclaration(self: *Parser) anyerror!*ast.Stmt {
@@ -42,7 +43,7 @@ pub fn scriptParameter(self: *Parser) anyerror!*ast.Stmt {
     const start = self.current.span;
     try self.advance();
     const name = try self.expect(.identifier, "expected parameter name");
-    const annotation = if (try self.accept(.colon)) try parseAnnotation(self) else null;
+    const annotation = if (try self.accept(.colon)) try parseAnnotation(self, null) else null;
     const default = if (try self.accept(.assign)) try expressions.expression(self, 0) else null;
     if (annotation == null and default == null) return self.fail(name.span, "script parameters need a type annotation or constant default", .{});
     return self.createStmt(.join(start, if (default) |value| value.span else annotation.?.span), .{ .parameter = .{ .name = self.text(name), .annotation = annotation, .default = default } });
@@ -83,6 +84,7 @@ pub fn exportStatement(self: *Parser) anyerror!*ast.Stmt {
 
 pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
     const start = self.current.span;
+    const expanding = self.current.kind == .kw_expand_block;
     try self.advance();
     const name = try self.expect(.identifier, "expected function name");
     _ = try self.expect(.lparen, "expected '(' after function name");
@@ -102,13 +104,15 @@ pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
         const param_name = self.text(param);
         for (params.items) |earlier| if (std.mem.eql(u8, earlier.name, param_name))
             return self.fail(param.span, "duplicate parameter '{s}'", .{param_name});
-        const annotation: ast.Annotation = if (try self.accept(.colon))
-            try parseAnnotation(self)
+        const annotation: ?ast.Annotation = if (try self.accept(.colon))
+            try parseAnnotation(self, scanner)
         else if (self.current.kind == .ellipsis)
-            .{ .name = "any", .span = param.span }
+            .{ .span = param.span, .value = .{ .named = "any" } }
+        else if (expanding)
+            return self.fail(param.span, "fixed expand_block parameters need a type annotation", .{})
         else
-            return self.fail(param.span, "fixed function parameters need a type annotation", .{});
-        var finish = annotation.span;
+            null;
+        var finish = if (annotation) |ann| ann.span else param.span;
         const variadic = self.current.kind == .ellipsis;
         if (variadic) {
             if (named) return self.fail(self.current.span, "variadic parameter must appear before ';'", .{});
@@ -136,8 +140,8 @@ pub fn functionHeader(self: *Parser, scanner: ?*HeaderScanner) !FunctionHeader {
         break;
     };
     const closing = try self.expect(.rparen, "expected ')' after parameters");
-    const result = if (try self.accept(.arrow)) try parseAnnotation(self) else null;
-    return .{ .name = self.text(name), .params = try params.toOwnedSlice(self.allocator), .result = result, .span = .join(start, if (result) |annotation| annotation.span else closing.span) };
+    const result = if (try self.accept(.arrow)) try parseAnnotation(self, scanner) else null;
+    return .{ .name = self.text(name), .params = try params.toOwnedSlice(self.allocator), .result = result, .span = .join(start, if (result) |annotation| annotation.span else closing.span), .body_start = closing.span.end };
 }
 
 pub fn positionalStructFields(self: *Parser, scanner: ?*HeaderScanner, fields: *std.ArrayList(ast.RecordField)) !usize {
@@ -153,7 +157,7 @@ pub fn positionalStructFields(self: *Parser, scanner: ?*HeaderScanner, fields: *
         for (fields.items) |earlier| if (std.mem.eql(u8, earlier.name, field_name))
             return self.fail(field.span, "duplicate struct field '{s}'", .{earlier.name});
         _ = try self.expect(.colon, "struct fields need an explicit type annotation");
-        const annotation = try parseAnnotation(self);
+        const annotation = try parseAnnotation(self, scanner);
         var finish = annotation.span;
         const default = if (try self.accept(.assign)) value: {
             optional = true;
@@ -188,7 +192,7 @@ pub fn structure(self: *Parser) !*ast.Stmt {
         for (fields.items) |earlier| if (std.mem.eql(u8, earlier.name, self.text(field)))
             return self.fail(field.span, "duplicate struct field '{s}'", .{earlier.name});
         _ = try self.expect(.colon, "struct fields need an explicit type annotation");
-        const annotation = try parseAnnotation(self);
+        const annotation = try parseAnnotation(self, null);
         const default = if (try self.accept(.assign)) try expressions.expression(self, 0) else null;
         try fields.append(self.allocator, .{ .name = self.text(field), .annotation = annotation, .default = default, .span = .join(field.span, if (default) |value| value.span else annotation.span) });
         if (self.current.kind != .kw_end and self.current.kind != .newline and self.current.kind != .semicolon)
@@ -197,46 +201,4 @@ pub fn structure(self: *Parser) !*ast.Stmt {
     }
     const finish = try self.expect(.kw_end, "expected 'end' for struct");
     return self.createStmt(.join(start, finish.span), .{ .structure = .{ .name = self.text(name), .fields = try fields.toOwnedSlice(self.allocator), .positional_count = positional_count } });
-}
-
-pub fn parseAnnotation(self: *Parser) !ast.Annotation {
-    if (self.current.kind == .kw_none) {
-        const keyword = self.current;
-        try self.advance();
-        if (self.current.kind == .question or self.current.kind == .coalesce)
-            return self.fail(.join(keyword.span, self.current.span), "type 'none' cannot be optional", .{});
-        return self.fail(keyword.span, "'none' is a value, not a type; use 'T?' for an optional type", .{});
-    }
-    var name: []const u8 = undefined;
-    var start: source.Span = undefined;
-    var finish: source.Span = undefined;
-    if (self.current.kind == .kw_typ) {
-        const keyword = self.current;
-        const member = try typst.acceptTypMember(self, "module") orelse return self.fail(keyword.span, "expected typ.module", .{});
-        try self.advance();
-        name = "typ.module";
-        start = keyword.span;
-        finish = member;
-    } else {
-        const first = try self.expect(.identifier, "expected a type name");
-        name = self.text(first);
-        start = first.span;
-        finish = first.span;
-        while (try self.accept(.dot)) {
-            const part = try self.expect(.identifier, "expected a type name after '.'");
-            name = try self.allocator.print("{s}.{s}", .{ name, self.text(part) });
-            finish = part.span;
-        }
-    }
-    if (self.current.kind == .coalesce)
-        return self.fail(.join(start, self.current.span), "nested optional type is not allowed", .{});
-    var optional = false;
-    if (self.current.kind == .question) {
-        optional = true;
-        finish = self.current.span;
-        try self.advance();
-        if (self.current.kind == .question or self.current.kind == .coalesce)
-            return self.fail(.join(start, self.current.span), "nested optional type is not allowed", .{});
-    }
-    return .{ .name = name, .span = .join(start, finish), .optional = optional };
 }

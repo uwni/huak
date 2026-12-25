@@ -8,6 +8,7 @@ const Span = source.Span;
 const precedence = @import("../precedence.zig");
 const modules = @import("modules.zig");
 const calls = @import("calls.zig");
+const template_calls = @import("template_calls.zig");
 const Compiler = @import("Compiler.zig");
 
 pub fn groupNamed(self: *Compiler, name: ast.OperatorName) !u32 {
@@ -68,6 +69,7 @@ pub fn collectPrecedence(self: *Compiler) !void {
                     return self.fail(statement.span, "mixfix function '{s}' has required named parameter '{s}'", .{ name, missing });
                 if (!callee.acceptsPositionalCount(arity)) return self.fail(statement.span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });
             },
+            .template => |index| try template_calls.checkMixfixTemplate(self, index, name, arity, statement.span),
             .record => |index| {
                 const declared = self.build.records.items[index];
                 if (declared.requiredNamedField()) |missing|

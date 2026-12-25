@@ -76,7 +76,7 @@ pub fn statementTarget(self: Query, statement_: *const ast.Stmt) ?Target {
         inline .function, .expand_block => |function| {
             if (function.result) |annotation| if (self.contains(annotation.span)) return resolveAnnotation(self, annotation);
             for (function.params) |parameter| {
-                if (self.contains(parameter.annotation.span)) return resolveAnnotation(self, parameter.annotation);
+                if (parameter.annotation) |ann| if (self.contains(ann.span)) return resolveAnnotation(self, ann);
                 const span: ast.Span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len };
                 if (self.contains(span)) return .{ .unit = self.unit, .span = span };
             }
@@ -194,16 +194,27 @@ pub fn expressionTarget(self: Query, expr: *const ast.Expr) ?Target {
 }
 
 fn resolveAnnotation(self: Query, annotation_: ast.Annotation) ?Target {
-    if (std.mem.findScalarLast(u8, annotation_.name, '.')) |dot| {
-        var name_end = annotation_.span.end;
-        if (annotation_.optional and name_end > annotation_.span.start and self.unit.source_text[name_end - 1] == '?') {
-            name_end -= 1;
-            while (name_end > annotation_.span.start and std.ascii.isWhitespace(self.unit.source_text[name_end - 1])) name_end -= 1;
-        }
-        if (self.token.span.end < name_end)
-            return namespaceToken(self, annotation_.name[0..dot], annotation_.span.start);
+    switch (annotation_.value) {
+        .named => |raw_name| {
+            if (std.mem.findScalarLast(u8, raw_name, '.')) |dot| {
+                var name_end = annotation_.span.end;
+                if (annotation_.optional and name_end > annotation_.span.start and self.unit.source_text[name_end - 1] == '?') {
+                    name_end -= 1;
+                    while (name_end > annotation_.span.start and std.ascii.isWhitespace(self.unit.source_text[name_end - 1])) name_end -= 1;
+                }
+                if (self.token.span.end < name_end)
+                    return namespaceToken(self, raw_name[0..dot], annotation_.span.start);
+            }
+            return self.typeTarget(raw_name, annotation_.span.start);
+        },
+        .function => |sig| {
+            for (sig.params) |p| if (self.contains(p.annotation.span)) return resolveAnnotation(self, p.annotation.*);
+            if (sig.result) |res| if (self.contains(res.span)) return resolveAnnotation(self, res.*);
+            return null;
+        },
+        .type_of => |expr| return if (self.contains(expr.span)) expressionTarget(self, expr) else null,
+        .inferred => return null,
     }
-    return self.typeTarget(annotation_.name, annotation_.span.start);
 }
 
 fn argumentLabel(self: Query, args: []const *ast.Expr, names: []const ?[]const u8) ?[]const u8 {

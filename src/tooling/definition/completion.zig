@@ -154,8 +154,13 @@ fn appendBuiltinNamed(arena: std.mem.Allocator, items: *std.ArrayList(Completion
 }
 
 fn appendAstNamed(arena: std.mem.Allocator, items: *std.ArrayList(Completion), params: []const ast.Parameter, supplied: []const ?[]const u8) !void {
-    for (params) |parameter| if (parameter.named and !argumentSupplied(supplied, parameter.name))
-        try appendCompletion(arena, items, .{ .label = parameter.name, .kind = 6, .detail = try arena.print("{s}: {f}", .{ parameter.name, parameter.annotation }), .insertText = try arena.print("{s}: ", .{parameter.name}) });
+    for (params) |parameter| if (parameter.named and !argumentSupplied(supplied, parameter.name)) {
+        const detail = if (parameter.annotation) |ann|
+            try arena.print("{s}: {f}", .{ parameter.name, ann })
+        else
+            try arena.dupe(u8, parameter.name);
+        try appendCompletion(arena, items, .{ .label = parameter.name, .kind = 6, .detail = detail, .insertText = try arena.print("{s}: ", .{parameter.name}) });
+    };
 }
 
 /// Member completion returns only the resolved namespace/object's members.

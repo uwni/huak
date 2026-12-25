@@ -116,10 +116,15 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
             self.statement_start = true;
         },
         .kw_fn, .kw_expand_block => {
+            if (token.kind == .kw_fn and (try self.parser.peek()).kind == .lparen) {
+                _ = try declarations.parseAnnotation(&self.parser, self);
+                self.statement_start = false;
+                return;
+            }
             const expanding = token.kind == .kw_expand_block;
             const header = try declarations.functionHeader(&self.parser, self);
             try self.push(.function);
-            const scope = try self.open(if (expanding) .expansion else .function, header.span.end);
+            const scope = try self.open(if (expanding) .expansion else .function, header.body_start);
             if (expanding) try self.expansions.append(self.allocator, .{ .scope = scope, .statement = try self.parser.createStmt(header.span, .{ .expand_block = .{ .name = header.name, .params = header.params, .result = header.result, .body = &.{} } }) });
             for (header.params) |parameter| try self.nameInScope(.{ .name = parameter.name, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } });
             self.frames.items[self.frames.items.len - 1].scope = scope;
@@ -223,7 +228,7 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
             self.statement_start = false;
         },
         .newline, .semicolon => {
-            self.statement_start = true;
+            if (self.parser.lexer.nesting == self.parser.lexer.newline_nesting) self.statement_start = true;
         },
         else => self.statement_start = false,
     }
@@ -254,6 +259,27 @@ pub fn defaultExpression(self: *HeaderScanner) !*ast.Expr {
     self.scopes.items[scope].value.body.end = span.end;
     self.active = parent;
     return self.parser.createExpr(span, .{ .block = &.{} });
+}
+
+/// Skip the balanced `(...)` expression of `type(...)` during header scanning
+/// without polluting surrounding scopes, starting with `(` as `current` and
+/// consuming the matching `)`.
+pub fn skipGroupedExpression(self: *HeaderScanner) !*ast.Expr {
+    const depth = self.frames.items.len;
+    // `current` is `(`, so `lexer.nesting` is already outer + 1.
+    const target_nesting = self.parser.lexer.nesting - 1;
+    try self.parser.advance();
+    self.statement_start = false;
+    while (true) {
+        const token = self.parser.current;
+        if (token.kind == .eof) return self.parser.fail(token.span, "expected ')' after type(...) expression", .{});
+        if (self.frames.items.len == depth and token.kind == .rparen and self.parser.lexer.nesting == target_nesting) {
+            const closing = token.span;
+            try self.parser.advance();
+            return self.parser.createExpr(closing, .none);
+        }
+        try self.scanToken();
+    }
 }
 
 // Each field default executes in its own function. Scan its nested blocks

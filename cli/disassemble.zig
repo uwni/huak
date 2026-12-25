@@ -20,6 +20,7 @@ pub fn write(program: *const bc.Program, writer: *std.Io.Writer) !void {
         switch (exported.target) {
             .global => |index| try writer.print("export {s} (global {d})\n", .{ exported.name, index }),
             .function => |index| try writer.print("export {s} (function {d})\n", .{ exported.name, index }),
+            .template => |index| try writer.print("export {s} (template {d})\n", .{ exported.name, index }),
             .block => |index| try writer.print("export {s} (block in {s})\n", .{ exported.name, program.modules[index].name }),
             .builtin => |id| try writer.print("export {s} (builtin {s})\n", .{ exported.name, @tagName(id) }),
             .precedence => |index| try writer.print("export {s} (precedence {d})\n", .{ exported.name, index }),

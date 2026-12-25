@@ -17,7 +17,8 @@ fn recordNamed(self: Query, name: []const u8, offset: usize) ?RecordTarget {
 
 fn recordForAnnotation(self: Query, annotation: ast.Annotation) ?RecordTarget {
     if (annotation.optional) return null;
-    return recordNamed(self, annotation.name, annotation.span.start);
+    const raw_name = annotation.namedType() orelse return null;
+    return recordNamed(self, raw_name, annotation.span.start);
 }
 
 /// Navigation follows explicit annotations, aliases and declared function
@@ -26,12 +27,24 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
     if (depth > 32) return null;
     const expr = ungroup(expr_);
     switch (expr.value) {
-        .call => {
+        .call => |call| {
             const target = self.callTarget(expr) orelse return null;
             if (target.native != null) return null;
             if (recordAt(target)) |record| return record;
             if (Query.statementForTarget(target)) |statement| if (statement.value == .function)
-                if (statement.value.function.result) |annotation_| return recordForAnnotation(self.inUnit(target.unit), annotation_);
+                if (statement.value.function.result) |annotation_| {
+                    if (annotation_.value == .type_of and !annotation_.optional) {
+                        const inner = ungroup(annotation_.value.type_of);
+                        if (inner.value == .name) {
+                            for (statement.value.function.params, 0..) |param, idx| {
+                                if (!param.named and std.mem.eql(u8, param.name, inner.value.name) and idx < call.args.len) {
+                                    return recordForExpression(self, call.args[idx], depth + 1);
+                                }
+                            }
+                        }
+                    }
+                    return recordForAnnotation(self.inUnit(target.unit), annotation_);
+                };
         },
         .binary => |binary| {
             if (binary.op == .coalesce) return recordForExpression(self, binary.right, depth + 1);
@@ -78,7 +91,7 @@ fn recordForBinding(self: Query, span: ast.Span, depth: usize) ?RecordTarget {
             },
             inline .function, .expand_block => |function| {
                 for (function.params) |parameter| if (parameter.span.start <= span.start and span.end <= parameter.span.end)
-                    return recordForAnnotation(self, parameter.annotation);
+                    return if (parameter.annotation) |ann| recordForAnnotation(self, ann) else null;
             },
             else => {},
         }

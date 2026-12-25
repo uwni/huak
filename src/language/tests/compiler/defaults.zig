@@ -165,7 +165,7 @@ test "function defaults validate unused declarations and retain strict arity and
     const invalid = [_][]const u8{
         "fn f(a:int=1,b:int) end",
         "fn f(a:int=1,rest:int...=2) end",
-        "fn f(a=1) end",
+        "expand_block f(a=1) ... end",
         "fn f(a:int=\"bad\") end",
         "fn f(a:int=1/0) end",
         "fn f(a:int=9223372036854775807+1) end",

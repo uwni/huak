@@ -6,6 +6,9 @@ pub const Type = types.Type;
 pub const Value = types.Value;
 pub const Span = source.Span;
 pub const PrecedenceGroup = @import("precedence.zig").Group;
+pub const function_types = @import("function_types.zig");
+pub const FunctionType = function_types.FunctionType;
+pub const FunctionTypeParam = function_types.Param;
 const Bytecode = @This();
 
 pub const Op = enum {
@@ -281,7 +284,7 @@ pub const MixfixForm = struct { head: []const u8, parts: []const ?[]const u8, gr
 /// and namespaces resolve during compilation. Export never performs rendering.
 pub const Export = struct {
     name: []const u8,
-    target: union(enum) { global: u32, function: u32, block: u32, builtin: @import("builtin.zig").Id, precedence: u32, record: u32, namespace: u32 },
+    target: union(enum) { global: u32, function: u32, template: u32, block: u32, builtin: @import("builtin.zig").Id, precedence: u32, record: u32, namespace: u32 },
     span: Span,
     /// Templates by role: [0] begins with the head word, [1] has an argument
     /// before it.
@@ -352,25 +355,16 @@ pub const ArgumentBinding = struct {
 
 pub const TypeFormatter = struct {
     records: []const Record,
+    function_types: []const FunctionType = &.{},
     kind: Type,
 
     pub fn format(self: TypeFormatter, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-        switch (self.kind) {
-            .builtin => |b| try writer.writeAll(b.name()),
-            .nominal => |index| try writer.writeAll(if (index < self.records.len) self.records[index].name else "struct"),
-            .optional => |inner| switch (inner) {
-                .builtin => |b| try writer.writeAll(b.optionalName()),
-                .nominal => |index| {
-                    try writer.writeAll(if (index < self.records.len) self.records[index].name else "struct");
-                    try writer.writeByte('?');
-                },
-            },
-        }
+        try function_types.formatType(self.records, self.function_types, self.kind, writer);
     }
 };
 
-pub fn fmtType(records: []const Record, kind: Type) TypeFormatter {
-    return .{ .records = records, .kind = kind };
+pub fn fmtType(records: []const Record, table: []const FunctionType, kind: Type) TypeFormatter {
+    return .{ .records = records, .function_types = table, .kind = kind };
 }
 pub const Output = struct {
     /// The name of the output `default` makes, which a host chooses
@@ -390,6 +384,7 @@ pub const Program = struct {
     functions: []const Function,
     constants: []const Value,
     records: []const Record = &.{},
+    function_types: []const FunctionType = &.{},
     argument_bindings: []const ArgumentBinding = &.{},
     argument_names: []const []const ?[]const u8 = &.{},
     parameters: []const Parameter,
@@ -414,7 +409,7 @@ pub const Program = struct {
     }
 
     pub fn fmtType(self: *const Program, kind: Type) TypeFormatter {
-        return Bytecode.fmtType(self.records, kind);
+        return Bytecode.fmtType(self.records, self.function_types, kind);
     }
 
     pub fn deinit(self: *Program) void {

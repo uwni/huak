@@ -107,7 +107,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     @memset(defaults, null);
     for (params, 0..) |param, i| {
         const slot = ast.parameterSlot(params, i);
-        kinds[slot] = try self.typeOf(param.annotation);
+        kinds[slot] = try self.typeOf(param.annotation.?);
         if (!param.variadic) {
             names[slot] = param.name;
             if (param.default) |expression| {
