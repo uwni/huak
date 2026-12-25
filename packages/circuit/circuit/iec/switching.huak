@@ -39,7 +39,7 @@ export fn connecting_stage(at:any = grid(0, 0); inlets:text? = none, outlets:tex
         legend(art, outlets ?? typ[$y$], (2*m, y-m), style, max_width: 2*m)
     end
     pins := [Anchor("in", (-3*m, y), port: true), Anchor("out", (3*m, y), port: true)]
-    return symbol(at, (6*m, 4*m-2*y), pins, style, content: art, grid_reference: ref)
+    symbol(at, (6*m, 4*m-2*y), pins, style, content: art, grid_reference: ref)
 end
 
 // S00984 and S00985. The upper unidirectional trunk is incoming.
@@ -69,7 +69,7 @@ fn branch(trunks:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
         end
     end
     bar(art, x, 0pt, 4*m, style)
-    return symbol(at, (6*m-2*x, 4*m), pins, style, content: art, grid_reference: ref)
+    symbol(at, (6*m-2*x, 4*m), pins, style, content: art, grid_reference: ref)
 end
 
 export branching_stage := branch.with(false)
@@ -103,7 +103,7 @@ fn chain(marking:bool, at:any = grid(0, 0); stages:int = 1, style:Style = Style(
     through(art, reach, 0pt, style, stages:)
     boundary(art, (2*m-reach, 0pt), marking, true, style)
     boundary(art, (reach-2*m, 0pt), marking, false, style)
-    return symbol(at, (2*reach, 4*m), pins, style, content: art, grid_reference: ref)
+    symbol(at, (2*reach, 4*m), pins, style, content: art, grid_reference: ref)
 end
 
 export marking_stage := chain.with(true)
@@ -138,7 +138,7 @@ fn mixed(marking:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
             x = x+3*m
         end
     end
-    return symbol(at, (2*reach, 7*m), pins, style, content: art, grid_reference: ref)
+    symbol(at, (2*reach, 7*m), pins, style, content: art, grid_reference: ref)
 end
 
 export mixed_marking_stage := mixed.with(true)
@@ -150,5 +150,5 @@ export fn automatic_switching_equipment(at:any = grid(0, 0); style:Style = Style
     art := picture()
     through(art, 3*m, 0pt, style)
     box := rectangle((-4*m, -3*m), 8*m, 6*m)
-    return symbol(at, (8*m, 6*m), terminals("in", "out", reach: 4*m), style, outline: box, content: art, grid_reference: "S00994")
+    symbol(at, (8*m, 6*m), terminals("in", "out", reach: 4*m), style, outline: box, content: art, grid_reference: "S00994")
 end

@@ -212,7 +212,7 @@ import pen_motion.*
 import pen.pensquare
 
 turn := moving() do
-    return (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (135deg * t))
+    (scaling x (1 + t * t) y (1 - t / 2)) followed by (rotation by (135deg * t))
 end
 brush := pen(rgb(0.10,0.25,0.26), nib:pensquare(8pt), motion:turn, tolerance:0.01pt)
 ```

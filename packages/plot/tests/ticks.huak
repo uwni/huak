@@ -64,9 +64,9 @@ assert(automatic.values == none and automatic.step == none)
 
 // A decreasing, nonlinear change of units. The grid must pass through the
 // base coordinates, not through a linear interpolation of its two endpoints.
-fn reciprocal(x:float) -> float return 1200/x end
-fn increase(x:float) -> float return 2*x+8 end
-fn decrease(x:float) -> float return (x-8)/2 end
+fn reciprocal(x:float) -> float; 1200/x end
+fn increase(x:float) -> float; 2*x+8 end
+fn decrease(x:float) -> float; (x-8)/2 end
 for reversed in [false, true] do
     base := Scale(limits: [10, 60], reverse: reversed, breaks: [[20, 30]], break_gap: 13pt)
     secondary := derived(base, forward: reciprocal, inverse: reciprocal)
@@ -127,8 +127,8 @@ assert(scales.value_at(panels.prepare(mixed)[0].y, 1) == 44)
 assert(scales.value_at(first.y, 1) == 66)
 
 // A logarithmic base remains logarithmic after converting to decibels.
-fn db(x:float) -> float return 10*math.log10(x) end
-fn power(x:float) -> float return math.pow(10, x/10) end
+fn db(x:float) -> float; 10*math.log10(x) end
+fn power(x:float) -> float; math.pow(10, x/10) end
 watts := Scale(kind: "log10", limits: [0.01, 100])
 gain := derived(watts, forward: db, inverse: power)
 p := Panel(y: watts, axes: [Axis("right", gain, ticks: Ticks(step: 10))])

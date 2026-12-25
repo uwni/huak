@@ -4,6 +4,6 @@ import "../../arrows.huak" as arrows
 fn invalid(line:arrows.Line) -> arrows.Mark
     shape := arrows.triangle(line)
     shape.axis = (0pt, 0pt)
-    return shape
+    shape
 end
 default arrows.line((0pt, 0pt) -- (40pt, 0pt), pen(rgb(0, 0, 0), 1pt), tip: arrows.rigid(invalid))

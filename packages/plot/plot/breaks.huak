@@ -27,8 +27,7 @@ export struct Mapping(domain:scales.Domain, along_x:bool)
 end
 
 export fn span(size:vec2, along_x:bool) -> length
-    if along_x then return size.x end
-    return size.y
+    if along_x then size.x else size.y end
 end
 
 // Read the original endpoints, avoiding a lossy log/pow round trip.
@@ -39,9 +38,10 @@ export fn boundary(domain:scales.Domain, gaps:int, gap:int, end_index:int) -> fl
     forward := converted.units.forward
     base := converted.base
     if domain.reversed != base.reversed then
-        return forward(boundary(base, gaps, gaps-1-gap, 1-end_index))
+        forward(boundary(base, gaps, gaps-1-gap, 1-end_index))
+    else
+        forward(boundary(base, gaps, gap, end_index))
     end
-    return forward(boundary(base, gaps, gap, end_index))
 end
 
 export fn partition(domain:scales.Domain, length:length) -> Partition
@@ -61,7 +61,7 @@ export fn partition(domain:scales.Domain, length:length) -> Partition
         assert(piece.scale.reversed == domain.reversed, "conversion must preserve its direction across breaks")
         result.pieces += [piece]
     end
-    return result
+    result
 end
 
 export fn split(scale:scales.Domain, omitted:list, gap:length, span:length) -> Partition
@@ -107,7 +107,7 @@ export fn split(scale:scales.Domain, omitted:list, gap:length, span:length) -> P
             result.gaps += [Interval(start: math.min(finish, cursor), stop: math.max(finish, cursor))]
         end
     end
-    return result
+    result
 end
 
 // Screen distance from the left/bottom end. An omitted value has no position.
@@ -120,5 +120,5 @@ export fn position(parts:list, value:any) -> length?
             return part.start+(part.stop-part.start)*t
         end
     end
-    return none
+    none
 end

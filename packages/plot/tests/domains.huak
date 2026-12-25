@@ -8,35 +8,35 @@ import "../plot/panels.huak" as panels
 import "../plot/curves.huak" as curves
 import "../plot/layers.huak".paint_layer
 
-fn corner(x:float) -> float return abs(x-0.3) end
+fn corner(x:float) -> float; abs(x-0.3) end
 fn explicit(x:float) -> float
-    if x < 0.3 then return 0.3-x else return x-0.3 end
+    if x < 0.3 then 0.3-x else x-0.3 end
 end
-fn sharp(x:float) -> float return math.max(0, 1-1000*abs(x-0.301)) end
-fn pole(x:float) -> float return 1/x end
-fn irrational(x:float) -> float return 1/(2*x*x-1) end
-fn double_pole(x:float) -> float return 1/((2*x*x-1)^2) end
-fn touch(x:float) -> float return math.sqrt(x*x) end
-fn hole(x:float) -> float return x/x end
-fn arc(x:float) -> float return math.sqrt(1-x*x) end
-fn radical(x:float) -> float return math.sqrt(x) end
-fn log(x:float) -> float return math.log(x) end
-fn bent(x:float) -> float return x*abs(x) end
+fn sharp(x:float) -> float; math.max(0, 1-1000*abs(x-0.301)) end
+fn pole(x:float) -> float; 1/x end
+fn irrational(x:float) -> float; 1/(2*x*x-1) end
+fn double_pole(x:float) -> float; 1/((2*x*x-1)^2) end
+fn touch(x:float) -> float; math.sqrt(x*x) end
+fn hole(x:float) -> float; x/x end
+fn arc(x:float) -> float; math.sqrt(1-x*x) end
+fn radical(x:float) -> float; math.sqrt(x) end
+fn log(x:float) -> float; math.log(x) end
+fn bent(x:float) -> float; x*abs(x) end
 fn gap(x:float) -> float
     unused := math.sqrt(x*x-0.25)
-    return 1
+    1
 end
-fn staircase(x:float) -> float return math.floor(2*x) end
+fn staircase(x:float) -> float; math.floor(2*x) end
 
 fig := figure with width 300pt height 180pt
 ax := add_panel(fig)
-fn paths(panel:Panel, f:function; reverse:bool = false) -> list
+fn paths(panel:Panel, f:fn(float) -> float; reverse:bool = false) -> list
     v := panels.View(source: panel, layers: [], origin: (0pt, 0pt), size: (200pt, 160pt), x: scales.Domain(kind: "linear", low: -1, high: 1, reversed: reverse), y: scales.Domain(kind: "linear", low: -8, high: 8))
     dst := picture()
     paint_layer(dst, v, Graph(f, [-2, 2], samples: 1), rgb(0, 0, 0), 1pt)
-    return dst.paths
+    dst.paths
 end
-fn end_of(p:path) -> vec2 return point_at(p, len(measure(p).curves)) end
+fn end_of(p:path) -> vec2; point_at(p, len(measure(p).curves)) end
 fn close_point(a:vec2, b:vec2)
     assert(abs(a.x-b.x) < 1e-7pt and abs(a.y-b.y) < 1e-7pt, "incorrect domain endpoint")
 end

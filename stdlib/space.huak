@@ -11,23 +11,23 @@ export Shape
 export Shade, SmoothField, VisibleFace, Tones, toned, flat, shaded, colored
 
 export fn torus(major:length, minor:length) -> shape
-    return Shape("torus", [major, minor])
+    Shape("torus", [major, minor])
 end
 
 export fn sphere(radius:length) -> shape
-    return Shape("sphere", [radius])
+    Shape("sphere", [radius])
 end
 
 export fn cylinder(radius:length, height:length) -> shape
-    return Shape("cylinder", [radius, height])
+    Shape("cylinder", [radius, height])
 end
 
 export fn cone(base:length, height:length; top:length = 0pt) -> shape
-    return Shape("cone", [base, top, height])
+    Shape("cone", [base, top, height])
 end
 
 export fn on_surface(surface:shape, uv:path; face:int = 0) -> shape
-    return Shape("surface_curve", [surface, uv, face])
+    Shape("surface_curve", [surface, uv, face])
 end
 
 export struct Plane
@@ -37,34 +37,33 @@ export struct Plane
 end
 
 export fn profile(curve:path; plane:Plane = Plane()) -> shape
-    return Shape("profile", [curve, plane.origin, plane.u, plane.v])
+    Shape("profile", [curve, plane.origin, plane.u, plane.v])
 end
 
 export fn face(profile:any; plane:Plane = Plane()) -> shape
-    return Shape("face", [profile, plane.origin, plane.u, plane.v])
+    Shape("face", [profile, plane.origin, plane.u, plane.v])
 end
 
 export fn extrude(profile:any, displacement:vec3; plane:Plane = Plane()) -> shape
-    return Shape("extrude", [profile, plane.origin, plane.u, plane.v, displacement])
+    Shape("extrude", [profile, plane.origin, plane.u, plane.v, displacement])
 end
 
 // The default meridian uses radius and height as its two coordinates.
 export fn revolve(profile:any, angle:angle = 360deg; axis:vec3 = (0, 0, 1), center:vec3 = (0, 0, 0), plane:Plane = Plane(v: (0, 0, 1))) -> shape
-    return Shape("revolve", [profile, plane.origin, plane.u, plane.v, center, axis, angle])
+    Shape("revolve", [profile, plane.origin, plane.u, plane.v, center, axis, angle])
 end
 
 export fn box(width:length, depth:length, height:length) -> shape
     assert(width > 0pt and depth > 0pt and height > 0pt, "box dimensions must be positive")
-    return extrude(rectangle((0pt, 0pt), width, depth), (0pt, 0pt, height))
+    extrude(rectangle((0pt, 0pt), width, depth), (0pt, 0pt, height))
 end
 
 export fn sweep(profile:any, guide:any) -> shape
-    return Shape("sweep", [profile, guide])
+    Shape("sweep", [profile, guide])
 end
 
 export fn loft(sections:list; solid:bool = false) -> shape
-    if solid then return Shape("solid_loft", sections) end
-    return Shape("loft", sections)
+    if solid then Shape("solid_loft", sections) else Shape("loft", sections) end
 end
 
 // A surface through a grid of points: `rows` lists the rows, each of as
@@ -76,7 +75,7 @@ export fn surface(rows:list) -> shape
     assert(len(rows) >= 2, "a surface needs at least two rows")
     arguments := [len(rows), len(rows[0])]
     arguments += [point for row in rows for point in row]
-    return Shape("grid", arguments)
+    Shape("grid", arguments)
 end
 
 export struct Camera
@@ -86,12 +85,12 @@ export struct Camera
 end
 
 export fn orthographic(azimuth:angle = 35deg, elevation:angle = 30deg) -> Camera
-    return Camera(azimuth:, elevation:, focus: 0pt)
+    Camera(azimuth:, elevation:, focus: 0pt)
 end
 
 export fn perspective(azimuth:angle, elevation:angle, focus:length) -> Camera
     assert(focus > 0pt, "perspective focus must be positive")
-    return Camera(azimuth:, elevation:, focus:)
+    Camera(azimuth:, elevation:, focus:)
 end
 
 export struct Frame
@@ -105,7 +104,7 @@ export fn camera_frame(view:Camera) -> Frame
     ca := cos(view.azimuth)
     se := sin(view.elevation)
     ce := cos(view.elevation)
-    return Frame(x: (-sa, ca, 0), y: (-se*ca, -se*sa, ce), eye: (ce*ca, ce*sa, se))
+    Frame(x: (-sa, ca, 0), y: (-se*ca, -se*sa, ce), eye: (ce*ca, ce*sa, se))
 end
 
 export fn project_point(point:vec3, view:Camera) -> vec2
@@ -116,7 +115,7 @@ export fn project_point(point:vec3, view:Camera) -> vec2
     pz := point.x*f.eye.x + point.y*f.eye.y + point.z*f.eye.z
     denom := 1 - pz/view.focus
     assert(denom > 0, "point lies behind or on the perspective eye")
-    return (px/denom, py/denom)
+    (px/denom, py/denom)
 end
 
 // The direction toward a light that keeps its place on the page whatever the
@@ -124,7 +123,7 @@ end
 // The default comes from the upper left, in front of the page.
 export fn page_light(view:Camera, right:float = -0.55, up:float = 0.6, out:float = 0.58) -> vec3
     f := camera_frame(view)
-    return (right*f.x.x + up*f.y.x + out*f.eye.x, right*f.x.y + up*f.y.y + out*f.eye.y, right*f.x.z + up*f.y.z + out*f.eye.z)
+    (right*f.x.x + up*f.y.x + out*f.eye.x, right*f.x.y + up*f.y.y + out*f.eye.y, right*f.x.z + up*f.y.z + out*f.eye.z)
 end
 
 export struct Line
@@ -148,7 +147,7 @@ end
 
 export fn silhouette(projection:Projection) -> path
     // Visible faces tile the image. Normalize their shared borders in one pass.
-    return region(compound([face.region for face in projection.visible_faces]))
+    region(compound([face.region for face in projection.visible_faces]))
 end
 
 // Smooth light replaces the isophote bands with continuous fields across all
@@ -187,5 +186,5 @@ export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:boo
     end
     front := []
     if count > 0 then front = layers[count-1].faces end
-    return Projection(lines:, visible_faces: front, layers:)
+    Projection(lines:, visible_faces: front, layers:)
 end

@@ -17,7 +17,7 @@ fn measured(ax:Panel, bars:Bar) -> list
     panel := views[0]
     box := bounds(render(fig))
     assert(len(box) == 2, "missing bar label")
-    return [box[0]-panel.origin, box[1]-panel.origin, panel.size]
+    [box[0]-panel.origin, box[1]-panel.origin, panel.size]
 end
 
 fn near(actual:length, expected:length)
@@ -25,7 +25,7 @@ fn near(actual:length, expected:length)
 end
 
 fn single(value:float, spec:BarLabels) -> Bar
-    return Bar(["A"], [value], filled: false, clip: false, labels: spec)
+    Bar(["A"], [value], filled: false, clip: false, labels: spec)
 end
 
 for reversed in [false, true] do
@@ -119,7 +119,7 @@ fn label_height(axis_size:length?, spec:BarLabels) -> length
     target.y.limits = [0, 16]
     insert(target, single(8, spec))
     box := bounds(render(f))
-    return box[1].y-box[0].y
+    box[1].y-box[0].y
 end
 small := label_height(none, BarLabels())
 near(label_height(16pt, BarLabels()), small*2)
@@ -132,7 +132,7 @@ seen := []
 fn track(d:BarDatum) -> string?
     seen += [d]
     if d.value == 0 then return none end
-    return "row"+str(d.index)
+    "row"+str(d.index)
 end
 
 fig := Figure(440pt, 280pt)

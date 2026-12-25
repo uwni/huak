@@ -35,7 +35,7 @@ fn axis_extent(panel:View, side:string) -> length
     for r in panel.axes do
         if r.spec.side == side and (r.spec.at == none or r.reserve) then extent = max(extent, r.offset+r.extent) end
     end
-    return extent
+    extent
 end
 
 fn measure(panel:View, fig:Figure)
@@ -207,7 +207,7 @@ export fn layout(fig:Figure, panels:list, colors:list? = none) -> list
             end
         end
     end
-    return lines
+    lines
 end
 
 fn place(fig:Figure, panels:list, cell:vec2)

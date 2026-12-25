@@ -2,13 +2,12 @@ import "../plot.huak" as plot
 import "../plot.huak".*
 import colors.{white, red, blue, alpha}
 
-fn sweep(x:float) -> float return 0.15+0.08*math.log10(x) end
-fn distance(t:float) -> vec2 return (t*t, 0.55) end
+fn sweep(x:float) -> float; 0.15+0.08*math.log10(x) end
+fn distance(t:float) -> vec2; (t*t, 0.55) end
 fn shelf(x:float) -> float
-    if x < 10 then return 0.75 end
-    return 0.9
+    if x < 10 then 0.75 else 0.9 end
 end
-fn by_x(t:float) -> color return color.rgb(1-t/128, 0, t/128) end
+fn by_x(t:float) -> color; color.rgb(1-t/128, 0, t/128) end
 
 fn probe(kind:string) -> picture
     fig := Figure(200pt, 200pt, margin: 0pt, background: white)
@@ -52,7 +51,7 @@ fn probe(kind:string) -> picture
             +band x [0, 1] lower [0, 1] upper [1, 0] filled blue
         end
     end
-    return render fig
+    render fig
 end
 
 export linear := probe("linear")

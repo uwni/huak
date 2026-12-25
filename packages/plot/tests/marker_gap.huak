@@ -8,13 +8,13 @@ import "../plot/panels.huak" as stage
 import "../plot/placement.huak" as placement
 
 fn bare() -> Panel
-    return Panel(x: Scale(limits: [1, 100], kind: "log10", reverse: true), y: Scale(limits: [0, 1]))
+    Panel(x: Scale(limits: [1, 100], kind: "log10", reverse: true), y: Scale(limits: [0, 1]))
 end
 
 fn center(fig:Figure) -> vec2
     panels := stage.prepare(fig)
     placement.layout(fig, panels)
-    return stage.point(panels[0], 10, 0.5)
+    stage.point(panels[0], 10, 0.5)
 end
 
 // Probe a narrow strip along the line, measuring both ends from the center

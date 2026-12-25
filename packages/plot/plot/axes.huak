@@ -43,7 +43,7 @@ export fn prepare(r:AxisLayout, sets:list, cell:vec2)
 end
 
 fn tick_text(r:AxisLayout, values:list, font:length, tick_style:typ.module?) -> list
-    return labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
+    labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
 end
 
 // The final span includes equal-aspect fitting and the margins of peers
@@ -131,14 +131,14 @@ export fn locate(r:AxisLayout, cross:Mapping, size:vec2) -> bool
     elseif high then
         r.distance = cuts.span(size, cross.along_x)+r.offset
     else r.distance = -r.offset end
-    return false
+    false
 end
 
 export fn occupies(axes:list, along_x:bool, distance:length) -> bool
     for r in axes do
         if r.spec.line_visible and r.mapping.along_x == along_x and math.abs(r.distance-distance) < 1e-8pt then return true end
     end
-    return false
+    false
 end
 
 // A single-sided terminal tick is the first or last leg of the shaft.
@@ -149,7 +149,7 @@ struct TerminalTicks
     both:bool = false
 end
 
-fn shaft(dst:picture, a:vec2, b:vec2, ink:pen, ends:string, size:length, head:function?, first:vec2?, last:vec2?, both:bool)
+fn shaft(dst:picture, a:vec2, b:vec2, ink:pen, ends:string, size:length, head:(fn(tips.Line; length:length) -> tips.Mark)?, first:vec2?, last:vec2?, both:bool)
     if both and (first != none or last != none) then
         // A two-sided tick crosses the shaft. Stroke the T as one object
         // so a translucent pen covers the intersection only once.
@@ -174,7 +174,7 @@ fn shaft(dst:picture, a:vec2, b:vec2, ink:pen, ends:string, size:length, head:fu
     arrows.stroke(dst, points, ink, ends, min(size, norm(b-a)/2), head)
 end
 
-export fn spine(dst:picture, mapping:Mapping, start:vec2, ink:pen; ends:string = "none", arrow_size:length = 6pt, arrow_head:function? = none, ticks:TerminalTicks = TerminalTicks())
+export fn spine(dst:picture, mapping:Mapping, start:vec2, ink:pen; ends:string = "none", arrow_size:length = 6pt, arrow_head:(fn(tips.Line; length:length) -> tips.Mark)? = none, ticks:TerminalTicks = TerminalTicks())
     tangent := (1, 0); normal := (0, 1)
     if not mapping.along_x then tangent = (0, 1); normal = (1, 0) end
     pieces := mapping.partition.pieces
@@ -207,7 +207,7 @@ fn break_endpoint(gaps:list, distance:length) -> bool
     for gap in gaps do
         if math.abs(distance-gap.start) < 1e-8pt or math.abs(distance-gap.stop) < 1e-8pt then return true end
     end
-    return false
+    false
 end
 
 export fn paint(dst:picture, r:AxisLayout, origin:vec2, size:vec2, ink:pen)

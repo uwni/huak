@@ -25,7 +25,7 @@ fn pulse(reference:string, inverted:bool, at:any = grid(0, 0); count:int = 1, st
     m := modulus(style)
     art := picture()
     pulse_mark(art, (0pt, 0pt), m, inverted, style, count:)
-    return symbol(at, ((2*count+1)*m, 2*m), [], style, content: art, grid_reference: reference)
+    symbol(at, ((2*count+1)*m, 2*m), [], style, content: art, grid_reference: reference)
 end
 
 // S00132 p.129: pulse, positive-going.

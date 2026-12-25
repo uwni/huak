@@ -117,7 +117,7 @@ fn grid_paths(fig:Figure) -> list
     layouts := placement.layout(fig, panels)
     dst := picture()
     grids.paint(dst, fig, layouts)
-    return dst.paths
+    dst.paths
 end
 u := Scale(limits: [-10, 10])
 xt := Ticks(values: [-10, 0, 1, 10], minor: [1])

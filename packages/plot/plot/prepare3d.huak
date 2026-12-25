@@ -13,7 +13,7 @@ fn grid_nodes(supplied:list, count:int, label:string) -> list
     if len(result) == 0 then result = [float(i) for i in 0:count-1] end
     assert(len(result) == count, label+" coordinates do not match matrix dimensions")
     for i in 1:len(result)-1 do assert(result[i] > result[i-1], label+" coordinates must increase") end
-    return result
+    result
 end
 
 fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
@@ -47,7 +47,7 @@ fn prepare_heatmap3d(item:Heatmap3D) -> Boxes3D
     if item.color == none or item.colormap != none then
         cs = heat.color_scale(low, high, found, item.clim, item.colormap)
     end
-    return Boxes3D(
+    Boxes3D(
         x0:,
         x1:,
         y0:,
@@ -96,7 +96,7 @@ fn prepare_surface3d(values:list, xs_in:list, ys_in:list, interpolation:string, 
     if solid_color == none or colormap != none then
         cs = heat.color_scale(low, high, found, clim, colormap)
     end
-    return GridSurface3D(
+    GridSurface3D(
         xs:,
         ys:,
         values: clean,
@@ -117,9 +117,10 @@ fn sample_axis(interval:list, count:int, kind:string?) -> list
     if kind == "log10" then
         assert(lo > 0 and hi > 0, "logarithmic axis requires positive data")
         a := log10(lo); b := log10(hi)
-        return [pow(10, a+(b-a)*i/(count-1)) for i in 0:count-1]
+        [pow(10, a+(b-a)*i/(count-1)) for i in 0:count-1]
+    else
+        [lo+(hi-lo)*i/(count-1) for i in 0:count-1]
     end
-    return [lo+(hi-lo)*i/(count-1) for i in 0:count-1]
 end
 
 fn prepare_graph3d(item:Graph3D, xscale:string?, yscale:string?) -> GridSurface3D
@@ -129,16 +130,15 @@ fn prepare_graph3d(item:Graph3D, xscale:string?, yscale:string?) -> GridSurface3
     ys := sample_axis(item.y_interval, ny, yscale)
     f := item.f
     rows := [[f(x, y) for x in xs] for y in ys]
-    return prepare_surface3d(rows, xs, ys, item.interpolation, item.colormap, item.clim, item.color, item.light, item.pen, item.mesh, item.label, item.legend_line)
+    prepare_surface3d(rows, xs, ys, item.interpolation, item.colormap, item.clim, item.color, item.light, item.pen, item.mesh, item.label, item.legend_line)
 end
 
 fn is_category_scale(kind:string?) -> bool
-    return (kind ?? "category") == "category"
+    (kind ?? "category") == "category"
 end
 
 fn coord_pos(value:any, cats:list) -> float
-    if len(cats) == 0 then return float(value) end
-    return float(index(cats, value))
+    if len(cats) == 0 then float(value) else float(index(cats, value)) end
 end
 
 export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> PreparedGroup
@@ -239,7 +239,7 @@ export fn expand3d(layers:list, xscale:string? = none, yscale:string? = none, in
             result_indices += [series_index]
         end
     end
-    return PreparedGroup(layers: result, indices: result_indices)
+    PreparedGroup(layers: result, indices: result_indices)
 end
 
 export fn collect3d(input:any, item:any, axis:string)

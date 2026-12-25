@@ -23,7 +23,7 @@ fn pin(device:ng.Node, key:string) -> vec2
         end
     end
     assert(false, "missing terminal "+key)
-    return (0pt, 0pt)
+    (0pt, 0pt)
 end
 
 origin := absolute((0pt, 0pt))
@@ -44,7 +44,7 @@ end
 // Check shared part identity as well as the final geometry. Block names
 // only enter the tests. The importer matches the defining CAD geometry.
 fn uses(id:string, kind:string) -> list
-    return [
+    [
         item[1]
         for item in catalog["blocks"][id]["items"]
         if item[0] == "use" and catalog["elements"][item[1]][0] == kind

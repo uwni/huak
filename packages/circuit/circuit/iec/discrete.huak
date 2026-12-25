@@ -23,7 +23,7 @@ fn resistance(variable:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     check_spacing(box_height, style)
     half := (body_span(style)-box_height)/2
     box := rectangle((-half, -box_height/2), 2*half, box_height)
-    return pair_symbol(at, art, half, height, style, outline: box, extra:)
+    pair_symbol(at, art, half, height, style, outline: box, extra:)
 end
 
 export resistor := resistance.with(false)
@@ -39,7 +39,7 @@ fn capacitance(polar:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
         append(art, polarity(6*u, style:), translate((-11*u, 7*u)))
         return pair_symbol(at, art, gap, 2*h, style, left: "+", right: "-")
     end
-    return pair_symbol(at, art, gap, 2*h, style)
+    pair_symbol(at, art, gap, 2*h, style)
 end
 
 export capacitor := capacitance.with(false)
@@ -51,7 +51,7 @@ export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = Style()) ->
     art := picture()
     trace(art, winding(m, turns:), style)
     reach := turns*m/2
-    return symbol(at, (2*reach, m), terminals("A", "B", reach:), style, content: art, grid_reference: "S00583")
+    symbol(at, (2*reach, m), terminals("A", "B", reach:), style, content: art, grid_reference: "S00583")
 end
 
 // S00842 p.706: transformer (Form 2, default 4 turns per winding, optional taps).
@@ -66,7 +66,7 @@ export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turn
     if primary_turns != secondary_turns then secondary = winding(m, turns: secondary_turns) end
     check_spacing(2*column-m, style)
     pins := transformer_windings(art, column, reach, primary, primary_turns, primary_taps, secondary, secondary_turns, secondary_taps, style)
-    return symbol(at, (2*reach, 2*half_height), pins, style, content: art, grid_reference: "S00842")
+    symbol(at, (2*reach, 2*half_height), pins, style, content: art, grid_reference: "S00842")
 end
 
 export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = Style()) -> Node
@@ -75,7 +75,7 @@ export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = Style()
     tip := (7*u, 10*u)
     if closed then tip = (10*u, 0pt) end
     trace(art, path((-10*u, 0pt), tip), style)
-    return pair_symbol(at, art, 10*u, 20*u, style)
+    pair_symbol(at, art, 10*u, 20*u, style)
 end
 
 export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()) -> Node
@@ -102,11 +102,11 @@ export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()
     tip:vec2 := contacts[target]
     if not switched then tip = tip+(3*u, -2*u) end
     trace(art, path(contacts[0], tip), style)
-    return symbol(at, (48*u, 24*u), pins, style, content: art)
+    symbol(at, (48*u, 24*u), pins, style, content: art)
 end
 
 export fn fuse(at:any = grid(0, 0); style:Style = Style()) -> Node
-    return fuse_symbol(at, style)
+    fuse_symbol(at, style)
 end
 
 // S00965 p.808: lamp.
@@ -115,7 +115,7 @@ export fn lamp(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     x := r/sqrt(2)
     for y in [-x, x] do trace(art, path((-x, y), (x, -y)), style) end
-    return symbol(at, (2*r, 2*r), terminals("A", "B", reach: r), style, content: art, outline: circle((0pt, 0pt), r), grid_reference: "S00965")
+    symbol(at, (2*r, 2*r), terminals("A", "B", reach: r), style, content: art, outline: circle((0pt, 0pt), r), grid_reference: "S00965")
 end
 
 // S00641 p.570: semiconductor diode (horizontal orientation).
@@ -124,7 +124,7 @@ export fn diode(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := diode_body(2*m, 2*m, style:)
     pins := terminals("A", "K", reach: 2*m)
     trace(art, path(pins[0].point, pins[1].point), style)
-    return symbol(at, (4*m, 2*m), pins, style, content: art, grid_reference: "S00641")
+    symbol(at, (4*m, 2*m), pins, style, content: art, grid_reference: "S00641")
 end
 
 export fn zener(at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -133,7 +133,7 @@ export fn zener(at:any = grid(0, 0); style:Style = Style()) -> Node
     h := 12*u
     bar := path([(x, -h), (x, h), (6*u, h)])
     art := diode_body(2*x, 2*h, cathode: bar, style:)
-    return continuous_symbol(at, path((-x, 0pt), (x, 0pt)), 24*u, style, right: "K", art:)
+    continuous_symbol(at, path((-x, 0pt), (x, 0pt)), 24*u, style, right: "K", art:)
 end
 
 fn optical_diode(direction:angle, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -142,7 +142,7 @@ fn optical_diode(direction:angle, reference:string, at:any = grid(0, 0); style:S
     pins := terminals("A", "K", reach: 2*m)
     trace(art, path(pins[0].point, pins[1].point), style)
     append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction:, style:), translate((0pt, 2*m)))
-    return symbol(at, (4*m, 6*m), pins, style, content: art, grid_reference: reference)
+    symbol(at, (4*m, 6*m), pins, style, content: art, grid_reference: reference)
 end
 
 // S01919 p.1603: light-emitting diode.
@@ -154,7 +154,7 @@ export fn battery(at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
     check_spacing(6*u, style)
     art := plates(6*u, 48*u, second: 24*u, style:)
-    return pair_symbol(at, art, 3*u, 48*u, style, left: "+", right: "-")
+    pair_symbol(at, art, 3*u, 48*u, style, left: "+", right: "-")
 end
 
 fn source(current:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -175,7 +175,7 @@ fn source(current:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
         return symbol(at, (2*r, 2*reach), [top, bottom], style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S00205")
     end
     trace(art, path((0pt, -r), (0pt, r)), style)
-    return symbol(at, (2*r, 2*reach), [top, bottom], style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S00206")
+    symbol(at, (2*r, 2*reach), [top, bottom], style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S00206")
 end
 
 // S00206 p.200: ideal voltage source.
@@ -184,5 +184,5 @@ export voltage_source := source.with(false)
 export current_source := source.with(true)
 
 export fn ground(at:any = grid(0, 0); style:Style = Style()) -> Node
-    return ground_symbol(at, 6, style)
+    ground_symbol(at, 6, style)
 end

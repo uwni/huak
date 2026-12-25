@@ -8,7 +8,7 @@ struct Style
 end
 
 fn marker(center: vec2, style: Style) -> object
-    return draw(circle(center, style.radius), pen(style.ink, style.width))
+    draw(circle(center, style.radius), pen(style.ink, style.width))
 end
 
 options := {"count": 6, "caption": "Records and dictionaries"}

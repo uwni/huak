@@ -6,8 +6,7 @@ bold := typ.module[#let style(body) = strong(body)]
 // The input values here are whole percentage points.
 fn change(d:BarDatum) -> string?
     if d.value == 0 then return none end
-    if d.value > 0 then return "+"+str(int(d.value))+"%" end
-    return "−"+str(int(-d.value))+"%"
+    if d.value > 0 then "+"+str(int(d.value))+"%" else "−"+str(int(-d.value))+"%" end
 end
 
 fig := Figure(540pt, 360pt, margin: 12pt, gap: 24pt, ink: graphite)

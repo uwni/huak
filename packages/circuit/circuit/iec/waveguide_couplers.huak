@@ -11,7 +11,7 @@ export fn coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     trace(art, path((0pt, -3*m), (0pt, 3*m)), style)
     pins := [Anchor("A", (0pt, 3*m), port: true), Anchor("B", (0pt, -3*m), port: true)]
-    return symbol(at, (m, 6*m), pins, style, content: art, grid_reference: "S01203")
+    symbol(at, (m, 6*m), pins, style, content: art, grid_reference: "S01203")
 end
 
 // S01204 p.987: coupler to a cavity resonator.
@@ -24,7 +24,7 @@ export fn cavity_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     dot(art, (cx-r*cos(35deg), r*sin(35deg)), 0.35*m, style)
     dot(art, (cx-r*cos(35deg), -r*sin(35deg)), 0.35*m, style)
     trace(art, path((-m, 0pt), (5*m, 0pt)), style)
-    return symbol(at, (10*m, 4*m), [Anchor("A", (5*m, 0pt), port: true)], style, content: art, grid_reference: "S01204")
+    symbol(at, (10*m, 4*m), [Anchor("A", (5*m, 0pt), port: true)], style, content: art, grid_reference: "S01204")
 end
 
 // S01205 p.988: coupler to a rectangular waveguide.
@@ -40,13 +40,13 @@ export fn waveguide_feed_coupler(at:any = grid(0, 0); style:Style = Style()) -> 
         Anchor("B", (6.5*m, -m), port: true),
         Anchor("C", (0.5*m, 3*m), port: true),
     ]
-    return symbol(at, (13*m, 6*m), pins, style, content: art, grid_reference: "S01205")
+    symbol(at, (13*m, 6*m), pins, style, content: art, grid_reference: "S01205")
 end
 
 // S01206 p.989: window (aperture) coupler, general symbol.
 export fn aperture_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
-    return symbol(at, (2*m, 2*m), [], style, outline: circle((0pt, 0pt), m), grid_reference: "S01206")
+    symbol(at, (2*m, 2*m), [], style, outline: circle((0pt, 0pt), m), grid_reference: "S01206")
 end
 
 // S01207 p.990: window (aperture) coupler at a junction.
@@ -61,7 +61,7 @@ export fn junction_aperture_coupler(at:any = grid(0, 0); style:Style = Style()) 
         Anchor("P2", (6*m, -4*m), port: true),
         Anchor("P3", (0pt, 4*m), port: true),
     ]
-    return symbol(at, (12*m, 8*m), pins, style, content: art, grid_reference: "S01207")
+    symbol(at, (12*m, 8*m), pins, style, content: art, grid_reference: "S01207")
 end
 
 // S01208 p.991: E-plane window (aperture) coupler.
@@ -72,7 +72,7 @@ export fn e_plane_aperture_coupler(at:any = grid(0, 0); style:Style = Style()) -
     trace(art, path((m, 0pt), (6*m, 0pt)), style)
     legend(art, typ[$E$], (0pt, 0pt), style, factor: 0.9)
     pins := [Anchor("A", (-6*m, 0pt), port: true), Anchor("B", (6*m, 0pt), port: true)]
-    return symbol(at, (12*m, 2*m), pins, style, outline: circle((0pt, 0pt), m), content: art, grid_reference: "S01208")
+    symbol(at, (12*m, 2*m), pins, style, outline: circle((0pt, 0pt), m), content: art, grid_reference: "S01208")
 end
 
 // S01209 p.992: loop coupler.
@@ -82,7 +82,7 @@ export fn loop_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path((-m, 2.5*m), (-m, -1.5*m)), style)
     trace(art, arc((0pt, -1.5*m), m, 180deg, 180deg), style)
     dot(art, (m, -1.5*m), 0.35*m, style)
-    return symbol(at, (3*m, 5*m), [Anchor("A", (-m, 2.5*m), port: true)], style, content: art, grid_reference: "S01209")
+    symbol(at, (3*m, 5*m), [Anchor("A", (-m, 2.5*m), port: true)], style, content: art, grid_reference: "S01209")
 end
 
 // S01210 p.993: probe coupler.
@@ -91,7 +91,7 @@ export fn probe_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     trace(art, path((0pt, 3*m), (0pt, -3*m)), style)
     dot(art, (0pt, -3*m), 0.35*m, style)
-    return symbol(at, (m, 6.5*m), [Anchor("A", (0pt, 3*m), port: true)], style, content: art, grid_reference: "S01210")
+    symbol(at, (m, 6.5*m), [Anchor("A", (0pt, 3*m), port: true)], style, content: art, grid_reference: "S01210")
 end
 
 // S01211 p.994: sliding probe coupled to a transmission path.
@@ -107,5 +107,5 @@ export fn sliding_probe(at:any = grid(0, 0); style:Style = Style()) -> Node
         Anchor("B", (6*m, -3.5*m), port: true),
         Anchor("P", (0pt, 3.5*m), port: true),
     ]
-    return symbol(at, (12*m, 7*m), pins, style, content: art, grid_reference: "S01211")
+    symbol(at, (12*m, 7*m), pins, style, content: art, grid_reference: "S01211")
 end

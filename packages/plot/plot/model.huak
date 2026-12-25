@@ -2,6 +2,7 @@
 import assertions.assert
 import animating.ease_out
 import theme
+import "@uwni/arrows" as arrows
 import "position.huak".{Position, horizontal}
 export horizontal
 
@@ -34,7 +35,7 @@ export struct Conversion(base:Scale, forward:fn(float) -> float, inverse:fn(floa
 end
 
 export fn derived(base:Scale; forward:fn(float) -> float, inverse:fn(float) -> float) -> Scale
-    return Scale(conversion: Conversion(base, forward, inverse))
+    Scale(conversion: Conversion(base, forward, inverse))
 end
 
 // Tick selection is independent of both the scale and its presentation.
@@ -57,7 +58,7 @@ export struct Axis(side:string, scale:Scale)
     pen:pen? = none
     arrow:string = "none"
     arrow_size:length = 6pt
-    arrow_head:function? = none
+    arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
     tick_direction:string = "out"
     tick_size:length = 3pt
     tick_rotation:angle = 0deg
@@ -77,7 +78,7 @@ export struct Lines(xs:list, ys:list)
     marker:Marker? = none
     arrow:string = "none"
     arrow_size:length = 6pt
-    arrow_head:function? = none
+    arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
     clip:bool = true
     x:Scale? = none
     y:Scale? = none
@@ -251,7 +252,7 @@ export struct HLine(value:float)
     dash:list = []
     arrow:string = "none"
     arrow_size:length = 6pt
-    arrow_head:function? = none
+    arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
     clip:bool = true
     x:Scale? = none
     y:Scale? = none
@@ -267,7 +268,7 @@ export struct VLine(value:float)
     dash:list = []
     arrow:string = "none"
     arrow_size:length = 6pt
-    arrow_head:function? = none
+    arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
     clip:bool = true
     x:Scale? = none
     y:Scale? = none
@@ -283,7 +284,7 @@ export struct Arrow(start:vec2, finish:vec2)
     dash:list = []
     arrow:string = "end"
     arrow_size:length = 6pt
-    arrow_head:function? = none
+    arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
     clip:bool = true
     x:Scale? = none
     y:Scale? = none
@@ -496,14 +497,14 @@ export fn add_panel(fig:Figure, panel:Panel = Panel()) -> Panel
     validate_cell(panel.cell)
     for existing in fig.panels do assert(existing.cell != panel.cell, "panel cell is already occupied") end
     fig.panels += [panel]
-    return panel
+    panel
 end
 
 export fn interval_bounds(kind:string, interval:list) -> list
     assert(len(interval) == 2, kind+" requires an interval of two endpoints")
     low := float(interval[0]); high := float(interval[1])
     assert(low < high, kind+" interval must be increasing")
-    return [low, high]
+    [low, high]
 end
 
 fn validate_bar_labels(spec:BarLabels, count:int)

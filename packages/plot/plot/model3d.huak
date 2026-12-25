@@ -177,7 +177,7 @@ export fn add_panel3d(fig:Figure, panel:Panel3D = Panel3D()) -> Panel3D
     validate_panel3d(panel)
     for existing in fig.panels do assert(existing.cell != panel.cell, "panel cell is already occupied") end
     fig.panels += [panel]
-    return panel
+    panel
 end
 
 export fn validate_layer3d(item:any)
@@ -222,5 +222,5 @@ export fn color_scale_of(item:any) -> ColorScale?
     kind:string := item.kind
     if kind == "cells" then return ColorScale(item.clim, item.colormap) end
     if kind == "boxes3d" or kind == "grid_surface3d" then return item.color_scale end
-    return none
+    none
 end

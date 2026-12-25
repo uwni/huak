@@ -16,7 +16,7 @@ black := rgb(0, 0, 0)
 tolerance := 0.001pt // Native region tolerance.
 
 fn ink(item:any) -> path
-    return region(render.edge_object(item).content)
+    region(render.edge_object(item).content)
 end
 
 // All wires here run straight from the origin. Their whole width must be

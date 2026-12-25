@@ -36,14 +36,14 @@ export fn sorted(values:list) -> list
         end
         result = next; width = width*2
     end
-    return result
+    result
 end
 
 export fn quantile(sorted_values:list, probability:float) -> float
     assert(len(sorted_values) > 0 and probability >= 0 and probability <= 1, "invalid quantile input")
     position := (len(sorted_values)-1)*probability
     lower := int(floor(position)); upper := int(ceil(position))
-    return sorted_values[lower]*(1-position+lower)+sorted_values[upper]*(position-lower)
+    sorted_values[lower]*(1-position+lower)+sorted_values[upper]*(position-lower)
 end
 
 export fn histogram(values:list; bins:int = 10, normalization:string = "count", edges:list = []) -> dict
@@ -84,12 +84,12 @@ export fn histogram(values:list; bins:int = 10, normalization:string = "count", 
             if normalization == "density" then counts[i] = counts[i]/(boundaries[i+1]-boundaries[i]) end
         end
     end
-    return {"edges": boundaries, "values": counts, "included": included}
+    {"edges": boundaries, "values": counts, "included": included}
 end
 
 export fn area(xs:list, ys:list; baseline:float = 0, label:text? = none, color:color? = none, filled:bool = true, fill:any = none, clip:bool = true, x:Scale? = none, y:Scale? = none, legend_line:bool = true) -> Band
     lower := [baseline for value in ys]
-    return Band(xs, lower, ys, label:, color:, filled:, fill:, clip:, x:, y:, legend_line:)
+    Band(xs, lower, ys, label:, color:, filled:, fill:, clip:, x:, y:, legend_line:)
 end
 
 // band … where a > b fills only where a is above b. a and b are values on
@@ -99,11 +99,11 @@ export fn where_above(layer:Band, high:list, low:list) -> Band
     assert(layer.where == none, "a band takes one where")
     result := copy(layer)
     result.where = [high, low]
-    return result
+    result
 end
 
 export fn where_below(layer:Band, low:list, high:list) -> Band
-    return where_above(layer, high, low)
+    where_above(layer, high, low)
 end
 
 fn category_axis(orientation:string, xscale:string?, yscale:string?) -> string
@@ -112,18 +112,17 @@ fn category_axis(orientation:string, xscale:string?, yscale:string?) -> string
     scale := xscale
     if orientation == "horizontal" then dimension = "y"; scale = yscale end
     if (scale ?? "category") != "category" then return "" end
-    return dimension
+    dimension
 end
 
 fn category_values(item:any) -> list?
     if item.kind == "bar" then return item.xs end
     if item.kind == "boxplot" or item.kind == "dumbbell" then return item.categories end
-    return none
+    none
 end
 
 fn category_position(value:any, cats:list) -> float
-    if len(cats) == 0 then return float(value) end
-    return float(index(cats, value))
+    if len(cats) == 0 then float(value) else float(index(cats, value)) end
 end
 
 // Keep each pair in input order. The first observation can be the larger one.
@@ -162,7 +161,7 @@ fn dumbbells(d:Dumbbell, dim:string, cats:list) -> Segments
         segments.xs = rows; segments.x1 = rows
         segments.ys = starts; segments.y1 = finishes
     end
-    return segments
+    segments
 end
 
 // Common category order and group/stack bookkeeping are resolved once per axis.
@@ -339,9 +338,9 @@ export fn expand(layers:list, xscale:string? = none, yscale:string? = none, indi
             result_indices += [series_index]
         end
     end
-    return PreparedGroup(layers: result, indices: result_indices)
+    PreparedGroup(layers: result, indices: result_indices)
 end
 
 export fn prepare(layers:list, xscale:string? = none, yscale:string? = none, indices:list = []) -> list
-    return expand(layers, xscale, yscale, indices).layers
+    expand(layers, xscale, yscale, indices).layers
 end

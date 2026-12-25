@@ -35,7 +35,7 @@ fn chip(edge:measure, center:length, opening:length, profile:list) -> path
         lower += samples[i][1] - normal * depth
     end
     upper += [lower[i] for i in last-1:-1:1]
-    return path(upper, true)
+    path(upper, true)
 end
 
 // At a tight turn, overlapping chips can enclose a speck or cut through a
@@ -56,7 +56,7 @@ fn apply_masks(base:path, masks:list, inward:bool, boxes:list, exteriors:int, to
     end
     mid := int(len(masks) / 2)
     first := apply_masks(base, masks[0:mid-1], inward, boxes, exteriors, tolerance)
-    return apply_masks(first, masks[mid:], inward, boxes, exteriors, tolerance)
+    apply_masks(first, masks[mid:], inward, boxes, exteriors, tolerance)
 end
 
 fn corner_masks(boundary:path, width:length, strength:float, law:samples.Distribution, cuts:list, fills:list)
@@ -120,7 +120,7 @@ fn fracture(shape:dict, aspect:float) -> list
         if side == 0 then points += (peak, aspect) end
     end
     points += (1, 0)
-    return points
+    points
 end
 
 fn carve(base:path, width:length, mode:string, chip_size:float, density:float, imprint_mix:float, imprint_source:string, corner_scale:float, wander:float, spectrum:list) -> path
@@ -187,7 +187,7 @@ fn carve(base:path, width:length, mode:string, chip_size:float, density:float, i
             if len(mask) > 0 then masks += [mask] end
         end
     end
-    return apply_masks(nominal, masks, mode == "zhuwen", contour_boxes(boundaries), exterior_count(boundaries), width*chip_size)
+    apply_masks(nominal, masks, mode == "zhuwen", contour_boxes(boundaries), exterior_count(boundaries), width*chip_size)
 end
 
 fn round_cap(sample:list, radius:length, rounding:float) -> path
@@ -196,7 +196,7 @@ fn round_cap(sample:list, radius:length, rounding:float) -> path
     r := radius*rounding
     tangent := sample[2]
     half_flat := (-tangent.y, tangent.x)*(radius-r)
-    return stroke_path((center-half_flat) -- (center+half_flat), 2*r, cap: "round", join: "round")
+    stroke_path((center-half_flat) -- (center+half_flat), 2*r, cap: "round", join: "round")
 end
 
 fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> path
@@ -227,16 +227,15 @@ fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> p
         guides += [part]
     end
     base := stroke_outline(compound(guides), knife)
-    if len(caps) == 0 then return base end
-    return region_union(base, compound(caps))
+    if len(caps) == 0 then base else region_union(base, compound(caps)) end
 end
 
 export fn seal_knife(curve:path, width:length, mode:string; chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = [], cap:string = "round", cap_roundness:float = 1) -> path
-    return carve(knife_outline(curve, width, cap, cap_roundness), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
+    carve(knife_outline(curve, width, cap, cap_roundness), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
 end
 
 // For an existing filled letter or the outline from a custom chisel nib,
 // width supplies the physical reference scale for size and density.
 export fn seal_edge(shape:path, width:length, mode:string; chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = []) -> path
-    return carve(region_union(shape, compound([])), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
+    carve(region_union(shape, compound([])), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
 end

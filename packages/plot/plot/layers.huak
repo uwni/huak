@@ -9,6 +9,7 @@ import "model.huak".BarGrowth
 import "model.huak".{Figure, Marker, Lines, Scatter, Errorbars, Band, Arrow, Annotate, Rectangles, Segments, RawScatter, Cells}
 import "axes.huak" as axes
 import "arrows.huak" as arrows
+import "@uwni/arrows" as tips
 import "scales.huak" as scales
 import "markers.huak" as markers
 import "fills.huak".relative_fill
@@ -21,7 +22,7 @@ import "panels.huak".{View, Mapping, affine_point, raw_point, errorbar_upper}
 export fn series_color(item:any, series_index:int, colors:list) -> color
     kind:string := item.kind
     if kind != "annotation" and kind != "cells" and item.color != none then return item.color end
-    return palette.pick(colors, series_index)
+    palette.pick(colors, series_index)
 end
 
 export fn series_pen(item:any, ink:color, width:length) -> pen
@@ -29,23 +30,24 @@ export fn series_pen(item:any, ink:color, width:length) -> pen
     if kind == "rectangles" or kind == "cells" then
         return item.pen ?? pen(ink, width)
     end
-    return item.pen ?? pen(ink, item.width ?? width, dash: item.dash)
+    item.pen ?? pen(ink, item.width ?? width, dash: item.dash)
 end
 
 export fn series_marker(item:any) -> Marker?
     kind:string := item.kind
     if kind == "lines" or kind == "errorbars" then
-        return item.marker
+        item.marker
     elseif kind == "scatter" then
         s:Scatter := item
         symbol := s.marker ?? markers.marker()
-        return markers.inherited(symbol, filled: s.filled, fill: s.fill, stroked: s.stroked, pen: s.pen)
+        markers.inherited(symbol, filled: s.filled, fill: s.fill, stroked: s.stroked, pen: s.pen)
     elseif kind == "raw_scatter" then
         rs:RawScatter := item
         symbol := rs.marker ?? markers.marker("circle", size: 3pt)
-        return markers.inherited(symbol, filled: rs.filled, fill: rs.fill, stroked: rs.stroked, pen: rs.pen)
+        markers.inherited(symbol, filled: rs.filled, fill: rs.fill, stroked: rs.stroked, pen: rs.pen)
+    else
+        none
     end
-    return none
 end
 
 // A point centered in an omitted interval must not leave the edge of a
@@ -61,10 +63,10 @@ fn retained(panel:View, p:vec2) -> bool
         if yp.cut_before and p.y < panel.origin.y-1e-8pt then return false end
         if yp.cut_after and p.y > panel.origin.y+panel.size.y+1e-8pt then return false end
     end
-    return true
+    true
 end
 
-fn directed_stroke(dst:picture, panel:View, points:list, stroke:pen, ends:string, size:length, head:function?)
+fn directed_stroke(dst:picture, panel:View, points:list, stroke:pen, ends:string, size:length, head:(fn(tips.Line; length:length) -> tips.Mark)?)
     effective := ends
     if ends != "none" and len(points) > 1 and (panel.x_piece != none or panel.y_piece != none) then
         first := retained(panel, points[0]); last := retained(panel, points[len(points)-1])
@@ -129,7 +131,7 @@ fn growing_bars(dst:picture, panel:View, growth:BarGrowth) -> picture
     append(local, bodies, translate(-pivot))
     spec := growth.spec
     animation.append(bodies, animation.animate(bodies, "scale", (1, 1), spec.duration, from: start, easing: spec.easing, fallback: "end"))
-    return bodies
+    bodies
 end
 
 export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length; full_panel:View? = none)
@@ -327,7 +329,7 @@ end
 
 // How far apart the two sides of a band's where test are drawn at sample i.
 fn separation(panel:View, x:any, test:list, i:int) -> length
-    return affine_point(panel, x, test[0][i]).y-affine_point(panel, x, test[1][i]).y
+    affine_point(panel, x, test[0][i]).y-affine_point(panel, x, test[1][i]).y
 end
 
 export fn paint_intervals(dst:picture, fig:Figure, panel:View, item:any, xr:Mapping, yr:Mapping, ink:color, width:length, clip:bool)

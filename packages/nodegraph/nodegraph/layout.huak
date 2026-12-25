@@ -49,7 +49,7 @@ end
 export fn node_size(item:any) -> vec2
     size := requested_size(item)
     assert(size.x > 0pt and size.y > 0pt, "node dimensions must be positive")
-    return size
+    size
 end
 
 // Size requested by a body, shape and node fields. Enclosures use it only as a
@@ -72,12 +72,11 @@ fn requested_size(item:any) -> vec2
     height:length? := item.height
     size = (width ?? size.x, height ?? size.y)
     if kind == "circle" then size = (max(size.x, size.y), max(size.x, size.y)) end
-    return size
+    size
 end
 
 fn axis_value(point:vec2, axis:int) -> float
-    if axis == 0 then return point.x end
-    return point.y
+    if axis == 0 then point.x else point.y end
 end
 
 fn grid_points(coordinate:any) -> list
@@ -89,12 +88,12 @@ fn grid_points(coordinate:any) -> list
         result += grid_points(coordinate.last)
         return result
     end
-    return []
+    []
 end
 
 fn local_outline(item:any, size:vec2) -> path
     custom:path? := item.outline
-    return custom ?? shapes.shape_outline(item.shape, (0pt, 0pt), size, item.corner_radius)
+    custom ?? shapes.shape_outline(item.shape, (0pt, 0pt), size, item.corner_radius)
 end
 
 fn node_span(item:any, direction:vec2) -> length
@@ -103,7 +102,7 @@ fn node_span(item:any, direction:vec2) -> length
     frame_box := bounds(transformed(rectangle(-size/2, size.x, size.y), projection))
     shape_box := bounds(transformed(local_outline(item, size), projection))
     assert(len(shape_box) == 2, "node outline must be nonempty")
-    return max(frame_box[1].x, shape_box[1].x)-min(frame_box[0].x, shape_box[0].x)
+    max(frame_box[1].x, shape_box[1].x)-min(frame_box[0].x, shape_box[0].x)
 end
 
 fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:vec2) -> list
@@ -152,7 +151,7 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
         cell.center = cursor+width/2
         cursor = cursor+width+spacing
     end
-    return result
+    result
 end
 
 fn cell_position(cells:list, index:float) -> length
@@ -165,16 +164,16 @@ fn cell_position(cells:list, index:float) -> length
         end
     end
     panic("grid coordinate outside layout")
-    return 0pt
+    0pt
 end
 
 export fn find(nodes:Geometry, name:string) -> any
     assert(dict_contains(nodes.by_name, name), "unknown diagram object: " + name)
-    return nodes.by_name[name]
+    nodes.by_name[name]
 end
 
 export fn known(nodes:Geometry, name:string) -> bool
-    return dict_contains(nodes.by_name, name)
+    dict_contains(nodes.by_name, name)
 end
 
 export fn anchor(nodes:Geometry, name:string, key:string = "center"; require_port:bool = false) -> vec2
@@ -206,7 +205,7 @@ export fn anchor(nodes:Geometry, name:string, key:string = "center"; require_por
     for i in 1:len(hits)-1 do
         if norm(hits[i]-center) > norm(best-center) then best = hits[i] end
     end
-    return best
+    best
 end
 
 // A part keeps the anchor Typst reports in the body's own coordinates.
@@ -216,11 +215,11 @@ fn labeled(nodes:Geometry, name:string, label:string) -> anchor
     body:text := item.body
     anchors := body.anchors
     assert(dict_contains(anchors, label), "node " + name + " has no part labeled " + label)
-    return anchors[label]
+    anchors[label]
 end
 
 fn body_placement(item:any) -> transform
-    return compose(translate(shapes.body_origin(item.body)+item.body_offset), item.placement)
+    compose(translate(shapes.body_origin(item.body)+item.body_offset), item.placement)
 end
 
 // Edges aim at a part's center. Parts that start on one baseline, such as the
@@ -241,7 +240,7 @@ export fn part_point(nodes:Geometry, name:string, label:string) -> vec2
         end
     end
     height := min(max(total/count, element.min.y), element.max.y)
-    return apply(body_placement(item), (element.center.x, height))
+    apply(body_placement(item), (element.center.x, height))
 end
 
 // Edges reaching a part snap to its box, padded by the node's inset and
@@ -252,14 +251,13 @@ export fn part_snapping(nodes:Geometry, name:string, label:string) -> path
     inset:length := item.source.inset
     size := element.max-element.min+(2*inset, 2*inset)
     box := rectangle(element.min-(inset, inset), size.x, size.y)
-    return transformed(snapping_outline(box, item.source.outset), body_placement(item))
+    transformed(snapping_outline(box, item.source.outset), body_placement(item))
 end
 
 // Outset is a distance in the same local frame as inset and stroke width.
 fn snapping_outline(outline:path, outset:length) -> path
     assert(outset >= 0pt, "node outset must be nonnegative")
-    if outset > 0pt then return offset(outline, outset, join: "round") end
-    return outline
+    if outset > 0pt then offset(outline, outset, join: "round") else outline end
 end
 
 export fn ready(coordinate:any, nodes:Geometry) -> bool
@@ -269,7 +267,7 @@ export fn ready(coordinate:any, nodes:Geometry) -> bool
     if kind == "relative" then return ready(coordinate.origin, nodes) end
     if kind == "between" then return ready(coordinate.first, nodes) and ready(coordinate.last, nodes) end
     panic("unknown coordinate kind: " + kind)
-    return false
+    false
 end
 
 export fn resolve(coordinate:any, nodes:Geometry, cells:list, axes:list) -> vec2
@@ -286,7 +284,7 @@ export fn resolve(coordinate:any, nodes:Geometry, cells:list, axes:list) -> vec2
         return lerp(resolve(coordinate.first, nodes, cells, axes), resolve(coordinate.last, nodes, cells, axes), coordinate.position)
     end
     panic("unresolved coordinate: " + kind)
-    return (0pt, 0pt)
+    (0pt, 0pt)
 end
 
 export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt)) -> ResolvedNode
@@ -322,7 +320,7 @@ export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0
         assert(not dict_contains(result.anchors, key), "duplicate anchor: "+key)
         result.anchors[key] = model.Anchor(key, apply(placement, a.point), port: a.port)
     end
-    return result
+    result
 end
 
 export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)]) -> LayoutResult
@@ -380,5 +378,5 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
         assert(len(waiting) < len(pending), "cyclic or unknown node coordinate/enclosure dependency")
         pending = waiting
     end
-    return LayoutResult(geometry: result, cells: cells, axes: axes)
+    LayoutResult(geometry: result, cells: cells, axes: axes)
 end

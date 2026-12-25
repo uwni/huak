@@ -4,7 +4,7 @@ import geometry.compound
 import math.{min, norm, unit}
 
 fn seal_curve(a:vec2, b:vec2, c:vec2, d:vec2) -> path
-    return bezier(a, b, c, d)
+    bezier(a, b, c, d)
 end
 
 // Straight runs meet at a short quadratic shoulder. The setback is limited
@@ -27,7 +27,7 @@ fn folded(points:list, setback:length = 0.23mm) -> path
         result = result & bezier(a, a + (corner-a)*2/3, b + (corner-b)*2/3, b)
         tip = b
     end
-    return result & (tip -- last)
+    result & (tip -- last)
 end
 
 // 煢。兩火各以中豎頂端定位，冖以弧頂定位，卂以豎腳定位。

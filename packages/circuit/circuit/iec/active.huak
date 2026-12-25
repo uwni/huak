@@ -22,7 +22,7 @@ fn bipolar(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     branch := path(bar.point-(0pt, 6*u), emitter.point)
     if p_type then branch = geometry.reverse(branch) end
     arrow(art, branch, style, length: 8*u, middle: true)
-    return symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, content: art)
+    symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, content: art)
 end
 
 export npn := bipolar.with(false)
@@ -50,7 +50,7 @@ fn mos(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     branch := path((14*u, 0pt), (0pt, 0pt))
     if p_type then branch = geometry.reverse(branch) end
     arrow(art, branch, style, length: 9*u, middle: true)
-    return symbol(at, (48*u, 30*u), pins, style, content: art)
+    symbol(at, (48*u, 30*u), pins, style, content: art)
 end
 
 export nmos := mos.with(false)
@@ -60,7 +60,7 @@ export pmos := mos.with(true)
 export fn amplification(at:any = grid(0, 0); direction:angle = 0deg, style:Style = Style()) -> Node
     m := modulus(style)
     art := amplification_triangle(m, direction:, style:)
-    return symbol(at, (m, m), [], style, content: art, grid_reference: "S01457")
+    symbol(at, (m, m), [], style, content: art, grid_reference: "S01457")
 end
 
 // S01239 p.1024: triangular amplifier (equilateral, base 4M, altitude 2*sqrt(3)*M).
@@ -69,7 +69,7 @@ export fn amplifier_triangle(at:any = grid(0, 0); style:Style = Style()) -> Node
     h := 2*sqrt(3)*m
     outline := path([(-h/2, 2*m), (h/2, 0pt), (-h/2, -2*m)], true)
     pins := [Anchor("in", (-h/2, 0pt), port: true), Anchor("out", (h/2, 0pt), port: true)]
-    return symbol(at, (h, 4*m), pins, style, outline:, grid_reference: "S01239")
+    symbol(at, (h, 4*m), pins, style, outline:, grid_reference: "S01239")
 end
 
 // S01240 p.1025: rectangular amplifier (4M square enclosing a 2M equilateral S01457).
@@ -80,7 +80,7 @@ export fn amplifier_box(at:any = grid(0, 0); style:Style = Style()) -> Node
     append(art, amplification_triangle(2*m, style:), translate((shift, 0pt)))
     outline := rectangle((-2*m, -2*m), 4*m, 4*m)
     pins := [Anchor("in", (-2*m, 0pt), port: true), Anchor("out", (2*m, 0pt), port: true)]
-    return symbol(at, (4*m, 4*m), pins, style, outline:, content: art, grid_reference: "S01240")
+    symbol(at, (4*m, 4*m), pins, style, outline:, content: art, grid_reference: "S01240")
 end
 
 fn amplifier_header(art:picture, y:length, function:text?, gain:text?, style:Style; direction:angle = 0deg) -> length
@@ -107,7 +107,7 @@ fn amplifier_header(art:picture, y:length, function:text?, gain:text?, style:Sty
     if gain != none then
         legend(art, gain, (cursor+gap+gw/2, y), style)
     end
-    return total
+    total
 end
 
 // S01781 p.1502: general functional-block amplifier (IEC 60617-13; gridless).
@@ -190,7 +190,7 @@ export fn amplifier(at:any = grid(0, 0); function:text? = none, gain:text? = non
     if power then
         pins += [Anchor("V+", (0pt, h/2), port: true), Anchor("V-", (0pt, -h/2), port: true)]
     end
-    return symbol(at, (w, h), pins, style, outline: rectangle((-w/2, -h/2), w, h), content: art)
+    symbol(at, (w, h), pins, style, outline: rectangle((-w/2, -h/2), w, h), content: art)
 end
 
 // S01657 p.1354: tapped delay element (IEC 60617-12; gridless).
@@ -229,7 +229,7 @@ export fn tapped_delay(at:any = grid(0, 0); taps:list = [typ[10#h(0.167em)ns], t
     end
     pins := [Anchor("in", (-w/2, 0pt), port: true)]
     pins += out_pins
-    return symbol(at, (w, h), pins, style, outline: rectangle((-w/2, -h/2), w, h), content: art)
+    symbol(at, (w, h), pins, style, outline: rectangle((-w/2, -h/2), w, h), content: art)
 end
 
 // S01782 p.1504: operational amplifier (IEC 60617-13; reuses S01781 amplifier).
@@ -242,5 +242,5 @@ export fn op_amp(at:any = grid(0, 0); power:bool = false, style:Style = Style())
     art := node.content ?? picture()
     append(art, polarity(6*u, positive: false, style:), translate((-16*u, 0pt)))
     append(art, polarity(6*u, style:), translate((-16*u, -14*u)))
-    return node
+    node
 end

@@ -99,7 +99,7 @@ fn has_segment(paths:list, a:vec2, b:vec2) -> bool
             if math.norm(p-b) < 1e-8pt and math.norm(q-a) < 1e-8pt then return true end
         end
     end
-    return false
+    false
 end
 
 direct := Figure(200pt, 200pt, margin: 0pt, background: none)
@@ -142,15 +142,17 @@ end
 // every other line here is a stroke.
 fn fills(content:object) -> list
     if content.kind == "picture" then
-        return [item for child in content.children for item in fills(child)]
+        [item for child in content.children for item in fills(child)]
+    elseif content.kind == "path" and content.fill != false then
+        [content]
+    else
+        []
     end
-    if content.kind == "path" and content.fill != false then return [content] end
-    return []
 end
 // How tall the ink is within 1pt of `at` along the horizontal spine.
 fn height_at(ink:path, at:vec2) -> length
     box := bounds(geometry.region_intersection(ink, geometry.rectangle(at-(1pt, 5pt), 2pt, 10pt)))
-    return box[1].y-box[0].y
+    box[1].y-box[0].y
 end
 heads := fills(segmented)
 assert(len(heads) == 1, "only the outer end of the reversed top spine receives an arrow")

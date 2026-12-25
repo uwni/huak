@@ -15,7 +15,7 @@ export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2
     check_spacing(diameter, style)
     d := (side*diameter, 0pt)
     trace(art, circle(at+d/2, diameter/2), style)
-    return at+d
+    at+d
 end
 
 // Build each half once. Repeatedly appending to an ever longer path
@@ -28,7 +28,7 @@ fn repeat_turn(turn:path, chord:length, n:int) -> path
     if n%2 == 1 then
         coil = joined(coil, transformed(turn, translate(((n-1)*chord, 0pt))))
     end
-    return coil
+    coil
 end
 
 // A turn spans one chord, including the shallow arcs in Device:L.
@@ -40,7 +40,7 @@ export fn winding(chord:length; turns:int = 4, sagitta:length? = none) -> path
     r := (rise+half*(half/rise))/2
     angle := atan2(half, r-rise)
     turn := arc(((1-turns)*half, rise-r), r, 90deg+angle, -2*angle)
-    return repeat_turn(turn, chord, turns)
+    repeat_turn(turn, chord, turns)
 end
 
 // A half-step at each end meets the straight leads on the centreline.
@@ -51,7 +51,7 @@ export fn zigzag(width:length, height:length; bends:int = 6, first_up:bool = tru
     points := [(-width/2, 0pt)]
     points += [((2*i+1-bends)*width/(2*bends), (1-2*(i%2))*rise) for i in 0:bends-1]
     points += [(width/2, 0pt)]
-    return path(points)
+    path(points)
 end
 
 // The cathode can be replaced independently, e.g. by a Zener's bent bar.
@@ -67,7 +67,7 @@ export fn diode_body(width:length, height:length; cathode:path? = none, style:St
         append(art, fill(junction, style.stroke))
     end
     trace(art, cathode ?? path((x, -h), (x, h)), style)
-    return art
+    art
 end
 
 // AutoCAD Electrical Q020901. In the local frame the shaft and the head
@@ -84,7 +84,7 @@ export fn light_rays(length:length? = none; direction:angle = -45deg, style:Styl
     for y in [half/2, -half/2] do
         append(pair, copy(ray), compose(translate((0pt, y)), rotate(direction)))
     end
-    return pair
+    pair
 end
 
 export fn plates(gap:length, height:length; second:length? = none, style:Style = Style()) -> picture
@@ -93,7 +93,7 @@ export fn plates(gap:length, height:length; second:length? = none, style:Style =
     art := picture()
     trace(art, path((-gap/2, -height/2), (-gap/2, height/2)), style)
     trace(art, path((gap/2, -h/2), (gap/2, h/2)), style)
-    return art
+    art
 end
 
 export fn polarity(size:length; positive:bool = true, style:Style = Style()) -> picture
@@ -101,7 +101,7 @@ export fn polarity(size:length; positive:bool = true, style:Style = Style()) -> 
     art := picture()
     trace(art, path((-size/2, 0pt), (size/2, 0pt)), style)
     if positive then trace(art, path((0pt, -size/2), (0pt, size/2)), style) end
-    return art
+    art
 end
 
 // The lead joins the middle of the first bar, at the local origin.
@@ -113,7 +113,7 @@ export fn ground_bars(step:length; count:int = 3, style:Style = Style()) -> pict
         y := -i*step
         trace(art, path((-w, y), (w, y)), style)
     end
-    return art
+    art
 end
 
 // S01457 equilateral amplification triangle, centered on its bounding box.
@@ -124,7 +124,7 @@ export fn amplification_triangle(side:length; direction:angle = 0deg, style:Styl
     art := picture()
     tri := path([(-half_h, half_s), (half_h, 0pt), (-half_h, -half_s)], true)
     trace(art, transformed(tri, rotate(direction)), style)
-    return art
+    art
 end
 
 // Quarter-period cubic Bezier fit to a full sine cycle (max vertical error
@@ -149,7 +149,7 @@ export fn sine_cycle(width:length, amplitude:length; cosine:bool = false) -> pat
     p1 := bezier((-q, a), (-q+dx2, a), (-dx1, c1*a), (0pt, 0pt))
     p2 := bezier((0pt, 0pt), (dx1, -c1*a), (q-dx2, -a), (q, -a))
     p3 := bezier((q, -a), (q+dx2, -a), (2*q-dx1, -c1*a), (2*q, 0pt))
-    return joined(joined(p0, p1), joined(p2, p3))
+    joined(joined(p0, p1), joined(p2, p3))
 end
 
 // S00127-S00131 radiation arrow pairs, centered on the pair midpoint.
@@ -196,7 +196,7 @@ export fn radiation_pair(length:length? = none; spacing:length? = none, directio
     end
     out := picture()
     append(out, art, rotate(direction))
-    return out
+    out
 end
 
 // S01318-S01321 circle with enclosed +45 deg non-ionizing radiation rays.
@@ -205,7 +205,7 @@ export fn optical_fibre_mark(radius:length; style:Style = Style()) -> picture
     art := picture()
     trace(art, circle((0pt, 0pt), radius), style)
     append(art, radiation_pair(1.1*radius, spacing: 0.72*radius, direction: 45deg, style:))
-    return art
+    art
 end
 
 // Single sine cycle used inside S01246-S01250 filters, with optional cancel slash.
@@ -217,7 +217,7 @@ export fn filter_wave(width:length, amplitude:length; slashed:bool = false, styl
         s := amplitude*0.72
         trace(art, path((-s, -s), (s, s)), style)
     end
-    return art
+    art
 end
 
 // Stimulated-emission bar-and-arrow qualifier inside S01212-S01217 masers/lasers.
@@ -227,7 +227,7 @@ export fn maser_mark(; style:Style = Style()) -> picture
     trace(art, path((-0.5*m, 0.75*m), (0.5*m, 0.75*m)), style)
     trace(art, path((-0.5*m, -0.75*m), (0.5*m, -0.75*m)), style)
     arrow(art, path((0pt, 0.75*m), (0pt, -0.75*m)), style, length: 0.7*m)
-    return art
+    art
 end
 
 // IEC-grid transistor core (S00687 PNP, S00691/S00692 NPN) with base bar at x=0.
@@ -244,7 +244,7 @@ export fn bipolar_core(p_type:bool, style:Style) -> picture
         trace(art, upper, style)
         arrow(art, lower, style, length: 0.7*m, middle: true)
     end
-    return art
+    art
 end
 
 // Hatched active-medium rod used in S01216 and S01217 ruby lasers.
@@ -256,11 +256,11 @@ export fn hatched_rod(width:length, height:length, style:Style) -> picture
         x := (i+0.5-count/2)*height
         trace(art, path((x-height/2, -height/2), (x+height/2, height/2)), style)
     end
-    return art
+    art
 end
 
 export fn body_span(style:Style) -> length
-    return 48*schematic_step(style)
+    48*schematic_step(style)
 end
 
 export fn pair_symbol(at:any, art:picture, gap:length, height:length, style:Style; left:string = "A", right:string = "B", outline:path? = none, extra:list = []) -> Node
@@ -268,7 +268,7 @@ export fn pair_symbol(at:any, art:picture, gap:length, height:length, style:Styl
     trace(art, path(pins[0].point, (-gap, 0pt)), style)
     trace(art, path((gap, 0pt), pins[1].point), style)
     pins += extra
-    return symbol(at, (body_span(style), height), pins, style, content: art, outline:)
+    symbol(at, (body_span(style), height), pins, style, content: art, outline:)
 end
 
 export fn continuous_symbol(at:any, body:path, height:length, style:Style; art:picture = picture(), right:string = "B", extra:list = [], outline:path? = none, reach:length? = none) -> Node
@@ -276,7 +276,7 @@ export fn continuous_symbol(at:any, body:path, height:length, style:Style; art:p
     pins := terminals("A", right, reach: r)
     trace(art, with_leads(pins[0].point, body, pins[1].point), style)
     pins += extra
-    return symbol(at, (2*r, height), pins, style, content: art, outline:)
+    symbol(at, (2*r, height), pins, style, content: art, outline:)
 end
 
 export fn transformer_windings(art:picture, column:length, reach:length, primary:path, primary_turns:int, primary_taps:dict, secondary:path, secondary_turns:int, secondary_taps:dict, style:Style) -> list
@@ -301,13 +301,13 @@ export fn transformer_windings(art:picture, column:length, reach:length, primary
             trace(art, path((side*column, p.y), p), style)
         end
     end
-    return pins
+    pins
 end
 
 export fn fuse_symbol(at:any, style:Style) -> Node
     u := schematic_step(style)
     check_spacing(5*u, style)
-    return continuous_symbol(at, path((-13*u, 0pt), (13*u, 0pt)), 10*u, style, outline: rectangle((-13*u, -5*u), 26*u, 10*u))
+    continuous_symbol(at, path((-13*u, 0pt), (13*u, 0pt)), 10*u, style, outline: rectangle((-13*u, -5*u), 26*u, 10*u))
 end
 
 export fn ground_symbol(at:any, step_units:int, style:Style) -> Node
@@ -317,7 +317,7 @@ export fn ground_symbol(at:any, step_units:int, style:Style) -> Node
     pin := Anchor("GND", (0pt, 3*step), port: true)
     trace(art, path(pin.point, (0pt, -step)), style)
     append(art, ground_bars(step, style:), translate((0pt, -step)))
-    return symbol(at, (6*step, 6*step), [pin], style, content: art)
+    symbol(at, (6*step, 6*step), [pin], style, content: art)
 end
 
 export fn ic_symbol(body:text, at:any, left:list, right:list, top:list, bottom:list, pitch:length?, style:Style) -> Node
@@ -332,7 +332,7 @@ export fn ic_symbol(body:text, at:any, left:list, right:list, top:list, bottom:l
     pins += bank(bottom, (0pt, -height/2), spacing, horizontal: true)
     art := picture()
     legend(art, body, (0pt, 0pt), style)
-    return symbol(at, (width, height), pins, style, content: art, outline: rectangle((-width/2, -height/2), width, height))
+    symbol(at, (width, height), pins, style, content: art, outline: rectangle((-width/2, -height/2), width, height))
 end
 
 export fn logic_output(art:picture, inverted:bool, style:Style) -> Anchor
@@ -341,7 +341,7 @@ export fn logic_output(art:picture, inverted:bool, style:Style) -> Anchor
     if inverted then x = bubble(art, (x, 0pt), style).x end
     y := Anchor("Y", (26*u, 0pt), port: true)
     trace(art, path((x, 0pt), y.point), style)
-    return y
+    y
 end
 
 export fn d_flip_flop_symbol(at:any, style:Style) -> Node
@@ -359,5 +359,5 @@ export fn d_flip_flop_symbol(at:any, style:Style) -> Node
     legend(art, typ[Q], (13*u, 10*u), style)
     legend(art, typ[Q], (13*u, -10*u), style)
     trace(art, path((10*u, -5*u), (16*u, -5*u)), style)
-    return symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
+    symbol(at, (42*u, 42*u), pins, style, outline:, content: art)
 end

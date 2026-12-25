@@ -17,11 +17,11 @@ fn discontinuity_base(art:picture, both_leads:bool, style:Style) -> list
         trace(art, path([(1.8*m, 0pt), (4*m, 0pt)]), style)
         pins += [Anchor("B", (4*m, 0pt), port: true)]
     end
-    return pins
+    pins
 end
 
 fn discontinuity_outline(m:length) -> path
-    return path([(0pt, 3*m), (3*m, -2*m), (-3*m, -2*m)], true)
+    path([(0pt, 3*m), (3*m, -2*m), (-3*m, -2*m)], true)
 end
 
 // S01156 p.941: discontinuity, two-port, general symbol.
@@ -29,7 +29,7 @@ export fn discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
     pins := discontinuity_base(art, true, style)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01156")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01156")
 end
 
 fn add_tuning_arrow(art:picture, style:Style; tail_m:float = -3.0)
@@ -43,7 +43,7 @@ export fn matching_device(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     pins := discontinuity_base(art, true, style)
     add_tuning_arrow(art, style)
-    return symbol(at, (8*m, 6*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01157")
+    symbol(at, (8*m, 6*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01157")
 end
 
 // S01158 p.943: slide-screw tuner.
@@ -53,7 +53,7 @@ export fn slide_screw_tuner(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := discontinuity_base(art, true, style)
     add_tuning_arrow(art, style)
     arrow(art, path((-1.5*m, 4*m), (1.5*m, 4*m)), style, length: 0.7*m, both: true)
-    return symbol(at, (8*m, 8*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01158")
+    symbol(at, (8*m, 8*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01158")
 end
 
 // S01159 p.944: E-H tuner.
@@ -64,7 +64,7 @@ export fn eh_tuner(at:any = grid(0, 0); style:Style = Style()) -> Node
     add_tuning_arrow(art, style)
     legend(art, typ[$E$], (-0.2*m, 1.1*m), style, factor: 0.9)
     legend(art, typ[$H$], (0.85*m, -0.95*m), style, factor: 0.9)
-    return symbol(at, (8*m, 6*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01159")
+    symbol(at, (8*m, 6*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01159")
 end
 
 // S01160 p.945: multi-stub tuner (three stubs locked under standard: "iec").
@@ -79,7 +79,7 @@ export fn multi_stub_tuner(at:any = grid(0, 0); stubs:int = 3, style:Style = Sty
         c := (-2.9-i*0.35)*m
         trace(art, path((c-0.4*m, c+0.4*m), (c+0.4*m, c-0.4*m)), style)
     end
-    return symbol(at, (8*m, 8*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01160")
+    symbol(at, (8*m, 8*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01160")
 end
 
 // S01161 p.946: discontinuity in shunt with transmission path (Y).
@@ -88,7 +88,7 @@ export fn shunt_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Nod
     art := picture()
     pins := discontinuity_base(art, true, style)
     legend(art, typ[$Y$], (0pt, -0.1*m), style, factor: 0.95)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01161")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01161")
 end
 
 // S01162 p.947: discontinuity in series with transmission path (Z).
@@ -97,7 +97,7 @@ export fn series_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> No
     art := picture()
     pins := discontinuity_base(art, true, style)
     legend(art, typ[$Z$], (0pt, -0.1*m), style, factor: 0.95)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01162")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01162")
 end
 
 // S01163 p.948: capacitive discontinuity in shunt.
@@ -108,7 +108,7 @@ export fn capacitive_discontinuity(at:any = grid(0, 0); style:Style = Style()) -
     append(art, plates(0.5*m, 2*m, style:), rotate(90deg))
     trace(art, path((0pt, 0.25*m), (0pt, 0.75*m)), style)
     trace(art, path((0pt, -0.25*m), (0pt, -0.75*m)), style)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01163")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01163")
 end
 
 // S01164 p.949: series resonant discontinuity in shunt.
@@ -122,7 +122,7 @@ export fn series_resonant_discontinuity(at:any = grid(0, 0); style:Style = Style
     trace(art, path((0pt, 0pt), (0pt, -0.65*m)), style)
     append(art, plates(0.3*m, 1.4*m, style:), compose(rotate(90deg), translate((0pt, -0.8*m))))
     trace(art, path((0pt, -0.95*m), (0pt, -1.5*m)), style)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01164")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01164")
 end
 
 // S01165 p.950: parallel resonant discontinuity in series.
@@ -136,7 +136,7 @@ export fn parallel_resonant_discontinuity(at:any = grid(0, 0); style:Style = Sty
     append(art, plates(0.3*m, 1.3*m, style:), translate((0pt, -0.9*m)))
     trace(art, path((-1.25*m, -0.4*m), (-0.825*m, -0.4*m)), style)
     trace(art, path((0.825*m, -0.4*m), (1.25*m, -0.4*m)), style)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01165")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01165")
 end
 
 // S01166 p.951: terminal discontinuity (one-port).
@@ -144,7 +144,7 @@ export fn terminal_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> 
     m := modulus(style)
     art := picture()
     pins := discontinuity_base(art, false, style)
-    return symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01166")
+    symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01166")
 end
 
 // S01169 p.952: transition, general symbol.
@@ -153,7 +153,7 @@ export fn waveguide_transition(at:any = grid(0, 0); style:Style = Style()) -> No
     art := picture()
     trace(art, path((-2*m, 2*m), (2*m, 2*m)), style)
     trace(art, path((0pt, 2*m), (0pt, -2*m)), style)
-    return symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01169")
+    symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01169")
 end
 
 fn transition_body(art:picture, tapered:bool, style:Style) -> list
@@ -167,7 +167,7 @@ fn transition_body(art:picture, tapered:bool, style:Style) -> list
     if tapered then
         trace(art, path((-1.5*m, 3*m), (2.5*m, 4*m)), style)
     end
-    return pins
+    pins
 end
 
 // S01170 p.953: transition from circular to rectangular waveguide.
@@ -175,7 +175,7 @@ export fn circular_rectangular_transition(at:any = grid(0, 0); style:Style = Sty
     m := modulus(style)
     art := picture()
     pins := transition_body(art, false, style)
-    return symbol(at, (13*m, 4*m), pins, style, content: art, grid_reference: "S01170")
+    symbol(at, (13*m, 4*m), pins, style, content: art, grid_reference: "S01170")
 end
 
 // S01171 p.954: taper transition from circular to rectangular waveguide.
@@ -183,7 +183,7 @@ export fn taper_transition(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
     pins := transition_body(art, true, style)
-    return symbol(at, (13*m, 8*m), pins, style, content: art, grid_reference: "S01171")
+    symbol(at, (13*m, 8*m), pins, style, content: art, grid_reference: "S01171")
 end
 
 // S01172 p.955: cavity resonator.
@@ -194,7 +194,7 @@ export fn cavity_resonator(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, arc((0pt, 0pt), r, 35deg, 290deg), style)
     dot(art, (r*cos(35deg), r*sin(35deg)), 0.35*m, style)
     dot(art, (r*cos(35deg), -r*sin(35deg)), 0.35*m, style)
-    return symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01172")
+    symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01172")
 end
 
 // S01173 p.956: band-pass filter switched by gas discharge.
@@ -218,7 +218,7 @@ export fn gas_discharge_filter(at:any = grid(0, 0); style:Style = Style()) -> No
         Anchor("B", (3*m, m), port: true),
         Anchor("ctrl", (-m, -4*m), port: true),
     ]
-    return symbol(at, (6*m, 8*m), pins, style, outline: rectangle((-2*m, -3*m), 4*m, 6*m), content: art, grid_reference: "S01173")
+    symbol(at, (6*m, 8*m), pins, style, outline: rectangle((-2*m, -3*m), 4*m, 6*m), content: art, grid_reference: "S01173")
 end
 
 // S01174 p.957: mode filter (default asterisk placeholder).
@@ -231,5 +231,5 @@ export fn mode_filter(at:any = grid(0, 0); label:text? = none, style:Style = Sty
     trace(art, path((-1.5*m, 0.5*m), (1.5*m, 0.5*m)), style)
     trace(art, path([(-1.05*m, -0.5*m), (-0.5*m, 1.5*m), (0pt, 0.85*m), (0.5*m, 1.5*m), (1.05*m, -0.5*m)]), style)
     legend(art, label ?? typ[#text(weight: "bold", "*")], (0pt, -0.85*m), style, factor: 0.95, max_width: 3.2*m)
-    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01174")
+    symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01174")
 end

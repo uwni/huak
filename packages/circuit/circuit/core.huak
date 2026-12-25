@@ -27,33 +27,33 @@ export fn optical_style(style:Style) -> Style
     if style.optical == none then return style end
     s := copy(style)
     s.stroke = style.optical ?? style.stroke
-    return s
+    s
 end
 
 export fn unit(style:Style) -> length
     assert(style.thickness > 0pt, "circuit stroke width must be positive")
     assert(style.unit_length > 0pt, "circuit unit length must be positive")
-    return style.unit_length
+    style.unit_length
 end
 
 export fn round_style(style:Style) -> bool
     assert(style.standard == "iec" or style.standard == "ieee", "circuit standard must be iec or ieee")
     assert(style.thickness > 0pt, "circuit stroke width must be positive")
     assert(style.unit_length > 0pt, "circuit unit length must be positive")
-    return style.standard == "iec"
+    style.standard == "iec"
 end
 
 export fn modulus(style:Style) -> length
-    return 10*unit(style)
+    10*unit(style)
 end
 
 // Drawing step preserving traditional 1/90 in = 127/90 * 0.25 mm proportions.
 export fn schematic_step(style:Style) -> length
-    return unit(style)*(127/90)
+    unit(style)*(127/90)
 end
 
 export fn pin_pitch(pitch:length?, style:Style) -> length
-    return pitch ?? 14*schematic_step(style)
+    pitch ?? 14*schematic_step(style)
 end
 
 // Scale a Typst label frame proportionally with the symbol unit length.
@@ -72,18 +72,16 @@ export fn legend(art:picture, body:text, center:vec2, style:Style; factor:float 
 end
 
 fn cap(style:Style) -> string
-    if round_style(style) then return "round" end
-    return "butt"
+    if round_style(style) then "round" else "butt" end
 end
 
 fn join(style:Style) -> string
-    if round_style(style) then return "round" end
-    return "miter"
+    if round_style(style) then "round" else "miter" end
 end
 
 fn brush(style:Style, factor:float = 1) -> pen
     assert(factor > 0, "stroke factor must be positive")
-    return pen(style.stroke, style.thickness*factor, cap: cap(style), join: join(style), miter_limit: 4)
+    pen(style.stroke, style.thickness*factor, cap: cap(style), join: join(style), miter_limit: 4)
 end
 
 // IEC TS 63064 §7.3 asks for at least two line widths of clear space between
@@ -99,15 +97,14 @@ end
 // S00099 centre-line span, estimated from the IEC 60617 bitmaps (STANDARDS_RF.md).
 // The two round ends and the round corner add one pen width to each ink extent.
 fn flow_span(style:Style) -> length
-    if round_style(style) then return 0.73*modulus(style) end
-    return modulus(style)
+    if round_style(style) then 0.73*modulus(style) else modulus(style) end
 end
 
 fn chevron(center:vec2, span:length, rev:bool = false) -> path
     h := span/2
     x := h
     if rev then x = -h end
-    return path([center+(-x, h), center+(x, 0pt), center+(-x, -h)])
+    path([center+(-x, h), center+(x, 0pt), center+(-x, -h)])
 end
 
 // On a device outline the shaft is already present.
@@ -121,12 +118,11 @@ fn iec_head(line:tips.Line; span:length, rev:bool) -> tips.Mark
     extent := span+line.thickness
     curve := chevron((-extent/2, 0pt), span, rev)
     piece := tips.Piece(path: curve, stroke: line.paint, width: line.thickness, cap: "round", join: "round")
-    return tips.Mark(pieces: [piece], back: extent, bend: false)
+    tips.Mark(pieces: [piece], back: extent, bend: false)
 end
 
-fn open_head(style:Style, span:length, rev:bool = false) -> function
-    if round_style(style) then return iec_head.with(span:, rev:) end
-    return tips.straight.with(length: span, width: span, rev:)
+fn open_head(style:Style, span:length, rev:bool = false) -> fn(tips.Line) -> tips.Mark
+    if round_style(style) then iec_head.with(span:, rev:) else tips.straight.with(length: span, width: span, rev:) end
 end
 
 // IEC 60617 S00099-S00103 signal/energy-flow marks placed along a line:
@@ -146,7 +142,7 @@ export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0
     if round_style(style) then align = "end" end
     node := tips.disk.with(length: 0.55*m, fill: true, align:)
     sep := tips.gap(0.35*m)
-    shape:function? := none
+    shape:(fn(tips.Line) -> tips.Mark)? := none
     if flow == ">" then shape = fwd
     elseif flow == "<" then shape = bwd
     elseif flow == "><" then shape = tips.combine(bwd, sep, fwd)
@@ -157,14 +153,14 @@ export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0
     elseif flow == "*<" then shape = tips.combine(bwd, sep, node)
     end
     assert(shape != none, "wire flow must be one of >, <, ><, <>, *>, >*, <*, *<")
-    return Mark("iec_flow", position:, draw: shape, bend: false)
+    Mark("iec_flow", position:, draw: shape, bend: false)
 end
 
 // IEC 60617 S00003 group-of-connections slash (1M wide × 2M tall, atan2(2, 1) ≈ 63.43°).
 export fn bus_mark(style:Style = Style(); position:float = 0.5) -> Mark
     assert(position > 0 and position < 1, "IEC S00003 bus mark must lie strictly inside (0, 1)")
     m := modulus(style)
-    return Mark("iec_bus", position:, draw: tips.rays.with(count: 2, length: norm((0.5*m, m)), phase: atan2(2, 1)), bend: false)
+    Mark("iec_bus", position:, draw: tips.rays.with(count: 2, length: norm((0.5*m, m)), phase: atan2(2, 1)), bend: false)
 end
 
 export fn wire(first:any, last:any; via:list = [], flow:string? = none, flow_pos:float = 0.5, style:Style = Style()) -> Edge
@@ -172,13 +168,13 @@ export fn wire(first:any, last:any; via:list = [], flow:string? = none, flow_pos
     if flow != none then
         marks = [flow_mark(flow, style, position: flow_pos)]
     end
-    return Edge(first, last, marks:, via:, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+    Edge(first, last, marks:, via:, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
 end
 
 export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none) -> Node
     item := Node(typ[], at, width: size.x, height: size.y, anchors:, outline:, content:, fill: style.fill, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
     if outline == none then item.shape = none end
-    return item
+    item
 end
 
 export fn trace(art:picture, curve:path, style:Style; factor:float = 1)
@@ -190,7 +186,7 @@ export fn dot(art:picture, at:vec2, radius:length, style:Style)
 end
 
 export fn triangle_tip(line:tips.Line; length:length) -> tips.Mark
-    return tips.triangle(line, length:, width: length*2/3)
+    tips.triangle(line, length:, width: length*2/3)
 end
 
 export fn arrow(art:picture, curve:path, style:Style; length:length? = none, middle:bool = false, both:bool = false)
@@ -212,35 +208,34 @@ export fn arrow(art:picture, curve:path, style:Style; length:length? = none, mid
 end
 
 export fn terminals(left:string, right:string; reach:length) -> list
-    return [Anchor(left, (-reach, 0pt), port: true), Anchor(right, (reach, 0pt), port: true)]
+    [Anchor(left, (-reach, 0pt), port: true), Anchor(right, (reach, 0pt), port: true)]
 end
 
 export fn with_leads(a:vec2, body:path, b:vec2) -> path
     first := path(a, point_at(body, 0))
     last := path(point_at(body, len(body)), b)
-    return joined(joined(first, body), last)
+    joined(joined(first, body), last)
 end
 
 export fn numbered(prefix:string, count:int; start:int = 0) -> list
     assert(count >= 0, "pin count must be nonnegative")
-    return [prefix+str(start+i) for i in 0:count-1]
+    [prefix+str(start+i) for i in 0:count-1]
 end
 
 fn span(count:int, pitch:length) -> length
     assert(pitch > 0pt, "pin pitch must be positive")
-    if count == 0 then return 0pt end
-    return (count-1)*pitch
+    if count == 0 then 0pt else (count-1)*pitch end
 end
 
 export fn extent(count:int, pitch:length, minimum:length, style:Style) -> length
     size := span(count, pitch)
     if count > 1 then check_spacing(pitch, style) end
-    return max(minimum, size+18*schematic_step(style))
+    max(minimum, size+18*schematic_step(style))
 end
 
 export fn bank(names:list, center:vec2, pitch:length; horizontal:bool = false) -> list
     axis := (0, -1)
     if horizontal then axis = (1, 0) end
     first := center-axis*span(len(names), pitch)/2
-    return linear_anchors(names, first, axis*pitch, port: true)
+    linear_anchors(names, first, axis*pitch, port: true)
 end

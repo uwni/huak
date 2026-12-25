@@ -10,7 +10,7 @@ import "../plot/placement.huak" as placement
 import "../plot/guides.huak" as guides
 
 fn bare_axis(title_align:string = "center") -> Panel
-    return Panel(x: Scale(limits: [0, 1]), y: Scale(limits: [0, 1]), title_align:)
+    Panel(x: Scale(limits: [0, 1]), y: Scale(limits: [0, 1]), title_align:)
 end
 
 fn note(align:string; auto_bounds:bool = false) -> picture
@@ -19,7 +19,7 @@ fn note(align:string; auto_bounds:bool = false) -> picture
     plotting ax do
         +Annotate(0.5, 0.5, typ[note], align:)
     end
-    return render fig
+    render fig
 end
 
 // Alignment pins the text's left edge, center or right edge to the anchor.
@@ -38,7 +38,7 @@ fn note_part(part:string, align:string = "center") -> picture
     plotting ax do
         +Annotate(0.5, 0.5, typ[peak at #box[$x_0$] <x> here], align:, part:)
     end
-    return render fig
+    render fig
 end
 body := typ[peak at #box[$x_0$] <x> here]
 part_box := body.anchors["x"]
@@ -68,7 +68,7 @@ fn panel(margin:length = 0pt) -> stage.View
     end
     panels := stage.prepare(fig)
     placement.layout(fig, panels)
-    return panels[0]
+    panels[0]
 end
 flush := panel()
 inset := panel(20pt)
@@ -84,7 +84,7 @@ fn legend(sample:bool) -> picture
         +Lines([0, 1], [0, 1], color: rgb(1, 0, 0), label: typ[line], legend_line: sample)
         +Errorbars([0.5], [0.5], [0.1], color: rgb(0, 0, 1), label: typ[error], legend_line: sample)
     end
-    return render fig
+    render fig
 end
 export legend_sample := legend(true)
 export legend_bare := legend(false)
@@ -100,7 +100,7 @@ fn titled(align:string) -> list
     panels := stage.prepare(fig)
     placement.layout(fig, panels)
     area := panels[0]
-    return [bounds(render fig), area.origin.x, area.origin.x+area.size.x]
+    [bounds(render fig), area.origin.x, area.origin.x+area.size.x]
 end
 for align in ["left", "center", "right"] do
     found := titled(align)
@@ -126,7 +126,7 @@ fn title_space(gap:length?) -> stage.View
     if gap != none then
         assert(abs(ink[0].y-p.origin.y-p.size.y-gap) < 0.01pt)
     end
-    return p
+    p
 end
 assert(abs(title_space(none).top-typ[Panel title].height-16pt) < 0.01pt)
 assert(abs(title_space(0pt).size.y-title_space(17pt).size.y-17pt) < 0.01pt)
@@ -182,7 +182,7 @@ fn ticks(; fig_style:typ.module? = none, ax_style:typ.module? = none, bottom:typ
     panels := stage.prepare(fig)
     placement.layout(fig, panels)
     found := panels[0]
-    return [found.axes[0].bodies[1].width, found.axes[1].bodies[1].width, found.color_labels[0].width]
+    [found.axes[0].bodies[1].width, found.axes[1].bodies[1].width, found.color_labels[0].width]
 end
 unstyled := ticks()
 whole := ticks(fig_style: mono)

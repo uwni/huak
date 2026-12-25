@@ -1,10 +1,10 @@
 import "../plot.huak".*
 import math.{sin, cos, sqrt}
 
-fn damped(x:float) -> float return sin(x)/(1+x*x/16) end
-fn lissajous(t:float) -> vec2 return (cos(3*t), sin(2*t)) end
+fn damped(x:float) -> float; sin(x)/(1+x*x/16) end
+fn lissajous(t:float) -> vec2; (cos(3*t), sin(2*t)) end
 // Gain of a first-order low-pass filter with its corner at 100 Hz.
-fn gain(f:float) -> float return 1/sqrt(1+f*f/10000) end
+fn gain(f:float) -> float; 1/sqrt(1+f*f/10000) end
 
 fig := figure with width 14cm height 12cm
 curves := add_panel(fig)

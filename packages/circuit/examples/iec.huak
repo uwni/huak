@@ -93,8 +93,7 @@ rows := int(floor((len(parts)+cols-1)/cols))
 
 fn half_shift(v:length, step:length) -> length
     f := v/step-floor(v/step)
-    if abs(f-0.5) < 0.01 then return 0.5*step end
-    return 0pt
+    if abs(f-0.5) < 0.01 then 0.5*step else 0pt end
 end
 
 fn grid_dots(id:string, n:Node, step:length) -> picture
@@ -143,7 +142,7 @@ fn grid_dots(id:string, n:Node, step:length) -> picture
             end
         end
     end
-    return dots
+    dots
 end
 
 nodes := []

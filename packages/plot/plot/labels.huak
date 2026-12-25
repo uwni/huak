@@ -8,10 +8,10 @@ import assertions.assert
 // at all.
 export fn literal(value:string, size:length = 9pt, tick_style:typ.module? = none) -> text
     if tick_style == none then
-        return typ[#text(size:huak.size, huak.value)]
+        typ[#text(size:huak.size, huak.value)]
     else
         typ.show tick_style.style
-        return typ[#text(size:huak.size, huak.value)]
+        typ[#text(size:huak.size, huak.value)]
     end
 end
 
@@ -36,10 +36,10 @@ export fn number(value:float, size:length = 9pt, format:string = "auto", tick_st
         end
     end
     if tick_style == none then
-        return typ[#text(size:huak.size, if huak.form == "fixed" { str(calc.round(huak.value,digits:8)) } else if huak.form == "power" [$10^(#huak.exponent)$] else [$#calc.round(huak.mantissa,digits:5) times 10^(#huak.exponent)$])]
+        typ[#text(size:huak.size, if huak.form == "fixed" { str(calc.round(huak.value,digits:8)) } else if huak.form == "power" [$10^(#huak.exponent)$] else [$#calc.round(huak.mantissa,digits:5) times 10^(#huak.exponent)$])]
     else
         typ.show tick_style.style
-        return typ[#text(size:huak.size, if huak.form == "fixed" { str(calc.round(huak.value,digits:8)) } else if huak.form == "power" [$10^(#huak.exponent)$] else [$#calc.round(huak.mantissa,digits:5) times 10^(#huak.exponent)$])]
+        typ[#text(size:huak.size, if huak.form == "fixed" { str(calc.round(huak.value,digits:8)) } else if huak.form == "power" [$10^(#huak.exponent)$] else [$#calc.round(huak.mantissa,digits:5) times 10^(#huak.exponent)$])]
     end
 end
 
@@ -76,12 +76,13 @@ export fn tick_labels(values:list, domain_kind:string, supplied:list?, visible:b
     end
     if not visible then return [] end
     if domain_kind == "category" then
-        return [literal(str(value), size, style) for value in values]
+        [literal(str(value), size, style) for value in values]
+    else
+        [number(value, size, format, style) for value in values]
     end
-    return [number(value, size, format, style) for value in values]
 end
 
 export fn extent(body:text, angle:angle = 0deg) -> vec2
     box := bounds(transformed(label(body, (0pt, 0pt)), rotate(angle)))
-    return box[1]-box[0]
+    box[1]-box[0]
 end

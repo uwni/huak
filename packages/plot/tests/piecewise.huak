@@ -9,48 +9,44 @@ import "../plot/statistics.huak" as statistics
 import "../plot/layers.huak".paint_layer
 
 fn pulse(x:float) -> float
-    if x < 0.001 then return 0
-    elseif x < 0.002 then return 1
-    else return 0 end
+    if x < 0.001 then 0
+    elseif x < 0.002 then 1
+    else 0 end
 end
 fn ramp(x:float) -> float
-    if x < 1 then return 0
-    elseif x < 2 then return x-1
-    elseif x <= 4 then return 1
-    elseif x < 7 then return (7-x)/3
-    else return 0 end
+    if x < 1 then 0
+    elseif x < 2 then x-1
+    elseif x <= 4 then 1
+    elseif x < 7 then (7-x)/3
+    else 0 end
 end
 fn isolated(x:float) -> float
-    if x == 0.001 then return 7 end
-    return 0
+    if x == 0.001 then 7 else 0 end
 end
 fn mixed(x:float) -> float
-    if x < 0.25 then return x^2 end
-    return 1
+    if x < 0.25 then x^2 else 1 end
 end
 fn redundant(x:float) -> float
-    if x == 0.5 then return 1 end
-    return 1
+    if x == 0.5 then 1 else 1 end
 end
 fn joined(slope:float, x:float) -> float
-    if x < 0.5 then return x end
-    return 0.5+slope*(x-0.5)
+    if x < 0.5 then x else 0.5+slope*(x-0.5) end
 end
 calls := []
 fn levels(x:int) -> float
     calls += [x]
-    if x%3 == 1 then return 1 else return 0 end
+    if x%3 == 1 then 1 else 0 end
 end
 
 fn view(panel:Panel, lo:float, hi:float; reverse:bool = false, log:bool = false) -> panels.View
     kind := "linear"
     if log then kind = "log10" end
-    return panels.View(source: panel, layers: [], origin: (0pt, 0pt), size: (100pt, 100pt), x: scales.Domain(kind: kind, low: lo, high: hi, reversed: reverse), y: scales.Domain(kind: "linear", low: 0, high: 1))
+    panels.View(source: panel, layers: [], origin: (0pt, 0pt), size: (100pt, 100pt), x: scales.Domain(kind: kind, low: lo, high: hi, reversed: reverse), y: scales.Domain(kind: "linear", low: 0, high: 1))
 end
 fn paint(panel:panels.View, layer:any) -> list
     dst := picture()
     paint_layer(dst, panel, layer, rgb(0, 0, 0), 1pt)
-    return dst.paths
+    dst.paths
 end
 fn check(p:path, index:int, x:float, y:float)
     q := point_at(p, index)

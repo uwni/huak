@@ -31,7 +31,7 @@ fn head(curve:path, thickness:length; toe:bool = false, middle:bool = false) -> 
     else
         pic = arrows.line(curve, brush, tip: mark)
     end
-    return pic.paths[len(pic.paths)-1]
+    pic.paths[len(pic.paths)-1]
 end
 
 fn back(h:path) -> vec2
@@ -40,7 +40,7 @@ fn back(h:path) -> vec2
     mid := (a+b)/2
     assert(abs(norm(a-b)-width) < 0.00001pt)
     assert(abs(norm(mid-point_at(h, 0))-length) < 0.00001pt)
-    return mid
+    mid
 end
 
 fn centered(h:path, guide:path)
@@ -81,7 +81,7 @@ fn upright(line:arrows.Line; pitch:length = 3pt) -> arrows.Mark
     shape := triangle(line)
     piece:arrows.Piece := shape.pieces[0]
     piece.path = transformed(piece.path, rotate(90deg))
-    return arrows.Mark(pieces: [piece], back: pitch, axis: (0pt, -length), bend: false)
+    arrows.Mark(pieces: [piece], back: pitch, axis: (0pt, -length), bend: false)
 end
 
 curve := arc((0pt, 0pt), 27pt, 225deg, -90deg)
@@ -108,7 +108,7 @@ near(assembled.axis ?? (0pt, 0pt), (-length-2pt, 0pt))
 fn tangent(line:arrows.Line) -> arrows.Mark
     shape := triangle(line)
     shape.axis = none
-    return shape
+    shape
 end
 elbow := path([(0pt, 0pt), (22pt, 0pt), (22pt, 8pt)])
 pic := arrows.line(elbow, brush, tip: arrows.inked(tangent, red))

@@ -7,9 +7,9 @@
 ```huak
 import expr
 fn pulse(x:float) -> float
-    if x < 0.001 then return 0
-    elseif x < 0.002 then return 1
-    else return 0 end
+    if x < 0.001 then 0
+    elseif x < 0.002 then 1
+    else 0 end
 end
 result := expr.partition(pulse, 0, 1)
 print(result["status"])

@@ -32,19 +32,19 @@ Z_AXIS := (0, 0, 1)
 
 // Natural modeling, camera, and drawing forms over standard space/paint APIs.
 fn moved_by(body:any, offset:vec3) -> any
-    return transformed(body, translate(offset))
+    transformed(body, translate(offset))
 end
 
 fn turned_about(body:any, angle:angle, axis:vec3) -> any
-    return transformed(body, rotate(angle, axis: axis))
+    transformed(body, rotate(angle, axis: axis))
 end
 
 fn round_pen(ink:color, width:length) -> pen
-    return pen(ink, width, cap: "round", join: "round")
+    pen(ink, width, cap: "round", join: "round")
 end
 
 fn cyl_point(rad:length, phi:angle, z:length) -> vec3
-    return (rad * cos(phi), rad * sin(phi), z)
+    (rad * cos(phi), rad * sin(phi), z)
 end
 
 mixfix(round_pen) stroke _ width _ in unary
@@ -70,7 +70,7 @@ fn d_wire(r1:length, h1:length, rad1:length, alpha:angle) -> shape
     bot := arc around (cx, -h1, 0mm) radius rad1 from -180deg sweep (180deg - alpha)
     out := arc around (c2, 0mm, 0mm) radius rad2 from -alpha sweep (2 * alpha)
     top := arc around (cx, h1, 0mm) radius rad1 from alpha sweep (180deg - alpha)
-    return leg & bot & out & top
+    leg & bot & out & top
 end
 mixfix(d_wire) d_profile inner _ leg _ elbow _ angle _ in unary
 
@@ -103,7 +103,7 @@ fn d_eval(u:float, r1:length, h1:length, rad1:length, alpha:angle) -> list
     end
     d = d - l_out
     a := (alpha_rad + d / rad1) * 1rad
-    return [cx + rad1 * cos(a), h1 + rad1 * sin(a), -sin(a) * total, cos(a) * total]
+    [cx + rad1 * cos(a), h1 + rad1 * sin(a), -sin(a) * total, cos(a) * total]
 end
 mixfix(d_eval) d_sample _ inner _ leg _ elbow _ angle _ in unary
 
@@ -122,7 +122,7 @@ fn helix_state(t:float, phase:float, twists:float, r1:length, h1:length, rad1:le
     sp := sin(phi)
     pos := (rad * cp, rad * sp, z)
     vel := (dr * cp - rad * sp * phi_rate, dr * sp + rad * cp * phi_rate, dz)
-    return [pos, vel]
+    [pos, vel]
 end
 mixfix(helix_state) helix_at _ phase _ twists _ inner _ leg _ elbow _ angle _ in unary
 
@@ -141,7 +141,7 @@ fn helix_curve(phase:float, twists:float, segs:int, r1:length, h1:length, rad1:l
         if i == 1 then wire = seg else wire = wire & seg end
         prev = curr
     end
-    return wire
+    wire
 end
 mixfix(helix_curve) helix phase _ twists _ segments _ inner _ leg _ elbow _ angle _ in unary
 
@@ -149,8 +149,7 @@ mixfix(helix_curve) helix phase _ twists _ segments _ inner _ leg _ elbow _ angl
 fn ring_coil(r_in:length, dr:length, z_mid:length, dz:length, start:angle = 0deg, sweep:angle = 360deg) -> shape
     section := rectangle with origin (r_in, z_mid - dz / 2) width dr height dz
     body := section revolved by sweep
-    if start == 0deg then return body end
-    return body turned start about Z_AXIS
+    if start == 0deg then body else body turned start about Z_AXIS end
 end
 mixfix(ring_coil) ring inner _ width _ height _ thickness _ from _ sweep _ in unary
 
@@ -165,7 +164,7 @@ fn arrow_on(curve:path, frac:float, size:length, ink:color, flip:float = 1.0) ->
     notch := tip - u * (size * 0.70)
     wing := n * (size * 0.42)
     head := (tip + u * (size * 0.25)) -- (back + wing) -- notch -- (back - wing) -- cycle
-    return head filled ink
+    head filled ink
 end
 mixfix(arrow_on) arrowhead on _ at _ size _ ink _ flip _ in unary
 
@@ -173,7 +172,7 @@ mixfix(arrow_on) arrowhead on _ at _ size _ ink _ flip _ in unary
 fn project_point(p:vec3, az:angle, el:angle) -> vec2
     px := -sin(az) * p.x + cos(az) * p.y
     py := -sin(el) * cos(az) * p.x - sin(el) * sin(az) * p.y + cos(el) * p.z
-    return (px, py)
+    (px, py)
 end
 mixfix(project_point) _ projected azimuth _ elevation _ in path
 
@@ -338,7 +337,7 @@ fn make_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatc
     leader_pen := stroke scheme.muted width 0.45pt
     dot_pen := pen with color scheme.paper width 0.4pt
     dot := circle with center p0 radius 1.05mm
-    return drawing picture() do
+    drawing picture() do
         +draw (p0 -- elbow -- text_end) with leader_pen
         +dot filled swatch
         +draw dot with dot_pen
@@ -351,11 +350,11 @@ fn make_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatc
 end
 
 fn left_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatch:color) -> picture
-    return make_callout(label_text, anchor3d, elbow, text_end, swatch, true)
+    make_callout(label_text, anchor3d, elbow, text_end, swatch, true)
 end
 
 fn right_callout(label_text:text, anchor3d:vec3, elbow:vec2, text_end:vec2, swatch:color) -> picture
-    return make_callout(label_text, anchor3d, elbow, text_end, swatch, false)
+    make_callout(label_text, anchor3d, elbow, text_end, swatch, false)
 end
 
 mixfix(left_callout) label_left _ from _ via _ to _ swatch _ in unary

@@ -32,7 +32,7 @@ fn panel(clipped: bool) -> picture
         end
         +upper_outline filled red
     end
-    return result
+    result
 end
 
 grid_pen := pen(rgb(0.74, 0.63, 0.36), 0.12mm)

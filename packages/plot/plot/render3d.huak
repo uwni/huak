@@ -18,7 +18,7 @@ import "axes3d.huak".{Fit3D, world_point}
 
 // Capture-free scalar field callback for space.project(..., field:).
 fn world_z_pt(p:vec3, n:vec3) -> float
-    return p.z/1pt
+    p.z/1pt
 end
 
 // Describes how each projected shape source index is painted after space.project.
@@ -46,14 +46,14 @@ fn field_ramp(cs:ColorScale, z_domain:scales.Domain, ratio_z:float, scale_pt:len
         colors = colors[count-1:-1:0]
         levels = levels[count-1:-1:0]
     end
-    return [colors, levels]
+    [colors, levels]
 end
 
 // Gentle diffuse shading for planar 3D bars and facets so colors stay readable.
 fn diffuse_color(ink:color, d:float) -> color
     dark := darken(ink, 0.28)
     bright := lighten(ink, 0.16)
-    return palette.sample([dark, ink, bright], d, levels: [-0.2, 0.45, 1.0])
+    palette.sample([dark, ink, bright], d, levels: [-0.2, 0.45, 1.0])
 end
 
 fn wall_fill(panel:Panel3D, fig:Figure) -> color
@@ -61,7 +61,7 @@ fn wall_fill(panel:Panel3D, fig:Figure) -> color
     if custom != none then return custom end
     bg := fig.background
     if bg != none then return mix(bg, fig.grid_color, 0.22) end
-    return fig.grid_color.alpha(0.18)
+    fig.grid_color.alpha(0.18)
 end
 
 fn add_walls(shapes:list, styles:list, panel:Panel3D, fit:Fit3D, fig:Figure)
@@ -164,12 +164,12 @@ fn add_boxes(shapes:list, styles:list, b:Boxes3D, xd:scales.Domain, yd:scales.Do
             styles += [SourceStyle("box", ink: bar_color, stroke: edge_pen, light: need_light, planar: true, edges: b.edges)]
         end
     end
-    return [need_light, need_field]
+    [need_light, need_field]
 end
 
 fn surface_point(xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, x:any, y:any, val:any, ratio:vec3, scale_pt:length) -> vec3?
     if val == none then return none end
-    return world_point(scales.coordinate(xd, x), scales.coordinate(yd, y), scales.coordinate(zd, val), ratio, scale_pt)
+    world_point(scales.coordinate(xd, x), scales.coordinate(yd, y), scales.coordinate(zd, val), ratio, scale_pt)
 end
 
 fn add_surface(shapes:list, styles:list, surf:GridSurface3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, camera:space.Camera) -> list
@@ -219,7 +219,7 @@ fn add_surface(shapes:list, styles:list, surf:GridSurface3D, xd:scales.Domain, y
             end
         end
     end
-    return [use_light, use_field]
+    [use_light, use_field]
 end
 
 fn dist_to_line(q:vec2, a:vec2, b:vec2) -> float
@@ -227,7 +227,7 @@ fn dist_to_line(q:vec2, a:vec2, b:vec2) -> float
     denom := math.sqrt(dx*dx+dy*dy)
     if denom < 1e-9 then return 1e9 end
     qx := (q.x-a.x)/1pt; qy := (q.y-a.y)/1pt
-    return abs(qx*dy-qy*dx)/denom
+    abs(qx*dy-qy*dx)/denom
 end
 
 fn is_diagonal_edge(curve:path, tri:list) -> bool
@@ -238,7 +238,7 @@ fn is_diagonal_edge(curve:path, tri:list) -> bool
     d_diag := dist_to_line(q0, a, b)+dist_to_line(q1, a, b)
     d_e1 := dist_to_line(q0, a, c)+dist_to_line(q1, a, c)
     d_e2 := dist_to_line(q0, b, c)+dist_to_line(q1, b, c)
-    return d_diag < d_e1 and d_diag < d_e2
+    d_diag < d_e1 and d_diag < d_e2
 end
 
 fn has_translucent(styles:list) -> bool
@@ -251,7 +251,7 @@ fn has_translucent(styles:list) -> bool
             if col.a < 1 then return true end
         end
     end
-    return false
+    false
 end
 
 export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colors:list)

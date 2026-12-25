@@ -31,7 +31,7 @@ export commutative := diagram of commuting
 default commutative
 
 fn flow_node(body:text, at:any, name:string; shape:any = Rect()) -> Node
-    return Node(body, at, name:, shape:, thickness: 0.7pt, fill: rgb(0.9, 0.95, 1))
+    Node(body, at, name:, shape:, thickness: 0.7pt, fill: rgb(0.9, 0.95, 1))
 end
 
 start := flow_node(typ[Start], grid(0, 0), "start", shape: Pill())
@@ -48,7 +48,7 @@ flow := [
 export flowchart := diagram of flow
 
 fn state_node(body:text, at:any, name:string; extrude:list = [0pt]) -> Node
-    return Node(body, at, name:, shape: Circle(), thickness: 0.7pt, extrude:)
+    Node(body, at, name:, shape: Circle(), thickness: 0.7pt, extrude:)
 end
 
 reading := state_node(typ[reading], grid(0, 0), "reading")

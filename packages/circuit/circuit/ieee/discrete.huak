@@ -21,7 +21,7 @@ fn resistance(variable:bool, at:any = grid(0, 0); style:Style = ieee_default) ->
         extra += [w]
         height = 2*w.point.y
     end
-    return continuous_symbol(at, zigzag(30*u, box_height), height, style, art:, extra:)
+    continuous_symbol(at, zigzag(30*u, box_height), height, style, art:, extra:)
 end
 
 export resistor := resistance.with(false)
@@ -40,7 +40,7 @@ fn capacitance(polar:bool, at:any = grid(0, 0); style:Style = ieee_default) -> N
         return pair_symbol(at, art, gap, 2*h, style, left: "+", right: "-")
     end
     art = plates(2*gap, 2*h, style:)
-    return pair_symbol(at, art, gap, 2*h, style)
+    pair_symbol(at, art, gap, 2*h, style)
 end
 
 export capacitor := capacitance.with(false)
@@ -48,7 +48,7 @@ export polarized_capacitor := capacitance.with(true)
 
 export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = ieee_default) -> Node
     chord := 8*schematic_step(style)
-    return continuous_symbol(at, winding(chord, turns:), chord, style, reach: turns*chord/2+chord)
+    continuous_symbol(at, winding(chord, turns:), chord, style, reach: turns*chord/2+chord)
 end
 
 export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turns:int = 4, primary_taps:dict = {}, secondary_taps:dict = {}, style:Style = ieee_default) -> Node
@@ -66,7 +66,7 @@ export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turn
     check_spacing(column-diameter/2-core[1], style)
     for x in core do trace(art, path((x, half_height), (x, -half_height)), style) end
     pins := transformer_windings(art, column, reach, primary, primary_turns, primary_taps, secondary, secondary_turns, secondary_taps, style)
-    return symbol(at, (2*reach, 2*half_height), pins, style, content: art)
+    symbol(at, (2*reach, 2*half_height), pins, style, content: art)
 end
 
 export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = ieee_default) -> Node
@@ -76,7 +76,7 @@ export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = ieee_de
     tip := (7*u, 10*u)
     if closed then tip = (10*u, 0pt) end
     trace(art, path((-10*u, 0pt), tip), style)
-    return pair_symbol(at, art, 10*u, 20*u, style)
+    pair_symbol(at, art, 10*u, 20*u, style)
 end
 
 export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = ieee_default) -> Node
@@ -98,11 +98,11 @@ export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = ieee_de
     target := 1
     if switched then target = 2 end
     trace(art, path(contacts[0], contacts[target]), style)
-    return symbol(at, (48*u, 24*u), pins, style, content: art)
+    symbol(at, (48*u, 24*u), pins, style, content: art)
 end
 
 export fn fuse(at:any = grid(0, 0); style:Style = ieee_default) -> Node
-    return fuse_symbol(at, style)
+    fuse_symbol(at, style)
 end
 
 export fn lamp(at:any = grid(0, 0); style:Style = ieee_default) -> Node
@@ -110,7 +110,7 @@ export fn lamp(at:any = grid(0, 0); style:Style = ieee_default) -> Node
     art := picture()
     x := r/sqrt(2)
     for y in [-x, x] do trace(art, path((-x, y), (x, -y)), style) end
-    return pair_symbol(at, art, r, 2*r, style, outline: circle((0pt, 0pt), r))
+    pair_symbol(at, art, r, 2*r, style, outline: circle((0pt, 0pt), r))
 end
 
 fn rectifier(zener:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
@@ -120,7 +120,7 @@ fn rectifier(zener:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Nod
     bar:path? := none
     if zener then bar = path([(3*u, 10*u), (x, h), (x, -h), (11*u, -10*u)]) end
     art := diode_body(2*x, 2*h, cathode: bar, style:)
-    return pair_symbol(at, art, x, 24*u, style, right: "K")
+    pair_symbol(at, art, x, 24*u, style, right: "K")
 end
 
 export diode := rectifier.with(false)
@@ -141,7 +141,7 @@ fn optical(placement:OpticalPlacement, at:any = grid(0, 0); style:Style = ieee_d
         device.width = max(device.width ?? 0pt, 2*abs(p.x))
         device.height = max(device.height ?? 0pt, 2*abs(p.y))
     end
-    return device
+    device
 end
 
 export led := optical.with(OpticalPlacement(
@@ -159,7 +159,7 @@ export fn battery(at:any = grid(0, 0); style:Style = ieee_default) -> Node
     art := picture()
     cell := plates(6*u, 20*u, second: 10*u, style:)
     for x in [-6*u, 6*u] do append(art, copy(cell), translate((x, 0pt))) end
-    return pair_symbol(at, art, 9*u, 20*u, style, left: "+", right: "-")
+    pair_symbol(at, art, 9*u, 20*u, style, left: "+", right: "-")
 end
 
 fn source(current:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
@@ -181,12 +181,12 @@ fn source(current:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
         append(art, polarity(6*u, style:), translate((0pt, 5*u)))
         append(art, polarity(6*u, positive: false, style:), translate((0pt, -5*u)))
     end
-    return symbol(at, (2*r, 2*reach), [top, bottom], style, outline: circle((0pt, 0pt), r), content: art)
+    symbol(at, (2*r, 2*reach), [top, bottom], style, outline: circle((0pt, 0pt), r), content: art)
 end
 
 export voltage_source := source.with(false)
 export current_source := source.with(true)
 
 export fn ground(at:any = grid(0, 0); style:Style = ieee_default) -> Node
-    return ground_symbol(at, 4, style)
+    ground_symbol(at, 4, style)
 end

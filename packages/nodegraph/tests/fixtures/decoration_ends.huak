@@ -21,7 +21,7 @@ fn span(decorated:path) -> list
             if p.x > high then high = p.x end
         end
     end
-    return [low, high]
+    [low, high]
 end
 
 route := path((0pt, 0pt), (100pt, 0pt))
@@ -46,7 +46,7 @@ end
 // The decoration's ink reaches half the 1pt line beyond its centre line.
 fn edge_ink(decoration:string, head:string) -> path
     resolved := geometry([Edge(absolute((0pt, 0pt)), absolute((100pt, 0pt)), head: head, thickness: 1pt, mark_size: 9pt, decoration: decoration)]).objects[0]
-    return region_union(region(render.edge_object(resolved).content), compound([]))
+    region_union(region(render.edge_object(resolved).content), compound([]))
 end
 window := rectangle((94.5pt, -10pt), 7pt, 20pt)
 for head in ["head", "solid"] do

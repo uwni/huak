@@ -102,12 +102,11 @@ export struct Paren
 end
 
 export fn shape_kind(shape:any) -> string
-    if shape == none then return "none" end
-    return shape.kind
+    if shape == none then "none" else shape.kind end
 end
 
 export fn is_glyph(kind:string) -> bool
-    return kind == "brace" or kind == "bracket" or kind == "paren"
+    kind == "brace" or kind == "bracket" or kind == "paren"
 end
 
 // Native fillet keeps exact cubic arcs. A radius of half the shorter side is
@@ -115,20 +114,19 @@ end
 fn rounded_box(center:vec2, size:vec2, radius:length) -> path
     corner := min(radius, min(size.x, size.y)/2)
     box := rectangle(center-size/2, size.x, size.y)
-    if corner <= 0pt then return box end
-    return fillet(box, corner)
+    if corner <= 0pt then box else fillet(box, corner) end
 end
 
 export fn ellipse_shape(center:vec2, size:vec2, factor:float = 1) -> path
     assert(size.x > 0pt and size.y > 0pt and factor > 0, "shape dimensions must be positive")
-    return ellipse(center, size.x*factor/2, size.y*factor/2)
+    ellipse(center, size.x*factor/2, size.y*factor/2)
 end
 
 fn oriented(points:list, dir:string) -> list
-    if dir == "right" then return [(p.y, p.x) for p in points] end
-    if dir == "left" then return [(-p.y, -p.x) for p in points] end
-    if dir == "bottom" then return [(-p.x, -p.y) for p in points] end
-    return points
+    if dir == "right" then [(p.y, p.x) for p in points]
+    elseif dir == "left" then [(-p.y, -p.x) for p in points]
+    elseif dir == "bottom" then [(-p.x, -p.y) for p in points]
+    else points end
 end
 
 export fn cylinder_rim(size:vec2, shape:Cylinder = Cylinder()) -> length
@@ -137,27 +135,27 @@ export fn cylinder_rim(size:vec2, shape:Cylinder = Cylinder()) -> length
     tilt:angle := shape.tilt
     r := min(h/4, w/4)
     if tilt != 0deg then r = min(h/2, max(0.1pt, abs(w*sin(tilt)))) end
-    return r
+    r
 end
 
 export fn compass_vector(side:string) -> vec2?
-    if side == "center" then return (0, 0) end
-    if side == "east" then return (1, 0) end
-    if side == "west" then return (-1, 0) end
-    if side == "north" then return (0, 1) end
-    if side == "south" then return (0, -1) end
-    if side == "north_east" or side == "north-east" or side == "ne" then return (1, 1) end
-    if side == "north_west" or side == "north-west" or side == "nw" then return (-1, 1) end
-    if side == "south_east" or side == "south-east" or side == "se" then return (1, -1) end
-    if side == "south_west" or side == "south-west" or side == "sw" then return (-1, -1) end
-    return none
+    if side == "center" then (0, 0)
+    elseif side == "east" then (1, 0)
+    elseif side == "west" then (-1, 0)
+    elseif side == "north" then (0, 1)
+    elseif side == "south" then (0, -1)
+    elseif side == "north_east" or side == "north-east" or side == "ne" then (1, 1)
+    elseif side == "north_west" or side == "north-west" or side == "nw" then (-1, 1)
+    elseif side == "south_east" or side == "south-east" or side == "se" then (1, -1)
+    elseif side == "south_west" or side == "south-west" or side == "sw" then (-1, -1)
+    else none end
 end
 
 export fn compass_direction(side:string, kind:string = "node") -> vec2
     direction := compass_vector(side)
     if direction != none then return direction end
     panic("unknown "+kind+" anchor: "+side)
-    return (0, 0)
+    (0, 0)
 end
 
 export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) -> path
@@ -236,7 +234,7 @@ export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) 
     else
         panic("unsupported nodegraph shape: " + kind)
     end
-    return path([center+p for p in points], true)
+    path([center+p for p in points], true)
 end
 
 export fn text_center(dst:object, body:text, center:vec2, angle:angle = 0deg)
@@ -248,7 +246,7 @@ end
 // Where text_center puts the body's baseline start, before the rotation and
 // the move to the center.
 export fn body_origin(body:text) -> vec2
-    return (-body.width/2, body.height/2-body.baseline)
+    (-body.width/2, body.height/2-body.baseline)
 end
 
 // Typst assembles each glyph at the requested extent. Plain and styled
@@ -276,9 +274,9 @@ export fn stretched_glyph(kind:string, extent:length, side:string = "bottom", fi
     fill_arg:any := false
     if fill != none then fill_arg = fill end
     if style == none then
-        return typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill_arg)]
+        typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill_arg)]
     else
         typ.show style.style
-        return typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill_arg)]
+        typ[#huak.glyphs.stretched(huak.kind, huak.side, huak.extent, huak.fill_arg)]
     end
 end

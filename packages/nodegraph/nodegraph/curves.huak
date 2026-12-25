@@ -13,7 +13,7 @@ end
 
 export fn arc(center:vec2, radius:length, start:angle, sweep:angle) -> path
     assert(radius > 0pt and abs(sweep) > 0deg and abs(sweep) <= 360deg, "arc needs positive radius and sweep in (-360, 360]")
-    return native_arc(center, radius, start, sweep)
+    native_arc(center, radius, start, sweep)
 end
 
 export fn bent(first:vec2, last:vec2, bend:angle) -> path
@@ -25,7 +25,7 @@ export fn bent(first:vec2, last:vec2, bend:angle) -> path
     normal := (-tangent.y, tangent.x)
     center := (first+last)/2+normal*(norm(delta)/(2*tan(bend)))
     radius := norm(first-center)
-    return arc(center, radius, atan2(first.y-center.y, first.x-center.x), 2*bend)
+    arc(center, radius, atan2(first.y-center.y, first.x-center.x), 2*bend)
 end
 
 export fn rounded_route(points:list, radius:length = 0pt) -> path
@@ -46,12 +46,12 @@ export fn rounded_route(points:list, radius:length = 0pt) -> path
         result = joined(result, bezier(before, before+(b-before)*2/3, after+(b-after)*2/3, after))
         previous = after
     end
-    return joined(result, path(previous, points[len(points)-1]))
+    joined(result, path(previous, points[len(points)-1]))
 end
 
 export fn distance_time(curve:path, distance:length) -> float
     sample := sample_at_length(curve, distance)
-    return sample[3]
+    sample[3]
 end
 
 export fn position(curve:path, fraction:float) -> RoutePosition
@@ -59,7 +59,7 @@ export fn position(curve:path, fraction:float) -> RoutePosition
     sample := sample_at_fraction(curve, fraction)
     tangent:vec2 := sample[2]
     assert(norm(tangent) > 0, "route position has zero tangent")
-    return RoutePosition(point: sample[1], tangent: tangent)
+    RoutePosition(point: sample[1], tangent: tangent)
 end
 
 export fn parallel_route(curve:path, distance:length, samples:int = 65) -> path
@@ -73,7 +73,7 @@ export fn parallel_route(curve:path, distance:length, samples:int = 65) -> path
         assert(norm(tangent) > 0, "parallel route has zero tangent")
         points += source[i][1]+(-tangent.y, tangent.x)*distance
     end
-    return path(points)
+    path(points)
 end
 
 // Samples a decoration takes in each period.
@@ -82,15 +82,13 @@ STEPS := 16
 // How far a decoration carries the point at `phase` of a period across the
 // route, and how far forward along it: a coil loops ahead.
 fn aside(kind:string, amplitude:length, phase:float) -> length
-    if kind == "zigzag" then return (1-4*abs(phase-floor(phase)-0.5))*amplitude end
-    return sin(2*PI*phase)*amplitude
+    if kind == "zigzag" then (1-4*abs(phase-floor(phase)-0.5))*amplitude else sin(2*PI*phase)*amplitude end
 end
 
 // Carried forward only, never back, so that nothing of a decoration reaches
 // back past where it starts.
 fn ahead(kind:string, amplitude:length, phase:float) -> length
-    if kind == "coil" then return (1-cos(2*PI*phase))*amplitude end
-    return 0pt
+    if kind == "coil" then (1-cos(2*PI*phase))*amplitude else 0pt end
 end
 
 // The route with a wave, zigzag or coil along it: the decoration of an edge,
@@ -139,7 +137,7 @@ export fn decorated(curve:path, from:length?, to:length?; kind:string, amplitude
     result := path(points)
     if first > 0pt then result = joined(trimmed(curve, 0, distance_time(curve, first)), result) end
     if last > 0pt then result = joined(result, trimmed(curve, distance_time(curve, total-last), len(curve))) end
-    return result
+    result
 end
 
 QUARTER_KAPPA := 4/3*tan(22.5deg)
@@ -150,7 +148,7 @@ export fn boxes_overlap(a:list, b:list, pad:length) -> bool
     a1:vec2 := a[1]
     b0:vec2 := b[0]
     b1:vec2 := b[1]
-    return a1.x+pad >= b0.x and b1.x+pad >= a0.x and a1.y+pad >= b0.y and b1.y+pad >= a0.y
+    a1.x+pad >= b0.x and b1.x+pad >= a0.x and a1.y+pad >= b0.y and b1.y+pad >= a0.y
 end
 
 export fn validate_bridge(radius:length, side:string)
@@ -163,22 +161,22 @@ end
 // arching upward (+y) and vertical-ish edges arching leftward (-x).
 fn bridge_sign(tangent:vec2, side:string) -> float
     left := (-tangent.y, tangent.x)
-    if side == "left" then return 1 end
-    if side == "right" then return -1 end
-    if side == "up" then
-        if left.y > 1e-9 then return 1 end
-        if left.y < -1e-9 then return -1 end
-        if left.x <= 0 then return 1 else return -1 end
-    end
-    if side == "down" then
-        if left.y < -1e-9 then return 1 end
-        if left.y > 1e-9 then return -1 end
-        if left.x >= 0 then return 1 else return -1 end
-    end
-    if abs(tangent.x) >= abs(tangent.y) then
-        if left.y >= 0 then return 1 else return -1 end
-    end
-    if left.x <= 0 then return 1 else return -1 end
+    if side == "left" then 1
+    elseif side == "right" then -1
+    elseif side == "up" then
+        if left.y > 1e-9 then 1
+        elseif left.y < -1e-9 then -1
+        elseif left.x <= 0 then 1
+        else -1 end
+    elseif side == "down" then
+        if left.y < -1e-9 then 1
+        elseif left.y > 1e-9 then -1
+        elseif left.x >= 0 then 1
+        else -1 end
+    elseif abs(tangent.x) >= abs(tangent.y) then
+        if left.y >= 0 then 1 else -1 end
+    elseif left.x <= 0 then 1
+    else -1 end
 end
 
 // Bridges a curve over every transverse crossing with paths in `under`,
@@ -306,5 +304,5 @@ export fn bridged(curve:path, from:length?, to:length?; under:list, radius:lengt
     if cursor < total-1e-6pt then
         result = joined(result, trimmed(curve, cursor_time, curve_end))
     end
-    return result
+    result
 end

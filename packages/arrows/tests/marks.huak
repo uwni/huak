@@ -8,21 +8,21 @@ import object.{bounds, region}
 import "../arrows.huak" as arrows
 
 fn near(a:length, b:length) -> bool
-    return abs(a-b) < 0.01pt
+    abs(a-b) < 0.01pt
 end
 
 // The extent of a mark's ink in tip coordinates: [min, max].
 fn extent(shape:arrows.Mark) -> list
-    return covering(arrows.glyph(shape))
+    covering(arrows.glyph(shape))
 end
 
 fn covering(content:object) -> list
-    return bounds(region_union(region(content), compound([])))
+    bounds(region_union(region(content), compound([])))
 end
 
 // A mark drawn for a line; a function value is called through a name.
-fn made(mark:function, line:arrows.Line) -> arrows.Mark
-    return mark(line)
+fn made(mark:fn(arrows.Line) -> arrows.Mark, line:arrows.Line) -> arrows.Mark
+    mark(line)
 end
 
 black := rgb(0, 0, 0)

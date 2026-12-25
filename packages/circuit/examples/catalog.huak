@@ -62,7 +62,7 @@ fn draw_catalog(standard:string) -> picture
         offset:length := [31pt, 36pt, 30pt, 37pt, 30pt, 43pt][row]
         d.insert(Node(caption, relative(at, (0pt, -offset)), shape: none))
     end
-    return ng.finish(d)
+    ng.finish(d)
 end
 export catalog := draw_catalog("iec")
 export ieee := draw_catalog("ieee")

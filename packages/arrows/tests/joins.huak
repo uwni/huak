@@ -10,7 +10,7 @@ import "../arrows.huak" as arrows
 // The ink an object puts down. `region` keeps each stroke's contours apart;
 // merge them once, so that later booleans see one well-formed region.
 fn ink(content:object) -> path
-    return region_union(region(content), compound([]))
+    region_union(region(content), compound([]))
 end
 
 // The separate pieces of a region: its outer boundaries, which run
@@ -27,22 +27,22 @@ fn pieces(area:path) -> int
         end
         if twice_area > 0 then count = count+1 end
     end
-    return count
+    count
 end
 
 // The ink of several objects together.
 fn inks(objects:list) -> path
-    return region_union(compound([region(item) for item in objects]), compound([]))
+    region_union(compound([region(item) for item in objects]), compound([]))
 end
 
 // What of a shaft shows beside a head, to within the region operations'
 // tolerance of 0.001pt: where a mark continues the line, their edges
 // coincide.
 fn showing(shaft:path, head:path) -> path
-    return region_difference(shaft, offset(head, 0.001pt))
+    region_difference(shaft, offset(head, 0.001pt))
 end
 
-fn joined_well(name:string, curve:path, mark:function, thickness:length)
+fn joined_well(name:string, curve:path, mark:fn(arrows.Line) -> arrows.Mark, thickness:length)
     // A mark in a paint of its own is drawn apart from the line's path, so
     // that shaft and mark can be told apart.
     red := arrows.inked(mark, rgb(1, 0, 0))

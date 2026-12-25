@@ -32,16 +32,16 @@ fn tone_rows(face:VisibleFace, tones:Tones) -> list
         end
         rows += [[tones.levels[index], shade.region]]
     end
-    return rows
+    rows
 end
 
 // The area a region covers on the page, in square points.
 fn area(curve:path) -> float
-    return abs(signed_area(curve))
+    abs(signed_area(curve))
 end
 
 fn same_color(a:color, b:color) -> bool
-    return a.r == b.r and a.g == b.g and a.b == b.b and a.a == b.a
+    a.r == b.r and a.g == b.g and a.b == b.b and a.a == b.a
 end
 
 // One face as a [level, color, region] row: the average of its tones, by
@@ -64,8 +64,11 @@ fn face_piece(face:VisibleFace, ink:color, tones:Tones) -> list
             whole = whole + part
         end
     end
-    if whole > 0 then return [level/whole, rgb(r/whole, g/whole, b/whole), face.region] end
-    return [rows[0][0], tone(ink, rows[0][0]), face.region]
+    if whole > 0 then
+        [level/whole, rgb(r/whole, g/whole, b/whole), face.region]
+    else
+        [rows[0][0], tone(ink, rows[0][0]), face.region]
+    end
 end
 
 // Pieces of one solid, as [level, color, region] rows, in tiers from the
@@ -107,8 +110,7 @@ fn tiers(pieces:list) -> list
         end
         lightest += [[paint, compound(reach)]]
     end
-    if len(lightest) == 0 then return [] end
-    return lightest[len(lightest)-1:-1:0]
+    if len(lightest) == 0 then [] else lightest[len(lightest)-1:-1:0] end
 end
 
 // The solids of `faces`, one from each ink, by `piece`: "light" shades each
@@ -139,7 +141,7 @@ fn solids(faces:list, inks:list, piece:string, tones:Tones = Tones()) -> list
             bodies += [body]
         end
     end
-    return bodies
+    bodies
 end
 
 // What lies under, then `drawn` in order. Unless `translucent`, transparency
@@ -156,8 +158,7 @@ fn composed(behind:object?, drawn:list, paper:color, translucent:bool; mesh_rast
     end
     if behind != none then append(result, copy(behind)) end
     for item in drawn do append(result, item) end
-    if translucent then return result end
-    return flatten_transparency(result, paper:)
+    if translucent then result else flatten_transparency(result, paper:) end
 end
 
 // Colors faces in a few tones with hard edges: each face is cut where its
@@ -172,14 +173,14 @@ end
 // `object.flatten_transparency`) and nothing in it is translucent; with
 // `translucent` the layers stay as they are and `paper` is not used.
 export fn toned(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
-    return composed(behind, solids(faces, inks, "tones", tones), paper, translucent)
+    composed(behind, solids(faces, inks, "tones", tones), paper, translucent)
 end
 
 // Colors each face in one color: the average of the tones `toned` gives it,
 // by the area each takes on the page. `behind`, `paper` and `translucent`
 // work as in `toned`.
 export fn flat(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
-    return composed(behind, solids(faces, inks, "faces", tones), paper, translucent)
+    composed(behind, solids(faces, inks, "faces", tones), paper, translucent)
 end
 
 // Shades faces in their light: continuously when projected with `smooth`,
@@ -188,7 +189,7 @@ end
 // work as in `toned`. `mesh_rasterize` and `mesh_dpi` configure SVG mesh fills
 // on the returned picture; PDF export always uses native patch shading.
 export fn shaded(faces:list, inks:list; behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
-    return composed(behind, solids(faces, inks, "light"), paper, translucent, mesh_rasterize:, mesh_dpi:)
+    composed(behind, solids(faces, inks, "light"), paper, translucent, mesh_rasterize:, mesh_dpi:)
 end
 
 fn uniform_alpha(colors:list) -> float
@@ -197,7 +198,7 @@ fn uniform_alpha(colors:list) -> float
     for c in colors do
         if c.a != alpha then return -1.0 end
     end
-    return alpha
+    alpha
 end
 
 fn append_field_face(drawn:picture, face:any, colors:list, levels:list, light:bool, flatten_piece:bool, paper:color)
@@ -233,5 +234,5 @@ export fn colored(faces:list, colors:list, levels:list; light:bool = false, behi
     else
         for face in faces do append_field_face(drawn, face, colors, levels, light, false, paper) end
     end
-    return composed(behind, [drawn], paper, translucent, mesh_rasterize:, mesh_dpi:)
+    composed(behind, [drawn], paper, translucent, mesh_rasterize:, mesh_dpi:)
 end

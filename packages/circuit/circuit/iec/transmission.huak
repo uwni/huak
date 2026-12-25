@@ -36,7 +36,7 @@ export fn connection_group(at:any = grid(0, 0); count:int = 3, style:Style = Sty
         cx := (i-(count-1)/2)*step
         trace(art, path((cx-0.5*m, -m), (cx+0.5*m, m)), style)
     end
-    return symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00002")
+    symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00002")
 end
 
 // S00003 p.6: group of connections (Form 2, single 1M × 2M slash with count).
@@ -47,7 +47,7 @@ export fn connection_bus(at:any = grid(0, 0); count:text? = none, style:Style = 
     trace(art, path(pins[0].point, pins[1].point), style)
     trace(art, path((-0.5*m, -m), (0.5*m, m)), style)
     legend(art, count ?? typ[3], (0.9*m, 1.5*m), style, factor: 0.78)
-    return symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00003")
+    symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00003")
 end
 
 // S00011 p.14: coaxial pair.
@@ -57,7 +57,7 @@ export fn coaxial_pair(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := terminals("A", "B", reach: 6*m)
     trace(art, path(pins[0].point, pins[1].point), style)
     coax_ring(art, (0pt, 0pt), m, style)
-    return symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00011")
+    symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00011")
 end
 
 // S00012 p.15: coaxial pair connected to terminals.
@@ -75,7 +75,7 @@ export fn coaxial_terminals(at:any = grid(0, 0); style:Style = Style()) -> Node
         Anchor("B", (6*m, 0pt), port: true),
         Anchor("S", (6*m, -2*m), port: true),
     ]
-    return symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00012")
+    symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00012")
 end
 
 // S00013 p.16: coaxial pair with screen.
@@ -88,7 +88,7 @@ export fn coaxial_screened(at:any = grid(0, 0); style:Style = Style()) -> Node
     for a in [15deg, 75deg, 135deg, 195deg, 255deg, 315deg] do
         trace(art, arc((0pt, 0pt), 2*m, a, 30deg), style)
     end
-    return symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00013")
+    symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00013")
 end
 
 // S00017 p.20: terminal.
@@ -101,7 +101,7 @@ export fn terminal(at:any = grid(0, 0); style:Style = Style()) -> Node
         Anchor("N", (0pt, r), port: true),
         Anchor("S", (0pt, -r), port: true),
     ]
-    return symbol(at, (2*r, 2*r), pins, style, outline: circle((0pt, 0pt), r), grid_reference: "S00017")
+    symbol(at, (2*r, 2*r), pins, style, outline: circle((0pt, 0pt), r), grid_reference: "S00017")
 end
 
 // S00042 p.45: plug and socket, coaxial.
@@ -115,7 +115,7 @@ export fn coaxial_connector(at:any = grid(0, 0); style:Style = Style()) -> Node
     append(art, fill(rectangle((m, -0.22*m), m, 0.44*m), style.stroke))
     trace(art, path((2*m, 0pt), (7*m, 0pt)), style)
     coax_ring(art, (4*m, 0pt), m, style)
-    return symbol(at, (14*m, 2*m), pins, style, content: art, grid_reference: "S00042")
+    symbol(at, (14*m, 2*m), pins, style, content: art, grid_reference: "S00042")
 end
 
 // S00591 p.528: coaxial choke with magnetic core.
@@ -129,7 +129,7 @@ export fn coaxial_choke(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path((-2*m, m), (2*m, m)), style)
     trace(art, circle((-4*m, 0pt), m), style)
     trace(art, circle((4*m, 0pt), m), style)
-    return symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00591")
+    symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00591")
 end
 
 // S00592 p.529: ferrite bead on a conductor.
@@ -139,7 +139,7 @@ export fn ferrite_bead(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := terminals("A", "B", reach: 3*m)
     trace(art, path(pins[0].point, pins[1].point), style)
     trace(art, path([(-m, -0.55*m), (-m, 0.5*m), (m, 0.5*m), (m, -0.55*m)]), style)
-    return symbol(at, (6*m, 1.2*m), pins, style, content: art, grid_reference: "S00592")
+    symbol(at, (6*m, 1.2*m), pins, style, content: art, grid_reference: "S00592")
 end
 
 // S00604 p.534: magnetostrictive delay line with three windings (assembled).
@@ -156,7 +156,7 @@ export fn delay_line_magnetostrictive(at:any = grid(0, 0); style:Style = Style()
         k := str(i+1)
         pins += [Anchor("P"+k+"a", (cx-m, -1.5*m), port: true), Anchor("P"+k+"b", (cx+m, -1.5*m), port: true)]
     end
-    return symbol(at, (8*m, 4*m), pins, style, content: art, grid_reference: "S00604")
+    symbol(at, (8*m, 4*m), pins, style, content: art, grid_reference: "S00604")
 end
 
 // S00605 p.535: magnetostrictive delay line, detached representation.
@@ -184,7 +184,7 @@ export fn delay_line_detached(at:any = grid(0, 0); first_delay:text? = none, sec
     arrow(art, path((2.7*m, -5*m), (2.7*m, -7*m)), style, length: 0.55*m, both: true)
     legend(art, second_delay ?? typ[$100 thin upright(mu)"s"$], (4*m, -8*m), style, factor: 0.85)
     pins += [Anchor("out2a", (5*m, -5*m), port: true), Anchor("out2b", (5*m, -7*m), port: true)]
-    return symbol(at, (10*m, 18*m), pins, style, content: art, grid_reference: "S00605")
+    symbol(at, (10*m, 18*m), pins, style, content: art, grid_reference: "S00605")
 end
 
 // S00606 p.536: coaxial delay line.
@@ -196,7 +196,7 @@ export fn delay_line_coaxial(at:any = grid(0, 0); style:Style = Style()) -> Node
     coax_ring(art, (-4*m, 0pt), m, style, left_bar: false)
     coax_ring(art, (4*m, 0pt), m, style, right_bar: false)
     delay_bar(art, -4*m, 4*m, 2*m, 0.42*m, style)
-    return symbol(at, (12*m, 5*m), pins, style, content: art, grid_reference: "S00606")
+    symbol(at, (12*m, 5*m), pins, style, content: art, grid_reference: "S00606")
 end
 
 // S00607 p.537: solid-material delay line with piezoelectric transducers.
@@ -217,7 +217,7 @@ export fn delay_line_solid(at:any = grid(0, 0); style:Style = Style()) -> Node
         end
         pins += [Anchor(p+"1", (cx-2*m, -m), port: true), Anchor(p+"2", (cx+2*m, -m), port: true)]
     end
-    return symbol(at, (10*m, 6*m), pins, style, content: art, grid_reference: "S00607")
+    symbol(at, (10*m, 6*m), pins, style, content: art, grid_reference: "S00607")
 end
 
 // S00609 p.539: magnetostrictive delay line block with two delayed outputs.
@@ -237,7 +237,7 @@ export fn delay_line_tapped(at:any = grid(0, 0); first_delay:text? = none, secon
         Anchor("out0", (5*m, 2*m), port: true),
         Anchor("out1", (5*m, -2*m), port: true),
     ]
-    return symbol(at, (10*m, 6*m), pins, style, outline: rectangle((-4*m, -3*m), 8*m, 6*m), content: art, grid_reference: "S00609")
+    symbol(at, (10*m, 6*m), pins, style, outline: rectangle((-4*m, -3*m), 8*m, 6*m), content: art, grid_reference: "S00609")
 end
 
 // S00610 p.540: coaxial delay line block.
@@ -250,7 +250,7 @@ export fn delay_line_coaxial_block(at:any = grid(0, 0); style:Style = Style()) -
     pins := terminals("A", "B", reach: 3*m)
     trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
     trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
-    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00610")
+    symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00610")
 end
 
 // S00611 p.541: mercury delay line with piezoelectric transducers.
@@ -265,7 +265,7 @@ export fn delay_line_mercury(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := terminals("A", "B", reach: 3*m)
     trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
     trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
-    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00611")
+    symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00611")
 end
 
 // S00612 p.542: artificial-line delay line.
@@ -279,5 +279,5 @@ export fn delay_line_artificial(at:any = grid(0, 0); style:Style = Style()) -> N
     pins := terminals("A", "B", reach: 3*m)
     trace(art, path((-3*m, 0pt), (-2*m, 0pt)), style)
     trace(art, path((2*m, 0pt), (3*m, 0pt)), style)
-    return symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00612")
+    symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00612")
 end

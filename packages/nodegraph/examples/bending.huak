@@ -15,7 +15,7 @@ fn panel(bend:bool) -> picture
         items += Edge(absolute(point_at(guide, 0)), absolute(point_at(guide, len(guide))), curve: guide, stroke: ink, thickness: 1.2pt, marks: [Mark(kind, size: 18pt, bend: bend)])
         items += Node(typ[#huak.kind], absolute(origin+(8pt, -16pt)), name: kind, shape: none, snap: false)
     end
-    return diagram(items, margin: 12pt)
+    diagram(items, margin: 12pt)
 end
 
 export comparison := picture(500pt, 195pt)

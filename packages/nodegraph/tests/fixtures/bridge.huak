@@ -11,11 +11,11 @@ import "../../nodegraph/curves.huak" as curves
 import "../../nodegraph/render.huak" as render
 
 fn has_ink(ink:path, probe:path) -> bool
-    return len(bounds(region_intersection(ink, probe))) == 2
+    len(bounds(region_intersection(ink, probe))) == 2
 end
 
 fn edge_ink(item:any, under:list) -> render.PaintedObject
-    return render.edge_object(item, under, true)
+    render.edge_object(item, under, true)
 end
 
 // 1. Single orthogonal crossing: semicircular arch upward in "auto", leaving

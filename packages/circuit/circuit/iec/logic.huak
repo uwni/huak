@@ -7,10 +7,11 @@ import "../parts.huak".{d_flip_flop_symbol, logic_output}
 import "grid.huak".symbol
 
 fn qualifier(kind:string, n:int) -> text
-    if kind == "and" then return typ[#text("&")] end
-    if kind == "or" then return typ[≥1] end
-    if n == 2 then return typ[=1] end
-    return typ[2k+1]
+    if kind == "and" then typ[#text("&")]
+    elseif kind == "or" then typ[≥1]
+    elseif n == 2 then typ[=1]
+    else typ[2k+1]
+    end
 end
 
 fn rectangular(at:any, pins:list, h:length, label:text, inverted:bool, style:Style) -> Node
@@ -22,12 +23,12 @@ fn rectangular(at:any, pins:list, h:length, label:text, inverted:bool, style:Sty
         trace(art, path(p, (-16*u, p.y)), style)
     end
     pins += [logic_output(art, inverted, style)]
-    return symbol(at, (52*u, 2*h), pins, style, outline: rectangle((-16*u, -h), 32*u, 2*h), content: art)
+    symbol(at, (52*u, 2*h), pins, style, outline: rectangle((-16*u, -h), 32*u, 2*h), content: art)
 end
 
 fn unary(inverted:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
-    return rectangular(at, [Anchor("A", (-26*u, 0pt), port: true)], 16*u, typ[1], inverted, style)
+    rectangular(at, [Anchor("A", (-26*u, 0pt), port: true)], 16*u, typ[1], inverted, style)
 end
 
 export buffer := unary.with(false)
@@ -39,7 +40,7 @@ fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length
     spacing := pin_pitch(pitch, style)
     h := extent(n, spacing, 32*u, style)/2
     pins := bank(numbered("A", n), (-26*u, 0pt), spacing)
-    return rectangular(at, pins, h, qualifier(kind, n), inverted, style)
+    rectangular(at, pins, h, qualifier(kind, n), inverted, style)
 end
 
 export and_gate := gate.with("and", false)
@@ -50,5 +51,5 @@ export xor_gate := gate.with("xor", false)
 export xnor_gate := gate.with("xor", true)
 
 export fn d_flip_flop(at:any = grid(0, 0); style:Style = Style()) -> Node
-    return d_flip_flop_symbol(at, style)
+    d_flip_flop_symbol(at, style)
 end

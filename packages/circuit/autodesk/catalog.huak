@@ -43,10 +43,10 @@ height := h*rows+108pt
 result := picture(width, height)
 append(result, fill(rectangle((0pt, 0pt), width, height), rgb(1, 1, 1)))
 fn heading(value:string, size:length, paint:color) -> text
-    return typ[#text(font: "Libertinus Sans", size: huak.size, fill: huak.paint, weight: "bold", huak.value)]
+    typ[#text(font: "Libertinus Sans", size: huak.size, fill: huak.paint, weight: "bold", huak.value)]
 end
 fn caption(value:string, size:length) -> text
-    return typ[#text(font: "Libertinus Sans", size: huak.size, fill: huak.muted, huak.value)]
+    typ[#text(font: "Libertinus Sans", size: huak.size, fill: huak.muted, huak.value)]
 end
 append(result, label(heading("AUTOCAD ELECTRICAL    /    2027", 8pt, accent), (26pt, height-24pt)))
 append(result, label(heading("IEC 60617", 20pt, ink), (26pt, height-51pt)))

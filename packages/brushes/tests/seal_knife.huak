@@ -12,7 +12,7 @@ fn has_flat_cap(shape:path, point:vec2, tangent:vec2, width:length) -> bool
         if math.norm(c[0]-(point-offset)) < 0.002pt and math.norm(c[3]-(point+offset)) < 0.002pt then return true end
         if math.norm(c[3]-(point-offset)) < 0.002pt and math.norm(c[0]-(point+offset)) < 0.002pt then return true end
     end
-    return false
+    false
 end
 
 oblique := geometry.bezier((0pt, 0pt), (8pt, 6pt), (14pt, 13pt), (20pt, 5pt))
@@ -44,7 +44,7 @@ assert(len(subpaths(plain_rim)) == 2, "a rotating blade leaves the frame open in
 assert(len(region_difference(circle((2.2pt, 2.2pt), 0.1pt), plain_rim)) == 0, "cover the outer turn at the seam")
 
 fn smooth_stroke(curve:path, width:length) -> path
-    return seal_knife(curve, width, "zhuwen", chip_size: 0, corner_scale: 0)
+    seal_knife(curve, width, "zhuwen", chip_size: 0, corner_scale: 0)
 end
 
 line := path((0pt, 0pt), (75pt, 0pt))

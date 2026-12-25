@@ -4,9 +4,9 @@ import math.{abs, max, sqrt}
 
 // The same horizontal scale for three different types of boundary.
 // Even a single initial segment must preserve the exact linear corners.
-fn tent(x:float) -> float return max(0, 1-abs(2*x-0.6)) end
-fn cap(x:float) -> float return sqrt(1-x*x) end
-fn reciprocal(x:float) -> float return 1/(2*x*x-1) end
+fn tent(x:float) -> float; max(0, 1-abs(2*x-0.6)) end
+fn cap(x:float) -> float; sqrt(1-x*x) end
+fn reciprocal(x:float) -> float; 1/(2*x*x-1) end
 
 x := Scale(limits: [-2, 2])
 positive := Scale(limits: [-0.12, 1.16])

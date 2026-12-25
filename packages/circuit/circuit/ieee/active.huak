@@ -21,7 +21,7 @@ fn bipolar(p_type:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
     branch := path(bar.point-(0pt, 4*u), emitter.point)
     if p_type then branch = geometry.reverse(branch) end
     arrow(art, branch, style, length: 8*u)
-    return symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, outline: circle((0pt, 0pt), 25*u), content: art)
+    symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, outline: circle((0pt, 0pt), 25*u), content: art)
 end
 
 export npn := bipolar.with(false)
@@ -41,7 +41,7 @@ fn mos(p_type:bool, at:any = grid(0, 0); style:Style = ieee_default) -> Node
     trace(art, path(gate.point, (x, 0pt)), style)
     trace(art, path((-6*u, 10*u), (-6*u, -10*u)), style)
     trace(art, path([drain.point, (10*u, y/2), (-2*u, y/2), (-2*u, -y/2), (10*u, -y/2), source.point]), style)
-    return symbol(at, (44*u, 44*u), [gate, drain, source], style, content: art)
+    symbol(at, (44*u, 44*u), [gate, drain, source], style, content: art)
 end
 
 export nmos := mos.with(false)
@@ -60,5 +60,5 @@ export fn op_amp(at:any = grid(0, 0); power:bool = false, style:Style = ieee_def
     end
     append(art, polarity(6*u, style:), translate(plus.point+(8*u, 0pt)))
     append(art, polarity(6*u, positive: false, style:), translate(minus.point+(8*u, 0pt)))
-    return symbol(at, (48*u, 48*u), pins, style, outline:, content: art)
+    symbol(at, (48*u, 48*u), pins, style, outline:, content: art)
 end

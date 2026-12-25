@@ -143,7 +143,7 @@ end
 fn box_of(style:c.Style) -> list
     art := picture()
     common.arrow(art, path((0pt, 0pt), (20pt, 0pt)), style)
-    return bounds(region(art))
+    bounds(region(art))
 end
 base_style := c.Style()
 wide_style := c.Style(unit_length: 2*base_style.unit_length)

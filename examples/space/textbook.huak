@@ -27,7 +27,7 @@ scheme := theme.light()
 inks := [scheme.secondary.alpha(0.85), scheme.accent.alpha(0.85)]
 
 fn drawn(line:any) -> bool
-    return line.kind == "outline" or line.kind == "edge"
+    line.kind == "outline" or line.kind == "edge"
 end
 
 // The lines each solid hides, for the coloring to show through its ink.
@@ -37,7 +37,7 @@ fn behind(source:int) -> picture
     for line in view.lines do
         if line.source == source and drawn(line) and not line.visible then append(hidden, draw(line.curve, dashed)) end
     end
-    return hidden
+    hidden
 end
 
 default drawing picture() do

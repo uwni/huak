@@ -16,13 +16,13 @@ export struct Theme
 end
 
 export fn light() -> Theme
-    return Theme()
+    Theme()
 end
 
 export fn dark() -> Theme
     import colors.{graphite, muscovite, chalk}
     series := [mix(c, muscovite, 0.42, space: "oklab") for c in palette.huak()]
-    return Theme(
+    Theme(
         paper: graphite,
         ink: chalk,
         primary: series[0],
@@ -37,7 +37,7 @@ end
 export fn monochrome() -> Theme
     import colors.{graphite, white}
     gray := mix.with(graphite, white)
-    return Theme(
+    Theme(
         paper: white,
         ink: graphite,
         primary: gray(0.08),

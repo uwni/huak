@@ -33,7 +33,7 @@ export fn bind(sets:list, spec:Ticks, mapping:cuts.Mapping, cell:vec2) -> TickSe
     result := TickSet(spec, mapping.domain, available, count)
     result.fixed = spec.values != none or spec.step != none or spec.decades != none
     sets += [result]
-    return result
+    result
 end
 
 fn automatic(r:TickSet) -> list
@@ -63,12 +63,12 @@ fn automatic(r:TickSet) -> list
             else result += values end
         end
     end
-    return result
+    result
 end
 
 fn in_piece(scale:scales.Domain, value:any) -> bool
     t := scales.coordinate(scale, value)
-    return t >= 0 and t <= 1
+    t >= 0 and t <= 1
 end
 
 fn resolve_minors(r:TickSet)
@@ -112,5 +112,5 @@ export fn refine(sets:list) -> bool
         resolve_minors(r)
         changed = true
     end
-    return changed
+    changed
 end

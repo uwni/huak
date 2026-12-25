@@ -14,13 +14,12 @@ fn member(views:list, panel:any) -> View
     i := 0
     while i < len(views) and not same_ref(views[i].source, panel) do i = i+1 end
     assert(i < len(views), "grid panel belongs to another figure")
-    return views[i]
+    views[i]
 end
 
 // Page order is known from the cells before text measurement starts.
 fn order(view:View, along_x:bool) -> int
-    if along_x then return -int(view.source.cell.x) end
-    return int(view.source.cell.y)
+    if along_x then -int(view.source.cell.x) else int(view.source.cell.y) end
 end
 
 struct GridLayout(spec:Grid, targets:list, reference:Mapping, ticks:selections.TickSet)
@@ -93,7 +92,7 @@ export fn prepare(fig:Figure, views:list, sets:list, cell:vec2) -> list
             if z != none then bind3d(result, views, grid, z, "z", sets, cell) end
         end
     end
-    return result
+    result
 end
 
 fn extend(result:list, low:length, high:length)
@@ -126,7 +125,7 @@ fn runs(views:list, along_x:bool, distance:length? = none) -> list
             extend(result, low+pieces[k].start, low+pieces[k].stop)
         end
     end
-    return result
+    result
 end
 
 fn draw_lines(dst:picture, layout:GridLayout, ink:pen)
@@ -166,7 +165,7 @@ fn draw_lines(dst:picture, layout:GridLayout, ink:pen)
 end
 
 fn grid_pen(grid:Grid, fig:Figure) -> pen
-    return grid.pen ?? if grid.level == "minor" then
+    grid.pen ?? if grid.level == "minor" then
         pen(fig.grid_color.alpha(fig.grid_color.a*0.5), 0.3pt)
     else
         pen(fig.grid_color, 0.4pt)
@@ -174,12 +173,11 @@ fn grid_pen(grid:Grid, fig:Figure) -> pen
 end
 
 fn grid_ticks(layout:GridLayout) -> list
-    if layout.spec.level == "minor" then return layout.ticks.minor end
-    return layout.ticks.major
+    if layout.spec.level == "minor" then layout.ticks.minor else layout.ticks.major end
 end
 
 export fn entries3d(layouts:list, fig:Figure, view:View) -> list
-    return [Grid3DEntry(layout.axis, layout.reference.domain, grid_ticks(layout), grid_pen(layout.spec, fig)) for layout in layouts if layout.is_3d and same_ref(layout.targets[0], view)]
+    [Grid3DEntry(layout.axis, layout.reference.domain, grid_ticks(layout), grid_pen(layout.spec, fig)) for layout in layouts if layout.is_3d and same_ref(layout.targets[0], view)]
 end
 
 export fn paint(dst:picture, fig:Figure, layouts:list, foreground:bool = false)

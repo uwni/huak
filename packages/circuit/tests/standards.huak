@@ -9,13 +9,13 @@ import "@uwni/nodegraph".{Node, grid, insert}
 import "../circuit.huak" as c
 
 fn art(node:Node) -> object
-    return node.content ?? picture()
+    node.content ?? picture()
 end
 
 fn ink_gap(first:object, second:object) -> length
     a := bounds(region(first))
     b := bounds(region(second))
-    return b[0].x-a[1].x
+    b[0].x-a[1].x
 end
 
 reference_style := c.Style()
@@ -40,7 +40,7 @@ for width in [1.2pt, 2pt] do
 end
 
 fn ink_at(node:Node, spot:vec2) -> bool
-    return len(bounds(region_intersection(region(art(node)), circle(spot, 0.25pt)))) == 2
+    len(bounds(region_intersection(region(art(node)), circle(spot, 0.25pt)))) == 2
 end
 
 ieee := c.Style(standard: "ieee")

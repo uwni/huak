@@ -11,7 +11,7 @@ fn theme_for(spec:BarLabels, fig:Figure, size:length) -> typ.module
     // A user style may override the figure ink. An explicit label color
     // belongs to the text itself, inside that style.
     explicit := spec.color != none
-    return typ.module[
+    typ.module[
         #let style(body) = {
             set text(size: huak.size, fill: huak.ink)
             huak.theme.style(if huak.explicit { text(fill: huak.ink, body) } else { body })
@@ -36,7 +36,7 @@ fn caption(spec:BarLabels, d:BarDatum, size:length, theme:typ.module) -> text?
         if literal == none then return none end
         return labels.literal(literal, size, theme)
     end
-    return labels.number(d.value, size, "auto", theme)
+    labels.number(d.value, size, "auto", theme)
 end
 
 export fn prepare(batch:BarCaptions, fig:Figure, ax:Panel)
@@ -59,7 +59,7 @@ export fn anchor(batch:BarCaptions, a:vec2, b:vec2) -> vec2
     center := (a+b)/2
     if batch.spec.position == "center" then return center end
     if batch.horizontal then return (b.x, center.y) end
-    return (center.x, b.y)
+    (center.x, b.y)
 end
 
 export fn paint(dst:picture, panel:View, batch:BarCaptions, body:text, p:vec2, a:vec2, b:vec2)

@@ -35,7 +35,7 @@ fn resolve(nodes:list, lookup:dict, name:string) -> Node
         nodes += [node]
         lookup[name] = node
     end
-    return lookup[name]
+    lookup[name]
 end
 
 // Kahn traversal assigns the longest upstream distance, even for an
@@ -62,7 +62,7 @@ fn columns(nodes:list) -> list
         column:list := result[node.depth]
         column += [node]
     end
-    return result
+    result
 end
 
 // Stack each side independently, in the vertical order of its neighbours.
@@ -132,7 +132,7 @@ export fn layout(flows:list, width:length, height:length, node_width:length, gap
         ports(node.incoming, node.top-(node.height-unit*node.received)/2, false)
         ports(node.outgoing, node.top-(node.height-unit*node.sent)/2, true)
     end
-    return nodes
+    nodes
 end
 
 // The endpoints lie on the upper boundary of the band.
@@ -142,7 +142,7 @@ export fn ribbon(a:vec2, b:vec2, thickness:length) -> path
     dy := (0pt, thickness)
     upper := bezier(a, a+dx, b-dx, b)
     lower := bezier(b-dy, b-dy-dx, a-dy+dx, a-dy)
-    return closed(joined(joined(upper, path(b, b-dy)), lower))
+    closed(joined(joined(upper, path(b, b-dy)), lower))
 end
 
 export fn sankey(flows:list; width:length = 400pt, height:length = 220pt, node_width:length = 10pt, gap:length = 16pt, colors:list = palette.huak(), opacity:float = 0.36, labels:bool = true, font_size:length = 10pt) -> picture
@@ -168,5 +168,5 @@ export fn sankey(flows:list; width:length = 400pt, height:length = 220pt, node_w
             else place(dst, body, (node.x+node_width+5pt, y), (0, 0.5)) end
         end
     end
-    return dst
+    dst
 end

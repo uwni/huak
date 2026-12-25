@@ -8,8 +8,7 @@ end
 // optional brush remain open when the returned function is called.
 export fn eraser(parent:picture, targets:list, brush:pen? = none) -> fn(path; brush:pen = _)
     erase := objects.exclude.with(parent, copy(targets))
-    if brush != none then return erase.with(brush:) end
-    return erase
+    if brush != none then erase.with(brush:) else erase end
 end
 
 precedence insertion

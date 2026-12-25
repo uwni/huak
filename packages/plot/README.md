@@ -77,7 +77,7 @@ default render fig
 下图底轴以纳米为单位，顶轴以太赫兹为单位。竖线按频率每隔 10 THz 绘制，沿波长方向的间距逐渐增大。
 
 ```huak
-fn reciprocal(x:float) -> float return 299792.458/x end
+fn reciprocal(x:float) -> float; 299792.458/x; end
 wavelength := Scale(limits: [1200, 1650])
 frequency := derived(wavelength, forward: reciprocal, inverse: reciprocal)
 channels := Ticks(step: 10)
@@ -154,15 +154,15 @@ end
 
 ```huak
 fn gate(x:int) -> float
-    if x%3 == 1 then return 1 else return 0 end
+    if x%3 == 1 then 1 else 0 end
 end
 
 fn ramp(x:float) -> float
-    if x < 1 then return 0
-    elseif x < 2 then return x-1
-    elseif x < 4 then return 1
-    elseif x < 7 then return (7-x)/3
-    else return 0 end
+    if x < 1 then 0
+    elseif x < 2 then x-1
+    elseif x < 4 then 1
+    elseif x < 7 then (7-x)/3
+    else 0 end
 end
 
 plotting ax do

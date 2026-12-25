@@ -10,7 +10,7 @@ import "@uwni/arrows" as arrows
 import "@uwni/circuit" as c
 
 export fn point(pair:list, u:length) -> vec2
-    return (pair[0]*u, pair[1]*u)
+    (pair[0]*u, pair[1]*u)
 end
 
 fn segment(v:list, next:list, u:length) -> path
@@ -20,7 +20,7 @@ fn segment(v:list, next:list, u:length) -> path
     t:float := v[2]
     d := b-a
     center := (a+b)/2+(-d.y, d.x)*((1-t*t)/(4*t))
-    return arc(center, norm(a-center), atan2(a.y-center.y, a.x-center.x), 4*atan2(t, 1))
+    arc(center, norm(a-center), atan2(a.y-center.y, a.x-center.x), 4*atan2(t, 1))
 end
 
 fn poly(vertices:list, loop:bool, u:length) -> path
@@ -39,11 +39,11 @@ fn poly(vertices:list, loop:bool, u:length) -> path
     if loop then
         curve = closed(joined(curve, segment(vertices[len(vertices)-1], vertices[0], u)))
     end
-    return curve
+    curve
 end
 
 fn cubic(p:list, u:length) -> path
-    return bezier(point(p[0], u), point(p[1], u), point(p[2], u), point(p[3], u))
+    bezier(point(p[0], u), point(p[1], u), point(p[2], u), point(p[3], u))
 end
 
 zero := (0pt, 0pt)
@@ -63,11 +63,11 @@ fn contour(kind:string, v:any, u:length) -> path
         return curve
     end
     assert(kind == "polygon" or kind == "polyline", "unknown CAD path")
-    return poly(v, kind == "polygon", u)
+    poly(v, kind == "polygon", u)
 end
 
 fn placement(p:list, degrees:float, u:length) -> transform
-    return compose(rotate(degrees*1deg), translate(point(p, u)))
+    compose(rotate(degrees*1deg), translate(point(p, u)))
 end
 
 // Both solid faces and pattern masks use these same native primitives.
@@ -77,7 +77,7 @@ fn boundary(item:list, u:length) -> path
         return transformed(rectangle(zero, item[2]*u, item[3]*u), placement(item[1], item[4], u))
     end
     assert(item[0] == "solid", "unknown fill boundary")
-    return poly(item[1], true, u)
+    poly(item[1], true, u)
 end
 
 fn shading(item:list, u:length, ink:color, width:length) -> object
@@ -88,7 +88,7 @@ fn shading(item:list, u:length, ink:color, width:length) -> object
     offset := point(item[3], u)
     theta := item[4]*1deg
     pitch := abs(dot(offset, (-sin(theta), cos(theta))))
-    return engraving.hatch(area, pitch, width, theta, ink, origin: point(item[2], u))
+    engraving.hatch(area, pitch, width, theta, ink, origin: point(item[2], u))
 end
 
 // The CAD box positions a single selectable Typst frame. Preserve the
@@ -99,8 +99,7 @@ fn lettering_pose(glyph:object, extent:vec2, formula:bool) -> transform
     center := (box[0]+box[1])/2
     x := extent.x/size.x
     y := extent.y/size.y
-    if formula then return compose(translate(-center), scale(min(x, y))) end
-    return compose(translate(-center), scale(x, y))
+    if formula then compose(translate(-center), scale(min(x, y))) else compose(translate(-center), scale(x, y)) end
 end
 
 fn element(item:list, u:length, ink:color, thickness:length) -> object
@@ -132,7 +131,7 @@ fn element(item:list, u:length, ink:color, thickness:length) -> object
         head := arrows.triangle.with(length: params["length"]*u, width: params["width"]*u)
         return arrows.line(curve, brush, tip: arrows.rigid(head))
     end
-    return draw(curve, brush)
+    draw(curve, brush)
 end
 
 // A caller's Typst frame retains its own fonts, math layout and colors.
@@ -185,5 +184,5 @@ export fn render(items:list, elements:list, u:length, ink:color, thickness:lengt
             append(art, copy(master), pose)
         end
     end
-    return art
+    art
 end

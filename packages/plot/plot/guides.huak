@@ -43,7 +43,7 @@ end
 fn title_share(align:string) -> float
     if align == "left" then return 0.0 end
     if align == "right" then return 1.0 end
-    return 0.5
+    0.5
 end
 
 // Measure the very same samples and labels we paint. Spacing between

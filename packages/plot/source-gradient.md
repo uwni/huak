@@ -3,11 +3,11 @@
 [Gaussian chirplet](examples/chirplet.huak) 的相位以周为单位，写成 $20t+16t^2$。求导得到瞬时频率 $20+32t$ Hz。时间从 $-0.5$ 秒变到 $0.5$ 秒时，频率从 4 Hz 增至 36 Hz。顶部频率轴通过 `derived` 与底部时间轴共用同一个映射。
 
 ```huak
-fn hz(t:float) -> float return 20+32*t end
+fn hz(t:float) -> float; 20+32*t; end
 interval := [-0.5, 0.5]
 band := [hz(interval[0]), hz(interval[1])]
 fn spectrum(f:float) -> color
-    return color.sample([color.hex("bc3023"), color.hex("9850a4"), color.hex("0045ea")], f, levels: [4, 20, 36], space: "oklab")
+    color.sample([color.hex("bc3023"), color.hex("9850a4"), color.hex("0045ea")], f, levels: [4, 20, 36], space: "oklab")
 end
 
 ink := pen(gradient.source(spectrum, from: interval, to: band), 1.55pt)

@@ -7,7 +7,7 @@ import "../../nodegraph.huak" as nodegraph
 import "../../nodegraph/render.huak" as render
 
 fn same(a:length, b:length) -> bool
-    return a-b < 1e-9pt and b-a < 1e-9pt
+    a-b < 1e-9pt and b-a < 1e-9pt
 end
 
 rule := 0.4pt

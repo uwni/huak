@@ -41,7 +41,7 @@ fn load(column:int) -> Distribution
     mode := "zhuwen"
     if column == 3 then mode = "baiwen" end
     spectrum := [[float(row[k]) for k in 1:5] for row in spectrum_rows[1:] if row[0] == mode]
-    return Distribution(widths: hist["width_mm"], inner: hist["corner_inner_mm"], outer: hist["corner_outer_mm"], spectrum:, grain: groups["grain"], rock: groups["rock"], qingtian: groups["qingtian"], album: groups["album"])
+    Distribution(widths: hist["width_mm"], inner: hist["corner_inner_mm"], outer: hist["corner_outer_mm"], spectrum:, grain: groups["grain"], rock: groups["rock"], qingtian: groups["qingtian"], album: groups["album"])
 end
 
 export laws := {"zhuwen": load(2), "baiwen": load(3)}
@@ -52,7 +52,7 @@ fn draw_bin(law:Histogram) -> float
     for band in law.bands do
         if ticket <= band.y then return band.x end
     end
-    return law.bands[len(law.bands)-1].x
+    law.bands[len(law.bands)-1].x
 end
 
 // Chip bins have lower bounds; corner bins contain rounded bisector distances.
@@ -60,10 +60,9 @@ export fn opening(law:Distribution) -> float
     bin := draw_bin(law.widths)
     low := max(bin, law.grain["low"])
     high := min(bin + 0.1, law.grain["high"])
-    return low + random() * (high - low)
+    low + random() * (high - low)
 end
 
 export fn corner_depth(law:Distribution, convex:bool) -> length
-    if convex then return draw_bin(law.outer) * 1mm end
-    return draw_bin(law.inner) * 1mm
+    if convex then draw_bin(law.outer) * 1mm else draw_bin(law.inner) * 1mm end
 end

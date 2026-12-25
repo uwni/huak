@@ -36,7 +36,7 @@ param xing_height:float = 1.2
 // 以部件自己的原點縮放，再將該原點放到指定位置。
 fn place(guide:path, origin:vec2, sx:float = 1, sy:float = 1) -> path
     assert(sx > 0 and sy > 0, "width and height scales must be positive")
-    return transformed(guide, compose(scale(sx, sy), translate(origin)))
+    transformed(guide, compose(scale(sx, sy), translate(origin)))
 end
 
 fn frame(radius:length) -> path
@@ -55,7 +55,7 @@ fn frame(radius:length) -> path
         corner := corners[i]
         rim = rim & (point_at(rim, len(rim)) -- point_at(corner, 0)) & corner
     end
-    return closed(rim)
+    closed(rim)
 end
 
 // 煢：取「榮」的雙火與冖（《漢印文字徵》六卷四葉），下配「訊」右旁的卂（三卷四葉）。
@@ -96,7 +96,7 @@ seed(random_seed)
 export seal := picture()
 default seal
 fn carve(guide:path) -> path
-    return seal_knife(guide, stroke_width, "zhuwen", chip_size:, density:,
+    seal_knife(guide, stroke_width, "zhuwen", chip_size:, density:,
         corner_scale:, wander:, spectrum:, cap: "round", cap_roundness:)
 end
 

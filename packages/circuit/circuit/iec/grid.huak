@@ -59,13 +59,12 @@ grid_pages := {
 }
 
 export fn grid_page(reference:string) -> int?
-    if dict_contains(grid_pages, reference) then return grid_pages[reference] end
-    return none
+    if dict_contains(grid_pages, reference) then grid_pages[reference] else none end
 end
 
 export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none, grid_reference:string? = none) -> Node
     if grid_reference != none then
         assert(grid_page(grid_reference) != none, "unknown IEC grid reference: "+grid_reference)
     end
-    return core_symbol(at, size, anchors, style, outline:, content:)
+    core_symbol(at, size, anchors, style, outline:, content:)
 end

@@ -17,12 +17,11 @@ line := tips.Line(paint: black, thickness: 1pt)
 fn tip_mark(description:model.Mark) -> tips.Mark
     shape := marks.ends([description], black, 1pt, 8pt).tip
     assert(shape != none)
-    if shape != none then return shape(line) end
-    return tips.Mark(pieces: [], back: 0pt)
+    if shape != none then shape(line) else tips.Mark(pieces: [], back: 0pt) end
 end
 
 fn ink(shape:tips.Mark) -> path
-    return region_union(region(tips.glyph(shape)), compound([]))
+    region_union(region(tips.glyph(shape)), compound([]))
 end
 
 // sharpness and delta shape a head; stroke paints it.
@@ -47,11 +46,11 @@ print("cross and slash checks passed")
 // edge runs on into its hooks as one path, and nothing passes either end.
 fn edge_ink(e:Edge) -> path
     resolved := geometry([e])
-    return region_union(region(render.edge_object(resolved.objects[0]).content), compound([]))
+    region_union(region(render.edge_object(resolved.objects[0]).content), compound([]))
 end
 
 fn inked_near(area:path, at:vec2) -> bool
-    return len(bounds(region_intersection(area, circle(at, 0.3pt)))) == 2
+    len(bounds(region_intersection(area, circle(at, 0.3pt)))) == 2
 end
 
 start := absolute((0pt, 0pt))

@@ -13,7 +13,7 @@ export fn loop_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     trace(art, path([(-m, -3.5*m), (-m, -1.5*m), (-3*m, 0.5*m), (0pt, 3.5*m), (3*m, 0.5*m), (m, -1.5*m), (m, -3.5*m)]), style)
     pins := [Anchor("A", (-m, -3.5*m), port: true), Anchor("B", (m, -3.5*m), port: true)]
-    return symbol(at, (6*m, 7*m), pins, style, content: art, grid_reference: "S01111")
+    symbol(at, (6*m, 7*m), pins, style, content: art, grid_reference: "S01111")
 end
 
 // S01112 p.910: rhombic antenna terminated by a resistor.
@@ -24,7 +24,7 @@ export fn rhombic_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path([(-5*m, -0.5*m), (-4*m, -0.5*m), (m, -2.5*m), (4*m, -1.5*m), (4*m, -m)]), style)
     trace(art, rectangle((3.5*m, -m), m, 2*m), style)
     pins := [Anchor("A", (-5*m, 0.5*m), port: true), Anchor("B", (-5*m, -0.5*m), port: true)]
-    return symbol(at, (10*m, 5*m), pins, style, content: art, grid_reference: "S01112")
+    symbol(at, (10*m, 5*m), pins, style, content: art, grid_reference: "S01112")
 end
 
 // S01114 p.911: magnetic rod (ferrite) antenna.
@@ -36,7 +36,7 @@ export fn ferrite_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     coil := transformed(winding(0.5*m, turns: 4), translate((0pt, -2.25*m)))
     trace(art, with_leads((-m, -3.5*m), coil, (m, -3.5*m)), style)
     pins := [Anchor("A", (-m, -3.5*m), port: true), Anchor("B", (m, -3.5*m), port: true)]
-    return symbol(at, (4*m, 7*m), pins, style, content: art, grid_reference: "S01114")
+    symbol(at, (4*m, 7*m), pins, style, content: art, grid_reference: "S01114")
 end
 
 // S01115 p.912: dipole antenna.
@@ -46,7 +46,7 @@ export fn dipole(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path([(-3.5*m, 0.5*m), (-0.5*m, 0.5*m), (-0.5*m, -0.5*m)]), style)
     trace(art, path([(3.5*m, 0.5*m), (0.5*m, 0.5*m), (0.5*m, -0.5*m)]), style)
     pins := [Anchor("A", (-0.5*m, -0.5*m), port: true), Anchor("B", (0.5*m, -0.5*m), port: true)]
-    return symbol(at, (7*m, m), pins, style, content: art, grid_reference: "S01115")
+    symbol(at, (7*m, m), pins, style, content: art, grid_reference: "S01115")
 end
 
 // S01116 p.913: folded dipole antenna.
@@ -55,7 +55,7 @@ export fn folded_dipole(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     trace(art, path([(-0.5*m, -m), (-0.5*m, 0pt), (-3.5*m, 0pt), (-3.5*m, m), (3.5*m, m), (3.5*m, 0pt), (0.5*m, 0pt), (0.5*m, -m)]), style)
     pins := [Anchor("A", (-0.5*m, -m), port: true), Anchor("B", (0.5*m, -m), port: true)]
-    return symbol(at, (7*m, 2*m), pins, style, content: art, grid_reference: "S01116")
+    symbol(at, (7*m, 2*m), pins, style, content: art, grid_reference: "S01116")
 end
 
 // S01119 p.914: folded dipole with balun and coaxial feeder.
@@ -69,7 +69,7 @@ export fn folded_dipole_balun(at:any = grid(0, 0); style:Style = Style()) -> Nod
     trace(art, path((0pt, 1.5*m), (0pt, -3*m)), style)
     trace(art, circle((0pt, -m), m), style)
     trace(art, path((m, -2*m), (m, 0pt)), style)
-    return symbol(at, (6*m, 6*m), [Anchor("A", (0pt, -3*m), port: true)], style, content: art, grid_reference: "S01119")
+    symbol(at, (6*m, 6*m), [Anchor("A", (0pt, -3*m), port: true)], style, content: art, grid_reference: "S01119")
 end
 
 // S01120 p.915: slot antenna with rectangular waveguide feeder.
@@ -82,7 +82,7 @@ export fn slot_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     end
     trace(art, path((0pt, 1.5*m), (0pt, -2.5*m)), style)
     trace(art, rectangle((-0.75*m, -0.8*m), 1.5*m, 0.8*m), style)
-    return symbol(at, (5*m, 5*m), [Anchor("A", (0pt, -2.5*m), port: true)], style, content: art, grid_reference: "S01120")
+    symbol(at, (5*m, 5*m), [Anchor("A", (0pt, -2.5*m), port: true)], style, content: art, grid_reference: "S01120")
 end
 
 // S01121 p.916: horn antenna.
@@ -91,7 +91,7 @@ export fn horn_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     trace(art, path((-2*m, 0pt), (0pt, 0pt)), style)
     trace(art, path([(2*m, m), (0pt, 0pt), (2*m, -m)]), style)
-    return symbol(at, (4*m, 2*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01121")
+    symbol(at, (4*m, 2*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01121")
 end
 
 // S01122 p.917: cheese reflector with horn and rectangular waveguide feeder.
@@ -102,7 +102,7 @@ export fn cheese_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, rectangle((-4*m, -0.85*m), m, 1.7*m), style)
     trace(art, path([(0pt, m), (-2*m, 0pt), (0pt, -m)]), style)
     trace(art, path([(m, m), (5*m, m), (5*m, -m), (m, -m)]), style)
-    return symbol(at, (10*m, 2*m), [Anchor("A", (-5*m, 0pt), port: true)], style, content: art, grid_reference: "S01122")
+    symbol(at, (10*m, 2*m), [Anchor("A", (-5*m, 0pt), port: true)], style, content: art, grid_reference: "S01122")
 end
 
 // S01123 p.918: parabolic antenna with rectangular waveguide feeder.
@@ -114,7 +114,7 @@ export fn parabolic_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     // Exact degree-elevated parabola through (2M, +-4M) with vertex (0.5M, 0).
     dish := bezier((2*m, 4*m), (0pt, 4/3*m), (0pt, -4/3*m), (2*m, -4*m))
     trace(art, dish, style)
-    return symbol(at, (4*m, 8*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01123")
+    symbol(at, (4*m, 8*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01123")
 end
 
 // S01124 p.919: horn reflector antenna with circular waveguide feeder.
@@ -127,5 +127,5 @@ export fn horn_reflector_antenna(at:any = grid(0, 0); style:Style = Style()) -> 
     lower := path((-2*m, 0pt), (2*m, -m))
     reflector := bezier((2*m, -m), (3.8*m, -1.1*m), (5*m, 0.2*m), (5*m, 2*m))
     trace(art, joined(lower, reflector), style)
-    return symbol(at, (10*m, 4*m), [Anchor("A", (-5*m, 0pt), port: true)], style, content: art, grid_reference: "S01124")
+    symbol(at, (10*m, 4*m), [Anchor("A", (-5*m, 0pt), port: true)], style, content: art, grid_reference: "S01124")
 end

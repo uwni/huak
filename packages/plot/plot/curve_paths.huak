@@ -26,11 +26,11 @@ fn vertical_grid(p:vec2, context:CurveMap) -> vec2
         else u = t*(2-t) end
     end
     if t <= 0 or t >= 1 then return p end
-    return (context.start+span*u, 0pt)
+    (context.start+span*u, 0pt)
 end
 
 fn vertical_point(p:vec2, context:CurveMap) -> vec2
-    return graph_point(vertical_grid(p, context), context)
+    graph_point(vertical_grid(p, context), context)
 end
 
 // The display grid can round to the other side of a known boundary.
@@ -46,7 +46,7 @@ fn graph_point(p:vec2, context:CurveMap) -> vec2
     elseif x > context.high then x = context.high end
     f := context.f
     y:float := f(x)
-    return affine_point(panel, x, y)
+    affine_point(panel, x, y)
 end
 
 // Raw arguments are already inside the piece. At its endpoints use
@@ -61,7 +61,7 @@ fn graph_at(x:float, context:CurveMap) -> vec2
         f := context.f
         f(x)
     end
-    return affine_point(context.panel, x, y)
+    affine_point(context.panel, x, y)
 end
 
 fn parametric_point(p:vec2, context:CurveMap) -> vec2
@@ -69,7 +69,7 @@ fn parametric_point(p:vec2, context:CurveMap) -> vec2
     high := context.high
     f := context.f
     q:vec2 := f(min(max(low+(high-low)*(p.x/1pt), low), high))
-    return affine_point(context.panel, q.x, q.y)
+    affine_point(context.panel, q.x, q.y)
 end
 
 // The original grid chooses each subdivision, including at a vertical
@@ -78,7 +78,7 @@ fn argument(p:vec2, context:CurveMap) -> float
     if p.x == context.a then return context.low end
     if p.x == context.b then return context.high end
     if context.slow_start or context.slow_stop then p = vertical_grid(p, context) end
-    return min(max(scales.value_at(context.panel.x, p.x/1pt), context.low), context.high)
+    min(max(scales.value_at(context.panel.x, p.x/1pt), context.low), context.high)
 end
 
 fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, high:float, piece:dict?)
@@ -131,11 +131,11 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
 end
 
 fn step_vertex(panel:View, x:any, y:any) -> vec2
-    return (x*1pt, panel.origin.y+panel.size.y*scales.coordinate(panel.y, y))
+    (x*1pt, panel.origin.y+panel.size.y*scales.coordinate(panel.y, y))
 end
 
 fn step_point(p:vec2, panel:View) -> vec2
-    return (panel.origin.x+panel.size.x*scales.coordinate(panel.x, p.x/1pt), p.y)
+    (panel.origin.x+panel.size.x*scales.coordinate(panel.x, p.x/1pt), p.y)
 end
 
 fn flush(dst:picture, points:list, stroke:pen, panel:View, tolerance:length)

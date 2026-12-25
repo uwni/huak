@@ -10,7 +10,7 @@ fn chirplet(p:vec2) -> vec2
     t := p.x / span - 0.5
     phase := math.TAU * (20 * t + 16 * t * t)
     envelope := math.E ^ (-0.5 * (t / 0.16)^2)
-    return (p.x, 46pt * envelope * math.cos(phase))
+    (p.x, 46pt * envelope * math.cos(phase))
 end
 
 levels := [4, 12, 20, 28, 36]

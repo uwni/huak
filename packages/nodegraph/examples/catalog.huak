@@ -3,7 +3,7 @@ import math.{floor}
 import "../nodegraph.huak".{diagram, grid, absolute, Node, Edge, Mark, Rect, Circle, Ellipse, Pill, Parallelogram, Trapezium, Diamond, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, stretched_glyph}
 
 fn label_text(title:string) -> text
-    return typ[#huak.title]
+    typ[#huak.title]
 end
 
 shape_list := [Rect(), Circle(), Ellipse(), Pill(), Parallelogram(), Trapezium(), Diamond(), Triangle(), House(), Chevron(), Hexagon(), Octagon(), Cylinder()]

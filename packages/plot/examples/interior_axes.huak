@@ -1,8 +1,8 @@
 import "../plot.huak".*
 import color.rgb
 
-fn upper(x:float) -> float return 1.6+0.85*math.cos(0.64*(x-1)) end
-fn lower(x:float) -> float return -upper(x) end
+fn upper(x:float) -> float; 1.6+0.85*math.cos(0.64*(x-1)) end
+fn lower(x:float) -> float; -upper(x) end
 
 xt := Ticks(step: 2, minor: [-9, -7, -5, -3, -1, 1, 3, 5, 7, 9])
 yt := Ticks(step: 1)

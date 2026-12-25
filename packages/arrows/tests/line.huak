@@ -12,13 +12,13 @@ import pen.makepen
 import "../arrows.huak" as arrows
 
 fn ink(content:object) -> path
-    return region_union(region(content), compound([]))
+    region_union(region(content), compound([]))
 end
 
 // The x spans of the separate pieces of ink inside `window`, in order.
 fn spans(content:object, window:path) -> list
     boxes := [bounds(piece) for piece in subpaths(region_intersection(ink(content), window))]
-    return [[box[0].x, box[1].x, box[0].y, box[1].y] for box in boxes]
+    [[box[0].x, box[1].x, box[0].y, box[1].y] for box in boxes]
 end
 
 // Whether two objects put down the same pieces of ink inside `window`, to
@@ -32,7 +32,7 @@ fn alike(a:object, b:object, window:path) -> bool
             if abs(first[i][k]-second[i][k]) > 0.01pt then return false end
         end
     end
-    return true
+    true
 end
 
 black := rgb(0, 0, 0)

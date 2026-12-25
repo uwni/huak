@@ -46,19 +46,19 @@ end
 
 // A mark partway along a line, centred at `position` of its arc length.
 export struct Along
-    mark:function
+    mark:fn(Line) -> Mark
     position:float
 end
 
-export fn along(mark:function, position:float = 0.5) -> Along
+export fn along(mark:fn(Line) -> Mark, position:float = 0.5) -> Along
     assert(position >= 0 and position <= 1, "a mark's position along a line must be in [0, 1]")
-    return Along(mark: mark, position: position)
+    Along(mark: mark, position: position)
 end
 
 fn moved(piece:Piece, change:transform) -> Piece
     result:Piece := copy(piece)
     result.path = transformed(piece.path, change)
-    return result
+    result
 end
 
 // Express a mark in the shaft's frame before measuring its ink, lining
@@ -71,15 +71,15 @@ export fn aligned(shape:Mark) -> Mark
     assert(distance > 0pt, "a mark's axis must be distinct from its tip")
     turn := rotate(-atan2(-axis.y, -axis.x))
     pieces := [moved(piece, turn) for piece in shape.pieces]
-    return Mark(pieces:, back: shape.back, axis: (-distance, 0pt), neck: shape.neck, bend: shape.bend)
+    Mark(pieces:, back: shape.back, axis: (-distance, 0pt), neck: shape.neck, bend: shape.bend)
 end
 
 // Marks one behind another, each starting where the one before it ends.
 // The shaft stops at the last mark: in its ink, the first the shaft meets,
 // or where it names.
-export fn combine(parts:function...) -> function
+export fn combine(parts:fn(Line) -> Mark...) -> fn(Line) -> Mark
     assert(len(parts) > 0, "combine needs at least one mark")
-    return lined_up.with(parts: parts)
+    lined_up.with(parts: parts)
 end
 
 fn lined_up(line:Line; parts:list) -> Mark
@@ -89,7 +89,7 @@ fn lined_up(line:Line; parts:list) -> Mark
     neck:length? := none
     bend := true
     for part in parts do
-        draw_part:function := part
+        draw_part:fn(Line) -> Mark := part
         shape := aligned(draw_part(line))
         pieces += [moved(piece, translate((-position, 0pt))) for piece in shape.pieces]
         point := shape.axis
@@ -99,45 +99,45 @@ fn lined_up(line:Line; parts:list) -> Mark
         position = position+shape.back
         bend = bend and shape.bend
     end
-    return Mark(pieces: pieces, back: position, axis:, neck: neck, bend: bend)
+    Mark(pieces: pieces, back: position, axis:, neck: neck, bend: bend)
 end
 
 // Empty space between the marks of a combination.
-export fn gap(distance:length) -> function
-    return spacing.with(distance: distance)
+export fn gap(distance:length) -> fn(Line) -> Mark
+    spacing.with(distance: distance)
 end
 
 fn spacing(line:Line; distance:length) -> Mark
-    return Mark(pieces: [], back: distance, neck: distance)
+    Mark(pieces: [], back: distance, neck: distance)
 end
 
 // A mark that keeps its shape and turns as a whole instead of bending.
-export fn rigid(mark:function) -> function
-    return stiff.with(mark: mark)
+export fn rigid(mark:fn(Line) -> Mark) -> fn(Line) -> Mark
+    stiff.with(mark: mark)
 end
 
-fn stiff(line:Line; mark:function) -> Mark
+fn stiff(line:Line; mark:fn(Line) -> Mark) -> Mark
     shape:Mark := mark(line)
     shape.bend = false
-    return shape
+    shape
 end
 
 // A mark that bends with its line instead of keeping its shape.
-export fn bending(mark:function) -> function
-    return flexed.with(mark: mark)
+export fn bending(mark:fn(Line) -> Mark) -> fn(Line) -> Mark
+    flexed.with(mark: mark)
 end
 
-fn flexed(line:Line; mark:function) -> Mark
+fn flexed(line:Line; mark:fn(Line) -> Mark) -> Mark
     shape:Mark := mark(line)
     shape.bend = true
-    return shape
+    shape
 end
 
 // A mark painted with another paint than its line's, at the line's width.
-export fn inked(mark:function, paint:any) -> function
-    return repainted.with(mark: mark, paint: paint)
+export fn inked(mark:fn(Line) -> Mark, paint:any) -> fn(Line) -> Mark
+    repainted.with(mark: mark, paint: paint)
 end
 
-fn repainted(line:Line; mark:function, paint:any) -> Mark
-    return mark(Line(paint: paint, thickness: line.thickness, length: line.length, ends: line.ends))
+fn repainted(line:Line; mark:fn(Line) -> Mark, paint:any) -> Mark
+    mark(Line(paint: paint, thickness: line.thickness, length: line.length, ends: line.ends))
 end

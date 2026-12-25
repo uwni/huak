@@ -13,7 +13,7 @@ end
 export fn horizontal(name:string) -> bool
     if name == "top" or name == "bottom" then return true end
     assert(name == "left" or name == "right", "unknown axis side: " + name)
-    return false
+    false
 end
 
 export fn validate(position:Position)
@@ -28,13 +28,13 @@ end
 export fn inside(; x:float = 1, y:float = 1, gap:length = 5pt) -> Position
     p := Position(x:, y:, gap:)
     validate(p)
-    return p
+    p
 end
 
 export fn outside(side:string; at:float = 0.5, gap:length = 5pt) -> Position
     p := Position(side:, at:, gap:)
     validate(p)
-    return p
+    p
 end
 
 // The reserved depth includes the legend. It is local to this panel,
@@ -52,5 +52,5 @@ export fn offset(p:Position, span:vec2, size:vec2, depth:length) -> vec2
         return (p.at*free.x, free.y+depth)
     end
     if side == "left" then return (-depth, p.at*free.y) end
-    return (free.x+depth, p.at*free.y)
+    (free.x+depth, p.at*free.y)
 end

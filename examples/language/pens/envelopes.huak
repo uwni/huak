@@ -32,7 +32,7 @@ fn sample(center: path, nib: pen, caption: text, row: length) -> object
         +(draw center with nib) shifted (66mm, row)
         +(draw center with GUIDE) shifted (66mm, row)
     end
-    return result
+    result
 end
 
 // The entire self-crossing envelope is filled once, including the crossing.

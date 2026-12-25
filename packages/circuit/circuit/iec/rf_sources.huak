@@ -11,14 +11,14 @@ import "pulses.huak".pulse_mark
 fn generator_frame(art:picture, reference:string, height_m:float, at:any, style:Style) -> Node
     m := modulus(style)
     trace(art, path((2*m, 0pt), (4*m, 0pt)), style)
-    return symbol(at, (8*m, height_m*m), [Anchor("out", (4*m, 0pt), port: true)], style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
+    symbol(at, (8*m, height_m*m), [Anchor("out", (4*m, 0pt), port: true)], style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
 // S01225 p.1008: signal / waveform generator, general symbol.
 export fn signal_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     legend(art, typ[G], (0pt, 0pt), style, factor: 1.0)
-    return generator_frame(art, "S01225", 4, at, style)
+    generator_frame(art, "S01225", 4, at, style)
 end
 
 // S01226 p.1009: sine-wave generator (default 500 Hz).
@@ -28,7 +28,7 @@ export fn sine_generator(at:any = grid(0, 0); frequency:text? = none, style:Styl
     legend(art, typ[G], (0pt, 0.9*m), style, factor: 0.95)
     append(art, filter_wave(2*m, 0.42*m, style:), translate((0pt, -m)))
     legend(art, frequency ?? typ[$500 thin "Hz"$], (0pt, -3.1*m), style, factor: 0.9)
-    return generator_frame(art, "S01226", 7.5, at, style)
+    generator_frame(art, "S01226", 7.5, at, style)
 end
 
 // S01227 p.1010: saw-tooth generator (default 500 Hz).
@@ -38,7 +38,7 @@ export fn sawtooth_generator(at:any = grid(0, 0); frequency:text? = none, style:
     legend(art, typ[G], (0pt, 0.9*m), style, factor: 0.95)
     trace(art, path([(-m, -m), (0pt, -0.5*m), (0pt, -m), (m, -0.5*m), (m, -m)]), style)
     legend(art, frequency ?? typ[$500 thin "Hz"$], (0pt, -3.1*m), style, factor: 0.9)
-    return generator_frame(art, "S01227", 7.5, at, style)
+    generator_frame(art, "S01227", 7.5, at, style)
 end
 
 // S01228 p.1011: pulse generator.
@@ -47,7 +47,7 @@ export fn pulse_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     legend(art, typ[G], (0pt, m), style, factor: 0.95)
     pulse_mark(art, (0pt, -0.5*m), m/2, false, style)
-    return generator_frame(art, "S01228", 4, at, style)
+    generator_frame(art, "S01228", 4, at, style)
 end
 
 // S01229 p.1012: sine-wave generator with adjustable frequency.
@@ -58,7 +58,7 @@ export fn variable_sine_generator(at:any = grid(0, 0); style:Style = Style()) ->
     append(art, filter_wave(2*m, 0.42*m, style:), translate((0pt, -m)))
     arrow(art, path((-2.5*m, 0.5*m), (0pt, 3*m)), style, length: 0.75*m)
     legend(art, typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$f$]], (0.65*m, 3*m), style, factor: 0.95)
-    return generator_frame(art, "S01229", 7.5, at, style)
+    generator_frame(art, "S01229", 7.5, at, style)
 end
 
 fn converter_box(art:picture, reference:string, at:any, style:Style) -> Node
@@ -67,7 +67,7 @@ fn converter_box(art:picture, reference:string, at:any, style:Style) -> Node
     trace(art, path((-4*m, 0pt), (-2*m, 0pt)), style)
     trace(art, path((2*m, 0pt), (4*m, 0pt)), style)
     trace(art, path((-2*m, -2*m), (2*m, 2*m)), style)
-    return symbol(at, (8*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
+    symbol(at, (8*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
 // S01232 p.1013: frequency converter (default f1 to f2; A00143).
@@ -76,7 +76,7 @@ export fn frequency_converter(at:any = grid(0, 0); from:text? = none, to:text? =
     art := picture()
     legend(art, from ?? typ[$f_1$], (-0.9*m, 0.65*m), style, factor: 0.9, max_width: 1.8*m)
     legend(art, to ?? typ[$f_2$], (0.85*m, -0.9*m), style, factor: 0.9, max_width: 1.8*m)
-    return converter_box(art, "S01232", at, style)
+    converter_box(art, "S01232", at, style)
 end
 
 // S01233 p.1014: frequency multiplier (default f to nf; A00142).
@@ -85,7 +85,7 @@ export fn frequency_multiplier(at:any = grid(0, 0); from:text? = none, to:text? 
     art := picture()
     legend(art, from ?? typ[$f$], (-0.95*m, 0.7*m), style, factor: 0.9, max_width: 1.8*m)
     legend(art, to ?? typ[$n f$], (0.85*m, -0.85*m), style, factor: 0.9, max_width: 1.8*m)
-    return converter_box(art, "S01233", at, style)
+    converter_box(art, "S01233", at, style)
 end
 
 // S01234 p.1015: frequency divider (default f to f/n; A00140).
@@ -94,7 +94,7 @@ export fn frequency_divider(at:any = grid(0, 0); from:text? = none, to:text? = n
     art := picture()
     legend(art, from ?? typ[$f$], (-0.95*m, 0.7*m), style, factor: 0.9, max_width: 1.8*m)
     legend(art, to ?? typ[$f / n$], (0.95*m, -0.75*m), style, factor: 0.9, max_width: 1.8*m)
-    return converter_box(art, "S01234", at, style)
+    converter_box(art, "S01234", at, style)
 end
 
 // S01235 p.1016: pulse inverter.
@@ -103,7 +103,7 @@ export fn pulse_inverter(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     pulse_mark(art, (-m, 0.75*m), m/2, false, style)
     pulse_mark(art, (m, -0.75*m), m/2, true, style)
-    return converter_box(art, "S01235", at, style)
+    converter_box(art, "S01235", at, style)
 end
 
 // S01236 p.1017: binary code converter (default 2^5 to 2^7).
@@ -112,7 +112,7 @@ export fn code_converter(at:any = grid(0, 0); from:text? = none, to:text? = none
     art := picture()
     legend(art, from ?? typ[$2^5$], (-0.95*m, 0.7*m), style, factor: 0.9, max_width: 1.8*m)
     legend(art, to ?? typ[$2^7$], (0.95*m, -0.75*m), style, factor: 0.9, max_width: 1.8*m)
-    return converter_box(art, "S01236", at, style)
+    converter_box(art, "S01236", at, style)
 end
 
 // S01237 p.1018: clock-time to binary code converter (default 2^5).
@@ -124,7 +124,7 @@ export fn clock_code_converter(at:any = grid(0, 0); code:text? = none, style:Sty
     trace(art, path([c+(0pt, 0.6*m), c, c+(-0.55*m, 0pt)]), style)
     pulse_mark(art, (0pt, -1.25*m), m/2, false, style)
     legend(art, code ?? typ[$2^5$], (1.25*m, -0.8*m), style, factor: 0.8, max_width: 1.3*m)
-    return converter_box(art, "S01237", at, style)
+    converter_box(art, "S01237", at, style)
 end
 
 // S01238 p.1019: pulse regenerator.
@@ -134,5 +134,5 @@ export fn pulse_regenerator(at:any = grid(0, 0); style:Style = Style()) -> Node
     // Raised-cosine input pulse upper-left, crisp square pulse lower-right.
     trace(art, transformed(sine_cycle(1.7*m, 1.05*m, cosine: true), translate((-0.75*m, 0.6*m))), style)
     pulse_mark(art, (m, -0.75*m), m/2, false, style)
-    return converter_box(art, "S01238", at, style)
+    converter_box(art, "S01238", at, style)
 end

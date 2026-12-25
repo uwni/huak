@@ -10,13 +10,13 @@ export fn exterior_count(boundaries:list) -> int
     for boundary in boundaries do
         if len(region_union(boundary, empty, fill_rule: "positive")) > 0 then count = count + 1 end
     end
-    return count
+    count
 end
 
 // Equal contour counts alone can hide a lost stroke replaced by a small island.
 // Match each original contour once, within the largest allowed local change.
 export fn contour_boxes(boundaries:list) -> list
-    return [bounds(boundary) for boundary in boundaries]
+    [bounds(boundary) for boundary in boundaries]
 end
 
 export fn same_contours(boundaries:list, boxes:list, exteriors:int, tolerance:length) -> bool
@@ -37,7 +37,7 @@ export fn same_contours(boundaries:list, boxes:list, exteriors:int, tolerance:le
         if match < 0 then return false end
         available[match] = []
     end
-    return exterior_count(boundaries) == exteriors
+    exterior_count(boundaries) == exteriors
 end
 
 export struct Flank
@@ -50,7 +50,7 @@ end
 
 export fn continuous(a:Flank, b:Flank) -> bool
     normal := (-a.direction.y, a.direction.x)
-    return norm(a.b-b.a) < 0.0000001pt and dot(a.direction, b.direction) > 0.9999999999 and abs(dot(b.b-a.b, normal)) < 0.0000001pt
+    norm(a.b-b.a) < 0.0000001pt and dot(a.direction, b.direction) > 0.9999999999 and abs(dot(b.b-a.b, normal)) < 0.0000001pt
 end
 
 export struct Outline
@@ -86,5 +86,5 @@ export fn straight_sides(boundary:path) -> Outline
         end
         sides += side
     end
-    return Outline(sides:, travel:)
+    Outline(sides:, travel:)
 end

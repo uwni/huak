@@ -9,7 +9,7 @@ export fn edges(supplied:list, count:int, label:string = "heatmap") -> list
     if len(result) == 0 then result = [float(i) for i in 0:count] end
     assert(len(result) == count+1, label+" edges do not match matrix dimensions")
     for i in 1:len(result)-1 do assert(result[i] > result[i-1], label+" edges must increase") end
-    return result
+    result
 end
 
 export fn color_scale(low:float, high:float, has_data:bool, clim:list?, colormap:list?) -> ColorScale
@@ -25,7 +25,7 @@ export fn color_scale(low:float, high:float, has_data:bool, clim:list?, colormap
     assert(len(stops) >= 2, "colormap requires at least two stops")
     // Check even stops outside the sampled part of the data range.
     for stop in stops do ink:color := stop end
-    return ColorScale(limits, stops)
+    ColorScale(limits, stops)
 end
 
 export fn prepare(item:Heatmap) -> Cells
@@ -49,10 +49,10 @@ export fn prepare(item:Heatmap) -> Cells
         end
     end
     cs := color_scale(low, high, len(z) > 0, item.clim, item.colormap)
-    return Cells(xs: x, ys: y, x1: x1, y1: y1, z: z, clim: cs.clim, colormap: cs.colormap, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip)
+    Cells(xs: x, ys: y, x1: x1, y1: y1, z: z, clim: cs.clim, colormap: cs.colormap, xextent: xs, yextent: ys, pen: item.pen, clip: item.clip)
 end
 
 export fn normalized(item:any, value:float) -> float
     limits:list := item.clim
-    return (value/2-limits[0]/2)/(limits[1]/2-limits[0]/2)
+    (value/2-limits[0]/2)/(limits[1]/2-limits[0]/2)
 end

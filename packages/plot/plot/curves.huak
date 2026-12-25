@@ -114,7 +114,7 @@ export fn prepare(item:any, xscale:string; range_points:bool = true) -> Prepared
     elseif range_points then
         range_grid(xs, ys, func, low, high, count, logarithmic, kind == "parametric")
     end
-    return PreparedCurve(
+    PreparedCurve(
         f: func,
         low: low,
         high: high,

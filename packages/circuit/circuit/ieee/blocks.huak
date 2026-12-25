@@ -8,7 +8,7 @@ import "../parts.huak".ic_symbol
 ieee_default := Style(standard: "ieee")
 
 export fn ic(body:text, at:any = grid(0, 0); left:list = [], right:list = [], top:list = [], bottom:list = [], pitch:length? = none, style:Style = ieee_default) -> Node
-    return ic_symbol(body, at, left, right, top, bottom, pitch, style)
+    ic_symbol(body, at, left, right, top, bottom, pitch, style)
 end
 
 fn selector(at:any, names:list, single:string, title:text, x:length, pitch:length, style:Style) -> Node
@@ -28,15 +28,15 @@ fn selector(at:any, names:list, single:string, title:text, x:length, pitch:lengt
     art := picture()
     outline := path([(x, h), (-x, short), opposite, bottom], true)
     legend(art, title, (0pt, 0pt), style)
-    return symbol(at, (width, height), pins, style, content: art, outline:)
+    symbol(at, (width, height), pins, style, content: art, outline:)
 end
 
 export fn mux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = ieee_default) -> Node
-    return selector(at, numbered("D", n), "Y", typ[MUX], -26*schematic_step(style), pin_pitch(pitch, style), style)
+    selector(at, numbered("D", n), "Y", typ[MUX], -26*schematic_step(style), pin_pitch(pitch, style), style)
 end
 
 export fn demux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = ieee_default) -> Node
-    return selector(at, numbered("Y", n), "D", typ[DEMUX], 26*schematic_step(style), pin_pitch(pitch, style), style)
+    selector(at, numbered("Y", n), "D", typ[DEMUX], 26*schematic_step(style), pin_pitch(pitch, style), style)
 end
 
 export fn alu(at:any = grid(0, 0); style:Style = ieee_default) -> Node
@@ -52,5 +52,5 @@ export fn alu(at:any = grid(0, 0); style:Style = ieee_default) -> Node
     ]
     art := picture()
     legend(art, typ[*ALU*], (0pt, 0pt), style)
-    return symbol(at, (54*u, 64*u), pins, style, outline:, content: art)
+    symbol(at, (54*u, 64*u), pins, style, outline:, content: art)
 end

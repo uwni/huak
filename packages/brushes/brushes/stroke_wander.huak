@@ -14,13 +14,13 @@ struct Wave
 end
 
 fn make_wave(low:length, high:length, minus:length, plus:length) -> Wave
-    return Wave(period: low*pow(high/low, random()), phase: random()*360deg, skew: 0.12*(random()-0.5), minus:, plus:)
+    Wave(period: low*pow(high/low, random()), phase: random()*360deg, skew: 0.12*(random()-0.5), minus:, plus:)
 end
 
 // A run can bend freely. Its canonical direction assigns the two edge spectra
 // consistently on horizontal, vertical and oblique strokes.
 fn projection(v:vec2) -> float
-    return (v.x+v.y)/1pt
+    (v.x+v.y)/1pt
 end
 
 struct Cut
@@ -94,7 +94,7 @@ fn cuts_on_contour(curves:list) -> list
         from_seam += cuts
         return from_seam
     end
-    return cuts
+    cuts
 end
 
 struct Span
@@ -127,7 +127,7 @@ fn displaced(p:vec2, s:Span) -> vec2
     direction := sample_at_length(s.edge, distance+h)[1]-sample_at_length(s.edge, distance-h)[1]
     if norm(direction) == 0pt then return sample[1] end
     direction = unit(direction)
-    return sample[1]+(-direction.y, direction.x)*(shift*s.amount*fade*fade*(3-2*fade))
+    sample[1]+(-direction.y, direction.x)*(shift*s.amount*fade*fade*(3-2*fade))
 end
 
 // Matches the native geometry segment limit (`Path.max_segments`).
@@ -151,7 +151,7 @@ fn wave_piece(guide:path, edge:measure, available:length, waves:list, shortest:l
     steps := int(max(2, ceil(4*length/shortest)))
     assert(steps <= MAX_SEGMENTS, "seal spectrum exceeds the geometry segment limit")
     points := [(length*(i/steps), 0pt) for i in 0:steps]
-    return mapped(path(points), displaced, context, tolerance: min(width, shortest)*0.0005)
+    mapped(path(points), displaced, context, tolerance: min(width, shortest)*0.0005)
 end
 
 fn wave_contour(boundary:path, waves:list, shortest:length, width:length, amount:float) -> path
@@ -189,7 +189,7 @@ fn wave_contour(boundary:path, waves:list, shortest:length, width:length, amount
             pieces = []; available = 0pt
         end
     end
-    return closed(result)
+    closed(result)
 end
 
 export fn stroke_wander(shape:path, width:length, amount:float, spectrum:list) -> path
@@ -224,5 +224,5 @@ export fn stroke_wander(shape:path, width:length, amount:float, spectrum:list) -
         if same_contours(contours, boxes, exteriors, width/2) then return candidate end
         strength = strength/2
     end
-    return shape
+    shape
 end

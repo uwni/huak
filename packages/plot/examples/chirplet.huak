@@ -5,15 +5,15 @@ import math.{cos, pow}
 fn chirplet(t:float) -> float
     u := t/0.16
     cycles := 20*t+16*t*t
-    return pow(math.E, -u*u/2)*cos(math.TAU*cycles)
+    pow(math.E, -u*u/2)*cos(math.TAU*cycles)
 end
 
-fn hz(t:float) -> float return 20+32*t end
-fn seconds(f:float) -> float return (f-20)/32 end
+fn hz(t:float) -> float; 20+32*t end
+fn seconds(f:float) -> float; (f-20)/32 end
 levels := [4, 12, 20, 28, 36]
 palette := [color.hex("bc3023"), color.hex("df4565"), color.hex("9850a4"), color.hex("475bcd"), color.hex("0045ea")]
 fn spectrum(f:float) -> color
-    return color.sample(palette, f, levels:, space: "oklab")
+    color.sample(palette, f, levels:, space: "oklab")
 end
 
 interval := [-0.5, 0.5]

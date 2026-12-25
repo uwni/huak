@@ -41,5 +41,5 @@ export fn kicad(id:string, at:any = grid(0, 0); stroke:color = rgb(0, 0, 0), thi
             trace(art, with_leads(pins[0].point, body, pins[1].point), style)
         end
     end
-    return symbol(at, (2*reach, height), pins, style, content: art)
+    symbol(at, (2*reach, height), pins, style, content: art)
 end

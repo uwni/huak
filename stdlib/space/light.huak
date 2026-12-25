@@ -58,8 +58,7 @@ end
 
 // Palette choice is independent of the geometric light and gleam boundaries.
 export fn tone(ink:color, level:float) -> color
-    if level < 0 then return darken(ink, -level) end
-    return lighten(ink, level)
+    if level < 0 then darken(ink, -level) else lighten(ink, level) end
 end
 
 // The band palette as color stops over n·l: dark on the unlit side, the ink
@@ -67,14 +66,13 @@ end
 DARKEST := -0.58
 LIGHTEST := 0.33
 fn shade_stops(ink:color) -> list
-    return [tone(ink, DARKEST), ink, tone(ink, LIGHTEST)]
+    [tone(ink, DARKEST), ink, tone(ink, LIGHTEST)]
 end
 SHADE_LEVELS := [0, 0.58 / 0.91, 1]
 
 // Smooth shading and band highlights share the peak opacity at glow(1).
 fn glow(glint:float) -> float
-    if glint <= 0 then return 0 end
-    return 0.88 * glint * glint
+    if glint <= 0 then 0.0 else 0.88 * glint * glint end
 end
 
 // Gradient stops along a profile: every sample, and where the light crosses
@@ -102,7 +100,7 @@ fn profile_stops(field:SmoothField, colors:list, levels:list) -> list
         offsets += [here]
         stops += [sample(colors, light, levels: levels)]
     end
-    return [stops, offsets]
+    [stops, offsets]
 end
 
 // The highlight's whites over the glint, and their levels: nine stops follow
@@ -110,7 +108,7 @@ end
 fn glow_stops() -> list
     levels := [k / 8 for k in 0:8]
     whites := [rgb(1, 1, 1, glow(k / 8)) for k in 0:8]
-    return [whites, levels]
+    [whites, levels]
 end
 GLOW_STOPS := glow_stops()
 
@@ -158,7 +156,7 @@ fn smooth_light(face:VisibleFace, field:SmoothField, ink:color) -> picture
             end
         end
     end
-    return result
+    result
 end
 
 // A face in its light: continuous with smooth light, otherwise in the
@@ -188,7 +186,7 @@ export fn face_light(face:VisibleFace, ink:color) -> picture
         end
         append(result, clipped(spots, highlight))
     end
-    return result
+    result
 end
 
 // The light as layers over colors that vary across a face: black fading
@@ -207,12 +205,17 @@ export fn light_over(face:VisibleFace) -> picture
     if len(field.glint) > 0 then
         append(result, fill(face.region, gradient.patches(field.points, field.glint, GLOW_STOPS[0], GLOW_STOPS[1], field.accuracy, margin: field.margin)))
     end
-    return result
+    result
 end
 
 export fn smooth_field(row:list) -> SmoothField
-    if row[0] == "constant" then return SmoothField(kind: "constant", diffuse: [row[1]], glint: [row[2]]) end
-    if row[0] == "profile" then return SmoothField(kind: "profile", diffuse: row[4], glint: row[5], start: row[1], stop: row[2], positions: row[3]) end
-    if row[0] == "fan" then return SmoothField(kind: "fan", diffuse: row[3], glint: row[4], center: row[1], points: row[2], accuracy: row[5]) end
-    return SmoothField(kind: "patches", diffuse: row[2], glint: row[3], points: row[1], accuracy: row[4], margin: row[5], values: row[6], tolerance: row[7])
+    if row[0] == "constant" then
+        SmoothField(kind: "constant", diffuse: [row[1]], glint: [row[2]])
+    elseif row[0] == "profile" then
+        SmoothField(kind: "profile", diffuse: row[4], glint: row[5], start: row[1], stop: row[2], positions: row[3])
+    elseif row[0] == "fan" then
+        SmoothField(kind: "fan", diffuse: row[3], glint: row[4], center: row[1], points: row[2], accuracy: row[5])
+    else
+        SmoothField(kind: "patches", diffuse: row[2], glint: row[3], points: row[1], accuracy: row[4], margin: row[5], values: row[6], tolerance: row[7])
+    end
 end

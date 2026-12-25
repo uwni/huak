@@ -2,19 +2,18 @@
 export len, copy, dict_contains, dict_remove, keys
 
 export fn get(dictionary:dict, key:string, fallback:any) -> any
-    if dict_contains(dictionary, key) then return dictionary[key] end
-    return fallback
+    if dict_contains(dictionary, key) then dictionary[key] else fallback end
 end
 
 export fn values(dictionary:dict) -> list
-    return [dictionary[name] for name in keys(dictionary)]
+    [dictionary[name] for name in keys(dictionary)]
 end
 
 // Persistent updates copy the outer dictionary and preserve nested references.
 export fn setting(dictionary:dict, key:string, value:any) -> dict
     result := copy(dictionary)
     result[key] = value
-    return result
+    result
 end
 
 export fn merged(first:dict, second:dict) -> dict
@@ -24,7 +23,7 @@ export fn merged(first:dict, second:dict) -> dict
         key:string := names[i]
         result[key] = second[key]
     end
-    return result
+    result
 end
 
 export fn defaults(dictionary:dict, fallback:dict) -> dict
@@ -34,5 +33,5 @@ export fn defaults(dictionary:dict, fallback:dict) -> dict
         key:string := names[i]
         if not dict_contains(dictionary, key) then result[key] = fallback[key] end
     end
-    return result
+    result
 end

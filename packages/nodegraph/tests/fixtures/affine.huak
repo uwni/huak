@@ -67,7 +67,7 @@ near(ng.anchor(g, "n"), (49pt, -27pt))
 fn connection(m:transform) -> vec2
     node := Node(typ[], absolute((0pt, 0pt)), name: "target", width: 60pt, height: 20pt, transform: m)
     line := Edge(node, absolute(apply(m, (90pt, 80pt))), name: "wire")
-    return ng.anchor(ng.geometry([node, line]), "wire", "start")
+    ng.anchor(ng.geometry([node, line]), "wire", "start")
 end
 near(connection(t), apply(t, connection(scale(1))))
 

@@ -31,6 +31,5 @@ export fn axis_point(curve:path, tip:vec2, radius:length, a:float, b:float, tole
         return lerp(p, q, (radius-x)/(y-x))
     end
     first := axis_point(curve, tip, radius, a, mid, tolerance)
-    if first != none then return first end
-    return axis_point(curve, tip, radius, mid, b, tolerance)
+    if first != none then first else axis_point(curve, tip, radius, mid, b, tolerance) end
 end

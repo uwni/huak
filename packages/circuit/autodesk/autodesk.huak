@@ -13,20 +13,20 @@ library:dict := catalog["blocks"]
 elements:list := catalog["elements"]
 
 export fn ids() -> list
-    return library.keys()
+    library.keys()
 end
 
 fn lookup(id:string) -> dict
     assert(dict_contains(library, id), "unknown AutoCAD Electrical block "+id)
-    return library[id]
+    library[id]
 end
 
 export fn kind(id:string) -> string
-    return lookup(id)["kind"]
+    lookup(id)["kind"]
 end
 
 export fn metadata(id:string) -> dict
-    return copy(lookup(id)["metadata"])
+    copy(lookup(id)["metadata"])
 end
 
 export fn fields(id:string) -> dict
@@ -34,7 +34,7 @@ export fn fields(id:string) -> dict
     for item in lookup(id)["items"] do
         if item[0] == "text" and item[1] != "" then result[item[1]] = item[2] end
     end
-    return result
+    result
 end
 
 export fn symbol(id:string, at:any = grid(0, 0); stroke:color = rgb(0, 0, 0), thickness:length = default_thickness, attributes:dict = {}, defaults:bool = true) -> Node
@@ -68,5 +68,5 @@ export fn symbol(id:string, at:any = grid(0, 0); stroke:color = rgb(0, 0, 0), th
             height = max(height, 2*abs(a.point.y))
         end
     end
-    return Node(typ[], at, shape: none, width:, height:, anchors:, content: art, stroke:, thickness:, cap: "round", join: "round")
+    Node(typ[], at, shape: none, width:, height:, anchors:, content: art, stroke:, thickness:, cap: "round", join: "round")
 end

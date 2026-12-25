@@ -23,7 +23,7 @@ fn flat_cap(edges:list, point:vec2) -> vec2?
             return b-a
         end
     end
-    return none
+    none
 end
 
 // Clip each closed contour independently. A path's first point may be
@@ -36,7 +36,7 @@ fn slices(contour:path, low:vec2, high:vec2) -> list
     if point_at(tail, len(tail)) != point_at(parts[0], 0) then return parts end
     result := [joined(tail, parts[0])]
     result += [parts[i] for i in 1:last-1]
-    return result
+    result
 end
 
 // The cap is x = 0. Follow each half of the facing edge from the
@@ -59,7 +59,7 @@ fn half_edge(target:path, low:length, high:length, side:length) -> path?
             end
         end
     end
-    return best
+    best
 end
 
 fn change(target:path, part:path, from_start:bool, world:transform, half:length) -> list?
@@ -112,7 +112,7 @@ fn change(target:path, part:path, from_start:bool, world:transform, half:length)
     ahead := closed(joined(face, path(bottom, (right, bottom.y), (right, top.y))))
     add := region_intersection(behind, rectangle((0pt, -half-tolerance), right, span))
     cut := region_intersection(ahead, rectangle((left, -half-tolerance), -left, span))
-    return [transformed(add, world), transformed(cut, world)]
+    [transformed(add, world), transformed(cut, world)]
 end
 
 // A renderer may already have filled an outline (for example a shaft
@@ -151,8 +151,7 @@ export fn trim_extend(ink:path, curve:path, starts:list, finishes:list) -> path?
             end
         end
     end
-    if changed then return result end
-    return none
+    if changed then result else none end
 end
 
 // All contacts use the inputs as drawn. Later ends cannot snap to ink
@@ -180,5 +179,5 @@ export fn connect(objects:object...) -> picture
             append(result, fill(adjusted, brush.paint))
         end
     end
-    return result
+    result
 end

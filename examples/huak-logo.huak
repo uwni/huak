@@ -28,7 +28,7 @@ typ.show theme.style
 fn letter(content: text, placement: transform) -> path
     page := picture()
     object.append(page, label(content, (0mm, 0mm), placement))
-    return region(page)
+    region(page)
 end
 
 // Source SVG text transforms, with the baselines flipped to y-up:

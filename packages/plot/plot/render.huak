@@ -71,5 +71,5 @@ export fn render(fig:Figure) -> picture
         legend(dst, panel)
         colorbar(dst, panel, fig.ink)
     end
-    return dst
+    dst
 end

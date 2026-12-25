@@ -34,7 +34,7 @@ fn row(curves:list, orders:list, colors:list, period:float, unit:length, base:le
         locations += [[hit[1], hit[2], hit[3]], [hit[4], hit[5], hit[6]]]
     end
     points := lift(curves, locations, crossings: orders, height: unit)
-    return drawing picture() do
+    drawing picture() do
         for y in [base-unit/2, base+unit/2] do
             +draw ((84mm, y) -- (202mm, y)) with pale
         end

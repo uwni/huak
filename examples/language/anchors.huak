@@ -29,7 +29,7 @@ fn arrow(from:vec2, to:vec2, gap:length, ink:color) -> picture
         +draw(start -- base, pen(ink, 0.25mm))
         +fill(tip -- (base + normal * 0.6mm) -- (base - normal * 0.6mm) -- cycle, ink)
     end
-    return result
+    result
 end
 
 origin := (4mm, 12mm)

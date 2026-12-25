@@ -8,13 +8,13 @@ import "../plot/panels.huak" as panels
 import "../plot/statistics.huak" as statistics
 import "../plot/layers.huak".paint_layer
 
-fn wave(x:float) -> float return sin(x)/(1+x*x/16) end
-fn peak(x:float) -> float return 1/(1+100*(x-6)*(x-6)) end
-fn decades(x:float) -> float return log10(x) end
-fn circle(t:float) -> vec2 return (cos(t), sin(t)) end
-fn square(x:float) -> float return x*x end
+fn wave(x:float) -> float; sin(x)/(1+x*x/16) end
+fn peak(x:float) -> float; 1/(1+100*(x-6)*(x-6)) end
+fn decades(x:float) -> float; log10(x) end
+fn circle(t:float) -> vec2; (cos(t), sin(t)) end
+fn square(x:float) -> float; x*x end
 fn view(ax:Panel, x:scales.Domain, y:scales.Domain, size:vec2) -> panels.View
-    return panels.View(source: ax, layers: [], x: x, y: y, origin: (20pt, 10pt), size: size)
+    panels.View(source: ax, layers: [], x: x, y: y, origin: (20pt, 10pt), size: size)
 end
 
 fig := figure with width 300pt height 200pt

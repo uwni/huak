@@ -17,20 +17,20 @@ export fn visible_ends(ends:string, first:bool, last:bool) -> string
         return "none"
     end
     if (ends == "start" and not first) or (ends == "end" and not last) then return "none" end
-    return ends
+    ends
 end
 
 // A head is `head`, a mark of the arrows package that takes a `length`, or
 // `none` for its open head, `size` long and at most half the line. Data lines
 // are polylines, so a head keeps its shape and points along the line's last
 // stretch instead of bending around a vertex.
-export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length, head:function? = none; marks:list = [])
+export fn stroke(dst:picture, points:list, ink:pen, ends:string, size:length, head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none; marks:list = [])
     assert(ends == "none" or ends == "start" or ends == "end" or ends == "both", "unknown arrow ends")
     assert(size > 0pt, "arrow size must be positive")
     if len(points) < 2 then return end
     shaft := path(points)
-    tip:function? := none
-    toe:function? := none
+    tip:(fn(arrows.Line) -> arrows.Mark)? := none
+    toe:(fn(arrows.Line) -> arrows.Mark)? := none
     if ends != "none" then
         total := arclength(shaft)
         if total > 0pt then

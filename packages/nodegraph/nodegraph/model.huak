@@ -4,6 +4,7 @@ import color.rgb
 import transform.scale
 import assertions.assert
 import "shapes.huak" as shapes
+import "@uwni/arrows" as tips
 
 // Coordinates have distinct, fixed fields.
 export struct GridCoordinate
@@ -56,7 +57,7 @@ end
 
 // Generate ordinary anchors along any vector, including diagonals.
 export fn linear_anchors(names:list, first:vec2, step:vec2; port:bool = false) -> list
-    return [Anchor(names[i], first+step*i, port:) for i in 0:len(names)-1]
+    [Anchor(names[i], first+step*i, port:) for i in 0:len(names)-1]
 end
 
 export struct Node(body:text, position:any)
@@ -90,7 +91,7 @@ end
 // A shared wire endpoint. Keep the grid pitch unchanged and draw the dot
 // above ordinary wires, including those that cut crossing clearance.
 export fn junction(position:any; name:string = "", radius:length = 2pt, color:color = rgb(0, 0, 0), layer:float = 1) -> Node
-    return Node(typ[], position, name:, shape: shapes.Circle(), radius:, fill: color, floating: true, layer:)
+    Node(typ[], position, name:, shape: shapes.Circle(), radius:, fill: color, floating: true, layer:)
 end
 
 export struct Enclosure(members:list, body:text)
@@ -180,7 +181,7 @@ export struct Mark(kind:string)
     size:length? = none
     flip:bool = false
     scale:float = 1
-    draw:function? = none
+    draw:(fn(tips.Line) -> tips.Mark)? = none
     inherit:string? = none
     sharpness:angle = 53.5deg
     delta:angle = 61.2deg
@@ -194,59 +195,60 @@ export fn endpoint(value:any) -> any
     kind:string := value.kind
     if kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "edge" or kind == "edge_handle" then
         assert(value.name != "", "referenced diagram object must have a nonempty name")
-        return named(value.name)
+        named(value.name)
+    else
+        value
     end
-    return value
 end
 
 fn named_target(value:any, kind_message:string, name_message:string) -> string
     kind:string := value.kind
     assert(kind == "node" or kind == "enclose" or kind == "node_handle" or kind == "named", kind_message)
     assert(value.name != "", name_message)
-    return value.name
+    value.name
 end
 
 // Extract a node/enclosure name from a Node, Enclosure, NodeHandle, or NamedCoordinate.
 export fn member_name(value:any) -> string
-    return named_target(value, "enclosure members must be nodes, enclosures, handles, or named coordinates", "enclosure member must have a nonempty name")
+    named_target(value, "enclosure members must be nodes, enclosures, handles, or named coordinates", "enclosure member must have a nonempty name")
 end
 
 // The target is a node, enclosure, scene handle, or named(name).
 export fn part(target:any, label:string) -> PartCoordinate
     name := named_target(target, "part needs a node, handle, or named(name)", "part target must have a nonempty name")
     assert(label != "", "part label must not be empty")
-    return PartCoordinate(name: name, label: label)
+    PartCoordinate(name: name, label: label)
 end
 
 export fn port(target:any, label:string) -> NamedCoordinate
     name := named_target(target, "port needs a node, handle, or named(name)", "port target must have a nonempty name")
     assert(label != "", "port name must not be empty")
-    return NamedCoordinate(name:, anchor: label, require_port: true)
+    NamedCoordinate(name:, anchor: label, require_port: true)
 end
 
 export fn grid(x:float, y:float) -> GridCoordinate
-    return GridCoordinate(value: (x, y))
+    GridCoordinate(value: (x, y))
 end
 
 export fn absolute(position:vec2) -> AbsoluteCoordinate
-    return AbsoluteCoordinate(position: position)
+    AbsoluteCoordinate(position: position)
 end
 
 export fn named(name:string, anchor:string = "center") -> NamedCoordinate
     assert(name != "", "coordinate name must not be empty")
-    return NamedCoordinate(name: name, anchor: anchor)
+    NamedCoordinate(name: name, anchor: anchor)
 end
 
 export fn relative(origin:any, delta:vec2) -> RelativeCoordinate
-    return RelativeCoordinate(origin: endpoint(origin), delta: delta)
+    RelativeCoordinate(origin: endpoint(origin), delta: delta)
 end
 
 export fn polar(origin:any, direction:angle, distance:length) -> RelativeCoordinate
-    return relative(origin, (cos(direction)*distance, sin(direction)*distance))
+    relative(origin, (cos(direction)*distance, sin(direction)*distance))
 end
 
 export fn between(first:any, last:any, position:float = 0.5) -> BetweenCoordinate
-    return BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
+    BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
 end
 
 export fn shift(origin:any, direction:string, distance:length = 6pt) -> RelativeCoordinate
@@ -262,11 +264,11 @@ export fn shift(origin:any, direction:string, distance:length = 6pt) -> Relative
     }
     assert(dict_contains(directions, direction), "unknown direction shorthand: " + direction)
     delta:vec2 := directions[direction]
-    return relative(origin, (delta.x*distance, delta.y*distance))
+    relative(origin, (delta.x*distance, delta.y*distance))
 end
 
 export fn automatic() -> AutomaticCoordinate
-    return AutomaticCoordinate()
+    AutomaticCoordinate()
 end
 
 // Hiding keeps layout unless floating is also selected.
@@ -274,7 +276,7 @@ export fn hide(item:any, floating:bool = false) -> any
     result := copy(item)
     result.hidden = true
     result.floating = floating
-    return result
+    result
 end
 
 export fn called(item:any, name:string) -> any
@@ -282,7 +284,7 @@ export fn called(item:any, name:string) -> any
     assert(kind == "node" or kind == "enclose" or kind == "edge", "called requires a Node, Enclosure, or Edge")
     result := copy(item)
     result.name = name
-    return result
+    result
 end
 
 export fn shaped(item:any, shape:any) -> any
@@ -290,31 +292,31 @@ export fn shaped(item:any, shape:any) -> any
     assert(kind == "node" or kind == "enclose", "shaped requires a Node or Enclosure")
     result := copy(item)
     result.shape = shape
-    return result
+    result
 end
 
 export fn labeled(item:Edge, body:text) -> Edge
     result := copy(item)
     result.label = body
-    return result
+    result
 end
 
 export fn marked(item:Edge, marks:list) -> Edge
     result := copy(item)
     result.marks = marks
-    return result
+    result
 end
 
 export fn bent(item:Edge, angle:angle) -> Edge
     result := copy(item)
     result.bend = angle
-    return result
+    result
 end
 
 export fn routed_via(item:Edge, points:list) -> Edge
     result := copy(item)
     result.via = points
-    return result
+    result
 end
 
 precedence attributes
@@ -336,7 +338,7 @@ mixfix(routed_via) _ via _ in attributes
 
 // Stable merge sort by an optional key function, preserving declaration order
 // for equal keys.
-export fn sort_by(items:list, key:function? = none) -> list
+export fn sort_by(items:list, key:(fn(any) -> any)? = none) -> list
     if len(items) <= 1 then return items end
     middle := int(floor(len(items)/2))
     left := sort_by(items[0:middle-1], key)
@@ -356,5 +358,5 @@ export fn sort_by(items:list, key:function? = none) -> list
     end
     result += left[a:]
     result += right[b:]
-    return result
+    result
 end

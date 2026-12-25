@@ -11,13 +11,13 @@ import "outline.huak".{polygon, reflected, stem, stroked, traced}
 // `length` behind it, the back notched `inset` of the length deep.
 export fn stealth(line:Line; length:length? = none, width:length? = none, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
     l := length ?? (3pt+4.5*line.thickness)
-    return notched(line, l, width ?? (0.8*l), inset, fill, rev)
+    notched(line, l, width ?? (0.8*l), inset, fill, rev)
 end
 
 // A stealth head with a straight back.
 export fn triangle(line:Line; length:length? = none, width:length? = none, fill:any = true, rev:bool = false) -> Mark
     l := length ?? (3pt+4.5*line.thickness)
-    return notched(line, l, width ?? (0.8*l), 0, fill, rev)
+    notched(line, l, width ?? (0.8*l), 0, fill, rev)
 end
 
 fn notched(line:Line, l:length, w:length, inset:float, fill_style:any, rev:bool) -> Mark
@@ -30,7 +30,7 @@ fn notched(line:Line, l:length, w:length, inset:float, fill_style:any, rev:bool)
         points = reflected(points, l)
         back = l
     end
-    return Mark(pieces: polygon(points, line, fill_style), back: back, axis: (-back, 0pt))
+    Mark(pieces: polygon(points, line, fill_style), back: back, axis: (-back, 0pt))
 end
 
 // A stealth head with corners rounded by its stroke. The stroke's centre
@@ -48,7 +48,7 @@ export fn round(line:Line; length:length? = none, width:length? = none, inset:fl
         points = reflected(points, l)
         back = l
     end
-    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: back, axis: (-back, 0pt))
+    Mark(pieces: stroked(path(points, true), line, fill, "round"), back: back, axis: (-back, 0pt))
 end
 
 // An open head: two strokes meeting at the tip.
@@ -67,7 +67,7 @@ export fn straight(line:Line; length:length? = none, width:length? = none, rev:b
         points = reflected(points, l)
         back = l-corner
     end
-    return Mark(pieces: [traced(path(points), line, "round")], back: back, axis: points[1])
+    Mark(pieces: [traced(path(points), line, "round")], back: back, axis: points[1])
 end
 
 // A circular arc across the line, its middle at the tip.
@@ -82,7 +82,7 @@ export fn barb(line:Line; width:length? = none, sweep:angle = 180deg, rev:bool =
         curve = arc((0pt, 0pt), radius, 180deg-sweep/2, sweep)
         back = radius
     end
-    return Mark(pieces: [traced(curve, line)], back: back, axis: (-back, 0pt))
+    Mark(pieces: [traced(curve, line)], back: back, axis: (-back, 0pt))
 end
 
 // Two hooks that leave the line's end forward and curl back around it, or
@@ -112,7 +112,7 @@ export fn hooks(line:Line; width:length? = none, sweep:angle = 180deg, rev:bool 
         pieces += [shank]
         axis = point_at(shank.path, 0.5)
     end
-    return Mark(pieces: pieces, back: back, axis:)
+    Mark(pieces: pieces, back: back, axis:)
 end
 
 // Asymptote's arrow constants (plain_arrows.asy): a head is arrowfactor
@@ -126,7 +126,7 @@ arrow2sizelimit := 1/3
 
 // Asymptote's arrowsize: the length of a head on a pen `thickness` wide.
 export fn arrowsize(thickness:length) -> length
-    return arrowfactor*thickness
+    arrowfactor*thickness
 end
 
 // Asymptote's DefaultHead: the line's end turned `angle` either way about the
@@ -152,7 +152,7 @@ export fn asymptote(line:Line; length:length? = none, angle:angle = arrowangle, 
     points := [(-s, 0pt), (-s-l, h), (-s-l, -h)]
     full := l+2*s
     if rev then points = reflected(points, full) end
-    return Mark(pieces: stroked(path(points, true), line, fill, "round"), back: full, axis: (-full, 0pt))
+    Mark(pieces: stroked(path(points, true), line, fill, "round"), back: full, axis: (-full, 0pt))
 end
 
 // The curved barbs of TikZ's `to` tip, the arrow of mathematics.
@@ -164,5 +164,5 @@ export fn tikz(line:Line; width:length? = none) -> Mark
     tip := (-s, 0pt)
     below := bezier((-0.42*w, -w/2+s), (-0.32*w, -0.1*w+s), tip, tip)
     above := bezier(tip, tip, (-0.32*w, 0.1*w-s), (-0.42*w, w/2-s))
-    return Mark(pieces: [traced(joined(below, above), line, "round", "round")], back: t, axis: tip)
+    Mark(pieces: [traced(joined(below, above), line, "round", "round")], back: t, axis: tip)
 end

@@ -19,11 +19,11 @@ kinds := ["head", "doublehead", "triplehead", "harpoon", "straight", "solid", "s
 // An edge along `guide` with its marks, as the edge renderer draws it.
 fn drawn(guide:path, marks:list, thickness:length) -> object
     edge := edges.ResolvedEdge(name: "", first: false, last: false, source: nodegraph.Edge(false, false, marks: marks, stroke: ink, thickness: thickness), curve: guide, source_index: 0)
-    return render.edge_object(edge).content
+    render.edge_object(edge).content
 end
 
 fn ink_of(content:object) -> path
-    return region_union(region(content), compound([]))
+    region_union(region(content), compound([]))
 end
 
 // Arrowheads bend along a curved edge unless told to keep their shape, and
@@ -43,7 +43,7 @@ for kind in kinds do
 end
 // A custom mark told to bend bends the same way.
 fn wedge(line:tips.Line) -> tips.Mark
-    return tips.Mark(pieces: [tips.Piece(path: path([(0pt, 0pt), (-8pt, 3pt), (-8pt, -3pt)], true), fill: line.paint)], back: 8pt, bend: false)
+    tips.Mark(pieces: [tips.Piece(path: path([(0pt, 0pt), (-8pt, 3pt), (-8pt, -3pt)], true), fill: line.paint)], back: 8pt, bend: false)
 end
 bending_wedge := ink_of(drawn(guide, [model.Mark("wedge", position: 1, reverse: false, draw: wedge, bend: true)], 1pt))
 keeping_wedge := ink_of(drawn(guide, [model.Mark("wedge", position: 1, reverse: false, draw: wedge)], 1pt))
@@ -93,7 +93,7 @@ fn harpoon(guide:path, start:bool, flip:bool)
     end
     total := arclength(guide)
     style := tips.Line(paint: ink, thickness: t, length: total)
-    draw_head:function := make
+    draw_head:fn(tips.Line) -> tips.Mark := make
     shape:tips.Mark := draw_head(style)
     assert(shape.back == 3*t)
     assert(norm((shape.axis ?? (0pt, 0pt))-(-t, 0pt)) < 0.00001pt)

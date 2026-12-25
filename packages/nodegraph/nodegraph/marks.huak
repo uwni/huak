@@ -32,13 +32,12 @@ export fn arrows(spec:string) -> list
     if spec == "hook->" then return [model.Mark("hook", position: 0, reverse: true), model.Mark("head")] end
     if spec == ">->" then return [model.Mark("head", position: 0), model.Mark("head")] end
     panic("unsupported arrow shorthand; use explicit mark descriptors: " + spec)
-    return []
+    []
 end
 
 export fn canonical(kind:string) -> string
     aliases := {">": "head", "<": "head", ">>": "doublehead", "<<": "doublehead", ">>>": "triplehead", "<<<": "triplehead", "|>": "solid", "<|": "solid", "}>": "stealth", "<{": "stealth", "o": "circle", "O": "circle", "*": "dot", "@": "dot", "[]": "square", "<>": "diamond", "|": "bar", "||": "doublebar", "|||": "triplebar", "x": "cross", "X": "cross", "]": "bracket", "[": "bracket", ")": "parenthesis", "(": "parenthesis"}
-    if dict_contains(aliases, kind) then return aliases[kind] end
-    return kind
+    if dict_contains(aliases, kind) then aliases[kind] else kind end
 end
 
 // The marks of an edge as arrows draws them: the mark at its tip and the
@@ -46,20 +45,20 @@ end
 // Several marks at one end stand one behind another. `uniform` is true iff
 // every mark paints exclusively with the edge's own ink.
 export struct Ends
-    tip:function? = none
-    toe:function? = none
+    tip:(fn(tips.Line) -> tips.Mark)? = none
+    toe:(fn(tips.Line) -> tips.Mark)? = none
     along:list
     uniform:bool = true
 end
 
-fn uses_ink(mark:function, ink:color, width:length) -> bool
+fn uses_ink(mark:fn(tips.Line) -> tips.Mark, ink:color, width:length) -> bool
     shape:tips.Mark := mark(tips.Line(paint: ink, thickness: width))
     for item in shape.pieces do
         piece:tips.Piece := item
         if piece.fill != false and piece.fill != ink then return false end
         if piece.stroke != false and piece.stroke != ink then return false end
     end
-    return true
+    true
 end
 
 export fn ends(descriptions:list, ink:color, width:length, default_size:length) -> Ends
@@ -78,19 +77,19 @@ export fn ends(descriptions:list, ink:color, width:length, default_size:length) 
             else along += [tips.along(drawn, description.position)] end
         end
     end
-    return Ends(tip: lined_up(at_tip), toe: lined_up(at_toe), along: along, uniform: uniform)
+    Ends(tip: lined_up(at_tip), toe: lined_up(at_toe), along: along, uniform: uniform)
 end
 
-fn lined_up(marks:list) -> function?
+fn lined_up(marks:list) -> (fn(tips.Line) -> tips.Mark)?
     if len(marks) == 0 then return none end
-    result:function := marks[0]
+    result:fn(tips.Line) -> tips.Mark := marks[0]
     for i in 1:len(marks)-1 do result = tips.combine(result, marks[i]) end
-    return result
+    result
 end
 
 // The arrows mark one description draws: its shape and size, and the way
 // it points. A custom mark is an arrows mark given as `draw`.
-fn made(description:model.Mark, ink:color, width:length, default_size:length) -> function?
+fn made(description:model.Mark, ink:color, width:length, default_size:length) -> (fn(tips.Line) -> tips.Mark)?
     custom := description.draw
     if custom != none then
         assert(not description.reverse, "a custom mark points the way its own parameters say")
@@ -108,22 +107,21 @@ fn made(description:model.Mark, ink:color, width:length, default_size:length) ->
     assert(size > 0pt and width > 0pt, "mark size and stroke thickness must be positive")
     arrow := kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" or kind == "straight" or kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone"
     filled := kind == "solid" or kind == "stealth" or kind == "latex" or kind == "cone" or kind == "dot"
-    return finished(kind_shape(kind, size, width, reversed, description.flip, description), description, ink, arrow, filled)
+    finished(kind_shape(kind, size, width, reversed, description.flip, description), description, ink, arrow, filled)
 end
 
 // A mark in its paint, `stroke` or for a filled one `fill`, bending with
 // the edge or keeping its shape. Arrowheads bend; symbols and custom marks
 // keep their shape unless told to bend.
-fn finished(shape:function, description:model.Mark, ink:color, arrow:bool, filled:bool) -> function
+fn finished(shape:fn(tips.Line) -> tips.Mark, description:model.Mark, ink:color, arrow:bool, filled:bool) -> fn(tips.Line) -> tips.Mark
     paint:color := description.stroke ?? ink
     if filled then paint = description.fill ?? ink end
     result := shape
     if paint != ink then result = tips.inked(shape, paint) end
-    if description.bend ?? arrow then return tips.bending(result) end
-    return tips.rigid(result)
+    if description.bend ?? arrow then tips.bending(result) else tips.rigid(result) end
 end
 
-fn kind_shape(kind:string, size:length, width:length, rev:bool, flip:bool, description:model.Mark) -> function
+fn kind_shape(kind:string, size:length, width:length, rev:bool, flip:bool, description:model.Mark) -> fn(tips.Line) -> tips.Mark
     if kind == "head" or kind == "doublehead" or kind == "triplehead" or kind == "harpoon" then
         side := "both"
         if kind == "harpoon" then
@@ -172,19 +170,19 @@ fn kind_shape(kind:string, size:length, width:length, rev:bool, flip:bool, descr
         return crowfoot.with(size: size, many: many, one: one, two: kind == "1!", zero: zero, rev: rev)
     end
     panic("unknown arrow mark: " + kind)
-    return tips.bar
+    tips.bar
 end
 
 // A piece of a mark: `curve` stroked in its line's paint and width, with
 // round ends and corners.
 fn stroked(curve:path, line:tips.Line) -> tips.Piece
-    return tips.Piece(path: curve, stroke: line.paint, width: line.thickness, cap: "round", join: "round")
+    tips.Piece(path: curve, stroke: line.paint, width: line.thickness, cap: "round", join: "round")
 end
 
 fn moved_piece(item:tips.Piece, m:transform) -> tips.Piece
     piece := copy(item)
     piece.path = transformed(piece.path, m)
-    return piece
+    piece
 end
 
 // A mark turned to point back at its line: its pieces mirrored end for end
@@ -192,14 +190,13 @@ end
 fn pointed(pieces:list, rev:bool) -> list
     if not rev then return pieces end
     mirror := compose(scale(-1, 1), translate((-length_of(pieces), 0pt)))
-    return [moved_piece(item, mirror) for item in pieces]
+    [moved_piece(item, mirror) for item in pieces]
 end
 
 // How far behind the tip the ink of a mark's pieces reaches.
 fn length_of(pieces:list) -> length
     box := bounds(region(tips.glyph(tips.Mark(pieces: pieces, back: 0pt))))
-    if len(box) < 2 then return 0pt end
-    return -box[0].x
+    if len(box) < 2 then 0pt else -box[0].x end
 end
 
 // Marks whose rear extremity lies on the shaft use that point for
@@ -207,7 +204,7 @@ end
 fn full_length(pieces:list, rev:bool) -> tips.Mark
     ink := pointed(pieces, rev)
     length := length_of(ink)
-    return tips.Mark(pieces: ink, back: length, axis: (-length, 0pt))
+    tips.Mark(pieces: ink, back: length, axis: (-length, 0pt))
 end
 
 // Fletcher's head: wings on circles `size` in radius sweeping back from the
@@ -234,7 +231,7 @@ fn curved(line:tips.Line; size:length, sharpness:angle, delta:angle, rev:bool, s
         shank:tips.Piece := pieces[1]
         axis = point_at(shank.path, 0.5)
     end
-    return tips.Mark(pieces:, back: apart(line), axis:)
+    tips.Mark(pieces:, back: apart(line), axis:)
 end
 
 // LaTeX's filled head, its sides arcs of a circle 23/7 of its size in
@@ -244,7 +241,7 @@ fn latex(line:tips.Line; size:length, rev:bool) -> tips.Mark
     wing = transformed(wing, translate(-point_at(wing, 0)))
     below := transformed(reverse(wing), scale(1, -1))
     outline := closed(joined(joined(wing, path(point_at(wing, len(wing)), point_at(below, 0))), below))
-    return full_length([tips.Piece(path: outline, fill: line.paint)], rev)
+    full_length([tips.Piece(path: outline, fill: line.paint)], rev)
 end
 
 // A filled cone: straight sides from the tip to a round back a third of its
@@ -252,7 +249,7 @@ end
 fn cone(line:tips.Line; size:length, rev:bool) -> tips.Mark
     back := arc((-size, 0pt), size/3, 90deg, 180deg)
     outline := closed(joined(path((0pt, 0pt), point_at(back, 0)), back))
-    return full_length([tips.Piece(path: outline, fill: line.paint)], rev)
+    full_length([tips.Piece(path: outline, fill: line.paint)], rev)
 end
 
 // The crow's-foot marks of entity-relationship diagrams, from the end back:
@@ -281,18 +278,18 @@ fn crowfoot(line:tips.Line; size:length, many:bool, one:bool, two:bool, zero:boo
         x = centre.x+size/3
     end
     pieces += [stroked(path((x, 0pt), (-s, 0pt)), line)]
-    return full_length(pieces, rev)
+    full_length(pieces, rev)
 end
 
 // How far apart Fletcher repeats a mark: three widths of its line.
 fn apart(line:tips.Line) -> length
-    return 3*line.thickness
+    3*line.thickness
 end
 
 // `count` copies of a mark, each `apart` behind the one before, as Fletcher
 // draws ->> and ||, with the line running on through them: from where it
 // ends in the hindmost copy to where it would end in the foremost.
-fn repeated(line:tips.Line; mark:function, count:int) -> tips.Mark
+fn repeated(line:tips.Line; mark:fn(tips.Line) -> tips.Mark, count:int) -> tips.Mark
     shape:tips.Mark := mark(line)
     spacing := apart(line)
     pieces := [moved_piece(item, translate((-k*spacing, 0pt))) for k in 0:count-1 for item in shape.pieces]
@@ -301,5 +298,5 @@ fn repeated(line:tips.Line; mark:function, count:int) -> tips.Mark
     pieces += [tips.Piece(path: path((-neck-shift, 0pt), (-neck, 0pt)), stroke: line.paint, width: line.thickness)]
     axis := shape.axis
     if axis != none then axis = axis-(shift, 0pt) end
-    return tips.Mark(pieces:, back: shift+shape.back, axis:, bend: shape.bend)
+    tips.Mark(pieces:, back: shift+shape.back, axis:, bend: shape.bend)
 end

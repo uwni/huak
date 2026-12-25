@@ -61,7 +61,7 @@ export fn errorbar_upper(item:Errorbars) -> list
             assert(lower[i] >= 0 and upper[i] >= 0, "error magnitudes must be nonnegative")
         end
     end
-    return upper
+    upper
 end
 
 // Accumulate observations in figure order, including both dimensions if
@@ -89,7 +89,7 @@ fn slot(inputs:list, spec:Scale, trail:list? = none) -> int
         input.kind = "derived"
     end
     inputs += [input]
-    return len(inputs)-1
+    len(inputs)-1
 end
 
 fn domains(inputs:list) -> list
@@ -115,7 +115,7 @@ fn domains(inputs:list) -> list
             result += [scales.resolve(input.values, spec.kind ?? kind, spec.limits, spec.reverse, spec:)]
         end
     end
-    return result
+    result
 end
 
 fn collect(input:Input, item:any, axis:string)
@@ -232,7 +232,7 @@ fn prepare_layers(panel:Panel, inputs:list) -> Prepared
             result.indices += [i]
         end
     end
-    return result
+    result
 end
 
 fn prepare_layers3d(panel:Panel3D, inputs:list) -> Prepared
@@ -271,7 +271,7 @@ fn prepare_layers3d(panel:Panel3D, inputs:list) -> Prepared
             result.indices += [i]
         end
     end
-    return result
+    result
 end
 
 export struct Binding(x:Mapping, y:Mapping)
@@ -284,13 +284,13 @@ fn bind(view:View, domain:scales.Domain, along_x:bool) -> Mapping
     end
     m := Mapping(domain, along_x)
     view.maps += [m]
-    return m
+    m
 end
 
 fn root(domain:scales.Domain) -> scales.Domain
     converted := domain.converted
     if converted == none then return domain end
-    return root(converted.base)
+    root(converted.base)
 end
 
 // A change of units can be projected without drawing a matching axis.
@@ -306,7 +306,7 @@ export fn projection(view:View, scale:Scale, along_x:bool) -> Mapping?
             if m.along_x == along_x and same_ref(root(m.domain), base) then return bind(view, domain, along_x) end
         end
     end
-    return none
+    none
 end
 
 export fn projection3d(view:View, scale:Scale, axis:string) -> Mapping?
@@ -321,7 +321,7 @@ export fn projection3d(view:View, scale:Scale, axis:string) -> Mapping?
         if not same_ref(domain.spec, scale) then continue end
         if same_ref(root(domain), root(want.domain)) then return Mapping(domain, axis != "z") end
     end
-    return none
+    none
 end
 
 export fn prepare(fig:Figure) -> list
@@ -375,7 +375,7 @@ export fn prepare(fig:Figure) -> list
             views += [view]
         end
     end
-    return views
+    views
 end
 
 export fn point(panel:View, x:any, y:any) -> vec2
@@ -394,20 +394,20 @@ export fn point(panel:View, x:any, y:any) -> vec2
             end
         end
     end
-    return result
+    result
 end
 
 // Project the whole geometry onto the affine extension of this tile. Native
 // clipping then finds the actual crossings, including lines with both ends outside.
 export fn affine_point(panel:View, x:any, y:any) -> vec2
-    return panel.origin+(panel.size.x*scales.coordinate(panel.x, x), panel.size.y*scales.coordinate(panel.y, y))
+    panel.origin+(panel.size.x*scales.coordinate(panel.x, x), panel.size.y*scales.coordinate(panel.y, y))
 end
 
 fn raw_value(scale:scales.Domain, item:any, value:float, dimension:string, row:int) -> float
     if scale.kind != "category" or item.category_dimension != dimension then return value end
-    return scales.category_value(scale, item.categories, item.category_indices, value, row)
+    scales.category_value(scale, item.categories, item.category_indices, value, row)
 end
 
 export fn raw_point(panel:View, item:any, x:float, y:float, row:int) -> vec2
-    return panel.origin+(panel.size.x*scales.numeric_coordinate(panel.x, raw_value(panel.x, item, x, "x", row)), panel.size.y*scales.numeric_coordinate(panel.y, raw_value(panel.y, item, y, "y", row)))
+    panel.origin+(panel.size.x*scales.numeric_coordinate(panel.x, raw_value(panel.x, item, x, "x", row)), panel.size.y*scales.numeric_coordinate(panel.y, raw_value(panel.y, item, y, "y", row)))
 end

@@ -45,7 +45,7 @@ assert(len(box[2].ys) == 1 and box[2].ys[0] == 12)
 // drawn lines, and all of it lies on the kept side of that point.
 fn on_line(q:vec2, a:vec2, b:vec2) -> bool
     d := b-a
-    return math.abs(((q.x-a.x)*d.y-(q.y-a.y)*d.x)/math.norm(d)) < 1e-6pt
+    math.abs(((q.x-a.x)*d.y-(q.y-a.y)*d.x)/math.norm(d)) < 1e-6pt
 end
 fn check_where(lows:list, highs:list, above:bool, logarithmic:bool)
     fig := Figure(200pt, 200pt, margin: 0pt, background: none)

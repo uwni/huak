@@ -10,15 +10,15 @@ import object.{append, draw, fill}
 import "../arrows.huak" as arrows
 
 fn row(i:int) -> length
-    return 190.37pt-i*20pt
+    190.37pt-i*20pt
 end
 
 fn grey(from:length, to:length, y:length) -> any
-    return gradient.linear((from, y), (to, y), [rgb(0.1, 0.1, 0.1), rgb(0.7, 0.7, 0.7)])
+    gradient.linear((from, y), (to, y), [rgb(0.1, 0.1, 0.1), rgb(0.7, 0.7, 0.7)])
 end
 
 fn head(y:length) -> path
-    return path([(100.37pt, y), (80.37pt, y+8pt), (80.37pt, y-8pt)], true)
+    path([(100.37pt, y), (80.37pt, y+8pt), (80.37pt, y-8pt)], true)
 end
 
 black := rgb(0, 0, 0)

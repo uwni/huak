@@ -17,7 +17,7 @@ export fn optical_fibre(at:any = grid(0, 0); style:Style = Style()) -> Node
     pins := terminals("A", "B", reach: 4*m)
     trace(art, path(pins[0].point, pins[1].point), s)
     append(art, optical_fibre_mark(m, style: s))
-    return symbol(at, (8*m, 2*m), pins, s, content: art, grid_reference: "S01318")
+    symbol(at, (8*m, 2*m), pins, s, content: art, grid_reference: "S01318")
 end
 
 fn indexed_fibre(profile:list, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -32,7 +32,7 @@ fn indexed_fibre(profile:list, reference:string, at:any = grid(0, 0); style:Styl
     if reference == "S01320" then
         trace(art, path((3*m, -m), (3*m, m)), s)
     end
-    return symbol(at, (10*m, 2*m), pins, s, content: art, grid_reference: reference)
+    symbol(at, (10*m, 2*m), pins, s, content: art, grid_reference: reference)
 end
 
 // S01319 p.1089: multimode stepped-index optical fibre.
@@ -61,7 +61,7 @@ fn guided_transducer(receiver:bool, coherent:bool, reference:string, at:any = gr
         trace(art, path((2*m, 0pt), (6*m, 0pt)), opt)
         pins = [Anchor("A", (-6*m, 2*m), port: true), Anchor("K", (-6*m, -2*m), port: true), Anchor("out", (6*m, 0pt), port: true)]
     end
-    return symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: reference)
+    symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: reference)
 end
 
 // S01326 p.1092: guided light transmitter.
@@ -81,7 +81,7 @@ export fn mode_scrambler(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path((2*m, 0pt), (3*m, 0pt)), s)
     arrow(art, path((-0.9*m, -0.9*m), (0.9*m, 0.9*m)), s, length: 0.65*m)
     arrow(art, path((-0.9*m, 0.9*m), (0.9*m, -0.9*m)), s, length: 0.65*m)
-    return symbol(at, (6*m, 4*m), pins, s, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01332")
+    symbol(at, (6*m, 4*m), pins, s, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01332")
 end
 
 // S01333 p.1096: cladding mode stripper.
@@ -96,7 +96,7 @@ export fn cladding_mode_stripper(at:any = grid(0, 0); style:Style = Style()) -> 
         trace(art, path((-0.9*m, s*m), (0.9*m, s*m)), st)
         arrow(art, path((-0.5*m, s*0.5*m), (0.6*m, s*1.6*m)), st, length: 0.6*m)
     end
-    return symbol(at, (6*m, 4*m), pins, st, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01333")
+    symbol(at, (6*m, 4*m), pins, st, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01333")
 end
 
 // Local vectors point from the centre toward the branch ports, top to bottom.
@@ -116,7 +116,7 @@ fn fan_rays(dir:int, ways:int?, directions:list?) -> list
         assert(i == 0 or ray.y < rays[i-1].y, "optical branches must run from top to bottom")
         rays += [ray]
     end
-    return rays
+    rays
 end
 
 fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int? = none, directions:list? = none, style:Style = Style()) -> Node
@@ -149,7 +149,7 @@ fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int? =
         trace(art, path(p0, p1), s)
         pins += [Anchor(names[i], p1, port: true)]
     end
-    return symbol(at, (4*m, 4*m), pins, s, outline:, content: art, grid_reference: reference)
+    symbol(at, (4*m, 4*m), pins, s, outline:, content: art, grid_reference: reference)
 end
 
 // S01334 p.1097: optical splitter.
@@ -166,7 +166,7 @@ export fn optical_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path((-4*m, 0pt), (4*m, 0pt)), s)
     trace(art, path((0pt, -r), (0pt, -3*m)), s)
     pins := [Anchor("in", (-4*m, 0pt), port: true), Anchor("out", (4*m, 0pt), port: true), Anchor("tap", (0pt, -3*m), port: true)]
-    return symbol(at, (8*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01336")
+    symbol(at, (8*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01336")
 end
 
 // S01337 p.1100: fused tap (snapshot displays a 2M coarse dot grid; circle R = 3M).
@@ -179,7 +179,7 @@ export fn fused_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path([(-6*m, 2*m), (-ex, 2*m), (-1.2*m, 0.9*m), (1.2*m, 0.9*m), (ex, 2*m), (6*m, 2*m)]), s)
     trace(art, path([(-0.9*m, -m), (1.2*m, -m), (ex, -2*m), (6*m, -2*m)]), s)
     pins := [Anchor("in", (-6*m, 2*m), port: true), Anchor("out0", (6*m, 2*m), port: true), Anchor("out1", (6*m, -2*m), port: true)]
-    return symbol(at, (12*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01337")
+    symbol(at, (12*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01337")
 end
 
 fn star_leads(art:picture, side:int, count:int, r:length, prefix:string, style:Style) -> list
@@ -202,7 +202,7 @@ fn star_leads(art:picture, side:int, count:int, r:length, prefix:string, style:S
         end
         pins += [Anchor(names[i], (outer_x, y), port: true)]
     end
-    return pins
+    pins
 end
 
 // S01338 p.1101: fused star coupler, transmissive type (4x4 locked under "iec").
@@ -219,7 +219,7 @@ export fn star_coupler(at:any = grid(0, 0); inputs:int = 4, outputs:int = 4, sty
     end
     pins := star_leads(art, -1, inputs, r, "in", st)
     pins += star_leads(art, 1, outputs, r, "out", st)
-    return symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01338")
+    symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01338")
 end
 
 // S01339 p.1102: fused star coupler, reflective type (4 ports locked under "iec").
@@ -235,7 +235,7 @@ export fn reflective_star_coupler(at:any = grid(0, 0); ports:int = 4, style:Styl
     mirror := arc((0.5*m, 0pt), sqrt(2)*m, 45deg, -90deg)
     trace(art, joined(joined(upper, mirror), lower), st)
     pins := star_leads(art, -1, ports, r, "P", st)
-    return symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01339")
+    symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01339")
 end
 
 // S01340 p.1103: optical directional coupler, general symbol.
@@ -247,5 +247,5 @@ export fn directional_coupler(at:any = grid(0, 0); style:Style = Style()) -> Nod
     trace(art, path((-4*m, 0pt), (4*m, 0pt)), st)
     trace(art, path([(-r, 0pt), (0pt, -m), (0pt, -3*m)]), st)
     pins := [Anchor("in", (-4*m, 0pt), port: true), Anchor("out", (4*m, 0pt), port: true), Anchor("tap", (0pt, -3*m), port: true)]
-    return symbol(at, (8*m, 6*m), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01340")
+    symbol(at, (8*m, 6*m), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01340")
 end

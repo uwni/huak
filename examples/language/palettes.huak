@@ -11,7 +11,7 @@ ink := graphite
 muted := light.muted
 
 fn caption(name:string, tint:color, size:length) -> text
-    return typ[#text(font: "Libertinus Serif", size: huak.size, fill: huak.tint, huak.name)]
+    typ[#text(font: "Libertinus Serif", size: huak.size, fill: huak.tint, huak.name)]
 end
 
 fn diagram(t:theme.Theme, name:string) -> picture
@@ -28,7 +28,7 @@ fn diagram(t:theme.Theme, name:string) -> picture
         +circle((48pt, 73pt), 3.6pt) filled t.accent
         +caption(name, t.ink, 11pt) at (14pt, 12pt)
     end
-    return tile
+    tile
 end
 
 fn swatches(dst:picture, name:string, colors:list, y:length)

@@ -34,7 +34,7 @@ fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color; orig
         end
     end
 
-    return result
+    result
 end
 export hatch
 
@@ -58,7 +58,7 @@ fn dots(region:path, spacing:length, radius:length, ink:color) -> object
 
     end
 
-    return result
+    result
 end
 export dots
 
@@ -92,7 +92,7 @@ fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
 
     end
 
-    return result
+    result
 end
 export sphere
 
@@ -134,6 +134,6 @@ fn tube(curve:path, diameter:length, ink:color, stripes:int, steps:int) -> objec
 
     end
 
-    return result
+    result
 end
 export tube

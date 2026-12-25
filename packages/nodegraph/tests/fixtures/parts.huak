@@ -15,7 +15,7 @@ end
 
 fn placed(content:text, center:vec2, angle:angle, point:vec2) -> vec2
     origin := (-content.width/2, content.height/2-content.baseline)
-    return apply(compose(rotate(angle), translate(center)), origin+point)
+    apply(compose(rotate(angle), translate(center)), origin+point)
 end
 
 parts := typ.module[#let mark(name, body) = [#box($body$)#label(name)]]

@@ -13,7 +13,7 @@ end
 fn layout(fig:Figure) -> list
     panels := stage.prepare(fig)
     placement.layout(fig, panels)
-    return panels
+    panels
 end
 
 // Measure the actual key, independently of the font and sample.
@@ -22,7 +22,7 @@ fn key(panel:stage.View) -> list
     assert(len(box) == 2, "missing legend")
     near(box[1].x-box[0].x, panel.legend_size.x)
     near(box[1].y-box[0].y, panel.legend_size.y)
-    return [box[0]+panel.legend_origin, box[1]+panel.legend_origin]
+    [box[0]+panel.legend_origin, box[1]+panel.legend_origin]
 end
 
 fn series(ax:Panel)

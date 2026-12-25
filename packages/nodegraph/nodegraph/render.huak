@@ -30,7 +30,7 @@ fn invisible(source:object) -> picture
     result := picture()
     box := bounds(source)
     if len(box) > 0 then object.append(result, fill(rectangle(box[0], box[1].x-box[0].x, box[1].y-box[0].y), rgb(0, 0, 0, 0))) end
-    return result
+    result
 end
 
 struct NodeShell
@@ -104,7 +104,7 @@ fn node_shell(item:layout.ResolvedNode) -> NodeShell
             if not same_color(prev, ink) then solid = none end
         end
     end
-    return NodeShell(content: result, solid:)
+    NodeShell(content: result, solid:)
 end
 
 export fn node_object(item:layout.ResolvedNode) -> PaintedObject
@@ -132,7 +132,7 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
         painted.solid = solid
         painted.joins = [item.name]
     end
-    return painted
+    painted
 end
 
 fn label_position(curve:path, body:text, edge:model.Edge) -> LabelPlacement
@@ -175,7 +175,7 @@ fn label_position(curve:path, body:text, edge:model.Edge) -> LabelPlacement
     assert(padding >= 0pt, "label padding must be nonnegative")
     mask := rectangle((-body.width/2-padding, -body.height/2-padding), body.width+2*padding, body.height+2*padding)
     mask = transformed(mask, compose(rotate(angle), translate(point)))
-    return LabelPlacement(point: point, angle: angle, mask: mask)
+    LabelPlacement(point: point, angle: angle, mask: mask)
 end
 
 // Combines an optional shaft decoration with optional bridge hops over lower
@@ -194,7 +194,7 @@ fn reshape_strand(plain:path, from:length?, to:length?; kind:string, amplitude:l
         result = curves.bridged(result, from, to, under:, radius:, side:)
     end
     recorded += [result]
-    return result
+    result
 end
 
 // A snap to a layout box, glyph or deliberate margin has no painted
@@ -213,8 +213,7 @@ fn boundary(target:layout.ResolvedNode?) -> object?
     shell := node_shell(target).content
     object.transform(shell, target.placement)
     ink := region(shell)
-    if len(ink) == 0 then return none end
-    return fill(ink, rgb(0, 0, 0))
+    if len(ink) == 0 then none else fill(ink, rgb(0, 0, 0)) end
 end
 
 // Keep only the connected stroke. The node itself is drawn once, by the
@@ -241,7 +240,7 @@ fn connected(content:picture, curve:path, start:object?, finish:object?) -> pict
             else append(result, fill(adjusted, part.fill)) end
         end
     end
-    return result
+    result
 end
 
 // An edge drawn by the arrows package: its route, or each strand of it,
@@ -285,7 +284,7 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
     lead:length := 6*width
     has_bridge := bridge and len(under) > 0
     reshaped := []
-    decoration:function? := none
+    decoration:(fn(path, length?, length?) -> path)? := none
     if kind != "none" or has_bridge then
         decoration = reshape_strand.with(kind:, amplitude:, wavelength:, lead:, bridge: has_bridge, under:, radius: bridge_radius, side: bridge_side, recorded: reshaped)
     end
@@ -346,16 +345,15 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
         painted.solid = ink
         painted.joins = joins
     end
-    return painted
+    painted
 end
 
 fn item_layer(item:any) -> float
-    return item.source.layer
+    item.source.layer
 end
 
 fn paint_item(item:any) -> PaintedObject
-    if item.kind == "edge" then return edge_object(item) end
-    return node_object(item)
+    if item.kind == "edge" then edge_object(item) else node_object(item) end
 end
 
 // Paints resolved nodes and edges in layer order so any edge with `bridge`
@@ -387,5 +385,5 @@ export fn render_items(items:list, extras:list = [], margin:length = 0pt) -> pic
         pictures = [paint_item(item) for item in items]
     end
     pictures += extras
-    return compose_objects(pictures, margin)
+    compose_objects(pictures, margin)
 end

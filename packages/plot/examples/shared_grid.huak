@@ -18,8 +18,7 @@ fig := Figure(420pt, 270pt, panels: traces, margin: 7pt, gap: 2pt, line_width: 1
 ])
 
 fn response(t:float) -> float
-    if t < 2 then return 0 end
-    return pow(0.8, t-2)*sin((t-2)*180deg)
+    if t < 2 then 0 else pow(0.8, t-2)*sin((t-2)*180deg) end
 end
 
 plotting drive do

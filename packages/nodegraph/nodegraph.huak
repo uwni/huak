@@ -46,7 +46,7 @@ export fn bus_edge(first:any, last:any, rule:length, font_size:length, color:col
     bus_stroke := 2.2*rule
     mark_scale := 0.5
     solid_mark_size := 10
-    return Edge(
+    Edge(
         first,
         last,
         name:,
@@ -143,7 +143,7 @@ fn prepared_items(items:list, node_defocus:float) -> list
             result += [e]
         end
     end
-    return result
+    result
 end
 
 // Returns resolved geometry, useful for composing diagrams with other drawings.
@@ -161,15 +161,16 @@ export fn geometry(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0p
             if item.name != "" then result.by_name[item.name] = item end
         else result.objects[i] = layout.find(result, item.name) end
     end
-    return result
+    result
 end
 
 export fn anchor(objects:any, name:string, key:string = "center") -> vec2
     if objects.kind == "scene" then
         finish(objects)
-        return layout.anchor(objects.geometry, name, key)
+        layout.anchor(objects.geometry, name, key)
+    else
+        layout.anchor(objects, name, key)
     end
-    return layout.anchor(objects, name, key)
 end
 
 export fn route(objects:any, name:string) -> path
@@ -179,11 +180,11 @@ export fn route(objects:any, name:string) -> path
     end
     item := layout.find(objects, name)
     assert(item.kind == "edge", "route requires a named edge")
-    return item.curve
+    item.curve
 end
 
 export fn diagram(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)], margin:length = 0pt, node_defocus:float = 0.2, debug:bool = false, debug_level:int = 0) -> picture
-    return render_geometry(geometry(items, spacing:, cell_size:, axes:, node_defocus:), margin:, debug:, debug_level:)
+    render_geometry(geometry(items, spacing:, cell_size:, axes:, node_defocus:), margin:, debug:, debug_level:)
 end
 
 fn render_geometry(objects:layout.Geometry; margin:length = 0pt, debug:bool = false, debug_level:int = 0) -> picture
@@ -201,7 +202,7 @@ fn render_geometry(objects:layout.Geometry; margin:length = 0pt, debug:bool = fa
         end
         extras += [render.PaintedObject(content: overlay, clearance: compound([]), layer: 1000000, off_canvas: true)]
     end
-    return render.render_items(objects.objects, extras, margin)
+    render.render_items(objects.objects, extras, margin)
 end
 
 // Scene insertion returns handles so node/edge identity is an ordinary Huak
@@ -209,7 +210,7 @@ end
 fn fresh(target:Scene, prefix:string) -> string
     name := prefix+str(target.next)
     target.next = target.next + 1
-    return name
+    name
 end
 
 export fn insert(target:Scene, item:any) -> any
@@ -218,32 +219,33 @@ export fn insert(target:Scene, item:any) -> any
         n:Node := copy(item)
         if n.name == "" then n.name = fresh(target, "n") end
         target.items += [n]
-        return NodeHandle(name: n.name)
+        NodeHandle(name: n.name)
     elseif kind == "enclose" then
         enc:Enclosure := copy(item)
         if enc.name == "" then enc.name = fresh(target, "g") end
         target.items += [enc]
-        return NodeHandle(name: enc.name)
+        NodeHandle(name: enc.name)
     elseif kind == "edge" then
         e:Edge := copy(item)
         if e.name == "" then e.name = fresh(target, "e") end
         target.items += [e]
-        return EdgeHandle(name: e.name)
+        EdgeHandle(name: e.name)
+    else
+        panic("scene requires a Node, Enclosure, or Edge")
+        NodeHandle(name: "")
     end
-    panic("scene requires a Node, Enclosure, or Edge")
-    return NodeHandle(name: "")
 end
 
 export fn anchor_node(target:Scene, node:NodeHandle, key:string = "center") -> vec2
     finish(target)
-    return layout.anchor(target.geometry, node.name, key)
+    layout.anchor(target.geometry, node.name, key)
 end
 
 export fn route_edge(target:Scene, edge:EdgeHandle) -> path
     finish(target)
     item := layout.find(target.geometry, edge.name)
     assert(item.kind == "edge", "route_edge requires an edge handle")
-    return item.curve
+    item.curve
 end
 
 // Resolve and render exactly once; usable inside a block or directly.
@@ -252,7 +254,7 @@ export fn finish(target:Scene) -> picture
     target.geometry = geometry(target.items, spacing: target.spacing, cell_size: target.cell_size, axes: target.axes, node_defocus: target.node_defocus)
     target.picture = render_geometry(target.geometry, margin: target.margin, debug: target.debug, debug_level: target.debug_level)
     target.finished = true
-    return target.picture
+    target.picture
 end
 
 precedence insertion

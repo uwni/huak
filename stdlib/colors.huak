@@ -33,13 +33,13 @@ export muscovite := hex("edf2f4")   // 白云母粉
 export chalk := hex("faf5e9")       // 白垩
 
 export fn alpha(ink:color, opacity:float) -> color
-    return rgb(ink.r, ink.g, ink.b, opacity)
+    rgb(ink.r, ink.g, ink.b, opacity)
 end
 
 export fn lighten(ink:color, amount:float; space:string = "rgb") -> color
-    return mix(ink, alpha(white, ink.a), amount, space: space)
+    mix(ink, alpha(white, ink.a), amount, space: space)
 end
 
 export fn darken(ink:color, amount:float; space:string = "rgb") -> color
-    return mix(ink, alpha(black, ink.a), amount, space: space)
+    mix(ink, alpha(black, ink.a), amount, space: space)
 end

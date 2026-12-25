@@ -32,7 +32,7 @@ fn snap_time(curve:path, outline:path, from_start:bool) -> float
         time := hit_times[i].x
         if from_start then selected = min(selected, time) else selected = max(selected, time) end
     end
-    return selected
+    selected
 end
 
 fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool) -> Snap
@@ -79,7 +79,7 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
             end
         end
     end
-    return selected
+    selected
 end
 
 fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, other:vec2) -> vec2
@@ -98,7 +98,7 @@ fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, other:vec2) ->
     mu := pow(aspect, defocus)
     dx := max(0pt, size.x/2*(1-1/mu))*cos(angle)
     dy := max(0pt, size.y/2*(1-mu))*sin(angle)
-    return apply(node.placement, (dx, dy))
+    apply(node.placement, (dx, dy))
 end
 
 fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> ResolvedEdge
@@ -157,7 +157,7 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
         if dodge[0] > 0pt then start_target = none end
         if dodge[1] > 0pt then end_target = none end
     end
-    return ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve:, source_index:, start_target:, end_target:)
+    ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve:, source_index:, start_target:, end_target:)
 end
 
 export fn resolve(items:list, prepared:layout.LayoutResult) -> list
@@ -182,5 +182,5 @@ export fn resolve(items:list, prepared:layout.LayoutResult) -> list
         assert(len(waiting) < len(pending), "cyclic or unknown edge coordinate dependency")
         pending = waiting
     end
-    return result
+    result
 end

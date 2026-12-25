@@ -12,7 +12,7 @@ fn qualifier_rays(reference:string, size_m:vec2, length_m:float, gap_m:float, di
     s := optical_style(style)
     m := modulus(s)
     art := radiation_pair(length_m*m, spacing: gap_m*m, direction:, coherent:, bidirectional:, ionizing:, style: s)
-    return symbol(at, (size_m.x*m, size_m.y*m), [], s, content: art, grid_reference: reference)
+    symbol(at, (size_m.x*m, size_m.y*m), [], s, content: art, grid_reference: reference)
 end
 
 // S00127 p.124: electromagnetic radiation, non-ionizing.
@@ -35,7 +35,7 @@ export fn photoresistor(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path((0pt, 2*m), (0pt, 1.5*m)), style)
     trace(art, path((0pt, -1.5*m), (0pt, -2*m)), style)
     append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 0.85*m)))
-    return symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00684")
+    symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00684")
 end
 
 // S00686 p.614: photovoltaic cell (short bar negative, long bar positive).
@@ -50,7 +50,7 @@ export fn photovoltaic_cell(at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path((0pt, 2*m), (0pt, 0.225*m)), style)
     trace(art, path((0pt, -0.225*m), (0pt, -2*m)), style)
     append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 0.85*m)))
-    return symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00686")
+    symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00686")
 end
 
 // S00687 p.615: phototransistor (PNP type shown in snapshot).
@@ -60,7 +60,7 @@ export fn phototransistor(at:any = grid(0, 0); style:Style = Style()) -> Node
     append(art, bipolar_core(true, style), translate((-m, 0pt)))
     append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 1.8*m)))
     pins := [Anchor("E", (m, 2*m), port: true), Anchor("C", (m, -2*m), port: true)]
-    return symbol(at, (6*m, 6*m), pins, style, content: art, grid_reference: "S00687")
+    symbol(at, (6*m, 6*m), pins, style, content: art, grid_reference: "S00687")
 end
 
 fn vertical_diode(art:picture, center:vec2, style:Style)
@@ -76,7 +76,7 @@ fn coupler_internals(art:picture, diode_x:length, ray_x:length, trans_x:length, 
     append(art, bipolar_core(false, style), translate((trans_x, 0pt)))
     trace(art, path((trans_x+2*m, 2*m), (right_x, 2*m)), style)
     trace(art, path((trans_x+2*m, -2*m), (right_x, -2*m)), style)
-    return [
+    [
         Anchor("A", (left_x, 2*m), port: true),
         Anchor("K", (left_x, -2*m), port: true),
         Anchor("C", (right_x, 2*m), port: true),
@@ -90,7 +90,7 @@ export fn optocoupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     pins := coupler_internals(art, -2.5*m, -0.15*m, 1.4*m, -6*m, 6*m, style)
     outline := rectangle((-4*m, -3*m), 8*m, 6*m)
-    return symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: "S00691")
+    symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: "S00691")
 end
 
 // S00692 p.620: slotted optical coupling device for light-barrier.
@@ -107,5 +107,5 @@ export fn slot_optocoupler(at:any = grid(0, 0); style:Style = Style()) -> Node
         y1:float := seg[1]
         trace(art, path((m, y0*m), (m, y1*m)), style)
     end
-    return symbol(at, (14*m, 12*m), pins, style, outline:, content: art, grid_reference: "S00692")
+    symbol(at, (14*m, 12*m), pins, style, outline:, content: art, grid_reference: "S00692")
 end

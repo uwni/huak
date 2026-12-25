@@ -6,27 +6,27 @@ import "../plot/scales.huak" as scales
 import "../plot/panels.huak" as panels
 import "../plot/layers.huak".paint_layer
 
-fn guarded(x:float)->float if x==0 then return 0 end; return x*math.log(x) end
-fn maximum(x:float)->float return math.max(0,1/x) end
-fn arcs(x:float)->float return math.sqrt(x*x-1) end
-fn cap(x:float)->float return math.sqrt(1-2*x*x) end
-fn square(x:float)->float return math.sqrt((x*x-2)*(x*x-2)) end
-fn identical(x:float)->float return math.min(x+1,x+1) end
-fn bounded(x:float)->float if math.sin(x)>1 then return 0 end; return x end
+fn guarded(x:float)->float; if x==0 then 0 else x*math.log(x) end end
+fn maximum(x:float)->float; math.max(0,1/x) end
+fn arcs(x:float)->float; math.sqrt(x*x-1) end
+fn cap(x:float)->float; math.sqrt(1-2*x*x) end
+fn square(x:float)->float; math.sqrt((x*x-2)*(x*x-2)) end
+fn identical(x:float)->float; math.min(x+1,x+1) end
+fn bounded(x:float)->float; if math.sin(x)>1 then 0 else x end end
 
-fn chart(f:function, a:float, width:length, height:length) -> picture
+fn chart(f:fn(float) -> float, a:float, width:length, height:length) -> picture
     panel := Panel(x: Scale(limits: [a,2]), y: Scale(limits: [-1,2]))
     fig := Figure(width,height,panels:[panel])
     plotting panel do +Graph(f,[a,2],samples:1) end
-    return render fig
+    render fig
 end
-fn auto_chart(f:function, a:float)->picture
+fn auto_chart(f:fn(float) -> float, a:float)->picture
     fig := figure with width 400pt height 300pt
     panel := add_panel(fig)
     plotting panel do +Graph(f,[-a,a],samples:1) end
     v:panels.View := panels.prepare(fig)[0]
     assert(v.y.low<=1e-14 and v.y.high>=f(0), "the automatic range omits a radical endpoint")
-    return render fig
+    render fig
 end
 export product := chart(guarded,0,300pt,180pt)
 export maximum_plot := chart(maximum,-2,400pt,400pt)
@@ -36,11 +36,11 @@ export corners := auto_chart(square,2)
 export duplicate := chart(identical,-2,400pt,400pt)
 export bound := chart(bounded,-2,400pt,400pt)
 
-fn paths(f:function, reverse:bool; stroke:pen? = none)->list
+fn paths(f:fn(float) -> float, reverse:bool; stroke:pen? = none)->list
     v := panels.View(source: Panel(), layers: [], origin: (0pt,0pt), size: (400pt,400pt), x: scales.Domain(kind:"linear",low:-2,high:2,reversed:reverse), y: scales.Domain(kind:"linear",low:-1,high:2))
     dst := picture()
     paint_layer(dst,v,Graph(f,[-2,2],samples:1,pen:stroke),rgb(0,0,0),1pt)
-    return dst.paths
+    dst.paths
 end
 clock := pen(gradient.source([rgb(1,0,0),rgb(0,0,1)],levels:[-2,2]),1pt)
 for reverse in [false,true] do

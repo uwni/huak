@@ -50,7 +50,7 @@ fn specimen(caption:text, detail:text, brush:pen, sweeps:path...) -> picture
         +sample shifted (118pt, 0pt)
         +tile shifted (330pt, 0pt)
     end
-    return row
+    row
 end
 
 upper := (8pt, 28pt) -- (182pt, 28pt)

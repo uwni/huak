@@ -14,7 +14,7 @@ fn tapered(curve:path, width:length, steps:int) -> path
     widths := [0pt]
     widths += [width * max(0, sin(PI * (float(i) / steps))) for i in 1:steps-1]
     widths += 0pt
-    return profile_outline(curve, positions, widths, cap: "round", join: "round")
+    profile_outline(curve, positions, widths, cap: "round", join: "round")
 end
 export tapered
 
@@ -22,7 +22,7 @@ export tapered
 export round := pen.with(cap: "round", join: "round")
 
 export fn rainbow(curve:path, width:length) -> object
-    return spectrum(curve, width, palette.rainbow())
+    spectrum(curve, width, palette.rainbow())
 end
 
 // Restart the palette on each contour, independently of dash cuts.
@@ -31,5 +31,5 @@ export fn spectrum(curve:path, width:length, colors:list) -> object
     assert(len(colors) >= 2, "spectrum needs at least two colors")
     if width == 0pt then return picture() end
     ink := gradient.arclength(colors, scope: "contour")
-    return draw(curve, round(ink, width))
+    draw(curve, round(ink, width))
 end

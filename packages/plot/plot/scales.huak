@@ -18,7 +18,7 @@ end
 
 export fn index(values:list, value:any) -> int
     for i in 0:len(values)-1 do if values[i] == value then return i end end
-    return -1
+    -1
 end
 
 // The first index >= value, or > value with right. Equal coordinates
@@ -30,11 +30,11 @@ export fn searchsorted(values:list, value:any; right:bool = false) -> int
         if values[mid] < value or (right and values[mid] == value) then lo = mid+1
         else hi = mid end
     end
-    return lo
+    lo
 end
 
 export fn degenerate_pad(value:float) -> float
-    return max(abs(value)*0.05, 0.5)
+    max(abs(value)*0.05, 0.5)
 end
 
 export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool = false; spec:Scale = Scale()) -> Domain
@@ -75,7 +75,7 @@ export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool =
         end
     end
     assert(low < high, "axis range is not representable")
-    return Domain(kind: kind, low: low, high: high, categories: cats, reversed: reversed, spec:)
+    Domain(kind: kind, low: low, high: high, categories: cats, reversed: reversed, spec:)
 end
 
 export fn coordinate(s:Domain, value:any) -> float
@@ -101,7 +101,7 @@ export fn coordinate(s:Domain, value:any) -> float
     end
     t := (n/2-s.low/2)/(s.high/2-s.low/2)
     if s.reversed then t = 1-t end
-    return t
+    t
 end
 
 export fn category_value(scale:Domain, cats:list, cat_indices:list, value:float, row:int) -> float
@@ -112,14 +112,14 @@ export fn category_value(scale:Domain, cats:list, cat_indices:list, value:float,
         assert(mapped >= 0, "unknown shared category")
         return float(mapped)+value-local
     end
-    return value
+    value
 end
 
 export fn numeric_coordinate(s:Domain, value:float) -> float
     if s.kind != "category" then return coordinate(s, value) end
     t := (value-s.low)/(s.high-s.low)
     if s.reversed then t = 1-t end
-    return t
+    t
 end
 
 // The data value at a coordinate: the inverse of coordinate on numeric scales.
@@ -135,8 +135,7 @@ export fn value_at(s:Domain, t:float) -> float
     n := s.low
     if u == 1 then n = s.high
     elseif u != 0 then n = 2*(s.low/2+u*(s.high/2-s.low/2)) end
-    if s.kind == "log10" then return pow(10, n) end
-    return n
+    if s.kind == "log10" then pow(10, n) else n end
 end
 
 // Only tick selection uses the new numeric interval. Coordinate transforms
@@ -151,7 +150,7 @@ export fn derive(spec:Scale, units:Conversion, base:Domain) -> Domain
     assert(result.low < middle and middle < result.high, "scale conversion must be strictly monotone")
     // Validate in normalized coordinates so the tolerance is unit independent.
     assert(abs(coordinate(result, first)) < 1e-10 and abs(coordinate(result, middle)-0.5) < 1e-10 and abs(coordinate(result, last)-1) < 1e-10, "scale forward and inverse must agree")
-    return result
+    result
 end
 
 export fn ticks(s:Domain, count:int = 6, step:float? = none) -> list
@@ -178,7 +177,7 @@ export fn ticks(s:Domain, count:int = 6, step:float? = none) -> list
         if n == 0 then n = 0.0 end
         result += [n]
     end
-    return result
+    result
 end
 
 // Multipliers in [1,10) repeat at their actual data positions in each decade.
@@ -201,7 +200,7 @@ export fn decade_ticks(s:Domain, multipliers:list, budget:int = 2048) -> list
             end
         end
     end
-    return result
+    result
 end
 
 export fn minor_ticks(s:Domain, major:list) -> list
@@ -210,5 +209,5 @@ export fn minor_ticks(s:Domain, major:list) -> list
         assert(s.high-s.low < 512, "too many logarithmic minor ticks")
         return [value for value in decade_ticks(s, [2, 3, 4, 5, 6, 7, 8, 9], 4104) if index(major, value) < 0]
     end
-    return [major[i-1]+(major[i]-major[i-1])*j/5 for i in 1:len(major)-1 for j in 1:4]
+    [major[i-1]+(major[i]-major[i-1])*j/5 for i in 1:len(major)-1 for j in 1:4]
 end

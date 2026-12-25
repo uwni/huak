@@ -38,7 +38,7 @@ export struct Fit3D
 end
 
 export fn world_point(u:float, v:float, w:float, ratio:vec3, scale_pt:length) -> vec3
-    return ((u-0.5)*scale_pt*ratio.x, (v-0.5)*scale_pt*ratio.y, (w-0.5)*scale_pt*ratio.z)
+    ((u-0.5)*scale_pt*ratio.x, (v-0.5)*scale_pt*ratio.y, (w-0.5)*scale_pt*ratio.z)
 end
 
 fn box_frame(camera:space.Camera, ratio:vec3) -> BoxFrame
@@ -57,17 +57,18 @@ fn box_frame(camera:space.Camera, ratio:vec3) -> BoxFrame
     p_b := space.project_point(world_point(uf, vb, 0.5, ratio, 1pt), space.orthographic(camera.azimuth, camera.elevation))
     zu := ub; zv := vf
     if p_b.x < p_a.x then zu = uf; zv = vb end
-    return BoxFrame(u_back: ub, v_back: vb, w_back: wb, u_front: uf, v_front: vf, w_front: wf, z_edge_u: zu, z_edge_v: zv)
+    BoxFrame(u_back: ub, v_back: vb, w_back: wb, u_front: uf, v_front: vf, w_front: wf, z_edge_u: zu, z_edge_v: zv)
 end
 
 // Normalized endpoints [start, end] and outward 3D hint for an axis edge.
 fn edge_ends(axis:string, frame:BoxFrame) -> list
     if axis == "x" then
-        return [(0.0, frame.v_front, frame.w_back), (1.0, frame.v_front, frame.w_back), (0.0, 2*frame.v_front-1, 0.0)]
+        [(0.0, frame.v_front, frame.w_back), (1.0, frame.v_front, frame.w_back), (0.0, 2*frame.v_front-1, 0.0)]
     elseif axis == "y" then
-        return [(frame.u_front, 0.0, frame.w_back), (frame.u_front, 1.0, frame.w_back), (2*frame.u_front-1, 0.0, 0.0)]
+        [(frame.u_front, 0.0, frame.w_back), (frame.u_front, 1.0, frame.w_back), (2*frame.u_front-1, 0.0, 0.0)]
+    else
+        [(frame.z_edge_u, frame.z_edge_v, 0.0), (frame.z_edge_u, frame.z_edge_v, 1.0), (0.0, 0.0, 0.0)]
     end
-    return [(frame.z_edge_u, frame.z_edge_v, 0.0), (frame.z_edge_u, frame.z_edge_v, 1.0), (0.0, 0.0, 0.0)]
 end
 
 fn outward_2d(axis:string, frame:BoxFrame, camera:space.Camera, ratio:vec3, scale_pt:length) -> vec2
@@ -80,7 +81,7 @@ fn outward_2d(axis:string, frame:BoxFrame, camera:space.Camera, ratio:vec3, scal
     delta := p1-p0
     mag := norm(delta)
     if mag > 1e-6pt then return (delta.x/mag, delta.y/mag) end
-    return (0.0, -1.0)
+    (0.0, -1.0)
 end
 
 fn label_anchor(axis:string, out:vec2) -> vec2
@@ -91,7 +92,7 @@ fn label_anchor(axis:string, out:vec2) -> vec2
     ay := 0.5
     if out.y < -0.25 then ay = 1.0
     elseif out.y > 0.25 then ay = 0.0 end
-    return (ax, ay)
+    (ax, ay)
 end
 
 export fn prepare(r:Axis3DLayout, sets:list, cell:vec2)
@@ -108,7 +109,7 @@ export fn prepare(r:Axis3DLayout, sets:list, cell:vec2)
 end
 
 fn tick_text(r:Axis3DLayout, values:list, font:length, tick_style:typ.module?) -> list
-    return labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
+    labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
 end
 
 export fn measure(r:Axis3DLayout, font:length, tick_style:typ.module?)
@@ -138,7 +139,7 @@ fn corner_bounds(camera:space.Camera, ratio:vec3, scale_pt:length) -> list
         lo = (min(lo.x, p.x), min(lo.y, p.y))
         hi = (max(hi.x, p.x), max(hi.y, p.y))
     end
-    return [lo, hi]
+    [lo, hi]
 end
 
 export fn fit_box(origin:vec2, size:vec2, panel:Panel3D, axes:list) -> Fit3D
@@ -203,13 +204,13 @@ export fn fit_box(origin:vec2, size:vec2, panel:Panel3D, axes:list) -> Fit3D
     final_box := corner_bounds(camera, ratio, scale_pt)
     inner_center := origin+(pad_l+avail.x/2, pad_b+avail.y/2)
     box_center := (final_box[0]+final_box[1])/2
-    return Fit3D(scale_pt:, center_2d: inner_center-box_center, frame:)
+    Fit3D(scale_pt:, center_2d: inner_center-box_center, frame:)
 end
 
 fn edge_point(axis:string, frame:BoxFrame, t:float, ratio:vec3, scale_pt:length) -> vec3
     if axis == "x" then return world_point(t, frame.v_front, frame.w_back, ratio, scale_pt) end
     if axis == "y" then return world_point(frame.u_front, t, frame.w_back, ratio, scale_pt) end
-    return world_point(frame.z_edge_u, frame.z_edge_v, t, ratio, scale_pt)
+    world_point(frame.z_edge_u, frame.z_edge_v, t, ratio, scale_pt)
 end
 
 // Paint 3D axis shafts, outward ticks, Typst tick labels and axis titles in 2D

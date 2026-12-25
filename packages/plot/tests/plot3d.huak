@@ -69,7 +69,7 @@ assert(len(render(fig_bar).children) > 0, "stacked bar3d renders")
 
 // 4) Graph3D smooth (default unlit + reversed z) and Surface3D linear with missing hole + mesh + solid lit surface.
 fn bowl(x:float, y:float) -> float
-    return x*x+y*y+cos(x*1rad)
+    x*x+y*y+cos(x*1rad)
 end
 fig_surf := Figure(380pt, 240pt)
 ps := add_panel3d(fig_surf, Panel3D(cell: (0, 0)))

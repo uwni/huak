@@ -23,7 +23,7 @@ fn mark(flow:string, style:c.Style) -> tips.Mark
     draw := c.flow_mark(flow, style).draw
     if draw != none then return draw(tips.Line(paint: style.stroke, thickness: style.thickness)) end
     assert(false, "missing flow mark")
-    return tips.Mark(pieces: [], back: 0pt)
+    tips.Mark(pieces: [], back: 0pt)
 end
 
 fn check_flow(style:c.Style)

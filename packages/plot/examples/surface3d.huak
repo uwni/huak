@@ -6,7 +6,7 @@ import space
 
 fn ripple(x:float, y:float) -> float
     r2 := x*x+y*y
-    return cos(1.8*x*1rad)*cos(1.8*y*1rad)/(1+0.5*r2)
+    cos(1.8*x*1rad)*cos(1.8*y*1rad)/(1+0.5*r2)
 end
 
 fig := figure with width 18cm height 8.5cm

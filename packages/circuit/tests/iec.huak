@@ -13,7 +13,7 @@ fn near(actual:vec2, expected:vec2)
 end
 
 fn curves(node:Node) -> list
-    return (node.content ?? picture()).paths
+    (node.content ?? picture()).paths
 end
 
 fn check_circle(node:Node, m:length)
