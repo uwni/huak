@@ -60,19 +60,18 @@ fn same_colors(a:list, b:list) -> bool
     true
 end
 
-// True iff any data face (excluding walls/grids/curves/probes) has alpha < 1.
-// Walls sit behind all data so translucent walls alone need only the front layer.
-fn has_translucent(styles:list) -> bool
-    for item in styles do
-        st:SourceStyle := item
-        if st.kind == "curve" or st.kind == "wall" or st.kind == "marker_probe" then continue end
-        if st.kind == "field_face" then
+// True iff any data face (excluding background walls, curves, and probes) has alpha < 1.
+fn has_translucent(styles:list, data_count:int) -> bool
+    for i in 0:data_count-1 do
+        st:SourceStyle := styles[i]
+        if len(st.ramp_colors) >= 2 then
             for c in st.ramp_colors do
                 col:color := c
                 if col.a < 1 then return true end
             end
-        elseif st.ink.a < 1 then
-            return true
+        else
+            ink := st.ink
+            if ink != none and ink.a < 1 then return true end
         end
     end
     false
@@ -81,16 +80,9 @@ end
 fn all_fields_planar(styles:list) -> bool
     for item in styles do
         st:SourceStyle := item
-        if st.kind == "field_face" and not st.planar then return false end
+        if len(st.ramp_colors) >= 2 and not st.planar then return false end
     end
     true
-end
-
-fn paint_line_edge(scene:picture, line:space.Line, st:SourceStyle)
-    stroke := st.stroke
-    if stroke != none and not is_diagonal_edge(line.curve, st.skip_diag) then
-        append(scene, draw(line.curve, stroke))
-    end
 end
 
 export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colors:list)
@@ -130,6 +122,7 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     end
     // Order: data < walls < grids. At distinct 3D depths space.project sorts
     // lines back-to-front; at equal depth on a wall, earlier shapes paint on top.
+    data_count := len(styles)
     scene3d.add_walls(shapes, styles, panel, fit, fig)
     scene3d.add_grids(shapes, styles, fit, panel, grid_entries)
     if len(shapes) == 0 then
@@ -152,8 +145,8 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     end
     scene := picture()
     paper := fig.background ?? rgb(1, 1, 1)
-    translucent := has_translucent(styles)
-    all_inks := [st.ink for st in styles]
+    translucent := has_translucent(styles, data_count)
+    all_inks := [st.ink ?? rgb(0, 0, 0) for st in styles]
     layer_list := proj.layers
     if not translucent and len(layer_list) > 0 then
         layer_list = [layer_list[len(layer_list)-1]]
@@ -164,46 +157,42 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
     for li in 0:len(layer_list)-1 do
         for line in layer_list[li].lines do
             if not translucent and not line.visible then continue end
-            if styles[line.source].kind == "marker_probe" then marker_layer[line.source] = li end
+            if styles[line.source].marker != none then marker_layer[line.source] = li end
         end
     end
     for li in 0:len(layer_list)-1 do
         layer := layer_list[li]
-        // 1) Layer faces (2D-disjoint), batching field_faces with identical RGBA ramps & levels.
+        // 1) Layer faces (2D-disjoint), batching field faces with identical RGBA ramps & levels.
         solid_lit := []
         field_groups := []
         for face in layer.faces do
             st:SourceStyle := styles[face.source]
-            if st.kind == "wall" then
-                append(scene, fill(face.region, st.ink))
-            elseif st.kind == "field_face" then
-                if face.field != none and len(st.ramp_colors) >= 2 then
-                    if st.planar and st.light and len(face.field.diffuse) > 0 then
-                        lit_ramp := [diffuse_color(c, face.field.diffuse[0]) for c in st.ramp_colors]
-                        append(scene, space.colored([face], lit_ramp, st.ramp_levels, light: false, paper:, translucent:))
-                    else
-                        placed := false
-                        for grp in field_groups do
-                            if grp[3] == st.light and grp[2] == st.ramp_levels and same_colors(grp[1], st.ramp_colors) then
-                                grp[0] += [face]
-                                placed = true
-                                break
-                            end
+            ink := st.ink
+            if len(st.ramp_colors) >= 2 and face.field != none then
+                if st.planar and st.light and len(face.field.diffuse) > 0 then
+                    lit_ramp := [diffuse_color(c, face.field.diffuse[0]) for c in st.ramp_colors]
+                    append(scene, space.colored([face], lit_ramp, st.ramp_levels, light: false, paper:, translucent:))
+                else
+                    placed := false
+                    for grp in field_groups do
+                        if grp[3] == st.light and grp[2] == st.ramp_levels and same_colors(grp[1], st.ramp_colors) then
+                            grp[0] += [face]
+                            placed = true
+                            break
                         end
-                        if not placed then field_groups += [[[face], st.ramp_colors, st.ramp_levels, st.light]] end
+                    end
+                    if not placed then field_groups += [[[face], st.ramp_colors, st.ramp_levels, st.light]] end
+                end
+            elseif ink != none then
+                if st.light and face.field != none then
+                    if st.planar and len(face.field.diffuse) > 0 then
+                        append(scene, fill(face.region, diffuse_color(ink, face.field.diffuse[0])))
+                    else
+                        solid_lit += [face]
                     end
                 else
-                    append(scene, fill(face.region, st.ink))
+                    append(scene, fill(face.region, ink))
                 end
-            elseif st.kind == "box" then
-                if st.light and face.field != none and len(face.field.diffuse) > 0 then
-                    append(scene, fill(face.region, diffuse_color(st.ink, face.field.diffuse[0])))
-                else
-                    append(scene, fill(face.region, st.ink))
-                end
-            elseif st.kind == "solid_surface" then
-                if st.light and face.field != none then solid_lit += [face]
-                else append(scene, fill(face.region, st.ink)) end
             end
         end
         for grp in field_groups do
@@ -216,11 +205,12 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
         for line in layer.lines do
             if not translucent and not line.visible then continue end
             st:SourceStyle := styles[line.source]
-            if st.kind == "curve" then
-                stroke := st.stroke
-                if stroke != none then append(scene, draw(line.curve, stroke)) end
-            elseif st.edges and (line.kind == "edge" or line.kind == "outline") then
-                paint_line_edge(scene, line, st)
+            stroke := st.stroke
+            if stroke == none then continue end
+            if line.kind == "curve" then
+                append(scene, draw(line.curve, stroke))
+            elseif (line.kind == "edge" or line.kind == "outline") and not is_diagonal_edge(line.curve, st.skip_diag) then
+                append(scene, draw(line.curve, stroke))
             end
         end
         // 3) 2D screen-space markers anchored to probes in this layer.

@@ -49,19 +49,19 @@ export fn add_walls(shapes:list, styles:list, panel:Panel3D, fit:Fit3D, fig:Figu
     w2 := world_point(1, 1, frame.w_back, r, s)
     w3 := world_point(0, 1, frame.w_back, r, s)
     shapes += [space.face(w0 -- w1 -- w2 -- w3 -- cycle)]
-    styles += [SourceStyle("wall", ink: fill_c, stroke: rim_pen, edges: true)]
+    styles += [SourceStyle(ink: fill_c, stroke: rim_pen, planar: true)]
     x0 := world_point(frame.u_back, 0, 0, r, s)
     x1 := world_point(frame.u_back, 1, 0, r, s)
     x2 := world_point(frame.u_back, 1, 1, r, s)
     x3 := world_point(frame.u_back, 0, 1, r, s)
     shapes += [space.face(x0 -- x1 -- x2 -- x3 -- cycle)]
-    styles += [SourceStyle("wall", ink: fill_c, stroke: rim_pen, edges: true)]
+    styles += [SourceStyle(ink: fill_c, stroke: rim_pen, planar: true)]
     y0 := world_point(0, frame.v_back, 0, r, s)
     y1 := world_point(1, frame.v_back, 0, r, s)
     y2 := world_point(1, frame.v_back, 1, r, s)
     y3 := world_point(0, frame.v_back, 1, r, s)
     shapes += [space.face(y0 -- y1 -- y2 -- y3 -- cycle)]
-    styles += [SourceStyle("wall", ink: fill_c, stroke: rim_pen, edges: true)]
+    styles += [SourceStyle(ink: fill_c, stroke: rim_pen, planar: true)]
 end
 
 export fn add_grids(shapes:list, styles:list, fit:Fit3D, panel:Panel3D, grid_entries:list)
@@ -77,19 +77,19 @@ export fn add_grids(shapes:list, styles:list, fit:Fit3D, panel:Panel3D, grid_ent
             if t < -1e-9 or t > 1+1e-9 then continue end
             if axis == "x" then
                 shapes += [world_point(t, 0, frame.w_back, r, s) -- world_point(t, 1, frame.w_back, r, s)]
-                styles += [SourceStyle("curve", stroke:)]
+                styles += [SourceStyle(stroke:)]
                 shapes += [world_point(t, frame.v_back, 0, r, s) -- world_point(t, frame.v_back, 1, r, s)]
-                styles += [SourceStyle("curve", stroke:)]
+                styles += [SourceStyle(stroke:)]
             elseif axis == "y" then
                 shapes += [world_point(0, t, frame.w_back, r, s) -- world_point(1, t, frame.w_back, r, s)]
-                styles += [SourceStyle("curve", stroke:)]
+                styles += [SourceStyle(stroke:)]
                 shapes += [world_point(frame.u_back, t, 0, r, s) -- world_point(frame.u_back, t, 1, r, s)]
-                styles += [SourceStyle("curve", stroke:)]
+                styles += [SourceStyle(stroke:)]
             else
                 shapes += [world_point(frame.u_back, 0, t, r, s) -- world_point(frame.u_back, 1, t, r, s)]
-                styles += [SourceStyle("curve", stroke:)]
+                styles += [SourceStyle(stroke:)]
                 shapes += [world_point(0, frame.v_back, t, r, s) -- world_point(1, frame.v_back, t, r, s)]
-                styles += [SourceStyle("curve", stroke:)]
+                styles += [SourceStyle(stroke:)]
             end
         end
     end
@@ -131,11 +131,7 @@ export fn add_boxes(shapes:list, styles:list, b:Boxes3D, xd:scales.Domain, yd:sc
             p0 := (ox, oy, oz); p1 := (ox+dx, oy, oz); p2 := (ox+dx, oy+dy, oz); p3 := (ox, oy+dy, oz)
             shapes += [space.face(p0 -- p1 -- p2 -- p3 -- cycle)]
         end
-        if need_field then
-            styles += [SourceStyle("field_face", ink: bar_color, stroke: edge_pen, ramp_colors:, ramp_levels:, light: need_light, planar: true, edges: b.edges)]
-        else
-            styles += [SourceStyle("box", ink: bar_color, stroke: edge_pen, light: need_light, planar: true, edges: b.edges)]
-        end
+        styles += [SourceStyle(ink: bar_color, stroke: edge_pen, ramp_colors:, ramp_levels:, light: need_light, planar: true)]
     end
     [need_light, need_field]
 end
@@ -157,17 +153,15 @@ export fn add_surface(shapes:list, styles:list, surf:GridSurface3D, xd:scales.Do
         ramp := field_ramp(cs, zd, ratio.z, scale_pt)
         ramp_colors = ramp[0]; ramp_levels = ramp[1]
     end
-    kind := if use_field then "field_face" else "solid_surface" end
     mesh_pen := surf.mesh
     if mesh_pen != none then
         assert(surf.interpolation == "linear", "surface mesh wireframe requires interpolation: \"linear\"")
     end
     if surf.interpolation == "smooth" then
         shapes += [space.surface(pts)]
-        styles += [SourceStyle(kind, ink:, stroke: surf.pen, ramp_colors:, ramp_levels:, light: use_light, edges: surf.pen != none)]
+        styles += [SourceStyle(ink:, stroke: surf.pen, ramp_colors:, ramp_levels:, light: use_light)]
     else
         edge_pen := mesh_pen ?? surf.pen
-        draw_edges := edge_pen != none
         for r in 0:rows-2 do
             for c in 0:cols-2 do
                 p00:any := pts[r][c]
@@ -176,7 +170,7 @@ export fn add_surface(shapes:list, styles:list, surf:GridSurface3D, xd:scales.Do
                 p01:any := pts[r+1][c]
                 if p00 == none or p10 == none or p11 == none or p01 == none then continue end
                 diag1 := []; diag2 := []
-                if draw_edges then
+                if edge_pen != none then
                     q00 := space.project_point(p00, camera)
                     q10 := space.project_point(p10, camera)
                     q11 := space.project_point(p11, camera)
@@ -185,9 +179,9 @@ export fn add_surface(shapes:list, styles:list, surf:GridSurface3D, xd:scales.Do
                     diag2 = [q00, q11, q01]
                 end
                 shapes += [space.face(p00 -- p10 -- p11 -- cycle)]
-                styles += [SourceStyle(kind, ink:, stroke: edge_pen, ramp_colors:, ramp_levels:, light: use_light, planar: true, edges: draw_edges, skip_diag: diag1)]
+                styles += [SourceStyle(ink:, stroke: edge_pen, ramp_colors:, ramp_levels:, light: use_light, planar: true, skip_diag: diag1)]
                 shapes += [space.face(p00 -- p11 -- p01 -- cycle)]
-                styles += [SourceStyle(kind, ink:, stroke: edge_pen, ramp_colors:, ramp_levels:, light: use_light, planar: true, edges: draw_edges, skip_diag: diag2)]
+                styles += [SourceStyle(ink:, stroke: edge_pen, ramp_colors:, ramp_levels:, light: use_light, planar: true, skip_diag: diag2)]
             end
         end
     end

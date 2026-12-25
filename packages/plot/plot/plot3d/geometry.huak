@@ -1,7 +1,6 @@
 // 3D curve, ribbon/curtain and scatter/stem geometry builders for space.project.
 import assertions.assert
 import math.{sqrt, min, max, abs, norm, dot}
-import color.rgb
 import colors.alpha as with_alpha
 import space
 import geometry.path
@@ -21,14 +20,13 @@ export struct MarkerItem
 end
 
 // Describes how each projected shape source index is painted after space.project.
-export struct SourceStyle(kind:string)
-    ink:color = rgb(0, 0, 0)
+export struct SourceStyle
+    ink:color? = none
     stroke:pen? = none
     ramp_colors:list = []
     ramp_levels:list = []
     light:bool = false
     planar:bool = false
-    edges:bool = false
     skip_diag:list = []
     marker:MarkerItem? = none
 end
@@ -201,7 +199,7 @@ fn add_marker_probe(shapes:list, styles:list, p_world:vec3, camera:space.Camera,
     p := p_world+view_bias(p_world, camera, eps)
     dx := f.x*eps
     shapes += [(p-dx) -- (p+dx)]
-    styles += [SourceStyle("marker_probe", marker: MarkerItem(pos: space.project_point(p_world, camera), symbol:, size:, ink:))]
+    styles += [SourceStyle(marker: MarkerItem(pos: space.project_point(p_world, camera), symbol:, size:, ink:))]
 end
 
 export fn add_curve(shapes:list, styles:list, c:Curve3D, xd:scales.Domain, yd:scales.Domain, zd:scales.Domain, ratio:vec3, scale_pt:length, ink:color, fig:Figure, camera:space.Camera)
@@ -214,7 +212,7 @@ export fn add_curve(shapes:list, styles:list, c:Curve3D, xd:scales.Domain, yd:sc
             w := build_wire(run, c.interpolation)
             if w != none then
                 shapes += [w]
-                styles += [SourceStyle("curve", ink:, stroke:)]
+                styles += [SourceStyle(stroke:)]
             end
             run = []
         else
@@ -226,7 +224,7 @@ export fn add_curve(shapes:list, styles:list, c:Curve3D, xd:scales.Domain, yd:sc
     w := build_wire(run, c.interpolation)
     if w != none then
         shapes += [w]
-        styles += [SourceStyle("curve", ink:, stroke:)]
+        styles += [SourceStyle(stroke:)]
     end
 end
 
@@ -234,7 +232,7 @@ fn tri_nondegenerate(a:vec3, b:vec3, c:vec3) -> bool
     norm(cross3(to_unitless(b-a), to_unitless(c-a))) > 1e-8
 end
 
-fn emit_linear_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+fn emit_linear_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
     paired := dedupe_pair(raw_lo, raw_hi)
     lo_pts:list := paired[0]; hi_pts:list := paired[1]
     n := len(lo_pts)
@@ -250,7 +248,7 @@ fn emit_linear_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list,
         end
         if len(clean) >= 3 and is_coplanar(clean) then
             shapes += [space.face(path(clean, true))]
-            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+            styles += [SourceStyle(ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
         end
         return
     end
@@ -259,11 +257,11 @@ fn emit_linear_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list,
         c:vec3 := hi_pts[i+1]; d:vec3 := hi_pts[i]
         if tri_nondegenerate(a, b, c) then
             shapes += [space.face(a -- b -- c -- cycle)]
-            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+            styles += [SourceStyle(ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
         end
         if tri_nondegenerate(a, c, d) then
             shapes += [space.face(a -- c -- d -- cycle)]
-            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+            styles += [SourceStyle(ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
         end
     end
 end
@@ -290,7 +288,7 @@ fn sample_smooth_pair(lo_pts:list, hi_pts:list, sub:int) -> list
     [out_lo, out_hi]
 end
 
-fn emit_smooth_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+fn emit_smooth_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
     paired := dedupe_pair(raw_lo, raw_hi)
     lo_pts:list := paired[0]; hi_pts:list := paired[1]
     n := len(lo_pts)
@@ -315,7 +313,7 @@ fn emit_smooth_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list,
         if norm(b_end-t_start) > 1e-8pt then parts += [b_end -- t_start] end
         if len(parts) >= 2 then
             shapes += [space.face(join_balanced(parts, 0, len(parts)-1))]
-            styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
+            styles += [SourceStyle(ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: true)]
         end
         return
     end
@@ -328,22 +326,22 @@ fn emit_smooth_ribbon_subrun(shapes:list, styles:list, raw_lo:list, raw_hi:list,
         lo_w := smooth_wire(lo_pts, false)
         hi_w := smooth_wire(hi_pts, false)
         shapes += [space.loft([lo_w, hi_w])]
-        styles += [SourceStyle(kind, ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: false)]
+        styles += [SourceStyle(ink: fill_color, ramp_colors:, ramp_levels:, light:, planar: false)]
         return
     end
     sampled := sample_smooth_pair(lo_pts, hi_pts, 4)
-    emit_linear_ribbon_subrun(shapes, styles, sampled[0], sampled[1], kind, fill_color, ramp_colors, ramp_levels, light)
+    emit_linear_ribbon_subrun(shapes, styles, sampled[0], sampled[1], fill_color, ramp_colors, ramp_levels, light)
 end
 
-fn emit_ribbon_subrun(shapes:list, styles:list, sub_lo:list, sub_hi:list, interpolation:string, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+fn emit_ribbon_subrun(shapes:list, styles:list, sub_lo:list, sub_hi:list, interpolation:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
     if interpolation == "smooth" then
-        emit_smooth_ribbon_subrun(shapes, styles, sub_lo, sub_hi, kind, fill_color, ramp_colors, ramp_levels, light)
+        emit_smooth_ribbon_subrun(shapes, styles, sub_lo, sub_hi, fill_color, ramp_colors, ramp_levels, light)
     else
-        emit_linear_ribbon_subrun(shapes, styles, sub_lo, sub_hi, kind, fill_color, ramp_colors, ramp_levels, light)
+        emit_linear_ribbon_subrun(shapes, styles, sub_lo, sub_hi, fill_color, ramp_colors, ramp_levels, light)
     end
 end
 
-fn emit_ribbon_run(shapes:list, styles:list, lo_pts:list, hi_pts:list, diffs:list, interpolation:string, kind:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
+fn emit_ribbon_run(shapes:list, styles:list, lo_pts:list, hi_pts:list, diffs:list, interpolation:string, fill_color:color, ramp_colors:list, ramp_levels:list, light:bool)
     n := len(lo_pts)
     if n < 2 then return end
     sub_lo := [lo_pts[0]]
@@ -361,14 +359,14 @@ fn emit_ribbon_run(shapes:list, styles:list, lo_pts:list, hi_pts:list, diffs:lis
             mid_lo := lo_pts[i]+(lo_pts[i+1]-lo_pts[i])*t
             mid_hi := hi_pts[i]+(hi_pts[i+1]-hi_pts[i])*t
             sub_lo += [mid_lo]; sub_hi += [mid_hi]
-            emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, kind, fill_color, ramp_colors, ramp_levels, light)
+            emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, fill_color, ramp_colors, ramp_levels, light)
             sub_lo = [mid_lo, lo_pts[i+1]]
             sub_hi = [mid_hi, hi_pts[i+1]]
             sign = s1
         elseif sign != 0 and s1 == 0 then
             // Split at zero-touch vertices (e.g., [1, 0, 1]) to avoid pinched figure-8 wires.
             sub_lo += [lo_pts[i+1]]; sub_hi += [hi_pts[i+1]]
-            emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, kind, fill_color, ramp_colors, ramp_levels, light)
+            emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, fill_color, ramp_colors, ramp_levels, light)
             sub_lo = [lo_pts[i+1]]; sub_hi = [hi_pts[i+1]]
             sign = 0
         elseif sign == 0 and s1 == 0 then
@@ -380,7 +378,7 @@ fn emit_ribbon_run(shapes:list, styles:list, lo_pts:list, hi_pts:list, diffs:lis
         end
     end
     if sign != 0 then
-        emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, kind, fill_color, ramp_colors, ramp_levels, light)
+        emit_ribbon_subrun(shapes, styles, sub_lo, sub_hi, interpolation, fill_color, ramp_colors, ramp_levels, light)
     end
 end
 
@@ -394,11 +392,10 @@ export fn add_ribbon(shapes:list, styles:list, r:Ribbon3D, xd:scales.Domain, yd:
         ramp_colors = [with_alpha(c, c.a*r.opacity) for c in ramp[0]]
         ramp_levels = ramp[1]
     end
-    kind := if use_field then "field_face" else "solid_surface" end
     lo_pts := []; hi_pts := []; diffs := []
     for i in 0:len(r.xs)-1 do
         if r.xs[i] == none or r.ys[i] == none or r.lower[i] == none or r.upper[i] == none then
-            emit_ribbon_run(shapes, styles, lo_pts, hi_pts, diffs, r.interpolation, kind, fill_color, ramp_colors, ramp_levels, r.light)
+            emit_ribbon_run(shapes, styles, lo_pts, hi_pts, diffs, r.interpolation, fill_color, ramp_colors, ramp_levels, r.light)
             lo_pts = []; hi_pts = []; diffs = []
         else
             u := scales.coordinate(xd, r.xs[i])
@@ -410,7 +407,7 @@ export fn add_ribbon(shapes:list, styles:list, r:Ribbon3D, xd:scales.Domain, yd:
             diffs += [w1-w0]
         end
     end
-    emit_ribbon_run(shapes, styles, lo_pts, hi_pts, diffs, r.interpolation, kind, fill_color, ramp_colors, ramp_levels, r.light)
+    emit_ribbon_run(shapes, styles, lo_pts, hi_pts, diffs, r.interpolation, fill_color, ramp_colors, ramp_levels, r.light)
     [r.light, use_field]
 end
 
@@ -435,7 +432,7 @@ export fn add_points(shapes:list, styles:list, p:Points3D, xd:scales.Domain, yd:
             if norm(tip-root) > 1e-4pt then
                 stem_stroke := p.stem_pen ?? pen(pt_color, 0.85pt)
                 shapes += [(root+view_bias(root, camera, 0.01pt)) -- (tip+view_bias(tip, camera, 0.01pt))]
-                styles += [SourceStyle("curve", ink: pt_color, stroke: stem_stroke)]
+                styles += [SourceStyle(stroke: stem_stroke)]
             end
         end
         add_marker_probe(shapes, styles, tip, camera, sym, pt_size, pt_color)
