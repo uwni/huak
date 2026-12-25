@@ -81,6 +81,10 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
             self.statement_start = false;
             return;
         },
+        .doc_comment, .module_doc_comment => {
+            try self.parser.advance();
+            return;
+        },
         .kw_import => {
             try self.imports.append(self.allocator, .{ .scope = self.active, .statement = try statements.statement(&self.parser) });
             self.statement_start = false;
@@ -206,10 +210,20 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
             self.statement_start = false;
         },
         .kw_export => {
-            if ((try self.parser.peek()).kind == .kw_struct) {
+            const next_kind = (try self.parser.peek()).kind;
+            if (next_kind == .kw_struct) {
                 try self.parser.advance();
                 try self.recordHeader(true);
                 self.records.items[self.records.items.len - 1].statement.span.start = token.span.start;
+                self.statement_start = false;
+                return;
+            }
+            if (next_kind == .kw_import) {
+                try self.parser.advance();
+                const stmt = try statements.statement(&self.parser);
+                stmt.value.imported.exported = true;
+                stmt.span.start = token.span.start;
+                try self.imports.append(self.allocator, .{ .scope = self.active, .statement = stmt });
                 self.statement_start = false;
                 return;
             }
@@ -360,6 +374,6 @@ fn exportNames(self: *HeaderScanner) !void {
     if (current.kind == .identifier) {
         const name = current;
         current = try lexer.next();
-        if (current.kind == .declare) try self.nameInScope(.{ .name = self.parser.text(name), .span = name.span });
+        if (current.kind == .declare or current.kind == .colon) try self.nameInScope(.{ .name = self.parser.text(name), .span = name.span });
     }
 }

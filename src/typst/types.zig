@@ -5,6 +5,7 @@ const c = @import("typst_binding").c;
 const Module = @import("Module.zig");
 
 pub const FontSource = struct { data: []const u8 };
+pub const VirtualFile = struct { path: []const u8, data: []const u8 };
 pub const Input = struct { key: []const u8, value: []const u8 };
 pub const EngineOptions = struct {
     font_sources: []const FontSource = &.{},
@@ -13,6 +14,10 @@ pub const EngineOptions = struct {
     /// Also use the fonts installed on the system, as libtypst discovers them.
     system_fonts: bool = false,
     use_bundled_fonts: bool = true,
+    /// Enable upstream Typst HTML export for `Engine.compileHtml`.
+    html: bool = false,
+    /// In-memory files available to Typst `#image(...)` / `#import` / `#read`.
+    files: []const VirtualFile = &.{},
     inputs: []const Input = &.{},
 };
 pub const Syntax = enum { markup, math, code };

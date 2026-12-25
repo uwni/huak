@@ -78,7 +78,7 @@ test "manifest errors are reported where they are written" {
     const syntax = ".{\n    .name = \"plot\"\n";
     try expectFailure(syntax, find(u8, syntax, "\"plot\"").? + "\"plot\"".len, "expected ',' after initializer");
     const unknown = ".{\n    .nmae = \"plot\",\n}";
-    try expectFailure(unknown, find(u8, unknown, "nmae").?, "unexpected field 'nmae'; supported: 'name', 'registries', 'dependencies', 'diagnostics'");
+    try expectFailure(unknown, find(u8, unknown, "nmae").?, "unexpected field 'nmae'; supported: 'name', 'version', 'description', 'license', 'repository', 'registries', 'dependencies', 'diagnostics'");
     {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
         defer arena.deinit();

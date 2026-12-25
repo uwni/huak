@@ -5,6 +5,7 @@ const Frontend = @import("../Frontend.zig");
 const locations = @import("../position.zig");
 const definitions = @import("../definition.zig");
 const builtins = @import("../../language/builtin.zig");
+const doc_markdown = @import("../doc/markdown.zig");
 const Lexer = @import("../../language/Lexer.zig");
 const parser_typst = @import("../../language/parser/typst.zig");
 const Json = std.json.Value;
@@ -58,7 +59,13 @@ pub fn hover(self: *Session, frontend: *const Frontend, params: Json, id: Json, 
     const byte_offset = try byteOffset(document.text, field(params, "position"));
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
-    if (try definitions.hover.describe(frontend, arena.allocator(), document.text, document.path, byte_offset)) |detail|
-        return self.reply(writer, id, .{ .contents = .{ .kind = "plaintext", .value = detail } });
+    if (try definitions.hover.inspect(frontend, arena.allocator(), document.text, document.path, byte_offset)) |info| {
+        if (info.doc) |raw_doc| {
+            const md = try doc_markdown.fromTypst(arena.allocator(), raw_doc);
+            const value = try arena.allocator().print("```huak\n{s}\n```\n\n{s}", .{ info.signature, md });
+            return self.reply(writer, id, .{ .contents = .{ .kind = "markdown", .value = value } });
+        }
+        return self.reply(writer, id, .{ .contents = .{ .kind = "plaintext", .value = info.signature } });
+    }
     return self.reply(writer, id, @as(?bool, null));
 }

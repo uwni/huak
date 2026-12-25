@@ -339,13 +339,13 @@ void Sights::meetFace(Face &f, const gp_Lin &line, const gp_Pnt2d &at, const Ent
     std::optional<gp_XYZ> prevFound;
     for (const auto &t : {std::array<int, 3>{0, 1, 2}, std::array<int, 3>{0, 2, 3}}) {
       const auto weight = nearestIn(at, f.images[corner[t[0]]], f.images[corner[t[1]]], f.images[corner[t[2]]]);
-      gp_XY near(0, 0);
+      gp_XY closest(0, 0);
       gp_XYZ guess(0, 0, 0);
       for (int k = 0; k < 3; ++k) {
-        near += weight[k] * f.images[corner[t[k]]].XY();
+        closest += weight[k] * f.images[corner[t[k]]].XY();
         guess += weight[k] * gp_XYZ(cu[t[k]], cv[t[k]], along(f.nodes[corner[t[k]]]));
       }
-      if (gp_Pnt2d(near).Distance(at) > f.reach[cell])
+      if (gp_Pnt2d(closest).Distance(at) > f.reach[cell])
         continue;
       seeded = true;
       const auto found = run(guess);

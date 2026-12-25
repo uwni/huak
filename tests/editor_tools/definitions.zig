@@ -59,7 +59,7 @@ test "standalone language server resolves standard module tree and nested native
                 try t.expect(expected.contains("weave"));
                 for (items) |item| {
                     try t.expectEqual(@as(i64, 9), item.object.get("kind").?.integer);
-                    try t.expect(expected.remove(item.object.get("label").?.string));
+                    try t.expect(expected.swapRemove(item.object.get("label").?.string));
                 }
                 try t.expectEqual(@as(usize, 0), expected.count());
             },

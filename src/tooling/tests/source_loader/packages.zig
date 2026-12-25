@@ -130,8 +130,8 @@ test "lookup failures are reported at the import, the dependency or the manifest
     try expectAt(project, Fixture.dependency, try lookupFails(importer, "@uwni/arrows", error.IsDir, "cannot read arrows.huak in '../arrows': IsDir"));
     try fixture.temporary.dir.deleteDir(t.io, "arrows/arrows.huak");
     // A malformed manifest is reported in itself, the package's as well as the project's.
-    try write(fixture.temporary.dir, "arrows/huak.zon", ".{ .name = \"arrows\", .version = \"1.0.0\" }");
-    try expectAt(try fixture.path(a, "arrows/huak.zon"), .{ .line = 1, .column = 23 }, try lookupFails(importer, "@uwni/arrows", error.InvalidManifest, "unexpected field 'version'; supported: 'name', 'registries', 'dependencies', 'diagnostics'"));
+    try write(fixture.temporary.dir, "arrows/huak.zon", ".{ .name = \"arrows\", .unknown = \"1.0.0\" }");
+    try expectAt(try fixture.path(a, "arrows/huak.zon"), .{ .line = 1, .column = 23 }, try lookupFails(importer, "@uwni/arrows", error.InvalidManifest, "unexpected field 'unknown'; supported: 'name', 'version', 'description', 'license', 'repository', 'registries', 'dependencies', 'diagnostics'"));
     try write(fixture.temporary.dir, "project/huak.zon", ".{ .dependencies = .{ .{ .name = \"@uwni/arrows\" } } }");
     try expectAt(project, .{ .line = 1, .column = 24 }, try lookupFails(importer, "@uwni/arrows", error.InvalidManifest, "dependency '@uwni/arrows' must specify .path or .version/.url/.hash"));
     // A nearer manifest replaces the project's, even when it declares nothing.

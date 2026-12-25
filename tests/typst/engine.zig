@@ -114,6 +114,24 @@ test "custom TTC sources reject a malformed face after an otherwise valid face" 
     try testing.expect(std.mem.find(u8, detail.bytes(), "face 1") != null);
 }
 
+test "HTML compilation produces MathML and embeds virtual SVG assets" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    try testing.expect(try library.supports(typst.c.TYPST_CAP_HTML));
+    const icon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"8\"><rect width=\"12\" height=\"8\" fill=\"#2966cc\"/></svg>";
+    var engine = try library.createEngineWithOptions(&.{
+        .html = true,
+        .files = &.{.{ .path = "icon.svg", .data = icon }},
+    });
+    defer engine.deinit();
+    var html = try engine.compileHtml("= Heading\n$ a^2 + b^2 = c^2 $\n#image(\"icon.svg\")");
+    defer html.deinit();
+    const text = html.bytes();
+    try testing.expect(std.mem.startsWith(u8, text, "<!DOCTYPE html>"));
+    try testing.expect(std.mem.find(u8, text, "<math") != null);
+    try testing.expect(std.mem.find(u8, text, "data:image/svg+xml") != null or std.mem.find(u8, text, "<svg") != null);
+}
+
 /// Test data only: relocate one bundled SFNT into a two-face TTC container.
 /// The production loader delegates all font parsing to the upstream C API.
 fn collectionFixture(allocator: std.mem.Allocator, source: []const u8, bad_second: bool) ![]u8 {

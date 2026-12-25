@@ -15,7 +15,7 @@ pub const TYPST_COMPILE_FAILED: TypstStatus = 3;
 pub const TYPST_UNSUPPORTED: TypstStatus = 4;
 pub const TYPST_PANIC: TypstStatus = 5;
 pub const TYPST_OUT_OF_RANGE: TypstStatus = 6;
-pub const TYPST_ABI_VERSION: u32 = 0x0001_000D;
+pub const TYPST_ABI_VERSION: u32 = 0x0001_000E;
 pub const TYPST_CAP_PDF: u64 = 1;
 pub const TYPST_CAP_BATCH_LAYOUT: u64 = 2;
 pub const TYPST_CAP_NATIVE_SCENE: u64 = 4;
@@ -51,6 +51,8 @@ pub const TYPST_CAP_PDF_PAGE_OPACITY: u64 = 32768;
 pub const TYPST_CAP_RASTER_IMAGE: u64 = 65536;
 /// `typst_context_text_metrics`.
 pub const TYPST_CAP_TEXT_METRICS: u64 = 131072;
+/// `typst_context_compile_html` and `TYPST_CONTEXT_HTML`.
+pub const TYPST_CAP_HTML: u64 = 262144;
 /// Row-major packed 8-bit RGB pixels, three bytes per pixel, top-to-bottom.
 pub const TYPST_PIXEL_RGB8: u32 = 0;
 /// Row-major packed 8-bit straight-alpha RGBA pixels, four bytes per pixel, top-to-bottom.
@@ -87,6 +89,9 @@ pub const TYPST_CONTEXT_DISABLE_PLUGINS: u32 = 2;
 /// Add the fonts installed on the system, as found by typst-kit. Requires
 /// TYPST_CAP_FONT_DISCOVERY; they are read when first used.
 pub const TYPST_CONTEXT_SYSTEM_FONTS: u32 = 4;
+/// Enable upstream Typst HTML export features for this context. Requires
+/// TYPST_CAP_HTML.
+pub const TYPST_CONTEXT_HTML: u32 = 8;
 pub const TYPST_SYNTAX_MARKUP: u32 = 0;
 pub const TYPST_SYNTAX_CODE: u32 = 1;
 pub const TYPST_SYNTAX_MATH: u32 = 2;

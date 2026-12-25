@@ -114,11 +114,13 @@ test "directory hashing is deterministic and sensitive to content and permission
     try write(dir, "two/box.huak", "export x := 1\n");
     const h4 = try hash_util.directoryChecked(t.io, t.allocator, d2, null, null);
     try t.expectEqualStrings(&h1, &h4);
-    var file = try d2.openFile(t.io, "box.huak", .{});
-    defer file.close(t.io);
-    try file.setPermissions(t.io, .fromMode(0o755));
-    const h5 = try hash_util.directoryChecked(t.io, t.allocator, d2, null, null);
-    try t.expect(!std.mem.eql(u8, &h1, &h5));
+    if (std.Io.File.Permissions.has_executable_bit) {
+        var file = try d2.openFile(t.io, "box.huak", .{});
+        defer file.close(t.io);
+        try file.setPermissions(t.io, .fromMode(0o755));
+        const h5 = try hash_util.directoryChecked(t.io, t.allocator, d2, null, null);
+        try t.expect(!std.mem.eql(u8, &h1, &h5));
+    }
 }
 
 test "RegistryEntry parses SemVer versions and prefers highest stable" {

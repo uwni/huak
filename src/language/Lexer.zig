@@ -4,6 +4,8 @@ const source_info = @import("source.zig");
 pub const Kind = enum {
     eof,
     newline,
+    doc_comment,
+    module_doc_comment,
     identifier,
     integer,
     float,
@@ -108,6 +110,18 @@ pub fn next(self: *Lexer) error{LanguageError}!Token {
             '\n' => if (self.nesting == self.newline_nesting) return self.token(.newline, start) else continue,
             '/' => {
                 if (self.take('/')) {
+                    if (self.take('!')) {
+                        self.skipComment();
+                        return self.token(.module_doc_comment, start);
+                    }
+                    if (self.take('/')) {
+                        if (self.pos < self.source.len and self.source[self.pos] == '/') {
+                            self.skipComment();
+                            continue;
+                        }
+                        self.skipComment();
+                        return self.token(.doc_comment, start);
+                    }
                     self.skipComment();
                     continue;
                 }
@@ -218,7 +232,7 @@ fn token(self: *const Lexer, kind: Kind, start: usize) Token {
     return .{ .kind = kind, .span = .{ .start = start, .end = self.pos } };
 }
 fn skipComment(self: *Lexer) void {
-    while (self.pos < self.source.len and self.source[self.pos] != '\n') self.pos += 1;
+    while (self.pos < self.source.len and self.source[self.pos] != '\n' and self.source[self.pos] != '\r') self.pos += 1;
 }
 /// Whether the next tokens are `.name`, as in `typ.module`. Reads a copy of
 /// this lexer.

@@ -7,6 +7,7 @@ const flags = @import("options.zig");
 const Session = @import("Session.zig");
 const Report = @import("Report.zig");
 const watch = @import("watch.zig");
+const doc = @import("doc.zig");
 const use_safe_allocator = switch (@import("builtin").mode) {
     .debug, .safe => true,
     .fast, .small => false,
@@ -54,6 +55,7 @@ fn run(arguments: std.process.Args, environ: std.process.Environ, io: std.Io, al
     var scratch: std.heap.ArenaAllocator = .init(shared_allocator);
     defer scratch.deinit();
     var report: Report = .{ .allocator = scratch.allocator(), .io = io };
+    if (options.command == .doc) return doc.run(&session, &report);
     try session.build(&report, null);
 }
 

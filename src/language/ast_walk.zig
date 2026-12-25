@@ -85,8 +85,9 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
             .return_value => |value| if (value) |expr| {
                 try walk(visitor, .{ .expression = expr });
             },
-            .exported => |value| if (value.value) |expr| {
-                try walk(visitor, .{ .expression = expr });
+            .exported => |value| {
+                if (visit_annotations) if (value.annotation) |ann| try walkAnnotation(visitor, ann);
+                if (value.value) |expr| try walk(visitor, .{ .expression = expr });
             },
             else => {},
         },

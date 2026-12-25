@@ -8,6 +8,7 @@ pub const c = binding.c;
 pub const Error = binding.Error;
 pub const abi_version = binding.abi_version;
 pub const FontSource = host_types.FontSource;
+pub const VirtualFile = host_types.VirtualFile;
 pub const Input = host_types.Input;
 pub const EngineOptions = host_types.EngineOptions;
 pub const Syntax = host_types.Syntax;

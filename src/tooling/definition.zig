@@ -30,7 +30,7 @@ pub fn find(frontend: *const Frontend, arena: std.mem.Allocator, text: []const u
     return .{ .path = target.unit.name, .range = .{ .start = locations.at(target.unit.source_text, target.span.start), .end = locations.at(target.unit.source_text, target.span.end) } };
 }
 
-const Lookup = struct { target: ?Target = null, identifier: ?[]const u8 = null };
+pub const Lookup = struct { target: ?Target = null, identifier: ?[]const u8 = null, graph: ?ModuleGraph = null };
 
 pub fn lookup(frontend: *const Frontend, arena: std.mem.Allocator, text: []const u8, path: []const u8, byte_offset: usize) !Lookup {
     var diagnostic: ?@import("../language/source.zig").Diagnostic = null;
@@ -43,12 +43,12 @@ pub fn lookup(frontend: *const Frontend, arena: std.mem.Allocator, text: []const
     // a builtin function of that name.
     if (parsed) |*graph| if (typstUseAt(graph.units.items[0], byte_offset)) |use| {
         const query: Query = .{ .graph = graph, .unit = graph.units.items[0], .token = .{ .kind = .identifier, .span = use.span }, .name = use.name };
-        return .{ .target = query.named(use.name, use.span.start, .value) };
+        return .{ .target = query.named(use.name, use.span.start, .value), .graph = parsed };
     };
-    const token = try tokenAt(frontend, text, byte_offset, blocks) orelse return .{};
+    const token = try tokenAt(frontend, text, byte_offset, blocks) orelse return .{ .graph = parsed };
     const name = text[token.span.start..token.span.end];
-    var result: Lookup = .{ .identifier = if (token.kind == .identifier) name else null };
-    if (parsed) |*graph| {
+    var result: Lookup = .{ .identifier = if (token.kind == .identifier) name else null, .graph = parsed };
+    if (result.graph) |*graph| {
         const unit = graph.units.items[0];
         const query: Query = .{ .graph = graph, .unit = unit, .token = token, .name = name };
         if (SyntaxAt.find(unit.script.statements, token.span).node) |node| result.target = switch (node) {
@@ -74,6 +74,7 @@ test {
     _ = @import("tests/definition/navigation.zig");
     _ = @import("tests/definition/comprehensions.zig");
     _ = @import("tests/definition/records.zig");
+    _ = @import("tests/definition/docs.zig");
     _ = @import("tests/definition/native.zig");
     _ = @import("tests/definition/modules.zig");
 }

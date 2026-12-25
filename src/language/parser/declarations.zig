@@ -7,6 +7,7 @@ const Parser = @import("../Parser.zig");
 const statements = @import("statements.zig");
 const expressions = @import("expressions.zig");
 const annotations = @import("annotations.zig");
+const doc = @import("doc.zig");
 const HeaderScanner = @import("HeaderScanner.zig");
 
 pub const FunctionParams = struct { name: []const u8, params: []const ast.Parameter, span: source.Span };
@@ -17,6 +18,9 @@ pub fn functionDeclaration(self: *Parser) anyerror!*ast.Stmt {
     const start = self.current.span;
     const expanding = self.current.kind == .kw_expand_block;
     const header = try functionHeader(self, null);
+    const prev_doc = self.doc_context;
+    self.doc_context = if (expanding) .expand_block else .inner;
+    defer self.doc_context = prev_doc;
     const body_ = try statements.body(self);
     const finish = try self.expect(.kw_end, "expected 'end' for function");
     if (expanding) {
@@ -54,12 +58,14 @@ pub fn scriptParameter(self: *Parser) anyerror!*ast.Stmt {
 pub fn exportStatement(self: *Parser) anyerror!*ast.Stmt {
     const start = self.current.span;
     try self.advance();
-    if (self.current.kind == .kw_fn or self.current.kind == .kw_struct or self.current.kind == .kw_expand_block) {
+    if (self.current.kind == .kw_fn or self.current.kind == .kw_struct or self.current.kind == .kw_expand_block or self.current.kind == .kw_precedence or self.current.kind == .kw_import) {
         const declaration = try statements.statement(self);
         switch (declaration.value) {
             .function => |*value| value.exported = true,
             .structure => |*value| value.exported = true,
             .expand_block => |*value| value.exported = true,
+            .precedence_group => |*value| value.exported = true,
+            .imported => |*value| value.exported = true,
             else => unreachable,
         }
         declaration.span.start = start.start;
@@ -73,14 +79,19 @@ pub fn exportStatement(self: *Parser) anyerror!*ast.Stmt {
         const next = try self.expect(.identifier, "expected an exported name after ','");
         try names.append(self.allocator, .{ .name = self.text(next), .span = next.span });
     }
+    var annotation: ?ast.Annotation = null;
     var value: ?*ast.Expr = null;
-    if (self.current.kind == .declare) {
+    if (self.current.kind == .colon or self.current.kind == .declare) {
         if (names.items.len != 1) return self.fail(self.current.span, "an initialized export cannot contain multiple names", .{});
+        if (try self.accept(.colon)) {
+            annotation = try annotations.parseAnnotation(self, null);
+            if (self.current.kind != .declare) return self.fail(self.current.span, "expected ':=' after variable annotation", .{});
+        }
         try self.advance();
         value = try statements.initializer(self, name.span);
         if (self.current.kind == .comma) return self.fail(self.current.span, "an initialized export cannot contain multiple names", .{});
     }
-    return self.createStmt(.join(start, if (value) |expression_| expression_.span else names.items[names.items.len - 1].span), .{ .exported = .{ .names = try names.toOwnedSlice(self.allocator), .value = value } });
+    return self.createStmt(.join(start, if (value) |expression_| expression_.span else names.items[names.items.len - 1].span), .{ .exported = .{ .names = try names.toOwnedSlice(self.allocator), .annotation = annotation, .value = value } });
 }
 
 /// Parse `fn|expand_block name(params...)` through `)`. Callers that build
@@ -164,6 +175,9 @@ pub fn positionalStructFields(self: *Parser, scanner: ?*HeaderScanner, fields: *
         return self.fail(self.current.span, "expected at least one positional field inside '()'", .{});
     var optional = false;
     while (true) {
+        if (self.current.kind == .module_doc_comment)
+            return self.fail(self.current.span, "module doc comments ('//!') are only allowed at the top of a file", .{});
+        const field_doc = try doc.parseDocComment(self, .field);
         if (self.current.kind == .semicolon)
             return self.fail(self.current.span, "named struct fields belong in the struct body, not after ';' in '()'", .{});
         const field = try self.expect(.identifier, "expected a typed struct field");
@@ -181,7 +195,7 @@ pub fn positionalStructFields(self: *Parser, scanner: ?*HeaderScanner, fields: *
         } else null;
         if (optional and default == null)
             return self.fail(field.span, "required positional fields cannot follow fields with defaults", .{});
-        try fields.append(self.allocator, .{ .name = field_name, .annotation = annotation, .default = default, .span = .join(field.span, finish) });
+        try fields.append(self.allocator, .{ .name = field_name, .annotation = annotation, .default = default, .span = .join(field.span, finish), .doc = field_doc });
         if (try self.accept(.comma)) {
             if (self.current.kind == .rparen) break;
             continue;
@@ -202,13 +216,16 @@ pub fn structure(self: *Parser) !*ast.Stmt {
     try self.separators();
     while (self.current.kind != .kw_end) {
         if (self.current.kind == .eof) return self.fail(self.current.span, "expected 'end' for struct", .{});
+        if (self.current.kind == .module_doc_comment)
+            return self.fail(self.current.span, "module doc comments ('//!') are only allowed at the top of a file", .{});
+        const field_doc = try doc.parseDocComment(self, .field);
         const field = try self.expect(.identifier, "expected a typed struct field");
         for (fields.items) |earlier| if (std.mem.eql(u8, earlier.name, self.text(field)))
             return self.fail(field.span, "duplicate struct field '{s}'", .{earlier.name});
         _ = try self.expect(.colon, "struct fields need an explicit type annotation");
         const annotation = try annotations.parseAnnotation(self, null);
         const default = if (try self.accept(.assign)) try expressions.expression(self, 0) else null;
-        try fields.append(self.allocator, .{ .name = self.text(field), .annotation = annotation, .default = default, .span = .join(field.span, if (default) |value| value.span else annotation.span) });
+        try fields.append(self.allocator, .{ .name = self.text(field), .annotation = annotation, .default = default, .span = .join(field.span, if (default) |value| value.span else annotation.span), .doc = field_doc });
         if (self.current.kind != .kw_end and self.current.kind != .newline and self.current.kind != .semicolon)
             return self.fail(self.current.span, "expected a newline or ';' between struct fields", .{});
         try self.separators();

@@ -19,6 +19,7 @@ pub fn tokenAt(frontend: *const Frontend, input: []const u8, byte_offset: usize,
     var blocks = source_blocks;
     while (true) {
         const token = scanner.next() catch return null;
+        if (token.kind == .doc_comment or token.kind == .module_doc_comment) continue;
         if (token.kind == .eof or token.span.start > byte_offset) return trailing;
         if (token.span.start <= byte_offset and byte_offset < token.span.end) {
             if (token.kind != .identifier and !Lexer.isOperator(token.kind) and trailing != null) return trailing;

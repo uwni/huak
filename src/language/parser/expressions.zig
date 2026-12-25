@@ -264,8 +264,13 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
         },
         .kw_block => {
             const newline_nesting = self.lexer.newline_nesting;
+            const prev_doc = self.doc_context;
             self.lexer.newline_nesting = self.lexer.nesting;
-            defer self.lexer.newline_nesting = newline_nesting;
+            self.doc_context = .inner;
+            defer {
+                self.lexer.newline_nesting = newline_nesting;
+                self.doc_context = prev_doc;
+            }
             try self.advance();
             const body_ = try statements.body(self);
             self.lexer.newline_nesting = newline_nesting;

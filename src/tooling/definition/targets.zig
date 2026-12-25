@@ -46,7 +46,8 @@ fn namespaceToken(self: Query, path: []const u8, start: usize) ?Target {
 fn importNamespaceToken(self: Query, statement: *const ast.Stmt, imported: ModuleGraph.Import) ?Target {
     var diagnostic: ?@import("../../language/source.zig").Diagnostic = null;
     var scanner: Lexer = .{ .source = self.unit.source_text, .pos = statement.span.start, .diagnostic = &diagnostic };
-    _ = scanner.next() catch return null; // import
+    const first = scanner.next() catch return null; // import or export
+    if (first.kind == .kw_export) _ = scanner.next() catch return null; // import
     const path = scanner.next() catch return null;
     var current = imported.initializer;
     if (path.span.start == self.token.span.start) return Query.moduleStart(self.graph.units.items[current]);
@@ -94,6 +95,7 @@ pub fn statementTarget(self: Query, statement_: *const ast.Stmt) ?Target {
             return self.named(loop.name, offset, .value);
         },
         .exported => |exported| {
+            if (exported.annotation) |annotation| if (self.contains(annotation.span)) return resolveAnnotation(self, annotation);
             for (exported.names) |name| if (self.contains(name.span)) return self.named(name.name, offset, .exported);
         },
         // The path's Huak names lead through namespaces to a value; the

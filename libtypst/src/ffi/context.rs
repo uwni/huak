@@ -73,6 +73,36 @@ pub unsafe extern "C" fn typst_context_compile(
     }
 }
 
+/// Compiles an in-memory source into an HTML document and returns its UTF-8
+/// bytes in an independently owned buffer. Requires a context created with
+/// `TYPST_CONTEXT_HTML`. Available since ABI 1.14 with `TYPST_CAP_HTML`.
+///
+/// # Safety
+/// `context` must be a live context from this library. Both source views and the
+/// non-null writable `out` slot must follow the module pointer contract.
+/// `diagnostics` is optional. Release the returned buffer with
+/// `typst_buffer_release` and any diagnostic owner separately.
+#[no_mangle]
+pub unsafe extern "C" fn typst_context_compile_html(
+    context: *const TypstContext,
+    source: TypstStr,
+    source_name: TypstStr,
+    out: *mut *mut TypstBuffer,
+    diagnostics: *mut *mut TypstDiagnostics,
+) -> TypstStatus {
+    unsafe {
+        call(diagnostics, || {
+            output(out)?;
+            let context = required(context, "context")?;
+            let (html, warnings) = context
+                .inner
+                .compile_html(text(source, "source")?, text(source_name, "source name")?)?;
+            out.write(owned(TypstBuffer { inner: html }));
+            Ok(warnings)
+        })
+    }
+}
+
 /// Evaluates `source` like an imported file and retains the resulting module:
 /// the file's top-level definitions become the members of a module named by
 /// the source name's file stem, and the content it produces is kept with the

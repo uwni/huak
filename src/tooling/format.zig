@@ -155,6 +155,59 @@ test "formatter indents structs and distinguishes value colons from types and sl
     try expectFormat(input, expected, .{});
 }
 
+test "formatter preserves doc comments, multiline documented positional fields, and symmetric exports" {
+    const input =
+        \\//! Module header
+        \\
+        \\/// A box.
+        \\export struct Box(
+        \\/// Width.
+        \\w:length=1cm,
+        \\/// Height.
+        \\h:length=2cm,
+        \\)
+        \\/// Hidden kind tag.
+        \\_kind:string="box"
+        \\end
+        \\/// Exported constant.
+        \\export UNIT:length:=10mm
+        \\/// Exported precedence.
+        \\export precedence styling
+        \\below addition
+        \\associativity left
+        \\end
+        \\export import math.{sin,cos,}
+        \\
+    ;
+    const expected =
+        \\//! Module header
+        \\
+        \\/// A box.
+        \\export struct Box(
+        \\    /// Width.
+        \\    w:length = 1cm,
+        \\    /// Height.
+        \\    h:length = 2cm,
+        \\)
+        \\    /// Hidden kind tag.
+        \\    _kind:string = "box"
+        \\end
+        \\/// Exported constant.
+        \\export UNIT:length := 10mm
+        \\/// Exported precedence.
+        \\export precedence styling
+        \\    below addition
+        \\    associativity left
+        \\end
+        \\export import math.{
+        \\    sin,
+        \\    cos,
+        \\}
+        \\
+    ;
+    try expectFormat(input, expected, .{});
+}
+
 test {
     _ = @import("tests/format/layout.zig");
 }

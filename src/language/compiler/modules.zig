@@ -122,8 +122,12 @@ pub fn importedExport(self: *Compiler, module_index: u32, name: []const u8, span
 }
 
 pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span, explicit_kind: ?ModuleGraph.lexical.Kind) !void {
+    return exportNameAt(self, name, span, name_span, name_span.start, explicit_kind);
+}
+
+pub fn exportNameAt(self: *Compiler, name: []const u8, span: Span, name_span: Span, resolve_offset: usize, explicit_kind: ?ModuleGraph.lexical.Kind) !void {
     if (self.export_names.contains(name)) return self.fail(name_span, "duplicate export '{s}'", .{name});
-    const resolver_ = self.environment.unit.resolverAt(name_span.start);
+    const resolver_ = self.environment.unit.resolverAt(resolve_offset);
     const call = resolver_.callable(0, name);
     const imported_value: ?bc.Export = if (resolver_.readable(0, name)) |readable| (if (readable == .imported and readable.imported == .member) memberExport(self, readable.imported.member) else null) else null;
     const imported_function: ?bc.Export = if (call.member) |member| (if (member.module != self.environment.module_index) memberExport(self, member.*) else null) else null;
@@ -140,7 +144,7 @@ pub fn exportName(self: *Compiler, name: []const u8, span: Span, name_span: Span
         .{ .global = binding.index }
     else if (imported_value) |exposed|
         exposed.target
-    else if (imported(self, name, name_span)) |module_index|
+    else if (imported(self, name, .{ .start = resolve_offset, .end = resolve_offset })) |module_index|
         .{ .namespace = module_index }
     else if (self.environment.functions.get(name)) |function|
         .{ .function = function }

@@ -18,6 +18,10 @@ pub const max_bytes: usize = 1024 * 1024;
 pub const Registry = struct { name: []const u8, url: []const u8 };
 pub const Fields = struct {
     name: ?[]const u8 = null,
+    version: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    license: ?[]const u8 = null,
+    repository: ?[]const u8 = null,
     registries: []const Registry = &.{},
     dependencies: []const Dependency = &.{},
     diagnostics: @import("../../diagnostics.zig").Overrides = .{},
@@ -79,6 +83,18 @@ pub fn parse(arena: std.mem.Allocator, path: []const u8, text: [:0]const u8, fai
         try self.requireString(node, failure);
         if (!packages.validName(name))
             return self.fail(failure, self.span(node), "package name '{s}' must use " ++ packages.name_form, .{Diagnostic.fitHead(name, &shown)});
+    }
+    if (self.fields.version) |ver| {
+        const node = fieldNode(&self.zoir, .root, "version").?;
+        try self.requireString(node, failure);
+        _ = std.SemanticVersion.parse(ver) catch
+            return self.fail(failure, self.span(node), "package version '{s}' must be valid semantic version", .{Diagnostic.fitHead(ver, &shown)});
+    }
+    inline for (.{ "description", "license", "repository" }) |field_name| {
+        if (@field(self.fields, field_name) != null) {
+            const node = fieldNode(&self.zoir, .root, field_name).?;
+            try self.requireString(node, failure);
+        }
     }
     if (self.fields.registries.len != 0) {
         const canonical = try arena.alloc([]const u8, self.fields.registries.len);

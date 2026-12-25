@@ -1204,6 +1204,7 @@ dependencies = [
  "typst",
  "typst-assets",
  "typst-eval",
+ "typst-html",
  "typst-kit",
  "typst-layout",
  "typst-pdf",

@@ -1,4 +1,5 @@
 //! Full document compilation, including upstream introspection convergence.
+use typst_html::{HtmlDocument, HtmlOptions};
 use typst_layout::PagedDocument;
 
 use crate::context::Context;
@@ -25,6 +26,28 @@ impl Context {
                 Err(Error::compile(report))
             }
         }
+    }
+
+    pub(crate) fn compile_html(
+        &self,
+        source: &str,
+        source_name: &str,
+    ) -> Result<(Vec<u8>, Report), Error> {
+        let world = self.world(source, source_name)?;
+        let result = typst_core::compile::<HtmlDocument>(&world);
+        let mut report = Report::from_native(&world, &result.warnings, usize::MAX);
+        let document = match result.output {
+            Ok(document) => document,
+            Err(errors) => {
+                report.merge(Report::from_native(&world, &errors, usize::MAX));
+                return Err(Error::compile(report));
+            }
+        };
+        let html = typst_html::html(&document, &HtmlOptions::default()).map_err(|errors| {
+            report.merge(Report::from_native(&world, &errors, usize::MAX));
+            Error::compile(report.clone())
+        })?;
+        Ok((html.into_bytes(), report))
     }
 }
 
@@ -68,5 +91,29 @@ mod tests {
         assert!(failure.is_err());
         let (document, _) = context.compile("Recovered", "valid.typ").unwrap();
         assert_eq!(document.document.pages().len(), 1);
+    }
+
+    #[test]
+    fn html_compilation_renders_mathml_and_memory_assets() {
+        let context = Context::new(
+            vec![],
+            vec![],
+            vec![(
+                "icon.svg".into(),
+                br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8" fill="#2966cc"/></svg>"##
+                    .to_vec(),
+            )],
+            "",
+            crate::abi::TYPST_CONTEXT_HTML,
+        )
+        .unwrap();
+        let (bytes, _) = context
+            .compile_html("= Title\n$ x^2 + y^2 $\n#image(\"icon.svg\")", "doc.typ")
+            .unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("<h2") || html.contains("<h1"));
+        assert!(html.contains("<math"));
+        assert!(html.contains("data:image/svg+xml") || html.contains("<svg"));
     }
 }

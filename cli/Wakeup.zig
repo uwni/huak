@@ -2,20 +2,24 @@
 //! fail (missing ancestors, remote filesystems, descriptor limits), and a
 //! queue can overflow. Metadata remains the authority in every case.
 const std = @import("std");
-const macos = @import("builtin").os.tag == .macos;
+const os_tag = @import("builtin").os.tag;
+const macos = os_tag == .macos;
+const windows = os_tag == .windows;
 const Wakeup = @This();
 
-fd: std.posix.fd_t,
-files: std.ArrayList(std.posix.fd_t) = .empty,
+fd: if (windows) void else std.posix.fd_t,
+files: if (windows) void else std.ArrayList(std.posix.fd_t) = if (windows) {} else .empty,
 partial: bool = false,
 
 pub fn init() ?Wakeup {
+    if (windows) return null;
     const fd = if (macos) std.c.kqueue() else std.c.inotify_init1(std.os.linux.IN.CLOEXEC | std.os.linux.IN.NONBLOCK);
     if (fd < 0) return null;
     return .{ .fd = fd };
 }
 
 pub fn deinit(self: *Wakeup, a: std.mem.Allocator) void {
+    if (windows) return;
     _ = std.c.close(self.fd);
     for (self.files.items) |file| _ = std.c.close(file);
     self.files.deinit(a);
@@ -24,6 +28,7 @@ pub fn deinit(self: *Wakeup, a: std.mem.Allocator) void {
 // Observe the inode for in-place writes, and its directory for atomic
 // replacement and inputs that don't exist yet. Parent paths are shared.
 pub fn add(self: *Wakeup, a: std.mem.Allocator, path: []const u8) void {
+    if (windows) return;
     const name = std.posix.toPosixPath(path) catch {
         self.partial = true;
         return;
@@ -60,6 +65,7 @@ pub fn add(self: *Wakeup, a: std.mem.Allocator, path: []const u8) void {
 /// Drain a batch and let the caller rescan on both events and timeout.
 /// The timeout also bounds shutdown latency if a signal goes to a worker.
 pub fn wait(self: *Wakeup) bool {
+    if (windows) return false;
     const ms: i32 = if (self.partial) 100 else 500;
     if (macos) {
         var events: [32]std.c.Kevent = undefined;

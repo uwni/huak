@@ -75,7 +75,7 @@ test "record completions infer member receivers and offer unsupplied constructor
     try pos_fixture.expect("label: \"hi\"", "file:///tmp/definition.huak", pos_src, "label:string");
     try pos_fixture.expect("width\n", "file:///tmp/definition.huak", pos_src, "width:int");
     const box_hover = (try describe(&frontend, arena.allocator(), pos_src, pos_fixture.name, std.mem.find(u8, pos_src, "Box(4").?)).?;
-    try std.testing.expectEqualStrings("struct Box(width: int, height: int = …)\n    label: string = …\n    pad: int = …\nend", box_hover);
+    try std.testing.expectEqualStrings("struct Box(width: int, height: int = 2)\n    label: string = \"\"\n    pad: int = 0\nend", box_hover);
     const pos_member = pos_src ++ "v := b.";
     const pos_member_items = try complete(&frontend, arena.allocator(), pos_member, "/tmp/completion.huak", pos_member.len);
     try std.testing.expectEqual(@as(usize, 4), pos_member_items.len);
@@ -109,9 +109,9 @@ test "named function and expand_block services render semicolons filter completi
     try fixture.expect("c:)", "file:///tmp/definition.huak", input, "c := 5");
     try fixture.expect("pad: 3", "file:///tmp/definition.huak", input, "pad:int");
     const mix_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "mix(1").?)).?;
-    try std.testing.expectEqualStrings("fn mix(a: int; b: int = …, c: int) -> int", mix_hover);
+    try std.testing.expectEqualStrings("fn mix(a: int; b: int = 1, c: int) -> int", mix_hover);
     const panel_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "panel(1").?)).?;
-    try std.testing.expectEqualStrings("expand_block panel(target: int; pad: int = …) -> unit", panel_hover);
+    try std.testing.expectEqualStrings("expand_block panel(target: int; pad: int = 0) -> unit", panel_hover);
     const call_source = input ++ "\nx := mix(1, )";
     const call_items = try complete(&frontend, a, call_source, fixture.name, call_source.len - 1);
     try std.testing.expectEqual(@as(usize, 2), call_items.len);
@@ -163,7 +163,7 @@ test "optional annotations preserve hover types completions and qualified go-to-
         \\b: Bridge? := make(bridge: none)
     ;
     const fn_hover = (try describe(&frontend, a, local, fixture.name, std.mem.find(u8, local, "make(bridge").?)).?;
-    try std.testing.expectEqualStrings("fn make(; bridge: Bridge? = …) -> Bridge?", fn_hover);
+    try std.testing.expectEqualStrings("fn make(; bridge: Bridge? = none) -> Bridge?", fn_hover);
     const call_source = local ++ "\nc := make()";
     const items = try complete(&frontend, a, call_source, fixture.name, call_source.len - 1);
     try std.testing.expectEqual(@as(usize, 1), items.len);
@@ -258,7 +258,7 @@ test "function types and polymorphic type(x) results support hover, navigation, 
     try fixture.expect("Box; label", "file:///tmp/definition.huak", input, "Box\n");
     try fixture.expect("width\n", "file:///tmp/definition.huak", input, "width:int");
     const fn_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "tagged(Box").?)).?;
-    try std.testing.expectEqualStrings("fn tagged(item, t: string) -> type(…)", fn_hover);
+    try std.testing.expectEqualStrings("fn tagged(item, t: string) -> type(item)", fn_hover);
     const comp_src = input ++ "\nv := b.";
     const items = try complete(&frontend, a, comp_src, fixture.name, comp_src.len);
     try std.testing.expectEqual(@as(usize, 2), items.len);

@@ -6,6 +6,7 @@ const Frontend = @import("../Frontend.zig");
 const builtins = @import("../../language/builtin.zig");
 const records = @import("records.zig");
 const hover = @import("hover.zig");
+const doc_signature = @import("../doc/signature.zig");
 const Query = @import("Query.zig");
 const under_cursor = @import("cursor.zig");
 const nativeFunctionText = hover.nativeFunctionText;
@@ -15,7 +16,6 @@ const SyntaxAt = under_cursor.SyntaxAt;
 const ungroup = ast.ungroup;
 const recordAt = records.recordAt;
 const builtinText = hover.builtinText;
-const functionText = hover.functionText;
 
 pub const Completion = struct {
     label: []const u8,
@@ -81,7 +81,12 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                 return items.toOwnedSlice(arena);
             }
             if (records.recordForExpression(query, object, 0)) |record| {
-                for (record.statement.value.structure.fields) |field| try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }) });
+                const cross_module = record.unit != unit;
+                const typed_underscore = hasUnderscorePrefix(text, byte_offset);
+                for (record.statement.value.structure.fields) |field| {
+                    if (cross_module and !typed_underscore and doc_signature.isHiddenField(field.name)) continue;
+                    try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }) });
+                }
                 return items.toOwnedSlice(arena);
             }
             return items.toOwnedSlice(arena);
@@ -104,8 +109,12 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
                     if (native == .function) try appendBuiltinNamed(arena, &items, builtins.signature(native.function), call.argument_names);
                 } else if (recordAt(target)) |record| {
                     const structure = record.statement.value.structure;
-                    for (structure.fields[structure.positional_count..]) |field| if (!argumentSupplied(call.argument_names, field.name))
-                        try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }), .insertText = try arena.print("{s}: ", .{field.name}) });
+                    const typed_underscore = hasUnderscorePrefix(text, byte_offset);
+                    for (structure.fields[structure.positional_count..]) |field| {
+                        if (!typed_underscore and doc_signature.isHiddenField(field.name)) continue;
+                        if (!argumentSupplied(call.argument_names, field.name))
+                            try appendCompletion(arena, &items, .{ .label = field.name, .kind = 5, .detail = try arena.print("{s}: {f}", .{ field.name, field.annotation }), .insertText = try arena.print("{s}: ", .{field.name}) });
+                    }
                 } else if (Query.statementForTarget(target)) |statement| switch (statement.value) {
                     inline .function, .expand_block => |callable| try appendAstNamed(arena, &items, callable.params, call.argument_names),
                     else => {},
@@ -138,7 +147,7 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
     }
     for (unit.script.statements) |statement| switch (statement.value) {
         .structure => |structure| try appendCompletion(arena, &items, .{ .label = structure.name, .kind = 22, .detail = try arena.print("struct {s}", .{structure.name}) }),
-        inline .function, .expand_block => |function| try appendCompletion(arena, &items, .{ .label = function.name, .kind = 3, .detail = try functionText(arena, statement) }),
+        inline .function, .expand_block => |function| try appendCompletion(arena, &items, .{ .label = function.name, .kind = 3, .detail = try doc_signature.formatFunction(arena, unit.source_text, statement) }),
         else => {},
     };
     for (std.enums.values(builtins.Namespace)) |namespace| if (query.defaultNamespace(namespace.name(), byte_offset) != null) {
@@ -170,6 +179,13 @@ pub fn memberRequest(input: []const u8, offset: usize) bool {
     while (index != 0 and (std.ascii.isAlphanumeric(input[index - 1]) or input[index - 1] == '_')) index -= 1;
     while (index != 0 and (input[index - 1] == ' ' or input[index - 1] == '\t')) index -= 1;
     return index != 0 and input[index - 1] == '.';
+}
+
+fn hasUnderscorePrefix(input: []const u8, offset: usize) bool {
+    var index = @min(offset, input.len);
+    const end = index;
+    while (index != 0 and (std.ascii.isAlphanumeric(input[index - 1]) or input[index - 1] == '_')) index -= 1;
+    return index < end and input[index] == '_';
 }
 
 fn argumentSupplied(names: []const ?[]const u8, name: []const u8) bool {

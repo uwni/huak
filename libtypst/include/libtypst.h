@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define TYPST_ABI_VERSION 65549
+#define TYPST_ABI_VERSION 65550
 
 #define TYPST_CAP_PDF 1
 
@@ -93,6 +93,11 @@
 #define TYPST_CAP_TEXT_METRICS 131072
 
 /**
+ * `typst_context_compile_html` and `TYPST_CONTEXT_HTML`.
+ */
+#define TYPST_CAP_HTML 262144
+
+/**
  * Row-major packed 8-bit RGB pixels, three bytes per pixel, top-to-bottom.
  */
 #define TYPST_PIXEL_RGB8 0
@@ -164,6 +169,12 @@
  * TYPST_CAP_FONT_DISCOVERY; they are read when first used.
  */
 #define TYPST_CONTEXT_SYSTEM_FONTS 4
+
+/**
+ * Enable upstream Typst HTML export features for this context. Requires
+ * TYPST_CAP_HTML.
+ */
+#define TYPST_CONTEXT_HTML 8
 
 #define TYPST_SYNTAX_MARKUP 0
 
@@ -792,6 +803,23 @@ TypstStatus typst_context_compile(const struct TypstContext *context,
                                   struct TypstStr source_name,
                                   struct TypstDocument **out,
                                   struct TypstDiagnostics **diagnostics);
+
+/**
+ * Compiles an in-memory source into an HTML document and returns its UTF-8
+ * bytes in an independently owned buffer. Requires a context created with
+ * `TYPST_CONTEXT_HTML`. Available since ABI 1.14 with `TYPST_CAP_HTML`.
+ *
+ * # Safety
+ * `context` must be a live context from this library. Both source views and the
+ * non-null writable `out` slot must follow the module pointer contract.
+ * `diagnostics` is optional. Release the returned buffer with
+ * `typst_buffer_release` and any diagnostic owner separately.
+ */
+TypstStatus typst_context_compile_html(const struct TypstContext *context,
+                                       struct TypstStr source,
+                                       struct TypstStr source_name,
+                                       struct TypstBuffer **out,
+                                       struct TypstDiagnostics **diagnostics);
 
 /**
  * Evaluates `source` like an imported file and retains the resulting module:

@@ -8,7 +8,11 @@ typst: rust.Libtypst,
 use_llvm: ?bool,
 
 pub fn sharedLibraryName(target: std.Build.ResolvedTarget, comptime stem: []const u8) []const u8 {
-    return if (target.result.os.tag == .macos) "lib" ++ stem ++ ".dylib" else "lib" ++ stem ++ ".so";
+    return switch (target.result.os.tag) {
+        .macos => "lib" ++ stem ++ ".dylib",
+        .windows => stem ++ ".dll",
+        else => "lib" ++ stem ++ ".so",
+    };
 }
 
 pub fn runtimeLibraryName(b: *std.Build, target: std.Build.ResolvedTarget, name: []const u8) []const u8 {

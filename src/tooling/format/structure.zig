@@ -177,7 +177,7 @@ fn tokenize(
     while (true) {
         const token = try scanner.next();
         if (token.kind == .eof) break;
-        if (token.kind == .newline) continue;
+        if (token.kind == .newline or token.kind == .doc_comment or token.kind == .module_doc_comment) continue;
         if (blocks.len > 0 and token.span.start == blocks[0].start) {
             try tokens.append(allocator, .{ .span = blocks[0], .kind = null });
             scanner.pos = blocks[0].end;

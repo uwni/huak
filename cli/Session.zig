@@ -80,7 +80,7 @@ pub fn build(self: *Session, report: *Report, observer: ?huak.tooling.SourceLoad
                 return;
             },
             .run, .watch => {},
-            .check, .add, .fetch, .help => unreachable,
+            .check, .doc, .add, .fetch, .help => unreachable,
         }
         for (program.modules) |mod| if (std.Io.Dir.path.isAbsolute(mod.name)) try output_paths.checkInput(self.io, &destinations, mod.name, report);
         for (self.options.fonts) |font| try output_paths.checkInput(self.io, &destinations, font, report);

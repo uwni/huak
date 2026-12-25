@@ -4,20 +4,20 @@
 /// Outside every namespace: diagnostics, conversions, vectors, dictionary
 /// operations and copies.
 pub const prelude = .{
-    .print = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .unit },
-    .panic = .{ .implicit = true, .args = .{ .message = .string }, .minimum = 1, .result = .unit },
-    .len = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .int },
-    .to_int = .{ .implicit = true, .name = "int", .args = .{ .value = .any }, .minimum = 1, .result = .int },
-    .to_number = .{ .implicit = true, .name = "float", .args = .{ .value = .any }, .minimum = 1, .result = .number },
-    .to_string = .{ .implicit = true, .name = "str", .args = .{ .value = .any }, .minimum = 1, .result = .string },
-    .vec2 = .{ .implicit = true, .args = .{ .x = .scalar, .y = .scalar }, .minimum = 2, .result = .vec2 },
-    .vec3 = .{ .implicit = true, .args = .{ .x = .scalar, .y = .scalar, .z = .scalar }, .minimum = 3, .result = .vec3 },
-    .dict_contains = .{ .implicit = true, .args = .{ .dictionary = .dict, .key = .string }, .minimum = 2, .result = .boolean },
-    .dict_remove = .{ .implicit = true, .args = .{ .dictionary = .dict, .key = .string }, .minimum = 2, .result = .boolean },
-    .dict_keys = .{ .name = "keys", .implicit = true, .args = .{ .dictionary = .dict }, .minimum = 1, .result = .list },
-    .copy = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .any },
-    .same_ref = .{ .implicit = true, .args = .{ .left = .any, .right = .any }, .minimum = 2, .result = .boolean },
-    .typeof = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .string },
+    .print = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .unit, .doc = "Print a value to standard error." },
+    .panic = .{ .implicit = true, .args = .{ .message = .string }, .minimum = 1, .result = .unit, .doc = "Abort script execution with an error message." },
+    .len = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .int, .doc = "Return the number of items in a list, keys in a dict, or bytes in a string." },
+    .to_int = .{ .implicit = true, .name = "int", .args = .{ .value = .any }, .minimum = 1, .result = .int, .doc = "Convert a number, boolean, or numeric string to a 64-bit integer." },
+    .to_number = .{ .implicit = true, .name = "float", .args = .{ .value = .any }, .minimum = 1, .result = .number, .doc = "Convert a number or numeric string to a dimensionless 64-bit float." },
+    .to_string = .{ .implicit = true, .name = "str", .args = .{ .value = .any }, .minimum = 1, .result = .string, .doc = "Format any value as a string." },
+    .vec2 = .{ .implicit = true, .args = .{ .x = .scalar, .y = .scalar }, .minimum = 2, .result = .vec2, .doc = "Construct a 2D vector with matching dimensions." },
+    .vec3 = .{ .implicit = true, .args = .{ .x = .scalar, .y = .scalar, .z = .scalar }, .minimum = 3, .result = .vec3, .doc = "Construct a 3D vector with matching dimensions." },
+    .dict_contains = .{ .implicit = true, .args = .{ .dictionary = .dict, .key = .string }, .minimum = 2, .result = .boolean, .doc = "Return whether a dictionary contains the given key." },
+    .dict_remove = .{ .implicit = true, .args = .{ .dictionary = .dict, .key = .string }, .minimum = 2, .result = .boolean, .doc = "Remove a key from a dictionary in place, returning whether it existed." },
+    .dict_keys = .{ .name = "keys", .implicit = true, .args = .{ .dictionary = .dict }, .minimum = 1, .result = .list, .doc = "Return a new list of a dictionary's keys in insertion order." },
+    .copy = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .any, .doc = "Create an independent shallow copy of a list, dict, or struct." },
+    .same_ref = .{ .implicit = true, .args = .{ .left = .any, .right = .any }, .minimum = 2, .result = .boolean, .doc = "Return whether two reference values (list, dict, or struct) refer to the same instance." },
+    .typeof = .{ .implicit = true, .args = .{ .value = .any }, .minimum = 1, .result = .string, .doc = "Return the runtime type name of a value." },
 };
 
 pub const math = .{

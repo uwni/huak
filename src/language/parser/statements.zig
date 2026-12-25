@@ -9,6 +9,7 @@ const imports = @import("imports.zig");
 const declarations = @import("declarations.zig");
 const annotations = @import("annotations.zig");
 const expressions = @import("expressions.zig");
+const doc = @import("doc.zig");
 
 pub fn body(self: *Parser) anyerror![]const *ast.Stmt {
     var statements: std.ArrayList(*ast.Stmt) = .empty;
@@ -17,7 +18,15 @@ pub fn body(self: *Parser) anyerror![]const *ast.Stmt {
         .eof, .kw_end, .kw_else, .kw_elseif => true,
         else => false,
     }) {
-        try statements.append(self.allocator, try statement(self));
+        if (self.current.kind == .module_doc_comment)
+            return self.fail(self.current.span, "module doc comments ('//!') are only allowed at the top of a file", .{});
+        const comment = try doc.parseDocComment(self, .statement);
+        const stmt = try statement(self);
+        if (comment) |span| {
+            try doc.validateAttachment(self, span, stmt);
+            stmt.doc = span;
+        }
+        try statements.append(self.allocator, stmt);
         if (!switch (self.current.kind) {
             .eof, .kw_end, .kw_else, .kw_elseif, .newline, .semicolon => true,
             else => false,
@@ -49,6 +58,9 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
             try self.advance();
             const condition = try expressions.expression(self, 0);
             try self.controlDelimiter(.kw_do, "expected 'do' after while condition");
+            const prev_doc = self.doc_context;
+            self.doc_context = .inner;
+            defer self.doc_context = prev_doc;
             const statements = try body(self);
             const finish = try self.expect(.kw_end, "expected 'end' for while");
             return self.createStmt(.join(start, finish.span), .{ .while_loop = .{ .condition = condition, .body = statements } });
@@ -57,6 +69,9 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
             try self.advance();
             const header = try expressions.parseForHeader(self);
             try self.controlDelimiter(.kw_do, "expected 'do' after for iterable");
+            const prev_doc = self.doc_context;
+            self.doc_context = .inner;
+            defer self.doc_context = prev_doc;
             const statements = try body(self);
             const finish = try self.expect(.kw_end, "expected 'end' for for");
             return self.createStmt(.join(start, finish.span), .{ .for_loop = .{ .name = header.name, .name_span = header.name_span, .iterable = header.iterable, .body = statements } });
@@ -125,7 +140,11 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
 pub fn conditional(self: *Parser) anyerror!*ast.Expr {
     const start = self.current.span;
     const newline_nesting = self.lexer.newline_nesting;
-    defer self.lexer.newline_nesting = newline_nesting;
+    const prev_doc = self.doc_context;
+    defer {
+        self.lexer.newline_nesting = newline_nesting;
+        self.doc_context = prev_doc;
+    }
     var branches: std.ArrayList(ast.Branch) = .empty;
     while (true) {
         self.lexer.newline_nesting = newline_nesting;
@@ -134,6 +153,7 @@ pub fn conditional(self: *Parser) anyerror!*ast.Expr {
         while (self.current.kind == .newline) try self.advance();
         if (self.current.kind != .kw_then) return self.fail(self.current.span, "expected 'then' after if or elseif condition", .{});
         self.lexer.newline_nesting = self.lexer.nesting;
+        self.doc_context = .inner;
         try self.advance();
         try branches.append(self.allocator, .{ .condition = condition, .body = try body(self) });
         if (self.current.kind != .kw_elseif) break;
@@ -141,6 +161,7 @@ pub fn conditional(self: *Parser) anyerror!*ast.Expr {
     var otherwise: ?[]const *ast.Stmt = null;
     if (self.current.kind == .kw_else) {
         self.lexer.newline_nesting = self.lexer.nesting;
+        self.doc_context = .inner;
         try self.advance();
         otherwise = try body(self);
     }

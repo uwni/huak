@@ -41,11 +41,16 @@ fn shared(library: *api.Library, options: api.EngineOptions, any_configuration: 
 /// Identifies a complete configuration; each field is length-prefixed.
 fn fingerprint(options: api.EngineOptions) u64 {
     var hasher = std.hash.Wyhash.init(0);
-    hasher.update(&.{ @intFromBool(options.system_fonts), @intFromBool(options.use_bundled_fonts) });
+    hasher.update(&.{ @intFromBool(options.system_fonts), @intFromBool(options.use_bundled_fonts), @intFromBool(options.html) });
     hasher.update(std.mem.asBytes(&options.font_sources.len));
     for (options.font_sources) |font| bytes(&hasher, font.data);
     hasher.update(std.mem.asBytes(&options.font_dirs.len));
     for (options.font_dirs) |dir| bytes(&hasher, dir);
+    hasher.update(std.mem.asBytes(&options.files.len));
+    for (options.files) |file| {
+        bytes(&hasher, file.path);
+        bytes(&hasher, file.data);
+    }
     hasher.update(std.mem.asBytes(&options.inputs.len));
     for (options.inputs) |input| {
         bytes(&hasher, input.key);
@@ -81,6 +86,22 @@ pub fn compile(self: *Engine, source: []const u8) api.Error!api.Document {
     document.warning_text = .{ .library = self.library, .host = warnings };
     return document;
 }
+pub fn compileHtml(self: *Engine, source: []const u8) api.Error!api.Buffer {
+    self.library.clearError();
+    const context = self.handle orelse return error.InvalidState;
+    if (self.poisoned.load(.acquire)) return error.InvalidState;
+    if (!try self.library.supports(c.TYPST_CAP_HTML)) return error.Unsupported;
+    defer evict(self.library);
+    var output: ?*c.TypstBuffer = null;
+    errdefer self.library.functions.buffer_release(output);
+    var report: ?*c.TypstDiagnostics = null;
+    defer self.library.functions.diagnostics_release(report);
+    const result = self.library.functions.context_compile_html(context, binding.str(source), binding.str("source"), &output, &report);
+    if (result == c.TYPST_PANIC) self.poisoned.store(true, .release);
+    const sources = [_]diagnostics.Source{.{ .name = "source", .text = source }};
+    try self.library.checkDiagnosed(result, report, &sources);
+    return api.Buffer.fromOwned(self.library, output orelse return error.InvalidResult);
+}
 pub fn layoutContent(self: *Engine, requests: []const api.LayoutRequest, metrics: []api.Metrics, diagnostic: ?*api.Diagnostic) api.Error!api.Layout {
     return @import("layout.zig").layoutContent(self, requests, metrics, diagnostic);
 }
@@ -104,6 +125,9 @@ fn createContext(library: *api.Library, options: api.EngineOptions) api.Error!*c
     const dirs = try a.alloc(c.TypstStr, options.font_dirs.len);
     defer a.free(dirs);
     for (dirs, options.font_dirs) |*dir, path| dir.* = binding.str(path);
+    const files = try a.alloc(c.TypstFile, options.files.len);
+    defer a.free(files);
+    for (files, options.files) |*file, entry| file.* = .{ .path = binding.str(entry.path), .data = binding.binary(entry.data) };
     const inputs = try inputsJson(library, options.inputs);
     defer a.free(inputs);
     var config = std.mem.zeroes(c.TypstContextOptions);
@@ -111,8 +135,14 @@ fn createContext(library: *api.Library, options: api.EngineOptions) api.Error!*c
     config.flags = c.TYPST_CONTEXT_DISABLE_PLUGINS;
     if (!options.use_bundled_fonts) config.flags |= c.TYPST_CONTEXT_NO_BUILTIN_FONTS;
     if (options.system_fonts) config.flags |= c.TYPST_CONTEXT_SYSTEM_FONTS;
+    if (options.html) {
+        if (!try library.supports(c.TYPST_CAP_HTML)) return error.Unsupported;
+        config.flags |= c.TYPST_CONTEXT_HTML;
+    }
     config.fonts = fonts.ptr;
     config.font_count = fonts.len;
+    config.files = files.ptr;
+    config.file_count = files.len;
     config.font_dirs = dirs.ptr;
     config.font_dir_count = dirs.len;
     config.inputs_json = binding.str(inputs);

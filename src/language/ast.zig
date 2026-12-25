@@ -176,14 +176,25 @@ pub const Annotation = struct {
     }
 
     pub fn format(self: Annotation, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        return self.writeSource(out, null);
+    }
+
+    /// Format this annotation, optionally slicing `type(...)` expressions from `source_text`.
+    pub fn writeSource(self: Annotation, out: *std.Io.Writer, source_text: ?[]const u8) std.Io.Writer.Error!void {
         switch (self.value) {
             .named => |n| {
                 try out.writeAll(n);
                 if (self.optional) try out.writeByte('?');
             },
             .inferred => try out.writeByte('_'),
-            .type_of => {
-                try out.writeAll("type(…)");
+            .type_of => |expr| {
+                try out.writeAll("type(");
+                if (source_text) |text| {
+                    try writeCompactSnippet(out, text, expr.span, 48);
+                } else {
+                    try out.writeAll("…");
+                }
+                try out.writeByte(')');
                 if (self.optional) try out.writeByte('?');
             },
             .function => |sig| {
@@ -198,17 +209,54 @@ pub const Annotation = struct {
                         try out.writeAll(", ");
                     }
                     if (param.name) |n| try out.print("{s}: ", .{n});
-                    try out.print("{f}", .{param.annotation.*});
+                    try param.annotation.writeSource(out, source_text);
                     if (param.variadic) try out.writeAll("...");
                     if (param.optional) try out.writeAll(" = _");
                 }
                 try out.writeByte(')');
-                if (sig.result) |res| try out.print(" -> {f}", .{res.*});
+                if (sig.result) |res| {
+                    try out.writeAll(" -> ");
+                    try res.writeSource(out, source_text);
+                }
                 if (self.optional) try out.writeAll(")?");
             },
         }
     }
 };
+
+/// Write a single-line whitespace-collapsed snippet of `source_text[span]`,
+/// keeping a bounded UTF-8-safe prefix with trailing `…` if longer than `max_bytes`.
+pub fn writeCompactSnippet(out: *std.Io.Writer, source_text: []const u8, span: Span, max_bytes: usize) std.Io.Writer.Error!void {
+    const raw = std.mem.trim(u8, source_text[span.start..span.end], " \t\r\n");
+    var written: usize = 0;
+    var prev_space = false;
+    var i: usize = 0;
+    while (i < raw.len) {
+        const ch = raw[i];
+        if (ch == ' ' or ch == '\t' or ch == '\r' or ch == '\n') {
+            i += 1;
+            if (prev_space) continue;
+            prev_space = true;
+            if (written + 1 > max_bytes) {
+                try out.writeAll("…");
+                return;
+            }
+            try out.writeByte(' ');
+            written += 1;
+            continue;
+        }
+        prev_space = false;
+        const step = std.unicode.utf8ByteSequenceLength(ch) catch 1;
+        const end = @min(i + step, raw.len);
+        if (written + (end - i) > max_bytes) {
+            try out.writeAll("…");
+            return;
+        }
+        try out.writeAll(raw[i..end]);
+        written += end - i;
+        i = end;
+    }
+}
 pub const Parameter = struct {
     name: []const u8,
     annotation: ?Annotation,
@@ -263,7 +311,7 @@ pub fn parameterAtSlot(params: []const Parameter, slot: usize) Parameter {
     if (slot == params.len - 1) return params[rest];
     return params[if (slot < rest) slot else slot + 1];
 }
-pub const RecordField = struct { name: []const u8, annotation: Annotation, default: ?*Expr = null, span: Span };
+pub const RecordField = struct { name: []const u8, annotation: Annotation, default: ?*Expr = null, span: Span, doc: ?Span = null };
 pub const Branch = struct { condition: *Expr, body: []const *Stmt };
 pub const Conditional = struct { branches: []const Branch, otherwise: ?[]const *Stmt };
 pub const ExportName = struct { name: []const u8, span: Span };
@@ -280,6 +328,7 @@ pub const ComprehensionClause = union(enum) {
 };
 pub const Stmt = struct {
     span: Span,
+    doc: ?Span = null,
     value: union(enum) {
         expression: *Expr,
         assignment: struct { name: []const u8, annotation: ?Annotation, value: *Expr, declaration: bool },
@@ -296,16 +345,19 @@ pub const Stmt = struct {
         break_loop,
         continue_loop,
         return_value: ?*Expr,
-        exported: struct { names: []const ExportName, value: ?*Expr },
+        exported: struct { names: []const ExportName, annotation: ?Annotation = null, value: ?*Expr },
         default_output: *Expr,
         /// `typ.show value.member…`: a member of a typ.module value applied as
         /// a show rule around every `typ` in this lexical scope. The path
         /// starts with Huak names and ends with Typst members.
         typst_show: []const ExportName,
-        imported: struct { path: []const u8, bare: bool = false, namespace_path: []const []const u8 = &.{}, form: ImportForm },
-        precedence_group: struct { name: []const u8, relations: []const Relation, associativity: Associativity = .none },
+        imported: struct { path: []const u8, bare: bool = false, namespace_path: []const []const u8 = &.{}, form: ImportForm, exported: bool = false },
+        precedence_group: struct { name: []const u8, relations: []const Relation, associativity: Associativity = .none, exported: bool = false },
         mixfix_binding: MixfixBinding,
     },
 };
 
-pub const Script = struct { statements: []const *Stmt };
+pub const Script = struct {
+    doc: ?Span = null,
+    statements: []const *Stmt,
+};

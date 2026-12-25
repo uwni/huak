@@ -45,7 +45,7 @@ pub const Unit = struct {
     headers: Parser.Headers,
     scopes: []lexical.Symbols,
     imports: std.ArrayList(Import) = .empty,
-    public_names: std.StringHashMapUnmanaged(PublicSymbol) = .{},
+    public_names: std.StringArrayHashMapUnmanaged(PublicSymbol) = .{},
     loading: bool = true,
     native_namespace: ?Namespace = null,
     file_value: ?@import("data.zig").FileValue = null,
@@ -59,6 +59,12 @@ pub const Unit = struct {
     }
     pub fn scopeAt(self: *const Unit, offset: usize) Parser.ScopeId {
         return self.headers.scopeAt(offset);
+    }
+
+    /// The resolved target module index of the import statement starting at `span_start`.
+    pub fn importTargetAt(self: *const Unit, span_start: usize) ?u32 {
+        for (self.imports.items) |entry| if (entry.span.start == span_start) return entry.target;
+        return null;
     }
 
     /// The exported templates headed by this word, for calls written with

@@ -109,6 +109,7 @@ pub fn build(
         "-fvisibility=hidden",
         "-ffunction-sections",
         "-fdata-sections",
+        "-D_USE_MATH_DEFINES",
         "-DOCC_CONVERT_SIGNALS",
         "-DOCCT_STATIC_BUILD",
         "-DNo_Exception",
@@ -144,6 +145,9 @@ pub fn build(
         .linkage = .static,
         .root_module = mod,
     });
+    if (target.result.os.tag == .windows) {
+        mod.linkSystemLibrary("ws2_32", .{});
+    }
     return .{
         .archive = archive,
         .include_paths = include_paths.items,

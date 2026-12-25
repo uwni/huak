@@ -66,7 +66,7 @@ pub fn directoryChecked(io: std.Io, allocator: std.mem.Allocator, root: std.Io.D
                 if (stat.size > lim.max_bytes -| total_bytes) return report(allocator, detail, error.ArchiveTooLarge, "archive exceeds maximum unpacked size", .{});
                 total_bytes += stat.size;
             }
-            const exec = (stat.permissions.toMode() & 0o111) != 0;
+            const exec = if (std.Io.File.Permissions.has_executable_bit) (stat.permissions.toMode() & 0o111) != 0 else false;
             var reader = file.reader(io, &.{});
             var hashing: std.Io.Writer.Hashing(Sha256) = .init(&buf);
             _ = reader.interface.streamRemaining(&hashing.writer) catch |err| switch (err) {

@@ -36,9 +36,11 @@ pub fn desktopExecutable(
             imports,
         ),
     });
-    const origin = if (config.target.result.os.tag == .macos) "@executable_path" else "$ORIGIN";
-    app.root_module.addRPathSpecial(b.fmt("{s}/../lib", .{origin}));
-    app.root_module.addRPathSpecial(origin);
+    if (config.target.result.os.tag != .windows) {
+        const origin = if (config.target.result.os.tag == .macos) "@executable_path" else "$ORIGIN";
+        app.root_module.addRPathSpecial(b.fmt("{s}/../lib", .{origin}));
+        app.root_module.addRPathSpecial(origin);
+    }
     return app;
 }
 

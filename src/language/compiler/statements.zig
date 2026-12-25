@@ -103,8 +103,20 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
         .insertion => _ = try blocks.compileInsertion(self, context, null, false, span),
         .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, span),
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
-        .imported => {
+        .imported => |imp| {
             if (modules.importInitializer(self, span)) |module| _ = try context.emit(.import_module, module, 0, span);
+            if (imp.exported) {
+                if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
+                switch (imp.form) {
+                    .namespace => |alias| try modules.exportNameAt(self, alias, span, span, span.end, null),
+                    .selected => |bindings| for (bindings) |binding| try modules.exportNameAt(self, binding.alias, span, binding.span, binding.span.end, null),
+                    .all => if (self.environment.unit.importTargetAt(span.start)) |target| {
+                        for (self.build.graph.units.items[target].public_names.keys()) |key| {
+                            try modules.exportNameAt(self, key, span, span, span.end, null);
+                        }
+                    },
+                }
+            }
         },
         .mixfix_binding => |binding| {
             if (binding.target.namespace == null) if (context.resolve(binding.target.name, span)) |value| {
@@ -202,7 +214,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .exported => |exported| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
-            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, null, value, true, span);
+            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, exported.annotation, value, true, span);
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {
@@ -222,8 +234,9 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (!context.entry or context.block_depth != 1) return self.fail(span, "struct declarations must be at script top level", .{});
             if (structure.exported) try modules.exportName(self, structure.name, span, span, .record);
         },
-        .precedence_group => {
+        .precedence_group => |group| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "precedence declarations must be at script top level", .{});
+            if (group.exported) try modules.exportName(self, group.name, span, span, null);
         },
         else => unreachable,
     }

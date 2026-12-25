@@ -8,16 +8,19 @@ use typst_core::foundations::{Binding, Bytes, Datetime, Dict, Duration, Scope, V
 use typst_core::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst_core::text::{Font, FontBook, FontInfo};
 use typst_core::utils::LazyHash;
-use typst_core::{Library, LibraryExt, World};
+use typst_core::{Feature, Features, Library, LibraryExt, World};
 use typst_kit::fonts::FontStore;
 
 use crate::abi::{
-    TYPST_CONTEXT_DISABLE_PLUGINS, TYPST_CONTEXT_NO_BUILTIN_FONTS, TYPST_CONTEXT_SYSTEM_FONTS,
+    TYPST_CONTEXT_DISABLE_PLUGINS, TYPST_CONTEXT_HTML, TYPST_CONTEXT_NO_BUILTIN_FONTS,
+    TYPST_CONTEXT_SYSTEM_FONTS,
 };
 use crate::error::Error;
 
-pub(crate) const CONTEXT_FLAGS: u32 =
-    TYPST_CONTEXT_NO_BUILTIN_FONTS | TYPST_CONTEXT_DISABLE_PLUGINS | TYPST_CONTEXT_SYSTEM_FONTS;
+pub(crate) const CONTEXT_FLAGS: u32 = TYPST_CONTEXT_NO_BUILTIN_FONTS
+    | TYPST_CONTEXT_DISABLE_PLUGINS
+    | TYPST_CONTEXT_SYSTEM_FONTS
+    | TYPST_CONTEXT_HTML;
 
 pub(crate) struct Resources {
     pub(crate) library: LazyHash<Library>,
@@ -119,7 +122,11 @@ impl Context {
             );
         }
 
-        let mut library = Library::builder().with_inputs(inputs).build();
+        let mut builder = Library::builder().with_inputs(inputs);
+        if flags & TYPST_CONTEXT_HTML != 0 {
+            builder = builder.with_features(Features::from_iter([Feature::Html]));
+        }
+        let mut library = builder.build();
         if flags & TYPST_CONTEXT_DISABLE_PLUGINS != 0 {
             let mut filtered = Scope::new();
             for (name, binding) in library.global.scope().iter() {
@@ -398,7 +405,7 @@ mod tests {
     fn file_paths_and_inputs_are_checked_before_context_creation() {
         assert!(Context::new(vec![], vec![], vec![], "[]", 0).is_err());
         assert!(Context::new(vec![], vec![], vec![], "{", 0).is_err());
-        assert!(Context::new(vec![], vec![], vec![], "", 8).is_err());
+        assert!(Context::new(vec![], vec![], vec![], "", 16).is_err());
         assert!(Context::new(
             vec![],
             vec![],

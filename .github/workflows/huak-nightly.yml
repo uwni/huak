@@ -34,7 +34,11 @@ jobs:
         include:
           - { runner: ubuntu-24.04, platform: linux-x86_64 }
           - { runner: macos-15, platform: macos-arm64 }
+          - { runner: windows-2025, platform: windows-x86_64 }
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +52,7 @@ jobs:
         with:
           path: |
             ~/.cache/zig
+            ~/AppData/Local/zig
             .zig-cache
           key: zig-occt-8.0.2-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon', 'build/occt.zig') }}
           restore-keys: |
@@ -56,7 +61,9 @@ jobs:
         run: |
           zig build tools lint test -Dsuite=hygiene -Dsuite=backend -Dsuite=cli_options -Dsuite=space_cpp \
             -Doptimize=ReleaseSafe -Dcpu=baseline
-          zig-out/bin/huak --help
+          exe=""
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
+          "zig-out/bin/huak${exe}" --help
       # Saved right after the build, so a later failing step does not discard it.
       - name: Save Zig and OCCT build cache
         if: steps.zig-cache.outputs.cache-hit != 'true'
@@ -64,23 +71,37 @@ jobs:
         with:
           path: |
             ~/.cache/zig
+            ~/AppData/Local/zig
             .zig-cache
           key: ${{ steps.zig-cache.outputs.cache-primary-key }}
       - name: Package executables and OCCT license notices
         run: |
-          tar -czf huak-${{ matrix.platform }}.tar.gz -C "$PWD/zig-out/bin" huak huak-fmt huak-lsp \
-            -C "$PWD/zig-out" share/licenses/huak/occt
-          dest=$(mktemp -d)
-          tar -xf huak-${{ matrix.platform }}.tar.gz -C "$dest"
-          test -f "$dest/share/licenses/huak/occt/NOTICE"
+          exe=""
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
+          rm -rf dist-stage dist-check
+          mkdir -p dist-stage/share/licenses/huak dist-check
+          cp "zig-out/bin/huak${exe}" "zig-out/bin/huak-fmt${exe}" "zig-out/bin/huak-lsp${exe}" dist-stage/
+          cp -R zig-out/share/licenses/huak/occt dist-stage/share/licenses/huak/
+          tar -czf "huak-${{ matrix.platform }}.tar.gz" -C dist-stage \
+            "huak${exe}" "huak-fmt${exe}" "huak-lsp${exe}" share/licenses/huak/occt
+          tar -xf "huak-${{ matrix.platform }}.tar.gz" -C dist-check
+          test -f dist-check/share/licenses/huak/occt/NOTICE
           # Unlike --help, check opens a session. This fixture needs no libtypst.
-          "$dest/huak" check tests/fixtures/cli/arithmetic.huak
+          "dist-check/huak${exe}" check tests/fixtures/cli/arithmetic.huak
           # OCCT and huak_space are statically linked into huak.
           if [[ "$RUNNER_OS" == macOS ]]; then
-            ! otool -L "$dest/huak" | grep -E 'libhuak_space|libTK'
+            deps=$(otool -L dist-check/huak)
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            if command -v llvm-objdump >/dev/null; then
+              deps=$(llvm-objdump -p dist-check/huak.exe | grep -i 'DLL Name:')
+            else
+              deps=$(objdump -p dist-check/huak.exe | grep -i 'DLL Name:')
+            fi
           else
-            ! ldd "$dest/huak" | grep -E 'libhuak_space|libTK'
+            deps=$(ldd dist-check/huak)
           fi
+          ! printf '%s\n' "$deps" | grep -iE 'huak_space|(^|[^a-z])(lib)?tk[a-z]'
+          rm -rf dist-stage dist-check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: huak-${{ matrix.platform }}

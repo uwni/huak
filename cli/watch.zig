@@ -1,6 +1,7 @@
 //! Watch the source graph used by a build. Standard file metadata and a short
 //! quiet interval handle in-place edits, atomic saves and missing-file recovery.
 const std = @import("std");
+const builtin = @import("builtin");
 const Session = @import("Session.zig");
 const Report = @import("Report.zig");
 const Output = @import("options.zig").Output;
@@ -9,23 +10,55 @@ const Wakeup = @import("Wakeup.zig");
 
 var stopping: std.atomic.Value(bool) = .init(false);
 
-fn stop(_: std.posix.SIG) callconv(.c) void {
-    stopping.store(true, .monotonic);
-}
+const StopHandler = if (builtin.os.tag == .windows) struct {
+    const HandlerRoutine = *const fn (std.os.windows.DWORD) callconv(.winapi) std.os.windows.BOOL;
+    extern "kernel32" fn SetConsoleCtrlHandler(HandlerRoutine: ?HandlerRoutine, Add: std.os.windows.BOOL) callconv(.winapi) std.os.windows.BOOL;
+
+    fn ctrlHandler(_: std.os.windows.DWORD) callconv(.winapi) std.os.windows.BOOL {
+        stopping.store(true, .monotonic);
+        return .TRUE;
+    }
+
+    fn install() StopHandler {
+        stopping.store(false, .monotonic);
+        _ = SetConsoleCtrlHandler(ctrlHandler, .TRUE);
+        return .{};
+    }
+
+    fn deinit(_: StopHandler) void {
+        _ = SetConsoleCtrlHandler(ctrlHandler, .FALSE);
+    }
+} else struct {
+    previous_int: std.posix.Sigaction,
+    previous_term: std.posix.Sigaction,
+
+    fn stop(_: std.posix.SIG) callconv(.c) void {
+        stopping.store(true, .monotonic);
+    }
+
+    fn install() StopHandler {
+        var previous_int: std.posix.Sigaction = undefined;
+        var previous_term: std.posix.Sigaction = undefined;
+        const action: std.posix.Sigaction = .{ .handler = .{ .handler = stop }, .mask = std.posix.sigemptyset(), .flags = 0 };
+        stopping.store(false, .monotonic);
+        std.posix.sigaction(.INT, &action, &previous_int);
+        std.posix.sigaction(.TERM, &action, &previous_term);
+        return .{ .previous_int = previous_int, .previous_term = previous_term };
+    }
+
+    fn deinit(self: StopHandler) void {
+        std.posix.sigaction(.INT, &self.previous_int, null);
+        std.posix.sigaction(.TERM, &self.previous_term, null);
+    }
+};
 
 pub fn run(session: *Session) !void {
     const io = session.io;
     const allocator = session.allocator;
     const cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
-    var previous_int: std.posix.Sigaction = undefined;
-    var previous_term: std.posix.Sigaction = undefined;
-    const action: std.posix.Sigaction = .{ .handler = .{ .handler = stop }, .mask = std.posix.sigemptyset(), .flags = 0 };
-    stopping.store(false, .monotonic);
-    std.posix.sigaction(.INT, &action, &previous_int);
-    std.posix.sigaction(.TERM, &action, &previous_term);
-    defer std.posix.sigaction(.INT, &previous_int, null);
-    defer std.posix.sigaction(.TERM, &previous_term, null);
+    const handler = StopHandler.install();
+    defer handler.deinit();
     var watched: Dependencies = .init(allocator, io, cwd);
     defer watched.deinit();
 

@@ -25,9 +25,9 @@ pub fn build(b: *std.Build) void {
     const playground_test = playground.addPlayground(b, target, test_filters);
     if (tests.wantsOptIn(suites, .playground)) test_step.dependOn(playground_test);
     switch (target.result.os.tag) {
-        .macos, .linux => {},
+        .linux, .macos, .windows => {},
         else => {
-            const message = "huak desktop currently supports macOS and Linux";
+            const message = "huak desktop currently supports macOS, Linux, and Windows";
             b.getInstallStep().dependOn(&b.addFail(message).step);
             if (!tests.onlyPlayground(suites)) {
                 test_step.dependOn(&b.addFail(message ++ "; pass -Dsuite=playground for Wasm tests").step);

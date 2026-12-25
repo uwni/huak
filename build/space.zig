@@ -45,6 +45,7 @@ const adapter_flags = [_][]const u8{
     "-fvisibility-inlines-hidden",
     "-ffunction-sections",
     "-fdata-sections",
+    "-D_USE_MATH_DEFINES",
     "-DOCCT_STATIC_BUILD",
     "-Wno-deprecated-declarations",
 };

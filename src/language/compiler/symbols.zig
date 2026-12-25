@@ -82,7 +82,12 @@ pub const Declarations = struct {
                     try self.declare(value.name, try parameterType(self.compiler, value), true, false, statement.span);
                 },
                 .exported => |value| if (value.value != null) {
-                    try self.declare(value.names[0].name, .any, false, true, statement.span);
+                    const has_type_of = if (value.annotation) |ann| hasTypeOfAnnotation(ann) else false;
+                    const kind = if (value.annotation) |annotation|
+                        (if (has_type_of) Type.any else try self.compiler.typeOf(annotation))
+                    else
+                        Type.any;
+                    try self.declare(value.names[0].name, kind, false, value.annotation == null or has_type_of, statement.span);
                 },
                 .for_loop => |value| if (self.context) |context| {
                     try declareLocal(self.compiler, context, value.name, .any, true, value.name_span);

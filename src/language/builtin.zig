@@ -94,6 +94,7 @@ pub const Signature = struct {
     result: Type,
     namespace: ?Namespace = null,
     implicit: bool = false,
+    doc: []const u8 = "",
 
     pub fn hasNamedParameters(self: Signature) bool {
         return self.positional_count < self.args.len;
@@ -147,6 +148,7 @@ fn buildSignature(comptime namespace: ?Namespace, comptime name: [:0]const u8) S
         .result = entryType(entry.result),
         .namespace = namespace,
         .implicit = if (@hasField(@TypeOf(entry), "implicit")) entry.implicit else false,
+        .doc = if (@hasField(@TypeOf(entry), "doc")) entry.doc else "",
     };
 }
 

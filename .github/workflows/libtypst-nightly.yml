@@ -20,9 +20,11 @@ jobs:
         include:
           - { runner: ubuntu-24.04, platform: linux-x86_64, library: libtypst.so }
           - { runner: macos-15, platform: macos-arm64, library: libtypst.dylib }
+          - { runner: windows-2025, platform: windows-x86_64, library: typst.dll }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
+        shell: bash
         working-directory: libtypst
     env:
       RUSTUP_TOOLCHAIN: "1.92.0"
@@ -36,7 +38,10 @@ jobs:
           workspaces: libtypst
       - name: Install PDF text extraction for the C ABI test
         run: |
-          if ! command -v pdftotext >/dev/null; then
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-poppler mingw-w64-ucrt-x86_64-gcc
+            echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+          elif ! command -v pdftotext >/dev/null; then
             if [[ "$RUNNER_OS" == Linux ]]; then
               sudo apt-get update && sudo apt-get install -y poppler-utils
             else
@@ -48,9 +53,14 @@ jobs:
           cargo run --locked --release --features headers --bin headers
           git diff --exit-code -- include/libtypst.h
           cargo build --locked --release --lib
-          cargo test --locked --release
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cargo test --locked --release --no-run
+            CC=gcc CXX=g++ cargo test --locked --release
+          else
+            cargo test --locked --release
+          fi
       - name: Package library and public header
-        run: tar -czf ../libtypst-${{ matrix.platform }}.tar.gz include/libtypst.h -C target/release ${{ matrix.library }}
+        run: tar -czf "../libtypst-${{ matrix.platform }}.tar.gz" include/libtypst.h -C target/release "${{ matrix.library }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libtypst-${{ matrix.platform }}

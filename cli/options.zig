@@ -2,8 +2,10 @@
 const std = @import("std");
 const clap = @import("clap");
 const notices = @import("huak").diagnostics;
+const subcommands = @import("options_subcommands.zig");
 
-pub const Command = enum { run, watch, check, disassemble, add, fetch, help };
+pub const Command = enum { run, watch, check, disassemble, doc, add, fetch, help };
+pub const DocFormat = enum { pdf, html, typst };
 pub const Parameter = struct { name: []const u8, value: []const u8 };
 pub const Output = struct { name: []const u8, path: []const u8 };
 pub const Options = struct {
@@ -27,6 +29,11 @@ pub const Options = struct {
     package_spec: ?[]const u8 = null,
     alias: ?[]const u8 = null,
     global: bool = false,
+    /// Documentation command fields (`doc`).
+    doc_output: ?[]const u8 = null,
+    doc_format: ?DocFormat = null,
+    doc_check: bool = false,
+    doc_render_examples: bool = true,
 };
 /// The events `watch --json` writes, one JSON object a line, each named by
 /// its `event` member.
@@ -35,12 +42,7 @@ pub const WatchEvent = enum { build_start, success, @"error" };
 // The same upstream declarations drive token recognition and help output.
 const main_params = clap.parseParamsComptime(
     \\--help       Display command usage.
-    \\<COMMAND>    run, watch, check, disassemble, add, fetch or help.
-);
-const package_params = clap.parseParamsComptime(
-    \\--as <NAME>  Namespace short name for this registry (add only).
-    \\--global     Use the user-level global huak.zon.
-    \\<ARG>...     Registry URL and package[@version] (add only).
+    \\<COMMAND>    run, watch, check, disassemble, doc, add, fetch or help.
 );
 const params = clap.parseParamsComptime(
     \\--param <NAME=VALUE>...  Set a declared script parameter.
@@ -75,6 +77,7 @@ pub fn writeUsage(writer: *std.Io.Writer) !void {
         \\       huak watch FILE.huak [OPTIONS] [--json]
         \\       huak check FILE.huak [--libtypst PATH]
         \\       huak disassemble FILE.huak [--libtypst PATH]
+        \\       huak doc [PATH] [--output FILE] [--format pdf|html|typst] [--check] [--no-examples]
         \\       huak add REGISTRY_URL PACKAGE[@VERSION] [--as NAME] [--global]
         \\       huak fetch [--global]
         \\       huak --help
@@ -90,8 +93,10 @@ pub fn writeUsage(writer: *std.Io.Writer) !void {
         const definition = code.definition();
         try writer.print("  {s} ({s})  {s}\n", .{ @tagName(code), @tagName(definition.default_severity), definition.message });
     }
+    try writer.writeAll("\nDocumentation options (doc):\n");
+    try clap.help(writer, clap.Help, &subcommands.doc_params, .{});
     try writer.writeAll("\nPackage options (add / fetch):\n");
-    try clap.help(writer, clap.Help, &package_params, .{});
+    try clap.help(writer, clap.Help, &subcommands.package_params, .{});
 }
 
 /// What the command line takes from the engine: the name of a script's
@@ -141,7 +146,8 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
         if (args.len != 1) return fail(allocator, diagnostic, "help does not accept other arguments", .{});
         return .{ .command = .help };
     }
-    if (command == .add or command == .fetch) return parsePackageCommand(allocator, command, &iterator, &detail, diagnostic);
+    if (command == .add or command == .fetch) return subcommands.parsePackage(allocator, command, &iterator, &detail, diagnostic);
+    if (command == .doc) return subcommands.parseDoc(allocator, &iterator, &detail, diagnostic);
     var result: Options = .{ .command = command };
     var parameters: std.ArrayList(Parameter) = .empty;
     errdefer parameters.deinit(allocator);
@@ -255,48 +261,13 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, engine: Eng
     return result;
 }
 
-fn parsePackageCommand(allocator: std.mem.Allocator, command: Command, iterator: *clap.args.SliceIterator, detail: *clap.Diagnostic, diagnostic: *?[]const u8) !Options {
-    var result: Options = .{ .command = command };
-    var parser: clap.streaming.Clap(clap.Help, clap.args.SliceIterator) = .{ .params = &package_params, .iter = iterator, .diagnostic = detail };
-    while (true) {
-        const before = iterator.index;
-        const arg = (parser.next() catch |err| return clapFailure(allocator, diagnostic, detail.*, err)) orelse break;
-        const value = arg.value orelse "";
-        if (arg.param.names.long) |name| {
-            if (std.mem.eql(u8, name, "global")) {
-                if (result.global) return fail(allocator, diagnostic, "duplicate option '--global'", .{});
-                result.global = true;
-            } else if (std.mem.eql(u8, name, "as")) {
-                if (command != .add) return fail(allocator, diagnostic, "--as is only valid with add", .{});
-                if (iterator.index - before > 1 and std.mem.startsWith(u8, value, "--")) return fail(allocator, diagnostic, "missing value for '--as'", .{});
-                if (value.len == 0) return fail(allocator, diagnostic, "empty value for '--as'", .{});
-                if (result.alias != null) return fail(allocator, diagnostic, "duplicate option '--as'", .{});
-                result.alias = value;
-            }
-        } else if (command != .add) {
-            return fail(allocator, diagnostic, "unexpected positional argument '{s}'", .{value});
-        } else if (result.registry_url == null) {
-            if (value.len == 0) return fail(allocator, diagnostic, "registry URL must not be empty", .{});
-            result.registry_url = value;
-        } else if (result.package_spec == null) {
-            if (value.len == 0) return fail(allocator, diagnostic, "package name must not be empty", .{});
-            result.package_spec = value;
-        } else return fail(allocator, diagnostic, "unexpected positional argument '{s}'", .{value});
-    }
-    if (command == .add) {
-        if (result.registry_url == null) return fail(allocator, diagnostic, "missing registry URL", .{});
-        if (result.package_spec == null) return fail(allocator, diagnostic, "missing package name", .{});
-    }
-    return result;
-}
-
 fn identifier(name: []const u8) bool {
     if (name.len == 0 or (!std.ascii.isAlphabetic(name[0]) and name[0] != '_')) return false;
     for (name[1..]) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_') return false;
     return true;
 }
 
-fn clapFailure(allocator: std.mem.Allocator, diagnostic: *?[]const u8, detail: clap.Diagnostic, err: anyerror) error{ OutOfMemory, InvalidArguments } {
+pub fn clapFailure(allocator: std.mem.Allocator, diagnostic: *?[]const u8, detail: clap.Diagnostic, err: anyerror) error{ OutOfMemory, InvalidArguments } {
     const name = detail.name.longest();
     return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
@@ -307,7 +278,7 @@ fn clapFailure(allocator: std.mem.Allocator, diagnostic: *?[]const u8, detail: c
     };
 }
 
-fn fail(allocator: std.mem.Allocator, diagnostic: *?[]const u8, comptime format: []const u8, args: anytype) error{ OutOfMemory, InvalidArguments } {
+pub fn fail(allocator: std.mem.Allocator, diagnostic: *?[]const u8, comptime format: []const u8, args: anytype) error{ OutOfMemory, InvalidArguments } {
     diagnostic.* = try allocator.print(format, args);
     return error.InvalidArguments;
 }

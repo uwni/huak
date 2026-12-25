@@ -18,23 +18,39 @@ pub fn collectPublicExports(self: *ModuleGraph, unit: *ModuleGraph.Unit) !void {
     };
     for (unit.script.statements) |statement| switch (statement.value) {
         .exported => |declaration| {
-            for (declaration.names) |name| try publicExport(self, unit, name.name, name.span, null, &functions, &groups);
+            for (declaration.names) |name| try publicExport(self, unit, name.name, name.span, name.span.start, null, &functions, &groups);
         },
         .function => |function| if (function.exported) {
-            try publicExport(self, unit, function.name, statement.span, .function, &functions, &groups);
+            try publicExport(self, unit, function.name, statement.span, statement.span.start, .function, &functions, &groups);
         },
         .expand_block => |block| if (block.exported) {
-            try publicExport(self, unit, block.name, statement.span, .block, &functions, &groups);
+            try publicExport(self, unit, block.name, statement.span, statement.span.start, .block, &functions, &groups);
         },
         .structure => |structure| if (structure.exported) {
-            try publicExport(self, unit, structure.name, statement.span, .record, &functions, &groups);
+            try publicExport(self, unit, structure.name, statement.span, statement.span.start, .record, &functions, &groups);
+        },
+        .precedence_group => |group| if (group.exported) {
+            try publicExport(self, unit, group.name, statement.span, statement.span.start, .precedence, &functions, &groups);
+        },
+        .imported => |imp| if (imp.exported) {
+            switch (imp.form) {
+                .namespace => |alias| try publicExport(self, unit, alias, statement.span, statement.span.end, null, &functions, &groups),
+                .selected => |bindings| for (bindings) |binding| {
+                    try publicExport(self, unit, binding.alias, binding.span, binding.span.end, null, &functions, &groups);
+                },
+                .all => if (unit.importTargetAt(statement.span.start)) |target| {
+                    for (self.units.items[target].public_names.keys()) |key| {
+                        try publicExport(self, unit, key, statement.span, statement.span.end, null, &functions, &groups);
+                    }
+                },
+            }
         },
         else => {},
     };
 }
 
-fn publicExport(self: *ModuleGraph, unit: *ModuleGraph.Unit, name: []const u8, span: source.Span, explicit_kind: ?lexical.Kind, functions: *const std.StringHashMapUnmanaged(void), groups: *const std.StringHashMapUnmanaged(void)) !void {
-    const resolver_ = unit.resolverAt(span.start);
+fn publicExport(self: *ModuleGraph, unit: *ModuleGraph.Unit, name: []const u8, span: source.Span, resolve_offset: usize, explicit_kind: ?lexical.Kind, functions: *const std.StringHashMapUnmanaged(void), groups: *const std.StringHashMapUnmanaged(void)) !void {
+    const resolver_ = unit.resolverAt(resolve_offset);
     var identity: lexical.Identity = .{ .module = unit.index, .name = name, .kind = .unknown };
     if (explicit_kind) |kind| {
         identity.kind = kind;
@@ -141,4 +157,39 @@ test "public export identities use bindings visible at the export declaration" {
         try std.testing.expectError(error.LanguageError, rejected.root("early-export.huak", input));
         try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "unknown exported variable or function") != null);
     }
+}
+
+test "export import, export precedence, typed export, and public export order" {
+    const Resolver = struct {
+        fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8) !ModuleGraph.ResolvedSource {
+            if (std.mem.eql(u8, path, "sub.huak")) return .{ .name = "sub.huak", .source =
+            \\export fn alpha(x:int)->int x + 1 end
+            \\export fn beta(x:int)->int x * 2 end
+            \\export struct Box(w:int) end
+            };
+            return error.FileNotFound;
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var context: u8 = 0;
+    var diagnostic: ?source.Diagnostic = null;
+    const resolver_: ModuleGraph.ImportResolver = .{ .ptr = &context, .vtable = &.{ .resolve = Resolver.resolve } };
+    var graph = ModuleGraph.init(arena.allocator(), arena.allocator(), .{}, resolver_, &diagnostic);
+    try graph.root("pkg.huak",
+        \\export import "sub.huak".{Box, alpha as a}
+        \\export precedence styling
+        \\    below addition
+        \\    associativity left
+        \\end
+        \\export LIMIT: int := 42
+        \\export import "sub.huak" as sub
+    );
+    const keys = graph.units.items[0].public_names.keys();
+    try std.testing.expectEqual(@as(usize, 5), keys.len);
+    try std.testing.expectEqualStrings("Box", keys[0]);
+    try std.testing.expectEqualStrings("a", keys[1]);
+    try std.testing.expectEqualStrings("styling", keys[2]);
+    try std.testing.expectEqualStrings("LIMIT", keys[3]);
+    try std.testing.expectEqualStrings("sub", keys[4]);
 }

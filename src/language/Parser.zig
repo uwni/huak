@@ -4,6 +4,7 @@ const Lexer = @import("Lexer.zig");
 const ast = @import("ast.zig");
 const source = @import("source.zig");
 const statements = @import("parser/statements.zig");
+const doc = @import("parser/doc.zig");
 const HeaderScanner = @import("parser/HeaderScanner.zig");
 
 /// Native embedded-language parsing is supplied by the caller.
@@ -161,6 +162,7 @@ current: Lexer.Token,
 options: Options,
 diagnostic: *?source.Diagnostic,
 depth: usize = 0,
+doc_context: doc.Context = .top_level,
 headers: ?Headers = null,
 /// The words that end the argument being read: the next word of each
 /// template still in play.
@@ -176,9 +178,10 @@ pub fn init(allocator: std.mem.Allocator, input: []const u8, options: Options, d
 
 pub fn parse(self: *Parser) anyerror!ast.Script {
     if (self.headers == null) self.headers = try scanHeaders(self.allocator, self.lexer.source, self.options, self.diagnostic);
+    const module_doc = try doc.parseModuleDoc(self);
     const body_ = try statements.body(self);
     if (self.current.kind != .eof) return self.fail(self.current.span, "unexpected block delimiter", .{});
-    return .{ .statements = body_ };
+    return .{ .doc = module_doc, .statements = body_ };
 }
 
 /// The name under which Typst code reads Huak values.
@@ -272,6 +275,7 @@ test "scope lookup preserves empty equal-start nested sibling and outside bounda
 test {
     _ = @import("parser/imports.zig");
     _ = @import("parser/calls.zig");
+    _ = @import("parser/doc.zig");
     _ = @import("tests/parser/expressions.zig");
     _ = @import("tests/parser/statements.zig");
     _ = @import("tests/parser/declarations.zig");

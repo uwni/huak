@@ -180,3 +180,28 @@ test "package commands parse add and fetch options" {
     try rejected(&.{ "fetch", "--as", "x" }, "only valid with add");
     try rejected(&.{ "fetch", "extra" }, "unexpected positional");
 }
+
+test "doc command parses path, format, output, check, and example flags" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?[]const u8 = null;
+    const defaults = try parse(arena.allocator(), &.{"doc"}, test_engine, &diagnostic);
+    try std.testing.expectEqual(Command.doc, defaults.command);
+    try std.testing.expect(defaults.script == null);
+    try std.testing.expect(defaults.doc_format == null);
+    try std.testing.expect(!defaults.doc_check);
+    try std.testing.expect(defaults.doc_render_examples);
+
+    const full = try parse(arena.allocator(), &.{ "doc", "packages/plot", "--format", "html", "--output", "out/plot.html", "--check", "--no-examples", "-j2" }, test_engine, &diagnostic);
+    try std.testing.expectEqualStrings("packages/plot", full.script.?);
+    try std.testing.expectEqual(@import("options.zig").DocFormat.html, full.doc_format.?);
+    try std.testing.expectEqualStrings("out/plot.html", full.doc_output.?);
+    try std.testing.expect(full.doc_check);
+    try std.testing.expect(!full.doc_render_examples);
+    try std.testing.expectEqual(@as(?usize, 2), full.jobs);
+
+    try rejected(&.{ "doc", "--format", "docx" }, "invalid doc format");
+    try rejected(&.{ "doc", "a", "b" }, "unexpected positional");
+    try rejected(&.{ "doc", "--output", "" }, "empty value");
+    try rejected(&.{ "doc", "--check", "--check" }, "duplicate option");
+}

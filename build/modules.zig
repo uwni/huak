@@ -54,7 +54,7 @@ pub fn engineModules(
             .link_libc = true,
         }),
     };
-    if (target.result.os.tag != .wasi) {
+    if (target.result.os.tag != .wasi and target.result.os.tag != .windows) {
         const dl: Translator = .init(b.dependency("translate_c", .{}), .{
             .c_source_file = b.path("src/native/dlfcn.h"),
             .target = target,
