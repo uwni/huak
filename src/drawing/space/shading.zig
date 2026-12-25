@@ -15,7 +15,7 @@ const std = @import("std");
 const g = @import("../geometry.zig");
 const Path = @import("../path/Path.zig");
 const Node = @import("shading/Node.zig");
-const emit = @import("shading/emit.zig");
+pub const emit = @import("shading/emit.zig");
 
 pub const Vec3 = [3]f64;
 
@@ -216,7 +216,7 @@ pub const Scalar = struct { sampler: Sampler, tolerance: f64, step: f64 };
 /// How often the script's field may halve a cell's side.
 pub const field_levels = 8;
 
-pub const Error = Surfaces.QueryError || Sampler.SampleError || error{ ShadingLimit, UndefinedNormal, FieldLimit };
+pub const Error = Surfaces.QueryError || Sampler.SampleError || error{ ShadingLimit, UndefinedNormal, FieldLimit, InvalidOutline };
 
 /// Patches per projection; more report ShadingLimit instead of exhausting
 /// memory.
@@ -347,19 +347,6 @@ pub const Shading = struct {
         try scalar.sampler.values(points.items, normals.items, found);
         for (owners.items, found) |owner, value| nodes[owner].value = value;
     }
-
-    /// One field per front and back region of `whole` across all layers.
-    pub fn faceFields(
-        self: *Shading,
-        out: *Output,
-        whole: Face,
-        front_reqs: []const RegionRequest,
-        front_out: []Field,
-        back_reqs: []const RegionRequest,
-        back_out: []Field,
-    ) Error!void {
-        return emit.faceFields(self, out, whole, front_reqs, front_out, back_reqs, back_out);
-    }
 };
 
 /// One projected single-sided region requesting a smooth field.
@@ -380,4 +367,5 @@ test {
     _ = @import("shading/grid.zig");
     _ = @import("shading/depth_order.zig");
     _ = @import("shading/rank_peel.zig");
+    _ = @import("../tests/space/shading.zig");
 }

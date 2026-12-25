@@ -31,7 +31,6 @@ pub const DepthPatch = struct {
     cell: u32 = 0,
     skirt_start: u32 = 0,
     skirt_len: u8 = 0,
-    sheet: u8 = 0,
     facing_flipped: bool = false,
     light_strays: bool = false,
 };
@@ -108,7 +107,7 @@ pub fn skirt(dp: DepthPatch, side: usize, tolerance: f64) ?SkirtPatch {
     return .{ .patch = result, .depth = depth_sum * 0.25 };
 }
 
-fn bilinear(c: [4]g.Point, s: f64, t: f64) g.Point {
+pub fn bilinear(c: [4]g.Point, s: f64, t: f64) g.Point {
     return c[0].scale((1 - s) * (1 - t)).add(c[1].scale(s * (1 - t))).add(c[2].scale(s * t)).add(c[3].scale((1 - s) * t));
 }
 
@@ -201,10 +200,7 @@ pub fn projectContourThirds(self: *Sheet, list: []const ContourThird) Error!void
 /// conform smoothly to projected curved contour edges.
 pub fn fillInteriorSamples(self: *Sheet, placed: []const Placed, ids: [][16]u32) !void {
     for (placed, ids) |p, *id| {
-        const a, const b, const c, const d = p.piece;
-        const aligned = a.lattice and b.lattice and c.lattice and d.lattice and
-            b.i - a.i == d.j - a.j and b.j == a.j and d.i == a.i and c.i == b.i and c.j == d.j;
-        if (aligned) continue;
+        if (Sheet.isAligned(p.piece)) continue;
         const base = self.nodes.items[id[0]].uv;
         var bnd: [16]g.Point = undefined;
         for ([_]usize{ 0, 1, 2, 3, 4, 8, 12, 13, 14, 15, 7, 11 }) |k| {
@@ -239,7 +235,6 @@ pub fn depthPatches(self: *Sheet, placed: []const Placed, fine: bool, out: []Dep
 
 /// Assembles `DepthPatch`es from already-flushed sample `ids`.
 pub fn assembleDepthPatches(self: *const Sheet, placed: []const Placed, ids: []const [16]u32, fine: bool, out: []DepthPatch, strays: []f64) void {
-    const sheet_id: u8 = if (self.face.back) 1 else 0;
     for (placed, ids, out, strays) |p, id, *dp, *stray| {
         const highlight = fine and self.cells[p.cell].gleams;
         var xs: [16]f64 = undefined;
@@ -291,7 +286,6 @@ pub fn assembleDepthPatches(self: *const Sheet, placed: []const Placed, ids: []c
             .pz = coefficients(zs),
             .uv = uv,
             .cell = @intCast(p.cell),
-            .sheet = sheet_id,
             .facing_flipped = flipped,
             .light_strays = light_strays,
         };

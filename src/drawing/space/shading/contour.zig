@@ -31,14 +31,14 @@ fn halves(quad: Piece) [2][3]Corner {
 /// The front parts of quads, in order, after cutting the sides that cross
 /// the contour.
 pub fn frontPieces(self: *Sheet, quads: []const Placed, out: *std.ArrayList(Placed)) Error!void {
-    try cutSides(self, quads, false, true);
+    try cutSides(self, quads, false);
     try extractPieces(self, quads, out);
 }
 
 /// Finds and cuts all sides of `quads` that cross n·v = 0. When `both_sides`
 /// is true, cuts sides crossing for either `+n` (`facing > 0`) or `-n`
 /// (`facing < 0`) so front and back sheets share one `roots` + `look` pass.
-pub fn cutSides(self: *Sheet, quads: []const Placed, both_sides: bool, sample_scalar: bool) Error!void {
+pub fn cutSides(self: *Sheet, quads: []const Placed, both_sides: bool) Error!void {
     var sides: std.ArrayList([2]u32) = .empty;
     for (quads) |quad| {
         const front = frontCount(self, quad.piece);
@@ -61,7 +61,7 @@ pub fn cutSides(self: *Sheet, quads: []const Placed, both_sides: bool, sample_sc
             try sides.append(self.allocator, key);
         };
     }
-    try cut(self, sides.items, sample_scalar);
+    try cut(self, sides.items);
 }
 
 /// Extracts the front pieces of `quads` using already-computed `self.cuts`.
@@ -84,7 +84,7 @@ fn backCount(self: *const Sheet, quad: Piece) usize {
 /// The point on each side where n·v vanishes, which OCCT finds along the
 /// straight side in the parameters from its lower node, all sides in one
 /// batch. A side is cut once and shared by both cells on it.
-fn cut(self: *Sheet, sides: []const [2]u32, sample_scalar: bool) Error!void {
+fn cut(self: *Sheet, sides: []const [2]u32) Error!void {
     if (sides.len == 0) return;
     const a = self.allocator;
     const segments = try a.alloc([2]g.Point, sides.len);
@@ -99,11 +99,12 @@ fn cut(self: *Sheet, sides: []const [2]u32, sample_scalar: bool) Error!void {
         const q = self.nodes.items[key[1]];
         // Without a root, as where the normal is undefined on the way,
         // interpolate the facing at the ends.
-        const s = root orelse if (p.facing != q.facing) p.facing / (p.facing - q.facing) else 0.5;
+        std.debug.assert(p.facing != q.facing);
+        const s = root orelse p.facing / (p.facing - q.facing);
         const place = (p.place & q.place & on_bounds) | on_contour;
         self.cuts.getPtr(key).?.* = try lattice_nodes.request(self, segment[0].add(segment[1].sub(segment[0]).scale(s)), place);
     }
-    if (sample_scalar) try lattice_nodes.flush(self) else try lattice_nodes.flushLook(self);
+    try lattice_nodes.flushLook(self);
 }
 
 /// The front parts of a quad: the whole quad, or, where it crosses the

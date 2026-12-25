@@ -17,7 +17,6 @@ const report = harness.report;
 const Counting = harness.Counting;
 const Fan = painting.Fan;
 const fail = harness.fail;
-const toPath = harness.toPath;
 const paint = painting.paint;
 
 pub const accuracy = 1.0 / 256.0;
@@ -42,9 +41,9 @@ pub const Scenes = struct {
     vtable: *const huak.Projection.VTable,
     accuracy: f64 = accuracy,
 
-    /// Projects `roots` with smooth light, then checks each front region's
-    /// field against exact light. `counts`, when given, counts the surface
-    /// queries the fields make.
+    /// Projects `roots` with smooth light, then checks every projected
+    /// region's field across all covering layers against exact light.
+    /// `counts`, when given, counts the surface queries the fields make.
     pub fn check(self: *Scenes, name: []const u8, nodes: []const c.HuakModelShape, roots: []const usize, azimuth: f64, elevation: f64, sun_direction: [3]f64, spot: f64, counts: ?*Counts) !Errors {
         const a = self.a;
         var message: Model.Message = @splat(0);
@@ -86,7 +85,7 @@ pub const Scenes = struct {
                 .fan => result.fans += 1,
                 .patches => |p| result.patches += p.count,
             }
-            var region = try toPath(a, work.commands.items[record.start..][0..record.count]);
+            var region = try linework.commandsToPath(a, work.commands.items[record.start..][0..record.count]);
             defer region.deinit();
             var band = try patch_mesh.Outline.init(a, region.segments.view(), 2 * tolerance);
             defer band.deinit(a);
@@ -155,18 +154,24 @@ pub const Scenes = struct {
         for (&half, sun, work.frame.eye) |*h, s, e| h.* = s + e;
         half = unit(half);
         const cutoff = @cos(light.spot);
-        const Worst = struct { errors: [4]f64 = @splat(0), samples: usize = 0 };
+        const Worst = struct { errors: [4]f64 = @splat(0), samples: usize = 0, mismatches: usize = 0 };
         const worst = try a.alloc(Worst, records.len);
         @memset(worst, .{});
         for (points.items, targets, normals) |point, target, normal| {
             const record = records[point.region];
             const f = target orelse continue;
-            if (f.face.source != record.source or f.face.index != record.face) continue;
+            const w = &worst[point.region];
+            if (f.face.source != record.source or f.face.index != record.face) {
+                w.mismatches += 1;
+                continue;
+            }
             const n = normal orelse continue;
+            if (!(dot(n, work.frame.eye) > -1e-6)) {
+                return fail("{s}: region {d} (cov {d}, back {}) oriented normal points away from camera (n·eye = {d:.6})", .{ name, point.region, record.covering, record.sides.back, dot(n, work.frame.eye) });
+            }
             const diffuse = dot(n, sun);
             const glint = if (light.spot > 0) (dot(n, half) - cutoff) / (1 - cutoff) else -1;
             const painted = paint(fields[point.region], &out, fans[point.region], point.at) orelse return fail("{s}: region {d} (cov {d}, so {d}) leaves ({d}, {d}) uncovered", .{ name, point.region, record.covering, record.self_ordinal, point.at.x, point.at.y });
-            const w = &worst[point.region];
             w.samples += 1;
             for (painted, 0..) |shine, k| {
                 w.errors[k] = @max(w.errors[k], @abs(shine.diffuse - diffuse));
@@ -181,6 +186,10 @@ pub const Scenes = struct {
         var largest: [4]f64 = @splat(0);
         var samples: usize = 0;
         for (records, fields, worst, 0..) |record, field, w, index| {
+            const checked = w.samples + w.mismatches;
+            if (checked >= 50 and w.mismatches * 20 > checked) {
+                return fail("{s}: region {d} (cov {d}, so {d}) has excessive ray-face mismatches ({d}/{d})", .{ name, index, record.covering, record.self_ordinal, w.mismatches, checked });
+            }
             std.debug.print("{s}: region {d} (cov {d}, so {d}, back {}, shape {d} face {d}, {s}): {d} samples, n·l error {d:.6} (others {d:.6}), glint error {d:.6} (others {d:.6})\n", .{ name, index, record.covering, record.self_ordinal, record.sides.back, record.source, record.face, @tagName(field), w.samples, w.errors[0], w.errors[1], w.errors[2], w.errors[3] });
             samples += w.samples;
             for (&largest, w.errors) |*l, e| l.* = @max(l.*, e);

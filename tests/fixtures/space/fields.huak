@@ -37,8 +37,15 @@ fn farthest(faces:list, expected:float) -> float
     return most
 end
 
-assert(farthest(s.project([ball], view, field: squared, field_tolerance: 0.01).visible_faces, 100) < 1e-9, "the points lie on the sphere")
-assert(farthest(s.project([ball], view, field: outward, field_tolerance: 0.001).visible_faces, 1) < 1e-12, "the normals point out of the sphere")
+ball_sq := s.project([ball], view, field: squared, field_tolerance: 0.01)
+assert(len(ball_sq.layers) == 2, "sphere has front and back layers")
+for layer in ball_sq.layers do
+    assert(farthest(layer.faces, 100) < 1e-9, "all layers lie on the sphere")
+end
+ball_out := s.project([ball], view, field: outward, field_tolerance: 0.001)
+assert(len(ball_out.layers) == 2, "sphere outward check has 2 layers")
+assert(farthest(ball_out.layers[0].faces, -1) < 1e-12, "back sphere normals flip toward viewer")
+assert(farthest(ball_out.layers[1].faces, 1) < 1e-12, "front sphere normals point outward")
 
 // n·l written in the script is the engine's n·l, on the same patches.
 lighted := s.project([ball], view, light: sun, smooth: true, field: lit, field_tolerance: 1)
@@ -115,8 +122,17 @@ glass_view := s.orthographic(-80deg, 36deg)
 glass := s.project([glass_ring], glass_view, light: sun, spot: 24deg, smooth: true, field: height, field_tolerance: 0.5)
 assert(len(glass.layers) >= 4, "oblique torus has at least 4 depth layers")
 for layer in glass.layers do
+    assert(len(layer.faces) > 0, "each torus layer is non-empty")
     for face in layer.faces do
         assert(face.field != none and face.field.kind == "patches", "every layer carries smooth field patches")
+        assert(len(face.field.values) == len(face.field.points), "field values match control points")
+        assert(len(face.field.diffuse) == len(face.field.points), "diffuse values match control points")
+        for v in face.field.values do
+            assert(v >= -10 and v <= 10, "torus height coefficients stay within tube z-bounds")
+        end
+        for d in face.field.diffuse do
+            assert(d >= -1.1 and d <= 1.1, "torus diffuse coefficients stay bounded")
+        end
     end
 end
 glass_ramp := [rgb(0.18, 0.48, 0.78, 0.45), rgb(0.92, 0.40, 0.19, 0.45)]

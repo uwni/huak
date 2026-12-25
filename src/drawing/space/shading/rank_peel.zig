@@ -21,7 +21,6 @@ const Field = space_shading.Field;
 const Patch = space_shading.Patch;
 const Error = space_shading.Error;
 const RegionRequest = space_shading.RegionRequest;
-const DepthPatch = patches_mod.DepthPatch;
 const NodePatch = depth_patch.NodePatch;
 const Candidate = support.Candidate;
 const RegionMask = support.RegionMask;
@@ -71,9 +70,18 @@ pub fn emitRegion(shading: *Shading, sheet: *const Sheet, scratch: std.mem.Alloc
     @memset(states, .pending);
     var subdiv_stack: std.ArrayList(SubPatch) = .empty;
     var split_kept: std.ArrayList(SubPatch) = .empty;
+    var ctx: PeelCtx = .{
+        .scratch = scratch,
+        .sheet = sheet,
+        .candidates = candidates.items,
+        .index = &index,
+        .mask = &mask,
+        .target_rank = target_rank,
+        .scale = scale,
+    };
 
     for (candidates.items, 0..) |*cand, ci| {
-        const counts = try sampleRanks(sheet, candidates.items, &index, &mask, &cand.np, cand.dp.uv, cand.dp.cell, target_rank, scale);
+        const counts = try ctx.sampleRanks(&cand.np, cand.dp.uv, cand.dp.cell);
         if (counts.well_match > 0 and counts.well_miss == 0) {
             states[ci] = .kept_whole;
         } else if (counts.well_miss > 0 and counts.well_match == 0) {
@@ -95,9 +103,8 @@ pub fn emitRegion(shading: *Shading, sheet: *const Sheet, scratch: std.mem.Alloc
 
     const min_size = 0.5 * shading.tolerance;
     while (subdiv_stack.pop()) |item| {
-        const along_s = item.np.splitAxis();
         var child_np: [2]NodePatch = undefined;
-        item.np.subdivideInto(&child_np);
+        const along_s = item.np.subdivideInto(&child_np);
         const child_uv = support.splitUv(item.uv, along_s);
         for (0..2) |k| {
             const c_box: g.BBox = .{
@@ -105,15 +112,18 @@ pub fn emitRegion(shading: *Shading, sheet: *const Sheet, scratch: std.mem.Alloc
                 .max = .{ .x = child_np[k].x_max, .y = child_np[k].y_max },
             };
             if (!req.bounds.overlaps(c_box, 0)) continue;
-            const counts = try sampleRanks(sheet, candidates.items, &index, &mask, &child_np[k], child_uv[k], candidates.items[item.parent].dp.cell, target_rank, scale);
+            const counts = try ctx.sampleRanks(&child_np[k], child_uv[k], candidates.items[item.parent].dp.cell);
             if (counts.well_match > 0 and counts.well_miss == 0) {
                 try split_kept.append(scratch, .{ .np = child_np[k], .uv = child_uv[k], .parent = item.parent });
             } else if (counts.well_miss > 0 and counts.well_match == 0) {
                 continue;
             } else if (counts.well_match > 0 and counts.well_miss > 0) {
-                if (child_np[k].canSubdivide(min_size) and split_kept.items.len + subdiv_stack.items.len < shading.budget) {
+                if (child_np[k].canSubdivide(min_size)) {
+                    if (split_kept.items.len + subdiv_stack.items.len >= shading.budget) return error.ShadingLimit;
                     try subdiv_stack.append(scratch, .{ .np = child_np[k], .uv = child_uv[k], .parent = item.parent });
                 } else if (counts.well_match >= counts.well_miss) {
+                    // Sub-tolerance (`<= 0.5 * tolerance`) mixed-rank patch at a
+                    // Whitney cusp or silhouette fold: resolve by interior majority.
                     try split_kept.append(scratch, .{ .np = child_np[k], .uv = child_uv[k], .parent = item.parent });
                 }
             } else if (counts.near_match > 0 and counts.near_match >= counts.near_miss) {
@@ -122,7 +132,10 @@ pub fn emitRegion(shading: *Shading, sheet: *const Sheet, scratch: std.mem.Alloc
         }
     }
 
-    // 1-ring periodic UV adjacency closure for pure boundary-band slivers.
+    // 1-ring periodic UV adjacency closure for pure boundary-band slivers:
+    // accept a sliver if its cell borders a `.kept_whole` cell OR its UV quad
+    // adjoins a kept `.split` child (avoiding holes near Whitney cusps without
+    // pulling in slivers adjacent to rejected split branches).
     const kept_cell = try scratch.alloc(bool, sheet.cells.len);
     @memset(kept_cell, false);
     for (candidates.items, states) |cand, st| {
@@ -140,6 +153,15 @@ pub fn emitRegion(shading: *Shading, sheet: *const Sheet, scratch: std.mem.Alloc
                 break :outer;
             }
         };
+        if (!adjacent) {
+            for (split_kept.items) |kept| {
+                const kept_cell_id = candidates.items[kept.parent].dp.cell;
+                if (support.uvQuadsAdjoin(sheet, cand.dp.cell, cand.dp.uv, kept_cell_id, kept.uv)) {
+                    adjacent = true;
+                    break;
+                }
+            }
+        }
         st.* = if (adjacent) .kept_whole else .rejected;
     }
 
@@ -190,156 +212,100 @@ const SampleCounts = struct {
     near_miss: usize = 0,
 };
 
-fn sampleRanks(
+const DepthHit = struct { uv: g.Point, z: f64, cell: u32 };
+
+const PeelCtx = struct {
+    scratch: std.mem.Allocator,
     sheet: *const Sheet,
     candidates: []const Candidate,
     index: *const SpatialIndex,
     mask: *const RegionMask,
-    np: *const NodePatch,
-    uv_corners: [4]g.Point,
-    self_cell: u32,
     target_rank: usize,
     scale: f64,
-) Error!SampleCounts {
-    const probes = [4]f64{ 0.05, 0.35, 0.65, 0.95 };
-    var counts: SampleCounts = .{};
-    for (probes) |s| for (probes) |t| {
-        const pt = depth_patch.evalPoint(np, s, t);
-        const class = try mask.classify(.{ .x = pt[0], .y = pt[1] });
-        if (class == .outside) continue;
-        const uv_self = support.bilinearUv(uv_corners, s, t);
-        const rank = rankAt(sheet, candidates, index, pt[0], pt[1], pt[2], uv_self, self_cell, scale);
-        const matched = rank == target_rank;
-        if (class == .well_interior) {
-            if (matched) counts.well_match += 1 else counts.well_miss += 1;
-        } else {
-            if (matched) counts.near_match += 1 else counts.near_miss += 1;
-        }
-    };
-    if (counts.well_match > 0 or counts.well_miss > 0) return counts;
+    cuts: std.ArrayList(f64) = .empty,
+    hits: std.ArrayList(DepthHit) = .empty,
 
-    // When a slanted or high-aspect-ratio patch clips a thin corner/strip of R,
-    // coarse 4x4 probes can step over R ∩ np. Intersect isoparametric curves
-    // of `np` directly with R's boundary chords so every interior sub-interval
-    // midpoint lands strictly on `np` inside `R`.
-    if (mask.band) |*band| {
-        var cuts: [64]f64 = undefined;
+    fn sampleRanks(self: *PeelCtx, np: *const NodePatch, uv_corners: [4]g.Point, self_cell: u32) Error!SampleCounts {
+        const probes = [4]f64{ 0.05, 0.35, 0.65, 0.95 };
+        var counts: SampleCounts = .{};
+        for (probes) |s| for (probes) |t| {
+            if (try self.probeParam(np, uv_corners, self_cell, s, t, &counts)) return counts;
+        };
+        if (counts.well_match > 0 or counts.well_miss > 0) return counts;
+
+        // When a slanted or high-aspect-ratio patch clips a thin corner/strip of R,
+        // coarse 4x4 probes can step over R ∩ np. Intersect isoparametric curves
+        // of `np` directly with R's boundary chords so every interior sub-interval
+        // midpoint lands strictly on `np` inside `R`.
         for ([2]bool{ true, false }) |along_s| {
             for ([3]f64{ 0.15, 0.5, 0.85 }) |fixed| {
-                const n_cuts = support.isocurveCrossings(np, band.pieces, along_s, fixed, &cuts);
-                if (n_cuts <= 2) continue;
-                for (0..n_cuts - 1) |k| {
+                try support.isocurveCrossings(self.scratch, np, self.mask.band.pieces, along_s, fixed, &self.cuts);
+                const cuts = self.cuts.items;
+                if (cuts.len <= 2) continue;
+                for (0..cuts.len - 1) |k| {
                     if (cuts[k + 1] - cuts[k] <= 1e-9) continue;
                     const mid = 0.5 * (cuts[k] + cuts[k + 1]);
                     const s = if (along_s) mid else fixed;
                     const t = if (along_s) fixed else mid;
-                    if (try probeParam(sheet, candidates, index, mask, np, uv_corners, self_cell, target_rank, scale, s, t, &counts)) return counts;
+                    if (try self.probeParam(np, uv_corners, self_cell, s, t, &counts)) return counts;
                 }
             }
         }
         return counts;
     }
 
-    const ox0 = @max(mask.bounds.min.x, np.x_min);
-    const ox1 = @min(mask.bounds.max.x, np.x_max);
-    const oy0 = @max(mask.bounds.min.y, np.y_min);
-    const oy1 = @min(mask.bounds.max.y, np.y_max);
-    if (!(ox1 > ox0 and oy1 > oy0)) return counts;
-    for ([3]f64{ 0.2, 0.5, 0.8 }) |fx| for ([3]f64{ 0.2, 0.5, 0.8 }) |fy| {
-        const x = ox0 + (ox1 - ox0) * fx;
-        const y = oy0 + (oy1 - oy0) * fy;
-        const class = try mask.classify(.{ .x = x, .y = y });
-        if (class == .outside) continue;
-        const hit = depth_patch.invertPatchHit(np, x, y, scale) orelse continue;
-        const uv_self = support.bilinearUv(uv_corners, hit.s, hit.t);
-        const matched = rankAt(sheet, candidates, index, x, y, hit.z, uv_self, self_cell, scale) == target_rank;
+    fn probeParam(self: *PeelCtx, np: *const NodePatch, uv_corners: [4]g.Point, self_cell: u32, s: f64, t: f64, counts: *SampleCounts) Error!bool {
+        const pt = depth_patch.evalPoint(np, s, t);
+        const class = try self.mask.classify(.{ .x = pt[0], .y = pt[1] });
+        if (class == .outside) return false;
+        const uv_self = patches_mod.bilinear(uv_corners, s, t);
+        const matched = (try self.rankAt(pt[0], pt[1], pt[2], uv_self, self_cell)) == self.target_rank;
         if (class == .well_interior) {
             if (matched) counts.well_match += 1 else counts.well_miss += 1;
         } else {
             if (matched) counts.near_match += 1 else counts.near_miss += 1;
         }
-        if (counts.well_match > 0 and counts.well_miss > 0) return counts;
-    };
-    return counts;
-}
-
-fn probeParam(
-    sheet: *const Sheet,
-    candidates: []const Candidate,
-    index: *const SpatialIndex,
-    mask: *const RegionMask,
-    np: *const NodePatch,
-    uv_corners: [4]g.Point,
-    self_cell: u32,
-    target_rank: usize,
-    scale: f64,
-    s: f64,
-    t: f64,
-    counts: *SampleCounts,
-) Error!bool {
-    const pt = depth_patch.evalPoint(np, s, t);
-    const class = try mask.classify(.{ .x = pt[0], .y = pt[1] });
-    if (class == .outside) return false;
-    const uv_self = support.bilinearUv(uv_corners, s, t);
-    const matched = rankAt(sheet, candidates, index, pt[0], pt[1], pt[2], uv_self, self_cell, scale) == target_rank;
-    if (class == .well_interior) {
-        if (matched) counts.well_match += 1 else counts.well_miss += 1;
-    } else {
-        if (matched) counts.near_match += 1 else counts.near_miss += 1;
-    }
-    return counts.well_match > 0 and counts.well_miss > 0;
-}
-
-const DepthHit = struct { uv: g.Point, z: f64, cell: u32 };
-
-fn rankAt(
-    sheet: *const Sheet,
-    candidates: []const Candidate,
-    index: *const SpatialIndex,
-    x: f64,
-    y: f64,
-    z: f64,
-    uv_self: g.Point,
-    self_cell: u32,
-    scale: f64,
-) usize {
-    const eps = 1e-9 * scale;
-    const eps_z = 1e-9 * scale;
-    var lo: usize = 0;
-    var hi: usize = index.by_x.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
-        if (candidates[index.by_x[mid]].np.x_min <= x + eps) lo = mid + 1 else hi = mid;
+        return counts.well_match > 0 and counts.well_miss > 0;
     }
 
-    var hits: [64]DepthHit = undefined;
-    var count: usize = 0;
-    var k = lo;
-    while (k > 0) {
-        k -= 1;
-        if (index.prefix_xmax[k] < x - eps) break;
-        const q = &candidates[index.by_x[k]];
-        if (q.np.x_max < x - eps or y < q.np.y_min - eps or y > q.np.y_max + eps) continue;
-        if (q.np.z_max <= z + eps_z) continue;
-        const hit = depth_patch.invertPatchHit(&q.np, x, y, scale) orelse continue;
-        if (hit.z <= z + eps_z) continue;
-        const uv_q = support.bilinearUv(q.dp.uv, hit.s, hit.t);
-        if (sameSheetHit(sheet, q.dp.cell, uv_q, hit.z, self_cell, uv_self, z, scale)) continue;
-        var dup = false;
-        for (hits[0..count]) |prev| {
-            if (sameSheetHit(sheet, q.dp.cell, uv_q, hit.z, prev.cell, prev.uv, prev.z, scale)) {
-                dup = true;
-                break;
+    /// Counts distinct sheets strictly in front of `(x, y, z)`, early-exiting
+    /// as soon as the count exceeds `self.target_rank`.
+    fn rankAt(self: *PeelCtx, x: f64, y: f64, z: f64, uv_self: g.Point, self_cell: u32) error{OutOfMemory}!usize {
+        const eps = 1e-9 * self.scale;
+        const eps_z = 1e-9 * self.scale;
+        var lo: usize = 0;
+        var hi: usize = self.index.by_x.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (self.candidates[self.index.by_x[mid]].np.x_min <= x + eps) lo = mid + 1 else hi = mid;
+        }
+
+        self.hits.clearRetainingCapacity();
+        var k = lo;
+        while (k > 0) {
+            k -= 1;
+            if (self.index.prefix_xmax[k] < x - eps) break;
+            const q = &self.candidates[self.index.by_x[k]];
+            if (q.np.x_max < x - eps or y < q.np.y_min - eps or y > q.np.y_max + eps) continue;
+            if (q.np.z_max <= z + eps_z) continue;
+            const hit = depth_patch.invertPatchHit(&q.np, x, y, self.scale) orelse continue;
+            if (hit.z <= z + eps_z) continue;
+            const uv_q = patches_mod.bilinear(q.dp.uv, hit.s, hit.t);
+            if (sameSheetHit(self.sheet, q.dp.cell, uv_q, hit.z, self_cell, uv_self, z, self.scale)) continue;
+            var dup = false;
+            for (self.hits.items) |prev| {
+                if (sameSheetHit(self.sheet, q.dp.cell, uv_q, hit.z, prev.cell, prev.uv, prev.z, self.scale)) {
+                    dup = true;
+                    break;
+                }
             }
+            if (dup) continue;
+            try self.hits.append(self.scratch, .{ .uv = uv_q, .z = hit.z, .cell = q.dp.cell });
+            if (self.hits.items.len > self.target_rank) return self.hits.items.len;
         }
-        if (dup) continue;
-        if (count < hits.len) {
-            hits[count] = .{ .uv = uv_q, .z = hit.z, .cell = q.dp.cell };
-            count += 1;
-        }
+        return self.hits.items.len;
     }
-    return count;
-}
+};
 
 /// Two hits at the same screen `(x, y)` represent the same sheet intersection
 /// (e.g., on a shared patch edge or T-junction) only if they lie in the same
@@ -351,104 +317,8 @@ fn sameSheetHit(sheet: *const Sheet, cell_a: u32, uv_a: g.Point, za: f64, cell_b
     const bj: i64 = @intCast(cell_b / sheet.cu);
     if (!support.cellNear(sheet, ai, aj, bi, bj)) return false;
     if (@abs(za - zb) > 1e-4 * scale) return false;
-    const hu = @max(sheet.edges[0][@intCast(ai + 1)] - sheet.edges[0][@intCast(ai)], 1e-12);
-    const hv = @max(sheet.edges[1][@intCast(aj + 1)] - sheet.edges[1][@intCast(aj)], 1e-12);
+    const hu = @max(support.cellSpan(sheet.edges[0], ai), support.cellSpan(sheet.edges[0], bi));
+    const hv = @max(support.cellSpan(sheet.edges[1], aj), support.cellSpan(sheet.edges[1], bj));
     const near_b = lattice_nodes.near(sheet, uv_a, uv_b);
     return @abs(near_b.x - uv_a.x) <= 2e-2 * hu and @abs(near_b.y - uv_a.y) <= 2e-2 * hv;
-}
-
-fn testSheetPatch(x0: f64, y0: f64, w: f64, h: f64, z00: f64, z10: f64, z11: f64, z01: f64, uv_u: f64, uv_v: f64, cell: u32, tag: f64) DepthPatch {
-    var pts: [16]g.Point = undefined;
-    var pz: [16]f64 = undefined;
-    for (0..4) |i| for (0..4) |j| {
-        const u = @as(f64, @floatFromInt(i)) / 3.0;
-        const v = @as(f64, @floatFromInt(j)) / 3.0;
-        pts[i * 4 + j] = .{ .x = x0 + w * u, .y = y0 + h * v };
-        pz[i * 4 + j] = (1 - u) * (1 - v) * z00 + u * (1 - v) * z10 + u * v * z11 + (1 - u) * v * z01;
-    };
-    return .{
-        .patch = .{ .points = pts, .diffuse = @splat(tag), .glint = @splat(0), .values = @splat(tag) },
-        .pz = pz,
-        .uv = .{
-            .{ .x = uv_u, .y = uv_v },
-            .{ .x = uv_u + 1, .y = uv_v },
-            .{ .x = uv_u + 1, .y = uv_v + 1 },
-            .{ .x = uv_u, .y = uv_v + 1 },
-        },
-        .cell = cell,
-    };
-}
-
-test "rank_peel isolates middle and bottom sheets of 3 overlapping sheets" {
-    const t = std.testing;
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-
-    const dummy_vtable: space_shading.Surfaces.VTable = .{
-        .info = undefined,
-        .look = undefined,
-        .turns = undefined,
-        .roots = undefined,
-    };
-    var dummy_ctx: u8 = 0;
-    var sh = try Shading.init(
-        a,
-        .{ .ptr = &dummy_ctx, .vtable = &dummy_vtable },
-        .{ .sun = .{ 0, 0, 1 }, .accuracy = 1.0 / 256.0 },
-        .{ .x = .{ 1, 0, 0 }, .y = .{ 0, 1, 0 }, .eye = .{ 0, 0, 1 } },
-        0.01,
-        null,
-    );
-    defer sh.deinit();
-
-    const u_edges = [_]f64{ 0, 1, 2, 3 };
-    const v_edges = [_]f64{ 0, 1 };
-    var cells: [3]Sheet.Cell = .{ .{}, .{}, .{} };
-    var sheet: Sheet = .{
-        .shading = &sh,
-        .allocator = a,
-        .face = .{ .source = 0, .index = 0 },
-        .u = .{ 0, 3 },
-        .v = .{ 0, 1 },
-        .period = .{ 0, 0 },
-        .edges = .{ &u_edges, &v_edges },
-        .cu = 3,
-        .cv = 1,
-        .turn = 0.1,
-        .m = 1,
-        .n = 768,
-        .nu = 2304,
-        .nv = 768,
-        .cells = &cells,
-    };
-    var dps = [_]DepthPatch{
-        testSheetPatch(0, 0, 10, 10, 20, 22, 22, 20, 0, 0, 0, 1),
-        testSheetPatch(0, 0, 10, 10, 10, 12, 12, 10, 1, 0, 1, 2),
-        testSheetPatch(0, 0, 10, 10, 0, 2, 2, 0, 2, 0, 2, 3),
-    };
-    try sheet.patch_nodes.ensureTotalCapacity(a, 3);
-    for (&dps, 0..) |*dp, idx| {
-        sheet.cells[idx].front = true;
-        sheet.addPatch(&sheet.cells[idx], dp);
-    }
-
-    var out: Output = .{};
-    defer out.deinit(a);
-    const box: g.BBox = .{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 10, .y = 10 } };
-    const middle_field = try emitRegion(&sh, &sheet, a, &out, .{
-        .bounds = box,
-        .seeds = &.{.{ .x = 1.5, .y = 0.5 }},
-        .self_ordinal = 1,
-    });
-    try t.expectEqual(@as(usize, 1), middle_field.patches.count);
-    try t.expectEqual(@as(f64, 2), out.patches.items[middle_field.patches.start].diffuse[0]);
-
-    const bottom_field = try emitRegion(&sh, &sheet, a, &out, .{
-        .bounds = box,
-        .seeds = &.{.{ .x = 2.5, .y = 0.5 }},
-        .self_ordinal = 2,
-    });
-    try t.expectEqual(@as(usize, 1), bottom_field.patches.count);
-    try t.expectEqual(@as(f64, 3), out.patches.items[bottom_field.patches.start].diffuse[0]);
 }

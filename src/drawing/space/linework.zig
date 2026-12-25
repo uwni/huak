@@ -1,8 +1,8 @@
 //! The line work of a projected model: its curves, split where the number of
-//! layers in front of them changes, and its visible faces, divided where the
-//! layers in front change, with band lighting and highlight ellipses. OCCT
-//! answers every geometric question through `Model.View`; this module decides
-//! what to ask and what to draw.
+//! layers in front of them changes, and its projected faces across all
+//! covering layers, with band lighting, smooth fields, and highlight ellipses.
+//! OCCT answers every geometric question through `Model.View`; this module
+//! decides what to ask and what to draw.
 const std = @import("std");
 const c = @import("space_c");
 const g = @import("../geometry.zig");
@@ -118,25 +118,31 @@ pub fn project(allocator: std.mem.Allocator, view_: *Model.View, options: Option
     return result;
 }
 
-fn commandsToPath(allocator: std.mem.Allocator, commands: []const c.HuakPathCommand) shading.Error!Path {
+/// Converts OCCT projected path commands into a native `Path`, pre-reserving
+/// segment storage in a single pass.
+pub fn commandsToPath(allocator: std.mem.Allocator, commands: []const c.HuakPathCommand) (std.mem.Allocator.Error || Path.PathError)!Path {
     var path = Path.init(allocator);
     errdefer path.deinit();
-    for (commands) |cmd| {
-        const res = switch (cmd.op) {
-            c.HUAK_MOVE => path.moveTo(.{ .x = cmd.p[0].x, .y = cmd.p[0].y }),
-            c.HUAK_LINE => path.lineTo(.{ .x = cmd.p[0].x, .y = cmd.p[0].y }),
-            c.HUAK_BEZIER => path.cubicTo(
-                .{ .x = cmd.p[0].x, .y = cmd.p[0].y },
-                .{ .x = cmd.p[1].x, .y = cmd.p[1].y },
-                .{ .x = cmd.p[2].x, .y = cmd.p[2].y },
-            ),
-            else => path.close(),
-        };
-        res catch |err| return switch (err) {
-            error.OutOfMemory => error.OutOfMemory,
-            else => error.SurfaceQueryFailed,
-        };
-    }
+    var scalars: usize = 0;
+    for (commands) |cmd| scalars += switch (cmd.op) {
+        c.HUAK_MOVE => Path.Tag.move.scalarCount(),
+        c.HUAK_LINE => Path.Tag.line.scalarCount(),
+        c.HUAK_BEZIER => Path.Tag.cubic.scalarCount(),
+        c.HUAK_CLOSE => Path.Tag.close.scalarCount(),
+        else => return error.InvalidPath,
+    };
+    try path.segments.reserve(allocator, commands.len, scalars);
+    for (commands) |cmd| switch (cmd.op) {
+        c.HUAK_MOVE => try path.moveTo(.{ .x = cmd.p[0].x, .y = cmd.p[0].y }),
+        c.HUAK_LINE => try path.lineTo(.{ .x = cmd.p[0].x, .y = cmd.p[0].y }),
+        c.HUAK_BEZIER => try path.cubicTo(
+            .{ .x = cmd.p[0].x, .y = cmd.p[0].y },
+            .{ .x = cmd.p[1].x, .y = cmd.p[1].y },
+            .{ .x = cmd.p[2].x, .y = cmd.p[2].y },
+        ),
+        c.HUAK_CLOSE => try path.close(),
+        else => unreachable,
+    };
     return path;
 }
 
@@ -166,8 +172,6 @@ pub fn smoothFields(work: *const Linework, lighting: *shading.Shading, out: *sha
         }
     }.less);
 
-    const inf = std.math.inf(f64);
-    const empty_box: g.BBox = .{ .min = .{ .x = inf, .y = inf }, .max = .{ .x = -inf, .y = -inf } };
     var front_reqs: std.ArrayList(shading.RegionRequest) = .empty;
     var back_reqs: std.ArrayList(shading.RegionRequest) = .empty;
     var front_indices: std.ArrayList(usize) = .empty;
@@ -184,12 +188,16 @@ pub fn smoothFields(work: *const Linework, lighting: *shading.Shading, out: *sha
         back_indices.clearRetainingCapacity();
 
         for (order[start..end]) |idx| {
+            const box = work.bounds.items[idx] orelse continue;
             const rec = records[idx];
-            std.debug.assert(rec.sides.front != rec.sides.back);
+            if (rec.sides.front == rec.sides.back) return error.InvalidOutline;
             const needs_outline = !rec.single_layer and rec.self_ordinal > 0;
-            const outline: ?Path = if (needs_outline) try commandsToPath(scratch, work.commands.items[rec.start..][0..rec.count]) else null;
+            const outline: ?Path = if (needs_outline) commandsToPath(scratch, work.commands.items[rec.start..][0..rec.count]) catch |err| return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.InvalidOutline,
+            } else null;
             const req: shading.RegionRequest = .{
-                .bounds = work.bounds.items[idx] orelse empty_box,
+                .bounds = box,
                 .outline = outline,
                 .seeds = work.seeds.items[rec.seed_start..][0..rec.seed_count],
                 .self_ordinal = rec.self_ordinal,
@@ -205,7 +213,7 @@ pub fn smoothFields(work: *const Linework, lighting: *shading.Shading, out: *sha
         }
         const front_out = try scratch.alloc(shading.Field, front_reqs.items.len);
         const back_out = try scratch.alloc(shading.Field, back_reqs.items.len);
-        try lighting.faceFields(out, .{ .source = first.source, .index = first.face }, front_reqs.items, front_out, back_reqs.items, back_out);
+        try shading.emit.faceFields(lighting, out, .{ .source = first.source, .index = first.face }, front_reqs.items, front_out, back_reqs.items, back_out);
         for (front_indices.items, front_out) |idx, field| fields[idx] = field;
         for (back_indices.items, back_out) |idx, field| fields[idx] = field;
         start = end;

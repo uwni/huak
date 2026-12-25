@@ -1,14 +1,14 @@
 //! Smooth light fields against exact light, through the statically linked
-//! projection adapter. For each scene, on a grid of points inside each front region, the
-//! field as an output paints it is compared with n·l and the glint where the
-//! line of sight first meets a surface: the constant, the profile, a fan
-//! both as a PDF patch mesh paints it and as the triangles other outputs
-//! draw, or on the last patch drawn over the point both the bilinear
-//! interpolation of its corner values that a PDF patch mesh paints and its
-//! cubic field, which other outputs approximate. Points within twice the
-//! tolerance of a region's outline are skipped: the outline is traced only
-//! that accurately. OCCT answers every geometric question; regions, fans and
-//! patches are Huak's own.
+//! projection adapter. For each scene, on a grid of points inside every
+//! projected region across all covering layers, the field as an output paints
+//! it is compared with n·l and the glint of the corresponding ray hit at that
+//! covering depth: the constant, the profile, a fan both as a PDF patch mesh
+//! paints it and as the triangles other outputs draw, or on the last patch
+//! drawn over the point both the bilinear interpolation of its corner values
+//! that a PDF patch mesh paints and its cubic field, which other outputs
+//! approximate. Points within twice the tolerance of a region's outline are
+//! skipped: the outline is traced only that accurately. OCCT answers every
+//! geometric question; regions, fans and patches are Huak's own.
 const std = @import("std");
 const huak = @import("huak");
 const c = @import("space_c");

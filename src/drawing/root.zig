@@ -37,4 +37,5 @@ pub const space = struct {
 
 test {
     @import("std").testing.refAllDecls(@This());
+    @import("std").testing.refAllDecls(space);
 }

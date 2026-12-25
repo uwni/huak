@@ -116,22 +116,45 @@ pub fn axisIntersect(self: curves.Cubic, axis: curves.Axis, intercept: f64, out:
     var c = coefficients(self, axis);
     c[3] -= intercept;
     const count = roots.cubicValidT(c[0], c[1], c[2], c[3], out);
-    const p0 = curves.coordinate(self.points[0], axis) - intercept;
-    const p3 = curves.coordinate(self.points[3], axis) - intercept;
-    const sign_change = (p0 < 0 and p3 > 0) or (p0 > 0 and p3 < 0);
-    const lower_scale = @max(@abs(c[1]), @max(@abs(c[2]), @abs(c[3])));
-    var fallback = (sign_change and (count % 2 == 0)) or (c[0] != 0 and @abs(c[0]) <= 1e-2 * lower_scale);
+
+    // Check every returned root's residual, and verify against monotone
+    // sub-intervals bounded by `findExtrema` (which solves only a quadratic
+    // and never suffers Cardano cancellation): any interval with a strict sign
+    // change must contain a root in `out[0..count]`.
+    var fallback = false;
+    for (out[0..count]) |t| if (!n.approximatelyEqual(curves.coordinate(self.ptAtT(t), axis), intercept)) {
+        fallback = true;
+        break;
+    };
+    var extremes: [2]f64 = undefined;
+    const extreme_count = self.findExtrema(axis, &extremes);
     if (!fallback) {
-        for (out[0..count]) |t| if (!n.approximatelyEqual(curves.coordinate(self.ptAtT(t), axis), intercept)) {
-            fallback = true;
-            break;
-        };
+        var breaks: [4]f64 = undefined;
+        breaks[0] = 0;
+        for (extremes[0..extreme_count], 0..) |e, i| breaks[1 + i] = e;
+        breaks[1 + extreme_count] = 1;
+        const nb = 2 + extreme_count;
+        if (extreme_count == 2 and breaks[1] > breaks[2]) std.mem.swap(f64, &breaks[1], &breaks[2]);
+        for (0..nb - 1) |i| {
+            const t0 = breaks[i];
+            const t1 = breaks[i + 1];
+            if (!(t1 > t0)) continue;
+            const y0 = curves.coordinate(self.ptAtT(t0), axis);
+            const y1 = curves.coordinate(self.ptAtT(t1), axis);
+            if (n.approximatelyEqual(y0, intercept) or n.approximatelyEqual(y1, intercept)) continue;
+            const v0 = y0 - intercept;
+            const v1 = y1 - intercept;
+            if (!((v0 < 0 and v1 > 0) or (v0 > 0 and v1 < 0))) continue;
+            const hit = for (out[0..count]) |t| {
+                if (t >= t0 and t <= t1) break true;
+            } else false;
+            if (!hit) {
+                fallback = true;
+                break;
+            }
+        }
     }
-    if (fallback) {
-        var extremes: [2]f64 = undefined;
-        const extreme_count = self.findExtrema(axis, &extremes);
-        return searchRoots(self, extremes[0..extreme_count], intercept, axis, out);
-    }
+    if (fallback) return searchRoots(self, extremes[0..extreme_count], intercept, axis, out);
     return count;
 }
 
@@ -232,4 +255,26 @@ test "nearly-quadratic cubic axisIntersect recovers root lost to Cardano cancell
     const count = axisIntersect(curve, .y, 3.7761, &out);
     try std.testing.expectEqual(@as(usize, 1), count);
     try std.testing.expectApproxEqAbs(@as(f64, 3.7761), curve.ptAtT(out[0]).y, 1e-12);
+}
+
+test "nearly-quadratic arch cubic axisIntersect recovers both interior roots" {
+    // Same-sign endpoints (y(0) = y(1) = 0) with a tiny cubic perturbation
+    // (a = 1e-11, b = -4, c = 4, d = 0): arches up to y ≈ 1 at t = 0.5 and
+    // crosses y = 0.75 twice in (0, 1), where Cardano's discriminant cancels.
+    const eps = 1e-11;
+    const curve: curves.Cubic = .{ .points = .{
+        .{ .x = 0, .y = 0 },
+        .{ .x = 1.0 / 3.0, .y = 4.0 / 3.0 },
+        .{ .x = 2.0 / 3.0, .y = 4.0 / 3.0 },
+        .{ .x = 1, .y = eps },
+    } };
+    var out: [3]f64 = undefined;
+    const count = axisIntersect(curve, .y, 0.75, &out);
+    try std.testing.expectEqual(@as(usize, 2), count);
+    std.mem.sort(f64, out[0..count], {}, std.sort.asc(f64));
+    try std.testing.expectApproxEqAbs(@as(f64, 0.25), out[0], 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.75), out[1], 1e-9);
+    for (out[0..count]) |t| {
+        try std.testing.expectApproxEqAbs(@as(f64, 0.75), curve.ptAtT(t).y, 1e-12);
+    }
 }

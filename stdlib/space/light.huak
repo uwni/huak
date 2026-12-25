@@ -13,8 +13,9 @@ export struct Shade
     diffuse:float
 end
 
-// The continuous fields on a visible face, from project(..., smooth: true)
-// or project(..., field: f): its light, and the script's field.
+// The continuous fields on a projected face (in any layer), from
+// project(..., smooth: true) or project(..., field: f): its light, and the
+// script's field.
 // Diffuse is n·l. Glint is 1 at the center of the highlight and positive
 // inside it, and at most 0 outside it. A "constant" field has one sample. A
 // "profile" varies only along start -> stop, with positions from 0 to 1. A

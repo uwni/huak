@@ -93,7 +93,7 @@ pub fn faceFields(
     try emitRegions(&sheet, shading, scratch, out, if (!front_done) front_reqs else back_reqs, if (!front_done) front_out else back_out);
 }
 
-pub fn emitRegions(sheet: *const Sheet, shading: *Shading, scratch: std.mem.Allocator, out: *Output, requests: []const RegionRequest, result: []Field) Error!void {
+fn emitRegions(sheet: *const Sheet, shading: *Shading, scratch: std.mem.Allocator, out: *Output, requests: []const RegionRequest, result: []Field) Error!void {
     std.debug.assert(requests.len == result.len);
     if (requests.len == 0) return;
 

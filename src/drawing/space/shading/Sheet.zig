@@ -1,7 +1,9 @@
-//! A face's sheet: curvature-graded cells in its parameters (`grid.zig`),
-//! fold-only cutting along n·v = 0 (`contour.zig`), patch construction with
-//! exact camera depth (`patches.zig`), and fast-path or Newell (1972)
-//! far-to-near depth-ordered emission (`depth_order.zig`).
+//! A face's single-sided sheet: curvature-graded cells in its parameters
+//! (`grid.zig`), fold-only cutting along n·v = 0 (`contour.zig`), patch
+//! construction with exact camera depth (`patches.zig`), optional shared
+//! two-sided construction (`pair.zig`), and three-way per-region emission
+//! (`emit.zig`: single-layer fast path, Newell far-to-near ordering in
+//! `depth_order.zig`, or multi-layer depth-rank peeling in `rank_peel.zig`).
 const std = @import("std");
 const g = @import("../../geometry.zig");
 const space_shading = @import("../shading.zig");
@@ -173,13 +175,13 @@ pub fn finishCoarseAndRefine(self: *Sheet, quads: []const Placed, front_pieces: 
     for (front_pieces) |placed| self.cells[placed.cell].front = true;
     const stray = try a.alloc(f64, self.cells.len);
     @memset(stray, 0);
-    const flipped = try a.alloc(bool, self.cells.len);
-    @memset(flipped, false);
+    const needs_split = try a.alloc(bool, self.cells.len);
+    @memset(needs_split, false);
     try self.patch_nodes.ensureUnusedCapacity(a, front_pieces.len);
     for (front_pieces, coarse, offs) |placed, *dp, off| {
         const cell = &self.cells[placed.cell];
         stray[placed.cell] = @max(stray[placed.cell], off);
-        if (dp.facing_flipped or dp.light_strays) flipped[placed.cell] = true;
+        if (dp.facing_flipped or dp.light_strays) needs_split[placed.cell] = true;
         try self.addSkirtsForPiece(cell, placed.piece, dp);
         self.addPatch(cell, dp);
     }
@@ -207,7 +209,7 @@ pub fn finishCoarseAndRefine(self: *Sheet, quads: []const Placed, front_pieces: 
                 var fi: i64 = 0;
                 while (fi < across) : (fi += 1) try squares.append(a, .{ .cell = quad.cell, .i = origin.i + size * fi, .j = origin.j + size * fj, .size = size });
             }
-        } else if (self.strays(stray[quad.cell]) or flipped[quad.cell]) {
+        } else if (self.strays(stray[quad.cell]) or needs_split[quad.cell]) {
             try halves(a, &squares, .{ .cell = quad.cell, .i = origin.i, .j = origin.j, .size = self.n });
         }
     }
@@ -252,20 +254,23 @@ fn refine(self: *Sheet, squares: []const Square) Error!void {
         try patches.depthPatches(self, placed.items, true, finer, found);
         const off = try a.alloc(f64, pending.len);
         @memset(off, 0);
-        const flipped = try a.alloc(bool, pending.len);
-        @memset(flipped, false);
+        const needs_split = try a.alloc(bool, pending.len);
+        @memset(needs_split, false);
         for (placed.items, finer, found) |p, *dp, s| {
             off[p.group] = @max(off[p.group], s);
-            if (dp.facing_flipped or dp.light_strays) flipped[p.group] = true;
+            if (dp.facing_flipped or dp.light_strays) needs_split[p.group] = true;
         }
         var next: std.ArrayList(Square) = .empty;
         const split_group = try a.alloc(bool, pending.len);
         @memset(split_group, false);
-        for (pending, off, flipped, split_group) |square, s, flip, *split| {
+        for (pending, off, needs_split, split_group) |square, s, split_light, *split| {
             if (self.strays(s)) {
                 try halves(a, &next, square);
                 split.* = true;
-            } else if (flip and @rem(square.size, 6) == 0) {
+            } else if (split_light and @rem(square.size, 6) == 0) {
+                // Light/flip halving caps at `field_levels` (`square.size` no longer
+                // divisible by 6) and keeps the finest lattice patch instead of
+                // raising `FieldLimit`, which is reserved for user `field_tolerance`.
                 try halves(a, &next, square);
                 split.* = true;
             }
@@ -289,6 +294,13 @@ fn refine(self: *Sheet, squares: []const Square) Error!void {
     }
 }
 
+/// Whether `piece` is an uncut, axis-aligned lattice square.
+pub fn isAligned(piece: Piece) bool {
+    const a, const b, const c, const d = piece;
+    return a.lattice and b.lattice and c.lattice and d.lattice and
+        b.i - a.i == d.j - a.j and b.j == a.j and d.i == a.i and c.i == b.i and c.j == d.j;
+}
+
 /// The nodes a patch over `piece` samples at (i / 3, j / 3), index i * 4 + j.
 pub fn samples(self: *Sheet, piece: Piece, cell: usize, contour_list: *std.ArrayList(patches.ContourThird)) ![16]u32 {
     var id: [16]u32 = undefined;
@@ -301,10 +313,8 @@ pub fn samples(self: *Sheet, piece: Piece, cell: usize, contour_list: *std.Array
         id[side[2]] = made[0];
         id[side[3]] = made[1];
     }
-    const a, const b, const c, const d = piece;
-    const aligned = a.lattice and b.lattice and c.lattice and d.lattice and
-        b.i - a.i == d.j - a.j and b.j == a.j and d.i == a.i and c.i == b.i and c.j == d.j;
-    if (aligned) {
+    if (isAligned(piece)) {
+        const a, const b, _, const d = piece;
         for (1..3) |i| for (1..3) |j| {
             id[i * 4 + j] = (try lattice_nodes.at(self, a.i + @divTrunc((b.i - a.i) * @as(i64, @intCast(i)), 3), a.j + @divTrunc((d.j - a.j) * @as(i64, @intCast(j)), 3))).node;
         };

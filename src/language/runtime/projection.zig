@@ -7,7 +7,6 @@ const Machine = @import("../Machine.zig");
 const convert = @import("conversions.zig");
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
-const Path = @import("drawing").Path;
 const c = @import("space_c");
 const shading = @import("drawing").space.shading;
 const Model = @import("drawing").space.Model;
@@ -17,37 +16,8 @@ const Value = types.Value;
 const Graph = @import("projection/Graph.zig");
 const fields = @import("projection/fields.zig");
 
-fn point(p: c.HuakXY) Path.Point {
-    return .{ .x = p.x, .y = p.y };
-}
-
-fn projectedTag(command: *const c.HuakPathCommand) Path.Tag {
-    return switch (command.op) {
-        c.HUAK_MOVE => .move,
-        c.HUAK_LINE => .line,
-        c.HUAK_BEZIER => .cubic,
-        c.HUAK_CLOSE => .close,
-        else => unreachable,
-    };
-}
-
 fn projectedPath(rt: *Runtime, commands: []const c.HuakPathCommand) !Value {
-    const projected = projected: {
-        var path = Path.init(rt.gpa);
-        errdefer path.deinit();
-        var scalars: usize = 0;
-        for (commands) |*command| scalars += projectedTag(command).scalarCount();
-        try path.segments.reserve(path.allocator, commands.len, scalars);
-        for (commands) |*command| switch (projectedTag(command)) {
-            .move => try path.moveTo(point(command.p[0])),
-            .line => try path.lineTo(point(command.p[0])),
-            .cubic => try path.cubicTo(point(command.p[0]), point(command.p[1]), point(command.p[2])),
-            .close => try path.close(),
-            .arc => unreachable,
-        };
-        break :projected path;
-    };
-    return rt.pathResult(projected);
+    return rt.pathResult(try linework.commandsToPath(rt.gpa, commands));
 }
 
 fn failure(rt: *Runtime, err: Model.Error, message: *const Model.Message) error{ ProjectionFailed, OutOfMemory } {
@@ -133,6 +103,10 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
         },
         error.UndefinedNormal => {
             rt.setMessage("undefined surface normal at shading sample");
+            return error.ProjectionFailed;
+        },
+        error.InvalidOutline => {
+            rt.setMessage("invalid region outline for smooth shading");
             return error.ProjectionFailed;
         },
     };

@@ -200,7 +200,7 @@ pub fn emit(allocator: std.mem.Allocator, scratch: std.mem.Allocator, input: []c
 fn splitAtAssumeCapacity(items: *std.ArrayList(NodePatch), index: u32) void {
     const dst = items.addManyAsArrayAssumeCapacity(2);
     const parent = &items.items[index];
-    parent.subdivideInto(dst);
+    _ = parent.subdivideInto(dst);
     parent.alive = false;
 }
 

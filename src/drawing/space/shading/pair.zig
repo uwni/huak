@@ -19,23 +19,21 @@ const DepthPatch = patches.DepthPatch;
 /// initialized over the same curvature grid (`Sheet.initFromGrid`).
 pub fn build(front: *Sheet, back: *Sheet) Error!void {
     std.debug.assert(!front.face.back and back.face.back);
+    std.debug.assert(front.face.source == back.face.source and front.face.index == back.face.index);
     const a = front.allocator;
     const quads = try front.makeCoarseQuads();
     try lattice_nodes.flushLook(front);
-    try contour.cutSides(front, quads, true, false);
+    try contour.cutSides(front, quads, true);
 
     // Mirror coarse lattice + contour-cut nodes and tables from front to back.
-    try back.nodes.ensureTotalCapacity(a, front.nodes.items.len);
+    // All nodes are non-singular (`flushLook` rejects singular normals).
+    const shared_len = front.nodes.items.len;
+    try back.nodes.ensureTotalCapacity(a, shared_len);
     for (front.nodes.items) |n| {
-        const flipped: Look = .{
-            .x = n.x,
-            .y = n.y,
-            .depth = n.depth,
-            .normal = if (n.singular) null else .{ -n.normal[0], -n.normal[1], -n.normal[2] },
-        };
+        const flipped = flipLook(.{ .x = n.x, .y = n.y, .depth = n.depth, .normal = n.normal });
         back.nodes.appendAssumeCapacity(back.shading.node(n.uv, flipped, n.place));
     }
-    back.pending = back.nodes.items.len;
+    back.pending = shared_len;
     back.lattice = try front.lattice.clone(a);
     back.cuts = try front.cuts.clone(a);
 
@@ -53,10 +51,13 @@ pub fn build(front: *Sheet, back: *Sheet) Error!void {
     for (back_pieces.items, back_ids) |p, *id| id.* = try back.samples(p.piece, p.cell, &back_contours);
 
     // Project contour thirds once on `front`, copy shared contour edges to
-    // `back`, and project only any unmatched edges on `back`.
+    // `back` (both sheets share identical node IDs `< shared_len` for all
+    // coarse lattice and contour-cut endpoints), and project any unmatched
+    // edges on `back`.
     try patches.projectContourThirds(front, front_contours.items);
     var extra_back: std.ArrayList(patches.ContourThird) = .empty;
     for (back_contours.items) |bc| {
+        std.debug.assert(bc.key[0] < shared_len and bc.key[1] < shared_len);
         if (front.thirds.get(bc.key)) |fnodes| {
             back.nodes.items[bc.nodes[0]].uv = front.nodes.items[fnodes[0]].uv;
             back.nodes.items[bc.nodes[1]].uv = front.nodes.items[fnodes[1]].uv;
@@ -106,13 +107,16 @@ fn flushLookPair(front: *Sheet, back: *Sheet) Error!void {
         if (n.singular) return error.UndefinedNormal;
     }
     for (b_fresh, points[f_fresh.len..]) |*n, point| {
-        const flipped: Look = .{
-            .x = point.x,
-            .y = point.y,
-            .depth = point.depth,
-            .normal = if (point.normal) |nv| .{ -nv[0], -nv[1], -nv[2] } else null,
-        };
-        n.* = back.shading.node(n.uv, flipped, n.place);
+        n.* = back.shading.node(n.uv, flipLook(point), n.place);
         if (n.singular) return error.UndefinedNormal;
     }
+}
+
+fn flipLook(point: Look) Look {
+    return .{
+        .x = point.x,
+        .y = point.y,
+        .depth = point.depth,
+        .normal = if (point.normal) |nv| .{ -nv[0], -nv[1], -nv[2] } else null,
+    };
 }

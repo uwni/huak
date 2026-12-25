@@ -34,7 +34,6 @@ pub const NodePatch = struct {
     nz: f64,
     d_min: f64,
     d_max: f64,
-    sheet: u8,
     subdiv_depth: u8,
     alive: bool = true,
 
@@ -47,10 +46,10 @@ pub const NodePatch = struct {
         self.diffuse = dp.patch.diffuse;
         self.glint = dp.patch.glint;
         self.values = dp.patch.values;
-        self.finalize(dp.sheet, 0);
+        self.finalize(0);
     }
 
-    fn finalize(self: *NodePatch, sheet: u8, subdiv_depth: u8) void {
+    fn finalize(self: *NodePatch, subdiv_depth: u8) void {
         const px = &self.px;
         const py = &self.py;
         const pz = &self.pz;
@@ -103,7 +102,6 @@ pub const NodePatch = struct {
         self.nz = normal[2];
         self.d_min = d_min;
         self.d_max = d_max;
-        self.sheet = sheet;
         self.subdiv_depth = subdiv_depth;
         self.alive = true;
     }
@@ -123,7 +121,7 @@ pub const NodePatch = struct {
         return self.subdiv_depth < max_subdiv_depth and @max(self.x_max - self.x_min, self.y_max - self.y_min) > min_size;
     }
 
-    pub fn splitAxis(self: *const NodePatch) bool {
+    fn splitAxis(self: *const NodePatch) bool {
         const span_s = @max(
             std.math.hypot(self.px[12] - self.px[0], self.py[12] - self.py[0]),
             std.math.hypot(self.px[15] - self.px[3], self.py[15] - self.py[3]),
@@ -135,7 +133,7 @@ pub const NodePatch = struct {
         return span_s >= span_t;
     }
 
-    pub fn subdivideInto(self: *const NodePatch, out: *[2]NodePatch) void {
+    pub fn subdivideInto(self: *const NodePatch, out: *[2]NodePatch) bool {
         const along_s = self.splitAxis();
         patch_math.splitArrayInto(&self.px, along_s, &out[0].px, &out[1].px);
         patch_math.splitArrayInto(&self.py, along_s, &out[0].py, &out[1].py);
@@ -144,8 +142,9 @@ pub const NodePatch = struct {
         patch_math.splitArrayInto(&self.glint, along_s, &out[0].glint, &out[1].glint);
         patch_math.splitArrayInto(&self.values, along_s, &out[0].values, &out[1].values);
         const depth = self.subdiv_depth + 1;
-        out[0].finalize(self.sheet, depth);
-        out[1].finalize(self.sheet, depth);
+        out[0].finalize(depth);
+        out[1].finalize(depth);
+        return along_s;
     }
 };
 
@@ -158,7 +157,7 @@ pub fn compare(a: *const NodePatch, b: *const NodePatch, scale: f64) Relation {
     if (planeOrder(b, a)) |rel| return rel;
     if (planeOrder(a, b)) |rel| return if (rel == .a_behind_b) .b_behind_a else .a_behind_b;
 
-    if (a.sheet == b.sheet and sharedSameSheetEdge(a, b, scale)) return .disjoint;
+    if (sharedSameSheetEdge(a, b, scale)) return .disjoint;
     return overlapDepth(a, b, scale);
 }
 
@@ -420,8 +419,9 @@ fn nearestControlStart(p: *const NodePatch, x: f64, y: f64) [2]f64 {
 }
 
 /// Robust 2D Newton inversion returning `(s, t, z)` for multi-layer depth rank
-/// queries, falling back to 4 interior quadrant starts for curved or collapsed
-/// contour patches.
+/// queries, falling back to interior quadrant starts for curved or collapsed
+/// contour patches. Start `(0.5, 0.35)` stays away from the `t = 1` collapsed
+/// triangle apex (where `ring[2] == ring[3]` makes the Jacobian singular).
 pub fn invertPatchHit(p: *const NodePatch, x: f64, y: f64, scale: f64) ?InvertHit {
     const starts = [6][2]f64{
         nearestControlStart(p, x, y),

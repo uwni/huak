@@ -1,4 +1,6 @@
-//! The region of each face behind as many layers, bounded by arcs; shared by the line work and the band light.
+//! Face regions behind each covering count, bounded by arcs: `bodies` serves
+//! line work and band lighting; `sheets` builds single-sided, sheet-continuous
+//! components with UV seeds for multi-layer smooth shading and scalar fields.
 const std = @import("std");
 const c = @import("space_c");
 const g = @import("../../geometry.zig");

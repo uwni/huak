@@ -25,40 +25,31 @@ pub const PointClass = enum { outside, near_boundary, well_interior };
 
 pub const RegionMask = struct {
     bounds: g.BBox,
-    path: ?Path,
-    band: ?patch_mesh.Outline,
+    path: Path,
+    band: patch_mesh.Outline,
     margin: f64,
 
     pub fn init(scratch: std.mem.Allocator, req: RegionRequest, tolerance: f64) Error!RegionMask {
+        const outline = req.outline orelse return error.InvalidOutline;
         const margin = 2 * tolerance;
-        if (req.outline) |outline| {
-            const band = patch_mesh.Outline.init(scratch, outline.segments.view(), margin) catch |err| return switch (err) {
-                error.OutOfMemory => error.OutOfMemory,
-                error.GeometryWorkLimit => error.ShadingLimit,
-                else => error.SurfaceQueryFailed,
-            };
-            return .{
-                .bounds = req.bounds,
-                .path = outline,
-                .band = band,
-                .margin = margin,
-            };
-        }
-        return .{ .bounds = req.bounds, .path = null, .band = null, .margin = margin };
+        const band = patch_mesh.Outline.init(scratch, outline.segments.view(), margin) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.GeometryWorkLimit => error.ShadingLimit,
+            else => error.InvalidOutline,
+        };
+        return .{
+            .bounds = req.bounds,
+            .path = outline,
+            .band = band,
+            .margin = margin,
+        };
     }
 
     pub fn classify(self: *const RegionMask, p: g.Point) Error!PointClass {
         if (!self.bounds.contains(p)) return .outside;
-        if (self.path) |outline| {
-            const w = windingAt(outline, p) catch return error.SurfaceQueryFailed;
-            if (w == 0) return .outside;
-            return if (self.band.?.near(p)) .near_boundary else .well_interior;
-        }
-        const near_edge = p.x - self.bounds.min.x <= self.margin or
-            self.bounds.max.x - p.x <= self.margin or
-            p.y - self.bounds.min.y <= self.margin or
-            self.bounds.max.y - p.y <= self.margin;
-        return if (near_edge) .near_boundary else .well_interior;
+        const w = windingAt(self.path, p) catch return error.InvalidOutline;
+        if (w == 0) return .outside;
+        return if (self.band.near(p)) .near_boundary else .well_interior;
     }
 };
 
@@ -85,13 +76,6 @@ pub const SpatialIndex = struct {
     }
 };
 
-pub fn bilinearUv(c: [4]g.Point, s: f64, t: f64) g.Point {
-    return c[0].scale((1 - s) * (1 - t))
-        .add(c[1].scale(s * (1 - t)))
-        .add(c[2].scale(s * t))
-        .add(c[3].scale((1 - s) * t));
-}
-
 pub fn splitUv(c: [4]g.Point, along_s: bool) [2][4]g.Point {
     if (along_s) {
         const m01 = c[0].add(c[1]).scale(0.5);
@@ -107,7 +91,7 @@ pub fn splitUv(c: [4]g.Point, along_s: bool) [2][4]g.Point {
 /// of `np` (`along_s == true`: `(t, fixed)`, else `(fixed, t)`) crosses `pieces`,
 /// bracketed by `0` and `1`, so every sub-interval midpoint probes `R ∩ np`
 /// directly in patch parameter space regardless of patch aspect ratio or slant.
-pub fn isocurveCrossings(np: *const NodePatch, pieces: []const [2]g.Point, along_s: bool, fixed: f64, out: []f64) usize {
+pub fn isocurveCrossings(scratch: std.mem.Allocator, np: *const NodePatch, pieces: []const [2]g.Point, along_s: bool, fixed: f64, out: *std.ArrayList(f64)) error{OutOfMemory}!void {
     const segs = 4;
     var pts: [segs + 1]g.Point = undefined;
     for (0..segs + 1) |k| {
@@ -115,11 +99,8 @@ pub fn isocurveCrossings(np: *const NodePatch, pieces: []const [2]g.Point, along
         const p = depth_patch.evalPoint(np, if (along_s) u else fixed, if (along_s) fixed else u);
         pts[k] = .{ .x = p[0], .y = p[1] };
     }
-    var count: usize = 0;
-    if (out.len < 2) return 0;
-    out[0] = 0;
-    out[1] = 1;
-    count = 2;
+    out.clearRetainingCapacity();
+    try out.appendSlice(scratch, &.{ 0, 1 });
     for (0..segs) |k| {
         const a = pts[k];
         const b = pts[k + 1];
@@ -142,30 +123,62 @@ pub fn isocurveCrossings(np: *const NodePatch, pieces: []const [2]g.Point, along
             const t_ab = ac.cross(cd) / den;
             const t_cd = ac.cross(ab) / den;
             if (t_ab < 0 or t_ab > 1 or t_cd < 0 or t_cd > 1) continue;
-            if (count < out.len) {
-                out[count] = param0 + du * t_ab;
-                count += 1;
-            }
+            try out.append(scratch, param0 + du * t_ab);
         }
     }
-    std.mem.sort(f64, out[0..count], {}, std.sort.asc(f64));
-    return count;
+    std.mem.sort(f64, out.items, {}, std.sort.asc(f64));
+}
+
+pub fn cellSpan(edges: []const f64, idx: i64) f64 {
+    const u: usize = @intCast(idx);
+    return @max(edges[u + 1] - edges[u], 1e-12);
+}
+
+/// Whether two UV quads lie in the same or 1-ring periodic adjacent cells and
+/// touch or overlap in unwrapped `(u, v)` within cell-scaled tolerance.
+pub fn uvQuadsAdjoin(sheet: *const Sheet, a_cell: u32, a_uv: [4]g.Point, b_cell: u32, b_uv: [4]g.Point) bool {
+    const ai: i64 = @intCast(a_cell % sheet.cu);
+    const aj: i64 = @intCast(a_cell / sheet.cu);
+    const bi: i64 = @intCast(b_cell % sheet.cu);
+    const bj: i64 = @intCast(b_cell / sheet.cu);
+    if (!cellNear(sheet, ai, aj, bi, bj)) return false;
+    const base = a_uv[0];
+    var a_box = g.BBox.fromPoint(base);
+    for (a_uv[1..]) |p| a_box = a_box.include(p);
+    var b_box = g.BBox.fromPoint(lattice_nodes.near(sheet, base, b_uv[0]));
+    for (b_uv[1..]) |p| b_box = b_box.include(lattice_nodes.near(sheet, base, p));
+    const tol_u = 1e-3 * @max(cellSpan(sheet.edges[0], ai), cellSpan(sheet.edges[0], bi));
+    const tol_v = 1e-3 * @max(cellSpan(sheet.edges[1], aj), cellSpan(sheet.edges[1], bj));
+    return a_box.max.x + tol_u >= b_box.min.x and b_box.max.x + tol_u >= a_box.min.x and
+        a_box.max.y + tol_v >= b_box.min.y and b_box.max.y + tol_v >= a_box.min.y;
 }
 
 pub fn anchorSeeds(sheet: *const Sheet, candidates: []const Candidate, mask: *const RegionMask, seeds: []const g.Point, anchored: []bool) !void {
+    // Maximum allowed normalized UV distance from a seed to its anchored
+    // patch's straight UV quad (accommodates curved contour-chord bow while
+    // rejecting unrelated neighbor patches at pinched region vertices).
+    const max_norm_dist: f64 = 0.15;
     for (seeds) |raw_seed| {
         const seed = wrapToDomain(sheet, raw_seed);
         const ci = findSpan(sheet.edges[0], seed.x);
         const cj = findSpan(sheet.edges[1], seed.y);
         var best_idx: ?usize = null;
-        var best_dist = std.math.inf(f64);
+        var best_dist = max_norm_dist;
         for (candidates, 0..) |*cand, idx| {
             const p_ci: i64 = @intCast(cand.dp.cell % sheet.cu);
             const p_cj: i64 = @intCast(cand.dp.cell / sheet.cu);
             if (!cellNear(sheet, p_ci, p_cj, @intCast(ci), @intCast(cj))) continue;
-            const local = lattice_nodes.near(sheet, cand.dp.uv[0], seed);
-            const res = uvQuadLocate(cand.dp.uv, local);
-            if (res.dist < best_dist) {
+            const hu = cellSpan(sheet.edges[0], p_ci);
+            const hv = cellSpan(sheet.edges[1], p_cj);
+            const base = cand.dp.uv[0];
+            const local = lattice_nodes.near(sheet, base, seed);
+            var norm_uv: [4]g.Point = undefined;
+            for (cand.dp.uv, &norm_uv) |c_pt, *dst| {
+                dst.* = .{ .x = (c_pt.x - base.x) / hu, .y = (c_pt.y - base.y) / hv };
+            }
+            const norm_p: g.Point = .{ .x = (local.x - base.x) / hu, .y = (local.y - base.y) / hv };
+            const res = uvQuadLocate(norm_uv, norm_p);
+            if (res.dist <= best_dist) {
                 const pt = depth_patch.evalPoint(&cand.np, res.s, res.t);
                 if (try mask.classify(.{ .x = pt[0], .y = pt[1] }) != .outside) {
                     best_dist = res.dist;

@@ -1,10 +1,8 @@
 //! The counting Surfaces wrapper, and the helpers the checks and main share.
 const std = @import("std");
 const huak = @import("huak");
-const c = @import("space_c");
 const shading = huak.core.space.shading;
 const g = huak.core.geometry;
-const Path = huak.core.Path;
 const Model = huak.Projection.Model;
 
 pub const Counts = struct { batches: usize = 0, points: usize = 0 };
@@ -43,22 +41,6 @@ pub const Counting = struct {
         return of(ptr).inner.roots(a, face, segments, direction, value, tolerance_, out);
     }
 };
-
-pub fn toPath(a: std.mem.Allocator, commands: []const c.HuakPathCommand) !Path {
-    var path = Path.init(a);
-    errdefer path.deinit();
-    for (commands) |command| switch (command.op) {
-        c.HUAK_MOVE => try path.moveTo(toPoint(command.p[0])),
-        c.HUAK_LINE => try path.lineTo(toPoint(command.p[0])),
-        c.HUAK_BEZIER => try path.cubicTo(toPoint(command.p[0]), toPoint(command.p[1]), toPoint(command.p[2])),
-        else => try path.close(),
-    };
-    return path;
-}
-
-fn toPoint(p: c.HuakXY) g.Point {
-    return .{ .x = p.x, .y = p.y };
-}
 
 pub fn report(err: anyerror, message: *const Model.Message) anyerror {
     std.debug.print("projection failed: {s}\n", .{std.mem.sliceTo(message, 0)});
