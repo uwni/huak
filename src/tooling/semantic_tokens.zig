@@ -2,6 +2,7 @@
 //! in the ordinary frontend. TextMate supplies the remaining lexical colors.
 const std = @import("std");
 const ast = @import("../language/ast.zig");
+const ast_walk = @import("../language/ast_walk.zig");
 const Lexer = @import("../language/Lexer.zig");
 const ModuleGraph = @import("../language/ModuleGraph.zig");
 const builtin = @import("../language/builtin.zig");
@@ -21,7 +22,7 @@ pub fn collect(frontend: *const Frontend, arena: std.mem.Allocator, text: []cons
         return &.{};
     };
     var collector: Collector = .{ .allocator = arena, .unit = graph.units.items[0] };
-    try ast.walkStatements(&collector, collector.unit.script.statements);
+    try ast_walk.walkStatements(&collector, collector.unit.script.statements);
     std.mem.sort(Token, collector.tokens.items, {}, struct {
         fn before(_: void, a: Token, b: Token) bool {
             return a.span.start < b.span.start;
@@ -40,11 +41,12 @@ pub fn collect(frontend: *const Frontend, arena: std.mem.Allocator, text: []cons
 }
 
 const Collector = struct {
+    pub const walk_annotations = true;
     allocator: std.mem.Allocator,
     unit: *const ModuleGraph.Unit,
     tokens: std.ArrayList(Token) = .empty,
 
-    pub fn enter(self: *Collector, node: ast.Node) !bool {
+    pub fn enter(self: *Collector, node: ast_walk.Node) !bool {
         switch (node) {
             .expression => |expr| switch (expr.value) {
                 .expansion => |call| try self.words(call.name.span, call.name.span),

@@ -255,6 +255,11 @@ fn acceptsSignatureDepth(table: []const FunctionType, expected: FunctionType, ac
     }
     if (expected.variadic) |exp_var| {
         const act_var = actual.variadic orelse return false;
+        if (expected.positional_count < actual.positional_count) {
+            for (expected.positional_count..actual.positional_count) |i| {
+                if (!acceptsTypeDepth(table, actual.params[i].kind, exp_var, static_picture, depth + 1)) return false;
+            }
+        }
         if (!acceptsTypeDepth(table, act_var, exp_var, static_picture, depth + 1)) return false;
     }
 
@@ -274,6 +279,43 @@ fn acceptsSignatureDepth(table: []const FunctionType, expected: FunctionType, ac
         if (exp_named.optional) return false;
     }
     return true;
+}
+
+/// Join two types across branches while preserving compatible function signatures.
+pub fn joinType(table: []const FunctionType, a: Type, b: Type, expected: ?Type) Type {
+    if (a.eql(b)) return a;
+    if (a.is(.any) or b.is(.any)) return .any;
+    if (a.is(.none)) return if (b.isOptional()) b else b.optionalOf() orelse .any;
+    if (b.is(.none)) return if (a.isOptional()) a else a.optionalOf() orelse .any;
+    const opt = a.isOptional() or b.isOptional();
+    const left = a.unwrap();
+    const right = b.unwrap();
+    if (left.isCallable() and right.isCallable()) {
+        const base: Type = if (acceptsType(table, left, right, true))
+            left
+        else if (acceptsType(table, right, left, true))
+            right
+        else if (expected) |exp| blk: {
+            const target = exp.unwrap();
+            if (target.isCallable() and acceptsType(table, target, left, true) and acceptsType(table, target, right, true))
+                break :blk target;
+            break :blk Type.function;
+        } else Type.function;
+        return if (opt) base.optionalOf() orelse .any else base;
+    }
+    return Type.join(a, b);
+}
+
+/// Result type of `left ?? right`, preserving structural function subtyping.
+pub fn coalesceType(table: []const FunctionType, left: Type, right: Type, expected: ?Type) ?Type {
+    if (Type.coalesce(left, right)) |basic| {
+        if (left.isOptional() and left.unwrap().isCallable() and right.unwrap().isCallable()) {
+            const joined = joinType(table, left.unwrap(), right.unwrap(), expected);
+            return if (right.isOptional()) joined.optionalOf() orelse .any else joined;
+        }
+        return basic;
+    }
+    return null;
 }
 
 pub fn formatSignature(

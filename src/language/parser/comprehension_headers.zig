@@ -23,25 +23,63 @@ pub const Plan = struct {
 
 const BlockEntry = struct { kind: enum { loop_pending, block }, nesting: usize };
 
+/// Advance the nested block stack inside comprehension lookahead.
+/// `fn(...)` type annotations are distinguished from `fn name(...) ... end`
+/// declarations by checking whether `(` immediately follows `fn`.
+fn stepBlock(allocator: std.mem.Allocator, blocks: *std.ArrayList(BlockEntry), copy: *Parser, at_stmt: bool, depth: usize, strict: bool) anyerror!void {
+    const token = copy.current;
+    if (at_stmt) {
+        switch (token.kind) {
+            .kw_for, .kw_while => try blocks.append(allocator, .{ .kind = .loop_pending, .nesting = copy.lexer.nesting }),
+            .kw_do => {
+                if (blocks.items[blocks.items.len - 1].kind == .loop_pending) {
+                    blocks.items[blocks.items.len - 1].kind = .block;
+                } else {
+                    try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                }
+            },
+            .kw_fn => {
+                const next_tok = copy.peek() catch |err| return if (err == error.OutOfMemory or strict) err else {};
+                if (next_tok.kind != .lparen) {
+                    try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+                }
+            },
+            .kw_block, .kw_if, .kw_expand_block, .kw_struct, .kw_precedence => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
+            .kw_end => _ = blocks.pop(),
+            else => {},
+        }
+    } else {
+        switch (token.kind) {
+            .kw_block, .kw_do => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
+            .kw_if => if (try isConditionalIf(allocator, copy, depth + 1, strict)) {
+                try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
+            },
+            else => {},
+        }
+    }
+}
+
 /// Whether the current `.kw_if` token opens a conditional expression (`if ... then ... end`)
 /// rather than a comprehension filter clause (`if <cond>`).
-fn isConditionalIf(allocator: std.mem.Allocator, parser_ptr: *const Parser, depth: usize) !bool {
+/// When `strict` is false (bounded speculative lookahead inside `peek()`), syntax
+/// errors return `false` so the main parser reports the authoritative diagnostic.
+fn isConditionalIf(allocator: std.mem.Allocator, parser_ptr: *const Parser, depth: usize, strict: bool) anyerror!bool {
     if (depth > 64) return false;
     var scratch_diag: ?source.Diagnostic = null;
     var copy = parser_ptr.*;
     copy.source_block_sink = null;
-    copy.diagnostic = &scratch_diag;
+    if (!strict) copy.diagnostic = &scratch_diag;
     const base_nesting = copy.lexer.nesting;
-    copy.advance() catch |err| return if (err == error.OutOfMemory) err else false;
+    copy.advance() catch |err| return if (err == error.OutOfMemory or strict) err else false;
     var blocks: std.ArrayList(BlockEntry) = .empty;
     defer blocks.deinit(allocator);
     while (copy.current.kind != .eof) {
         const token = copy.current;
         if (token.kind == .kw_typ) {
             if (copy.lexer.startsMember("show")) {
-                copy.advance() catch |err| return if (err == error.OutOfMemory) err else false;
+                copy.advance() catch |err| return if (err == error.OutOfMemory or strict) err else false;
             } else {
-                typst.skipTypstExpression(&copy) catch |err| return if (err == error.OutOfMemory) err else false;
+                typst.skipTypstExpression(&copy) catch |err| return if (err == error.OutOfMemory or strict) err else false;
             }
             continue;
         }
@@ -51,7 +89,7 @@ fn isConditionalIf(allocator: std.mem.Allocator, parser_ptr: *const Parser, dept
                 .kw_then => return true,
                 .kw_for, .kw_end, .kw_else, .kw_elseif, .comma, .semicolon => return false,
                 .kw_if => {
-                    if (try isConditionalIf(allocator, &copy, depth + 1)) {
+                    if (try isConditionalIf(allocator, &copy, depth + 1, strict)) {
                         try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
                     } else return false;
                 },
@@ -60,31 +98,9 @@ fn isConditionalIf(allocator: std.mem.Allocator, parser_ptr: *const Parser, dept
             }
         } else if (blocks.items.len != 0) {
             const at_stmt = copy.lexer.nesting == blocks.items[blocks.items.len - 1].nesting;
-            if (at_stmt) {
-                switch (token.kind) {
-                    .kw_for, .kw_while => try blocks.append(allocator, .{ .kind = .loop_pending, .nesting = copy.lexer.nesting }),
-                    .kw_do => {
-                        if (blocks.items[blocks.items.len - 1].kind == .loop_pending) {
-                            blocks.items[blocks.items.len - 1].kind = .block;
-                        } else {
-                            try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
-                        }
-                    },
-                    .kw_block, .kw_if, .kw_fn, .kw_expand_block, .kw_struct, .kw_precedence => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
-                    .kw_end => _ = blocks.pop(),
-                    else => {},
-                }
-            } else {
-                switch (token.kind) {
-                    .kw_block, .kw_do => try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
-                    .kw_if => if (try isConditionalIf(allocator, &copy, depth + 1)) {
-                        try blocks.append(allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
-                    },
-                    else => {},
-                }
-            }
+            try stepBlock(allocator, &blocks, &copy, at_stmt, depth, strict);
         }
-        copy.advance() catch |err| return if (err == error.OutOfMemory) err else false;
+        copy.advance() catch |err| return if (err == error.OutOfMemory or strict) err else false;
     }
     return false;
 }
@@ -117,7 +133,7 @@ pub fn peek(self: *HeaderScanner) !?Plan {
             }
             continue;
         }
-        const at_statement_level = blocks.items.len != 0 and copy.lexer.nesting == blocks.items[blocks.items.len - 1].nesting;
+        const at_stmt = blocks.items.len != 0 and copy.lexer.nesting == blocks.items[blocks.items.len - 1].nesting;
         if (blocks.items.len == 0 and copy.lexer.nesting + 1 == bracket_nesting and token.kind == .rbracket) {
             if (clauses.items.len == 0) {
                 clauses.deinit(self.allocator);
@@ -166,7 +182,7 @@ pub fn peek(self: *HeaderScanner) !?Plan {
                     continue;
                 },
                 .kw_if => {
-                    if (try isConditionalIf(self.allocator, &copy, 0)) {
+                    if (try isConditionalIf(self.allocator, &copy, 0, false)) {
                         try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
                         copy.advance() catch |err| return if (err == error.OutOfMemory) err else null;
                         continue;
@@ -184,29 +200,7 @@ pub fn peek(self: *HeaderScanner) !?Plan {
                 else => {},
             }
         }
-        if (at_statement_level) {
-            switch (token.kind) {
-                .kw_for, .kw_while => try blocks.append(self.allocator, .{ .kind = .loop_pending, .nesting = copy.lexer.nesting }),
-                .kw_do => {
-                    if (blocks.items[blocks.items.len - 1].kind == .loop_pending) {
-                        blocks.items[blocks.items.len - 1].kind = .block;
-                    } else {
-                        try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
-                    }
-                },
-                .kw_block, .kw_if, .kw_fn, .kw_expand_block, .kw_struct, .kw_precedence => try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
-                .kw_end => _ = blocks.pop(),
-                else => {},
-            }
-        } else {
-            switch (token.kind) {
-                .kw_block, .kw_do => try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting }),
-                .kw_if => if (try isConditionalIf(self.allocator, &copy, 0)) {
-                    try blocks.append(self.allocator, .{ .kind = .block, .nesting = copy.lexer.nesting });
-                },
-                else => {},
-            }
-        }
+        try stepBlock(self.allocator, &blocks, &copy, at_stmt, 0, false);
         copy.advance() catch |err| return if (err == error.OutOfMemory) err else null;
     }
     clauses.deinit(self.allocator);
@@ -263,7 +257,7 @@ pub fn scan(self: *HeaderScanner, plan: Plan) anyerror!void {
             self.statement_start = false;
             continue;
         }
-        if (at_top and self.parser.current.kind == .kw_if and !try isConditionalIf(self.allocator, &self.parser, 0)) {
+        if (at_top and self.parser.current.kind == .kw_if and !try isConditionalIf(self.allocator, &self.parser, 0, true)) {
             try self.parser.advance();
             self.statement_start = false;
             continue;

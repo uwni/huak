@@ -3,6 +3,7 @@
 const std = @import("std");
 const Lexer = @import("../../language/Lexer.zig");
 const ast = @import("../../language/ast.zig");
+const ast_walk = @import("../../language/ast_walk.zig");
 const source = @import("../../language/source.zig");
 const format = @import("../format.zig");
 
@@ -194,11 +195,12 @@ fn collectAstRoles(
     conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
 ) !void {
     const Collector = struct {
+        pub const walk_annotations = true;
         allocator: std.mem.Allocator,
         roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
         conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
 
-        pub fn enter(self: *@This(), node: ast.Node) !bool {
+        pub fn enter(self: *@This(), node: ast_walk.Node) !bool {
             switch (node) {
                 .expression => |expr| switch (expr.value) {
                     .call => try self.roles.put(self.allocator, expr.span.end, .arg_list),
@@ -222,7 +224,7 @@ fn collectAstRoles(
         }
     };
     var collector: Collector = .{ .allocator = allocator, .roles = roles, .conditional_starts = conditional_starts };
-    try ast.walkStatements(&collector, script.statements);
+    try ast_walk.walkStatements(&collector, script.statements);
 }
 
 fn pairAndClassify(

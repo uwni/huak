@@ -210,8 +210,8 @@ test "record headers ignore fields and opaque Typst while retaining their contai
     try std.testing.expectEqualStrings("[end struct Bogus import fake typ.show field]", script.statements[0].value.structure.fields[1].default.?.value.typst.code);
 
     const pos_input =
-        \\export struct Node(body:int = block; inner := 1; return inner; end, rank:int = 2)
-        \\    tag:int = block; other := 3; return other; end
+        \\export struct Node(body:int = block; inner := 1; inner; end, rank:int = 2)
+        \\    tag:int = block; other := 3; other; end
         \\end
         \\outer := 4
     ;
@@ -229,7 +229,7 @@ test "scanner scope ordering supports indexed lookup at every source byte" {
         "fn outer(a:int) if a>0 then for i in 0:2 do drawing p do end end elseif a<0 then while false do end else end return a end",
         "if true then if false then else end elseif false then else drawing p do if true then end end end\nfn sibling() return 1 end",
         "xs := [i * j for i in 1:3 if i > 0 for j in 1:i if j < 3]\nfn after() return 1 end",
-        "m := [[i + j for j in 1:i] for i in 1:3]\ns := [block for k in 1:i do if k == 1 then end end; return i end for i in 1:3]",
+        "m := [[i + j for j in 1:i] for i in 1:3]\ns := [block for k in 1:i do if k == 1 then end end; i end for i in 1:3]",
         "dup := [i for i in 1:3 for i in 1:i]\nnext := [y for y in [x * 2 for x in 1:3]]",
     };
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

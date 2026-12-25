@@ -4,6 +4,7 @@
 //! are cleared before entering a loop.
 const std = @import("std");
 const ast = @import("../ast.zig");
+const ast_walk = @import("../ast_walk.zig");
 const bc = @import("../bytecode.zig");
 const Type = bc.Type;
 const symbols = @import("symbols.zig");
@@ -82,7 +83,7 @@ pub fn invalidateGlobals(self: *TypeEnv) void {
 pub fn invalidateLoop(self: *TypeEnv, context: *Context, body: []const *ast.Stmt) !void {
     if (self.narrowed.count() == 0) return;
     var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
-    try ast.walkStatements(&visitor, body);
+    try ast_walk.walkStatements(&visitor, body);
 }
 
 /// Drop narrowings for bindings mutated by the remaining clauses or element
@@ -90,15 +91,15 @@ pub fn invalidateLoop(self: *TypeEnv, context: *Context, body: []const *ast.Stmt
 pub fn invalidateComprehensionBody(self: *TypeEnv, context: *Context, clauses: []const ast.ComprehensionClause, element: *ast.Expr) !void {
     if (self.narrowed.count() == 0) return;
     var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
-    try ast.walkComprehensionClauses(&visitor, clauses);
-    try ast.walk(&visitor, .{ .expression = element });
+    try ast_walk.walkComprehensionClauses(&visitor, clauses);
+    try ast_walk.walk(&visitor, .{ .expression = element });
 }
 
 const InvalidationVisitor = struct {
     env: *TypeEnv,
     ctx: *Context,
 
-    pub fn enter(v: *@This(), node: ast.Node) !bool {
+    pub fn enter(v: *@This(), node: ast_walk.Node) !bool {
         switch (node) {
             .statement => |stmt| switch (stmt.value) {
                 .assignment => |assignment| if (!assignment.declaration) {
@@ -177,7 +178,7 @@ fn combineFacts(allocator: std.mem.Allocator, a: []const Fact, b: []const Fact, 
 fn exprMayMutateGlobals(expression_: *const ast.Expr) bool {
     var visitor = struct {
         mutates: bool = false,
-        pub fn enter(self: *@This(), node: ast.Node) !bool {
+        pub fn enter(self: *@This(), node: ast_walk.Node) !bool {
             if (self.mutates) return false;
             switch (node) {
                 .expression => |expr| switch (expr.value) {
@@ -195,6 +196,6 @@ fn exprMayMutateGlobals(expression_: *const ast.Expr) bool {
             return true;
         }
     }{};
-    ast.walk(&visitor, .{ .expression = @constCast(expression_) }) catch return true;
+    ast_walk.walk(&visitor, .{ .expression = @constCast(expression_) }) catch return true;
     return visitor.mutates;
 }

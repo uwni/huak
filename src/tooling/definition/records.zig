@@ -34,13 +34,8 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
             if (Query.statementForTarget(target)) |statement| if (statement.value == .function)
                 if (statement.value.function.result) |annotation_| {
                     if (annotation_.value == .type_of and !annotation_.optional) {
-                        const inner = ungroup(annotation_.value.type_of);
-                        if (inner.value == .name) {
-                            for (statement.value.function.params, 0..) |param, idx| {
-                                if (!param.named and std.mem.eql(u8, param.name, inner.value.name) and idx < call.args.len) {
-                                    return recordForExpression(self, call.args[idx], depth + 1);
-                                }
-                            }
+                        if (typeOfCallArg(self, statement.value.function.params, call, annotation_.value.type_of)) |arg| {
+                            return recordForExpression(self, arg, depth + 1);
                         }
                     }
                     return recordForAnnotation(self.inUnit(target.unit), annotation_);
@@ -73,6 +68,42 @@ pub fn recordForExpression(self: Query, expr_: *const ast.Expr, depth: usize) ?R
                 return recordForExpression(self, otherwise[otherwise.len - 1].value.expression, depth + 1);
         },
         else => {},
+    }
+    return null;
+}
+
+fn typeOfCallArg(
+    self: Query,
+    params: []const ast.Parameter,
+    call: @FieldType(@FieldType(ast.Expr, "value"), "call"),
+    type_expr: *const ast.Expr,
+) ?*const ast.Expr {
+    const inner = ungroup(type_expr);
+    if (inner.value != .name) return null;
+    const param_name = inner.value.name;
+    const skip: usize = if (call.dot and call.args.len != 0 and self.namespaceReceiver(ungroup(call.args[0])) != null) 1 else 0;
+    const args = call.args[skip..];
+    const labels = if (call.argument_names.len >= skip) call.argument_names[skip..] else &.{};
+    var pos_index: usize = 0;
+    for (params) |param| {
+        if (param.variadic) continue;
+        if (std.mem.eql(u8, param.name, param_name)) {
+            if (param.named) {
+                for (args, 0..) |arg, i| {
+                    if (i < labels.len) if (labels[i]) |label| if (std.mem.eql(u8, label, param_name)) return arg;
+                }
+                return null;
+            }
+            var seen: usize = 0;
+            for (args, 0..) |arg, i| {
+                const is_named = i < labels.len and labels[i] != null;
+                if (is_named) continue;
+                if (seen == pos_index) return arg;
+                seen += 1;
+            }
+            return null;
+        }
+        if (!param.named) pos_index += 1;
     }
     return null;
 }

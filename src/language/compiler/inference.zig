@@ -6,7 +6,9 @@ const builtin = @import("../builtin.zig");
 const Type = bc.Type;
 const modules = @import("modules.zig");
 const calls = @import("calls.zig");
+const lowering = @import("lowering.zig");
 const statements = @import("statements.zig");
+const function_types = @import("../function_types.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const ungroup = ast.ungroup;
@@ -46,7 +48,7 @@ fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Ty
     if (inner.value == .binary and inner.value.binary.op == .coalesce) {
         const left = expressionType(self, context, inner.value.binary.left) orelse return null;
         const right = expressionType(self, context, inner.value.binary.right) orelse return null;
-        return Type.coalesce(left, right);
+        return function_types.coalesceType(self.build.function_types.items, left, right, null);
     }
     if (inner.value == .dict) return .dict;
     if (inner.value == .list or inner.value == .comprehension) return .list;
@@ -59,11 +61,11 @@ fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Ty
         for (cond.branches) |branch| {
             if (statements.definitelyExits(branch.body)) continue;
             const kind = bodyTailType(self, context, branch.body) orelse return null;
-            result = if (result) |prev| Type.join(prev, kind) else kind;
+            result = if (result) |prev| function_types.joinType(self.build.function_types.items, prev, kind, null) else kind;
         }
         if (!statements.definitelyExits(otherwise)) {
             const kind = bodyTailType(self, context, otherwise) orelse return null;
-            result = if (result) |prev| Type.join(prev, kind) else kind;
+            result = if (result) |prev| function_types.joinType(self.build.function_types.items, prev, kind, null) else kind;
         }
         return result;
     }
@@ -106,7 +108,10 @@ fn expressionType(self: *Compiler, context: *Context, expression: *ast.Expr) ?Ty
         }
         return switch (target orelse return null) {
             .record => |index| Type.record(index),
-            .function => |index| calls.callFunction(self, index).result,
+            .function => |index| blk: {
+                if (index >= self.function_base) lowering.ensureConcreteFunctionCompiled(self, index - self.function_base, inner.span) catch return null;
+                break :blk calls.callFunction(self, index).result;
+            },
             .builtin => |id| builtinResult(self, context, builtin.signature(id), call.args[skip..]),
             else => null,
         };

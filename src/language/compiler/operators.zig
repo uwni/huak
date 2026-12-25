@@ -9,10 +9,11 @@ const expressions = @import("expressions.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
+const function_types = @import("../function_types.zig");
 const ungroup = ast.ungroup;
 
 /// Unary and binary operators, `and`/`or`/`??` short-circuiting.
-pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Type {
     const span = expression_.span;
     switch (expression_.value) {
         .unary => |unary| {
@@ -36,8 +37,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
             }
         },
         .binary => |binary_| {
-            const left = try expressions.compileExpression(self, context, binary_.left);
             if (binary_.op == .coalesce) {
+                const left_expected: ?Type = if (expected) |e| (if (e.isOptional()) e else e.optionalOf()) else null;
+                const left = try expressions.compileExpressionWithExpected(self, context, binary_.left, left_expected);
                 if (!left.isOptional() and !left.is(.none) and !left.is(.any))
                     return self.fail(span, "operator '??' expects an optional left operand, found {f}", .{self.fmtType(left)});
                 _ = try context.emit(.duplicate, 0, 0, span);
@@ -47,12 +49,14 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 _ = try context.emit(.pop, 0, 0, span);
                 const alloc = self.build.syntax_allocator;
                 const before_right = try context.type_env.snapshot(alloc);
-                const right = try expressions.compileExpression(self, context, binary_.right);
+                const right_expected: ?Type = expected orelse if (left.isOptional()) left.unwrap() else null;
+                const right = try expressions.compileExpressionWithExpected(self, context, binary_.right, right_expected);
                 context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
                 try context.patch(skip, context.code.len);
-                return Type.coalesce(left, right) orelse
+                return function_types.coalesceType(self.build.function_types.items, left, right, expected) orelse
                     return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
             }
+            const left = try expressions.compileExpression(self, context, binary_.left);
             if (binary_.op == .logical_and or binary_.op == .logical_or) {
                 try self.require(.boolean, left, binary_.left.span);
                 _ = try context.emit(.duplicate, 0, 0, span);

@@ -1,6 +1,7 @@
 //! Lowering a module graph in dependency order, and each unit through declarations, signatures, precedence, bodies and publication into the build.
 const std = @import("std");
 const ast = @import("../ast.zig");
+const ast_walk = @import("../ast_walk.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
 const Type = bc.Type;
@@ -111,6 +112,9 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
             try compiler.inferred_state.append(build.syntax_allocator, if (is_inferred) .pending else .ready);
         }
     };
+    // Collect globals before resolving function signatures so parameter and
+    // return `type(...)` annotations can reference explicitly typed globals.
+    try symbols.collectGlobals(&compiler, unit.script.statements);
     // Resolve every signature before compiling bodies, including forward calls.
     // Local and imported calls then share the same bytecode function metadata.
     try compiler.output.append(build.syntax_allocator, .{ .name = "<script>", .code = &.{}, .parameters = &.{}, .result = .unit, .local_types = &.{}, .module = module_index });
@@ -135,7 +139,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
             if (parameter.variadic) variadic = declared;
             if (parameter.default) |expression| {
                 var references: DefaultReferences = .{ .compiler = &compiler, .parameters = function.params };
-                try ast.walk(&references, .{ .expression = expression });
+                try ast_walk.walk(&references, .{ .expression = expression });
                 if (!references.dynamic) {
                     const value = try evaluation.constantValue(&compiler, expression, function.params);
                     try compiler.require(declared, value.valueType(), expression.span);
@@ -146,7 +150,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         const resolved_result: Type = if (function.result) |annotation| blk: {
             if (annotation.value == .inferred) break :blk .any;
             if (symbols.hasTypeOfAnnotation(annotation)) {
-                // Defer `type(expr)` resolution until globals are collected below.
+                // Defer `type(expr)` resolution until all concrete function signatures exist.
                 break :blk .any;
             }
             break :blk try compiler.typeOf(annotation);
@@ -156,8 +160,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     }
     try symbols.declareExpressionDefaults(&compiler);
     try groups.collectPrecedence(&compiler);
-    try symbols.collectGlobals(&compiler, unit.script.statements);
-    // Resolve concrete `-> type(expr)` return annotations now that parameters and globals exist.
+    // Resolve concrete `-> type(expr)` return annotations now that parameters, globals, and functions exist.
     for (compiler.declarations.items[1..], 1..) |declaration, index| {
         const function = declaration.?.value.function;
         const annotation = function.result orelse continue;
@@ -194,19 +197,11 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     }
     try entry.finish(&compiler.output.items[0], &compiler.output_locations.items[0]);
     for (compiler.declarations.items[1..], 1..) |_, index| {
-        if (compiler.output.items[index].code.len != 0 or compiler.inferred_state.items[index] == .compiling) continue;
+        if (compiler.output.items[index].code.len != 0) continue;
         try compileDeclaredFunction(&compiler, index);
     }
     for (compiler.expression_defaults.items) |default| {
-        var context = Context.init(&compiler, false, false, default.kind);
-        var declarations: symbols.Declarations = .{ .compiler = &compiler, .context = &context };
-        try ast.walk(&declarations, .{ .expression = default.expression });
-        const actual = try expressions.compileExpressionWithExpected(&compiler, &context, default.expression, default.kind);
-        try compiler.require(default.kind, actual, default.expression.span);
-        try typst.checkTypstReads(&compiler, &context);
-        _ = try context.emit(.return_value, 0, 0, default.span);
-        const index = default.function - compiler.function_base;
-        try context.finish(&compiler.output.items[index], &compiler.output_locations.items[index]);
+        try specialize.compileDefaultFunction(&compiler, default.expression, default.kind, default.function, default.span);
     }
 
     for (compiler.global_names.items) |local_name| {

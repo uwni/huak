@@ -1,4 +1,4 @@
-//! Calls: finding a call's callee and binding its arguments.
+//! Calls: finding a call's callee, binding arguments, and emitting missing defaults.
 const std = @import("std");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
@@ -19,8 +19,6 @@ const CallableTarget = modules.CallableTarget;
 const CallTarget = modules.CallTarget;
 const ungroup = ast.ungroup;
 
-pub const functionValue = function_values.functionValue;
-
 fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     const target = imported_symbol.target;
     if (target == .global) {
@@ -39,10 +37,72 @@ pub fn callFunction(self: *const Compiler, index: u32) bc.Function {
     return if (index < self.function_base) self.build.functions.items[index] else self.output.items[index - self.function_base];
 }
 
-pub fn callNames(self: *Compiler, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
-    if (names.len == 0) return 0;
+pub fn callNames(self: *Compiler, context: *const Context, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
+    if (names.len == 0 or context.type_only) return 0;
     try self.build.argument_names.append(self.allocator, try self.allocator.dupe(?[]const u8, names[skip..]));
     return self.narrow(self.build.argument_names.items.len, span);
+}
+
+pub fn appendArgumentBinding(self: *Compiler, context: *const Context, slots: []const u32, span: Span) !u32 {
+    if (context.type_only) return 0;
+    const index = try self.narrow(self.build.argument_bindings.items.len, span);
+    const count = try self.narrow(slots.len, span);
+    try self.build.argument_bindings.append(self.allocator, .{ .slots = try self.allocator.dupe(u32, slots), .parameter_count = count });
+    return index;
+}
+
+pub fn supplyError(
+    self: *Compiler,
+    err: error{ PositionalOnlyArgument, UnknownArgument, TooManyArguments, DuplicateArgument },
+    label: ?[]const u8,
+    callee_name: []const u8,
+    span: Span,
+) error{LanguageError} {
+    return switch (err) {
+        error.PositionalOnlyArgument => self.fail(span, "parameter '{s}' of '{s}' is positional-only and cannot be passed by name", .{ label.?, callee_name }),
+        error.UnknownArgument => self.fail(span, "unknown argument '{s}' for '{s}'", .{ label.?, callee_name }),
+        error.TooManyArguments => self.fail(span, "too many positional arguments for '{s}'", .{callee_name}),
+        error.DuplicateArgument => self.fail(span, "argument '{s}' supplied more than once", .{label.?}),
+    };
+}
+
+/// Emit missing parameter defaults into the operand stack and, when supplied
+/// arguments are not already in slot order, emit `.bind_arguments`.
+pub fn emitMissingAndPermute(
+    self: *Compiler,
+    context: *Context,
+    comptime T: type,
+    binding_slots: []const arguments.Binding(T).Slot,
+    slots: *std.ArrayList(u32),
+    parameters: arguments.Parameters,
+    callee_name: []const u8,
+    span: Span,
+) !usize {
+    for (binding_slots, 0..) |slot, index| {
+        if (slot != .empty) continue;
+        switch (parameters.missing(index)) {
+            .call => |callee| _ = try context.emit(.call, callee, 0, span),
+            .constant => |value| try context.constant(value, span),
+            .omitted => try context.constant(.omitted, span),
+            .required => if (index >= parameters.positional_count)
+                return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], callee_name })
+            else
+                return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], callee_name }),
+        }
+        try slots.append(self.build.syntax_allocator, @intCast(index));
+    }
+    var ordered = true;
+    for (slots.items, 0..) |slot, index| if (slot != index) {
+        ordered = false;
+        break;
+    };
+    if (!ordered) {
+        const count = try self.narrow(slots.items.len, span);
+        const index = try appendArgumentBinding(self, context, slots.items, span);
+        _ = try context.emit(.bind_arguments, index, count, span);
+        return count;
+    }
+    return slots.items.len;
 }
 
 fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
@@ -74,9 +134,10 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
 
 fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
     const record = self.build.records.items[index];
-    const names = try self.allocator.alloc([]const u8, record.fields.len);
-    const kinds = try self.allocator.alloc(Type, record.fields.len);
-    const defaults = try self.allocator.alloc(?u32, record.fields.len);
+    const syntax = self.build.syntax_allocator;
+    const names = try syntax.alloc([]const u8, record.fields.len);
+    const kinds = try syntax.alloc(Type, record.fields.len);
+    const defaults = try syntax.alloc(?u32, record.fields.len);
     for (record.fields, names, kinds, defaults) |field, *name, *kind, *default| {
         name.* = field.name;
         kind.* = field.kind;
@@ -95,47 +156,18 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
 /// Evaluate explicit arguments once, in source order, then materialize only
 /// the missing defaults and permute the resulting values into parameter slots.
 pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, span: Span) anyerror!usize {
+    const syntax = self.build.syntax_allocator;
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
-    var binding = try arguments.Binding(void).init(self.allocator, parameters, &.{}, args.len, labels);
+    var binding = try arguments.Binding(void).init(syntax, parameters, &.{}, args.len, labels);
     var slots: std.ArrayList(u32) = .empty;
     for (args, 0..) |argument, source_index| {
         const label = if (labels.len == 0) null else labels[source_index];
-        const destination = binding.supply(label, {}) catch |err| switch (err) {
-            error.PositionalOnlyArgument => return self.fail(argument.span, "parameter '{s}' of '{s}' is positional-only and cannot be passed by name", .{ label.?, call.name }),
-            error.UnknownArgument => return self.fail(argument.span, "unknown argument '{s}' for '{s}'", .{ label.?, call.name }),
-            error.TooManyArguments => return self.fail(argument.span, "too many positional arguments for '{s}'", .{call.name}),
-            error.DuplicateArgument => return self.fail(argument.span, "argument '{s}' supplied more than once", .{label.?}),
-        };
+        const destination = binding.supply(label, {}) catch |err| return supplyError(self, err, label, call.name, argument.span);
         try self.require(parameters.kind(destination), try expressions.compileExpressionWithExpected(self, context, argument, parameters.kind(destination)), argument.span);
-        try slots.append(self.allocator, try self.narrow(destination, argument.span));
+        try slots.append(syntax, try self.narrow(destination, argument.span));
     }
-    for (binding.slots[0..binding.count], 0..) |slot, index| {
-        if (slot != .empty) continue;
-        switch (parameters.missing(index)) {
-            .call => |callee| _ = try context.emit(.call, callee, 0, span),
-            .constant => |value| try context.constant(value, span),
-            .omitted => try context.constant(.omitted, span),
-            .required => if (index >= parameters.positional_count)
-                return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], call.name })
-            else
-                return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], call.name }),
-        }
-        try slots.append(self.allocator, @intCast(index));
-    }
-    var ordered = true;
-    for (slots.items, 0..) |slot, index| if (slot != index) {
-        ordered = false;
-        break;
-    };
-    if (!ordered) {
-        const index = try self.narrow(self.build.argument_bindings.items.len, span);
-        const count = try self.narrow(slots.items.len, span);
-        try self.build.argument_bindings.append(self.allocator, .{ .slots = try slots.toOwnedSlice(self.allocator), .parameter_count = count });
-        _ = try context.emit(.bind_arguments, index, count, span);
-        return count;
-    }
-    return slots.items.len;
+    return emitMissingAndPermute(self, context, void, binding.slots[0..binding.count], &slots, parameters, call.name, span);
 }
 
 fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!void {

@@ -1,9 +1,11 @@
 //! Call-site monomorphization for unannotated-parameter functions, compile-time
-//! `type(expr)` evaluation, and shared function-body lowering (including `-> _`).
+//! `type(expr)` evaluation, and shared function-body/default-expression lowering.
 const std = @import("std");
 const ast = @import("../ast.zig");
+const ast_walk = @import("../ast_walk.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
+const function_types = @import("../function_types.zig");
 const Type = bc.Type;
 const Value = bc.Value;
 const Span = source.Span;
@@ -40,27 +42,41 @@ pub const Instantiated = struct {
 };
 
 /// Evaluate the static type of `expr` in `context` without emitting bytecode
-/// into the caller or mutating compiler pools / TypeEnv.
+/// or mutating shared pools / module state. Nested instantiations or on-demand
+/// compilations triggered inside `expr` run with `type_only = false` and retain
+/// their emitted pools intact.
 pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror!Type {
-    const saved_constants = self.constants.items.len;
-    const saved_arg_names = self.build.argument_names.items.len;
-    const saved_arg_bindings = self.build.argument_bindings.items.len;
-    defer {
-        self.constants.items.len = saved_constants;
-        self.build.argument_names.items.len = saved_arg_names;
-        self.build.argument_bindings.items.len = saved_arg_bindings;
-    }
-    var scratch = Context.init(self, context == null, false, .any);
+    var scratch = Context.init(self, false, false, .any);
     scratch.type_only = true;
+    scratch.block_depth = 1;
     if (context) |ctx| {
-        scratch.entry = ctx.entry;
         scratch.expansion = ctx.expansion;
-        scratch.insertion = ctx.insertion;
         scratch.locals = try ctx.locals.clone(self.build.syntax_allocator);
         try scratch.local_types.appendSlice(self.build.syntax_allocator, ctx.local_types.items);
         scratch.type_env.restore(try ctx.type_env.snapshot(self.build.syntax_allocator));
     }
+    var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
+    try ast_walk.walk(&decls, .{ .expression = expr });
     return expressions.compileExpression(self, &scratch, expr);
+}
+
+/// Compile a synthesized parameter/field default expression into `function_index`.
+pub fn compileDefaultFunction(
+    self: *Compiler,
+    expression: *ast.Expr,
+    kind: Type,
+    function_index: u32,
+    span: Span,
+) anyerror!void {
+    var context = Context.init(self, false, false, kind);
+    var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
+    try ast_walk.walk(&decls, .{ .expression = expression });
+    const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
+    try self.require(kind, actual, expression.span);
+    try typst.checkTypstReads(self, &context);
+    _ = try context.emit(.return_value, 0, 0, span);
+    const out_index = function_index - self.function_base;
+    try context.finish(&self.output.items[out_index], &self.output_locations.items[out_index]);
 }
 
 /// Compile a function body into `context` (whose parameter locals are already
@@ -76,67 +92,59 @@ pub fn compileFunctionBody(
     try symbols.collectLocals(self, context, function.body);
 
     const inferring = result_annotation != null and result_annotation.?.value == .inferred;
-    if (inferring) {
-        context.infer_result = true;
-        context.inferred_result = null;
-        context.result = .any;
-        if (definitelyReturns(function.body)) {
-            try statements.compileStatements(self, context, function.body);
-            try typst.checkTypstReads(self, context);
-            return context.inferred_result orelse .unit;
-        } else if (function.body.len != 0 and statements.isValueStatement(function.body[function.body.len - 1])) {
-            const last = function.body[function.body.len - 1];
-            try statements.compileStatements(self, context, function.body[0 .. function.body.len - 1]);
-            context.block_depth += 1;
-            const actual = try expressions.compileExpression(self, context, last.value.expression);
-            context.block_depth -= 1;
-            const final_type = joinResult(context.inferred_result, actual);
-            _ = try context.emit(.return_value, 0, 0, last.span);
-            try typst.checkTypstReads(self, context);
-            return final_type;
-        } else {
-            try statements.compileStatements(self, context, function.body);
-            try typst.checkTypstReads(self, context);
-            if (context.inferred_result) |returned| if (!returned.is(.unit)) {
-                return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(returned) });
-            };
-            try context.constant(.unit, statement.span);
-            _ = try context.emit(.return_value, 0, 0, statement.span);
-            return .unit;
-        }
-    }
+    const expected: Type = if (inferring) .any else (known_result orelse Type.unit);
+    context.infer_result = inferring;
+    context.inferred_result = null;
+    context.result = expected;
 
-    const result = known_result orelse Type.unit;
-    context.result = result;
-    if (result.is(.unit)) {
+    if (!inferring and expected.is(.unit)) {
         try statements.compileStatements(self, context, function.body);
         try typst.checkTypstReads(self, context);
         if (!definitelyReturns(function.body)) {
             try context.constant(.unit, statement.span);
             _ = try context.emit(.return_value, 0, 0, statement.span);
         }
-    } else if (definitelyReturns(function.body)) {
+        return Type.unit;
+    }
+
+    if (definitelyReturns(function.body)) {
         try statements.compileStatements(self, context, function.body);
         try typst.checkTypstReads(self, context);
-    } else if (function.body.len != 0 and statements.isValueStatement(function.body[function.body.len - 1])) {
+        return if (inferring) context.inferred_result.? else expected;
+    }
+
+    if (function.body.len != 0 and statements.isValueStatement(function.body[function.body.len - 1])) {
         const last = function.body[function.body.len - 1];
         try statements.compileStatements(self, context, function.body[0 .. function.body.len - 1]);
         context.block_depth += 1;
-        const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, result);
+        const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, if (inferring) null else expected);
         context.block_depth -= 1;
-        try self.require(result, actual, last.span);
+        const final_type = if (inferring)
+            joinResult(self.build.function_types.items, context.inferred_result, actual)
+        else blk: {
+            try self.require(expected, actual, last.span);
+            break :blk expected;
+        };
         _ = try context.emit(.return_value, 0, 0, last.span);
         try typst.checkTypstReads(self, context);
-    } else {
-        try statements.compileStatements(self, context, function.body);
-        try typst.checkTypstReads(self, context);
-        return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(result) });
+        return final_type;
     }
-    return result;
+
+    try statements.compileStatements(self, context, function.body);
+    try typst.checkTypstReads(self, context);
+    if (inferring) {
+        if (context.inferred_result) |returned| if (!returned.is(.unit)) {
+            return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(returned) });
+        };
+        try context.constant(.unit, statement.span);
+        _ = try context.emit(.return_value, 0, 0, statement.span);
+        return Type.unit;
+    }
+    return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(expected) });
 }
 
-pub fn joinResult(previous: ?Type, actual: Type) Type {
-    return if (previous) |prev| Type.join(prev, actual) else actual;
+pub fn joinResult(table: []const function_types.FunctionType, previous: ?Type, actual: Type) Type {
+    return if (previous) |prev| function_types.joinType(table, prev, actual, null) else actual;
 }
 
 /// Instantiate (or reuse cached specialization of) template `template_id` for
@@ -209,57 +217,10 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
         self.instantiation_depth -= 1;
     }
 
-    // Resolve parameter defaults for this specialization.
-    var defaults: []?Value = &.{};
-    var default_functions: []?u32 = &.{};
-    for (function.params) |param| if (param.default != null) {
-        defaults = try memory.alloc(?Value, function.params.len);
-        @memset(defaults, null);
-        break;
-    };
-    if (defaults.len != 0) {
-        for (function.params, 0..) |param, ast_index| {
-            const expression = param.default orelse continue;
-            const slot = ast.parameterSlot(function.params, ast_index);
-            const expected_slot = parameters[slot];
-            var references: DefaultReferences = .{ .compiler = self, .parameters = function.params };
-            try ast.walk(&references, .{ .expression = expression });
-            if (!references.dynamic) {
-                const value = try evaluation.constantValue(self, expression, function.params);
-                try self.require(expected_slot, value.valueType(), expression.span);
-                defaults[slot] = value;
-            } else {
-                if (default_functions.len == 0) {
-                    default_functions = try memory.alloc(?u32, function.params.len);
-                    @memset(default_functions, null);
-                }
-                const def_index = try self.narrow(self.output.items.len + self.function_base, param.span);
-                default_functions[slot] = def_index;
-                try self.output.append(syntax, .{
-                    .module = template.module,
-                    .name = try memory.print("<{s}.{s} default>", .{ function.name, param.name }),
-                    .code = &.{},
-                    .parameters = &.{},
-                    .result = expected_slot,
-                    .local_types = &.{},
-                    .span = param.span,
-                });
-                try self.output_locations.append(syntax, &.{});
-                var def_ctx = Context.init(self, false, false, expected_slot);
-                var decls: symbols.Declarations = .{ .compiler = self, .context = &def_ctx };
-                try ast.walk(&decls, .{ .expression = expression });
-                const actual = try expressions.compileExpressionWithExpected(self, &def_ctx, expression, expected_slot);
-                try self.require(expected_slot, actual, expression.span);
-                try typst.checkTypstReads(self, &def_ctx);
-                _ = try def_ctx.emit(.return_value, 0, 0, param.span);
-                const def_out = def_index - self.function_base;
-                try def_ctx.finish(&self.output.items[def_out], &self.output_locations.items[def_out]);
-            }
-        }
-    }
+    const resolved_defaults = try resolveSpecializationDefaults(self, template.module, function, parameters);
     const out_index = fn_index - self.function_base;
-    self.output.items[out_index].defaults = defaults;
-    self.output.items[out_index].default_functions = default_functions;
+    self.output.items[out_index].defaults = resolved_defaults.defaults;
+    self.output.items[out_index].default_functions = resolved_defaults.default_functions;
 
     // Declare parameter locals before resolving `-> type(expr)` so parameters are in scope.
     var context = Context.init(self, false, true, .unit);
@@ -271,7 +232,7 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     const known_result: ?Type = if (function.result) |ann| switch (ann.value) {
         .inferred => null,
         else => try self.typeOfInContext(&context, ann),
-    } else .unit;
+    } else Type.unit;
     if (known_result) |res| {
         self.build.templates.items[template_id].specializations.items[spec_index].result = res;
         self.output.items[out_index].result = res;
@@ -283,6 +244,65 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     self.build.templates.items[template_id].specializations.items[spec_index].result = final_result;
     self.build.templates.items[template_id].specializations.items[spec_index].compiling = false;
     return .{ .function = fn_index, .result = final_result };
+}
+
+fn resolveSpecializationDefaults(
+    self: *Compiler,
+    module: u32,
+    function: @FieldType(@FieldType(ast.Stmt, "value"), "function"),
+    parameters: []const Type,
+) !struct { defaults: []?Value, default_functions: []?u32 } {
+    const memory = self.allocator;
+    const syntax = self.build.syntax_allocator;
+    var defaults: []?Value = &.{};
+    var default_functions: []?u32 = &.{};
+    for (function.params) |param| if (param.default != null) {
+        defaults = try memory.alloc(?Value, function.params.len);
+        @memset(defaults, null);
+        break;
+    };
+    if (defaults.len == 0) return .{ .defaults = defaults, .default_functions = default_functions };
+
+    for (function.params, 0..) |param, ast_index| {
+        const expression = param.default orelse continue;
+        const slot = ast.parameterSlot(function.params, ast_index);
+        const expected_slot = parameters[slot];
+        var references: DefaultReferences = .{ .compiler = self, .parameters = function.params };
+        try ast_walk.walk(&references, .{ .expression = expression });
+        if (!references.dynamic) {
+            const value = try evaluation.constantValue(self, expression, function.params);
+            if (param.annotation == null and !function_types.acceptsType(self.build.function_types.items, expected_slot, value.valueType(), true)) {
+                // Caller explicitly supplied a different type for this unannotated
+                // parameter; omit the default from this specialization.
+                continue;
+            }
+            try self.require(expected_slot, value.valueType(), expression.span);
+            defaults[slot] = value;
+        } else {
+            if (param.annotation == null) {
+                const default_type = try evalTypeOf(self, null, expression);
+                if (!function_types.acceptsType(self.build.function_types.items, expected_slot, default_type, true)) continue;
+            }
+            if (default_functions.len == 0) {
+                default_functions = try memory.alloc(?u32, function.params.len);
+                @memset(default_functions, null);
+            }
+            const def_index = try self.narrow(self.output.items.len + self.function_base, param.span);
+            default_functions[slot] = def_index;
+            try self.output.append(syntax, .{
+                .module = module,
+                .name = try memory.print("<{s}.{s} default>", .{ function.name, param.name }),
+                .code = &.{},
+                .parameters = &.{},
+                .result = expected_slot,
+                .local_types = &.{},
+                .span = param.span,
+            });
+            try self.output_locations.append(syntax, &.{});
+            try compileDefaultFunction(self, expression, expected_slot, def_index, param.span);
+        }
+    }
+    return .{ .defaults = defaults, .default_functions = default_functions };
 }
 
 fn sameKey(a: []const Type, b: []const Type) bool {

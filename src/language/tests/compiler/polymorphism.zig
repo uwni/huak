@@ -1,10 +1,8 @@
 const std = @import("std");
 const compiler = @import("../../compiler.zig");
 const Machine = @import("../../Machine.zig");
-const testing = @import("testing.zig");
 const compile = compiler.compile;
 const Diagnostic = compiler.Diagnostic;
-const ModuleTestSources = testing.ModuleTestSources;
 
 fn run(source: []const u8, optimize: bool) !struct { program: @import("../../bytecode.zig").Program, machine: Machine } {
     var diagnostic: ?Diagnostic = null;
@@ -164,7 +162,6 @@ test "unannotated parameters monomorphize across primitives, units, structs, mix
 }
 
 test "target function types drive template instantiation and template.with works across modules" {
-    const sources: ModuleTestSources = .{};
     const CustomResolver = struct {
         fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8) !compiler.ResolvedSource {
             if (std.mem.eql(u8, path, "poly_lib.huak")) return .{
@@ -181,7 +178,6 @@ test "target function types drive template instantiation and template.with works
             return error.FileNotFound;
         }
     };
-    _ = sources;
     var marker: u8 = 0;
     const input =
         \\import "poly_lib.huak" as lib
@@ -235,11 +231,123 @@ test "function types and monomorphization reject invalid signatures, missing tar
         .{ .input = "fn f(x:int) -> int; x; end; g:fn(int) -> int := f; y := g(\"bad\")", .message = "expected int, found string" },
         // `.with` on polymorphic template requires binding unannotated params.
         .{ .input = "fn pair(a, b) -> _; [a, b]; end; g := pair.with(1)", .message = "unannotated parameter 'b' must be bound in '.with'" },
+        // Variadic subtyping rejects incompatible leading positional parameter.
+        .{ .input = "fn v_bad(a:string = \"x\", rest:int...) -> int; len(rest); end; vf: fn(int...) -> int := v_bad", .message = "expected fn(int...) -> int" },
+        // Unannotated inferred global cannot be referenced inside `type(...)` before inference.
+        .{ .input = "x := 1; fn f() -> type(x); x; end", .message = "cannot take type(...) of 'x' before its type is known" },
+        // `type(block ...)` runs in non-entry context and rejects top-level-only `default`.
+        .{ .input = "fn f() -> type(block default picture(1, 1) end); 1; end", .message = "default output must be at script top level" },
+        // Defaulted unannotated param instantiated at incompatible type cannot be optional in target signature.
+        .{ .input = "fn pick_b(a, b = 0) -> type(b); b; end; g: fn(int, string = _) -> string := pick_b", .message = "expected fn(int, string = _) -> string" },
     };
     for (cases) |case| {
         var diagnostic: ?Diagnostic = null;
         try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, case.input, "invalid-poly.huak", .{}, &diagnostic));
         try std.testing.expect(diagnostic != null);
         try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
+    }
+}
+
+test "type(expr) isolation, scope ordering, variadic subtyping, target propagation, and template defaults" {
+    const source =
+        \\base: float := 1.5
+        \\fn scale_base(x: type(base)) -> type(base); x * base; end
+        \\fn call_later(x:int) -> type(later(x)); later(x); end
+        \\fn later(x:int) -> _; x + 100; end
+        \\after_const := 999
+        \\
+        \\fn from_if(x) -> type(if true then x else x end); x; end
+        \\fn from_block(x) -> type(block a := x; a end); x; end
+        \\local_blk: type(block a := 1; a end) := 7
+        \\
+        \\expand_block wrap(x:int) -> type(x)
+        \\    ...
+        \\    x
+        \\end
+        \\
+        \\struct Box(v:int) end
+        \\fn copy_fwd() -> Box; copy(later_val()); end
+        \\fn later_val() -> _; Box(42); end
+        \\
+        \\fn v_ok(a:int = 0, rest:int...) -> int; a + len(rest); end
+        \\vf: fn(int...) -> int := v_ok
+        \\vf_bound: fn(int...) -> int := v_ok.with(10)
+        \\
+        \\fn id(x) -> type(x); x; end
+        \\fn neg(x:int) -> int; -x; end
+        \\fn with_extra(x:int, k:int = 1) -> int; x + k; end
+        \\f_if: fn(int) -> int := if true then id else neg end
+        \\f_join := if true then with_extra else neg end
+        \\f_blk: fn(int) -> int := block; id; end
+        \\opt: (fn(int) -> int)? := none
+        \\f_coal := opt ?? id
+        \\f_coal2 := opt ?? with_extra
+        \\
+        \\fn pick_b(a, b = 0) -> type(b); b; end
+        \\fn opt_def(x = none) -> type(x); x; end
+        \\pick_str: fn(int, string) -> string := pick_b
+        \\
+        \\r_base: float := scale_base(2.0)
+        \\r_later: int := call_later(1)
+        \\r_if: int := from_if(5)
+        \\r_blk: string := from_block("ok")
+        \\r_wrap: int := wrap(9) do end
+        \\r_copy: int := copy_fwd().v
+        \\r_vf: int := vf(1, 2, 3)
+        \\r_vfb: int := vf_bound(1, 2)
+        \\r_fif: int := f_if(11)
+        \\r_fjoin: int := f_join(5)
+        \\r_fblk: int := f_blk(12)
+        \\r_fcoal: int := f_coal(7)
+        \\r_fcoal2: int := f_coal2(5)
+        \\r_pb1: int := pick_b(1)
+        \\r_pb2: string := pick_b(1, "hi")
+        \\r_pb3: string := pick_str(1, "yo")
+        \\r_odef: int := opt_def(42)
+        \\ys := [block; g: fn(int) -> int := id; g(i); end for i in 1:3]
+        \\r_comp := ys[0] + ys[1] + ys[2]
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var res = try run(source, optimize);
+        defer res.program.deinit();
+        defer res.machine.deinit();
+        try std.testing.expectEqual(@as(f64, 3.0), res.machine.getGlobal("r_base").?.number);
+        try std.testing.expectEqual(@as(i64, 101), res.machine.getGlobal("r_later").?.int);
+        try std.testing.expectEqual(@as(i64, 999), res.machine.getGlobal("after_const").?.int);
+        try std.testing.expectEqual(@as(i64, 5), res.machine.getGlobal("r_if").?.int);
+        try std.testing.expectEqualStrings("ok", res.machine.getGlobal("r_blk").?.string);
+        try std.testing.expectEqual(@as(i64, 7), res.machine.getGlobal("local_blk").?.int);
+        try std.testing.expectEqual(@as(i64, 9), res.machine.getGlobal("r_wrap").?.int);
+        try std.testing.expectEqual(@as(i64, 42), res.machine.getGlobal("r_copy").?.int);
+        try std.testing.expectEqual(@as(i64, 3), res.machine.getGlobal("r_vf").?.int);
+        try std.testing.expectEqual(@as(i64, 12), res.machine.getGlobal("r_vfb").?.int);
+        try std.testing.expectEqual(@as(i64, 11), res.machine.getGlobal("r_fif").?.int);
+        try std.testing.expectEqual(@as(i64, 6), res.machine.getGlobal("r_fjoin").?.int);
+        try std.testing.expectEqual(@as(i64, 12), res.machine.getGlobal("r_fblk").?.int);
+        try std.testing.expectEqual(@as(i64, 7), res.machine.getGlobal("r_fcoal").?.int);
+        try std.testing.expectEqual(@as(i64, 6), res.machine.getGlobal("r_fcoal2").?.int);
+        try std.testing.expectEqual(@as(i64, 0), res.machine.getGlobal("r_pb1").?.int);
+        try std.testing.expectEqualStrings("hi", res.machine.getGlobal("r_pb2").?.string);
+        try std.testing.expectEqualStrings("yo", res.machine.getGlobal("r_pb3").?.string);
+        try std.testing.expectEqual(@as(i64, 42), res.machine.getGlobal("r_odef").?.int);
+        try std.testing.expectEqual(@as(i64, 6), res.machine.getGlobal("r_comp").?.int);
+    }
+}
+
+test "indirect calls validate covariant non-numeric returns at runtime" {
+    const cases = [_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "fn lie() -> any; \"bad\"; end; f: fn() -> int := lie; a := [f()]", .message = "expected int" },
+        .{ .input = "fn s(x:string) -> string; x; end; fn lie_fn() -> any; s; end; f: fn() -> fn(int) -> int := lie_fn; a := [f()]", .message = "expected fn(int) -> int" },
+    };
+    for (cases) |case| {
+        for ([_]bool{ false, true }) |optimize| {
+            var diagnostic: ?Diagnostic = null;
+            var program = try compile(std.testing.allocator, case.input, "rt-ret.huak", .{ .optimize = optimize }, &diagnostic);
+            defer program.deinit();
+            var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer machine.deinit();
+            try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
+            try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), case.message) != null);
+        }
     }
 }

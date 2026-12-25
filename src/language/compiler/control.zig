@@ -9,6 +9,7 @@ const expressions = @import("expressions.zig");
 const statements = @import("statements.zig");
 const operators = @import("operators.zig");
 const specialize = @import("specialize.zig");
+const function_types = @import("../function_types.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
@@ -34,7 +35,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                 break :blk Type.unit;
             };
             if (context.infer_result) {
-                context.inferred_result = specialize.joinResult(context.inferred_result, actual);
+                context.inferred_result = specialize.joinResult(self.build.function_types.items, context.inferred_result, actual);
             } else {
                 try self.require(context.result, actual, span);
             }
@@ -87,44 +88,16 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
     }
 }
 
-pub fn compileConditionalStmt(self: *Compiler, context: *Context, conditional: ast.Conditional, span: Span) anyerror!void {
-    const alloc = self.build.syntax_allocator;
-    var exits: std.ArrayList(u32) = .empty;
-    var surviving: std.ArrayList(TypeEnv.Map) = .empty;
-    var fallthrough = try context.type_env.snapshot(alloc);
-    for (conditional.branches) |branch| {
-        context.type_env.restore(try fallthrough.clone(alloc));
-        try self.require(.boolean, try expressions.compileExpression(self, context, branch.condition), branch.condition.span);
-        const cond_facts = try TypeEnv.extractFacts(self, context, branch.condition);
-        const skip = try context.emit(.jump_if_false, 0, 0, branch.condition.span);
-        // Preserve any global narrowings cleared during condition evaluation.
-        const after_cond = try context.type_env.snapshot(alloc);
-        try context.type_env.apply(alloc, cond_facts.when_true);
-        try statements.compileStatements(self, context, branch.body);
-        if (!statements.definitelyExits(branch.body)) {
-            try surviving.append(alloc, try context.type_env.snapshot(alloc));
-            try exits.append(alloc, try context.emit(.jump, 0, 0, span));
-        }
-        try context.patch(skip, context.code.len);
-        context.type_env.restore(after_cond);
-        try context.type_env.apply(alloc, cond_facts.when_false);
-        fallthrough = try context.type_env.snapshot(alloc);
-    }
-    context.type_env.restore(fallthrough);
-    if (conditional.otherwise) |otherwise| {
-        try statements.compileStatements(self, context, otherwise);
-        if (!statements.definitelyExits(otherwise)) {
-            try surviving.append(alloc, try context.type_env.snapshot(alloc));
-        }
-    } else {
-        try surviving.append(alloc, try context.type_env.snapshot(alloc));
-    }
-    for (exits.items) |exit| try context.patch(exit, context.code.len);
-    context.type_env.restore(try TypeEnv.intersect(alloc, surviving.items));
-}
-
-pub fn compileConditionalExpr(self: *Compiler, context: *Context, conditional: ast.Conditional, span: Span) anyerror!Type {
-    const otherwise = conditional.otherwise orelse return self.fail(span, "if expression requires an else branch", .{});
+pub fn compileConditional(
+    self: *Compiler,
+    context: *Context,
+    conditional: ast.Conditional,
+    expected: ?Type,
+    mode: enum { statement, value },
+    span: Span,
+) anyerror!Type {
+    if (mode == .value and conditional.otherwise == null)
+        return self.fail(span, "if expression requires an else branch", .{});
     const alloc = self.build.syntax_allocator;
     const entry_depth = context.stack_depth;
     var exits: std.ArrayList(u32) = .empty;
@@ -132,18 +105,23 @@ pub fn compileConditionalExpr(self: *Compiler, context: *Context, conditional: a
     var result_type: ?Type = null;
     var fallthrough = try context.type_env.snapshot(alloc);
     for (conditional.branches) |branch| {
-        context.stack_depth = entry_depth;
+        if (mode == .value) context.stack_depth = entry_depth;
         context.type_env.restore(try fallthrough.clone(alloc));
         try self.require(.boolean, try expressions.compileExpression(self, context, branch.condition), branch.condition.span);
         const cond_facts = try TypeEnv.extractFacts(self, context, branch.condition);
         const skip = try context.emit(.jump_if_false, 0, 0, branch.condition.span);
+        // Preserve any global narrowings cleared during condition evaluation.
         const after_cond = try context.type_env.snapshot(alloc);
         try context.type_env.apply(alloc, cond_facts.when_true);
-        if (statements.definitelyExits(branch.body)) {
+        if (mode == .statement or statements.definitelyExits(branch.body)) {
             try statements.compileStatements(self, context, branch.body);
+            if (!statements.definitelyExits(branch.body)) {
+                try surviving.append(alloc, try context.type_env.snapshot(alloc));
+                try exits.append(alloc, try context.emit(.jump, 0, 0, span));
+            }
         } else {
-            const branch_type = try statements.compileBodyValue(self, context, branch.body, span);
-            result_type = if (result_type) |prev| Type.join(prev, branch_type) else branch_type;
+            const branch_type = try statements.compileBodyValue(self, context, branch.body, expected, span);
+            result_type = if (result_type) |prev| function_types.joinType(self.build.function_types.items, prev, branch_type, expected) else branch_type;
             try surviving.append(alloc, try context.type_env.snapshot(alloc));
             try exits.append(alloc, try context.emit(.jump, 0, 0, span));
         }
@@ -152,17 +130,25 @@ pub fn compileConditionalExpr(self: *Compiler, context: *Context, conditional: a
         try context.type_env.apply(alloc, cond_facts.when_false);
         fallthrough = try context.type_env.snapshot(alloc);
     }
-    context.stack_depth = entry_depth;
+    if (mode == .value) context.stack_depth = entry_depth;
     context.type_env.restore(fallthrough);
-    if (statements.definitelyExits(otherwise)) {
-        try statements.compileStatements(self, context, otherwise);
+    if (conditional.otherwise) |otherwise| {
+        if (mode == .statement or statements.definitelyExits(otherwise)) {
+            try statements.compileStatements(self, context, otherwise);
+            if (!statements.definitelyExits(otherwise)) {
+                try surviving.append(alloc, try context.type_env.snapshot(alloc));
+            }
+        } else {
+            const else_type = try statements.compileBodyValue(self, context, otherwise, expected, span);
+            result_type = if (result_type) |prev| function_types.joinType(self.build.function_types.items, prev, else_type, expected) else else_type;
+            try surviving.append(alloc, try context.type_env.snapshot(alloc));
+        }
     } else {
-        const else_type = try statements.compileBodyValue(self, context, otherwise, span);
-        result_type = if (result_type) |prev| Type.join(prev, else_type) else else_type;
         try surviving.append(alloc, try context.type_env.snapshot(alloc));
     }
     for (exits.items) |exit| try context.patch(exit, context.code.len);
     context.type_env.restore(try TypeEnv.intersect(alloc, surviving.items));
+    if (mode == .statement) return .unit;
     if (result_type) |kind| {
         context.stack_depth = entry_depth + 1;
         return kind;

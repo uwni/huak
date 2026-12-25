@@ -1,6 +1,7 @@
 //! What the cursor is on: the token, a huak member read inside Typst code, and the innermost syntax node.
 const std = @import("std");
 const ast = @import("../../language/ast.zig");
+const ast_walk = @import("../../language/ast_walk.zig");
 const ungroup = ast.ungroup;
 const ModuleGraph = @import("../../language/ModuleGraph.zig");
 const Lexer = @import("../../language/Lexer.zig");
@@ -62,13 +63,13 @@ pub fn typstUseAt(unit: *const ModuleGraph.Unit, byte_offset: usize) ?ast.TypstU
 /// cursor between arguments belongs to the call, including at an argument's
 /// right edge. Inside the argument, its own syntax determines completions.
 pub const SyntaxAt = struct {
-    node: ?ast.Node = null,
+    node: ?ast_walk.Node = null,
     statement: ?*const ast.Stmt = null,
     completion: ?*const ast.Expr = null,
 
     pub fn find(body: []const *ast.Stmt, span: ast.Span) SyntaxAt {
         var child: Child = .{ .span = span };
-        ast.walkStatements(&child, body) catch |err| std.debug.assert(err == error.Found);
+        ast_walk.walkStatements(&child, body) catch |err| std.debug.assert(err == error.Found);
         var found: SyntaxAt = .{};
         while (child.match) |node| {
             found.node = node;
@@ -107,17 +108,18 @@ pub const SyntaxAt = struct {
                     }
                 },
             }
-            ast.walkChildren(&child, node) catch |err| std.debug.assert(err == error.Found);
+            ast_walk.walkChildren(&child, node) catch |err| std.debug.assert(err == error.Found);
         }
         return found;
     }
 
     /// Select one direct child. The outer loop follows the selected branch.
     const Child = struct {
+        pub const walk_annotations = true;
         span: ast.Span,
-        match: ?ast.Node = null,
+        match: ?ast_walk.Node = null,
 
-        pub fn enter(self: *Child, node: ast.Node) error{Found}!bool {
+        pub fn enter(self: *Child, node: ast_walk.Node) error{Found}!bool {
             const range = switch (node) {
                 inline else => |item| item.span,
             };

@@ -262,4 +262,46 @@ test "function types and polymorphic type(x) results support hover, navigation, 
     const comp_src = input ++ "\nv := b.";
     const items = try complete(&frontend, a, comp_src, fixture.name, comp_src.len);
     try std.testing.expectEqual(@as(usize, 2), items.len);
+
+    // Go-to-definition descends into expressions inside `-> type(...)`.
+    const type_expr_src =
+        \\struct Box
+        \\    width:int
+        \\end
+        \\fn measure(x:Box) -> type(x.width)
+        \\    x.width
+        \\end
+    ;
+    const type_expr_fixture: Fixture = .{ .source = type_expr_src };
+    try type_expr_fixture.expect("x.width)", "file:///tmp/definition.huak", type_expr_src, "x:Box");
+    try type_expr_fixture.expect("width)", "file:///tmp/definition.huak", type_expr_src, "width:int");
+
+    // Module-qualified and named-arg `-> type(param)` calls resolve record members.
+    const poly_lib =
+        \\export fn tagged(item, t:string) -> type(item)
+        \\    item
+        \\end
+        \\export fn pick(; target) -> type(target)
+        \\    target
+        \\end
+    ;
+    const qual_src =
+        \\import "/tmp/poly_rec_lib.huak" as lib
+        \\struct Box
+        \\    width:int
+        \\    tag:string = ""
+        \\end
+        \\b := lib.tagged(Box(width: 4), "ok")
+        \\c := lib.pick(target: Box(width: 5))
+        \\w := b.width
+    ;
+    const qual_fixture: Fixture = .{ .source = qual_src, .files = &.{.{ .name = "/tmp/poly_rec_lib.huak", .source = poly_lib }} };
+    try qual_fixture.expect("width", "file:///tmp/definition.huak", qual_src, "width:int");
+    const qual_frontend: Frontend = .{ .allocator = std.testing.allocator, .io = std.testing.io, .overlay = .{ .ptr = @constCast(&qual_fixture), .vtable = &.{ .resolve = Fixture.resolve } } };
+    const qual_comp_b = qual_src ++ "\nv := b.";
+    const qual_items_b = try complete(&qual_frontend, a, qual_comp_b, qual_fixture.name, qual_comp_b.len);
+    try std.testing.expectEqual(@as(usize, 2), qual_items_b.len);
+    const qual_comp_c = qual_src ++ "\nv := c.";
+    const qual_items_c = try complete(&qual_frontend, a, qual_comp_c, qual_fixture.name, qual_comp_c.len);
+    try std.testing.expectEqual(@as(usize, 2), qual_items_c.len);
 }

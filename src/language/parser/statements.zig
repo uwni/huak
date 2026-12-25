@@ -7,6 +7,7 @@ const typst = @import("typst.zig");
 const operators = @import("operators.zig");
 const imports = @import("imports.zig");
 const declarations = @import("declarations.zig");
+const annotations = @import("annotations.zig");
 const expressions = @import("expressions.zig");
 
 pub fn body(self: *Parser) anyerror![]const *ast.Stmt {
@@ -106,7 +107,7 @@ pub fn statement(self: *Parser) anyerror!*ast.Stmt {
                     .name => |name| name,
                     else => return self.fail(expr.span, "assignment target must be a variable name", .{}),
                 };
-                const annotation = if (try self.accept(.colon)) try declarations.parseAnnotation(self, null) else null;
+                const annotation = if (try self.accept(.colon)) try annotations.parseAnnotation(self, null) else null;
                 const declaration = self.current.kind == .declare;
                 if (annotation != null and !declaration) return self.fail(self.current.span, "expected ':=' after variable annotation", .{});
                 if (!declaration and self.current.kind != .assign) return self.fail(self.current.span, "expected ':=' or '='", .{});

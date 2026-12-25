@@ -1,6 +1,7 @@
 //! Name tables, and declaring globals, locals, record types and default-expression functions.
 const std = @import("std");
 const ast = @import("../ast.zig");
+const ast_walk = @import("../ast_walk.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
 const Type = bc.Type;
@@ -44,12 +45,12 @@ pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bo
 
 pub fn collectGlobals(self: *Compiler, statements: []const *ast.Stmt) !void {
     var visitor: Declarations = .{ .compiler = self };
-    try ast.walkStatements(&visitor, statements);
+    try ast_walk.walkStatements(&visitor, statements);
 }
 
 pub fn collectLocals(self: *Compiler, context: *Context, statements: []const *ast.Stmt) !void {
     var visitor: Declarations = .{ .compiler = self, .context = context };
-    try ast.walkStatements(&visitor, statements);
+    try ast_walk.walkStatements(&visitor, statements);
 }
 
 pub const Declarations = struct {
@@ -63,7 +64,7 @@ pub const Declarations = struct {
             try declareLocal(self.compiler, context, name, kind, inferable, span);
         } else if (global) try declareGlobal(self.compiler, name, kind, readonly, inferable, span);
     }
-    pub fn enter(self: *Declarations, node: ast.Node) !bool {
+    pub fn enter(self: *Declarations, node: ast_walk.Node) !bool {
         switch (node) {
             .statement => |statement| switch (statement.value) {
                 .function, .structure, .expand_block => return false,

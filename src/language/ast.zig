@@ -240,6 +240,13 @@ pub fn positionalCount(params: []const Parameter) usize {
     return count;
 }
 
+/// Number of required fixed positional parameters (trailing defaulted ones excluded).
+pub fn requiredPositionalCount(params: []const Parameter) usize {
+    var count = positionalCount(params);
+    while (count != 0 and parameterAtSlot(params, count - 1).default != null) count -= 1;
+    return count;
+}
+
 /// Slot index of an AST parameter: positional [0..P), named [P..P+K), variadic last.
 pub fn parameterSlot(params: []const Parameter, ast_index: usize) usize {
     if (params[ast_index].variadic) return params.len - 1;
@@ -302,125 +309,3 @@ pub const Stmt = struct {
 };
 
 pub const Script = struct { statements: []const *Stmt };
-
-/// Source-order traversal shared by binding collection and editor tools.
-/// Returning false from enter skips a subtree (for example a function scope).
-pub const Node = union(enum) { statement: *Stmt, expression: *Expr };
-
-pub fn walkStatements(visitor: anytype, statements: []const *Stmt) anyerror!void {
-    for (statements) |statement| try walk(visitor, .{ .statement = statement });
-}
-
-pub fn walkIterable(visitor: anytype, iterable: Iterable) anyerror!void {
-    switch (iterable) {
-        .range => |range| {
-            try walk(visitor, .{ .expression = range.start });
-            if (range.step) |expr| try walk(visitor, .{ .expression = expr });
-            try walk(visitor, .{ .expression = range.stop.? });
-        },
-        .collection => |expr| try walk(visitor, .{ .expression = expr }),
-    }
-}
-
-pub fn walkComprehensionClauses(visitor: anytype, clauses: []const ComprehensionClause) anyerror!void {
-    for (clauses) |clause| switch (clause) {
-        .for_clause => |item| try walkIterable(visitor, item.iterable),
-        .if_clause => |condition| try walk(visitor, .{ .expression = condition }),
-    };
-}
-
-pub fn walk(visitor: anytype, node: Node) anyerror!void {
-    if (!try visitor.enter(node)) return;
-    try walkChildren(visitor, node);
-}
-
-pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
-    switch (node) {
-        .statement => |statement| switch (statement.value) {
-            .expression, .default_output => |value| try walk(visitor, .{ .expression = value }),
-            inline .assignment, .list_append => |value| try walk(visitor, .{ .expression = value.value }),
-            inline .set, .append_to => |value| {
-                try walk(visitor, .{ .expression = value.target });
-                try walk(visitor, .{ .expression = value.value });
-            },
-            .parameter => |value| if (value.default) |expr| {
-                try walk(visitor, .{ .expression = expr });
-            },
-            inline .function, .expand_block => |value| {
-                for (value.params) |param| if (param.default) |expr| {
-                    try walk(visitor, .{ .expression = expr });
-                };
-                try walkStatements(visitor, value.body);
-            },
-            .structure => |value| for (value.fields) |field| {
-                if (field.default) |expr| try walk(visitor, .{ .expression = expr });
-            },
-            .while_loop => |value| {
-                try walk(visitor, .{ .expression = value.condition });
-                try walkStatements(visitor, value.body);
-            },
-            .for_loop => |value| {
-                try walkIterable(visitor, value.iterable);
-                try walkStatements(visitor, value.body);
-            },
-            .return_value => |value| if (value) |expr| {
-                try walk(visitor, .{ .expression = expr });
-            },
-            .exported => |value| if (value.value) |expr| {
-                try walk(visitor, .{ .expression = expr });
-            },
-            else => {},
-        },
-        .expression => |expression| switch (expression.value) {
-            inline .quantity, .unary => |value| try walk(visitor, .{ .expression = value.operand }),
-            .grouped => |value| try walk(visitor, .{ .expression = value }),
-            .list => |values| for (values) |value| {
-                try walk(visitor, .{ .expression = value });
-            },
-            .comprehension => |comp| {
-                try walk(visitor, .{ .expression = comp.element });
-                try walkComprehensionClauses(visitor, comp.clauses);
-            },
-            .dict => |values| for (values) |value| {
-                try walk(visitor, .{ .expression = value.value });
-            },
-            .vector => |value| {
-                try walk(visitor, .{ .expression = value.x });
-                try walk(visitor, .{ .expression = value.y });
-                if (value.z) |z| try walk(visitor, .{ .expression = z });
-            },
-            inline .binary, .path_join, .path_literal => |value| {
-                try walk(visitor, .{ .expression = value.left });
-                try walk(visitor, .{ .expression = value.right });
-            },
-            inline .call, .mixfix_call => |value| for (value.args) |argument| {
-                try walk(visitor, .{ .expression = argument });
-            },
-            .index => |value| {
-                try walk(visitor, .{ .expression = value.object });
-                try walk(visitor, .{ .expression = value.index });
-            },
-            .slice => |value| {
-                try walk(visitor, .{ .expression = value.object });
-                try walk(visitor, .{ .expression = value.range.start });
-                if (value.range.step) |expr| try walk(visitor, .{ .expression = expr });
-                if (value.range.stop) |expr| try walk(visitor, .{ .expression = expr });
-            },
-            .member => |value| try walk(visitor, .{ .expression = value.object }),
-            .block => |body| try walkStatements(visitor, body),
-            .conditional => |value| {
-                for (value.branches) |branch| {
-                    try walk(visitor, .{ .expression = branch.condition });
-                    try walkStatements(visitor, branch.body);
-                }
-                if (value.otherwise) |otherwise| try walkStatements(visitor, otherwise);
-            },
-            .expansion => |value| {
-                for (value.args) |arg| try walk(visitor, .{ .expression = arg });
-                try walkStatements(visitor, value.body);
-            },
-
-            else => {},
-        },
-    }
-}

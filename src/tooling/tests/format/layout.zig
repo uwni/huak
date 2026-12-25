@@ -689,4 +689,21 @@ test "function type annotations and polymorphic signatures preserve indentation 
         \\g:fn(int)->int := id
         \\
     );
+    try expectFormat(
+        \\fn from_comp()->type([i for i in 1:3])
+        \\[1, 2, 3]
+        \\end
+        \\fn from_if(x)->type(if true then x else x end)
+        \\x
+        \\end
+        \\
+    ,
+        \\fn from_comp()->type([i for i in 1:3])
+        \\    [1, 2, 3]
+        \\end
+        \\fn from_if(x)->type(if true then x else x end)
+        \\    x
+        \\end
+        \\
+    );
 }

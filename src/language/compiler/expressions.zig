@@ -12,6 +12,8 @@ const precedence = @import("../precedence.zig");
 const units = @import("drawing").units;
 const operators = @import("operators.zig");
 const calls = @import("calls.zig");
+const function_values = @import("function_values.zig");
+const statements = @import("statements.zig");
 const blocks = @import("blocks.zig");
 const control = @import("control.zig");
 const typst = @import("typst.zig");
@@ -43,12 +45,12 @@ pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, express
         .integer, .float, .quantity, .boolean, .none, .string, .list, .dict, .vector => return compileLiteral(self, context, expression_),
         .comprehension => |comp| return control.compileComprehension(self, context, comp, span),
         .name => |name| return compileName(self, context, name, expected, span),
-        .unary, .binary => return operators.compileOperator(self, context, expression_),
+        .unary, .binary => return operators.compileOperator(self, context, expression_, expected),
         .call => |call| return calls.compileCallExpression(self, context, call, span),
         .index, .slice, .member => return compileAccess(self, context, expression_, expected),
-        .expansion => |invocation| return blocks.compileExpansion(self, context, invocation, span),
-        .block => |body| return blocks.compileBlock(self, context, body, span),
-        .conditional => |conditional| return control.compileConditionalExpr(self, context, conditional, span),
+        .expansion => |invocation| return blocks.compileExpansion(self, context, invocation, expected, span),
+        .block => |body| return statements.compileBodyValue(self, context, body, expected, span),
+        .conditional => |conditional| return control.compileConditional(self, context, conditional, expected, .value, span),
         .typst => |block| return typst.compileTypstBlock(self, context, block, span),
         .typst_module => |block| return typst.compileTypstModule(self, context, block, span, null),
         .typst_metrics => return typst.compileTypstMetrics(self, context, span),
@@ -124,6 +126,8 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
 /// A name: a binding, a named constant, or a callable target as a function value.
 fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?Type, span: Span) anyerror!Type {
     if (context.resolve(name, span)) |binding| {
+        if (context.type_only and binding.symbol.inferable)
+            return self.fail(span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
         try context.load(binding, span);
         return context.type_env.typeOf(binding);
     }
@@ -135,7 +139,7 @@ fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?
     const resolved = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), name);
     if (!resolved.shadowed) if (modules.callTarget(self, name, resolved.member)) |target| {
         if (resolved.member) |member| if (member.module != self.environment.module_index) try context.checkImport(member.module, member.initializer, span);
-        return calls.functionValue(self, context, target, expected, span);
+        return function_values.functionValue(self, context, target, expected, span);
     };
     return self.fail(span, "unknown name '{s}'", .{name});
 }
@@ -173,25 +177,25 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
                         try context.constant(value, span);
                         return value.valueType();
                     }
-                    if (builtin.namespaceLookup(native, member.name)) |signature| return calls.functionValue(self, context, .{ .builtin = signature.id }, expected, span);
+                    if (builtin.namespaceLookup(native, member.name)) |signature| return function_values.functionValue(self, context, .{ .builtin = signature.id }, expected, span);
                     return self.fail(span, "{s} has no readable member '{s}'", .{ native.name(), member.name });
                 }
             }
             if (modules.moduleExpression(self, member.object)) |module_index| {
                 const exposed = try modules.importedExport(self, module_index, member.name, span);
                 try context.checkImport(module_index, modules.moduleInitializer(self, member.object), span);
-                if (exposed.target != .global) return calls.functionValue(self, context, exposed.target, expected, span);
+                if (exposed.target != .global) return function_values.functionValue(self, context, exposed.target, expected, span);
                 _ = try context.emit(.load_global, exposed.target.global, 0, span);
                 return self.build.types.items[exposed.target.global];
             }
             const object = try compileExpression(self, context, member.object);
             if (try self.recordField(object, member.name, span)) |index| {
-                _ = try context.emit(.field, try self.addConstant(.{ .string = member.name }, span), try self.narrow(index + 1, span), span);
+                _ = try context.emit(.field, try context.addConstant(.{ .string = member.name }, span), try self.narrow(index + 1, span), span);
                 return self.build.records.items[object.recordIndex().?].fields[index].kind;
             }
             const result: Type = if (object.is(.any)) .any else object.fieldType(member.name) orelse
                 return self.fail(span, "{f} has no member '{s}'", .{ self.fmtType(object), member.name });
-            _ = try context.emit(.field, try self.addConstant(.{ .string = member.name }, span), 0, span);
+            _ = try context.emit(.field, try context.addConstant(.{ .string = member.name }, span), 0, span);
             return result;
         },
         else => unreachable,

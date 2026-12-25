@@ -2,6 +2,7 @@
 //! opaque, so their text cannot introduce Huak blocks or matching end tokens.
 const std = @import("std");
 const ast = @import("../language/ast.zig");
+const ast_walk = @import("../language/ast_walk.zig");
 const locations = @import("position.zig");
 
 pub const LabelPart = struct { value: []const u8, location: locations.Location };
@@ -16,7 +17,7 @@ pub const Hint = struct {
 /// in UTF-8 byte offsets after the LSP layer has validated UTF-16 coordinates.
 pub fn collect(arena: std.mem.Allocator, input: []const u8, statements: []const *ast.Stmt, uri: []const u8, range: ast.Span) ![]const Hint {
     var collector: Collector = .{ .arena = arena, .input = input, .uri = uri, .range = range };
-    try ast.walkStatements(&collector, statements);
+    try ast_walk.walkStatements(&collector, statements);
     return collector.hints.toOwnedSlice(arena);
 }
 
@@ -29,13 +30,13 @@ const Collector = struct {
     starts: Cursor = .{},
     ends: Cursor = .{},
 
-    pub fn enter(self: *Collector, node: ast.Node) anyerror!bool {
+    pub fn enter(self: *Collector, node: ast_walk.Node) anyerror!bool {
         const span = switch (node) {
             .statement => |value| value.span,
             .expression => |value| value.span,
         };
         const start = self.starts.at(self.input, span.start);
-        try ast.walkChildren(self, node);
+        try ast_walk.walkChildren(self, node);
         const label: []const u8 = switch (node) {
             .statement => |statement| switch (statement.value) {
                 .function => |value| try self.arena.print("fn {s}", .{value.name}),

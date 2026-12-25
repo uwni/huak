@@ -8,7 +8,6 @@ pub const Span = source.Span;
 pub const PrecedenceGroup = @import("precedence.zig").Group;
 pub const function_types = @import("function_types.zig");
 pub const FunctionType = function_types.FunctionType;
-pub const FunctionTypeParam = function_types.Param;
 const Bytecode = @This();
 
 pub const Op = enum {

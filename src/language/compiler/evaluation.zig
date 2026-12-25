@@ -1,6 +1,7 @@
 //! Compile-time evaluation of constant defaults, and which function defaults need a default function.
 const std = @import("std");
 const ast = @import("../ast.zig");
+const ast_walk = @import("../ast_walk.zig");
 const bc = @import("../bytecode.zig");
 const builtin = @import("../builtin.zig");
 const Value = bc.Value;
@@ -103,10 +104,11 @@ pub fn constantValue(self: *Compiler, expression_: *ast.Expr, function_parameter
 }
 
 pub const DefaultReferences = struct {
+    pub const walk_annotations = true;
     compiler: *Compiler,
     parameters: []const ast.Parameter,
     dynamic: bool = false,
-    pub fn enter(self: *DefaultReferences, node: ast.Node) !bool {
+    pub fn enter(self: *DefaultReferences, node: ast_walk.Node) !bool {
         if (node != .expression) return true;
         const expression = node.expression;
         switch (expression.value) {

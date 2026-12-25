@@ -4,6 +4,7 @@ const source = @import("../source.zig");
 const Parser = @import("../Parser.zig");
 const statements = @import("statements.zig");
 const typst = @import("typst.zig");
+const annotations = @import("annotations.zig");
 const declarations = @import("declarations.zig");
 const comprehension_headers = @import("comprehension_headers.zig");
 const HeaderScanner = @This();
@@ -117,17 +118,21 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
         },
         .kw_fn, .kw_expand_block => {
             if (token.kind == .kw_fn and (try self.parser.peek()).kind == .lparen) {
-                _ = try declarations.parseAnnotation(&self.parser, self);
+                _ = try annotations.parseAnnotation(&self.parser, self);
                 self.statement_start = false;
                 return;
             }
             const expanding = token.kind == .kw_expand_block;
-            const header = try declarations.functionHeader(&self.parser, self);
+            const head = try declarations.functionParams(&self.parser, self);
             try self.push(.function);
-            const scope = try self.open(if (expanding) .expansion else .function, header.body_start);
-            if (expanding) try self.expansions.append(self.allocator, .{ .scope = scope, .statement = try self.parser.createStmt(header.span, .{ .expand_block = .{ .name = header.name, .params = header.params, .result = header.result, .body = &.{} } }) });
-            for (header.params) |parameter| try self.nameInScope(.{ .name = parameter.name, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } });
+            const scope = try self.open(if (expanding) .expansion else .function, head.span.end);
+            for (head.params) |parameter| try self.nameInScope(.{ .name = parameter.name, .span = .{ .start = parameter.span.start, .end = parameter.span.start + parameter.name.len } });
             self.frames.items[self.frames.items.len - 1].scope = scope;
+            // Parse the return annotation inside the newly opened function scope so
+            // nested scopes in `-> type(...)` remain in strict preorder and see parameters.
+            const result = try declarations.functionResult(&self.parser, self);
+            const header_span = if (result) |ann| source.Span.join(head.span, ann.span) else head.span;
+            if (expanding) try self.expansions.append(self.allocator, .{ .scope = scope, .statement = try self.parser.createStmt(header_span, .{ .expand_block = .{ .name = head.name, .params = head.params, .result = result, .body = &.{} } }) });
             self.statement_start = true;
             return;
         },

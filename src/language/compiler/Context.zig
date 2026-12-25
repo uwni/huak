@@ -43,19 +43,21 @@ pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) 
     return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result };
 }
 pub fn emit(self: *Context, op: bc.Op, a: u32, b: u32, span: Span) !u32 {
-    const index = try self.compiler.narrow(self.code.len, span);
     const instruction: bc.Instruction = .{ .op = op, .a = a, .b = b };
     const effect = instruction.stackEffect();
     std.debug.assert(self.stack_depth >= effect.consumed);
     self.stack_depth = self.stack_depth - effect.consumed + effect.produced;
+    if (op == .call or op == .call_value or op == .import_module) self.type_env.invalidateGlobals();
+    if (self.type_only) return 0;
+    const index = try self.compiler.narrow(self.code.len, span);
     try self.code.append(self.compiler.build.syntax_allocator, .{
         .instruction = instruction,
         .location = .{ .span = span, .module = self.compiler.environment.module_index },
     });
-    if (op == .call or op == .call_value or op == .import_module) self.type_env.invalidateGlobals();
     return index;
 }
 pub fn patch(self: *Context, instruction: u32, destination: usize) !void {
+    if (self.type_only) return;
     self.code.items(.instruction)[instruction].a = try self.compiler.narrow(destination, self.code.items(.location)[instruction].span);
 }
 pub fn finish(self: *Context, function: *bc.Function, locations: *[]bc.Location) !void {
@@ -63,8 +65,12 @@ pub fn finish(self: *Context, function: *bc.Function, locations: *[]bc.Location)
     locations.* = self.code.items(.location);
     function.local_types = try self.local_types.toOwnedSlice(self.compiler.allocator);
 }
+pub fn addConstant(self: *Context, value: Value, span: Span) !u32 {
+    if (self.type_only) return 0;
+    return self.compiler.addConstant(value, span);
+}
 pub fn constant(self: *Context, value: Value, span: Span) !void {
-    const index = try self.compiler.addConstant(value, span);
+    const index = try self.addConstant(value, span);
     _ = try self.emit(.constant, index, 0, span);
 }
 pub fn resolve(self: *Context, name: []const u8, span: Span) ?Binding {
