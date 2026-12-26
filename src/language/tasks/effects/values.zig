@@ -11,6 +11,13 @@ const State = effects.State;
 const Value = effects.Value;
 const supportedType = effects.supportedType;
 
+/// A declared type refines a store without losing the value's provenance.
+pub fn storeLocal(self: *Analysis, state: *State, index: usize) void {
+    state.locals[index] = state.pop(self);
+    const kind = self.local_types[index];
+    if (!kind.is(.any)) state.locals[index].kind = kind;
+}
+
 /// Constants, loads and stores, stack shuffles and argument binding.
 pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
     switch (op) {
@@ -37,8 +44,7 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
         },
         .store_local => {
             if (instruction_.a >= state.locals.len) return self.invalid();
-            state.locals[instruction_.a] = state.pop(self);
-            if (!self.local_types[instruction_.a].is(.any)) state.locals[instruction_.a].kind = self.local_types[instruction_.a];
+            storeLocal(self, state, instruction_.a);
         },
         .pop => _ = state.pop(self),
         .duplicate => {

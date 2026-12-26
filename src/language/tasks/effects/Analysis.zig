@@ -91,12 +91,7 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             if (!window.fits(state.locals.len)) return self.invalid();
             const slots = state.locals[window.base..][0..window.len];
             if (instruction_.op == .iterate_test) {
-                for (0..slots.len) |i| {
-                    const slot = slots.len - 1 - i;
-                    slots[slot] = state.pop(self);
-                    const kind = self.local_types[window.base + slot];
-                    if (!kind.is(.any)) slots[slot].kind = kind;
-                }
+                for (0..slots.len) |i| values.storeLocal(self, state, window.base + slots.len - 1 - i);
             }
             // Mutable list elements have unknown provenance. Only the
             // homogeneous scalar case is proven safe in a task.

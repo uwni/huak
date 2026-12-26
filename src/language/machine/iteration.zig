@@ -37,11 +37,11 @@ pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bo
     const vm = frame.machine;
     if (!ins.iterator().fits(frame.locals)) return frame.invalid();
     try frame.output(ins.dst, 3);
-    const args = (try frame.inputs(ins.dst, 3))[0..3];
     inline for (.{ 2, 1, 0 }) |offset| {
         if (offset != 2) try vm.tick();
         const slot = ins.b + offset;
-        frame.put(slot, try validation.assign(vm, .tagged, args[offset], locals[slot]));
+        const arg = try frame.read(ins.dst + offset);
+        frame.put(slot, try validation.assign(vm, .tagged, arg, locals[slot]));
     }
     try charge(vm, 4); // three logical reads, first test
     const state = frame.values[ins.b..][0..3];
@@ -61,9 +61,15 @@ pub fn advance(frame: View, ins: bc.Instruction) Error!bool {
     if (!ins.iterator().fits(frame.locals)) return frame.invalid();
     try frame.output(ins.dst, 1);
     const status = frame.status[ins.b..][0..3];
-    if (status[1] != .limit or status[2] != .stride) return vm.fail("invalid iterator state", .{});
+    // A damaged marker fails on its own logical read. In the common
+    // case charge the two remaining reads and the advance together.
+    const due: u64 = switch (status[0]) {
+        .empty, .value, .limit, .stride => 0,
+        else => if (status[1] != .limit) 1 else if (status[2] != .stride) 2 else 3,
+    };
+    try charge(vm, due);
+    if (due != 3) return vm.fail("invalid iterator state", .{});
     const state = frame.values[ins.b..][0..3];
-    try charge(vm, 3); // remaining reads and advance
     const value = try next(vm, status[0], state) orelse {
         frame.put(ins.dst, .unit);
         try vm.tick(); // exit branch

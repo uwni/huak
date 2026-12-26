@@ -185,15 +185,57 @@ test "every iterator budget prefix commits exactly the paid private stores and u
     try t.expectEqual(pcs.len, vm.steps);
 }
 
-test "partial overwrites, overlapping states and jumps around setup cannot forge a typed iterator" {
-    for (0..7) |change| {
+test "entry does not inspect an uninitialized operand before its store is charged" {
+    for (0..3) |missing| {
+        var code = [_]I{ one, two, stride, entry, halt };
+        code[missing] = code[(missing + 1) % 3];
+        var program = try testing.registerProgram(&.{script(&code)}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});
+        defer program.deinit();
+        // Three producers, then the step, stop and current stores, in that order.
+        const failure = 6 - missing;
+        for (3..failure + 1) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(limit, vm.steps);
+            try t.expectEqual(3, vm.cursor.instruction.ip);
+            if (limit < failure) {
+                try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+            } else try t.expectEqualStrings("register is used before initialization", vm.failure.?.text());
+            for (vm.registers.status.items[0..3], 0..) |state, i|
+                try t.expectEqual(i > missing and limit >= 6 - i, state == .value);
+        }
+    }
+}
+
+test "overwriting an iterator slot fails at that slot's next logical read" {
+    for (0..3) |slot| {
+        var code = [_]I{ one, two, stride, entry, bind, back, discard, halt };
+        code[4].a = @intCast(slot); // Even a same-tag store invalidates the shape.
+        var program = try testing.registerProgram(&.{script(&code)}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});
+        defer program.deinit();
+        const failure = 13 + slot;
+        for (12..failure + 1) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(limit, vm.steps);
+            try t.expectEqual(5, vm.cursor.instruction.ip);
+            if (limit < failure) {
+                try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+            } else try t.expectEqualStrings("invalid iterator state", vm.failure.?.text());
+        }
+    }
+}
+
+test "overlapping states and jumps around setup cannot forge a typed iterator" {
+    for (0..4) |change| {
         var code = [_]I{ one, two, stride, entry, bind, back, discard, halt };
         switch (change) {
-            0, 1, 2 => code[4].a = @intCast(change), // Even a same-tag store invalidates the shape.
-            3 => code[4] = .{ .op = .iterate_test, .mode = .tagged, .b = 1, .dst = 4, .a = 6 },
-            4 => code[3] = .{ .op = .jump, .mode = .tagged, .a = 5 },
-            5 => code[5].b = std.math.maxInt(u32),
-            6 => code[5].dst = 1,
+            0 => code[4] = .{ .op = .iterate_test, .mode = .tagged, .b = 1, .dst = 4, .a = 6 },
+            1 => code[3] = .{ .op = .jump, .mode = .tagged, .a = 5 },
+            2 => code[5].b = std.math.maxInt(u32),
+            3 => code[5].dst = 1,
             else => unreachable,
         }
         var program = try testing.registerProgram(&.{script(&code)}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});
@@ -202,7 +244,7 @@ test "partial overwrites, overlapping states and jumps around setup cannot forge
         defer vm.deinit();
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
         try t.expectEqual(5, vm.cursor.instruction.ip);
-        try t.expectEqualStrings(if (change >= 5) "invalid bytecode register index" else "invalid iterator state", vm.failure.?.text());
+        try t.expectEqualStrings(if (change >= 2) "invalid bytecode register index" else "invalid iterator state", vm.failure.?.text());
     }
     // A host can bypass normalization. A mismatched triple must never
     // install typed state from the first value alone.

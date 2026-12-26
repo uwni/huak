@@ -159,12 +159,11 @@ test "lowered loops and short circuit contain bounded explicit jumps" {
     defer program.deinit();
     var range_tests: usize = 0;
     var range_advances: usize = 0;
-    for (program.functions[0].code) |instruction| switch (instruction.op) {
-        .jump, .jump_if_false => try std.testing.expect(instruction.a < program.functions[0].code.len),
-        .iterate_test => range_tests += 1,
-        .iterate_advance => range_advances += 1,
-        else => {},
-    };
+    for (program.functions[0].code) |instruction| {
+        if (instruction.op.info().flow.hasTarget()) try std.testing.expect(instruction.a < program.functions[0].code.len);
+        if (instruction.op == .iterate_test) range_tests += 1;
+        if (instruction.op == .iterate_advance) range_advances += 1;
+    }
     try std.testing.expectEqual(@as(usize, 1), range_tests);
     try std.testing.expectEqual(@as(usize, 1), range_advances);
 }

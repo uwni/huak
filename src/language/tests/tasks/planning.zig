@@ -238,6 +238,7 @@ test "task planning preserves barriers duplicate writes and basic block boundari
         \\  d=figure()
         \\  e=figure()
         \\end
+        \\for i in 1:2 do print(i) end
         \\f:=figure()
         \\g:=figure()
         \\fn figure()->picture;return picture(640, 480);end
@@ -251,7 +252,7 @@ test "task planning preserves barriers duplicate writes and basic block boundari
         for (program.task_regions) |region| {
             try std.testing.expectEqual(@as(usize, 2), region.tasks.len);
             for (program.functions[region.function].code) |instruction| {
-                if (instruction.op == .jump or instruction.op == .jump_if_false)
+                if (instruction.op.info().flow.hasTarget())
                     try std.testing.expect(instruction.a <= region.start or instruction.a >= region.end);
             }
         }

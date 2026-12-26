@@ -136,7 +136,9 @@ between observable operations at its single source location.
 An uninterrupted iteration therefore costs 13 loop steps. On success
 the cursor changes at step six of the advance, and list materialization
 can fail at step eleven. A length change or stalled step fails at step
-four. A short budget stops before the first unpaid effect.
+four. A short budget stops before the first unpaid effect. Entry reads
+each input when its store is charged. A damaged cursor, limit or stride
+fails on the first, second or third logical read of the advance.
 
 [Register assignment](../src/language/registers.zig) marks adjacent
 comparisons and conditional jumps within a block with `follow=branch`.
