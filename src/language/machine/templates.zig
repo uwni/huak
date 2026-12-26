@@ -88,7 +88,7 @@ pub const SequenceKey = struct {
     }
 };
 
-fn isTemplate(value: Value) bool {
+pub fn isTemplate(value: Value) bool {
     return switch (value) {
         .list => |list| switch (list) {
             .view, .template => true,

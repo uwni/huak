@@ -1,7 +1,6 @@
 //! The for loop over lists and numeric ranges.
 const std = @import("std");
 const numeric = @import("../numeric.zig");
-const bytecode = @import("../bytecode.zig");
 const types = @import("../types.zig");
 const source = @import("../source.zig");
 const Value = types.Value;
@@ -13,46 +12,34 @@ const operators = @import("operators.zig");
 const Error = Machine.Error;
 
 /// Starts a `for` loop over a numeric range or a list.
-pub fn iterateInit(self: *Machine, instruction: bytecode.Instruction) Error!void {
-    const values: [3]Value = if (instruction.a == 0) range: {
-        const step = try self.pop();
-        const stop = try self.pop();
-        const start = try self.pop();
-        break :range try initializeRange(self, start, stop, step);
-    } else collection: {
-        const value = try self.pop();
-        if (value != .list) return self.fail("for requires a list or numeric range", .{});
-        break :collection .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.len())) } };
-    };
-    for (values) |value| try self.push(value);
+pub fn iterateInit(self: *Machine, args: []const Value) Error![3]Value {
+    if (args.len == 3) return initializeRange(self, args[0], args[1], args[2]);
+    const value = args[0];
+    if (value != .list) return self.fail("for requires a list or numeric range", .{});
+    return .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.len())) } };
 }
 
-/// Tests whether a `for` loop has another value, and pushes it.
-pub fn iterateTest(self: *Machine) Error!void {
-    const step = try self.pop();
-    const stop = try self.pop();
-    const current = try self.pop();
+/// Tests whether a `for` loop has another value.
+pub fn iterateTest(self: *Machine, args: *const [3]Value) Error![2]Value {
+    const current, const stop, const step = args.*;
     const more = if (stop == .list) try listIterationTest(self, current, stop, step) else try rangeTest(self, current, stop, step);
     const value: Value = if (!more) .unit else switch (stop) {
         .list => |list| try templates.materialize(self, list.get(@intCast(current.int))),
         else => current,
     };
-    try self.push(value);
-    try self.push(.{ .boolean = more });
+    return .{ value, .{ .boolean = more } };
 }
 
 /// Advances a `for` loop.
-pub fn iterateAdvance(self: *Machine) Error!void {
-    const step = try self.pop();
-    const stop = try self.pop();
-    const current = try self.pop();
+pub fn iterateAdvance(self: *Machine, args: *const [3]Value) Error![2]Value {
+    const current, const stop, const step = args.*;
     const next = if (stop == .list) collection: {
-        _ = try listIterationTest(self, current, stop, step);
+        if (!try listIterationTest(self, current, stop, step) or current.int == std.math.maxInt(i64))
+            return self.fail("invalid iterator state", .{});
         const next: Value = .{ .int = current.int + 1 };
         break :collection RangeProgress{ .value = next, .more = try listIterationTest(self, next, stop, step) };
     } else try rangeAdvance(self, current, stop, step);
-    try self.push(next.value);
-    try self.push(.{ .boolean = next.more });
+    return .{ next.value, .{ .boolean = next.more } };
 }
 
 fn listIterationTest(self: *Machine, current: Value, collection: Value, step: Value) Error!bool {

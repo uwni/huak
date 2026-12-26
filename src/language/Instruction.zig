@@ -255,6 +255,11 @@ pub fn typstCaptures(self: Instruction) TypstCaptures {
 
 pub const Arity = struct { consumed: u32, produced: u32 };
 
+/// Maximum increase in live expression slots at a reachable instruction.
+/// List iteration consumes one value and produces three. Even an arbitrary
+/// permutation has zero net growth because it replaces the same window.
+pub const max_growth = 2;
+
 /// The expression operands only. A binding access is an additional effect.
 /// Overflow cannot describe a valid window on either 32- or 64-bit targets.
 pub fn arity(self: Instruction) ?Arity {

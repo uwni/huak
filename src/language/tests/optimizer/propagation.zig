@@ -144,6 +144,7 @@ test "propagation preserves a custom native arithmetic mutation after an earlier
             .readonly_globals = &.{ false, false, false },
         };
         defer program.deinit();
+        try @import("../machine/testing.zig").assign(&program, program.functions, t.allocator);
         var host: Host = .{};
         var machine = try Machine.init(t.allocator, &program, .{ .ptr = &host, .vtable = &.{ .binary = Host.binary } }, .{});
         defer machine.deinit();

@@ -3,6 +3,19 @@ const std = @import("std");
 const t = std.testing;
 const I = @import("../Instruction.zig");
 
+test "all operand shapes respect the dense frame growth bound" {
+    var peak: u32 = 0;
+    for (std.enums.values(I.Op)) |op| {
+        // Counts are constant or monotone in one immediate. Check the
+        // minimum input sizes and a large argument permutation.
+        for ([_]u32{ 0, 1, 70000 }) |a| for ([_]u32{ 0, 1, 70000 }) |b| {
+            const n = (I{ .op = op, .a = a, .b = b }).arity().?;
+            peak = @max(peak, n.produced -| n.consumed);
+        };
+    }
+    try t.expectEqual(I.max_growth, peak);
+}
+
 test "every opcode distinguishes unallocated operands and checks its entire register footprint" {
     try t.expectEqual(@as(usize, 16), @sizeOf(I));
     try t.expectEqual(@as(usize, 4), @alignOf(I));

@@ -44,14 +44,11 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
     if (region.start >= region.end or region.end > code.len) return false;
     var next = region.start;
     for (region.tasks) |task| {
-        if (task.function != region.function or task.start != next or task.start >= task.end or
-            task.end >= code.len or code[task.end].op != .store_global or code[task.end].a != task.global or
-            task.global >= parent.globals.len or parent.program.readonly_globals[task.global]) return false;
+        if (task.function != region.function or task.start != next or task.resultRegister(parent.program) == null) return false;
         for (task.reads) |global| if (global >= parent.globals.len) return false;
         next = task.end + 1;
     }
     if (next != region.end) return false;
-    if (parent.stack.items.len != parent.frames.items[parent.frames.items.len - 1].stack_base) return false;
     const remaining = parent.limits.instructions - parent.steps;
     if (remaining == 0) return false;
     // A tiny bounded region amortizes planning and owner transfer; the

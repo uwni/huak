@@ -23,7 +23,7 @@ test "instruction and recursion limits report positioned call stacks" {
     try std.testing.expectEqual(@as(usize, 8), machine.failure.?.trace.len);
     try std.testing.expectEqual(call_span, machine.failure.?.diagnostic.span);
     try std.testing.expectEqualStrings("recurse", machine.failure.?.trace[0].function);
-    program.functions = &.{.{ .name = "loop", .code = &.{ins(.jump, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }};
+    try testing.assign(&program, &.{.{ .name = "loop", .code = &.{ins(.jump, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, std.testing.allocator);
     var loop = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = 100 });
     defer loop.deinit();
     try std.testing.expectError(error.RuntimeFailed, loop.execute(&.{}));
@@ -184,19 +184,22 @@ test "panic releases machine frames message and diagnostics at every allocation 
 }
 
 test "invalid bytecode and uninitialized variables fail without accessing invalid memory" {
-    const codes = [_][]const I{
-        &.{ins(.pop, 0)},
-        &.{ins(.constant, 100)},
-        &.{ins(.jump, 100)},
-        &.{ins(.load_global, 0)},
-        &.{ins(.load_local, 0)},
-        &.{.{ .op = .call, .a = 100 }},
-        &.{ins(.make_list, 1)},
-        &.{ins(.slice, 0)},
-        &.{.{ .op = .call_builtin, .a = std.math.maxInt(u32) }},
+    const codes = [_]I{
+        ins(.pop, 0),
+        ins(.constant, 100),
+        ins(.jump, 100),
+        ins(.load_global, 0),
+        ins(.load_local, 0),
+        ins(.call, 100),
+        ins(.make_list, 1),
+        ins(.slice, 0),
+        ins(.call_builtin, std.math.maxInt(u32)),
     };
     for (codes) |code| {
-        var program = try testProgram(&.{.{ .name = "script", .code = code, .parameters = &.{}, .result = .unit, .local_types = &.{.int} }}, &.{}, &.{"uninitialized"}, &.{.int});
+        var invalid = code;
+        invalid.mode = .tagged;
+        invalid.dst = 1;
+        var program = try testing.registerProgram(&.{.{ .name = "script", .code = &.{invalid}, .frame_len = 2, .parameters = &.{}, .result = .unit, .local_types = &.{.int} }}, &.{}, &.{"uninitialized"}, &.{.int});
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
@@ -221,6 +224,7 @@ fn allocationExercise(allocator: std.mem.Allocator, fail_execution: bool) !void 
         .readonly_globals = &.{ true, false },
     };
     defer program.deinit();
+    try testing.assign(&program, program.functions, allocator);
     var machine = try Machine.init(allocator, &program, .{}, .{});
     defer machine.deinit();
     _ = machine.execute(&.{.{ .name = "prefix", .value = "中文：" }}) catch |err| {
@@ -231,7 +235,7 @@ fn allocationExercise(allocator: std.mem.Allocator, fail_execution: bool) !void 
     try std.testing.expectEqualStrings("中文：完整输出", machine.getGlobal("result").?.string);
 }
 
-test "every allocation failure frees VM globals lists operands locals frames and diagnostics" {
+test "every allocation failure frees VM globals lists registers frames and diagnostics" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationExercise, .{false});
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationExercise, .{true});
 }

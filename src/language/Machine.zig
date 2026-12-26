@@ -64,7 +64,14 @@ pub const RuntimeDiagnostic = struct {
     }
 };
 pub const Error = error{ RuntimeFailed, OutOfMemory };
-const Frame = struct { module_init: ?u32 = null, function: u32, ip: usize = 0, local_base: usize, stack_base: usize, call_site: Cursor };
+pub const Return = union(enum) { external, register: usize, module_init: u32, default };
+const Frame = struct {
+    function: u32,
+    ip: usize = 0,
+    base: usize,
+    destination: Return,
+    call_site: Cursor,
+};
 
 /// Keep the address of the charged instruction, independent of the next
 /// address in the frame (jumps, returns and batching can all change it).
@@ -104,10 +111,9 @@ globals: []Value,
 initialized: []bool,
 module_states: []u8,
 cursor: Cursor = .initial,
-stack: std.ArrayList(Value) = .empty,
-locals: std.ArrayList(Value) = .empty,
-local_initialized: std.ArrayList(bool) = .empty,
+registers: @import("machine/RegisterFile.zig") = .{},
 frames: std.ArrayList(Frame) = .empty,
+pending: std.ArrayList(function_calls.Pending) = .empty,
 /// Stable identity survives moves of Machine itself. Collection nodes and
 /// their buffers belong to this execution's arena.
 identity: *const types.Ownership,
@@ -136,10 +142,9 @@ pub fn init(gpa: std.mem.Allocator, program: *const bytecode.Program, host: Host
 }
 
 pub fn deinit(self: *Machine) void {
+    self.pending.deinit(self.gpa);
     self.frames.deinit(self.gpa);
-    self.local_initialized.deinit(self.gpa);
-    self.locals.deinit(self.gpa);
-    self.stack.deinit(self.gpa);
+    self.registers.deinit(self.gpa);
     self.arena.deinit();
     self.* = undefined;
 }
@@ -160,13 +165,11 @@ pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
     if (self.failure != null) return error.RuntimeFailed;
     if (self.started) return self.fail("an execution cannot be reused; create a new Machine", .{});
     self.started = true;
-    if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
-        return self.fail("invalid bytecode global metadata", .{});
     if (!self.parameters_prepared) {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
     if (self.module_states.len != 0) self.module_states[0] = 1;
-    try function_calls.enter(self, self.program.entry, 0);
+    try function_calls.enter(self, self.program.entry, .empty, .external);
     return self.run(null);
 }
 
@@ -183,15 +186,13 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
 /// Evaluate one planned RHS using the existing bytecode and interpreter.
 /// The following global store belongs to the coordinating execution.
 pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
-    if (self.started or task.function >= self.program.functions.len) return error.RuntimeFailed;
-    const code = self.program.functions[task.function].code;
-    if (task.start >= task.end or task.end >= code.len or code[task.end].op != .store_global)
-        return error.RuntimeFailed;
+    if (self.started) return error.RuntimeFailed;
+    const result = task.resultRegister(self.program) orelse return self.fail("invalid bytecode task", .{});
     self.started = true;
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
-    try function_calls.enter(self, task.function, 0);
+    try function_calls.enter(self, task.function, .empty, .external);
     self.frames.items[0].ip = task.start;
-    return self.run(task.end);
+    return self.run(.{ .start = task.start, .end = task.end, .result = result });
 }
 
 /// Keep a worker failure independently of its temporary arena. The worker's
@@ -222,26 +223,39 @@ pub fn taskFailure(self: *Machine, cause: anyerror) Error {
     return self.fail("parallel construction failed: {s}", .{@errorName(cause)});
 }
 
-pub fn run(self: *Machine, task_end: ?usize) Error!Value {
-    return interpreter.runUntil(self, task_end, 0);
+pub const Stop = struct { start: usize = 0, end: usize, result: u32 };
+
+fn checkGlobals(self: *Machine) Error!void {
+    if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
+        return self.fail("invalid bytecode global metadata", .{});
+}
+
+pub fn run(self: *Machine, stop: ?Stop) Error!Value {
+    // Tasks and native callbacks may enter without preparing parameters.
+    try self.checkGlobals();
+    return interpreter.run(self, stop);
 }
 
 /// Synchronous native-to-script callback; shares globals, limits and trace.
 pub fn invokeFunction(self: *Machine, function: Value, args: []const Value) Error!Value {
     const depth = self.frames.items.len;
-    const stack = self.stack.items.len;
-    const locals = self.locals.items.len;
+    const pending = self.pending.items.len;
+    const base = self.registers.values.items.len;
     const cursor = self.cursor;
     defer {
         self.frames.items.len = depth;
-        self.stack.items.len = stack;
-        self.locals.items.len = locals;
-        self.local_initialized.items.len = locals;
+        self.pending.items.len = pending;
+        self.registers.release(base);
         self.cursor = cursor;
     }
-    for (args) |arg| try self.push(arg);
-    try function_calls.callValue(self, function, args.len);
-    return if (self.frames.items.len == depth) self.pop() else interpreter.runUntil(self, null, depth);
+    // A host may pass part of the borrowed argument window straight back.
+    // Copy before reserving any frame, even if a default makes the first call.
+    // Mapping and projection callbacks take at most two arguments.
+    var small: [2]Value = undefined;
+    const copy = if (args.len <= small.len) small[0..args.len] else try self.gpa.alloc(Value, args.len);
+    defer if (args.len > small.len) self.gpa.free(copy);
+    @memcpy(copy, args);
+    return try function_calls.callValue(self, function, .{ .external = copy }, .external) orelse self.run(null);
 }
 
 /// Validate/parse CLI values before the native host is constructed. Calling
@@ -249,8 +263,7 @@ pub fn invokeFunction(self: *Machine, function: Value, args: []const Value) Erro
 pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void {
     if (self.failure != null) return error.RuntimeFailed;
     if (self.parameters_prepared) return self.fail("parameters have already been prepared", .{});
-    if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
-        return self.fail("invalid bytecode global metadata", .{});
+    try self.checkGlobals();
     for (overrides, 0..) |override, index| {
         for (overrides[0..index]) |earlier| if (std.mem.eql(u8, earlier.name, override.name)) return self.fail("parameter '{s}' was supplied twice", .{override.name});
         var found = false;
@@ -282,25 +295,6 @@ pub fn tick(self: *Machine) Error!void {
     self.steps += 1;
 }
 
-pub fn push(self: *Machine, value: Value) Error!void {
-    try self.stack.append(self.gpa, value);
-}
-pub fn pop(self: *Machine) Error!Value {
-    const base = if (self.frames.items.len == 0) 0 else self.frames.items[self.frames.items.len - 1].stack_base;
-    if (self.stack.items.len <= base) return self.fail("invalid bytecode operand stack underflow", .{});
-    return self.stack.pop().?;
-}
-pub fn peek(self: *Machine) Error!Value {
-    const value = try self.pop();
-    try self.push(value);
-    return value;
-}
-pub fn arguments(self: *Machine, count: usize) Error![]Value {
-    const base = if (self.frames.items.len == 0) 0 else self.frames.items[self.frames.items.len - 1].stack_base;
-    if (count > self.stack.items.len - base) return self.fail("invalid bytecode argument stack underflow", .{});
-    return self.stack.items[self.stack.items.len - count ..];
-}
-
 pub fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
     if (self.failure != null) return error.RuntimeFailed;
     const location = self.cursor.location(self.program);
@@ -321,6 +315,7 @@ test {
     _ = @import("tests/machine/validation.zig");
     _ = @import("tests/machine/function_calls.zig");
     _ = @import("tests/machine/interpreter.zig");
+    _ = @import("tests/machine/registers.zig");
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
     _ = @import("tests/machine/ranges.zig");

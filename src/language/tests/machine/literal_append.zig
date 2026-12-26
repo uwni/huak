@@ -64,8 +64,8 @@ test "literal append validates its items once with or without a scheduler" {
             return error.RuntimeFailed;
         }
     };
-    const code = [_]I{ ins(.list_append_items, 1), ins(.halt, 0) };
-    var program = try testProgram(&.{.{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    const code = [_]I{ .{ .op = .list_append_items, .a = 1, .mode = .tagged }, .{ .op = .halt, .mode = .tagged } };
+    var program = try testing.registerProgram(&.{.{ .name = "script", .code = &code, .frame_len = 2, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
     defer program.deinit();
     var owner = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer owner.deinit();
@@ -76,8 +76,9 @@ test "literal append validates its items once with or without a scheduler" {
         defer machine.deinit();
         const target = try lists.makeList(&machine, &.{});
         target.list.owned.values = try .initCapacity(machine.arena.allocator(), .list, 1);
-        try function_calls.enter(&machine, 0, 0);
-        try machine.stack.appendSlice(machine.gpa, &.{ target, borrowed });
+        try function_calls.enter(&machine, 0, .empty, .external);
+        machine.registers.put(0, target);
+        machine.registers.put(1, borrowed);
         var one = [_]Value{borrowed};
         const before_reference = counter.allocations;
         try lists.prepareListItems(&machine, &one);
@@ -93,16 +94,17 @@ test "literal append validates its items once with or without a scheduler" {
 
 test "literal append validates jump entries and respects task suspension and scheduler boundaries" {
     const code = [_]I{
-        ins(.jump, 1), .{ .op = .list_append_items, .a = 1, .b = 10 }, ins(.halt, 0),
+        .{ .op = .jump, .a = 1, .mode = .tagged }, .{ .op = .list_append_items, .a = 1, .b = 10, .mode = .tagged }, .{ .op = .halt, .mode = .tagged },
     };
-    var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = appendLocations(1, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    var program = try testing.registerProgram(&.{.{ .name = "script", .code = &code, .frame_len = 2, .locations = appendLocations(1, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
     defer program.deinit();
     var suspended = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer suspended.deinit();
     const untouched = try lists.makeList(&suspended, &.{});
-    try function_calls.enter(&suspended, 0, 0);
-    try suspended.stack.appendSlice(suspended.gpa, &.{ untouched, .{ .int = 7 } });
-    const result = try suspended.run(1);
+    try function_calls.enter(&suspended, 0, .empty, .external);
+    suspended.registers.put(0, untouched);
+    suspended.registers.put(1, .{ .int = 7 });
+    const result = try suspended.run(.{ .end = 1, .result = 1 });
     try std.testing.expectEqual(@as(i64, 7), result.int);
     try std.testing.expectEqual(@as(usize, 0), untouched.list.len());
     try std.testing.expectEqual(@as(usize, 1), suspended.frames.items[0].ip);
@@ -113,7 +115,7 @@ test "literal append validates jump entries and respects task suspension and sch
         fn mutate(context: ?*anyopaque, machine: *Machine, _: *const bytecode.TaskRegion) Error!bool {
             const self: *@This() = @ptrCast(@alignCast(context.?));
             self.calls += 1;
-            machine.stack.items[machine.stack.items.len - 1] = .{ .number = std.math.nan(f64) };
+            machine.registers.put(1, .{ .number = std.math.nan(f64) });
             return false;
         }
     };
@@ -123,8 +125,9 @@ test "literal append validates jump entries and respects task suspension and sch
         var machine = try Machine.init(std.testing.allocator, &program, .{ .tasks = if (with_scheduler) .{ .ptr = &scheduler, .vtable = &.{ .dispatch = Scheduler.mutate } } else null }, .{});
         defer machine.deinit();
         const target = try lists.makeList(&machine, &.{});
-        try function_calls.enter(&machine, 0, 0);
-        try machine.stack.appendSlice(machine.gpa, &.{ target, if (with_scheduler) Value{ .int = 7 } else Value{ .number = std.math.nan(f64) } });
+        try function_calls.enter(&machine, 0, .empty, .external);
+        machine.registers.put(0, target);
+        machine.registers.put(1, if (with_scheduler) Value{ .int = 7 } else Value{ .number = std.math.nan(f64) });
         try std.testing.expectError(error.RuntimeFailed, machine.run(null));
         try std.testing.expectEqual(@as(usize, if (with_scheduler) 1 else 0), scheduler.calls);
         try std.testing.expectEqual(@as(usize, 0), target.list.len());
@@ -179,13 +182,13 @@ test "literal append reports item underflow and validation before missing target
         .{ .count = 2, .values = &.{.{ .int = 7 }}, .start = 10 },
     };
     for (cases) |case| {
-        const code = [_]I{ .{ .op = .list_append_items, .a = case.count, .b = 10 }, ins(.halt, 0) };
-        var program = try testProgram(&.{.{ .name = "script", .code = &code, .locations = appendLocations(0, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+        const code = [_]I{ .{ .op = .list_append_items, .a = case.count, .b = 10, .mode = .tagged }, .{ .op = .halt, .mode = .tagged } };
+        var program = try testing.registerProgram(&.{.{ .name = "script", .code = &code, .frame_len = 1 + case.count, .locations = appendLocations(0, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
-        try function_calls.enter(&machine, 0, 0);
-        try machine.stack.appendSlice(machine.gpa, case.values);
+        try function_calls.enter(&machine, 0, .empty, .external);
+        for (case.values, 1..) |value, slot| machine.registers.put(slot, value);
         try std.testing.expectError(error.RuntimeFailed, machine.run(null));
         try std.testing.expectEqual(case.start, machine.failure.?.diagnostic.span.start);
         try std.testing.expectEqual(@as(usize, 20), machine.failure.?.diagnostic.span.end);

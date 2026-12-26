@@ -62,7 +62,7 @@ test "text batching supports locals and treats function calls as barriers" {
     _ = try machine.execute(&.{});
     try std.testing.expectEqualSlices(usize, &.{ 2, 2, 2 }, probe.batch_sizes[0..probe.batch_count]);
     try std.testing.expectEqual(@as(usize, 3), machine.getGlobal("result").?.handle.index);
-    try std.testing.expectEqual(@as(usize, 0), machine.locals.items.len);
+    try std.testing.expectEqual(@as(usize, 0), machine.registers.values.items.len);
 }
 
 test "text batch failures preserve successful bindings source positions and effects" {
@@ -213,7 +213,9 @@ test "text batch planning preserves malformed bytecode error order" {
         try std.testing.expectEqualStrings(serial.failure.?.text(), machine.failure.?.text());
         try std.testing.expectEqualDeep(serial.globals, machine.globals);
         try std.testing.expectEqualDeep(serial.initialized, machine.initialized);
-        try std.testing.expectEqualDeep(serial.stack.items, machine.stack.items);
+        try std.testing.expectEqualDeep(serial.registers.defined.items, machine.registers.defined.items);
+        for (serial.registers.defined.items, 0..) |defined, i| if (defined)
+            try std.testing.expectEqualDeep(serial.registers.values.items[i], machine.registers.values.items[i]);
     }
 }
 

@@ -153,7 +153,7 @@ test "parameters reject unknown duplicate missing and invalid values before exec
         try std.testing.expectEqual(@as(u64, 0), machine.steps);
         try std.testing.expect(machine.failure != null);
     }
-    program.functions = &.{.{ .name = "script", .code = &.{ ins(.constant, 0), ins(.store_global, 0), ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} }};
+    try testing.assign(&program, &.{.{ .name = "script", .code = &.{ ins(.constant, 0), ins(.store_global, 0), ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, std.testing.allocator);
     program.constants = &.{.{ .int = 3 }};
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer machine.deinit();

@@ -13,27 +13,24 @@ const lists = @import("lists.zig");
 const Error = Machine.Error;
 
 /// Reads a vector component, a record field or a native field.
-pub fn readField(self: *Machine, instruction: bytecode.Instruction) Error!void {
+pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Value) Error!Value {
     const name = try interpreter.stringConstant(self, instruction.a);
-    const object = try self.pop();
     if (object.vectorField(name)) |component| {
-        try self.push(component);
+        return component;
     } else if (object == .record) {
         const index = try recordField(self, object.record, name, instruction.b);
-        try self.push(try templates.materialize(self, object.record.fields[index]));
+        return templates.materialize(self, object.record.fields[index]);
     } else {
         if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
         const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err);
         try validation.checkFiniteExternal(self, result);
-        try self.push(try templates.materialize(self, result));
+        return templates.materialize(self, result);
     }
 }
 
 /// Writes a field of a record this execution owns.
-pub fn writeField(self: *Machine, instruction: bytecode.Instruction) Error!void {
+pub fn writeField(self: *Machine, instruction: bytecode.Instruction, object: Value, value: Value) Error!void {
     const name = try interpreter.stringConstant(self, instruction.a);
-    const value = try self.pop();
-    const object = try self.pop();
     if (object == .record) {
         const index = try recordField(self, object.record, name, instruction.b);
         if (object.record.owner != self.identity) return self.fail("cannot modify a borrowed struct", .{});

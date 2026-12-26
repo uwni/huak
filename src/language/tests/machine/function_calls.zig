@@ -167,12 +167,12 @@ test "default collections and rest lists are owned independently per call and ex
 
 test "default metadata is validated for external bytecode before entering a function" {
     const cases = [_]bytecode.Function{
-        .{ .name = "mismatched_defaults", .parameters = &.{.int}, .defaults = &.{}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
-        .{ .name = "wrong_defaults_length", .parameters = &.{.int}, .defaults = &.{ .{ .int = 1 }, .{ .int = 2 } }, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
-        .{ .name = "wrong_default_type", .parameters = &.{.int}, .defaults = &.{.{ .boolean = true }}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
-        .{ .name = "wrong_default_order", .parameters = &.{ .int, .int }, .defaults = &.{ .{ .int = 1 }, null }, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{ .int, .int } },
-        .{ .name = "rest_default", .parameters = &.{.list}, .defaults = &.{types.listView(&.{})}, .variadic = .int, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.list} },
-        .{ .name = "bad_positional_count", .parameters = &.{.int}, .positional_count = 3, .defaults = &.{.{ .int = 1 }}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "mismatched_defaults", .parameters = &.{.int}, .defaults = &.{}, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "wrong_defaults_length", .parameters = &.{.int}, .defaults = &.{ .{ .int = 1 }, .{ .int = 2 } }, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "wrong_default_type", .parameters = &.{.int}, .defaults = &.{.{ .boolean = true }}, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "wrong_default_order", .parameters = &.{ .int, .int }, .defaults = &.{ .{ .int = 1 }, null }, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{ .int, .int } },
+        .{ .name = "rest_default", .parameters = &.{.list}, .defaults = &.{types.listView(&.{})}, .variadic = .int, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.list} },
+        .{ .name = "bad_positional_count", .parameters = &.{.int}, .positional_count = 3, .defaults = &.{.{ .int = 1 }}, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
     };
     for (cases, 0..) |function, index| {
         const code: []const I = if (index == 3)
@@ -201,10 +201,10 @@ test "runtime checks function arguments and returns even for externally construc
     defer machine.deinit();
     try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "expected int") != null);
-    program.functions = &.{
+    try testing.assign(&program, &.{
         .{ .name = "script", .code = &.{ ins(.constant, 0), .{ .op = .call, .a = 1, .b = 1 }, ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} },
         .{ .name = "int_argument", .code = function_code, .parameters = &.{.int}, .result = .boolean, .local_types = &.{.int} },
-    };
+    }, std.testing.allocator);
     var arguments_machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer arguments_machine.deinit();
     try std.testing.expectError(error.RuntimeFailed, arguments_machine.execute(&.{}));

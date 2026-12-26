@@ -72,8 +72,8 @@ pub const Parameters = struct {
 };
 
 /// One slot per destination. The compiler needs only occupancy (void),
-/// analysis can keep indices, and callers may hold values across a stack
-/// relocation. A new named argument may replace a prior binding once.
+/// analysis can keep indices, and callers may hold values across register
+/// storage growth. A new named argument may replace a prior binding once.
 pub fn Binding(comptime T: type) type {
     return struct {
         const Self = @This();

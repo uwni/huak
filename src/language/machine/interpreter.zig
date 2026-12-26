@@ -1,10 +1,11 @@
-//! The dispatch loop: one instruction at a time within the instruction budget, task regions, jumps and string constants.
+//! A frame-local dispatch loop. Calls, returns and re-entry only retain
+//! indices. Source positions refer to the charged PC, not the resume PC.
 const std = @import("std");
 const numeric = @import("../numeric.zig");
 const bytecode = @import("../bytecode.zig");
-const types = @import("../types.zig");
-const Value = types.Value;
+const Value = bytecode.Value;
 const Machine = @import("../Machine.zig");
+const View = @import("RegisterFile.zig").View;
 const templates = @import("templates.zig");
 const function_calls = @import("function_calls.zig");
 const validation = @import("validation.zig");
@@ -17,184 +18,232 @@ const aggregates = @import("aggregates.zig");
 const typst_requests = @import("typst_requests.zig");
 const Error = Machine.Error;
 
-pub fn runUntil(self: *Machine, task_end: ?usize, depth: usize) Error!Value {
-    while (self.frames.items.len != 0) {
-        const frame_index = self.frames.items.len - 1;
-        const function_index = self.frames.items[frame_index].function;
-        const function = &self.program.functions[function_index];
-        const ip = self.frames.items[frame_index].ip;
-        if (task_end) |end| {
-            if (frame_index == 0 and ip == end) return templates.materialize(self, try self.pop());
-        } else if (self.host.tasks) |schedule| {
-            // Only script/module entries contain planned regions. User
-            // function loops retain the original interpreter hot path.
-            if (frame_index == 0 or self.frames.items[frame_index].module_init != null) {
-                if (taskRegion(self, self.frames.items[frame_index].function, ip)) |region| {
-                    _ = try schedule.dispatch(self, region);
+pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
+    dispatch: while (self.frames.items.len != 0) {
+        const index = self.frames.items.len - 1;
+        const active = self.frames.items[index];
+        const function = &self.program.functions[active.function];
+        const code = function.code;
+        const base = active.base;
+        const tasks = if (stop == null and (index == 0 or active.destination == .module_init)) self.host.tasks else null;
+        const boundary = if (index == 0) stop else null;
+        var frame = View.init(self, base, function);
+        var ip = active.ip;
+        errdefer if (self.frames.items.len == index + 1) {
+            self.frames.items[index].ip = ip;
+        };
+        while (true) {
+            if (boundary) |task| {
+                if (ip == task.end) {
+                    self.frames.items[index].ip = ip;
+                    return templates.materialize(self, try frame.read(task.result));
                 }
+                if (ip < task.start or ip > task.end) return self.fail("invalid task region", .{});
             }
-            if (self.frames.items[frame_index].ip != ip) continue;
-        }
-        if (ip >= function.code.len) return self.fail("function '{s}' has no return instruction", .{function.name});
-        const instruction = function.code[ip];
-        self.cursor = .{ .instruction = .{ .function = function_index, .ip = ip } };
-        try self.tick();
-        self.frames.items[frame_index].ip += 1;
-        switch (instruction.op) {
-            .import_module => try function_calls.importModule(self, instruction),
-            .check_module => try function_calls.checkModule(self, instruction),
-            .constant => {
-                if (instruction.a >= self.program.constants.len) return self.fail("invalid bytecode constant index", .{});
-                // Internal read-only templates can be passed straight to
-                // native readers. Stores and returns materialize them.
-                const value = self.program.constants[instruction.a];
-                if (value != .omitted) try validation.checkFiniteExternal(self, value);
-                try self.push(value);
-            },
-            .load_global => {
-                if (instruction.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
-                if (!self.initialized[instruction.a]) return self.fail("variable '{s}' is used before initialization", .{self.program.global_names[instruction.a]});
-                try self.push(self.globals[instruction.a]);
-            },
-            .store_global => {
-                if (instruction.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
-                if (self.program.readonly_globals[instruction.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[instruction.a]});
-                self.globals[instruction.a] = try validation.coerce(self, try templates.materialize(self, try self.pop()), self.program.global_types[instruction.a]);
-                self.initialized[instruction.a] = true;
-            },
-            .load_local, .store_local => {
-                if (instruction.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
-                const slot = self.frames.items[frame_index].local_base + instruction.a;
-                if (instruction.op == .load_local) {
-                    if (!self.local_initialized.items[slot]) return self.fail("local variable is used before initialization", .{});
-                    try self.push(self.locals.items[slot]);
-                } else {
-                    self.locals.items[slot] = try validation.coerce(self, try templates.materialize(self, try self.pop()), function.local_types[instruction.a]);
-                    self.local_initialized.items[slot] = true;
-                }
-            },
-            .pop => _ = try self.pop(),
-            .duplicate => {
-                const value = try templates.materialize(self, try self.peek());
-                // Both stack entries represent the same evaluated value,
-                // including when that value began as a read-only template.
-                self.stack.items[self.stack.items.len - 1] = value;
-                try self.push(value);
-            },
-            .add, .subtract, .multiply, .divide, .remainder, .power => {
-                const right = try self.pop();
-                const left = try self.pop();
-                try self.push(try operators.arithmetic(self, instruction.op, left, right));
-            },
-            .list_append => {
-                const right = try self.pop();
-                const left = try self.pop();
-                try lists.appendList(self, left, right);
-            },
-            .list_append_items => try lists.appendListItems(self, instruction),
-            .positive => try operators.positive(self),
-            .negate => try operators.negate(self),
-            .logical_not => {
-                const value = try validation.boolean(self, try self.pop());
-                try self.push(.{ .boolean = !value });
-            },
-            .equal, .not_equal => {
-                const right = try self.pop();
-                const left = try self.pop();
-                const equal = try operators.valuesEqual(self, left, right);
-                try self.push(.{ .boolean = if (instruction.op == .equal) equal else !equal });
-            },
-            .less, .less_equal, .greater, .greater_equal => {
-                const right = try self.pop();
-                const left = try self.pop();
-                const order = try operators.compare(self, left, right);
-                try self.push(.{ .boolean = numeric.comparisonOp(instruction.op).?.matches(order) });
-            },
-            .jump => try jump(self, instruction.a),
-            .jump_if_false => if (!try validation.boolean(self, try self.pop())) {
-                try jump(self, instruction.a);
-            },
-            .iterate_init => try iteration.iterateInit(self, instruction),
-            .iterate_test => try iteration.iterateTest(self),
-            .iterate_advance => try iteration.iterateAdvance(self),
-            .call => try function_calls.enter(self, instruction.a, instruction.b),
-            .call_value, .bind_function => try function_calls.callFromStack(self, instruction),
-            .bind_arguments => try function_calls.bindArguments(self, instruction.a, instruction.b),
-            .call_builtin => try builtin_calls.callBuiltin(self, instruction.a, instruction.b),
-            .return_value => {
-                const result = try validation.coerce(self, try templates.materialize(self, try self.pop()), function.result);
-                const completed = self.frames.pop().?;
-                self.locals.items.len = completed.local_base;
-                self.local_initialized.items.len = completed.local_base;
-                self.stack.items.len = completed.stack_base;
-                if (completed.module_init) |module_index| {
-                    self.module_states[module_index] = 2;
-                } else {
-                    if (self.frames.items.len == depth) return result;
-                    try self.push(result);
-                }
-            },
-            .make_vec3 => {
-                const z = try self.pop();
-                const y = try self.pop();
-                const x = try self.pop();
-                try self.push(numeric.makeVector(3, .{ x, y, z }) catch |err| return failures.numericFailure(self, err));
-            },
-            .make_vec2 => {
-                const y = try self.pop();
-                const x = try self.pop();
-                try self.push(numeric.makeVec2(x, y) catch |err| return failures.numericFailure(self, err));
-            },
-            .make_list => {
-                const args = try self.arguments(instruction.a);
-                try lists.prepareListItems(self, args);
-                const value = try lists.allocateList(self, .{ .view = args });
-                value.list.owned.owner = self.identity;
-                self.stack.items.len -= instruction.a;
-                try self.push(value);
-            },
-            .make_dict => {
-                const count = std.math.mul(usize, instruction.a, 2) catch return self.fail("invalid bytecode dictionary size", .{});
-                const args = try self.arguments(count);
-                const value = try aggregates.makeDict(self, args);
-                self.stack.items.len -= count;
-                try self.push(value);
-            },
-            .make_record => {
-                const args = try self.arguments(instruction.b);
-                const value = try aggregates.makeRecord(self, instruction.a, args);
-                self.stack.items.len -= instruction.b;
-                try self.push(value);
-            },
-            .index => {
-                const index_value = try self.pop();
-                const object = try self.pop();
-                try self.push(try aggregates.readIndex(self, object, index_value));
-            },
-            .set_index => {
-                const value = try self.pop();
-                const key = try self.pop();
-                const object = try self.pop();
-                try aggregates.setIndex(self, object, key, value);
-            },
-            .slice => try lists.slice(self, instruction),
-            .field => try aggregates.readField(self, instruction),
-            .set_field => try aggregates.writeField(self, instruction),
-            .typst => try typst_requests.typesetBlock(self, instruction, frame_index, function.*, ip),
-            .typst_module => try typst_requests.createModule(self, instruction),
-            .typst_metrics => try typst_requests.textMetrics(self, instruction),
-            .halt => {
-                if (self.frames.items.len != 1) return self.fail("halt is only valid in the script", .{});
-                if (self.module_states.len != 0) self.module_states[0] = 2;
-                self.frames.clearRetainingCapacity();
-                self.locals.clearRetainingCapacity();
-                self.local_initialized.clearRetainingCapacity();
-                self.stack.clearRetainingCapacity();
-                return .unit;
-            },
+            if (ip >= code.len) return self.fail("function '{s}' has no return instruction", .{function.name});
+            const ins = code[ip];
+            if (tasks) |schedule| {
+                if (ins.mode == .tagged) if (taskRegion(self, active.function, ip)) |region| {
+                    self.frames.items[index].ip = ip;
+                    _ = try schedule.dispatch(self, region);
+                    if (self.frames.items[index].ip != ip) continue :dispatch;
+                    frame = View.init(self, base, function);
+                };
+            }
+            self.cursor = .{ .instruction = .{ .function = active.function, .ip = ip } };
+            try self.tick();
+            ip += 1;
+            if (ins.mode != .tagged) try checkMode(frame, ins);
+            switch (ins.op) {
+                .import_module => {
+                    self.frames.items[index].ip = ip;
+                    try function_calls.importModule(self, ins);
+                    continue :dispatch;
+                },
+                .check_module => try function_calls.checkModule(self, ins),
+                .constant => {
+                    if (ins.a >= self.program.constants.len) return self.fail("invalid bytecode constant index", .{});
+                    // Immutable templates can go directly to native readers.
+                    const value = self.program.constants[ins.a];
+                    if (value != .omitted) try validation.checkFiniteExternal(self, value);
+                    try frame.write(ins.dst, value);
+                },
+                .load_global => {
+                    if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
+                    if (!self.initialized[ins.a]) return self.fail("variable '{s}' is used before initialization", .{self.program.global_names[ins.a]});
+                    try frame.write(ins.dst, self.globals[ins.a]);
+                },
+                .store_global => {
+                    if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
+                    if (self.program.readonly_globals[ins.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[ins.a]});
+                    self.globals[ins.a] = try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), self.program.global_types[ins.a]);
+                    self.initialized[ins.a] = true;
+                },
+                .load_local => {
+                    if (ins.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
+                    if (!frame.defined[ins.a]) return self.fail("local variable is used before initialization", .{});
+                    if (ins.dst != ins.a) try frame.write(ins.dst, frame.values[ins.a]);
+                },
+                .store_local => {
+                    if (ins.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
+                    frame.put(ins.a, try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), function.local_types[ins.a]));
+                },
+                .pop => _ = try frame.read(ins.b),
+                .duplicate => {
+                    const value = try templates.materialize(self, try frame.read(ins.b));
+                    try frame.writeMany(ins.dst, &.{ value, value });
+                },
+                .add, .subtract, .multiply, .divide, .remainder, .power => {
+                    const left = try frame.read(ins.a);
+                    const right = try frame.read(ins.b);
+                    try frame.output(ins.dst, 1);
+                    const value = try operators.arithmetic(self, ins.op, left, right);
+                    if (left == .handle or right == .handle) frame = View.init(self, base, function);
+                    frame.put(ins.dst, value);
+                },
+                .positive => try frame.write(ins.dst, try operators.positive(self, try frame.read(ins.b))),
+                .negate => {
+                    try frame.output(ins.dst, 1);
+                    const value = try operators.negate(self, try frame.read(ins.b));
+                    frame = View.init(self, base, function);
+                    frame.put(ins.dst, value);
+                },
+                .logical_not => {
+                    const value = try validation.boolean(self, try frame.read(ins.b));
+                    try frame.write(ins.dst, .{ .boolean = !value });
+                },
+                .equal, .not_equal => {
+                    try frame.output(ins.dst, 1);
+                    const equal = try operators.valuesEqual(self, try frame.read(ins.a), try frame.read(ins.b));
+                    frame.put(ins.dst, .{ .boolean = if (ins.op == .equal) equal else !equal });
+                },
+                .less, .less_equal, .greater, .greater_equal => {
+                    const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
+                    try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
+                },
+                .jump, .jump_if_false => {
+                    if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) {
+                        if (ins.a >= code.len) return self.fail("invalid bytecode jump destination", .{});
+                        ip = ins.a;
+                    }
+                },
+                .iterate_init => {
+                    if (ins.a > 1) return self.fail("invalid bytecode iteration mode", .{});
+                    const args = try frame.inputs(ins.b, if (ins.a == 0) 3 else 1);
+                    const values = try iteration.iterateInit(self, args);
+                    try frame.writeMany(ins.dst, &values);
+                },
+                .iterate_test, .iterate_advance => {
+                    const args = (try frame.inputs(ins.b, 3))[0..3];
+                    const pair = if (ins.op == .iterate_test) try iteration.iterateTest(self, args) else try iteration.iterateAdvance(self, args);
+                    try frame.writeMany(ins.dst, &pair);
+                },
+                .call, .call_builtin, .call_value, .bind_function => {
+                    try frame.output(ins.dst, 1);
+                    const destination = base + ins.dst;
+                    const count = if (ins.op == .call or ins.op == .call_builtin) ins.b else std.math.add(u32, ins.b, 1) catch return frame.invalid();
+                    const args = try frame.inputs(ins.dst, count);
+                    self.frames.items[index].ip = ip;
+                    if (ins.op == .call) {
+                        try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, .{ .register = destination });
+                    } else {
+                        const value = if (ins.op == .call_builtin)
+                            try builtin_calls.callBuiltin(self, ins.a, args)
+                        else
+                            try function_calls.indirect(self, ins, destination, args[0]) orelse continue :dispatch;
+                        self.registers.put(destination, value);
+                    }
+                    continue :dispatch;
+                },
+                .bind_arguments => {
+                    try frame.output(ins.dst, ins.b);
+                    try function_calls.bindArguments(self, ins.a, try frame.inputs(ins.dst, ins.b));
+                },
+                .return_value => {
+                    if (boundary != null) return self.fail("invalid task return", .{});
+                    const result = try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), function.result);
+                    self.frames.items.len = index;
+                    self.registers.release(base);
+                    switch (active.destination) {
+                        .external => return result,
+                        .register => |slot| self.registers.put(slot, result),
+                        .module_init => |module| self.module_states[module] = 2,
+                        .default => {
+                            self.cursor = active.call_site;
+                            try function_calls.resumeDefault(self, result);
+                        },
+                    }
+                    continue :dispatch;
+                },
+                .make_vec3 => {
+                    const xyz = (try frame.inputs(ins.b, 3))[0..3];
+                    try frame.write(ins.dst, numeric.makeVector(3, xyz.*) catch |err| return failures.numericFailure(self, err));
+                },
+                .make_vec2 => {
+                    const x = try frame.read(ins.a);
+                    const y = try frame.read(ins.b);
+                    try frame.write(ins.dst, numeric.makeVec2(x, y) catch |err| return failures.numericFailure(self, err));
+                },
+                .make_list => try frame.write(ins.dst, try lists.literal(self, try frame.inputs(ins.b, ins.a))),
+                .make_dict => {
+                    const n = ins.arity() orelse return self.fail("invalid bytecode dictionary size", .{});
+                    try frame.write(ins.dst, try aggregates.makeDict(self, try frame.inputs(ins.b, n.consumed)));
+                },
+                .make_record => try frame.write(ins.dst, try aggregates.makeRecord(self, ins.a, try frame.inputs(ins.dst, ins.b))),
+                .list_append => try lists.appendList(self, try frame.read(ins.a), try frame.read(ins.b)),
+                .list_append_items => try lists.appendListItems(self, frame, ins),
+                .index => try frame.write(ins.dst, try aggregates.readIndex(self, try frame.read(ins.a), try frame.read(ins.b))),
+                .set_index => {
+                    const args = try frame.inputs(ins.b, 3);
+                    try aggregates.setIndex(self, args[0], args[1], args[2]);
+                },
+                .slice => try lists.slice(self, ins, frame),
+                .field => {
+                    try frame.output(ins.dst, 1);
+                    const value = try aggregates.readField(self, ins, try frame.read(ins.dst));
+                    frame = View.init(self, base, function);
+                    frame.put(ins.dst, value);
+                },
+                .set_field => {
+                    const args = try frame.inputs(ins.dst, 2);
+                    try aggregates.writeField(self, ins, args[0], args[1]);
+                },
+                .typst, .typst_module, .typst_metrics => {
+                    try frame.output(ins.dst, 1);
+                    self.frames.items[index].ip = ip;
+                    typst_requests.execute(self, ins, index, function, ip - 1, frame) catch |err| {
+                        ip = self.frames.items[index].ip;
+                        return err;
+                    };
+                    continue :dispatch;
+                },
+                .halt => {
+                    if (index != 0 or boundary != null or active.function != self.program.entry or active.destination != .external)
+                        return self.fail("halt is only valid in the script", .{});
+                    if (self.module_states.len != 0) self.module_states[0] = 2;
+                    self.frames.clearRetainingCapacity();
+                    self.registers.release(base);
+                    return .unit;
+                },
+            }
         }
     }
     return .unit;
+}
+
+/// The compiler currently emits tagged operations. A typed instruction in
+/// external bytecode has to prove its operands as well as its opcode.
+fn checkMode(frame: View, ins: bytecode.Instruction) Error!void {
+    const regs = ins.registers(@intCast(frame.values.len)) catch return frame.machine.fail("invalid bytecode instruction mode or operands", .{});
+    const tag: std.meta.Tag(Value) = if (ins.mode == .int) .int else .number;
+    switch (regs.reads) {
+        .pair => |pair| for (pair) |slot| {
+            if (try frame.read(slot) != tag) return frame.machine.fail("invalid bytecode numeric input", .{});
+        },
+        .window => |w| for (try frame.inputs(w.base, w.len)) |value| {
+            if (value != tag) return frame.machine.fail("invalid bytecode numeric input", .{});
+        },
+    }
 }
 
 fn taskRegion(self: *const Machine, function: u32, ip: usize) ?*const bytecode.TaskRegion {
@@ -215,10 +264,4 @@ fn taskRegion(self: *const Machine, function: u32, ip: usize) ?*const bytecode.T
 pub fn stringConstant(self: *Machine, index: u32) Error![]const u8 {
     if (index >= self.program.constants.len or self.program.constants[index] != .string) return self.fail("invalid bytecode string constant", .{});
     return self.program.constants[index].string;
-}
-
-fn jump(self: *Machine, destination: u32) Error!void {
-    const frame = &self.frames.items[self.frames.items.len - 1];
-    if (destination >= self.program.functions[frame.function].code.len) return self.fail("invalid bytecode jump destination", .{});
-    frame.ip = destination;
 }

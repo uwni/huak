@@ -21,30 +21,57 @@ pub fn callable(self: *Machine, index: u32) Error!*const bytecode.Function {
     return function;
 }
 
-pub fn callValue(self: *Machine, value: Value, count: usize) Error!void {
+/// A checked private window in a caller frame, or an independent buffer
+/// owned by a native invocation. Only offsets survive growth of the file.
+pub const Args = union(enum) {
+    window: struct { base: usize, count: usize },
+    external: []Value,
+
+    pub const empty: Args = .{ .external = &.{} };
+
+    pub fn values(self: Args, vm: *Machine) []Value {
+        return switch (self) {
+            .window => |w| vm.registers.values.items[w.base..][0..w.count],
+            .external => |args| args,
+        };
+    }
+};
+
+/// A native call or partial application returns immediately. A null result
+/// transfers control to a new bytecode frame with the same destination.
+pub fn callValue(self: *Machine, value: Value, args: Args, destination: Machine.Return) Error!?Value {
     if (value != .function) return self.fail("expected function, received {f}", .{self.program.fmtType(value.valueType())});
-    if (value.function == .bound) return applyFunction(self, value.function, count, &.{}, false);
     switch (value.function) {
         .bytecode => |index| {
             const function = try callable(self, index);
-            // `.call` enters in bound slot order; `.call_value` receives call-site
-            // positional arguments and must bind when named parameters exist.
-            if (function.hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false);
-            try enter(self, index, count);
+            if (!function.hasNamedParameters()) {
+                try enter(self, index, args, destination);
+                return null;
+            }
         },
         .native => |index| {
             const id = builtin.idAt(index) orelse return self.fail("invalid native function reference", .{});
-            if (builtin.signature(id).hasNamedParameters()) return applyFunction(self, value.function, count, &.{}, false);
-            try builtin_calls.callBuiltin(self, index, count);
+            if (!builtin.signature(id).hasNamedParameters()) return try builtin_calls.callBuiltin(self, index, args.values(self));
         },
-        .bound => unreachable,
+        .bound => {},
     }
+    return applyFunction(self, value.function, args.values(self), &.{}, false, destination);
+}
+
+pub fn indirect(self: *Machine, ins: bytecode.Instruction, base: usize, callee: Value) Error!?Value {
+    const args: Args = .{ .window = .{ .base = base + 1, .count = ins.b } };
+    const destination: Machine.Return = .{ .register = base };
+    if (ins.op == .call_value and ins.a == 0) return callValue(self, callee, args, destination);
+    if (callee != .function) return self.fail("expected function", .{});
+    if (ins.a > self.program.argument_names.len) return self.fail("invalid function argument names", .{});
+    const names = if (ins.a == 0) &.{} else self.program.argument_names[ins.a - 1];
+    if (ins.a != 0 and names.len != ins.b) return self.fail("invalid function argument names", .{});
+    return applyFunction(self, callee.function, args.values(self), names, ins.op == .bind_function, destination);
 }
 
 /// Both .with and named function-value calls use this binding path. Bound
 /// arguments are evaluated at .with; only explicit values are retained.
-fn applyFunction(self: *Machine, function: types.Function, count: usize, names: []const ?[]const u8, partial: bool) Error!void {
-    if (names.len != 0 and names.len != count) return self.fail("invalid function argument names", .{});
+fn applyFunction(self: *Machine, function: types.Function, args: []const Value, names: []const ?[]const u8, partial: bool, destination: Machine.Return) Error!?Value {
     const target = function.target();
     if (!partial and target == .bytecode) _ = try callable(self, target.bytecode);
     const parameters = arguments.Parameters.init(self.program, target) catch |err| switch (err) {
@@ -54,7 +81,7 @@ fn applyFunction(self: *Machine, function: types.Function, count: usize, names: 
         error.InvalidParameterNames => return self.fail("invalid function parameter names", .{}),
     };
     const prior = if (function == .bound) function.bound else null;
-    const binding = arguments.Binding(Value).order(self.gpa, parameters, if (prior) |p| p.arguments else &.{}, if (prior) |p| p.names else &.{}, try self.arguments(count), names) catch |err| switch (err) {
+    const binding = arguments.Binding(Value).order(self.gpa, parameters, if (prior) |p| p.arguments else &.{}, if (prior) |p| p.names else &.{}, args, names) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.PositionalOnlyArgument => return self.fail("positional-only parameter cannot be passed by name", .{}),
         else => return self.fail("invalid function arguments: {t}", .{err}),
@@ -72,26 +99,26 @@ fn applyFunction(self: *Machine, function: types.Function, count: usize, names: 
         };
         const bound = try self.arena.allocator().create(types.Function.Bound);
         bound.* = .{ .target = target, .arguments = values, .names = labels, .owner = self.identity };
-        self.stack.items.len -= count;
-        return self.push(.{ .function = .{ .bound = bound } });
+        return .{ .function = .{ .bound = bound } };
     }
-    for (ordered, 0..) |*slot, i| if (slot.* == .empty) {
-        const default: Value = switch (parameters.missing(i)) {
-            .call => |index| try self.invokeFunction(.{ .function = .{ .bytecode = index } }, &.{}),
-            .constant => |v| v,
-            .omitted => .omitted,
-            .required => if (parameters.native_minimum == null and i >= parameters.positional_count)
-                return self.fail("missing required named argument '{s}'", .{parameters.names[i]})
-            else
-                return self.fail("missing function argument '{s}'", .{parameters.names[i]}),
-        };
-        slot.* = .{ .supplied = default };
-    };
-    self.stack.items.len -= count;
-    for (ordered) |slot| try self.push(slot.value().?);
     switch (target) {
-        .bytecode => |index| try enter(self, index, ordered.len),
-        .native => |index| try builtin_calls.callBuiltin(self, index, ordered.len),
+        .bytecode => |index| {
+            const f = &self.program.functions[index];
+            try checkParameters(self, f, ordered.len);
+            const base = try self.registers.reserve(self, f, ordered.len);
+            for (ordered, 0..) |slot, i| if (slot.value()) |item| self.registers.put(base + i, item);
+            try complete(self, .{ .function = index, .base = base, .destination = destination, .count = ordered.len });
+            return null;
+        },
+        .native => |index| {
+            const values = try self.gpa.alloc(Value, ordered.len);
+            defer self.gpa.free(values);
+            for (ordered, values, 0..) |slot, *out, i| out.* = slot.value() orelse switch (parameters.missing(i)) {
+                .omitted => .omitted,
+                else => return self.fail("missing function argument '{s}'", .{parameters.names[i]}),
+            };
+            return try builtin_calls.callBuiltin(self, index, values);
+        },
     }
 }
 
@@ -101,8 +128,7 @@ pub fn importModule(self: *Machine, instruction: bytecode.Instruction) Error!voi
     if (self.module_states[instruction.a] == 1) return self.fail("cyclic module initialization", .{});
     if (self.module_states[instruction.a] == 2) return;
     self.module_states[instruction.a] = 1;
-    try enter(self, self.program.modules[instruction.a].entry, 0);
-    self.frames.items[self.frames.items.len - 1].module_init = instruction.a;
+    try enter(self, self.program.modules[instruction.a].entry, .empty, .{ .module_init = instruction.a });
 }
 
 /// A module export is used only after the module has been initialized.
@@ -111,28 +137,9 @@ pub fn checkModule(self: *Machine, instruction: bytecode.Instruction) Error!void
         return self.fail("module is not initialized; execute its import before using its exports", .{});
 }
 
-/// Calls or partially applies the function value below the arguments.
-pub fn callFromStack(self: *Machine, instruction: bytecode.Instruction) Error!void {
-    const count: usize = instruction.b;
-    if (count >= self.stack.items.len) return self.fail("invalid function call operands", .{});
-    const first = self.stack.items.len - count - 1;
-    const callee = self.stack.items[first];
-    @memmove(self.stack.items[first..][0..count], self.stack.items[first + 1 ..]);
-    self.stack.items.len -= 1;
-    if (instruction.op == .call_value and instruction.a == 0) {
-        try callValue(self, callee, count);
-    } else {
-        if (callee != .function) return self.fail("expected function", .{});
-        if (instruction.a > self.program.argument_names.len) return self.fail("invalid function argument names", .{});
-        const names = if (instruction.a == 0) &.{} else self.program.argument_names[instruction.a - 1];
-        try applyFunction(self, callee.function, count, names, instruction.op == .bind_function);
-    }
-}
-
-pub fn bindArguments(self: *Machine, index: u32, count: u32) Error!void {
+pub fn bindArguments(self: *Machine, index: u32, args: []Value) Error!void {
     if (index >= self.program.argument_bindings.len) return self.fail("invalid bytecode argument binding", .{});
     const binding = self.program.argument_bindings[index];
-    const args = try self.arguments(count);
     binding.apply(Value, self.gpa, args) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidBindingCount => return self.fail("invalid bytecode argument binding count", .{}),
@@ -140,51 +147,108 @@ pub fn bindArguments(self: *Machine, index: u32, count: u32) Error!void {
     };
 }
 
-pub fn enter(self: *Machine, function_index: u32, count: usize) Error!void {
-    if (function_index >= self.program.functions.len) return self.fail("invalid bytecode function index", .{});
-    if (self.frames.items.len + self.outer_call_depth >= self.limits.call_depth) return self.fail("call depth limit ({d}) exceeded", .{self.limits.call_depth});
-    const function = self.program.functions[function_index];
-    if (!function.acceptsCount(count) or function.parameters.len > function.local_types.len)
-        return self.fail("invalid argument count for '{s}'", .{function.name});
-    if (function.variadic != null and (function.parameters.len == 0 or !function.parameters[function.parameters.len - 1].is(.list)))
-        return self.fail("invalid variadic parameter for '{s}'", .{function.name});
-    const fixed = function.fixedCount();
-    if (function.default_functions.len != 0 and function.default_functions.len != function.parameters.len) return self.fail("invalid function defaults", .{});
-    if (function.defaults.len != 0) {
+fn checkDepth(self: *Machine) Error!void {
+    if (self.frames.items.len >= self.limits.call_depth -| self.outer_call_depth)
+        return self.fail("call depth limit ({d}) exceeded", .{self.limits.call_depth});
+}
+
+fn checkParameters(self: *Machine, f: *const bytecode.Function, count: usize) Error!void {
+    if (!f.acceptsCount(count) or f.parameters.len > f.local_types.len)
+        return self.fail("invalid argument count for '{s}'", .{f.name});
+    const fixed = f.fixedCount();
+    if (f.variadic != null and !f.parameters[fixed].is(.list))
+        return self.fail("invalid variadic parameter for '{s}'", .{f.name});
+    if (f.defaults.len != 0 or f.default_functions.len != 0) {
         var optional = false;
-        for (function.defaults[0..function.positionalCount()], 0..) |value, i| {
-            if (value != null or (function.default_functions.len != 0 and function.default_functions[i] != null)) optional = true else if (optional)
-                return self.fail("invalid default parameter order for '{s}'", .{function.name});
+        for (0..f.parameters.len) |i| {
+            const constant = f.defaults.len != 0 and f.defaults[i] != null;
+            const expression = f.default_functions.len != 0 and f.default_functions[i] != null;
+            if (constant and expression) return self.fail("invalid function defaults", .{});
+            if (constant or expression) {
+                if (i == fixed) return self.fail("variadic parameter cannot have a default for '{s}'", .{f.name});
+                optional = true;
+            } else if (optional and i < f.positionalCount())
+                return self.fail("invalid default parameter order for '{s}'", .{f.name});
         }
-        if (function.variadic != null and function.defaults[fixed] != null)
-            return self.fail("variadic parameter cannot have a default for '{s}'", .{function.name});
     }
-    var supplied = count;
-    if (function.default_functions.len != 0) while (supplied < fixed) : (supplied += 1) {
-        const value = if (function.default_functions[supplied]) |default|
-            try self.invokeFunction(.{ .function = .{ .bytecode = default } }, &.{})
-        else
-            function.defaults[supplied].?;
-        try self.push(value);
-    };
-    const args = try self.arguments(supplied);
-    const local_base = self.locals.items.len;
-    const new_length = std.math.add(usize, local_base, function.local_types.len) catch return error.OutOfMemory;
-    try self.locals.resize(self.gpa, new_length);
-    try self.local_initialized.resize(self.gpa, new_length);
-    @memset(self.locals.items[local_base..], .unit);
-    @memset(self.local_initialized.items[local_base..], false);
-    for (function.parameters[0..fixed], 0..) |expected, index| {
-        const arg = if (index < args.len) args[index] else function.defaults[index].?;
-        self.locals.items[local_base + index] = try validation.coerce(self, try templates.materialize(self, arg), expected);
-        self.local_initialized.items[local_base + index] = true;
+}
+
+pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Return) Error!void {
+    if (index >= self.program.functions.len) return self.fail("invalid bytecode function index", .{});
+    try checkDepth(self);
+    const f = &self.program.functions[index];
+    const count = source.values(self).len;
+    try checkParameters(self, f, count);
+    const base = try self.registers.reserve(self, f, 0);
+    const args = source.values(self);
+    if (count < f.fixedCount() and f.default_functions.len != 0) {
+        @memcpy(self.registers.values.items[base..][0..count], args);
+        @memset(self.registers.defined.items[base..][0..count], true);
+        return complete(self, .{ .function = index, .base = base, .destination = destination, .count = f.fixedCount(), .next = count });
     }
-    if (function.variadic) |element| {
+    try bind(self, f, index, base, destination, args);
+}
+
+/// Defaults execute in the caller's scope before coercion and before the
+/// callee enters the trace. Suspend only indices; a recursive default uses
+/// the ordinary VM loop and call limit rather than native recursion.
+pub const Pending = struct {
+    function: u32,
+    base: usize,
+    destination: Machine.Return,
+    count: usize,
+    next: usize = 0,
+};
+
+pub fn resumeDefault(self: *Machine, value: Value) Error!void {
+    const call = self.pending.pop().?;
+    self.registers.put(call.base + call.next - 1, value);
+    try complete(self, call);
+}
+
+fn complete(self: *Machine, call: Pending) Error!void {
+    const f = &self.program.functions[call.function];
+    for (call.next..f.fixedCount()) |i| {
+        const slot = call.base + i;
+        if (self.registers.defined.items[slot]) continue;
+        if (f.default_functions.len != 0) if (f.default_functions[i]) |index| {
+            const expression = try callable(self, index);
+            if (expression.parameters.len != 0) return self.fail("invalid function defaults", .{});
+            var pending = call;
+            pending.next = i + 1;
+            try self.pending.append(self.gpa, pending);
+            return enter(self, index, .empty, .default);
+        };
+        if (f.defaults.len != 0) if (f.defaults[i]) |constant| {
+            self.registers.put(slot, constant);
+            continue;
+        };
+        // Only a call by name can leave required slots empty. Its binding
+        // step checked the names. Positional calls passed acceptsCount.
+        const name = f.parameter_names[i];
+        if (i >= f.positionalCount()) return self.fail("missing required named argument '{s}'", .{name});
+        return self.fail("missing function argument '{s}'", .{name});
+    }
+    // A function-value call resolves names and defaults before entry, so
+    // a missing required argument takes precedence over the depth limit.
+    try checkDepth(self);
+    const args = self.registers.values.items[call.base..][0..call.count];
+    // The variadic tail is staging space, never an initialized temporary.
+    @memset(self.registers.defined.items[call.base + f.parameters.len ..], false);
+    try bind(self, f, call.function, call.base, call.destination, args);
+    self.registers.release(call.base + f.frame_len);
+}
+
+fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []Value) Error!void {
+    const fixed = f.fixedCount();
+    for (f.parameters[0..fixed], 0..) |expected, i| {
+        const arg = if (i < args.len) args[i] else f.defaults[i].?;
+        self.registers.put(base + i, try validation.coerce(self, try templates.materialize(self, arg), expected));
+    }
+    if (f.variadic) |element| {
         const remaining = args[@min(fixed, args.len)..];
         for (remaining) |*arg| arg.* = try validation.coerce(self, try templates.materialize(self, arg.*), element);
-        self.locals.items[local_base + fixed] = try lists.makeList(self, remaining);
-        self.local_initialized.items[local_base + fixed] = true;
+        self.registers.put(base + fixed, try lists.makeList(self, remaining));
     }
-    self.stack.items.len -= supplied;
-    try self.frames.append(self.gpa, .{ .function = function_index, .local_base = local_base, .stack_base = self.stack.items.len, .call_site = self.cursor });
+    try self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination, .call_site = self.cursor });
 }

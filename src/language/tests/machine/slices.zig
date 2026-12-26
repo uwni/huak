@@ -93,17 +93,18 @@ test "explicit dynamically void slice endpoints are not treated as omitted" {
 
 test "slice endpoint modes reject malformed bytecode before interpreting a sentinel" {
     const constants = [_]Value{ types.listView(&.{.{ .int = 1 }}), .{ .int = 0 }, .{ .int = 1 } };
-    const codes = [_][]const I{
-        &.{ins(.slice, 2)},
-        &.{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 1), ins(.constant, 2), ins(.slice, 1) },
-    };
-    for (codes) |code| {
-        var program = try testProgram(&.{.{ .name = "script", .code = code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{}, &.{});
+    const invalid_mode = [_]I{.{ .op = .slice, .a = 2, .mode = .tagged }};
+    const bad_sentinel = [_]I{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 1), ins(.constant, 2), ins(.slice, 1), ins(.halt, 0) };
+    for ([_]bool{ true, false }) |mode| {
+        var program = if (mode)
+            try testing.registerProgram(&.{.{ .name = "script", .code = &invalid_mode, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{}, &.{})
+        else
+            try testProgram(&.{.{ .name = "script", .code = &bad_sentinel, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{}, &.{});
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
-        try std.testing.expect(std.mem.startsWith(u8, machine.failure.?.text(), "invalid bytecode"));
+        try std.testing.expectEqualStrings(if (mode) "invalid bytecode slice endpoint mode" else "invalid bytecode open slice endpoint", machine.failure.?.text());
     }
 }
 

@@ -178,12 +178,12 @@ test "aggregate VM owner checks reject foreign dictionaries lists and structs" {
 
 test "aggregate VM malformed struct fields and bindings fail with diagnostics" {
     const cases = [_]struct { code: []const I, message: []const u8 }{
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, ins(.constant, 2), .{ .op = .set_field, .a = 1, .b = 1 } }, .message = "expected int" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 1, .b = 2 } }, .message = "invalid bytecode struct field slot" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 2 } }, .message = "unknown field 'wrong'" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 1, .b = 1 } }, .message = "invalid bytecode struct index" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 1 } }, .message = "argument binding count" },
-        .{ .code = &.{ ins(.constant, 0), ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 2 } }, .message = "argument binding slot" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, ins(.constant, 2), .{ .op = .set_field, .a = 1, .b = 1 }, ins(.halt, 0) }, .message = "expected int" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 1, .b = 2 }, ins(.halt, 0) }, .message = "invalid bytecode struct field slot" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 2 }, ins(.halt, 0) }, .message = "unknown field 'wrong'" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 1, .b = 1 }, ins(.halt, 0) }, .message = "invalid bytecode struct index" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 1 }, ins(.halt, 0) }, .message = "argument binding count" },
+        .{ .code = &.{ ins(.constant, 0), ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 2 }, ins(.halt, 0) }, .message = "argument binding slot" },
     };
     for (cases) |case| {
         var program = try testProgram(&.{.{ .name = "script", .code = case.code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .int = 1 }, .{ .string = "count" }, .{ .string = "wrong" } }, &.{}, &.{});
@@ -210,11 +210,10 @@ fn aggregateAllocationProbe(allocator: std.mem.Allocator, program: *const byteco
     _ = try builtin_calls.coreBuiltin(&machine, .dict_keys, &.{dict});
     _ = try builtin_calls.coreBuiltin(&machine, .dict_contains, &.{ dict, .{ .string = "graph" } });
     _ = try builtin_calls.coreBuiltin(&machine, .dict_remove, &.{ copied, .{ .string = "record" } });
-    try machine.push(dict);
-    try machine.push(record_value);
-    try function_calls.bindArguments(&machine, 0, 2);
-    try std.testing.expect(machine.stack.items[0] == .record);
-    try std.testing.expect(machine.stack.items[1] == .dict);
+    var args = [_]Value{ dict, record_value };
+    try function_calls.bindArguments(&machine, 0, &args);
+    try std.testing.expect(args[0] == .record);
+    try std.testing.expect(args[1] == .dict);
 }
 
 test "aggregate VM every allocation failure releases mixed graphs and argument buffers" {

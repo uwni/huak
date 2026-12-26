@@ -17,6 +17,24 @@ const TypstRequest = Machine.TypstRequest;
 const TypstBatchDiagnostic = Machine.TypstBatchDiagnostic;
 
 pub fn testProgram(functions: []const bytecode.Function, constants: []const Value, names: []const []const u8, global_types: []const Type) !bytecode.Program {
+    var program = try registerProgram(&.{}, constants, names, global_types);
+    errdefer program.deinit();
+    try assign(&program, functions, std.testing.allocator);
+    return program;
+}
+
+pub fn assign(program: *bytecode.Program, functions: []const bytecode.Function, scratch: std.mem.Allocator) !void {
+    const storage = program.arena.allocator();
+    const result = try storage.dupe(bytecode.Function, functions);
+    for (result) |*function| {
+        const layout = try bytecode.registers.allocate(function, storage, scratch);
+        defer layout.deinit(scratch);
+    }
+    program.functions = result;
+}
+
+/// Explicit registers for malformed code and control-flow probes.
+pub fn registerProgram(functions: []const bytecode.Function, constants: []const Value, names: []const []const u8, global_types: []const Type) !bytecode.Program {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer arena.deinit();
     const readonly = try arena.allocator().alloc(bool, names.len);

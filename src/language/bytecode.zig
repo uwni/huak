@@ -169,6 +169,18 @@ pub const Task = struct {
     global: u32,
     reads: []const u32,
     uses_typst: bool = false,
+
+    /// Both the coordinator and the isolated VM use the store's actual
+    /// source register. Only parameterless entries can start mid-frame.
+    pub fn resultRegister(self: Task, program: *const Program) ?u32 {
+        if (self.function >= program.functions.len) return null;
+        const f = &program.functions[self.function];
+        if (f.parameters.len != 0 or self.start >= self.end or self.end >= f.code.len) return null;
+        const store = f.code[self.end];
+        if (store.op != .store_global or store.mode != .tagged or store.a != self.global or store.b >= f.frame_len) return null;
+        if (self.global >= program.readonly_globals.len or program.readonly_globals[self.global]) return null;
+        return store.b;
+    }
 };
 /// Adjacent tasks in one basic block. end is after the final store_global.
 /// A read binds to an earlier producer in this region, or to its entry snapshot.

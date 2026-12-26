@@ -11,14 +11,13 @@ const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
 
 /// Slices a list by a range, open-ended when the instruction says so.
-pub fn slice(self: *Machine, instruction: bytecode.Instruction) Error!void {
+pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: @import("RegisterFile.zig").View) Error!void {
     if (instruction.a > 1) return self.fail("invalid bytecode slice endpoint mode", .{});
-    const step = try self.pop();
-    const stop = try self.pop();
-    const start = try self.pop();
-    const object = try self.pop();
+    try frame.output(instruction.dst, 1);
+    const args = (try frame.inputs(instruction.b, 4))[0..4];
+    const object, const start, const stop, const step = args.*;
     if (instruction.a == 1 and stop != .unit) return self.fail("invalid bytecode open slice endpoint", .{});
-    try self.push(try sliceList(self, object, start, if (instruction.a == 1) null else stop, step));
+    frame.put(instruction.dst, try sliceList(self, object, start, if (instruction.a == 1) null else stop, step));
 }
 
 pub fn mutableList(self: *Machine, value: Value) Error!*types.List.Storage {
@@ -42,6 +41,20 @@ pub fn prepareListItems(self: *Machine, items: []Value) Error!void {
     // earlier item. Shallow copies use checkFiniteItems without this step.
     for (items) |*item| item.* = try templates.materialize(self, item.*);
     try checkFiniteItems(self, items);
+}
+
+/// A make_list source window need not alias its destination. Keep any
+/// still-live template registers unchanged when building fresh elements.
+pub fn literal(self: *Machine, items: []const Value) Error!Value {
+    for (items) |item| if (templates.isTemplate(item)) {
+        const copy = try self.gpa.dupe(Value, items);
+        defer self.gpa.free(copy);
+        try prepareListItems(self, copy);
+        const result = try allocateList(self, .{ .view = copy });
+        result.list.owned.owner = self.identity;
+        return result;
+    };
+    return makeList(self, items);
 }
 
 fn checkFiniteItems(self: *Machine, items: []const Value) Error!void {
@@ -195,17 +208,14 @@ pub fn appendList(self: *Machine, target: Value, input: Value) Error!void {
         try list.append(self.arena.allocator(), value);
 }
 
-pub fn appendListItems(self: *Machine, instruction: bytecode.Instruction) Error!void {
+pub fn appendListItems(self: *Machine, frame: @import("RegisterFile.zig").View, instruction: bytecode.Instruction) Error!void {
     const append = self.cursor;
     self.cursor = .{ .literal = append.instruction };
-    const items = try self.arguments(instruction.a);
+    const first = std.math.add(u32, instruction.dst, 1) catch return frame.invalid();
+    try frame.output(first, instruction.a);
+    const items = try frame.inputs(first, instruction.a);
     try prepareListItems(self, items);
     self.cursor = append;
-    const start = self.stack.items.len - items.len;
-    const base = self.frames.items[self.frames.items.len - 1].stack_base;
-    if (start <= base) return self.fail("invalid bytecode operand stack underflow", .{});
-    const target = self.stack.items[start - 1];
-    self.stack.items.len = start - 1;
-    const list = try mutableList(self, target);
+    const list = try mutableList(self, try frame.read(instruction.dst));
     try list.appendList(self.arena.allocator(), .{ .view = items });
 }

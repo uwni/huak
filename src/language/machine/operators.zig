@@ -16,8 +16,7 @@ const testProgram = testing.testProgram;
 const ins = testing.ins;
 
 /// Unary `+` preserves a numeric, vector, linear or symbolic value.
-pub fn positive(self: *Machine) Error!void {
-    const value = try self.pop();
+pub fn positive(self: *Machine, value: Value) Error!Value {
     switch (value) {
         .int, .number, .quantity, .vec2, .vec3 => {},
         .handle => |handle| if (handle.kind != .variable and handle.kind != .linear and handle.kind != .expr) {
@@ -26,12 +25,11 @@ pub fn positive(self: *Machine) Error!void {
         else => return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(value.valueType())}),
     }
     try validation.checkFinite(self, value);
-    try self.push(value);
+    return value;
 }
 
 /// Unary `-`.
-pub fn negate(self: *Machine) Error!void {
-    const value = try self.pop();
+pub fn negate(self: *Machine, value: Value) Error!Value {
     const result: Value = if (value == .handle and value.handle.kind == .expr)
         try nativeBinary(self, .negate, .unit, value)
     else if (value == .handle)
@@ -42,7 +40,7 @@ pub fn negate(self: *Machine) Error!void {
             else => failures.numericFailure(self, err),
         };
     try validation.checkFinite(self, result);
-    try self.push(result);
+    return result;
 }
 
 pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {

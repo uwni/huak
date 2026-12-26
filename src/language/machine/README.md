@@ -11,12 +11,19 @@
 | 文件 | 职责 |
 | --- | --- |
 | `Host.zig` | VM 到宿主运行时的 VTable 接口定义（内建调用、Typst 批量请求与错误处理） |
-| `interpreter.zig` | 字节码主分派循环与调用栈帧管理 |
+| `RegisterFile.zig` | 连续的 `Value` 帧、逐槽初始化标记和限于当前帧的读写窗口 |
+| `interpreter.zig` | 按帧执行已分配寄存器的指令，维护指令预算、来源位置、任务边界与返回目的 |
 | `operators.zig`、`aggregates.zig`、`lists.zig`、`iteration.zig` | 算术/比较运算、列表/字典/记录聚合操作与范围/集合迭代 |
-| `function_calls.zig`、`builtin_calls.zig` | 用户函数、闭包、偏应用（`.with`）与内建函数调用分派 |
+| `function_calls.zig`、`builtin_calls.zig` | 用户函数、默认参数表达式、偏应用（`.with`）与内建函数调用分派 |
 | `templates.zig`、`typst_requests.zig` | `typ[...]` 模板展开与排版批请求组装 |
 | `partition.zig` | 供一维符号分段使用的 VM 适配入口 |
 | `validation.zig`、`failures.zig` | 运行时类型校验与带源位置的诊断错误构造 |
+
+## 帧与重入
+
+每次调用从同一寄存器区划出 `frame_len` 个槽，形参和其余局部变量占前缀。表达式写入临时槽，只有形参绑定和 `store_local` 能改写局部变量。每条指令按实际读取的槽检查初始化，按写入范围检查边界。局部直读指令仍在自己的源码位置检查初始化并计步。
+
+调用帧只记录基址、恢复位置、调用点和返回目的。返回值直接写入调用方的目的槽。表达式默认值逐个执行，等待绑定的函数在默认值求完后才进入调用链。宿主回调与默认值都可能使底层数组扩容，跨调用只保留索引。任务在独立 VM 中执行，结果取自紧接着的 `store_global` 指定的来源槽，提交与该条指令的计步归协调者。
 
 ## 测试
 

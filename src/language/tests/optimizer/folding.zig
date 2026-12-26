@@ -27,6 +27,7 @@ fn runTest(code: []const Instruction, locations: []const bc.Location, constants:
         .readonly_globals = &.{false},
     };
     defer program.deinit();
+    try @import("../machine/testing.zig").assign(&program, program.functions, std.testing.allocator);
     var machine = try Machine.init(std.testing.allocator, &program, host, execution_limits);
     defer machine.deinit();
     _ = machine.execute(&.{}) catch |err| {
@@ -179,7 +180,7 @@ test "jump targets form barriers and optimized back edges retain instruction lim
     var pool: std.ArrayList(Value) = .empty;
     try pool.append(arena.allocator(), .{ .int = 1 });
     // The jump enters at the second constant. Folding across that entry would
-    // turn a runtime stack error into a successful computation.
+    // turn a missing input into a successful computation.
     const incoming = [_]Instruction{
         .{ .op = .jump, .a = 2 }, .{ .op = .constant },     .{ .op = .constant },
         .{ .op = .add },          .{ .op = .store_global }, .{ .op = .halt },
@@ -187,7 +188,32 @@ test "jump targets form barriers and optimized back edges retain instruction lim
     const prior = [_]bc.Location{ .{}, .{}, .{}, .{ .span = .{ .start = 8, .end = 9 } }, .{}, .{} };
     var locations = prior;
     const reachable = try optimizer.optimize(arena.allocator(), &incoming, &pool, .{ .locations = &locations });
-    try compareLocated(&incoming, &prior, reachable, locations[0..reachable.len], pool.items);
+    for ([_][]const Instruction{ &incoming, reachable }, [_][]const bc.Location{ &prior, locations[0..reachable.len] }) |invalid, origins| {
+        // Both expression flows must still be unassemblable. With explicit
+        // register operands the missing input must fail at the same add.
+        try std.testing.expectError(error.InvalidBytecode, runTest(invalid, origins, pool.items, .{}, .{}));
+        const code = try arena.allocator().dupe(Instruction, invalid);
+        for (code, 0..) |*ins, ip| {
+            ins.mode = .tagged;
+            if (ins.op == .constant and ip + 1 < code.len and code[ip + 1].op == .add) ins.dst = 1;
+            if (ins.op == .add) ins.b = 1;
+        }
+        var program = try @import("../machine/testing.zig").registerProgram(&.{.{
+            .name = "jump target",
+            .frame_len = 2,
+            .code = code,
+            .locations = .{ .wide = origins },
+            .parameters = &.{},
+            .result = .unit,
+            .local_types = &.{},
+        }}, pool.items, &.{"result"}, &.{.any});
+        defer program.deinit();
+        var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try std.testing.expectEqualStrings("register is used before initialization", vm.failure.?.text());
+        try std.testing.expectEqualDeep(prior[3].span, vm.failure.?.diagnostic.span);
+    }
     const loop = [_]Instruction{
         .{ .op = .constant }, .{ .op = .pop }, .{ .op = .jump, .a = 0 },
     };

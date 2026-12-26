@@ -24,7 +24,7 @@ test "bytecode calls use separate locals and preserve recursive caller operands"
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 720), machine.getGlobal("answer").?.int);
-    try std.testing.expectEqual(@as(usize, 0), machine.locals.items.len);
+    try std.testing.expectEqual(@as(usize, 0), machine.registers.values.items.len);
     try std.testing.expectEqual(@as(usize, 0), machine.frames.items.len);
 }
 

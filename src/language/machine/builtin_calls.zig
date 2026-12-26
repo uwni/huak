@@ -15,28 +15,24 @@ const Error = Machine.Error;
 const ins = testing.ins;
 const testProgram = testing.testProgram;
 
-pub fn callBuiltin(self: *Machine, index_: u32, count: usize) Error!void {
+pub fn callBuiltin(self: *Machine, index_: u32, args: []Value) Error!Value {
     const id = builtin.idAt(index_) orelse return self.fail("invalid bytecode builtin", .{});
     const signature = builtin.signature(id);
-    if (!signature.acceptsCount(count)) return self.fail("invalid argument count for '{s}'", .{signature.name});
-    const args = try self.arguments(count);
+    if (!signature.acceptsCount(args.len)) return self.fail("invalid argument count for '{s}'", .{signature.name});
     for (args, 0..) |*arg, index| {
         if (arg.* == .omitted and index >= signature.minimum) continue;
         const expected = if (index < signature.args.len) signature.args[index] else signature.variadic.?;
         arg.* = try validation.coerce(self, arg.*, expected);
     }
     if (try coreBuiltin(self, id, args)) |value| {
-        self.stack.items.len -= count;
         try validation.checkFinite(self, value);
-        try self.push(try validation.coerceValidated(self, try templates.materializeValidated(self, value), signature.result));
-        return;
+        return validation.coerceValidated(self, try templates.materializeValidated(self, value), signature.result);
     }
     if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{signature.name});
     const value = self.host.callBuiltin(self.arena.allocator(), id, args, self) catch |err| return failures.nativeFailure(self, err);
     try validation.checkFiniteExternal(self, value);
-    self.stack.items.len -= count;
     const materialized = try templates.materializeValidated(self, value);
-    try self.push(try validation.coerceValidated(self, materialized, signature.result));
+    return validation.coerceValidated(self, materialized, signature.result);
 }
 
 /// Language primitives need no geometry/typesetting host.
