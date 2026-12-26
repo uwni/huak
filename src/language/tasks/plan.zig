@@ -16,7 +16,7 @@ pub const Builder = struct {
     program: *const bc.Program,
     summaries: []const effects.Summary,
     regions: std.ArrayList(bc.TaskRegion) = .empty,
-    remaining: ?usize = effects.limits.work,
+    budget: effects.Budget = .{},
 
     pub fn init(arena: Allocator, backing: Allocator, program: *const bc.Program) Allocator.Error!?Builder {
         if (!hasCandidate(program)) return null;
@@ -28,9 +28,7 @@ pub const Builder = struct {
     /// Process functions in index order. Heights describe pending expression
     /// values even when a register was coalesced with a local binding.
     pub fn add(self: *Builder, index: usize, layout: bc.registers.Layout) Allocator.Error!void {
-        // A failed proof discards the plan for the entire program. A budget
-        // spent exactly on the final read set may still have valid regions.
-        const remaining = if (self.remaining) |*n| n else return;
+        if (self.budget.exhausted) return;
         const program = self.program;
         const function = program.functions[index];
         if (!program.isEntry(index) or function.parameters.len != 0) return;
@@ -61,13 +59,11 @@ pub const Builder = struct {
                     // Include read-set initialization and duplicate-writer
                     // checks, not only opcode visits, in the planning budget.
                     const cost = end - start + program.global_types.len + tasks.items.len;
-                    if (cost > remaining.*) return self.abort();
-                    remaining.* -= cost;
-                    const result = try effects.expression(scratch, self.backing, program, self.summaries, function.code[start..end], remaining);
-                    if (remaining.* == 0) return self.abort();
+                    if (!self.budget.consume(cost)) return;
+                    const result = try effects.expression(scratch, self.backing, program, self.summaries, function.code[start..end], &self.budget);
+                    if (self.budget.exhausted) return;
                     if (result) |summary| {
-                        if (summary.reads.len > remaining.*) return self.abort();
-                        remaining.* -= summary.reads.len;
+                        if (!self.budget.consume(summary.reads.len)) return;
                         // This compact contract has no prior-version read slot.
                         // Keep self-rebinding serial rather than creating a cycle.
                         if (std.mem.findScalar(u32, summary.reads, global) == null) {
@@ -86,12 +82,10 @@ pub const Builder = struct {
         try flush(scratch, &self.regions, &tasks);
     }
 
-    fn abort(self: *Builder) void {
-        self.regions.clearRetainingCapacity();
-        self.remaining = null;
-    }
-
     pub fn finish(self: *const Builder, allocator: Allocator) Allocator.Error![]const bc.TaskRegion {
+        // Publish a complete plan only. Exactly spending the proof budget
+        // succeeds even if the final expression has no global dependencies.
+        if (self.budget.exhausted) return &.{};
         return duplicate(allocator, self.regions.items);
     }
 };
@@ -230,28 +224,35 @@ test "named argument permutations preserve picture proofs and every allocation f
     try std.testing.checkAllAllocationFailures(std.testing.allocator, namedAllocationExercise, .{});
 }
 
-test "the final dependency can use the last proof unit without canceling a completed plan" {
+test "the last proof unit can pay for an expression or its final dependency" {
+    const without_global = ProofTest.builder[0..4].* ++ ProofTest.builder[10..].*;
+    try checkPlanBudget(&without_global);
+    try checkPlanBudget(&ProofTest.builder);
+}
+
+fn checkPlanBudget(body: []const bc.Instruction) !void {
     const gpa = std.testing.allocator;
     var program = ProofTest.program(gpa);
     defer program.deinit();
     const arena = program.arena.allocator();
     const functions = try arena.dupe(bc.Function, program.functions);
     program.functions = functions;
+    functions[1].code = body;
     const initial = (try Builder.init(arena, gpa, &program)).?;
     const layout = try bc.registers.allocate(&functions[0], arena, gpa);
     defer layout.deinit(gpa);
     var measured = initial;
     try measured.add(0, layout);
-    const cost = initial.remaining.? - measured.remaining.?;
+    const cost = initial.budget.remaining - measured.budget.remaining;
     var exact = initial;
-    exact.remaining = cost;
+    exact.budget.remaining = cost;
     try exact.add(0, layout);
-    try std.testing.expectEqual(@as(?usize, 0), exact.remaining);
+    try std.testing.expectEqual(0, exact.budget.remaining);
     try std.testing.expectEqual(1, (try exact.finish(arena)).len);
     var short = initial;
-    short.remaining = cost - 1;
+    short.budget.remaining = cost - 1;
     try short.add(0, layout);
-    try std.testing.expect(short.remaining == null);
+    try std.testing.expect(short.budget.exhausted);
     try std.testing.expectEqual(0, (try short.finish(arena)).len);
 }
 
@@ -320,7 +321,7 @@ test "malformed permutations and exhausted proof budgets fall back to ordered ex
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const summaries = (try effects.analyze(arena.allocator(), std.testing.allocator, &program)).?;
-    var remaining: usize = 1;
-    try std.testing.expect((try effects.expression(arena.allocator(), std.testing.allocator, &program, summaries, ProofTest.root[0..4], &remaining)) == null);
-    try std.testing.expectEqual(@as(usize, 0), remaining);
+    var budget: effects.Budget = .{ .remaining = 1 };
+    try std.testing.expect((try effects.expression(arena.allocator(), std.testing.allocator, &program, summaries, ProofTest.root[0..4], &budget)) == null);
+    try std.testing.expect(budget.exhausted);
 }

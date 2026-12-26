@@ -253,13 +253,11 @@ pub fn expressionBarrier(op: bc.Op) bool {
 
 /// Analyze one straight RHS with an initially empty stack. Local execution
 /// frames, jumps and settings changes must stay with the coordinating VM.
-pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *const bc.Program, summaries: []const Summary, code: []const bc.Instruction, remaining: *usize) Allocator.Error!?Summary {
+pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *const bc.Program, summaries: []const Summary, code: []const bc.Instruction, budget: *Budget) Allocator.Error!?Summary {
     var temporary: std.heap.ArenaAllocator = .init(scratch_allocator);
     defer temporary.deinit();
-    var budget: Budget = .{ .remaining = remaining.* };
-    defer remaining.* = budget.remaining;
     if (!budget.consume(program.global_types.len) or !budget.consume(code.len)) return null;
-    var analysis = try Analysis.init(temporary.allocator(), scratch_allocator, program, summaries, &budget);
+    var analysis = try Analysis.init(temporary.allocator(), scratch_allocator, program, summaries, budget);
     var state: State = .{ .locals = &.{} };
     for (code) |instruction| {
         if (expressionBarrier(instruction.op)) return null;
