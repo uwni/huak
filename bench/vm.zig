@@ -107,6 +107,8 @@ fn run(init: std.process.Init, lib: *typst.Library, case: cases.Case, writer: *s
         compilation.* = total / compiles_per_sample;
     }
 
+    const rss = metrics.peakRssBytes();
+    if (rss == 0) return error.MissingPeakRss;
     const Sha256 = std.crypto.hash.sha2.Sha256;
     var digest: [Sha256.digest_length]u8 = undefined;
     Sha256.hash(case.source, &digest, .{});
@@ -129,7 +131,7 @@ fn run(init: std.process.Init, lib: *typst.Library, case: cases.Case, writer: *s
         .compile_memory = compile_memory,
         .program_live_bytes = probe.program_live_bytes,
         .execute_memory = execute_memory,
-        .process_peak_rss_bytes = metrics.peakRssBytes(),
+        .process_peak_rss_bytes = rss,
     }, .{}, writer);
     try writer.writeByte('\n');
     try writer.flush();

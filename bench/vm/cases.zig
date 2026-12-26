@@ -57,11 +57,13 @@ fn workload(comptime name: []const u8, result: Result, cell: ?Cell) Case {
 
 // The scalar floats freeze the rounded sums from the matched Huak/Typst runs.
 // An algebraically equivalent formula can round differently.
+const polynomial = Result{ .number = 100001.50000000003 };
+
 pub const all = [_]Case{
     workload("pi", .{ .number = 3.1415926535918897 }, null),
     workload("fib", .{ .int = 2_880_067_194_370_816_120 }, null),
-    workload("poly", .{ .number = 100001.50000000003 }, null),
-    workload("call", .{ .number = 100001.50000000003 }, null),
+    workload("poly", polynomial, null),
+    workload("call", polynomial, null),
     workload("trig", .{ .number = 70807.56915112384 }, null),
     workload("rec", .{ .int = 832040 }, null),
     workload("mandel", .{ .int = 434478 }, escapeCount),
