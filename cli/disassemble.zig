@@ -65,6 +65,10 @@ fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
         if (ins.mode != .tagged) try writer.print(" {s}", .{@tagName(ins.mode)});
         const regs = try ins.registers(frame_len);
         try window(writer, regs.writes);
+        if (regs.updates.len != 0) {
+            try writer.writeAll(" +");
+            try window(writer, regs.updates);
+        }
         if (ins.checksLocal()) try writer.writeAll(" check");
         if (regs.writes.len != 0 and (regs.reads == .pair or regs.reads.window.len != 0))
             try writer.writeAll(" <-");
@@ -77,7 +81,7 @@ fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
         .constant => try writer.print("  k{d}", .{ins.a}),
         .load_global, .store_global => try writer.print("  g{d}", .{ins.a}),
         .load_local, .store_local => if (ins.mode == .dead) try writer.print("  local {d}", .{ins.a}),
-        .jump, .jump_if_false => try writer.print("  @{d}", .{ins.a}),
+        .jump, .jump_if_false, .iterate_test, .iterate_advance => try writer.print("  @{d}", .{ins.a}),
         .import_module, .check_module => try writer.print("  module {d}", .{ins.a}),
         .call, .call_builtin, .call_value, .bind_function, .bind_arguments, .make_record => try writer.print("  {d} argc={d}", .{ ins.a, ins.b }),
         .field, .set_field => try writer.print("  k{d} hint={d}", .{ ins.a, ins.b }),
@@ -91,4 +95,5 @@ fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
         },
         else => {},
     }
+    if (ins.follow != .none) try writer.print("  follow={s}", .{@tagName(ins.follow)});
 }

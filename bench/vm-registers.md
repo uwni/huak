@@ -4,7 +4,7 @@ The [data flow audit and register layout](vm-dataflow.md) describe how
 the compiler assigns operands and preserves source PCs.
 
 [RegisterFile.zig](../src/language/machine/RegisterFile.zig) owns a contiguous
-array of `Value` slots and one initialization flag per slot. A frame reserves
+array of `Value` slots and one status byte per slot. A frame reserves
 the declared local prefix and the temporary suffix assigned by the compiler.
 The VM bounds the suffix by twice the instruction count before allocating.
 Any reachable PC has a simple path from the entry because the assembler
@@ -75,6 +75,110 @@ The optimizer
 and both execution paths share [numeric rules](../src/language/numeric.zig)
 and [unit arithmetic](../src/drawing/units.zig). See the [mode, boundary
 and prefix tests](../src/language/tests/machine/scalars.zig).
+
+## Iteration and branches
+
+[Lowering](../src/language/compiler/control.zig) emits the same control
+flow for a statement and for each clause of a comprehension. It evaluates
+the start, stop and step once in that order. The default step is +1.
+`iterate_init` normalizes the operands using the actual input tags. Integer
+inputs stay exact even when their static type is `any`. For a list the
+three values are index zero, the list handle and its original length.
+
+```text
+    iterate_init       rT..rT+2
+    iterate_test       rT, state rC..rC+2, exit
+bind:
+    store_local        rI <- rT
+    ...body...
+continue:
+    iterate_advance    rT, state rC..rC+2, bind
+exit:
+    pop                rT
+break:
+```
+
+The [instruction schema](../src/language/Instruction.zig) describes the
+temporary result and the local updates separately. Both incoming edges
+to the binding supply one value in the same temporary. Empty and finished
+edges supply unit to the shared discard. Pending operands below that slot
+survive a nested loop. A user assignment to `rI` leaves the cursor alone.
+
+[Entry](../src/language/machine/iteration.zig) checks and stores the three
+operands in reverse order, then tests the first value. On success the
+cursor's status records the representation and direction. The following
+slots have distinct limit and stride markers. Only entry can install the
+pattern. A write to any member or an overlapping iterator invalidates it.
+An advance checks the frame boundary and all three roles before reading
+typed payloads. Each activation owns its own markers. Calls can relocate
+the frame, and returning releases the markers with the slots.
+
+The back edge compares one new candidate against the inclusive stop and
+updates only the cursor. Integer overflow and a floating result beyond
+the finite stop end the range. A step rounding to the current value is
+an error unless the endpoint has already been reached. Unit ranges keep
+the common dimension established at entry. A list checks its length on
+every advance, including the final one, and fetches each element from
+the current storage so aliases can update the contents. General slices
+use the same range classification and advance.
+
+The budget counts logical work. The compact edge can batch charges
+between observable operations at its single source location.
+
+| Path | Logical steps | Work |
+| --- | ---: | --- |
+| Normalize | 1 | Check the range or list |
+| Entry | 8 | Three stores, three reads, first test, branch |
+| Successful advance | 12 | Three reads, advance, branch, cursor store, back jump, three reads, test, branch |
+| Finished advance | 5 | Three reads, advance, branch |
+| Binding or discard | 1 | Commit the user variable or discard the exit value |
+
+An uninterrupted iteration therefore costs 13 loop steps. On success
+the cursor changes at step six of the advance, and list materialization
+can fail at step eleven. A length change or stalled step fails at step
+four. A short budget stops before the first unpaid effect.
+
+[Register assignment](../src/language/registers.zig) marks adjacent
+comparisons and conditional jumps within a block with `follow=branch`.
+It marks the successful iterator edges leading to the common store with
+`follow=bind`. The [VM](../src/language/machine/interpreter.zig) can
+dispatch the pair in one turn. It checks that the actual successor reads
+the produced register and has the expected opcode and mode. Both PCs,
+register writes and charges remain observable. The VM dispatches the
+successor separately for a stale hint, a worker entry frame or an entry
+with active task scheduling. Symbolic execution still sees the comparison
+and jump separately. See the [layout, prefix, alias and reentry tests](../src/language/tests/machine/iteration.zig).
+
+### Initial comparison with numeric register execution
+
+This ReleaseFast sample compares `be2eabe` with the first loop build
+on aarch64 macOS using Zig 0.17.1 and the [VM benchmark](vm.md). Each
+time is a median over 14 samples. Both runs had the same logical step
+counts, execution allocation counts and peak live execution capacity
+for each input. Each complete loop in these inputs lost 13 physical
+instructions and their source entries, saving 208 bytes of code and 156
+bytes of compact locations.
+
+| Input | Before ms | Loops ms | Ratio | Compile µs before | Compile µs loops |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pi | 56.986 | 32.470 | 1.755 | 14.88 | 12.85 |
+| fib | 34.638 | 13.518 | 2.562 | 19.52 | 13.65 |
+| poly | 60.910 | 38.617 | 1.577 | 14.33 | 13.28 |
+| call | 75.342 | 53.358 | 1.412 | 15.91 | 14.69 |
+| trig | 78.179 | 57.050 | 1.370 | 13.13 | 11.84 |
+| rec | 354.185 | 330.184 | 1.073 | 10.91 | 11.41 |
+| mandel | 133.222 | 123.617 | 1.078 | 38.15 | 34.46 |
+| mat | 76.448 | 44.369 | 1.723 | 57.79 | 44.04 |
+| list | 41.684 | 16.360 | 2.548 | 22.70 | 18.54 |
+| units | 37.875 | 24.559 | 1.542 | 19.30 | 16.75 |
+
+The recursive case retained its code size and took 0.50 µs longer to
+compile in this sample. Peak live compilation capacity for `poly` rose
+from 45,402 to 46,064 bytes. The program for `call` retained 11,012
+bytes, up from 10,712. Process high-water RSS rose for `trig` by 24,576
+bytes, `rec` by 57,344 and `list` by 139,264. These process readings include
+shared library residency. This first comparison covers the ten inputs
+shown above.
 
 ## Slot storage experiment
 

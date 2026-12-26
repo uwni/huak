@@ -68,8 +68,8 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             const condition = state.pop(self);
             self.observe(condition);
         },
-        .iterate_init, .iterate_test, .iterate_advance => {
-            if (instruction_.op == .iterate_init and instruction_.a == 1) {
+        .iterate_init => {
+            if (instruction_.a == 1) {
                 const collection = state.pop(self);
                 self.observe(collection);
                 try self.push(state, Value.ordinary(.int));
@@ -84,18 +84,26 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
                 if (!value.kind.unwrap().isScalar() or !value.initialized) self.safe = false;
             }
             const kind = Type.join(Type.join(start.kind.unwrap(), stop.kind.unwrap()), step.kind.unwrap());
-            switch (instruction_.op) {
-                .iterate_init => for (0..3) |_| try self.push(state, Value.ordinary(kind)),
-                .iterate_test => {
-                    try self.push(state, Value.ordinary(if (stop.kind.unwrap().is(.list)) .any else kind));
-                    try self.push(state, Value.ordinary(.boolean));
-                },
-                .iterate_advance => {
-                    try self.push(state, Value.ordinary(kind));
-                    try self.push(state, Value.ordinary(.boolean));
-                },
-                else => unreachable,
+            for (0..3) |_| try self.push(state, Value.ordinary(kind));
+        },
+        .iterate_test, .iterate_advance => {
+            const window = instruction_.iterator();
+            if (!window.fits(state.locals.len)) return self.invalid();
+            const slots = state.locals[window.base..][0..window.len];
+            if (instruction_.op == .iterate_test) {
+                for (0..slots.len) |i| {
+                    const slot = slots.len - 1 - i;
+                    slots[slot] = state.pop(self);
+                    const kind = self.local_types[window.base + slot];
+                    if (!kind.is(.any)) slots[slot].kind = kind;
+                }
             }
+            // Mutable list elements have unknown provenance. Only the
+            // homogeneous scalar case is proven safe in a task.
+            for (slots) |value| if (!value.initialized or !value.kind.unwrap().isScalar()) {
+                self.safe = false;
+            };
+            try self.push(state, Value.ordinary(if (slots[1].kind.unwrap().is(.list)) .any else slots[0].kind));
         },
         .check_module, .jump => {},
         .return_value => {

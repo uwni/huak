@@ -353,6 +353,7 @@ test {
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
     _ = @import("tests/machine/ranges.zig");
+    _ = @import("tests/machine/iteration.zig");
     _ = @import("tests/machine/slices.zig");
     _ = @import("tests/machine/list_append.zig");
     _ = @import("tests/machine/literal_append.zig");

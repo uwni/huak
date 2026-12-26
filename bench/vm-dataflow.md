@@ -245,7 +245,9 @@ its own PC. Its destination equals its source and `checksLocal()` identifies
 this case. Contiguous inputs always use temporaries, including one-item
 lists. This keeps arguments private during permutation and materialization.
 
-Each PC keeps its own origin and budget charge. Unreachable PCs retain their
+Each PC keeps its own origin and budget charge. Several logical steps
+of [an iterator edge](vm-registers.md#iteration-and-branches) can share a
+single origin. Unreachable PCs retain their
 opcodes for static analysis and have mode `dead`. They have no registers and
 cannot serve as task entry points. The assembler rejects malformed expression
 flow and out-of-range locals on reachable edges. Code that tests runtime

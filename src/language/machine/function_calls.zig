@@ -183,7 +183,7 @@ pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Retu
     const args = source.values(self);
     if (count < f.fixedCount() and f.default_functions.len != 0) {
         @memcpy(self.registers.values.items[base..][0..count], args);
-        @memset(self.registers.defined.items[base..][0..count], true);
+        @memset(self.registers.status.items[base..][0..count], .value);
         return complete(self, .{ .function = index, .base = base, .destination = destination, .count = f.fixedCount(), .next = count });
     }
     try bind(self, f, index, base, destination, args, null);
@@ -210,7 +210,7 @@ fn complete(self: *Machine, call: Pending) Error!void {
     const f = &self.program.functions[call.function];
     for (call.next..f.fixedCount()) |i| {
         const slot = call.base + i;
-        if (self.registers.defined.items[slot]) continue;
+        if (self.registers.status.items[slot] == .value) continue;
         if (f.default_functions.len != 0) if (f.default_functions[i]) |index| {
             const expression = try callable(self, index);
             if (expression.parameters.len != 0) return self.fail("invalid function defaults", .{});
@@ -233,8 +233,8 @@ fn complete(self: *Machine, call: Pending) Error!void {
     try checkDepth(self);
     const args = self.registers.values.items[call.base..][0..call.count];
     // The variadic tail is staging space, never an initialized temporary.
-    @memset(self.registers.defined.items[call.base + f.parameters.len ..], false);
-    try bind(self, f, call.function, call.base, call.destination, args, self.registers.defined.items[call.base..][0..f.fixedCount()]);
+    @memset(self.registers.status.items[call.base + f.parameters.len ..], .empty);
+    try bind(self, f, call.function, call.base, call.destination, args, self.registers.status.items[call.base..][0..f.fixedCount()]);
     self.registers.release(call.base + f.frame_len);
 }
 
@@ -243,13 +243,13 @@ fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: boo
     return validation.coerce(self, try templates.materialize(self, arg), expected);
 }
 
-fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []Value, present: ?[]const bool) Error!void {
+fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []Value, present: ?[]const @import("RegisterFile.zig").Status) Error!void {
     const fixed = f.fixedCount();
     // Only Machine.Callback supplies arguments to external entries. It has
     // already validated the samples, bound arguments and shared context.
     const external = destination == .external;
     for (f.parameters[0..fixed], 0..) |expected, i| {
-        const supplied = if (present) |slots| slots[i] else i < args.len;
+        const supplied = if (present) |slots| slots[i] == .value else i < args.len;
         const arg = if (supplied) args[i] else f.defaults[i].?;
         if (!supplied) try validation.checkFiniteExternal(self, arg);
         self.registers.put(base + i, try bindArgument(self, arg, expected, external or !supplied));

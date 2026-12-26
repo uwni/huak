@@ -1,15 +1,27 @@
 //! One fixed-width instruction per PC. Unallocated expressions and their
 //! assigned frame-relative registers share the same instruction format.
 //! Each PC retains its own source map entry and costs one tick before any
-//! checks or writes. Extra work never moves to a later PC.
+//! checks or writes. Logical steps sharing one origin can use the same PC.
 const std = @import("std");
 const Instruction = @This();
 
 op: Op,
 mode: Mode = .unallocated,
+follow: Follow = .none,
 dst: u32 = 0,
 a: u32 = 0,
 b: u32 = 0,
+
+/// Dispatch the successor in the same turn. Its actual opcode, register,
+/// mode, charge and origin still apply, even for externally supplied code.
+pub const Follow = enum { none, branch, bind };
+
+pub fn follower(self: Instruction, next: Instruction) Follow {
+    if (next.mode != .tagged or next.b != self.dst) return .none;
+    if (next.op == .jump_if_false and self.op.info().numeric == .boolean) return .branch;
+    if (next.op == .store_local and self.op.info().effect == .iteration) return .bind;
+    return .none;
+}
 
 /// Numeric operands after register allocation. A stored float may still
 /// be a dimensionless quantity. In that case use quantity semantics, even
@@ -111,8 +123,12 @@ pub const Op = enum {
     greater_equal,
     jump,
     jump_if_false,
+    /// Normalize a range (a=0) or list (a=1) into current, stop and step.
     iterate_init,
+    /// Install three private locals at b. Yield the first value or jump
+    /// to a with unit. Both edges replace the triple at dst with one value.
     iterate_test,
+    /// Advance the state at b. Jump to a with a value or exit with unit.
     iterate_advance,
     call,
     call_builtin,
@@ -181,7 +197,8 @@ pub const Op = enum {
             .jump => .{ .flow = .jump, .outputs = .none, .failure = .structural },
             .jump_if_false => .{ .flow = .branch, .inputs = .{ .b = .one }, .outputs = .none },
             .iterate_init => .{ .inputs = .{ .b = .iterable }, .outputs = .three, .effect = .read_object },
-            .iterate_test, .iterate_advance => .{ .inputs = .{ .b = .three }, .outputs = .two, .effect = .read_object },
+            .iterate_test => .{ .inputs = .{ .dst = .three }, .flow = .branch, .effect = .iteration, .extra = .iteration },
+            .iterate_advance => .{ .flow = .branch, .effect = .iteration, .extra = .iteration },
             .call => .{ .inputs = .{ .dst = .arguments }, .effect = .call },
             .call_builtin => .{ .inputs = .{ .dst = .arguments }, .effect = .builtin },
             .call_value => .{ .inputs = .{ .dst = .callable }, .effect = .call },
@@ -237,6 +254,7 @@ pub const Effect = enum {
     write_global,
     read_local,
     write_local,
+    iteration,
     operator,
     construct,
     read_object,
@@ -268,7 +286,7 @@ pub const Info = struct {
     failure: enum { structural, checked, literal_then_target } = .checked,
     /// Additional ticks at this PC, including the root pair for equality.
     /// Re-entered code (calls and module initializers) pays at its own PCs.
-    extra: enum { none, equality, slice } = .none,
+    extra: enum { none, equality, slice, iteration } = .none,
 };
 
 const Count = enum {
@@ -346,7 +364,7 @@ pub const Window = struct {
     base: u32,
     len: u32,
 
-    fn fits(self: Window, frame_len: u32) bool {
+    pub fn fits(self: Window, frame_len: usize) bool {
         return self.base <= frame_len and self.len <= frame_len - self.base;
     }
 };
@@ -354,7 +372,14 @@ pub const Window = struct {
 pub const Registers = struct {
     reads: union(enum) { window: Window, pair: [2]u32 },
     writes: Window,
+    /// In addition to the expression result, iteration initializes three
+    /// locals or updates the current one on the continuing edge.
+    updates: Window = .{ .base = 0, .len = 0 },
 };
+
+pub fn iterator(self: Instruction) Window {
+    return .{ .base = self.b, .len = 3 };
+}
 
 /// The original load still checks initialization and consumes its tick.
 /// Its consumer reads the binding directly, so no value is copied.
@@ -380,6 +405,18 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
     else
         .{ .base = self.dst, .len = n.produced };
     if (!writes.fits(frame_len)) return error.InvalidRegister;
+    if (info.effect == .iteration) {
+        const state = self.iterator();
+        if (!state.fits(frame_len)) return error.InvalidRegister;
+        const init = self.op == .iterate_test;
+        const inputs: Window = if (init) .{ .base = self.dst, .len = n.consumed } else state;
+        if (!inputs.fits(frame_len)) return error.InvalidRegister;
+        return .{
+            .reads = .{ .window = inputs },
+            .writes = writes,
+            .updates = if (init) state else .{ .base = self.b, .len = 1 },
+        };
+    }
     const window: Window = switch (info.inputs) {
         .none => if (info.effect == .read_local) .{ .base = self.a, .len = 1 } else .{ .base = 0, .len = 0 },
         .ab => {
@@ -393,7 +430,7 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
     return .{ .reads = .{ .window = window }, .writes = writes };
 }
 
-/// The false edge precedes fallthrough. Consumers validate each target
+/// The target precedes fallthrough. Consumers validate each target
 /// against the current function, including fallthrough at the end of code.
 pub fn successors(self: Instruction, ip: usize) [2]?usize {
     return switch (self.op.info().flow) {

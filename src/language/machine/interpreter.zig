@@ -28,6 +28,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
         const base = active.base;
         const tasks = if (stop == null and (index == 0 or active.destination == .module_init)) self.host.tasks else null;
         const boundary = if (index == 0) stop else null;
+        const can_follow = boundary == null and (tasks == null or self.program.task_regions.len == 0);
         var frame = View.init(self, base, function);
         var ip = active.ip;
         errdefer if (self.frames.items.len == index + 1) {
@@ -53,6 +54,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
             if (ins.mode != .tagged) {
                 if (!ins.mode.conversion()) {
                     try scalars.execute(frame, ins);
+                    if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip);
                     continue;
                 }
                 if (!ins.mode.accepts(ins.op)) return self.fail("invalid bytecode instruction mode or operands", .{});
@@ -94,13 +96,10 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 },
                 .load_local => {
                     if (ins.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
-                    if (!frame.defined[ins.a]) return self.fail("local variable is used before initialization", .{});
+                    if (frame.status[ins.a] != .value) return self.fail("local variable is used before initialization", .{});
                     if (ins.dst != ins.a) try frame.write(ins.dst, frame.values[ins.a]);
                 },
-                .store_local => {
-                    if (ins.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
-                    frame.put(ins.a, try validation.assign(self, ins.mode, try frame.read(ins.b), function.local_types[ins.a]));
-                },
+                .store_local => try storeLocal(frame, function, ins),
                 .pop => _ = try frame.read(ins.b),
                 .duplicate => {
                     const value = try templates.materialize(self, try frame.read(ins.b));
@@ -125,20 +124,19 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     const value = try validation.boolean(self, try frame.read(ins.b));
                     try frame.write(ins.dst, .{ .boolean = !value });
                 },
-                .equal, .not_equal => {
-                    try frame.output(ins.dst, 1);
-                    const equal = try operators.valuesEqual(self, try frame.read(ins.a), try frame.read(ins.b));
-                    frame.put(ins.dst, .{ .boolean = if (ins.op == .equal) equal else !equal });
-                },
-                .less, .less_equal, .greater, .greater_equal => {
-                    const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
-                    try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
+                .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => {
+                    if (ins.op == .equal or ins.op == .not_equal) {
+                        try frame.output(ins.dst, 1);
+                        const equal = try operators.valuesEqual(self, try frame.read(ins.a), try frame.read(ins.b));
+                        frame.put(ins.dst, .{ .boolean = if (ins.op == .equal) equal else !equal });
+                    } else {
+                        const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
+                        try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
+                    }
+                    if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip);
                 },
                 .jump, .jump_if_false => {
-                    if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) {
-                        if (ins.a >= code.len) return self.fail("invalid bytecode jump destination", .{});
-                        ip = ins.a;
-                    }
+                    if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) ip = try target(self, code, ins);
                 },
                 .iterate_init => {
                     if (ins.a > 1) return self.fail("invalid bytecode iteration mode", .{});
@@ -147,9 +145,9 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     try frame.writeMany(ins.dst, &values);
                 },
                 .iterate_test, .iterate_advance => {
-                    const args = (try frame.inputs(ins.b, 3))[0..3];
-                    const pair = if (ins.op == .iterate_test) try iteration.iterateTest(self, args) else try iteration.iterateAdvance(self, args);
-                    try frame.writeMany(ins.dst, &pair);
+                    const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
+                    if (more == (ins.op == .iterate_advance)) ip = try target(self, code, ins);
+                    if (more and ins.follow != .none and can_follow) try follow(frame, function, ins, &ip);
                 },
                 .call, .call_builtin, .call_value, .bind_function => {
                     try frame.output(ins.dst, 1);
@@ -245,6 +243,36 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
         }
     }
     return .unit;
+}
+
+inline fn target(self: *Machine, code: []const bytecode.Instruction, ins: bytecode.Instruction) Error!usize {
+    if (ins.a >= code.len) return self.fail("invalid bytecode jump destination", .{});
+    return ins.a;
+}
+
+inline fn storeLocal(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction) Error!void {
+    if (ins.a >= frame.locals) return frame.machine.fail("invalid bytecode local index", .{});
+    frame.put(ins.a, try validation.assign(frame.machine, ins.mode, try frame.read(ins.b), function.local_types[ins.a]));
+}
+
+/// Keep both writes and both PCs. A stale hint or a task boundary simply
+/// returns control to the normal dispatch of the successor.
+inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize) Error!void {
+    const code = function.code;
+    if (ip.* >= code.len) return;
+    const next = code[ip.*];
+    if (ins.follower(next) != ins.follow) return;
+    const vm = frame.machine;
+    vm.cursor.instruction.ip = ip.*;
+    try vm.tick();
+    ip.* += 1;
+    switch (ins.follow) {
+        .branch => if (!frame.values[ins.dst].boolean) {
+            ip.* = try target(vm, code, next);
+        },
+        .bind => try storeLocal(frame, function, next),
+        .none => unreachable,
+    }
 }
 
 fn taskRegion(self: *const Machine, function: u32, ip: usize) ?*const bytecode.TaskRegion {

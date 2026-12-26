@@ -262,7 +262,7 @@ pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *
     for (code) |instruction| {
         if (expressionBarrier(instruction.op)) return null;
         switch (instruction.op) {
-            .iterate_init, .iterate_test, .iterate_advance, .bind_function, .call_value => return null,
+            .iterate_init, .bind_function, .call_value => return null,
             else => {},
         }
         try analysis.instruction(&state, instruction);

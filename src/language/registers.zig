@@ -76,7 +76,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
     var start: usize = 0;
     for (code, heights, starts, 0..) |*ins, height, boundary, ip| {
-        if (ins.mode != .unallocated) return error.InvalidBytecode;
+        if (ins.mode != .unallocated or ins.follow != .none) return error.InvalidBytecode;
         if (boundary) start = ip;
         const before = height orelse {
             ins.mode = .dead;
@@ -85,6 +85,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
         const info = ins.op.info();
         if ((info.effect == .read_local or info.effect == .write_local) and ins.a >= locals)
             return error.InvalidBytecode;
+        if (info.effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidBytecode;
         const n = ins.arity().?;
         const base = std.math.add(u32, locals, before - n.consumed) catch return error.BytecodeCapacity;
         ins.mode = .tagged;
@@ -108,10 +109,21 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     // Coalescing can remove the last use of a slot. Every non-local input
     // comes from an earlier write on its path, so writes determine the peak.
     var frame_len = locals;
-    for (code) |ins| {
+    for (code, starts, 0..) |*ins, boundary, ip| {
         if (ins.mode == .dead) continue;
         const regs = ins.registers(std.math.maxInt(u32)) catch return error.BytecodeCapacity;
         frame_len = @max(frame_len, regs.writes.base + regs.writes.len);
+        // A comparison can consume its own fallthrough branch only within
+        // one block. Both iterator edges deliberately share the binding PC.
+        // Keep the PC intact for other incoming edges and exact charging.
+        switch (ins.op) {
+            .jump_if_false => if (!boundary) {
+                code[ip - 1].follow = code[ip - 1].follower(ins.*);
+            },
+            .iterate_test => ins.follow = ins.follower(code[ip + 1]),
+            .iterate_advance => ins.follow = ins.follower(code[ins.a]),
+            else => {},
+        }
     }
     function.code = code;
     function.frame_len = frame_len;

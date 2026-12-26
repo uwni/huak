@@ -104,28 +104,28 @@ test "register allocation preserves all immediates and protects a live prefix fo
         const original: I = .{
             .op = op,
             .a = if (op == .load_local or op == .store_local) 0 else 1,
-            .b = if (op.info().effect == .typst) @bitCast(I.TypstCaptures{ .pairs = 2, .whole = true }) else 3,
+            .b = if (op.info().effect == .typst) @bitCast(I.TypstCaptures{ .pairs = 2, .whole = true }) else if (op.info().effect == .iteration) 0 else 3,
         };
         const n = original.arity().?;
-        // Two local slots plus an unrelated outer expression in r2. Every
+        // Three local slots plus an unrelated outer expression in r3. Every
         // argument is produced in a consecutive slot.
         var code: [8]I = @splat(.{ .op = .constant });
         const ip = n.consumed + 1;
         code[ip] = original;
         code[ip + 1] = .{ .op = .halt };
         if (op.info().flow.hasTarget()) code[ip].a = ip + 1;
-        const f = try assign(code[0 .. ip + 2], &.{ .any, .any });
+        const f = try assign(code[0 .. ip + 2], &.{ .any, .any, .any });
         defer t.allocator.free(f.code);
-        try t.expectEqual(3 + @max(n.consumed, n.produced), f.frame_len);
+        try t.expectEqual(4 + @max(n.consumed, n.produced), f.frame_len);
         const ins = f.code[ip];
         const regs = try ins.registers(f.frame_len);
         try t.expectEqualDeep(n, ins.arity().?);
         if (op.info().inputs != .ab) try t.expectEqual(code[ip].a, ins.a);
         if (op.info().inputs == .dst) try t.expectEqual(code[ip].b, ins.b);
-        if (n.produced != 0) try t.expectEqualDeep(I.Window{ .base = 3, .len = n.produced }, regs.writes);
+        if (n.produced != 0) try t.expectEqualDeep(I.Window{ .base = 4, .len = n.produced }, regs.writes);
         if (n.consumed != 0) switch (regs.reads) {
-            .pair => |p| try t.expectEqualDeep([2]u32{ 3, 4 }, p),
-            .window => |w| try t.expectEqualDeep(I.Window{ .base = 3, .len = n.consumed }, w),
+            .pair => |p| try t.expectEqualDeep([2]u32{ 4, 5 }, p),
+            .window => |w| try t.expectEqualDeep(I.Window{ .base = 4, .len = n.consumed }, w),
         };
     }
 }

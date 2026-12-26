@@ -213,8 +213,8 @@ test "text batch planning preserves malformed bytecode error order" {
         try std.testing.expectEqualStrings(serial.failure.?.text(), machine.failure.?.text());
         try std.testing.expectEqualDeep(serial.globals, machine.globals);
         try std.testing.expectEqualDeep(serial.initialized, machine.initialized);
-        try std.testing.expectEqualDeep(serial.registers.defined.items, machine.registers.defined.items);
-        for (serial.registers.defined.items, 0..) |defined, i| if (defined)
+        try std.testing.expectEqualDeep(serial.registers.status.items, machine.registers.status.items);
+        for (serial.registers.status.items, 0..) |state, i| if (state != .empty)
             try std.testing.expectEqualDeep(serial.registers.values.items[i], machine.registers.values.items[i]);
     }
 }

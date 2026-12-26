@@ -18,7 +18,7 @@ test "dimensionless quantity inputs normalize safely in ranges" {
     const normalized = try iteration.initializeRange(&machine, .{ .quantity = .{ .value = 0 } }, .{ .int = 2 }, .{ .int = 1 });
     try std.testing.expectEqual(@as(f64, 0), normalized[0].number);
     try std.testing.expectEqual(@as(f64, 1), normalized[2].number);
-    try std.testing.expect(try iteration.rangeTest(&machine, normalized[0], normalized[1], normalized[2]));
+    try std.testing.expectEqual(.number_up, (try iteration.classify(&machine, &normalized)).?);
 }
 
 test "range progression terminates after representable endpoints without overflow" {
@@ -28,11 +28,19 @@ test "range progression terminates after representable endpoints without overflo
     defer machine.deinit();
     const max: Value = .{ .int = std.math.maxInt(i64) };
     const min: Value = .{ .int = std.math.minInt(i64) };
-    try std.testing.expect(!(try iteration.rangeAdvance(&machine, max, max, .{ .int = 1 })).more);
-    try std.testing.expect(!(try iteration.rangeAdvance(&machine, .{ .int = std.math.maxInt(i64) - 1 }, max, .{ .int = 2 })).more);
-    try std.testing.expect(!(try iteration.rangeAdvance(&machine, .{ .int = std.math.minInt(i64) + 1 }, min, .{ .int = -2 })).more);
-    try std.testing.expectEqual(@as(i64, 2), (try iteration.rangeAdvance(&machine, .{ .int = 3 }, .{ .int = 0 }, .{ .int = -1 })).value.int);
-    try std.testing.expectError(error.RuntimeFailed, iteration.rangeTest(&machine, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 0 }));
+    for ([_][3]Value{
+        .{ max, max, .{ .int = 1 } },
+        .{ .{ .int = std.math.maxInt(i64) - 1 }, max, .{ .int = 2 } },
+        .{ .{ .int = std.math.minInt(i64) + 1 }, min, .{ .int = -2 } },
+    }) |state| {
+        const kind = (try iteration.classify(&machine, &state)).?;
+        try std.testing.expect(try iteration.next(&machine, kind, &state) == null);
+    }
+    const down = [3]Value{ .{ .int = 3 }, .{ .int = 0 }, .{ .int = -1 } };
+    const kind = (try iteration.classify(&machine, &down)).?;
+    try std.testing.expectEqual(.int_down, kind);
+    try std.testing.expectEqual(@as(i64, 2), (try iteration.next(&machine, kind, &down)).?.int);
+    try std.testing.expectError(error.RuntimeFailed, iteration.classify(&machine, &.{ .{ .int = 0 }, .{ .int = 1 }, .{ .int = 0 } }));
 }
 
 test "compiled ranges include endpoints descending steps and safe integer overshoot" {

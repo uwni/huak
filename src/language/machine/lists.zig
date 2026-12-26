@@ -86,26 +86,23 @@ pub fn sliceList(self: *Machine, object: Value, start: Value, stop: ?Value, step
             return self.fail("list slice start {d} is outside length {d}", .{ start.int, items.len() });
         break :blk Value{ .int = length - 1 };
     };
-    const range = try iteration.initializeRange(self, start, end, step);
+    var range = try iteration.initializeRange(self, start, end, step);
     if (try fastSlice(self, items, range[0].int, range[1].int, range[2].int)) |sliced| return sliced;
     const result = try allocateList(self, .{ .view = &.{} });
     // Import selected template elements together so repeated and cyclic
     // children retain their aliases without copying an unselected prefix.
     var seen: std.AutoHashMapUnmanaged(SequenceKey, Value) = .empty;
     defer seen.deinit(self.gpa);
-    var current = range[0];
-    while (try iteration.rangeTest(self, current, range[1], range[2])) {
+    if (try iteration.classify(self, &range)) |kind| while (true) {
         // One instruction cannot bypass the execution budget by selecting
         // an arbitrarily large list. Charge each selected element.
         try self.tick();
-        const item = items.get(try listIndex(self, current.int, items.len()));
+        const item = items.get(try listIndex(self, range[0].int, items.len()));
         try validation.checkFinite(self, item);
         const value = try templates.materializeGraph(self, item, &seen, 0);
         try result.list.owned.values.append(self.arena.allocator(), value);
-        const next = try iteration.rangeAdvance(self, current, range[1], range[2]);
-        if (!next.more) break;
-        current = next.value;
-    }
+        range[0] = try iteration.next(self, kind, &range) orelse break;
+    };
     templates.finishGraph(self, &seen);
     result.list.owned.owner = self.identity;
     return result;

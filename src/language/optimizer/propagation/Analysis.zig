@@ -167,8 +167,14 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             self.forgetBindings();
             try self.unknownResult(instruction, .{});
         },
+        .iterate_test, .iterate_advance => {
+            const base = self.bindings.global_types.len + instruction.b;
+            const changed: usize = if (instruction.op == .iterate_test) instruction.iterator().len else 1;
+            @memset(self.current[base..][0..changed], .{ .may_handle = false });
+            // Iteration can yield any list element, including a handle.
+            try self.unknownResult(instruction, .{});
+        },
         .iterate_init,
-        .iterate_advance,
         .make_list,
         .make_dict,
         .make_record,
@@ -179,7 +185,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             self.forgetBindings();
             try self.unknownResult(instruction, .{});
         },
-        .iterate_test, .list_append, .list_append_items, .index, .return_value => try self.unknownResult(instruction, .{}),
+        .list_append, .list_append_items, .index, .return_value => try self.unknownResult(instruction, .{}),
         .jump, .check_module, .halt => {},
     }
     return null;

@@ -7,12 +7,30 @@ const Machine = @import("../Machine.zig");
 const Error = Machine.Error;
 const RegisterFile = @This();
 
+/// A private iterator occupies three consecutive locals. Only its entry
+/// can install the three roles. A store to any member or an overlapping
+/// entry destroys the pattern, so an advance can rely on its checked tags
+/// and direction even in hand-built code. Ordinary operands require value.
+pub const Status = enum(u8) {
+    empty,
+    value,
+    int_up,
+    int_down,
+    number_up,
+    number_down,
+    quantity_up,
+    quantity_down,
+    list,
+    limit,
+    stride,
+};
+
 values: std.ArrayList(Value) = .empty,
-defined: std.ArrayList(bool) = .empty,
+status: std.ArrayList(Status) = .empty,
 
 pub fn deinit(self: *RegisterFile, allocator: std.mem.Allocator) void {
     self.values.deinit(allocator);
-    self.defined.deinit(allocator);
+    self.status.deinit(allocator);
 }
 
 pub fn reserve(self: *RegisterFile, machine: *Machine, function: *const bc.Function, supplied: usize) Error!usize {
@@ -27,53 +45,53 @@ pub fn reserve(self: *RegisterFile, machine: *Machine, function: *const bc.Funct
     const end = std.math.add(usize, base, @max(function.frame_len, supplied)) catch return error.OutOfMemory;
     if (end > std.math.maxInt(usize) / @sizeOf(Value)) return error.OutOfMemory;
     try self.values.ensureTotalCapacity(machine.gpa, end);
-    try self.defined.ensureTotalCapacity(machine.gpa, end);
+    try self.status.ensureTotalCapacity(machine.gpa, end);
     self.values.items.len = end;
-    self.defined.items.len = end;
+    self.status.items.len = end;
     // Undefined slots can never be read, even on a reused frame.
-    @memset(self.defined.items[base..], false);
+    @memset(self.status.items[base..], .empty);
     return base;
 }
 
 pub inline fn release(self: *RegisterFile, base: usize) void {
     self.values.items.len = base;
-    self.defined.items.len = base;
+    self.status.items.len = base;
 }
 
 pub inline fn put(self: *RegisterFile, index: usize, value: Value) void {
     self.values.items[index] = value;
-    self.defined.items[index] = true;
+    self.status.items[index] = .value;
 }
 
 pub const View = struct {
     machine: *Machine,
     values: []Value,
-    defined: []bool,
+    status: []Status,
     locals: usize,
 
     pub fn init(machine: *Machine, base: usize, function: *const bc.Function) View {
         return .{
             .machine = machine,
             .values = machine.registers.values.items[base..][0..function.frame_len],
-            .defined = machine.registers.defined.items[base..][0..function.frame_len],
+            .status = machine.registers.status.items[base..][0..function.frame_len],
             .locals = function.local_types.len,
         };
     }
 
     pub inline fn read(self: View, index: u32) Error!Value {
         if (index >= self.values.len) return self.invalid();
-        if (!self.defined[index]) return self.uninitialized(index);
+        if (self.status[index] != .value) return self.uninitialized(index);
         return self.values[index];
     }
 
     pub inline fn inputs(self: View, first: u32, count: u32) Error![]Value {
         if (first > self.values.len or count > self.values.len - first) return self.invalid();
-        for (self.defined[first..][0..count], first..) |defined, i| if (!defined) return self.uninitialized(i);
+        for (self.status[first..][0..count], first..) |state, i| if (state != .value) return self.uninitialized(i);
         return self.values[first..][0..count];
     }
 
-    /// Writable expression windows exclude the binding prefix. Only a
-    /// checked store_local (or function argument binding) sets a local.
+    /// Writable expression windows exclude the binding prefix. Parameters,
+    /// checked local stores and the private iterator have separate writes.
     pub inline fn output(self: View, first: u32, count: u32) Error!void {
         if (first < self.locals or first > self.values.len or count > self.values.len - first) return self.invalid();
     }
@@ -85,13 +103,13 @@ pub const View = struct {
 
     pub inline fn put(self: View, index: u32, value: Value) void {
         self.values[index] = value;
-        self.defined[index] = true;
+        self.status[index] = .value;
     }
 
     pub inline fn writeMany(self: View, first: u32, values: []const Value) Error!void {
         try self.output(first, @intCast(values.len));
         @memcpy(self.values[first..][0..values.len], values);
-        @memset(self.defined[first..][0..values.len], true);
+        @memset(self.status[first..][0..values.len], .value);
     }
 
     pub fn invalid(self: View) Error {

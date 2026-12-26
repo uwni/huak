@@ -43,7 +43,8 @@ test "every opcode distinguishes unallocated operands and checks its entire regi
                 break :blk w.len;
             },
         };
-        try t.expectEqual(arity.consumed + @intFromBool(op == .load_local), reads);
+        try t.expectEqual(arity.consumed + @as(u32, if (op == .iterate_advance) 3 else @intFromBool(op == .load_local)), reads);
+        needed = @max(needed, regs.updates.base + regs.updates.len);
         try t.expectEqual(arity.produced + @intFromBool(op == .store_local), regs.writes.len);
         _ = try inst.registers(needed);
         if (needed > 0) try t.expectError(error.InvalidRegister, inst.registers(needed - 1));
@@ -81,8 +82,14 @@ test "bindings, asymmetric iteration and duplication expose ordered reads and wr
     try windows(.{ .op = .duplicate, .b = 4, .dst = 7 }, 4, 1, 7, 2);
     try windows(.{ .op = .iterate_init, .a = 0, .b = 3, .dst = 7 }, 3, 3, 7, 3);
     try windows(.{ .op = .iterate_init, .a = 1, .b = 3, .dst = 7 }, 3, 1, 7, 3);
-    try windows(.{ .op = .iterate_test, .b = 3, .dst = 7 }, 3, 3, 7, 2);
-    try windows(.{ .op = .iterate_advance, .b = 3, .dst = 7 }, 3, 3, 7, 2);
+    const entry: I = .{ .op = .iterate_test, .mode = .tagged, .b = 3, .dst = 7, .a = 10 };
+    const advance: I = .{ .op = .iterate_advance, .mode = .tagged, .b = 3, .dst = 7, .a = 2 };
+    try windows(entry, 7, 3, 7, 1);
+    try windows(advance, 3, 3, 7, 1);
+    try t.expectEqualDeep(I.Window{ .base = 3, .len = 3 }, (try entry.registers(10)).updates);
+    try t.expectEqualDeep(I.Window{ .base = 3, .len = 1 }, (try advance.registers(8)).updates);
+    try t.expectEqualDeep([2]?usize{ 10, 2 }, entry.successors(1));
+    try t.expectEqualDeep([2]?usize{ 2, 10 }, advance.successors(9));
 }
 
 test "call windows include the callable only for indirect calls and binding" {

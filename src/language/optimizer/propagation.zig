@@ -93,6 +93,7 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
         switch (info.effect) {
             .read_global, .write_global => if (instruction.a >= bindings.global_types.len) return false,
             .read_local, .write_local => if (instruction.a >= bindings.local_types.len) return false,
+            .iteration => if (!instruction.iterator().fits(bindings.local_types.len)) return false,
             else => {},
         }
         if (instruction.op == .bind_arguments) {

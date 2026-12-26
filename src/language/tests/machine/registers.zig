@@ -225,7 +225,7 @@ test "native re-entry borrows caller arguments until a wide call grows the regis
             const count = machine.registers.values.items.len;
             const value = machine.invokeFunction(.{ .function = .{ .bytecode = 1 } }, args);
             try t.expectEqual(count, machine.registers.values.items.len);
-            try t.expectEqual(count, machine.registers.defined.items.len);
+            try t.expectEqual(count, machine.registers.status.items.len);
             try t.expectEqual(1, machine.frames.items.len);
             try t.expectEqualDeep(site, machine.cursor);
             return value;

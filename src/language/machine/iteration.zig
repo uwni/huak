@@ -1,6 +1,6 @@
 //! The for loop over lists and numeric ranges.
 const std = @import("std");
-const numeric = @import("../numeric.zig");
+const bc = @import("../bytecode.zig");
 const types = @import("../types.zig");
 const source = @import("../source.zig");
 const Value = types.Value;
@@ -8,7 +8,9 @@ const Machine = @import("../Machine.zig");
 const templates = @import("templates.zig");
 const failures = @import("failures.zig");
 const validation = @import("validation.zig");
-const operators = @import("operators.zig");
+const RegisterFile = @import("RegisterFile.zig");
+const Status = RegisterFile.Status;
+const View = RegisterFile.View;
 const Error = Machine.Error;
 
 /// Starts a `for` loop over a numeric range or a list.
@@ -19,34 +21,65 @@ pub fn iterateInit(self: *Machine, args: []const Value) Error![3]Value {
     return .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.len())) } };
 }
 
-/// Tests whether a `for` loop has another value.
-pub fn iterateTest(self: *Machine, args: *const [3]Value) Error![2]Value {
-    const current, const stop, const step = args.*;
-    const more = if (stop == .list) try listIterationTest(self, current, stop, step) else try rangeTest(self, current, stop, step);
-    const value: Value = if (!more) .unit else switch (stop) {
-        .list => |list| try templates.materialize(self, list.get(@intCast(current.int))),
-        else => current,
+/// Only steps at this instruction's origin, with no intervening write,
+/// failure or callback, can share a charge. Exhaust the available prefix.
+inline fn charge(vm: *Machine, count: u64) Error!void {
+    if (vm.limits.instructions - vm.steps < count) {
+        vm.steps = vm.limits.instructions;
+        return vm.tick();
+    }
+    vm.steps += count;
+}
+
+/// Entry has already paid for the step store. Store step, stop and current,
+/// including ownership conversion of a list, before checking emptiness.
+pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bool {
+    const vm = frame.machine;
+    if (!ins.iterator().fits(frame.locals)) return frame.invalid();
+    try frame.output(ins.dst, 3);
+    const args = (try frame.inputs(ins.dst, 3))[0..3];
+    inline for (.{ 2, 1, 0 }) |offset| {
+        if (offset != 2) try vm.tick();
+        const slot = ins.b + offset;
+        frame.put(slot, try validation.assign(vm, .tagged, args[offset], locals[slot]));
+    }
+    try charge(vm, 4); // three logical reads, first test
+    const state = frame.values[ins.b..][0..3];
+    const kind = try classify(vm, state);
+    if (kind) |tag| {
+        frame.status[ins.b..][0..3].* = .{ tag, .limit, .stride };
+        frame.put(ins.dst, try item(vm, tag, state));
+    } else frame.put(ins.dst, .unit);
+    try vm.tick(); // branch
+    return kind != null;
+}
+
+/// Advance has already paid for the first read. A successful update
+/// preserves the checked representation and reaches the binding directly.
+pub fn advance(frame: View, ins: bc.Instruction) Error!bool {
+    const vm = frame.machine;
+    if (!ins.iterator().fits(frame.locals)) return frame.invalid();
+    try frame.output(ins.dst, 1);
+    const status = frame.status[ins.b..][0..3];
+    if (status[1] != .limit or status[2] != .stride) return vm.fail("invalid iterator state", .{});
+    const state = frame.values[ins.b..][0..3];
+    try charge(vm, 3); // remaining reads and advance
+    const value = try next(vm, status[0], state) orelse {
+        frame.put(ins.dst, .unit);
+        try vm.tick(); // exit branch
+        return false;
     };
-    return .{ value, .{ .boolean = more } };
+    try charge(vm, 2); // continuing branch and cursor store
+    state[0] = value;
+    try charge(vm, 5); // back jump, three reads and the test
+    frame.put(ins.dst, try item(vm, status[0], state));
+    try vm.tick(); // enter the body
+    return true;
 }
 
-/// Advances a `for` loop.
-pub fn iterateAdvance(self: *Machine, args: *const [3]Value) Error![2]Value {
-    const current, const stop, const step = args.*;
-    const next = if (stop == .list) collection: {
-        if (!try listIterationTest(self, current, stop, step) or current.int == std.math.maxInt(i64))
-            return self.fail("invalid iterator state", .{});
-        const next: Value = .{ .int = current.int + 1 };
-        break :collection RangeProgress{ .value = next, .more = try listIterationTest(self, next, stop, step) };
-    } else try rangeAdvance(self, current, stop, step);
-    return .{ next.value, .{ .boolean = next.more } };
-}
-
-fn listIterationTest(self: *Machine, current: Value, collection: Value, step: Value) Error!bool {
-    if (current != .int or current.int < 0 or step != .int) return self.fail("invalid iterator state", .{});
-    if (collection.list.len() != @as(u64, @bitCast(step.int))) return self.fail("collection structure changed during iteration", .{});
-    const length = collection.list.len();
-    return @as(u64, @intCast(current.int)) < length;
+fn item(vm: *Machine, kind: Status, state: *const [3]Value) Error!Value {
+    if (kind != .list) return state[0];
+    return templates.materialize(vm, state[1].list.get(@intCast(state[0].int)));
 }
 
 pub fn initializeRange(self: *Machine, start: Value, stop: Value, step: Value) Error![3]Value {
@@ -73,37 +106,79 @@ pub fn initializeRange(self: *Machine, start: Value, stop: Value, step: Value) E
     return .{ start, stop, step };
 }
 
-pub fn rangeTest(self: *Machine, current: Value, stop: Value, step: Value) Error!bool {
-    const direction = (types.asQuantity(step) catch return self.fail("range step must be numeric", .{})).value;
-    if (direction == 0) return self.fail("range step must not be zero", .{});
-    const order = try operators.compare(self, current, stop);
-    return if (direction > 0) order != .gt else order != .lt;
+fn listLength(vm: *Machine, state: *const [3]Value) Error!usize {
+    const length = state[1].list.len();
+    if (length != @as(u64, @bitCast(state[2].int))) return vm.fail("collection structure changed during iteration", .{});
+    return length;
 }
 
-const RangeProgress = struct { value: Value, more: bool };
+/// The range was normalized by initializeRange or stored by enter. In
+/// either case all values are finite. Check the actual shape once, including
+/// hand-built entry instructions that did not follow iterate_init.
+pub fn classify(vm: *Machine, state: *const [3]Value) Error!?Status {
+    const current, const stop, const step = state.*;
+    if (stop == .list) {
+        if (current != .int or current.int < 0 or step != .int) return vm.fail("invalid iterator state", .{});
+        return if (@as(u64, @intCast(current.int)) < try listLength(vm, state)) .list else null;
+    }
+    switch (current) {
+        .int => if (stop == .int and step == .int)
+            return direction(vm, current.int, stop.int, step.int, .int_up, .int_down),
+        .number => if (stop == .number and step == .number)
+            return direction(vm, current.number, stop.number, step.number, .number_up, .number_down),
+        .quantity => if (stop == .quantity and step == .quantity and
+            current.quantity.dimension.eql(stop.quantity.dimension) and current.quantity.dimension.eql(step.quantity.dimension))
+            return direction(vm, current.quantity.value, stop.quantity.value, step.quantity.value, .quantity_up, .quantity_down),
+        else => {},
+    }
+    return vm.fail("invalid iterator state", .{});
+}
 
-pub fn rangeAdvance(self: *Machine, current: Value, stop: Value, step: Value) Error!RangeProgress {
-    const finished: RangeProgress = .{ .value = current, .more = false };
-    if (!try rangeTest(self, current, stop, step) or try operators.compare(self, current, stop) == .eq) return finished;
-    const next: Value = if (current == .int and step == .int) blk: {
-        const result = @addWithOverflow(current.int, step.int);
-        // A monotonic range has passed its finite stop when the next
-        // integer cannot be represented; this is normal loop completion.
-        if (result[1] != 0) return finished;
-        break :blk .{ .int = result[0] };
-    } else if (current == .quantity) blk: {
-        const sum = numeric.valueArithmetic(.add, current, step) catch |err| {
-            if (err == error.NonFinite) return finished;
-            return failures.numericFailure(self, err);
-        };
-        break :blk sum;
-    } else blk: {
-        const sum = try validation.number(self, current) + try validation.number(self, step);
-        if (!std.math.isFinite(sum)) return finished;
-        break :blk .{ .number = sum };
-    };
-    if (try operators.compare(self, next, current) == .eq) return self.fail("range step is too small to advance the current value", .{});
-    return if (try rangeTest(self, next, stop, step)) .{ .value = next, .more = true } else finished;
+fn direction(vm: *Machine, first: anytype, stop: @TypeOf(first), step: @TypeOf(first), up: Status, down: Status) Error!?Status {
+    if (step == 0) return vm.fail("range step must not be zero", .{});
+    if (step > 0) return if (first <= stop) up else null;
+    return if (first >= stop) down else null;
+}
+
+/// Only an in-range current can reach this operation. The next candidate
+/// needs one bound check. Integer overflow and a floating infinity both
+/// overshoot a finite stop in the direction of the step.
+pub fn next(vm: *Machine, kind: Status, state: *const [3]Value) Error!?Value {
+    switch (kind) {
+        inline .int_up, .int_down => |tag| {
+            const sum = @addWithOverflow(state[0].int, state[2].int);
+            if (sum[1] != 0 or beyond(tag == .int_up, sum[0], state[1].int)) return null;
+            return .{ .int = sum[0] };
+        },
+        inline .number_up, .number_down => |tag| {
+            const x = try increment(vm, tag == .number_up, state[0].number, state[1].number, state[2].number) orelse return null;
+            return .{ .number = x };
+        },
+        inline .quantity_up, .quantity_down => |tag| {
+            var q = state[0].quantity;
+            q.value = try increment(vm, tag == .quantity_up, q.value, state[1].quantity.value, state[2].quantity.value) orelse return null;
+            return .{ .quantity = q };
+        },
+        .list => {
+            const length = try listLength(vm, state);
+            if (state[0].int == std.math.maxInt(i64)) return vm.fail("invalid iterator state", .{});
+            const index = state[0].int + 1;
+            return if (@as(u64, @intCast(index)) < length) .{ .int = index } else null;
+        },
+        else => return vm.fail("invalid iterator state", .{}),
+    }
+}
+
+inline fn beyond(comptime up: bool, value: anytype, stop: @TypeOf(value)) bool {
+    return if (up) value > stop else value < stop;
+}
+
+fn increment(vm: *Machine, comptime up: bool, current: f64, stop: f64, step: f64) Error!?f64 {
+    const sum = current + step;
+    if (beyond(up, sum, stop)) return null;
+    if (sum != current) return sum;
+    if (current == stop) return null;
+    return vm.fail("range step is too small to advance the current value", .{});
 }
 
 test "list iteration and dictionary key snapshots share loop control and evaluate once" {

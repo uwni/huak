@@ -159,7 +159,7 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame: View, function:
                     if (instruction.a >= self.globals.len or !self.initialized[instruction.a]) return null;
                     try operands.append(allocator, self.globals[instruction.a]);
                 } else {
-                    if (instruction.a >= frame.locals or !frame.defined[instruction.a]) return null;
+                    if (instruction.a >= frame.locals or frame.status[instruction.a] != .value) return null;
                     try operands.append(allocator, frame.values[instruction.a]);
                 }
             },
