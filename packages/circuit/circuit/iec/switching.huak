@@ -21,6 +21,27 @@ fn through(art:picture, reach:length, y:length, style:Style; stages:int = 1)
 end
 
 // S00981–S00983. Counts label entire groups, not individual terminals.
+/// `S00981`. Label the inlet and outlet groups on a connecting stage. Default
+/// ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.connecting_stage(grid(0,0))
+///     +c.iec.branching_stage(grid(1,0))
+///     +c.iec.trunk_stage(grid(2,0))
+///     +c.iec.automatic_switching_equipment(grid(3,0))
+///     tags := ["Connect","Branch","Trunk","Automatic"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn connecting_stage(at:any = grid(0, 0); inlets:text? = none, outlets:text? = none, groups:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -72,7 +93,10 @@ fn branch(trunks:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6*m-2*x, 4*m), pins, style, content: art, grid_reference: ref)
 end
 
+/// `S00984`. Branch one inlet into two outlet groups. Ports `in`, `out0`, `out1`.
 export branching_stage := branch.with(false)
+/// `S00985`. Trunk stage with a bidirectional group `both` and separate incoming
+/// and outgoing groups. Ports `both`, `in`, `out`.
 export trunk_stage := branch.with(true)
 
 // A00202/A00203: qualify only the entrance and the exits of the stage.
@@ -106,7 +130,30 @@ fn chain(marking:bool, at:any = grid(0, 0); stages:int = 1, style:Style = Style(
     symbol(at, (2*reach, 4*m), pins, style, content: art, grid_reference: ref)
 end
 
+/// `S00986`. A marking network with a positive number of connecting stages.
+/// Default ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.marking_stage(grid(0,0))
+///     +c.iec.switching_stage(grid(1,0))
+///     +c.iec.mixed_marking_stage(grid(2,0))
+///     +c.iec.mixed_switching_stage(grid(3,0))
+///     tags := ["Mark","Switch","Mixed mark","Mixed switch"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export marking_stage := chain.with(true)
+/// `S00989`. A switching network with one or more stages. Default ports `in`,
+/// `out`.
 export switching_stage := chain.with(false)
 
 // S00988/S00991: the three routes leave after one, two or three bars.
@@ -141,10 +188,14 @@ fn mixed(marking:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*reach, 7*m), pins, style, content: art, grid_reference: ref)
 end
 
+/// `S00988`. Mixed marking network. Ports `in`, `out0`, `out1`, `out2`.
 export mixed_marking_stage := mixed.with(true)
+/// `S00991`. Mixed switching network with three successively tapped routes. Ports
+/// `in`, `out0`, `out1`, `out2`.
 export mixed_switching_stage := mixed.with(false)
 
 // S00994, 09-02-01. The internal S00981 is a qualifier; wire the enclosure.
+/// `S00994`. Automatic switching equipment. Ports `in`, `out`.
 export fn automatic_switching_equipment(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

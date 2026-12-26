@@ -31,6 +31,37 @@ slash_angle := 60deg
 /// end
 /// default d.picture
 /// ```
+///
+/// *Edge marks by name*
+///
+/// Use the names below with `Mark`. The last entry suppresses the mark. In the
+/// cardinality symbols, `n` denotes many, `1` denotes one, `?` allows zero and
+/// `!` requires at least one.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// names := ["head", "doublehead", "triplehead", "harpoon",
+///           "straight", "solid", "stealth", "latex",
+///           "cone", "diamond", "circle", "dot",
+///           "square", "bar", "doublebar", "triplebar",
+///           "cross", "/", "\\", "slash",
+///           "bracket", "parenthesis", "hook", "hooks",
+///           "n", "n?", "n!", "1",
+///           "1?", "1!", "crowfoot", "none"]
+/// d := ng.Scene(margin: 6pt)
+/// ng.drawing d do
+///     for i in 0:len(names)-1 do
+///         id := names[i]
+///         x := if i < 16 then 0pt else 158pt end
+///         p := absolute((x,-20pt*(i%16)))
+///         +Node(typ[#raw(huak.id)],relative(p,(-46pt,0pt)),shape: none)
+///         +Edge(p,relative(p,(60pt,0pt)),marks: [ng.Mark(id)],
+///               mark_size: 9pt,thickness: 1pt,stroke: c.ultramarine)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn arrows(spec:string) -> list
     if spec == "-" or spec == " " then return [] end
     if spec == "->" then return [model.Mark("head")] end

@@ -2,11 +2,18 @@
 // panel only the coordinate along the chosen edge is free.
 import assertions.assert
 
+/// Legend placement relative to one panel. Construct with `inside` or `outside`
+/// to check the fractions and gap.
 export struct Position
+    /// Leave unset for a legend inside the panel.
     side:string? = none
+    /// Fraction of the available horizontal span from the left.
     x:float = 1
+    /// Fraction of the available vertical span from the bottom.
     y:float = 1
+    /// Fraction along an outside edge from left or bottom.
     at:float = 0.5
+    /// Inset or separation from the panel decorations.
     gap:length = 5pt
 end
 
@@ -25,12 +32,44 @@ export fn validate(position:Position)
     assert(position.gap >= 0pt, "legend gap must be nonnegative")
 end
 
+/// Place the legend inside the data rectangle. Fractions run from the lower left
+/// to the upper right. Here the low end of the curve leaves space in the upper
+/// left.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +lines x [0,1,2,3] y [0,1,1.2,4] named typ[Signal]
+///     legend inside(x: 0)
+/// end
+/// default render(fig)
+/// ```
 export fn inside(; x:float = 1, y:float = 1, gap:length = 5pt) -> Position
     p := Position(x:, y:, gap:)
     validate(p)
     p
 end
 
+/// Reserve room along an edge for the legend. `at` runs from left to right or
+/// bottom to top. Two columns keep both names on one row.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(242pt,150pt,margin: 8pt)
+/// p := add_panel(fig, Panel(legend_columns: 2))
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +lines x [0,1,2] y [2,1,3] named typ[North]
+///     +lines x [0,1,2] y [1,2,1] named typ[South]
+///     legend outside("bottom",gap: 8pt)
+/// end
+/// default render(fig)
+/// ```
 export fn outside(side:string; at:float = 0.5, gap:length = 5pt) -> Position
     p := Position(side:, at:, gap:)
     validate(p)

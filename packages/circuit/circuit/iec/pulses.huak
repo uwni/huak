@@ -28,7 +28,27 @@ fn pulse(reference:string, inverted:bool, at:any = grid(0, 0); count:int = 1, st
     symbol(at, ((2*count+1)*m, 2*m), [], style, content: art, grid_reference: reference)
 end
 
-// S00132 p.129: pulse, positive-going.
+// S00132: pulse, positive-going.
+/// `S00132`. Positive-going pulse train. This symbol has no wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.positive_pulse(grid(0,0))
+///     +c.iec.negative_pulse(grid(1,0))
+///     tags := ["Positive","Negative"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export positive_pulse := pulse.with("S00132", false)
-// S00133 p.130: pulse, negative-going.
+// S00133: pulse, negative-going.
+/// `S00133`. Negative-going counterpart of `positive_pulse`. This symbol has no
+/// wiring ports.
 export negative_pulse := pulse.with("S00133", true)

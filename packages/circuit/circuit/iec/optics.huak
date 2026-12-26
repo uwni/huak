@@ -9,7 +9,27 @@ import "../core.huak".{Style, arrow, modulus, numbered, optical_style, terminals
 import "../parts.huak".{diode_body, optical_fibre_mark, radiation_pair}
 import "grid.huak".symbol
 
-// S01318 p.1088: optical fibre, general symbol.
+// S01318: optical fibre, general symbol.
+/// `S01318`. General optical fibre. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.optical_fibre(grid(0,0))
+///     +c.iec.multimode_fibre(grid(1,0))
+///     +c.iec.singlemode_fibre(grid(2,0))
+///     +c.iec.graded_index_fibre(grid(3,0))
+///     tags := ["General","Multimode","Single mode","Graded"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn optical_fibre(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -35,11 +55,14 @@ fn indexed_fibre(profile:list, reference:string, at:any = grid(0, 0); style:Styl
     symbol(at, (10*m, 2*m), pins, s, content: art, grid_reference: reference)
 end
 
-// S01319 p.1089: multimode stepped-index optical fibre.
+// S01319: multimode stepped-index optical fibre.
+/// `S01319`. Multimode fibre with a stepped index profile. Ports `A`, `B`.
 export multimode_fibre := indexed_fibre.with([(1, -1), (2, -1), (2, 1), (3, 1), (3, -1), (4, -1)], "S01319")
-// S01320 p.1090: single-mode stepped-index optical fibre.
+// S01320: single-mode stepped-index optical fibre.
+/// `S01320`. Single-mode fibre with a stepped index profile. Ports `A`, `B`.
 export singlemode_fibre := indexed_fibre.with([(2, -1), (4, -1)], "S01320")
-// S01321 p.1091: graded-index optical fibre.
+// S01321: graded-index optical fibre.
+/// `S01321`. Fibre with a graded index profile. Ports `A`, `B`.
 export graded_index_fibre := indexed_fibre.with([(1, -1), (2, -1), (2.5, 1), (3.5, 1), (4, -1), (5, -1)], "S01321")
 
 fn guided_transducer(receiver:bool, coherent:bool, reference:string, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -64,14 +87,56 @@ fn guided_transducer(receiver:bool, coherent:bool, reference:string, at:any = gr
     symbol(at, (12*m, 6*m), pins, style, outline:, content: art, grid_reference: reference)
 end
 
-// S01326 p.1092: guided light transmitter.
+// S01326: guided light transmitter.
+/// `S01326`. Convert an electrical input at `A` and `K` to a guided optical
+/// output. Ports `A`, `K`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.optical_transmitter(grid(0,0))
+///     +c.iec.optical_receiver(grid(1,0))
+///     +c.iec.coherent_transmitter(grid(2,0))
+///     tags := ["Transmit","Receive","Coherent"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export optical_transmitter := guided_transducer.with(false, false, "S01326")
-// S01327 p.1093: guided light receiver.
+// S01327: guided light receiver.
+/// `S01327`. Receive guided light at `in` and connect the detector through `A`
+/// and `K`. Ports `in`, `A`, `K`.
 export optical_receiver := guided_transducer.with(true, false, "S01327")
-// S01328 p.1094: coherent guided light transmitter (laser diode).
+// S01328: coherent guided light transmitter (laser diode).
+/// `S01328`. Laser diode transmitter with a guided optical output. Ports `A`,
+/// `K`, `out`.
 export coherent_transmitter := guided_transducer.with(false, true, "S01328")
 
-// S01332 p.1095: mode scrambler.
+// S01332: mode scrambler.
+/// `S01332`. Scramble the modal distribution along a fibre. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.mode_scrambler(grid(0,0))
+///     +c.iec.cladding_mode_stripper(grid(1,0))
+///     tags := ["Scrambler","Stripper"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn mode_scrambler(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -84,7 +149,8 @@ export fn mode_scrambler(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6*m, 4*m), pins, s, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S01332")
 end
 
-// S01333 p.1096: cladding mode stripper.
+// S01333: cladding mode stripper.
+/// `S01333`. Remove cladding modes from the guided path. Ports `A`, `B`.
 export fn cladding_mode_stripper(at:any = grid(0, 0); style:Style = Style()) -> Node
     st := optical_style(style)
     m := modulus(st)
@@ -152,12 +218,37 @@ fn fan_coupler(combiner:bool, reference:string, at:any = grid(0, 0); ways:int? =
     symbol(at, (4*m, 4*m), pins, s, outline:, content: art, grid_reference: reference)
 end
 
-// S01334 p.1097: optical splitter.
+// S01334: optical splitter.
+/// `S01334`. Fan one input out to at least two ports numbered from `out0`.
+/// Default ports `in`, `out0`, `out1`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.optical_splitter(grid(0,0))
+///     +c.iec.optical_combiner(grid(1,0))
+///     +c.iec.optical_tap(grid(2,0))
+///     +c.iec.fused_tap(grid(3,0))
+///     tags := ["Split","Combine","Tap","Fused"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export optical_splitter := fan_coupler.with(false, "S01334")
-// S01335 p.1098: optical combiner.
+// S01335: optical combiner.
+/// `S01335`. Combine at least two inputs numbered from `in0`. Default ports
+/// `out`, `in0`, `in1`.
 export optical_combiner := fan_coupler.with(true, "S01335")
 
-// S01336 p.1099: optical tap-off, general symbol.
+// S01336: optical tap-off, general symbol.
+/// `S01336`. Take a branch at `tap` while keeping the through path from `in` to
+/// `out`. Ports `in`, `out`, `tap`.
 export fn optical_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -169,7 +260,9 @@ export fn optical_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 6*m), pins, s, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01336")
 end
 
-// S01337 p.1100: fused tap (snapshot displays a 2M coarse dot grid; circle R = 3M).
+// S01337: fused tap (snapshot displays a 2M coarse dot grid; circle R = 3M).
+/// `S01337`. Fused optical tap with two numbered output branches. Ports `in`,
+/// `out0`, `out1`.
 export fn fused_tap(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -205,7 +298,27 @@ fn star_leads(art:picture, side:int, count:int, r:length, prefix:string, style:S
     pins
 end
 
-// S01338 p.1101: fused star coupler, transmissive type (4x4 locked under "iec").
+// S01338: fused star coupler, transmissive type (4x4 locked under "iec").
+/// `S01338`. Transmissive star coupler. Default ports `in0`, `in1`, `in2`, `in3`,
+/// `out0`, `out1`, `out2`, `out3`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.star_coupler(grid(0,0))
+///     +c.iec.reflective_star_coupler(grid(1,0))
+///     +c.iec.directional_coupler(grid(2,0))
+///     tags := ["Through","Reflective","Directional"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn star_coupler(at:any = grid(0, 0); inputs:int = 4, outputs:int = 4, style:Style = Style()) -> Node
     assert(inputs >= 2 and outputs >= 2, "star coupler needs at least two inputs and outputs")
     st := optical_style(style)
@@ -222,7 +335,8 @@ export fn star_coupler(at:any = grid(0, 0); inputs:int = 4, outputs:int = 4, sty
     symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01338")
 end
 
-// S01339 p.1102: fused star coupler, reflective type (4 ports locked under "iec").
+// S01339: fused star coupler, reflective type (4 ports locked under "iec").
+/// `S01339`. Reflective star coupler. Default ports `P0`, `P1`, `P2`, `P3`.
 export fn reflective_star_coupler(at:any = grid(0, 0); ports:int = 4, style:Style = Style()) -> Node
     assert(ports >= 2, "reflective star coupler needs at least two ports")
     st := optical_style(style)
@@ -238,7 +352,9 @@ export fn reflective_star_coupler(at:any = grid(0, 0); ports:int = 4, style:Styl
     symbol(at, (2*r+6*m, 2*r), pins, st, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01339")
 end
 
-// S01340 p.1103: optical directional coupler, general symbol.
+// S01340: optical directional coupler, general symbol.
+/// `S01340`. Directional optical coupler with a through path and a separate tap.
+/// Ports `in`, `out`, `tap`.
 export fn directional_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     st := optical_style(style)
     m := modulus(st)

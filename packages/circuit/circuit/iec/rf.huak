@@ -17,7 +17,27 @@ fn square_network(art:picture, reference:string, left:string, right:string, at:a
     symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
-// S00608 p.538: delay line / delay element, general symbol.
+// S00608: delay line / delay element, general symbol.
+/// `S00608`. General two-terminal delay element. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.delay_line(grid(0,0))
+///     +c.iec.attenuator(grid(1,0))
+///     +c.iec.variable_attenuator(grid(2,0))
+///     +c.iec.filter(grid(3,0))
+///     tags := ["Delay","Fixed","Variable","Filter"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn delay_line(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -27,14 +47,16 @@ export fn delay_line(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 4*m), terminals("A", "B", reach: 2*m), style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00608")
 end
 
-// S01244 p.1022: attenuator, fixed loss.
+// S01244: attenuator, fixed loss.
+/// `S01244`. Attenuator with fixed loss. Ports `A`, `B`.
 export fn attenuator(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     legend(art, typ[$A$], (0pt, 0pt), style, factor: 1.0)
     square_network(art, "S01244", "A", "B", at, style)
 end
 
-// S01245 p.1023: attenuator, variable loss.
+// S01245: attenuator, variable loss.
+/// `S01245`. Attenuator marked for adjustable loss. Ports `A`, `B`.
 export fn variable_attenuator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -57,25 +79,72 @@ fn wave_filter(rows:list, reference:string, at:any = grid(0, 0); style:Style = S
     square_network(art, reference, "A", "B", at, style)
 end
 
-// S01246 p.1024: filter, general symbol.
+// S01246: filter, general symbol.
+/// `S01246`. General filter with an unspecified passband. Ports `A`, `B`.
 export filter := wave_filter.with([[0.0, true]], "S01246")
-// S01247 p.1025: high-pass filter.
+// S01247: high-pass filter.
+/// `S01247`. High-pass filter. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.high_pass_filter(grid(0,0))
+///     +c.iec.low_pass_filter(grid(1,0))
+///     +c.iec.band_pass_filter(grid(2,0))
+///     +c.iec.band_stop_filter(grid(3,0))
+///     tags := ["High pass","Low pass","Band pass","Band stop"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export high_pass_filter := wave_filter.with([[0.55, false], [-0.55, true]], "S01247")
-// S01248 p.1026: low-pass filter.
+// S01248: low-pass filter.
+/// `S01248`. Low-pass filter. Ports `A`, `B`.
 export low_pass_filter := wave_filter.with([[0.55, true], [-0.55, false]], "S01248")
-// S01249 p.1027: band-pass filter.
+// S01249: band-pass filter.
+/// `S01249`. Band-pass filter with only the middle wave uncrossed. Ports `A`,
+/// `B`.
 export band_pass_filter := wave_filter.with([[1.0, true], [0.0, false], [-1.0, true]], "S01249")
-// S01250 p.1028: band-stop filter.
+// S01250: band-stop filter.
+/// `S01250`. Band-stop filter with the middle wave crossed out. Ports `A`, `B`.
 export band_stop_filter := wave_filter.with([[1.0, false], [0.0, true], [-1.0, false]], "S01250")
 
-// S01256 p.1034: phase-changing network.
+// S01256: phase-changing network.
+/// `S01256`. Phase-changing network for a through path. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.phase_changer(grid(0,0))
+///     +c.iec.mixer(grid(1,0))
+///     +c.iec.base_limiter(grid(2,0))
+///     +c.iec.modulator(grid(3,0))
+///     tags := ["Phase","Mixer","Threshold","Modulator"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn phase_changer(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     legend(art, typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$phi$]], (0pt, 0pt), style, factor: 1.0)
     square_network(art, "S01256", "A", "B", at, style)
 end
 
-// S01262 p.1040: mixing network (three input leads locked under "iec").
+// S01262: mixing network (three input leads locked under "iec").
+/// `S01262`. Mix at least two inputs into one output. Default ports `in0`, `in1`,
+/// `in2`, `out`.
 export fn mixer(at:any = grid(0, 0); inputs:int = 3, style:Style = Style()) -> Node
     assert(inputs >= 2, "mixer needs at least two inputs")
     m := modulus(style)
@@ -106,14 +175,17 @@ export fn base_limiter_mark(art:picture, style:Style)
     trace(art, path([(-1.4*m, y0), (0pt, y0), (m, 0.84*m)]), style)
 end
 
-// S01268 p.1046: base limiter / threshold device.
+// S01268: base limiter / threshold device.
+/// `S01268`. Base limiter or threshold device. Ports `in`, `out`.
 export fn base_limiter(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     base_limiter_mark(art, style)
     square_network(art, "S01268", "in", "out", at, style)
 end
 
-// S01278 p.1050: modulator / demodulator / discriminator, general symbol.
+// S01278: modulator / demodulator / discriminator, general symbol.
+/// `S01278`. General modulation, demodulation or discrimination block. Ports
+/// `in`, `out`.
 export fn modulator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -128,14 +200,39 @@ fn text_qualifier(body:text, width_m:float, reference:string, at:any = grid(0, 0
     symbol(at, (width_m*m, 2*m), [], style, content: art, grid_reference: reference)
 end
 
-// S01286 p.1058: multiplexing function qualifying symbol.
+// S01286: multiplexing function qualifying symbol.
+/// `S01286`. Multiplexing qualifier. This symbol has no wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.mux_qualifier(grid(0,0))
+///     +c.iec.demux_qualifier(grid(1,0))
+///     +c.iec.muldex_qualifier(grid(2,0))
+///     +c.iec.balun(grid(3,0))
+///     tags := ["Mux","Demux","Both","Balun"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export mux_qualifier := text_qualifier.with(typ[MUX], 3.5, "S01286")
-// S01287 p.1059: demultiplexing function qualifying symbol.
+// S01287: demultiplexing function qualifying symbol.
+/// `S01287`. Demultiplexing qualifier. This symbol has no wiring ports.
 export demux_qualifier := text_qualifier.with(typ[DX], 2.5, "S01287")
-// S01288 p.1060: multiplexing and demultiplexing function qualifying symbol.
+// S01288: multiplexing and demultiplexing function qualifying symbol.
+/// `S01288`. Combined multiplexing and demultiplexing qualifier. This symbol has
+/// no wiring ports.
 export muldex_qualifier := text_qualifier.with(typ[MULDEX], 6.5, "S01288")
 
-// S01418 p.1132: balancing unit / balun.
+// S01418: balancing unit / balun.
+/// `S01418`. Balancing unit between a balanced and an unbalanced path. Ports
+/// `P1`, `P2`.
 export fn balun(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

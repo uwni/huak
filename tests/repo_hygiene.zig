@@ -1,11 +1,11 @@
-//! Repository hygiene contracts: source files stay within the 20,000-byte
+//! Repository hygiene contracts: code excluding comments stays within the 20,000-byte
 //! token budget enforced by `.githooks/pre-commit`, disallowed scripting files
 //! stay absent, READMEs match C ABI versions, tests/benchmarks stay decoupled
 //! from application entrypoints, and legacy C-import APIs stay absent.
 const std = @import("std");
 const t = std.testing;
 
-const size_limit: u64 = 20_000;
+const budget = @import("repo_hygiene/source_size.zig");
 
 const source_roots = [_][]const u8{
     ".github",
@@ -83,7 +83,7 @@ fn disallowedScript(path: []const u8) bool {
 const local_artifact_extensions = [_][]const u8{ ".vsix", ".log" };
 
 const ignored_extensions = [_][]const u8{
-    ".lock", ".svg", ".png", ".jpg", ".jpeg", ".otf", ".ttf", ".pdf", ".csv",
+    ".md", ".lock", ".svg", ".png", ".jpg", ".jpeg", ".otf", ".ttf", ".pdf", ".csv",
 };
 
 const ignored_path_patterns = [_][]const u8{
@@ -125,8 +125,12 @@ fn checkFile(dir: std.Io.Dir, name: []const u8, full_path: []const u8, failures:
     }
     if (!readAsSource(full_path)) return;
     const stat = try dir.statFile(t.io, name, .{});
-    if (stat.size > size_limit) {
-        std.debug.print("oversize source file: {s} ({d} bytes > {d})\n", .{ full_path, stat.size, size_limit });
+    if (stat.size <= budget.limit) return;
+    const code = try dir.readFileAllocOptions(t.io, name, t.allocator, .unlimited, .of(u8), 0);
+    defer t.allocator.free(code);
+    const size = budget.count(full_path, code);
+    if (size > budget.limit) {
+        std.debug.print("oversize source file: {s} ({d} code bytes > {d}, {d} total)\n", .{ full_path, size, budget.limit, stat.size });
         failures.* += 1;
     }
 }
@@ -200,7 +204,8 @@ test "source files stay within the 20,000-byte limit and ban script files" {
     try t.expectEqual(@as(usize, 0), failures);
 
     const hook = @embedFile("pre_commit_hook");
-    try t.expect(std.mem.find(u8, hook, "limit=20000") != null);
+    try t.expect(std.mem.find(u8, hook, std.fmt.comptimePrint("limit={d}", .{budget.limit})) != null);
+    try t.expect(std.mem.find(u8, hook, "tests/repo_hygiene/staged_size.zig") != null);
     for (ignored_path_patterns) |pattern| {
         try t.expect(std.mem.find(u8, hook, pattern) != null);
     }

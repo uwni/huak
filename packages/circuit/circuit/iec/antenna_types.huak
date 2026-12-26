@@ -7,7 +7,26 @@ import "antenna.huak".antenna_mast
 import "../parts.huak".winding
 import "grid.huak".symbol
 
-// S01111 p.909: loop / frame antenna.
+// S01111: loop / frame antenna.
+/// `S01111`. Loop or frame antenna with two feed terminals. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.loop_antenna(grid(0,0))
+///     +c.iec.rhombic_antenna(grid(1,0))
+///     +c.iec.ferrite_antenna(grid(2,0))
+///     tags := ["Loop","Rhombic","Ferrite"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn loop_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -16,7 +35,8 @@ export fn loop_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6*m, 7*m), pins, style, content: art, grid_reference: "S01111")
 end
 
-// S01112 p.910: rhombic antenna terminated by a resistor.
+// S01112: rhombic antenna terminated by a resistor.
+/// `S01112`. Rhombic antenna with a terminating resistor. Ports `A`, `B`.
 export fn rhombic_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -27,7 +47,8 @@ export fn rhombic_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 5*m), pins, style, content: art, grid_reference: "S01112")
 end
 
-// S01114 p.911: magnetic rod (ferrite) antenna.
+// S01114: magnetic rod (ferrite) antenna.
+/// `S01114`. Loop winding on a ferrite rod. Ports `A`, `B`.
 export fn ferrite_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -39,7 +60,26 @@ export fn ferrite_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 7*m), pins, style, content: art, grid_reference: "S01114")
 end
 
-// S01115 p.912: dipole antenna.
+// S01115: dipole antenna.
+/// `S01115`. Dipole with separate terminals for the two arms. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.dipole(grid(0,0))
+///     +c.iec.folded_dipole(grid(1,0))
+///     +c.iec.folded_dipole_balun(grid(2,0))
+///     tags := ["Dipole","Folded","Balun"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn dipole(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -49,7 +89,8 @@ export fn dipole(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (7*m, m), pins, style, content: art, grid_reference: "S01115")
 end
 
-// S01116 p.913: folded dipole antenna.
+// S01116: folded dipole antenna.
+/// `S01116`. Folded dipole with a balanced feed. Ports `A`, `B`.
 export fn folded_dipole(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -58,7 +99,8 @@ export fn folded_dipole(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (7*m, 2*m), pins, style, content: art, grid_reference: "S01116")
 end
 
-// S01119 p.914: folded dipole with balun and coaxial feeder.
+// S01119: folded dipole with balun and coaxial feeder.
+/// `S01119`. Folded dipole with a balun and one coaxial feeder. Ports `A`.
 export fn folded_dipole_balun(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -72,7 +114,25 @@ export fn folded_dipole_balun(at:any = grid(0, 0); style:Style = Style()) -> Nod
     symbol(at, (6*m, 6*m), [Anchor("A", (0pt, -3*m), port: true)], style, content: art, grid_reference: "S01119")
 end
 
-// S01120 p.915: slot antenna with rectangular waveguide feeder.
+// S01120: slot antenna with rectangular waveguide feeder.
+/// `S01120`. Slot antenna fed by a rectangular waveguide. Ports `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.slot_antenna(grid(0,0))
+///     +c.iec.horn_antenna(grid(1,0))
+///     tags := ["Slot","Horn"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn slot_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -85,7 +145,8 @@ export fn slot_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (5*m, 5*m), [Anchor("A", (0pt, -2.5*m), port: true)], style, content: art, grid_reference: "S01120")
 end
 
-// S01121 p.916: horn antenna.
+// S01121: horn antenna.
+/// `S01121`. Horn antenna with a single feed. Ports `A`.
 export fn horn_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -94,7 +155,27 @@ export fn horn_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 2*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01121")
 end
 
-// S01122 p.917: cheese reflector with horn and rectangular waveguide feeder.
+// S01122: cheese reflector with horn and rectangular waveguide feeder.
+/// `S01122`. Cheese reflector with a horn and rectangular waveguide feed. Ports
+/// `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.cheese_antenna(grid(0,0))
+///     +c.iec.parabolic_antenna(grid(1,0))
+///     +c.iec.horn_reflector_antenna(grid(2,0))
+///     tags := ["Cheese","Parabolic","Reflector"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn cheese_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -105,7 +186,8 @@ export fn cheese_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 2*m), [Anchor("A", (-5*m, 0pt), port: true)], style, content: art, grid_reference: "S01122")
 end
 
-// S01123 p.918: parabolic antenna with rectangular waveguide feeder.
+// S01123: parabolic antenna with rectangular waveguide feeder.
+/// `S01123`. Parabolic reflector fed by a rectangular guide. Ports `A`.
 export fn parabolic_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -117,7 +199,8 @@ export fn parabolic_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 8*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01123")
 end
 
-// S01124 p.919: horn reflector antenna with circular waveguide feeder.
+// S01124: horn reflector antenna with circular waveguide feeder.
+/// `S01124`. Horn reflector with a circular waveguide feed. Ports `A`.
 export fn horn_reflector_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

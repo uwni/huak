@@ -13,23 +13,19 @@ fn ahead(align:string, extent:length) -> length
 end
 
 /// A perpendicular end stop. `align: "center"` puts the stroke center on the
-/// endpoint. `"end"` puts its outer edge there.
-///
-/// From left to right the same pen draws a bar, a bracket and rays.
+/// endpoint. `"end"` puts its outer edge there. Both paths end at the red guide.
+/// The top bar straddles it and the bottom bar stops at it.
 ///
 /// ```example
 /// import "@self/arrows" as a
 /// import paint.*
 /// import colors as c
-/// tips := [a.bar,
-///          a.bracket,
-///          a.rays]
-/// default drawing picture(192,40) do
-///     for i in 0:2 do
-///         tip:fn(a.Line) -> a.Mark := tips[i]
-///         p := (6+64*i,20)--(50+64*i,20)
-///         +a.line(p,pen(c.ultramarine,3pt),tip:)
-///     end
+/// ink := pen(c.ultramarine,6pt)
+/// default drawing picture(148,72) do
+///     +a.line((12,52)--(124,52),ink,tip: a.bar)
+///     +a.line((12,20)--(124,20),ink,
+///         tip: a.bar.with(align: "end"))
+///     +draw((124,2)--(124,70),pen(c.cinnabar,1pt))
 /// end
 /// ```
 export fn bar(line:Line; width:length? = none, align:string = "center") -> Mark
@@ -62,22 +58,19 @@ end
 // An ellipse, by default a circle four times the width across. tiptoe calls
 // it `circle`; `paint` already exports that name.
 /// A rigid disk centered at the endpoint. Distinct `length` and `width` make an
-/// ellipse. Use `align: "end"` to stop its far edge at the tip.
-///
-/// From left to right the same pen draws a disk, a square and a diamond.
+/// ellipse. Use `align: "end"` to stop its far edge at the tip. Each of these
+/// ellipses has the same 16 pt width.
 ///
 /// ```example
 /// import "@self/arrows" as a
 /// import paint.*
 /// import colors as c
-/// tips := [a.disk,
-///          a.square,
-///          a.diamond]
-/// default drawing picture(192,40) do
+/// default drawing picture(168,46) do
 ///     for i in 0:2 do
-///         tip:fn(a.Line) -> a.Mark := tips[i]
-///         p := (6+64*i,20)--(50+64*i,20)
-///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+///         tip := a.disk.with(length: (8+8*i)*1pt,
+///             width: 16pt,fill: false)
+///         +a.line((6,23)--(46,23),pen(c.ultramarine,2pt),
+///             tip:) shifted (56*i,0)
 ///     end
 /// end
 /// ```

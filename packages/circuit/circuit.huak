@@ -1,3 +1,39 @@
+//! Place devices in a Nodegraph scene and wire their named ports. A whole symbol
+//! is a `Node`. Keep the handle returned by `+` to refer to terminals after
+//! moving or rotating the device. The `iec` section groups symbols into labeled
+//! comparisons and lists their S-codes.
+//!
+//! The default is `standard: "iec"`. Entries that also support IEEE say so. A
+//! constructor missing from the selected family raises an error.
+//!
+//! Examples use `"@self/circuit"` in `huak doc`. In your project use the
+//! dependency name from `huak.zon`, such as `"@uwni/circuit"`. Declare
+//! `"@uwni/nodegraph"` as well when importing it directly.
+//!
+//! This low-pass section shares an output junction. Rotating the capacitor moves
+//! its terminals with its plates.
+//!
+//! ```example
+//! import "@self/circuit" as c
+//! import "@uwni/nodegraph" as ng
+//! import transform.rotate
+//! cap := c.capacitor(ng.absolute((58pt,-40pt)))
+//! cap.transform = rotate(-90deg)
+//! d := ng.Scene(margin: 5pt)
+//! ng.drawing d do
+//!     r := +c.resistor(absolute((0pt,0pt)))
+//!     k := +cap
+//!     g := +c.ground(absolute((58pt,-84pt)))
+//!     v := +junction at absolute((58pt,0pt))
+//!     +c.wire(r.port("B"),v)
+//!     +c.wire(v,k.port("A"))
+//!     +c.wire(k.port("B"),g.port("GND"))
+//!     +c.wire(v,absolute((92pt,0pt)))
+//!     +node typ[$V_"out"$] at absolute((92pt,10pt))
+//! end
+//! default d.picture
+//! ```
+
 // Top-level semantic circuit entry. Calls dispatch to the standard selected by
 // Style.standard ("iec" or "ieee"). The IEC namespace also exposes S-code presets.
 import "circuit/core.huak".{Style, bus_mark, default_thickness, default_unit_length, flow_mark, numbered, optical_style, wire}
@@ -9,7 +45,11 @@ import "circuit/dispatch.huak".*
 
 export Style, bus_mark, default_thickness, default_unit_length, flow_mark, numbered, optical_style, wire
 export iec
+/// Edition string shared with `iec.edition`. Grid references are relative to this
+/// snapshot.
 export iec_edition := iec.edition
+/// Look up a grid reference by S-code. For instance, `iec_grid_page("S00583")`
+/// gives 521. An unknown code or a gridless symbol returns `none`.
 export iec_grid_page := iec.grid_page
 export kicad
 export winding, zigzag, diode_body, light_rays, plates, polarity, ground_bars, amplification_triangle, radiation_pair, optical_fibre_mark, filter_wave, maser_mark
@@ -30,190 +70,504 @@ export frequency_converter, frequency_multiplier, frequency_divider, code_conver
 export clock_code_converter, pcm_modulator
 
 // Standard-signature semantic constructors dispatched via simple.with(name).
+/// Use `A` and `B` for operands, `F` for the result, `op` for selection and `Cin`
+/// and `Cout` for carry. Also available with `standard: "ieee"`.
 export alu := simple.with("alu")
+/// NPN transistor with the emitter arrow pointing out. The `bar` anchor is a
+/// construction point. Ports `B`, `C`, `E`. Also available with
+/// `standard: "ieee"`.
 export npn := simple.with("npn")
+/// PNP transistor with the emitter arrow pointing in. Use the `bar` anchor to
+/// locate the base bar. Ports `B`, `C`, `E`. Also available with
+/// `standard: "ieee"`.
 export pnp := simple.with("pnp")
+/// N-channel MOS transistor. The gate is `G` and the channel ends are `D` and
+/// `S`. Ports `G`, `D`, `S`. Also available with `standard: "ieee"`.
 export nmos := simple.with("nmos")
+/// P-channel counterpart with gate, drain and source in the same order. Ports
+/// `G`, `D`, `S`. Also available with `standard: "ieee"`.
 export pmos := simple.with("pmos")
+/// Triangular amplifier with a lead on the base and another at the apex. Ports
+/// `in`, `out`. IEC `S01239`.
 export amplifier_triangle := simple.with("amplifier_triangle")
+/// Boxed amplifier containing the triangular amplification qualifier. Ports `in`,
+/// `out`. IEC `S01240`.
 export amplifier_box := simple.with("amplifier_box")
+/// A fixed resistor. The IEC body is rectangular and the IEEE body is a zigzag.
+/// Ports `A`, `B`.
+///
+/// The same three calls select IEC on the top row and IEEE on the bottom row.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// names := ["iec","ieee"]
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     for i in 0:1 do
+///         s := c.Style(standard: names[i])
+///         +c.resistor(grid(0,i),style: s)
+///         +c.and_gate(2,grid(1,i),style: s)
+///         +c.op_amp(grid(2,i),style: s)
+///     end
+/// end
+/// default d.picture
+/// ```
 export resistor := simple.with("resistor")
+/// Three-terminal variable resistor. The wiper `W` is independent of the fixed
+/// ends. Ports `A`, `B`, `W`. Also available with `standard: "ieee"`.
 export potentiometer := simple.with("potentiometer")
+/// Two parallel plates with interchangeable terminal labels. Ports `A`, `B`. Also
+/// available with `standard: "ieee"`.
 export capacitor := simple.with("capacitor")
+/// Polarized capacitor with terminals addressed by sign. Ports `+`, `-`. Also
+/// available with `standard: "ieee"`.
 export polarized_capacitor := simple.with("polarized_capacitor")
+/// Fuse with a conductor running through the body. Ports `A`, `B`. Also available
+/// with `standard: "ieee"`.
 export fuse := simple.with("fuse")
+/// Indicator lamp with a crossed filament inside the circle. Ports `A`, `B`. IEC
+/// `S00965`. Also available with `standard: "ieee"`.
 export lamp := simple.with("lamp")
+/// Branch one inlet into two outlet groups. Ports `in`, `out0`, `out1`. IEC
+/// `S00984`.
 export branching_stage := simple.with("branching_stage")
+/// Trunk stage with a bidirectional group `both` and separate incoming and
+/// outgoing groups. Ports `both`, `in`, `out`. IEC `S00985`.
 export trunk_stage := simple.with("trunk_stage")
+/// Mixed marking network. The three routes leave after one, two and three stages.
+/// Ports `in`, `out0`, `out1`, `out2`. IEC `S00988`.
 export mixed_marking_stage := simple.with("mixed_marking_stage")
+/// Mixed switching network with three successively tapped routes. Ports `in`,
+/// `out0`, `out1`, `out2`. IEC `S00991`.
 export mixed_switching_stage := simple.with("mixed_switching_stage")
+/// Automatic switching equipment. Attach wires to the outer enclosure. Ports
+/// `in`, `out`. IEC `S00994`.
 export automatic_switching_equipment := simple.with("automatic_switching_equipment")
+/// Semiconductor diode. Connect the anode at `A` and the cathode at the bar `K`.
+/// Ports `A`, `K`. IEC `S00641`. Also available with `standard: "ieee"`.
 export diode := simple.with("diode")
+/// Zener diode with a bent cathode bar. Ports `A`, `K`. Also available with
+/// `standard: "ieee"`.
 export zener := simple.with("zener")
+/// Light-emitting diode with rays pointing away from the junction. Ports `A`,
+/// `K`. IEC `S01919`. Also available with `standard: "ieee"`.
 export led := simple.with("led")
+/// Photodiode with rays directed toward the junction. Ports `A`, `K`. IEC
+/// `S01920`. Also available with `standard: "ieee"`.
 export photodiode := simple.with("photodiode")
+/// Battery with positive and negative terminals distinguished by plate length.
+/// Ports `+`, `-`. Also available with `standard: "ieee"`.
 export battery := simple.with("battery")
+/// Ideal voltage source. Address the terminals by polarity. Ports `+`, `-`. IEC
+/// `S00206`. Also available with `standard: "ieee"`.
 export voltage_source := simple.with("voltage_source")
+/// Ideal current source. The arrow points toward `out`. Ports `out`, `in`. IEC
+/// `S00205`. Also available with `standard: "ieee"`.
 export current_source := simple.with("current_source")
+/// Reference potential. Route the wire to the single `GND` connection. Ports
+/// `GND`. Also available with `standard: "ieee"`.
 export ground := simple.with("ground")
+/// Non-inverting buffer with a single input. Ports `A`, `Y`. Also available with
+/// `standard: "ieee"`.
 export buffer := simple.with("buffer")
+/// Logic inverter with a bubble at the output. Ports `A`, `Y`. Also available
+/// with `standard: "ieee"`.
 export inverter := simple.with("inverter")
+/// D flip-flop with a clock input and complementary outputs. Ports `D`, `CLK`,
+/// `Q`, `Qbar`. Also available with `standard: "ieee"`.
 export d_flip_flop := simple.with("d_flip_flop")
+/// Pair of arrows denoting non-ionizing radiation. This symbol has no wiring
+/// ports. IEC `S00127`.
 export radiation := simple.with("radiation")
+/// Coherent non-ionizing radiation. Compare the shaft markings with `radiation`.
+/// This symbol has no wiring ports. IEC `S00128`.
 export coherent_radiation := simple.with("coherent_radiation")
+/// Ionizing radiation drawn with wavy shafts. This symbol has no wiring ports.
+/// IEC `S00129`.
 export ionizing_radiation := simple.with("ionizing_radiation")
+/// Non-ionizing radiation traveling in both directions. This symbol has no wiring
+/// ports. IEC `S00130`.
 export bidirectional_radiation := simple.with("bidirectional_radiation")
+/// Bidirectional coherent radiation. This symbol has no wiring ports. IEC
+/// `S00131`.
 export bidirectional_coherent_radiation := simple.with("bidirectional_coherent_radiation")
+/// Light-sensitive resistor with radiation aimed at the body. Ports `A`, `B`. IEC
+/// `S00684`.
 export photoresistor := simple.with("photoresistor")
+/// Photovoltaic cell. The shorter bar is negative and the longer bar positive.
+/// Ports `-`, `+`. IEC `S00686`.
 export photovoltaic_cell := simple.with("photovoltaic_cell")
+/// Light-sensitive PNP transistor with emitter and collector connections. Ports
+/// `E`, `C`. IEC `S00687`.
 export phototransistor := simple.with("phototransistor")
+/// An LED and phototransistor in one enclosure. The electrical paths remain
+/// separate. Ports `A`, `K`, `C`, `E`. IEC `S00691`.
 export optocoupler := simple.with("optocoupler")
+/// A slotted optical isolator for drawing an interrupted light path. Ports `A`,
+/// `K`, `C`, `E`. IEC `S00692`.
 export slot_optocoupler := simple.with("slot_optocoupler")
+/// General optical fibre. The circle around the rays identifies the medium. Ports
+/// `A`, `B`. IEC `S01318`.
 export optical_fibre := simple.with("optical_fibre")
+/// Multimode fibre with a stepped index profile. Ports `A`, `B`. IEC `S01319`.
 export multimode_fibre := simple.with("multimode_fibre")
+/// Single-mode fibre with a stepped index profile. Ports `A`, `B`. IEC `S01320`.
 export singlemode_fibre := simple.with("singlemode_fibre")
+/// Fibre with a graded index profile. Ports `A`, `B`. IEC `S01321`.
 export graded_index_fibre := simple.with("graded_index_fibre")
+/// Convert an electrical input at `A` and `K` to a guided optical output. Ports
+/// `A`, `K`, `out`. IEC `S01326`.
 export optical_transmitter := simple.with("optical_transmitter")
+/// Receive guided light at `in` and connect the detector through `A` and `K`.
+/// Ports `in`, `A`, `K`. IEC `S01327`.
 export optical_receiver := simple.with("optical_receiver")
+/// Laser diode transmitter with a guided optical output. Ports `A`, `K`, `out`.
+/// IEC `S01328`.
 export coherent_transmitter := simple.with("coherent_transmitter")
+/// Scramble the modal distribution along a fibre. Ports `A`, `B`. IEC `S01332`.
 export mode_scrambler := simple.with("mode_scrambler")
+/// Remove cladding modes from the guided path. Ports `A`, `B`. IEC `S01333`.
 export cladding_mode_stripper := simple.with("cladding_mode_stripper")
+/// Take a branch at `tap` while keeping the through path from `in` to `out`.
+/// Ports `in`, `out`, `tap`. IEC `S01336`.
 export optical_tap := simple.with("optical_tap")
+/// Fused optical tap with two numbered output branches. Ports `in`, `out0`,
+/// `out1`. IEC `S01337`.
 export fused_tap := simple.with("fused_tap")
+/// Directional optical coupler with a through path and a separate tap. Ports
+/// `in`, `out`, `tap`. IEC `S01340`.
 export directional_coupler := simple.with("directional_coupler")
+/// General maser with the stimulated-emission qualifier. Ports `in`, `out`. IEC
+/// `S01212`.
 export maser := simple.with("maser")
+/// Maser operated as an amplifier. Ports `in`, `out`. IEC `S01213`.
 export maser_amplifier := simple.with("maser_amplifier")
+/// General optical maser with an input and an output. Ports `in`, `out`. IEC
+/// `S01214`.
 export laser := simple.with("laser")
+/// Laser source with an output only. Ports `out`. IEC `S01215`.
 export laser_generator := simple.with("laser_generator")
+/// Optically pumped ruby laser with a hatched active medium. Ports `out`. IEC
+/// `S01216`.
 export ruby_laser := simple.with("ruby_laser")
+/// Ruby laser with the xenon pumping lamp shown alongside the rod. Ports `out`.
+/// IEC `S01217`.
 export xenon_ruby_laser := simple.with("xenon_ruby_laser")
+/// Rectangular waveguide section. Ports `A`, `B`. IEC `S01138`.
 export waveguide_rectangular := simple.with("waveguide_rectangular")
+/// Guide with circular cross section. Ports `A`, `B`. IEC `S01140`.
 export waveguide_circular := simple.with("waveguide_circular")
+/// Ridged rectangular guide. Ports `A`, `B`. IEC `S01141`.
 export waveguide_ridged := simple.with("waveguide_ridged")
+/// Coaxial waveguide section. Ports `A`, `B`. IEC `S01142`.
 export waveguide_coaxial := simple.with("waveguide_coaxial")
+/// Stripline with two conductors. Ports `A`, `B`. IEC `S01143`.
 export stripline := simple.with("stripline")
+/// Stripline with three conductors. Ports `A`, `B`. IEC `S01144`.
 export stripline_three := simple.with("stripline_three")
+/// Gas-filled rectangular waveguide. Ports `A`, `B`. IEC `S01146`.
 export waveguide_gas_filled := simple.with("waveguide_gas_filled")
+/// Flexible waveguide section. Ports `A`, `B`. IEC `S01147`.
 export waveguide_flexible := simple.with("waveguide_flexible")
+/// Twisted section showing a change of guide orientation. Ports `A`, `B`. IEC
+/// `S01148`.
 export waveguide_twisted := simple.with("waveguide_twisted")
+/// Resonator drawn as a symmetric resonance curve. This symbol has no wiring
+/// ports. IEC `S01153`.
 export resonator := simple.with("resonator")
+/// Totally reflecting surface. This symbol has no wiring ports. IEC `S01154`.
 export reflector := simple.with("reflector")
+/// Partially reflecting surface with a broken reflecting line. This symbol has no
+/// wiring ports. IEC `S01155`.
 export partial_reflector := simple.with("partial_reflector")
+/// Microwave isolator. The directed path runs from `in` to `out`. Ports `in`,
+/// `out`. IEC `S01175`.
 export microwave_isolator := simple.with("microwave_isolator")
+/// Two-port gyrator with a direction of transmission. Ports `in`, `out`. IEC
+/// `S01177`.
 export gyrator := simple.with("gyrator")
+/// A movable short circuit on the end of a guide. Ports `A`. IEC `S01179`.
 export sliding_short := simple.with("sliding_short")
+/// Matched load at a single guide endpoint. Ports `A`. IEC `S01180`.
 export matched_termination := simple.with("matched_termination")
+/// Three-way junction without a specified plane. Ports `P1`, `P2`, `P3`. IEC
+/// `S01185`.
 export three_port_junction := simple.with("three_port_junction")
+/// Series tee in the electric field plane. Ports `P1`, `P2`, `P3`. IEC `S01186`.
 export e_plane_tee := simple.with("e_plane_tee")
+/// Shunt tee in the magnetic field plane. Ports `P1`, `P2`, `P3`. IEC `S01187`.
 export h_plane_tee := simple.with("h_plane_tee")
+/// Four-port junction in diamond form. Ports `P1`, `P2`, `P3`, `P4`. IEC
+/// `S01189`.
 export four_port_junction := simple.with("four_port_junction")
+/// Crossed form of the four-port junction. Ports `P1`, `P2`, `P3`, `P4`. IEC
+/// `S01190`.
 export four_port_coupler := simple.with("four_port_coupler")
+/// Magic tee hybrid with a diamond center. Ports `P1`, `P2`, `P3`, `P4`. IEC
+/// `S01191`.
 export magic_tee := simple.with("magic_tee")
+/// Alternate magic tee with a dot at the junction. Ports `P1`, `P2`, `P3`, `P4`.
+/// IEC `S01192`.
 export magic_tee_dot := simple.with("magic_tee_dot")
+/// Quadrature hybrid with a quarter-cycle phase relationship. Ports `P1`, `P2`,
+/// `P3`, `P4`. IEC `S01194`.
 export quadrature_hybrid := simple.with("quadrature_hybrid")
+/// Hybrid ring, also known as a rat-race coupler. Ports `P1`, `P2`, `P3`, `P4`.
+/// IEC `S01195`.
 export hybrid_ring := simple.with("hybrid_ring")
+/// Circulator with three ports numbered from one. Ports `P1`, `P2`, `P3`. IEC
+/// `S01196`.
 export circulator_three := simple.with("circulator_three")
+/// Four-port circulator. Follow the curved arrow to read the order. Ports `P1`,
+/// `P2`, `P3`, `P4`. IEC `S01197`.
 export circulator_four := simple.with("circulator_four")
+/// Four-port circulator with a reversing coil. Connect its control winding to
+/// `C1` and `C2`. Ports `P1`, `P2`, `P3`, `P4`, `C1`, `C2`. IEC `S01198`.
 export reversible_circulator := simple.with("reversible_circulator")
+/// Two-position microwave switch. The numeral counts positions, although the
+/// drawing has four terminals. Ports `P1`, `P2`, `P3`, `P4`. IEC `S01200`.
 export microwave_switch_2 := simple.with("microwave_switch_2")
+/// Three-position microwave switch with 120-degree steps. Ports `P1`, `P2`, `P3`.
+/// IEC `S01201`.
 export microwave_switch_3 := simple.with("microwave_switch_3")
+/// Four-position microwave switch with 45-degree steps. Ports `P1`, `P2`, `P3`,
+/// `P4`. IEC `S01202`.
 export microwave_switch_4 := simple.with("microwave_switch_4")
+/// Unspecified discontinuity along a two-port guide. Ports `A`, `B`. IEC
+/// `S01156`.
 export discontinuity := simple.with("discontinuity")
+/// Adjustable discontinuity for impedance matching. Ports `A`, `B`. IEC `S01157`.
 export matching_device := simple.with("matching_device")
+/// Slide-screw tuner on a through line. Ports `A`, `B`. IEC `S01158`.
 export slide_screw_tuner := simple.with("slide_screw_tuner")
+/// Tuner with E-plane and H-plane adjustments. Ports `A`, `B`. IEC `S01159`.
 export eh_tuner := simple.with("eh_tuner")
+/// Shunt discontinuity labeled by its admittance. Ports `A`, `B`. IEC `S01161`.
 export shunt_discontinuity := simple.with("shunt_discontinuity")
+/// Series discontinuity labeled by its impedance. Ports `A`, `B`. IEC `S01162`.
 export series_discontinuity := simple.with("series_discontinuity")
+/// Capacitive shunt across the transmission path. Ports `A`, `B`. IEC `S01163`.
 export capacitive_discontinuity := simple.with("capacitive_discontinuity")
+/// Series-resonant branch in shunt with the path. Ports `A`, `B`. IEC `S01164`.
 export series_resonant_discontinuity := simple.with("series_resonant_discontinuity")
+/// Parallel-resonant branch in series with the path. Ports `A`, `B`. IEC
+/// `S01165`.
 export parallel_resonant_discontinuity := simple.with("parallel_resonant_discontinuity")
+/// One-port terminating discontinuity. Ports `A`. IEC `S01166`.
 export terminal_discontinuity := simple.with("terminal_discontinuity")
+/// General transition qualifier. For a two-ended transition use
+/// `circular_rectangular_transition`. This symbol has no wiring ports. IEC
+/// `S01169`.
 export waveguide_transition := simple.with("waveguide_transition")
+/// Transition between circular and rectangular waveguide. Ports `A`, `B`. IEC
+/// `S01170`.
 export circular_rectangular_transition := simple.with("circular_rectangular_transition")
+/// Tapered transition between circular and rectangular waveguide. Ports `A`, `B`.
+/// IEC `S01171`.
 export taper_transition := simple.with("taper_transition")
+/// Standalone cavity resonance symbol. This symbol has no wiring ports. IEC
+/// `S01172`.
 export cavity_resonator := simple.with("cavity_resonator")
+/// Gas-discharge switching of a band-pass filter. The control connection is
+/// `ctrl`. Ports `A`, `B`, `ctrl`. IEC `S01173`.
 export gas_discharge_filter := simple.with("gas_discharge_filter")
+/// General feed or coupler with unspecified coupling method. Ports `A`, `B`. IEC
+/// `S01203`.
 export coupler := simple.with("coupler")
+/// Feed into a cavity resonator. Ports `A`. IEC `S01204`.
 export cavity_coupler := simple.with("cavity_coupler")
+/// Feed coupled to a rectangular guide. The third connection is `C`. Ports `A`,
+/// `B`, `C`. IEC `S01205`.
 export waveguide_feed_coupler := simple.with("waveguide_feed_coupler")
+/// General coupling aperture or window. This symbol has no wiring ports. IEC
+/// `S01206`.
 export aperture_coupler := simple.with("aperture_coupler")
+/// Aperture at a three-port junction. Ports `P1`, `P2`, `P3`. IEC `S01207`.
 export junction_aperture_coupler := simple.with("junction_aperture_coupler")
+/// Coupling window in the electric field plane. Ports `A`, `B`. IEC `S01208`.
 export e_plane_aperture_coupler := simple.with("e_plane_aperture_coupler")
+/// Loop feed for magnetic coupling. Ports `A`. IEC `S01209`.
 export loop_coupler := simple.with("loop_coupler")
+/// Probe feed for electric coupling. Ports `A`. IEC `S01210`.
 export probe_coupler := simple.with("probe_coupler")
+/// Movable probe on a through line. Attach the probe connection at `P`. Ports
+/// `A`, `B`, `P`. IEC `S01211`.
 export sliding_probe := simple.with("sliding_probe")
+/// Coaxial pair with two signal endpoints. Ports `A`, `B`. IEC `S00011`.
 export coaxial_pair := simple.with("coaxial_pair")
+/// Coaxial pair with a separate screen terminal `S`. Ports `A`, `B`, `S`. IEC
+/// `S00012`.
 export coaxial_terminals := simple.with("coaxial_terminals")
+/// Screened coaxial pair. Ports `A`, `B`. IEC `S00013`.
 export coaxial_screened := simple.with("coaxial_screened")
+/// Open terminal circle. Choose the approach from the horizontal or vertical pair
+/// of anchors. Ports `A`, `B`, `N`, `S`. IEC `S00017`.
 export terminal := simple.with("terminal")
+/// Coaxial plug and socket together. Ports `A`, `B`. IEC `S00042`.
 export coaxial_connector := simple.with("coaxial_connector")
+/// Coaxial choke with a magnetic core. Ports `A`, `B`. IEC `S00591`.
 export coaxial_choke := simple.with("coaxial_choke")
+/// Conductor passing through a ferrite bead. Ports `A`, `B`. IEC `S00592`.
 export ferrite_bead := simple.with("ferrite_bead")
+/// Assembled magnetostrictive delay line. Each of three windings exposes two
+/// terminals. Ports `P1a`, `P1b`, `P2a`, `P2b`, `P3a`, `P3b`. IEC `S00604`.
 export delay_line_magnetostrictive := simple.with("delay_line_magnetostrictive")
+/// Coaxial cable shown as a delay element. Ports `A`, `B`. IEC `S00606`.
 export delay_line_coaxial := simple.with("delay_line_coaxial")
+/// Solid delay medium with a piezoelectric transducer at each end. Ports `A1`,
+/// `A2`, `B1`, `B2`. IEC `S00607`.
 export delay_line_solid := simple.with("delay_line_solid")
+/// Coaxial delay element drawn as a block. Ports `A`, `B`. IEC `S00610`.
 export delay_line_coaxial_block := simple.with("delay_line_coaxial_block")
+/// Mercury delay element with piezoelectric transducers. Ports `A`, `B`. IEC
+/// `S00611`.
 export delay_line_mercury := simple.with("delay_line_mercury")
+/// Delay obtained with an artificial line. Ports `A`, `B`. IEC `S00612`.
 export delay_line_artificial := simple.with("delay_line_artificial")
+/// Plane-polarization qualifier for an antenna. This symbol has no wiring ports.
+/// IEC `S01094`.
 export polarization_plane := simple.with("polarization_plane")
+/// Circular-polarization qualifier for an antenna. This symbol has no wiring
+/// ports. IEC `S01095`.
 export polarization_circular := simple.with("polarization_circular")
+/// Fixed azimuth direction of radiation. This symbol has no wiring ports. IEC
+/// `S01096`.
 export radiation_azimuth := simple.with("radiation_azimuth")
+/// Adjustable azimuth direction of radiation. This symbol has no wiring ports.
+/// IEC `S01097`.
 export radiation_azimuth_variable := simple.with("radiation_azimuth_variable")
+/// Fixed elevation direction of radiation. This symbol has no wiring ports. IEC
+/// `S01098`.
 export radiation_elevation := simple.with("radiation_elevation")
+/// Adjustable elevation direction of radiation. This symbol has no wiring ports.
+/// IEC `S01099`.
 export radiation_elevation_variable := simple.with("radiation_elevation_variable")
+/// Fixed direction in both azimuth and elevation. This symbol has no wiring
+/// ports. IEC `S01100`.
 export radiation_azimuth_elevation := simple.with("radiation_azimuth_elevation")
+/// Direction-finder or radio-beacon qualifier. This symbol has no wiring ports.
+/// IEC `S01101`.
 export direction_finder_mark := simple.with("direction_finder_mark")
+/// Antenna with a single feeder. Ports `A`. IEC `S01102`.
 export antenna := simple.with("antenna")
+/// Antenna with circular polarization. Ports `A`. IEC `S01103`.
 export antenna_circular := simple.with("antenna_circular")
+/// Antenna with adjustable azimuth. Ports `A`. IEC `S01104`.
 export antenna_azimuth_variable := simple.with("antenna_azimuth_variable")
+/// Horizontally polarized antenna with fixed azimuth. Ports `A`. IEC `S01105`.
 export antenna_azimuth_horizontal := simple.with("antenna_azimuth_horizontal")
+/// Antenna with adjustable elevation. Ports `A`. IEC `S01106`.
 export antenna_elevation_variable := simple.with("antenna_elevation_variable")
+/// Direction-finding antenna with one feeder. Ports `A`. IEC `S01107`.
 export direction_finding_antenna := simple.with("direction_finding_antenna")
+/// Vertically polarized directional antenna with a horizontal polar diagram.
+/// Ports `A`. IEC `S01108`.
 export directional_antenna := simple.with("directional_antenna")
+/// Loop or frame antenna with two feed terminals. Ports `A`, `B`. IEC `S01111`.
 export loop_antenna := simple.with("loop_antenna")
+/// Rhombic antenna with a terminating resistor. Ports `A`, `B`. IEC `S01112`.
 export rhombic_antenna := simple.with("rhombic_antenna")
+/// Loop winding on a ferrite rod. Ports `A`, `B`. IEC `S01114`.
 export ferrite_antenna := simple.with("ferrite_antenna")
+/// Dipole with separate terminals for the two arms. Ports `A`, `B`. IEC `S01115`.
 export dipole := simple.with("dipole")
+/// Folded dipole with a balanced feed. Ports `A`, `B`. IEC `S01116`.
 export folded_dipole := simple.with("folded_dipole")
+/// Folded dipole with a balun and one coaxial feeder. Ports `A`. IEC `S01119`.
 export folded_dipole_balun := simple.with("folded_dipole_balun")
+/// Slot antenna fed by a rectangular waveguide. Ports `A`. IEC `S01120`.
 export slot_antenna := simple.with("slot_antenna")
+/// Horn antenna with a single feed. Ports `A`. IEC `S01121`.
 export horn_antenna := simple.with("horn_antenna")
+/// Cheese reflector with a horn and rectangular waveguide feed. Ports `A`. IEC
+/// `S01122`.
 export cheese_antenna := simple.with("cheese_antenna")
+/// Parabolic reflector fed by a rectangular guide. Ports `A`. IEC `S01123`.
 export parabolic_antenna := simple.with("parabolic_antenna")
+/// Horn reflector with a circular waveguide feed. Ports `A`. IEC `S01124`.
 export horn_reflector_antenna := simple.with("horn_reflector_antenna")
+/// General two-terminal delay element. Ports `A`, `B`. IEC `S00608`.
 export delay_line := simple.with("delay_line")
+/// Attenuator with fixed loss. Ports `A`, `B`. IEC `S01244`.
 export attenuator := simple.with("attenuator")
+/// Attenuator marked for adjustable loss. Ports `A`, `B`. IEC `S01245`.
 export variable_attenuator := simple.with("variable_attenuator")
+/// General filter with an unspecified passband. Ports `A`, `B`. IEC `S01246`.
 export filter := simple.with("filter")
+/// High-pass filter. The low-frequency wave is crossed out. Ports `A`, `B`. IEC
+/// `S01247`.
 export high_pass_filter := simple.with("high_pass_filter")
+/// Low-pass filter. The high-frequency wave is crossed out. Ports `A`, `B`. IEC
+/// `S01248`.
 export low_pass_filter := simple.with("low_pass_filter")
+/// Band-pass filter with only the middle wave uncrossed. Ports `A`, `B`. IEC
+/// `S01249`.
 export band_pass_filter := simple.with("band_pass_filter")
+/// Band-stop filter with the middle wave crossed out. Ports `A`, `B`. IEC
+/// `S01250`.
 export band_stop_filter := simple.with("band_stop_filter")
+/// Phase-changing network for a through path. Ports `A`, `B`. IEC `S01256`.
 export phase_changer := simple.with("phase_changer")
+/// Base limiter or threshold device. Ports `in`, `out`. IEC `S01268`.
 export base_limiter := simple.with("base_limiter")
+/// General modulation, demodulation or discrimination block. Ports `in`, `out`.
+/// IEC `S01278`.
 export modulator := simple.with("modulator")
+/// Multiplexing qualifier. Use `mux` for a selector with data terminals. This
+/// symbol has no wiring ports. IEC `S01286`.
 export mux_qualifier := simple.with("mux_qualifier")
+/// Demultiplexing qualifier. Use `demux` for a wired selector. This symbol has no
+/// wiring ports. IEC `S01287`.
 export demux_qualifier := simple.with("demux_qualifier")
+/// Combined multiplexing and demultiplexing qualifier. This symbol has no wiring
+/// ports. IEC `S01288`.
 export muldex_qualifier := simple.with("muldex_qualifier")
+/// Balancing unit between a balanced and an unbalanced path. Ports `P1`, `P2`.
+/// IEC `S01418`.
 export balun := simple.with("balun")
+/// Signal generator with an unspecified waveform. Ports `out`. IEC `S01225`.
 export signal_generator := simple.with("signal_generator")
+/// Source of rectangular pulses. Ports `out`. IEC `S01228`.
 export pulse_generator := simple.with("pulse_generator")
+/// Sinusoidal source marked for adjustable frequency. Ports `out`. IEC `S01229`.
 export variable_sine_generator := simple.with("variable_sine_generator")
+/// Invert the polarity of an incoming pulse. Ports `in`, `out`. IEC `S01235`.
 export pulse_inverter := simple.with("pulse_inverter")
+/// Regenerate a pulse along a signal path. Ports `in`, `out`. IEC `S01238`.
 export pulse_regenerator := simple.with("pulse_regenerator")
+/// Emphasize higher frequencies before transmission. Ports `in`, `out`. IEC
+/// `S01251`.
 export pre_emphasis := simple.with("pre_emphasis")
+/// Reduce higher frequencies after transmission. Ports `in`, `out`. IEC `S01252`.
 export de_emphasis := simple.with("de_emphasis")
+/// Compress the range of signal levels. Ports `in`, `out`. IEC `S01253`.
 export compressor := simple.with("compressor")
+/// Expand the range of signal levels. Ports `in`, `out`. IEC `S01254`.
 export expander := simple.with("expander")
+/// Artificial transmission line. Ports `A`, `B`. IEC `S01255`.
 export artificial_line := simple.with("artificial_line")
+/// General correction of signal distortion. Ports `in`, `out`. IEC `S01257`.
 export distortion_corrector := simple.with("distortion_corrector")
+/// Equalize attenuation across frequency. Ports `in`, `out`. IEC `S01258`.
 export attenuation_equalizer := simple.with("attenuation_equalizer")
+/// Correct phase distortion. Ports `in`, `out`. IEC `S01259`.
 export phase_equalizer := simple.with("phase_equalizer")
+/// Correct delay distortion. Ports `in`, `out`. IEC `S01260`.
 export delay_equalizer := simple.with("delay_equalizer")
+/// Limit the amplitude without distorting the waveform. Ports `in`, `out`. IEC
+/// `S01261`.
 export amplitude_limiter := simple.with("amplitude_limiter")
+/// Electronic chopper with a pulse-train qualifier. Ports `A`, `B`. IEC `S01263`.
 export chopper := simple.with("chopper")
+/// Clip a signal at a limiting level. Ports `in`, `out`. IEC `S01267`.
 export clipper := simple.with("clipper")
+/// Base limiter with a preset threshold adjustment. Ports `in`, `out`. IEC
+/// `S01269`.
 export preset_base_limiter := simple.with("preset_base_limiter")
+/// Clip positive-going peaks of the waveform. Ports `in`, `out`. IEC `S01270`.
 export positive_peak_clipper := simple.with("positive_peak_clipper")
+/// Clip negative-going peaks of the waveform. Ports `in`, `out`. IEC `S01271`.
 export negative_peak_clipper := simple.with("negative_peak_clipper")
+/// Modulator with double-sideband output. Ports `in`, `out`. IEC `S01279`.
 export dsb_modulator := simple.with("dsb_modulator")

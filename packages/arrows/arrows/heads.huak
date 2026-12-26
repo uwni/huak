@@ -71,22 +71,19 @@ end
 // line runs half the width inside the head's extremes, so that the rounded
 // head still reaches its tip.
 /// A notched head rounded by its stroke. Leave enough room between the notch and
-/// the tip for the stroke width.
-///
-/// From left to right the same pen draws rounded, open and semicircular heads.
+/// the tip for the stroke width. The outline rounds the corners even when the
+/// fill is off.
 ///
 /// ```example
 /// import "@self/arrows" as a
 /// import paint.*
 /// import colors as c
-/// tips := [a.round,
-///          a.straight,
-///          a.barb]
-/// default drawing picture(192,40) do
+/// default drawing picture(168,46) do
 ///     for i in 0:2 do
-///         tip:fn(a.Line) -> a.Mark := tips[i]
-///         p := (6+64*i,20)--(50+64*i,20)
-///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+///         tip := a.round.with(length: 24pt,
+///             inset: 0.2*i,fill: false)
+///         +a.line((6,23)--(46,23),pen(c.ultramarine,2pt),
+///             tip:) shifted (56*i,0)
 ///     end
 /// end
 /// ```
@@ -145,24 +142,19 @@ end
 // Two hooks that leave the line's end forward and curl back around it, or
 // only the one on the `side` given, "left" or "right" of the line.
 /// Curl back on `"both"` sides or just the `"left"` or `"right"` side. A
-/// one-sided hook includes a short stem to receive the shaft.
-///
-/// From left to right the same pen draws a left hook, a double hook, a TikZ-style
-/// head and an Asymptote-style head.
+/// one-sided hook includes a short stem to receive the shaft. Compare the two
+/// sides in the direction of travel.
 ///
 /// ```example
 /// import "@self/arrows" as a
 /// import paint.*
 /// import colors as c
-/// tips := [a.hooks.with(side: "left"),
-///          a.hooks,
-///          a.tikz,
-///          a.asymptote]
-/// default drawing picture(256,40) do
-///     for i in 0:3 do
-///         tip:fn(a.Line) -> a.Mark := tips[i]
-///         p := (6+64*i,20)--(50+64*i,20)
-///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+/// default drawing picture(168,46) do
+///     for i in 0:2 do
+///         side := ["left","both","right"][i]
+///         tip := a.hooks.with(width: 18pt,side:)
+///         +a.line((6,23)--(46,23),pen(c.ultramarine,2pt),
+///             tip:) shifted (56*i,0)
 ///     end
 /// end
 /// ```
@@ -219,9 +211,28 @@ end
 // rounded tip reaches it. On a curve the head bends with the line as the
 // heads above do; Asymptote turns the curve's own end about the tip, which is
 // the same on a straight line.
-/// A filled and stroked head with rounded joins. `angle` measures the angle of
-/// each wing from the axis. Length is capped at half the line length, or one
-/// third for two marked ends.
+/// A filled and stroked head with rounded joins. Each wing makes an `angle` of 15
+/// degrees with the axis by default. The nominal length is 15 line widths. The
+/// stroke adds one more line width to the ink.
+///
+/// With a 2 pt pen the first head is 30 pt long before stroking. The second uses
+/// the gallery setting of 12 pt. On a 48 pt line, the limit is half the path
+/// length for one marked end (24 pt), or one third for two (16 pt each).
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// ink := pen(c.ultramarine,2pt)
+/// tip := a.asymptote
+/// default drawing picture(184,70) do
+///     +a.line((6,52)--(94,52),ink,tip:)
+///     +a.line((6,18)--(94,18),ink,
+///         tip: tip.with(length: 12pt))
+///     +a.line((128,52)--(176,52),ink,tip:)
+///     +a.line((128,18)--(176,18),ink,tip:,toe: tip)
+/// end
+/// ```
 export fn asymptote(line:Line; length:length? = none, angle:angle = arrowangle, fill:any = true, rev:bool = false) -> Mark
     s := line.thickness/2
     l := length ?? arrowsize(line.thickness)

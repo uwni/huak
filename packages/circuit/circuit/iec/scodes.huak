@@ -17,217 +17,463 @@ import "rf.huak".*
 import "rf_sources.huak".*
 import "rf_networks.huak".*
 
+/// Draw one slash per connection in a group. Grid p. 5.
 export S00002 := connection_group
+/// One slash with an optional typeset count. Grid p. 6.
 export S00003 := connection_bus
+/// Coaxial pair with two signal endpoints. Grid p. 14.
 export S00011 := coaxial_pair
+/// Coaxial pair with a separate screen terminal `S`. Grid p. 15.
 export S00012 := coaxial_terminals
+/// Screened coaxial pair. Grid p. 16.
 export S00013 := coaxial_screened
+/// Open terminal circle. Grid p. 20.
 export S00017 := terminal
+/// Coaxial plug and socket together. Grid p. 45.
 export S00042 := coaxial_connector
+/// Pair of arrows denoting non-ionizing radiation. Grid p. 124.
 export S00127 := radiation
+/// Coherent non-ionizing radiation. Grid p. 125.
 export S00128 := coherent_radiation
+/// Ionizing radiation drawn with wavy shafts. Grid p. 126.
 export S00129 := ionizing_radiation
+/// Non-ionizing radiation traveling in both directions. Grid p. 127.
 export S00130 := bidirectional_radiation
+/// Bidirectional coherent radiation. Grid p. 128.
 export S00131 := bidirectional_coherent_radiation
+/// Positive-going pulse train. Grid p. 129.
 export S00132 := positive_pulse
+/// Negative-going counterpart of `positive_pulse`. Grid p. 130.
 export S00133 := negative_pulse
+/// Ideal current source. Grid p. 194.
 export S00205 := current_source
+/// Ideal voltage source. Grid p. 195.
 export S00206 := voltage_source
+/// Draw a coil with a positive number of turns. Grid p. 521.
 export S00583 := inductor
+/// Coaxial choke with a magnetic core. Grid p. 528.
 export S00591 := coaxial_choke
+/// Conductor passing through a ferrite bead. Grid p. 529.
 export S00592 := ferrite_bead
+/// Assembled magnetostrictive delay line. Grid p. 534.
 export S00604 := delay_line_magnetostrictive
+/// Detached magnetostrictive delay line. Grid p. 535.
 export S00605 := delay_line_detached
+/// Coaxial cable shown as a delay element. Grid p. 536.
 export S00606 := delay_line_coaxial
+/// Solid delay medium with a piezoelectric transducer at each end. Grid p. 537.
 export S00607 := delay_line_solid
+/// General two-terminal delay element. Grid p. 538.
 export S00608 := delay_line
+/// One input and two delayed outputs. Grid p. 539.
 export S00609 := delay_line_tapped
+/// Coaxial delay element drawn as a block. Grid p. 540.
 export S00610 := delay_line_coaxial_block
+/// Mercury delay element with piezoelectric transducers. Grid p. 541.
 export S00611 := delay_line_mercury
+/// Delay obtained with an artificial line. Grid p. 542.
 export S00612 := delay_line_artificial
+/// Horizontal semiconductor diode. Grid p. 571.
 export S00641 := diode
+/// Light-sensitive resistor with radiation aimed at the body. Grid p. 613.
 export S00684 := photoresistor
+/// Photovoltaic cell. Grid p. 614.
 export S00686 := photovoltaic_cell
+/// Light-sensitive PNP transistor with emitter and collector connections. Grid p.
+/// 615.
 export S00687 := phototransistor
+/// An LED and phototransistor in one enclosure. Grid p. 619.
 export S00691 := optocoupler
+/// A slotted optical isolator for drawing an interrupted light path. Grid p. 620.
 export S00692 := slot_optocoupler
+/// Transformer with two windings with optional intermediate ports. Grid p. 692.
 export S00842 := transformer
+/// Indicator lamp with a crossed filament inside the circle. Grid p. 807.
 export S00965 := lamp
+/// Label the inlet and outlet groups on a connecting stage. Grid p. 814.
 export S00981 := connecting_stage
+/// Connecting stage with the inlet count `x` and outlet count `y` preset. The
+/// group label remains optional. Grid p. 815.
 export S00982 := connecting_stage.with(inlets: typ[$x$], outlets: typ[$y$])
+/// Connecting stage with all three count labels `x`, `y` and `z` preset. Grid p.
+/// 816.
 export S00983 := S00982.with(groups: typ[$z$])
+/// Branch one inlet into two outlet groups. Grid p. 817.
 export S00984 := branching_stage
+/// Trunk stage with a bidirectional group `both` and separate incoming and
+/// outgoing groups. Grid p. 818.
 export S00985 := trunk_stage
+/// A marking network with a positive number of connecting stages. Grid p. 819.
 export S00986 := marking_stage
+/// Three-stage marking network. Use `marking_stage` to choose a different stage
+/// count. Grid p. 820.
 export S00987 := marking_stage.with(stages: 3)
+/// Mixed marking network. Grid p. 821.
 export S00988 := mixed_marking_stage
+/// A switching network with one or more stages. Grid p. 822.
 export S00989 := switching_stage
+/// Three-stage switching network. Use `switching_stage` to change the count. Grid
+/// p. 823.
 export S00990 := switching_stage.with(stages: 3)
+/// Mixed switching network with three successively tapped routes. Grid p. 824.
 export S00991 := mixed_switching_stage
+/// Automatic switching equipment. Grid p. 825.
 export S00994 := automatic_switching_equipment
+/// Plane-polarization qualifier for an antenna. Grid p. 892.
 export S01094 := polarization_plane
+/// Circular-polarization qualifier for an antenna. Grid p. 893.
 export S01095 := polarization_circular
+/// Fixed azimuth direction of radiation. Grid p. 894.
 export S01096 := radiation_azimuth
+/// Adjustable azimuth direction of radiation. Grid p. 895.
 export S01097 := radiation_azimuth_variable
+/// Fixed elevation direction of radiation. Grid p. 896.
 export S01098 := radiation_elevation
+/// Adjustable elevation direction of radiation. Grid p. 897.
 export S01099 := radiation_elevation_variable
+/// Fixed direction in both azimuth and elevation. Grid p. 898.
 export S01100 := radiation_azimuth_elevation
+/// Direction-finder or radio-beacon qualifier. Grid p. 899.
 export S01101 := direction_finder_mark
+/// Antenna with a single feeder. Grid p. 900.
 export S01102 := antenna
+/// Antenna with circular polarization. Grid p. 901.
 export S01103 := antenna_circular
+/// Antenna with adjustable azimuth. Grid p. 902.
 export S01104 := antenna_azimuth_variable
+/// Horizontally polarized antenna with fixed azimuth. Grid p. 903.
 export S01105 := antenna_azimuth_horizontal
+/// Antenna with adjustable elevation. Grid p. 904.
 export S01106 := antenna_elevation_variable
+/// Direction-finding antenna with one feeder. Grid p. 905.
 export S01107 := direction_finding_antenna
+/// Vertically polarized directional antenna with a horizontal polar diagram. Grid
+/// p. 906.
 export S01108 := directional_antenna
+/// Radar antenna with rotating azimuth and reciprocating elevation. Grid p. 907.
 export S01109 := radar_antenna
+/// Turnstile antenna with a replaceable inscription. Grid p. 908.
 export S01110 := turnstile_antenna
+/// Loop or frame antenna with two feed terminals. Grid p. 909.
 export S01111 := loop_antenna
+/// Rhombic antenna with a terminating resistor. Grid p. 910.
 export S01112 := rhombic_antenna
+/// Loop winding on a ferrite rod. Grid p. 911.
 export S01114 := ferrite_antenna
+/// Dipole with separate terminals for the two arms. Grid p. 912.
 export S01115 := dipole
+/// Folded dipole with a balanced feed. Grid p. 913.
 export S01116 := folded_dipole
+/// Folded dipole with a balun and one coaxial feeder. Grid p. 914.
 export S01119 := folded_dipole_balun
+/// Slot antenna fed by a rectangular waveguide. Grid p. 915.
 export S01120 := slot_antenna
+/// Horn antenna with a single feed. Grid p. 916.
 export S01121 := horn_antenna
+/// Cheese reflector with a horn and rectangular waveguide feed. Grid p. 917.
 export S01122 := cheese_antenna
+/// Parabolic reflector fed by a rectangular guide. Grid p. 918.
 export S01123 := parabolic_antenna
+/// Horn reflector with a circular waveguide feed. Grid p. 919.
 export S01124 := horn_reflector_antenna
+/// Rectangular waveguide section. Grid p. 927.
 export S01138 := waveguide_rectangular
+/// Rectangular guide labeled with its propagation mode. Grid p. 928.
 export S01139 := waveguide_mode
+/// Guide with circular cross section. Grid p. 929.
 export S01140 := waveguide_circular
+/// Ridged rectangular guide. Grid p. 930.
 export S01141 := waveguide_ridged
+/// Coaxial waveguide section. Grid p. 931.
 export S01142 := waveguide_coaxial
+/// Stripline with two conductors. Grid p. 932.
 export S01143 := stripline
+/// Stripline with three conductors. Grid p. 933.
 export S01144 := stripline_three
+/// Gas-filled rectangular waveguide. Grid p. 934.
 export S01146 := waveguide_gas_filled
+/// Flexible waveguide section. Grid p. 935.
 export S01147 := waveguide_flexible
+/// Twisted section showing a change of guide orientation. Grid p. 936.
 export S01148 := waveguide_twisted
+/// Indicate the suppressed mode with `label`. Grid p. 937.
 export S01149 := mode_suppressor
+/// Resonator drawn as a symmetric resonance curve. Grid p. 938.
 export S01153 := resonator
+/// Totally reflecting surface. Grid p. 939.
 export S01154 := reflector
+/// Partially reflecting surface with a broken reflecting line. Grid p. 940.
 export S01155 := partial_reflector
+/// Unspecified discontinuity along a two-port guide. Grid p. 941.
 export S01156 := discontinuity
+/// Adjustable discontinuity for impedance matching. Grid p. 942.
 export S01157 := matching_device
+/// Slide-screw tuner on a through line. Grid p. 943.
 export S01158 := slide_screw_tuner
+/// Tuner with E-plane and H-plane adjustments. Grid p. 944.
 export S01159 := eh_tuner
+/// Tuner with a positive number of stubs. Grid p. 945.
 export S01160 := multi_stub_tuner
+/// Shunt discontinuity labeled by its admittance. Grid p. 946.
 export S01161 := shunt_discontinuity
+/// Series discontinuity labeled by its impedance. Grid p. 947.
 export S01162 := series_discontinuity
+/// Capacitive shunt across the transmission path. Grid p. 948.
 export S01163 := capacitive_discontinuity
+/// Series-resonant branch in shunt with the path. Grid p. 949.
 export S01164 := series_resonant_discontinuity
+/// Parallel-resonant branch in series with the path. Grid p. 950.
 export S01165 := parallel_resonant_discontinuity
+/// One-port terminating discontinuity. Grid p. 951.
 export S01166 := terminal_discontinuity
+/// General transition qualifier. Grid p. 952.
 export S01169 := waveguide_transition
+/// Transition between circular and rectangular waveguide. Grid p. 953.
 export S01170 := circular_rectangular_transition
+/// Tapered transition between circular and rectangular waveguide. Grid p. 954.
 export S01171 := taper_transition
+/// Standalone cavity resonance symbol. Grid p. 955.
 export S01172 := cavity_resonator
+/// Gas-discharge switching of a band-pass filter. Grid p. 956.
 export S01173 := gas_discharge_filter
+/// Mode-selective filter. Grid p. 957.
 export S01174 := mode_filter
+/// Microwave isolator. Grid p. 958.
 export S01175 := microwave_isolator
+/// Directional phase shifter. Grid p. 959.
 export S01176 := directional_phase_changer
+/// Two-port gyrator with a direction of transmission. Grid p. 960.
 export S01177 := gyrator
+/// Shorted termination. Grid p. 961.
 export S01178 := short_circuit_termination
+/// A movable short circuit on the end of a guide. Grid p. 962.
 export S01179 := sliding_short
+/// Matched load at a single guide endpoint. Grid p. 963.
 export S01180 := matched_termination
+/// Three-way junction without a specified plane. Grid p. 968.
 export S01185 := three_port_junction
+/// Series tee in the electric field plane. Grid p. 969.
 export S01186 := e_plane_tee
+/// Shunt tee in the magnetic field plane. Grid p. 970.
 export S01187 := h_plane_tee
+/// One inlet and two outlets. Grid p. 971.
 export S01188 := power_divider
+/// Four-port junction in diamond form. Grid p. 972.
 export S01189 := four_port_junction
+/// Crossed form of the four-port junction. Grid p. 973.
 export S01190 := four_port_coupler
+/// Magic tee hybrid with a diamond center. Grid p. 974.
 export S01191 := magic_tee
+/// Alternate magic tee with a dot at the junction. Grid p. 975.
 export S01192 := magic_tee_dot
+/// Four-port directional coupler. Grid p. 976.
 export S01193 := waveguide_coupler
+/// Quadrature hybrid with a quarter-cycle phase relationship. Grid p. 977.
 export S01194 := quadrature_hybrid
+/// Hybrid ring, also known as a rat-race coupler. Grid p. 978.
 export S01195 := hybrid_ring
+/// Circulator with three ports numbered from one. Grid p. 979.
 export S01196 := circulator_three
+/// Four-port circulator. Grid p. 980.
 export S01197 := circulator_four
+/// Four-port circulator with a reversing coil. Grid p. 981.
 export S01198 := reversible_circulator
+/// Rotate the field polarization. Grid p. 982.
 export S01199 := polarization_rotator
+/// Two-position microwave switch. Grid p. 983.
 export S01200 := microwave_switch_2
+/// Three-position microwave switch with 120-degree steps. Grid p. 984.
 export S01201 := microwave_switch_3
+/// Four-position microwave switch with 45-degree steps. Grid p. 985.
 export S01202 := microwave_switch_4
+/// General feed or coupler with unspecified coupling method. Grid p. 986.
 export S01203 := coupler
+/// Feed into a cavity resonator. Grid p. 987.
 export S01204 := cavity_coupler
+/// Feed coupled to a rectangular guide. Grid p. 988.
 export S01205 := waveguide_feed_coupler
+/// General coupling aperture or window. Grid p. 989.
 export S01206 := aperture_coupler
+/// Aperture at a three-port junction. Grid p. 990.
 export S01207 := junction_aperture_coupler
+/// Coupling window in the electric field plane. Grid p. 991.
 export S01208 := e_plane_aperture_coupler
+/// Loop feed for magnetic coupling. Grid p. 992.
 export S01209 := loop_coupler
+/// Probe feed for electric coupling. Grid p. 993.
 export S01210 := probe_coupler
+/// Movable probe on a through line. Grid p. 994.
 export S01211 := sliding_probe
+/// General maser with the stimulated-emission qualifier. Grid p. 995.
 export S01212 := maser
+/// Maser operated as an amplifier. Grid p. 996.
 export S01213 := maser_amplifier
+/// General optical maser with an input and an output. Grid p. 997.
 export S01214 := laser
+/// Laser source with an output only. Grid p. 998.
 export S01215 := laser_generator
+/// Optically pumped ruby laser with a hatched active medium. Grid p. 999.
 export S01216 := ruby_laser
+/// Ruby laser with the xenon pumping lamp shown alongside the rod. Grid p. 1000.
 export S01217 := xenon_ruby_laser
+/// Signal generator with an unspecified waveform. Grid p. 1008.
 export S01225 := signal_generator
+/// Sinusoidal source. Grid p. 1009.
 export S01226 := sine_generator
+/// Sawtooth source with a typeset frequency label. Grid p. 1010.
 export S01227 := sawtooth_generator
+/// Source of rectangular pulses. Grid p. 1011.
 export S01228 := pulse_generator
+/// Sinusoidal source marked for adjustable frequency. Grid p. 1012.
 export S01229 := variable_sine_generator
+/// Frequency conversion from the label `from` to the label `to`. Grid p. 1013.
 export S01232 := frequency_converter
+/// Frequency multiplier. Grid p. 1014.
 export S01233 := frequency_multiplier
+/// Frequency divider. Grid p. 1015.
 export S01234 := frequency_divider
+/// Invert the polarity of an incoming pulse. Grid p. 1016.
 export S01235 := pulse_inverter
+/// Convert one code to another. Grid p. 1017.
 export S01236 := code_converter
+/// Convert clock time to binary code. Grid p. 1018.
 export S01237 := clock_code_converter
+/// Regenerate a pulse along a signal path. Grid p. 1019.
 export S01238 := pulse_regenerator
+/// Triangular amplifier with a lead on the base and another at the apex. Grid p.
+/// 1020.
 export S01239 := amplifier_triangle
+/// Boxed amplifier containing the triangular amplification qualifier. Grid p.
+/// 1021.
 export S01240 := amplifier_box
+/// Attenuator with fixed loss. Grid p. 1022.
 export S01244 := attenuator
+/// Attenuator marked for adjustable loss. Grid p. 1023.
 export S01245 := variable_attenuator
+/// General filter with an unspecified passband. Grid p. 1024.
 export S01246 := filter
+/// High-pass filter. Grid p. 1025.
 export S01247 := high_pass_filter
+/// Low-pass filter. Grid p. 1026.
 export S01248 := low_pass_filter
+/// Band-pass filter with only the middle wave uncrossed. Grid p. 1027.
 export S01249 := band_pass_filter
+/// Band-stop filter with the middle wave crossed out. Grid p. 1028.
 export S01250 := band_stop_filter
+/// Emphasize higher frequencies before transmission. Grid p. 1029.
 export S01251 := pre_emphasis
+/// Reduce higher frequencies after transmission. Grid p. 1030.
 export S01252 := de_emphasis
+/// Compress the range of signal levels. Grid p. 1031.
 export S01253 := compressor
+/// Expand the range of signal levels. Grid p. 1032.
 export S01254 := expander
+/// Artificial transmission line. Grid p. 1033.
 export S01255 := artificial_line
+/// Phase-changing network for a through path. Grid p. 1034.
 export S01256 := phase_changer
+/// General correction of signal distortion. Grid p. 1035.
 export S01257 := distortion_corrector
+/// Equalize attenuation across frequency. Grid p. 1036.
 export S01258 := attenuation_equalizer
+/// Correct phase distortion. Grid p. 1037.
 export S01259 := phase_equalizer
+/// Correct delay distortion. Grid p. 1038.
 export S01260 := delay_equalizer
+/// Limit the amplitude without distorting the waveform. Grid p. 1039.
 export S01261 := amplitude_limiter
+/// Mix at least two inputs into one output. Grid p. 1040.
 export S01262 := mixer
+/// Electronic chopper with a pulse-train qualifier. Grid p. 1041.
 export S01263 := chopper
+/// Clip a signal at a limiting level. Grid p. 1045.
 export S01267 := clipper
+/// Base limiter or threshold device. Grid p. 1046.
 export S01268 := base_limiter
+/// Base limiter with a preset threshold adjustment. Grid p. 1047.
 export S01269 := preset_base_limiter
+/// Clip positive-going peaks of the waveform. Grid p. 1048.
 export S01270 := positive_peak_clipper
+/// Clip negative-going peaks of the waveform. Grid p. 1049.
 export S01271 := negative_peak_clipper
+/// General modulation, demodulation or discrimination block. Grid p. 1050.
 export S01278 := modulator
+/// Modulator with double-sideband output. Grid p. 1051.
 export S01279 := dsb_modulator
+/// Pulse-code modulator with a typeset output code. Grid p. 1052.
 export S01280 := pcm_modulator
+/// Multiplexing qualifier. Grid p. 1058.
 export S01286 := mux_qualifier
+/// Demultiplexing qualifier. Grid p. 1059.
 export S01287 := demux_qualifier
+/// Combined multiplexing and demultiplexing qualifier. Grid p. 1060.
 export S01288 := muldex_qualifier
+/// General optical fibre. Grid p. 1088.
 export S01318 := optical_fibre
+/// Multimode fibre with a stepped index profile. Grid p. 1089.
 export S01319 := multimode_fibre
+/// Single-mode fibre with a stepped index profile. Grid p. 1090.
 export S01320 := singlemode_fibre
+/// Fibre with a graded index profile. Grid p. 1091.
 export S01321 := graded_index_fibre
+/// Convert an electrical input at `A` and `K` to a guided optical output. Grid p.
+/// 1092.
 export S01326 := optical_transmitter
+/// Receive guided light at `in` and connect the detector through `A` and `K`.
+/// Grid p. 1093.
 export S01327 := optical_receiver
+/// Laser diode transmitter with a guided optical output. Grid p. 1094.
 export S01328 := coherent_transmitter
+/// Scramble the modal distribution along a fibre. Grid p. 1095.
 export S01332 := mode_scrambler
+/// Remove cladding modes from the guided path. Grid p. 1096.
 export S01333 := cladding_mode_stripper
+/// Fan one input out to at least two ports numbered from `out0`. Grid p. 1097.
+///
+/// Red dots are wiring ports. The explicit directions put the middle port near
+/// the upper branch.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import colors as ink
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     v := [(1,1),(1,0.35),(1,-1)]
+///     s := +c.iec.S01334(directions: v)
+///     for name in ["in","out0","out1","out2"] do
+///         +junction(s.port(name),color: ink.cinnabar,
+///                   radius: 1.4pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export S01334 := optical_splitter
+/// Combine at least two inputs numbered from `in0`. Grid p. 1098.
 export S01335 := optical_combiner
+/// Take a branch at `tap` while keeping the through path from `in` to `out`. Grid
+/// p. 1099.
 export S01336 := optical_tap
+/// Fused optical tap with two numbered output branches. Grid p. 1100.
 export S01337 := fused_tap
+/// Transmissive star coupler. Grid p. 1101.
 export S01338 := star_coupler
+/// Reflective star coupler. Grid p. 1102.
 export S01339 := reflective_star_coupler
+/// Directional optical coupler with a through path and a separate tap. Grid p.
+/// 1103.
 export S01340 := directional_coupler
+/// Balancing unit between a balanced and an unbalanced path. Grid p. 1132.
 export S01418 := balun
+/// Rotate a standalone amplification qualifier about its center. Grid p. 1145.
 export S01457 := amplification
+/// Delay block with one output per tap label. Gridless block.
 export S01657 := tapped_delay
+/// Amplifier block directed `"right"` or `"down"`. Gridless block.
 export S01781 := amplifier
+/// Operational amplifier with signed inputs and one output. Gridless block.
 export S01782 := op_amp
+/// Light-emitting diode with rays pointing away from the junction. Grid p. 1603.
 export S01919 := led
+/// Photodiode with rays directed toward the junction. Grid p. 1604.
 export S01920 := photodiode

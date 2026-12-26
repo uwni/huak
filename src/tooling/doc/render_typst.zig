@@ -20,13 +20,12 @@ pub fn templatePreamble() []const u8 {
     return raw_template;
 }
 
-/// Render `pkg` into a complete Typst document. `rendered_assets` is indexed
-/// by `example.id - 1` and indicates whether an SVG asset is available for that
-/// example; pass `&.{}` when examples were not rendered.
+/// Asset paths are indexed by `example.id - 1`. A null entry leaves the code
+/// unillustrated. Pass `&.{}` to show only code throughout the document.
 pub fn renderTypst(
     allocator: std.mem.Allocator,
     pkg: PackageDoc,
-    rendered_assets: []const bool,
+    asset_paths: []const ?[]const u8,
 ) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
@@ -38,7 +37,7 @@ pub fn renderTypst(
     try writeTypstString(&out.writer, syntax);
     try out.writer.writeAll("))\n");
     try writeHeader(&out.writer, pkg.meta);
-    try writeModule(&out.writer, pkg.root, 1, pkg.examples, rendered_assets, &cursor);
+    try writeModule(&out.writer, pkg.root, 1, asset_paths, &cursor);
     std.debug.assert(cursor == pkg.examples.len);
     return out.toOwnedSlice();
 }
@@ -70,13 +69,12 @@ fn writeModule(
     w: *std.Io.Writer,
     mod: ModuleDoc,
     heading_level: usize,
-    examples: []const model.Example,
-    rendered_assets: []const bool,
+    asset_paths: []const ?[]const u8,
     cursor: *usize,
 ) std.Io.Writer.Error!void {
     if (mod.doc) |doc_text| {
         if (heading_level > 1) try w.writeAll("#huak_group[\n");
-        try writeDocMarkup(w, doc_text, examples, rendered_assets, cursor);
+        try writeDocMarkup(w, doc_text, asset_paths, cursor);
         if (heading_level > 1) try w.writeAll("\n]");
         try w.writeAll("\n\n");
     }
@@ -84,7 +82,7 @@ fn writeModule(
         try w.writeAll("#huak_modules()\n\n");
     }
     for (mod.items) |item| {
-        try writeItem(w, item, heading_level + 1, examples, rendered_assets, cursor);
+        try writeItem(w, item, heading_level + 1, asset_paths, cursor);
     }
 }
 
@@ -92,8 +90,7 @@ fn writeItem(
     w: *std.Io.Writer,
     item: Item,
     heading_level: usize,
-    examples: []const model.Example,
-    rendered_assets: []const bool,
+    asset_paths: []const ?[]const u8,
     cursor: *usize,
 ) !void {
     try w.print("#huak_item(\n  level: {d},\n  name: ", .{@min(heading_level, 6)});
@@ -120,7 +117,7 @@ fn writeItem(
 
     if (item.doc) |doc_text| {
         try w.writeAll(",\n  doc: [\n");
-        try writeDocMarkup(w, doc_text, examples, rendered_assets, cursor);
+        try writeDocMarkup(w, doc_text, asset_paths, cursor);
         try w.writeAll("\n  ]");
     }
 
@@ -135,7 +132,7 @@ fn writeItem(
             if (field.default_str) |def| try writeTypstString(w, def) else try w.writeAll("none");
             try w.print(", positional: {}, doc: [", .{field.positional});
             if (field.doc) |doc_text| {
-                try writeDocMarkup(w, doc_text, examples, rendered_assets, cursor);
+                try writeDocMarkup(w, doc_text, asset_paths, cursor);
             }
             try w.writeAll("]),\n");
         }
@@ -151,7 +148,7 @@ fn writeItem(
             if (cmd.signature) |cmd_sig| try writeTypstString(w, cmd_sig) else try w.writeAll("none");
             try w.writeAll(", doc: [");
             if (cmd.doc) |cmd_doc| {
-                try writeDocMarkup(w, cmd_doc, examples, rendered_assets, cursor);
+                try writeDocMarkup(w, cmd_doc, asset_paths, cursor);
             }
             try w.writeAll("]),\n");
         }
@@ -161,7 +158,7 @@ fn writeItem(
     try w.writeAll(",\n)\n\n");
 
     if (item.submodule) |sub| {
-        try writeModule(w, sub.*, heading_level, examples, rendered_assets, cursor);
+        try writeModule(w, sub.*, heading_level, asset_paths, cursor);
     }
 }
 
@@ -171,8 +168,7 @@ fn writeItem(
 fn writeDocMarkup(
     w: *std.Io.Writer,
     doc_text: []const u8,
-    examples: []const model.Example,
-    rendered_assets: []const bool,
+    asset_paths: []const ?[]const u8,
     cursor: *usize,
 ) !void {
     var it: FenceIterator = .{ .text = doc_text };
@@ -181,12 +177,12 @@ fn writeDocMarkup(
         try w.writeAll(doc_text[pos..fence.start]);
         const ex_index = cursor.*;
         cursor.* += 1;
-        const has_asset = fence.kind == .render and ex_index < rendered_assets.len and rendered_assets[ex_index];
-        if (has_asset) {
+        const asset = if (fence.kind == .render and ex_index < asset_paths.len) asset_paths[ex_index] else null;
+        if (asset) |path| {
             try w.writeAll("#huak_example(");
             try writeTypstString(w, fence.code);
             try w.writeAll(", ");
-            try writeTypstString(w, examples[ex_index].asset_path);
+            try writeTypstString(w, path);
             try w.writeByte(')');
         } else {
             try w.writeAll("#huak_code(");
@@ -235,13 +231,12 @@ test "renderTypst emits template calls with side-by-side examples" {
         },
         .examples = &.{.{
             .id = 1,
-            .asset_path = "assets/example-001.svg",
             .owner = "demo",
             .kind = .render,
             .code = "default picture(20pt, 20pt)",
         }},
     };
-    const rendered = try renderTypst(std.testing.allocator, pkg, &.{true});
+    const rendered = try renderTypst(std.testing.allocator, pkg, &.{"assets/example-001.svg"});
     defer std.testing.allocator.free(rendered);
     try std.testing.expect(std.mem.find(u8, rendered, "#show: huak_doc.with(") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "#set raw(syntaxes: bytes(") != null);

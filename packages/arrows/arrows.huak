@@ -3,7 +3,8 @@
 //! pen width and paint at each mark.
 //!
 //! In `huak doc`, `"@self/arrows"` refers to this package. Use your dependency
-//! name, such as `"@uwni/arrows"`, in a project.
+//! name, such as `"@uwni/arrows"`, in a project. The diagrams import
+//! `examples/guide.huak` from the package root for labels and dimension lines.
 //!
 //! Start at a disk, pass a crossbar one third of the way along the curve and
 //! finish with a notched head.
@@ -19,6 +20,50 @@
 //!         tip: a.stealth.with(length: 22pt))
 //! end
 //! ```
+//!
+//! *One fixed anchor, one optional anchor*
+//!
+//! T is always the local origin. At `tip` it lands on the end of the path. At
+//! `toe` it lands on the start and faces out. T can be the center of a disk as
+//! well as the point of a triangle.
+//!
+//! A is optional. Set `axis` to its local coordinates to make the direction from
+//! A to T point forward. Without A, local positive x points forward. The `Mark`
+//! example shows how this changes a rigid head on a curve.
+//!
+//! *Two distances measured back from T*
+//!
+//! `back` places the next mark in a combination. `neck` stops the shaft where its
+//! full width fits inside the head. Here the next tip would sit 30 pt behind the
+//! base. The short white stroke marks the end of the shaft under the triangle.
+//!
+//! ```example
+//! import "@self/arrows" as a
+//! import "examples/guide.huak".dimensions
+//! import colors as c
+//! line := a.Line(paint: c.ultramarine,thickness: 10pt)
+//! head := a.triangle(line,length: 96pt,width: 64pt)
+//! head.back = 126pt
+//! default dimensions(head,line)
+//! ```
+//!
+//! #block(breakable: false)[
+//! *Built-in marks*
+//!
+//! Use any of these 14 functions at either end of a line or in `along`. Each row
+//! uses the same 2 pt pen on a straight shaft and a curved one. The first eight
+//! are arrowheads. The last six mark a position or a boundary. To compare shapes,
+//! the gallery sets `asymptote.with(length: 12pt)` to match `triangle`. The other
+//! marks use their defaults.
+//!
+//! ```example
+//! import "@self/arrows" as a
+//! import "examples/guide.huak".catalog
+//! import colors as c
+//! short := a.asymptote.with(length: 12pt)
+//! default catalog(pen(c.graphite,2pt),pen(c.ultramarine,2pt),short)
+//! ```
+//! ]
 
 // Arrowheads and other marks at the ends of lines and partway along them,
 // after Typst's tiptoe package: a mark is a function of the line it ends,

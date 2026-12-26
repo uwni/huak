@@ -5,207 +5,592 @@ import space
 import "../position.huak".Position
 import "../model.huak".{Figure, Scale, Ticks, ColorScale, Marker, validate_cell, interval_bounds}
 
-export struct Axis3D(axis:string, scale:Scale)
+/// Annotate one dimension of a three-dimensional panel. Use the scale of that
+/// dimension to align tick marks with the data.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(252pt,166pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Axis3D("x",p.x,ticks: Ticks(step: 1))
+///     +Axis3D("z",p.z,ticks: Ticks(),label: typ[Height])
+///     +Lines3D([0,1,2,3],[0,1,1,2],[0,3,1,4])
+/// end
+/// default render(fig)
+/// ```
+export struct Axis3D(
+    /// Dimension to annotate, `"x"`, `"y"` or `"z"`.
+    axis:string,
+    /// Mapping shared with the data shown along this axis.
+    scale:Scale,
+)
+    /// Tick selector. Omit it for an axis line alone.
     ticks:Ticks? = none
+    /// Draw the spine independently of marks and labels.
     line_visible:bool = true
+    /// One pre-typeset label per major tick.
     labels:list? = none
+    /// Number format, one of `"auto"`, `"fixed"`, `"scientific"` or `"power10"`.
     format:string = "auto"
+    /// Title for this dimension.
     label:text? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Length of the major tick marks.
     tick_size:length = 3pt
+    /// Show tick marks independently of the labels.
     ticks_visible:bool = true
+    /// Show tick text independently of the marks.
     labels_visible:bool = true
+    /// Size of generated text, inherited unless overridden.
     font_size:length? = none
+    /// Typst module with `style(body)` for automatically typeset ticks.
     tick_style:typ.module? = none
+    /// Identifies this axis when composing the figure.
     kind:string = "axis3d"
 end
 
 // 3D heatmap: raises each matrix cell of a 2D Heatmap into Z height.
-export struct Heatmap3D(values:list)
+/// Give each matrix cell a rectangular footprint. Its value is the top z
+/// coordinate and `baseline` is the bottom. The column and row edges control the
+/// footprint independently of the gap.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Heatmap3D([[3,2,1],[1,3,2],[2,4,3]],
+///         gap: (0.25,0.12))
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+/// end
+/// default render(fig)
+/// ```
+export struct Heatmap3D(
+    /// Matrix with rows along y and columns along x.
+    values:list,
+)
+    /// Increasing column boundaries, one more than the column count.
     xedges:list = []
+    /// Increasing row boundaries, one more than the row count.
     yedges:list = []
+    /// Fraction of each cell left free along x and y, each in `[0,1)`.
     gap:vec2 = (0.18, 0.18)
+    /// Start each box at this z value.
     baseline:float = 0.0
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Face shading, `"flat"`, `"smooth"` or `"none"`.
     shading:string = "flat"
+    /// Use `"bar"` for one color per bar or `"gradient"` along its height.
     color_mode:string = "bar"
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Draw the edges of the solid geometry.
     edges:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "heatmap3d"
 end
 
 // 3D bar chart: three-column promotion of 2D Bar with optional stacking.
-export struct Bar3D(xs:list, ys:list, zs:list)
+/// Supply coordinates for occupied cells only. Each triple gives the x position,
+/// y position and signed height of one bar. In this example the fourth corner is
+/// empty.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Bar3D(["A","B","B"],["P","P","Q"],[2,1,3],
+///         dx: 0.6,dy: 0.6)
+///     +Axis3D("x",p.x,ticks: Ticks())
+///     +Axis3D("y",p.y,ticks: Ticks())
+/// end
+/// default render(fig)
+/// ```
+export struct Bar3D(
+    /// Horizontal coordinates in data order.
+    xs:list,
+    /// Vertical coordinates in data order.
+    ys:list,
+    /// Signed heights added to the baseline or current stack.
+    zs:list,
+)
+    /// Positive bar width along x.
     dx:float = 0.72
+    /// Positive bar depth along y.
     dy:float = 0.72
+    /// Value at the base of the filled region.
     baseline:float = 0.0
+    /// Shared name for bars stacked at each position.
     stack:string? = none
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Face shading, `"flat"`, `"smooth"` or `"none"`.
     shading:string = "flat"
+    /// Use `"bar"` for one color per bar or `"gradient"` along its height.
     color_mode:string = "bar"
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Draw the edges of the solid geometry.
     edges:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "bar3d"
 end
 
 // 3D surface over a rectangular value matrix: smooth C2 B-spline by default,
 // or planar triangulated facets with interpolation: "linear".
-export struct Surface3D(values:list)
+/// Interpolate a rectangular height grid of at least two rows and two columns.
+/// Each row has a fixed y and each column a fixed x. Use `"linear"` for a mesh or
+/// for holes at missing values. Each mesh line follows the sampled grid.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Surface3D([[0,1,2,1],[1,3,4,2],[2,2,1,0]],
+///         interpolation: "linear",
+///     mesh: pen(c.graphite,0.5pt))
+/// end
+/// default render(fig)
+/// ```
+export struct Surface3D(
+    /// Matrix with rows along y and columns along x.
+    values:list,
+)
+    /// Column coordinates. Leave empty for an evenly spaced grid.
     xs:list = []
+    /// Row coordinates. Leave empty for an evenly spaced grid.
     ys:list = []
+    /// Connection rule, `"linear"` or `"smooth"`.
     interpolation:string = "smooth"
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable lighting on the surface.
     light:bool = false
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Optional grid pen. Requires `interpolation: "linear"`.
     mesh:pen? = none
+    /// Text for the legend entry.
     label:text? = none
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "surface3d"
 end
 
 // 3D function surface z = f(x, y) over [x0, x1] x [y0, y1].
-export struct Graph3D(f:fn(float, float) -> float, x_interval:list, y_interval:list)
+/// Sample a height function on the product of two intervals. Increase `samples`
+/// for finer detail in x and `y_samples` for y. Here the function rises along x
+/// and falls along y, producing a saddle.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fn saddle(x:float,y:float) -> float
+///     x*x-y*y
+/// end
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Graph3D(saddle,[-1,1],[-1,1],samples: 7,
+///         interpolation: "linear",
+///     mesh: pen(c.graphite,0.4pt))
+/// end
+/// default render(fig)
+/// ```
+export struct Graph3D(
+    /// Height for a pair of x and y coordinates.
+    f:fn(float, float) -> float,
+    /// Increasing limits for x.
+    x_interval:list,
+    /// Increasing limits for y.
+    y_interval:list,
+)
+    /// Number of samples along x, at least two.
     samples:int = 20
+    /// Number along y, defaulting to `samples`.
     y_samples:int? = none
+    /// Connection rule, `"linear"` or `"smooth"`.
     interpolation:string = "smooth"
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable lighting on the surface.
     light:bool = false
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Optional grid pen. Requires `interpolation: "linear"`.
     mesh:pen? = none
+    /// Text for the legend entry.
     label:text? = none
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "graph3d"
 end
 
 // 3D polyline or smooth space curve. Scalar coordinates broadcast to fix a
 // plane (e.g., y = c pins the curve to a slice plane).
-export struct Lines3D(xs:any, ys:any, zs:any)
+/// Connect points in input order. Give at least one coordinate as a list. Lists
+/// must have equal lengths and each scalar repeats at every point. Here two
+/// profiles run at fixed y, one straight between samples and the other smooth.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     x := [0,1,2,3,4]
+///     z := [0,2,1,3,1]
+///     +Lines3D(x,0,z,marker: marker("diamond"))
+///     +Lines3D(x,1,z,interpolation: "smooth",
+///         marker: marker("diamond"))
+/// end
+/// default render(fig)
+/// ```
+export struct Lines3D(
+    /// X values, or one shared coordinate.
+    xs:any,
+    /// Y values, or one shared coordinate.
+    ys:any,
+    /// Values along z for each pair of x and y coordinates.
+    zs:any,
+)
+    /// Connection rule, `"linear"` or `"smooth"`.
     interpolation:string = "linear"
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Symbol at each valid sample.
     marker:Marker? = none
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "lines3d"
 end
 
 // 3D filled curtain or ribbon between `lower` and `upper` Z curves. Supports
 // planar slices (scalar x or y) and curved 3D ribbons; pure fill, no stroke.
-export struct Band3D(xs:any, ys:any, lower:any, upper:any)
+/// Join lower and upper z profiles along a path in the xy plane. Scalar
+/// coordinates repeat across samples. The top and bottom of this ribbon vary
+/// independently.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     x := [0,1,2,3,4]
+///     y := [0,0,1,2,2]
+///     +Band3D(x,y,[0,1,1,2,1],[1,3,2,4,3],
+///         fill: c.ultramarine)
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+/// end
+/// default render(fig)
+/// ```
+export struct Band3D(
+    /// X values, or one shared coordinate.
+    xs:any,
+    /// Y values, or one shared coordinate.
+    ys:any,
+    /// Lower boundary at each sample.
+    lower:any,
+    /// Upper boundary at each sample.
+    upper:any,
+)
+    /// Connection rule, `"linear"` or `"smooth"`.
     interpolation:string = "linear"
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool = true
+    /// Explicit interior paint.
     fill:color? = none
+    /// Opacity of the fill in `(0,1]`.
     opacity:float = 1.0
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Enable lighting on the surface.
     light:bool = false
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "band3d"
 end
 
+/// Make a `Band3D` with a constant lower z coordinate. A single y value places
+/// the entire profile in one vertical plane. Here the profile crosses its
+/// baseline twice.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +area3d([0,1,2,3,4],1,[0,2,4,3,0],baseline: 1)
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+/// end
+/// default render(fig)
+/// ```
 export fn area3d(xs:any, ys:any, zs:any; baseline:float = 0.0, interpolation:string = "linear", label:text? = none, color:color? = none, filled:bool = true, fill:color? = none, opacity:float = 1.0, colormap:list? = none, clim:list? = none, light:bool = false, x:Scale? = none, y:Scale? = none, z:Scale? = none, legend_line:bool = true) -> Band3D
     Band3D(xs, ys, baseline, zs, interpolation:, label:, color:, filled:, fill:, opacity:, colormap:, clim:, light:, x:, y:, z:, legend_line:)
 end
 
 // 3D scatter markers with optional drop-line stems (e.g., discrete spectra).
-export struct Scatter3D(xs:any, ys:any, zs:any)
+/// Place a marker at each point. Provide at least one list and keep all lists the
+/// same length. Stems connect each point to a common coordinate plane. These
+/// points cast vertical stems to z = 0.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Scatter3D([0,1,2,3],[0,2,1,3],[2,1,3,4],
+///         stem: true,marker: marker("circle",size: 8pt))
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+/// end
+/// default render(fig)
+/// ```
+export struct Scatter3D(
+    /// X values, or one shared coordinate.
+    xs:any,
+    /// Y values, or one shared coordinate.
+    ys:any,
+    /// Values along z for each pair of x and y coordinates.
+    zs:any,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool? = none
+    /// Explicit interior paint.
     fill:color? = none
+    /// Enable the marker outline.
     stroked:bool? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Symbol at each valid sample.
     marker:Marker? = none
+    /// One length per point, or an empty list for uniform size.
     sizes:list = []
+    /// One color per point, or an empty list for uniform color.
     colors:list = []
+    /// Connect each marker to a baseline.
     stem:bool = false
+    /// Value at the fixed end of every stem.
     baseline:float = 0.0
+    /// Numeric direction for stems, `"x"`, `"y"` or `"z"`.
     stem_axis:string = "z"
+    /// Optional stroke for the stems.
     stem_pen:pen? = none
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "scatter3d"
 end
 
 // 3D waterfall chart over a rectangular matrix: slices along y (rows) or x
 // (columns) combining Band3D curtains with Lines3D top ridges.
-export struct Waterfall3D(values:list)
+/// Draw one profile for each row (`slice: "y"`) or column (`slice: "x"`). Each
+/// profile needs at least two samples. Choose `"slice"` to distinguish whole
+/// profiles by color or `"gradient"` to show variation within each profile.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(218pt,148pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     +Waterfall3D([[0,1,3,1,0],[1,3,2,1,1],
+///                   [1,1,2,3,1],[0,2,4,2,0]],
+///         color_mode: "slice")
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+/// end
+/// default render(fig)
+/// ```
+export struct Waterfall3D(
+    /// Matrix with rows along y and columns along x.
+    values:list,
+)
+    /// Column coordinates. Leave empty for an evenly spaced grid.
     xs:list = []
+    /// Row coordinates. Leave empty for an evenly spaced grid.
     ys:list = []
+    /// Axis held fixed within each profile, `"x"` or `"y"`.
     slice:string = "y"
+    /// Value at the base of the filled region.
     baseline:float = 0.0
+    /// Connection rule, `"linear"` or `"smooth"`.
     interpolation:string = "linear"
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Choose `"gradient"` along profiles or `"slice"` per profile.
     color_mode:string = "gradient"
+    /// Opacity of the fill in `(0,1]`.
     opacity:float = 1.0
+    /// Enable lighting on the surface.
     light:bool = false
+    /// Enable the interior fill.
     filled:bool = true
+    /// Draw the edges of the solid geometry.
     edges:bool = true
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Text for the legend entry.
     label:text? = none
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Override the panel’s z mapping for this layer.
     z:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "waterfall3d"
 end
 
+/// A projected data box in the same figure layout. Set the camera separately from
+/// the box proportions. Here a low viewpoint reveals the heights of the three
+/// bars.
+///
+/// ```example
+/// import "@self/plot".*
+/// import space
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     view space.orthographic(-62deg,22deg)
+///     +Bar3D([1,2,3],[1,1,1],[1,3,2])
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+/// end
+/// default render(fig)
+/// ```
 export struct Panel3D
+    /// Zero-based row and column. Rows grow downward and columns to the right.
     cell:vec2 = (0, 0)
+    /// Default x scale for this panel's layers.
     x:Scale = Scale()
+    /// Default y scale for this panel's layers.
     y:Scale = Scale()
+    /// Default z scale for this panel's layers.
     z:Scale = Scale()
+    /// View used for projection by `space`.
     camera:space.Camera = space.orthographic(-55deg, 28deg)
+    /// Positive relative lengths of the x, y and z sides before projection.
     box_ratio:vec3 = (1, 1, 0.72)
+    /// Lighting direction for shaded geometry.
     light:vec3? = none
+    /// Show the enclosing back planes.
     walls:bool = true
+    /// Color used for the back planes.
     wall_color:color? = none
+    /// Typeset heading above the data box.
     title:text? = none
+    /// Set `"left"`, `"center"` or `"right"` alignment.
     title_align:string = "center"
+    /// Space above the top axis or data box, below the title.
     title_gap:length? = none
+    /// Legend position. Omit it to hide the legend.
     legend:Position? = none
+    /// Number of columns of legend entries.
     legend_columns:int = 1
+    /// Choose `"right"` or `"bottom"` for one color-mapped layer.
     colorbar:string? = none
+    /// Size of generated text, inherited unless overridden.
     font_size:length? = none
+    /// Typst module with `style(body)` for automatically typeset ticks.
     tick_style:typ.module? = none
+    /// Data layers in insertion order.
     layers:list = []
+    /// Axis descriptions. Add one for each visible axis.
     axes:list = []
+    /// Identifies this panel when composing the figure.
     kind:string = "panel3d"
 end
 
@@ -317,6 +702,19 @@ export fn validate_panel3d(panel:Panel3D)
     assert(r.x > 0 and r.y > 0 and r.z > 0, "panel3d box_ratio must be positive")
 end
 
+/// Attach a projected panel and return it. A figure can contain both 2D and 3D
+/// panels. This pair shows the same matrix as color and as height.
+///
+/// ```example
+/// import "@self/plot".*
+/// data := [[1,3,4],[3,1,2]]
+/// f := Figure(274pt,128pt,margin: 8pt)
+/// a := add_panel(f)
+/// b := add_panel3d(f,Panel3D(cell: (0,1)))
+/// insert(a,Heatmap(data))
+/// insert3d(b,Heatmap3D(data))
+/// default render(f)
+/// ```
 export fn add_panel3d(fig:Figure, panel:Panel3D = Panel3D()) -> Panel3D
     validate_panel3d(panel)
     for existing in fig.panels do assert(existing.cell != panel.cell, "panel cell is already occupied") end
@@ -399,6 +797,8 @@ export fn validate_layer3d(item:any)
     end
 end
 
+/// Append a 3D axis or layer to a projected panel. The `add_panel3d` example
+/// pairs this with the corresponding 2D call.
 export fn insert3d(target:Panel3D, item:any)
     if item.kind == "axis3d" then
         s:Axis3D := item

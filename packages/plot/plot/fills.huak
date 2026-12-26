@@ -3,6 +3,31 @@
 import transform.{matrix, inverse, transformed}
 import object.fill
 
+/// Define a gradient in panel coordinates. The corners are `(0,0)` at bottom left
+/// and `(1,1)` at top right. Disconnected pieces of a band share the same
+/// gradient.
+///
+/// This blue area fades toward the bottom of the panel. The checks belong to a
+/// separate drawing behind the transparent figure. Their contrast changes with
+/// the opacity of the area.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// import paint.{drawing,fill,rectangle}
+/// wash := linear((0,0),(0,1),
+///     [c.alpha(c.ultramarine,0),c.ultramarine])
+/// f := Figure(192pt,84pt,background: none,margin: 5pt)
+/// p := add_panel(f)
+/// insert(p,area([0,1,2,3,4],[1,4,2,3,1],fill: wash))
+/// default drawing picture(192,84) do
+///     +fill(rectangle((0,0),192,84),c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:72 for x in (y%24):24:180]
+///     +fill(geometry.compound(tiles),c.hex("bcbcbc"))
+///     +render(f)
+/// end
+/// ```
 export fn linear(start:vec2, finish:vec2, colors:list; offsets:list? = none) -> gradient
     if offsets != none then gradient.linear(start*1pt, finish*1pt, colors, offsets: offsets)
     else gradient.linear(start*1pt, finish*1pt, colors) end

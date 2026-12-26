@@ -142,19 +142,20 @@ test "example cursors stay in strict preorder across struct, field, expand_block
         "default picture(40pt, 40pt)",
         "default picture(50pt, 50pt)",
     };
-    for (pkg.examples, expected_codes) |ex, expected| {
+    var paths: [expected_codes.len]?[]const u8 = undefined;
+    for (pkg.examples, expected_codes, &paths, 1..) |ex, expected, *path, id| {
+        try std.testing.expectEqual(id, ex.id);
         try std.testing.expectEqualStrings(expected, ex.code);
+        path.* = try a.print("figures/{d}.pdf", .{ex.id});
     }
 
-    const flags = [_]bool{ true, true, true, true, true };
-    const rendered = try renderTypst(a, pkg, &flags);
+    const rendered = try renderTypst(a, pkg, &paths);
 
     // Each code snippet maps to its exact matching asset ID, and submodule overview appears once.
-    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(10pt, 10pt)\", \"assets/example-001.svg\")") != null);
-    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(20pt, 20pt)\", \"assets/example-002.svg\")") != null);
-    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(30pt, 30pt)\", \"assets/example-003.svg\")") != null);
-    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(40pt, 40pt)\", \"assets/example-004.svg\")") != null);
-    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(50pt, 50pt)\", \"assets/example-005.svg\")") != null);
+    for (expected_codes, paths) |code, path| {
+        const call = try a.print("#huak_example(\"{s}\", \"{s}\")", .{ code, path.? });
+        try std.testing.expect(std.mem.find(u8, rendered, call) != null);
+    }
     const first_sub = std.mem.find(u8, rendered, "Submodule overview (rendered once).").?;
     try std.testing.expect(std.mem.endsWith(u8, rendered[0..first_sub], "#huak_group[\n"));
     try std.testing.expect(std.mem.findPos(u8, rendered, first_sub + 1, "Submodule overview (rendered once).") == null);

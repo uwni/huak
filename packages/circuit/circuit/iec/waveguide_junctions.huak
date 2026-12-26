@@ -23,22 +23,46 @@ fn tee_junction(tag:text?, reference:string, at:any, style:Style) -> Node
     symbol(at, (8*m, 5*m), pins, style, content: art, grid_reference: reference)
 end
 
-// S01185 p.968: three-port junction.
+// S01185: three-port junction.
+/// `S01185`. Three-way junction without a specified plane. Ports `P1`, `P2`,
+/// `P3`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.three_port_junction(grid(0,0))
+///     +c.iec.e_plane_tee(grid(1,0))
+///     +c.iec.h_plane_tee(grid(2,0))
+///     +c.iec.power_divider(grid(3,0))
+///     tags := ["Junction","E-plane","H-plane","Divider"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn three_port_junction(at:any = grid(0, 0); style:Style = Style()) -> Node
     tee_junction(none, "S01185", at, style)
 end
 
-// S01186 p.969: series T (E-plane T).
+// S01186: series T (E-plane T).
+/// `S01186`. Series tee in the electric field plane. Ports `P1`, `P2`, `P3`.
 export fn e_plane_tee(at:any = grid(0, 0); style:Style = Style()) -> Node
     tee_junction(typ[$E$], "S01186", at, style)
 end
 
-// S01187 p.970: shunt T (H-plane T).
+// S01187: shunt T (H-plane T).
+/// `S01187`. Shunt tee in the magnetic field plane. Ports `P1`, `P2`, `P3`.
 export fn h_plane_tee(at:any = grid(0, 0); style:Style = Style()) -> Node
     tee_junction(typ[$H$], "S01187", at, style)
 end
 
-// S01188 p.971: three-port power divider (default 0,6 / 0,4).
+// S01188: three-port power divider (default 0,6 / 0,4).
+/// `S01188`. One inlet and two outlets. Default ports `in`, `out0`, `out1`.
 export fn power_divider(at:any = grid(0, 0); top:text? = none, bottom:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -75,7 +99,27 @@ fn diamond_junction(labeled:bool, reference:string, at:any, style:Style) -> Node
     symbol(at, (8*m, 8*m), cross_ports(m), style, outline:, content: art, grid_reference: reference)
 end
 
-// S01189 p.972: four-port junction (diamond).
+// S01189: four-port junction (diamond).
+/// `S01189`. Four-port junction in diamond form. Ports `P1`, `P2`, `P3`, `P4`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.four_port_junction(grid(0,0))
+///     +c.iec.four_port_coupler(grid(1,0))
+///     +c.iec.magic_tee(grid(2,0))
+///     +c.iec.magic_tee_dot(grid(3,0))
+///     tags := ["Junction","Cross","Magic tee","Dot"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn four_port_junction(at:any = grid(0, 0); style:Style = Style()) -> Node
     diamond_junction(false, "S01189", at, style)
 end
@@ -95,17 +139,23 @@ fn x_coupler(right_m:float, reference:string, art:picture, at:any, style:Style) 
     symbol(at, (2*right_m*m, 4*m), pins, style, content: art, grid_reference: reference)
 end
 
-// S01190 p.973: four-port junction (crossed).
+// S01190: four-port junction (crossed).
+/// `S01190`. Crossed form of the four-port junction. Ports `P1`, `P2`, `P3`,
+/// `P4`.
 export fn four_port_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     x_coupler(4, "S01190", picture(), at, style)
 end
 
-// S01191 p.974: magic T hybrid junction (diamond form).
+// S01191: magic T hybrid junction (diamond form).
+/// `S01191`. Magic tee hybrid with a diamond center. Ports `P1`, `P2`, `P3`,
+/// `P4`.
 export fn magic_tee(at:any = grid(0, 0); style:Style = Style()) -> Node
     diamond_junction(true, "S01191", at, style)
 end
 
-// S01192 p.975: magic T hybrid junction (dot form).
+// S01192: magic T hybrid junction (dot form).
+/// `S01192`. Alternate magic tee with a dot at the junction. Ports `P1`, `P2`,
+/// `P3`, `P4`.
 export fn magic_tee_dot(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -117,7 +167,26 @@ export fn magic_tee_dot(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 8*m), cross_ports(m), style, content: art, grid_reference: "S01192")
 end
 
-// S01193 p.976: waveguide directional coupler (default 20 dB / 40 dB).
+// S01193: waveguide directional coupler (default 20 dB / 40 dB).
+/// `S01193`. Four-port directional coupler. Default ports `P1`, `P2`, `P3`, `P4`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.waveguide_coupler(grid(0,0))
+///     +c.iec.quadrature_hybrid(grid(1,0))
+///     +c.iec.hybrid_ring(grid(2,0))
+///     tags := ["Directional","Quadrature","Ring"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn waveguide_coupler(at:any = grid(0, 0); coupling:text? = none, directivity:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -126,7 +195,9 @@ export fn waveguide_coupler(at:any = grid(0, 0); coupling:text? = none, directiv
     x_coupler(6, "S01193", art, at, style)
 end
 
-// S01194 p.977: quadrature hybrid junction (pi/2).
+// S01194: quadrature hybrid junction (pi/2).
+/// `S01194`. Quadrature hybrid with a quarter-cycle phase relationship. Ports
+/// `P1`, `P2`, `P3`, `P4`.
 export fn quadrature_hybrid(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -134,7 +205,9 @@ export fn quadrature_hybrid(at:any = grid(0, 0); style:Style = Style()) -> Node
     x_coupler(6, "S01194", art, at, style)
 end
 
-// S01195 p.978: hybrid ring junction (rat-race coupler).
+// S01195: hybrid ring junction (rat-race coupler).
+/// `S01195`. Hybrid ring, also known as a rat-race coupler. Ports `P1`, `P2`,
+/// `P3`, `P4`.
 export fn hybrid_ring(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     r := 2*m
@@ -157,7 +230,27 @@ export fn hybrid_ring(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 8*m), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S01195")
 end
 
-// S01196 p.979: three-port circulator.
+// S01196: three-port circulator.
+/// `S01196`. Circulator with three ports numbered from one. Ports `P1`, `P2`,
+/// `P3`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.circulator_three(grid(0,0))
+///     +c.iec.circulator_four(grid(1,0))
+///     +c.iec.reversible_circulator(grid(2,0))
+///     tags := ["Three ports","Four ports","Reversible"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn circulator_three(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     r := 2*m
@@ -189,7 +282,8 @@ fn circulator_leads(art:picture, m:length, style:Style) -> list
     ]
 end
 
-// S01197 p.980: four-port circulator.
+// S01197: four-port circulator.
+/// `S01197`. Four-port circulator. Ports `P1`, `P2`, `P3`, `P4`.
 export fn circulator_four(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -198,7 +292,9 @@ export fn circulator_four(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 8*m), pins, style, outline: circle((0pt, 0pt), 2*m), content: art, grid_reference: "S01197")
 end
 
-// S01198 p.981: four-port circulator with reversible circulation (3-turn S00583 coil).
+// S01198: four-port circulator with reversible circulation (3-turn S00583 coil).
+/// `S01198`. Four-port circulator with a reversing coil. Ports `P1`, `P2`, `P3`,
+/// `P4`, `C1`, `C2`.
 export fn reversible_circulator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -214,7 +310,27 @@ export fn reversible_circulator(at:any = grid(0, 0); style:Style = Style()) -> N
     symbol(at, (10*m, 8*m), pins, style, outline: circle((0pt, 0pt), 2*m), content: art, grid_reference: "S01198")
 end
 
-// S01199 p.982: field-polarization rotator (default 45 deg).
+// S01199: field-polarization rotator (default 45 deg).
+/// `S01199`. Rotate the field polarization. Default ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.polarization_rotator(grid(0,0))
+///     +c.iec.microwave_switch_2(grid(1,0))
+///     +c.iec.microwave_switch_3(grid(2,0))
+///     +c.iec.microwave_switch_4(grid(3,0))
+///     tags := ["Rotation","2 positions","3 positions","4 positions"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn polarization_rotator(at:any = grid(0, 0); angle:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -227,7 +343,8 @@ export fn polarization_rotator(at:any = grid(0, 0); angle:text? = none, style:St
     symbol(at, (8*m, 4*m), pins, style, outline: circle((0pt, 0pt), 2*m), content: art, grid_reference: "S01199")
 end
 
-// S01200 p.983: two-position microwave switch (90 deg step).
+// S01200: two-position microwave switch (90 deg step).
+/// `S01200`. Two-position microwave switch. Ports `P1`, `P2`, `P3`, `P4`.
 export fn microwave_switch_2(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     cr := 0.22*m
@@ -250,7 +367,9 @@ export fn microwave_switch_2(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 8*m), pins, style, content: art, grid_reference: "S01200")
 end
 
-// S01201 p.984: three-position microwave switch (120 deg step).
+// S01201: three-position microwave switch (120 deg step).
+/// `S01201`. Three-position microwave switch with 120-degree steps. Ports `P1`,
+/// `P2`, `P3`.
 export fn microwave_switch_3(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     cr := 0.22*m
@@ -273,7 +392,9 @@ export fn microwave_switch_3(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 8*m), pins, style, content: art, grid_reference: "S01201")
 end
 
-// S01202 p.985: four-position microwave switch (45 deg step).
+// S01202: four-position microwave switch (45 deg step).
+/// `S01202`. Four-position microwave switch with 45-degree steps. Ports `P1`,
+/// `P2`, `P3`, `P4`.
 export fn microwave_switch_4(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     cr := 0.22*m

@@ -10,6 +10,24 @@ import "parts.huak".{plates, winding, zigzag}
 // KiCad 10.0.6 emits a 0.1524 mm pin stroke and uses it for zero-width
 // lines. The resistor body and capacitor plates have explicit widths.
 pin_width := 0.1524
+/// Use KiCad Device library geometry. Pins 1 and 2 become `A` and `B` after a
+/// quarter turn. The original 0.1524 mm pin width sets the scale for geometry and
+/// explicit body weights. The four supported IDs are shown in order.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,2pt), margin: 4pt)
+/// ng.drawing d do
+///     ids := ["Device:R","Device:R_US","Device:C","Device:L"]
+///     for i in 0:3 do
+///         id := ids[i]
+///         +c.kicad(id,grid(i,0))
+///         +node typ[#text(size: 8pt)[#huak.id]] at grid(i,1)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn kicad(id:string, at:any = grid(0, 0); stroke:color = rgb(0, 0, 0), thickness:length = pin_width*1mm) -> Node
     assert(thickness > 0pt, "circuit stroke width must be positive")
     u := thickness/pin_width

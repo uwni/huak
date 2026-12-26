@@ -218,9 +218,11 @@ end
 
 // How far behind the tip a mark ends a strand `offset` to the left of its
 // axis, on a line drawn with `line`.
-/// Measure back from the tip to where a strand of the given offset can end
-/// entirely inside the ink. A supplied `Mark.neck` takes priority. An offset
-/// without a usable contact is an error.
+/// Return the distance from T to the end of one strand. A supplied `Mark.neck`
+/// sets the same distance for every strand. Otherwise, scan from the back toward
+/// T for the first interval where the full strand width fits in the ink. The
+/// strand ends halfway through that interval. An offset without a usable contact
+/// is an error.
 export fn neck(shape:Mark, line:Line, offset:length = 0pt) -> length
     necks(aligned(shape), line, [offset])[0]
 end

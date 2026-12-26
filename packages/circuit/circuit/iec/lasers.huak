@@ -13,7 +13,27 @@ fn maser_box(art:picture, half_h:length, style:Style) -> path
     rectangle((-3*m, -half_h), 6*m, 2*half_h)
 end
 
-// S01212 p.995: maser, general symbol.
+// S01212: maser, general symbol.
+/// `S01212`. General maser with the stimulated-emission qualifier. Ports `in`,
+/// `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.maser(grid(0,0))
+///     +c.iec.maser_amplifier(grid(1,0))
+///     +c.iec.laser(grid(2,0))
+///     tags := ["Maser","Amplifier","Laser"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn maser(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -23,7 +43,8 @@ export fn maser(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6*m, 6*m), pins, s, outline:, content: art, grid_reference: "S01212")
 end
 
-// S01213 p.996: maser used as an amplifier.
+// S01213: maser used as an amplifier.
+/// `S01213`. Maser operated as an amplifier. Ports `in`, `out`.
 export fn maser_amplifier(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -39,7 +60,9 @@ fn add_laser_beam(art:picture, top_y:length, style:Style)
     append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: 45deg, coherent: true, style:), translate((4.7*m, top_y-1.3*m)))
 end
 
-// S01214 p.997: laser (optical maser), general symbol.
+// S01214: laser (optical maser), general symbol.
+/// `S01214`. General optical maser with an input and an output. Ports `in`,
+/// `out`.
 export fn laser(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -50,7 +73,26 @@ export fn laser(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 6*m), pins, s, outline:, content: art, grid_reference: "S01214")
 end
 
-// S01215 p.998: laser used as a generator.
+// S01215: laser used as a generator.
+/// `S01215`. Laser source with an output only. Ports `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.laser_generator(grid(0,0))
+///     +c.iec.ruby_laser(grid(1,0))
+///     +c.iec.xenon_ruby_laser(grid(2,0))
+///     tags := ["Source","Ruby","Xenon"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn laser_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -67,7 +109,9 @@ fn add_ruby_medium(art:picture, rod_y:length, label_y:length, style:Style)
     legend(art, typ[Cr#super[3+]Al#sub[2]O#sub[3]], (0pt, label_y), style, factor: 0.72, max_width: 5.2*m)
 end
 
-// S01216 p.999: ruby laser generator (optically pumped).
+// S01216: ruby laser generator (optically pumped).
+/// `S01216`. Optically pumped ruby laser with a hatched active medium. Ports
+/// `out`.
 export fn ruby_laser(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)
@@ -80,7 +124,9 @@ export fn ruby_laser(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 12*m), [Anchor("out", (3*m, 0pt), port: true)], s, outline:, content: art, grid_reference: "S01216")
 end
 
-// S01217 p.1000: ruby laser generator with xenon lamp as pumping source.
+// S01217: ruby laser generator with xenon lamp as pumping source.
+/// `S01217`. Ruby laser with the xenon pumping lamp shown alongside the rod.
+/// Ports `out`.
 export fn xenon_ruby_laser(at:any = grid(0, 0); style:Style = Style()) -> Node
     s := optical_style(style)
     m := modulus(s)

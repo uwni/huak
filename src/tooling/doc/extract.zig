@@ -335,11 +335,8 @@ const Extractor = struct {
     fn collectExamples(self: *Extractor, owner: []const u8, doc_text: []const u8) !void {
         var it: model.FenceIterator = .{ .text = doc_text };
         while (it.next()) |fence| {
-            const id = self.examples.items.len + 1;
-            const asset_path = try self.arena.print("assets/example-{d:0>3}.svg", .{id});
             try self.examples.append(self.arena, .{
-                .id = id,
-                .asset_path = asset_path,
+                .id = self.examples.items.len + 1,
                 .owner = owner,
                 .kind = fence.kind,
                 .code = fence.code,

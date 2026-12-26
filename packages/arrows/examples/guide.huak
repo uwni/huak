@@ -1,0 +1,86 @@
+// Helpers for the diagrams in the package manual. All dimensions and
+// anchor positions come from the mark or from the placed triangle.
+import "../arrows.huak" as a
+import paint.*
+import colors as c
+import geometry.point_at
+
+export fn catalog(straight_ink:pen, curved_ink:pen, asymptote:fn(a.Line) -> a.Mark) -> picture
+    marks := [
+        ["stealth", a.stealth],
+        ["triangle", a.triangle],
+        ["round", a.round],
+        ["straight", a.straight],
+        ["barb", a.barb],
+        ["hooks", a.hooks],
+        ["tikz", a.tikz],
+        ["asymptote", asymptote],
+        ["bar", a.bar],
+        ["bracket", a.bracket],
+        ["disk", a.disk],
+        ["square", a.square],
+        ["diamond", a.diamond],
+        ["rays", a.rays],
+    ]
+    drawing picture(282, 368) do
+        +typ[Mark] at (6, 352)
+        +typ[Straight] at (95, 352)
+        +typ[Curved] at (208, 352)
+        for i in 0:len(marks)-1 do
+            y := 334-24*i
+            name := marks[i][0]
+            tip:fn(a.Line) -> a.Mark := marks[i][1]
+            +typ[#raw(huak.name)] at (6, y-3)
+            +a.line((74, y)--(150, y), straight_ink, tip:)
+            path := (186, y-6) ~~ (226, y+5) ~~ (262, y-4)
+            +a.line(path, curved_ink, tip:)
+        end
+    end
+end
+
+export fn dimensions(m:a.Mark, s:a.Line) -> picture
+    T := (204pt, 62pt)
+    A := T+(m.axis ?? (0pt, 0pt))
+    B := T-(m.back, 0pt)
+    N := T-(a.neck(m, s), 0pt)
+    drawing picture(232, 130) do
+        +draw((12pt, T.y)--N, pen(c.graphite, s.thickness))
+        +a.glyph(m) shifted T
+        +draw((N.x, 57pt)--(N.x, 67pt), pen(c.white, 2pt))
+        for p in [A, T] do
+            +fill(circle(p, 3.6pt), c.white)
+            +fill(circle(p, 2.6pt), c.cinnabar)
+        end
+        +typ[$A$] at A+(-16pt, 6pt)
+        +typ[$T$] at T+(7pt, 3pt)
+        for p in [B, N] do
+            y := if p == B then 14pt else 106pt end
+            label := if p == B then typ[`back`] else typ[`neck`] end
+            +draw((p.x, y)--(T.x, y), pen(c.graphite, 0.8pt))
+            for x in [p.x, T.x] do
+                +draw((x, y)--(x, T.y), pen(c.graphite, 0.6pt, dash: [2pt, 2pt]))
+                +draw((x, y-3pt)--(x, y+3pt), pen(c.graphite, 1pt))
+            end
+            +label at ((p.x+T.x-label.width)/2, y+4pt)
+        end
+    end
+end
+
+// The triangle has contrasting ink, so its path follows the shaft.
+export fn labeled(arrow:picture, curve:path, title:text) -> picture
+    drawing picture(144, 138) do
+        +arrow
+        +draw(curve, pen(c.white, 1pt, dash: [2pt, 2pt]))
+        h:path := arrow.paths[len(arrow.paths)-1]
+        T := point_at(h, 0)
+        A := (point_at(h, 1)+point_at(h, 3))/2
+        +draw(A--T, pen(c.graphite, 0.8pt))
+        for p in [A, T] do
+            +fill(circle(p, 3.2pt), c.white)
+            +fill(circle(p, 2.3pt), c.cinnabar)
+        end
+        +typ[$A$] at A+(-14pt, 5pt)
+        +typ[$T$] at T+(6pt, 2pt)
+        +title at (72pt-title.width/2, 8pt)
+    end
+end

@@ -5,7 +5,27 @@ import "@uwni/nodegraph".{Anchor, Node, grid}
 import "../core.huak".{Style, arrow, dot, legend, modulus, trace}
 import "grid.huak".symbol
 
-// S01203 p.986: coupler (or feed), type unspecified, general symbol.
+// S01203: coupler (or feed), type unspecified, general symbol.
+/// `S01203`. General feed or coupler with unspecified coupling method. Ports `A`,
+/// `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.coupler(grid(0,0))
+///     +c.iec.cavity_coupler(grid(1,0))
+///     +c.iec.waveguide_feed_coupler(grid(2,0))
+///     tags := ["General","Cavity","Guide"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -14,7 +34,8 @@ export fn coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (m, 6*m), pins, style, content: art, grid_reference: "S01203")
 end
 
-// S01204 p.987: coupler to a cavity resonator.
+// S01204: coupler to a cavity resonator.
+/// `S01204`. Feed into a cavity resonator. Ports `A`.
 export fn cavity_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     r := 2*m
@@ -27,7 +48,8 @@ export fn cavity_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 4*m), [Anchor("A", (5*m, 0pt), port: true)], style, content: art, grid_reference: "S01204")
 end
 
-// S01205 p.988: coupler to a rectangular waveguide.
+// S01205: coupler to a rectangular waveguide.
+/// `S01205`. Feed coupled to a rectangular guide. Ports `A`, `B`, `C`.
 export fn waveguide_feed_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -43,13 +65,34 @@ export fn waveguide_feed_coupler(at:any = grid(0, 0); style:Style = Style()) -> 
     symbol(at, (13*m, 6*m), pins, style, content: art, grid_reference: "S01205")
 end
 
-// S01206 p.989: window (aperture) coupler, general symbol.
+// S01206: window (aperture) coupler, general symbol.
+/// `S01206`. General coupling aperture or window. This symbol has no wiring
+/// ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.aperture_coupler(grid(0,0))
+///     +c.iec.junction_aperture_coupler(grid(1,0))
+///     +c.iec.e_plane_aperture_coupler(grid(2,0))
+///     tags := ["Aperture","Junction","E-plane"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn aperture_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     symbol(at, (2*m, 2*m), [], style, outline: circle((0pt, 0pt), m), grid_reference: "S01206")
 end
 
-// S01207 p.990: window (aperture) coupler at a junction.
+// S01207: window (aperture) coupler at a junction.
+/// `S01207`. Aperture at a three-port junction. Ports `P1`, `P2`, `P3`.
 export fn junction_aperture_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -64,7 +107,8 @@ export fn junction_aperture_coupler(at:any = grid(0, 0); style:Style = Style()) 
     symbol(at, (12*m, 8*m), pins, style, content: art, grid_reference: "S01207")
 end
 
-// S01208 p.991: E-plane window (aperture) coupler.
+// S01208: E-plane window (aperture) coupler.
+/// `S01208`. Coupling window in the electric field plane. Ports `A`, `B`.
 export fn e_plane_aperture_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -75,7 +119,26 @@ export fn e_plane_aperture_coupler(at:any = grid(0, 0); style:Style = Style()) -
     symbol(at, (12*m, 2*m), pins, style, outline: circle((0pt, 0pt), m), content: art, grid_reference: "S01208")
 end
 
-// S01209 p.992: loop coupler.
+// S01209: loop coupler.
+/// `S01209`. Loop feed for magnetic coupling. Ports `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.loop_coupler(grid(0,0))
+///     +c.iec.probe_coupler(grid(1,0))
+///     +c.iec.sliding_probe(grid(2,0))
+///     tags := ["Loop","Probe","Sliding"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn loop_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -85,7 +148,8 @@ export fn loop_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (3*m, 5*m), [Anchor("A", (-m, 2.5*m), port: true)], style, content: art, grid_reference: "S01209")
 end
 
-// S01210 p.993: probe coupler.
+// S01210: probe coupler.
+/// `S01210`. Probe feed for electric coupling. Ports `A`.
 export fn probe_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -94,7 +158,8 @@ export fn probe_coupler(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (m, 6.5*m), [Anchor("A", (0pt, 3*m), port: true)], style, content: art, grid_reference: "S01210")
 end
 
-// S01211 p.994: sliding probe coupled to a transmission path.
+// S01211: sliding probe coupled to a transmission path.
+/// `S01211`. Movable probe on a through line. Ports `A`, `B`, `P`.
 export fn sliding_probe(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

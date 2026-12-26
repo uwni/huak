@@ -24,7 +24,25 @@ fn delay_bar(art:picture, x0:length, x1:length, y:length, tick:length, style:Sty
     trace(art, path((x1, y-tick), (x1, y+tick)), style)
 end
 
-// S00002 p.5: group of connections (Form 1, parallel 1M × 2M slashes).
+// S00002: group of connections (Form 1, parallel 1M × 2M slashes).
+/// `S00002`. Draw one slash per connection in a group. Default ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.connection_group(grid(0,0))
+///     +c.iec.connection_bus(grid(1,0))
+///     tags := ["Group","Bus"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn connection_group(at:any = grid(0, 0); count:int = 3, style:Style = Style()) -> Node
     assert(count >= 1, "connection_group count must be positive")
     m := modulus(style)
@@ -39,7 +57,8 @@ export fn connection_group(at:any = grid(0, 0); count:int = 3, style:Style = Sty
     symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00002")
 end
 
-// S00003 p.6: group of connections (Form 2, single 1M × 2M slash with count).
+// S00003: group of connections (Form 2, single 1M × 2M slash with count).
+/// `S00003`. One slash with an optional typeset count. Default ports `A`, `B`.
 export fn connection_bus(at:any = grid(0, 0); count:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -50,7 +69,26 @@ export fn connection_bus(at:any = grid(0, 0); count:text? = none, style:Style = 
     symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00003")
 end
 
-// S00011 p.14: coaxial pair.
+// S00011: coaxial pair.
+/// `S00011`. Coaxial pair with two signal endpoints. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.coaxial_pair(grid(0,0))
+///     +c.iec.coaxial_terminals(grid(1,0))
+///     +c.iec.coaxial_screened(grid(2,0))
+///     tags := ["Coaxial","Terminals","Screen"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn coaxial_pair(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -60,7 +98,9 @@ export fn coaxial_pair(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00011")
 end
 
-// S00012 p.15: coaxial pair connected to terminals.
+// S00012: coaxial pair connected to terminals.
+/// `S00012`. Coaxial pair with a separate screen terminal `S`. Ports `A`, `B`,
+/// `S`.
 export fn coaxial_terminals(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     cr := 0.22*m
@@ -78,7 +118,8 @@ export fn coaxial_terminals(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00012")
 end
 
-// S00013 p.16: coaxial pair with screen.
+// S00013: coaxial pair with screen.
+/// `S00013`. Screened coaxial pair. Ports `A`, `B`.
 export fn coaxial_screened(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -91,7 +132,27 @@ export fn coaxial_screened(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 4*m), pins, style, content: art, grid_reference: "S00013")
 end
 
-// S00017 p.20: terminal.
+// S00017: terminal.
+/// `S00017`. Open terminal circle. Ports `A`, `B`, `N`, `S`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.terminal(grid(0,0))
+///     +c.iec.coaxial_connector(grid(1,0))
+///     +c.iec.coaxial_choke(grid(2,0))
+///     +c.iec.ferrite_bead(grid(3,0))
+///     tags := ["Terminal","Connector","Choke","Bead"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn terminal(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     r := 0.25*m
@@ -104,7 +165,8 @@ export fn terminal(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*r, 2*r), pins, style, outline: circle((0pt, 0pt), r), grid_reference: "S00017")
 end
 
-// S00042 p.45: plug and socket, coaxial.
+// S00042: plug and socket, coaxial.
+/// `S00042`. Coaxial plug and socket together. Ports `A`, `B`.
 export fn coaxial_connector(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -118,7 +180,8 @@ export fn coaxial_connector(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (14*m, 2*m), pins, style, content: art, grid_reference: "S00042")
 end
 
-// S00591 p.528: coaxial choke with magnetic core.
+// S00591: coaxial choke with magnetic core.
+/// `S00591`. Coaxial choke with a magnetic core. Ports `A`, `B`.
 export fn coaxial_choke(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -132,7 +195,8 @@ export fn coaxial_choke(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 2*m), pins, style, content: art, grid_reference: "S00591")
 end
 
-// S00592 p.529: ferrite bead on a conductor.
+// S00592: ferrite bead on a conductor.
+/// `S00592`. Conductor passing through a ferrite bead. Ports `A`, `B`.
 export fn ferrite_bead(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -142,7 +206,26 @@ export fn ferrite_bead(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6*m, 1.2*m), pins, style, content: art, grid_reference: "S00592")
 end
 
-// S00604 p.534: magnetostrictive delay line with three windings (assembled).
+// S00604: magnetostrictive delay line with three windings (assembled).
+/// `S00604`. Assembled magnetostrictive delay line. Ports `P1a`, `P1b`, `P2a`,
+/// `P2b`, `P3a`, `P3b`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.delay_line_magnetostrictive(grid(0,0))
+///     +c.iec.delay_line_detached(grid(1,0))
+///     tags := ["Three coils","Detached"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn delay_line_magnetostrictive(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -159,7 +242,9 @@ export fn delay_line_magnetostrictive(at:any = grid(0, 0); style:Style = Style()
     symbol(at, (8*m, 4*m), pins, style, content: art, grid_reference: "S00604")
 end
 
-// S00605 p.535: magnetostrictive delay line, detached representation.
+// S00605: magnetostrictive delay line, detached representation.
+/// `S00605`. Detached magnetostrictive delay line. Default ports `in1`, `in2`,
+/// `out1a`, `out1b`, `out2a`, `out2b`.
 export fn delay_line_detached(at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -187,7 +272,26 @@ export fn delay_line_detached(at:any = grid(0, 0); first_delay:text? = none, sec
     symbol(at, (10*m, 18*m), pins, style, content: art, grid_reference: "S00605")
 end
 
-// S00606 p.536: coaxial delay line.
+// S00606: coaxial delay line.
+/// `S00606`. Coaxial cable shown as a delay element. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.delay_line_coaxial(grid(0,0))
+///     +c.iec.delay_line_solid(grid(1,0))
+///     +c.iec.delay_line_tapped(grid(2,0))
+///     tags := ["Coaxial","Solid","Tapped"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn delay_line_coaxial(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -199,7 +303,9 @@ export fn delay_line_coaxial(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (12*m, 5*m), pins, style, content: art, grid_reference: "S00606")
 end
 
-// S00607 p.537: solid-material delay line with piezoelectric transducers.
+// S00607: solid-material delay line with piezoelectric transducers.
+/// `S00607`. Solid delay medium with a piezoelectric transducer at each end.
+/// Ports `A1`, `A2`, `B1`, `B2`.
 export fn delay_line_solid(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -220,7 +326,9 @@ export fn delay_line_solid(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 6*m), pins, style, content: art, grid_reference: "S00607")
 end
 
-// S00609 p.539: magnetostrictive delay line block with two delayed outputs.
+// S00609: magnetostrictive delay line block with two delayed outputs.
+/// `S00609`. One input and two delayed outputs. Default ports `in`, `out0`,
+/// `out1`.
 export fn delay_line_tapped(at:any = grid(0, 0); first_delay:text? = none, second_delay:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -240,7 +348,26 @@ export fn delay_line_tapped(at:any = grid(0, 0); first_delay:text? = none, secon
     symbol(at, (10*m, 6*m), pins, style, outline: rectangle((-4*m, -3*m), 8*m, 6*m), content: art, grid_reference: "S00609")
 end
 
-// S00610 p.540: coaxial delay line block.
+// S00610: coaxial delay line block.
+/// `S00610`. Coaxial delay element drawn as a block. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.delay_line_coaxial_block(grid(0,0))
+///     +c.iec.delay_line_mercury(grid(1,0))
+///     +c.iec.delay_line_artificial(grid(2,0))
+///     tags := ["Coaxial","Mercury","Artificial"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn delay_line_coaxial_block(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -253,7 +380,9 @@ export fn delay_line_coaxial_block(at:any = grid(0, 0); style:Style = Style()) -
     symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00610")
 end
 
-// S00611 p.541: mercury delay line with piezoelectric transducers.
+// S00611: mercury delay line with piezoelectric transducers.
+/// `S00611`. Mercury delay element with piezoelectric transducers. Ports `A`,
+/// `B`.
 export fn delay_line_mercury(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -268,7 +397,8 @@ export fn delay_line_mercury(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: "S00611")
 end
 
-// S00612 p.542: artificial-line delay line.
+// S00612: artificial-line delay line.
+/// `S00612`. Delay obtained with an artificial line. Ports `A`, `B`.
 export fn delay_line_artificial(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

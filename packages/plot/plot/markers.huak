@@ -9,6 +9,25 @@ fn validate_gap(gap:length)
     assert(gap >= 0pt, "marker gap must be nonnegative")
 end
 
+/// Center a path on its bounding box and scale its larger dimension to `size`.
+/// The aspect ratio is preserved. The path needs positive extent. This notched
+/// marker uses a gap so the shaft stops outside the symbol.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     xlim [-0.4,3.4]
+///     ylim [0.5,2.5]
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     shape := (0,0)--(4,6)--(0,4)--(-4,6)--cycle
+///     m := custom_marker(shape,size: 13pt,gap: 2pt)
+///     +Lines([0,1,2,3],[1,2,1,2],marker: m)
+/// end
+/// default render(fig)
+/// ```
 export fn custom_marker(shape:path; size:length = 6pt, gap:length = 0pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
     validate_gap(gap)
     box := bounds(shape)
@@ -19,6 +38,30 @@ export fn custom_marker(shape:path; size:length = 6pt, gap:length = 0pt, filled:
     Marker(shape: normalized, size:, gap:, filled:, fill:, stroked:, pen:, rotation:)
 end
 
+/// Choose a built-in symbol by name. Each row of this key reads from left to
+/// right. The top row has `circle`, `square`, `diamond`, `plus` and `cross`. The
+/// bottom row has `triangle_up`, `triangle_down`, `triangle_left`,
+/// `triangle_right` and `star`.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// names := ["circle","square","diamond","plus","cross",
+///           "triangle_up","triangle_down",
+///           "triangle_left","triangle_right","star"]
+/// fig := Figure(224pt,90pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     xlim [-0.5,4.5]
+///     ylim [-0.5,1.5]
+///     for i in 0:9 do
+///         y := if i < 5 then 1 else 0 end
+///         m := marker(names[i],size: 14pt)
+///         +Scatter([i%5],[y],marker: m,color: c.ultramarine)
+///     end
+/// end
+/// default render(fig)
+/// ```
 export fn marker(name:string = "circle"; size:length = 6pt, gap:length = 0pt, filled:bool? = none, fill:color? = none, stroked:bool? = none, pen:pen? = none, rotation:angle = 0deg) -> Marker
     shape := circle((0pt, 0pt), 0.5pt)
     open := false

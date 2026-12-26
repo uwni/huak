@@ -59,8 +59,12 @@ pub fn run(session: *Session, report: *Report) !void {
     };
 
     const format = resolveFormat(session.options);
-    const virtual_files, const rendered_flags = try processExamples(session, arena, target, entry_source, pkg, report);
-    const typst_source = try doc_api.renderTypst(arena, pkg, rendered_flags);
+    const asset_format: huak.render.Format = switch (format) {
+        .pdf, .typst => .pdf,
+        .html => .svg,
+    };
+    const virtual_files, const asset_paths = try processExamples(session, arena, target, entry_source, pkg, asset_format, report);
+    const typst_source = try doc_api.renderTypst(arena, pkg, asset_paths);
 
     const out_path: ?[]const u8 = session.options.doc_output orelse if (session.options.doc_check) null else try defaultOutputPath(arena, pkg.meta.name, format);
 
@@ -134,12 +138,13 @@ fn processExamples(
     target: ResolvedTarget,
     entry_source: []const u8,
     pkg: doc_model.PackageDoc,
+    asset_format: huak.render.Format,
     report: *Report,
-) !struct { []const typst.VirtualFile, []const bool } {
+) !struct { []const typst.VirtualFile, []const ?[]const u8 } {
     const count = pkg.examples.len;
-    const rendered = try arena.alloc(bool, count);
-    @memset(rendered, false);
-    if (count == 0) return .{ &.{}, rendered };
+    if (count == 0) return .{ &.{}, &.{} };
+    const asset_paths = try arena.alloc(?[]const u8, count);
+    @memset(asset_paths, null);
 
     var overlay_state: SelfPackageOverlay = .{
         .package_name = pkg.meta.name,
@@ -176,7 +181,7 @@ fn processExamples(
             }
             continue;
         }
-        // Execute ```example``` block and capture its default output as in-memory SVG.
+        // The virtual file and Typst source use the same path for each rendered example.
         const library = if (session.typesetter) |*lib| lib else |err| return session.reportTypesetterLoadFailure(err, report);
         var diag: ?huak.language.compiler.Diagnostic = null;
         var program = frontend.compile(example.code, virtual_path, &diag) catch |err| {
@@ -192,7 +197,8 @@ fn processExamples(
         var meshes: huak.core.DisplayList.MeshStore = .init(std.heap.c_allocator);
         defer meshes.deinit();
         var run_opts = session.options;
-        const default_out = [_]flags.Output{.{ .name = huak.language.bytecode.Output.default_name, .path = example.asset_path }};
+        const path = try arena.print("assets/example-{d:0>3}.{s}", .{ example.id, @tagName(asset_format) });
+        const default_out = [_]flags.Output{.{ .name = huak.language.bytecode.Output.default_name, .path = path }};
         run_opts.outputs = &default_out;
         var batch = try execution.execute(session.allocator, session.io, .{
             .typst = library,
@@ -205,18 +211,18 @@ fn processExamples(
         _ = render_scratch.reset(.retain_capacity);
         var render_diag: ?typst.Buffer = null;
         defer if (render_diag) |*m| m.deinit();
-        var svg = batch.render(render_scratch.allocator(), 0, .svg, workers, &render_diag) catch |err| {
+        var asset = batch.render(render_scratch.allocator(), 0, asset_format, workers, &render_diag) catch |err| {
+            if (err == error.AnimationRequiresSvg) return report.fail("{s}: PDF figures require a static picture. Use animation.snapshot(picture, time) or --format html.", .{label});
             if (render_diag) |*m| return report.fail("{s}: render failed: {s}", .{ label, m.bytes() });
             return report.fail("{s}: render failed: {s}", .{ label, @errorName(err) });
         };
-        defer svg.deinit();
+        defer asset.deinit();
 
-        const owned_svg = try arena.dupe(u8, svg.bytes());
-        try files.append(arena, .{ .path = example.asset_path, .data = owned_svg });
-        rendered[idx] = true;
+        try files.append(arena, .{ .path = path, .data = try arena.dupe(u8, asset.bytes()) });
+        asset_paths[idx] = path;
     }
 
-    return .{ try files.toOwnedSlice(arena), rendered };
+    return .{ try files.toOwnedSlice(arena), asset_paths };
 }
 
 fn parseManifestOrFail(arena: std.mem.Allocator, manifest_path: []const u8, bytes: [:0]const u8, report: *Report) !Manifest {

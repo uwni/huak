@@ -32,6 +32,23 @@ fn repeat_turn(turn:path, chord:length, n:int) -> path
 end
 
 // A turn spans one chord, including the shallow arcs in Device:L.
+/// Build a centered winding path with a positive chord per turn. `sagitta`
+/// measures the rise above the chord. It defaults to half a chord. Compare two
+/// windings and a zigzag of the same span.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// ink := pen(color.hex("294a76"),1.5pt)
+/// p := c.winding(14pt,turns: 6)
+/// q := c.winding(14pt,turns: 6,sagitta: 3pt)
+/// r := c.zigzag(84pt,10pt,bends: 8)
+/// default drawing picture(104,70) do
+///     +draw(p,ink) shifted (52,54)
+///     +draw(q,ink) shifted (52,34)
+///     +draw(r,ink) shifted (52,14)
+/// end
+/// ```
 export fn winding(chord:length; turns:int = 4, sagitta:length? = none) -> path
     rise := sagitta ?? chord/2
     assert(turns > 0, "winding needs at least one turn")
@@ -44,6 +61,9 @@ export fn winding(chord:length; turns:int = 4, sagitta:length? = none) -> path
 end
 
 // A half-step at each end meets the straight leads on the centreline.
+/// Create a path with `bends` alternating peaks. The ends lie on the centerline.
+/// `height` is the full peak-to-peak distance. Set `first_up: false` to start
+/// below the line.
 export fn zigzag(width:length, height:length; bends:int = 6, first_up:bool = true) -> path
     assert(bends > 0 and width > 0pt and height > 0pt, "zigzag needs positive dimensions and bend count")
     rise := height/2
@@ -55,6 +75,20 @@ export fn zigzag(width:length, height:length; bends:int = 6, first_up:bool = tru
 end
 
 // The cathode can be replaced independently, e.g. by a Zener's bent bar.
+/// Draw only the junction and cathode, centered at the origin. Substitute a local
+/// cathode path to shape its ends.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// bar := (8pt,12pt)--(14pt,10pt)--(14pt,-10pt)--
+///        (20pt,-12pt)
+/// default drawing picture(120,50) do
+///     +c.diode_body(28pt,20pt) shifted (28,25)
+///     z := c.diode_body(28pt,20pt,cathode: bar)
+///     +z shifted (86,25)
+/// end
+/// ```
 export fn diode_body(width:length, height:length; cathode:path? = none, style:Style = Style()) -> picture
     assert(width > 0pt and height > 0pt, "diode dimensions must be positive")
     x := width/2
@@ -73,6 +107,8 @@ end
 // AutoCAD Electrical Q020901. In the local frame the shaft and the head
 // each span half a ray. The midpoint between the two head bases is (0,0).
 // Rotate the entire pair so the separation stays normal to both shafts.
+/// Rotate a pair of light arrows about the midpoint between their head bases.
+/// Each head occupies half a ray.
 export fn light_rays(length:length? = none; direction:angle = -45deg, style:Style = Style()) -> picture
     half := (length ?? 12*unit(style))/2
     assert(half > 0pt, "ray length must be positive")
@@ -87,6 +123,20 @@ export fn light_rays(length:length? = none; direction:angle = -45deg, style:Styl
     pair
 end
 
+/// Center two vertical plates about the origin. The second height defaults to the
+/// first. Shorten it and add separate polarity marks for a cell.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// default drawing picture(122,54) do
+///     +c.plates(10pt,28pt) shifted (25,27)
+///     cell := c.plates(10pt,28pt,second: 14pt)
+///     +cell shifted (84,27)
+///     +c.polarity(6pt) shifted (68,42)
+///     +c.polarity(6pt,positive: false) shifted (99,42)
+/// end
+/// ```
 export fn plates(gap:length, height:length; second:length? = none, style:Style = Style()) -> picture
     h := second ?? height
     assert(gap > 0pt and height > 0pt and h > 0pt, "plate dimensions must be positive")
@@ -96,6 +146,7 @@ export fn plates(gap:length, height:length; second:length? = none, style:Style =
     art
 end
 
+/// Draw a plus or minus sign about the origin, with total horizontal span `size`.
 export fn polarity(size:length; positive:bool = true, style:Style = Style()) -> picture
     assert(size > 0pt, "polarity size must be positive")
     art := picture()
@@ -105,6 +156,19 @@ export fn polarity(size:length; positive:bool = true, style:Style = Style()) -> 
 end
 
 // The lead joins the middle of the first bar, at the local origin.
+/// Stack bars of decreasing width below the origin. The lead meets the center of
+/// the first bar. The positive `step` sets the vertical pitch.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// default drawing picture(122,50) do
+///     for i in 0:2 do
+///         g := c.ground_bars(4pt,count: 2+i)
+///         +g shifted (22+39*i,30)
+///     end
+/// end
+/// ```
 export fn ground_bars(step:length; count:int = 3, style:Style = Style()) -> picture
     assert(step > 0pt and count > 0, "ground needs positive spacing and bar count")
     art := picture()
@@ -117,6 +181,8 @@ export fn ground_bars(step:length; count:int = 3, style:Style = Style()) -> pict
 end
 
 // S01457 equilateral amplification triangle, centered on its bounding box.
+/// Draw an equilateral amplification qualifier with a positive side length. The
+/// origin is the center of its unrotated bounding box.
 export fn amplification_triangle(side:length; direction:angle = 0deg, style:Style = Style()) -> picture
     assert(side > 0pt, "amplification triangle side must be positive")
     half_h := side*sqrt(3)/4
@@ -153,6 +219,22 @@ export fn sine_cycle(width:length, amplitude:length; cosine:bool = false) -> pat
 end
 
 // S00127-S00131 radiation arrow pairs, centered on the pair midpoint.
+/// Create two rays centered between their shafts. Change their spacing
+/// independently of length. Compare plain, coherent and ionizing radiation with
+/// the short light arrows on the right.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// default drawing picture(168,48) do
+///     +c.radiation_pair(28pt) shifted (20,24)
+///     b := c.radiation_pair(28pt,coherent: true)
+///     +b shifted (62,24)
+///     z := c.radiation_pair(28pt,ionizing: true)
+///     +z shifted (104,24)
+///     +c.light_rays(24pt) shifted (146,24)
+/// end
+/// ```
 export fn radiation_pair(length:length? = none; spacing:length? = none, direction:angle = 45deg, coherent:bool = false, bidirectional:bool = false, ionizing:bool = false, style:Style = Style()) -> picture
     m := modulus(style)
     default_len := 1.2*m
@@ -200,6 +282,8 @@ export fn radiation_pair(length:length? = none; spacing:length? = none, directio
 end
 
 // S01318-S01321 circle with enclosed +45 deg non-ionizing radiation rays.
+/// Enclose a diagonal radiation pair in a circle of the given radius. For a
+/// complete device with leads use `optical_fibre`.
 export fn optical_fibre_mark(radius:length; style:Style = Style()) -> picture
     assert(radius > 0pt, "optical fibre mark radius must be positive")
     art := picture()
@@ -209,6 +293,18 @@ export fn optical_fibre_mark(radius:length; style:Style = Style()) -> picture
 end
 
 // Single sine cycle used inside S01246-S01250 filters, with optional cancel slash.
+/// Draw a single sine period with a specified amplitude. A slash marks a rejected
+/// band. The right-hand wave has the same period and amplitude.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// default drawing picture(136,46) do
+///     +c.filter_wave(48pt,8pt) shifted (34,23)
+///     stop := c.filter_wave(48pt,8pt,slashed: true)
+///     +stop shifted (102,23)
+/// end
+/// ```
 export fn filter_wave(width:length, amplitude:length; slashed:bool = false, style:Style = Style()) -> picture
     assert(width > 0pt and amplitude > 0pt, "filter wave dimensions must be positive")
     art := picture()
@@ -221,6 +317,20 @@ export fn filter_wave(width:length, amplitude:length; slashed:bool = false, styl
 end
 
 // Stimulated-emission bar-and-arrow qualifier inside S01212-S01217 masers/lasers.
+/// Draw the stimulated-emission qualifier used inside masers and lasers. Compare
+/// the local artwork for amplification, fibre and stimulated emission. Each is a
+/// picture without wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import paint.*
+/// s := c.Style(unit_length: 0.45mm,thickness: 0.45mm)
+/// default drawing picture(162,56) do
+///     +c.amplification_triangle(24pt) shifted (26,28)
+///     +c.optical_fibre_mark(16pt) shifted (80,28)
+///     +c.maser_mark(style: s) shifted (132,28)
+/// end
+/// ```
 export fn maser_mark(; style:Style = Style()) -> picture
     m := modulus(style)
     art := picture()

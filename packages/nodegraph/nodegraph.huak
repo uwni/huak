@@ -416,12 +416,12 @@ end
 ///
 /// ```example
 /// import "@self/nodegraph" as ng
-/// d := ng.Scene(spacing: (72pt,20pt), margin: 5pt)
+/// d := ng.Scene(spacing: (92pt,20pt), margin: 5pt)
 /// ng.drawing d do
 ///     u := +node typ[$U$] at grid(0,0)
 ///     v := +node typ[$V$] at grid(1,0)
-///     +edge from u to v bent 30deg labeled typ[$f$]
-///     +edge from v to u bent 30deg labeled typ[$g$]
+///     +edge from u to v bent 48deg labeled typ[$f$]
+///     +edge from v to u bent 48deg labeled typ[$g$]
 /// end
 /// default d.picture
 /// ```

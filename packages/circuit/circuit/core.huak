@@ -11,18 +11,65 @@ import "@uwni/nodegraph".{Anchor, Edge, Mark, Node, linear_anchors, text_center}
 
 // Stroke width and drawing unit length are independent. Both default to
 // the IEC module's tenth (M = 2.5 mm, w = 0.25 mm).
+/// Line weight used by `Style` for device strokes and matching wires.
 export default_thickness := 0.25mm
+/// Geometry unit used by `Style`. Ten default units make a 2.5 mm IEC module.
 export default_unit_length := 0.25mm
 
+/// Choose the standard and the two lengths independently. Use equal `unit_length`
+/// and `thickness` to scale an IEC symbol proportionally. Explicit dimensions
+/// such as pin pitch retain their lengths.
+///
+/// Compare the default, a thicker stroke, and a larger symbol at the original
+/// line weight.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// heavy := c.Style(thickness: 0.5mm)
+/// large := c.Style(unit_length: 0.4mm)
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     +c.resistor(grid(0,0))
+///     +c.resistor(grid(1,0),style: heavy)
+///     +c.resistor(grid(2,0),style: large)
+/// end
+/// default d.picture
+/// ```
 export struct Style
+    /// Use `"iec"` or `"ieee"`. A missing symbol raises an error.
     standard:string = "iec"
+    /// Line color of symbols and wires.
     stroke:color = rgb(0, 0, 0)
+    /// Optional replacement stroke for optical parts.
     optical:color? = none
+    /// Positive stroke width. Changing it alone leaves the device dimensions intact.
     thickness:length = default_thickness
+    /// Positive scale for device geometry, including anchor offsets. One IEC module
+    /// spans ten units.
     unit_length:length = default_unit_length
+    /// Optional interior color for a node outline.
     fill:color? = none
 end
 
+/// Use the optical color as the stroke, retaining the scale and weight. With no
+/// optical override the same style is returned. Use it for the fibre between two
+/// devices.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import colors as ink
+/// s := c.Style(optical: ink.ultramarine)
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := +c.optical_transmitter(grid(0,0),style: s)
+///     b := +c.optical_receiver(grid(1,0),style: s)
+///     +c.wire(a.port("out"),b.port("in"),
+///             style: c.optical_style(s))
+/// end
+/// default d.picture
+/// ```
 export fn optical_style(style:Style) -> Style
     if style.optical == none then return style end
     s := copy(style)
@@ -132,6 +179,26 @@ end
 //   "*>" / "<*": S00102 p.100 transmission
 //   ">*" / "*<": S00103 p.101 reception
 // A00269 §4.6 forbids arrowheads touching an outline, so position lies strictly in (0, 1).
+/// Mark direction inside the route, with `0 < position < 1`. Use `">"` or `"<"`
+/// for one way, `"><"` for simultaneous flow and `"<>"` for alternate directions.
+/// `"*>"` and `"<*"` denote transmission. `">*"` and `"*<"` denote reception.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     signs := [">","<","><","<>","*>",">*"]
+///     for i in 0:5 do
+///         a := absolute((0pt,-18pt*i))
+///         f := signs[i]
+///         +Edge(a,shift(a,"right",112pt),
+///               marks: [c.flow_mark(f)])
+///         +node typ[#raw(huak.f)] at shift(a,"left",14pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0.5) -> Mark
     assert(position > 0 and position < 1, "IEC S00099-S00103 flow mark must lie strictly inside (0, 1)")
     m := modulus(style)
@@ -157,12 +224,47 @@ export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0
 end
 
 // IEC 60617 S00003 group-of-connections slash (1M wide × 2M tall, atan2(2, 1) ≈ 63.43°).
+/// Place a bus slash strictly inside a route, at a fraction of its arc length.
+/// Supply it to a Nodegraph edge to choose the caption and line weight
+/// separately.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := absolute((0pt,0pt))
+///     b := absolute((124pt,0pt))
+///     +Edge(a,b,marks: [c.bus_mark(position: 0.35)],
+///           label: typ[8],label_pos: 0.35,label_sep: 10pt,
+///           thickness: 1.2pt)
+/// end
+/// default d.picture
+/// ```
 export fn bus_mark(style:Style = Style(); position:float = 0.5) -> Mark
     assert(position > 0 and position < 1, "IEC S00003 bus mark must lie strictly inside (0, 1)")
     m := modulus(style)
     Mark("iec_bus", position:, draw: tips.rays.with(count: 2, length: norm((0.5*m, m)), phase: atan2(2, 1)), bend: false)
 end
 
+/// Connect two terminals or coordinates. `via` lists corners in travel order. A
+/// plain wire has no marks. If the signal direction needs clarification, put
+/// `flow` on an interior segment with `flow_pos`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := +c.iec.terminal(absolute((0pt,0pt)))
+///     b := +c.iec.terminal(absolute((94pt,-30pt)))
+///     +c.wire(a.port("B"),b.port("A"),flow: ">",
+///             flow_pos: 0.23,
+///             via: [absolute((48pt,0pt)),
+///                   absolute((48pt,-30pt))])
+/// end
+/// default d.picture
+/// ```
 export fn wire(first:any, last:any; via:list = [], flow:string? = none, flow_pos:float = 0.5, style:Style = Style()) -> Edge
     marks := []
     if flow != none then
@@ -217,6 +319,24 @@ export fn with_leads(a:vec2, body:path, b:vec2) -> path
     joined(joined(first, body), last)
 end
 
+/// Generate `count` sequential pin names beginning at `start`. The arguments
+/// `"D"`, `3` and `start: 1` produce `D1`, `D2` and `D3`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     ids := c.numbered("D",3,start: 1)
+///     u := +c.ic(typ[U],left: ids,pitch: 16pt)
+///     for id in ids do
+///         p := u.port(id)
+///         +c.wire(shift(p,"left",34pt),p)
+///         +node typ[#huak.id] at shift(p,"left",46pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn numbered(prefix:string, count:int; start:int = 0) -> list
     assert(count >= 0, "pin count must be nonnegative")
     [prefix+str(start+i) for i in 0:count-1]

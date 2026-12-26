@@ -31,7 +31,28 @@ fn unary(inverted:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     rectangular(at, [Anchor("A", (-26*u, 0pt), port: true)], 16*u, typ[1], inverted, style)
 end
 
+/// Non-inverting buffer with a single input. Ports `A`, `Y`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.buffer(grid(0,0))
+///     +c.iec.inverter(grid(1,0))
+///     +c.iec.and_gate(2,grid(2,0))
+///     +c.iec.nand_gate(2,grid(3,0))
+///     tags := ["Buffer","Inverter","AND","NAND"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export buffer := unary.with(false)
+/// Logic inverter with a bubble at the output. Ports `A`, `Y`.
 export inverter := unary.with(true)
 
 fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
@@ -43,13 +64,52 @@ fn gate(kind:string, inverted:bool, n:int = 2, at:any = grid(0, 0); pitch:length
     rectangular(at, pins, h, qualifier(kind, n), inverted, style)
 end
 
+/// Conjunction of at least two inputs. Default ports `A0`, `A1`, `Y`.
 export and_gate := gate.with("and", false)
+/// Negated conjunction. Default ports `A0`, `A1`, `Y`.
 export nand_gate := gate.with("and", true)
+/// Inclusive OR of two or more inputs numbered from `A0`. Default ports `A0`,
+/// `A1`, `Y`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.or_gate(2,grid(0,0))
+///     +c.iec.nor_gate(2,grid(1,0))
+///     +c.iec.xor_gate(2,grid(2,0))
+///     +c.iec.xnor_gate(2,grid(3,0))
+///     tags := ["OR","NOR","XOR","XNOR"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export or_gate := gate.with("or", false)
+/// Negated inclusive OR. Default ports `A0`, `A1`, `Y`.
 export nor_gate := gate.with("or", true)
+/// Odd parity. Default ports `A0`, `A1`, `Y`.
 export xor_gate := gate.with("xor", false)
+/// Even parity, shown by inverting the exclusive OR output. Default ports `A0`,
+/// `A1`, `Y`.
 export xnor_gate := gate.with("xor", true)
 
+/// D flip-flop with a clock input and complementary outputs. Ports `D`, `CLK`,
+/// `Q`, `Qbar`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.d_flip_flop(grid(0,0))
+/// end
+/// default d.picture
+/// ```
 export fn d_flip_flop(at:any = grid(0, 0); style:Style = Style()) -> Node
     d_flip_flop_symbol(at, style)
 end

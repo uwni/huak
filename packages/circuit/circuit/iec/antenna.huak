@@ -8,7 +8,26 @@ import "../core.huak".{Style, arrow, legend, modulus, trace}
 import "../parts.huak".filter_wave
 import "grid.huak".symbol
 
-// S01094 p.892: plane polarization.
+// S01094: plane polarization.
+/// `S01094`. Plane-polarization qualifier for an antenna. This symbol has no
+/// wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.polarization_plane(grid(0,0))
+///     +c.iec.polarization_circular(grid(1,0))
+///     tags := ["Plane","Circular"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn polarization_plane(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -16,7 +35,9 @@ export fn polarization_plane(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01094")
 end
 
-// S01095 p.893: circular polarization.
+// S01095: circular polarization.
+/// `S01095`. Circular-polarization qualifier for an antenna. This symbol has no
+/// wiring ports.
 export fn polarization_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -25,7 +46,28 @@ export fn polarization_circular(at:any = grid(0, 0); style:Style = Style()) -> N
     symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01095")
 end
 
-// S01096 p.894: direction of radiation fixed in azimuth.
+// S01096: direction of radiation fixed in azimuth.
+/// `S01096`. Fixed azimuth direction of radiation. This symbol has no wiring
+/// ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.radiation_azimuth(grid(0,0))
+///     +c.iec.radiation_azimuth_variable(grid(1,0))
+///     +c.iec.radiation_elevation(grid(2,0))
+///     +c.iec.radiation_elevation_variable(grid(3,0))
+///     tags := ["Fixed az.","Variable az.","Fixed el.","Variable el."]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn radiation_azimuth(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -33,7 +75,9 @@ export fn radiation_azimuth(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (3*m, m), [], style, content: art, grid_reference: "S01096")
 end
 
-// S01097 p.895: direction of radiation variable in azimuth.
+// S01097: direction of radiation variable in azimuth.
+/// `S01097`. Adjustable azimuth direction of radiation. This symbol has no wiring
+/// ports.
 export fn radiation_azimuth_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -42,7 +86,9 @@ export fn radiation_azimuth_variable(at:any = grid(0, 0); style:Style = Style())
     symbol(at, (3*m, 2.6*m), [], style, content: art, grid_reference: "S01097")
 end
 
-// S01098 p.896: direction of radiation fixed in elevation.
+// S01098: direction of radiation fixed in elevation.
+/// `S01098`. Fixed elevation direction of radiation. This symbol has no wiring
+/// ports.
 export fn radiation_elevation(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -50,7 +96,9 @@ export fn radiation_elevation(at:any = grid(0, 0); style:Style = Style()) -> Nod
     symbol(at, (2*m, 2*m), [], style, content: art, grid_reference: "S01098")
 end
 
-// S01099 p.897: direction of radiation variable in elevation.
+// S01099: direction of radiation variable in elevation.
+/// `S01099`. Adjustable elevation direction of radiation. This symbol has no
+/// wiring ports.
 export fn radiation_elevation_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -59,7 +107,26 @@ export fn radiation_elevation_variable(at:any = grid(0, 0); style:Style = Style(
     symbol(at, (2*m, 3*m), [], style, content: art, grid_reference: "S01099")
 end
 
-// S01100 p.898: direction of radiation fixed in azimuth and elevation.
+// S01100: direction of radiation fixed in azimuth and elevation.
+/// `S01100`. Fixed direction in both azimuth and elevation. This symbol has no
+/// wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.radiation_azimuth_elevation(grid(0,0))
+///     +c.iec.direction_finder_mark(grid(1,0))
+///     tags := ["Both axes","Finder"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn radiation_azimuth_elevation(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -68,7 +135,9 @@ export fn radiation_azimuth_elevation(at:any = grid(0, 0); style:Style = Style()
     symbol(at, (3*m, 2*m), [], style, content: art, grid_reference: "S01100")
 end
 
-// S01101 p.899: direction finder / radio beacon qualifier.
+// S01101: direction finder / radio beacon qualifier.
+/// `S01101`. Direction-finder or radio-beacon qualifier. This symbol has no
+/// wiring ports.
 export fn direction_finder_mark(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -83,7 +152,26 @@ export fn antenna_mast(art:picture, origin:vec2, style:Style)
     trace(art, path([origin+(-m, 2*m), origin, origin+(m, 2*m)]), style)
 end
 
-// S01102 p.900: antenna, general symbol.
+// S01102: antenna, general symbol.
+/// `S01102`. Antenna with a single feeder. Ports `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.antenna(grid(0,0))
+///     +c.iec.antenna_circular(grid(1,0))
+///     +c.iec.antenna_azimuth_variable(grid(2,0))
+///     tags := ["Antenna","Circular","Scan az."]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -91,7 +179,8 @@ export fn antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*m, 4*m), [Anchor("A", (0pt, -2*m), port: true)], style, content: art, grid_reference: "S01102")
 end
 
-// S01103 p.901: antenna with circular polarization.
+// S01103: antenna with circular polarization.
+/// `S01103`. Antenna with circular polarization. Ports `A`.
 export fn antenna_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -101,7 +190,8 @@ export fn antenna_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (6.5*m, 4*m), [Anchor("A", (-1.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01103")
 end
 
-// S01104 p.902: antenna with direction of radiation variable in azimuth.
+// S01104: antenna with direction of radiation variable in azimuth.
+/// `S01104`. Antenna with adjustable azimuth. Ports `A`.
 export fn antenna_azimuth_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -111,7 +201,26 @@ export fn antenna_azimuth_variable(at:any = grid(0, 0); style:Style = Style()) -
     symbol(at, (4*m, 4*m), [Anchor("A", (-m, -2*m), port: true)], style, content: art, grid_reference: "S01104")
 end
 
-// S01105 p.903: directional antenna fixed in azimuth, horizontal polarization.
+// S01105: directional antenna fixed in azimuth, horizontal polarization.
+/// `S01105`. Horizontally polarized antenna with fixed azimuth. Ports `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.antenna_azimuth_horizontal(grid(0,0))
+///     +c.iec.antenna_elevation_variable(grid(1,0))
+///     +c.iec.direction_finding_antenna(grid(2,0))
+///     tags := ["Horizontal","Scan el.","Finder"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn antenna_azimuth_horizontal(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -121,7 +230,8 @@ export fn antenna_azimuth_horizontal(at:any = grid(0, 0); style:Style = Style())
     symbol(at, (5*m, 4*m), [Anchor("A", (-1.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01105")
 end
 
-// S01106 p.904: antenna with direction of radiation variable in elevation.
+// S01106: antenna with direction of radiation variable in elevation.
+/// `S01106`. Antenna with adjustable elevation. Ports `A`.
 export fn antenna_elevation_variable(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -131,7 +241,8 @@ export fn antenna_elevation_variable(at:any = grid(0, 0); style:Style = Style())
     symbol(at, (3.5*m, 4*m), [Anchor("A", (-0.5*m, -2*m), port: true)], style, content: art, grid_reference: "S01106")
 end
 
-// S01107 p.905: direction-finding antenna.
+// S01107: direction-finding antenna.
+/// `S01107`. Direction-finding antenna with one feeder. Ports `A`.
 export fn direction_finding_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -153,7 +264,27 @@ fn polar_lobe(reach:length, radius:length) -> path
     closed(joined(path((0pt, 0pt), (tx, -ty)), nose))
 end
 
-// S01108 p.906: directional antenna (vertically polarized, horizontal polar diagram).
+// S01108: directional antenna (vertically polarized, horizontal polar diagram).
+/// `S01108`. Vertically polarized directional antenna with a horizontal polar
+/// diagram. Ports `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.directional_antenna(grid(0,0))
+///     +c.iec.radar_antenna(grid(1,0))
+///     +c.iec.turnstile_antenna(grid(2,0))
+///     tags := ["Directional","Radar","Turnstile"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn directional_antenna(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -165,7 +296,9 @@ export fn directional_antenna(at:any = grid(0, 0); style:Style = Style()) -> Nod
     symbol(at, (5*m, 5*m), [Anchor("A", (-1.5*m, -2.5*m), port: true)], style, content: art, grid_reference: "S01108")
 end
 
-// S01109 p.907: radar antenna (azimuth rotation + elevation reciprocation S00098).
+// S01109: radar antenna (azimuth rotation + elevation reciprocation S00098).
+/// `S01109`. Radar antenna with rotating azimuth and reciprocating elevation.
+/// Default ports `A`.
 export fn radar_antenna(at:any = grid(0, 0); elevation:text? = none, azimuth:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     mx := -6*m
@@ -182,7 +315,8 @@ export fn radar_antenna(at:any = grid(0, 0); elevation:text? = none, azimuth:tex
     symbol(at, (15*m, 4.5*m), [Anchor("A", (mx, -2*m), port: true)], style, content: art, grid_reference: "S01109")
 end
 
-// S01110 p.908: turnstile antenna (English label; snapshot shows bilingual text).
+// S01110: turnstile antenna (English label; snapshot shows bilingual text).
+/// `S01110`. Turnstile antenna with a replaceable inscription. Default ports `A`.
 export fn turnstile_antenna(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

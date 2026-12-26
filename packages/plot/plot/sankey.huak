@@ -6,7 +6,17 @@ import colors.alpha
 import palette
 import "labels.huak".{literal, place}
 
-export struct Flow(source:string, target:string, value:float)
+/// One directed transfer. Equal endpoint names refer to the same node throughout
+/// a Sankey diagram. The value determines ribbon thickness.
+export struct Flow(
+    /// Name of the sending node.
+    source:string,
+    /// Name of the receiving node.
+    target:string,
+    /// Positive amount carried by this link.
+    value:float,
+)
+    /// Ribbon ink. Defaults to the source node color.
     color:color? = none
 end
 
@@ -136,6 +146,20 @@ export fn layout(flows:list, width:length, height:length, node_width:length, gap
 end
 
 // The endpoints lie on the upper boundary of the band.
+/// Return a closed ribbon with horizontal end tangents. The points `a` and `b`
+/// lie on the upper edge. A positive `thickness` extends downward.
+///
+/// ```example
+/// import "@self/plot".*
+/// import paint.{drawing,fill,circle}
+/// import colors as c
+/// p := ribbon((10pt,60pt),(150pt,34pt),18pt)
+/// default drawing picture(160,72) do
+///     +fill(p,c.ultramarine)
+///     +fill(circle((10,60),3),c.cinnabar)
+///     +fill(circle((150,34),3),c.cinnabar)
+/// end
+/// ```
 export fn ribbon(a:vec2, b:vec2, thickness:length) -> path
     assert(thickness > 0pt, "ribbon thickness must be positive")
     dx := ((b.x-a.x)/2, 0pt)
@@ -145,6 +169,30 @@ export fn ribbon(a:vec2, b:vec2, thickness:length) -> path
     closed(joined(joined(upper, path(b, b-dy)), lower))
 end
 
+/// Lay out a nonempty acyclic list of positive flows and return a picture
+/// directly. The widest column of flows sets the common scale. Node height
+/// accommodates the larger of incoming and outgoing totals. `opacity` multiplies
+/// the ribbon alpha, leaving the node bars unchanged.
+///
+/// Five units arrive at the middle node and leave in a three-to-two split. Only
+/// the ribbons let the checkerboard show through.
+///
+/// ```example
+/// import "@self/plot".*
+/// import paint.{drawing,fill,rectangle,shifted}
+/// import colors as c
+/// links := [Flow("A","Mix",4),Flow("B","Mix",1),
+///           Flow("Mix","Use",3),Flow("Mix","Store",2)]
+/// flow := sankey(links,width: 192pt,height: 96pt,
+///                node_width: 8pt,opacity: 0.72)
+/// default drawing picture(252,120) do
+///     +fill(rectangle((30,0),192,120),c.white)
+///     tiles := [rectangle((30+x,y),12,12)
+///               for y in 0:12:108 for x in (y%24):24:180]
+///     +fill(geometry.compound(tiles),c.hex("bcbcbc"))
+///     +flow shifted (30,12)
+/// end
+/// ```
 export fn sankey(flows:list; width:length = 400pt, height:length = 220pt, node_width:length = 10pt, gap:length = 16pt, colors:list = palette.huak(), opacity:float = 0.36, labels:bool = true, font_size:length = 10pt) -> picture
     assert(opacity >= 0 and opacity <= 1, "sankey opacity must be between zero and one")
     assert(font_size > 0pt, "sankey font size must be positive")

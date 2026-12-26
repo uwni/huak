@@ -1,3 +1,24 @@
+//! Call a named IEC constructor directly, or select its preset by S-code. The
+//! top-level functions choose a family through `Style.standard`. In this
+//! namespace the constructor already fixes the family. To look up a diagram by
+//! name, use `iec.symbols`.
+//!
+//! Page numbers in the S-code entries follow `iec.grid_page` for `iec.edition`.
+//!
+//! The two drawings below use the same receiver. The first selects it by function
+//! and the second by IEC number.
+//!
+//! ```example
+//! import "@self/circuit" as c
+//! import "@uwni/nodegraph" as ng
+//! d := ng.Scene(margin: 5pt)
+//! ng.drawing d do
+//!     +c.iec.optical_receiver(grid(0,0))
+//!     +c.iec.S01327(grid(1,0))
+//! end
+//! default d.picture
+//! ```
+
 // Self-contained IEC 60617:2020-12 DS symbol implementation.
 import "iec/grid.huak".{edition, grid_page}
 import "iec/discrete.huak".*
@@ -87,6 +108,21 @@ export S01267, S01268, S01269, S01270, S01271, S01278, S01279, S01280, S01286, S
 export S01319, S01320, S01321, S01326, S01327, S01328, S01332, S01333, S01334, S01335, S01336, S01337
 export S01338, S01339, S01340, S01418, S01457, S01657, S01781, S01782, S01919, S01920
 
+/// Map semantic names to IEC constructors. Look up a name such as `"resistor"`,
+/// then pass the arguments required by that constructor. The S-code presets are
+/// separate exports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 4pt)
+/// for i in 0:2 do
+///     id := ["resistor","capacitor","inductor"][i]
+///     make:function := c.iec.symbols[id]
+///     ng.insert(d,make(ng.grid(i,0)))
+/// end
+/// default ng.finish(d)
+/// ```
 export symbols := {
     "connecting_stage": connecting_stage, "branching_stage": branching_stage, "trunk_stage": trunk_stage,
     "marking_stage": marking_stage, "mixed_marking_stage": mixed_marking_stage,

@@ -3,6 +3,7 @@ import assertions.assert
 import "@uwni/nodegraph".Node
 import "../core.huak".{Style, symbol as core_symbol}
 
+/// IEC 60617 database snapshot used for the numbered symbols and grid references.
 export edition := "IEC 60617:2020-12 DS"
 grid_pages := {
     "S00002": 5, "S00003": 6, "S00011": 14, "S00012": 15, "S00013": 16, "S00017": 20, "S00042": 45,
@@ -58,6 +59,8 @@ grid_pages := {
     "S01340": 1103, "S01418": 1132, "S01457": 1145, "S01919": 1603, "S01920": 1604,
 }
 
+/// Look up a source grid page in this edition. A missing page gives `none`,
+/// including for the gridless amplifier and tapped delay blocks.
 export fn grid_page(reference:string) -> int?
     if dict_contains(grid_pages, reference) then grid_pages[reference] else none end
 end

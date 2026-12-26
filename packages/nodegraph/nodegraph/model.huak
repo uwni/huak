@@ -103,9 +103,9 @@ end
 /// d := ng.Scene(margin: 5pt)
 /// ng.drawing d do
 ///     pins := ng.linear_anchors(["a","b","c"],
-///         (22pt,14pt),(0pt,-14pt),port: true)
+///         (22pt,20pt),(0pt,-20pt),port: true)
 ///     u := +Node(typ[M],absolute((0pt,0pt)),anchors: pins,
-///                width: 44pt,height: 46pt,thickness: 1pt)
+///                width: 44pt,height: 64pt,thickness: 1pt)
 ///     for id in ["a","b","c"] do
 ///         p := port(u,id)
 ///         +Edge(p,relative(p,(44pt,0pt)),label: typ[#huak.id],
@@ -203,7 +203,8 @@ end
 /// ng.drawing d do
 ///     p := +junction at absolute((48pt,0pt))
 ///     for q in [(0pt,0pt),(96pt,0pt),(48pt,34pt)] do
-///         +Edge(p,absolute(q),snap: false,thickness: 1.5pt)
+///         +Edge(p,absolute(q),marks: [],snap: false,
+///               thickness: 1.5pt)
 ///     end
 /// end
 /// default d.picture
@@ -287,9 +288,10 @@ export struct Enclosure(
     kind:string = "enclose"
 end
 
-/// Connect two endpoints. A straight segment, a rounded elbow and a smooth path
-/// can use the same coordinate system. Endpoint outlines trim the route before
-/// the arrowheads are placed.
+/// Connect two endpoints. The default edge has an arrowhead. Use `marks: []` for
+/// a plain wire. A straight segment, a rounded elbow and a smooth path can use
+/// the same coordinate system. Endpoint outlines trim the route before the
+/// arrowheads are placed.
 ///
 /// ```example
 /// import "@self/nodegraph" as ng
@@ -324,9 +326,9 @@ end
 ///     for i in 0:2 do
 ///         p := absolute((72pt*i,0pt))
 ///         +Edge(shift(p,"up",28pt),shift(p,"down",28pt),
-///               thickness: 12pt,stroke: c.cinnabar)
+///               marks: [],thickness: 12pt,stroke: c.cinnabar)
 ///         +Edge(shift(p,"left",28pt),shift(p,"right",28pt),
-///               thickness: 4pt,stroke: c.ultramarine,
+///               marks: [],thickness: 4pt,stroke: c.ultramarine,
 ///               crossing: i>0,crossing_width: 14pt,
 ///               bridge: i==2,bridge_radius: 12pt)
 ///     end
@@ -385,9 +387,10 @@ export struct Edge(
     phase:length = 0pt
     /// Signed offsets of the strands, positive to the left.
     extrude:list = [0pt]
-    /// Explicit `Mark` list, for instance `arrows("<->")`.
+    /// `none` draws a head. Use `[]` for a plain line or `arrows("<->")` for both
+    /// ends.
     marks:list? = none
-    /// Shorthand mark at the end.
+    /// End mark. Setting either end by name overrides `marks`.
     head:string? = none
     /// Shorthand mark at the start.
     tail:string? = none
@@ -439,8 +442,7 @@ export struct Edge(
     layer:float = 0
     /// Keep the description in layout but skip its ink.
     hidden:bool = false
-    /// Flag carried in the edge description. Grid points on the route still
-    /// participate in layout.
+    /// Exclude a hidden edge from the picture bounds.
     floating:bool = false
     /// Tag used to distinguish this record during layout and rendering.
     kind:string = "edge"
@@ -623,7 +625,7 @@ end
 ///     a := absolute((0pt,0pt))
 ///     b := absolute((136pt,0pt))
 ///     m := between(a,b,0.25)
-///     +Edge(a,b,thickness: 1pt)
+///     +Edge(a,b,marks: [],thickness: 1pt)
 ///     +junction(m,color: c.cinnabar,radius: 3pt)
 ///     +node typ[25%] at shift(m,"up",12pt)
 /// end

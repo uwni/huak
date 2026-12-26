@@ -13,7 +13,26 @@ fn guide_line(art:picture, left_m:float, right_m:float, style:Style) -> list
     pins
 end
 
-// S01138 p.927: waveguide, rectangular.
+// S01138: waveguide, rectangular.
+/// `S01138`. Rectangular waveguide section. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.waveguide_rectangular(grid(0,0))
+///     +c.iec.waveguide_mode(grid(1,0))
+///     +c.iec.waveguide_circular(grid(2,0))
+///     tags := ["Rectangular","Mode","Circular"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn waveguide_rectangular(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -22,7 +41,9 @@ export fn waveguide_rectangular(at:any = grid(0, 0); style:Style = Style()) -> N
     symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01138")
 end
 
-// S01139 p.928: rectangular waveguide with propagation mode (default TE01).
+// S01139: rectangular waveguide with propagation mode (default TE01).
+/// `S01139`. Rectangular guide labeled with its propagation mode. Default ports
+/// `A`, `B`.
 export fn waveguide_mode(at:any = grid(0, 0); mode:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -32,7 +53,8 @@ export fn waveguide_mode(at:any = grid(0, 0); mode:text? = none, style:Style = S
     symbol(at, (9*m, 5*m), pins, style, content: art, grid_reference: "S01139")
 end
 
-// S01140 p.929: waveguide, circular.
+// S01140: waveguide, circular.
+/// `S01140`. Guide with circular cross section. Ports `A`, `B`.
 export fn waveguide_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -41,7 +63,27 @@ export fn waveguide_circular(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 2*m), pins, style, content: art, grid_reference: "S01140")
 end
 
-// S01141 p.930: waveguide, ridged.
+// S01141: waveguide, ridged.
+/// `S01141`. Ridged rectangular guide. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.waveguide_ridged(grid(0,0))
+///     +c.iec.waveguide_coaxial(grid(1,0))
+///     +c.iec.stripline(grid(2,0))
+///     +c.iec.stripline_three(grid(3,0))
+///     tags := ["Ridged","Coaxial","Two strips","Three strips"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn waveguide_ridged(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -50,7 +92,8 @@ export fn waveguide_ridged(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01141")
 end
 
-// S01142 p.931: waveguide, coaxial.
+// S01142: waveguide, coaxial.
+/// `S01142`. Coaxial waveguide section. Ports `A`, `B`.
 export fn waveguide_coaxial(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -60,7 +103,8 @@ export fn waveguide_coaxial(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (10*m, 2*m), pins, style, content: art, grid_reference: "S01142")
 end
 
-// S01143 p.932: stripline (two conductors).
+// S01143: stripline (two conductors).
+/// `S01143`. Stripline with two conductors. Ports `A`, `B`.
 export fn stripline(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -70,7 +114,8 @@ export fn stripline(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01143")
 end
 
-// S01144 p.933: stripline (three conductors).
+// S01144: stripline (three conductors).
+/// `S01144`. Stripline with three conductors. Ports `A`, `B`.
 export fn stripline_three(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -81,7 +126,27 @@ export fn stripline_three(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01144")
 end
 
-// S01146 p.934: waveguide, rectangular, gas-filled.
+// S01146: waveguide, rectangular, gas-filled.
+/// `S01146`. Gas-filled rectangular waveguide. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.waveguide_gas_filled(grid(0,0))
+///     +c.iec.waveguide_flexible(grid(1,0))
+///     +c.iec.waveguide_twisted(grid(2,0))
+///     +c.iec.mode_suppressor(grid(3,0))
+///     tags := ["Gas","Flexible","Twisted","Suppressor"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn waveguide_gas_filled(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -91,7 +156,8 @@ export fn waveguide_gas_filled(at:any = grid(0, 0); style:Style = Style()) -> No
     symbol(at, (9*m, 2*m), pins, style, content: art, grid_reference: "S01146")
 end
 
-// S01147 p.935: waveguide, flexible.
+// S01147: waveguide, flexible.
+/// `S01147`. Flexible waveguide section. Ports `A`, `B`.
 export fn waveguide_flexible(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -104,7 +170,9 @@ export fn waveguide_flexible(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (14*m, m), pins, style, content: art, grid_reference: "S01147")
 end
 
-// S01148 p.936: waveguide, twisted.
+// S01148: waveguide, twisted.
+/// `S01148`. Twisted section showing a change of guide orientation. Ports `A`,
+/// `B`.
 export fn waveguide_twisted(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -113,7 +181,8 @@ export fn waveguide_twisted(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (14*m, 2*m), pins, style, content: art, grid_reference: "S01148")
 end
 
-// S01149 p.937: mode suppression (default asterisk placeholder).
+// S01149: mode suppression (default asterisk placeholder).
+/// `S01149`. Indicate the suppressed mode with `label`. Default ports `A`, `B`.
 export fn mode_suppressor(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -124,7 +193,27 @@ export fn mode_suppressor(at:any = grid(0, 0); label:text? = none, style:Style =
     symbol(at, (14*m, 6*m), pins, style, content: art, grid_reference: "S01149")
 end
 
-// S01153 p.938: resonator (symmetric resonance-curve cusp).
+// S01153: resonator (symmetric resonance-curve cusp).
+/// `S01153`. Resonator drawn as a symmetric resonance curve. This symbol has no
+/// wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.resonator(grid(0,0))
+///     +c.iec.reflector(grid(1,0))
+///     +c.iec.partial_reflector(grid(2,0))
+///     tags := ["Resonator","Full","Partial"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn resonator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -135,7 +224,8 @@ export fn resonator(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01153")
 end
 
-// S01154 p.939: reflector, reflecting totally.
+// S01154: reflector, reflecting totally.
+/// `S01154`. Totally reflecting surface. This symbol has no wiring ports.
 export fn reflector(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -143,7 +233,9 @@ export fn reflector(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (m, 5*m), [], style, content: art, grid_reference: "S01154")
 end
 
-// S01155 p.940: reflector, reflecting partially.
+// S01155: reflector, reflecting partially.
+/// `S01155`. Partially reflecting surface with a broken reflecting line. This
+/// symbol has no wiring ports.
 export fn partial_reflector(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -155,7 +247,26 @@ export fn partial_reflector(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*m, 5*m), [], style, content: art, grid_reference: "S01155")
 end
 
-// S01175 p.958: isolator for microwaves.
+// S01175: isolator for microwaves.
+/// `S01175`. Microwave isolator. Ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.microwave_isolator(grid(0,0))
+///     +c.iec.directional_phase_changer(grid(1,0))
+///     +c.iec.gyrator(grid(2,0))
+///     tags := ["Isolator","Phase","Gyrator"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn microwave_isolator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -180,17 +291,39 @@ fn phase_box(label:text, reference:string, at:any, style:Style) -> Node
     symbol(at, (6*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
-// S01176 p.959: directional phase changer (default phi).
+// S01176: directional phase changer (default phi).
+/// `S01176`. Directional phase shifter. Default ports `in`, `out`.
 export fn directional_phase_changer(at:any = grid(0, 0); phase:text? = none, style:Style = Style()) -> Node
     phase_box(phase ?? typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$phi$]], "S01176", at, style)
 end
 
-// S01177 p.960: gyrator.
+// S01177: gyrator.
+/// `S01177`. Two-port gyrator with a direction of transmission. Ports `in`,
+/// `out`.
 export fn gyrator(at:any = grid(0, 0); style:Style = Style()) -> Node
     phase_box(typ[#text(top-edge: "bounds", bottom-edge: "bounds")[$upright(pi)$]], "S01177", at, style)
 end
 
-// S01178 p.961: termination, short-circuit.
+// S01178: termination, short-circuit.
+/// `S01178`. Shorted termination. Default ports `A`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.short_circuit_termination(grid(0,0))
+///     +c.iec.sliding_short(grid(1,0))
+///     +c.iec.matched_termination(grid(2,0))
+///     tags := ["Short","Sliding","Matched"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn short_circuit_termination(at:any = grid(0, 0); show_dot:bool = true, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -200,7 +333,8 @@ export fn short_circuit_termination(at:any = grid(0, 0); show_dot:bool = true, s
     symbol(at, (5*m, 4*m), [Anchor("A", (-2*m, 0pt), port: true)], style, content: art, grid_reference: "S01178")
 end
 
-// S01179 p.962: sliding short-circuit termination.
+// S01179: sliding short-circuit termination.
+/// `S01179`. A movable short circuit on the end of a guide. Ports `A`.
 export fn sliding_short(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -210,7 +344,8 @@ export fn sliding_short(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (5*m, 6*m), [Anchor("A", (-2.5*m, 0pt), port: true)], style, content: art, grid_reference: "S01179")
 end
 
-// S01180 p.963: termination, matched.
+// S01180: termination, matched.
+/// `S01180`. Matched load at a single guide endpoint. Ports `A`.
 export fn matched_termination(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

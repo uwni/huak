@@ -14,14 +14,34 @@ fn generator_frame(art:picture, reference:string, height_m:float, at:any, style:
     symbol(at, (8*m, height_m*m), [Anchor("out", (4*m, 0pt), port: true)], style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
-// S01225 p.1008: signal / waveform generator, general symbol.
+// S01225: signal / waveform generator, general symbol.
+/// `S01225`. Signal generator with an unspecified waveform. Ports `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.signal_generator(grid(0,0))
+///     +c.iec.sine_generator(grid(1,0))
+///     +c.iec.sawtooth_generator(grid(2,0))
+///     tags := ["General","Sine","Sawtooth"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn signal_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     legend(art, typ[G], (0pt, 0pt), style, factor: 1.0)
     generator_frame(art, "S01225", 4, at, style)
 end
 
-// S01226 p.1009: sine-wave generator (default 500 Hz).
+// S01226: sine-wave generator (default 500 Hz).
+/// `S01226`. Sinusoidal source. Default ports `out`.
 export fn sine_generator(at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -31,7 +51,8 @@ export fn sine_generator(at:any = grid(0, 0); frequency:text? = none, style:Styl
     generator_frame(art, "S01226", 7.5, at, style)
 end
 
-// S01227 p.1010: saw-tooth generator (default 500 Hz).
+// S01227: saw-tooth generator (default 500 Hz).
+/// `S01227`. Sawtooth source with a typeset frequency label. Default ports `out`.
 export fn sawtooth_generator(at:any = grid(0, 0); frequency:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -41,7 +62,25 @@ export fn sawtooth_generator(at:any = grid(0, 0); frequency:text? = none, style:
     generator_frame(art, "S01227", 7.5, at, style)
 end
 
-// S01228 p.1011: pulse generator.
+// S01228: pulse generator.
+/// `S01228`. Source of rectangular pulses. Ports `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.pulse_generator(grid(0,0))
+///     +c.iec.variable_sine_generator(grid(1,0))
+///     tags := ["Pulse","Variable sine"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn pulse_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -50,7 +89,8 @@ export fn pulse_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     generator_frame(art, "S01228", 4, at, style)
 end
 
-// S01229 p.1012: sine-wave generator with adjustable frequency.
+// S01229: sine-wave generator with adjustable frequency.
+/// `S01229`. Sinusoidal source marked for adjustable frequency. Ports `out`.
 export fn variable_sine_generator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -70,7 +110,27 @@ fn converter_box(art:picture, reference:string, at:any, style:Style) -> Node
     symbol(at, (8*m, 4*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
-// S01232 p.1013: frequency converter (default f1 to f2; A00143).
+// S01232: frequency converter (default f1 to f2; A00143).
+/// `S01232`. Frequency conversion from the label `from` to the label `to`.
+/// Default ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.frequency_converter(grid(0,0))
+///     +c.iec.frequency_multiplier(grid(1,0))
+///     +c.iec.frequency_divider(grid(2,0))
+///     tags := ["Converter","Multiply","Divide"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn frequency_converter(at:any = grid(0, 0); from:text? = none, to:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -79,7 +139,8 @@ export fn frequency_converter(at:any = grid(0, 0); from:text? = none, to:text? =
     converter_box(art, "S01232", at, style)
 end
 
-// S01233 p.1014: frequency multiplier (default f to nf; A00142).
+// S01233: frequency multiplier (default f to nf; A00142).
+/// `S01233`. Frequency multiplier. Default ports `in`, `out`.
 export fn frequency_multiplier(at:any = grid(0, 0); from:text? = none, to:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -88,7 +149,8 @@ export fn frequency_multiplier(at:any = grid(0, 0); from:text? = none, to:text? 
     converter_box(art, "S01233", at, style)
 end
 
-// S01234 p.1015: frequency divider (default f to f/n; A00140).
+// S01234: frequency divider (default f to f/n; A00140).
+/// `S01234`. Frequency divider. Default ports `in`, `out`.
 export fn frequency_divider(at:any = grid(0, 0); from:text? = none, to:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -97,7 +159,27 @@ export fn frequency_divider(at:any = grid(0, 0); from:text? = none, to:text? = n
     converter_box(art, "S01234", at, style)
 end
 
-// S01235 p.1016: pulse inverter.
+// S01235: pulse inverter.
+/// `S01235`. Invert the polarity of an incoming pulse. Ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.pulse_inverter(grid(0,0))
+///     +c.iec.code_converter(grid(1,0))
+///     +c.iec.clock_code_converter(grid(2,0))
+///     +c.iec.pulse_regenerator(grid(3,0))
+///     tags := ["Invert","Convert","Clock","Regenerate"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn pulse_inverter(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -106,7 +188,8 @@ export fn pulse_inverter(at:any = grid(0, 0); style:Style = Style()) -> Node
     converter_box(art, "S01235", at, style)
 end
 
-// S01236 p.1017: binary code converter (default 2^5 to 2^7).
+// S01236: binary code converter (default 2^5 to 2^7).
+/// `S01236`. Convert one code to another. Default ports `in`, `out`.
 export fn code_converter(at:any = grid(0, 0); from:text? = none, to:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -115,7 +198,8 @@ export fn code_converter(at:any = grid(0, 0); from:text? = none, to:text? = none
     converter_box(art, "S01236", at, style)
 end
 
-// S01237 p.1018: clock-time to binary code converter (default 2^5).
+// S01237: clock-time to binary code converter (default 2^5).
+/// `S01237`. Convert clock time to binary code. Default ports `in`, `out`.
 export fn clock_code_converter(at:any = grid(0, 0); code:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -127,7 +211,8 @@ export fn clock_code_converter(at:any = grid(0, 0); code:text? = none, style:Sty
     converter_box(art, "S01237", at, style)
 end
 
-// S01238 p.1019: pulse regenerator.
+// S01238: pulse regenerator.
+/// `S01238`. Regenerate a pulse along a signal path. Ports `in`, `out`.
 export fn pulse_regenerator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

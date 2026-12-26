@@ -9,8 +9,10 @@ import assertions.assert
 // What a mark knows of its line where it sits: the paint the line is drawn
 // with, the line's width there, how long the whole line is (`none` for a mark
 // drawn alone), and at how many of its two ends a mark sits.
-/// Local measurements available to a mark function. The same function can size
-/// its head for different nibs and for short or double-ended lines.
+/// A mark function takes a `Line` and returns a `Mark`. The line supplies the
+/// paint, the width at the point of attachment, the path length and the number of
+/// marked ends. The mark supplies the ink in local coordinates and tells `line`
+/// how to place it.
 export struct Line
     /// Paint sampled from the shaft pen.
     paint:any
@@ -27,6 +29,27 @@ end
 // `width` wide with the given cap and join.
 /// One region or stroke of a custom mark. A stroke and fill may use different
 /// paints. Pieces in the shaft paint join the shaft before filling.
+///
+/// This flag has a sloping top and a square base. Its height follows the line
+/// width.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// fn flag(s:a.Line) -> a.Mark
+///     w := 6*s.thickness
+///     p := (0,0)--(-w,w)--(-w,-w/3)--cycle
+///     ink := a.Piece(path: p, fill: s.paint)
+///     a.Mark(pieces: [ink], back: w)
+/// end
+/// default drawing picture(136,52) do
+///     for i in 1:2 do
+///         +a.line((8,20*i-8)--(124,20*i-8),
+///             pen(c.cinnabar,i*1pt), tip: flag)
+///     end
+/// end
+/// ```
 export struct Piece
     /// Local contour or centerline, with the tip at the origin.
     path:path
@@ -50,27 +73,44 @@ end
 // shows. A mark that leaves room before itself instead, such as a gap, names
 // how far behind the tip every strand ends as its `neck`. A mark that bends
 // follows the line's curve; one that does not keeps its shape.
-/// Build a custom mark in tip coordinates. With `axis: none`, local positive x
-/// follows the tip tangent. A rigid mark with an axis aligns that point with the
-/// curve when it can. Use `back` to space marks and `neck` to stop the shaft.
+/// A mark consists of local paths (`pieces`), placement (`axis` and `bend`) and
+/// two distances (`back` and `neck`). With `bend: true`, the local x coordinate
+/// follows arc length and y follows the normal. With `bend: false`, the whole
+/// shape turns as one.
 ///
-/// This flag has a sloping top and a square base. Its height follows the line
-/// width.
+/// *How `axis` changes a rigid head*
+///
+/// Both triangles have the same tip T. A labels the midpoint of each base. The
+/// white dashes trace the original curve. On the left, `axis: none` aligns the
+/// triangle with the tangent at T, so the curve misses A. On the right,
+/// `axis: (-44pt, 0pt)` puts A on the curve. The head points along the chord AT.
+///
+/// Starting at T, `line` searches back along the curve for the first point 44 pt
+/// away in a straight line. If the curve never reaches that distance, it uses the
+/// tangent.
 ///
 /// ```example
 /// import "@self/arrows" as a
+/// import "examples/guide.huak".labeled
 /// import paint.*
 /// import colors as c
-/// fn flag(s:a.Line) -> a.Mark
-///     w := 6*s.thickness
-///     p := (0,0)--(-w,w)--(-w,-w/3)--cycle
-///     ink := a.Piece(path: p, fill: s.paint)
-///     a.Mark(pieces: [ink], back: w)
+/// import geometry.arc
+///
+/// fn head(s:a.Line; use_axis:bool = true) -> a.Mark
+///     m := a.triangle(s,length: 44pt,width: 36pt)
+///     m.bend = false
+///     if not use_axis then m.axis = none end
+///     m
 /// end
-/// default drawing picture(136,52) do
-///     for i in 1:2 do
-///         +a.line((8,20*i-8)--(124,20*i-8),
-///             pen(c.cinnabar,i*1pt), tip: flag)
+///
+/// curve := arc((104,28),74pt,180deg,-90deg)
+/// ink := pen(c.graphite,3pt)
+/// default drawing picture(288,138) do
+///     for i in 0:1 do
+///         tip := a.inked(head.with(use_axis: i == 1),c.ultramarine)
+///         arrow := a.line(curve,ink,tip:)
+///         title := if i == 0 then typ[`axis: none`] else typ[`axis`] end
+///         +labeled(arrow,curve,title) shifted (144*i,0)
 ///     end
 /// end
 /// ```
@@ -79,7 +119,8 @@ export struct Mark
     pieces:list
     /// Distance to the next tip in a combination.
     back:length
-    /// Point behind the tip that defines its direction. Must differ from the origin.
+    /// Local point A that fixes the direction toward T. Use `none` for the tangent. A
+    /// must differ from T.
     axis:vec2? = none
     /// Explicit stop distance back from the tip. Leave unset for automatic contact.
     neck:length? = none
@@ -140,7 +181,9 @@ end
 // The shaft stops at the last mark: in its ink, the first the shaft meets,
 // or where it names.
 /// Stack one or more marks from the tip back toward the shaft. Each part advances
-/// by its `back` distance. The last part determines where the shaft stops.
+/// by its `back` distance. The last supplied `axis` sets the direction. The stack
+/// bends only if every part bends. A final explicit `neck` sets the stop.
+/// Otherwise `line` finds contact with the combined ink.
 ///
 /// ```example
 /// import "@self/arrows" as a
@@ -190,8 +233,8 @@ end
 
 // A mark that keeps its shape and turns as a whole instead of bending.
 /// Keep a mark straight on a curved shaft. Compare the same long head following
-/// the curve on the left and rotating as a unit on the right. A rigid head
-/// accepts only the central strand.
+/// the curve on the left and rotating as a unit on the right. Automatic contact
+/// on a rigid head requires a single centered strand.
 ///
 /// ```example
 /// import "@self/arrows" as a

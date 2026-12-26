@@ -24,7 +24,26 @@ fn discontinuity_outline(m:length) -> path
     path([(0pt, 3*m), (3*m, -2*m), (-3*m, -2*m)], true)
 end
 
-// S01156 p.941: discontinuity, two-port, general symbol.
+// S01156: discontinuity, two-port, general symbol.
+/// `S01156`. Unspecified discontinuity along a two-port guide. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.discontinuity(grid(0,0))
+///     +c.iec.matching_device(grid(1,0))
+///     +c.iec.slide_screw_tuner(grid(2,0))
+///     tags := ["General","Matching","Screw"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -37,7 +56,8 @@ fn add_tuning_arrow(art:picture, style:Style; tail_m:float = -3.0)
     arrow(art, path((tail_m*m, tail_m*m), (2.5*m, 2.5*m)), style, length: 0.75*m)
 end
 
-// S01157 p.942: adjustable matching device / discontinuity.
+// S01157: adjustable matching device / discontinuity.
+/// `S01157`. Adjustable discontinuity for impedance matching. Ports `A`, `B`.
 export fn matching_device(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -46,7 +66,8 @@ export fn matching_device(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 6*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01157")
 end
 
-// S01158 p.943: slide-screw tuner.
+// S01158: slide-screw tuner.
+/// `S01158`. Slide-screw tuner on a through line. Ports `A`, `B`.
 export fn slide_screw_tuner(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -56,7 +77,25 @@ export fn slide_screw_tuner(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 8*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01158")
 end
 
-// S01159 p.944: E-H tuner.
+// S01159: E-H tuner.
+/// `S01159`. Tuner with E-plane and H-plane adjustments. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.eh_tuner(grid(0,0))
+///     +c.iec.multi_stub_tuner(grid(1,0))
+///     tags := ["E-H","Multi-stub"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn eh_tuner(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -67,7 +106,8 @@ export fn eh_tuner(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (8*m, 6*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01159")
 end
 
-// S01160 p.945: multi-stub tuner (three stubs locked under standard: "iec").
+// S01160: multi-stub tuner (three stubs locked under standard: "iec").
+/// `S01160`. Tuner with a positive number of stubs. Default ports `A`, `B`.
 export fn multi_stub_tuner(at:any = grid(0, 0); stubs:int = 3, style:Style = Style()) -> Node
     assert(stubs >= 1, "multi-stub tuner needs at least one stub")
     m := modulus(style)
@@ -82,7 +122,26 @@ export fn multi_stub_tuner(at:any = grid(0, 0); stubs:int = 3, style:Style = Sty
     symbol(at, (8*m, 8*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01160")
 end
 
-// S01161 p.946: discontinuity in shunt with transmission path (Y).
+// S01161: discontinuity in shunt with transmission path (Y).
+/// `S01161`. Shunt discontinuity labeled by its admittance. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.shunt_discontinuity(grid(0,0))
+///     +c.iec.series_discontinuity(grid(1,0))
+///     +c.iec.capacitive_discontinuity(grid(2,0))
+///     tags := ["Shunt","Series","Capacitive"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn shunt_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -91,7 +150,8 @@ export fn shunt_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Nod
     symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01161")
 end
 
-// S01162 p.947: discontinuity in series with transmission path (Z).
+// S01162: discontinuity in series with transmission path (Z).
+/// `S01162`. Series discontinuity labeled by its impedance. Ports `A`, `B`.
 export fn series_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -100,7 +160,8 @@ export fn series_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> No
     symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01162")
 end
 
-// S01163 p.948: capacitive discontinuity in shunt.
+// S01163: capacitive discontinuity in shunt.
+/// `S01163`. Capacitive shunt across the transmission path. Ports `A`, `B`.
 export fn capacitive_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -111,7 +172,26 @@ export fn capacitive_discontinuity(at:any = grid(0, 0); style:Style = Style()) -
     symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01163")
 end
 
-// S01164 p.949: series resonant discontinuity in shunt.
+// S01164: series resonant discontinuity in shunt.
+/// `S01164`. Series-resonant branch in shunt with the path. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.series_resonant_discontinuity(grid(0,0))
+///     +c.iec.parallel_resonant_discontinuity(grid(1,0))
+///     +c.iec.terminal_discontinuity(grid(2,0))
+///     tags := ["Series LC","Parallel LC","Terminal"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn series_resonant_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -125,7 +205,8 @@ export fn series_resonant_discontinuity(at:any = grid(0, 0); style:Style = Style
     symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01164")
 end
 
-// S01165 p.950: parallel resonant discontinuity in series.
+// S01165: parallel resonant discontinuity in series.
+/// `S01165`. Parallel-resonant branch in series with the path. Ports `A`, `B`.
 export fn parallel_resonant_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -139,7 +220,8 @@ export fn parallel_resonant_discontinuity(at:any = grid(0, 0); style:Style = Sty
     symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01165")
 end
 
-// S01166 p.951: terminal discontinuity (one-port).
+// S01166: terminal discontinuity (one-port).
+/// `S01166`. One-port terminating discontinuity. Ports `A`.
 export fn terminal_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -147,7 +229,26 @@ export fn terminal_discontinuity(at:any = grid(0, 0); style:Style = Style()) -> 
     symbol(at, (8*m, 5*m), pins, style, outline: discontinuity_outline(m), content: art, grid_reference: "S01166")
 end
 
-// S01169 p.952: transition, general symbol.
+// S01169: transition, general symbol.
+/// `S01169`. General transition qualifier. This symbol has no wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.waveguide_transition(grid(0,0))
+///     +c.iec.circular_rectangular_transition(grid(1,0))
+///     +c.iec.taper_transition(grid(2,0))
+///     tags := ["General","Transition","Taper"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn waveguide_transition(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -170,7 +271,9 @@ fn transition_body(art:picture, tapered:bool, style:Style) -> list
     pins
 end
 
-// S01170 p.953: transition from circular to rectangular waveguide.
+// S01170: transition from circular to rectangular waveguide.
+/// `S01170`. Transition between circular and rectangular waveguide. Ports `A`,
+/// `B`.
 export fn circular_rectangular_transition(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -178,7 +281,9 @@ export fn circular_rectangular_transition(at:any = grid(0, 0); style:Style = Sty
     symbol(at, (13*m, 4*m), pins, style, content: art, grid_reference: "S01170")
 end
 
-// S01171 p.954: taper transition from circular to rectangular waveguide.
+// S01171: taper transition from circular to rectangular waveguide.
+/// `S01171`. Tapered transition between circular and rectangular waveguide. Ports
+/// `A`, `B`.
 export fn taper_transition(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -186,7 +291,26 @@ export fn taper_transition(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (13*m, 8*m), pins, style, content: art, grid_reference: "S01171")
 end
 
-// S01172 p.955: cavity resonator.
+// S01172: cavity resonator.
+/// `S01172`. Standalone cavity resonance symbol. This symbol has no wiring ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.cavity_resonator(grid(0,0))
+///     +c.iec.gas_discharge_filter(grid(1,0))
+///     +c.iec.mode_filter(grid(2,0))
+///     tags := ["Cavity","Discharge","Mode"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn cavity_resonator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     r := 2*m
@@ -197,7 +321,9 @@ export fn cavity_resonator(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 4*m), [], style, content: art, grid_reference: "S01172")
 end
 
-// S01173 p.956: band-pass filter switched by gas discharge.
+// S01173: band-pass filter switched by gas discharge.
+/// `S01173`. Gas-discharge switching of a band-pass filter. Ports `A`, `B`,
+/// `ctrl`.
 export fn gas_discharge_filter(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -221,7 +347,8 @@ export fn gas_discharge_filter(at:any = grid(0, 0); style:Style = Style()) -> No
     symbol(at, (6*m, 8*m), pins, style, outline: rectangle((-2*m, -3*m), 4*m, 6*m), content: art, grid_reference: "S01173")
 end
 
-// S01174 p.957: mode filter (default asterisk placeholder).
+// S01174: mode filter (default asterisk placeholder).
+/// `S01174`. Mode-selective filter. Default ports `A`, `B`.
 export fn mode_filter(at:any = grid(0, 0); label:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()

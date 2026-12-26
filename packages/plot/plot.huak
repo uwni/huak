@@ -1,3 +1,31 @@
+//! Start with a `Figure`, add a panel and insert layers. Declare axes for the
+//! sides you want to show. A `Scale` maps data, `Ticks` chooses positions, `Axis`
+//! draws them and `Grid` chooses where the lines extend.
+//!
+//! Examples use `"@self/plot"` inside `huak doc`. In your project use the
+//! dependency name declared in `huak.zon`, such as `"@uwni/plot"`. The block
+//! syntax and ordinary function calls build the same objects.
+//!
+//! The curve and the measurements below share the horizontal scale. Reusing `t`
+//! puts the grid directly under the numbered ticks.
+//!
+//! ```example
+//! import "@self/plot".*
+//! fig := figure with width 254pt height 154pt
+//! p := add_panel(fig)
+//! t := Ticks(step: 1)
+//! xs := [0,1,2,3,4]
+//! plotting p do
+//!     +Axis("bottom",p.x,ticks: t,label: typ[Time (s)])
+//!     +Axis("left",p.y,ticks: Ticks())
+//!     +lines x xs y [0,2,1,3,2] named typ[Model]
+//!     +scatter x xs y [0.2,1.7,1.1,2.6,2.3] named typ[Data]
+//!     legend outside("top")
+//! end
+//! fig.grids += [Grid(x: p.x,ticks: t,across: [p])]
+//! default render fig
+//! ```
+
 import "plot/sankey.huak".{Flow, sankey, ribbon}
 export Flow, sankey, ribbon
 import "plot/position.huak".{Position, inside, outside}
@@ -82,6 +110,25 @@ fn set_view(target:Panel3D, value:space.Camera); target.camera = value; end
 fn set_legend(target, value:Position?); target.legend = value; end
 fn set_colorbar(target, value:string); target.colorbar = value; end
 
+/// Run commands against one panel and return it. A leading plus inserts a layer
+/// or axis. Scale and limit commands update the panel's existing scale objects,
+/// including any other panels that share them.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     title typ[Response]
+///     xscale "log10"
+///     xlim [1,1000]
+///     ylim [0,1]
+///     +Axis("bottom",p.x,ticks: Ticks(decades: [1]))
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Lines([1,10,100,1000],[0.1,0.7,0.9,0.95])
+/// end
+/// default render(fig)
+/// ```
 export expand_block plotting(target:Panel)
     add := insert.with(target)
     title := set_title.with(target)
@@ -91,18 +138,42 @@ export expand_block plotting(target:Panel)
     ylim := set_ylim.with(target)
     legend := set_legend.with(target)
     colorbar := set_colorbar.with(target)
+    /// Append an axis or layer to the current panel.
     mixfix(add) + _ in insertion
+    /// Set the panel title to typeset text.
     mixfix(title) title _ in logical_or
+    /// Set the kind of the shared x scale.
     mixfix(xscale) xscale _ in logical_or
+    /// Set the kind of the shared y scale.
     mixfix(yscale) yscale _ in logical_or
+    /// Set the two limits of the x scale.
     mixfix(xlim) xlim _ in logical_or
+    /// Set the two limits of the y scale.
     mixfix(ylim) ylim _ in logical_or
+    /// Place the legend using `inside` or `outside`, or hide it with `none`.
     mixfix(legend) legend _ in logical_or
+    /// Place a color key at `"right"` or `"bottom"`.
     mixfix(colorbar) colorbar _ in logical_or
     ...
     target
 end
 
+/// Run commands against a projected panel. Set the camera with `view` and specify
+/// a z range before drawing. These stems and the axis share the same z scale.
+///
+/// ```example
+/// import "@self/plot".*
+/// import space
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel3d(fig)
+/// plotting3d p do
+///     view space.orthographic(-38deg,26deg)
+///     zlim [0,5]
+///     +Axis3D("z",p.z,ticks: Ticks(step: 1))
+///     +Scatter3D([0,1,2],[0,1,1],[2,4,3],stem: true)
+/// end
+/// default render(fig)
+/// ```
 export expand_block plotting3d(target:Panel3D)
     add := insert3d.with(target)
     title := set_title.with(target)
@@ -115,16 +186,27 @@ export expand_block plotting3d(target:Panel3D)
     view := set_view.with(target)
     legend := set_legend.with(target)
     colorbar := set_colorbar.with(target)
+    /// Append an axis or layer to the current panel.
     mixfix(add) + _ in insertion
+    /// Set the panel title to typeset text.
     mixfix(title) title _ in logical_or
+    /// Set the kind of the shared x scale.
     mixfix(xscale) xscale _ in logical_or
+    /// Set the kind of the shared y scale.
     mixfix(yscale) yscale _ in logical_or
+    /// Set the kind of the shared z scale.
     mixfix(zscale) zscale _ in logical_or
+    /// Set the two limits of the x scale.
     mixfix(xlim) xlim _ in logical_or
+    /// Set the two limits of the y scale.
     mixfix(ylim) ylim _ in logical_or
+    /// Set the two limits of the z scale.
     mixfix(zlim) zlim _ in logical_or
+    /// Set the projection camera on this panel.
     mixfix(view) view _ in logical_or
+    /// Place the legend using `inside` or `outside`, or hide it with `none`.
     mixfix(legend) legend _ in logical_or
+    /// Place a color key at `"right"` or `"bottom"`.
     mixfix(colorbar) colorbar _ in logical_or
     ...
     target

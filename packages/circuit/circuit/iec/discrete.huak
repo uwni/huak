@@ -26,7 +26,28 @@ fn resistance(variable:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     pair_symbol(at, art, half, height, style, outline: box, extra:)
 end
 
+/// Rectangular fixed resistor. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.resistor(grid(0,0))
+///     +c.iec.potentiometer(grid(1,0))
+///     +c.iec.capacitor(grid(2,0))
+///     +c.iec.polarized_capacitor(grid(3,0))
+///     tags := ["Fixed","Wiper","Plates","Polarized"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export resistor := resistance.with(false)
+/// Three-terminal variable resistor. Ports `A`, `B`, `W`.
 export potentiometer := resistance.with(true)
 
 fn capacitance(polar:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
@@ -42,10 +63,30 @@ fn capacitance(polar:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     pair_symbol(at, art, gap, 2*h, style)
 end
 
+/// Two parallel plates with interchangeable terminal labels. Ports `A`, `B`.
 export capacitor := capacitance.with(false)
+/// Polarized capacitor with terminals addressed by sign. Ports `+`, `-`.
 export polarized_capacitor := capacitance.with(true)
 
-// S00583 p.521: inductor (default 4 turns on M grid).
+// S00583: inductor (default 4 turns on M grid).
+/// `S00583`. Draw a coil with a positive number of turns. Default ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.inductor(grid(0,0))
+///     +c.iec.transformer(grid(1,0))
+///     tags := ["Inductor","Transformer"]
+///     for i in 0:1 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -54,7 +95,9 @@ export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = Style()) ->
     symbol(at, (2*reach, m), terminals("A", "B", reach:), style, content: art, grid_reference: "S00583")
 end
 
-// S00842 p.706: transformer (Form 2, default 4 turns per winding, optional taps).
+// S00842: transformer (Form 2, default 4 turns per winding, optional taps).
+/// `S00842`. Two windings with optional intermediate ports. Default ports `P1`,
+/// `P2`, `S1`, `S2`.
 export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turns:int = 4, primary_taps:dict = {}, secondary_taps:dict = {}, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -69,6 +112,26 @@ export fn transformer(at:any = grid(0, 0); primary_turns:int = 4, secondary_turn
     symbol(at, (2*reach, 2*half_height), pins, style, content: art, grid_reference: "S00842")
 end
 
+/// Single throw. Default ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.switch(grid(0,0))
+///     +c.iec.spdt(grid(1,0))
+///     +c.iec.fuse(grid(2,0))
+///     +c.iec.lamp(grid(3,0))
+///     tags := ["Switch","Changeover","Fuse","Lamp"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = Style()) -> Node
     u := schematic_step(style)
     art := picture()
@@ -78,6 +141,7 @@ export fn switch(at:any = grid(0, 0); closed:bool = false, style:Style = Style()
     pair_symbol(at, art, 10*u, 20*u, style)
 end
 
+/// Changeover contact. Default ports `COM`, `NC`, `NO`.
 export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()) -> Node
     u := schematic_step(style)
     art := picture()
@@ -105,11 +169,14 @@ export fn spdt(at:any = grid(0, 0); switched:bool = false, style:Style = Style()
     symbol(at, (48*u, 24*u), pins, style, content: art)
 end
 
+/// Fuse with a conductor running through the body. Ports `A`, `B`.
 export fn fuse(at:any = grid(0, 0); style:Style = Style()) -> Node
     fuse_symbol(at, style)
 end
 
-// S00965 p.808: lamp.
+// S00965: lamp.
+/// `S00965`. Indicator lamp with a crossed filament inside the circle. Ports `A`,
+/// `B`.
 export fn lamp(at:any = grid(0, 0); style:Style = Style()) -> Node
     r := modulus(style)
     art := picture()
@@ -118,7 +185,27 @@ export fn lamp(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*r, 2*r), terminals("A", "B", reach: r), style, content: art, outline: circle((0pt, 0pt), r), grid_reference: "S00965")
 end
 
-// S00641 p.570: semiconductor diode (horizontal orientation).
+// S00641: semiconductor diode (horizontal orientation).
+/// `S00641`. Semiconductor diode. Ports `A`, `K`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.diode(grid(0,0))
+///     +c.iec.zener(grid(1,0))
+///     +c.iec.led(grid(2,0))
+///     +c.iec.photodiode(grid(3,0))
+///     tags := ["Diode","Zener","LED","Detector"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn diode(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := diode_body(2*m, 2*m, style:)
@@ -127,6 +214,7 @@ export fn diode(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (4*m, 2*m), pins, style, content: art, grid_reference: "S00641")
 end
 
+/// Zener diode with a bent cathode bar. Ports `A`, `K`.
 export fn zener(at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
     x := 12*u
@@ -145,11 +233,35 @@ fn optical_diode(direction:angle, reference:string, at:any = grid(0, 0); style:S
     symbol(at, (4*m, 6*m), pins, style, content: art, grid_reference: reference)
 end
 
-// S01919 p.1603: light-emitting diode.
+// S01919: light-emitting diode.
+/// `S01919`. Light-emitting diode with rays pointing away from the junction.
+/// Ports `A`, `K`.
 export led := optical_diode.with(45deg, "S01919")
-// S01920 p.1604: photodiode.
+// S01920: photodiode.
+/// `S01920`. Photodiode with rays directed toward the junction. Ports `A`, `K`.
 export photodiode := optical_diode.with(-45deg, "S01920")
 
+/// Battery with positive and negative terminals distinguished by plate length.
+/// Ports `+`, `-`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.battery(grid(0,0))
+///     +c.iec.voltage_source(grid(1,0))
+///     +c.iec.current_source(grid(2,0))
+///     +c.iec.ground(grid(3,0))
+///     tags := ["Battery","Voltage","Current","Ground"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn battery(at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
     check_spacing(6*u, style)
@@ -178,11 +290,14 @@ fn source(current:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*r, 2*reach), [top, bottom], style, outline: circle((0pt, 0pt), r), content: art, grid_reference: "S00206")
 end
 
-// S00206 p.200: ideal voltage source.
+// S00206: ideal voltage source.
+/// `S00206`. Ideal voltage source. Ports `+`, `-`.
 export voltage_source := source.with(false)
-// S00205 p.199: ideal current source.
+// S00205: ideal current source.
+/// `S00205`. Ideal current source. Ports `out`, `in`.
 export current_source := source.with(true)
 
+/// Reference potential. Ports `GND`.
 export fn ground(at:any = grid(0, 0); style:Style = Style()) -> Node
     ground_symbol(at, 6, style)
 end

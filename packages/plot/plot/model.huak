@@ -6,15 +6,44 @@ import "@uwni/arrows" as arrows
 import "position.huak".{Position, horizontal}
 export horizontal
 
+/// Style a point once and reuse it on multiple layers. `gap` is measured from the
+/// outside of the ink. Compare a line that runs to the marker with one that stops
+/// 3 pt short.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     xlim [-0.4,3.4]
+///     ylim [-0.5,2.5]
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     xs := [0,1,2,3]
+///     +Lines(xs,[1,2,1,2],marker: marker("circle",size: 9pt))
+///     m := marker("circle",size: 9pt,gap: 3pt)
+///     +Lines(xs,[0,1,0,1],marker: m)
+/// end
+/// default render(fig)
+/// ```
 export struct Marker
+    /// Centered unit-size mark path.
     shape:path
+    /// Positive span of the larger dimension.
     size:length = 6pt
+    /// Clearance between marker ink and an attached line.
     gap:length = 0pt
+    /// Enable the interior fill.
     filled:bool? = none
+    /// Explicit interior paint.
     fill:color? = none
+    /// Enable the marker outline.
     stroked:bool? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Rotate around the center of the mark.
     rotation:angle = 0deg
+    /// Identifies this marker when composing the figure.
     kind:string = "marker"
 end
 
@@ -22,312 +51,1034 @@ export default_break_gap := 8pt
 
 // A scale is directionless. A change of units shares the base domain,
 // including the omitted intervals, in both directions.
+/// A mapping has no fixed orientation. Reuse the same object to pool data limits
+/// during rendering. Two separately constructed scales with identical fields stay
+/// independent. For log scales supply only positive data.
+///
+/// A break removes an open interval but keeps its endpoints. The physical gap
+/// remains 12 pt even though 80 data units are omitted.
+///
+/// ```example
+/// import "@self/plot".*
+/// y := Scale(limits: [0,100],breaks: [[8,88]],
+///            break_gap: 12pt)
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig, Panel(y: y))
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks(values: [0,8,88,100]))
+///     +Bar(["A","B","C"],[5,93,98])
+/// end
+/// default render(fig)
+/// ```
 export struct Scale
+    /// `"linear"`, `"log10"` or `"category"`. Leave unset for inference.
     kind:string? = none
+    /// Two increasing numeric endpoints. Both must be positive on a log scale.
     limits:list? = none
+    /// Flip the mapping without changing the limits.
     reverse:bool = false
+    /// Open intervals to omit, each given by its two endpoints.
     breaks:list = []
+    /// Physical space between the two retained ends of each break.
     break_gap:length = default_break_gap
+    /// Unit transformation installed by `derived`.
     conversion:Conversion? = none
 end
 
 export struct Conversion(base:Scale, forward:fn(float) -> float, inverse:fn(float) -> float)
 end
 
+/// Give a numeric scale a second set of units. `forward` maps base values into
+/// those units. `inverse` maps them back to the original positions. Both must be
+/// strictly monotone and mutually inverse throughout the displayed domain. The
+/// renderer checks the ends and midpoint, so test the rest of the interval when
+/// defining a conversion.
+///
+/// The left axis reads Celsius and the right reads Fahrenheit. A single series in
+/// Celsius supplies both readings.
+///
+/// ```example
+/// import "@self/plot".*
+/// fn to_f(x:float) -> float
+///     1.8*x+32
+/// end
+/// fn to_c(x:float) -> float
+///     (x-32)/1.8
+/// end
+/// celsius := Scale(limits: [0,100])
+/// fahrenheit := derived(celsius,
+///     forward: to_f,inverse: to_c)
+/// fig := Figure(254pt,150pt,margin: 8pt)
+/// p := add_panel(fig, Panel(y: celsius))
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",celsius,ticks: Ticks(step: 20),
+///         label: typ[°C])
+///     +Axis("right",fahrenheit,ticks: Ticks(values: [32,68,104,140,176,212]),
+///         label: typ[°F])
+///     +Lines([0,1,2,3],[20,60,80,40])
+/// end
+/// default render(fig)
+/// ```
 export fn derived(base:Scale; forward:fn(float) -> float, inverse:fn(float) -> float) -> Scale
     Scale(conversion: Conversion(base, forward, inverse))
 end
 
 // Tick selection is independent of both the scale and its presentation.
+/// Use `Ticks()` for automatic positions. Choose at most one of `values`, `step`
+/// or `decades` for explicit selection. Axis and grid reuse the same positions
+/// when both the scale and tick objects are shared. Here only powers of ten get
+/// labels.
+///
+/// ```example
+/// import "@self/plot".*
+/// s := Scale(kind: "log10",limits: [1,1000])
+/// t := Ticks(decades: [1],minor: true)
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig, Panel(x: s))
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: t,format: "power10")
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Lines([1,10,100,1000],[0,2,1,3])
+/// end
+/// fig.grids += [Grid(x: s,ticks: t,level: "minor",
+///                    across: [p])]
+/// default render(fig)
+/// ```
 export struct Ticks
+    /// Explicit major positions. An empty list suppresses major ticks.
     values:list? = none
+    /// Positive step in data units or log10 exponents.
     step:float? = none
+    /// Increasing multipliers in `[1,10)` repeated in each log decade.
     decades:list? = none
+    /// `true` for automatic subdivisions, `false` for none, or a list of positions.
     minor:any = false
 end
 
-export struct Axis(side:string, scale:Scale)
+/// Draw one side of a panel, or move it to a coordinate on the perpendicular
+/// scale with `at`. The scale determines the positions. Omit `ticks` to draw only
+/// the spine.
+///
+/// ```example
+/// import "@self/plot".*
+/// fn cubic(x:float) -> float
+///     x*x*x-2*x
+/// end
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,at: 0,ticks: Ticks(step: 1))
+///     +Axis("left",p.y,at: 0,ticks: Ticks(step: 1))
+///     +Graph(cubic,[-2,2])
+/// end
+/// default render(fig)
+/// ```
+export struct Axis(
+    /// Choose `"left"`, `"right"`, `"top"` or `"bottom"`.
+    side:string,
+    /// Mapping shared with the data shown along this axis.
+    scale:Scale,
+)
+    /// Tick selector. Omit it for an axis line alone.
     ticks:Ticks? = none
     // A data coordinate on the perpendicular panel scale. Without it
     // the axis stacks at the edge towards which its labels face.
+    /// Coordinate on the perpendicular panel scale for an interior axis.
     at:any = none
+    /// Draw the spine independently of marks and labels.
     line_visible:bool = true
+    /// One pre-typeset label per major tick.
     labels:list? = none
+    /// Number format, one of `"auto"`, `"fixed"`, `"scientific"` or `"power10"`.
     format:string = "auto"
+    /// Axis title, separate from the tick labels.
     label:text? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Ends to mark, one of `"none"`, `"start"`, `"end"` or `"both"`.
     arrow:string = "none"
+    /// Positive length passed to the arrowhead.
     arrow_size:length = 6pt
+    /// Arrows mark function accepting a named `length`.
     arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
+    /// Extend ticks `"in"`, `"out"` or `"both"` ways.
     tick_direction:string = "out"
+    /// Length of the major tick marks.
     tick_size:length = 3pt
+    /// Rotate major tick labels by this angle.
     tick_rotation:angle = 0deg
+    /// Show tick marks independently of the labels.
     ticks_visible:bool = true
+    /// Show tick text independently of the marks.
     labels_visible:bool = true
+    /// Size of generated text, inherited unless overridden.
     font_size:length? = none
+    /// Typst module with `style(body)` for automatically typeset ticks.
     tick_style:typ.module? = none
+    /// Identifies this axis when composing the figure.
     kind:string = "axis"
 end
 
-export struct Lines(xs:list, ys:list)
+/// Join paired coordinates in input order. A missing measurement breaks the path.
+/// Notice the gap on either side of x = 3.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     xs := [0,1,2,3,4,5,6]
+///     ys := [1,3,2,none,4,2,3]
+///     +lines x xs y ys marked marker("circle")
+/// end
+/// default render(fig)
+/// ```
+export struct Lines(
+    /// Horizontal coordinates in data order.
+    xs:list,
+    /// Vertical coordinates in data order.
+    ys:list,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Symbol at each valid sample.
     marker:Marker? = none
+    /// Ends to mark, one of `"none"`, `"start"`, `"end"` or `"both"`.
     arrow:string = "none"
+    /// Positive length passed to the arrowhead.
     arrow_size:length = 6pt
+    /// Arrows mark function accepting a named `length`.
     arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "lines"
 end
 
-export struct Scatter(xs:list, ys:list)
+/// Draw independent samples. Optional sizes are physical lengths and colors are
+/// inks, one per input row. A missing coordinate suppresses that point.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     xlim [0,5]
+///     ylim [0,4]
+///     +Scatter([1,2,3,4],[1,3,2,2.8],
+///         sizes: [6pt,10pt,14pt,19pt],
+///         colors: [c.ultramarine,c.cinnabar,
+///                  c.orpiment,c.ultramarine])
+/// end
+/// default render(fig)
+/// ```
+export struct Scatter(
+    /// Horizontal coordinates in data order.
+    xs:list,
+    /// Vertical coordinates in data order.
+    ys:list,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool? = none
+    /// Explicit interior paint.
     fill:color? = none
+    /// Enable the marker outline.
     stroked:bool? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Symbol at each valid sample.
     marker:Marker? = none
+    /// One length per point, or an empty list for uniform size.
     sizes:list = []
+    /// One color per point, or an empty list for uniform color.
     colors:list = []
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "scatter"
 end
 
-export struct Dumbbell(categories:list, start:list, finish:list)
+/// Compare two measurements per category. Inputs are paired by row even when the
+/// second value is smaller. Equal values share one point. A missing endpoint
+/// suppresses the pair.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(252pt,135pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Dumbbell(["A","B","C"],[1,5,2],[6,2,4],
+///         start_color: c.ultramarine,start_label: typ[Old],
+///         finish_color: c.cinnabar,finish_label: typ[New])
+///     legend outside("right")
+/// end
+/// default render(fig)
+/// ```
+export struct Dumbbell(
+    /// Category names or explicit positions on a numeric scale.
+    categories:list,
+    /// First measurement for each category.
+    start:list,
+    /// Second measurement for each category.
+    finish:list,
+)
+    /// Choose `"horizontal"` or `"vertical"`.
     orientation:string = "horizontal"
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Symbol at each valid sample.
     marker:Marker? = none
+    /// Override the first endpoint symbol.
     start_marker:Marker? = none
+    /// Override the second endpoint symbol.
     finish_marker:Marker? = none
+    /// First endpoint color.
     start_color:color? = none
+    /// Second endpoint color.
     finish_color:color? = none
+    /// Legend entry for the first endpoint.
     start_label:text? = none
+    /// Legend entry for the second endpoint.
     finish_label:text? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "dumbbell"
 end
 
+/// Put a caption on each bar. Choose one content source among `values`, `texts`
+/// and `formatter`. Omit all three to print the bar length. Pre-typeset `texts`
+/// already carry their own styling. Use `none` to skip individual labels.
+///
+/// ```example
+/// import "@self/plot".*
+/// tags := BarLabels(values: ["60%","40%","80%"],
+///                   position: "outside")
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     ylim [0,5]
+///     +Bar(["A","B","C"],[3,2,4],labels: tags)
+/// end
+/// default render(fig)
+/// ```
 export struct BarLabels
+    /// Replacement numbers or strings in input order.
     values:list? = none
+    /// Pre-typeset labels with their own styling.
     texts:list? = none
+    /// Return a string for each `BarDatum` or `none` to omit it.
     formatter:(fn(BarDatum) -> string?)? = none
+    /// Choose `"auto"`, `"inside"`, `"outside"` or `"center"`.
     position:string = "auto"
+    /// Nonnegative distance from the segment tip. Ignored at the center.
     gap:length = 3pt
+    /// Angle about the label center.
     rotation:angle = 0deg
+    /// Size of generated text, inherited unless overridden.
     font_size:length? = none
+    /// Text ink, inherited from the figure when unset.
     color:color? = none
+    /// Typst module with a `style(body)` function for generated labels.
     style:typ.module? = none
 end
 
 // The original input row and the endpoints of this segment after stacking.
+/// The formatter sees the original data and the actual stacked endpoints. With
+/// two segments of lengths 2 and 4, the upper segment starts at 2 and ends at 6.
+/// This formatter prints that total above the stack.
+///
+/// ```example
+/// import "@self/plot".*
+/// fn total(row:BarDatum) -> string?
+///     str(int(row.tip))
+/// end
+/// tags := BarLabels(formatter: total,position: "outside")
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     ylim [0,9]
+///     xs := ["A","B","C"]
+///     +Bar(xs,[2,3,1],stack: "all")
+///     +Bar(xs,[4,2,6],stack: "all",labels: tags)
+/// end
+/// default render(fig)
+/// ```
 export struct BarDatum
+    /// Zero-based row in the original data.
     index:int
+    /// Original category or position value.
     category:any
+    /// Signed length of this segment before stacking.
     value:float
+    /// Actual starting value including any earlier stack segments.
     base:float
+    /// Actual end value, equal to `base + value`.
     tip:float
 end
 
+/// Animate a bar layer outward from its baseline. The layout stays fixed and
+/// labels fade in during the last fifth of the animation. A static manual can
+/// show two snapshots of the same chart.
+///
+/// ```example
+/// import "@self/plot".*
+/// import paint.{drawing,shifted}
+/// growth := GrowFromBaseline(duration: 1)
+/// p := Panel()
+/// insert(p,Bar(["A","B","C"],[3,-2,5],enter: growth))
+/// insert(p,HLine(0))
+/// chart := render(Figure(112pt,102pt,panels: [p]))
+/// default drawing picture(232,102) do
+///     +animation.snapshot(chart,0.15)
+///     +animation.snapshot(chart,1.0) shifted (120,0)
+/// end
+/// ```
 export struct GrowFromBaseline
+    /// Positive duration in seconds.
     duration:float = 0.45
+    /// Progress function controlling the growth rate.
     easing:any = ease_out
 end
 
-export struct Bar(xs:list, ys:list)
+/// Each length extends from `baseline`, so a negative length grows the other way.
+/// Categories are inferred by default. For numeric spacing select a linear scale
+/// on the category dimension. On a logarithmic value scale use a positive
+/// baseline and positive tips.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Bar(["A","B","C"],[3,-2,1],baseline: 1)
+///     +HLine(1,width: 1.6pt)
+/// end
+/// default render(fig)
+/// ```
+export struct Bar(
+    /// Categories or numeric positions on the category dimension.
+    xs:list,
+    /// Signed bar lengths from the baseline or current stack height.
+    ys:list,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Label specification for individual bars.
     labels:BarLabels? = none
+    /// Optional `GrowFromBaseline` entrance animation.
     enter:GrowFromBaseline? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool = true
+    /// Explicit interior paint.
     fill:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Choose `"horizontal"` or `"vertical"`.
     orientation:string = "vertical"
+    /// Width in data units, at most one slot for categories.
     bar_width:float = 0.8
+    /// Start value for each unstacked bar. Must be zero when stacking.
     baseline:float = 0.0
+    /// Shared name for bars stacked at each position.
     stack:string? = none
+    /// Shared name for bars placed side by side.
     group:string? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "bar"
 end
 
-export struct Hist(values:list)
+/// Bin samples between increasing edges. Bins include their left edge and only
+/// the final bin includes its right edge. Samples outside the range are ignored.
+/// Probability divides by the in-range count. Density divides once more by bin
+/// width so the total area is one.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     v := [0.1,0.5,0.7,1.3,2.2,3.1,3.5,4.4,5]
+///     +Hist(v,edges: [0,1,3,5],normalization: "density")
+/// end
+/// default render(fig)
+/// ```
+export struct Hist(
+    /// Numeric observations to bin.
+    values:list,
+)
+    /// Number of equal-width bins when edges are omitted.
     bins:int = 10
+    /// `"count"`, `"probability"` or `"density"`.
     normalization:string = "count"
+    /// Increasing boundaries that override `bins`.
     edges:list = []
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool = true
+    /// Explicit interior paint.
     fill:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "hist"
 end
 
-export struct Errorbars(xs:list, ys:list, errors:list)
+/// Measure each error outward from the observation. This first observation spans
+/// from 1.5 to 3.5 around 2. Set `orientation: "horizontal"` to apply the errors
+/// along x.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     xlim [0,4]
+///     +Errorbars([1,2,3],[2,4,3],[0.5,1,1.2],
+///         upper: [1.5,0.4,0.8],marker: marker("diamond"),
+///         cap_size: 9pt)
+/// end
+/// default render(fig)
+/// ```
+export struct Errorbars(
+    /// Horizontal coordinates in data order.
+    xs:list,
+    /// Vertical coordinates in data order.
+    ys:list,
+    /// Nonnegative error lengths, symmetric when `upper` is absent.
+    errors:list,
+)
+    /// Optional upper error lengths for asymmetric bars.
     upper:list? = none
+    /// Width of the transverse end caps.
     cap_size:length = 5pt
+    /// Choose `"horizontal"` or `"vertical"`.
     orientation:string = "vertical"
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Symbol at each valid sample.
     marker:Marker? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "errorbars"
 end
 
-export struct Band(xs:list, lower:list, upper:list)
+/// Fill between two polylines. Their crossings close the filled pieces
+/// automatically. A missing boundary value interrupts the fill. Add separate line
+/// layers to draw the boundaries.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     x := [0,1,2,3,4]
+///     a := [1,2,4,2,1]
+///     b := [3,3,1,1,3]
+///     +Band(x,a,b,fill: c.lighten(c.ultramarine,0.65))
+///     +Lines(x,a,color: c.ultramarine)
+///     +Lines(x,b,color: c.cinnabar)
+/// end
+/// default render(fig)
+/// ```
+export struct Band(
+    /// Horizontal coordinates in data order.
+    xs:list,
+    /// Lower boundary at each sample.
+    lower:list,
+    /// Upper boundary at each sample.
+    upper:list,
+)
+    /// Condition supplied by `where_above` or `where_below`.
     where:list? = none
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool = true
+    /// Solid color or a panel-relative gradient from `linear`.
     fill:any = none  // color or gradient in plot coordinates
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "band"
 end
 
-export struct Boxplot(categories:list, samples:list)
+/// Group observations by category. Quartiles interpolate sorted positions
+/// `(n-1)*p`. Whiskers end at the most distant observations within 1.5
+/// interquartile ranges of the box. More distant values appear as points and
+/// empty groups are skipped.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Boxplot(["A","B","C"],[
+///         [1,2,2,3,4,9],
+///         [2,3,5,6,7],
+///         [1,3,3,4,6],
+///     ])
+/// end
+/// default render(fig)
+/// ```
+export struct Boxplot(
+    /// Category names or explicit positions on a numeric scale.
+    categories:list,
+    /// One list of observations per category.
+    samples:list,
+)
+    /// Choose `"horizontal"` or `"vertical"`.
     orientation:string = "vertical"
+    /// Width in data units, at most one slot for categories.
     bar_width:float = 0.8
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Enable the interior fill.
     filled:bool = true
+    /// Explicit interior paint.
     fill:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Symbol for outliers beyond the whiskers.
     marker:Marker? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "boxplot"
 end
 
-export struct Heatmap(values:list)
+/// Color a rectangular matrix. By default the first row is at the bottom.
+/// Supplying one extra boundary per dimension allows unequal cell sizes. Here the
+/// first column is narrow and the last row is tall.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Heatmap([[0,2,4],[2,1,3],[1,3,5]],
+///         xedges: [0,1,3,5],yedges: [0,1,2,4])
+///     colorbar "right"
+/// end
+/// default render(fig)
+/// ```
+export struct Heatmap(
+    /// Matrix with rows along y and columns along x.
+    values:list,
+)
+    /// Increasing column boundaries, one more than the column count.
     xedges:list = []
+    /// Increasing row boundaries, one more than the row count.
     yedges:list = []
+    /// Ordered color stops for mapping numeric values.
     colormap:list? = none
+    /// Lower and upper values of the color scale.
     clim:list? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "heatmap"
 end
 
-export struct HLine(value:float)
+/// Draw a horizontal reference across the visible panel. Its height contributes
+/// to the y limits. The vertical guide uses the same dash pattern.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     style := [4pt,3pt]
+///     +Lines([0,1,2,3],[1,3,2,4])
+///     +HLine(2.5,dash: style,color: c.cinnabar)
+///     +VLine(1.5,dash: style,color: c.cinnabar)
+/// end
+/// default render(fig)
+/// ```
+export struct HLine(
+    /// Height on the y scale.
+    value:float,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Ends to mark, one of `"none"`, `"start"`, `"end"` or `"both"`.
     arrow:string = "none"
+    /// Positive length passed to the arrowhead.
     arrow_size:length = 6pt
+    /// Arrows mark function accepting a named `length`.
     arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "hline"
 end
 
-export struct VLine(value:float)
+/// Draw a vertical guide at an x value. It extends across the visible y range.
+/// See `HLine` for a pair of crossing guides.
+export struct VLine(
+    /// Position on the x scale.
+    value:float,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Ends to mark, one of `"none"`, `"start"`, `"end"` or `"both"`.
     arrow:string = "none"
+    /// Positive length passed to the arrowhead.
     arrow_size:length = 6pt
+    /// Arrows mark function accepting a named `length`.
     arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "vline"
 end
 
-export struct Arrow(start:vec2, finish:vec2)
+/// Draw a directed segment between data points. The head size stays fixed in
+/// drawing units as the scale changes.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     xlim [0,5]
+///     ylim [0,4]
+///     +Arrow((1,1),(4,3),arrow_size: 11pt)
+///     +Arrow((1,1),(4,1),arrow: "both")
+/// end
+/// default render(fig)
+/// ```
+export struct Arrow(
+    /// Tail point in data coordinates.
+    start:vec2,
+    /// End point in data coordinates.
+    finish:vec2,
+)
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Ends to mark, one of `"none"`, `"start"`, `"end"` or `"both"`.
     arrow:string = "end"
+    /// Positive length passed to the arrowhead.
     arrow_size:length = 6pt
+    /// Arrows mark function accepting a named `length`.
     arrow_head:(fn(arrows.Line; length:length) -> arrows.Mark)? = none
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "arrow"
 end
 
-export struct Annotate(at_x:any, at_y:any, body:text)
+/// Anchor a label in data coordinates. By default the whole text is centered on
+/// the point. Give `part` a Typst label to align just that element. Below, the
+/// dot above the maximum anchors the caption to x = 2.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     ylim [0,5]
+///     +Lines([0,1,2,3,4],[1,2,3,2,1])
+///     +Annotate(2,4,typ[#box[•]<pin> maximum],part: "pin")
+/// end
+/// default render(fig)
+/// ```
+export struct Annotate(
+    /// Horizontal data coordinate.
+    at_x:any,
+    /// Vertical data coordinate.
+    at_y:any,
+    /// Typeset annotation text.
+    body:text,
+)
+    /// Place the `"left"`, `"center"` or `"right"` of the text at the point.
     align:string = "center"
+    /// Label of the part of the text to anchor.
     part:string = ""
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "annotation"
 end
 
-export struct Graph(f:function, interval:list)
+/// Plot a single-variable function over increasing limits. A float parameter
+/// gives a sampled curve. An integer parameter holds each value over its unit
+/// interval. Use `.with` to bind any other arguments. For a function with narrow
+/// features, raise `samples` or split the interval.
+///
+/// ```example
+/// import "@self/plot".*
+/// fn square(x:float) -> float
+///     x*x
+/// end
+/// fn step(x:int) -> float
+///     float(x*x)
+/// end
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Graph(square,[0,4])
+///     +Graph(step,[0,4])
+/// end
+/// default render(fig)
+/// ```
+export struct Graph(
+    /// Real-valued function of a real or integer argument.
+    f:function,
+    /// Increasing pair of parameter limits.
+    interval:list,
+)
+    /// Approximation tolerance measured on the page.
     tolerance:length? = none
+    /// Initial sample count for curve approximation.
     samples:int = 32
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "graph"
 end
 
-export struct Parametric(c:fn(float) -> vec2, interval:list)
+/// Sample a function returning both coordinates. The parameter can increase even
+/// as x reverses. Equal axis units preserve the shape of this figure eight.
+///
+/// ```example
+/// import "@self/plot".*
+/// import math.sin
+/// fn loop(t:float) -> vec2
+///     (sin(t*1rad),sin(2*t*1rad)/2)
+/// end
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig, Panel(equal: true))
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Parametric(loop,[0,6.283185])
+/// end
+/// default render(fig)
+/// ```
+export struct Parametric(
+    /// Return a point in data coordinates for each parameter value.
+    c:fn(float) -> vec2,
+    /// Increasing pair of parameter limits.
+    interval:list,
+)
+    /// Approximation tolerance measured on the page.
     tolerance:length? = none
+    /// Initial sample count for curve approximation.
     samples:int = 32
+    /// Text for the legend entry.
     label:text? = none
+    /// Base color. When omitted, use the figure palette.
     color:color? = none
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// Stroke width when no pen overrides it.
     width:length? = none
+    /// Alternating stroke and gap lengths.
     dash:list = []
+    /// Clip the layer to the data region.
     clip:bool = true
+    /// Override the panel’s x mapping for this layer.
     x:Scale? = none
+    /// Override the panel’s y mapping for this layer.
     y:Scale? = none
+    /// Include the line sample in the legend key.
     legend_line:bool = true
+    /// Identifier used when inserting and rendering this layer.
     kind:string = "parametric"
 end
 
@@ -442,50 +1193,138 @@ end
 export struct ColorScale(clim:list, colormap:list)
 end
 
+/// A two-dimensional data rectangle. Its scales provide defaults for the layers.
+/// Add explicit axes to draw ticks and labels. Use `frame` for plain borders on
+/// the other sides.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig, Panel(frame: ["top","right"]))
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     title typ[Cross section]
+///     +Lines([0,1,2,3],[1,3,1,2])
+/// end
+/// default render(fig)
+/// ```
 export struct Panel
+    /// Zero-based row and column. Rows grow downward and columns to the right.
     cell:vec2 = (0, 0)
+    /// Default x scale for this panel's layers.
     x:Scale = Scale()
+    /// Default y scale for this panel's layers.
     y:Scale = Scale()
+    /// Typeset heading above the data box.
     title:text? = none
+    /// Set `"left"`, `"center"` or `"right"` alignment.
     title_align:string = "center"
+    /// Space above the top axis or data box, below the title.
     title_gap:length? = none
+    /// Legend position. Omit it to hide the legend.
     legend:Position? = none
+    /// Number of columns of legend entries.
     legend_columns:int = 1
+    /// Sides to outline independently of axes and ticks.
     frame:list = []
+    /// Use equal drawing distances for a unit of x and a unit of y.
     equal:bool = false
+    /// Choose `"right"` or `"bottom"` for one color-mapped layer.
     colorbar:string? = none
+    /// Size of generated text, inherited unless overridden.
     font_size:length? = none
+    /// Typst module with `style(body)` for automatically typeset ticks.
     tick_style:typ.module? = none
+    /// Data layers in insertion order.
     layers:list = []
+    /// Axis descriptions. Add one for each visible axis.
     axes:list = []
+    /// Identifies this panel when composing the figure.
     kind:string = "panel"
 end
 
+/// Draw lines at ticks across the listed panels. An x grid draws vertical lines
+/// in 2D. A shared grid requires the same scale and aligned spans. Here the
+/// bottom axis and both panels use one set of times.
+///
+/// ```example
+/// import "@self/plot".*
+/// time := Scale(limits: [0,4])
+/// t := Ticks(step: 1)
+/// a := Panel(x: time)
+/// b := Panel(x: time,cell: (1,0))
+/// xs := [0,1,2,3,4]
+/// insert(a,Lines(xs,[0,1,3,2,1]))
+/// insert(b,Lines(xs,[2,0,1,1,2]))
+/// insert(b,Axis("bottom",time,ticks: t))
+/// g := Grid(x: time,ticks: t,across: [a,b])
+/// default render(Figure(228pt,160pt,margin: 10pt,
+///     panels: [a,b],grids: [g]))
+/// ```
 export struct Grid
+    /// Panel references that the grid spans.
     across:list
+    /// Place grid lines at x tick positions.
     x:Scale? = none
+    /// Place grid lines at y tick positions.
     y:Scale? = none
+    /// Place grid lines at z tick positions.
     z:Scale? = none
+    /// Use the axis tick object to match its positions exactly.
     ticks:Ticks
+    /// Draw `"major"` or `"minor"` locations.
     level:string = "major"
+    /// Explicit pen overriding the default stroke.
     pen:pen? = none
+    /// In 2D, place grid lines in front of the data.
     foreground:bool = false
 end
 
 defaults := theme.light()
 
-export struct Figure(width:length = 400pt, height:length = 280pt)
+/// Own the canvas, style defaults, panels and grids. Every panel occupies one
+/// cell. To compare panels side by side, change the second coordinate of `cell`.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(272pt,128pt,gap: 14pt)
+/// for i in 0:1 do
+///     p := add_panel(fig,Panel(cell: (0,i)))
+///     insert(p,Axis("bottom",p.x,ticks: Ticks()))
+///     insert(p,Lines([0,1,2],[i,1,1-i]))
+/// end
+/// default render(fig)
+/// ```
+export struct Figure(
+    /// Total width including margins and decorations.
+    width:length = 400pt,
+    /// Total height including margins and decorations.
+    height:length = 280pt,
+)
+    /// Inset from the canvas edges.
     margin:length = 0pt
+    /// Space separating adjacent cells.
     gap:length = 16pt
+    /// Canvas color. Use `none` for a transparent background.
     background:color? = defaults.paper
+    /// Nonempty sequence of layer colors.
     palette:list? = none
+    /// Size of generated text, inherited unless overridden.
     font_size:length = 9pt
+    /// Typst module with `style(body)` for automatically typeset ticks.
     tick_style:typ.module? = none
+    /// Default color of text and axes.
     ink:color = defaults.ink
+    /// Grid ink when no explicit grid pen is set.
     grid_color:color = defaults.grid
+    /// Default layer stroke width.
     line_width:length = 1.2pt
+    /// Size the output to the bounds of painted content.
     auto_bounds:bool = false
+    /// List of `Panel` and `Panel3D` instances.
     panels:list = []
+    /// Figure-level `Grid` declarations referring to these panels.
     grids:list = []
 end
 
@@ -493,6 +1332,21 @@ export fn validate_cell(cell:vec2)
     assert(cell.x >= 0 and cell.y >= 0 and cell.x == int(cell.x) and cell.y == int(cell.y), "panel cell requires nonnegative integer row and column")
 end
 
+/// Append a 2D panel and return the same object. A cell is a nonnegative integer
+/// pair (row, column) and can hold only one panel. Change a returned panel to
+/// update the figure.
+///
+/// ```example
+/// import "@self/plot".*
+/// f := Figure(222pt,116pt)
+/// a := add_panel(f)
+/// b := add_panel(f,Panel(cell: (0,1),y: a.y))
+/// insert(a,Bar(["A","B"],[1,4]))
+/// insert(b,Bar(["A","B"],[3,2]))
+/// a.title = typ[Before]
+/// b.title = typ[After]
+/// default render(f)
+/// ```
 export fn add_panel(fig:Figure, panel:Panel = Panel()) -> Panel
     validate_cell(panel.cell)
     for existing in fig.panels do assert(existing.cell != panel.cell, "panel cell is already occupied") end
@@ -546,6 +1400,9 @@ export fn validate_layer(item:any)
     end
 end
 
+/// Append an axis to `target.axes` or a checked layer to `target.layers`. Use
+/// this in a loop or a helper that receives a panel. The `add_panel` example uses
+/// the returned panels as targets.
 export fn insert(target:Panel, item:any)
     if item.kind == "axis" then
         s:Axis := item
@@ -557,6 +1414,25 @@ export fn insert(target:Panel, item:any)
     end
 end
 
+/// Copy a layer and give it explicit x and y scales. To overlay an independent
+/// quantity, attach the same second scale to its layer and its axis. Here a count
+/// and a fraction share only x.
+///
+/// ```example
+/// import "@self/plot".*
+/// fraction := Scale(limits: [0,1])
+/// fig := Figure(242pt,144pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     +Axis("right",fraction,ticks: Ticks(step: 0.5))
+///     +Bar([1,2,3],[30,20,42])
+///     +on_scales(Lines([1,2,3],[0.2,0.9,0.5]),
+///         p.x,fraction)
+/// end
+/// default render(fig)
+/// ```
 export fn on_scales(item, x:Scale, y:Scale) -> type(item)
     result := copy(item)
     result.x = x
@@ -564,24 +1440,77 @@ export fn on_scales(item, x:Scale, y:Scale) -> type(item)
     result
 end
 
+/// Copy an axis or a line with heads at `"start"`, `"end"`, `"both"` or `"none"`.
+/// The default open head stays rigid and its length is limited to half of the
+/// drawn path.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +arrowed(Axis("bottom",p.x),"end")
+///     +arrowed(Axis("left",p.y),"end")
+///     +arrowed(Lines([0,1,2],[1,3,2]),"both")
+/// end
+/// default render(fig)
+/// ```
 export fn arrowed(item, ends:string) -> type(item)
     result := copy(item)
     result.arrow = ends
     result
 end
 
+/// Copy a layer with a legend label. Set the legend position on the panel to show
+/// the labels.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     a := Lines([1,2,3],[1,3,2])
+///     b := Lines([1,2,3],[3,2,1])
+///     +named(a,typ[Control])
+///     +named(b,typ[Trial])
+///     legend outside("top")
+/// end
+/// default render(fig)
+/// ```
 export fn named(item, body:text) -> type(item)
     result := copy(item)
     result.label = body
     result
 end
 
+/// Copy a layer with one marker at every sample. Here the same diamond is
+/// enlarged for the second series.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     xlim [-0.3,2.3]
+///     ylim [-0.5,3.5]
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     m := marker("diamond")
+///     +marked(Lines([0,1,2],[1,3,2]),m)
+///     +marked(Lines([0,1,2],[0,2,1]),sized(m,11pt))
+/// end
+/// default render(fig)
+/// ```
 export fn marked(item, symbol:Marker) -> type(item)
     result := copy(item)
     result.marker = symbol
     result
 end
 
+/// Return a copy of a marker at a positive physical size. The `marked` example
+/// uses both the original and the larger copy.
 export fn sized(symbol:Marker, size:length) -> Marker
     assert(size > 0pt, "marker size must be positive")
     result := copy(symbol)
@@ -589,12 +1518,17 @@ export fn sized(symbol:Marker, size:length) -> Marker
     result
 end
 
+/// Copy the item with a new series color. A separately specified fill or pen can
+/// override that color. See `dashed` for two colors with different line patterns.
 export fn colored(item, c:color) -> type(item)
     result := copy(item)
     result.color = c
     result
 end
 
+/// Enable the fill on a copy of the item and set its paint. Use a solid color, or
+/// a gradient on a layer that supports one. See `where_above` for two fills on
+/// the same band.
 export fn filled(item, paint:any) -> type(item)
     assert(paint != none, "filled requires a color or gradient")
     result := copy(item)
@@ -603,6 +1537,25 @@ export fn filled(item, paint:any) -> type(item)
     result
 end
 
+/// Set a pen on a copy of a layer or marker. For markers and scatter layers this
+/// also enables the outline. Use separate line layers to outline a band.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     xlim [-0.4,3.4]
+///     ylim [0,5]
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     m := marker("circle",size: 11pt,fill: c.white)
+///     ring := stroked(m,pen(c.cinnabar,2pt))
+///     +Lines([0,1,2,3],[3,2,4,1],marker: ring)
+/// end
+/// default render(fig)
+/// ```
 export fn stroked(item:any, ink:pen) -> any
     kind:string := item.kind
     assert(kind != "band" and kind != "band3d" and kind != "annotation", kind + " takes no stroke pen")
@@ -612,24 +1565,92 @@ export fn stroked(item:any, ink:pen) -> any
     result
 end
 
+/// Set alternating ink and gap lengths on a copy. Both series use the same
+/// samples in x. The dash pattern also distinguishes them in grayscale.
+///
+/// ```example
+/// import "@self/plot".*
+/// import colors as c
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     a := Lines([0,1,2,3],[1,4,2,3])
+///     b := Lines([0,1,2,3],[3,2,4,1])
+///     +colored(a,c.graphite)
+///     +dashed(colored(b,c.cinnabar),[6pt,3pt])
+/// end
+/// default render(fig)
+/// ```
 export fn dashed(item, pattern:list) -> type(item)
     result := copy(item)
     result.dash = pattern
     result
 end
 
+/// Apply a label policy to a copy of a bar layer. Here only the largest bar gets
+/// a caption.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     ylim [0,6]
+///     b := Bar(["A","B","C"],[2,4,3])
+///     tags := BarLabels(texts: [none,typ[peak],none])
+///     +with_labels(b,tags)
+/// end
+/// default render(fig)
+/// ```
 export fn with_labels(item:Bar, labels:BarLabels) -> Bar
     result := copy(item)
     result.labels = labels
     result
 end
 
+/// Give bar layers a common group name to put them side by side at each category.
+/// Use the same data with `stacked` to compare totals.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     x := ["A","B","C"]
+///     +grouped(Bar(x,[2,4,1]),"sets")
+///     +grouped(Bar(x,[3,1,2]),"sets")
+/// end
+/// default render(fig)
+/// ```
 export fn grouped(item:Bar, name:string) -> Bar
     result := copy(item)
     result.group = name
     result
 end
 
+/// Give layers a common stack name to accumulate lengths at each position. Use a
+/// zero baseline. Positive and negative lengths accumulate separately. Compare
+/// the same data under `grouped`.
+///
+/// ```example
+/// import "@self/plot".*
+/// fig := Figure(228pt,138pt,margin: 8pt)
+/// p := add_panel(fig)
+/// plotting p do
+///     +Axis("bottom",p.x,ticks: Ticks())
+///     +Axis("left",p.y,ticks: Ticks())
+///     x := ["A","B","C"]
+///     +stacked(Bar(x,[2,4,1]),"sets")
+///     +stacked(Bar(x,[3,1,2]),"sets")
+/// end
+/// default render(fig)
+/// ```
 export fn stacked(item, name:string) -> type(item)
     result := copy(item)
     result.stack = name

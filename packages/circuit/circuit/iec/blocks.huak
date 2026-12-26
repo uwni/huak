@@ -7,6 +7,27 @@ import "../core.huak".{Style, bank, extent, legend, numbered, pin_pitch, schemat
 import "../parts.huak".ic_symbol
 import "grid.huak".symbol
 
+/// Build a rectangular IC with the supplied text and pin names. The four name
+/// lists define the ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.ic(typ[U], grid(0,0))
+///     +c.iec.mux(3, grid(1,0))
+///     +c.iec.demux(3, grid(2,0))
+///     +c.iec.alu(grid(3,0))
+///     tags := ["IC","Mux","Demux","ALU"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn ic(body:text, at:any = grid(0, 0); left:list = [], right:list = [], top:list = [], bottom:list = [], pitch:length? = none, style:Style = Style()) -> Node
     ic_symbol(body, at, left, right, top, bottom, pitch, style)
 end
@@ -28,14 +49,20 @@ fn selector(at:any, names:list, single:string, title:text, x:length, pitch:lengt
     symbol(at, (width, height), pins, style, outline:, content: art)
 end
 
+/// Select one of at least two data inputs. For three ways the ports are `D0`,
+/// `D1`, `D2`, `Y`, `S`.
 export fn mux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
     selector(at, numbered("D", n), "Y", typ[MUX], -26*schematic_step(style), pin_pitch(pitch, style), style)
 end
 
+/// Route `D` to one of at least two outputs `Y0` through `Y(n-1)`. For three ways
+/// the ports are `Y0`, `Y1`, `Y2`, `D`, `S`.
 export fn demux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
     selector(at, numbered("Y", n), "D", typ[DX], 26*schematic_step(style), pin_pitch(pitch, style), style)
 end
 
+/// Use `A` and `B` for operands, `F` for the result, `op` for selection and `Cin`
+/// and `Cout` for carry. Ports `A`, `B`, `F`, `op`, `Cin`, `Cout`.
 export fn alu(at:any = grid(0, 0); style:Style = Style()) -> Node
     u := schematic_step(style)
     outline := rectangle((-27*u, -32*u), 54*u, 64*u)

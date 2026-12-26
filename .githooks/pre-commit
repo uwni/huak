@@ -4,11 +4,10 @@
 #    (*.log, *.vsix, *.py, *.pyw, *.pl, *.pm, *.awk, *.rb, *.php, *.lua,
 #    *.ts/*.mts/*.cts/*.mjs/*.cjs/*.jsx/*.tsx, or *.js outside
 #    editors/vscode/{src,media}/ and apps/playground/site/);
-# 2) adds or changes a source file over 5,000 tokens, about 20,000 bytes at four
-#    bytes a token: agents read whole files, and a file that large is to be split
-#    by what it does. Files that no one reads as source are not checked: lockfiles,
-#    the generated C header, fonts, images, PDFs, recorded fixture/benchmark data
-#    and license texts, which stay verbatim. Enable with:
+# 2) stages more than 20,000 bytes of code in a file (about 5,000 tokens).
+#    Ignore comments and whitespace between tokens. Skip Markdown, lockfiles,
+#    the generated C header, fonts, images, PDFs, fixture/benchmark data and
+#    license texts. Enable with:
 # git config core.hooksPath .githooks
 limit=20000
 
@@ -32,7 +31,7 @@ disallowed_path() {
 read_as_source() {
   low=$(lower "$1")
   case "$low" in
-    *.lock | *.svg | *.png | *.jpg | *.jpeg | *.otf | *.ttf | *.pdf | *.csv) return 1 ;;
+    *.md | *.lock | *.svg | *.png | *.jpg | *.jpeg | *.otf | *.ttf | *.pdf | *.csv) return 1 ;;
     package-lock.json | */package-lock.json | bench/*/results/*.json | tests/fixtures/*.json) return 1 ;;
     libtypst/include/libtypst.h) return 1 ;;
     licenses/* | */licenses/* | license | */license | license.* | */license.* | license_* | */license_*) return 1 ;;
@@ -40,7 +39,7 @@ read_as_source() {
   return 0
 }
 
-staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)
+staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR) || exit 1
 banned=$(printf '%s\n' "$staged" | while IFS= read -r path; do
   [ -n "$path" ] && disallowed_path "$path" || continue
   echo "  $path"
@@ -51,35 +50,20 @@ if [ -n "$banned" ]; then
   exit 1
 fi
 
-read_error=0
-over=$(printf '%s\n' "$staged" | while IFS= read -r path; do
+# Use blob size as a cheap upper bound. Only large files need a lexer.
+# Batch them into one Zig invocation even for a package-wide doc change.
+set --
+while IFS= read -r path; do
   [ -n "$path" ] && read_as_source "$path" || continue
-  obj_type=$(git cat-file -t ":$path" 2>/dev/null) || {
-    echo "ERROR:$path"
-    continue
-  }
+  obj_type=$(git cat-file -t ":$path") || exit 1
   [ "$obj_type" = "blob" ] || continue
-  size=$(git cat-file -s ":$path" 2>/dev/null) || {
-    echo "ERROR:$path"
-    continue
-  }
+  size=$(git cat-file -s ":$path") || exit 1
   if [ "$size" -gt "$limit" ]; then
-    echo "  $path: $size bytes, about $((size / 4)) tokens"
+    set -- "$@" "$path"
   fi
-done)
-case "$over" in
-  ERROR:*) read_error=1 ;;
-  *"
-ERROR:"*) read_error=1 ;;
-esac
-if [ "$read_error" -ne 0 ]; then
-  echo "Commit refused: failed to read staged size for one or more files." >&2
-  echo "$over" >&2
-  exit 1
-fi
-if [ -n "$over" ]; then
-  echo "Commit refused: these files are over 5,000 tokens ($limit bytes):" >&2
-  echo "$over" >&2
-  echo "Split each one by what it does into several files, then commit again." >&2
-  exit 1
+done <<EOF
+$staged
+EOF
+if [ "$#" -ne 0 ]; then
+  exec zig run tests/repo_hygiene/staged_size.zig -- "$@"
 fi

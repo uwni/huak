@@ -82,7 +82,6 @@ pub const ExampleKind = enum {
 
 pub const Example = struct {
     id: usize,
-    asset_path: []const u8,
     owner: []const u8,
     kind: ExampleKind,
     code: []const u8,

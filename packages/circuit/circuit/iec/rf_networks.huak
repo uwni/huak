@@ -19,7 +19,27 @@ fn network_box(art:picture, reference:string, left:string, right:string, at:any,
     symbol(at, (6*m, 4.6*m), pins, style, outline: rectangle((-2*m, -2*m), 4*m, 4*m), content: art, grid_reference: reference)
 end
 
-// S01251 p.1029: device for pre-emphasis of higher frequencies.
+// S01251: device for pre-emphasis of higher frequencies.
+/// `S01251`. Emphasize higher frequencies before transmission. Ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.pre_emphasis(grid(0,0))
+///     +c.iec.de_emphasis(grid(1,0))
+///     +c.iec.compressor(grid(2,0))
+///     +c.iec.expander(grid(3,0))
+///     tags := ["Emphasis","De-emphasis","Compress","Expand"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn pre_emphasis(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -27,7 +47,8 @@ export fn pre_emphasis(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01251", "in", "out", at, style, chevron: true)
 end
 
-// S01252 p.1030: device for de-emphasis of higher frequencies.
+// S01252: device for de-emphasis of higher frequencies.
+/// `S01252`. Reduce higher frequencies after transmission. Ports `in`, `out`.
 export fn de_emphasis(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -35,7 +56,8 @@ export fn de_emphasis(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01252", "in", "out", at, style, chevron: true)
 end
 
-// S01253 p.1031: compressor.
+// S01253: compressor.
+/// `S01253`. Compress the range of signal levels. Ports `in`, `out`.
 export fn compressor(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -44,7 +66,8 @@ export fn compressor(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01253", "in", "out", at, style, chevron: true)
 end
 
-// S01254 p.1032: expander.
+// S01254: expander.
+/// `S01254`. Expand the range of signal levels. Ports `in`, `out`.
 export fn expander(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -53,7 +76,26 @@ export fn expander(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01254", "in", "out", at, style, chevron: true)
 end
 
-// S01255 p.1033: artificial line.
+// S01255: artificial line.
+/// `S01255`. Artificial transmission line. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.artificial_line(grid(0,0))
+///     +c.iec.distortion_corrector(grid(1,0))
+///     +c.iec.attenuation_equalizer(grid(2,0))
+///     tags := ["Line","Corrector","Loss"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn artificial_line(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -69,14 +111,16 @@ fn equalizer_steps(art:picture, dy:length, style:Style)
     trace(art, path([(0.5*m, -m+dy), (m, -m+dy), (m, m+dy), (1.5*m, m+dy)]), style)
 end
 
-// S01257 p.1035: distortion corrector, general symbol.
+// S01257: distortion corrector, general symbol.
+/// `S01257`. General correction of signal distortion. Ports `in`, `out`.
 export fn distortion_corrector(at:any = grid(0, 0); style:Style = Style()) -> Node
     art := picture()
     equalizer_steps(art, 0pt, style)
     network_box(art, "S01257", "in", "out", at, style)
 end
 
-// S01258 p.1036: attenuation equalizer.
+// S01258: attenuation equalizer.
+/// `S01258`. Equalize attenuation across frequency. Ports `in`, `out`.
 export fn attenuation_equalizer(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -85,7 +129,26 @@ export fn attenuation_equalizer(at:any = grid(0, 0); style:Style = Style()) -> N
     network_box(art, "S01258", "in", "out", at, style)
 end
 
-// S01259 p.1037: phase distortion corrector.
+// S01259: phase distortion corrector.
+/// `S01259`. Correct phase distortion. Ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.phase_equalizer(grid(0,0))
+///     +c.iec.delay_equalizer(grid(1,0))
+///     +c.iec.amplitude_limiter(grid(2,0))
+///     tags := ["Phase","Delay","Amplitude"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn phase_equalizer(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -94,7 +157,8 @@ export fn phase_equalizer(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01259", "in", "out", at, style)
 end
 
-// S01260 p.1038: delay distortion corrector / delay equalizer.
+// S01260: delay distortion corrector / delay equalizer.
+/// `S01260`. Correct delay distortion. Ports `in`, `out`.
 export fn delay_equalizer(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -103,7 +167,9 @@ export fn delay_equalizer(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01260", "in", "out", at, style)
 end
 
-// S01261 p.1039: amplitude limiter without distortion.
+// S01261: amplitude limiter without distortion.
+/// `S01261`. Limit the amplitude without distorting the waveform. Ports `in`,
+/// `out`.
 export fn amplitude_limiter(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -115,7 +181,26 @@ export fn amplitude_limiter(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01261", "in", "out", at, style)
 end
 
-// S01263 p.1041: electronic chopping device (chopper).
+// S01263: electronic chopping device (chopper).
+/// `S01263`. Electronic chopper with a pulse-train qualifier. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.chopper(grid(0,0))
+///     +c.iec.clipper(grid(1,0))
+///     +c.iec.preset_base_limiter(grid(2,0))
+///     tags := ["Chop","Clip","Threshold"]
+///     for i in 0:2 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn chopper(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -125,7 +210,8 @@ export fn chopper(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01263", "A", "B", at, style)
 end
 
-// S01267 p.1045: clipper.
+// S01267: clipper.
+/// `S01267`. Clip a signal at a limiting level. Ports `in`, `out`.
 export fn clipper(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -133,7 +219,8 @@ export fn clipper(at:any = grid(0, 0); style:Style = Style()) -> Node
     network_box(art, "S01267", "in", "out", at, style)
 end
 
-// S01269 p.1047: base limiter with preset threshold adjustment.
+// S01269: base limiter with preset threshold adjustment.
+/// `S01269`. Base limiter with a preset threshold adjustment. Ports `in`, `out`.
 export fn preset_base_limiter(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -148,7 +235,27 @@ export fn preset_base_limiter(at:any = grid(0, 0); style:Style = Style()) -> Nod
     network_box(art, "S01269", "in", "out", at, style)
 end
 
-// S01270 p.1048: positive peak clipper.
+// S01270: positive peak clipper.
+/// `S01270`. Clip positive-going peaks of the waveform. Ports `in`, `out`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.positive_peak_clipper(grid(0,0))
+///     +c.iec.negative_peak_clipper(grid(1,0))
+///     +c.iec.dsb_modulator(grid(2,0))
+///     +c.iec.pcm_modulator(grid(3,0))
+///     tags := ["Positive","Negative","DSB","PCM"]
+///     for i in 0:3 do
+///         t := tags[i]
+///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
+///               shape: none,inset: 0pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn positive_peak_clipper(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -157,7 +264,8 @@ export fn positive_peak_clipper(at:any = grid(0, 0); style:Style = Style()) -> N
     network_box(art, "S01270", "in", "out", at, style)
 end
 
-// S01271 p.1049: negative peak clipper.
+// S01271: negative peak clipper.
+/// `S01271`. Clip negative-going peaks of the waveform. Ports `in`, `out`.
 export fn negative_peak_clipper(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -166,7 +274,8 @@ export fn negative_peak_clipper(at:any = grid(0, 0); style:Style = Style()) -> N
     network_box(art, "S01271", "in", "out", at, style)
 end
 
-// S01279 p.1051: modulator, double-sideband output.
+// S01279: modulator, double-sideband output.
+/// `S01279`. Modulator with double-sideband output. Ports `in`, `out`.
 export fn dsb_modulator(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -190,7 +299,9 @@ export fn dsb_modulator(at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (13*m, 4.6*m), pins, style, outline: rectangle((-4*m, -2*m), 8*m, 4*m), content: art, grid_reference: "S01279")
 end
 
-// S01280 p.1052: pulse-code modulator (default seven-unit binary code output 2^7).
+// S01280: pulse-code modulator (default seven-unit binary code output 2^7).
+/// `S01280`. Pulse-code modulator with a typeset output code. Default ports `in`,
+/// `out`.
 export fn pcm_modulator(at:any = grid(0, 0); code:text? = none, style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
