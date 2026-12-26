@@ -16,7 +16,7 @@ pub const package_params = clap.parseParamsComptime(
 
 pub const doc_params = clap.parseParamsComptime(
     \\--output <FILE>         Write generated documentation to FILE.
-    \\--format <FMT>          Output format: pdf, html or typst (inferred or pdf). HTML uses SVG figures, PDF and Typst use PDF figures.
+    \\--format <FMT>          Output format: pdf, html or typst (inferred or pdf). PDF uses native drawings, HTML embeds SVG, Typst includes PDF files.
     \\--check                 Verify docs, examples and Typst compilation without writing unless --output is set.
     \\--no-examples           Skip executing ```example``` blocks.
     \\-j, --jobs <N>          Maximum parallel jobs; defaults to available CPUs.

@@ -6,7 +6,11 @@ const Module = @import("Module.zig");
 
 pub const FontSource = struct { data: []const u8 };
 pub const VirtualFile = struct { path: []const u8, data: []const u8 };
-pub const Input = struct { key: []const u8, value: []const u8 };
+/// Borrowed until the engine is created. A scene keeps its natural size.
+pub const Input = struct {
+    key: []const u8,
+    value: union(enum) { text: []const u8, scene: *const @import("library.zig").Document },
+};
 pub const EngineOptions = struct {
     font_sources: []const FontSource = &.{},
     /// Directories libtypst scans recursively; their fonts load on first use.

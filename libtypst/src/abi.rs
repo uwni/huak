@@ -15,7 +15,8 @@ pub const TYPST_COMPILE_FAILED: TypstStatus = 3;
 pub const TYPST_UNSUPPORTED: TypstStatus = 4;
 pub const TYPST_PANIC: TypstStatus = 5;
 pub const TYPST_OUT_OF_RANGE: TypstStatus = 6;
-pub const TYPST_ABI_VERSION: u32 = 0x0001_000E;
+/// Version of the C contract, independent of the Typst implementation version.
+pub const TYPST_ABI_VERSION: u32 = 0x0002_0000;
 pub const TYPST_CAP_PDF: u64 = 1;
 pub const TYPST_CAP_BATCH_LAYOUT: u64 = 2;
 pub const TYPST_CAP_NATIVE_SCENE: u64 = 4;
@@ -77,6 +78,8 @@ pub const TYPST_VALUE_MODULE: u32 = 10;
 /// `integer` indexes the options' module handles; the value is the module
 /// that handle retains.
 pub const TYPST_VALUE_MODULE_HANDLE: u32 = 11;
+/// A retained drawing, usable as ordinary content at its natural size.
+pub const TYPST_VALUE_SCENE: u32 = 12;
 /// The source binds the queried name itself, for example with `let` or as a
 /// parameter, so some reported uses may not refer to the outer value.
 pub const TYPST_MEMBER_USES_REBOUND: u32 = 1;

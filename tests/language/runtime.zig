@@ -52,7 +52,7 @@ test "runtime copies inputs before lazy engine creation and retains native diagn
     defer library.deinit();
     var key = [_]u8{'n'};
     var data = [_]u8{ 'c', 'a', 'f', 'e' };
-    const inputs = [_]typst.Input{.{ .key = &key, .value = &data }};
+    const inputs = [_]l.Runtime.Options.Input{.{ .key = &key, .value = &data }};
     var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{ .inputs = &inputs });
     defer runtime.deinit();
     key[0] = 'x';

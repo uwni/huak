@@ -76,25 +76,30 @@ pub const Scene = struct {
         return format.validate(self.tracks != null);
     }
 
-    /// diagnostic must initially own nothing. Preserve the host's presentation
-    /// of the per-call native diagnostic before returning. The caller owns the
-    /// copied Buffer, including on failure.
-    pub fn render(self: Scene, allocator: std.mem.Allocator, library: *typst.Library, format: Format, diagnostic: *?typst.Buffer) !Output {
-        try self.validate(format);
-        var emitted: backend.SvgRules = .{};
-        defer emitted.layers.deinit(allocator);
-        var document = backend.submitPicture(allocator, library, self.picture, self.size, .{
+    /// Submit an owned native drawing for composition or subsequent export.
+    /// Only SVG needs side data to finish styling and animation after export.
+    pub fn submit(self: Scene, allocator: std.mem.Allocator, library: *typst.Library, target: union(enum) { pdf, svg: *backend.SvgRules }, diagnostic: *?typst.Buffer) !typst.Document {
+        try self.validate(if (target == .pdf) .pdf else .svg);
+        return backend.submitPicture(allocator, library, self.picture, self.size, .{
             .origin = self.origin,
             .frames = self.frames,
             .object_ids = self.object_ids,
-            .pdf = format == .pdf,
+            .pdf = target == .pdf,
             .svg_mesh = self.svg_mesh,
-            .svg_rules = if (format == .svg) &emitted else null,
+            .svg_rules = if (target == .svg) target.svg else null,
             .workers = self.workers,
         }) catch |err| {
             diagnostic.* = library.lastError() catch null;
             return err;
         };
+    }
+
+    /// diagnostic must initially own nothing. The caller owns the copied
+    /// native diagnostic Buffer, including on failure.
+    pub fn render(self: Scene, allocator: std.mem.Allocator, library: *typst.Library, format: Format, diagnostic: *?typst.Buffer) !Output {
+        var emitted: backend.SvgRules = .{};
+        defer emitted.layers.deinit(allocator);
+        var document = try self.submit(allocator, library, if (format == .svg) .{ .svg = &emitted } else .pdf, diagnostic);
         defer document.deinit();
         const rules = &emitted.layers;
         if (emitted.triangles) try rules.appendSlice(allocator, svg_mesh.rule);

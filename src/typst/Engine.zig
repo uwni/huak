@@ -25,7 +25,8 @@ pub fn initAny(library: *api.Library) api.Error!Engine {
 }
 
 fn shared(library: *api.Library, options: api.EngineOptions, any_configuration: bool) api.Error!Engine {
-    const key = fingerprint(options);
+    const key = fingerprint(options) orelse
+        return .{ .library = library, .handle = try createContext(library, options) };
     std.Io.Threaded.mutexLockUncancelable(&library.resources_mutex);
     defer std.Io.Threaded.mutexUnlock(&library.resources_mutex);
     if (library.shared_context == null or (!any_configuration and library.shared_options != key)) {
@@ -38,8 +39,9 @@ fn shared(library: *api.Library, options: api.EngineOptions, any_configuration: 
     return .{ .library = library, .handle = library.shared_context };
 }
 
-/// Identifies a complete configuration; each field is length-prefixed.
-fn fingerprint(options: api.EngineOptions) u64 {
+/// Scene handles belong to one job. Neither cache their addresses as keys
+/// nor keep the drawings alive in the library's shared context.
+fn fingerprint(options: api.EngineOptions) ?u64 {
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(&.{ @intFromBool(options.system_fonts), @intFromBool(options.use_bundled_fonts), @intFromBool(options.html) });
     hasher.update(std.mem.asBytes(&options.font_sources.len));
@@ -54,7 +56,10 @@ fn fingerprint(options: api.EngineOptions) u64 {
     hasher.update(std.mem.asBytes(&options.inputs.len));
     for (options.inputs) |input| {
         bytes(&hasher, input.key);
-        bytes(&hasher, input.value);
+        switch (input.value) {
+            .text => |text| bytes(&hasher, text),
+            .scene => return null,
+        }
     }
     return hasher.final();
 }
@@ -128,8 +133,31 @@ fn createContext(library: *api.Library, options: api.EngineOptions) api.Error!*c
     const files = try a.alloc(c.TypstFile, options.files.len);
     defer a.free(files);
     for (files, options.files) |*file, entry| file.* = .{ .path = binding.str(entry.path), .data = binding.binary(entry.data) };
-    const inputs = try inputsJson(library, options.inputs);
+    const inputs = try a.alloc(c.TypstBinding, options.inputs.len);
     defer a.free(inputs);
+    const values = try a.alloc(c.TypstValueInput, options.inputs.len);
+    defer a.free(values);
+    for (inputs, values, options.inputs) |*entry, *value, input| {
+        if (input.key.len == 0) {
+            try library.setError("input keys must be nonempty");
+            return error.InvalidArgument;
+        }
+        value.* = std.mem.zeroes(c.TypstValueInput);
+        switch (input.value) {
+            .text => |text| {
+                value.kind = c.TYPST_VALUE_STRING;
+                value.text = binding.str(text);
+            },
+            .scene => |drawing| {
+                if (!library.sameInstance(drawing.library)) return error.InvalidArgument;
+                const handle = drawing.handle orelse return error.InvalidState;
+                if (handle != .scene) return error.InvalidArgument;
+                value.kind = c.TYPST_VALUE_SCENE;
+                value.scene = handle.scene;
+            },
+        }
+        entry.* = .{ .name = binding.str(input.key), .value = value };
+    }
     var config = std.mem.zeroes(c.TypstContextOptions);
     config.struct_size = @sizeOf(c.TypstContextOptions);
     config.flags = c.TYPST_CONTEXT_DISABLE_PLUGINS;
@@ -145,7 +173,8 @@ fn createContext(library: *api.Library, options: api.EngineOptions) api.Error!*c
     config.file_count = files.len;
     config.font_dirs = dirs.ptr;
     config.font_dir_count = dirs.len;
-    config.inputs_json = binding.str(inputs);
+    config.inputs = inputs.ptr;
+    config.input_count = inputs.len;
     var output: ?*c.TypstContext = null;
     errdefer library.functions.context_release(output);
     var report: ?*c.TypstDiagnostics = null;
@@ -153,33 +182,6 @@ fn createContext(library: *api.Library, options: api.EngineOptions) api.Error!*c
     const result = library.functions.context_create(&config, &output, &report);
     try library.check(result, report);
     return output orelse error.InvalidResult;
-}
-
-fn inputsJson(library: *api.Library, inputs: []const api.Input) api.Error![]u8 {
-    for (inputs, 0..) |input, index| {
-        if (input.key.len == 0) {
-            try library.setError("input keys must be nonempty");
-            return error.InvalidArgument;
-        }
-        if (!std.unicode.utf8ValidateSlice(input.key) or !std.unicode.utf8ValidateSlice(input.value)) {
-            try library.setError("input keys and values must contain valid UTF-8");
-            return error.InvalidUtf8;
-        }
-        for (inputs[0..index]) |prior| if (std.mem.eql(u8, prior.key, input.key)) {
-            try library.setError("input keys must be unique");
-            return error.InvalidArgument;
-        };
-    }
-    var output: std.Io.Writer.Allocating = .init(a);
-    errdefer output.deinit();
-    var json: std.json.Stringify = .{ .writer = &output.writer };
-    json.beginObject() catch return error.OutOfMemory;
-    for (inputs) |input| {
-        json.objectField(input.key) catch return error.OutOfMemory;
-        json.write(input.value) catch return error.OutOfMemory;
-    }
-    json.endObject() catch return error.OutOfMemory;
-    return output.toOwnedSlice();
 }
 
 pub fn evict(library: *api.Library) void {

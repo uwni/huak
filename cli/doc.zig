@@ -59,21 +59,18 @@ pub fn run(session: *Session, report: *Report) !void {
     };
 
     const format = resolveFormat(session.options);
-    const asset_format: huak.render.Format = switch (format) {
-        .pdf, .typst => .pdf,
-        .html => .svg,
-    };
-    const virtual_files, const asset_paths = try processExamples(session, arena, target, entry_source, pkg, asset_format, report);
-    const typst_source = try doc_api.renderTypst(arena, pkg, asset_paths);
+    const examples = try processExamples(session, arena, target, entry_source, pkg, format, report);
+    defer examples.deinit();
+    const typst_source = try doc_api.renderTypst(arena, pkg, examples.figures);
 
     const out_path: ?[]const u8 = session.options.doc_output orelse if (session.options.doc_check) null else try defaultOutputPath(arena, pkg.meta.name, format);
 
     if (format == .typst) {
         if (out_path) |path| {
             try writeFileCreatingParents(io, path, typst_source, report);
-            if (virtual_files.len != 0) {
+            if (examples.files.items.len != 0) {
                 const out_dir = std.Io.Dir.path.dirname(path) orelse ".";
-                for (virtual_files) |vf| {
+                for (examples.files.items) |vf| {
                     const asset_full = try std.Io.Dir.path.join(arena, &.{ out_dir, vf.path });
                     try writeFileCreatingParents(io, asset_full, vf.data, report);
                 }
@@ -87,15 +84,14 @@ pub fn run(session: *Session, report: *Report) !void {
     const fonts = try execution.loadFonts(io, arena, session.options.fonts, report);
     try execution.checkFontDirs(io, session.options.font_dirs, report);
 
-    const target_input = [_]typst.Input{.{ .key = "huak-target", .value = if (format == .html) "html" else "paged" }};
     var engine = library.createEngineWithOptions(&.{
         .font_sources = fonts,
         .font_dirs = session.options.font_dirs,
         .system_fonts = session.options.system_fonts,
         .use_bundled_fonts = session.options.bundled_fonts,
         .html = format == .html,
-        .files = virtual_files,
-        .inputs = &target_input,
+        .files = examples.files.items,
+        .inputs = try examples.inputs(arena, format),
     }) catch |err| return reportTypstError(library, report, "cannot initialize Typst engine", err);
     defer engine.deinit();
 
@@ -132,19 +128,40 @@ fn reportTypstError(library: *typst.Library, report: *Report, context: []const u
     return report.fail("huak doc: {s}: {s}", .{ context, @errorName(err) });
 }
 
+/// Storage lives in the report arena. Native drawings have independent
+/// owners and can be released as soon as the context has taken its copy.
+const Examples = struct {
+    figures: []?doc_model.Figure,
+    files: std.ArrayList(typst.VirtualFile) = .empty,
+    scenes: std.ArrayList(struct { key: []const u8, drawing: typst.Document }) = .empty,
+
+    fn deinit(self: Examples) void {
+        for (self.scenes.items) |*entry| entry.drawing.deinit();
+    }
+
+    fn inputs(self: Examples, arena: std.mem.Allocator, format: flags.DocFormat) ![]const typst.Input {
+        const values = try arena.alloc(typst.Input, 1 + self.scenes.items.len);
+        values[0] = .{ .key = "huak-target", .value = .{ .text = if (format == .html) "html" else "paged" } };
+        for (values[1..], self.scenes.items) |*input, *entry| {
+            input.* = .{ .key = entry.key, .value = .{ .scene = &entry.drawing } };
+        }
+        return values;
+    }
+};
+
 fn processExamples(
     session: *Session,
     arena: std.mem.Allocator,
     target: ResolvedTarget,
     entry_source: []const u8,
     pkg: doc_model.PackageDoc,
-    asset_format: huak.render.Format,
+    format: flags.DocFormat,
     report: *Report,
-) !struct { []const typst.VirtualFile, []const ?[]const u8 } {
-    const count = pkg.examples.len;
-    if (count == 0) return .{ &.{}, &.{} };
-    const asset_paths = try arena.alloc(?[]const u8, count);
-    @memset(asset_paths, null);
+) !Examples {
+    var examples = Examples{ .figures = try arena.alloc(?doc_model.Figure, pkg.examples.len) };
+    errdefer examples.deinit();
+    @memset(examples.figures, null);
+    if (pkg.examples.len == 0) return examples;
 
     var overlay_state: SelfPackageOverlay = .{
         .package_name = pkg.meta.name,
@@ -159,7 +176,6 @@ fn processExamples(
         .package_paths = session.package_paths,
     };
     const virtual_path = try std.Io.Dir.path.join(arena, &.{ target.package_dir, "__doc_example__.huak" });
-    var files: std.ArrayList(typst.VirtualFile) = .empty;
     const workers = huak.Workers.init(session.io, session.options.jobs);
     var render_scratch: std.heap.ArenaAllocator = .init(session.allocator);
     defer render_scratch.deinit();
@@ -181,7 +197,6 @@ fn processExamples(
             }
             continue;
         }
-        // The virtual file and Typst source use the same path for each rendered example.
         const library = if (session.typesetter) |*lib| lib else |err| return session.reportTypesetterLoadFailure(err, report);
         var diag: ?huak.language.compiler.Diagnostic = null;
         var program = frontend.compile(example.code, virtual_path, &diag) catch |err| {
@@ -197,8 +212,7 @@ fn processExamples(
         var meshes: huak.core.DisplayList.MeshStore = .init(std.heap.c_allocator);
         defer meshes.deinit();
         var run_opts = session.options;
-        const path = try arena.print("assets/example-{d:0>3}.{s}", .{ example.id, @tagName(asset_format) });
-        const default_out = [_]flags.Output{.{ .name = huak.language.bytecode.Output.default_name, .path = path }};
+        const default_out = [_]flags.Output{.{ .name = huak.language.bytecode.Output.default_name, .path = "" }};
         run_opts.outputs = &default_out;
         var batch = try execution.execute(session.allocator, session.io, .{
             .typst = library,
@@ -211,18 +225,30 @@ fn processExamples(
         _ = render_scratch.reset(.retain_capacity);
         var render_diag: ?typst.Buffer = null;
         defer if (render_diag) |*m| m.deinit();
-        var asset = batch.render(render_scratch.allocator(), 0, asset_format, workers, &render_diag) catch |err| {
+        const picture = try batch.scene(0, workers);
+        examples.figures[idx] = renderFigure(&examples, arena, render_scratch.allocator(), library, picture, example.id, format, &render_diag) catch |err| {
             if (err == error.AnimationRequiresSvg) return report.fail("{s}: PDF figures require a static picture. Use animation.snapshot(picture, time) or --format html.", .{label});
             if (render_diag) |*m| return report.fail("{s}: render failed: {s}", .{ label, m.bytes() });
             return report.fail("{s}: render failed: {s}", .{ label, @errorName(err) });
         };
-        defer asset.deinit();
-
-        try files.append(arena, .{ .path = path, .data = try arena.dupe(u8, asset.bytes()) });
-        asset_paths[idx] = path;
     }
+    return examples;
+}
 
-    return .{ try files.toOwnedSlice(arena), asset_paths };
+fn renderFigure(examples: *Examples, arena: std.mem.Allocator, scratch: std.mem.Allocator, library: *typst.Library, picture: huak.render.Scene, id: usize, format: flags.DocFormat, diagnostic: *?typst.Buffer) !doc_model.Figure {
+    if (format == .pdf) {
+        const key = try arena.print("huak-example-{d}", .{id});
+        try examples.scenes.ensureUnusedCapacity(arena, 1);
+        const drawing = try picture.submit(scratch, library, .pdf, diagnostic);
+        examples.scenes.appendAssumeCapacity(.{ .key = key, .drawing = drawing });
+        return .{ .input = key };
+    }
+    const asset_format: huak.render.Format = if (format == .html) .svg else .pdf;
+    const path = try arena.print("assets/example-{d:0>3}.{s}", .{ id, @tagName(asset_format) });
+    var asset = try picture.render(scratch, library, asset_format, diagnostic);
+    defer asset.deinit();
+    try examples.files.append(arena, .{ .path = path, .data = try arena.dupe(u8, asset.bytes()) });
+    return .{ .file = path };
 }
 
 fn parseManifestOrFail(arena: std.mem.Allocator, manifest_path: []const u8, bytes: [:0]const u8, report: *Report) !Manifest {

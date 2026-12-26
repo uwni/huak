@@ -57,6 +57,7 @@ void labeled_elements(TypstContext const *context);
 TypstDocument *compile_document(TypstContext const *context);
 TypstLayout *batch_layout(TypstContext const *context);
 TypstScene *create_scene(TypstLayout const *layout);
+void scene_input(TypstScene *scene, char const *directory);
 TypstScene *outline_scene(TypstOutline const *outline, TypstMetrics metrics);
 void pdf_creators(TypstDocument const *document, TypstLayout const *layout,
                   TypstScene const *scene, char const *directory);

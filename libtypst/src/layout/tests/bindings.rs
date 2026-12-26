@@ -18,7 +18,7 @@ fn bound(context: &Context, source: &str, bindings: Scope, setup: &str, syntax: 
 
 #[test]
 fn lexical_bindings_use_native_types_and_keep_strings_as_data() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let title = "Café Ω \"quoted\"\n#panic(\"must stay data\")";
     let scope = data(&[
         ("count", i64::MIN.into_value()),
@@ -56,7 +56,7 @@ fn lexical_bindings_use_native_types_and_keep_strings_as_data() {
 
 #[test]
 fn request_bindings_share_setup_scope_and_do_not_stale_cache_or_context() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let source = "#greeting";
     let setup = "let greeting = payload.title; set text(size: payload.size, fill: payload.ink)";
     let first = data(&[
@@ -88,7 +88,7 @@ fn request_bindings_stay_local_to_all_syntax_modes_and_imports() {
         vec![],
         vec![],
         vec![("child.typ".into(), b"#payload.title".to_vec())],
-        "",
+        Default::default(),
         0,
     )
     .unwrap();
@@ -122,7 +122,7 @@ fn request_bindings_stay_local_to_all_syntax_modes_and_imports() {
 
 #[test]
 fn binding_errors_keep_native_setup_and_body_source_ranges() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     for (setup, body, expected) in [
         ("", "#payload.missing", "source.typ"),
         ("let label = payload.missing", "#label", "setup.typ"),

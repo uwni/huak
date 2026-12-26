@@ -21,6 +21,8 @@ use typst_core::{
     World,
 };
 
+mod content;
+
 pub struct Scene {
     pub(crate) frame: Frame,
 }

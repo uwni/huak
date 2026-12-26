@@ -69,6 +69,35 @@ TypstScene *create_scene(TypstLayout const *layout) {
 }
 
 
+/* Binding conversion owns the drawing. The document then owns its layout. */
+void scene_input(TypstScene *scene, char const *directory) {
+    TypstDiagnostics *diagnostics = NULL;
+    TypstContext *context = NULL;
+    TypstValueInput value = { .kind = TYPST_VALUE_SCENE };
+    TypstBinding input = { .name = str("drawing"), .value = &value };
+    TypstContextOptions options = {
+        .struct_size = sizeof options, .inputs = &input, .input_count = 1
+    };
+    expect_error(api.context_create(&options, &context, &diagnostics),
+                 TYPST_INVALID_ARGUMENT, &diagnostics);
+    require(context == NULL, "a missing scene is rejected");
+    value.scene = scene;
+    CHECK(api.context_create(&options, &context, &diagnostics));
+    api.scene_release(scene);
+    TypstDocument *document = NULL;
+    char const source[] =
+        "#let fig = sys.inputs.drawing\n"
+        "#context assert.eq(measure(fig), (width: 280pt, height: 250pt))\n"
+        "#fig\n#pagebreak()\n#scale(50%, reflow: true, fig)";
+    CHECK(api.context_compile(context, str(source), str("drawing.typ"), &document, &diagnostics));
+    api.context_release(context);
+    require(api.document_page_count(document) == 2, "drawing can be placed twice");
+    TypstBuffer *buffer = NULL;
+    CHECK(api.document_export_pdf(document, NULL, &buffer, &diagnostics));
+    api.document_release(document);
+    save_buffer(directory, "scene-input.pdf", buffer, "%PDF-");
+}
+
 TypstScene *outline_scene(TypstOutline const *outline, TypstMetrics metrics) {
     TypstOutlineView view = {0};
     TypstDiagnostics *diagnostics = NULL;

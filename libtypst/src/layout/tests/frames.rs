@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 #[test]
 fn markup_code_math_and_native_styles_produce_real_frames() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     for (syntax, source) in [
         (
             TYPST_SYNTAX_MARKUP,
@@ -32,7 +32,7 @@ fn markup_code_math_and_native_styles_produce_real_frames() {
 
 #[test]
 fn region_wrapping_and_expansion_use_native_layout() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let source = "A paragraph with enough words to wrap into several lines in a narrow region.";
     let narrow = TypstLayoutOptions {
         width_pt: 80.0,
@@ -75,7 +75,7 @@ fn region_wrapping_and_expansion_use_native_layout() {
 
 #[test]
 fn independent_concurrent_requests_share_resources_and_outputs_outlive_context() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let layouts = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..4)
             .map(|index| {
@@ -116,7 +116,7 @@ fn independent_concurrent_requests_share_resources_and_outputs_outlive_context()
 
 #[test]
 fn failed_layouts_keep_request_diagnostics_and_do_not_poison_resources() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     for syntax in [TYPST_SYNTAX_MARKUP, TYPST_SYNTAX_CODE, TYPST_SYNTAX_MATH] {
         let options = TypstLayoutOptions {
             syntax,
@@ -152,7 +152,7 @@ fn failed_layouts_keep_request_diagnostics_and_do_not_poison_resources() {
 
 #[test]
 fn standalone_layout_rejects_queries_that_require_document_convergence() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     for source in [
         "#context counter(page).get().repr()",
         "#context query(heading).len()",

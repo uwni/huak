@@ -24,8 +24,10 @@ pub struct TypstContextOptions {
     pub font_count: usize,
     pub files: *const TypstFile,
     pub file_count: usize,
-    /// JSON object made available as Typst sys.inputs, using upstream decoding.
-    pub inputs_json: TypstStr,
+    /// Named values available as sys.inputs. The context owns its copy.
+    /// Template and module indices are local to layout/evaluation requests.
+    pub inputs: *const TypstBinding,
+    pub input_count: usize,
     /// Directories that typst-kit scans recursively for fonts. Fonts are read
     /// when first used. Requires TYPST_CAP_FONT_DISCOVERY.
     pub font_dirs: *const TypstStr,
@@ -40,7 +42,8 @@ impl Default for TypstContextOptions {
             font_count: 0,
             files: std::ptr::null(),
             file_count: 0,
-            inputs_json: TypstStr::default(),
+            inputs: std::ptr::null(),
+            input_count: 0,
             font_dirs: std::ptr::null(),
             font_dir_count: 0,
         }
@@ -208,7 +211,8 @@ pub struct TypstBinding {
 /// BOOL/INT/TEMPLATE/MODULE_HANDLE use `integer`, FLOAT/LENGTH
 /// use `number`, STRING uses `text`, COLOR uses `color`, ARRAY uses
 /// `items/item_count`, DICT uses `bindings/binding_count`, and MODULE uses
-/// `text` with `bindings/binding_count`.
+/// `text` with `bindings/binding_count`. SCENE borrows a non-null `scene`
+/// from this library for the call. The resulting content owns its drawing.
 /// `reserved` must be zero. Nested inputs are limited to depth 64 and one
 /// million nodes per request. These are C contract kinds, not Rust enum values.
 #[repr(C)]
@@ -224,4 +228,5 @@ pub struct TypstValueInput {
     pub item_count: usize,
     pub bindings: *const TypstBinding,
     pub binding_count: usize,
+    pub scene: *const crate::handles::TypstScene,
 }

@@ -1207,8 +1207,10 @@ dependencies = [
  "typst-html",
  "typst-kit",
  "typst-layout",
+ "typst-library",
  "typst-pdf",
  "typst-svg",
+ "typst-utils",
 ]
 
 [[package]]

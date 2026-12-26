@@ -2,6 +2,9 @@
 //! extraction (`extract.zig`) and Typst template rendering (`render_typst.zig`).
 const std = @import("std");
 
+/// Either an image file or a content value supplied by the host.
+pub const Figure = union(enum) { file: []const u8, input: []const u8 };
+
 pub const Metadata = struct {
     name: []const u8,
     version: ?[]const u8 = null,

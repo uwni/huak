@@ -44,8 +44,8 @@ int main(int argc, char **argv) {
             "independent fill and stroke paints survive the source scope");
     save_buffer(argv[2], "native-scene.svg", buffer, "<svg");
     CHECK(api.scene_export_pdf(scene, NULL, &buffer, &diagnostics));
-    api.scene_release(scene);
     save_buffer(argv[2], "native-scene.pdf", buffer, "%PDF-");
+    scene_input(scene, argv[2]); /* Consumes the last reference before compilation. */
     TypstScene *outlined = outline_scene(outline, metrics);
     api.outline_release(outline);
     CHECK(api.scene_export_svg(outlined, &buffer, &diagnostics));

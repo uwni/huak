@@ -71,12 +71,14 @@ pub const Options = struct {
     font_dirs: []const []const u8 = &.{},
     system_fonts: bool = false,
     use_bundled_fonts: bool = true,
-    inputs: []const typst.Input = &.{},
+    inputs: []const Input = &.{},
+
+    pub const Input = struct { key: []const u8, value: []const u8 };
 
     /// Build Typst sys.inputs from the entry script's prepared parameters.
     /// The caller supplies a scratch arena valid through Runtime.init.
-    pub fn scriptInputs(arena: std.mem.Allocator, machine: *const Machine) ![]const typst.Input {
-        var inputs: std.ArrayList(typst.Input) = .empty;
+    pub fn scriptInputs(arena: std.mem.Allocator, machine: *const Machine) ![]const Input {
+        var inputs: std.ArrayList(Input) = .empty;
         for (machine.program.parameters) |parameter| {
             if (parameter.module != 0) continue;
             const value = machine.getGlobalAt(parameter.global) orelse return error.InvalidParameterState;

@@ -70,7 +70,7 @@ mod tests {
                 ("parts/title.typ".into(), b"#let title = [Imported title]".to_vec()),
                 ("icon.svg".into(), br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8" fill="#2966cc"/></svg>"##.to_vec()),
             ],
-            r#"{"name":"reader","count":3}"#,
+            typst_core::foundations::dict! { "name" => "reader", "count" => 3i64 },
             0,
         )
         .unwrap();
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn a_failed_document_does_not_poison_later_jobs() {
-        let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+        let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
         let failure = context.compile("#unknown_value", "broken.typ");
         assert!(failure.is_err());
         let (document, _) = context.compile("Recovered", "valid.typ").unwrap();
@@ -108,7 +108,7 @@ mod tests {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8" fill="#2966cc"/></svg>"##
                     .to_vec(),
             )],
-            "",
+            Default::default(),
             crate::abi::TYPST_CONTEXT_HTML,
         )
         .unwrap();
@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn html_compilation_requires_html_context_flag() {
-        let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+        let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
         let err = context.compile_html("Hello", "doc.typ").unwrap_err();
         assert_eq!(err.status, crate::abi::TYPST_INVALID_ARGUMENT);
         assert!(err.report.entries[0].message.contains("TYPST_CONTEXT_HTML"));

@@ -1,7 +1,7 @@
 {
   "abi": {
-    "major": 1,
-    "minor": 14
+    "major": 2,
+    "minor": 0
   },
   "typst": "0.15.1",
   "version": "0.1.0"

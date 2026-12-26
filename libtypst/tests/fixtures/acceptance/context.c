@@ -73,7 +73,10 @@ TypstContext *create_context(void) {
         .files = &file,
         .file_count = 1
     };
-    options.inputs_json = str("{\"label\":\"from inputs\"}");
+    TypstValueInput value = { .kind = TYPST_VALUE_STRING, .text = str("from inputs") };
+    TypstBinding input = { .name = str("label"), .value = &value };
+    options.inputs = &input;
+    options.input_count = 1;
     TypstContext *context = NULL;
     TypstDiagnostics *diagnostics = NULL;
     CHECK(api.context_create(&options, &context, &diagnostics));

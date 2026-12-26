@@ -4,7 +4,7 @@ use crate::layout::Options;
 #[test]
 fn pdf_import_uses_native_decoding_and_owns_its_page() {
     let context =
-        crate::context::Context::new(vec![], vec![], vec![], "", TYPST_CONTEXT_NO_BUILTIN_FONTS)
+        crate::context::Context::new(vec![], vec![], vec![], Default::default(), TYPST_CONTEXT_NO_BUILTIN_FONTS)
             .unwrap();
     let frame = Frame::hard(Size::new(Abs::pt(50.0), Abs::pt(30.0)));
     let bytes = crate::export::pdf(&crate::export::from_frame(&frame), "", "").unwrap();
@@ -107,7 +107,7 @@ fn native_scene_preserves_nested_content_transform_clip_and_stroke() {
 
 #[test]
 fn native_frame_owns_text_after_layout_scene_and_context_owners_drop() {
-    let context = crate::context::Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = crate::context::Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let (layout, _) = context
         .layout("Owned café $x^2$", "ownership.typ", Options::default(), 0)
         .unwrap();

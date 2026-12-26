@@ -132,7 +132,7 @@ test "mesh PDFs keep curved clips holes alpha order and live text without changi
 test "mesh import borrows the configured typesetting context instead of replacing it" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
-    var engine = try library.createEngineWithOptions(&.{ .inputs = &.{.{ .key = "configured", .value = "yes" }} });
+    var engine = try library.createEngineWithOptions(&.{ .inputs = &.{.{ .key = "configured", .value = .{ .text = "yes" } }} });
     defer engine.deinit();
     const context = library.shared_context;
     const configuration = library.shared_options;

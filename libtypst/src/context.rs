@@ -47,7 +47,7 @@ impl Context {
         fonts: Vec<Vec<u8>>,
         font_dirs: Vec<PathBuf>,
         files: Vec<(String, Vec<u8>)>,
-        inputs_json: &str,
+        inputs: Dict,
         flags: u32,
     ) -> Result<Self, Error> {
         if flags & !CONTEXT_FLAGS != 0 {
@@ -73,17 +73,6 @@ impl Context {
                 store.push((font, info));
             }
         }
-
-        let inputs = if inputs_json.is_empty() {
-            Dict::new()
-        } else {
-            match serde_json::from_str::<Value>(inputs_json)
-                .map_err(|err| Error::invalid(format!("invalid inputs JSON: {err}")))?
-            {
-                Value::Dict(dict) => dict,
-                _ => return Err(Error::invalid("inputs JSON must be an object")),
-            }
-        };
 
         let mut memory_files = HashMap::with_capacity(files.len());
         for (path, data) in files {
@@ -333,14 +322,20 @@ mod tests {
             vec![data],
             vec![],
             vec![],
-            "",
+            Default::default(),
             TYPST_CONTEXT_NO_BUILTIN_FONTS,
         )
         .unwrap();
         assert!(context.resources.fonts.font(0).is_some());
-        assert!(Context::new(vec![vec![0, 1, 2]], vec![], vec![], "", 0).is_err());
-        let empty =
-            Context::new(vec![], vec![], vec![], "", TYPST_CONTEXT_NO_BUILTIN_FONTS).unwrap();
+        assert!(Context::new(vec![vec![0, 1, 2]], vec![], vec![], Default::default(), 0).is_err());
+        let empty = Context::new(
+            vec![],
+            vec![],
+            vec![],
+            Default::default(),
+            TYPST_CONTEXT_NO_BUILTIN_FONTS,
+        )
+        .unwrap();
         assert!(empty.resources.fonts.font(0).is_none());
     }
 
@@ -374,7 +369,7 @@ mod tests {
             vec![supplied.clone()],
             vec![root.clone()],
             vec![],
-            "",
+            Default::default(),
             TYPST_CONTEXT_NO_BUILTIN_FONTS,
         )
         .unwrap();
@@ -399,25 +394,30 @@ mod tests {
     #[test]
     fn system_fonts_are_discovered_as_unread_file_slots() {
         let flags = TYPST_CONTEXT_NO_BUILTIN_FONTS | TYPST_CONTEXT_SYSTEM_FONTS;
-        let context = Context::new(vec![], vec![], vec![], "", flags).unwrap();
+        let context = Context::new(vec![], vec![], vec![], Default::default(), flags).unwrap();
         // A machine may have no system fonts; whatever is found stays unread.
         assert!((0..font_count(&context)).all(|index| path_backed(&context, index)));
     }
 
     #[test]
-    fn file_paths_and_inputs_are_checked_before_context_creation() {
-        assert!(Context::new(vec![], vec![], vec![], "[]", 0).is_err());
-        assert!(Context::new(vec![], vec![], vec![], "{", 0).is_err());
-        assert!(Context::new(vec![], vec![], vec![], "", 16).is_err());
+    fn file_paths_and_flags_are_checked_before_context_creation() {
+        assert!(Context::new(vec![], vec![], vec![], Default::default(), 16).is_err());
         assert!(Context::new(
             vec![],
             vec![],
             vec![("a.typ".into(), vec![]), ("./a.typ".into(), vec![])],
-            "",
+            Default::default(),
             0,
         )
         .is_err());
-        assert!(Context::new(vec![], vec![], vec![("../a.typ".into(), vec![])], "", 0).is_err());
+        assert!(Context::new(
+            vec![],
+            vec![],
+            vec![("../a.typ".into(), vec![])],
+            Default::default(),
+            0
+        )
+        .is_err());
     }
 
     #[test]
@@ -429,7 +429,7 @@ mod tests {
                 ("parts/a.typ".into(), b"cached".to_vec()),
                 ("data.bin".into(), vec![0, 255]),
             ],
-            "",
+            Default::default(),
             0,
         )
         .unwrap();

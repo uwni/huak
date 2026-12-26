@@ -19,7 +19,7 @@ struct Conversion<'a> {
     budget: usize,
 }
 
-trait BindingTarget: Default {
+pub(super) trait BindingTarget: Default {
     fn contains_name(&self, name: &str) -> bool;
     fn insert_binding(&mut self, name: &str, value: Value);
 }
@@ -95,6 +95,10 @@ impl Conversion<'_> {
             TYPST_VALUE_LENGTH => Abs::pt(input.number).into_value(),
             TYPST_VALUE_COLOR => crate::scene::color(input.color)?.into_value(),
             TYPST_VALUE_STRING => unsafe { text(input.text, "binding string")? }.into_value(),
+            TYPST_VALUE_SCENE => {
+                let scene = unsafe { required(input.scene, "scene binding")? };
+                Value::Content(scene.inner.content())
+            }
             TYPST_VALUE_ARRAY => {
                 if input.item_count > self.budget {
                     return Err(Error::invalid("binding value tree exceeds node limit"));
@@ -105,13 +109,15 @@ impl Conversion<'_> {
                 }
                 items.into_value()
             }
-            TYPST_VALUE_DICT => {
-                unsafe { self.collect_bindings::<Dict>(input.bindings, input.binding_count, depth + 1)? }
-                    .into_value()
+            TYPST_VALUE_DICT => unsafe {
+                self.collect_bindings::<Dict>(input.bindings, input.binding_count, depth + 1)?
             }
+            .into_value(),
             TYPST_VALUE_MODULE => {
                 let name = unsafe { text(input.text, "module name")? };
-                let scope = unsafe { self.collect_bindings::<Scope>(input.bindings, input.binding_count, depth + 1)? };
+                let scope = unsafe {
+                    self.collect_bindings::<Scope>(input.bindings, input.binding_count, depth + 1)?
+                };
                 Value::Module(if name.is_empty() {
                     Module::anonymous(scope)
                 } else {
@@ -146,11 +152,11 @@ pub(super) unsafe fn value(
 }
 
 /// `references` are the values already made for this request.
-pub(super) unsafe fn bindings(
+pub(super) unsafe fn bindings<T: BindingTarget>(
     data: *const TypstBinding,
     count: usize,
     references: References<'_>,
-) -> Result<Scope, Error> {
+) -> Result<T, Error> {
     let mut conversion = Conversion {
         references,
         budget: 1_000_000,
@@ -173,6 +179,7 @@ mod tests {
             item_count: 0,
             bindings: std::ptr::null(),
             binding_count: 0,
+            scene: std::ptr::null(),
         }
     }
 
@@ -389,7 +396,7 @@ mod tests {
             value: std::ptr::null(),
         };
         assert_eq!(
-            unsafe { bindings(&missing, 1, References::default()) }
+            unsafe { bindings::<Scope>(&missing, 1, References::default()) }
                 .err()
                 .unwrap()
                 .status,
@@ -401,7 +408,7 @@ mod tests {
             value: &leaf,
         }; 2];
         assert_eq!(
-            unsafe { bindings(duplicate.as_ptr(), 2, References::default()) }
+            unsafe { bindings::<Scope>(duplicate.as_ptr(), 2, References::default()) }
                 .err()
                 .unwrap()
                 .status,

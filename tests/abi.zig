@@ -229,7 +229,7 @@ test "host engine inputs are copied and available to native code evaluation" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     var value = "literal data".*;
-    const input: typst.Input = .{ .key = "message", .value = &value };
+    const input: typst.Input = .{ .key = "message", .value = .{ .text = &value } };
     var engine = try library.createEngineWithOptions(&.{ .inputs = &.{input} });
     defer engine.deinit();
     @memset(&value, 'x');

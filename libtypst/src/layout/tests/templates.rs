@@ -37,7 +37,7 @@ fn mentions(error: &Error, source: &str, message: &str) -> bool {
 
 #[test]
 fn templates_are_functions_with_their_own_scope_and_data() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let width = |body: &str, setup: &str, code: &str, own: Scope, apply: bool| {
         let (layout, _) = styled(&context, body, setup, code, own, apply).unwrap();
         layout.metrics().width_pt
@@ -170,7 +170,7 @@ fn templates_are_functions_with_their_own_scope_and_data() {
 
 #[test]
 fn module_bindings_call_template_functions_in_markup_and_math() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let mark = TemplateSource {
         code: "(name, body) => [#box(body)#label(name)]",
         source_name: "mark.typ",
@@ -214,7 +214,7 @@ fn module_bindings_call_template_functions_in_markup_and_math() {
 
 #[test]
 fn evaluated_modules_keep_their_values_and_the_sources_their_errors_name() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let mut own = Scope::new();
     own.bind("size".into(), Binding::detached(Abs::pt(30.0)));
     let base = ModuleSource {

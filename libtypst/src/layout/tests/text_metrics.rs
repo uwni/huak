@@ -52,7 +52,7 @@ fn shown(context: &Context, code: &'static str) -> Options<'static> {
 
 #[test]
 fn text_metrics_are_the_table_values_of_the_style_font_at_its_size() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let read = |options| context.text_metrics(options).unwrap().0;
     // Typst's default text style.
     let plain = table("LibertinusSerif-Regular", 11.0);
@@ -77,13 +77,20 @@ fn text_metrics_are_the_table_values_of_the_style_font_at_its_size() {
 
 #[test]
 fn text_metrics_need_laid_out_content_and_a_font() {
-    let context = Context::new(vec![], vec![], vec![], "", 0).unwrap();
+    let context = Context::new(vec![], vec![], vec![], Default::default(), 0).unwrap();
     let dropped = context
         .text_metrics(shown(&context, "body => []"))
         .err()
         .unwrap();
     assert_eq!(dropped.status, TYPST_COMPILE_FAILED);
-    let bare = Context::new(vec![], vec![], vec![], "", TYPST_CONTEXT_NO_BUILTIN_FONTS).unwrap();
+    let bare = Context::new(
+        vec![],
+        vec![],
+        vec![],
+        Default::default(),
+        TYPST_CONTEXT_NO_BUILTIN_FONTS,
+    )
+    .unwrap();
     let missing = bare.text_metrics(Options::default()).err().unwrap();
     assert_eq!(missing.status, TYPST_COMPILE_FAILED);
     assert!(missing

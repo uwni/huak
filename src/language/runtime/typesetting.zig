@@ -49,7 +49,7 @@ pub fn copyOptions(gpa: std.mem.Allocator, options: Options) !Options {
         out.* = try gpa.dupe(u8, in);
         dir_count += 1;
     }
-    const inputs = try gpa.alloc(typst.Input, options.inputs.len);
+    const inputs = try gpa.alloc(Options.Input, options.inputs.len);
     var input_count: usize = 0;
     errdefer {
         for (inputs[0..input_count]) |input| {
@@ -98,12 +98,15 @@ pub fn engineRef(self: *Runtime) !*typst.Engine {
     if (self.shared_engine) |engine| return engine;
     if (self.task_borrow != null) return error.TaskTypographyNotPrepared;
     if (self.engine == null) {
+        const inputs = try self.gpa.alloc(typst.Input, self.options.inputs.len);
+        defer self.gpa.free(inputs);
+        for (inputs, self.options.inputs) |*out, in| out.* = .{ .key = in.key, .value = .{ .text = in.value } };
         const options: typst.EngineOptions = .{
             .font_sources = self.options.font_sources,
             .font_dirs = self.options.font_dirs,
             .system_fonts = self.options.system_fonts,
             .use_bundled_fonts = self.options.use_bundled_fonts,
-            .inputs = self.options.inputs,
+            .inputs = inputs,
         };
         self.engine = self.backends.typst.createEngineWithOptions(&options) catch |err| {
             captureNative(self);

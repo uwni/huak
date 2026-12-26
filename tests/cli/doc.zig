@@ -1,4 +1,4 @@
-//! Process-level acceptance of PDF figures in paged docs, embedded SVG in
+//! Process-level acceptance of native figures in paged docs, embedded SVG in
 //! HTML, snippet checks, and example diagnostics.
 const std = @import("std");
 const h = @import("harness.zig");
@@ -80,13 +80,17 @@ pub fn run(context: *h.Harness) !void {
     _ = try context.invoke(&.{ "doc", pkg_dir, "--check", "--libtypst", context.library }, true);
     try context.absent("out/shapes.pdf");
 
-    // 2. PDF output renders real PDF bytes with rendered example embedded.
+    // 2. The figure label shares the body font. An imported PDF would
+    // introduce a second subset even though both use the same typeface.
     _ = try context.invoke(&.{ "doc", pkg_dir, "--output", pdf_out, "--libtypst", context.library }, true);
     const pdf_bytes = try context.read("out/shapes.pdf");
     try t.expect(std.mem.startsWith(u8, pdf_bytes, "%PDF-"));
     try t.expect(pdf_bytes.len > 1000);
     // Only the body of render_badge supplies the label.
     try h.contains(try context.pdfText("out/shapes.pdf", false), "Ink42");
+    const fonts = try context.process(&.{ "pdffonts", pdf_out });
+    try t.expect(fonts.term == .exited and fonts.term.exited == 0);
+    try t.expectEqual(1, std.mem.count(u8, fonts.stdout, "+LibertinusSerif-Regular"));
 
     // 3. HTML output emits native MathML and embeds rendered example SVG.
     _ = try context.invoke(&.{ "doc", pkg_dir, "--output", html_out, "--libtypst", context.library }, true);

@@ -142,18 +142,18 @@ test "example cursors stay in strict preorder across struct, field, expand_block
         "default picture(40pt, 40pt)",
         "default picture(50pt, 50pt)",
     };
-    var paths: [expected_codes.len]?[]const u8 = undefined;
+    var paths: [expected_codes.len]?model.Figure = undefined;
     for (pkg.examples, expected_codes, &paths, 1..) |ex, expected, *path, id| {
         try std.testing.expectEqual(id, ex.id);
         try std.testing.expectEqualStrings(expected, ex.code);
-        path.* = try a.print("figures/{d}.pdf", .{ex.id});
+        path.* = .{ .file = try a.print("figures/{d}.pdf", .{ex.id}) };
     }
 
     const rendered = try renderTypst(a, pkg, &paths);
 
     // Each code snippet maps to its exact matching asset ID, and submodule overview appears once.
     for (expected_codes, paths) |code, path| {
-        const call = try a.print("#huak_example(\"{s}\", \"{s}\")", .{ code, path.? });
+        const call = try a.print("#huak_example(\"{s}\", \"{s}\")", .{ code, path.?.file });
         try std.testing.expect(std.mem.find(u8, rendered, call) != null);
     }
     const first_sub = std.mem.find(u8, rendered, "Submodule overview (rendered once).").?;

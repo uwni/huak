@@ -35,7 +35,7 @@ test "generated native symbols load with the stable ABI and capabilities" {
     try t.expect(@typeInfo(binding.Functions).@"struct".field_names.len > 0);
     var version: c.TypstVersionInfo = undefined;
     try t.expectEqual(@as(c.TypstStatus, c.TYPST_OK), functions.version_info(&version));
-    try t.expectEqual(@as(u32, 1), version.abi_major);
+    try t.expectEqual(binding.abi_version, binding.packVersion(version.abi_major, version.abi_minor));
     try t.expect(binding.bytes(version.library_version).len > 0);
     try t.expect(binding.bytes(version.typst_version).len > 0);
     const required: u64 = c.TYPST_CAP_PDF | c.TYPST_CAP_NATIVE_SCENE | c.TYPST_CAP_BATCH_LAYOUT | c.TYPST_CAP_TEXT_OUTLINE | c.TYPST_CAP_PDF_CREATOR | c.TYPST_CAP_RASTER_IMAGE;
@@ -131,14 +131,15 @@ test "invalid native requests return per-call diagnostics and allow recovery" {
     defer functions.diagnostics_release(diagnostics);
     var context: ?*c.TypstContext = null;
     defer functions.context_release(context);
-    const invalid = c.TypstContextOptions{ .struct_size = 1, .flags = 0, .fonts = null, .font_count = 0, .files = null, .file_count = 0, .inputs_json = binding.str(""), .font_dirs = null, .font_dir_count = 0 };
+    var invalid = std.mem.zeroes(c.TypstContextOptions);
+    invalid.struct_size = 1;
     try t.expectEqual(@as(c.TypstStatus, c.TYPST_INVALID_ARGUMENT), functions.context_create(&invalid, &context, &diagnostics));
     try t.expect(context == null);
     try t.expect(functions.diagnostics_count(diagnostics) > 0);
     functions.diagnostics_release(diagnostics);
     diagnostics = null;
-    // An ABI 1.3 host's record ends before font_dirs. The library must not
-    // read past struct_size, so this invalid UTF-8 directory is never seen.
+    // The declared prefix ends before font_dirs, so this invalid UTF-8
+    // directory is never seen.
     const malformed = [_]c.TypstStr{.{ .data = "\xff", .len = 1 }};
     var older = std.mem.zeroes(c.TypstContextOptions);
     older.struct_size = @offsetOf(c.TypstContextOptions, "font_dirs");

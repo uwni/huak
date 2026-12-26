@@ -91,6 +91,7 @@ fn independent_c_host_exercises_stable_abi() {
         "acceptance.pdf",
         "native-scene.svg",
         "native-scene.pdf",
+        "scene-input.pdf",
         "outlined.svg",
         "creator-document.pdf",
         "creator-layout.pdf",
@@ -168,6 +169,7 @@ fn independent_c_host_exercises_stable_abi() {
     check_svg(&directory.join("outlined.svg"));
     check_selectable_pdf(&directory.join("acceptance.pdf"));
     check_selectable_pdf(&directory.join("native-scene.pdf"));
+    check_selectable_pdf(&directory.join("scene-input.pdf"));
     let default_creator = format!("Typst {}", typst_core::utils::version().raw());
     for name in [
         "acceptance.pdf",

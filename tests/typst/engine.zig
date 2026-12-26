@@ -11,7 +11,7 @@ test "engine inputs are immutable strings copied before the caller releases stor
     defer library.deinit();
     const key = try testing.allocator.dupe(u8, "caption");
     const value = try testing.allocator.dupe(u8, "Fixed Ω input");
-    var engine = try library.createEngineWithOptions(&.{ .inputs = &.{.{ .key = key, .value = value }} });
+    var engine = try library.createEngineWithOptions(&.{ .inputs = &.{.{ .key = key, .value = .{ .text = value } }} });
     defer engine.deinit();
     testing.allocator.free(key);
     testing.allocator.free(value);
@@ -21,8 +21,11 @@ test "engine inputs are immutable strings copied before the caller releases stor
     var layout = try engine.layoutContent(&.{.{ .source = "sys.inputs.caption", .syntax = .code }}, &metrics, null);
     defer layout.deinit();
     try testing.expect(metrics[0].width > 20);
-    try testing.expectError(error.InvalidArgument, library.createEngineWithOptions(&.{ .inputs = &.{ .{ .key = "duplicate", .value = "1" }, .{ .key = "duplicate", .value = "2" } } }));
-    try testing.expectError(error.InvalidArgument, library.createEngineWithOptions(&.{ .inputs = &.{.{ .key = "", .value = "empty" }} }));
+    try testing.expectError(error.InvalidArgument, library.createEngineWithOptions(&.{ .inputs = &.{
+        .{ .key = "duplicate", .value = .{ .text = "1" } },
+        .{ .key = "duplicate", .value = .{ .text = "2" } },
+    } }));
+    try testing.expectError(error.InvalidArgument, library.createEngineWithOptions(&.{ .inputs = &.{.{ .key = "", .value = .{ .text = "empty" } }} }));
 }
 
 test "custom font bytes are copied and retained by independent text frames" {

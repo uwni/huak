@@ -36,7 +36,7 @@ pub unsafe extern "C" fn typst_context_create(
                     ))
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            let inputs = text(config.inputs_json, "inputs JSON")?;
+            let inputs = value::bindings(config.inputs, config.input_count, Default::default())?;
             let context =
                 crate::context::Context::new(fonts, font_dirs, files, inputs, config.flags)?;
             out.write(owned(TypstContext { inner: context }));

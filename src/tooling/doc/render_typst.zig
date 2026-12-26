@@ -20,12 +20,12 @@ pub fn templatePreamble() []const u8 {
     return raw_template;
 }
 
-/// Asset paths are indexed by `example.id - 1`. A null entry leaves the code
+/// Figure references are indexed by `example.id - 1`. A null entry leaves the code
 /// unillustrated. Pass `&.{}` to show only code throughout the document.
 pub fn renderTypst(
     allocator: std.mem.Allocator,
     pkg: PackageDoc,
-    asset_paths: []const ?[]const u8,
+    figures: []const ?model.Figure,
 ) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
@@ -37,7 +37,7 @@ pub fn renderTypst(
     try writeTypstString(&out.writer, syntax);
     try out.writer.writeAll("))\n");
     try writeHeader(&out.writer, pkg.meta);
-    try writeModule(&out.writer, pkg.root, 1, asset_paths, &cursor);
+    try writeModule(&out.writer, pkg.root, 1, figures, &cursor);
     std.debug.assert(cursor == pkg.examples.len);
     return out.toOwnedSlice();
 }
@@ -69,12 +69,12 @@ fn writeModule(
     w: *std.Io.Writer,
     mod: ModuleDoc,
     heading_level: usize,
-    asset_paths: []const ?[]const u8,
+    figures: []const ?model.Figure,
     cursor: *usize,
 ) std.Io.Writer.Error!void {
     if (mod.doc) |doc_text| {
         if (heading_level > 1) try w.writeAll("#huak_group[\n");
-        try writeDocMarkup(w, doc_text, asset_paths, cursor);
+        try writeDocMarkup(w, doc_text, figures, cursor);
         if (heading_level > 1) try w.writeAll("\n]");
         try w.writeAll("\n\n");
     }
@@ -82,7 +82,7 @@ fn writeModule(
         try w.writeAll("#huak_modules()\n\n");
     }
     for (mod.items) |item| {
-        try writeItem(w, item, heading_level + 1, asset_paths, cursor);
+        try writeItem(w, item, heading_level + 1, figures, cursor);
     }
 }
 
@@ -90,7 +90,7 @@ fn writeItem(
     w: *std.Io.Writer,
     item: Item,
     heading_level: usize,
-    asset_paths: []const ?[]const u8,
+    figures: []const ?model.Figure,
     cursor: *usize,
 ) !void {
     try w.print("#huak_item(\n  level: {d},\n  name: ", .{@min(heading_level, 6)});
@@ -117,7 +117,7 @@ fn writeItem(
 
     if (item.doc) |doc_text| {
         try w.writeAll(",\n  doc: [\n");
-        try writeDocMarkup(w, doc_text, asset_paths, cursor);
+        try writeDocMarkup(w, doc_text, figures, cursor);
         try w.writeAll("\n  ]");
     }
 
@@ -132,7 +132,7 @@ fn writeItem(
             if (field.default_str) |def| try writeTypstString(w, def) else try w.writeAll("none");
             try w.print(", positional: {}, doc: [", .{field.positional});
             if (field.doc) |doc_text| {
-                try writeDocMarkup(w, doc_text, asset_paths, cursor);
+                try writeDocMarkup(w, doc_text, figures, cursor);
             }
             try w.writeAll("]),\n");
         }
@@ -148,7 +148,7 @@ fn writeItem(
             if (cmd.signature) |cmd_sig| try writeTypstString(w, cmd_sig) else try w.writeAll("none");
             try w.writeAll(", doc: [");
             if (cmd.doc) |cmd_doc| {
-                try writeDocMarkup(w, cmd_doc, asset_paths, cursor);
+                try writeDocMarkup(w, cmd_doc, figures, cursor);
             }
             try w.writeAll("]),\n");
         }
@@ -158,7 +158,7 @@ fn writeItem(
     try w.writeAll(",\n)\n\n");
 
     if (item.submodule) |sub| {
-        try writeModule(w, sub.*, heading_level, asset_paths, cursor);
+        try writeModule(w, sub.*, heading_level, figures, cursor);
     }
 }
 
@@ -168,7 +168,7 @@ fn writeItem(
 fn writeDocMarkup(
     w: *std.Io.Writer,
     doc_text: []const u8,
-    asset_paths: []const ?[]const u8,
+    figures: []const ?model.Figure,
     cursor: *usize,
 ) !void {
     var it: FenceIterator = .{ .text = doc_text };
@@ -177,12 +177,22 @@ fn writeDocMarkup(
         try w.writeAll(doc_text[pos..fence.start]);
         const ex_index = cursor.*;
         cursor.* += 1;
-        const asset = if (fence.kind == .render and ex_index < asset_paths.len) asset_paths[ex_index] else null;
-        if (asset) |path| {
+        const asset = if (fence.kind == .render and ex_index < figures.len) figures[ex_index] else null;
+        if (asset) |figure| {
             try w.writeAll("#huak_example(");
             try writeTypstString(w, fence.code);
             try w.writeAll(", ");
-            try writeTypstString(w, path);
+            switch (figure) {
+                .file => |path| try writeTypstString(w, path),
+                .input => |key| {
+                    // Measure without the column's width constraint. A scale
+                    // specified as an absolute length measures in the column
+                    // first, which can hide overflow of a wider drawing.
+                    try w.writeAll("layout(size => { let fig = sys.inputs.at(");
+                    try writeTypstString(w, key);
+                    try w.writeAll(")\n  scale(100% * (size.width / measure(fig).width), reflow: true, fig) })");
+                },
+            }
             try w.writeByte(')');
         } else {
             try w.writeAll("#huak_code(");
@@ -236,7 +246,7 @@ test "renderTypst emits template calls with side-by-side examples" {
             .code = "default picture(20pt, 20pt)",
         }},
     };
-    const rendered = try renderTypst(std.testing.allocator, pkg, &.{"assets/example-001.svg"});
+    const rendered = try renderTypst(std.testing.allocator, pkg, &.{.{ .file = "assets/example-001.svg" }});
     defer std.testing.allocator.free(rendered);
     try std.testing.expect(std.mem.find(u8, rendered, "#show: huak_doc.with(") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "#set raw(syntaxes: bytes(") != null);
@@ -244,4 +254,8 @@ test "renderTypst emits template calls with side-by-side examples" {
     try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(20pt, 20pt)\", \"assets/example-001.svg\")") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "Intro $alpha + beta$.") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "dot <r>") != null);
+    const native = try renderTypst(std.testing.allocator, pkg, &.{.{ .input = "named \"figure\"" }});
+    defer std.testing.allocator.free(native);
+    try std.testing.expect(std.mem.find(u8, native, "sys.inputs.at(\"named \\\"figure\\\"\")") != null);
+    try std.testing.expect(std.mem.find(u8, native, "assets/example-") == null);
 }

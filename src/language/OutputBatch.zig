@@ -180,11 +180,16 @@ pub fn validate(self: *const OutputBatch, index: usize, format: renderer.Format)
     try format.validate(target.view.animation() != null);
 }
 
-pub fn render(self: *const OutputBatch, allocator: std.mem.Allocator, index: usize, format: renderer.Format, workers: Workers, diagnostic: *?typst.Buffer) !renderer.Output {
+/// The selected view is borrowed until the corresponding output is released.
+pub fn scene(self: *const OutputBatch, index: usize, workers: Workers) !renderer.Scene {
     const target = self.entries[index] orelse return error.ReleasedOutput;
-    var scene = target.scene();
-    scene.workers = workers;
-    return scene.render(allocator, self.library, format, diagnostic);
+    var view = target.scene();
+    view.workers = workers;
+    return view;
+}
+
+pub fn render(self: *const OutputBatch, allocator: std.mem.Allocator, index: usize, format: renderer.Format, workers: Workers, diagnostic: *?typst.Buffer) !renderer.Output {
+    return (try self.scene(index, workers)).render(allocator, self.library, format, diagnostic);
 }
 
 /// Different indices may be released concurrently. The same index must not

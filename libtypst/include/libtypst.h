@@ -9,7 +9,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define TYPST_ABI_VERSION 65550
+/**
+ * Version of the C contract, independent of the Typst implementation version.
+ */
+#define TYPST_ABI_VERSION 131072
 
 #define TYPST_CAP_PDF 1
 
@@ -146,6 +149,11 @@
  * that handle retains.
  */
 #define TYPST_VALUE_MODULE_HANDLE 11
+
+/**
+ * A retained drawing, usable as ordinary content at its natural size.
+ */
+#define TYPST_VALUE_SCENE 12
 
 /**
  * The source binds the queried name itself, for example with `let` or as a
@@ -313,29 +321,6 @@ typedef struct TypstFile {
   struct TypstBytes data;
 } TypstFile;
 
-/**
- * Pass by pointer. Zero/null fields request defaults. Unknown trailing fields
- * are ignored; this library reads no more than struct_size bytes.
- */
-typedef struct TypstContextOptions {
-  uint32_t struct_size;
-  uint32_t flags;
-  const struct TypstFontSource *fonts;
-  size_t font_count;
-  const struct TypstFile *files;
-  size_t file_count;
-  /**
-   * JSON object made available as Typst sys.inputs, using upstream decoding.
-   */
-  struct TypstStr inputs_json;
-  /**
-   * Directories that typst-kit scans recursively for fonts. Fonts are read
-   * when first used. Requires TYPST_CAP_FONT_DISCOVERY.
-   */
-  const struct TypstStr *font_dirs;
-  size_t font_dir_count;
-} TypstContextOptions;
-
 typedef struct TypstColor {
   double r;
   double g;
@@ -348,7 +333,8 @@ typedef struct TypstColor {
  * BOOL/INT/TEMPLATE/MODULE_HANDLE use `integer`, FLOAT/LENGTH
  * use `number`, STRING uses `text`, COLOR uses `color`, ARRAY uses
  * `items/item_count`, DICT uses `bindings/binding_count`, and MODULE uses
- * `text` with `bindings/binding_count`.
+ * `text` with `bindings/binding_count`. SCENE borrows a non-null `scene`
+ * from this library for the call. The resulting content owns its drawing.
  * `reserved` must be zero. Nested inputs are limited to depth 64 and one
  * million nodes per request. These are C contract kinds, not Rust enum values.
  */
@@ -363,6 +349,7 @@ typedef struct TypstValueInput {
   size_t item_count;
   const struct TypstBinding *bindings;
   size_t binding_count;
+  const struct TypstScene *scene;
 } TypstValueInput;
 
 /**
@@ -372,6 +359,31 @@ typedef struct TypstBinding {
   struct TypstStr name;
   const struct TypstValueInput *value;
 } TypstBinding;
+
+/**
+ * Pass by pointer. Zero/null fields request defaults. Unknown trailing fields
+ * are ignored; this library reads no more than struct_size bytes.
+ */
+typedef struct TypstContextOptions {
+  uint32_t struct_size;
+  uint32_t flags;
+  const struct TypstFontSource *fonts;
+  size_t font_count;
+  const struct TypstFile *files;
+  size_t file_count;
+  /**
+   * Named values available as sys.inputs. The context owns its copy.
+   * Template and module indices are local to layout/evaluation requests.
+   */
+  const struct TypstBinding *inputs;
+  size_t input_count;
+  /**
+   * Directories that typst-kit scans recursively for fonts. Fonts are read
+   * when first used. Requires TYPST_CAP_FONT_DISCOVERY.
+   */
+  const struct TypstStr *font_dirs;
+  size_t font_dir_count;
+} TypstContextOptions;
 
 /**
  * Pass by pointer; null selects defaults. `bindings` are names visible to the
