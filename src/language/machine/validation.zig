@@ -3,6 +3,7 @@ const std = @import("std");
 const units = @import("drawing").units;
 const bytecode = @import("../bytecode.zig");
 const function_types = @import("../function_types.zig");
+const numeric = @import("../numeric.zig");
 const types = @import("../types.zig");
 const Value = types.Value;
 const Type = types.Type;
@@ -21,10 +22,7 @@ pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []con
             if (!std.math.isFinite(numeric_value)) return self.fail("parameter '{s}' must be finite", .{parameter.name});
             break :blk .{ .number = numeric_value };
         },
-        .length, .angle => blk: {
-            const value: Value = .{ .quantity = units.parseLiteral(text) catch return self.fail("parameter '{s}' requires a finite quantity with a unit", .{parameter.name}) };
-            break :blk try coerce(self, value, parameter.kind);
-        },
+        .length, .angle => .{ .quantity = units.parseLiteral(text) catch return self.fail("parameter '{s}' requires a finite quantity with a unit", .{parameter.name}) },
         .boolean => if (std.mem.eql(u8, text, "true")) .{ .boolean = true } else if (std.mem.eql(u8, text, "false")) .{ .boolean = false } else return self.fail("parameter '{s}' must be true or false", .{parameter.name}),
         .string => blk: {
             if (!std.unicode.utf8ValidateSlice(text)) return self.fail("parameter '{s}' must be valid UTF-8", .{parameter.name});
@@ -60,11 +58,37 @@ pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value
 }
 
 fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
-    if (!expected.convertsOnStore(value.valueType())) return value;
-    const target = expected.unwrap();
-    if (target.is(.number)) return .{ .number = @floatFromInt(value.int) };
-    const magnitude = try number(self, value);
-    return .{ .quantity = if (target.is(.length)) units.fromPoints(magnitude) else .{ .value = magnitude, .dimension = .rotation } };
+    return convert(self, value, numeric.conversionMode(expected, value.valueType()));
+}
+
+fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Error!Value {
+    return switch (mode) {
+        .tagged => value,
+        .to_number => .{ .number = @floatFromInt(value.int) },
+        .to_length => .{ .quantity = units.fromPoints(try magnitude(self, value)) },
+        .to_angle => .{ .quantity = .{ .value = try magnitude(self, value), .dimension = .rotation } },
+        else => unreachable,
+    };
+}
+
+/// Store or return a defined register. Its scalar inputs were checked at
+/// their producers. Dynamic assignments still need their compatibility
+/// check, and a template still needs materialization at this boundary.
+pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, expected: Type) Error!Value {
+    if (mode != .tagged) {
+        if ((value != .int and value != .number and value != .quantity) or
+            mode != numeric.conversionMode(expected, value.valueType()))
+            return self.fail("invalid bytecode numeric conversion", .{});
+        return convert(self, value, mode);
+    }
+    switch (value) {
+        .int => if (expected.is(.int)) return value,
+        .number => if (expected.is(.number)) return value,
+        .quantity => if (expected.eql(value.valueType())) return value,
+        .boolean => if (expected.is(.boolean)) return value,
+        else => return coerce(self, try templates.materialize(self, value), expected),
+    }
+    return coerceValidated(self, value, expected);
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
@@ -220,12 +244,16 @@ pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
     }
 }
 
-pub fn number(self: *Machine, value: Value) Error!f64 {
-    const result = switch (value) {
+fn magnitude(self: *Machine, value: Value) Error!f64 {
+    return switch (value) {
         .int => |integer| @as(f64, @floatFromInt(integer)),
         .number => |float| float,
         else => return self.fail("expected a number, received {f}", .{self.program.fmtType(value.valueType())}),
     };
+}
+
+pub fn number(self: *Machine, value: Value) Error!f64 {
+    const result = try magnitude(self, value);
     if (!std.math.isFinite(result)) return self.fail("number must be finite", .{});
     return result;
 }

@@ -4,13 +4,14 @@
 //! window needed by the result, including at joins and across loop back edges.
 const std = @import("std");
 const bc = @import("bytecode.zig");
+const specialization = @import("specialization.zig");
 const Instruction = bc.Instruction;
 const Allocator = std.mem.Allocator;
 const Error = Allocator.Error || error{ InvalidBytecode, BytecodeCapacity };
 
 /// Heights before each reachable PC. The task planner also needs this proof
 /// to start an isolated RHS without depending on any pending operands.
-fn depths(allocator: Allocator, code: []const Instruction) Error![]const ?u32 {
+fn depths(allocator: Allocator, code: []const Instruction, peak: *u32) Error![]const ?u32 {
     if (code.len == 0) return error.InvalidBytecode;
     if (code.len > std.math.maxInt(u32)) return error.BytecodeCapacity;
     const heights = try allocator.alloc(?u32, code.len);
@@ -26,6 +27,7 @@ fn depths(allocator: Allocator, code: []const Instruction) Error![]const ?u32 {
         const before = heights[ip].?;
         if (n.consumed > before) return error.InvalidBytecode;
         const after = std.math.add(u32, before - n.consumed, n.produced) catch return error.BytecodeCapacity;
+        peak.* = @max(peak.*, after);
         for (ins.successors(ip)) |successor| {
             const to = successor orelse continue;
             if (to >= code.len) return error.InvalidBytecode;
@@ -56,15 +58,22 @@ pub const Layout = struct {
 /// return its temporary layout in scratch. The input stays borrowed. No mutation
 /// of the function on failure. This is a strict assembler, never a preflight
 /// for executing arbitrary register code. Descriptor, binding and data checks
-/// stay at the instruction that observes them.
-pub fn allocate(function: *bc.Function, storage: Allocator, scratch: Allocator) Error!Layout {
+/// stay at the instruction that observes them. Only linked compiler output
+/// supplies the program descriptors needed to specialize numeric producers.
+pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Allocator, scratch: Allocator) Error!Layout {
     const locals = std.math.cast(u32, function.local_types.len) orelse return error.BytecodeCapacity;
-    const heights = try depths(scratch, function.code);
+    var peak: u32 = 0;
+    const heights = try depths(scratch, function.code, &peak);
     errdefer scratch.free(heights);
     const starts = try bc.blockStarts(scratch, function.code);
     errdefer scratch.free(starts);
     const code = try storage.dupe(Instruction, function.code);
     errdefer storage.free(code);
+    var small: [64]specialization.Fact = undefined;
+    const spill = program != null and peak > small.len;
+    const facts = if (spill) try scratch.alloc(specialization.Fact, peak) else &small;
+    defer if (spill) scratch.free(facts);
+    var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
     var start: usize = 0;
     for (code, heights, starts, 0..) |*ins, height, boundary, ip| {
         if (ins.mode != .unallocated) return error.InvalidBytecode;
@@ -79,6 +88,7 @@ pub fn allocate(function: *bc.Function, storage: Allocator, scratch: Allocator) 
         const n = ins.arity().?;
         const base = std.math.add(u32, locals, before - n.consumed) catch return error.BytecodeCapacity;
         ins.mode = .tagged;
+        if (scalar) |*state| state.select(ins, before, n, boundary);
         ins.dst = if (n.produced != 0 or info.inputs == .dst) base else 0;
         switch (info.inputs) {
             // Windows with two immediates start at dst. The lower prefix is

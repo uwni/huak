@@ -1,0 +1,194 @@
+//! Numeric representation proofs, checked kernels and register boundaries.
+const std = @import("std");
+const t = std.testing;
+const compiler = @import("../../compiler.zig");
+const bc = @import("../../bytecode.zig");
+const Machine = @import("../../Machine.zig");
+const I = bc.Instruction;
+const testing = @import("testing.zig");
+const units = bc.types.units;
+
+fn compile(source: []const u8, optimize: bool) !bc.Program {
+    var diagnostic: ?compiler.Diagnostic = null;
+    return compiler.compile(t.allocator, source, "scalars.huak", .{ .optimize = optimize }, &diagnostic) catch |err| {
+        if (diagnostic) |d| std.debug.print("{s}\n", .{d.text()});
+        return err;
+    };
+}
+
+fn has(program: *const bc.Program, op: bc.Op, mode: I.Mode) bool {
+    for (program.functions) |f| for (f.code) |ins| {
+        if (ins.op == op and ins.mode == mode) return true;
+    };
+    return false;
+}
+
+test "register producers select scalar arithmetic, comparison, unit and conversion modes" {
+    const source =
+        \\param n:int=3
+        \\param x:float=1.25
+        \\param side:length=2mm
+        \\fn widen(i:int)->float i end
+        \\fn combine(a:float, b:float)->float (a+b)*b end
+        \\val:=combine(x, widen(n))
+        \\square:=n*n
+        \\promoted:float:=n
+        \\converted:length:=n
+        \\theta:angle:=x
+        \\ratio:=(side*side)/(side*side)
+        \\mixed:=x<n
+        \\forward:=n+x
+        \\sum:=0
+        \\for i in 1:n do sum=sum+i end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(source, optimize);
+        defer program.deinit();
+        try t.expect(has(&program, .multiply, .int));
+        try t.expect(has(&program, .add, .float));
+        try t.expect(has(&program, .add, .int_float));
+        try t.expect(has(&program, .multiply, .number_float));
+        try t.expect(has(&program, .less, .float_int));
+        try t.expect(has(&program, .multiply, .quantity));
+        try t.expect(has(&program, .divide, .quantity));
+        try t.expect(has(&program, .store_global, .to_number));
+        try t.expect(has(&program, .store_global, .to_length));
+        try t.expect(has(&program, .store_global, .to_angle));
+        try t.expect(has(&program, .return_value, .to_number));
+        try t.expect(has(&program, .add, .int));
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(12.75, vm.getGlobal("val").?.number);
+        try t.expectEqual(9, vm.getGlobal("square").?.int);
+        try t.expectEqual(3, vm.getGlobal("promoted").?.number);
+        try t.expectEqual(units.fromPoints(3), vm.getGlobal("converted").?.quantity);
+        try t.expectEqual(try units.applyUnit(1.25, .rad), vm.getGlobal("theta").?.quantity);
+        try t.expectEqual(1, vm.getGlobal("ratio").?.number);
+        try t.expect(vm.getGlobal("mixed").?.boolean);
+        try t.expectEqual(4.25, vm.getGlobal("forward").?.number);
+        try t.expectEqual(6, vm.getGlobal("sum").?.int);
+    }
+}
+
+test "mixed joins do not round integers until a store and any operands keep their tags" {
+    const source =
+        \\param flag:bool=true
+        \\param n:int=9007199254740993
+        \\param x:float=9007199254740992.0
+        \\direct:=(if flag then n else x end)==x
+        \\stored:=if flag then n else x end
+        \\rounded:=stored==x
+        \\exact:=n>x and x<n and n!=x
+        \\fn dynamic(v:any)->any v+1 end
+        \\result:=dynamic(if flag then n else x end)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(source, optimize);
+        defer program.deinit();
+        try t.expect(has(&program, .equal, .tagged));
+        try t.expect(has(&program, .add, .tagged));
+        for ([_]bool{ false, true }) |flag| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            _ = try vm.execute(&.{.{ .name = "flag", .value = if (flag) "true" else "false" }});
+            try t.expectEqual(!flag, vm.getGlobal("direct").?.boolean);
+            try t.expect(vm.getGlobal("rounded").?.boolean);
+            try t.expect(vm.getGlobal("exact").?.boolean);
+            if (flag) try t.expectEqual(9007199254740994, vm.getGlobal("result").?.int) else try t.expectEqual(9007199254740992.0, vm.getGlobal("result").?.number);
+        }
+    }
+}
+
+test "float parameters retain a host's dimensionless quantity for unary and mixed comparisons" {
+    const source =
+        \\fn inspect(x:float)->list [x==9007199254740993,9007199254740993>x,-x,x+0] end
+        \\probe:=inspect
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(source, optimize);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        const x: f64 = 9007199254740992;
+        for ([_]bc.Value{ .{ .number = x }, .{ .quantity = .{ .value = x } } }) |input| {
+            const result = (try vm.invokeFunction(vm.getGlobal("probe").?, &.{input})).list;
+            try t.expectEqual(input == .quantity, result.get(0).boolean);
+            try t.expectEqual(input == .number, result.get(1).boolean);
+            try t.expectEqual(std.meta.activeTag(input), std.meta.activeTag(result.get(2)));
+            try t.expectEqual(-x, (try bc.types.asQuantity(result.get(2))).value);
+            try t.expectEqual(x, result.get(3).number);
+        }
+    }
+}
+
+test "typed instructions and tagged equivalents fail at the same PC for every budget prefix" {
+    const cases = [_]struct { source: []const u8, message: []const u8 }{
+        .{ .source = "param n:int=9223372036854775807; a:=n==1; b:float:=n; broken:=n+1", .message = "integer overflow" },
+        .{ .source = "param n:int=-9223372036854775808; a:=n%(-1); broken:=-n", .message = "integer overflow" },
+        .{ .source = "param x:float=1e308; a:=x!=0.0; broken:=2*x", .message = "arithmetic produced a non-finite value" },
+        .{ .source = "param x:float=-0.0; a:=1mm*x; broken:=1mm/a", .message = "division by zero" },
+        .{ .source = "param n:int=128; broken:=1mm^n", .message = "quantity dimension exponent overflow" },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(case.source, optimize);
+        defer program.deinit();
+        const original = &program.functions[program.entry];
+        const tagged = try t.allocator.dupe(I, original.code);
+        defer t.allocator.free(tagged);
+        var changed = false;
+        for (tagged) |*instruction| {
+            if (instruction.mode == .dead or instruction.mode == .tagged) continue;
+            instruction.mode = .tagged;
+            changed = true;
+        }
+        try t.expect(changed);
+        var entry = original.*;
+        entry.code = tagged;
+        var reference = program;
+        reference.functions = &.{entry};
+        try t.expectEqual(0, reference.entry);
+        for (0..tagged.len * 2 + 1) |limit| {
+            var fast = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer fast.deinit();
+            var generic = try Machine.init(t.allocator, &reference, .{}, .{ .instructions = limit });
+            defer generic.deinit();
+            try t.expectError(error.RuntimeFailed, fast.execute(&.{}));
+            try t.expectError(error.RuntimeFailed, generic.execute(&.{}));
+            try t.expectEqual(generic.steps, fast.steps);
+            try t.expectEqualDeep(generic.failure.?.trace, fast.failure.?.trace);
+            try t.expectEqualStrings(generic.failure.?.text(), fast.failure.?.text());
+            try t.expectEqualDeep(generic.initialized, fast.initialized);
+            try t.expectEqualDeep(generic.globals, fast.globals);
+            if (std.mem.eql(u8, fast.failure.?.text(), case.message)) break;
+        } else return error.MissingArithmeticFailure;
+    };
+}
+
+test "typed register bytecode validates input representations, conversions, units and output windows" {
+    const input: bc.Value = .{ .number = 2 };
+    const quantity: bc.Value = .{ .quantity = try units.applyUnit(1, .mm) };
+    const cases = [_]struct { instruction: I, value: bc.Value }{
+        .{ .instruction = .{ .op = .add, .mode = .int_number }, .value = input },
+        .{ .instruction = .{ .op = .subtract, .mode = .number }, .value = .{ .quantity = .{ .value = 2 } } },
+        .{ .instruction = .{ .op = .multiply, .mode = .float }, .value = quantity },
+        .{ .instruction = .{ .op = .divide, .mode = .quantity }, .value = input },
+        .{ .instruction = .{ .op = .negate, .mode = .int_number }, .value = input },
+        .{ .instruction = .{ .op = .equal, .mode = .number, .dst = 1 }, .value = input },
+        .{ .instruction = .{ .op = .store_global, .mode = .to_number }, .value = input },
+        .{ .instruction = .{ .op = .store_global, .mode = .to_angle }, .value = .{ .int = 2 } },
+        .{ .instruction = .{ .op = .call, .mode = .to_number }, .value = input },
+    };
+    for (cases) |case| {
+        const code = [_]I{ .{ .op = .constant, .mode = .tagged }, case.instruction, .{ .op = .halt, .mode = .tagged } };
+        const function: bc.Function = .{ .name = "script", .parameters = &.{}, .result = .unit, .local_types = &.{}, .code = &code, .frame_len = 1 };
+        var program = try testing.registerProgram(&.{function}, &.{case.value}, &.{"out"}, &.{.number});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(2, vm.steps);
+        try t.expect(vm.getGlobal("out") == null);
+    }
+}

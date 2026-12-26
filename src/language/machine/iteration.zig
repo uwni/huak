@@ -76,8 +76,6 @@ pub fn initializeRange(self: *Machine, start: Value, stop: Value, step: Value) E
 pub fn rangeTest(self: *Machine, current: Value, stop: Value, step: Value) Error!bool {
     const direction = (types.asQuantity(step) catch return self.fail("range step must be numeric", .{})).value;
     if (direction == 0) return self.fail("range step must not be zero", .{});
-    try validation.checkFinite(self, current);
-    try validation.checkFinite(self, stop);
     const order = try operators.compare(self, current, stop);
     return if (direction > 0) order != .gt else order != .lt;
 }

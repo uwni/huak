@@ -27,7 +27,7 @@ pub fn assign(program: *bytecode.Program, functions: []const bytecode.Function, 
     const storage = program.arena.allocator();
     const result = try storage.dupe(bytecode.Function, functions);
     for (result) |*function| {
-        const layout = try bytecode.registers.allocate(function, storage, scratch);
+        const layout = try bytecode.registers.allocate(function, null, storage, scratch);
         defer layout.deinit(scratch);
     }
     program.functions = result;

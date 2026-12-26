@@ -284,7 +284,7 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
         };
         const value = if (supplied) |text| try validation.parseParameter(self, parameter.*, text) else parameter.default orelse return self.fail("required parameter '{s}' is missing", .{parameter.name});
         try validation.checkFiniteExternal(self, value);
-        self.globals[parameter.global] = try validation.coerce(self, value, parameter.kind);
+        self.globals[parameter.global] = try validation.coerceValidated(self, value, parameter.kind);
         self.initialized[parameter.global] = true;
     }
     self.parameters_prepared = true;
@@ -317,6 +317,7 @@ test {
     _ = @import("tests/machine/function_calls.zig");
     _ = @import("tests/machine/interpreter.zig");
     _ = @import("tests/machine/registers.zig");
+    _ = @import("tests/machine/scalars.zig");
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
     _ = @import("tests/machine/ranges.zig");

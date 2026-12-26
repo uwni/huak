@@ -24,7 +24,8 @@ Huak 绘图脚本语言的完整前端、优化器、虚拟机、并行构图调
 | [module_graph/](module_graph/README.md)、[precedence/](precedence/README.md)、[types/](types/README.md) | 模块导入图、自定义运算符/mixfix 优先级与语言类型系统 |
 | [builtin/](builtin/README.md)（`builtin.zig`） | 按命名空间声明的内建函数静态签名表 |
 | [compiler/](compiler/README.md)（`compiler.zig`）、[optimizer/](optimizer/README.md)（`optimizer.zig`） | 名称与类型检查、字节码降级及常量折叠/传播/死分支消除 |
-| [Instruction.zig](Instruction.zig)、[registers.zig](registers.zig)、`bytecode.zig` | 指令效果、控制流与寄存器分配，程序与源码位置表 |
+| [Instruction.zig](Instruction.zig)、[registers.zig](registers.zig)、[specialization.zig](specialization.zig)、`bytecode.zig` | 指令效果、控制流与寄存器分配、数值操作数表示、程序与源码位置表 |
+| [numeric.zig](numeric.zig) | 常量折叠和 VM 共用的整数算术、精确比较及量纲运算入口 |
 | `Machine.zig`、[machine/](machine/README.md) | 寄存器式字节码 VM、调用帧、执行预算与运行时诊断 |
 | `Runtime.zig`、`OutputBatch.zig`、[runtime/](runtime/README.md)、[tasks/](tasks/README.md) | 宿主资源登记表、内建函数执行实现、副作用分析与并行构图任务调度 |
 | [symbolic/](symbolic/README.md) | 通用前向符号解释器、基本块控制流 DAG 与条件谓词分析 |

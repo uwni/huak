@@ -11,12 +11,80 @@ dst: u32 = 0,
 a: u32 = 0,
 b: u32 = 0,
 
-/// A numeric mode requires proof of the exact tag of *every* input.
-/// Mixed operands, unit-bearing values and uncertain joins stay tagged.
-/// A mode never licenses skipping finite, overflow or domain checks.
+/// Numeric operands after register allocation. A stored float may still
+/// be a dimensionless quantity. In that case use quantity semantics, even
+/// for comparisons with an integer. A literal number requires the f64 tag.
+pub const Scalar = enum { int, number, quantity, float };
+
+/// A numeric mode describes ordered inputs. Conversions are attached to
+/// their original assignment PC, so no new tick or failure site is needed.
 /// A dead PC retains its opcode, immediates and location for inspection
 /// and static analysis. It cannot be used as an execution or task entry.
-pub const Mode = enum { unallocated, dead, tagged, int, number };
+pub const Mode = enum {
+    unallocated,
+    dead,
+    tagged,
+    int,
+    number,
+    quantity,
+    float,
+    int_number,
+    number_int,
+    int_quantity,
+    quantity_int,
+    number_quantity,
+    quantity_number,
+    int_float,
+    float_int,
+    number_float,
+    float_number,
+    quantity_float,
+    float_quantity,
+    to_number,
+    to_length,
+    to_angle,
+
+    // A homogeneous mode also describes one unary input.
+    const pairs = [4][4]Mode{
+        .{ .int, .int_number, .int_quantity, .int_float },
+        .{ .number_int, .number, .number_quantity, .number_float },
+        .{ .quantity_int, .quantity_number, .quantity, .quantity_float },
+        .{ .float_int, .float_number, .float_quantity, .float },
+    };
+
+    pub fn binary(left: Scalar, right: Scalar) Mode {
+        return pairs[@backingInt(left)][@backingInt(right)];
+    }
+
+    const operands = table: {
+        var entries = std.EnumArray(Mode, ?[2]Scalar).initFill(null);
+        for (pairs, std.enums.values(Scalar)) |row, a| {
+            for (row, std.enums.values(Scalar)) |mode, b| entries.set(mode, .{ a, b });
+        }
+        break :table entries;
+    };
+
+    pub fn inputs(mode: Mode) ?[2]Scalar {
+        return operands.get(mode);
+    }
+
+    pub fn conversion(mode: Mode) bool {
+        return switch (mode) {
+            .to_number, .to_length, .to_angle => true,
+            else => false,
+        };
+    }
+
+    pub fn accepts(mode: Mode, op: Op) bool {
+        return switch (mode) {
+            .unallocated, .dead => false,
+            .tagged => true,
+            .to_number, .to_length, .to_angle => op == .store_local or op == .store_global or op == .return_value,
+            .int, .number, .quantity, .float => op.info().numeric != .unsupported,
+            else => op.info().numeric != .unsupported and op.info().inputs == .ab,
+        };
+    }
+};
 
 pub const Op = enum {
     constant,
@@ -302,8 +370,7 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
     switch (self.mode) {
         .unallocated => return error.Unallocated,
         .dead => return error.DeadInstruction,
-        .tagged => {},
-        .int, .number => if (info.numeric == .unsupported) return error.InvalidMode,
+        else => if (!self.mode.accepts(self.op)) return error.InvalidMode,
     }
     const n = self.arity() orelse return error.InvalidRegister;
     const writes: Window = if (info.effect == .write_local)

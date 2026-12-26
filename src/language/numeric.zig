@@ -1,6 +1,7 @@
 //! Exact scalar arithmetic shared by the executor and compile-time optimizer.
 const std = @import("std");
 const Op = @import("bytecode.zig").Op;
+const Mode = @import("Instruction.zig").Mode;
 const Comparison = @import("drawing").expr.Comparison;
 const types = @import("types.zig");
 const Value = types.Value;
@@ -17,12 +18,21 @@ pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Val
 
 pub fn negate(value: Value) ValueError!Value {
     return switch (value) {
-        .int => |integer| .{ .int = try integerNegate(integer) },
-        .number => |numeric_value| .{ .number = if (std.math.isFinite(numeric_value)) -numeric_value else return error.NonFinite },
-        .quantity => |quantity| .{ .quantity = if (std.math.isFinite(quantity.value)) quantity.negate() else return error.NonFinite },
+        .int => |integer| negateFinite(integer),
+        .number => |x| if (std.math.isFinite(x)) negateFinite(x) else error.NonFinite,
+        .quantity => |q| negateFinite(try q.checked()),
         .vec2 => |pair| .{ .vec2 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
         .vec3 => |pair| .{ .vec3 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
         else => error.TypeMismatch,
+    };
+}
+
+pub fn negateFinite(x: anytype) NumericError!Value {
+    return switch (@TypeOf(x)) {
+        i64 => .{ .int = try integerSubtract(0, x) },
+        f64 => .{ .number = -x },
+        units.Quantity => .{ .quantity = x.negate() },
+        else => @compileError("expected a scalar"),
     };
 }
 
@@ -35,18 +45,34 @@ pub fn compare(left: Value, right: Value) CompareError!std.math.Order {
     }
     return switch (left) {
         .int => |integer| switch (right) {
-            .int => |other| std.math.order(integer, other),
-            .number => |float| if (std.math.isFinite(float)) compareIntegerFloat(integer, float) else error.NonFinite,
+            .int => |other| compareFinite(integer, other),
+            .number => |float| if (std.math.isFinite(float)) compareFinite(integer, float) else error.NonFinite,
             else => error.IncompatibleValues,
         },
         .number => |float| if (!std.math.isFinite(float)) error.NonFinite else switch (right) {
-            .int => |integer| reverseOrder(compareIntegerFloat(integer, float)),
-            .number => |other| if (std.math.isFinite(other)) std.math.order(float, other) else error.NonFinite,
+            .int => |integer| compareFinite(float, integer),
+            .number => |other| if (std.math.isFinite(other)) compareFinite(float, other) else error.NonFinite,
             else => error.IncompatibleValues,
         },
         .string => |string| if (right == .string) std.mem.order(u8, string, right.string) else error.IncompatibleValues,
         else => error.NotOrderable,
     };
+}
+
+/// The physical tags select exact int/float ordering versus quantity
+/// comparison. In particular a scalar quantity still compares in f64.
+pub fn compareFinite(a: anytype, b: anytype) units.Error!std.math.Order {
+    if (@TypeOf(a) == units.Quantity or @TypeOf(b) == units.Quantity)
+        return units.compareFinite(types.scalarQuantity(a), types.scalarQuantity(b));
+    if (@TypeOf(a) == @TypeOf(b)) return std.math.order(a, b);
+    if (@TypeOf(a) == i64) return compareIntegerFloat(a, b);
+    return reverseOrder(compareIntegerFloat(b, a));
+}
+
+pub fn conversionMode(expected: types.Type, actual: types.Type) Mode {
+    if (!expected.convertsOnStore(actual)) return .tagged;
+    const target = expected.unwrap();
+    return if (target.is(.number)) .to_number else if (target.is(.length)) .to_length else .to_angle;
 }
 
 /// Equality of non-container values; returns null for lists, dicts, records, and omitted slots.
@@ -143,20 +169,32 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
             return @unionInit(Value, name, result);
         }
     }
-    if (left == .int and right == .int and op.info().numeric == .same) {
-        return .{ .int = try switch (op) {
-            .add => integerAdd(left.int, right.int),
-            .subtract => integerSubtract(left.int, right.int),
-            .multiply => integerMultiply(left.int, right.int),
-            .remainder => integerRemainder(left.int, right.int),
-            else => return error.TypeMismatch,
-        } };
-    }
+    if (left == .int and right == .int) return arithmeticFinite(op, left.int, right.int);
     const operation = arithmeticOp(op) orelse return error.TypeMismatch;
     const a = try types.asQuantity(left);
     const b = try types.asQuantity(right);
     if (left == .quantity or right == .quantity) return types.fromQuantity(try units.arithmetic(operation, a, b));
     return .{ .number = try operation.scalar(a.value, b.value) };
+}
+
+/// Operands are validated scalars. Each kernel checks its result before
+/// exposing it to the next instruction, including after a promotion.
+pub fn arithmeticFinite(op: Op, left: anytype, right: anytype) ValueError!Value {
+    if (@TypeOf(left) == i64 and @TypeOf(right) == i64 and op.info().numeric == .same) {
+        return .{ .int = try switch (op) {
+            .add => integerAdd(left, right),
+            .subtract => integerSubtract(left, right),
+            .multiply => integerMultiply(left, right),
+            .remainder => integerRemainder(left, right),
+            else => return error.TypeMismatch,
+        } };
+    }
+    const operation = arithmeticOp(op) orelse return error.TypeMismatch;
+    const a = types.scalarQuantity(left);
+    const b = types.scalarQuantity(right);
+    if (@TypeOf(left) == units.Quantity or @TypeOf(right) == units.Quantity)
+        return types.fromQuantity(try units.arithmeticFinite(operation, a, b));
+    return .{ .number = try operation.applyFinite(a.value, b.value) };
 }
 
 fn integerAdd(a: i64, b: i64) NumericError!i64 {
@@ -175,10 +213,6 @@ fn integerMultiply(a: i64, b: i64) NumericError!i64 {
     const result = @mulWithOverflow(a, b);
     if (result[1] != 0) return error.Overflow;
     return result[0];
-}
-
-fn integerNegate(value: i64) NumericError!i64 {
-    return integerSubtract(0, value);
 }
 
 fn integerRemainder(a: i64, b: i64) NumericError!i64 {

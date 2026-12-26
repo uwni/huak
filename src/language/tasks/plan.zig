@@ -202,7 +202,7 @@ fn build(allocator: Allocator, backing: Allocator, input: *const bc.Program) ![]
     program.functions = functions;
     var planner = (try Builder.init(scratch, backing, &program)) orelse return &.{};
     for (functions, 0..) |*function, index| {
-        const layout = try bc.registers.allocate(function, scratch, backing);
+        const layout = try bc.registers.allocate(function, &program, scratch, backing);
         defer layout.deinit(backing);
         try planner.add(index, layout);
     }
@@ -239,7 +239,7 @@ fn checkPlanBudget(body: []const bc.Instruction) !void {
     program.functions = functions;
     functions[1].code = body;
     const initial = (try Builder.init(arena, gpa, &program)).?;
-    const layout = try bc.registers.allocate(&functions[0], arena, gpa);
+    const layout = try bc.registers.allocate(&functions[0], &program, arena, gpa);
     defer layout.deinit(gpa);
     var measured = initial;
     try measured.add(0, layout);

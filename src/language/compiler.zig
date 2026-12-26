@@ -140,7 +140,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // transient CFG with the planner. Only the regions survive publication.
     var planner = try task_plan.Builder.init(syntax, allocator, &program);
     for (functions, build.locations.items, 0..) |*function, locations, index| {
-        const layout = try bc.registers.allocate(function, memory, allocator);
+        const layout = try bc.registers.allocate(function, &program, memory, allocator);
         defer layout.deinit(allocator);
         function.locations = try .init(memory, locations[0..function.code.len]);
         if (planner) |*p| try p.add(index, layout);

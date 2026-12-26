@@ -10,6 +10,7 @@ const templates = @import("templates.zig");
 const function_calls = @import("function_calls.zig");
 const validation = @import("validation.zig");
 const operators = @import("operators.zig");
+const scalars = @import("scalars.zig");
 const lists = @import("lists.zig");
 const iteration = @import("iteration.zig");
 const builtin_calls = @import("builtin_calls.zig");
@@ -49,7 +50,13 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
             self.cursor = .{ .instruction = .{ .function = active.function, .ip = ip } };
             try self.tick();
             ip += 1;
-            if (ins.mode != .tagged) try checkMode(frame, ins);
+            if (ins.mode != .tagged) {
+                if (!ins.mode.conversion()) {
+                    try scalars.execute(frame, ins);
+                    continue;
+                }
+                if (!ins.mode.accepts(ins.op)) return self.fail("invalid bytecode instruction mode or operands", .{});
+            }
             switch (ins.op) {
                 .import_module => {
                     self.frames.items[index].ip = ip;
@@ -61,7 +68,11 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     if (ins.a >= self.program.constants.len) return self.fail("invalid bytecode constant index", .{});
                     // Immutable templates can go directly to native readers.
                     const value = self.program.constants[ins.a];
-                    if (value != .omitted) try validation.checkFiniteExternal(self, value);
+                    switch (value) {
+                        .omitted, .int, .boolean, .none, .unit, .string => {},
+                        .number, .quantity, .vec2, .vec3 => try validation.checkFiniteLeaf(self, value),
+                        else => try validation.checkFiniteExternal(self, value),
+                    }
                     try frame.write(ins.dst, value);
                 },
                 .load_global => {
@@ -72,7 +83,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 .store_global => {
                     if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
                     if (self.program.readonly_globals[ins.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[ins.a]});
-                    const value = try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), self.program.global_types[ins.a]);
+                    const value = try validation.assign(self, ins.mode, try frame.read(ins.b), self.program.global_types[ins.a]);
                     if (boundary) |task| {
                         if (ip - 1 != task.end) return self.fail("invalid task region", .{});
                         self.frames.items[index].ip = ip;
@@ -88,7 +99,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 },
                 .store_local => {
                     if (ins.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
-                    frame.put(ins.a, try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), function.local_types[ins.a]));
+                    frame.put(ins.a, try validation.assign(self, ins.mode, try frame.read(ins.b), function.local_types[ins.a]));
                 },
                 .pop => _ = try frame.read(ins.b),
                 .duplicate => {
@@ -163,7 +174,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 },
                 .return_value => {
                     if (boundary != null) return self.fail("invalid task return", .{});
-                    const result = try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), function.result);
+                    const result = try validation.assign(self, ins.mode, try frame.read(ins.b), function.result);
                     self.frames.items.len = index;
                     self.registers.release(base);
                     switch (active.destination) {
@@ -234,21 +245,6 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
         }
     }
     return .unit;
-}
-
-/// The compiler currently emits tagged operations. A typed instruction in
-/// external bytecode has to prove its operands as well as its opcode.
-fn checkMode(frame: View, ins: bytecode.Instruction) Error!void {
-    const regs = ins.registers(@intCast(frame.values.len)) catch return frame.machine.fail("invalid bytecode instruction mode or operands", .{});
-    const tag: std.meta.Tag(Value) = if (ins.mode == .int) .int else .number;
-    switch (regs.reads) {
-        .pair => |pair| for (pair) |slot| {
-            if (try frame.read(slot) != tag) return frame.machine.fail("invalid bytecode numeric input", .{});
-        },
-        .window => |w| for (try frame.inputs(w.base, w.len)) |value| {
-            if (value != tag) return frame.machine.fail("invalid bytecode numeric input", .{});
-        },
-    }
 }
 
 fn taskRegion(self: *const Machine, function: u32, ip: usize) ?*const bytecode.TaskRegion {

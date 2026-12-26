@@ -10,7 +10,7 @@ fn function(code: []const I, locals: []const bc.Type) bc.Function {
 
 fn assign(code: []const I, locals: []const bc.Type) !bc.Function {
     var f = function(code, locals);
-    const layout = try bc.registers.allocate(&f, t.allocator, t.allocator);
+    const layout = try bc.registers.allocate(&f, null, t.allocator, t.allocator);
     defer layout.deinit(t.allocator);
     errdefer t.allocator.free(f.code);
     for (f.code, code) |ins, original| {
@@ -165,7 +165,7 @@ test "register allocation rejects malformed expression flow before reserving arg
         &.{.{ .op = .halt, .mode = .tagged }},
     }) |code| {
         var f = function(code, &.{});
-        try t.expectError(error.InvalidBytecode, bc.registers.allocate(&f, t.allocator, t.allocator));
+        try t.expectError(error.InvalidBytecode, bc.registers.allocate(&f, null, t.allocator, t.allocator));
         try t.expect(f.code.ptr == code.ptr);
         try t.expectEqual(0, f.frame_len);
     }
@@ -174,7 +174,7 @@ test "register allocation rejects malformed expression flow before reserving arg
 fn allocationFailure(allocator: std.mem.Allocator) !void {
     const code = [_]I{ .{ .op = .constant }, .{ .op = .jump_if_false, .a = 3 }, .{ .op = .halt }, .{ .op = .halt } };
     var f = function(&code, &.{});
-    const layout = bc.registers.allocate(&f, allocator, allocator) catch |err| {
+    const layout = bc.registers.allocate(&f, null, allocator, allocator) catch |err| {
         try t.expect(f.code.ptr == &code);
         try t.expectEqual(0, f.frame_len);
         return err;
@@ -187,6 +187,27 @@ fn allocationFailure(allocator: std.mem.Allocator) !void {
 
 test "register allocation leaves input intact at every allocation failure" {
     try t.checkAllAllocationFailures(t.allocator, allocationFailure, .{});
+}
+
+fn deepSpecialization(allocator: std.mem.Allocator) !void {
+    var code: [82]I = @splat(.{ .op = .constant });
+    code[80] = .{ .op = .add };
+    code[81] = .{ .op = .halt };
+    var f = function(&code, &.{});
+    var program = try @import("machine/testing.zig").registerProgram(&.{}, &.{.{ .int = 1 }}, &.{}, &.{});
+    defer program.deinit();
+    const layout = bc.registers.allocate(&f, &program, allocator, allocator) catch |err| {
+        try t.expect(f.code.ptr == &code);
+        return err;
+    };
+    defer layout.deinit(allocator);
+    defer allocator.free(f.code);
+    try t.expectEqual(.int, f.code[80].mode);
+    try t.expectEqual(80, f.frame_len);
+}
+
+test "deep numeric expression scratch is released even on allocation failure" {
+    try t.checkAllAllocationFailures(t.allocator, deepSpecialization, .{});
 }
 
 test "register allocation retains PCs and source spans after two early returns" {

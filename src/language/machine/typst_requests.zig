@@ -90,7 +90,7 @@ fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const
     defer captured.deinit(self.gpa);
     const result = self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| return failures.nativeFailure(self, err);
     try validation.checkFiniteExternal(self, result);
-    return validation.coerce(self, result, .text);
+    return validation.coerceValidated(self, result, .text);
 }
 
 /// The font metrics of the text style that typ content starts in under the
@@ -239,7 +239,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
         for (assignment.loads, base + assignment.store.b..) |item, slot| self.registers.put(slot, item);
         self.cursor.instruction.ip = assignment.produce;
         try validation.checkFiniteExternal(self, value);
-        const text = try validation.coerce(self, value, .text);
+        const text = try validation.coerceValidated(self, value, .text);
         self.registers.put(base + assignment.store.b, text);
         try chargeText(self, frame_index, assignment.produce + 1, assignment.end);
         charged = assignment.end;

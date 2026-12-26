@@ -30,17 +30,15 @@ pub fn positive(self: *Machine, value: Value) Error!Value {
 
 /// Unary `-`.
 pub fn negate(self: *Machine, value: Value) Error!Value {
-    const result: Value = if (value == .handle and value.handle.kind == .expr)
-        try nativeBinary(self, .negate, .unit, value)
+    return if (value == .handle and value.handle.kind == .expr)
+        nativeBinary(self, .negate, .unit, value)
     else if (value == .handle)
-        try nativeBinary(self, .subtract, .{ .int = 0 }, value)
+        nativeBinary(self, .subtract, .{ .int = 0 }, value)
     else
         numeric.negate(value) catch |err| return switch (err) {
             error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
             else => failures.numericFailure(self, err),
         };
-    try validation.checkFinite(self, result);
-    return result;
 }
 
 pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {
@@ -59,12 +57,16 @@ fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Erro
     if (self.host.vtable.binary == null) return self.fail("operator {s} requires a host for these operands", .{@tagName(op)});
     const result = self.host.binary(self.arena.allocator(), op, left, right) catch |err| return failures.nativeFailure(self, err);
     try validation.checkFiniteExternal(self, result);
-    return templates.materialize(self, result);
+    return templates.materializeValidated(self, result);
 }
 
 pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
-    try validation.checkFinite(self, left);
-    try validation.checkFinite(self, right);
+    // Numeric comparison checks its operands. Other values can contain
+    // templates or omitted markers even on a malformed comparison.
+    inline for (.{ left, right }) |value| switch (value) {
+        .int, .number, .quantity, .string => {},
+        else => try validation.checkFinite(self, value),
+    };
     return numeric.compare(left, right) catch |err| switch (err) {
         error.IncompatibleValues => self.fail("comparison requires compatible values", .{}),
         error.NotOrderable => self.fail("ordering requires numbers or strings", .{}),

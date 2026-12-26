@@ -35,6 +35,38 @@ future capture window to match the loaded registers and each store to read
 the corresponding result. The VM commits those register writes and bindings
 in source order. See the [register execution tests](../src/language/tests/machine/registers.zig).
 
+## Numeric instructions
+
+[Mode selection](../src/language/specialization.zig) runs during register
+assignment, after the optimizer has finished changing producers. The
+compiler tracks the pending expression values in each basic block. It
+discards any incoming prefix at a block boundary. Each new load records
+the binding's post-coercion contract. Forwarding a local changes its
+register index and preserves that contract. Calls through a value, fields,
+indices and expressions with unresolved tags keep dynamic dispatch.
+The first 64 pending facts use local scratch. A deeper function needs a
+single temporary allocation sized by the measured peak expression depth.
+No facts or additional PCs survive in the program.
+
+The mode printed by `huak disassemble` gives the operands in source order.
+One name denotes a unary input or two inputs of the same representation.
+`int` and `number` require the exact i64 and f64 tags. A stored `float`
+can also contain a dimensionless `quantity`. That case still follows the
+quantity rules, including for comparison with integers above 2⁵³. The
+compiler propagates dimensions through products and ratios when the result
+is known. Unit cancellation produces a number. A value-dependent power
+leaves the result unknown. Modes `to_number`, `to_length` and `to_angle`
+convert at the original store or return, after evaluating the expression.
+
+[Scalar dispatch](../src/language/machine/scalars.zig) checks the mode,
+the actual tags and the frame accesses at the charged PC. A scalar equality
+still charges the root pair before comparing. Scalar producers check their
+results, so later register copies can reuse the finite-value guarantee.
+The VM checks external constants and host results on entry. The optimizer
+and both execution paths share [numeric rules](../src/language/numeric.zig)
+and [unit arithmetic](../src/drawing/units.zig). See the [mode, boundary
+and prefix tests](../src/language/tests/machine/scalars.zig).
+
 ## Slot storage experiment
 
 A separate Zig 0.17.1 ReleaseFast experiment on aarch64 macOS compared

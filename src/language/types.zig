@@ -289,10 +289,17 @@ pub fn fromQuantity(quantity: units.Quantity) Value {
 }
 pub fn asQuantity(value: Value) error{TypeMismatch}!units.Quantity {
     return switch (value) {
-        .int => |v| .{ .value = @floatFromInt(v) },
-        .number => |v| .{ .value = v },
-        .quantity => |v| v,
+        inline .int, .number, .quantity => |v| scalarQuantity(v),
         else => error.TypeMismatch,
+    };
+}
+
+pub fn scalarQuantity(x: anytype) units.Quantity {
+    return switch (@TypeOf(x)) {
+        i64 => .{ .value = @floatFromInt(x) },
+        f64 => .{ .value = x },
+        units.Quantity => x,
+        else => @compileError("expected a scalar"),
     };
 }
 

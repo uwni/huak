@@ -223,7 +223,9 @@ single runs do not isolate RSS effects or establish a speed change.
 
 [registers.zig](../src/language/registers.zig) runs after constant-pool
 compaction, or directly after lowering when optimization is disabled.
-`bc.registers.allocate(function, storage, scratch)` reads borrowed expression code.
+`bc.registers.allocate(function, program, storage, scratch)` reads borrowed expression code.
+The linked program supplies the descriptors for [numeric mode selection](vm-registers.md#numeric-instructions).
+An unlinked expression fixture passes null and keeps tagged operations.
 On success it replaces the function's code with one slice owned by `storage`
 and sets `frame_len`. The caller releases the returned layout with
 `layout.deinit(scratch)`. The compiler uses this layout to plan isolated
