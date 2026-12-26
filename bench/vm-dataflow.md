@@ -221,20 +221,22 @@ single runs do not isolate RSS effects or establish a speed change.
 
 [registers.zig](../src/language/registers.zig) runs after constant-pool
 compaction, or directly after lowering when optimization is disabled.
-`Function.allocateRegisters(storage, scratch)` reads borrowed expression code.
+`bc.registers.allocate(function, storage, scratch)` reads borrowed expression code.
 On success it replaces the function's code with one slice owned by `storage`
 and sets `frame_len`. The caller releases the returned layout with
 `layout.deinit(scratch)`. The compiler uses this layout to plan isolated
 picture tasks before releasing it. Failure leaves the function unchanged.
 
 Parameters and other locals occupy the frame prefix. Pending expression
-values on a control-flow edge occupy a consecutive suffix. Every edge
-entering a PC must agree on its length. A consumed suffix becomes available
+values at basic block boundaries occupy a consecutive suffix. Every edge
+entering a block must agree on its length. A consumed suffix becomes available
 for the result once all inputs have been read. A call can use its complete
 private window until it returns. Even a zero-argument call gets a result
 slot above the values still needed by the caller.
 
-Within one block a consumer can read a local directly after its load.
+The register layout lets a consumer within a block read a local directly.
+At this stage the compiler records the instructions for that layout and
+the stack executor still uses the original expression order.
 For a binary left operand, the intervening instruction must load a local,
 a global or a constant. The original load still checks initialization at
 its own PC. Its destination equals its source and `checksLocal()` identifies

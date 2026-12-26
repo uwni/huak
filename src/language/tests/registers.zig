@@ -10,7 +10,7 @@ fn function(code: []const I, locals: []const bc.Type) bc.Function {
 
 fn assign(code: []const I, locals: []const bc.Type) !bc.Function {
     var f = function(code, locals);
-    const layout = try f.allocateRegisters(t.allocator, t.allocator);
+    const layout = try bc.registers.allocate(&f, t.allocator, t.allocator);
     defer layout.deinit(t.allocator);
     errdefer t.allocator.free(f.code);
     for (f.code, code) |ins, original| {
@@ -46,6 +46,21 @@ test "register allocation reuses the consumed suffix and coalesces local checks"
     try t.expectEqual(2, code[6].dst);
     try t.expectEqual(2, code[7].b);
     try t.expectEqual(0, code[9].b);
+}
+
+test "register allocation keeps both local and temporary indices wider than u16" {
+    const high = 1 << 16;
+    const locals = try t.allocator.alloc(bc.Type, high + 1);
+    defer t.allocator.free(locals);
+    @memset(locals, .int);
+    const f = try assign(&.{
+        .{ .op = .load_local, .a = high }, .{ .op = .constant }, .{ .op = .add }, .{ .op = .return_value },
+    }, locals);
+    defer t.allocator.free(f.code);
+    try t.expectEqual(high + 2, f.frame_len);
+    try t.expectEqualDeep([2]u32{ high, high + 1 }, (try f.code[2].registers(f.frame_len)).reads.pair);
+    try t.expectEqual(high + 1, f.code[2].dst);
+    try t.expectEqual(high + 1, f.code[3].b);
 }
 
 test "register allocation preserves a snapshot across writes, calls and incoming edges" {
@@ -150,7 +165,7 @@ test "register allocation rejects malformed expression flow before reserving arg
         &.{.{ .op = .halt, .mode = .tagged }},
     }) |code| {
         var f = function(code, &.{});
-        try t.expectError(error.InvalidBytecode, f.allocateRegisters(t.allocator, t.allocator));
+        try t.expectError(error.InvalidBytecode, bc.registers.allocate(&f, t.allocator, t.allocator));
         try t.expect(f.code.ptr == code.ptr);
         try t.expectEqual(0, f.frame_len);
     }
@@ -159,7 +174,7 @@ test "register allocation rejects malformed expression flow before reserving arg
 fn allocationFailure(allocator: std.mem.Allocator) !void {
     const code = [_]I{ .{ .op = .constant }, .{ .op = .jump_if_false, .a = 3 }, .{ .op = .halt }, .{ .op = .halt } };
     var f = function(&code, &.{});
-    const layout = f.allocateRegisters(allocator, allocator) catch |err| {
+    const layout = bc.registers.allocate(&f, allocator, allocator) catch |err| {
         try t.expect(f.code.ptr == &code);
         try t.expectEqual(0, f.frame_len);
         return err;

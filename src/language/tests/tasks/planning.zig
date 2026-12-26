@@ -48,6 +48,10 @@ test "task planning proves loop builders and transitive captures with and withou
     const input =
         \\import object.draw
         \\param offset:int=4
+        \\total:=0
+        \\for i in 0:offset do
+        \\  total=total+i
+        \\end
         \\a:=figure(1)
         \\b:=figure(2)
         \\fn coordinate(n:int)->int
@@ -78,6 +82,7 @@ test "task planning proves loop builders and transitive captures with and withou
             try std.testing.expectEqual(.store_global, store.op);
             try std.testing.expectEqual(task.global, store.a);
             try std.testing.expectEqual(.tagged, f.code[task.start].mode);
+            try std.testing.expect(f.local_types.len > 0);
             try std.testing.expectEqual(f.local_types.len, store.b);
             try std.testing.expectEqual(f.code[task.end - 1].dst, store.b);
         }

@@ -76,6 +76,7 @@ fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
     switch (ins.op) {
         .constant => try writer.print("  k{d}", .{ins.a}),
         .load_global, .store_global => try writer.print("  g{d}", .{ins.a}),
+        .load_local, .store_local => if (ins.mode == .dead) try writer.print("  local {d}", .{ins.a}),
         .jump, .jump_if_false => try writer.print("  @{d}", .{ins.a}),
         .import_module, .check_module => try writer.print("  module {d}", .{ins.a}),
         .call, .call_builtin, .call_value, .bind_function, .bind_arguments, .make_record => try writer.print("  {d} argc={d}", .{ ins.a, ins.b }),

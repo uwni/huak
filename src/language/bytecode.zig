@@ -11,6 +11,7 @@ pub const FunctionType = function_types.FunctionType;
 const Bytecode = @This();
 
 pub const Instruction = @import("Instruction.zig");
+pub const registers = @import("registers.zig");
 pub const Op = Instruction.Op;
 pub const TypstCaptures = Instruction.TypstCaptures;
 
@@ -74,8 +75,6 @@ pub const Function = struct {
     result: Type,
     local_types: []const Type,
     span: Span = .{ .start = 0, .end = 0 },
-
-    pub const allocateRegisters = @import("registers.zig").allocate;
 
     pub fn location(self: *const Function, ip: usize) Location {
         var value = self.locations.get(ip);
@@ -332,5 +331,5 @@ pub fn blockLayout(comptime Block: type, allocator: std.mem.Allocator, code: []c
 
 test {
     _ = @import("tests/bytecode.zig");
-    _ = @import("registers.zig");
+    _ = registers;
 }

@@ -107,26 +107,46 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // Publish only the final instruction and location columns. No discarded
     // lowering buffers or pre-compaction constant indices survive in Program.
     const functions = try memory.dupe(bc.Function, build.functions.items);
-    const constants = try memory.dupe(bc.Value, build.constants.items);
     const parameters = try build.parameters.toOwnedSlice(memory);
     const records = try build.records.toOwnedSlice(memory);
     const function_types = try build.function_types.toOwnedSlice(memory);
     const argument_bindings = try build.argument_bindings.toOwnedSlice(memory);
-    const groups = try memory.dupe(bc.PrecedenceGroup, build.precedence.groups.items);
     const global_names = try build.names.toOwnedSlice(memory);
     const global_types = try build.types.toOwnedSlice(memory);
     const readonly = try build.readonly.toOwnedSlice(memory);
-    var program: bc.Program = .{ .arena = undefined, .source_text = build.modules[0].source_text, .name = build.modules[0].name, .functions = functions, .constants = constants, .records = records, .function_types = function_types, .argument_bindings = argument_bindings, .parameters = parameters, .exports = build.modules[0].exports, .outputs = build.outputs, .modules = build.modules, .groups = groups, .global_names = global_names, .global_types = global_types, .readonly_globals = readonly, .entry = build.modules[0].entry };
+    // Planning borrows the compacted constants from syntax. Allocate code
+    // and source maps first so the pools do not split those large columns
+    // across additional arena blocks that would live as long as the program.
+    var program: bc.Program = .{
+        .arena = undefined,
+        .source_text = build.modules[0].source_text,
+        .name = build.modules[0].name,
+        .functions = functions,
+        .constants = build.constants.items,
+        .records = records,
+        .function_types = function_types,
+        .argument_bindings = argument_bindings,
+        .parameters = parameters,
+        .exports = build.modules[0].exports,
+        .outputs = build.outputs,
+        .modules = build.modules,
+        .global_names = global_names,
+        .global_types = global_types,
+        .readonly_globals = readonly,
+        .entry = build.modules[0].entry,
+    };
     program.argument_names = try build.argument_names.toOwnedSlice(memory);
     // Summarize effects on linked expressions, then share each function's
     // transient CFG with the planner. Only the regions survive publication.
     var planner = try task_plan.Builder.init(syntax, allocator, &program);
     for (functions, build.locations.items, 0..) |*function, locations, index| {
-        const layout = try function.allocateRegisters(memory, allocator);
+        const layout = try bc.registers.allocate(function, memory, allocator);
         defer layout.deinit(allocator);
         function.locations = try .init(memory, locations[0..function.code.len]);
         if (planner) |*p| try p.add(index, layout);
     }
+    program.constants = try memory.dupe(bc.Value, build.constants.items);
+    program.groups = try memory.dupe(bc.PrecedenceGroup, build.precedence.groups.items);
     if (planner) |*p| program.task_regions = try p.finish(memory);
     // The regions are allocated in memory; copy the arena owner only afterwards.
     program.arena = arena;
