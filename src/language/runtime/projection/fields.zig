@@ -118,8 +118,7 @@ pub fn fieldValue(output: std.mem.Allocator, shaded: *const shading.Output, fiel
 /// shaded there. A callback's failure waits until the projection unwinds
 /// to be reported.
 pub const ScriptField = struct {
-    machine: *Machine,
-    function: Value,
+    callback: Machine.Callback,
     failure: ?anyerror = null,
 
     const vtable: shading.Sampler.VTable = .{ .values = values };
@@ -138,7 +137,7 @@ pub const ScriptField = struct {
 
     fn at(self: *ScriptField, p: shading.Vec3, n: shading.Vec3) !f64 {
         const args = [_]Value{ .{ .vec3 = try types.Vec3.fromPoints(p, units.Dimension.distance) }, .{ .vec3 = .{ .x = n[0], .y = n[1], .z = n[2] } } };
-        const result = try self.machine.invokeFunction(self.function, &args);
+        const result = try self.callback.invoke(&args);
         const number = convert.numeric(result) catch return error.FieldMustReturnNumber;
         if (!std.math.isFinite(number)) return error.NonFinite;
         return number;

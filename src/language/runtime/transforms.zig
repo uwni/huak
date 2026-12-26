@@ -61,17 +61,21 @@ pub fn mapObject(self: *Runtime, machine: *Machine, arg: builtin.Arguments(.mapp
     if (arg.tolerance) |value| options.tolerance = try lengthPoints(value);
     if (arg.max_step) |value| options.max_step = try lengthPoints(value);
     try options.validate();
-    const affine = if (function.valueType().is(.transform)) try conversions.transformValue(self, function) else null;
-    if ((affine == null or arg.parameter != null) and function != .function) return error.TypeMismatch;
+    if (function.valueType().is(.transform)) {
+        const affine = try conversions.transformValue(self, function);
+        if (arg.parameter != null) return error.TypeMismatch;
+        if (object.valueType().is(.path)) return self.pathResult(try (try self.path(object)).transformed(self.gpa, affine));
+        return transformedObject(self, object, affine);
+    }
+    if (function != .function) return error.TypeMismatch;
     const Mapping = @import("Mapping.zig");
-    const operator: Mapping = .{ .machine = machine, .function = function, .context = context };
-    const parametric: ?Mapping.Parametric = if (arg.parameter) |q| .{ .mapping = operator, .argument = q } else null;
+    const operator: Mapping = .{ .callback = try .init(machine, function, context) };
+    const parametric: ?Mapping.Parametric = if (arg.parameter) |q| .{ .mapping = operator, .argument = try operator.callback.withFunction(q) } else null;
     if (object.valueType().is(.path)) {
         const source = try self.path(object);
         if (parametric) |op| return self.pathResult(try mapping.parametric(.none, self.gpa, source, op, options));
-        return self.pathResult(if (affine) |t| try source.transformed(self.gpa, t) else try mapping.mapped(self.gpa, source, operator, options));
+        return self.pathResult(try mapping.mapped(self.gpa, source, operator, options));
     }
-    if (affine) |t| return transformedObject(self, object, t);
     var selected = try object_handles.objectSnapshot(self, object, true);
     defer selected.deinit();
     var snapshot = try geometry_outline.extract(self.gpa, .{ .picture = &selected.picture }, null);

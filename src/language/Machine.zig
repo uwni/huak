@@ -237,8 +237,38 @@ pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     return interpreter.run(self, task);
 }
 
+/// Borrow the function and optional final argument for one synchronous
+/// sampling operation. The host must not mutate either graph during the
+/// borrow. Script writes go through the ordinary VM validation paths.
+pub const Callback = struct {
+    machine: *Machine,
+    function: Value,
+    context: ?Value,
+
+    pub fn init(machine: *Machine, function: Value, context: ?Value) Error!Callback {
+        try validation.checkFiniteExternal(machine, function);
+        if (context) |value| try validation.checkFiniteExternal(machine, value);
+        return .{ .machine = machine, .function = function, .context = context };
+    }
+
+    /// A parametric mapping shares its context with the parameter function.
+    pub fn withFunction(self: Callback, function: Value) Error!Callback {
+        try validation.checkFiniteExternal(self.machine, function);
+        return .{ .machine = self.machine, .function = function, .context = self.context };
+    }
+
+    pub fn invoke(self: Callback, args: []const Value) Error!Value {
+        for (args) |value| try validation.checkFiniteExternal(self.machine, value);
+        return self.machine.invokeChecked(self.function, args, self.context);
+    }
+};
+
 /// Synchronous native-to-script callback; shares globals, limits and trace.
 pub fn invokeFunction(self: *Machine, function: Value, args: []const Value) Error!Value {
+    return (try Callback.init(self, function, null)).invoke(args);
+}
+
+fn invokeChecked(self: *Machine, function: Value, args: []const Value, context: ?Value) Error!Value {
     const depth = self.frames.items.len;
     const pending = self.pending.items.len;
     const base = self.registers.values.items.len;
@@ -253,9 +283,11 @@ pub fn invokeFunction(self: *Machine, function: Value, args: []const Value) Erro
     // Copy before reserving any frame, even if a default makes the first call.
     // Mapping and projection callbacks take at most two arguments.
     var small: [2]Value = undefined;
-    const copy = if (args.len <= small.len) small[0..args.len] else try self.gpa.alloc(Value, args.len);
-    defer if (args.len > small.len) self.gpa.free(copy);
-    @memcpy(copy, args);
+    const count = args.len + @as(usize, @intFromBool(context != null));
+    const copy = if (count <= small.len) small[0..count] else try self.gpa.alloc(Value, count);
+    defer if (count > small.len) self.gpa.free(copy);
+    @memcpy(copy[0..args.len], args);
+    if (context) |value| copy[args.len] = value;
     return try function_calls.callValue(self, function, .{ .external = copy }, .external) orelse self.run(null);
 }
 
@@ -314,6 +346,7 @@ test {
     _ = @import("machine/iteration.zig");
     _ = @import("tests/machine/aggregates.zig");
     _ = @import("tests/machine/validation.zig");
+    _ = @import("tests/machine/callbacks.zig");
     _ = @import("tests/machine/function_calls.zig");
     _ = @import("tests/machine/interpreter.zig");
     _ = @import("tests/machine/registers.zig");
