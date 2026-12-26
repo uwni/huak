@@ -35,25 +35,33 @@ end
 /// strand 0 cut strand 1. The ink itself still occludes lower strands.
 /// Set `layers: true` to keep overlapping ink after gap clipping.
 ///
-/// The blue stroke is translucent. On the left, its gap cuts the red stroke.
-/// In the middle, disabling gaps still removes the red ink under blue.
-/// On the right, keeping both layers lets the colors overlap.
+/// On the left, the checkerboard is visible in the gaps beside the blue
+/// stroke. In the middle the gap is gone, but the translucent blue still
+/// covers bare checks at the crossing. Only `layers: true` keeps the red
+/// ink underneath, making the crossing purple on the right.
 ///
 /// ```example
 /// import paint.*
 /// import colors as c
 /// import weave.visible
-/// curves := [(2,20)--(42,20), (22,1)--(22,39)]
-/// nib := pen(c.black, 9pt)
+/// curves := [(12,42)--(84,42), (48,6)--(48,78)]
+/// nib := pen(c.black, 20pt)
 /// blue := c.alpha(c.ultramarine, 0.6)
-/// default drawing picture(144,40) do
+/// default drawing picture(288,104) do
+///     +fill(rectangle((0,0),288,84), c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:72 for x in (y%24):24:276]
+///     +fill(geometry.compound(tiles), c.hex("bcbcbc"))
 ///     for i in 0:2 do
 ///         bands := if i == 0 then none else [] end
-///         masks := visible(curves, [nib,nib], gap: 3pt,
+///         masks := visible(curves, [nib,nib], gap: 6pt,
 ///                          layers: i == 2, grants: bands)
-///         +fill(masks[0], c.cinnabar) shifted (i*50,0)
-///         +fill(masks[1], blue) shifted (i*50,0)
+///         +fill(masks[0], c.cinnabar) shifted (i*96,0)
+///         +fill(masks[1], blue) shifted (i*96,0)
 ///     end
+///     +typ[Gap] at (39,90)
+///     +typ[No gap] at (128,90)
+///     +typ[Overlap] at (222,90)
 /// end
 /// ```
 export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001, layers:bool = false, grants:list? = none) -> list
@@ -71,27 +79,34 @@ end
 /// a self-crossing. A positive ID goes over and a negative ID goes under.
 /// Specifying one side determines the other.
 ///
-/// On the left the second ring passes over at both crossings. On the right the
-/// first ring passes over at its first visit and under at its second. The other
-/// ring takes the opposite signs automatically.
+/// On the left the blue ring passes over at both crossings. On the right
+/// the red ring goes over at its first visit and under at its second. The
+/// blue ring takes the opposite signs automatically. The narrow gaps
+/// beside each overpass reveal the checkerboard.
 ///
 /// ```example
 /// import paint.*
 /// import weave.weave
 /// import colors as c
-/// a := circle((23,21), 17)
-/// b := circle((42,21), 17)
-/// red := pen(c.cinnabar, 5)
-/// blue := pen(c.ultramarine, 5)
-/// default drawing picture(140,42) do
+/// a := circle((56,42), 29)
+/// b := circle((88,42), 29)
+/// red := pen(c.cinnabar, 9)
+/// blue := pen(c.ultramarine, 9)
+/// default drawing picture(264,104) do
+///     +fill(rectangle((0,0),264,84), c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:72 for x in (y%24):24:252]
+///     +fill(geometry.compound(tiles), c.hex("bcbcbc"))
 ///     for i in 0:1 do
 ///         ids := if i == 0 then [] else [1,-2] end
-///         pair := weave(gap: 1.5pt) do
+///         pair := weave(gap: 3pt) do
 ///             +draw a with red crossings ids
 ///             +draw b with blue
 ///         end
-///         +shifted(pair, (75*i,0))
+///         +shifted(pair, (120*i,0))
 ///     end
+///     +typ[Automatic] at (48,90)
+///     +typ[Alternating] at (166,90)
 /// end
 /// ```
 export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001) -> picture

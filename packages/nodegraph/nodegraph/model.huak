@@ -7,186 +7,491 @@ import "shapes.huak" as shapes
 import "@uwni/arrows" as tips
 
 // Coordinates have distinct, fixed fields.
+/// A cell location resolved after measuring all nodes. Construct with `grid`.
 export struct GridCoordinate
+    /// Column and row in grid coordinates.
     value:vec2
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "grid"
 end
 
+/// A point fixed in drawing coordinates, independent of cell size. Construct with
+/// `absolute`.
 export struct AbsoluteCoordinate
+    /// Point in drawing units.
     position:vec2
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "absolute"
 end
 
+/// A deferred reference to a named item. Use `named` for general anchors or
+/// `port` to require a wiring terminal.
 export struct NamedCoordinate
+    /// Name of the scene item to look up.
     name:string
+    /// Built-in or explicitly declared anchor name.
     anchor:string = "center"
+    /// Require an anchor declared with `port: true`.
     require_port:bool = false
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "named"
 end
 
+/// A displacement measured from a resolved origin. Use `relative`, `shift` or
+/// `polar`.
 export struct RelativeCoordinate
+    /// Reference coordinate, node or handle.
     origin:any
+    /// Displacement from the origin in page coordinates.
     delta:vec2
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "relative"
 end
 
+/// A point interpolated between two resolved endpoints. Use `between`.
 export struct BetweenCoordinate
+    /// Starting coordinate or handle.
     first:any
+    /// Ending coordinate or handle.
     last:any
+    /// Fraction of the way from the first point to the last.
     position:float = 0.5
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "between"
 end
 
+/// A placeholder for the preceding or following node in insertion order. Use
+/// `automatic` at an edge endpoint.
 export struct AutomaticCoordinate
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "auto"
 end
 
 // A port is a named anchor exposed for wiring. Its location is local to
 // the component, with the same origin and axes as its outline.
-export struct Anchor(name:string, point:vec2)
+/// Define a point relative to a node center. A port is an anchor that may serve
+/// as an exact wire endpoint, even inside the outline.
+export struct Anchor(
+    /// Local lookup key, unique within the node.
+    name:string,
+    /// Local coordinates relative to the node center.
+    point:vec2,
+)
+    /// Allow a wire to use this point via `port`.
     port:bool = false
 end
 
 // An element of a node's body that carries a Typst label, such as
 // `#box[$a$] <a>`, so that edges can reach into typeset content.
+/// A reference to a labeled part of the typeset body. See `part` for an example.
 export struct PartCoordinate
+    /// Name of the node that contains the text.
     name:string
+    /// Typst label inside the node body.
     label:string
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "part"
 end
 
 // Generate ordinary anchors along any vector, including diagonals.
+/// Place anchors in list order. The first is at `first` and each following one
+/// adds `step`. Here three ports lie on the right side of a box.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     pins := ng.linear_anchors(["a","b","c"],
+///         (22pt,14pt),(0pt,-14pt),port: true)
+///     u := +Node(typ[M],absolute((0pt,0pt)),anchors: pins,
+///                width: 44pt,height: 46pt,thickness: 1pt)
+///     for id in ["a","b","c"] do
+///         p := port(u,id)
+///         +Edge(p,relative(p,(44pt,0pt)),label: typ[#huak.id],
+///               marks: ng.arrows("->"),stroke: c.cinnabar)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn linear_anchors(names:list, first:vec2, step:vec2; port:bool = false) -> list
     [Anchor(names[i], first+step*i, port:) for i in 0:len(names)-1]
 end
 
-export struct Node(body:text, position:any)
+/// Place typeset text or custom artwork. The shape participates in layout and
+/// snapping even with no visible stroke. The same text is shown with padding, an
+/// explicit width and a double outline.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(spacing: (14pt,14pt), margin: 6pt)
+/// ng.drawing d do
+///     +Node(typ[IO],grid(0,0),thickness: 1pt)
+///     +Node(typ[IO],grid(1,0),width: 46pt,
+///           corner_radius: 6pt,thickness: 1pt)
+///     +Node(typ[IO],grid(2,0),shape: ng.Circle(),
+///           extrude: [0pt,3pt],thickness: 1pt)
+/// end
+/// default d.picture
+/// ```
+export struct Node(
+    /// Typeset content placed in the node.
+    body:text,
+    /// Where to place the center, for example `grid(0,0)`.
+    position:any,
+)
+    /// Unique scene name. Insertion supplies one if empty.
     name:string = ""
+    /// Outline descriptor such as `Pill()`. Use `none` to omit the frame.
     shape:any = shapes.Rect()
+    /// Explicit body width in drawing units.
     width:length? = none
+    /// Explicit body height in drawing units.
     height:length? = none
+    /// Radius for round nodes.
     radius:length? = none
+    /// Padding between the contents and the outline.
     inset:length = 6pt
+    /// Extra clearance for connections at the outline.
     outset:length = 0pt
+    /// Interior color, or glyph ink for a brace shape.
     fill:color? = none
+    /// Color of the line work.
     stroke:color = rgb(0, 0, 0)
+    /// Line width. Zero hides the outline.
     thickness:length = 0pt
+    /// End cap of an open stroke.
     cap:string = "butt"
+    /// Stroke join at a turn.
     join:string = "miter"
+    /// Rounding radius at corners.
     corner_radius:length = 0pt
+    /// Offsets of parallel copies of the outline.
     extrude:list = [0pt]
+    /// Local affine map shared by artwork and anchors.
     transform:transform = scale(1)
+    /// Custom artwork positioned in the local node frame.
     content:object? = none
+    /// Lower layers paint first. Insertion order breaks ties.
     layer:float = 0
+    /// Keep the description in layout but skip its ink.
     hidden:bool = false
+    /// Exclude the item from space allocation.
     floating:bool = false
+    /// Trim connecting edges at the outline.
     snap:bool = true
+    /// Higher values win ties between equally close snapping candidates.
     snap_priority:float = 0
+    /// Custom local boundary for the node.
     outline:path? = none
+    /// Adjust center-directed edges for the box aspect ratio. Zero disables it.
     defocus:float? = none
+    /// Local `Anchor` records, including named ports.
     anchors:list = []
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "node"
 end
 
 // A shared wire endpoint. Keep the grid pitch unchanged and draw the dot
 // above ordinary wires, including those that cut crossing clearance.
+/// Join wires at a filled dot without increasing cell size. Reuse one handle so
+/// all three legs meet at the same point.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     p := +junction at absolute((48pt,0pt))
+///     for q in [(0pt,0pt),(96pt,0pt),(48pt,34pt)] do
+///         +Edge(p,absolute(q),snap: false,thickness: 1.5pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn junction(position:any; name:string = "", radius:length = 2pt, color:color = rgb(0, 0, 0), layer:float = 1) -> Node
     Node(typ[], position, name:, shape: shapes.Circle(), radius:, fill: color, floating: true, layer:)
 end
 
-export struct Enclosure(members:list, body:text)
+/// Frame a nonempty group after placing its members. Inserting a surrounding box
+/// does not move the members. Set its layer below them if the box has a fill.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     x := +node typ[X] at grid(0,0)
+///     y := +node typ[Y] at grid(1,0)
+///     +Enclosure([x,y],typ[],inset: 7pt,
+///                corner_radius: 6pt,thickness: 1pt,
+///                layer: -1,stroke: c.ultramarine)
+///     +Edge(x,y,marks: ng.arrows("->"))
+/// end
+/// default d.picture
+/// ```
+export struct Enclosure(
+    /// Nonempty list of nodes, enclosures, handles or named references.
+    members:list,
+    /// Typeset content placed in the node.
+    body:text,
+)
+    /// Unique scene name. Insertion supplies one if empty.
     name:string = ""
+    /// Outline descriptor such as `Pill()`. Use `none` to omit the frame.
     shape:any = shapes.Rect()
+    /// Explicit body width in drawing units.
     width:length? = none
+    /// Explicit body height in drawing units.
     height:length? = none
+    /// Radius for round nodes.
     radius:length? = none
+    /// Padding between the contents and the outline.
     inset:length = 6pt
+    /// Extra clearance for connections at the outline.
     outset:length = 0pt
+    /// Interior color, or glyph ink for a brace shape.
     fill:color? = none
+    /// Color of the line work.
     stroke:color = rgb(0, 0, 0)
+    /// Line width. Zero hides the outline.
     thickness:length = 0pt
+    /// End cap of an open stroke.
     cap:string = "butt"
+    /// Stroke join at a turn.
     join:string = "miter"
+    /// Rounding radius at corners.
     corner_radius:length = 0pt
+    /// Offsets of parallel copies of the outline.
     extrude:list = [0pt]
+    /// Local affine map shared by artwork and anchors.
     transform:transform = scale(1)
+    /// Custom artwork positioned in the local node frame.
     content:object? = none
+    /// Lower layers paint first. Insertion order breaks ties.
     layer:float = 0
+    /// Keep the description in layout but skip its ink.
     hidden:bool = false
+    /// Exclude the item from space allocation.
     floating:bool = false
+    /// Trim connecting edges at the outline.
     snap:bool = true
+    /// Higher values win ties between equally close snapping candidates.
     snap_priority:float = 0
+    /// Custom local boundary for the node.
     outline:path? = none
+    /// Adjust center-directed edges for the box aspect ratio. Zero disables it.
     defocus:float? = none
+    /// Local `Anchor` records, including named ports.
     anchors:list = []
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "enclose"
 end
 
-export struct Edge(first:any, last:any)
+/// Connect two endpoints. A straight segment, a rounded elbow and a smooth path
+/// can use the same coordinate system. Endpoint outlines trim the route before
+/// the arrowheads are placed.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// corners := ["none","vertical","none"]
+/// modes := ["line","poly","smooth"]
+/// d := ng.Scene(margin: 7pt)
+/// ng.drawing d do
+///     for i in 0:2 do
+///         a := absolute((52pt*i,0pt))
+///         b := relative(a,(34pt,54pt))
+///         mid := relative(a,(0pt,34pt))
+///         via := if i == 2 then [mid] else [] end
+///         +Edge(a,b,via:,corner: corners[i],
+///               corner_radius: 9pt,routing: modes[i],
+///               stroke: c.ultramarine,marks: ng.arrows("->"))
+///     end
+/// end
+/// default d.picture
+/// ```
+///
+/// At the first crossing both strokes remain. The second clears the lower stroke
+/// to reveal the checkerboard. The last also bends the upper stroke into a
+/// bridge. The background is outside the scene.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import paint.*
+/// import colors as c
+/// d := ng.Scene()
+/// ng.drawing d do
+///     for i in 0:2 do
+///         p := absolute((72pt*i,0pt))
+///         +Edge(shift(p,"up",28pt),shift(p,"down",28pt),
+///               thickness: 12pt,stroke: c.cinnabar)
+///         +Edge(shift(p,"left",28pt),shift(p,"right",28pt),
+///               thickness: 4pt,stroke: c.ultramarine,
+///               crossing: i>0,crossing_width: 14pt,
+///               bridge: i==2,bridge_radius: 12pt)
+///     end
+/// end
+/// default drawing picture(216,72) do
+///     +fill(rectangle((0,0),216,72),c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:60 for x in (y%24):24:204]
+///     +fill(geometry.compound(tiles),c.hex("bcbcbc"))
+///     box := object.bounds(d.picture)
+///     +d.picture shifted ((108pt,36pt)-(box[0]+box[1])/2)
+/// end
+/// ```
+export struct Edge(
+    /// Starting coordinate or handle.
+    first:any,
+    /// Ending coordinate or handle.
+    last:any,
+)
+    /// Unique scene name. Insertion supplies one if empty.
     name:string = ""
+    /// Intermediate coordinates in travel order.
     via:list = []
+    /// Explicit route before shifts and endpoint trimming.
     curve:path? = none
+    /// Use `"line"` or `"poly"` for segments, `"smooth"` for a spline, `"arc"` for a
+    /// two-point bend.
     routing:string = "line"
+    /// Bend angle between two endpoints.
     bend:angle = 0deg
+    /// Direction toward the center of a self-loop.
     loop_angle:angle = 90deg
+    /// Radius of a self-loop.
     loop_size:length = 24pt
+    /// Insert a `"horizontal"` or `"vertical"` first leg.
     corner:string = "none"
+    /// Rounding radius at corners.
     corner_radius:length = 0pt
+    /// Lateral offset applied before snapping.
     shift:length = 0pt
+    /// Nonnegative distances to remove from the start and end after snapping.
     dodge:list = [0pt, 0pt]
+    /// Trim the route against its endpoint shapes.
     snap:bool = true
+    /// Color of the line work.
     stroke:color = rgb(0, 0, 0)
+    /// Stroke width of each strand.
     thickness:length = 0.6pt
+    /// End cap of an open stroke.
     cap:string = "butt"
+    /// Stroke join at a turn.
     join:string = "round"
+    /// Alternating lengths of ink and gaps.
     dash:list = []
+    /// Initial distance into the dash cycle.
     phase:length = 0pt
+    /// Signed offsets of the strands, positive to the left.
     extrude:list = [0pt]
+    /// Explicit `Mark` list, for instance `arrows("<->")`.
     marks:list? = none
+    /// Shorthand mark at the end.
     head:string? = none
+    /// Shorthand mark at the start.
     tail:string? = none
+    /// Default mark length along the edge.
     mark_size:length? = none
+    /// Text attached to the route.
     label:text? = none
+    /// Arc fraction, or local segment time with `label_segment`.
     label_pos:float = 0.5
+    /// Zero-based segment. Takes priority over `label_distance`.
     label_segment:int? = none
+    /// Arc distance from the start, overriding fractional placement.
     label_distance:length? = none
+    /// Place text on the `"left"`, `"right"` or `"center"` of the directed route.
     label_side:string = "left"
+    /// Clearance between text and route.
     label_sep:length = 4pt
+    /// Additional rotation of the label.
     label_angle:angle = 0deg
+    /// Rotate the text with the local tangent.
     label_tangent:bool = false
+    /// Compass point on the text box used for alignment.
     label_anchor:string? = none
+    /// Extra displacement of the label.
     label_offset:vec2 = (0pt, 0pt)
+    /// Paint the padded label box in this color.
     label_fill:color? = none
+    /// Clear the box from this edge and the layers below.
     label_cut:bool = false
+    /// Space around text when filling or cutting the label box.
     label_padding:length = 2pt
+    /// Cut clearance from lower layers along this edge.
     crossing:bool = false
+    /// Full width of the clearance, normally five stroke widths.
     crossing_width:length? = none
+    /// Arch over transverse crossings with lower edges.
     bridge:bool = false
+    /// Arch radius, normally five stroke widths.
     bridge_radius:length? = none
+    /// Choose `"auto"`, `"left"`, `"right"`, `"up"` or `"down"`.
     bridge_side:string = "auto"
+    /// Reshape the shaft with `"wave"`, `"zigzag"` or `"coil"`.
     decoration:string = "none"
+    /// Maximum lateral displacement of the decoration.
     amplitude:length? = none
+    /// Nominal distance per decoration cycle.
     wavelength:length? = none
+    /// Lower layers paint first. Insertion order breaks ties.
     layer:float = 0
+    /// Keep the description in layout but skip its ink.
     hidden:bool = false
+    /// Flag carried in the edge description. Grid points on the route still
+    /// participate in layout.
     floating:bool = false
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "edge"
 end
 
 // A mark of a kind named here, or a custom mark of the arrows package given
 // as `draw`, which `kind` then only names.
-export struct Mark(kind:string)
+/// Place symbols at endpoints or along a route. Marks at the same end stack in
+/// list order. A custom `draw` function uses the Arrows protocol and supplies its
+/// own direction.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 12pt)
+/// ng.drawing d do
+///     m := [ng.Mark("dot",position: 0),
+///           ng.Mark("bar",position: 0.35,size: 12pt),
+///           ng.Mark("solid",fill: c.cinnabar,size: 15pt)]
+///     +Edge(absolute((0pt,0pt)),absolute((130pt,0pt)),
+///           marks: m,stroke: c.ultramarine,thickness: 2pt)
+/// end
+/// default d.picture
+/// ```
+export struct Mark(
+    /// Mark name or shorthand, for instance `"solid"` or `"|>"`.
+    kind:string,
+)
+    /// Arc length fraction in `[0,1]`. Zero and one select endpoints.
     position:float = 1
+    /// Reverse a built-in mark along the path.
     reverse:bool = false
+    /// Length before scaling. Inherits the edge setting.
     size:length? = none
+    /// Reflect a sided mark across the shaft.
     flip:bool = false
+    /// Multiplier on the built-in mark size.
     scale:float = 1
+    /// Custom arrow function. Set its direction in the function.
     draw:(fn(tips.Line) -> tips.Mark)? = none
+    /// Use another built-in shape under this name.
     inherit:string? = none
+    /// Opening of a curved head at its tip.
     sharpness:angle = 53.5deg
+    /// Controls the spread of the curved wings.
     delta:angle = 61.2deg
+    /// Paint for a solid head or dot.
     fill:color? = none
+    /// Paint for an outline or custom mark.
     stroke:color? = none
+    /// Follow the curve. Defaults on for arrowheads and off for symbols.
     bend:bool? = none
 end
 
@@ -214,43 +519,122 @@ export fn member_name(value:any) -> string
 end
 
 // The target is a node, enclosure, scene handle, or named(name).
+/// Connect to a Typst label inside a node. Here the arrow targets the second
+/// word. A part uses the body inset and moves with the text.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     b := typ[#box[read]<r> #h(3em) #box[write]<w>]
+///     m := +node b at grid(0,0)
+///     +Edge(part(m,"r"),part(m,"w"),
+///           marks: ng.arrows("-|>"),stroke: c.ultramarine)
+/// end
+/// default d.picture
+/// ```
 export fn part(target:any, label:string) -> PartCoordinate
     name := named_target(target, "part needs a node, handle, or named(name)", "part target must have a nonempty name")
     assert(label != "", "part label must not be empty")
     PartCoordinate(name: name, label: label)
 end
 
+/// Select an exact terminal by name. The anchor must have `port: true`. Both the
+/// outline and the terminal turn with the node.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     pin := ng.Anchor("out",(24pt,0pt),port: true)
+///     u := +Node(typ[Q],absolute((0pt,0pt)),anchors: [pin],
+///         width: 48pt,height: 26pt,thickness: 1pt,
+///         transform: transform.rotate(25deg))
+///     p := port(u,"out")
+///     +Edge(p,relative(p,(56pt,0pt)),marks: ng.arrows("->"))
+///     +junction(p,color: c.cinnabar)
+/// end
+/// default d.picture
+/// ```
 export fn port(target:any, label:string) -> NamedCoordinate
     name := named_target(target, "port needs a node, handle, or named(name)", "port target must have a nonempty name")
     assert(label != "", "port name must not be empty")
     NamedCoordinate(name:, anchor: label, require_port: true)
 end
 
+/// Address a grid location. Integer coordinates choose cells and fractional
+/// values interpolate between cell centers. Row numbers grow downward with the
+/// default axes.
 export fn grid(x:float, y:float) -> GridCoordinate
     GridCoordinate(value: (x, y))
 end
 
+/// Place a point in the drawing frame. Positive y goes up even when the grid rows
+/// go down.
 export fn absolute(position:vec2) -> AbsoluteCoordinate
     AbsoluteCoordinate(position: position)
 end
 
+/// Refer to a unique name before layout. Use a compass key such as `"east"`, a
+/// custom anchor, or `"start"` and `"end"` on edges.
 export fn named(name:string, anchor:string = "center") -> NamedCoordinate
     assert(name != "", "coordinate name must not be empty")
     NamedCoordinate(name: name, anchor: anchor)
 end
 
+/// Translate a point by a vector in drawing units. If its origin is a handle, the
+/// displacement follows that item during layout.
 export fn relative(origin:any, delta:vec2) -> RelativeCoordinate
     RelativeCoordinate(origin: endpoint(origin), delta: delta)
 end
 
+/// Offset an origin by a length along an angle measured counterclockwise from
+/// positive x. The tips below sit on one circle.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     o := absolute((0pt,0pt))
+///     +junction(o,color: c.cinnabar)
+///     for i in 0:5 do
+///         p := polar(o,60deg*i,38pt)
+///         +Edge(o,p,snap: false,marks: ng.arrows("-|>"),
+///               stroke: c.ultramarine,thickness: 1pt)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn polar(origin:any, direction:angle, distance:length) -> RelativeCoordinate
     relative(origin, (cos(direction)*distance, sin(direction)*distance))
 end
 
+/// Interpolate between resolved points. The dot divides the segment in a
+/// one-to-three ratio and the label sits directly above it.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := absolute((0pt,0pt))
+///     b := absolute((136pt,0pt))
+///     m := between(a,b,0.25)
+///     +Edge(a,b,thickness: 1pt)
+///     +junction(m,color: c.cinnabar,radius: 3pt)
+///     +node typ[25%] at shift(m,"up",12pt)
+/// end
+/// default d.picture
+/// ```
 export fn between(first:any, last:any, position:float = 0.5) -> BetweenCoordinate
     BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
 end
 
+/// Move in a named direction such as `"up"`, `"left"` or `"ne"`. A diagonal moves
+/// by `distance` along each axis.
 export fn shift(origin:any, direction:string, distance:length = 6pt) -> RelativeCoordinate
     directions := {
         "u": (0, 1), "up": (0, 1), "north": (0, 1), "t": (0, 1), "top": (0, 1),
@@ -267,11 +651,15 @@ export fn shift(origin:any, direction:string, distance:length = 6pt) -> Relative
     relative(origin, (delta.x*distance, delta.y*distance))
 end
 
+/// As the start of an edge, find the previous node or enclosure. As the end, find
+/// the next one. See `diagram` for the list form.
 export fn automatic() -> AutomaticCoordinate
     AutomaticCoordinate()
 end
 
 // Hiding keeps layout unless floating is also selected.
+/// Copy an item and suppress its ink. A hidden node still reserves space unless
+/// you also pass `floating: true`.
 export fn hide(item:any, floating:bool = false) -> any
     result := copy(item)
     result.hidden = true
@@ -279,6 +667,8 @@ export fn hide(item:any, floating:bool = false) -> any
     result
 end
 
+/// Return a copy with a new name. List-based diagrams use that name to resolve
+/// references.
 export fn called(item:any, name:string) -> any
     kind:string := item.kind
     assert(kind == "node" or kind == "enclose" or kind == "edge", "called requires a Node, Enclosure, or Edge")
@@ -287,6 +677,7 @@ export fn called(item:any, name:string) -> any
     result
 end
 
+/// Copy a node or enclosure with a different outline descriptor.
 export fn shaped(item:any, shape:any) -> any
     kind:string := item.kind
     assert(kind == "node" or kind == "enclose", "shaped requires a Node or Enclosure")
@@ -295,30 +686,99 @@ export fn shaped(item:any, shape:any) -> any
     result
 end
 
+/// Copy an edge with text on its route. Change `label_side` to switch sides or
+/// use `label_tangent` to follow the route.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := absolute((0pt,0pt))
+///     b := absolute((112pt,28pt))
+///     e := Edge(a,b,label_tangent: true,label_pos: 0.35,
+///               marks: ng.arrows("->"))
+///     +ng.labeled(e,typ[slope])
+/// end
+/// default d.picture
+/// ```
 export fn labeled(item:Edge, body:text) -> Edge
     result := copy(item)
     result.label = body
     result
 end
 
+/// Copy an edge with a new mark list. Use `arrows` for common combinations or a
+/// list of `Mark` objects for custom spacing.
+///
+/// A wave, a zigzag and a coil leave the same room for both end marks.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     kinds := ["wave","zigzag","coil"]
+///     for i in 0:2 do
+///         a := absolute((0pt,-20pt*i))
+///         e := Edge(a,relative(a,(132pt,0pt)),
+///                   thickness: 1pt,decoration: kinds[i],
+///                   amplitude: 3pt,stroke: c.ultramarine)
+///         +ng.marked(e,ng.arrows("<->"))
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn marked(item:Edge, marks:list) -> Edge
     result := copy(item)
     result.marks = marks
     result
 end
 
+/// Copy an edge with a new bend angle. Opposite signs put arcs on opposite sides
+/// of a directed chord.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := absolute((0pt,0pt))
+///     b := absolute((112pt,0pt))
+///     for i in -1:1 do
+///         +edge from a to b bent (35deg*i)
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn bent(item:Edge, angle:angle) -> Edge
     result := copy(item)
     result.bend = angle
     result
 end
 
+/// Replace the intermediate points on a copy. This detour rounds both corners
+/// before it reaches the arrowhead.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := absolute((0pt,0pt))
+///     b := absolute((112pt,0pt))
+///     p := [shift(a,"up",32pt),shift(b,"up",32pt)]
+///     link := Edge(a,b,corner_radius: 10pt,
+///                  marks: ng.arrows("->"))
+///     +ng.routed_via(link,p)
+/// end
+/// default d.picture
+/// ```
 export fn routed_via(item:Edge, points:list) -> Edge
     result := copy(item)
     result.via = points
     result
 end
 
+/// Attribute forms associate to the left. Apply `shaped` or `called` to a node
+/// and `labeled`, `marked`, `bent` or `via` to an edge before insertion.
 precedence attributes
     below logical_or
     associativity left

@@ -148,7 +148,8 @@ jobs:
           exe=""
           if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
           rm -rf vsix-runtime vsix-out
-          mkdir -p vsix-runtime/bin vsix-runtime/lib vsix-runtime/share/licenses/huak
+          mkdir -p vsix-runtime/bin vsix-runtime/lib vsix-runtime/include vsix-runtime/share/licenses/huak
+          cp libtypst/include/libtypst.json vsix-runtime/include/
           cp "zig-out/bin/huak${exe}" "zig-out/bin/huak-fmt${exe}" "zig-out/bin/huak-lsp${exe}" vsix-runtime/bin/
           cp "libtypst/target/release/${{ matrix.library }}" vsix-runtime/lib/
           cp -R zig-out/share/licenses/huak/occt vsix-runtime/share/licenses/huak/

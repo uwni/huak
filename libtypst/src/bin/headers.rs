@@ -11,9 +11,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     cbindgen::Builder::new()
-        .with_crate(package)
+        .with_crate(&package)
         .with_config(config)
         .generate()?
         .write_to_file(output);
+    let abi = typst::TYPST_ABI_VERSION;
+    let manifest = serde_json::json!({
+        "abi": { "major": abi >> 16, "minor": abi & 0xffff },
+        "version": env!("CARGO_PKG_VERSION"),
+        "typst": typst_core::utils::version().raw(),
+    });
+    std::fs::write(
+        package.join("include/libtypst.json"),
+        format!("{manifest:#}\n"),
+    )?;
     Ok(())
 }

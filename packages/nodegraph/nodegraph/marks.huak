@@ -14,6 +14,23 @@ import "@uwni/arrows" as tips
 slash_size_ratio := 4.9/10
 slash_angle := 60deg
 
+/// Parse a complete shorthand into a mark list. From top to bottom the ends are
+/// double, bidirectional, solid and hooked. Use explicit `Mark` records for
+/// combinations outside the shorthand set.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     specs := ["->>","<->","-|>","hook->"]
+///     for i in 0:3 do
+///         a := absolute((0pt,-18pt*i))
+///         +Edge(a,relative(a,(116pt,0pt)),thickness: 1pt,
+///               marks: ng.arrows(specs[i]))
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn arrows(spec:string) -> list
     if spec == "-" or spec == " " then return [] end
     if spec == "->" then return [model.Mark("head")] end

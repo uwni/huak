@@ -1,3 +1,27 @@
+//! Connect boxes, text and custom artwork using deferred coordinates. A `drawing`
+//! block inserts descriptions into a `Scene`. Save the handles returned by `+`
+//! and use them as endpoints. Layout runs when the block ends, so resizing a node
+//! also moves the attached arrows.
+//!
+//! The examples use `"@self/nodegraph"` inside `huak doc`. In a project
+//! substitute your dependency name, such as `"@uwni/nodegraph"`.
+//!
+//! ```example
+//! import "@self/nodegraph" as ng
+//! import colors as c
+//! d := ng.Scene(margin: 6pt, spacing: (42pt,22pt))
+//! ng.drawing d do
+//!     a := +Node(typ[Read],grid(0,0),shape: ng.Pill(),
+//!                thickness: 1pt, stroke: c.ultramarine)
+//!     b := +Node(typ[Check],grid(1,0),shape: ng.Diamond(),
+//!                thickness: 1pt, stroke: c.cinnabar)
+//!     +Edge(a,b,marks: ng.arrows("->"))
+//!     +Edge(b,b,loop_size: 26pt,marks: ng.arrows("->"),
+//!           label: typ[retry], label_side: "right")
+//! end
+//! default d.picture
+//! ```
+
 // Node-and-arrow diagrams expressed entirely in Huak source.
 import geometry.{circle, compound}
 import object.draw
@@ -13,35 +37,85 @@ import "nodegraph/render.huak" as render
 // A drawing block target. Commands insert deferred entities; finish()
 // resolves layout once and leaves the resulting picture and geometry on the
 // scene. List-based composition remains available through diagram(items).
+/// Collect node and edge descriptions before measuring the diagram. Here grid
+/// lines and centers expose how the widest label sets the width of its column.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(margin: 6pt, debug: true)
+/// ng.drawing d do
+///     +Node(typ[A],grid(0,0),thickness: 1pt)
+///     +Node(typ[Long label],grid(0,1),thickness: 1pt)
+///     +Node(typ[B],grid(1,0),thickness: 1pt)
+///     +Edge(grid(0,0),grid(1,0),stroke: c.cinnabar)
+/// end
+/// default d.picture
+/// ```
 export struct Scene
+    /// Horizontal and vertical gaps between grid cells.
     spacing:vec2 = (24pt, 24pt)
+    /// Minimum width and height of each grid cell.
     cell_size:vec2 = (0pt, 0pt)
+    /// Vectors of increasing grid column and row. By default rows run down the page.
     axes:list = [(1, 0), (0, -1)]
+    /// Blank border around the rendered bounds.
     margin:length = 0pt
+    /// Default aspect adjustment for edges aiming at node centers.
     node_defocus:float = 0.2
+    /// Show grid lines and node centers.
     debug:bool = false
+    /// Use 1 for the grid or 2 for the grid and centers.
     debug_level:int = 0
+    /// Descriptions in insertion order.
     items:list = []
+    /// Rendered result after `finish`.
     picture:picture = picture(640, 480)
+    /// Resolved nodes and paths after `finish`.
     geometry:layout.Geometry = layout.Geometry(objects: [], by_name: {})
+    /// Whether the cached picture and geometry are ready.
     finished:bool = false
+    /// Counter for automatically assigned names.
     next:int = 0
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "scene"
 end
 
 // Handles returned by scene insertion. The name is an internal identity; users
 // bind handles to ordinary Huak variables and never spell names.
+/// A reference to an inserted node or enclosure. Pass it to an edge, `port` or
+/// `anchor_node`. It remains valid when the layout moves.
 export struct NodeHandle
+    /// Identity of the inserted node or enclosure.
     name:string
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "node_handle"
 end
 
+/// A reference to an inserted connector. Pass it to `route_edge` after inserting
+/// the other items.
 export struct EdgeHandle
+    /// Identity of the inserted edge.
     name:string
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "edge_handle"
 end
 
 // Fletcher's circuit bus: 2.2 rule stroke, 50% mark scale, 0.5em label gap.
+/// Create a bus with a central slash, a solid head and a label. The stroke is 2.2
+/// times `rule` and the gap beside the label is half `font_size`.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(spacing: (76pt,24pt), margin: 5pt)
+/// ng.drawing d do
+///     a := +node typ[CPU] at grid(0,0)
+///     b := +node typ[RAM] at grid(1,0)
+///     +ng.bus_edge(a,b,1pt,10pt,c.ultramarine,typ[16])
+/// end
+/// default d.picture
+/// ```
 export fn bus_edge(first:any, last:any, rule:length, font_size:length, color:color, label:text; name:string = "", via:list = [], corner:string = "none", bend:angle = 0deg, shift:length = 0pt, layer:float = 0) -> Edge
     bus_stroke := 2.2*rule
     mark_scale := 0.5
@@ -148,6 +222,27 @@ end
 
 // Returns resolved geometry, useful for composing diagrams with other drawings.
 // Node positions and all text frames are retained; no text is outlined.
+/// Resolve a list without painting it. Nodes and enclosures need unique names.
+/// Give an edge a name to retrieve its path. Here only the route and the centers
+/// used to construct it are drawn.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// import paint.*
+/// g := ng.geometry([
+///     ng.Node(typ[A],ng.grid(0,0),name: "a"),
+///     ng.Node(typ[B],ng.grid(1,0),name: "b"),
+///     ng.Edge(ng.named("a"),ng.named("b"),
+///             name: "ab",bend: 25deg)
+/// ], spacing: (64pt,24pt))
+/// default drawing picture() do
+///     +draw(ng.route(g,"ab"),pen(c.ultramarine,2pt))
+///     for id in ["a","b"] do
+///         +fill(circle(ng.anchor(g,id),3pt),c.cinnabar)
+///     end
+/// end
+/// ```
 export fn geometry(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)], node_defocus:float = 0.2) -> layout.Geometry
     descriptions := prepared_items(items, node_defocus)
     prepared := layout.nodes(descriptions, spacing:, cell_size:, axes:)
@@ -164,6 +259,8 @@ export fn geometry(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0p
     result
 end
 
+/// Read a point from resolved geometry or finish a scene and read it there. Use a
+/// node anchor name or `"start"`, `"center"` or `"end"` for a named edge.
 export fn anchor(objects:any, name:string, key:string = "center") -> vec2
     if objects.kind == "scene" then
         finish(objects)
@@ -173,6 +270,8 @@ export fn anchor(objects:any, name:string, key:string = "center") -> vec2
     end
 end
 
+/// Return the resolved path of a named edge. It includes snapping, shifts and end
+/// clearance. Decorative waves, bridges and arrowheads are added later.
 export fn route(objects:any, name:string) -> path
     if objects.kind == "scene" then
         finish(objects)
@@ -183,6 +282,20 @@ export fn route(objects:any, name:string) -> path
     item.curve
 end
 
+/// Paint a list in one call. Name each node and enclosure explicitly. Edges may
+/// refer to nodes declared later. This edge connects its two neighbors in list
+/// order.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// a := ng.Node(typ[Start],ng.grid(0,0),name: "a",
+///              shape: ng.Pill(),thickness: 1pt)
+/// b := ng.Node(typ[End],ng.grid(1,0),name: "b",
+///              shape: ng.Pill(),thickness: 1pt)
+/// link := ng.Edge(ng.automatic(),ng.automatic(),
+///                 marks: ng.arrows("-|>"))
+/// default ng.diagram([a,link,b],margin: 6pt)
+/// ```
 export fn diagram(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)], margin:length = 0pt, node_defocus:float = 0.2, debug:bool = false, debug_level:int = 0) -> picture
     render_geometry(geometry(items, spacing:, cell_size:, axes:, node_defocus:), margin:, debug:, debug_level:)
 end
@@ -213,6 +326,20 @@ fn fresh(target:Scene, prefix:string) -> string
     name
 end
 
+/// Copy a node, enclosure or edge into an unfinished scene and return its handle.
+/// This is the programmatic form of `+` in `drawing`.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 4pt)
+/// a := ng.insert(d,ng.Node(typ[A],ng.grid(0,0)))
+/// for i in 0:2 do
+///     b := ng.insert(d,ng.Node(typ[#huak.i],
+///                              ng.grid(1,i)))
+///     ng.insert(d,ng.Edge(a,b,marks: ng.arrows("->")))
+/// end
+/// default ng.finish(d)
+/// ```
 export fn insert(target:Scene, item:any) -> any
     kind:string := item.kind
     if kind == "node" then
@@ -236,11 +363,31 @@ export fn insert(target:Scene, item:any) -> any
     end
 end
 
+/// Finish the scene and resolve an anchor by node handle. A custom anchor follows
+/// the node transform. Complete all insertions before the first query.
 export fn anchor_node(target:Scene, node:NodeHandle, key:string = "center") -> vec2
     finish(target)
     layout.anchor(target.geometry, node.name, key)
 end
 
+/// Get the path of an edge handle, finishing its scene if necessary. Sample the
+/// path in the same frame as the resolved node anchors.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene()
+/// a := ng.insert(d,ng.Node(typ[A],ng.grid(0,0)))
+/// b := ng.insert(d,ng.Node(typ[B],ng.grid(1,0)))
+/// e := ng.insert(d,ng.Edge(a,b,bend: 40deg))
+/// p := ng.route_edge(d,e)
+/// center := ng.anchor_node(d,a)
+/// pic := picture()
+/// object.append(pic,object.draw(p,pen(c.cinnabar,2pt)))
+/// dot := geometry.circle(center,2pt)
+/// object.append(pic,object.fill(dot,c.ultramarine))
+/// default pic
+/// ```
 export fn route_edge(target:Scene, edge:EdgeHandle) -> path
     finish(target)
     item := layout.find(target.geometry, edge.name)
@@ -249,6 +396,8 @@ export fn route_edge(target:Scene, edge:EdgeHandle) -> path
 end
 
 // Resolve and render exactly once; usable inside a block or directly.
+/// Compute geometry, render and cache the picture. Repeated calls return that
+/// same picture. Start another scene for a different set of items.
 export fn finish(target:Scene) -> picture
     if target.finished then return target.picture end
     target.geometry = geometry(target.items, spacing: target.spacing, cell_size: target.cell_size, axes: target.axes, node_defocus: target.node_defocus)
@@ -261,9 +410,26 @@ precedence insertion
     below attributes
 end
 
+/// Insert items with `+` and finish the scene at block exit. Coordinate
+/// constructors and the attribute forms below are available inside the block. The
+/// label stays attached when the edge bends.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(spacing: (72pt,20pt), margin: 5pt)
+/// ng.drawing d do
+///     u := +node typ[$U$] at grid(0,0)
+///     v := +node typ[$V$] at grid(1,0)
+///     +edge from u to v bent 30deg labeled typ[$f$]
+///     +edge from v to u bent 30deg labeled typ[$g$]
+/// end
+/// default d.picture
+/// ```
 export expand_block drawing(target:Scene)
     import "nodegraph/model.huak".*
     add := insert.with(target)
+    /// Insert a description into the current scene. Save the returned handle for
+    /// later connections.
     mixfix(add) + _ in insertion
     ...
     finish(target)

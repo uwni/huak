@@ -3,7 +3,7 @@
   "displayName": "Huak",
   "description": "Huak language tools, live SVG preview and SVG/PDF export.",
   "publisher": "huak",
-  "version": "0.2.8",
+  "version": "0.2.10",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -47,6 +47,10 @@
       }
     ],
     "commands": [
+      {
+        "command": "huak.installLibtypst",
+        "title": "Huak: Install libtypst from GitHub…"
+      },
       {
         "command": "huak.restartLanguageServer",
         "title": "Huak: Restart Language Server"

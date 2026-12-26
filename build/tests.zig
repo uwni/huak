@@ -117,6 +117,7 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
         hygiene.addAnonymousImport("space_projection_h", .{ .root_source_file = b.path("src/drawing/space/projection.h") });
         hygiene.addAnonymousImport("space_readme", .{ .root_source_file = b.path("src/drawing/space/README.md") });
         hygiene.addAnonymousImport("libtypst_h", .{ .root_source_file = b.path("libtypst/include/libtypst.h") });
+        hygiene.addAnonymousImport("libtypst_manifest", .{ .root_source_file = b.path("libtypst/include/libtypst.json") });
         hygiene.addAnonymousImport("libtypst_readme", .{ .root_source_file = b.path("libtypst/README.md") });
         hygiene.addAnonymousImport("pre_commit_hook", .{ .root_source_file = b.path(".githooks/pre-commit") });
         hygiene.addAnonymousImport("vscode_package_json", .{ .root_source_file = b.path("editors/vscode/package.json") });

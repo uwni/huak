@@ -48,18 +48,15 @@ pub const strokes =
     \\```
 ;
 
-// The same backing appears in both runnable examples. Moving the foreground
-// by a multiple of 24 keeps corresponding points over the same tile color.
+// A 24 pt shift repeats the checkerboard, keeping corresponding points
+// in each comparison over the same tile color.
 const checkerboard =
     \\
     \\default drawing picture(264,104) do
     \\    +fill(rectangle((0,0),264,84), c.white)
-    \\    gray := c.hex("bcbcbc")
-    \\    for y in 0:12:72 do
-    \\        for x in (y%24):24:252 do
-    \\            +fill(rectangle((x,y),12,12), gray)
-    \\        end
-    \\    end
+    \\    tiles := [rectangle((x,y),12,12)
+    \\              for y in 0:12:72 for x in (y%24):24:252]
+    \\    +fill(geometry.compound(tiles), c.hex("bcbcbc"))
     \\
 ;
 
@@ -174,22 +171,26 @@ pub const flatten =
 pub const opacity =
     \\
     \\
-    \\The left group blends once. On the right each disk has its own alpha,
-    \\so the lower disk shows through the overlap.
+    \\On the left, blue covers red before the group blends with the
+    \\checkerboard. The background contributes 40% throughout the pair.
+    \\On the right, each disk has alpha 0.6. In the overlap you see
+    \\60% blue, 24% red and just 16% of the checkerboard.
     \\
     \\```example
     \\import paint.*
     \\import colors as c
     \\pair := picture()
-    \\a := circle((22,22), 19)
-    \\b := circle((44,22), 19)
+    \\a := circle((54,42), 32)
+    \\b := circle((90,42), 32)
     \\append(pair, fill(a, c.cinnabar))
     \\append(pair, fill(b, c.ultramarine))
     \\object.opacity(pair, 0.6)
-    \\default drawing picture(144,44) do
+++ checkerboard ++
     \\    +pair
-    \\    +fill(a,c.alpha(c.cinnabar,0.6)) shifted (78,0)
-    \\    +fill(b,c.alpha(c.ultramarine,0.6)) shifted (78,0)
+    \\    +fill(a,c.alpha(c.cinnabar,0.6)) shifted (120,0)
+    \\    +fill(b,c.alpha(c.ultramarine,0.6)) shifted (120,0)
+    \\    +typ[Group] at (58,90)
+    \\    +typ[Per disk] at (174,90)
     \\end
     \\```
 ;

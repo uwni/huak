@@ -2,6 +2,7 @@
 const vscode = require('vscode');
 const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
 const { resolveServer } = require('./server');
+const { installLibtypst } = require('./libtypst');
 const { Preview } = require('./preview');
 let client;
 let preview;
@@ -53,9 +54,11 @@ async function activate(context) {
     command('huak.preview', (uri, name) => preview.open(uri, typeof name === 'string' ? name : undefined));
     command('huak.exportPicture', (uri, name) => preview.export(uri, typeof name === 'string' ? name : undefined));
     command('huak.selectPreviewOutput', uri => preview.open(uri, undefined, true));
+    command('huak.installLibtypst', () => installLibtypst(context));
     command('huak.stopPreview', () => preview.stop());
     context.subscriptions.push(vscode.commands.registerCommand('huak.restartLanguageServer', restart));
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+        if (event.affectsConfiguration('huak.libtypstPath')) preview.reloadRenderer().catch(error => vscode.window.showErrorMessage(error.message));
         if (event.affectsConfiguration('huak.serverPath') || event.affectsConfiguration('huak.libtypstPath')) restart().catch(error => vscode.window.showErrorMessage(`Huak: ${error.message}`));
     }));
     await restart();

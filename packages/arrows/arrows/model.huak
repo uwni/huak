@@ -9,22 +9,36 @@ import assertions.assert
 // What a mark knows of its line where it sits: the paint the line is drawn
 // with, the line's width there, how long the whole line is (`none` for a mark
 // drawn alone), and at how many of its two ends a mark sits.
+/// Local measurements available to a mark function. The same function can size
+/// its head for different nibs and for short or double-ended lines.
 export struct Line
+    /// Paint sampled from the shaft pen.
     paint:any
+    /// Width of the nib across the local tangent.
     thickness:length
+    /// Full arc length, or `none` for an isolated glyph.
     length:length? = none
+    /// Number of marked endpoints. Used to limit short heads.
     ends:int = 1
 end
 
 // One piece of a mark's ink: a path in tip coordinates, filled with one
 // paint and stroked with another, either false when absent. A stroke is
 // `width` wide with the given cap and join.
+/// One region or stroke of a custom mark. A stroke and fill may use different
+/// paints. Pieces in the shaft paint join the shaft before filling.
 export struct Piece
+    /// Local contour or centerline, with the tip at the origin.
     path:path
+    /// Interior paint, or `false` to leave it open.
     fill:any = false
+    /// Outline paint, or `false` to omit the stroke.
     stroke:any = false
+    /// Width of the outline stroke.
     width:length = 0pt
+    /// Stroke end treatment for an open path.
     cap:string = "butt"
+    /// Corner treatment where stroke segments meet.
     join:string = "miter"
 end
 
@@ -36,20 +50,68 @@ end
 // shows. A mark that leaves room before itself instead, such as a gap, names
 // how far behind the tip every strand ends as its `neck`. A mark that bends
 // follows the line's curve; one that does not keeps its shape.
+/// Build a custom mark in tip coordinates. With `axis: none`, local positive x
+/// follows the tip tangent. A rigid mark with an axis aligns that point with the
+/// curve when it can. Use `back` to space marks and `neck` to stop the shaft.
+///
+/// This flag has a sloping top and a square base. Its height follows the line
+/// width.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// fn flag(s:a.Line) -> a.Mark
+///     w := 6*s.thickness
+///     p := (0,0)--(-w,w)--(-w,-w/3)--cycle
+///     ink := a.Piece(path: p, fill: s.paint)
+///     a.Mark(pieces: [ink], back: w)
+/// end
+/// default drawing picture(136,52) do
+///     for i in 1:2 do
+///         +a.line((8,20*i-8)--(124,20*i-8),
+///             pen(c.cinnabar,i*1pt), tip: flag)
+///     end
+/// end
+/// ```
 export struct Mark
+    /// Ordered list of `Piece` objects in local coordinates.
     pieces:list
+    /// Distance to the next tip in a combination.
     back:length
+    /// Point behind the tip that defines its direction. Must differ from the origin.
     axis:vec2? = none
+    /// Explicit stop distance back from the tip. Leave unset for automatic contact.
     neck:length? = none
+    /// Warp with the curve when true. Otherwise rotate and translate as a unit.
     bend:bool = true
 end
 
 // A mark partway along a line, centred at `position` of its arc length.
+/// A mark centered on the shaft. Use `along` to construct one with a checked
+/// position.
 export struct Along
+    /// Function evaluated with the local `Line`.
     mark:fn(Line) -> Mark
+    /// Fraction of arc length measured from the start.
     position:float
 end
 
+/// Center the mark's ink at a fraction of the curve length in `[0, 1]`. A
+/// midpoint mark leaves the shaft continuous. Reverse an individual head with
+/// `rev: true`.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// p := (8,12) ~~ (72,42) ~~ (152,24)
+/// default drawing picture(160,58) do
+///     +a.line(p,pen(c.ultramarine,2pt),
+///         marks: [a.along(a.stealth,0.25),
+///                 a.along(a.stealth.with(rev: true),0.75)])
+/// end
+/// ```
 export fn along(mark:fn(Line) -> Mark, position:float = 0.5) -> Along
     assert(position >= 0 and position <= 1, "a mark's position along a line must be in [0, 1]")
     Along(mark: mark, position: position)
@@ -77,6 +139,19 @@ end
 // Marks one behind another, each starting where the one before it ends.
 // The shaft stops at the last mark: in its ink, the first the shaft meets,
 // or where it names.
+/// Stack one or more marks from the tip back toward the shaft. Each part advances
+/// by its `back` distance. The last part determines where the shaft stops.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// head := a.combine(a.triangle,a.gap(4pt),a.bar)
+/// default drawing picture(146,40) do
+///     +a.line((14,20)--(132,20),pen(c.cinnabar,2pt),
+///         toe: a.combine(a.bar,a.bar), tip: head)
+/// end
+/// ```
 export fn combine(parts:fn(Line) -> Mark...) -> fn(Line) -> Mark
     assert(len(parts) > 0, "combine needs at least one mark")
     lined_up.with(parts: parts)
@@ -103,6 +178,8 @@ fn lined_up(line:Line; parts:list) -> Mark
 end
 
 // Empty space between the marks of a combination.
+/// Reserve empty space in `combine`. A trailing gap pulls the end of the shaft
+/// back from the last visible mark.
 export fn gap(distance:length) -> fn(Line) -> Mark
     spacing.with(distance: distance)
 end
@@ -112,6 +189,22 @@ fn spacing(line:Line; distance:length) -> Mark
 end
 
 // A mark that keeps its shape and turns as a whole instead of bending.
+/// Keep a mark straight on a curved shaft. Compare the same long head following
+/// the curve on the left and rotating as a unit on the right. A rigid head
+/// accepts only the central strand.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// p := (8,10) ~~ (58,21) ~~ (56,64)
+/// head := a.triangle.with(length: 32pt, width: 20pt)
+/// ink := pen(c.ultramarine,2pt)
+/// default drawing picture(152,74) do
+///     +a.line(p,ink,tip: head)
+///     +a.line(p,ink,tip: a.rigid(head)) shifted (76,0)
+/// end
+/// ```
 export fn rigid(mark:fn(Line) -> Mark) -> fn(Line) -> Mark
     stiff.with(mark: mark)
 end
@@ -123,6 +216,20 @@ fn stiff(line:Line; mark:fn(Line) -> Mark) -> Mark
 end
 
 // A mark that bends with its line instead of keeping its shape.
+/// Make a normally rigid mark follow the shaft. On a double line, choose a head
+/// wide enough to receive both strands.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// d := a.disk.with(length: 18pt)
+/// default drawing picture(150,54) do
+///     +a.line((16,14)--(78,14)--(132,38),
+///         pen(c.cinnabar,1.6pt), strands: [-3pt,3pt],
+///         tip: a.bending(d), toe: a.bending(d))
+/// end
+/// ```
 export fn bending(mark:fn(Line) -> Mark) -> fn(Line) -> Mark
     flexed.with(mark: mark)
 end
@@ -134,6 +241,18 @@ fn flexed(line:Line; mark:fn(Line) -> Mark) -> Mark
 end
 
 // A mark painted with another paint than its line's, at the line's width.
+/// Give just the mark a different paint while retaining the original thickness.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// tip := a.inked(a.stealth,c.cinnabar)
+/// default drawing picture(140,36) do
+///     +a.line((14,18)--(126,18),pen(c.ultramarine,3pt),
+///         toe: a.disk, tip:)
+/// end
+/// ```
 export fn inked(mark:fn(Line) -> Mark, paint:any) -> fn(Line) -> Mark
     repainted.with(mark: mark, paint: paint)
 end

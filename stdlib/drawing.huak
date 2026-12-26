@@ -13,20 +13,26 @@ end
 /// path defines the cut regardless of color or opacity. Supply `brush:`
 /// on a call to override the brush for that call alone.
 ///
-/// Both disks cover a gold stripe. Only the blue disk is an eraser target,
-/// so the same sweep leaves the red disk and the stripe intact.
+/// The eraser sweeps across both disks, but only the blue disk is a
+/// target. The opening reveals the checkerboard underneath. The red
+/// disk and the background remain intact.
 ///
 /// ```example
 /// import paint.*
 /// import colors as c
-/// blue := fill(circle((34,28),23), c.ultramarine)
-/// red := fill(circle((96,28),23), c.cinnabar)
-/// default drawing picture(130,56) do
-///     +fill(rectangle((0,25),130,6), c.orpiment)
+/// blue := fill(circle((72,42),34), c.ultramarine)
+/// red := fill(circle((192,42),34), c.cinnabar)
+/// default drawing picture(264,104) do
+///     +fill(rectangle((0,0),264,84), c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:72 for x in (y%24):24:252]
+///     +fill(geometry.compound(tiles), c.hex("bcbcbc"))
 ///     +blue
 ///     +red
-///     erase := eraser([blue], pen(c.black,12))
-///     erase((0,28)--(130,28))
+///     erase := eraser([blue], pen(c.black,18))
+///     erase((0,42)--(264,42))
+///     +typ[Target] at (57,90)
+///     +typ[Untouched] at (167,90)
 /// end
 /// ```
 export fn eraser(parent:picture, targets:list, brush:pen? = none) -> fn(path; brush:pen = _)

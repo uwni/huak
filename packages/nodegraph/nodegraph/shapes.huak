@@ -5,99 +5,253 @@ import geometry.{circle, ellipse, fillet, rectangle, region_union}
 import transform.{compose, rotate, translate}
 import assertions.assert
 
+/// Use the node box as its outline. Set `corner_radius` on the node for rounded
+/// corners.
+///
+/// Compare `Rect`, `Pill`, `Circle` and `Ellipse` from left to right.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// ng.drawing d do
+///     forms := [ng.Rect(),ng.Pill(),ng.Circle(),ng.Ellipse()]
+///     for i in 0:3 do
+///         +Node(typ[A],grid(i,0),shape: forms[i],
+///               width: 36pt,height: 24pt,thickness: 1pt,
+///               stroke: c.ultramarine)
+///     end
+/// end
+/// default d.picture
+/// ```
 export struct Rect
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "rect"
 end
 
+/// A circle whose diameter equals the longer dimension of the box.
 export struct Circle
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "circle"
 end
 
+/// Round the short sides of the box into semicircles.
 export struct Pill
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "pill"
 end
 
+/// Scale the horizontal and vertical radii together around the center.
 export struct Ellipse
+    /// Multiplier for the two radii.
     scale:float = 1
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "ellipse"
 end
 
+/// Point the four corners toward the compass directions. Increase `fit` to leave
+/// more room for the text.
+///
+/// Compare `Diamond`, `Parallelogram`, `Trapezium` and `Triangle` from left to
+/// right.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// ng.drawing d do
+///     forms := [ng.Diamond(),ng.Parallelogram(),ng.Trapezium(),ng.Triangle()]
+///     for i in 0:3 do
+///         +Node(typ[A],grid(i,0),shape: forms[i],
+///               width: 36pt,height: 24pt,thickness: 1pt,
+///               stroke: c.ultramarine)
+///     end
+/// end
+/// default d.picture
+/// ```
 export struct Diamond
+    /// Amount of extra room around the contents at sloping edges.
     fit:float = 0.5
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "diamond"
 end
 
+/// Slant the left and right sides together. Use `flip` to mirror the slant.
 export struct Parallelogram
+    /// Slope angle of the slanted sides.
     angle:angle = 20deg
+    /// Amount of extra room around the contents at sloping edges.
     fit:float = 0.8
+    /// Reverse the slant.
     flip:bool = false
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "parallelogram"
 end
 
+/// Taper two opposite sides. Orient the narrower end with `dir` and `flip`.
 export struct Trapezium
+    /// Slope angle of the slanted sides.
     angle:angle = 20deg
+    /// Amount of extra room around the contents at sloping edges.
     fit:float = 0.8
+    /// Reverse the taper.
     flip:bool = false
+    /// Orientation of the shape.
     dir:string = "top"
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "trapezium"
 end
 
+/// Point a triangular frame toward `dir`. Choose an apex angle or an aspect ratio
+/// to control the base.
 export struct Triangle
+    /// Apex angle. When set and nonzero it determines the aspect ratio.
     angle:angle? = none
+    /// Width to height ratio used to size the triangle.
     aspect:float? = none
+    /// Amount of extra room around the contents at sloping edges.
     fit:float = 0.8
+    /// Orientation of the shape.
     dir:string = "top"
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "triangle"
 end
 
+/// Add a pitched roof to one side of a rectangular body.
+///
+/// Compare `House`, `Chevron`, `Hexagon` and `Octagon` from left to right.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// ng.drawing d do
+///     forms := [ng.House(),ng.Chevron(),ng.Hexagon(),ng.Octagon()]
+///     for i in 0:3 do
+///         +Node(typ[A],grid(i,0),shape: forms[i],
+///               width: 36pt,height: 24pt,thickness: 1pt,
+///               stroke: c.ultramarine)
+///     end
+/// end
+/// default d.picture
+/// ```
 export struct House
+    /// Slope angle of the slanted sides.
     angle:angle = 10deg
+    /// Orientation of the shape.
     dir:string = "top"
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "house"
 end
 
+/// A pointed frame with a matching notch on the opposite side. The default points
+/// right.
 export struct Chevron
+    /// Slope angle of the slanted sides.
     angle:angle = 30deg
+    /// Amount of extra room around the contents at sloping edges.
     fit:float = 0.8
+    /// Orientation of the shape.
     dir:string = "right"
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "chevron"
 end
 
+/// Cut the four corners so the short sides meet in left and right points.
 export struct Hexagon
+    /// Slope angle of the slanted sides.
     angle:angle = 30deg
+    /// Amount of extra room around the contents at sloping edges.
     fit:float = 0.8
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "hexagon"
 end
 
+/// Bevel all four corners of the node box. Increase `truncate` for longer
+/// diagonals.
 export struct Octagon
+    /// Fraction controlling how far to bevel each corner.
     truncate:float = 0.5
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "octagon"
 end
 
+/// A storage symbol with an elliptical rim. Compare the plain body with a stack
+/// divided by two rings.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     +Node(typ[DB],grid(0,0),shape: ng.Cylinder(),
+///           width: 52pt,height: 44pt,thickness: 1pt)
+///     drum := ng.Cylinder(rings: [-9pt,6pt])
+///     +Node(typ[],grid(1,0),shape: drum,
+///           width: 52pt,height: 44pt,thickness: 1pt)
+/// end
+/// default d.picture
+/// ```
 export struct Cylinder
+    /// Angle used to calculate the rim depth.
     tilt:angle = 0deg
+    /// Vertical offsets of extra curved rings from the center.
     rings:list = []
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "cylinder"
 end
 
+/// Stretch a curly brace along the chosen side. Set the node fill to color the
+/// glyph.
+///
+/// Compare `Brace`, `Bracket` and `Paren` from left to right.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// ng.drawing d do
+///     forms := [ng.Brace(),ng.Bracket(),ng.Paren()]
+///     for i in 0:2 do
+///         +Node(typ[A],grid(i,0),shape: forms[i],
+///               width: 36pt,height: 24pt,thickness: 1pt,
+///               fill: c.ultramarine)
+///     end
+/// end
+/// default d.picture
+/// ```
 export struct Brace
+    /// Orientation of the shape.
     dir:string = "bottom"
+    /// Gap between the delimiter and the body.
     sep:length = 0pt
+    /// Typst module providing `style` for the stretched glyph.
     style:typ.module? = none
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "brace"
 end
 
+/// A stretched square bracket. Choose the side with `dir` and the clearance with
+/// `sep`.
 export struct Bracket
+    /// Orientation of the shape.
     dir:string = "bottom"
+    /// Gap between the delimiter and the body.
     sep:length = 0pt
+    /// Typst module providing `style` for the stretched glyph.
     style:typ.module? = none
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "bracket"
 end
 
+/// A stretched parenthesis with the same placement controls as `Brace`.
 export struct Paren
+    /// Orientation of the shape.
     dir:string = "bottom"
+    /// Gap between the delimiter and the body.
     sep:length = 0pt
+    /// Typst module providing `style` for the stretched glyph.
     style:typ.module? = none
+    /// Tag used to distinguish this record during layout and rendering.
     kind:string = "paren"
 end
 
@@ -117,6 +271,8 @@ fn rounded_box(center:vec2, size:vec2, radius:length) -> path
     if corner <= 0pt then box else fillet(box, corner) end
 end
 
+/// Return a centered ellipse with diameters `size.x * factor` and
+/// `size.y * factor`. All three inputs to the size calculation must be positive.
 export fn ellipse_shape(center:vec2, size:vec2, factor:float = 1) -> path
     assert(size.x > 0pt and size.y > 0pt and factor > 0, "shape dimensions must be positive")
     ellipse(center, size.x*factor/2, size.y*factor/2)
@@ -158,6 +314,20 @@ export fn compass_direction(side:string, kind:string = "node") -> vec2
     (0, 0)
 end
 
+/// Construct a frame path without adding a node. Supply the box size before the
+/// shape adjusts the corners or slopes.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import paint.*
+/// import colors as c
+/// p := ng.shape_outline(ng.Hexagon(),(44pt,24pt),(56pt,30pt))
+/// q := ng.ellipse_shape((130pt,24pt),(72pt,32pt))
+/// default drawing picture(176pt,48pt) do
+///     +fill(p,c.ultramarine)
+///     +draw(q,pen(c.cinnabar,2pt))
+/// end
+/// ```
 export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) -> path
     assert(size.x > 0pt and size.y > 0pt, "shape dimensions must be positive")
     if shape == none then return rectangle(center-size/2, size.x, size.y) end
@@ -237,6 +407,8 @@ export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) 
     path([center+p for p in points], true)
 end
 
+/// Append text to the destination with its measured box centered on a point.
+/// Rotation is about that point.
 export fn text_center(dst:object, body:text, center:vec2, angle:angle = 0deg)
     local := picture()
     object.append(local, label(body, body_origin(body)))
@@ -267,6 +439,21 @@ glyphs := typ.module[
 // The optional fill colors the glyph. The `style` member of a style module
 // applies around it as typ.show does, so the caller's text settings give its
 // stroke weight.
+/// Typeset a `"brace"`, `"bracket"` or `"paren"` to a specified length. The
+/// result is text, so it can be placed without a scene.
+///
+/// ```example
+/// import "@self/nodegraph" as ng
+/// import colors as c
+/// p := picture(150,72)
+/// kinds := ["brace","bracket","paren"]
+/// for i in 0:2 do
+///     g := ng.stretched_glyph(kinds[i],116pt,
+///         "bottom",c.ultramarine)
+///     ng.text_center(p,g,(75,60-24*i))
+/// end
+/// default p
+/// ```
 export fn stretched_glyph(kind:string, extent:length, side:string = "bottom", fill:color? = none, style:typ.module? = none) -> text
     assert(extent > 0pt, "stretched glyph extent must be positive")
     assert(kind == "brace" or kind == "bracket" or kind == "paren", "unknown stretched glyph kind")

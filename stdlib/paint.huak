@@ -89,20 +89,25 @@ export rounded_rect
 /// Keep the part of a static object inside `area` in a new picture. The
 /// world-space snapshot preserves native text and leaves `source` in place.
 ///
-/// From left to right, the original, the part inside the disk, and the part outside it.
-/// Both copies let the stripe show through uncovered areas.
+/// `clipped` keeps the part of the square inside the disk. `cut` keeps
+/// the part outside it. The checkerboard shows through the removed areas.
 ///
 /// ```example
 /// import paint.*
 /// import colors as c
-/// tile := fill(rectangle((2,2), 40,40),
-///              c.ultramarine)
-/// disk := circle((22,22), 14)
-/// default drawing picture(144,44) do
-///     +rectangle((0,19),144,6) filled c.orpiment
-///     +shifted(clipped(tile, disk), (50,0))
-///     +shifted(cut(tile, disk), (100,0))
+/// tile := fill(rectangle((16,10),64,64), c.ultramarine)
+/// disk := circle((48,42), 22)
+/// default drawing picture(288,104) do
+///     +fill(rectangle((0,0),288,84), c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:72 for x in (y%24):24:276]
+///     +fill(geometry.compound(tiles), c.hex("bcbcbc"))
+///     +shifted(clipped(tile, disk), (96,0))
+///     +shifted(cut(tile, disk), (192,0))
 ///     +tile
+///     +typ[Original] at (29,90)
+///     +typ[clipped] at (127,90)
+///     +typ[cut] at (233,90)
 /// end
 /// ```
 fn clipped(source:object, area:path) -> picture

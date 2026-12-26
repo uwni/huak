@@ -230,12 +230,84 @@ fn knife_outline(curve:path, width:length, cap:string, cap_roundness:float) -> p
     if len(caps) == 0 then base else region_union(base, compound(caps)) end
 end
 
+/// Sweep a blade of full width `width` along open, closed or compound paths, then
+/// apply the same edge treatment as `seal_edge`. At an open end `"butt"` stops on
+/// the endpoint, `"square"` extends half a width and `"round"` rounds the face by
+/// `cap_roundness` from 0 (flat) to 1 (semicircle).
+///
+/// `imprint_mix` gives the probability of sampling a paper imprint instead of
+/// stone, from 0 to 1. Select `"qingtian"` or `"album"` with `imprint_source`.
+/// Set `wander` to 1 for measured edge variation. A custom `spectrum` contains
+/// rows of minimum and maximum wavelength, negative and positive flank RMS
+/// displacement (all in stroke widths), and correlation.
+///
+/// From bottom to top the blade has a flat, square and round cap.
+///
+/// ```example
+/// import "@self/brushes".seal_knife
+/// import paint.*
+/// import colors as c
+/// import math.seed
+/// seed(19)
+/// guide := (14,14) ~~ (72,21) ~~ (130,12)
+/// caps := ["butt","square","round"]
+/// default drawing picture(144,96) do
+///     for i in 0:2 do
+///         ink := seal_knife(guide,15pt,"zhuwen",
+///             cap: caps[i], chip_size: 0.25, wander: 1)
+///         +fill(ink,c.cinnabar) shifted (0,32*i)
+///     end
+/// end
+/// ```
 export fn seal_knife(curve:path, width:length, mode:string; chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = [], cap:string = "round", cap_roundness:float = 1) -> path
     carve(knife_outline(curve, width, cap, cap_roundness), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
 end
 
 // For an existing filled letter or the outline from a custom chisel nib,
 // width supplies the physical reference scale for size and density.
+/// Distress the exposed boundary of a closed region. Overlaps merge by nonzero
+/// winding first. The positive `width` sets the scale of the damage and leaves
+/// the starting outline at its original size.
+///
+/// `chip_size` limits the opening as a fraction of the width, from 0 to 0.75.
+/// `density` sets the reference number of chips per width of travel. Either value
+/// at zero disables chips. `corner_scale` controls bevels where straight sides
+/// meet at 80 to 100 degrees.
+///
+/// Compare the uncut edge, fine chips and large chips on identical squares.
+///
+/// ```example
+/// import "@self/brushes".seal_edge
+/// import math.seed
+/// import paint.*
+/// import colors as c
+/// tile := rectangle((6,6),52,52)
+/// default drawing picture(192,64) do
+///     for i in 0:2 do
+///         seed(67)
+///         p := seal_edge(tile,14pt,"zhuwen",
+///             chip_size: 0.30*i, corner_scale: 0)
+///         +fill(p,c.cinnabar) shifted (64*i,0)
+///     end
+/// end
+/// ```
+///
+/// A frame has two exposed edges. Form the hole before carving so both edges
+/// receive the same treatment.
+///
+/// ```example
+/// import "@self/brushes".seal_edge
+/// import paint.*
+/// import colors as c
+/// import math.seed
+/// import geometry.region_difference
+/// seed(44)
+/// rim := region_difference(rectangle((6,6),68,68),
+///                          rectangle((16,16),48,48))
+/// default drawing picture(80,80) do
+///     +fill(seal_edge(rim,10pt,"zhuwen"),c.cinnabar)
+/// end
+/// ```
 export fn seal_edge(shape:path, width:length, mode:string; chip_size:float = 0.40, density:float = 1.25, imprint_mix:float = 0.5, imprint_source:string = "qingtian", corner_scale:float = 1, wander:float = 0, spectrum:list = []) -> path
     carve(region_union(shape, compound([])), width, mode, chip_size, density, imprint_mix, imprint_source, corner_scale, wander, spectrum)
 end

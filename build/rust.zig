@@ -103,6 +103,7 @@ pub fn libtypst(
     if (build) |cargo| install.step.dependOn(cargo);
     step.dependOn(&install.step);
     step.dependOn(&b.addInstallHeaderFile(b.path("libtypst/include/libtypst.h"), "libtypst.h").step);
+    step.dependOn(&b.addInstallHeaderFile(b.path("libtypst/include/libtypst.json"), "libtypst.json").step);
     return .{ .library = library, .cargo = build, .install = step };
 }
 

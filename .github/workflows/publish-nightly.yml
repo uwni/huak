@@ -33,6 +33,14 @@ jobs:
             echo "No release assets found in dist/" >&2
             exit 1
           fi
+          if [[ "$COMPONENT" == libtypst ]]; then
+            # GitHub lists asset names alongside each release, so clients can
+            # filter by ABI without downloading every manifest.
+            abi=$(jq -er '.abi | "\(.major).\(.minor)"' libtypst.json)
+            [[ "$abi" =~ ^[0-9]+\.[0-9]+$ ]]
+            mv libtypst.json "libtypst-abi-$abi.json"
+            assets+=("./libtypst-abi-$abi.json")
+          fi
           tag="$COMPONENT-nightly-$GITHUB_SHA"
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
             if [[ "$draft" == false ]]; then exit 0; fi

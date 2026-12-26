@@ -4,7 +4,7 @@ A reusable native library for Typst compilation, content layout, native scenes a
 
 The implementation uses public Typst 0.15.1 APIs without modifying upstream sources. `Cargo.lock` pins the dependency graph. Library filenames follow platform conventions: `libtypst.so`, `libtypst.dylib` and `typst.dll`.
 
-[Nightly releases](https://github.com/uwni/huak/releases?q=libtypst-nightly) provide the native library and its matching `include/libtypst.h` for Linux x86_64, macOS arm64 and Windows x86_64. Each release tag identifies the source commit.
+[Nightly releases](https://github.com/uwni/huak/releases?q=libtypst-nightly) provide the native library and its matching `include/libtypst.h` for Linux x86_64, macOS arm64 and Windows x86_64. Each release tag identifies the source commit. The archive includes `include/libtypst.json` with the ABI major and minor, library version and upstream Typst version. The same manifest is published as `libtypst-abi-<major>.<minor>.json` so clients can filter the GitHub release list before downloading. A host accepts the same ABI major and a minor at least as high as its own, subject to native capability and symbol checks.
 
 ## Build and verify
 
@@ -20,7 +20,7 @@ cargo run --locked --features headers --bin headers
 cargo test --locked --features headers
 ```
 
-The `headers` tool uses cbindgen to generate `include/libtypst.h` from ordinary Rust C exports and public C records. It is a development tool, not part of the typesetting runtime. The independent acceptance test compiles C11 and C++17 consumers, loads Cargo's current dynamic library, and checks real SVG/PDF output, selectable text and PDF/XMP metadata. It requires a C compiler, a C++ compiler and Poppler's `pdftotext` and `pdfinfo`. Test artifacts are written to `target/acceptance/`.
+The `headers` tool uses cbindgen to generate `include/libtypst.h` from ordinary Rust C exports and public C records. It also emits `include/libtypst.json` from the same Rust version constants. The independent acceptance test compiles C11 and C++17 consumers, loads Cargo's current dynamic library, and checks real SVG/PDF output, selectable text and PDF/XMP metadata. It requires a C compiler, a C++ compiler and Poppler's `pdftotext` and `pdfinfo`. Test artifacts are written to `target/acceptance/`.
 
 ## API surface
 

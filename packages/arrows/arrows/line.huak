@@ -32,6 +32,30 @@ TOLERANCE := 0.001pt
 // it the toe's ink ends and the tip's ink begins, `none` where there is no
 // mark, it returns the curve reshaped between those two places and left
 // itself where the marks lie. The marks stand on the curve itself.
+/// Draw one strand per signed offset, positive to the left. `toe` faces out from
+/// the start and `tip` faces out from the end. Marked lines need one nonzero
+/// subpath. A `decoration` callback receives each strand and the two arc
+/// distances bounding its free span, with `none` at unmarked ends. Change only
+/// that span.
+///
+/// A mark and shaft sharing paint are filled once. Follow the checks under the
+/// translucent head to see that its joint does not darken.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// ink := c.alpha(c.ultramarine,0.55)
+/// head := a.stealth.with(length: 48pt,width: 42pt)
+/// default drawing picture(192,60) do
+///     +fill(rectangle((0,0),192,60),c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:48 for x in (y%24):24:180]
+///     +fill(geometry.compound(tiles),c.hex("bcbcbc"))
+///     +a.line((24,30)--(174,30),pen(ink,9pt),
+///         toe: a.disk, tip: head)
+/// end
+/// ```
 export fn line(curve:path, pen:pen; tip:(fn(Line) -> Mark)? = none, toe:(fn(Line) -> Mark)? = none, marks:list = [], strands:list = [0pt], decoration:(fn(path, length?, length?) -> path)? = none) -> picture
     assert(len(strands) > 0, "a line needs at least one strand")
     if tip == none and toe == none and len(marks) == 0 then
@@ -115,6 +139,20 @@ end
 // segment of it carried sideways along its normals, consecutive pieces
 // meeting on the bisector of the angle between them, as Fletcher joins the
 // strokes of an extruded polyline.
+/// Extract an offset path before trimming it to any marks. The inside of a turn
+/// is cut at the meeting point and the outside is extended to a miter.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// p := (10,12)--(68,12)--(104,54)--(156,54)
+/// default drawing picture(166,66) do
+///     +draw(a.strand(p,6pt),pen(c.ultramarine,2pt))
+///     +draw(p,pen(c.graphite,1pt))
+///     +draw(a.strand(p,-6pt),pen(c.cinnabar,2pt))
+/// end
+/// ```
 export fn strand(curve:path, offset:length) -> path
     if offset == 0pt then return curve end
     assert(len(subpaths(curve)) == 1, "a line with several strands must be one subpath")
@@ -180,6 +218,9 @@ end
 
 // How far behind the tip a mark ends a strand `offset` to the left of its
 // axis, on a line drawn with `line`.
+/// Measure back from the tip to where a strand of the given offset can end
+/// entirely inside the ink. A supplied `Mark.neck` takes priority. An offset
+/// without a usable contact is an error.
 export fn neck(shape:Mark, line:Line, offset:length = 0pt) -> length
     necks(aligned(shape), line, [offset])[0]
 end
@@ -356,6 +397,20 @@ fn placed(shape:Mark, curve:path, total:length, distance:length, backward:bool) 
 end
 
 // A mark painted piece by piece in its own tip coordinates.
+/// Draw a finished mark in its original local frame, without aligning it to a
+/// shaft. Here three glyphs share a tip height.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// s := a.Line(paint: c.ultramarine, thickness: 3pt)
+/// default drawing picture(144,46) do
+///     +a.glyph(a.stealth(s)) shifted (30,23)
+///     +a.glyph(a.bar(s)) shifted (72,23)
+///     +a.glyph(a.rays(s,count: 7)) shifted (120,23)
+/// end
+/// ```
 export fn glyph(shape:Mark) -> picture
     result := picture()
     for item in shape.pieces do

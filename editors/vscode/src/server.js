@@ -8,9 +8,13 @@ function configuredPath(value, folder) {
     return folder && !path.isAbsolute(expanded) ? path.resolve(folder, expanded) : expanded;
 }
 
+function libraryName(platform) {
+    return platform === 'win32' ? 'typst.dll' : platform === 'darwin' ? 'libtypst.dylib' : 'libtypst.so';
+}
+
 function resolveTool(folder, configured, libraryPath, name, platform) {
     const executable = platform === 'win32' ? `${name}.exe` : name;
-    const library = platform === 'win32' ? 'typst.dll' : platform === 'darwin' ? 'libtypst.dylib' : 'libtypst.so';
+    const library = libraryName(platform);
     const runtime = path.join(__dirname, '..', 'native');
     let command = configuredPath(configured, folder);
     let libtypst = configuredPath(libraryPath, folder);
@@ -43,4 +47,4 @@ function resolveExecutable(folder, settings = {}, platform = process.platform) {
     return resolveTool(folder, settings.executablePath, settings.libtypstPath, 'huak', platform);
 }
 
-module.exports = { resolveServer, resolveExecutable, configuredPath };
+module.exports = { libraryName, resolveServer, resolveExecutable, configuredPath };

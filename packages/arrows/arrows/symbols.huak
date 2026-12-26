@@ -12,6 +12,26 @@ fn ahead(align:string, extent:length) -> length
     if align == "center" then extent/2 else 0pt end
 end
 
+/// A perpendicular end stop. `align: "center"` puts the stroke center on the
+/// endpoint. `"end"` puts its outer edge there.
+///
+/// From left to right the same pen draws a bar, a bracket and rays.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// tips := [a.bar,
+///          a.bracket,
+///          a.rays]
+/// default drawing picture(192,40) do
+///     for i in 0:2 do
+///         tip:fn(a.Line) -> a.Mark := tips[i]
+///         p := (6+64*i,20)--(50+64*i,20)
+///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+///     end
+/// end
+/// ```
 export fn bar(line:Line; width:length? = none, align:string = "center") -> Mark
     t := line.thickness
     w := width ?? (2.4pt+3.6*t)
@@ -22,6 +42,8 @@ export fn bar(line:Line; width:length? = none, align:string = "center") -> Mark
 end
 
 // A bracket closing the line, or opening it with `rev`.
+/// A transverse bar with two short arms. Set `rev: true` to turn the opening
+/// outward.
 export fn bracket(line:Line; width:length? = none, length:length? = none, rev:bool = false) -> Mark
     t := line.thickness
     s := t/2
@@ -39,6 +61,26 @@ end
 
 // An ellipse, by default a circle four times the width across. tiptoe calls
 // it `circle`; `paint` already exports that name.
+/// A rigid disk centered at the endpoint. Distinct `length` and `width` make an
+/// ellipse. Use `align: "end"` to stop its far edge at the tip.
+///
+/// From left to right the same pen draws a disk, a square and a diamond.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// tips := [a.disk,
+///          a.square,
+///          a.diamond]
+/// default drawing picture(192,40) do
+///     for i in 0:2 do
+///         tip:fn(a.Line) -> a.Mark := tips[i]
+///         p := (6+64*i,20)--(50+64*i,20)
+///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+///     end
+/// end
+/// ```
 export fn disk(line:Line; length:length? = none, width:length? = none, fill:any = true, align:string = "center") -> Mark
     l := length ?? (4*line.thickness)
     w := width ?? l
@@ -46,6 +88,8 @@ export fn disk(line:Line; length:length? = none, width:length? = none, fill:any 
     Mark(pieces: ellipse((forward-l/2, 0pt), l/2, w/2, line, fill), back: l-forward, axis: (forward-l, 0pt), bend: false)
 end
 
+/// A rigid rectangular mark. `length` runs along the shaft and `width` runs
+/// across it.
 export fn square(line:Line; length:length? = none, width:length? = none, fill:any = true, align:string = "center") -> Mark
     l := length ?? (4*line.thickness)
     h := (width ?? l)/2
@@ -54,6 +98,8 @@ export fn square(line:Line; length:length? = none, width:length? = none, fill:an
     Mark(pieces: polygon(points, line, fill), back: l-forward, axis: (forward-l, 0pt), bend: false)
 end
 
+/// A rigid rhombus. `length` and `width` set the two diagonals. The defaults give
+/// the same side length as `square`.
 export fn diamond(line:Line; length:length? = none, width:length? = none, fill:any = true, align:string = "center") -> Mark
     l := length ?? (4*sqrt(2)*line.thickness)
     h := (width ?? l)/2
@@ -64,6 +110,8 @@ end
 
 // `count` strokes radiating `length` from a centre: by default an x, or a
 // star with its first ray pointing down.
+/// Distribute `count` strokes uniformly around the center. `phase` sets the first
+/// angle. Four rays start at 45 degrees by default to form a cross.
 export fn rays(line:Line; count:int = 4, length:length? = none, phase:angle? = none, align:string = "center") -> Mark
     assert(count > 0, "rays needs at least one ray")
     l := length ?? (2.8*line.thickness)

@@ -65,18 +65,23 @@ export chalk := hex("faf5e9")
 
 /// Replace the alpha channel with `opacity` in `[0, 1]`.
 ///
-/// On white, the two blue disks look alike. Over graphite, the disk on
-/// the left shows the background through it. The lighter ink stays opaque.
+/// The disks match over the white squares. Over gray, `alpha` lets the
+/// checkerboard show through. `lighten` mixes the blue with white and
+/// keeps the original ink opaque.
 ///
 /// ```example
 /// import paint.*
 /// import colors as c
-/// default drawing picture(110,50) do
-///     +fill(rectangle((0,0),110,25), c.graphite)
-///     left := c.alpha(c.ultramarine, 0.5)
-///     right := c.lighten(c.ultramarine, 0.5)
-///     +fill(circle((28,25),21), left)
-///     +fill(circle((82,25),21), right)
+/// ink := c.ultramarine
+/// default drawing picture(264,104) do
+///     +fill(rectangle((0,0),264,84), c.white)
+///     tiles := [rectangle((x,y),12,12)
+///               for y in 0:12:72 for x in (y%24):24:252]
+///     +fill(geometry.compound(tiles), c.hex("bcbcbc"))
+///     +fill(circle((72,42),34), c.alpha(ink,0.5))
+///     +fill(circle((192,42),34), c.lighten(ink,0.5))
+///     +typ[alpha] at (60,90)
+///     +typ[lighten] at (176,90)
 /// end
 /// ```
 export fn alpha(ink:color, opacity:float) -> color

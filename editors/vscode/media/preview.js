@@ -3,57 +3,69 @@ const vscode = acquireVsCodeApi();
 const canvas = document.getElementById('canvas');
 const image = document.getElementById('picture');
 const zoom = document.getElementById('zoom');
-const smaller = document.getElementById('smaller');
-const larger = document.getElementById('larger');
-const levels = Array.from(zoom.options).slice(1).map(option => Number(option.value));
-const saved = vscode.getState()?.zoom;
-if (levels.includes(Number(saved))) zoom.value = saved;
+const saved = vscode.getState();
+let scale = saved?.source === document.title ? saved.scale : 1;
+let drag;
 
-function scale() {
-    return zoom.value === 'fit' ? image.getBoundingClientRect().width / image.naturalWidth * 100 : Number(zoom.value);
+function layout() {
+    if (!image.naturalWidth || !image.naturalHeight) return;
+    const factor = scale ?? Math.min(1, canvas.clientWidth / image.naturalWidth, canvas.clientHeight / image.naturalHeight);
+    image.style.width = `${image.naturalWidth * factor}px`;
+    zoom.textContent = `${scale === null ? 'Fit · ' : ''}${Number((factor * 100).toPrecision(4))}%`;
 }
 
-function applyZoom() {
-    const fit = zoom.value === 'fit';
-    canvas.classList.toggle('fit', fit);
-    image.style.width = fit ? '' : `${image.naturalWidth * Number(zoom.value) / 100}px`;
-    zoom.disabled = !image.naturalWidth;
-    smaller.disabled = zoom.disabled || scale() <= levels[0];
-    larger.disabled = zoom.disabled || scale() >= levels[levels.length - 1];
-}
-
-function setZoom(value, pointer) {
+function setScale(next, pointer) {
     const before = image.getBoundingClientRect();
+    if (!before.width || !before.height || !image.naturalWidth) return;
     const viewport = canvas.getBoundingClientRect();
     const x = pointer?.clientX ?? viewport.left + canvas.clientWidth / 2;
     const y = pointer?.clientY ?? viewport.top + canvas.clientHeight / 2;
-    zoom.value = value;
-    applyZoom();
-    if (value === 'fit') canvas.scrollTo(0, 0);
-    else if (before.width && before.height) {
+    // Limit layout dimensions, independently of the panel size.
+    const limit = 16000000 / Math.max(image.naturalWidth, image.naturalHeight);
+    scale = next === null ? null : Math.min(limit, Math.max(1 / Math.max(image.naturalWidth, image.naturalHeight), next));
+    layout();
+    if (scale === null) canvas.scrollTo(0, 0);
+    else {
         const after = image.getBoundingClientRect();
         canvas.scrollBy(after.left + (x - before.left) * after.width / before.width - x,
             after.top + (y - before.top) * after.height / before.height - y);
     }
-    vscode.setState({ zoom: value });
+    vscode.setState({ source: document.title, scale });
 }
 
-function step(enlarge, pointer) {
-    const current = scale();
-    const next = enlarge ? levels.find(n => n > current) : levels.findLast(n => n < current);
-    if (next !== undefined) setZoom(String(next), pointer);
+function magnify(factor, pointer) {
+    const current = scale ?? image.getBoundingClientRect().width / image.naturalWidth;
+    setScale(current * factor, pointer);
 }
 
-zoom.addEventListener('change', () => setZoom(zoom.value));
-smaller.addEventListener('click', () => step(false));
-larger.addEventListener('click', () => step(true));
 canvas.addEventListener('wheel', event => {
-    if (!(event.ctrlKey || event.metaKey) || !event.deltaY || zoom.disabled) return;
+    if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
     event.preventDefault();
-    step(event.deltaY < 0, event);
+    const pixels = event.deltaY * [1, 16, canvas.clientHeight][event.deltaMode];
+    magnify(Math.exp(-Math.max(-100, Math.min(100, pixels)) * 0.005), event);
 }, { passive: false });
-image.addEventListener('load', applyZoom);
-new ResizeObserver(() => { if (zoom.value === 'fit') applyZoom(); }).observe(canvas);
+window.addEventListener('keydown', event => {
+    if (event.altKey) return;
+    const modified = event.ctrlKey || event.metaKey;
+    if (modified ? !['+', '=', '-', '0'].includes(event.key) : event.key !== 'f') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.key === 'f') setScale(null);
+    else if (event.key === '0') setScale(1);
+    else magnify(event.key === '-' ? 0.8 : 1.25);
+}, true);
+
+image.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return;
+    image.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX + canvas.scrollLeft, y: event.clientY + canvas.scrollTop };
+});
+image.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) canvas.scrollTo(drag.x - event.clientX, drag.y - event.clientY);
+});
+image.addEventListener('lostpointercapture', () => { drag = undefined; });
+image.addEventListener('load', layout);
+new ResizeObserver(() => { if (scale === null) layout(); }).observe(canvas);
 
 window.addEventListener('message', ({ data }) => {
     document.getElementById('status').textContent = data.status;

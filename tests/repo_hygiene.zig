@@ -276,12 +276,18 @@ test "space README matches HUAK_SPACE_ABI_VERSION in projection.h" {
     try t.expect(found > 0);
 }
 
-test "libtypst README matches TYPST_ABI_VERSION in libtypst.h" {
+test "libtypst README and release manifest match TYPST_ABI_VERSION in libtypst.h" {
     const header = @embedFile("libtypst_h");
     const readme = @embedFile("libtypst_readme");
     const version = try parseDefineU32(header, "#define TYPST_ABI_VERSION ");
     const major = version >> 16;
     const minor = version & 0xffff;
+
+    const Manifest = struct { abi: struct { major: u16, minor: u16 } };
+    const manifest = try std.json.parseFromSlice(Manifest, t.allocator, @embedFile("libtypst_manifest"), .{ .ignore_unknown_fields = true });
+    defer manifest.deinit();
+    try t.expectEqual(major, manifest.value.abi.major);
+    try t.expectEqual(minor, manifest.value.abi.minor);
 
     var expected_buf: [64]u8 = undefined;
     const expected = try std.mem.print(&expected_buf, "The current ABI is {d}.{d}, encoded as `0x{X:0>8}`", .{ major, minor, version });

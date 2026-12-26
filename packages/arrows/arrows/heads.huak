@@ -9,12 +9,46 @@ import "outline.huak".{polygon, reflected, stem, stroked, traced}
 
 // A swept-back head: the tip at the line's end, the wings `width` apart
 // `length` behind it, the back notched `inset` of the length deep.
+/// Notch the back by `inset` times the length, with `0 <= inset < 1`. By default
+/// the length is 3 pt plus 4.5 line widths and the width is 80% of that length.
+/// The three heads below share one outline size.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// default drawing picture(162,50) do
+///     for i in 0:2 do
+///         tip := a.stealth.with(length: 26pt,
+///             inset: 0.3*i)
+///         +a.line((6,25)--(48,25),pen(c.cinnabar,2pt),
+///             tip:) shifted (54*i,0)
+///     end
+/// end
+/// ```
 export fn stealth(line:Line; length:length? = none, width:length? = none, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
     l := length ?? (3pt+4.5*line.thickness)
     notched(line, l, width ?? (0.8*l), inset, fill, rev)
 end
 
 // A stealth head with a straight back.
+/// A straight-backed head. As with `stealth`, `fill: true` uses the line paint,
+/// `false` draws the outline and a paint adds a contrasting interior.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// inks := [true,false,c.orpiment]
+/// default drawing picture(168,44) do
+///     for i in 0:2 do
+///         tip := a.triangle.with(length: 24pt,
+///             fill: inks[i])
+///         +a.line((6,22)--(50,22),pen(c.ultramarine,2pt),
+///             tip:) shifted (56*i,0)
+///     end
+/// end
+/// ```
 export fn triangle(line:Line; length:length? = none, width:length? = none, fill:any = true, rev:bool = false) -> Mark
     l := length ?? (3pt+4.5*line.thickness)
     notched(line, l, width ?? (0.8*l), 0, fill, rev)
@@ -36,6 +70,26 @@ end
 // A stealth head with corners rounded by its stroke. The stroke's centre
 // line runs half the width inside the head's extremes, so that the rounded
 // head still reaches its tip.
+/// A notched head rounded by its stroke. Leave enough room between the notch and
+/// the tip for the stroke width.
+///
+/// From left to right the same pen draws rounded, open and semicircular heads.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// tips := [a.round,
+///          a.straight,
+///          a.barb]
+/// default drawing picture(192,40) do
+///     for i in 0:2 do
+///         tip:fn(a.Line) -> a.Mark := tips[i]
+///         p := (6+64*i,20)--(50+64*i,20)
+///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+///     end
+/// end
+/// ```
 export fn round(line:Line; length:length? = none, width:length? = none, inset:float = 0.4, fill:any = true, rev:bool = false) -> Mark
     s := line.thickness/2
     l := length ?? (3pt+4.5*line.thickness)
@@ -52,6 +106,7 @@ export fn round(line:Line; length:length? = none, width:length? = none, inset:fl
 end
 
 // An open head: two strokes meeting at the tip.
+/// Two open wings. Change the slope by setting both `length` and `width`.
 export fn straight(line:Line; length:length? = none, width:length? = none, rev:bool = false) -> Mark
     s := line.thickness/2
     l := length ?? (3pt+4.5*line.thickness)
@@ -71,6 +126,8 @@ export fn straight(line:Line; length:length? = none, width:length? = none, rev:b
 end
 
 // A circular arc across the line, its middle at the tip.
+/// A circular arc across the shaft. `sweep` runs from above zero through 360
+/// degrees. The default is a semicircle.
 export fn barb(line:Line; width:length? = none, sweep:angle = 180deg, rev:bool = false) -> Mark
     s := line.thickness/2
     w := width ?? (3pt+4.5*line.thickness)
@@ -87,6 +144,28 @@ end
 
 // Two hooks that leave the line's end forward and curl back around it, or
 // only the one on the `side` given, "left" or "right" of the line.
+/// Curl back on `"both"` sides or just the `"left"` or `"right"` side. A
+/// one-sided hook includes a short stem to receive the shaft.
+///
+/// From left to right the same pen draws a left hook, a double hook, a TikZ-style
+/// head and an Asymptote-style head.
+///
+/// ```example
+/// import "@self/arrows" as a
+/// import paint.*
+/// import colors as c
+/// tips := [a.hooks.with(side: "left"),
+///          a.hooks,
+///          a.tikz,
+///          a.asymptote]
+/// default drawing picture(256,40) do
+///     for i in 0:3 do
+///         tip:fn(a.Line) -> a.Mark := tips[i]
+///         p := (6+64*i,20)--(50+64*i,20)
+///         +a.line(p,pen(c.ultramarine,3pt),tip:)
+///     end
+/// end
+/// ```
 export fn hooks(line:Line; width:length? = none, sweep:angle = 180deg, rev:bool = false, side:string = "both") -> Mark
     assert(side == "both" or side == "left" or side == "right", "side must be \"both\", \"left\" or \"right\"")
     s := line.thickness/2
@@ -125,6 +204,8 @@ arrowsizelimit := 0.5
 arrow2sizelimit := 1/3
 
 // Asymptote's arrowsize: the length of a head on a pen `thickness` wide.
+/// Return the nominal Asymptote head length of 15 line widths, before the
+/// short-line limit.
 export fn arrowsize(thickness:length) -> length
     arrowfactor*thickness
 end
@@ -138,6 +219,9 @@ end
 // rounded tip reaches it. On a curve the head bends with the line as the
 // heads above do; Asymptote turns the curve's own end about the tip, which is
 // the same on a straight line.
+/// A filled and stroked head with rounded joins. `angle` measures the angle of
+/// each wing from the axis. Length is capped at half the line length, or one
+/// third for two marked ends.
 export fn asymptote(line:Line; length:length? = none, angle:angle = arrowangle, fill:any = true, rev:bool = false) -> Mark
     s := line.thickness/2
     l := length ?? arrowsize(line.thickness)
@@ -156,6 +240,8 @@ export fn asymptote(line:Line; length:length? = none, angle:angle = arrowangle, 
 end
 
 // The curved barbs of TikZ's `to` tip, the arrow of mathematics.
+/// A pair of short curved wings. Allow more than two stroke widths of total
+/// width.
 export fn tikz(line:Line; width:length? = none) -> Mark
     t := line.thickness
     s := t/2

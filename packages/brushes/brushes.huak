@@ -1,3 +1,37 @@
+//! Cut a seal from an existing outline with `seal_edge` or sweep a knife along a
+//! centerline with `seal_knife`. Both return paths. Fill a `"zhuwen"` mark
+//! directly. For `"baiwen"`, subtract the enlarged groove from the inked face so
+//! the paper shows through.
+//!
+//! Examples import `"@self/brushes"` inside `huak doc`. In a project, use the
+//! dependency name from `huak.zon`, for example `"@uwni/brushes"`. Fix the random
+//! seed and call order to reproduce the cuts.
+//!
+//! The same stroke leaves ink on the left and removes it on the right. The
+//! checkerboard is a separate background under both impressions.
+//!
+//! ```example
+//! import "@self/brushes".seal_knife
+//! import paint.*
+//! import colors as c
+//! import math.seed
+//! import geometry.region_difference
+//! seed(36)
+//! guide := (22,62)--(54,62)--(32,20)
+//! face := rectangle((8,8),68,68)
+//! red := seal_knife(guide,12pt,"zhuwen")
+//! cut := seal_knife(guide,12pt,"baiwen")
+//! default drawing picture(180,84) do
+//!     +fill(rectangle((0,0),180,84), c.white)
+//!     tiles := [rectangle((x,y),12,12)
+//!               for y in 0:12:72 for x in (y%24):24:156]
+//!     +fill(geometry.compound(tiles),c.hex("bcbcbc"))
+//!     +fill(red,c.cinnabar)
+//!     relief := region_difference(face,cut)
+//!     +fill(relief,c.cinnabar) shifted (96,0)
+//! end
+//! ```
+
 // Independent Huak brushes. Each knife stroke is a fillable vector region.
 import "brushes/seal_knife.huak".{seal_edge, seal_knife}
 export seal_edge, seal_knife

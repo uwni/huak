@@ -58,11 +58,12 @@ pub fn build(b: *std.Build) !void {
     _ = files.addCopyFile(b.path("package.json"), "extension/package.json");
     _ = files.addCopyFile(b.path("README.md"), "extension/readme.md");
     _ = files.addCopyFile(b.path("language-configuration.json"), "extension/language-configuration.json");
-    _ = files.addCopyDirectory(b.path("src"), "extension/dist", .{ .include_extensions = &.{".js"} });
+    _ = files.addCopyDirectory(b.path("src"), "extension/dist", .{ .include_extensions = &.{ ".js", ".json" } });
     _ = files.addCopyDirectory(b.path("media"), "extension/media", .{});
     _ = files.addCopyDirectory(b.path("syntaxes"), "extension/syntaxes", .{ .include_extensions = &.{".json"} });
     if (b.option([]const u8, "runtime", "Host desktop installation prefix")) |prefix| {
         const runtime = b.graph.cwdRelativePath(prefix);
+        _ = files.addCopyFile(runtime.path(b, "include/libtypst.json"), "extension/native/include/libtypst.json");
         for ([_][]const u8{ "bin", "lib", "share" }) |dir| {
             _ = files.addCopyDirectory(runtime.path(b, dir), b.pathJoin(&.{ "extension/native", dir }), .{});
         }

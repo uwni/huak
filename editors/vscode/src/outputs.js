@@ -13,12 +13,13 @@ function pictureChoices(outputs) {
     }));
 }
 
-async function selectPicture(resource, languageClient, { name, choose, token }) {
+async function selectPicture(resource, languageClient, { name, choose, token, automatic }) {
     if (name !== undefined && typeof name !== 'string') throw new TypeError('The picture output name must be a string.');
     let uri = typeof resource === 'string' ? vscode.Uri.parse(resource) : resource;
     if (!uri || !['file', 'untitled'].includes(uri.scheme)) throw new Error('Open or save a Huak file first.');
     let document = await vscode.workspace.openTextDocument(uri);
     if (document.languageId !== 'huak') throw new Error('The selected document is not a Huak file.');
+    if (automatic && (document.isDirty || document.isUntitled)) return;
     if (document.isUntitled) {
         await vscode.window.showTextDocument(document);
         await vscode.commands.executeCommand('workbench.action.files.saveAs');
@@ -31,7 +32,9 @@ async function selectPicture(resource, languageClient, { name, choose, token }) 
     const { outputs } = await client.sendRequest('huak/outputs', { textDocument: { uri: uri.toString() } }, token);
     if (!outputs.length) throw new Error('This file has no picture outputs.');
     let picture;
-    if (name !== undefined) {
+    if (automatic) {
+        picture = outputs.find(item => item.name === name) || outputs.find(item => item.default) || outputs[0];
+    } else if (name !== undefined) {
         picture = outputs.find(item => item.name === name);
         if (!picture) throw new Error(`Picture output '${name}' is unavailable.`);
     } else {

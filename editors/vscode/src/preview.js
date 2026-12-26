@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { WatchProcess } = require('./watch');
-const { previewHtml } = require('./preview-html');
+const { previewHtml, previewNotice } = require('./preview-html');
 const { pictureLabel, selectPicture } = require('./outputs');
 const { rendererFor, exportPicture } = require('./render');
 
@@ -14,6 +14,14 @@ class Preview {
         this.media = vscode.Uri.joinPath(extensionUri, 'media');
         this.output = vscode.window.createOutputChannel('Huak Preview');
         this.transition = Promise.resolve();
+        this.selections = new WeakMap();
+        this.follow = true;
+        this.listeners = [
+            vscode.window.onDidChangeActiveTextEditor(editor => this.track(editor?.document)),
+            vscode.workspace.onDidSaveTextDocument(document => {
+                if (document === this.waiting) this.track(document);
+            })
+        ];
         this.cancellation = new vscode.CancellationTokenSource();
     }
 
@@ -36,12 +44,47 @@ class Preview {
         return exportPicture(target, renderer, this.cancellation.token);
     }
 
-    open(resource, requestedName, choose = false) {
+    track(document) {
+        if (!this.panel || !this.follow || document?.languageId !== 'huak' || document.uri.scheme !== 'file') return;
+        this.waiting = undefined;
+        this.open(document.uri, this.selections.get(document), false, document)
+            .catch(error => this.output.appendLine(error.message));
+    }
+
+    open(resource, requestedName, choose = false, automatic) {
+        const request = this.request = {};
+        const stale = () => this.disposed || (automatic && (request !== this.request || !this.panel));
         return this.enqueue(async () => {
-            if (this.disposed) return;
-            const target = await this.target(resource, requestedName, choose);
-            if (!target || this.disposed) return;
+            if (stale()) return;
+            if (automatic && this.session?.uri.toString() === resource.toString()) return;
+            let target;
+            if (automatic) {
+                this.waiting = automatic;
+                let status = 'Save this file to start rendering.';
+                try {
+                    target = await selectPicture(resource, this.languageClient, {
+                        name: requestedName, automatic: true, token: this.cancellation.token
+                    });
+                } catch (error) {
+                    status = error.message;
+                }
+                if (stale()) return;
+                if (!target || automatic.isDirty) {
+                    await this.clearSession();
+                    if (stale()) return;
+                    this.panel.title = `Huak Preview: ${path.basename(resource.fsPath)}`;
+                    this.panel.webview.html = previewNotice(path.basename(resource.fsPath), status);
+                    return;
+                }
+            } else {
+                target = await this.target(resource, requestedName, choose);
+            }
+            if (!target || stale()) return;
+            if (!automatic && request === this.request) this.follow = true;
+            this.waiting = undefined;
             const { uri, picture: selected } = target;
+            const document = automatic || vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uri.toString());
+            if (document) this.selections.set(document, selected.name);
             const previous = this.session;
             const reuse = previous && previous.uri.toString() === uri.toString() && previous.name === selected.name;
             if (reuse) {
@@ -49,8 +92,12 @@ class Preview {
                 await this.stopSession(previous);
             } else await this.clearSession();
             const directory = reuse ? previous.directory : await fs.mkdtemp(path.join(os.tmpdir(), 'huak-preview-'));
+            if (stale()) {
+                if (!reuse) await fs.rm(directory, { recursive: true, force: true });
+                return;
+            }
             const renderer = rendererFor(uri);
-            const session = this.session = { uri, name: selected.name, label: pictureLabel(selected), renderer, directory, outputPath: path.join(directory, 'render.svg'), revision: reuse ? previous.revision : 0, status: 'Starting render…', error: '', processing: Promise.resolve(), lastStderr: '' };
+            const session = this.session = { uri, name: selected.name, label: pictureLabel(selected), renderer, directory, outputPath: path.join(directory, 'render.svg'), revision: reuse ? previous.revision : 0, processing: Promise.resolve() };
             const panel = this.panel || vscode.window.createWebviewPanel('huak.preview', 'Huak Preview', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, {});
             if (!this.panel) {
                 this.panel = panel;
@@ -59,7 +106,11 @@ class Preview {
                 });
                 panel.onDidDispose(() => {
                     const closing = this.session;
-                    if (this.panel === panel) this.panel = undefined;
+                    if (this.panel === panel) {
+                        this.panel = undefined;
+                        this.waiting = undefined;
+                        this.request = undefined;
+                    }
                     this.enqueue(() => this.session === closing ? this.clearSession() : undefined).catch(error => this.output.appendLine(error.message));
                 });
             }
@@ -69,22 +120,42 @@ class Preview {
                 const script = panel.webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'preview.js'));
                 panel.webview.html = previewHtml(panel.webview.cspSource, script.toString(), { title: `${path.basename(uri.fsPath)} · ${session.label}`, source: uri.toString(), name: session.name });
             }
-            panel.reveal(vscode.ViewColumn.Beside, true);
-            this.update(session);
-            const args = ['watch', '--json', ...renderer.args, '--output', `${selected.name}=${session.outputPath}`];
-            const watch = session.watch = new WatchProcess(renderer.command, args, renderer.options);
-            watch.on('event', event => {
-                session.processing = session.processing.then(() => this.event(session, event)).catch(error => this.fail(session, error.message));
-            });
-            watch.on('failure', error => this.fail(session, error.message));
-            watch.on('log', text => {
-                session.lastStderr = (session.lastStderr + text).slice(-16384);
-                this.output.append(text);
-            });
-            watch.on('exit', result => {
-                if (!session.stopping && !session.error) this.fail(session, session.lastStderr.trim() || `Huak watch exited (${result.signal || result.code}).`);
-            });
+            if (!automatic) panel.reveal(vscode.ViewColumn.Beside, true);
+            this.startWatch(session);
             return { name: session.name, label: session.label, source: uri.toString(), directory, outputPath: session.outputPath };
+        });
+    }
+
+    reloadRenderer() {
+        return this.enqueue(async () => {
+            const session = this.session;
+            if (!session || session.closed) return;
+            session.renderer = rendererFor(session.uri);
+            if (!session.watch) return;
+            await this.stopSession(session);
+            if (this.panel && this.follow) this.startWatch(session);
+        });
+    }
+
+    startWatch(session) {
+        const { renderer } = session;
+        session.stopping = false;
+        session.lastStderr = '';
+        session.status = 'Starting render…';
+        session.error = '';
+        this.update(session);
+        const args = ['watch', '--json', ...renderer.args, '--output', `${session.name}=${session.outputPath}`];
+        const watch = session.watch = new WatchProcess(renderer.command, args, renderer.options);
+        watch.on('event', event => {
+            session.processing = session.processing.then(() => this.event(session, event)).catch(error => this.fail(session, error.message));
+        });
+        watch.on('failure', error => this.fail(session, error.message));
+        watch.on('log', text => {
+            session.lastStderr = (session.lastStderr + text).slice(-16384);
+            this.output.append(text);
+        });
+        watch.on('exit', result => {
+            if (!session.stopping && !session.error) this.fail(session, session.lastStderr.trim() || `Huak watch exited (${result.signal || result.code}).`);
         });
     }
 
@@ -131,6 +202,9 @@ class Preview {
     }
 
     stop() {
+        this.request = undefined;
+        this.follow = false;
+        this.waiting = undefined;
         return this.enqueue(async () => {
             const session = this.session;
             await this.stopSession(session);
@@ -152,6 +226,7 @@ class Preview {
 
     async dispose() {
         this.disposed = true;
+        for (const listener of this.listeners) listener.dispose();
         this.cancellation.cancel();
         await this.enqueue(() => this.clearSession());
         this.panel?.dispose();

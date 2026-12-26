@@ -1,3 +1,25 @@
+//! Draw a shaft and all its marks with one call. Pass a function like `a.stealth`
+//! to `tip`, or fix its options with `.with(...)`. The line supplies the local
+//! pen width and paint at each mark.
+//!
+//! In `huak doc`, `"@self/arrows"` refers to this package. Use your dependency
+//! name, such as `"@uwni/arrows"`, in a project.
+//!
+//! Start at a disk, pass a crossbar one third of the way along the curve and
+//! finish with a notched head.
+//!
+//! ```example
+//! import "@self/arrows" as a
+//! import paint.*
+//! import colors as c
+//! curve := (12,15) ~~ (72,56) ~~ (144,20)
+//! default drawing picture(156,70) do
+//!     +a.line(curve,pen(c.ultramarine,2pt),
+//!         toe: a.disk, marks: [a.along(a.bar,1/3)],
+//!         tip: a.stealth.with(length: 22pt))
+//! end
+//! ```
+
 // Arrowheads and other marks at the ends of lines and partway along them,
 // after Typst's tiptoe package: a mark is a function of the line it ends,
 // and one call draws the line with all its marks.

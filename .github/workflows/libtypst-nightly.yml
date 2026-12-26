@@ -51,7 +51,7 @@ jobs:
       - name: Verify header, build the library and test its native ABI
         run: |
           cargo run --locked --release --features headers --bin headers
-          git diff --exit-code -- include/libtypst.h
+          git diff --exit-code -- include/libtypst.h include/libtypst.json
           cargo build --locked --release --lib
           if [[ "$RUNNER_OS" == Windows ]]; then
             cargo test --locked --release --no-run
@@ -60,7 +60,15 @@ jobs:
             cargo test --locked --release
           fi
       - name: Package library and public header
-        run: tar -czf "../libtypst-${{ matrix.platform }}.tar.gz" include/libtypst.h -C target/release "${{ matrix.library }}"
+        run: tar -czf "../libtypst-${{ matrix.platform }}.tar.gz" include/libtypst.h include/libtypst.json -C target/release "${{ matrix.library }}"
+      - name: Publish the ABI manifest once per release
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libtypst-manifest
+          path: libtypst/include/libtypst.json
+          overwrite: true
+          if-no-files-found: error
       - name: Save libtypst cache for huak-nightly
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
