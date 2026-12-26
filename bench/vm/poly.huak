@@ -1,0 +1,7 @@
+param n: int = 200000
+s := 0.0
+for i in 1:n do
+    x := i / n
+    s = s + (((2.0 * x - 3.0) * x + 4.0) * x - 1.0)
+end
+result := s

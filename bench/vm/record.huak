@@ -1,0 +1,12 @@
+param n: int = 50000
+struct Rect(width: int, height: int)
+    extra: int = 1
+end
+s := 0
+for i in 1:n do
+    rect := Rect(i, 2, extra: 3)
+    alias := rect
+    alias.height = rect.height + alias.extra
+    s = s + rect.width * rect.height
+end
+result := s

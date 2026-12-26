@@ -1,0 +1,17 @@
+param n: int = 64
+a := [(i + 2.0 * j + 1.0) / 128.0 for i in 0:(n - 1) for j in 0:(n - 1)]
+b := [(i * j - 3.0 * j + 2.0) / 256.0 for i in 0:(n - 1) for j in 0:(n - 1)]
+out := []
+for i in 0:(n - 1) do
+    row := i * n
+    for j in 0:(n - 1) do
+        s := 0.0
+        for k in 0:(n - 1) do
+            s = s + a[row + k] * b[k * n + j]
+        end
+        out += s
+    end
+end
+sum := 0.0
+for v in out do sum = sum + v end
+result := sum

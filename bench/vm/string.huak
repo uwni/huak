@@ -1,0 +1,8 @@
+param n: int = 100000
+label := ""
+s := 0
+for i in 1:n do
+    label = "路径 " + str(i) + "μm"
+    s = s + len(label)
+end
+result := label + "/" + str(s)
