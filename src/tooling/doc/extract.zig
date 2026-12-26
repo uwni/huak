@@ -12,6 +12,8 @@ const Frontend = @import("../Frontend.zig");
 const Query = @import("../definition/Query.zig");
 const sig = @import("signature.zig");
 const model = @import("model.zig");
+const bindings_doc = @import("binding.zig");
+const Index = @import("Index.zig");
 
 /// Parse, check, and extract complete documentation for `entry_path`.
 /// Every returned slice lives in `arena`.
@@ -25,16 +27,15 @@ pub fn extract(
 ) !model.PackageDoc {
     const graph = try frontend.graph(arena, source_text, entry_path, diagnostic);
     const export_types = try compiler.checkGraphExportTypes(frontend.allocator, arena, &graph);
-    var visited: std.AutoHashMapUnmanaged(u32, void) = .{};
     var examples: std.ArrayList(model.Example) = .empty;
     var ctx: Extractor = .{
         .arena = arena,
         .graph = &graph,
         .export_types = export_types,
-        .visited = &visited,
+        .index = try Index.init(arena, &graph),
         .examples = &examples,
     };
-    const root = try ctx.extractModule(0, meta.name, 0);
+    const root = try ctx.extractModule(0, meta.name);
     return .{
         .meta = meta,
         .root = root,
@@ -46,30 +47,13 @@ const Extractor = struct {
     arena: std.mem.Allocator,
     graph: *const ModuleGraph,
     export_types: []const std.StringHashMapUnmanaged([]const u8),
-    visited: *std.AutoHashMapUnmanaged(u32, void),
+    index: Index,
     examples: *std.ArrayList(model.Example),
 
-    fn extractModule(self: *Extractor, unit_index: u32, display_name: []const u8, depth: usize) anyerror!model.ModuleDoc {
-        try self.visited.put(self.arena, unit_index, {});
+    fn extractModule(self: *Extractor, unit_index: u32, display_name: []const u8) anyerror!model.ModuleDoc {
         const unit = self.graph.units.items[unit_index];
         const mod_doc = if (unit.script.doc) |span| try parser_doc.extractText(self.arena, unit.source_text, span) else null;
         if (mod_doc) |text| try self.collectExamples(display_name, text);
-
-        // Map single-name export / export import statements in this unit so an
-        // entry-file `///` overrides or supplements the original definition's doc.
-        var override_docs: std.StringHashMapUnmanaged(source.Span) = .{};
-        for (unit.script.statements) |stmt| {
-            const doc_span = stmt.doc orelse continue;
-            switch (stmt.value) {
-                .exported => |exp| if (exp.names.len == 1) try override_docs.put(self.arena, exp.names[0].name, doc_span),
-                .imported => |imp| if (imp.exported) switch (imp.form) {
-                    .namespace => |alias| try override_docs.put(self.arena, alias, doc_span),
-                    .selected => |bindings| if (bindings.len == 1) try override_docs.put(self.arena, bindings[0].alias, doc_span),
-                    .all => {},
-                },
-                else => {},
-            }
-        }
 
         const query: Query = .{
             .graph = self.graph,
@@ -79,7 +63,7 @@ const Extractor = struct {
         };
         var items: std.ArrayList(model.Item) = .empty;
         for (unit.public_names.keys(), unit.public_names.values()) |pub_name, pub_sym| {
-            const item = try self.extractItem(unit, query, pub_name, pub_sym, override_docs.get(pub_name), depth);
+            const item = try self.extractItem(query, pub_name, pub_sym);
             try items.append(self.arena, item);
         }
         return .{
@@ -91,15 +75,18 @@ const Extractor = struct {
 
     fn extractItem(
         self: *Extractor,
-        owner_unit: *const ModuleGraph.Unit,
         owner_query: Query,
         pub_name: []const u8,
         pub_sym: ModuleGraph.PublicSymbol,
-        override_doc_span: ?source.Span,
-        depth: usize,
     ) anyerror!model.Item {
-        const override_doc = if (override_doc_span) |s| try parser_doc.extractText(self.arena, owner_unit.source_text, s) else null;
         const identity = pub_sym.identity;
+        const path = try self.index.path(owner_query.unit.index, pub_name);
+        const canonical = self.index.entries.get(identity).?;
+        const alias = !std.mem.eql(u8, path, canonical.path);
+        const override_doc = if (pub_sym.doc) |doc|
+            if (alias and std.meta.eql(pub_sym.doc, canonical.doc)) null else try Query.exportDoc(self.arena, self.graph, doc)
+        else
+            null;
         const target = owner_query.targetIdentity(identity);
 
         // Pass 1: resolve item header metadata and own doc BEFORE recursing into
@@ -113,18 +100,11 @@ const Extractor = struct {
         var target_unit: ?*const ModuleGraph.Unit = null;
         var expand_submodule = false;
 
-        if (identity.kind == .builtin) {
-            kind = .builtin;
-            if (builtins.identity(identity.name)) |b_sig| {
-                signature = try sig.nativeFunctionText(self.arena, b_sig);
-                if (b_sig.doc.len != 0) orig_doc = b_sig.doc;
-                pos_param_names = b_sig.parameter_names[0..@min(b_sig.positional_count, b_sig.parameter_names.len)];
-            }
-        } else if (identity.kind == .namespace) {
+        if (identity.kind == .namespace) {
             kind = .namespace;
             const child_unit = self.graph.units.items[identity.module];
             signature = try self.arena.print("module {s}", .{pub_name});
-            expand_submodule = depth < 2 and child_unit.native_namespace == null and child_unit.file_value == null and !self.visited.contains(identity.module);
+            expand_submodule = !alias and child_unit.file_value == null;
             // When the submodule is expanded inline, `sub.doc` owns `child_unit.script.doc`
             // exclusively so it is neither collected nor rendered twice.
             if (!expand_submodule) {
@@ -135,8 +115,11 @@ const Extractor = struct {
                 .function => |id| {
                     kind = .builtin;
                     const b_sig = builtins.signature(id);
-                    signature = try sig.nativeFunctionText(self.arena, b_sig);
-                    if (b_sig.doc.len != 0) orig_doc = b_sig.doc;
+                    signature = if (std.mem.eql(u8, pub_name, b_sig.name))
+                        try sig.nativeFunctionText(self.arena, b_sig)
+                    else
+                        try sig.formatPartialBuiltin(self.arena, pub_name, b_sig, 0, &.{});
+                    orig_doc = b_sig.doc;
                     pos_param_names = b_sig.parameter_names[0..@min(b_sig.positional_count, b_sig.parameter_names.len)];
                 },
                 .constant => |constant| {
@@ -171,13 +154,13 @@ const Extractor = struct {
                         signature = try sig.formatPrecedence(self.arena, group);
                     },
                     .exported => |exp| {
-                        const res = try self.extractValueSignature(owner_query.inUnit(t.unit), t.unit, pub_name, exp.annotation, exp.value);
-                        kind = res.kind;
+                        const res = try bindings_doc.format(self.arena, owner_query.inUnit(t.unit), pub_name, identity.name, exp.annotation, exp.value, .{ .checked = self.export_types });
+                        kind = if (res.callable) .function else .value;
                         signature = res.signature;
                     },
                     .assignment => |assign| {
-                        const res = try self.extractValueSignature(owner_query.inUnit(t.unit), t.unit, pub_name, assign.annotation, assign.value);
-                        kind = res.kind;
+                        const res = try bindings_doc.format(self.arena, owner_query.inUnit(t.unit), pub_name, identity.name, assign.annotation, assign.value, .{ .checked = self.export_types });
+                        kind = if (res.callable) .function else .value;
                         signature = res.signature;
                     },
                     .parameter => |param| {
@@ -190,12 +173,12 @@ const Extractor = struct {
         }
 
         // Strict preorder: 1) item.doc, 2) fields, 3) commands, 4) submodule.
-        const final_doc = override_doc orelse orig_doc;
+        const final_doc = override_doc orelse if (alias) null else orig_doc;
         if (final_doc) |text| try self.collectExamples(pub_name, text);
 
         var fields: []const model.FieldDoc = &.{};
         var commands: []const model.CommandDoc = &.{};
-        if (target_stmt) |stmt| {
+        if (if (alias) null else target_stmt) |stmt| {
             const unit = target_unit.?;
             switch (stmt.value) {
                 .structure => |st| fields = try self.extractFields(unit.source_text, pub_name, st),
@@ -207,13 +190,15 @@ const Extractor = struct {
         var submodule: ?*const model.ModuleDoc = null;
         if (expand_submodule) {
             const sub_ptr = try self.arena.create(model.ModuleDoc);
-            sub_ptr.* = try self.extractModule(identity.module, pub_name, depth + 1);
+            sub_ptr.* = try self.extractModule(identity.module, pub_name);
             submodule = sub_ptr;
         }
 
         const mixfix = try sig.formatMixfixForms(self.arena, pub_sym.mixfix, pos_param_names);
         return .{
             .name = pub_name,
+            .path = path,
+            .reference = if (alias) canonical.path else null,
             .kind = kind,
             .signature = signature,
             .doc = final_doc,
@@ -222,36 +207,6 @@ const Extractor = struct {
             .commands = commands,
             .submodule = submodule,
         };
-    }
-
-    fn extractValueSignature(
-        self: *Extractor,
-        query: Query,
-        unit: *const ModuleGraph.Unit,
-        name: []const u8,
-        annotation: ?ast.Annotation,
-        value: ?*const ast.Expr,
-    ) !struct { kind: model.ItemKind, signature: []const u8 } {
-        if (value) |expr| {
-            if (try sig.formatPartialCall(self.arena, query, name, expr)) |partial_sig| {
-                return .{ .kind = .function, .signature = partial_sig };
-            }
-        }
-        var out: std.Io.Writer.Allocating = .init(self.arena);
-        try out.writer.writeAll(name);
-        if (annotation) |ann| {
-            try out.writer.writeAll(": ");
-            try ann.writeSource(&out.writer, unit.source_text);
-        } else if (unit.index < self.export_types.len) {
-            if (self.export_types[unit.index].get(name)) |inferred| {
-                try out.writer.print(": {s}", .{inferred});
-            }
-        }
-        if (value) |expr| {
-            try out.writer.writeAll(" = ");
-            try sig.writeDefault(&out.writer, unit.source_text, expr.span);
-        }
-        return .{ .kind = .value, .signature = try out.toOwnedSlice() };
     }
 
     fn extractFields(
@@ -303,22 +258,31 @@ const Extractor = struct {
                     try bindings.put(self.arena, assign.name, stmt);
                 },
                 .mixfix_binding => |binding| {
-                    const syntax = try sig.formatOneMixfix(self.arena, binding.form, &.{});
-                    var cmd_sig: ?[]const u8 = null;
+                    var params: []const []const u8 = &.{};
                     var cmd_doc: ?[]const u8 = if (stmt.doc) |span| try parser_doc.extractText(self.arena, unit.source_text, span) else null;
                     if (binding.target.namespace == null) {
                         if (bindings.get(binding.target.name)) |local_stmt| {
-                            cmd_sig = try sig.formatPartialCall(self.arena, query, binding.target.name, local_stmt.value.assignment.value);
+                            const value = local_stmt.value.assignment.value;
+                            if (try sig.resolvePartial(self.arena, query, value)) |partial| {
+                                const names = try self.slotNames(partial.target);
+                                params = names[@min(names.len, partial.positional)..];
+                            } else if (sig.resolveCalleeExpr(query, ast.ungroup(value))) |target| {
+                                params = try self.slotNames(target);
+                            }
                             if (cmd_doc == null) if (local_stmt.doc) |span| {
                                 cmd_doc = try parser_doc.extractText(self.arena, unit.source_text, span);
                             };
                         }
                     }
+                    if (params.len == 0) {
+                        if (query.operatorTarget(binding.target, .callable)) |target| params = try self.slotNames(target);
+                    }
+                    const syntax = try sig.formatOneMixfix(self.arena, binding.form, params);
                     if (cmd_doc) |text| {
                         const owner = try self.arena.print("{s} ({s})", .{ block_name, syntax });
                         try self.collectExamples(owner, text);
                     }
-                    try list.append(self.arena, .{ .syntax = syntax, .signature = cmd_sig, .doc = cmd_doc });
+                    try list.append(self.arena, .{ .syntax = syntax, .doc = cmd_doc });
                 },
                 else => {},
             }
@@ -340,7 +304,20 @@ const Extractor = struct {
             try self.collectExamples(owner, cmd_doc);
             try list.append(self.arena, .{ .syntax = name, .signature = cmd_sig, .doc = cmd_doc });
         }
-        return list.toOwnedSlice(self.arena);
+        return @import("commands.zig").group(self.arena, list.items);
+    }
+
+    fn slotNames(self: *Extractor, target: @import("../definition.zig").Target) ![]const []const u8 {
+        if (target.native) |native| if (native == .function) {
+            const s = builtins.signature(native.function);
+            return s.parameter_names[0..@min(s.positional_count, s.parameter_names.len)];
+        };
+        const stmt = Query.statementForTarget(target) orelse return &.{};
+        return switch (stmt.value) {
+            .function => |func| self.collectFnPositionalNames(func.params),
+            .structure => |st| self.collectStructPositionalNames(st),
+            else => &.{},
+        };
     }
 
     fn collectStructPositionalNames(self: *Extractor, st: @FieldType(@FieldType(ast.Stmt, "value"), "structure")) ![]const []const u8 {

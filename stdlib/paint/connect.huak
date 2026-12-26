@@ -159,13 +159,30 @@ export fn trim_extend(ink:path, curve:path, starts:list, finishes:list) -> path?
     if changed then result else none end
 end
 
-/// Trim or extend flat-capped stroked (unfilled) path objects in `objects`
-/// (at least two static path objects) so their ends meet the facing edges of
-/// the other objects, returning a new `picture`.
+/// Fit flat ends of open, unfilled strokes to sloping edges in a new picture.
+/// Supply at least two static path objects. Each end uses the first eligible
+/// contact in input order. Deliberate gaps remain open.
 ///
-/// Contacts are computed against the original inputs as drawn; source objects
-/// are never mutated or reparented. Non-stroked or unchanged inputs are copied
-/// via `snapshot`.
+/// The fitted strokes become filled outlines. Other objects are copied as
+/// snapshots. The inputs keep their parents and geometry.
+///
+/// The flat end on the left leaves a gap on one side and covers the slope on the other.
+/// `connect` fits both sides of the cap. A detached stroke stays detached.
+///
+/// ```example
+/// import paint.*
+/// import colors as c
+/// wall := fill((2,2)--(42,42)--(2,42)--cycle,
+///              c.cinnabar)
+/// bar := draw((22,22)--(64,22),
+///             pen(c.ultramarine, 18))
+/// fitted := connect(wall, bar)
+/// default drawing picture(144,44) do
+///     +wall
+///     +bar
+///     +shifted(fitted, (76,0))
+/// end
+/// ```
 export fn connect(objects:object...) -> picture
     assert(len(objects) >= 2, "connect needs at least two objects")
     inks := []

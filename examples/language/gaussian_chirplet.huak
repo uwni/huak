@@ -15,16 +15,24 @@ end
 
 levels := [4, 12, 20, 28, 36]
 colors := [hex("bc3023"), hex("df4565"), hex("9850a4"), hex("475bcd"), hex("0045ea")]
-frequency := gradient.source(colors, from: [0, 1], to: [4, 36], levels: levels)
+
+fn ink(u:float) -> color
+    return color.sample(colors, 4 + 32 * u, levels: levels)
+end
+
+frequency := gradient.source(ink)
+// Reuse the same scalar color table along the horizontal axis.
+legend := gradient.linear((0pt, 0pt), (span, 0pt), color.sample.with(frequency))
 base := (0pt, 0pt) -- (span, 0pt)
 // Paint before mapping so the curve keeps the original parameter.
+// max_step limits the geometry step, independently of the color stops.
 wave := mapped(draw(base, brush.round(frequency, 1.2pt)), chirplet, max_step: span / 512)
 
 export pic := picture(432pt, 158pt)
 default pic
 drawing pic do
     +wave shifted (24pt, 94pt)
-    +draw(base, pen(frequency, 5pt)) shifted (24pt, 30pt)
+    +draw(base, pen(legend, 5pt)) shifted (24pt, 30pt)
     for hz in levels do
         mark := typ[#text(size: 9pt)[#huak.hz Hz]]
         +mark at (24pt + span * ((hz - 4) / 32) - mark.width/2, 11pt)

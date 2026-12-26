@@ -20,14 +20,63 @@ pub const Entry = struct { path: []const []const u8, value: []const u8 };
 /// their units, and for operators. A number is written as the lexer reads it,
 /// and may be followed by `pi`, as the parser reads `2pi`.
 pub fn grammarEntries(allocator: Allocator) ![6]Entry {
+    const patterns = try lexicalPatterns(allocator);
     return .{
         .{ .path = &.{ "repository", "typst", "patterns", "1", "begin" }, .value = try allocator.print("\\b(typ)[ \\t]*(\\.)[ \\t]*({s})(?=\\s*\\[)", .{try typSubforms(allocator, true)}) },
         .{ .path = &.{ "repository", "typst", "patterns", "2", "match" }, .value = try allocator.print("\\b(typ)[ \\t]*(\\.)[ \\t]*({s})\\b", .{try typSubforms(allocator, false)}) },
-        .{ .path = &.{ "repository", "keywords", "patterns", "0", "match" }, .value = try allocator.print("\\b(?:{s})\\b", .{try reserved(allocator, false)}) },
-        .{ .path = &.{ "repository", "keywords", "patterns", "1", "match" }, .value = try allocator.print("\\b(?:{s})\\b", .{try reserved(allocator, true)}) },
-        .{ .path = &.{ "repository", "numbers", "patterns", "0", "match" }, .value = try allocator.print("(?<![\\w.])(?:[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?:\\s*pi)?(?:\\s*(?:{s})\\b)?", .{try unitNames(allocator)}) },
-        .{ .path = &.{ "repository", "operators", "patterns", "0", "match" }, .value = try operators(allocator) },
+        .{ .path = &.{ "repository", "keywords", "patterns", "0", "match" }, .value = patterns.keywords },
+        .{ .path = &.{ "repository", "keywords", "patterns", "1", "match" }, .value = patterns.literals },
+        .{ .path = &.{ "repository", "numbers", "patterns", "0", "match" }, .value = patterns.numbers },
+        .{ .path = &.{ "repository", "operators", "patterns", "0", "match" }, .value = patterns.operators },
     };
+}
+
+const Patterns = struct {
+    keywords: []const u8,
+    literals: []const u8,
+    numbers: []const u8,
+    operators: []const u8,
+};
+
+fn lexicalPatterns(arena: Allocator) !Patterns {
+    return .{
+        .keywords = try arena.print("\\b(?:{s})\\b", .{try reserved(arena, false)}),
+        .literals = try arena.print("\\b(?:{s})\\b", .{try reserved(arena, true)}),
+        .numbers = try arena.print("(?<![\\w.])(?:[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?:\\s*pi)?(?:\\s*(?:{s})\\b)?", .{try unitNames(arena)}),
+        .operators = try operators(arena),
+    };
+}
+
+/// Typst consumes Sublime syntax definitions. Use the same lexer-derived
+/// expressions as TextMate, including units and multi-character operators.
+pub fn sublimeSyntax(arena: Allocator) ![]const u8 {
+    const p = try lexicalPatterns(arena);
+    return arena.print(
+        \\%YAML 1.2
+        \\---
+        \\name: Huak
+        \\file_extensions: [huak]
+        \\scope: source.huak
+        \\contexts:
+        \\  main:
+        \\    - match: '//.*$'
+        \\      scope: comment.line.double-slash.huak
+        \\    - match: '"(?:\\.|[^"\\])*"'
+        \\      scope: string.quoted.double.huak
+        \\    - match: '{s}'
+        \\      scope: keyword.control.huak
+        \\    - match: '{s}'
+        \\      scope: constant.language.huak
+        \\    - match: '{s}'
+        \\      scope: constant.numeric.huak
+        \\    - match: '\b[A-Za-z_][A-Za-z_0-9]*(?=\()'
+        \\      scope: entity.name.function.huak
+        \\    - match: '\b[A-Za-z_][A-Za-z_0-9]*(?=[ \t]*:(?!=))'
+        \\      scope: variable.parameter.huak
+        \\    - match: '{s}'
+        \\      scope: keyword.operator.huak
+        \\
+    , .{ p.keywords, p.literals, p.numbers, p.operators });
 }
 
 /// The language configuration's indentation patterns, as the formatter

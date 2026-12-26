@@ -2,6 +2,7 @@
 const std = @import("std");
 const g = @import("drawing").geometry;
 const DisplayList = @import("drawing").DisplayList;
+const linearize = @import("drawing").style.linearize;
 const types = @import("../types.zig");
 const builtin = @import("../builtin.zig");
 const Value = types.Value;
@@ -10,46 +11,13 @@ const Machine = @import("../Machine.zig");
 const ColorFunction = @import("../color/function.zig").ColorFunction(1);
 const ColorFunction2 = @import("../color/function.zig").ColorFunction(2);
 const conversions = @import("conversions.zig");
+const scales = @import("scales.zig");
 const numeric = conversions.numeric;
 const sequence = conversions.sequence;
 const point = conversions.point;
 const lengthPoints = conversions.lengthPoints;
 const Color = DisplayList.Color;
 const Gradient = DisplayList.Gradient;
-
-pub fn spaceOf(value: ?Value) !Color.Space {
-    const name = try conversions.string(value orelse return .rgb);
-    return std.meta.stringToEnum(Color.Space, name) orelse error.InvalidColorSpace;
-}
-
-/// A prepared gradient already owns its coordinate, levels and color space.
-pub fn sampledGradient(self: *Runtime, value: Value, has_options: bool) !?*const Gradient.PathGradient {
-    if (value != .handle or value.handle.kind != .gradient) return null;
-    if (has_options) return error.InvalidStyle;
-    return (try conversions.paint(self, value)).pathGradient() orelse error.InvalidStyle;
-}
-
-fn sample(self: *Runtime, arg: builtin.Arguments(.sample)) !Color {
-    const space = try spaceOf(arg.space);
-    const position = try Gradient.Coordinate.scalar(try numeric(arg.value));
-    if (try sampledGradient(self, arg.colors, arg.levels != null or arg.space != null)) |ink| {
-        return ink.scale.sample(try ink.coordinate.apply(position), ink.space);
-    }
-    if (arg.levels) |levels| {
-        var temporary: std.heap.ArenaAllocator = .init(self.gpa);
-        defer temporary.deinit();
-        const entries = try stops(self, temporary.allocator(), try stopLists(arg.colors, levels));
-        try entries.validate();
-        return entries.sample(position.value, space);
-    }
-    // Uniform stops need only two handles even for a long table in a heatmap.
-    const entries = try sequence(arg.colors);
-    if (entries.len() == 0) return error.InvalidStyle;
-    const at = Gradient.Scale.uniformInterval(entries.len(), position);
-    const first = try conversions.color(self, entries.get(at.index));
-    if (at.fraction == 0) return first;
-    return first.mix(try conversions.color(self, entries.get(at.index + 1)), at.fraction, space);
-}
 
 fn opacity(value: ?Value) !f64 {
     return numeric(value orelse return 1);
@@ -63,8 +31,8 @@ fn makeColor(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)
         .hsv => Color.make(.hsv, .{ try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.value), try opacity(arg.alpha) }),
         .oklab => Color.make(.oklab, .{ try numeric(arg.lightness), try numeric(arg.a), try numeric(arg.b), try opacity(arg.alpha) }),
         .oklch => Color.make(.oklch, .{ try numeric(arg.lightness), try numeric(arg.chroma), try conversions.angular(arg.hue), try opacity(arg.alpha) }),
-        .mix => Color.mix(try conversions.color(self, arg.a), try conversions.color(self, arg.b), try numeric(arg.t), try spaceOf(arg.space)),
-        .sample => sample(self, arg),
+        .mix => Color.mix(try conversions.color(self, arg.a), try conversions.color(self, arg.b), try numeric(arg.t), try scales.spaceOf(arg.space)),
+        .sample => scales.sample(self, arg),
         else => comptime unreachable,
     };
 }
@@ -72,12 +40,12 @@ fn makeColor(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)
 pub fn invoke(self: *Runtime, machine: ?*const Machine, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
     const gradient: Gradient = switch (id) {
         .rgb, .hex, .hsl, .hsv, .oklab, .oklch, .mix, .sample => return conversions.paintResult(self, .{ .color = try makeColor(self, id, arg) }),
-        .gradient_linear => .{ .linear = try ramp(self, try point(arg.start), try point(arg.end), arg.colors, arg.offsets) },
+        .gradient_linear => .{ .linear = try ramp(self, machine, try point(arg.start), try point(arg.end), arg) },
         .gradient_radial => radial: {
             const center = try point(arg.center);
             const radius = try lengthPoints(arg.radius);
             if (!(radius > 0)) return error.InvalidRadius;
-            break :radial .{ .radial = try ramp(self, center, .{ .x = center.x + radius, .y = center.y }, arg.colors, arg.offsets) };
+            break :radial .{ .radial = try ramp(self, machine, center, .{ .x = center.x + radius, .y = center.y }, arg) };
         },
         .gradient_arclength, .gradient_source => .{ .path = try pathGradient(self, machine, id, arg) },
         .gradient_patches => {
@@ -101,24 +69,68 @@ pub fn invoke(self: *Runtime, machine: ?*const Machine, comptime id: builtin.Id,
     return conversions.adoptGradient(self, gradient);
 }
 
-/// Tables already own an interpolant. A symbolic function is certified
-/// once, while its captures are available. Only its RGB scale escapes.
+fn options(arg: anytype) !ColorFunction.Options {
+    return .{
+        .tolerance = if (arg.tolerance) |v| try numeric(v) else Color.tolerance,
+        .allow_estimates = if (arg.allow_estimates) |v| try conversions.boolean(v) else false,
+    };
+}
+
+/// Only the resulting RGB table escapes the lifetime of the captures.
+/// Spatial ramps cover [0,1] exactly. Path scales retain their own units.
+fn functionScale(self: *Runtime, machine: ?*const Machine, arg: anytype, bounds: [2]f64, opts: ColorFunction.Options, comptime spatial: bool) !Gradient.Scale {
+    const positions = if (spatial) arg.offsets else arg.levels;
+    if (positions != null or arg.space != null) {
+        self.native_message = (if (spatial) "offsets" else "levels") ++ " and space describe a color list, use color.sample inside a color function";
+        return error.InvalidStyle;
+    }
+    var scratch = std.heap.ArenaAllocator.init(self.gpa);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var ip: usize = 0;
+    const f = try ColorFunction.bind(a, self, machine orelse return error.CallbackUnavailable, arg.colors.function, .{ .low = bounds[0], .high = bounds[1] }, &ip);
+    const line = try f.linearize(a, opts);
+    return if (spatial) line.scale.dupeUnit(self.gpa) else line.scale.dupe(self.gpa);
+}
+
+/// Native spatial paints interpolate RGB. Lists in that space already
+/// have the final storage layout and need no analysis or scratch arena.
+fn ramp(self: *Runtime, machine: ?*const Machine, start: g.Point, end: g.Point, arg: anytype) !Gradient.Ramp {
+    const opts = try options(arg);
+    const table = if (arg.colors == .function)
+        try functionScale(self, machine, arg, .{ 0, 1 }, opts, true)
+    else
+        try spatialTable(self, start, end, arg, opts);
+    return .{ .start = start, .end = end, .colors = table.colors, .offsets = table.positions };
+}
+
+fn spatialTable(self: *Runtime, start: g.Point, end: g.Point, arg: anytype, opts: ColorFunction.Options) !Gradient.Scale {
+    const space = try scales.spaceOf(arg.space);
+    if (space == .rgb) {
+        if (arg.tolerance != null) _ = try linearize.Proof.init(opts);
+        return scales.readScale(self, self.gpa, arg.colors, arg.offsets);
+    }
+    const table = try scales.readScale(self, self.gpa, arg.colors, arg.offsets);
+    defer table.free(self.gpa);
+    const input: Gradient.Ramp = .{ .start = start, .end = end, .colors = table.colors, .offsets = table.positions };
+    try input.validate();
+    var line = try linearize.palette(self.gpa, table, space, null, opts);
+    defer line.deinit(self.gpa);
+    return line.scale.dupe(self.gpa);
+}
+
 fn pathGradient(self: *Runtime, machine: ?*const Machine, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Gradient.PathGradient {
     const mapping = try coordinate(self, id, arg);
-    const tolerance = if (arg.tolerance) |v| try numeric(v) else Color.tolerance;
+    var opts = try options(arg);
     const domain = if (id == .gradient_source) arg.domain else null;
     if (arg.colors != .function) {
         if (domain != null) return error.InvalidGradientDomain;
         return .{
             .coordinate = mapping,
-            .space = try spaceOf(arg.space),
-            .color_tolerance = tolerance,
-            .scale = try readScale(self, self.gpa, arg.colors, arg.levels),
+            .space = try scales.spaceOf(arg.space),
+            .color_tolerance = opts.tolerance,
+            .scale = try scales.readScale(self, self.gpa, arg.colors, arg.levels),
         };
-    }
-    if (arg.levels != null or arg.space != null) {
-        self.native_message = "levels and space describe a color list, use color.sample inside a color function";
-        return error.InvalidStyle;
     }
     const bounds: [2]f64 = switch (mapping) {
         .arc_length => .{ 0, 1 },
@@ -128,14 +140,12 @@ fn pathGradient(self: *Runtime, machine: ?*const Machine, comptime id: builtin.I
             break :blk .{ @min(m.to[0], m.to[1]), @max(m.to[0], m.to[1]) };
         },
     };
-    var scratch = std.heap.ArenaAllocator.init(self.gpa);
-    defer scratch.deinit();
-    const a = scratch.allocator();
-    var ip: usize = 0;
-    const f = try ColorFunction.bind(a, self, machine orelse return error.CallbackUnavailable, arg.colors.function, .{ .low = bounds[0], .high = bounds[1] }, &ip);
-    const budget = Gradient.PathGradient.interpolationBudget(mapping, tolerance);
-    const line = try f.linearize(a, .{ .tolerance = budget });
-    return .{ .coordinate = mapping, .scale = try line.scale.dupe(self.gpa), .color_tolerance = budget };
+    opts.tolerance = Gradient.PathGradient.interpolationBudget(mapping, opts.tolerance);
+    return .{
+        .coordinate = mapping,
+        .scale = try functionScale(self, machine, arg, bounds, opts, false),
+        .color_tolerance = opts.tolerance,
+    };
 }
 
 /// Evaluates a 2D symbolic color function on its declared parameter rectangle
@@ -154,10 +164,9 @@ fn fieldGradient(self: *Runtime, machine: ?*const Machine, arg: builtin.Argument
             return error.InvalidGradientDomain;
         }
     }
-    const tolerance = if (arg.tolerance) |v| try numeric(v) else Color.tolerance;
+    const opts = try options(arg);
     const boundary_tolerance = if (arg.boundary_tolerance) |v| try numeric(v) else 1e-4;
     if (!std.math.isFinite(boundary_tolerance) or !(boundary_tolerance > 0)) return error.InvalidTolerance;
-    const allow_estimates = if (arg.allow_estimates) |v| try conversions.boolean(v) else false;
     const sx = (end.x - start.x) / (x_span[1] - x_span[0]);
     const sy = (end.y - start.y) / (y_span[1] - y_span[0]);
     const param_to_world: g.Transform = .{
@@ -178,9 +187,9 @@ fn fieldGradient(self: *Runtime, machine: ?*const Machine, arg: builtin.Argument
     };
     const f = try ColorFunction2.bind(a, self, machine orelse return error.CallbackUnavailable, arg.colors.function, domain, &ip);
     const linearized = try f.linearize(a, .{
-        .tolerance = tolerance,
+        .tolerance = opts.tolerance,
         .boundary_tolerance = boundary_tolerance,
-        .allow_estimates = allow_estimates,
+        .allow_estimates = opts.allow_estimates,
     });
     return Gradient.ColorField.fromLinearization(self.gpa, self.backends.meshes, &linearized, param_to_world);
 }
@@ -215,14 +224,14 @@ fn fan(self: *Runtime, arg: builtin.Arguments(.gradient_fan)) !Gradient.Conic {
     const points = try self.gpa.alloc(g.Point, point_values.len());
     errdefer self.gpa.free(points);
     for (points, 0..) |*dest, i| dest.* = try point(point_values.get(i));
-    const values = try numbers(self.gpa, field_values);
+    const values = try scales.numbers(self.gpa, field_values);
     errdefer self.gpa.free(values);
     return .{
         .center = try point(arg.center),
         .points = points,
         .values = values,
         .tolerance = try numeric(arg.tolerance),
-        .stops = try stops(self, self.gpa, try stopLists(arg.colors, arg.levels)),
+        .stops = try scales.stops(self, self.gpa, try scales.stopLists(arg.colors, arg.levels)),
     };
 }
 
@@ -231,7 +240,7 @@ fn fan(self: *Runtime, arg: builtin.Arguments(.gradient_fan)) !Gradient.Conic {
 fn patches(self: *Runtime, arg: builtin.Arguments(.gradient_patches)) !DisplayList.Gradient.Patches {
     const point_values = try sequence(arg.points);
     const field_values = try sequence(arg.values);
-    const lists = try stopLists(arg.colors, arg.levels);
+    const lists = try scales.stopLists(arg.colors, arg.levels);
     // Sixteen control points and field coefficients per patch.
     if (point_values.len() == 0 or point_values.len() % 16 != 0 or field_values.len() != point_values.len()) return error.InvalidStyle;
     const tolerance = try numeric(arg.tolerance);
@@ -253,7 +262,7 @@ fn patches(self: *Runtime, arg: builtin.Arguments(.gradient_patches)) !DisplayLi
         if (!std.math.isFinite(v)) return error.NonFinite;
         dest.* = v;
     };
-    const entries = try stops(self, target, lists);
+    const entries = try scales.stops(self, target, lists);
     errdefer target.free(entries.colors);
     errdefer target.free(entries.levels);
     try entries.validate();
@@ -265,46 +274,6 @@ fn patches(self: *Runtime, arg: builtin.Arguments(.gradient_patches)) !DisplayLi
         .margin = margin,
     };
     return raw.adopt(self.gpa, self.backends.meshes);
-}
-
-pub fn readScale(self: *Runtime, allocator: std.mem.Allocator, color_list: Value, positions: ?Value) !Gradient.Scale {
-    if (positions) |given| return (try stops(self, allocator, try stopLists(color_list, given))).scale();
-    return .{ .colors = try colors(self, allocator, try sequence(color_list)) };
-}
-
-fn ramp(self: *Runtime, start: g.Point, end: g.Point, color_list: Value, offsets: ?Value) !Gradient.Ramp {
-    const table = try readScale(self, self.gpa, color_list, offsets);
-    return .{ .start = start, .end = end, .colors = table.colors, .offsets = table.positions };
-}
-
-const StopLists = struct { colors: types.List, levels: types.List };
-
-// Check the shape before allocating a potentially large patch mesh.
-fn stopLists(color_list: Value, level_list: Value) !StopLists {
-    const entries = try sequence(color_list);
-    const levels = try sequence(level_list);
-    if (entries.len() == 0 or entries.len() != levels.len()) return error.InvalidStyle;
-    return .{ .colors = entries, .levels = levels };
-}
-
-fn stops(self: *Runtime, allocator: std.mem.Allocator, lists: StopLists) !DisplayList.Gradient.Stops {
-    const inks = try colors(self, allocator, lists.colors);
-    errdefer allocator.free(inks);
-    return .{ .colors = inks, .levels = try numbers(allocator, lists.levels) };
-}
-
-fn colors(self: *Runtime, allocator: std.mem.Allocator, values: types.List) ![]Color {
-    const result = try allocator.alloc(Color, values.len());
-    errdefer allocator.free(result);
-    for (result, 0..) |*dest, i| dest.* = try conversions.color(self, values.get(i));
-    return result;
-}
-
-fn numbers(allocator: std.mem.Allocator, values: types.List) ![]f64 {
-    const result = try allocator.alloc(f64, values.len());
-    errdefer allocator.free(result);
-    for (result, 0..) |*dest, i| dest.* = try numeric(values.get(i));
-    return result;
 }
 
 fn gradientAllocationExercise(a: std.mem.Allocator, shared: bool) !void {
@@ -319,9 +288,10 @@ fn gradientAllocationExercise(a: std.mem.Allocator, shared: bool) !void {
     const origin: Value = .{ .vec2 = .zero };
     const x: Value = .{ .vec2 = .{ .x = 1, .y = 0 } };
     const y: Value = .{ .vec2 = .{ .x = 0, .y = 1 } };
-    _ = try invoke(&runtime, null, .gradient_source, .{ .colors = palette, .from = limits, .to = limits, .levels = limits, .space = null, .domain = null, .tolerance = null });
-    _ = try invoke(&runtime, null, .gradient_arclength, .{ .colors = palette, .scope = null, .levels = null, .space = null, .tolerance = null });
-    _ = try invoke(&runtime, null, .gradient_linear, .{ .start = origin, .end = x, .colors = palette, .offsets = limits });
+    _ = try invoke(&runtime, null, .gradient_source, .{ .colors = palette, .from = limits, .to = limits, .levels = limits, .space = null, .domain = null, .tolerance = null, .allow_estimates = null });
+    _ = try invoke(&runtime, null, .gradient_arclength, .{ .colors = palette, .scope = null, .levels = null, .space = null, .tolerance = null, .allow_estimates = null });
+    _ = try invoke(&runtime, null, .gradient_linear, .{ .start = origin, .end = x, .colors = palette, .offsets = limits, .space = null, .tolerance = null, .allow_estimates = null });
+    _ = try invoke(&runtime, null, .gradient_linear, .{ .start = origin, .end = y, .colors = palette, .offsets = limits, .space = .{ .string = "oklab" }, .tolerance = null, .allow_estimates = null });
     _ = try invoke(&runtime, null, .gradient_fan, .{ .center = origin, .points = types.listView(&.{ x, y }), .values = limits, .colors = palette, .levels = limits, .tolerance = .{ .number = 0.01 } });
     const points: [16]Value = @splat(.{ .vec2 = .zero });
     const values: [16]Value = @splat(.{ .int = 0 });

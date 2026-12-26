@@ -35,7 +35,14 @@ pub const ImportResolver = struct {
 };
 
 pub const Import = struct { scope: Parser.ScopeId, form: ast.ImportForm, initializer: u32, target: u32, span: source.Span };
-pub const PublicSymbol = struct { identity: lexical.Identity, mixfix: lexical.Forms = .{ &.{}, &.{} } };
+/// A single-name export can document its own spelling of an existing symbol.
+/// Keep that source location on the export route, separate from the definition.
+pub const ExportDoc = struct { module: u32, span: source.Span };
+pub const PublicSymbol = struct {
+    identity: lexical.Identity,
+    mixfix: lexical.Forms = .{ &.{}, &.{} },
+    doc: ?ExportDoc = null,
+};
 pub const Unit = struct {
     pub const value_export = "value";
     index: u32,
@@ -109,6 +116,15 @@ pub fn init(allocator: std.mem.Allocator, syntax: std.mem.Allocator, options: Pa
 pub fn root(self: *ModuleGraph, name: []const u8, text: []const u8) !void {
     _ = try loading.load(self, .{ .name = name, .source = text }, 0, null);
 }
+
+/// An imported name can carry documentation specific to this route. A local
+/// or shadowed member must not inherit a same-named export's comment.
+pub fn memberDoc(self: *const ModuleGraph, member: lexical.Member) ?ExportDoc {
+    if (member.module >= self.units.items.len) return null;
+    const entry = self.units.items[member.module].public_names.get(member.name) orelse return null;
+    return if (lexical.sameIdentity(entry.identity, member.identity)) entry.doc else null;
+}
+
 /// Namespaces remain compile-time references to canonical modules.
 pub fn exportedNamespace(self: *const ModuleGraph, module: u32, name: []const u8) ?u32 {
     if (module >= self.units.items.len) return null;

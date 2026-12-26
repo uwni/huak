@@ -7,6 +7,7 @@ const Frontend = @import("../Frontend.zig");
 const builtins = @import("../../language/builtin.zig");
 const definition = @import("../definition.zig");
 const doc_signature = @import("../doc/signature.zig");
+const binding = @import("../doc/binding.zig");
 const doc_markdown = @import("../doc/markdown.zig");
 const Query = @import("Query.zig");
 const under_cursor = @import("cursor.zig");
@@ -23,12 +24,15 @@ pub const Info = struct {
 pub fn inspect(frontend: *const Frontend, arena: std.mem.Allocator, text: []const u8, path: []const u8, byte_offset: usize) !?Info {
     const symbol = try lookup(frontend, arena, text, path, byte_offset);
     const graph_ptr: ?*const ModuleGraph = if (symbol.graph) |*g| g else null;
-    if (symbol.target) |target| if (try inspectTarget(arena, graph_ptr, target)) |info| return info;
+    if (symbol.target) |target| if (try inspectTarget(frontend.allocator, arena, graph_ptr, target)) |info| {
+        if (target.export_doc) |doc| return .{ .signature = info.signature, .doc = try Query.exportDoc(arena, graph_ptr.?, doc) };
+        return info;
+    };
     const name = symbol.identifier orelse return null;
     const signature = builtins.implicit(name) orelse return null;
     return .{
         .signature = try doc_signature.builtinText(arena, signature),
-        .doc = if (signature.doc.len != 0) signature.doc else null,
+        .doc = signature.doc,
     };
 }
 
@@ -41,12 +45,12 @@ pub fn describe(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
     return info.signature;
 }
 
-fn inspectTarget(arena: std.mem.Allocator, graph: ?*const ModuleGraph, target: Target) !?Info {
+fn inspectTarget(allocator: std.mem.Allocator, arena: std.mem.Allocator, graph: ?*const ModuleGraph, target: Target) !?Info {
     if (target.native) |native| return switch (native) {
         .namespace => |namespace| .{ .signature = try arena.print("{s} — native functions and constants", .{namespace.name()}) },
         .function => |id| blk: {
             const sig = builtins.signature(id);
-            break :blk .{ .signature = try doc_signature.nativeFunctionText(arena, sig), .doc = if (sig.doc.len != 0) sig.doc else null };
+            break :blk .{ .signature = try doc_signature.nativeFunctionText(arena, sig), .doc = sig.doc };
         },
         .constant => |constant| .{ .signature = try doc_signature.nativeConstantText(arena, constant) },
     };
@@ -56,10 +60,10 @@ fn inspectTarget(arena: std.mem.Allocator, graph: ?*const ModuleGraph, target: T
         return .{ .signature = try arena.print("module {s}", .{target.unit.name}), .doc = mod_doc };
     }
     const hide_underscore = if (graph) |g| target.unit != g.units.items[0] else false;
-    if (try inspectStatements(arena, graph, target.unit, target.unit.script.statements, target.span, hide_underscore)) |info| return info;
+    if (try inspectStatements(arena, graph, target.unit, target.unit.script.statements, target.span, hide_underscore, .{ .hover = allocator })) |info| return info;
     if (builtins.lookup(target.unit.source_text[target.span.start..target.span.end])) |signature| return .{
         .signature = try doc_signature.builtinText(arena, signature),
-        .doc = if (signature.doc.len != 0) signature.doc else null,
+        .doc = signature.doc,
     };
     return null;
 }
@@ -70,7 +74,7 @@ pub fn symbolDetail(arena: std.mem.Allocator, query: Query, identity: ModuleGrap
     if (identity.kind == .builtin) if (builtins.identity(identity.name)) |signature| return doc_signature.nativeFunctionText(arena, signature);
     if (query.targetIdentity(identity)) |target| {
         if (target.native) |native| if (native == .constant) return doc_signature.nativeConstantText(arena, native.constant);
-        if (try inspectStatements(arena, query.graph, target.unit, target.unit.script.statements, target.span, true)) |info| return info.signature;
+        if (try inspectStatements(arena, query.graph, target.unit, target.unit.script.statements, target.span, true, .completion)) |info| return info.signature;
     }
     return "Huak symbol";
 }
@@ -82,6 +86,7 @@ fn inspectStatements(
     body: []const *ast.Stmt,
     span: ast.Span,
     hide_underscore: bool,
+    types: binding.TypeSource,
 ) anyerror!?Info {
     const found = SyntaxAt.find(body, span);
     if (found.node) |node| if (node == .expression and node.expression.value == .comprehension) {
@@ -112,9 +117,9 @@ fn inspectStatements(
                 };
                 return .{ .signature = try doc_signature.formatFunction(arena, unit.source_text, statement), .doc = stmt_doc };
             },
-            .assignment => |assignment| return try inspectBinding(arena, graph, unit, span, assignment.name, assignment.annotation, assignment.value, stmt_doc),
+            .assignment => |assignment| return try inspectBinding(arena, graph, unit, span, assignment.name, assignment.annotation, assignment.value, stmt_doc, types),
             .exported => |exported| if (exported.names.len == 1) {
-                return try inspectBinding(arena, graph, unit, span, exported.names[0].name, exported.annotation, exported.value, stmt_doc);
+                return try inspectBinding(arena, graph, unit, span, exported.names[0].name, exported.annotation, exported.value, stmt_doc, types);
             },
             .parameter => |parameter| return .{
                 .signature = try formatTypedBinding(arena, unit.source_text, "param ", parameter.name, parameter.annotation),
@@ -150,9 +155,16 @@ fn inspectBinding(
     annotation: ?ast.Annotation,
     value: ?*const ast.Expr,
     stmt_doc: ?[]const u8,
+    types: binding.TypeSource,
 ) !Info {
     if (value) |expr| if (graph) |g| {
         const q: Query = .{ .graph = g, .unit = unit, .token = .{ .kind = .identifier, .span = span }, .name = name };
+        if (unit.public_names.get(name)) |exported| {
+            if (exported.identity.module == unit.index and unit.scopeAt(span.start) == 0) {
+                const formatted = try binding.format(arena, q, name, name, annotation, value, types);
+                return .{ .signature = formatted.signature, .doc = stmt_doc };
+            }
+        }
         if (try doc_signature.formatPartialCall(arena, q, name, expr)) |sig|
             return .{ .signature = sig, .doc = stmt_doc };
     };

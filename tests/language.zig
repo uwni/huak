@@ -10,6 +10,7 @@ test {
     _ = @import("language/mixfix_templates.zig");
     _ = @import("language/modules.zig");
     _ = @import("language/paints.zig");
+    _ = @import("language/paints_ramp.zig");
     _ = @import("language/paints_field.zig");
     _ = @import("language/path_construction.zig");
     _ = @import("language/path_operations.zig");

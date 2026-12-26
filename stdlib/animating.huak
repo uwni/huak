@@ -1,17 +1,14 @@
-//! Staged animation block syntax, property animation commands, and standard
-//! cubic-bezier easing presets.
-//!
-//! Re-exports `animate`, `motion`, `eased`, `trigger`, and `snapshot` from the
-//! native `animation` module, along with infix `eased` and `motion ... along ... over ...`.
+//! Attach objects to a picture before scheduling their clips. The easing
+//! presets below use the control points from CSS Easing Functions Level 1.
 
 import animation as core
 import animation.{animate, motion, eased, trigger, snapshot}
 
-/// W3C CSS Easing Functions Level 1 `ease-in` cubic-bezier control points.
-export ease_in     := [0.42, 0.0, 1.0,  1.0]
-/// W3C CSS Easing Functions Level 1 `ease-out` cubic-bezier control points.
-export ease_out    := [0.0,  0.0, 0.58, 1.0]
-/// W3C CSS Easing Functions Level 1 `ease-in-out` cubic-bezier control points.
+/// `ease-in` cubic-bezier control points.
+export ease_in := [0.42, 0.0, 1.0, 1.0]
+/// `ease-out` cubic-bezier control points.
+export ease_out := [0.0, 0.0, 0.58, 1.0]
+/// `ease-in-out` cubic-bezier control points.
 export ease_in_out := [0.42, 0.0, 0.58, 1.0]
 
 precedence clip_action
@@ -44,38 +41,60 @@ fn set_prop(property:string, obj:object, value:any) -> clip
     core.animate(obj, property, value, 0)
 end
 
-/// Sequence animation clips on `target` inside the block and return `target`.
+/// Add clips to `target` in sequence. Durations are in seconds. `to` starts
+/// from the current value and `from` sets an explicit start. For `keys`,
+/// pass `[[t, value], ...]` with strictly increasing times from 0 to 1.
 ///
-/// Prefix `+` appends a clip sequentially (or in parallel inside `together`).
-/// Provides `animate <obj> <prop> (to <val> | from <start> to <end> | keys <list>) over <dur>`
-/// for `translate`, `rotate`, `scale`, `opacity`, `fill`, `stroke`, `stroke_width`,
-/// and `path`, plus instant `set <obj> <prop> <val>` for `opacity`, `fill`,
-/// `stroke`, `stroke_width`, and `path`.
-export expand_block animating(target:picture)
-    add     := core.append.with(target)
+/// Use `set` for a zero-duration change after time has advanced or a
+/// trigger has opened a new stage. Set the initial value on the static object.
+///
+/// The dot moves for one second and then changes color for one second.
+/// The three snapshots show times 0, 1, and 2 seconds. Put both clips inside
+/// `together p do … end` to finish both changes at one second.
+///
+/// ```example
+/// import paint.*
+/// import animating.*
+/// import colors as c
+/// p := picture(44,22)
+/// append(p, fill(rectangle((0,0),44,22), c.chalk))
+/// dot := append(p, fill(circle((10,11),7),
+///                       c.ultramarine))
+/// animating p do
+///     +animate dot translate to (24,0) over 1
+///     +animate dot fill to c.cinnabar over 1
+/// end
+/// default drawing picture(140,22) do
+///     for i in 0:2 do
+///         +shifted(snapshot(p,i), (48*i,0))
+///     end
+/// end
+/// ```
+export expand_block animating(target:picture) -> picture
+    add := core.append.with(target)
     /// Insert a stage trigger anchor on `target` (cannot be used inside `together`).
     trigger := core.trigger.with(target)
-    a_tr    := animate_prop.with("translate")
-    a_rot   := animate_prop.with("rotate")
-    a_sc    := animate_prop.with("scale")
-    a_op    := animate_prop.with("opacity")
-    a_fill  := animate_prop.with("fill")
-    a_str   := animate_prop.with("stroke")
-    a_sw    := animate_prop.with("stroke_width")
-    a_path  := animate_prop.with("path")
-    f_tr    := animate_range.with("translate")
-    f_rot   := animate_range.with("rotate")
-    f_sc    := animate_range.with("scale")
-    f_op    := animate_range.with("opacity")
-    f_fill  := animate_range.with("fill")
-    f_str   := animate_range.with("stroke")
-    f_sw    := animate_range.with("stroke_width")
-    f_path  := animate_range.with("path")
-    s_op    := set_prop.with("opacity")
-    s_fill  := set_prop.with("fill")
-    s_str   := set_prop.with("stroke")
-    s_sw    := set_prop.with("stroke_width")
-    s_path  := set_prop.with("path")
+    a_tr := animate_prop.with("translate")
+    a_rot := animate_prop.with("rotate")
+    a_sc := animate_prop.with("scale")
+    a_op := animate_prop.with("opacity")
+    a_fill := animate_prop.with("fill")
+    a_str := animate_prop.with("stroke")
+    a_sw := animate_prop.with("stroke_width")
+    a_path := animate_prop.with("path")
+    f_tr := animate_range.with("translate")
+    f_rot := animate_range.with("rotate")
+    f_sc := animate_range.with("scale")
+    f_op := animate_range.with("opacity")
+    f_fill := animate_range.with("fill")
+    f_str := animate_range.with("stroke")
+    f_sw := animate_range.with("stroke_width")
+    f_path := animate_range.with("path")
+    s_op := set_prop.with("opacity")
+    s_fill := set_prop.with("fill")
+    s_str := set_prop.with("stroke")
+    s_sw := set_prop.with("stroke_width")
+    s_path := set_prop.with("path")
 
     /// Append an animation clip to `target`.
     mixfix(add)    + _                                      in clip_insertion
@@ -112,9 +131,9 @@ export expand_block animating(target:picture)
     target
 end
 
-/// Group animation clips appended to `target` inside the block so they start
-/// in parallel rather than sequentially.
-export expand_block together(target:picture)
+/// Start all clips together at the current time. The next sequential
+/// clip starts when the longest parallel clip ends.
+export expand_block together(target:picture) -> void
     core.begin_parallel(target)
     ...
     core.end_parallel(target)

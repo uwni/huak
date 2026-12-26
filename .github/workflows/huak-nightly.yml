@@ -166,24 +166,11 @@ jobs:
       - name: Build standard library reference PDF
         if: matrix.platform == 'linux-x86_64'
         run: |
-          mkdir -p doc-stage
-          cat <<'EOF' > doc-stage/huak-stdlib.huak
-          //! Huak Standard Library reference documentation.
-          //!
-          //! Includes all modules re-exported by `std` as well as the opt-in
-          //! `colors`, `drawing`, and `space` modules.
-
-          export import std.*
-          export import colors
-          export import drawing
-          export import space
-          EOF
-          zig-out/bin/huak doc doc-stage/huak-stdlib.huak \
+          zig-out/bin/huak doc "reference/Huak Standard Library.huak" --check \
             --format pdf \
             --output huak-stdlib.pdf \
             --libtypst libtypst/target/release/libtypst.so
           test -s huak-stdlib.pdf
-          rm -rf doc-stage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.platform == 'linux-x86_64'
         with:

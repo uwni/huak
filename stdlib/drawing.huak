@@ -6,13 +6,29 @@ fn insert(target:picture, source:object) -> void
     objects.append(target, source)
 end
 
-/// Return a callable that erases regions from `targets` directly inside `parent`.
+/// Erase only the direct children of `parent` listed in `targets`.
+/// The callable copies the list when created and retains live handles.
 ///
-/// The target list is shallow-copied at creation time while keeping live object
-/// handles. When `brush` is given, each call sweeps `brush` along the supplied
-/// path (ignoring color and opacity); when omitted, the path is erased directly
-/// as a closed region. Pass `brush:` on a call to override the brush for that
-/// call only.
+/// Without a brush, pass a closed region. With a brush, the sweep along the
+/// path defines the cut regardless of color or opacity. Supply `brush:`
+/// on a call to override the brush for that call alone.
+///
+/// Both disks cover a gold stripe. Only the blue disk is an eraser target,
+/// so the same sweep leaves the red disk and the stripe intact.
+///
+/// ```example
+/// import paint.*
+/// import colors as c
+/// blue := fill(circle((34,28),23), c.ultramarine)
+/// red := fill(circle((96,28),23), c.cinnabar)
+/// default drawing picture(130,56) do
+///     +fill(rectangle((0,25),130,6), c.orpiment)
+///     +blue
+///     +red
+///     erase := eraser([blue], pen(c.black,12))
+///     erase((0,28)--(130,28))
+/// end
+/// ```
 export fn eraser(parent:picture, targets:list, brush:pen? = none) -> fn(path; brush:pen = _)
     erase := objects.exclude.with(parent, copy(targets))
     if brush != none then erase.with(brush:) else erase end
@@ -22,13 +38,11 @@ precedence insertion
     below logical_or
 end
 
-/// Build a picture by appending objects with prefix `+` inside the block, then
-/// return `target`.
-///
-/// Inside the block, `eraser` is pre-bound to `target`.
-export expand_block drawing(target:picture)
+/// Build and return `target`. Creating an object leaves it unattached
+/// until a command adds it to the picture.
+export expand_block drawing(target:picture) -> picture
     add := insert.with(target)
-    /// Create an eraser pre-bound to `target`.
+    /// Choose direct children of this picture for subsequent erasure.
     eraser := eraser.with(target)
     /// Append an object to `target`.
     mixfix(add) + _ in insertion

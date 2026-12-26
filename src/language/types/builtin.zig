@@ -52,10 +52,13 @@ pub const Builtin = enum(u8) {
     clip,
     /// Absence of a value, written `none`, assignable to any optional type `T?`.
     none,
+    /// Input constraint for a scalar palette or a callable color law.
+    list_or_function,
 
     pub fn name(self: Builtin) []const u8 {
         return switch (self) {
             .path_or_shape => "path | shape",
+            .list_or_function => "list | function",
             .paint => "color | gradient",
             .typst_module => "typ.module",
             else => @tagName(self),
@@ -64,6 +67,7 @@ pub const Builtin = enum(u8) {
 
     pub fn optionalName(self: Builtin) []const u8 {
         if (self == .path_or_shape) return "(path | shape)?";
+        if (self == .list_or_function) return "(list | function)?";
         if (self == .paint) return "(color | gradient)?";
         if (self == .typst_module) return "typ.module?";
         inline for (std.enums.values(Builtin)) |value| {
@@ -73,12 +77,15 @@ pub const Builtin = enum(u8) {
     }
 
     pub fn parse(raw: []const u8) ?Builtin {
-        if (std.mem.eql(u8, raw, "vector") or std.mem.eql(u8, raw, "path_or_shape") or std.mem.eql(u8, raw, "paint") or std.mem.eql(u8, raw, "typst_module") or std.mem.eql(u8, raw, "none")) return null;
         if (std.mem.eql(u8, raw, "typ.module")) return .typst_module;
         if (std.mem.eql(u8, raw, "float") or std.mem.eql(u8, raw, "numeric")) return .number;
         if (std.mem.eql(u8, raw, "bool")) return .boolean;
         if (std.mem.eql(u8, raw, "void")) return .unit;
-        return std.meta.stringToEnum(Builtin, raw);
+        const kind = std.meta.stringToEnum(Builtin, raw) orelse return null;
+        return switch (kind) {
+            .vector, .path_or_shape, .list_or_function, .paint, .typst_module, .none => null,
+            else => kind,
+        };
     }
 
     pub fn isVector(self: Builtin) bool {
@@ -223,6 +230,7 @@ pub const Builtin = enum(u8) {
     pub fn accepts(expected: Builtin, actual: Builtin) bool {
         return expected == .any or actual == .any or expected == actual or
             (expected == .vector and actual.isVector()) or
+            (expected == .list_or_function and (actual == .list or actual == .function)) or
             (expected == .path_or_shape and (actual == .path or actual == .shape)) or
             (actual == .path_or_shape and (expected == .path or expected == .shape)) or
             (expected == .paint and (actual == .color or actual == .gradient)) or

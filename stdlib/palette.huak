@@ -1,7 +1,50 @@
-//! Categorical palettes, continuous colormaps, and sampling helpers.
+//! Each palette factory returns a fresh list of colors. Use `pick` for
+//! categories and `steps` or `sample` for a continuous scale.
 //!
-//! Each preset factory returns a fresh `list` of `color` values. Re-exports
-//! `color.sample` and the 33-stop colormaps from `std/palette/maps.huak`.
+//! Each strip interpolates all 33 stops. Compare the two ends of `twilight`
+//! for cyclic data and the light midpoint of `coolwarm` for signed values.
+//!
+//! ```example
+//! import paint.*
+//! import palette as p
+//! maps := [["viridis", p.viridis()],
+//!          ["plasma", p.plasma()],
+//!          ["magma", p.magma()],
+//!          ["inferno", p.inferno()],
+//!          ["cividis", p.cividis()],
+//!          ["turbo", p.turbo()],
+//!          ["twilight", p.twilight()],
+//!          ["coolwarm", p.coolwarm()]]
+//! default drawing picture(172,114) do
+//!     for i in 0:7 do
+//!         name:string := maps[i][0]
+//!         y := 100 - 14*i
+//!         ink := gradient.linear((42,y), (171,y),
+//!                                maps[i][1])
+//!         +fill(rectangle((42,y),129,11), ink)
+//!         title := typ[#text(size:9pt, huak.name)]
+//!         +title at (0,y+2)
+//!     end
+//! end
+//! ```
+//!
+//! `pick` cycles through a three-color list on the top row. `steps` samples
+//! the same list at nine equally spaced positions on the bottom row.
+//!
+//! ```example
+//! import paint.*
+//! import palette as p
+//! colors := p.diverging()
+//! ramp := p.steps(colors, 9, space: "oklab")
+//! default drawing picture(144,36) do
+//!     for i in 0:8 do
+//!         x := 16*i
+//!         +fill(rectangle((x,20),15,15),
+//!               p.pick(colors,i))
+//!         +fill(rectangle((x,1),15,15), ramp[i])
+//!     end
+//! end
+//! ```
 
 import assertions.assert
 import color.{hex, mix, sample}
@@ -16,8 +59,8 @@ export fn pick(colors:list, index:int) -> color
     colors[index % len(colors)]
 end
 
-/// Sample `count` evenly spaced colors across `colors` from 0 to 1 (inclusive)
-/// in `space`. When `count == 1`, returns the midpoint color at 0.5.
+/// Sample a nonempty list at `count` equally spaced positions including
+/// both ends. Use a positive count. A single sample takes the midpoint.
 export fn steps(colors:list, count:int; space:string = "rgb") -> list
     assert(count > 0, "palette steps must be positive")
     if count == 1 then

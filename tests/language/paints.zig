@@ -200,6 +200,11 @@ test "gradients are checked where they are built and where a paint is used" {
         .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0)])", "InvalidStyle" },
         .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0),color.rgb(0,0,1)],offsets:[0,0.5])", "InvalidStyle" },
         .{ "gradient.radial((0,0),0pt,[color.rgb(1,0,0),color.rgb(0,0,1)])", "InvalidRadius" },
+        .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0),color.rgb(0,0,1)],space:\"oklab\",offsets:[0,0.5])", "InvalidStyle" },
+        .{ "gradient.linear((0,0),(1,0),[color.rgb(1,0,0),color.rgb(0,0,1)],tolerance:0)", "InvalidTolerance" },
+        .{ "fn f(t:float)->color return color.rgb(t,0,0) end\ngradient.linear((0,0),(1,0),f,offsets:[0,1])", "InvalidStyle" },
+        .{ "fn f(t:float)->color return color.rgb(t,0,0) end\ngradient.radial((0,0),1pt,f,space:\"rgb\")", "InvalidStyle" },
+        .{ "fn f(t:float)->color v:=math.sin(12.566370614359172*t); return color.rgb(v*v,0,0) end\ngradient.linear((0,0),(1,0),f)", "Uncertified" },
         .{ "gradient.arclength([])", "InvalidStyle" },
         .{ "fn f(t:float)->color v:=math.sin(12.566370614359172*t); return color.rgb(v*v,0,0) end\ngradient.source(f)", "Uncertified" },
         .{ "object.draw(path([(0,0),(1,0)]),parameters:[1])", "InvalidParameterCount" },
@@ -236,6 +241,8 @@ test "a paint parameter takes a color or a gradient and names both" {
     for ([_]struct { []const u8, []const u8 }{
         .{ "object.fill(geometry.circle((0,0),1),3)", "expected color | gradient, found int" },
         .{ "pen(geometry.circle((0,0),1))", "expected color | gradient, found path" },
+        .{ "gradient.linear((0,0),(1,0),1)", "expected list | function, found int" },
+        .{ "gradient.arclength(color.rgb(1,0,0))", "expected list | function, found color" },
         .{ "gradient.arclength([],from:[0,1])", "unknown argument 'from' for 'arclength'" },
         .{ "gradient.source([],scope:\"path\")", "unknown argument 'scope' for 'source'" },
         // A parameter that takes only a color refuses a gradient.

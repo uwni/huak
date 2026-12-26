@@ -12,22 +12,50 @@ fn collect(curves:list, strokes:list, declarations:list, curve:path, stroke:pen?
     declarations += [copy(visits)]
 end
 
-/// Sample lifted 3D centerlines for `curves` at `samples` in input order.
+/// Return length-valued `vec3` points in request order. Each sample is
+/// `[path_index, contour_index, segment_time]`. Indices start at zero.
+/// Time runs across the whole path. For two one-segment contours the second
+/// midpoint has time `1.5`. Check the spans with `geometry.contour_ranges`.
 ///
-/// Each entry in `samples` is `[path_index, contour_index, segment_time]`
-/// (zero-based). `crossings` gives one list of signed crossing IDs per curve
-/// (positive passes over, negative under). Requires positive `height` and `tolerance`.
+/// Use signed visit lists as in `weave`. The positive `height` is the minimum
+/// vertical separation at crossings. Length tolerance must be positive.
 export fn lift(curves:list, samples:list; crossings:list = [], height:length = 1pt, tolerance:length = 0.001pt) -> list
     assert(height > 0pt, "weave height must be positive")
     assert(tolerance > 0pt, "weave tolerance must be positive")
     lift_samples(curves, crossings, samples, height, signed_ids: true, tolerance: tolerance)
 end
 
-/// Compute the visible ink regions for each curve in `curves` stroked with the
-/// matching pen in `strokes`, using signed crossing IDs in `crossings`.
+/// Return one region per curve, retaining empty entries for hidden strands.
+/// Supply one pen per curve. Use signed crossing lists as in `weave`,
+/// a nonnegative gap, positive length tolerance and a finite positive
+/// `depth_tolerance` for the normalized depth approximation.
 ///
-/// Requires `len(curves) == len(strokes)`, nonnegative `gap`, and positive
-/// `tolerance`.
+/// `grants` specifies which gap bands can cut which strands. `none` allows
+/// all pairs including self, `[]` disables bands and `[[0,1]]` lets only
+/// strand 0 cut strand 1. The ink itself still occludes lower strands.
+/// Set `layers: true` to keep overlapping ink after gap clipping.
+///
+/// The blue stroke is translucent. On the left, its gap cuts the red stroke.
+/// In the middle, disabling gaps still removes the red ink under blue.
+/// On the right, keeping both layers lets the colors overlap.
+///
+/// ```example
+/// import paint.*
+/// import colors as c
+/// import weave.visible
+/// curves := [(2,20)--(42,20), (22,1)--(22,39)]
+/// nib := pen(c.black, 9pt)
+/// blue := c.alpha(c.ultramarine, 0.6)
+/// default drawing picture(144,40) do
+///     for i in 0:2 do
+///         bands := if i == 0 then none else [] end
+///         masks := visible(curves, [nib,nib], gap: 3pt,
+///                          layers: i == 2, grants: bands)
+///         +fill(masks[0], c.cinnabar) shifted (i*50,0)
+///         +fill(masks[1], blue) shifted (i*50,0)
+///     end
+/// end
+/// ```
 export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001, layers:bool = false, grants:list? = none) -> list
     assert(len(curves) == len(strokes), "visible needs one pen per path")
     assert(gap >= 0pt, "visible gap must be nonnegative")
@@ -35,11 +63,37 @@ export fn visible(curves:list, strokes:list; crossings:list = [], gap:length = 1
     visible_regions(curves, crossings, strokes, gap, signed_ids: true, tolerance: tolerance, depth_tolerance: depth_tolerance, layers: layers, grants: grants)
 end
 
-/// Collect strands inside the block and return a `picture` with transparent
-/// gaps where underpassing strands cross beneath overpassing ones.
+/// Collect strands in a new picture with transparent gaps. Pass an empty
+/// list for automatic order. By default the later visit goes over.
 ///
-/// Each strand is added with `+draw curve with stroke crossings [...]`, where
-/// positive IDs pass over and negative IDs pass under.
+/// Crossings are numbered from 1 in order of first encounter across the
+/// curves. List every visit along a strand in traversal order, twice for
+/// a self-crossing. A positive ID goes over and a negative ID goes under.
+/// Specifying one side determines the other.
+///
+/// On the left the second ring passes over at both crossings. On the right the
+/// first ring passes over at its first visit and under at its second. The other
+/// ring takes the opposite signs automatically.
+///
+/// ```example
+/// import paint.*
+/// import weave.weave
+/// import colors as c
+/// a := circle((23,21), 17)
+/// b := circle((42,21), 17)
+/// red := pen(c.cinnabar, 5)
+/// blue := pen(c.ultramarine, 5)
+/// default drawing picture(140,42) do
+///     for i in 0:1 do
+///         ids := if i == 0 then [] else [1,-2] end
+///         pair := weave(gap: 1.5pt) do
+///             +draw a with red crossings ids
+///             +draw b with blue
+///         end
+///         +shifted(pair, (75*i,0))
+///     end
+/// end
+/// ```
 export expand_block weave(; gap:length = 1pt, tolerance:length = 0.001pt, depth_tolerance:float = 0.001) -> picture
     assert(gap >= 0pt, "weave gap must be nonnegative")
     curves := []

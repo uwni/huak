@@ -14,6 +14,54 @@ fn expectSelectableText(bytes: []const u8) !void {
     try t.expect(std.mem.find(u8, text, "Ω") != null);
 }
 
+fn expectSamePictures(serial: *const huak.language.OutputBatch, parallel: *const huak.language.OutputBatch, count: usize) !void {
+    for (0..count) |index| {
+        var before = try harness.render(serial, index, .svg);
+        defer before.deinit();
+        var after = try harness.render(parallel, index, .svg);
+        defer after.deinit();
+        try t.expectEqualStrings(before.bytes(), after.bytes());
+    }
+}
+
+test "spatial gradient tables stay parallel while color functions bind on the defining machine" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const source =
+        \\import paint.*
+        \\fn ink(q:float) -> color return color.rgb(1-q,0,q*q) end
+        \\fn table(w:length) -> picture
+        \\    p := picture(w,20pt)
+        \\    cs := [color.rgb(1,0,0),color.rgb(0,0,1)]
+        \\    g := gradient.linear((0,0),(w,0),cs)
+        \\    append(p,fill(rectangle((0,0),w,20pt),g))
+        \\    return p
+        \\end
+        \\fn formula(w:length) -> picture
+        \\    p := picture(w,20pt)
+        \\    g := gradient.radial((w/2,10pt),10pt,ink)
+        \\    append(p,fill(rectangle((0,0),w,20pt),g))
+        \\    return p
+        \\end
+        \\export a := table(30pt)
+        \\export b := table(40pt)
+        \\export c := formula(30pt)
+        \\export d := formula(40pt)
+    ;
+    const names: []const []const u8 = &.{ "a", "b", "c", "d" };
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try harness.compile(&library, source, optimize);
+        defer program.deinit();
+        var serial = try harness.evaluate(&library, &program, 1, names);
+        defer serial.outputs.deinit();
+        var parallel = try harness.evaluate(&library, &program, 4, names);
+        defer parallel.outputs.deinit();
+        try t.expectEqual(@as(usize, 2), parallel.stats.tasks);
+        try t.expectEqual(serial.steps, parallel.steps);
+        try expectSamePictures(&serial.outputs, &parallel.outputs, names.len);
+    }
+}
+
 test "random drawing stays ordered while independent special function pictures use workers" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
@@ -49,13 +97,7 @@ test "random drawing stays ordered while independent special function pictures u
         defer parallel.outputs.deinit();
         try t.expectEqual(@as(usize, 2), parallel.stats.tasks);
         try t.expectEqual(serial.steps, parallel.steps);
-        for (0..names.len) |index| {
-            var before = try harness.render(&serial.outputs, index, .svg);
-            defer before.deinit();
-            var after = try harness.render(&parallel.outputs, index, .svg);
-            defer after.deinit();
-            try t.expectEqualStrings(before.bytes(), after.bytes());
-        }
+        try expectSamePictures(&serial.outputs, &parallel.outputs, names.len);
         var first = try harness.render(&serial.outputs, 0, .svg);
         defer first.deinit();
         var second = try harness.render(&serial.outputs, 3, .svg);

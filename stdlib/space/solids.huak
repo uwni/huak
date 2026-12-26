@@ -12,7 +12,8 @@ import "std/space/light.huak".{VisibleFace, SmoothField, tone, face_light, light
 /// Isophote tone thresholds and corresponding tint/shade levels for `toned`
 /// and `flat`.
 export struct Tones
-    /// Diffuse isophote cuts in `[0, 1]` passed to `project(..., isophotes: tones.cuts)`.
+    /// Pass these lower bounds to `project` as `isophotes`. Start at zero,
+    /// increase strictly and stay below 1, the implicit final upper bound.
     cuts:list = [0, 0.15, 0.6, 0.93]
     /// One `tone` level per cut: negative darkens toward black, positive lightens toward white.
     levels:list = [-0.30, 0.06, 0.40, 0.66]
@@ -165,7 +166,7 @@ end
 /// `tones.cuts`.
 ///
 /// Project with a directional light and `isophotes: tones.cuts`. `inks` holds
-/// one color per projected shape; specular highlights from `spot` are omitted.
+/// one color per shape, indexed by `face.source`. This omits `spot` highlights.
 /// `behind` is drawn first (e.g. hidden lines). Each solid is composited at its
 /// ink's alpha and flattened onto `paper` unless `translucent` is true.
 export fn toned(faces:list, inks:list, tones:Tones = Tones(); behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false) -> picture
@@ -179,13 +180,36 @@ export fn flat(faces:list, inks:list, tones:Tones = Tones(); behind:object? = no
     composed(behind, solids(faces, inks, "faces", tones), paper, translucent)
 end
 
-/// Shade `faces` in their directional light: continuously when projected with
-/// `smooth: true`, otherwise in isophote bands with `spot` highlights overlaid
-/// in white.
+/// Project with directional light. With `smooth: true` the field varies
+/// continuously. For banded light, `spot` adds a white glow where a highlight
+/// ellipse fits and a lighter tint elsewhere in the highlight region.
 ///
-/// `inks`, `behind`, `paper`, and `translucent` work as in `toned`.
-/// `mesh_rasterize` and `mesh_dpi` configure SVG mesh fills on the returned
-/// picture; PDF export always uses native patch shading.
+/// Supply `inks[face.source]` for each shape. Background and transparency
+/// match `toned`. The mesh settings affect SVG. PDF uses native patch shading.
+///
+/// `flat` averages the bands over each face. `toned` keeps their boundaries.
+/// `shaded` uses continuous light when the projection supplies it.
+///
+/// ```example
+/// import paint.*
+/// import space as s
+/// import colors as c
+/// view := s.orthographic()
+/// sun := s.page_light(view)
+/// shapes := [s.sphere(20pt)]
+/// inks := [c.azurite]
+/// a := s.project(shapes, view, light: sun,
+///                isophotes: s.Tones().cuts)
+/// b := s.project(shapes, view, light: sun,
+///                smooth: true)
+/// default drawing picture(144,48) do
+///     f := a.visible_faces
+///     +s.flat(f, inks) shifted (24,24)
+///     +s.toned(f, inks) shifted (72,24)
+///     smooth := s.shaded(b.visible_faces, inks)
+///     +smooth shifted (120,24)
+/// end
+/// ```
 export fn shaded(faces:list, inks:list; behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     composed(behind, solids(faces, inks, "light"), paper, translucent, mesh_rasterize:, mesh_dpi:)
 end
@@ -216,12 +240,30 @@ fn append_field_face(drawn:picture, face:any, colors:list, levels:list, light:bo
     end
 end
 
-/// Color `faces` by the scalar `field` passed to `project`, mapping field
-/// values through `colors` at `levels` via `gradient.patches`.
+/// Map a projected scalar field to colors. Supply nonempty `colors` and
+/// strictly increasing `levels` of the same length. Here the indices pair
+/// colors with scalar values, independently of the shape order.
 ///
-/// When `light` is true, overlays smooth directional lighting and highlights.
-/// `behind`, `paper`, and `translucent` work as in `toned`; `mesh_rasterize`
-/// and `mesh_dpi` work as in `shaded`.
+/// To overlay lighting, project with both `light` and `smooth: true`, then
+/// pass `light: true` here. Background and transparency options match `toned`,
+/// and mesh export options match `shaded`.
+///
+/// The field returns world height in points. Its tolerance is measured in
+/// those same scalar units. The three colors mark the bottom, center, and top.
+///
+/// ```example
+/// import space as s
+/// import palette
+/// fn height(p:vec3, n:vec3) -> float
+///     p.z / 1pt
+/// end
+/// ring := s.torus(30pt, 10pt)
+/// q := s.project([ring], s.orthographic(),
+///                field: height,
+///                field_tolerance: 0.1)
+/// default s.colored(q.visible_faces,
+///                   palette.diverging(), [-10,0,10])
+/// ```
 export fn colored(faces:list, colors:list, levels:list; light:bool = false, behind:object? = none, paper:color = rgb(1, 1, 1), translucent:bool = false, mesh_rasterize:bool? = none, mesh_dpi:float? = none) -> picture
     drawn := picture()
     alpha := uniform_alpha(colors)

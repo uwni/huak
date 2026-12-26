@@ -1,0 +1,6 @@
+//! These functions are available without an import. The constructors
+//! `path`, `pen`, `object`, `picture` and `solver` can also be called
+//! directly. Look up each constructor in its native module.
+
+export print, panic, len, int, float, str, vec2, vec3
+export dict_contains, dict_remove, keys, copy, same_ref, typeof

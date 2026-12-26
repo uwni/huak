@@ -31,6 +31,12 @@ pub fn renderTypst(
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
     var cursor: usize = 0;
+    var scratch = std.heap.ArenaAllocator.init(allocator);
+    defer scratch.deinit();
+    const syntax = try @import("../editor_grammar.zig").sublimeSyntax(scratch.allocator());
+    try out.writer.writeAll("#set raw(syntaxes: bytes(");
+    try writeTypstString(&out.writer, syntax);
+    try out.writer.writeAll("))\n");
     try writeHeader(&out.writer, pkg.meta);
     try writeModule(&out.writer, pkg.root, 1, pkg.examples, rendered_assets, &cursor);
     std.debug.assert(cursor == pkg.examples.len);
@@ -69,8 +75,13 @@ fn writeModule(
     cursor: *usize,
 ) std.Io.Writer.Error!void {
     if (mod.doc) |doc_text| {
+        if (heading_level > 1) try w.writeAll("#huak_group[\n");
         try writeDocMarkup(w, doc_text, examples, rendered_assets, cursor);
+        if (heading_level > 1) try w.writeAll("\n]");
         try w.writeAll("\n\n");
+    }
+    if (heading_level == 1 and mod.items.len != 0 and mod.items[0].kind == .namespace) {
+        try w.writeAll("#huak_modules()\n\n");
     }
     for (mod.items) |item| {
         try writeItem(w, item, heading_level + 1, examples, rendered_assets, cursor);
@@ -87,6 +98,12 @@ fn writeItem(
 ) !void {
     try w.print("#huak_item(\n  level: {d},\n  name: ", .{@min(heading_level, 6)});
     try writeTypstString(w, item.name);
+    try w.writeAll(",\n  path: ");
+    try writeTypstString(w, item.path);
+    if (item.reference) |reference| {
+        try w.writeAll(",\n  reference: ");
+        try writeTypstString(w, reference);
+    }
     try w.writeAll(",\n  kind: ");
     try writeTypstString(w, item.kind.label());
     try w.writeAll(",\n  signature: ");
@@ -144,7 +161,7 @@ fn writeItem(
     try w.writeAll(",\n)\n\n");
 
     if (item.submodule) |sub| {
-        try writeModule(w, sub.*, heading_level + 1, examples, rendered_assets, cursor);
+        try writeModule(w, sub.*, heading_level, examples, rendered_assets, cursor);
     }
 }
 
@@ -227,6 +244,8 @@ test "renderTypst emits template calls with side-by-side examples" {
     const rendered = try renderTypst(std.testing.allocator, pkg, &.{true});
     defer std.testing.allocator.free(rendered);
     try std.testing.expect(std.mem.find(u8, rendered, "#show: huak_doc.with(") != null);
+    try std.testing.expect(std.mem.find(u8, rendered, "#set raw(syntaxes: bytes(") != null);
+    try std.testing.expect(std.mem.find(u8, rendered, "file_extensions: [huak]") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(20pt, 20pt)\", \"assets/example-001.svg\")") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "Intro $alpha + beta$.") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "dot <r>") != null);

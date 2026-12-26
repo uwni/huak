@@ -65,7 +65,7 @@ test "standalone language server resolves standard module tree and nested native
             },
             3, 5 => {
                 const detail = response.get("result").?.object.get("contents").?.object.get("value").?.string;
-                try t.expect(std.mem.startsWith(u8, detail, if (index == 3) "fn math.sin(" else "fn math.cos("));
+                try t.expect(std.mem.startsWith(u8, detail, if (index == 3) "```huak\nfn math.sin(" else "```huak\nfn math.cos("));
             },
             4, 6 => try t.expect(response.get("result").? == .null),
             else => unreachable,

@@ -48,6 +48,8 @@ pub const CommandDoc = struct {
 
 pub const Item = struct {
     name: []const u8,
+    path: []const u8 = "",
+    reference: ?[]const u8 = null,
     kind: ItemKind,
     signature: []const u8,
     doc: ?[]const u8 = null,

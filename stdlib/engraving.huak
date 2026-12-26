@@ -9,12 +9,29 @@ import pen.profile_outline
 import object.{clip, draw, fill}
 import assertions.assert
 
-/// Fill `region` with parallel lines at `angle`, spaced by `spacing` and drawn
-/// at `width` in `ink`, clipped to `region`.
+/// Clip parallel lines to a nonempty region. Use positive spacing and
+/// nonnegative width. Zero width gives an empty picture.
 ///
-/// When `origin` is given, one line of the family passes through `origin` so
-/// adjacent hatched regions stay aligned. Returns an empty picture when
-/// `width == 0pt`.
+/// With `origin`, one line passes through that point. Give both coordinates
+/// in lengths, for example `(0pt, 0pt)`.
+///
+/// The two rectangles have different heights. On the left each hatch starts
+/// relative to its own bounds. On the right a common `origin` lines up the strokes.
+///
+/// ```example
+/// import paint.*
+/// import engraving.hatch
+/// import colors.azurite as ink
+/// a := rectangle((2,2), 30,40)
+/// b := rectangle((32,2), 30,28)
+/// default drawing picture(140,44) do
+///     for r in [a,b] do
+///         h := hatch.with(r,5pt,1.5pt,35deg,ink)
+///         +h()
+///         +shifted(h(origin: (0pt,0pt)), (76,0))
+///     end
+/// end
+/// ```
 fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color; origin:vec2? = none) -> object
     assert(spacing > 0pt, "hatch spacing must be positive")
     assert(width >= 0pt, "hatch width must be nonnegative")
@@ -45,9 +62,8 @@ fn hatch(region:path, spacing:length, width:length, angle:angle, ink:color; orig
 end
 export hatch
 
-/// Fill `region` with a deterministic staggered grid of filled circles of
-/// `radius` in `ink`, spaced by `spacing` (alternating rows offset by
-/// `spacing / 2`), clipped to `region`.
+/// Clip a staggered dot grid to a nonempty region. Alternate rows shift by
+/// half the spacing. Both `spacing` and `radius` must be positive.
 fn dots(region:path, spacing:length, radius:length, ink:color) -> object
     assert(spacing > 0pt, "dot spacing must be positive")
     assert(radius > 0pt, "dot radius must be positive")
@@ -71,8 +87,23 @@ fn dots(region:path, spacing:length, radius:length, ink:color) -> object
 end
 export dots
 
-/// Draw a shaded sphere at `center` of `radius` using `lines - 1` horizontal
-/// variable-width strokes in `ink` (at least 4 intervals), clipped to the disk.
+/// Shade a disk with `lines - 1` horizontal strokes of varying width.
+/// Give both coordinates of `center` in length units. Use a positive
+/// radius and at least four intervals.
+///
+/// On a sphere the strokes run across the disk. On a tube they follow
+/// the curve along its length.
+///
+/// ```example
+/// import paint.*
+/// import colors as c
+/// import engraving as e
+/// g := (52,10) ~~ (99,31) ~~ (137,24)
+/// default drawing picture(148,46) do
+///     +e.sphere((22pt,23pt), 20pt, c.ultramarine, 26)
+///     +e.tube(g, 16pt, c.cinnabar, 11, 80)
+/// end
+/// ```
 fn sphere(center:vec2, radius:length, ink:color, lines:int) -> object
     assert(radius > 0pt, "sphere radius must be positive")
     assert(lines >= 4, "sphere needs at least four shading intervals")

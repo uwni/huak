@@ -30,7 +30,7 @@ pub fn named(self: Query, name: []const u8, offset: usize, role: Role) ?Target {
             .ordinary => |binding| return .{ .unit = if (binding.module) |id| self.graph.units.items[id] else self.unit, .span = binding.span },
             .imported => |imported| switch (imported) {
                 .namespace => |id| return moduleStart(self.graph.units.items[id]),
-                .member => |member| return self.targetIdentity(member.identity),
+                .member => |member| return self.importedMember(member),
             },
         };
     }
@@ -45,15 +45,15 @@ pub fn named(self: Query, name: []const u8, offset: usize, role: Role) ?Target {
             }
             if (call.shadowed) return if (role == .value) null else self.named(name, offset, .value);
         }
-        if (call.member) |member| return self.targetIdentity(member.identity);
+        if (call.member) |member| return self.importedMember(member.*);
         if (declaration(self.unit, name, .callable)) |span| return .{ .unit = self.unit, .span = span };
     }
     if (role == .type_symbol or role == .callable or role == .exported) {
-        if (resolver.typeSymbol(scope, name)) |member| return self.targetIdentity(member.identity);
+        if (resolver.typeSymbol(scope, name)) |member| return self.importedMember(member);
         if (declaration(self.unit, name, .type_symbol)) |span| return .{ .unit = self.unit, .span = span };
     }
     if (role == .precedence or role == .exported) {
-        if (resolver.precedence(scope, name)) |member| return self.targetIdentity(member.identity);
+        if (resolver.precedence(scope, name)) |member| return self.importedMember(member);
         if (declaration(self.unit, name, .precedence)) |span| return .{ .unit = self.unit, .span = span };
     }
     return null;
@@ -82,10 +82,22 @@ pub fn targetIdentity(self: Query, identity: ModuleGraph.lexical.Identity) ?Targ
     return null;
 }
 
+fn importedMember(self: Query, member: ModuleGraph.lexical.Member) ?Target {
+    var target = self.targetIdentity(member.identity) orelse return null;
+    target.export_doc = self.graph.memberDoc(member);
+    return target;
+}
+
 pub fn public(self: Query, id: u32, name: []const u8) ?Target {
     const unit = self.graph.units.items[id];
     const exposed = unit.public_names.get(name) orelse return null;
-    return self.targetIdentity(exposed.identity);
+    var target = self.targetIdentity(exposed.identity) orelse return null;
+    target.export_doc = exposed.doc;
+    return target;
+}
+
+pub fn exportDoc(arena: std.mem.Allocator, graph: *const ModuleGraph, doc: ModuleGraph.ExportDoc) ![]const u8 {
+    return @import("../../language/parser/doc.zig").extractText(arena, graph.units.items[doc.module].source_text, doc.span);
 }
 
 /// Resolves a qualified (`ns.Type`) or unqualified type name at `offset`.

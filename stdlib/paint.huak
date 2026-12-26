@@ -1,6 +1,5 @@
-//! Convenience drawing entry point with default brush/engraving presets,
-//! mixfix call forms, and re-exports from `drawing`, `color`, `pen`,
-//! `transform`, `geometry`, `object`, and `connect`.
+//! Use `import paint.*` for the drawing block and its common tools. Construct
+//! objects first, then attach them with `+` inside `drawing`.
 
 import drawing.{drawing, eraser}
 export drawing, eraser
@@ -26,8 +25,8 @@ import brush
 import engraving
 import assertions.assert
 
-/// Build a half-sine tapered outline along `curve` peaking at `width`, using
-/// 48 intervals (`brush.tapered(curve, width, 48)`).
+/// Fillable outline with a half-sine width profile. The preset uses 48
+/// intervals and reaches the nonnegative full width `width` at the midpoint.
 fn tapered(curve:path, width:length) -> path
     brush.tapered(curve, width, 48)
 end
@@ -46,8 +45,8 @@ end
 mixfix(sphere) sphere _ in unary
 export sphere
 
-/// Draw a black line-shaded tube of `diameter` along `curve` with 15 stripes
-/// and 80 samples per contour (`engraving.tube`).
+/// Draw 14 black longitudinal strokes along each nondegenerate contour.
+/// This preset calls `engraving.tube` with 15 intervals and 80 samples.
 fn tube(curve:path, diameter:length) -> object
     engraving.tube(curve, diameter, rgb(0, 0, 0), 15, 80)
 end
@@ -70,7 +69,7 @@ end
 mixfix(at) _ at _ in path
 export at
 
-/// Return a translated copy of `source` shifted by `offset`.
+/// Translate a world-space snapshot of a static object by `offset`.
 fn shifted(source:object, offset:vec2) -> object
     transformed(source, translate(offset))
 end
@@ -87,8 +86,25 @@ fn rounded_rect(origin:vec2, width:length, height:length, radii:any) -> path
 end
 export rounded_rect
 
-/// Return an independent world-space snapshot of `source` clipped to `area`.
-/// `source` keeps its original identity, parent, native text, and clip scopes.
+/// Keep the part of a static object inside `area` in a new picture. The
+/// world-space snapshot preserves native text and leaves `source` in place.
+///
+/// From left to right, the original, the part inside the disk, and the part outside it.
+/// Both copies let the stripe show through uncovered areas.
+///
+/// ```example
+/// import paint.*
+/// import colors as c
+/// tile := fill(rectangle((2,2), 40,40),
+///              c.ultramarine)
+/// disk := circle((22,22), 14)
+/// default drawing picture(144,44) do
+///     +rectangle((0,19),144,6) filled c.orpiment
+///     +shifted(clipped(tile, disk), (50,0))
+///     +shifted(cut(tile, disk), (100,0))
+///     +tile
+/// end
+/// ```
 fn clipped(source:object, area:path) -> picture
     result := snapshot(source)
     clip(result, area)

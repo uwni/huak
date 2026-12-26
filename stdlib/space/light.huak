@@ -14,23 +14,21 @@ import assertions.assert
 export struct Shade
     /// 2D region of the band.
     region:path
-    /// Diffuse irradiance value (`n·l`) represented by this band.
+    /// Nonnegative normal–light dot product on a plane. On a curved face
+    /// use zero for the unlit region and the interval midpoint for a lit band.
     diffuse:float
 end
 
-/// Continuous lighting and/or user scalar field on a projected face from
-/// `project(..., smooth: true)` or `project(..., field: f)`.
-///
-/// `kind` is `"constant"`, `"profile"`, `"fan"`, or `"patches"`. `diffuse`
-/// holds `n·l` samples/coefficients, `glint` holds specular gleam values (`1`
-/// at peak, positive inside the highlight, `<= 0` outside), and `values` holds
-/// custom `field` coefficients when present.
+/// Continuous face data for `shaded` and `colored`. Project with a light and
+/// `smooth: true`, a scalar callback with positive `field_tolerance`, or both.
 export struct SmoothField
     /// Representation kind: `"constant"`, `"profile"`, `"fan"`, or `"patches"`.
     kind:string
     /// Diffuse light (`n·l`) samples or patch coefficients (empty without a light).
     diffuse:list
-    /// Specular gleam samples or patch coefficients (empty where no highlight appears).
+    /// Gleam samples or coefficients. Values above zero mark highlights,
+    /// with 1 at the peak. A constant or profile can retain samples such as
+    /// `[-1]` when there is no highlight. Fans and patches can omit them.
     glint:list
     /// Start point for `"profile"` linear gradients.
     start:vec2? = none

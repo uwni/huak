@@ -3,13 +3,24 @@
 import solver as systems
 import expr as symbolic
 
-/// Add linear equations to `target` using `==` inside the block, then solve
-/// and return the solution.
+/// Solve the accumulated linear system after the block. To add a row made
+/// entirely of constants, call `solver.equation` explicitly.
 ///
-/// Outside the block, `==` keeps its ordinary equality meaning.
-export expand_block solving(target:solver)
+/// ```huak
+/// import solving.solving
+/// import assertions.assert
+/// s := solver()
+/// x := solver.unknown(s)
+/// result := solving s do
+///     assert(1 == 1)
+///     2*x == 6
+/// end
+/// assert(solver.value(result, x) == 3)
+/// ```
+export expand_block solving(target:solver) -> solution
     constrain := symbolic.equal.with(target:)
-    /// Add an equality constraint `lhs == rhs` to `target`.
+    /// A solver variable or linear form adds an equation. A symbolic
+    /// expression builds a relation. Ordinary values give a Boolean.
     mixfix(constrain) _ == _ in equality
     ...
     systems.solve(target)

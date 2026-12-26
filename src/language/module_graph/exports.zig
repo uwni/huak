@@ -19,6 +19,8 @@ pub fn collectPublicExports(self: *ModuleGraph, unit: *ModuleGraph.Unit) !void {
     for (unit.script.statements) |statement| switch (statement.value) {
         .exported => |declaration| {
             for (declaration.names) |name| try publicExport(self, unit, name.name, name.span, name.span.start, null, &functions, &groups);
+            if (declaration.names.len == 1 and declaration.value == null)
+                setDoc(unit, declaration.names[0].name, statement.doc);
         },
         .function => |function| if (function.exported) {
             try publicExport(self, unit, function.name, statement.span, statement.span.start, .function, &functions, &groups);
@@ -34,9 +36,13 @@ pub fn collectPublicExports(self: *ModuleGraph, unit: *ModuleGraph.Unit) !void {
         },
         .imported => |imp| if (imp.exported) {
             switch (imp.form) {
-                .namespace => |alias| try publicExport(self, unit, alias, statement.span, statement.span.end, null, &functions, &groups),
+                .namespace => |alias| {
+                    try publicExport(self, unit, alias, statement.span, statement.span.end, null, &functions, &groups);
+                    setDoc(unit, alias, statement.doc);
+                },
                 .selected => |bindings| for (bindings) |binding| {
                     try publicExport(self, unit, binding.alias, binding.span, binding.span.end, null, &functions, &groups);
+                    if (bindings.len == 1) setDoc(unit, binding.alias, statement.doc);
                 },
                 .all => if (unit.importTargetAt(statement.span.start)) |target| {
                     for (self.units.items[target].public_names.keys()) |key| {
@@ -49,8 +55,13 @@ pub fn collectPublicExports(self: *ModuleGraph, unit: *ModuleGraph.Unit) !void {
     };
 }
 
+fn setDoc(unit: *ModuleGraph.Unit, name: []const u8, span: ?source.Span) void {
+    if (span) |s| unit.public_names.getPtr(name).?.doc = .{ .module = unit.index, .span = s };
+}
+
 fn publicExport(self: *ModuleGraph, unit: *ModuleGraph.Unit, name: []const u8, span: source.Span, resolve_offset: usize, explicit_kind: ?lexical.Kind, functions: *const std.StringHashMapUnmanaged(void), groups: *const std.StringHashMapUnmanaged(void)) !void {
     const resolver_ = unit.resolverAt(resolve_offset);
+    var origin: ?lexical.Member = null;
     var identity: lexical.Identity = .{ .module = unit.index, .name = name, .kind = .unknown };
     if (explicit_kind) |kind| {
         identity.kind = kind;
@@ -58,14 +69,27 @@ fn publicExport(self: *ModuleGraph, unit: *ModuleGraph.Unit, name: []const u8, s
         switch (readable) {
             .ordinary => identity.kind = .value,
             .imported => |imported| switch (imported) {
-                .member => |member| identity = member.identity,
+                .member => |member| {
+                    origin = member;
+                    identity = member.identity;
+                },
                 .namespace => |module| identity = .{ .module = module, .name = self.units.items[module].name, .kind = .namespace },
             },
         }
     }
     const call: lexical.Callable = if (identity.kind == .value or identity.kind == .namespace) .{} else resolver_.callable(0, name);
     if (identity.kind == .unknown) {
-        if (functions.contains(name)) identity.kind = .function else if (call.member) |member| identity = member.identity else if (groups.contains(name)) identity.kind = .precedence else if (resolver_.precedence(0, name)) |member| identity = member.identity;
+        if (functions.contains(name)) {
+            identity.kind = .function;
+        } else if (call.member) |member| {
+            origin = member.*;
+            identity = member.identity;
+        } else if (groups.contains(name)) {
+            identity.kind = .precedence;
+        } else if (resolver_.precedence(0, name)) |member| {
+            origin = member;
+            identity = member.identity;
+        }
     }
     if (identity.kind == .unknown) if (if (unit.native_namespace) |namespace| builtins.namespaceLookup(namespace, name) else builtins.lookup(name)) |signature| {
         if (!(unit.native_namespace != null and unit.native_namespace == signature.namespace) and !signature.implicit) return self.fail(unit, span, "builtin '{s}' must be explicitly imported before it can be exported", .{name});
@@ -77,7 +101,8 @@ fn publicExport(self: *ModuleGraph, unit: *ModuleGraph.Unit, name: []const u8, s
     if (callable) for (0..2) |index| {
         forms[index] = if (call.mixfix[index].len != 0) call.mixfix[index] else if (call.member) |member| member.mixfix[index] else &.{};
     };
-    try unit.public_names.put(self.syntax, name, .{ .identity = identity, .mixfix = forms });
+    const doc = if (origin) |member| self.memberDoc(member) else null;
+    try unit.public_names.put(self.syntax, name, .{ .identity = identity, .mixfix = forms, .doc = doc });
 }
 
 test "a global export does not disclose a same-named private prefix function" {

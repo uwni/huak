@@ -111,7 +111,7 @@ test "named function and expand_block services render semicolons filter completi
     const mix_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "mix(1").?)).?;
     try std.testing.expectEqualStrings("fn mix(a: int; b: int = 1, c: int) -> int", mix_hover);
     const panel_hover = (try describe(&frontend, a, input, fixture.name, std.mem.find(u8, input, "panel(1").?)).?;
-    try std.testing.expectEqualStrings("expand_block panel(target: int; pad: int = 0) -> unit", panel_hover);
+    try std.testing.expectEqualStrings("expand_block panel(target: int; pad: int = 0)", panel_hover);
     const call_source = input ++ "\nx := mix(1, )";
     const call_items = try complete(&frontend, a, call_source, fixture.name, call_source.len - 1);
     try std.testing.expectEqual(@as(usize, 2), call_items.len);

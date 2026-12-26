@@ -19,7 +19,13 @@ const SyntaxAt = under_cursor.SyntaxAt;
 pub const Location = struct { path: []const u8, range: locations.Range };
 pub const NativeConstant = struct { namespace: builtins.Namespace, name: []const u8 };
 const NativeTarget = union(enum) { namespace: builtins.Namespace, function: builtins.Id, constant: NativeConstant };
-pub const Target = struct { unit: *const ModuleGraph.Unit, span: ast.Span, native: ?NativeTarget = null, module_start: bool = false };
+pub const Target = struct {
+    unit: *const ModuleGraph.Unit,
+    span: ast.Span,
+    native: ?NativeTarget = null,
+    module_start: bool = false,
+    export_doc: ?ModuleGraph.ExportDoc = null,
+};
 pub const Role = enum { value, callable, type_symbol, precedence, exported };
 
 /// The result and all temporary graph storage belong to the caller's arena.

@@ -12,7 +12,7 @@ const style = @import("drawing").style;
 const Runtime = @import("../Runtime.zig");
 const Machine = @import("../Machine.zig");
 const conversions = @import("../runtime/conversions.zig");
-const paints = @import("../runtime/paints.zig");
+const scales = @import("../runtime/scales.zig");
 const expressions = @import("../symbolic/scalar.zig");
 const color = @import("graph.zig");
 const Color = style.Color;
@@ -203,7 +203,7 @@ pub fn Colors(comptime Analysis: type) type {
         }
 
         fn space(args: []const Value, i: usize) !Color.Space {
-            return paints.spaceOf(if (optional(args, i)) |s| try s.data() else null);
+            return scales.spaceOf(if (optional(args, i)) |s| try s.data() else null);
         }
 
         fn constant(input: expr.Operand) !f64 {
@@ -219,7 +219,7 @@ pub fn Colors(comptime Analysis: type) type {
         fn decodeScale(self: *Self, allocator: std.mem.Allocator, colors: Value, levels: ?Value) !Scale {
             var scale: Scale = undefined;
             if (colors == .captured and (levels == null or levels.? == .captured)) {
-                scale = try paints.readScale(self.runtime, allocator, colors.captured, if (levels) |v| v.captured else null);
+                scale = try scales.readScale(self.runtime, allocator, colors.captured, if (levels) |v| v.captured else null);
             } else {
                 // List literals can be built in the function itself. Only a fixed
                 // palette has fixed breakpoints in the palette's input coordinate.
@@ -253,10 +253,10 @@ pub fn Colors(comptime Analysis: type) type {
             const levels = optional(args, 2);
             if (args[0] == .captured) {
                 const options = levels != null or optional(args, 3) != null;
-                if (try paints.sampledGradient(self.runtime, args[0].captured, options)) |ink| {
+                if (try scales.prepared(self.runtime, args[0].captured, options)) |ink| {
                     // A remap also checks the input domain. Treating its
                     // scale as a function of the original input is unsound.
-                    if (ink.coordinate == .mapped_source) return error.Unsupported;
+                    if (ink.remap != null) return error.Unsupported;
                     return .{
                         .scale = if (lifetime == .retained) try ink.scale.dupe(allocator) else ink.scale,
                         .space = ink.space,

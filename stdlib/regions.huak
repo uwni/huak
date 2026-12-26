@@ -1,7 +1,28 @@
-//! Infix boolean operations on closed 2D paths and 3D model shapes.
+//! Combine two closed 2D paths or two 3D models. Only paths accept
+//! `tolerance` and `fill_rule`. The default winding rule is `"nonzero"`.
+//! Alternatives are `"evenodd"`, `"positive"` and `"negative"`.
 //!
-//! `inter` binds tighter than `union`, `minus`, and `xor`; all four are
-//! left-associative and bind below `path` and above `comparison`.
+//! `inter` binds more tightly than `union`, `minus` and `xor`. All four
+//! associate to the left, between `path` and `comparison` in precedence.
+//!
+//! Each pair uses the same two disks. From left to right, `union`, `inter`,
+//! `minus`, and `xor`. Subtraction keeps only the left disk's contribution.
+//!
+//! ```example
+//! import paint.*
+//! import regions.*
+//! import colors as c
+//! a := circle((15,15), 12)
+//! b := circle((27,15), 12)
+//! masks := [a union b, a inter b,
+//!           a minus b, a xor b]
+//! default drawing picture(168,30) do
+//!     for i in 0:3 do
+//!         +shifted(fill(masks[i], c.azurite),
+//!                  (42*i,0))
+//!     end
+//! end
+//! ```
 
 import geometry.{region_union as union, region_intersection as inter, region_difference as minus, region_xor as xor}
 
@@ -21,11 +42,11 @@ mixfix(inter) _ inter _ in region_overlap
 mixfix(minus) _ minus _ in region_sum
 mixfix(xor) _ xor _ in region_sum
 
-/// Boolean union of two closed 2D paths or two 3D shapes.
+/// Keep everything covered by either operand.
 export union
-/// Boolean intersection of two closed 2D paths or two 3D shapes.
+/// Keep only the overlap.
 export inter
-/// Boolean difference (`first` minus `second`) of two closed 2D paths or two 3D shapes.
+/// Remove the second operand from the first.
 export minus
-/// Symmetric difference of two closed 2D paths.
+/// Keep points covered by exactly one path. Only available in 2D.
 export xor

@@ -84,13 +84,18 @@ pub fn run(context: *h.Harness) !void {
     try t.expect(std.mem.startsWith(u8, html_bytes, "<!DOCTYPE html>"));
     try h.contains(html_bytes, "<math");
     try h.contains(html_bytes, "badge radius");
-    try h.contains(html_bytes, "UNIT: length = 10pt");
+    try h.contains(html_bytes, "<code data-lang=\"huak\">UNIT: length <span");
+    try h.contains(html_bytes, ">10pt</span></code>");
+    try h.contains(html_bytes, ">import</span>");
     try t.expect(std.mem.find(u8, html_bytes, "_kind") == null);
     try t.expect(std.mem.find(u8, html_bytes, "data:image/svg+xml") != null or std.mem.find(u8, html_bytes, "<svg") != null);
 
     // 4. Typst source output writes `.typ` and rendered asset file.
     _ = try context.invoke(&.{ "doc", pkg_dir, "--output", typ_out, "--libtypst", context.library }, true);
     const typ_bytes = try context.read("out/shapes.typ");
+    try h.contains(typ_bytes, "#set raw(syntaxes: bytes(");
+    try h.contains(typ_bytes, "scope: source.huak");
+    try h.contains(typ_bytes, "UNIT: length = 10pt");
     try h.contains(typ_bytes, "#huak_example(");
     const asset_svg = try context.read("out/assets/example-001.svg");
     try t.expect(std.mem.startsWith(u8, asset_svg, "<svg"));
@@ -123,4 +128,12 @@ pub fn run(context: *h.Harness) !void {
     const bad_file = try context.path("badpkg/badpkg.huak");
     const bad_manifest = try context.invoke(&.{ "doc", bad_file, "--check", "--libtypst", context.library }, false);
     try h.contains(bad_manifest.stderr, "bogus");
+
+    // 8. A native module at the top of page two exercises the running header.
+    const chapters = try context.script("chapters",
+        \\//! Introduction.
+        \\//! #pagebreak()
+        \\export import math
+    );
+    _ = try context.invoke(&.{ "doc", chapters, "--check", "--libtypst", context.library }, true);
 }

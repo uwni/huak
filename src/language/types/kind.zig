@@ -221,7 +221,7 @@ pub const Type = union(enum) {
             },
             .builtin => |exp| switch (actual) {
                 .builtin => |act| exp.accepts(act),
-                .function_signature => exp == .function,
+                .function_signature => exp.accepts(.function),
                 .nominal, .optional => false,
             },
             .nominal => |exp| switch (actual) {

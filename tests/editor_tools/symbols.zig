@@ -30,7 +30,7 @@ test "envelope tooling uses builtin metadata for signatures and preserves import
     var reader = std.Io.Reader.fixed(output.written());
     var completion = false;
     var hover = false;
-    const signature = "fn pen.envelope(curve: path, pen: pen; tolerance: length?) -> path";
+    const signature = "fn pen.envelope(curve: path, pen: pen; tolerance: length = _) -> path";
     while (try tooling.lsp.readMessage(a, &reader)) |body| {
         const response = (try std.json.parseFromSlice(std.json.Value, a, body, .{})).value;
         const id = response.object.get("id") orelse continue;
@@ -40,7 +40,11 @@ test "envelope tooling uses builtin metadata for signatures and preserves import
                 completion = true;
             };
         } else if (id.integer == 2) {
-            try t.expectEqualStrings(signature, response.object.get("result").?.object.get("contents").?.object.get("value").?.string);
+            const contents = response.object.get("result").?.object.get("contents").?.object;
+            try t.expectEqualStrings("markdown", contents.get("kind").?.string);
+            const detail = contents.get("value").?.string;
+            try t.expect(std.mem.startsWith(u8, detail, "```huak\n" ++ signature ++ "\n```\n\n"));
+            try t.expect(std.mem.find(u8, detail, "polygonal nib") != null);
             hover = true;
         }
     }
@@ -123,7 +127,7 @@ test "record editor services share fields named arguments formatting and nominal
                 }
                 try t.expect(copy and record);
             },
-            8 => try t.expect(std.mem.startsWith(u8, result.object.get("contents").?.object.get("value").?.string, "fn math.sin(")),
+            8 => try t.expect(std.mem.startsWith(u8, result.object.get("contents").?.object.get("value").?.string, "```huak\nfn math.sin(")),
             9 => {
                 var sin = false;
                 var pi = false;
@@ -176,9 +180,9 @@ test "native domain editor services expose coherent members without duplicate co
         switch (index) {
             1, 5, 6 => {
                 const prefix = switch (index) {
-                    1 => "fn geometry.circle(",
-                    5 => "fn pen.pencircle(",
-                    else => "fn color.rgb(",
+                    1 => "```huak\nfn geometry.circle(",
+                    5 => "```huak\nfn pen.pencircle(",
+                    else => "```huak\nfn color.rgb(",
                 };
                 try t.expect(std.mem.startsWith(u8, result.object.get("contents").?.object.get("value").?.string, prefix));
             },

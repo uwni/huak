@@ -1,0 +1,34 @@
+//! *Getting started* \
+//! Use `import std` to qualify names such as `std.math.sin`. Choose
+//! `import paint.*` to bring drawing tools into scope, or `import space as s`
+//! for a shorter module name. The prelude is always in scope.
+//!
+//! `T = _` marks an argument you can omit. `T?` accepts `none`. Parameters
+//! after `;` are named. Angle brackets in a call form mark expressions to
+//! supply. Linked entries lead to the full declaration.
+//!
+//! *A first drawing* \
+//! Rotate a single curve around its start, changing the ink each time.
+//!
+//! ```example
+//! import paint.*
+//! import palette
+//! import transform.compose
+//! inks := palette.steps(palette.viridis(), 18)
+//! leaf := (0,0) ~~ (22,10) ~~ (52,0) ~~ (22,-4) ~~ cycle
+//! default drawing picture(120,116) do
+//!     for i in 0:17 do
+//!         place := compose(rotate(20deg*i),
+//!                          translate((60,58)))
+//!         +draw(leaf,pen(inks[i],1.4pt),place)
+//!     end
+//! end
+//! ```
+
+export import "prelude.huak" as prelude
+export import std
+export import gradient
+export import projection
+export import colors
+export import drawing
+export import space

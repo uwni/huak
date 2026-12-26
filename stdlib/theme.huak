@@ -1,12 +1,34 @@
-//! Drawing color themes with semantic roles.
+//! Pass a theme to the code that draws each figure. Colors and the series
+//! cycle are explicit, with no global theme state.
 //!
-//! Themes are ordinary mutable values passed explicitly when drawing; there is
-//! no global active theme or implicit color cycle.
+//! The same line and marker use the paper, grid, primary, and accent roles
+//! from `light()`, `dark()`, and `monochrome()`, in order.
+//!
+//! ```example
+//! import paint.*
+//! import theme as t
+//! styles := [t.light(), t.dark(), t.monochrome()]
+//! default drawing picture(154,46) do
+//!     for i in 0:2 do
+//!         s := styles[i]
+//!         x := i*52
+//!         +fill(rectangle((x,0),50,46), s.paper)
+//!         for y in 7:8:39 do
+//!             line := (x+4,y)--(x+46,y)
+//!             +draw line with pen(s.grid, 0.7pt)
+//!         end
+//!         wave := (x+4,9) ~~ (x+21,33) ~~ (x+45,16)
+//!         +draw wave with pen(s.primary, 2pt)
+//!         +fill(circle((x+21,33),4), s.accent)
+//!     end
+//! end
+//! ```
 
 import color.mix
 import palette
 
-/// Semantic color roles for a drawing. Defaults match `light()`.
+/// The defaults match `light()`. Change any role independently. For instance,
+/// changing `primary` leaves the categorical colors in `series` untouched.
 export struct Theme
     /// Background / paper fill color.
     paper:color = block import colors; colors.chalk end

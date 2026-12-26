@@ -40,6 +40,30 @@ pub const Scale = struct {
         return .{ .colors = colors, .positions = try allocator.dupe(f64, self.positions) };
     }
 
+    /// Restrict an already linearized RGB table to a spatial ramp. A bound
+    /// palette can extend beyond the unit interval or cover only part of it.
+    /// Keep interior jumps and both limits at 1, and extend with endpoint colors.
+    pub fn dupeUnit(self: Scale, allocator: std.mem.Allocator) !Scale {
+        if (self.colors.len >= 2 and self.position(0) == 0 and self.position(self.colors.len - 1) == 1)
+            return self.dupe(allocator);
+        const begin = self.bound(0, true);
+        const end = self.bound(1, true);
+        const extend = end == 0 or self.position(end - 1) < 1;
+        const n = 1 + (end - begin) + @as(usize, @intFromBool(extend));
+        const colors = try allocator.alloc(Color, n);
+        errdefer allocator.free(colors);
+        const positions = try allocator.alloc(f64, n);
+        colors[0] = self.sample(.{ .value = 0 }, .rgb);
+        positions[0] = 0;
+        @memcpy(colors[1..][0 .. end - begin], self.colors[begin..end]);
+        for (begin..end, 1..) |i, j| positions[j] = self.position(i);
+        if (extend) {
+            colors[n - 1] = self.sample(.{ .value = 1 }, .rgb);
+            positions[n - 1] = 1;
+        }
+        return .{ .colors = colors, .positions = positions };
+    }
+
     pub fn free(self: Scale, allocator: std.mem.Allocator) void {
         allocator.free(self.colors);
         allocator.free(self.positions);

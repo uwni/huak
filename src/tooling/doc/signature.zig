@@ -83,20 +83,40 @@ pub fn formatField(arena: std.mem.Allocator, source_text: []const u8, struct_nam
 /// through intermediate bindings) and format the remaining signature with original
 /// parameter names and default expressions intact.
 pub fn formatPartialCall(arena: std.mem.Allocator, query: Query, alias_name: []const u8, expr: *const ast.Expr) !?[]u8 {
-    var bound_named: std.ArrayList([]const u8) = .empty;
-    defer bound_named.deinit(arena);
-    return formatPartialInner(arena, query, alias_name, expr, 0, &bound_named, 0);
+    const partial = try resolvePartial(arena, query, expr) orelse return null;
+    const target = partial.target;
+    const bound = partial.positional;
+    const names = partial.named;
+    if (target.native) |native| if (native == .function) {
+        return try formatPartialBuiltin(arena, alias_name, builtins.signature(native.function), bound, names);
+    };
+    const stmt = Query.statementForTarget(target) orelse return null;
+    return switch (stmt.value) {
+        .function => |func| try formatAstCallable(arena, target.unit.source_text, "fn", alias_name, func.params, func.result, bound, names),
+        .structure => |structure| try formatPartialStruct(arena, target.unit.source_text, alias_name, structure, bound, names),
+        else => null,
+    };
 }
 
-fn formatPartialInner(
+pub const Partial = struct {
+    target: definition.Target,
+    positional: usize,
+    named: []const []const u8,
+};
+
+pub fn resolvePartial(arena: std.mem.Allocator, query: Query, expr: *const ast.Expr) !?Partial {
+    var bound_named: std.ArrayList([]const u8) = .empty;
+    return resolvePartialInner(arena, query, expr, 0, &bound_named, 0);
+}
+
+fn resolvePartialInner(
     arena: std.mem.Allocator,
     query: Query,
-    alias_name: []const u8,
     expr: *const ast.Expr,
     initial_positional: usize,
     bound_named: *std.ArrayList([]const u8),
     depth: usize,
-) anyerror!?[]u8 {
+) anyerror!?Partial {
     if (depth >= max_partial_depth) return null;
     var bound_positional = initial_positional;
     var current = ungroup(expr);
@@ -118,25 +138,27 @@ fn formatPartialInner(
     if (!saw_with) return null;
 
     const target = resolveCalleeExpr(query, current) orelse return null;
-    if (target.native) |native| if (native == .function) {
-        return try formatPartialBuiltin(arena, alias_name, builtins.signature(native.function), bound_positional, bound_named.items);
-    };
+    const result: Partial = .{ .target = target, .positional = bound_positional, .named = bound_named.items };
+    if (target.native) |native| return if (native == .function) result else null;
     const stmt = Query.statementForTarget(target) orelse return null;
     return switch (stmt.value) {
-        .function => |func| try formatAstCallable(arena, target.unit.source_text, "fn", alias_name, func.params, func.result, bound_positional, bound_named.items),
-        .structure => |structure| try formatPartialStruct(arena, target.unit.source_text, alias_name, structure, bound_positional, bound_named.items),
+        .function, .structure => result,
         .exported => |exp| if (exp.value) |inner|
-            try formatPartialInner(arena, query.inUnit(target.unit), alias_name, inner, bound_positional, bound_named, depth + 1)
+            try resolvePartialInner(arena, query.inUnit(target.unit), inner, bound_positional, bound_named, depth + 1)
         else
             null,
-        .assignment => |assign| try formatPartialInner(arena, query.inUnit(target.unit), alias_name, assign.value, bound_positional, bound_named, depth + 1),
+        .assignment => |assign| try resolvePartialInner(arena, query.inUnit(target.unit), assign.value, bound_positional, bound_named, depth + 1),
         else => null,
     };
 }
 
-fn resolveCalleeExpr(query: Query, expr: *const ast.Expr) ?definition.Target {
+pub fn resolveCalleeExpr(query: Query, expr: *const ast.Expr) ?definition.Target {
     return switch (expr.value) {
-        .name => |name| query.named(name, expr.span.start, .callable) orelse query.named(name, expr.span.start, .value),
+        .name => |name| {
+            if (query.named(name, expr.span.start, .callable) orelse query.named(name, expr.span.start, .value)) |target| return target;
+            const sig = builtins.implicit(name) orelse return null;
+            return .{ .unit = query.unit, .span = expr.span, .native = .{ .function = sig.id } };
+        },
         .member => |member| {
             const object = ungroup(member.object);
             if (query.namespaceReceiver(object)) |id| return query.public(id, member.name);
@@ -208,11 +230,12 @@ fn formatAstCallable(
             try writeDefault(&text.writer, source_text, def.span);
         }
     }
-    try text.writer.writeAll(") -> ");
+    try text.writer.writeByte(')');
     if (result) |ann| {
+        try text.writer.writeAll(" -> ");
         try ann.writeSource(&text.writer, source_text);
-    } else {
-        try text.writer.writeAll("unit");
+    } else if (std.mem.eql(u8, keyword, "fn")) {
+        try text.writer.writeAll(" -> unit");
     }
     return text.toOwnedSlice();
 }
@@ -250,7 +273,7 @@ fn formatPartialStruct(
     return text.toOwnedSlice();
 }
 
-fn formatPartialBuiltin(
+pub fn formatPartialBuiltin(
     arena: std.mem.Allocator,
     alias_name: []const u8,
     sig: builtins.Signature,
@@ -265,7 +288,7 @@ fn formatPartialBuiltin(
         if (emitted_any) try text.writer.writeAll(", ");
         emitted_any = true;
         if (idx < sig.parameter_names.len) try text.writer.print("{s}: ", .{sig.parameter_names[idx]});
-        try text.writer.print("{s}{s}", .{ arg.name(), if (idx >= sig.minimum) "?" else "" });
+        try text.writer.print("{s}{s}", .{ arg.name(), if (idx >= sig.minimum) " = _" else "" });
     }
     if (sig.variadic) |elem| {
         if (emitted_any) try text.writer.writeAll(", ");
@@ -282,7 +305,7 @@ fn formatPartialBuiltin(
             try text.writer.writeAll(", ");
         }
         if (param_name) |n| try text.writer.print("{s}: ", .{n});
-        try text.writer.print("{s}?", .{arg.name()});
+        try text.writer.print("{s} = _", .{arg.name()});
     }
     try text.writer.print(") -> {s}", .{sig.result.name()});
     return text.toOwnedSlice();

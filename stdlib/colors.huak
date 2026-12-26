@@ -1,10 +1,27 @@
-//! Named colors and color adjustment helpers, re-exporting native constructors
-//! from `color` (`rgb`, `hex`, `hsl`, `hsv`, `oklab`, `oklch`, `mix`, `sample`).
+//! Import `colors` directly for CSS colors from `black` through `navy` and
+//! Huak’s sRGB approximations of mineral pigments from `ultramarine` through
+//! `chalk`. Loading these swatches allocates color handles.
 //!
-//! Includes standard CSS named colors (`black` through `navy`) and Huak's sRGB
-//! interpretations of traditional mineral pigments (`ultramarine` through
-//! `chalk`). Opt-in by direct import so non-drawing scripts avoid allocating
-//! color handles.
+//! ```example
+//! import paint.*
+//! import colors as c
+//! inks := {
+//!     "ultramarine": c.ultramarine,
+//!     "cinnabar": c.cinnabar, "malachite": c.malachite,
+//!     "azurite": c.azurite, "orpiment": c.orpiment,
+//!     "ochre": c.ochre, "graphite": c.graphite,
+//!     "muscovite": c.muscovite, "chalk": c.chalk
+//! }
+//! names := keys(inks)
+//! default drawing picture(140,126) do
+//!     for i in 0:len(names)-1 do
+//!         name:string := names[i]
+//!         y := 114 - 14*i
+//!         +fill(rectangle((60,y),80,11), inks[name])
+//!         +typ[#text(size:10pt, huak.name)] at (0,y+2)
+//!     end
+//! end
+//! ```
 
 import color.*
 export rgb, hex, hsl, hsv, oklab, oklch, mix, sample
@@ -27,37 +44,52 @@ export brown := hex("a52a2a")
 export teal := hex("008080")
 export navy := hex("000080")
 
-/// Mineral pigment: ultramarine blue.
+/// Deep ultramarine blue.
 export ultramarine := hex("3157a4")
-/// Mineral pigment: cinnabar red.
+/// Warm cinnabar red.
 export cinnabar := hex("d4442c")
-/// Mineral pigment: malachite green.
+/// Malachite green.
 export malachite := hex("148565")
-/// Mineral pigment: azurite blue.
+/// Azurite blue.
 export azurite := hex("187aa5")
-/// Mineral pigment: orpiment yellow.
+/// Orpiment yellow.
 export orpiment := hex("f4c637")
-/// Mineral pigment: yellow ochre.
+/// Yellow ochre.
 export ochre := hex("ad641e")
-/// Mineral pigment: graphite dark gray, used as default ink in `theme.light`.
+/// Dark gray, the default ink in `theme.light`.
 export graphite := hex("212121")
-/// Mineral pigment: cool muscovite white, used for tinting in `theme.dark`.
+/// Cool white used for tinting in `theme.dark`.
 export muscovite := hex("edf2f4")
-/// Mineral pigment: warm chalk white, used as default paper in `theme.light`.
+/// Warm white, the default paper in `theme.light`.
 export chalk := hex("faf5e9")
 
-/// Return `ink` with its alpha channel replaced by `opacity`.
+/// Replace the alpha channel with `opacity` in `[0, 1]`.
+///
+/// On white, the two blue disks look alike. Over graphite, the disk on
+/// the left shows the background through it. The lighter ink stays opaque.
+///
+/// ```example
+/// import paint.*
+/// import colors as c
+/// default drawing picture(110,50) do
+///     +fill(rectangle((0,0),110,25), c.graphite)
+///     left := c.alpha(c.ultramarine, 0.5)
+///     right := c.lighten(c.ultramarine, 0.5)
+///     +fill(circle((28,25),21), left)
+///     +fill(circle((82,25),21), right)
+/// end
+/// ```
 export fn alpha(ink:color, opacity:float) -> color
     rgb(ink.r, ink.g, ink.b, opacity)
 end
 
-/// Mix `ink` toward white by `amount` in `space` (`"rgb"` or `"oklab"`),
+/// Mix `ink` toward white by `amount` in `[0, 1]` using `space` (`"rgb"` or `"oklab"`),
 /// preserving `ink`'s original alpha.
 export fn lighten(ink:color, amount:float; space:string = "rgb") -> color
     mix(ink, alpha(white, ink.a), amount, space: space)
 end
 
-/// Mix `ink` toward black by `amount` in `space` (`"rgb"` or `"oklab"`),
+/// Mix `ink` toward black by `amount` in `[0, 1]` using `space` (`"rgb"` or `"oklab"`),
 /// preserving `ink`'s original alpha.
 export fn darken(ink:color, amount:float; space:string = "rgb") -> color
     mix(ink, alpha(black, ink.a), amount, space: space)

@@ -1,4 +1,20 @@
 //! Configurable stroke and pen policies built on native geometry and gradients.
+//!
+//! `tapered` returns a path to fill. `spectrum` returns a ready-to-append
+//! object whose colors follow the length of the curve.
+//!
+//! ```example
+//! import paint.*
+//! import brush
+//! import colors as c
+//! g := (6,12) ~~ (45,20) ~~ (90,6) ~~ (134,14)
+//! inks := [c.ultramarine, c.malachite, c.orpiment]
+//! default drawing picture(140,56) do
+//!     body := brush.tapered(g, 8pt, 48)
+//!     +shifted(fill(body, c.ultramarine), (0,28))
+//!     +brush.spectrum(g, 8pt, inks)
+//! end
+//! ```
 
 import math.{sin, max, PI}
 import palette
@@ -6,9 +22,9 @@ import pen.profile_outline
 import object.draw
 import assertions.assert
 
-/// Build a fillable outline along `curve` whose full width follows a half-sine
-/// profile peaking at `width` and tapering to `0pt` at both ends, sampled over
-/// `steps` intervals (at least 2).
+/// Sample a half-sine at `steps + 1` equally spaced positions and interpolate
+/// the full widths linearly. The tips have zero width. Only an even number
+/// of intervals samples the peak `width`. Use `width >= 0pt` and `steps >= 2`.
 fn tapered(curve:path, width:length, steps:int) -> path
     assert(width >= 0pt, "tapered width must be nonnegative")
     assert(steps >= 2, "tapered needs at least two intervals")
@@ -20,8 +36,8 @@ fn tapered(curve:path, width:length, steps:int) -> path
 end
 export tapered
 
-/// Pen preset with round caps and round joins (`pen.with(cap: "round", join: "round")`).
-/// Accepts any paint (color, spatial gradient, or path gradient) and remaining `pen` options.
+/// Round caps and joins are fixed by this preset. Do not pass `motion` or `tolerance`. Use
+/// `pen(..., motion: ...)` for a moving nib.
 export round := pen.with(cap: "round", join: "round")
 
 /// Stroke `curve` with `palette.rainbow()` mapped along each contour's arc length.

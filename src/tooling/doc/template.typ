@@ -1,165 +1,215 @@
-// Huak documentation template for `huak doc`.
-// Targets both paged PDF and HTML via `sys.inputs.at("huak-target", default: "paged")`.
-// Open this file directly in VS Code / Tinymist to preview template changes live;
-// everything from `// @huak-doc-preview` onward is stripped when embedded by `huak doc`.
-
+// Shared paged and HTML styles for huak doc. The standalone preview at
+// the end is stripped from the preamble embedded by the generator.
 #let is_html = sys.inputs.at("huak-target", default: "paged") == "html"
+#let ink = rgb("#182e42")
+#let accent = rgb("#116c6d")
+#let quiet = rgb("#526779")
+#let hairline = 0.45pt + rgb("#ccd9df")
+#let paper = rgb("#f2f6f8")
+#let mark(path) = label("huak-" + path)
+#let mono(code) = raw(lang: "huak", code)
 
-#let huak_badge(kind) = if is_html {
-  raw(kind)
-} else {
-  box(
-    fill: luma(240),
-    inset: (x: 5pt, y: 2pt),
-    radius: 3pt,
-    text(size: 8pt, weight: "bold", fill: luma(70), kind),
-  )
-}
-
-#let huak_sig(code) = if is_html {
+#let huak_code(code) = if is_html {
   raw(block: true, lang: "huak", code)
 } else {
-  block(
-    width: 100%,
-    fill: luma(248),
-    stroke: 0.5pt + luma(220),
-    inset: 8pt,
-    radius: 4pt,
-    raw(block: true, lang: "huak", code),
-  )
+  block(width: 100%, fill: paper, inset: 8pt, radius: 2pt,
+    breakable: code.split("\n").len() > 36,
+    text(size: 10pt, raw(block: true, lang: "huak", code)))
 }
-
-#let huak_code(code) = raw(block: true, lang: "huak", code)
 
 #let huak_example(code, asset) = {
   let graphic = if type(asset) == str {
     if is_html { image(asset) } else { image(asset, width: 100%) }
-  } else {
-    asset
-  }
+  } else { asset }
   if is_html {
-    raw(block: true, lang: "huak", code)
+    huak_code(code)
     graphic
   } else {
-    block(
-      width: 100%,
-      breakable: false,
-      stroke: 0.5pt + luma(220),
-      radius: 4pt,
-      inset: 8pt,
-      grid(
-        columns: (1.15fr, 1fr),
-        gutter: 10pt,
-        align: (top + left, horizon + center),
-        raw(block: true, lang: "huak", code),
-        graphic,
-      ),
-    )
+    let lines = code.split("\n")
+    let wide = lines.any(line => line.len() > 56)
+    block(width: 100%, breakable: lines.len() > 36, stroke: hairline, radius: 2pt, {
+      let source = block(width: 100%, fill: paper, inset: 8pt, {
+        set par(leading: 3pt)
+        text(size: 10pt, raw(block: true, lang: "huak", code))
+      })
+      if wide {
+        source
+        align(center, block(width: 55%, inset: 8pt, graphic))
+      } else {
+        grid(columns: (61%, 39%), align: (horizon, horizon),
+          source, block(width: 100%, inset: 9pt, graphic))
+      }
+    })
   }
 }
 
-#let huak_mixfix(forms) = if forms.len() != 0 {
-  [*Call forms:*]
-  for form in forms {
-    list.item(raw(form))
-  }
+// Keep short comparisons, module introductions and small field tables intact.
+// Taller content can flow across pages, even when it contains examples.
+#let huak_group(body) = if is_html {
+  body
+} else {
+  layout(size => {
+    let height = measure(width: size.width, body).height
+    block(breakable: height > size.height / 2, body)
+  })
 }
 
 #let huak_fields(fields) = if fields.len() != 0 {
-  table(
-    columns: (auto, auto, auto, 1fr),
-    stroke: 0.4pt + luma(220),
-    inset: 5pt,
-    [*Field*], [*Type*], [*Default*], [*Description*],
-    ..fields
-      .map(f => (
-        {
-          raw(f.name)
-          if f.positional [ #text(size: 8pt, fill: luma(110))[(pos)]]
-        },
-        raw(f.type),
-        if f.default != none { raw(f.default) } else [—],
-        f.doc,
-      ))
-      .flatten(),
-  )
+  huak_group(table(
+    columns: (49%, 51%), stroke: (x: none, y: hairline),
+    inset: (x: 5pt, y: 4pt),
+    table.header([*Field and default*], [*Meaning*]),
+    ..fields.map(f => (
+      {
+        mono(f.name + ": " + f.type)
+        if f.positional [ #text(size: 8pt, fill: quiet)[positional]]
+        if f.default != none {
+          linebreak()
+          text(fill: quiet, mono("= " + f.default))
+        }
+      },
+      f.doc,
+    )).flatten(),
+  ))
 }
 
 #let huak_commands(commands) = if commands.len() != 0 {
-  [*Block commands:*]
-  table(
-    columns: (auto, auto, 1fr),
-    stroke: 0.4pt + luma(220),
-    inset: 5pt,
-    [*Syntax*], [*Signature*], [*Description*],
-    ..commands
-      .map(c => (
-        raw(c.syntax),
-        if c.signature != none { raw(c.signature) } else [],
-        c.doc,
-      ))
-      .flatten(),
-  )
+  block(sticky: true, above: 7pt, below: 3pt, text(weight: "bold", fill: quiet)[Block commands])
+  for c in commands {
+    let syntax = mono(if c.signature == none { c.syntax } else { c.signature })
+    if is_html {
+      par(syntax)
+      c.doc
+    } else {
+      block(width: 100%, inset: (left: 8pt, y: 2pt), stroke: (left: 1pt + accent), {
+        text(fill: accent, syntax)
+        if c.doc != [] {
+          parbreak()
+          c.doc
+        }
+      })
+    }
+  }
 }
 
 #let huak_item(
-  level: 2,
-  name: "",
-  kind: "",
-  signature: "",
-  mixfix: (),
-  doc: none,
-  fields: (),
-  commands: (),
+  level: 2, name: "", path: "", kind: "", signature: "", reference: none,
+  mixfix: (), doc: none, fields: (), commands: (),
 ) = {
-  heading(level: calc.min(level, 6))[#raw(name) #h(6pt) #huak_badge(kind)]
-  huak_sig(signature)
-  huak_mixfix(mixfix)
-  if doc != none { doc }
+  let module = kind == "module" and reference == none
+  let title = if module and path != "" { path } else { name }
+  let anchor = if path != "" { mark(path) }
+  let target = if reference != none { link(mark(reference), mono(reference)) }
+  let declaration = if fields.len() > 0 { "struct " + name } else { signature }
+  let forms = if mixfix.len() > 0 { mono(mixfix.join("\n")) }
+  let entry = heading(level: calc.min(level, 6), outlined: module or level == 2,
+    bookmarked: true, title)
+  if is_html {
+    [#entry#anchor]
+    if target != none { [See #target] }
+    else if not module { raw(block: true, lang: "huak", declaration) }
+    if forms != none { par(forms) }
+  } else {
+    show heading: it => {
+      if module {
+        block(width: 100%, above: 16pt, below: 6pt, sticky: true, inset: (top: 6pt),
+          stroke: (top: 1pt + accent),
+          text(size: 17pt, fill: accent, weight: "bold", mono(title)))
+      } else if target != none {
+        block(above: 5pt, below: 3pt, sticky: doc != none or forms != none)[
+          #text(weight: "bold", mono(name)) #text(fill: accent)[→ #target]
+        ]
+      } else {
+        block(width: 100%, above: 11pt, below: 4pt, sticky: doc != none or fields.len() > 0 or forms != none, {
+          set par(leading: 3pt)
+          text(size: 10.9pt, weight: "bold", fill: ink, mono(declaration))
+        })
+      }
+    }
+    [#entry#anchor]
+    if forms != none {
+      block(above: 2pt, below: 3pt, sticky: doc != none, text(fill: accent, forms))
+    }
+  }
+  if doc != none {
+    if is_html { doc }
+    else if fields.len() > 0 { block(sticky: true, doc) }
+    else if doc.has("children") and doc.children.any(it => it.func() == parbreak) {
+      huak_group(doc)
+    }
+    else { doc }
+  }
   huak_fields(fields)
   huak_commands(commands)
 }
 
+#let huak_modules() = if not is_html {
+  context {
+    if query(heading.where(outlined: true)).len() >= 10 { pagebreak(weak: true) }
+  }
+}
+
 #let huak_doc(
-  name: "",
-  version: none,
-  description: none,
-  license: none,
-  repository: none,
-  body,
+  name: "", version: none, description: none, license: none, repository: none, body,
 ) = {
   set document(title: name)
-  show: content => if is_html {
-    content
+  let metadata = {
+    if description != none { par(description) }
+    if license != none { par(license) }
+    if repository != none { par(link(repository)) }
+  }
+  if is_html {
+    heading(level: 1, name)
+    if version != none [v#version]
+    metadata
+    body
   } else {
+    let top = 19mm
     set page(
-      paper: "a4",
-      margin: (x: 20mm, y: 20mm),
-      numbering: "1",
+      paper: "a4", margin: (x: 19mm, top: top, bottom: 18mm),
+      header: context {
+        let page-number = here().page()
+        if page-number > 1 {
+          set text(size: 8pt, fill: quiet)
+          // A section starting at the top of the text area already owns this
+          // page even though its heading comes after the header in the flow.
+          let active = none
+          for chapter in query(heading.where(outlined: true)) {
+            let loc = chapter.location()
+            if loc.page() > page-number { break }
+            if loc.page() == page-number and loc.position().y > top + 1pt { break }
+            active = chapter.body
+          }
+          [#name #h(1fr) #active]
+        }
+      },
+      footer: context {
+        set text(size: 8pt, fill: quiet)
+        line(length: 100%, stroke: hairline)
+        [Huak #h(1fr) #counter(page).display("1 / 1", both: true)]
+      },
     )
-    set text(size: 10pt)
-    set par(leading: 0.65em)
-    content
+    set text(size: 10.3pt, fill: ink)
+    set par(leading: 4.2pt, spacing: 5pt)
+    show raw.where(lang: none): set text(size: 0.97em)
+    show link: set text(fill: accent)
+    text(size: 9pt, fill: accent, tracking: 1.5pt, weight: "bold")[API REFERENCE]
+    heading(level: 1, outlined: false, text(size: 25pt, fill: ink, name))
+    if version != none [v#version]
+    metadata
+    context {
+      let chapters = query(heading.where(outlined: true))
+      if chapters.len() >= 2 {
+        v(6pt)
+        grid(columns: (1fr, 1fr), column-gutter: 24pt, row-gutter: 0pt,
+          ..chapters.map(ch => link(ch.location(), block(
+            width: 100%, stroke: (bottom: hairline), inset: (y: 5pt),
+          )[#ch.body #h(1fr) #text(fill: quiet, size: 9pt)[#ch.location().page()]])))
+        v(8pt)
+      }
+    }
+    body
   }
-
-  heading(level: 1)[
-    #name
-    #if version != none [ #text(size: 0.65em, fill: luma(110))[v#version]]
-  ]
-  if description != none [
-    #description
-  ]
-  if license != none or repository != none [
-    #text(size: 9pt, fill: luma(100))[
-      #if license != none [License: #license]
-      #if license != none and repository != none [ | ]
-      #if repository != none [Repository: #link(repository)[#repository]]
-    ]
-  ]
-  if not is_html {
-    outline(depth: 2, indent: auto)
-  }
-  body
 }
 
 // @huak-doc-preview
@@ -197,10 +247,10 @@ Overview text with inline `code` and math $a^2 + b^2 = c^2$.
   level: 2,
   name: "drawing",
   kind: "expand_block",
-  signature: "expand_block drawing(target: picture) -> unit",
+  signature: "expand_block drawing(target: picture) -> picture",
   doc: [Build a picture by appending objects inside the block.],
   commands: (
-    (syntax: "+ _", signature: "fn add(source: object) -> void", doc: [Append an object to `target`.]),
-    (syntax: "draw _ with _", signature: none, doc: [Construct a stroked path object.]),
+    (syntax: "+ <source>", signature: none, doc: [Append an object to `target`.]),
+    (syntax: "draw <curve> with <pen>", signature: none, doc: [Construct a stroked path object.]),
   ),
 )

@@ -173,12 +173,15 @@ end
 | 循环取色 | `palette.pick(t.series, i)` 从下标 0 开始，超过末尾后从头再取 |
 | 按值取色 | `palette.sample(stops, x)` 默认按 0 到 1 均匀分布。指定 `levels:` 后按严格递增的实际数值插值，越界取端色 |
 | 离散化和反转 | `palette.steps(stops, 7)` 含两个端点，取一个颜色时取中点。`palette.reversed(stops)` 返回新列表 |
-| 空间渐变 | `gradient.linear(a, b, stops)`、`gradient.radial(center, radius, stops)` |
-| 路径渐变 | `pen(gradient.arclength(stops), 2pt)`、`brush.round(gradient.source(stops), 2pt)` |
+| 空间渐变 | `gradient.linear(a, b, colors)`、`gradient.radial(center, radius, colors)` |
+| 路径渐变 | `pen(gradient.arclength(colors), 2pt)`、`brush.round(gradient.source(colors), 2pt)` |
+| 二维颜色场 | `gradient.field(a, b, f)`，其中 `f(x, y)` 返回颜色 |
 
 `stops` 是普通颜色列表。分类可选 `palette.huak()`、`tableau10()`、`okabe_ito()`、`set1()`、`pastel()`。连续配色可选 `grayscale()`、`sequential()`、`diverging()`、`viridis()`、`plasma()`、`inferno()`、`magma()`、`cividis()`、`coolwarm()`、`rd_bu()`、`twilight()`、`turbo()`、`rainbow()`。这些函数都在 `palette` 模块内，每次返回一份新列表。
 
-`color.mix(a, b, t)`、`palette.sample`、`palette.steps` 和路径渐变默认在 sRGB 通道上插值，可选 `space: "oklab"`。透明度始终独立线性插值。Oklab 和 OKLCH 颜色转回 sRGB 后逐通道截到 0 至 1。
+`colors` 可以是颜色列表或[一元颜色函数](src/language/color/README.md)。空间渐变用 `offsets` 指定列表中各色的位置，路径渐变用 `levels`。函数直接接收取色坐标，`tolerance` 控制线性化的通道误差。用 `color.sample(g, q)` 可以按标量坐标读取已构造的一维渐变。
+
+`color.mix(a, b, t)`、`palette.sample`、`palette.steps` 和渐变色标默认在 sRGB 通道上插值，可选 `space: "oklab"`。透明度始终独立线性插值。Oklab 和 OKLCH 颜色转回 sRGB 后逐通道截到 0 至 1。
 
 路径渐变用于描边。`gradient.arclength(stops)` 沿整条路径的弧长均匀变色。要在每个子路径上重新开始，传入 `scope: "contour"`，或直接使用 `brush.spectrum(curve, 2pt, stops)`。要按原始参数着色，先给线段设置 `gradient.source`，再用 `transform.mapped` 映射描边对象。见 [Gaussian chirplet 的瞬时频率配色](examples/language/gaussian_chirplet.huak)。
 

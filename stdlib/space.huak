@@ -1,9 +1,29 @@
-//! 3D boundary modeling, hidden-line/hidden-surface projection, and shading
-//! backed by OCCT.
+//! Import `space as s`, build a list of models and call `s.project` with
+//! a camera. The projection backend constructs the geometry at this point,
+//! so invalid dimensions can surface here.
 //!
-//! Opt-in by direct import (`import space as s`). Re-exports `Shape`, `Shade`,
-//! `SmoothField`, `VisibleFace`, `Tones`, `toned`, `flat`, `shaded`, and
-//! `colored`.
+//! For a box, compare its visible edges, its hidden edges in dashes and
+//! the outline of the combined front faces.
+//!
+//! ```example
+//! import paint.*
+//! import space as s
+//! import colors as c
+//! box := s.box(32pt, 24pt, 26pt)
+//! q := s.project([box], s.orthographic())
+//! edge := pen(c.ultramarine, 1.4pt)
+//! back := pen(c.ochre, 1pt, dash: [3pt,2pt])
+//! default drawing picture(162,58) do
+//!     for line in q.lines do
+//!         if line.visible then
+//!             +draw(line.curve, edge) shifted (26,28)
+//!         else
+//!             +draw(line.curve, back) shifted (80,28)
+//!         end
+//!     end
+//!     +fill(s.silhouette(q), c.malachite) shifted (134,28)
+//! end
+//! ```
 
 import projection.{project_scene, model_shape as Shape}
 import geometry.{compound, rectangle}
@@ -16,23 +36,23 @@ import "std/space/solids.huak".{Tones, toned, flat, shaded, colored}
 export Shape
 export Shade, SmoothField, VisibleFace, Tones, toned, flat, shaded, colored
 
-/// Construct an analytic ring torus around the Z axis with major and minor radii.
+/// Build a ring torus around the Z axis. Use `major > minor > 0pt`.
 export fn torus(major:length, minor:length) -> shape
     Shape("torus", [major, minor])
 end
 
-/// Construct an analytic sphere of `radius` centered at the origin.
+/// Build a sphere with positive radius at the origin.
 export fn sphere(radius:length) -> shape
     Shape("sphere", [radius])
 end
 
-/// Construct an analytic cylinder of `radius` and `height` along `+Z`.
+/// Build a cylinder along `+Z` with positive radius and height.
 export fn cylinder(radius:length, height:length) -> shape
     Shape("cylinder", [radius, height])
 end
 
-/// Construct an analytic cone or frustum along `+Z` with base radius `base`,
-/// top radius `top` (`0pt` for a pointed cone), and `height`.
+/// Build a cone or frustum of positive height along `+Z`. The base and top
+/// radii must be nonnegative and unequal. A zero top gives a pointed cone.
 export fn cone(base:length, height:length; top:length = 0pt) -> shape
     Shape("cone", [base, top, height])
 end
@@ -95,9 +115,8 @@ export fn loft(sections:list; solid:bool = false) -> shape
     if solid then Shape("solid_loft", sections) else Shape("loft", sections) end
 end
 
-/// Interpolate a $C^2$ B-spline surface face through a grid of 3D points
-/// (`GeomAPI_PointsToBSplineSurface`). `rows` must have at least two rows of
-/// at least two points each.
+/// Interpolate a B-spline surface through a rectangular grid of 3D points.
+/// Provide at least two rows of equal length, each with at least two points.
 export fn surface(rows:list) -> shape
     assert(len(rows) >= 2, "a surface needs at least two rows")
     arguments := [len(rows), len(rows[0])]
@@ -189,7 +208,7 @@ export struct Layer
     lines:list = []
 end
 
-/// Result of `project`.
+/// Use `visible_faces` for an opaque view or paint `layers` from back to front.
 export struct Projection
     /// All projected `Line` segments across all layers.
     lines:list
@@ -206,18 +225,22 @@ export fn silhouette(projection:Projection) -> path
     region(compound([face.region for face in projection.visible_faces]))
 end
 
-/// Project `shapes` under `view` with hidden-line and hidden-surface removal.
+/// Project models into page coordinates with positive curve `tolerance`.
+/// For linework alone, set `faces: false` and filter `lines` by `visible`.
+/// Both `visible_faces` and `layers` are then empty.
 ///
-/// - `tolerance`: drawing tolerance for converting projected curves to cubic paths.
-/// - `faces`: pass `false` for linework only (`visible_faces` will be empty).
-/// - `light`, `spot`, `isophotes`: directional light vector, highlight half-angle,
-///   and diffuse isophote cuts for banded shading.
-/// - `smooth`: replace isophote bands with continuous `SmoothField` shading
-///   across all layers.
-/// - `field`: custom scalar callback `f(point: vec3, normal: vec3) -> float`
-///   evaluated on each face in world coordinates (requires an orthographic
-///   camera and `smooth: true` or no light), sampled at least every `field_step`
-///   and refined to `field_tolerance` for use with `colored`.
+/// Lighting and scalar fields require an orthographic camera and faces.
+///
+/// - For bands, supply a nonzero `light` direction. The `isophotes` list
+///   starts at 0 and increases strictly below 1. Match it to `tones.cuts`
+///   for `flat` and `toned`. For continuous light also set `smooth: true`.
+/// - Both `smooth: true` and a nonzero highlight half-angle `spot` require
+///   light. Keep `spot` in `[0deg, 90deg)`.
+/// - A `field(point, normal)` receives world-space vectors. Supply a finite,
+///   positive `field_tolerance` in units of its scalar result. Without light,
+///   leave `smooth` off. With light, turn it on.
+/// - `field_step` is a page length. Zero chooses 1/32 of the longer projected
+///   extent. Refinement checks errors at samples and may miss narrower features.
 export fn project(shapes:list, view:Camera; tolerance:length = 0.01pt, faces:bool = true, light:vec3? = none, spot:angle = 0deg, isophotes:list = [0, 0.25, 0.5, 0.75], smooth:bool = false, field:(fn(vec3, vec3) -> float)? = none, field_tolerance:float = 0, field_step:length = 0pt) -> Projection
     lines := []
     light_arg:any := false
