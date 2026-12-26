@@ -65,12 +65,17 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
             self.observe(right);
             const l = left.kind.unwrap();
             const r = right.kind.unwrap();
-            const ordinary = (l.isScalar() and r.isScalar()) or
-                (l.isVector() and (r.isVector() or r.isScalar())) or
-                (r.isVector() and l.isScalar()) or
-                (instruction_.op == .add and l.is(.string) and r.is(.string));
-            if (!ordinary) self.safe = false; // Native arithmetic can allocate solver or expr IDs.
-            const kind: Type = if (l.isVector()) l else if (r.isVector()) r else if (l.is(.string) and r.is(.string)) .string else Type.join(l, r);
+            const kind: Type = if (l.isScalar() and r.isScalar())
+                @import("../../numeric.zig").scalarBinaryType(op, l, r) catch .any
+            else if (l.isVector() and (r.isVector() or r.isScalar()))
+                l
+            else if (r.isVector() and l.isScalar())
+                r
+            else if (op == .add and l.is(.string) and r.is(.string))
+                .string
+            else
+                .any;
+            if (kind.is(.any)) self.safe = false; // Native arithmetic can allocate solver or expr IDs.
             try self.push(state, Value.ordinary(kind));
         },
         .positive, .negate, .logical_not => {

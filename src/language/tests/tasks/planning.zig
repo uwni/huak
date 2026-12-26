@@ -7,6 +7,43 @@ const Diagnostic = source.Diagnostic;
 const compilation = @import("../../compiler.zig");
 const compile = compilation.compile;
 
+test "worker arithmetic agrees with compiler types for integer division, powers and dimensions" {
+    const effects = @import("../../tasks/effects.zig");
+    const Analysis = @import("../../tasks/effects/Analysis.zig");
+    var diagnostic: ?Diagnostic = null;
+    var program = try compile(std.testing.allocator,
+        \\param n:int=3
+        \\quotient:=n/2
+        \\raised:=n^2
+        \\product:=n*2
+        \\distance:=1cm/n
+        \\ratio:=1cm/2cm
+        \\area:=1cm*2cm
+        \\scaled:=area/n
+        \\powered:=1cm^n
+    , "task-arithmetic.huak", .{ .optimize = false }, &diagnostic);
+    defer program.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var budget: effects.Budget = .{};
+    var analysis = try Analysis.init(arena.allocator(), std.testing.allocator, &program, &.{}, &budget);
+    var state: effects.State = .{ .locals = &.{} };
+    const expected = [_]bc.Type{ .number, .number, .int, .length, .number, .quantity, .scalar, .scalar };
+    var stores: usize = 0;
+    for (program.functions[program.entry].code) |ins| switch (ins.op) {
+        .store_global => {
+            try std.testing.expect(stores < expected.len);
+            try std.testing.expectEqual(expected[stores], program.global_types[ins.a]);
+            try std.testing.expectEqual(expected[stores], state.pop(&analysis).kind);
+            stores += 1;
+        },
+        .halt => break,
+        else => try analysis.instruction(&state, ins),
+    };
+    try std.testing.expect(analysis.safe);
+    try std.testing.expectEqual(expected.len, stores);
+}
+
 test "task planning proves loop builders and transitive captures with and without optimization" {
     const input =
         \\import object.draw

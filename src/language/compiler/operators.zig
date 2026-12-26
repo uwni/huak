@@ -87,29 +87,14 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
 }
 
 pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, span: Span) !Type {
-    const comparison = operation.info().numeric == .boolean;
     if (left.isScalar() and right.isScalar()) {
-        const left_dimension = left.scalarDimension();
-        const right_dimension = right.scalarDimension();
-        if (left_dimension != null and right_dimension != null) {
-            const a = left_dimension.?;
-            const b = right_dimension.?;
-            if (comparison) {
-                if (!a.eql(b)) return self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
-                return .boolean;
-            }
-            if (!a.eql(.scalar) or !b.eql(.scalar)) {
-                const op = @import("../numeric.zig").arithmeticOp(operation).?;
-                const dimension = op.resultDimension(a, b) catch |err| switch (err) {
-                    error.DimensionMismatch => return if (op == .power)
-                        self.fail(span, "an exponent must be dimensionless", .{})
-                    else
-                        self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) }),
-                    else => return err,
-                };
-                return Type.fromDimension(dimension orelse return .scalar);
-            }
-        } else return if (comparison) .boolean else .scalar;
+        return @import("../numeric.zig").scalarBinaryType(operation, left, right) catch |err| switch (err) {
+            error.DimensionMismatch => if (operation == .power)
+                self.fail(span, "an exponent must be dimensionless", .{})
+            else
+                self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) }),
+            else => err,
+        };
     }
     if (operation == .equal or operation == .not_equal) return .boolean;
     if (operation == .less or operation == .less_equal or operation == .greater or operation == .greater_equal) {
@@ -127,7 +112,6 @@ pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, sp
     }
     const left_number = left.is(.int) or left.is(.number);
     const right_number = right.is(.int) or right.is(.number);
-    if (left_number and right_number) return if (operation.info().numeric == .number or left.is(.number) or right.is(.number)) .number else .int;
     if (operation == .add and left.is(.string) and right.is(.string)) return .string;
     if ((operation == .add or operation == .subtract) and left.isVector() and left.eql(right)) return left;
     if ((operation == .multiply or operation == .divide) and left.isVector() and right.isScalar()) return left;

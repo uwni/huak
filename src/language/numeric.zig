@@ -84,12 +84,26 @@ pub fn makeVec2(x: Value, y: Value) ValueError!Value {
     return makeVector(2, .{ x, y });
 }
 
-/// Both the compiler's Binary and the VM's Op name these six operations.
-pub fn arithmeticOp(op: anytype) ?units.Arithmetic {
+pub fn arithmeticOp(op: Op) ?units.Arithmetic {
     return switch (op) {
         inline .add, .subtract, .multiply, .divide, .remainder, .power => |tag| @field(units.Arithmetic, @tagName(tag)),
         else => null,
     };
+}
+
+/// Static result of a binary operation on two scalars. A quantity with
+/// unknown dimension can yield another quantity or a dimensionless number.
+pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ DimensionMismatch, DimensionOverflow }!types.Type {
+    const comparison = op.info().numeric == .boolean;
+    const a = left.scalarDimension() orelse return if (comparison) .boolean else .scalar;
+    const b = right.scalarDimension() orelse return if (comparison) .boolean else .scalar;
+    if (comparison) {
+        if (!a.eql(b)) return error.DimensionMismatch;
+        return .boolean;
+    }
+    if (left.is(.int) and right.is(.int) and op.info().numeric == .same) return .int;
+    const dimension = try arithmeticOp(op).?.resultDimension(a, b) orelse return .scalar;
+    return types.Type.fromDimension(dimension);
 }
 
 pub fn comparisonOp(op: Op) ?Comparison {

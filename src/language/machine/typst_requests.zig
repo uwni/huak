@@ -153,7 +153,7 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame_index: usize, fu
                     try operands.append(allocator, self.locals.items[slot]);
                 }
             },
-            .check_module => if (instruction.a >= self.module_states.len or self.module_states[instruction.a] != 2) return null,
+            .check_module => if (!instruction.moduleReady(self.module_states)) return null,
             else => return null,
         }
     }
@@ -211,7 +211,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: bytecode.Function,
         next = assignment.end;
     }
     if (count < 2) return false;
-    self.stack.shrinkRetainingCapacity(self.stack.items.len - (requests[0].bindings.len + requests[0].shows.len) * 2);
+    self.stack.shrinkRetainingCapacity(self.stack.items.len - function.code[start].arity().?.consumed);
     var diagnostic: TypstBatchDiagnostic = .{};
     var cause: ?anyerror = null;
     self.host.typesetBatch(self.arena.allocator(), requests[0..count], values[0..count], &diagnostic) catch |err| {
