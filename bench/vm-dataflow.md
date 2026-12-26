@@ -2,7 +2,9 @@
 
 This audit covers the stack machine at `9b36257`. Paths below are relative
 to [src/language](../src/language/) unless specified. The layout and execution
-counts are measurements. The register design is a proposal.
+counts are measurements. The register design below predates implementation.
+See [register execution](vm-registers.md) for the current interpreter,
+the slot storage experiment and the first comparison with this baseline.
 
 ## Where the types go
 
@@ -235,8 +237,6 @@ private window until it returns. Even a zero-argument call gets a result
 slot above the values still needed by the caller.
 
 The register layout lets a consumer within a block read a local directly.
-At this stage the compiler records the instructions for that layout and
-the stack executor still uses the original expression order.
 For a binary left operand, the intervening instruction must load a local,
 a global or a constant. The original load still checks initialization at
 its own PC. Its destination equals its source and `checksLocal()` identifies
@@ -248,4 +248,10 @@ opcodes for static analysis and have mode `dead`. They have no registers and
 cannot serve as task entry points. The assembler rejects malformed expression
 flow and out-of-range locals on reachable edges. Code that tests runtime
 errors can instead supply explicit register instructions and a frame length.
-Execution still has to check each accessed operand on its actual path.
+Execution checks each accessed operand on its actual path.
+
+The [slot experiment](vm-registers.md#slot-storage-experiment) favored
+homogeneous scalar storage for arithmetic in small frames. Results depended
+on type and call frequency. The interpreter uses a single tagged array to
+preserve contiguous argument windows and common frame lifetimes while
+exact scalar representations remain unproven.

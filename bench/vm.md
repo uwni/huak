@@ -30,9 +30,9 @@ zig build bench -Dbench=vm -Doptimize=ReleaseFast -p "$prefix" -- mat
 
 每个负载输出一行。首轮编译和执行只用于预热、核对结果和测分配。随后 7 轮使用普通分配器，用单调时钟取耗时。
 
-- `compile_ns` 每轮记录 16 次优化编译的平均纳秒数，计入解析、检查、优化与任务规划，释放程序在计时外。用该轮最后一份程序创建新的 Runtime 和 Machine。
+- `compile_ns` 每轮记录 16 次优化编译的平均纳秒数，计入解析、检查、优化、寄存器分配与任务规划，释放程序在计时外。用该轮最后一份程序创建新的 Runtime 和 Machine。
 - `execute_ns` 每轮记录一次 `Machine.execute` 的纳秒数，包括参数准备。宿主和 VM 的初始化、结果核对及销毁均在计时外。`compile_median_ns` 和 `execute_median_ns` 分别取这 7 个样本的中位数。
-- `layout` 记录当前目标上各类型的字节大小和对齐。`code.globals` 和 `code.locals` 分别统计全局槽和各函数局部槽的总数，另列类型恰为 `int`、`number`、`boolean` 和 `any` 的数量。局部槽包含参数与编译器临时变量，每个函数只计一次。详见[栈式 VM 数据流与布局测量](vm-dataflow.md)。
+- `layout` 记录当前目标上各类型的字节大小和对齐。`code.globals` 和 `code.locals` 分别统计全局槽和各函数局部槽的总数，另列类型恰为 `int`、`number`、`boolean` 和 `any` 的数量。局部槽包含参数与编译器临时变量，每个函数只计一次。详见 [VM 数据流与布局测量](vm-dataflow.md)、[寄存器执行与帧开销](vm-registers.md)。
 - `code` 汇总全部函数的静态指令条数、指令数组和源码位置表的有效字节数，分别列为 `static_instructions`、`bytecode_bytes` 和 `source_map_bytes`。`vm_steps` 为执行预算实际扣除的步数，包括切片等额外工作。
 - `code.frame_slots` 是每个函数的帧长之和，含局部槽和复用后的临时槽。`max_frame_slots` 是最大的单帧长度，两者均不计递归深度。`local_loads` 统计可达的局部读取指令，其中 `coalesced_loads` 条只需检查初始化，后续指令可直接读取该局部槽。这些都是静态计数。
 - `compile_memory` 和 `execute_memory` 分开用 [Counter](support/Counter.zig) 统计编译与整次执行的分配请求。执行包括 Runtime 和 Machine 的创建及销毁，借用编译好的程序。两者各自释放后存活字节必须归零。`allocations` 计成功分配次数，`allocated_bytes` 累计请求容量和扩容量，`peak_live_bytes` 计同时存活的请求容量峰值。`program_live_bytes` 为编译完成后程序持有的容量，含元数据和分配器余量。

@@ -1,0 +1,151 @@
+# Register execution
+
+The [data flow audit and register layout](vm-dataflow.md) describe how
+the compiler assigns operands and preserves source PCs.
+
+[RegisterFile.zig](../src/language/machine/RegisterFile.zig) owns a contiguous
+array of `Value` slots and one initialization flag per slot. A frame reserves
+the declared local prefix and the temporary suffix assigned by the compiler.
+The VM bounds the suffix by twice the instruction count before allocating.
+Any reachable PC has a simple path from the entry because the assembler
+requires equal heights at joins. Each instruction on that path adds at most
+two slots. The largest increase comes from starting list iteration.
+
+The [dispatch loop](../src/language/machine/interpreter.zig) holds the current
+PC and a view of one frame. It checks the actual source indices, initialization
+flags and write range on the executed path. A coalesced local load checks the
+binding at its original PC without copying its value. The modes `dead` and
+`unallocated` cannot execute. An externally supplied numeric mode also requires
+the expected operand tags.
+
+[Calls](../src/language/machine/function_calls.zig) save the destination index
+and resume PC. An ordinary return writes into the caller's slot. Imports
+complete the module on return. Default expressions use the same dispatch
+loop. The waiting callee holds its supplied values until all defaults have
+run, then enters the trace after argument coercion. A native callback copies
+any incoming arguments before reserving a frame and restores the caller's
+cursor and frame boundaries on both success and failure.
+
+An isolated task reads the register named by its final store. The coordinator
+retains the store's budget charge. A batch of Typst requests requires each
+future capture window to match the loaded registers and each store to read
+the corresponding result. The VM commits those register writes and bindings
+in source order. See the [register execution tests](../src/language/tests/machine/registers.zig).
+
+## Slot storage experiment
+
+A separate Zig 0.17.1 ReleaseFast experiment on aarch64 macOS compared
+the actual 40-byte `Value` layout with homogeneous 8-byte `f64` or `i64`
+slots. Both loops used preassigned offsets for about four million dependent
+operations per measurement. Floating-point steps averaged two values and
+checked finiteness. Integer steps used checked subtraction. For a frame
+of length N, the first two slots held constants. Each of the next N − 2
+slots received the result of combining the preceding slot with alternating
+constant inputs. A variant passed the last two values to a simulated native
+call after each sequence, boxing the two inputs for scalar storage. Both
+variants checked the same result. Each of two runs used one warmup and
+11 alternating measurements.
+
+The table gives median time with `Value` divided by median time with
+scalar slots. Ranges span both runs.
+
+| Slots | Steps per sequence | f64 | f64 with call | i64 | i64 with call |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 9 | 7 | 1.099–1.109 | 0.957–0.966 | 1.180–1.235 | 2.643–2.805 |
+| 14 | 12 | 1.065–1.078 | 1.020–1.035 | 1.170–1.202 | 1.884–1.983 |
+| 40 | 38 | 1.014–1.020 | 1.071–1.083 | 1.038–1.047 | 1.178–1.189 |
+| 1024 | 1022 | 1.014–1.015 | 1.016–1.019 | 0.993–1.000 | 0.986–1.009 |
+
+At nine slots, the call variant favored scalar integers and tagged
+floating-point values. The ratios converged near one for both integer
+variants at 1,024 slots. This synthetic experiment
+omits dispatch, class selection and layout metadata. It does not measure
+whole-program speed. The VM uses one tagged layout to preserve contiguous
+argument windows and a common frame lifetime. Reassess separate scalar
+storage on real workloads once the compiler proves exact representations.
+
+## First measurements with register execution
+
+The [benchmark](vm.md) compared the stack machine at `9b36257` with an
+early build of the interpreter in `0bee24e`. Measurements preceded the
+final task metadata and indirect call diagnostic checks. They include the
+instruction encoding and register assignment changes. Both builds used
+Zig 0.17.1 ReleaseFast on aarch64 macOS with bytecode optimization enabled.
+For every input the source hash, parameter, result and charged instruction
+count matched. Each version ran twice per input, in separate processes.
+The time columns are medians of 14 samples per version after warmup. The
+ratio divides stack time by register time. The compiler columns include
+the additional register assignment pass in the new build.
+
+| Input | Stack ms | Registers ms | Ratio | Compile µs, stack | Compile µs, registers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pi | 79.966 | 71.691 | 1.115 | 11.69 | 13.68 |
+| fib | 56.533 | 51.654 | 1.094 | 17.44 | 18.67 |
+| poly | 92.876 | 84.076 | 1.105 | 12.82 | 14.30 |
+| call | 107.691 | 96.971 | 1.111 | 15.62 | 16.45 |
+| trig | 100.547 | 93.846 | 1.071 | 11.17 | 12.47 |
+| rec | 394.812 | 375.792 | 1.051 | 9.95 | 10.62 |
+| mandel | 236.239 | 199.117 | 1.186 | 36.34 | 45.01 |
+| mat | 105.077 | 95.605 | 1.099 | 50.47 | 61.00 |
+| string | 54.704 | 54.741 | 0.999 | 13.67 | 16.05 |
+| list | 58.051 | 58.863 | 0.986 | 20.04 | 26.06 |
+| dict | 17.119 | 14.244 | 1.202 | 16.41 | 18.02 |
+| record | 27.223 | 27.420 | 0.993 | 16.47 | 21.22 |
+| units | 52.815 | 47.269 | 1.117 | 17.57 | 19.73 |
+
+Compilation took longer for all inputs. Execution medians increased for
+`string`, `list` and `record` by 0.037, 0.812 and 0.197 ms respectively.
+This sample does not establish how repeatable those differences are.
+The largest compiler peak increase occurred on `mandel`, from 182,082
+to 224,226 bytes. The largest increase in retained program capacity was
+on `mat`, from 16,662 to 18,150 bytes.
+
+### Execution storage
+
+The warmup counter measures peak live capacity requested from the backing
+allocator in bytes. Cumulative requested capacity was equal to the peak
+except for `dict`, which requested 5,950,440 and 5,950,526 bytes respectively.
+Register execution needed one fewer allocation per input. The last two
+columns are the median of two process high-water RSS readings per version
+in bytes, including the dynamic library. They are sensitive to page
+residency and cannot isolate VM storage.
+
+| Input | Stack peak | Registers peak | Allocations, stack → registers | Stack RSS | Registers RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pi | 1383 | 1229 | 5 → 4 | 6930432 | 6938624 |
+| fib | 1512 | 1557 | 5 → 4 | 6971392 | 6971392 |
+| poly | 1143 | 1188 | 5 → 4 | 6823936 | 6914048 |
+| call | 1143 | 1188 | 5 → 4 | 7020544 | 7094272 |
+| trig | 1143 | 1188 | 5 → 4 | 6971392 | 7061504 |
+| rec | 5025 | 7425 | 5 → 4 | 6963200 | 7036928 |
+| mandel | 198828 | 198873 | 12 → 11 | 7536640 | 7430144 |
+| mat | 125606 | 125452 | 13 → 12 | 7528448 | 7561216 |
+| string | 3211854 | 3211858 | 205 → 204 | 13475840 | 11927552 |
+| list | 1333275 | 1333361 | 12 → 11 | 9420800 | 9379840 |
+| dict | 3075132 | 3075218 | 44 → 43 | 17440768 | 17170432 |
+| record | 8045257 | 8045261 | 500 → 499 | 23298048 | 19300352 |
+| units | 1266 | 1311 | 5 → 4 | 6955008 | 7004160 |
+
+### Recursion
+
+A separate Debug probe ran [fib(30)](vm/rec.huak) in both VMs and read
+the retained array capacities after each returned 832040. The observed
+capacities account for the entire ReleaseFast allocation peak.
+
+| Component | Stack bytes | Register bytes |
+| --- | ---: | ---: |
+| Value arena, 96-byte payload and 32-byte header | 128 | 128 |
+| Call frame metadata, 42 records of 64 bytes | 2688 | 2688 |
+| Initialization flags | 129 | 129 |
+| Local slots and operand stack, 33 + 19 values | 2080 | 0 |
+| Register file, 112 values | 0 | 4480 |
+| Pending defaults | 0 | 0 |
+| Total | 5025 | 7425 |
+
+The entry needs one register. Each of the 30 simultaneous calls to `fib`
+reserves three more, including temporaries unused during the recursive
+call. The register file grows to a capacity of 112 to hold 91 slots. The
+extra 60 slots of capacity at 40 bytes each account for the 2,400-byte
+increase. Reuse of a caller's suffix requires a proof that the overwritten
+registers are dead across that call. The VM accepts hand-built layouts in
+which registers above the argument window stay live until after return.
