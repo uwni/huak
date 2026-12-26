@@ -38,7 +38,13 @@ pub inline fn execute(frame: View, ins: I) Error!void {
             if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
             try frame.output(ins.dst, 1);
             if (!binary) break :result try unary(vm, ins.op, right);
-            if (info.extra == .equality) try vm.tick();
+            if (info.numeric == .boolean) {
+                // Validate the original tags in source order. Equality
+                // charges the root pair only after both checks pass.
+                try validation.checkScalar(vm, left);
+                try validation.checkScalar(vm, right);
+                if (info.extra == .equality) try vm.tick();
+            }
             // All unit combinations share the dimension and domain rules.
             // Unitless quantities can arrive through an ordinary float slot.
             if (left == .quantity or right == .quantity)
@@ -52,26 +58,17 @@ pub inline fn execute(frame: View, ins: I) Error!void {
 }
 
 fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {
-    try validation.checkScalar(vm, operand);
-    if (op == .positive) return operand;
-    return switch (operand) {
-        inline .int, .number, .quantity => |x| numeric.negateFinite(x) catch |err| failures.numericFailure(vm, err),
-        else => unreachable,
-    };
+    if (op == .positive) {
+        try validation.checkScalar(vm, operand);
+        return operand;
+    }
+    return numeric.negate(operand) catch |err| failures.numericFailure(vm, err);
 }
 
 fn evaluate(vm: *Machine, op: bc.Op, a: anytype, b: anytype) Error!Value {
-    // A global may have been populated by a host. Check the payload in
-    // its native representation before any float-to-int conversion.
-    inline for (.{ a, b }) |x| switch (@TypeOf(x)) {
-        i64 => {},
-        f64 => try validation.checkScalar(vm, .{ .number = x }),
-        bc.types.units.Quantity => try validation.checkScalar(vm, .{ .quantity = x }),
-        else => @compileError("expected scalar"),
-    };
     if (numeric.comparisonOp(op)) |cmp| {
         const order = numeric.compareFinite(a, b) catch |err| return failures.numericFailure(vm, err);
         return .{ .boolean = cmp.matches(order) };
     }
-    return numeric.arithmeticFinite(op, a, b) catch |err| failures.numericFailure(vm, err);
+    return numeric.scalarArithmetic(op, a, b) catch |err| failures.numericFailure(vm, err);
 }

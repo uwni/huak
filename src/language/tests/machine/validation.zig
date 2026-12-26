@@ -141,7 +141,9 @@ test "aggregate VM every host return path fully checks nested values despite a m
         }
         fn batch(context: ?*anyopaque, allocator: std.mem.Allocator, _: []const TypstRequest, values: []Value, _: *TypstBatchDiagnostic) !void {
             from(context).batches += 1;
-            for (values) |*value| value.* = try from(context).bad(allocator);
+            try std.testing.expectEqual(2, values.len);
+            values[0] = .{ .handle = .{ .kind = .text, .index = 0 } };
+            values[1] = try from(context).bad(allocator);
         }
         fn metrics(context: ?*anyopaque, allocator: std.mem.Allocator, _: []const Machine.TypstShow) !Value {
             return from(context).bad(allocator);
@@ -175,8 +177,14 @@ test "aggregate VM every host return path fully checks nested values despite a m
         defer machine.deinit();
         probe.owner = machine.identity;
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
-        try std.testing.expectEqual(@as(usize, if (case.batch) 2 else 1), probe.calls);
+        try std.testing.expectEqual(1, probe.calls);
         try std.testing.expectEqual(@as(usize, @intFromBool(case.batch)), probe.batches);
+        if (case.batch) {
+            try std.testing.expectEqual(types.Builtin.text, machine.getGlobal("text").?.handle.kind);
+            try std.testing.expect(machine.getGlobal("next") == null);
+            try std.testing.expectEqual(3, machine.steps);
+            try std.testing.expectEqual(2, machine.cursor.instruction.ip);
+        }
         try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "non-finite") != null);
     }
 }

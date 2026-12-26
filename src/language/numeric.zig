@@ -18,40 +18,40 @@ pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Val
 
 pub fn negate(value: Value) ValueError!Value {
     return switch (value) {
-        .int => |integer| negateFinite(integer),
-        .number => |x| if (std.math.isFinite(x)) negateFinite(x) else error.NonFinite,
-        .quantity => |q| negateFinite(try q.checked()),
+        .int => |integer| .{ .int = try integerSubtract(0, integer) },
+        .number => |x| if (std.math.isFinite(x)) .{ .number = -x } else error.NonFinite,
+        .quantity => |q| .{ .quantity = (try q.checked()).negate() },
         .vec2 => |pair| .{ .vec2 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
         .vec3 => |pair| .{ .vec3 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
         else => error.TypeMismatch,
     };
 }
 
-pub fn negateFinite(x: anytype) NumericError!Value {
-    return switch (@TypeOf(x)) {
-        i64 => .{ .int = try integerSubtract(0, x) },
-        f64 => .{ .number = -x },
-        units.Quantity => .{ .quantity = x.negate() },
-        else => @compileError("expected a scalar"),
-    };
-}
-
 /// Exact ordering on finite scalars and strings, shared by the VM and optimizer.
 pub fn compare(left: Value, right: Value) CompareError!std.math.Order {
+    inline for (.{ left, right }) |value| switch (value) {
+        .number => |n| if (!std.math.isFinite(n)) return error.NonFinite,
+        .quantity => |q| _ = try q.checked(),
+        else => {},
+    };
+    return compareValidated(left, right);
+}
+
+pub fn compareValidated(left: Value, right: Value) CompareError!std.math.Order {
     if (left == .quantity or right == .quantity) {
         const a = types.asQuantity(left) catch return error.IncompatibleValues;
         const b = types.asQuantity(right) catch return error.IncompatibleValues;
-        return units.compare(a, b);
+        return units.compareFinite(a, b);
     }
     return switch (left) {
         .int => |integer| switch (right) {
             .int => |other| compareFinite(integer, other),
-            .number => |float| if (std.math.isFinite(float)) compareFinite(integer, float) else error.NonFinite,
+            .number => |float| compareFinite(integer, float),
             else => error.IncompatibleValues,
         },
-        .number => |float| if (!std.math.isFinite(float)) error.NonFinite else switch (right) {
+        .number => |float| switch (right) {
             .int => |integer| compareFinite(float, integer),
-            .number => |other| if (std.math.isFinite(other)) compareFinite(float, other) else error.NonFinite,
+            .number => |other| compareFinite(float, other),
             else => error.IncompatibleValues,
         },
         .string => |string| if (right == .string) std.mem.order(u8, string, right.string) else error.IncompatibleValues,
@@ -169,17 +169,15 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
             return @unionInit(Value, name, result);
         }
     }
-    if (left == .int and right == .int) return arithmeticFinite(op, left.int, right.int);
-    const operation = arithmeticOp(op) orelse return error.TypeMismatch;
+    if (left == .int and right == .int) return scalarArithmetic(op, left.int, right.int);
     const a = try types.asQuantity(left);
     const b = try types.asQuantity(right);
-    if (left == .quantity or right == .quantity) return types.fromQuantity(try units.arithmetic(operation, a, b));
-    return .{ .number = try operation.scalar(a.value, b.value) };
+    if (left == .quantity or right == .quantity) return scalarArithmetic(op, a, b);
+    return scalarArithmetic(op, a.value, b.value);
 }
 
-/// Operands are validated scalars. Each kernel checks its result before
-/// exposing it to the next instruction, including after a promotion.
-pub fn arithmeticFinite(op: Op, left: anytype, right: anytype) ValueError!Value {
+/// Typed and dynamic arithmetic use the same domain and finite checks.
+pub fn scalarArithmetic(op: Op, left: anytype, right: anytype) ValueError!Value {
     if (@TypeOf(left) == i64 and @TypeOf(right) == i64 and op.info().numeric == .same) {
         return .{ .int = try switch (op) {
             .add => integerAdd(left, right),
@@ -193,8 +191,8 @@ pub fn arithmeticFinite(op: Op, left: anytype, right: anytype) ValueError!Value 
     const a = types.scalarQuantity(left);
     const b = types.scalarQuantity(right);
     if (@TypeOf(left) == units.Quantity or @TypeOf(right) == units.Quantity)
-        return types.fromQuantity(try units.arithmeticFinite(operation, a, b));
-    return .{ .number = try operation.applyFinite(a.value, b.value) };
+        return types.fromQuantity(try units.arithmetic(operation, a, b));
+    return .{ .number = try operation.scalar(a.value, b.value) };
 }
 
 fn integerAdd(a: i64, b: i64) NumericError!i64 {

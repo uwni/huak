@@ -61,13 +61,13 @@ fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Erro
 }
 
 pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
-    // Numeric comparison checks its operands. Other values can contain
-    // templates or omitted markers even on a malformed comparison.
+    // Preserve left-to-right diagnostics even for incompatible values.
     inline for (.{ left, right }) |value| switch (value) {
-        .int, .number, .quantity, .string => {},
+        .int, .string => {},
+        .number, .quantity => try validation.checkScalar(self, value),
         else => try validation.checkFinite(self, value),
     };
-    return numeric.compare(left, right) catch |err| switch (err) {
+    return numeric.compareValidated(left, right) catch |err| switch (err) {
         error.IncompatibleValues => self.fail("comparison requires compatible values", .{}),
         error.NotOrderable => self.fail("ordering requires numbers or strings", .{}),
         else => |num_err| failures.numericFailure(self, num_err),

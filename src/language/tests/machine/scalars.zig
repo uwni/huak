@@ -226,8 +226,66 @@ test "preloaded nonfinite values fail before a store, conversion or mixed compar
         vm.initialized[0] = true;
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
         try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
-        try t.expectEqual(@as(u64, if (case.ins.op == .equal) 4 else 3), vm.steps);
+        try t.expectEqual(3, vm.steps);
         try t.expect(vm.getGlobal("y") == null);
+    }
+}
+
+test "nonfinite scalar diagnostics precede equality cost, promotion and incompatible ordering" {
+    const nan: bc.Value = .{ .number = std.math.nan(f64) };
+    const length: bc.Value = .{ .quantity = units.fromPoints(1) };
+    const bad_length: bc.Value = .{ .quantity = units.fromPoints(std.math.inf(f64)) };
+    const integer: bc.Value = .{ .int = 1 };
+    const value_error = "arithmetic produced a non-finite value";
+    const quantity_error = "arithmetic produced a non-finite quantity";
+    const Case = struct { bc.Op, I.Mode, bc.Value, bc.Value, []const u8 };
+    const cases = [_]Case{
+        .{ .equal, .number_int, nan, integer, value_error },
+        .{ .not_equal, .int_number, integer, nan, value_error },
+        .{ .equal, .quantity_int, bad_length, integer, quantity_error },
+        .{ .less, .quantity, bad_length, length, quantity_error },
+        .{ .less, .quantity_number, length, nan, value_error },
+        .{ .less, .tagged, .{ .string = "s" }, nan, value_error },
+        .{ .less, .tagged, nan, .omitted, value_error },
+        .{ .multiply, .number_quantity, nan, length, value_error },
+        .{ .multiply, .quantity_int, bad_length, integer, value_error },
+        .{ .positive, .quantity, integer, bad_length, quantity_error },
+        .{ .negate, .quantity, integer, bad_length, value_error },
+    };
+    for (cases) |case| {
+        const op, const mode, const left, const right, const message = case;
+        const fault: bc.Span = .{ .start = 17, .end = 29 };
+        for ([_]I.Mode{ mode, .tagged }) |selected| {
+            const code = [_]I{
+                .{ .op = .load_global, .mode = .tagged },
+                .{ .op = .load_global, .mode = .tagged, .a = 1, .dst = 1 },
+                .{ .op = op, .mode = selected, .b = 1 },
+                .{ .op = .halt, .mode = .tagged },
+            };
+            const f: bc.Function = .{
+                .name = "script",
+                .parameters = &.{},
+                .result = .unit,
+                .local_types = &.{},
+                .code = &code,
+                .frame_len = 2,
+                .locations = .{ .wide = &.{ .{}, .{}, .{ .span = fault }, .{} } },
+            };
+            var program = try testing.registerProgram(&.{f}, &.{}, &.{ "x", "y" }, &.{ .any, .any });
+            defer program.deinit();
+            for ([_]u64{ 2, 3, 4 }) |limit| {
+                var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+                defer vm.deinit();
+                vm.globals[0] = left;
+                vm.globals[1] = right;
+                @memset(vm.initialized, true);
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expectEqual(@min(limit, 3), vm.steps);
+                try t.expectEqualDeep(fault, vm.failure.?.diagnostic.span);
+                try t.expectEqualStrings(if (limit == 2) "instruction limit (2) exceeded" else message, vm.failure.?.text());
+            }
+            if (mode == .tagged) break;
+        }
     }
 }
 

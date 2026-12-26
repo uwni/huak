@@ -113,7 +113,7 @@ pub const Arithmetic = enum {
 
     /// The operands already crossed a finite-value boundary. The operation
     /// must still check its domain and the newly produced magnitude.
-    pub fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
+    fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
         if ((op == .divide or op == .remainder) and b == 0) return error.DivisionByZero;
         const result = switch (op) {
             .add => a + b,
@@ -131,11 +131,6 @@ pub const Arithmetic = enum {
 pub fn arithmetic(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {
     _ = try a.checked();
     _ = try b.checked();
-    return arithmeticFinite(op, a, b);
-}
-
-/// As for Arithmetic.applyFinite, only the input checks have been paid.
-pub fn arithmeticFinite(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {
     if (op == .divide and b.value == 0) return error.DivisionByZero;
     const dimension = try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByNumber(b.value);
     if (op == .power and a.value == 0 and b.value < 0) return error.DivisionByZero;
