@@ -18,7 +18,7 @@ const aggregates = @import("aggregates.zig");
 const typst_requests = @import("typst_requests.zig");
 const Error = Machine.Error;
 
-pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
+pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
     dispatch: while (self.frames.items.len != 0) {
         const index = self.frames.items.len - 1;
         const active = self.frames.items[index];
@@ -34,10 +34,6 @@ pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
         };
         while (true) {
             if (boundary) |task| {
-                if (ip == task.end) {
-                    self.frames.items[index].ip = ip;
-                    return templates.materialize(self, try frame.read(task.result));
-                }
                 if (ip < task.start or ip > task.end) return self.fail("invalid task region", .{});
             }
             if (ip >= code.len) return self.fail("function '{s}' has no return instruction", .{function.name});
@@ -76,7 +72,13 @@ pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
                 .store_global => {
                     if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
                     if (self.program.readonly_globals[ins.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[ins.a]});
-                    self.globals[ins.a] = try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), self.program.global_types[ins.a]);
+                    const value = try validation.coerce(self, try templates.materialize(self, try frame.read(ins.b)), self.program.global_types[ins.a]);
+                    if (boundary) |task| {
+                        if (ip - 1 != task.end) return self.fail("invalid task region", .{});
+                        self.frames.items[index].ip = ip;
+                        return value;
+                    }
+                    self.globals[ins.a] = value;
                     self.initialized[ins.a] = true;
                 },
                 .load_local => {
@@ -129,7 +131,7 @@ pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
                 },
                 .iterate_init => {
                     if (ins.a > 1) return self.fail("invalid bytecode iteration mode", .{});
-                    const args = try frame.inputs(ins.b, if (ins.a == 0) 3 else 1);
+                    const args = try frame.inputs(ins.b, ins.arity().?.consumed);
                     const values = try iteration.iterateInit(self, args);
                     try frame.writeMany(ins.dst, &values);
                 },
@@ -141,7 +143,7 @@ pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
                 .call, .call_builtin, .call_value, .bind_function => {
                     try frame.output(ins.dst, 1);
                     const destination = base + ins.dst;
-                    const count = if (ins.op == .call or ins.op == .call_builtin) ins.b else std.math.add(u32, ins.b, 1) catch return frame.invalid();
+                    const count = (ins.arity() orelse return frame.invalid()).consumed;
                     const args = try frame.inputs(ins.dst, count);
                     self.frames.items[index].ip = ip;
                     if (ins.op == .call) {
@@ -211,7 +213,10 @@ pub fn run(self: *Machine, stop: ?Machine.Stop) Error!Value {
                 .typst, .typst_module, .typst_metrics => {
                     try frame.output(ins.dst, 1);
                     self.frames.items[index].ip = ip;
-                    typst_requests.execute(self, ins, index, function, ip - 1, frame) catch |err| {
+                    // A batch owns complete assignments. A task's terminal
+                    // store must instead return a value for deferred publication.
+                    const batch_scope = if (boundary == null) function else null;
+                    typst_requests.execute(self, ins, index, batch_scope, ip - 1, frame) catch |err| {
                         ip = self.frames.items[index].ip;
                         return err;
                     };

@@ -98,17 +98,26 @@ test "literal append validates jump entries and respects task suspension and sch
     };
     var program = try testing.registerProgram(&.{.{ .name = "script", .code = &code, .frame_len = 2, .locations = appendLocations(1, true), .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
     defer program.deinit();
-    var suspended = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    const isolated = [_]I{
+        .{ .op = .load_global, .mode = .tagged, .a = 1 },
+        .{ .op = .constant, .mode = .tagged, .dst = 1 },
+        .{ .op = .store_global, .mode = .tagged, .b = 1 },
+        code[1],
+        code[2],
+    };
+    var task_program = try testing.registerProgram(&.{.{ .name = "script", .code = &isolated, .frame_len = 2, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{.{ .int = 7 }}, &.{ "value", "target" }, &.{ .int, .list });
+    defer task_program.deinit();
+    var suspended = try Machine.init(std.testing.allocator, &task_program, .{}, .{});
     defer suspended.deinit();
     const untouched = try lists.makeList(&suspended, &.{});
-    try function_calls.enter(&suspended, 0, .empty, .external);
-    suspended.registers.put(0, untouched);
-    suspended.registers.put(1, .{ .int = 7 });
-    const result = try suspended.run(.{ .end = 1, .result = 1 });
+    suspended.globals[1] = untouched;
+    suspended.initialized[1] = true;
+    const result = try suspended.executeTask(.{ .function = 0, .start = 0, .end = 2, .global = 0, .reads = &.{1} });
     try std.testing.expectEqual(@as(i64, 7), result.int);
-    try std.testing.expectEqual(@as(usize, 0), untouched.list.len());
-    try std.testing.expectEqual(@as(usize, 1), suspended.frames.items[0].ip);
-    try std.testing.expectEqual(@as(u64, 1), suspended.steps);
+    try std.testing.expectEqual(0, untouched.list.len());
+    try std.testing.expect(suspended.getGlobal("value") == null);
+    try std.testing.expectEqual(@as(usize, 3), suspended.frames.items[0].ip);
+    try std.testing.expectEqual(@as(u64, 3), suspended.steps);
 
     const Scheduler = struct {
         calls: usize = 0,

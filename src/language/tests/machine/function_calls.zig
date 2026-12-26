@@ -187,6 +187,9 @@ test "default metadata is validated for external bytecode before entering a func
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
+        try std.testing.expectEqual(@as(u64, if (index == 3) 3 else 1), machine.steps);
+        try std.testing.expectEqual(1, machine.failure.?.trace.len);
+        try std.testing.expectEqualStrings("script", machine.failure.?.trace[0].function);
     }
 }
 

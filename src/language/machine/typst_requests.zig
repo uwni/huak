@@ -65,12 +65,14 @@ fn captures(allocator: std.mem.Allocator, operands: []const Value) std.mem.Alloc
     return .{ .bindings = bindings, .shows = rules };
 }
 
-pub fn execute(self: *Machine, instruction: bytecode.Instruction, frame_index: usize, function: *const bytecode.Function, ip: usize, frame: View) Error!void {
+pub fn execute(self: *Machine, instruction: bytecode.Instruction, frame_index: usize, batch_scope: ?*const bytecode.Function, ip: usize, frame: View) Error!void {
     const args = try frame.inputs(instruction.dst, instruction.arity().?.consumed);
     const destination = self.frames.items[frame_index].base + instruction.dst;
     const value = switch (instruction.op) {
         .typst => blk: {
-            if (try typesetBatch(self, frame_index, function, ip, frame, args)) return;
+            if (batch_scope) |function| {
+                if (try typesetBatch(self, frame_index, function, ip, frame, args)) return;
+            }
             break :blk try typesetBlock(self, instruction, args);
         },
         .typst_module => try createModule(self, instruction, args),

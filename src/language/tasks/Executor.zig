@@ -44,7 +44,7 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
     if (region.start >= region.end or region.end > code.len) return false;
     var next = region.start;
     for (region.tasks) |task| {
-        if (task.function != region.function or task.start != next or task.resultRegister(parent.program) == null) return false;
+        if (task.function != region.function or task.start != next or !task.valid(parent.program)) return false;
         for (task.reads) |global| if (global >= parent.globals.len) return false;
         next = task.end + 1;
     }
@@ -239,7 +239,7 @@ const Shared = struct {
         self.metadata.lockUncancelable(self.io);
         defer self.metadata.unlock(self.io);
         const available = self.remaining - self.spent;
-        if (outcome.steps >= available) {
+        if (outcome.steps > available) {
             self.budget_fallback = true;
             return false;
         }
@@ -249,7 +249,7 @@ const Shared = struct {
             return false;
         };
         outcome.published = true;
-        self.spent += outcome.steps + 1; // The coordinator's store_global.
+        self.spent += outcome.steps;
         // No subsequent job borrows child scratch: dependencies consume only
         // the moved parent owner, published by this node's graph completion.
         outcome.deinit();

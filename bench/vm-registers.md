@@ -26,8 +26,11 @@ run, then enters the trace after argument coercion. A native callback copies
 any incoming arguments before reserving a frame and restores the caller's
 cursor and frame boundaries on both success and failure.
 
-An isolated task reads the register named by its final store. The coordinator
-retains the store's budget charge. A batch of Typst requests requires each
+An isolated task runs through its final store. It charges the store and
+checks the actual value at that PC, then returns the result without changing
+the global. The coordinator commits the checked values in source order.
+The task entry frame cannot batch across its pending assignment.
+A batch of Typst requests requires each
 future capture window to match the loaded registers and each store to read
 the corresponding result. The VM commits those register writes and bindings
 in source order. See the [register execution tests](../src/language/tests/machine/registers.zig).

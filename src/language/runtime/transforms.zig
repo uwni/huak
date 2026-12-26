@@ -53,7 +53,7 @@ fn spatialTransform(self: *Runtime, value: Affine3) !Value {
 
 pub fn mapObject(self: *Runtime, machine: *Machine, arg: builtin.Arguments(.mapped)) !Value {
     // No operand slices or mutable picture commands may be borrowed across
-    // script callbacks: they can grow the VM stack and runtime registries.
+    // script callbacks. They can grow the register file and runtime registries.
     const object = arg.object;
     const function = arg.mapping;
     const context = arg.context;

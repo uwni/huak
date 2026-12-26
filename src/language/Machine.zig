@@ -183,16 +183,16 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
     self.parameters_prepared = true;
 }
 
-/// Evaluate one planned RHS using the existing bytecode and interpreter.
-/// The following global store belongs to the coordinating execution.
+/// Execute the RHS and charge and validate its final store in source order.
+/// Only the coordinator publishes the checked value to other tasks.
 pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
     if (self.started) return error.RuntimeFailed;
-    const result = task.resultRegister(self.program) orelse return self.fail("invalid bytecode task", .{});
+    if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
     self.started = true;
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
     try function_calls.enter(self, task.function, .empty, .external);
     self.frames.items[0].ip = task.start;
-    return self.run(.{ .start = task.start, .end = task.end, .result = result });
+    return self.run(&task);
 }
 
 /// Keep a worker failure independently of its temporary arena. The worker's
@@ -223,17 +223,15 @@ pub fn taskFailure(self: *Machine, cause: anyerror) Error {
     return self.fail("parallel construction failed: {s}", .{@errorName(cause)});
 }
 
-pub const Stop = struct { start: usize = 0, end: usize, result: u32 };
-
 fn checkGlobals(self: *Machine) Error!void {
     if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
         return self.fail("invalid bytecode global metadata", .{});
 }
 
-pub fn run(self: *Machine, stop: ?Stop) Error!Value {
+pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     // Tasks and native callbacks may enter without preparing parameters.
     try self.checkGlobals();
-    return interpreter.run(self, stop);
+    return interpreter.run(self, task);
 }
 
 /// Synchronous native-to-script callback; shares globals, limits and trace.

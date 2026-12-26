@@ -91,6 +91,39 @@ fn expectSameFailure(expected: Failure, actual: Failure) !void {
     try t.expectEqual(expected.steps, actual.steps);
 }
 
+test "a worker validates the concrete object kind at the store and commits only the preceding pictures" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const source =
+        \\fn make(ok:bool) -> object
+        \\    if ok then return picture() else return object.draw(geometry.path((0,0),(1,1))) end
+        \\end
+        \\first:picture := make(true)
+        \\second:picture := make(false)
+        \\third:picture := make(true)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try harness.compile(&library, source, optimize);
+        defer program.deinit();
+        try t.expectEqual(1, program.task_regions.len);
+        try t.expectEqual(3, program.task_regions[0].tasks.len);
+        var serial = try failing(&library, &program, 1, .{});
+        defer serial.deinit();
+        try t.expectEqualStrings("expected picture, received object", serial.message);
+        try t.expect(serial.first_initialized and !serial.second_initialized and !serial.third_initialized);
+        var parallel = try failing(&library, &program, 4, .{});
+        defer parallel.deinit();
+        try expectSameFailure(serial, parallel);
+        const limits: l.Machine.Limits = .{ .instructions = serial.steps - 1 };
+        var limited = try failing(&library, &program, 1, limits);
+        defer limited.deinit();
+        var limited_parallel = try failing(&library, &program, 4, limits);
+        defer limited_parallel.deinit();
+        try t.expect(std.mem.startsWith(u8, limited.message, "instruction limit"));
+        try expectSameFailure(limited, limited_parallel);
+    }
+}
+
 test "worker failures publish the same successful prefix and first source diagnostic" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();

@@ -161,7 +161,7 @@ pub const Export = struct {
 };
 pub const Module = struct { name: []const u8, source_text: []const u8, entry: u32, exports: []const Export };
 /// A proven isolated picture computation. [start, end) evaluates its RHS;
-/// end identifies the following store_global, which the coordinator commits.
+/// end identifies the store_global checked by the worker and committed in order.
 pub const Task = struct {
     function: u32,
     start: u32,
@@ -170,16 +170,15 @@ pub const Task = struct {
     reads: []const u32,
     uses_typst: bool = false,
 
-    /// Both the coordinator and the isolated VM use the store's actual
-    /// source register. Only parameterless entries can start mid-frame.
-    pub fn resultRegister(self: Task, program: *const Program) ?u32 {
-        if (self.function >= program.functions.len) return null;
+    /// Only parameterless entries can start mid-frame. The source register
+    /// still needs its ordinary initialization check at the store's PC.
+    pub fn valid(self: Task, program: *const Program) bool {
+        if (self.function >= program.functions.len) return false;
         const f = &program.functions[self.function];
-        if (f.parameters.len != 0 or self.start >= self.end or self.end >= f.code.len) return null;
+        if (f.parameters.len != 0 or self.start >= self.end or self.end >= f.code.len) return false;
         const store = f.code[self.end];
-        if (store.op != .store_global or store.mode != .tagged or store.a != self.global or store.b >= f.frame_len) return null;
-        if (self.global >= program.readonly_globals.len or program.readonly_globals[self.global]) return null;
-        return store.b;
+        return store.op == .store_global and store.mode == .tagged and store.a == self.global and store.b < f.frame_len and
+            self.global < program.global_types.len and self.global < program.readonly_globals.len and !program.readonly_globals[self.global];
     }
 };
 /// Adjacent tasks in one basic block. end is after the final store_global.

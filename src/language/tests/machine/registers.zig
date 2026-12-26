@@ -49,7 +49,34 @@ test "disjoint operands, overlapping destinations and task results use the desig
     const value = try task.executeTask(.{ .function = 0, .start = 0, .end = 8, .global = 0, .reads = &.{} });
     try t.expectEqual(50, value.int);
     try t.expect(task.getGlobal("answer") == null);
-    try t.expectEqual(task.steps + 2, serial.steps);
+    try t.expectEqual(task.steps + 1, serial.steps); // Only halt remains.
+}
+
+test "a task charges its terminal store before reading an undefined result after a call" {
+    const code = [_]I{
+        .{ .op = .call, .mode = .tagged, .a = 1 },
+        .{ .op = .store_global, .mode = .tagged, .b = 1 },
+        halt,
+    };
+    var entry = script(&code, 2);
+    const store: bc.Span = .{ .start = 15, .end = 19 };
+    entry.locations = .{ .wide = &.{ .{}, .{ .span = store }, .{} } };
+    var program = try testing.registerProgram(&.{
+        entry,
+        .{ .name = "f", .parameters = &.{}, .local_types = &.{}, .result = .int, .frame_len = 1, .code = &.{
+            .{ .op = .constant, .mode = .tagged }, .{ .op = .return_value, .mode = .tagged },
+        } },
+    }, &.{.{ .int = 3 }}, &.{"out"}, &.{.int});
+    defer program.deinit();
+    for ([_]u64{ 3, 4 }) |limit| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.executeTask(.{ .start = 0, .end = 1, .function = 0, .global = 0, .reads = &.{} }));
+        try t.expectEqual(limit, vm.steps);
+        try t.expectEqualDeep(store, vm.failure.?.diagnostic.span);
+        try t.expectEqualStrings(if (limit == 3) "instruction limit (3) exceeded" else "register is used before initialization", vm.failure.?.text());
+        try t.expect(vm.getGlobal("out") == null);
+    }
 }
 
 test "isolated entry checks the function, global metadata and result register before executing" {
@@ -360,5 +387,17 @@ test "batch planning proves the exact capture window and result register of each
         try t.expectEqual(17, vm.getGlobal("captured").?.int);
         try t.expectEqual(@intFromBool(!mismatch), vm.getGlobal("second").?.handle.index);
         try t.expectEqual(17, probe.captures[1][0].value.int);
+        if (!mismatch) for ([_]bool{ false, true }) |batch| {
+            var isolated: testing.TypstBatchProbe = .{};
+            var child = try Machine.init(t.allocator, &program, isolated.host(batch), .{});
+            defer child.deinit();
+            const text = try child.executeTask(.{ .function = 0, .start = 0, .end = 1, .global = 0, .reads = &.{} });
+            try t.expectEqual(0, text.handle.index);
+            try t.expectEqual(1, isolated.seen_count);
+            try t.expectEqualStrings("A", isolated.seen[0]);
+            try t.expectEqual(2, child.steps);
+            try t.expect(child.getGlobal("first") == null);
+            try t.expect(child.getGlobal("second") == null);
+        };
     }
 }
