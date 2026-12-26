@@ -255,5 +255,7 @@ Execution checks each accessed operand on its actual path.
 The [slot experiment](vm-registers.md#slot-storage-experiment) favored
 homogeneous scalar storage for arithmetic in small frames. Results depended
 on type and call frequency. The interpreter uses a single tagged array to
-preserve contiguous argument windows and common frame lifetimes while
-exact scalar representations remain unproven.
+preserve contiguous argument windows and common frame lifetimes. Local
+proofs of numeric representations now drive [instruction selection](vm-registers.md#numeric-instructions).
+They apply to particular uses. A reused register can still hold other
+types at different PCs.

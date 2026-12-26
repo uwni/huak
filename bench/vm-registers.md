@@ -24,7 +24,11 @@ complete the module on return. Default expressions use the same dispatch
 loop. The waiting callee holds its supplied values until all defaults have
 run, then enters the trace after argument coercion. A native callback copies
 any incoming arguments before reserving a frame and restores the caller's
-cursor and frame boundaries on both success and failure.
+cursor and frame boundaries on both success and failure. Synchronous
+mapping and projection callbacks validate their bound arguments and
+optional shared context when borrowing them. Each new sample still gets
+its own checks. The host must keep the borrowed graph stable during
+sampling. Script mutations pass through the ordinary VM stores.
 
 An isolated task runs through its final store. It charges the store and
 checks the actual value at that PC, then returns the result without changing
@@ -57,12 +61,17 @@ compiler propagates dimensions through products and ratios when the result
 is known. Unit cancellation produces a number. A value-dependent power
 leaves the result unknown. Modes `to_number`, `to_length` and `to_angle`
 convert at the original store or return, after evaluating the expression.
+A dimensionless quantity supplied by a host follows the same conversion
+to points or radians as its f64 magnitude.
 
 [Scalar dispatch](../src/language/machine/scalars.zig) checks the mode,
-the actual tags and the frame accesses at the charged PC. A scalar equality
-still charges the root pair before comparing. Scalar producers check their
-results, so later register copies can reuse the finite-value guarantee.
-The VM checks external constants and host results on entry. The optimizer
+the frame bounds, then the inputs and their tags in source order at the
+charged PC. A scalar equality still charges the root pair before comparing.
+Producers check their results. Transfers between registers need no graph
+walk. Because a host may populate globals directly, numeric consumers
+check finite scalar payloads before conversion or arithmetic. The VM
+validates the graph of each external constant or host result on entry.
+The optimizer
 and both execution paths share [numeric rules](../src/language/numeric.zig)
 and [unit arithmetic](../src/drawing/units.zig). See the [mode, boundary
 and prefix tests](../src/language/tests/machine/scalars.zig).
@@ -96,8 +105,9 @@ floating-point values. The ratios converged near one for both integer
 variants at 1,024 slots. This synthetic experiment
 omits dispatch, class selection and layout metadata. It does not measure
 whole-program speed. The VM uses one tagged layout to preserve contiguous
-argument windows and a common frame lifetime. Reassess separate scalar
-storage on real workloads once the compiler proves exact representations.
+argument windows and a common frame lifetime. Numeric modes now identify
+individual scalar operands. Separating storage also requires identifying
+the representation of each slot across its lifetime.
 
 ## First measurements with register execution
 

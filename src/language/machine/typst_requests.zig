@@ -89,8 +89,7 @@ fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
     const result = self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| return failures.nativeFailure(self, err);
-    try validation.checkFiniteExternal(self, result);
-    return validation.coerceValidated(self, result, .text);
+    return validation.coerceExternal(self, result, .text);
 }
 
 /// The font metrics of the text style that typ content starts in under the
@@ -101,7 +100,7 @@ fn textMetrics(self: *Machine, args: []const Value) Error!Value {
     defer captured.deinit(self.gpa);
     if (captured.bindings.len != 0) return self.fail("invalid Typst capture operands", .{});
     const result = self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| return failures.nativeFailure(self, err);
-    return validation.coerce(self, result, .font_metrics);
+    return validation.coerceExternal(self, result, .font_metrics);
 }
 
 /// Makes a typ.module value from its code and captured bindings.
@@ -117,7 +116,7 @@ fn createModule(self: *Machine, instruction: bytecode.Instruction, args: []const
     const location = self.cursor.location(self.program);
     const origin = typstOrigin(self, location.module, location.span.start);
     const result = self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| return failures.nativeFailure(self, err);
-    return validation.coerce(self, result, .typst_module);
+    return validation.coerceExternal(self, result, .typst_module);
 }
 
 const TextAssignment = struct {
@@ -238,8 +237,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
         try chargeText(self, frame_index, charged, assignment.produce + 1);
         for (assignment.loads, base + assignment.store.b..) |item, slot| self.registers.put(slot, item);
         self.cursor.instruction.ip = assignment.produce;
-        try validation.checkFiniteExternal(self, value);
-        const text = try validation.coerceValidated(self, value, .text);
+        const text = try validation.coerceExternal(self, value, .text);
         self.registers.put(base + assignment.store.b, text);
         try chargeText(self, frame_index, assignment.produce + 1, assignment.end);
         charged = assignment.end;

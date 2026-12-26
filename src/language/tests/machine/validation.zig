@@ -116,6 +116,7 @@ test "aggregate VM every host return path fully checks nested values despite a m
     const Probe = struct {
         owner: *const types.Ownership,
         calls: usize = 0,
+        batches: usize = 0,
         fn bad(self: *@This(), allocator: std.mem.Allocator) !Value {
             self.calls += 1;
             const list = try allocator.create(types.List.Owned);
@@ -139,7 +140,14 @@ test "aggregate VM every host return path fully checks nested values despite a m
             return from(context).bad(allocator);
         }
         fn batch(context: ?*anyopaque, allocator: std.mem.Allocator, _: []const TypstRequest, values: []Value, _: *TypstBatchDiagnostic) !void {
+            from(context).batches += 1;
             for (values) |*value| value.* = try from(context).bad(allocator);
+        }
+        fn metrics(context: ?*anyopaque, allocator: std.mem.Allocator, _: []const Machine.TypstShow) !Value {
+            return from(context).bad(allocator);
+        }
+        fn module(context: ?*anyopaque, allocator: std.mem.Allocator, _: Machine.TypstModule) !Value {
+            return from(context).bad(allocator);
         }
     };
     const cases = [_]struct { code: []const I, batch: bool = false }{
@@ -147,17 +155,28 @@ test "aggregate VM every host return path fully checks nested values despite a m
         .{ .code = &.{ ins(.constant, 0), ins(.field, 1), ins(.pop, 0), ins(.halt, 0) } },
         .{ .code = &.{ ins(.constant, 0), ins(.constant, 0), ins(.add, 0), ins(.pop, 0), ins(.halt, 0) } },
         .{ .code = &.{ ins(.typst, 1), ins(.store_global, 0), ins(.halt, 0) } },
-        .{ .code = &.{ ins(.typst, 1), ins(.store_global, 0), ins(.halt, 0) }, .batch = true },
+        .{ .code = &.{ ins(.typst, 1), ins(.store_global, 0), ins(.typst, 1), ins(.store_global, 1), ins(.halt, 0) }, .batch = true },
+        .{ .code = &.{ ins(.typst_metrics, 0), ins(.pop, 0), ins(.halt, 0) } },
+        .{ .code = &.{ ins(.constant, 1), ins(.typst_module, 1), ins(.pop, 0), ins(.halt, 0) } },
     };
     for (cases) |case| {
-        var program = try testProgram(&.{.{ .name = "script", .code = case.code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .handle = .{ .kind = .variable, .index = 0 } }, .{ .string = "sample" } }, &.{"text"}, &.{.text});
+        var program = try testProgram(&.{.{ .name = "script", .code = case.code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .handle = .{ .kind = .variable, .index = 0 } }, .{ .string = "sample" } }, &.{ "text", "next" }, &.{ .text, .text });
         defer program.deinit();
         var probe: Probe = .{ .owner = undefined };
-        var machine = try Machine.init(std.testing.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .callBuiltin = Probe.call, .field = Probe.field, .binary = Probe.binary, .typst = Probe.typst, .typstBatch = if (case.batch) Probe.batch else null } }, .{});
+        var machine = try Machine.init(std.testing.allocator, &program, .{ .ptr = &probe, .vtable = &.{
+            .callBuiltin = Probe.call,
+            .field = Probe.field,
+            .binary = Probe.binary,
+            .typst = Probe.typst,
+            .typstBatch = if (case.batch) Probe.batch else null,
+            .typstMetrics = Probe.metrics,
+            .typstModule = Probe.module,
+        } }, .{});
         defer machine.deinit();
         probe.owner = machine.identity;
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
-        try std.testing.expectEqual(@as(usize, 1), probe.calls);
+        try std.testing.expectEqual(@as(usize, if (case.batch) 2 else 1), probe.calls);
+        try std.testing.expectEqual(@as(usize, @intFromBool(case.batch)), probe.batches);
         try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "non-finite") != null);
     }
 }

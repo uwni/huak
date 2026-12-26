@@ -25,6 +25,13 @@ test "every opcode distinguishes unallocated operands and checks its entire regi
         inst.mode = .tagged;
         const arity = inst.arity().?;
         const regs = try inst.registers(20);
+        if (op.info().numeric != .unsupported) {
+            // Scalar dispatch checks the fixed source and destination
+            // indices directly. Keep that layout tied to the shared schema.
+            const shape = op.info().inputs;
+            try t.expect(shape == .ab or (shape == .b and shape.b == .one));
+            try t.expectEqual(1, arity.produced);
+        }
         var needed = regs.writes.base + regs.writes.len;
         const reads: u32 = switch (regs.reads) {
             .pair => |p| blk: {

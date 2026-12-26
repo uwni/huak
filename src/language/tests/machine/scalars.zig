@@ -123,6 +123,21 @@ test "float parameters retain a host's dimensionless quantity for unary and mixe
     }
 }
 
+test "conversion of a dimensionless host quantity uses the established points and radians rules" {
+    const validation = @import("../../machine/validation.zig");
+    var program = try compile("x:=1", true);
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    const q: bc.Value = .{ .quantity = .{ .value = 4.5 } };
+    for ([_]bool{ false, true }) |typed| {
+        const length = try validation.assign(&vm, if (typed) .to_length else .tagged, q, .length);
+        const angle = try validation.assign(&vm, if (typed) .to_angle else .tagged, q, .angle);
+        try t.expectEqual(units.fromPoints(4.5), length.quantity);
+        try t.expectEqual(try units.applyUnit(4.5, .rad), angle.quantity);
+    }
+}
+
 test "typed instructions and tagged equivalents fail at the same PC for every budget prefix" {
     const cases = [_]struct { source: []const u8, message: []const u8 }{
         .{ .source = "param n:int=9223372036854775807; a:=n==1; b:float:=n; broken:=n+1", .message = "integer overflow" },
@@ -164,6 +179,56 @@ test "typed instructions and tagged equivalents fail at the same PC for every bu
             if (std.mem.eql(u8, fast.failure.?.text(), case.message)) break;
         } else return error.MissingArithmeticFailure;
     };
+}
+
+test "typed arithmetic checks the window, then the left operand before the right" {
+    const cases = [_]struct { right: u32, message: []const u8 }{
+        .{ .right = 2, .message = "invalid bytecode instruction mode or operands" },
+        .{ .right = 1, .message = "invalid bytecode numeric input" },
+    };
+    for (cases) |case| {
+        const code = [_]I{
+            .{ .op = .constant, .mode = .tagged },
+            .{ .op = .add, .mode = .int, .b = case.right },
+            .{ .op = .halt, .mode = .tagged },
+        };
+        const function: bc.Function = .{ .name = "script", .parameters = &.{}, .result = .unit, .local_types = &.{}, .code = &code, .frame_len = 2 };
+        var program = try testing.registerProgram(&.{function}, &.{.{ .number = 3 }}, &.{}, &.{});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings(case.message, vm.failure.?.text());
+        try t.expectEqual(2, vm.steps);
+    }
+}
+
+test "preloaded nonfinite values fail before a store, conversion or mixed comparison" {
+    const cases = [_]struct { ins: I, expected: bc.Type }{
+        .{ .ins = .{ .op = .store_global, .a = 1, .mode = .tagged }, .expected = .number },
+        .{ .ins = .{ .op = .store_global, .a = 1, .mode = .to_length }, .expected = .length },
+        .{ .ins = .{ .op = .less, .b = 1, .mode = .float_int }, .expected = .boolean },
+        .{ .ins = .{ .op = .equal, .b = 1, .mode = .number_int }, .expected = .boolean },
+    };
+    for (cases) |case| {
+        const code = [_]I{
+            .{ .op = .load_global, .mode = .tagged },
+            .{ .op = .constant, .mode = .tagged, .dst = 1 },
+            case.ins,
+            .{ .op = .halt, .mode = .tagged },
+        };
+        const function: bc.Function = .{ .name = "script", .parameters = &.{}, .result = .unit, .local_types = &.{}, .code = &code, .frame_len = 2 };
+        var program = try testing.registerProgram(&.{function}, &.{.{ .int = 4 }}, &.{ "x", "y" }, &.{ .number, case.expected });
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        vm.globals[0] = .{ .number = std.math.nan(f64) };
+        vm.initialized[0] = true;
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+        try t.expectEqual(@as(u64, if (case.ins.op == .equal) 4 else 3), vm.steps);
+        try t.expect(vm.getGlobal("y") == null);
+    }
 }
 
 test "typed register bytecode validates input representations, conversions, units and output windows" {

@@ -57,6 +57,12 @@ pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value
     return convertValidated(self, value, expected);
 }
 
+/// Host results have no ownership-based validation shortcut.
+pub fn coerceExternal(self: *Machine, value: Value, expected: Type) Error!Value {
+    try checkFiniteExternal(self, value);
+    return coerceValidated(self, value, expected);
+}
+
 fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
     return convert(self, value, numeric.conversionMode(expected, value.valueType()));
 }
@@ -65,30 +71,40 @@ fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Error!
     return switch (mode) {
         .tagged => value,
         .to_number => .{ .number = @floatFromInt(value.int) },
-        .to_length => .{ .quantity = units.fromPoints(try magnitude(self, value)) },
-        .to_angle => .{ .quantity = .{ .value = try magnitude(self, value), .dimension = .rotation } },
+        .to_length, .to_angle => blk: {
+            // The conversion rule accepts a unitless value. A host can
+            // represent that value using a quantity with no dimensions.
+            const x = if (value == .quantity) value.quantity.value else try magnitude(self, value);
+            break :blk .{ .quantity = if (mode == .to_length) units.fromPoints(x) else .{ .value = x, .dimension = .rotation } };
+        },
         else => unreachable,
     };
 }
 
-/// Store or return a defined register. Its scalar inputs were checked at
-/// their producers. Dynamic assignments still need their compatibility
-/// check, and a template still needs materialization at this boundary.
+/// A register can contain a value from a preloaded global or a host
+/// collection. Respect the original assignment PC for its first use.
 pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, expected: Type) Error!Value {
     if (mode != .tagged) {
         if ((value != .int and value != .number and value != .quantity) or
             mode != numeric.conversionMode(expected, value.valueType()))
             return self.fail("invalid bytecode numeric conversion", .{});
+        try checkScalar(self, value);
         return convert(self, value, mode);
     }
     switch (value) {
         .int => if (expected.is(.int)) return value,
-        .number => if (expected.is(.number)) return value,
-        .quantity => if (expected.eql(value.valueType())) return value,
+        .number => if (expected.is(.number)) {
+            try checkScalar(self, value);
+            return value;
+        },
+        .quantity => if (expected.eql(value.valueType())) {
+            try checkScalar(self, value);
+            return value;
+        },
         .boolean => if (expected.is(.boolean)) return value,
         else => return coerce(self, try templates.materialize(self, value), expected),
     }
-    return coerceValidated(self, value, expected);
+    return coerce(self, value, expected);
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
@@ -225,15 +241,22 @@ pub fn isValidHandleKind(kind: types.Builtin) bool {
     };
 }
 
-pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
+pub inline fn checkScalar(self: *Machine, value: Value) Error!void {
     switch (value) {
-        .omitted => return self.fail("omitted argument marker cannot be used as a value", .{}),
         .number => |numeric_value| if (!std.math.isFinite(numeric_value)) {
             return self.fail("arithmetic produced a non-finite value", .{});
         },
         .quantity => |quantity| if (!std.math.isFinite(quantity.value)) {
             return self.fail("arithmetic produced a non-finite quantity", .{});
         },
+        else => {},
+    }
+}
+
+pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
+    switch (value) {
+        .omitted => return self.fail("omitted argument marker cannot be used as a value", .{}),
+        .number, .quantity => try checkScalar(self, value),
         inline .vec2, .vec3 => |pair| if (!pair.isFinite()) {
             return self.fail("arithmetic produced a non-finite vector", .{});
         },
