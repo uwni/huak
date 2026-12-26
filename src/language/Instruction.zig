@@ -14,7 +14,9 @@ b: u32 = 0,
 /// A numeric mode requires proof of the exact tag of *every* input.
 /// Mixed operands, unit-bearing values and uncertain joins stay tagged.
 /// A mode never licenses skipping finite, overflow or domain checks.
-pub const Mode = enum { unallocated, tagged, int, number };
+/// A dead PC retains its opcode, immediates and location for inspection
+/// and static analysis. It cannot be used as an execution or task entry.
+pub const Mode = enum { unallocated, dead, tagged, int, number };
 
 pub const Op = enum {
     constant,
@@ -281,19 +283,28 @@ pub const Registers = struct {
     writes: Window,
 };
 
+/// The original load still checks initialization and consumes its tick.
+/// Its consumer reads the binding directly, so no value is copied.
+pub fn checksLocal(self: Instruction) bool {
+    return self.mode == .tagged and self.op == .load_local and self.dst == self.a;
+}
+
 /// Resolve all frame accesses. Declared locals are the frame prefix and a
 /// local's index is its register. Check descriptors, local count, definite
 /// assignment and actual representations separately against the function.
-pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, InvalidMode, InvalidRegister }!Registers {
+pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInstruction, InvalidMode, InvalidRegister }!Registers {
     const info = self.op.info();
     switch (self.mode) {
         .unallocated => return error.Unallocated,
+        .dead => return error.DeadInstruction,
         .tagged => {},
         .int, .number => if (info.numeric == .unsupported) return error.InvalidMode,
     }
     const n = self.arity() orelse return error.InvalidRegister;
     const writes: Window = if (info.effect == .write_local)
         .{ .base = self.a, .len = 1 }
+    else if (self.checksLocal())
+        .{ .base = self.dst, .len = 0 }
     else
         .{ .base = self.dst, .len = n.produced };
     if (!writes.fits(frame_len)) return error.InvalidRegister;

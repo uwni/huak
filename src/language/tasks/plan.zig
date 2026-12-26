@@ -4,34 +4,43 @@
 //! forward reads and initialization failures instead of inventing future values.
 const std = @import("std");
 const bc = @import("../bytecode.zig");
+const registers = @import("../registers.zig");
 const effects = @import("effects.zig");
 const Allocator = std.mem.Allocator;
 
-/// The regions belong to `allocator`. Planning state lives in arenas over
-/// `scratch_allocator` and is released before returning, so none of it stays
-/// with a Program. That allocator must return freed memory; an arena would
-/// keep every analysis until its own end.
-pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const bc.Program) Allocator.Error![]const bc.TaskRegion {
-    // Most scripts contain no user picture builders at all. Avoid constructing
-    // a function CFG (and multiplying allocation-failure test cases) for them.
-    if (!hasCandidate(program)) return &.{};
-    var temporary: std.heap.ArenaAllocator = .init(scratch_allocator);
-    defer temporary.deinit();
-    const scratch = temporary.allocator();
-    const summaries = (try effects.analyze(scratch, scratch_allocator, program)) orelse return &.{};
-    if (try effects.observesIdentity(scratch, scratch_allocator, program, summaries)) return &.{};
-    var regions: std.ArrayList(bc.TaskRegion) = .empty;
-    var remaining: usize = effects.limits.work;
-    for (program.functions, 0..) |function, index| {
-        if (!program.isEntry(index) or function.parameters.len != 0 or function.code.len == 0) continue;
-        const depths = (try stackDepths(scratch, function)) orelse continue;
-        const boundary = try bc.blockStarts(scratch, function.code);
+/// The compiler's temporary arena owns summaries and candidate regions.
+/// Nested effect analyses need a backing allocator that frees their arenas
+/// after each pass. Only finish() allocates in the resulting Program.
+pub const Builder = struct {
+    arena: Allocator,
+    backing: Allocator,
+    program: *const bc.Program,
+    summaries: []const effects.Summary,
+    regions: std.ArrayList(bc.TaskRegion) = .empty,
+    remaining: usize = effects.limits.work,
+
+    pub fn init(arena: Allocator, backing: Allocator, program: *const bc.Program) Allocator.Error!?Builder {
+        if (!hasCandidate(program)) return null;
+        const summaries = (try effects.analyze(arena, backing, program)) orelse return null;
+        if (try effects.observesIdentity(arena, backing, program, summaries)) return null;
+        return .{ .arena = arena, .backing = backing, .program = program, .summaries = summaries };
+    }
+
+    /// Process functions in index order. Heights describe pending expression
+    /// values even when a register was coalesced with a local binding.
+    pub fn add(self: *Builder, index: usize, layout: registers.Layout) Allocator.Error!void {
+        const program = self.program;
+        const function = program.functions[index];
+        if (!program.isEntry(index) or function.parameters.len != 0) return;
+        const scratch = self.arena;
+        const boundary = layout.starts;
+        const depths = layout.heights;
         var tasks: std.ArrayList(bc.Task) = .empty;
         var ip: usize = 0;
         while (ip < function.code.len) {
-            if (boundary[ip]) try flush(scratch, &regions, &tasks);
-            if (depths[ip] == null or depths[ip].? != 0) {
-                try flush(scratch, &regions, &tasks);
+            if (boundary[ip]) try flush(scratch, &self.regions, &tasks);
+            if (depths[ip] != 0) {
+                try flush(scratch, &self.regions, &tasks);
                 ip += 1;
                 continue;
             }
@@ -42,7 +51,7 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
                 const op = function.code[end].op;
                 if (op == .pop or effects.expressionBarrier(op)) break;
             }
-            if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] != null and depths[end].? == 1) {
+            if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] == 1) {
                 const global = function.code[end].a;
                 if (global < program.global_types.len and global < program.readonly_globals.len and
                     (program.global_types[global].is(.picture) or program.global_types[global].is(.object)) and !program.readonly_globals[global])
@@ -50,18 +59,18 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
                     // Include read-set initialization and duplicate-writer
                     // checks, not only opcode visits, in the planning budget.
                     const cost = end - start + program.global_types.len + tasks.items.len;
-                    if (cost > remaining) return &.{};
-                    remaining -= cost;
-                    const result = try effects.expression(scratch, scratch_allocator, program, summaries, function.code[start..end], &remaining);
-                    if (remaining == 0) return &.{};
+                    if (cost > self.remaining) return self.abort();
+                    self.remaining -= cost;
+                    const result = try effects.expression(scratch, self.backing, program, self.summaries, function.code[start..end], &self.remaining);
+                    if (self.remaining == 0) return self.abort();
                     if (result) |summary| {
-                        if (summary.reads.len > remaining) return &.{};
-                        remaining -= summary.reads.len;
+                        if (summary.reads.len > self.remaining) return self.abort();
+                        self.remaining -= summary.reads.len;
                         // This compact contract has no prior-version read slot.
                         // Keep self-rebinding serial rather than creating a cycle.
                         if (std.mem.findScalar(u32, summary.reads, global) == null) {
                             if ((tasks.items.len != 0 and tasks.items[tasks.items.len - 1].end + 1 != start) or containsWrite(tasks.items, global))
-                                try flush(scratch, &regions, &tasks);
+                                try flush(scratch, &self.regions, &tasks);
                             try tasks.append(scratch, .{ .function = @intCast(index), .start = @intCast(start), .end = @intCast(end), .global = global, .reads = summary.reads, .uses_typst = summary.uses_typst });
                             ip = end + 1;
                             continue;
@@ -69,13 +78,21 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
                     }
                 }
             }
-            try flush(scratch, &regions, &tasks);
+            try flush(scratch, &self.regions, &tasks);
             ip = if (end > start) end else start + 1;
         }
-        try flush(scratch, &regions, &tasks);
+        try flush(scratch, &self.regions, &tasks);
     }
-    return duplicate(allocator, regions.items);
-}
+
+    fn abort(self: *Builder) void {
+        self.regions.clearRetainingCapacity();
+        self.remaining = 0;
+    }
+
+    pub fn finish(self: *const Builder, allocator: Allocator) Allocator.Error![]const bc.TaskRegion {
+        return duplicate(allocator, self.regions.items);
+    }
+};
 
 fn hasCandidate(program: *const bc.Program) bool {
     if (program.entry < program.functions.len and entryCallsBuilder(program, program.entry)) return true;
@@ -133,35 +150,6 @@ fn duplicate(allocator: Allocator, regions: []const bc.TaskRegion) ![]const bc.T
     return output;
 }
 
-/// Establish actual reachable stack heights before choosing an empty-stack
-/// task entry. This also prevents a jump into the middle of a candidate RHS.
-fn stackDepths(allocator: Allocator, function: bc.Function) !?[]const ?usize {
-    const depths = try allocator.alloc(?usize, function.code.len);
-    @memset(depths, null);
-    depths[0] = 0;
-    var pending: std.ArrayList(usize) = .empty;
-    try pending.append(allocator, 0);
-    while (pending.pop()) |ip| {
-        const instruction = function.code[ip];
-        const effect = instruction.arity() orelse return null;
-        const depth = depths[ip].?;
-        if (depth < effect.consumed) return null;
-        const next = std.math.add(usize, depth - effect.consumed, effect.produced) catch return null;
-        for (instruction.successors(ip)) |successor| if (successor) |destination| {
-            if (!try setDepth(allocator, depths, &pending, destination, next)) return null;
-        };
-    }
-    return depths;
-}
-
-fn setDepth(allocator: Allocator, depths: []?usize, pending: *std.ArrayList(usize), ip: usize, depth: usize) !bool {
-    if (ip >= depths.len) return false;
-    if (depths[ip]) |existing| return existing == depth;
-    depths[ip] = depth;
-    try pending.append(allocator, ip);
-    return true;
-}
-
 const ProofTest = struct {
     const builtin = @import("../builtin.zig");
     const root = [_]bc.Instruction{
@@ -208,6 +196,22 @@ const ProofTest = struct {
         allocator.free(regions);
     }
 };
+
+fn build(allocator: Allocator, backing: Allocator, input: *const bc.Program) ![]const bc.TaskRegion {
+    var temporary: std.heap.ArenaAllocator = .init(backing);
+    defer temporary.deinit();
+    const scratch = temporary.allocator();
+    var program = input.*;
+    const functions = try scratch.dupe(bc.Function, input.functions);
+    program.functions = functions;
+    var planner = (try Builder.init(scratch, backing, &program)) orelse return &.{};
+    for (functions, 0..) |*function, index| {
+        const layout = try function.allocateRegisters(scratch, backing);
+        defer layout.deinit(backing);
+        try planner.add(index, layout);
+    }
+    return planner.finish(allocator);
+}
 
 fn namedAllocationExercise(allocator: Allocator) !void {
     var program = ProofTest.program(allocator);

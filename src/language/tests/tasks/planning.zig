@@ -73,8 +73,13 @@ test "task planning proves loop builders and transitive captures with and withou
         try std.testing.expectEqual(region.tasks[1].end + 1, region.end);
         for (region.tasks) |task| {
             try std.testing.expectEqualSlices(u32, &.{0}, task.reads);
-            try std.testing.expectEqual(bc.Op.store_global, program.functions[task.function].code[task.end].op);
-            try std.testing.expectEqual(task.global, program.functions[task.function].code[task.end].a);
+            const f = program.functions[task.function];
+            const store = f.code[task.end];
+            try std.testing.expectEqual(.store_global, store.op);
+            try std.testing.expectEqual(task.global, store.a);
+            try std.testing.expectEqual(.tagged, f.code[task.start].mode);
+            try std.testing.expectEqual(f.local_types.len, store.b);
+            try std.testing.expectEqual(f.code[task.end - 1].dst, store.b);
         }
     }
 }
@@ -284,11 +289,10 @@ test "task planning skips ordinary scripts without allocating and bounds helper 
     var ordinary = try compile(std.testing.allocator, "n:=1\nfn unused()->picture;return picture(640, 480);end;", "task-no-candidates.huak", .{}, &diagnostic);
     defer ordinary.deinit();
     var no_allocations = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
-    const regions = try task_plan.build(no_allocations.allocator(), no_allocations.allocator(), &ordinary);
-    try std.testing.expectEqual(@as(usize, 0), regions.len);
+    try std.testing.expect(try task_plan.Builder.init(no_allocations.allocator(), no_allocations.allocator(), &ordinary) == null);
     var single = try compile(std.testing.allocator, "a:=figure()\nfn figure()->picture;return picture(640, 480);end;", "task-one-candidate.huak", .{}, &diagnostic);
     defer single.deinit();
-    try std.testing.expectEqual(@as(usize, 0), (try task_plan.build(no_allocations.allocator(), no_allocations.allocator(), &single)).len);
+    try std.testing.expect(try task_plan.Builder.init(no_allocations.allocator(), no_allocations.allocator(), &single) == null);
 
     // A reverse dependency chain needs one summary round per helper. Exceeding
     // the proof budget must preserve valid source as ordinary serial bytecode.

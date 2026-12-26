@@ -152,8 +152,8 @@ the default run costs `29 × 200000 + 13 = 5800013` steps, as measured.
 
 ## Encoding measurements after the audit
 
-[Instruction.zig](../src/language/Instruction.zig) now holds one descriptor
-per opcode. At this stage the compiler and existing executor still use the
+[Instruction.zig](../src/language/Instruction.zig) holds one descriptor
+per opcode. At `5f4aaac` the compiler and executor still used the
 unallocated mode. The following comparison holds the instruction count and
 source map fixed. It measures layout before register allocation or removal
 of redundant instructions.
@@ -216,3 +216,34 @@ Compiler scratch and arena capacities must be remeasured after lowering.
 The two full-process high-water RSS readings were 23,625,728 and 31,391,744
 bytes. They include previous workloads and the dynamic library. These
 single runs do not isolate RSS effects or establish a speed change.
+
+## Assigning registers after optimization
+
+[registers.zig](../src/language/registers.zig) runs after constant-pool
+compaction, or directly after lowering when optimization is disabled.
+`Function.allocateRegisters(storage, scratch)` reads borrowed expression code.
+On success it replaces the function's code with one slice owned by `storage`
+and sets `frame_len`. The caller releases the returned layout with
+`layout.deinit(scratch)`. The compiler uses this layout to plan isolated
+picture tasks before releasing it. Failure leaves the function unchanged.
+
+Parameters and other locals occupy the frame prefix. Pending expression
+values on a control-flow edge occupy a consecutive suffix. Every edge
+entering a PC must agree on its length. A consumed suffix becomes available
+for the result once all inputs have been read. A call can use its complete
+private window until it returns. Even a zero-argument call gets a result
+slot above the values still needed by the caller.
+
+Within one block a consumer can read a local directly after its load.
+For a binary left operand, the intervening instruction must load a local,
+a global or a constant. The original load still checks initialization at
+its own PC. Its destination equals its source and `checksLocal()` identifies
+this case. Contiguous inputs always use temporaries, including one-item
+lists. This keeps arguments private during permutation and materialization.
+
+Each PC keeps its own origin and budget charge. Unreachable PCs retain their
+opcodes for static analysis and have mode `dead`. They have no registers and
+cannot serve as task entry points. The assembler rejects malformed expression
+flow and out-of-range locals on reachable edges. Code that tests runtime
+errors can instead supply explicit register instructions and a frame length.
+Execution still has to check each accessed operand on its actual path.

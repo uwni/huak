@@ -53,6 +53,9 @@ pub const SourceMap = union(enum) {
 
 pub const Function = struct {
     module: u32 = 0,
+    /// Total frame slots. Parameters and other locals occupy the prefix
+    /// [0, local_types.len). Temporaries may be reused after their last read.
+    frame_len: u32 = 0,
     name: []const u8,
     code: []const Instruction,
     locations: SourceMap = .{ .compact = &.{} },
@@ -71,6 +74,8 @@ pub const Function = struct {
     result: Type,
     local_types: []const Type,
     span: Span = .{ .start = 0, .end = 0 },
+
+    pub const allocateRegisters = @import("registers.zig").allocate;
 
     pub fn location(self: *const Function, ip: usize) Location {
         var value = self.locations.get(ip);
@@ -327,4 +332,5 @@ pub fn blockLayout(comptime Block: type, allocator: std.mem.Allocator, code: []c
 
 test {
     _ = @import("tests/bytecode.zig");
+    _ = @import("registers.zig");
 }

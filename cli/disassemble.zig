@@ -35,19 +35,59 @@ pub fn write(program: *const bc.Program, writer: *std.Io.Writer) !void {
     }
     for (program.functions, 0..) |function, index| {
         const module_name = if (function.module < program.modules.len) program.modules[function.module].name else program.name;
-        try writer.print("\nfn {d} {s} -> {f} [{s}]\n", .{ index, function.name, program.fmtType(function.result), module_name });
+        try writer.print("\nfn {d} {s} -> {f} [{s}]  {d} registers ({d} locals)\n", .{ index, function.name, program.fmtType(function.result), module_name, function.frame_len, function.local_types.len });
         for (function.code, 0..) |instruction, address| {
             const location = function.location(address);
             const source_module = location.module;
             const origin = if (source_module < program.modules.len) program.modules[source_module].source_text else program.source_text;
             const diagnostic: bc.source.Diagnostic = .{ .span = location.span };
             const position = diagnostic.position(origin);
-            // A Typst operand counts its captured pairs and tells whether the
-            // code uses `huak` as a whole value.
-            const captures: ?bc.TypstCaptures = if (instruction.op.info().effect == .typst) instruction.typstCaptures() else null;
-            const operand = if (captures) |typst| typst.pairs else instruction.b;
-            const whole = if (captures) |typst| typst.whole else false;
-            try writer.print("  {d:0>5} {s: <20} {d} {d}{s}  ; {d}:{d}\n", .{ address, @tagName(instruction.op), instruction.a, operand, if (whole) " huak" else "", position.line, position.column });
+            try writer.print("  {d:0>5} {s: <20}", .{ address, @tagName(instruction.op) });
+            try operands(writer, instruction, function.frame_len);
+            try writer.writeAll("  ; ");
+            if (source_module != function.module and source_module < program.modules.len)
+                try writer.print("{s}:", .{program.modules[source_module].name});
+            try writer.print("{d}:{d}\n", .{ position.line, position.column });
         }
+    }
+}
+
+fn window(writer: *std.Io.Writer, range: bc.Instruction.Window) !void {
+    if (range.len == 0) return;
+    try writer.print(" r{d}", .{range.base});
+    if (range.len > 1) try writer.print("..r{d}", .{range.base + range.len - 1});
+}
+
+fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
+    if (ins.mode == .dead) {
+        try writer.writeAll(" dead");
+    } else {
+        if (ins.mode != .tagged) try writer.print(" {s}", .{@tagName(ins.mode)});
+        const regs = try ins.registers(frame_len);
+        try window(writer, regs.writes);
+        if (ins.checksLocal()) try writer.writeAll(" check");
+        if (regs.writes.len != 0 and (regs.reads == .pair or regs.reads.window.len != 0))
+            try writer.writeAll(" <-");
+        switch (regs.reads) {
+            .window => |read| try window(writer, read),
+            .pair => |pair| try writer.print(" r{d}, r{d}", .{ pair[0], pair[1] }),
+        }
+    }
+    switch (ins.op) {
+        .constant => try writer.print("  k{d}", .{ins.a}),
+        .load_global, .store_global => try writer.print("  g{d}", .{ins.a}),
+        .jump, .jump_if_false => try writer.print("  @{d}", .{ins.a}),
+        .import_module, .check_module => try writer.print("  module {d}", .{ins.a}),
+        .call, .call_builtin, .call_value, .bind_function, .bind_arguments, .make_record => try writer.print("  {d} argc={d}", .{ ins.a, ins.b }),
+        .field, .set_field => try writer.print("  k{d} hint={d}", .{ ins.a, ins.b }),
+        .list_append_items => try writer.print("  count={d} rhs={d}", .{ ins.a, ins.b }),
+        .make_list, .make_dict => try writer.print("  count={d}", .{ins.a}),
+        .iterate_init, .slice => try writer.print("  mode={d}", .{ins.a}),
+        .typst, .typst_module, .typst_metrics => {
+            if (ins.op.info().pool == .string) try writer.print("  k{d}", .{ins.a});
+            const captures = ins.typstCaptures();
+            try writer.print("  pairs={d}{s}", .{ captures.pairs, if (captures.whole) " huak" else "" });
+        },
+        else => {},
     }
 }

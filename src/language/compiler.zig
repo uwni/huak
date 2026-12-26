@@ -107,10 +107,6 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // Publish only the final instruction and location columns. No discarded
     // lowering buffers or pre-compaction constant indices survive in Program.
     const functions = try memory.dupe(bc.Function, build.functions.items);
-    for (functions, build.locations.items) |*function, locations| {
-        function.code = try memory.dupe(bc.Instruction, function.code);
-        function.locations = try .init(memory, locations[0..function.code.len]);
-    }
     const constants = try memory.dupe(bc.Value, build.constants.items);
     const parameters = try build.parameters.toOwnedSlice(memory);
     const records = try build.records.toOwnedSlice(memory);
@@ -122,9 +118,16 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     const readonly = try build.readonly.toOwnedSlice(memory);
     var program: bc.Program = .{ .arena = undefined, .source_text = build.modules[0].source_text, .name = build.modules[0].name, .functions = functions, .constants = constants, .records = records, .function_types = function_types, .argument_bindings = argument_bindings, .parameters = parameters, .exports = build.modules[0].exports, .outputs = build.outputs, .modules = build.modules, .groups = groups, .global_names = global_names, .global_types = global_types, .readonly_globals = readonly, .entry = build.modules[0].entry };
     program.argument_names = try build.argument_names.toOwnedSlice(memory);
-    // Planning works in the caller's allocator and releases its state here;
-    // only the regions join Program memory.
-    program.task_regions = try task_plan.build(memory, allocator, &program);
+    // Summarize effects on linked expressions, then share each function's
+    // transient CFG with the planner. Only the regions survive publication.
+    var planner = try task_plan.Builder.init(syntax, allocator, &program);
+    for (functions, build.locations.items, 0..) |*function, locations, index| {
+        const layout = try function.allocateRegisters(memory, allocator);
+        defer layout.deinit(allocator);
+        function.locations = try .init(memory, locations[0..function.code.len]);
+        if (planner) |*p| try p.add(index, layout);
+    }
+    if (planner) |*p| program.task_regions = try p.finish(memory);
     // The regions are allocated in memory; copy the arena owner only afterwards.
     program.arena = arena;
     return program;

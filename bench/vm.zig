@@ -59,6 +59,10 @@ const Code = struct {
     static_instructions: usize = 0,
     bytecode_bytes: usize = 0,
     source_map_bytes: usize = 0,
+    frame_slots: usize = 0,
+    max_frame_slots: usize = 0,
+    local_loads: usize = 0,
+    coalesced_loads: usize = 0,
     globals: Slots = .{},
     locals: Slots = .{},
 
@@ -67,6 +71,13 @@ const Code = struct {
         code.globals.add(program.global_types);
         for (program.functions) |function| {
             code.locals.add(function.local_types);
+            code.frame_slots += function.frame_len;
+            code.max_frame_slots = @max(code.max_frame_slots, function.frame_len);
+            for (function.code) |ins| {
+                if (ins.op != .load_local or ins.mode == .dead) continue;
+                code.local_loads += 1;
+                code.coalesced_loads += @intFromBool(ins.checksLocal());
+            }
             code.static_instructions += function.code.len;
             code.bytecode_bytes += std.mem.sliceAsBytes(function.code).len;
             code.source_map_bytes += switch (function.locations) {
