@@ -46,10 +46,20 @@ test "disjoint operands, overlapping destinations and task results use the desig
     try t.expectEqual(50, serial.getGlobal("answer").?.int);
     var task = try Machine.init(t.allocator, &program, .{}, .{});
     defer task.deinit();
-    const value = try task.executeTask(.{ .function = 0, .start = 0, .end = 8, .global = 0, .reads = &.{} });
+    const work: bc.Task = .{ .function = 0, .start = 0, .end = 8, .global = 0, .reads = &.{} };
+    const value = try task.executeTask(work);
     try t.expectEqual(50, value.int);
     try t.expect(task.getGlobal("answer") == null);
     try t.expectEqual(task.steps + 1, serial.steps); // Only halt remains.
+
+    var failed = try Machine.init(t.allocator, &program, .{}, .{});
+    defer failed.deinit();
+    var invalid = work;
+    invalid.start = invalid.end;
+    try t.expectError(error.RuntimeFailed, failed.executeTask(invalid));
+    try t.expectError(error.RuntimeFailed, failed.executeTask(work));
+    try t.expectEqual(0, failed.steps);
+    try t.expectEqualStrings("invalid bytecode task", failed.failure.?.text());
 }
 
 test "a task charges its terminal store before reading an undefined result after a call" {
@@ -86,18 +96,21 @@ test "isolated entry checks the function, global metadata and result register be
         halt,
     };
     const task: bc.Task = .{ .function = 0, .start = 0, .end = 1, .global = 0, .reads = &.{} };
-    for (0..6) |i| {
+    const Defect = enum { result, store, names, readonly, nonentry, dead, unallocated, parameters };
+    for (std.enums.values(Defect)) |defect| {
         var code = valid;
         var functions = [_]bc.Function{ script(&code, 1), script(&.{halt}, 0) };
         var program = try testing.registerProgram(&functions, &.{}, &.{"value"}, &.{.int});
         defer program.deinit();
-        switch (i) {
-            0 => code[1].b = 1,
-            1 => code[1].mode = .dead,
-            2 => program.global_names = &.{},
-            3 => program.readonly_globals = &.{true},
-            4 => program.entry = 1,
-            else => {
+        switch (defect) {
+            .result => code[1].b = 1,
+            .store => code[1].mode = .dead,
+            .names => program.global_names = &.{},
+            .readonly => program.readonly_globals = &.{true},
+            .nonentry => program.entry = 1,
+            .dead => code[0].mode = .dead,
+            .unallocated => code[0].mode = .unallocated,
+            .parameters => {
                 functions[0].parameters = &.{.int};
                 functions[0].local_types = &.{.int};
                 functions[0].defaults = &.{Value{ .int = 7 }};

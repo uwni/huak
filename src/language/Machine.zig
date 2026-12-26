@@ -161,10 +161,14 @@ pub fn getGlobalAt(self: *const Machine, index: usize) ?Value {
     return self.globals[index];
 }
 
-pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
+fn beginExecution(self: *Machine) Error!void {
     if (self.failure != null) return error.RuntimeFailed;
     if (self.started) return self.fail("an execution cannot be reused; create a new Machine", .{});
     self.started = true;
+}
+
+pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
+    try self.beginExecution();
     if (!self.parameters_prepared) {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
@@ -186,9 +190,8 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
 /// Execute the RHS and charge and validate its final store in source order.
 /// Only the coordinator publishes the checked value to other tasks.
 pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
-    if (self.started) return error.RuntimeFailed;
+    try self.beginExecution();
     if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
-    self.started = true;
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
     try function_calls.enter(self, task.function, .empty, .external);
     self.frames.items[0].ip = task.start;

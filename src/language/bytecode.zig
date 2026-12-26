@@ -176,8 +176,10 @@ pub const Task = struct {
         if (self.function >= program.functions.len or !program.isEntry(self.function)) return false;
         const f = &program.functions[self.function];
         if (f.parameters.len != 0 or self.start >= self.end or self.end >= f.code.len) return false;
+        _ = f.code[self.start].registers(f.frame_len) catch return false;
         const store = f.code[self.end];
-        return store.op == .store_global and store.mode == .tagged and store.a == self.global and store.b < f.frame_len and
+        _ = store.registers(f.frame_len) catch return false;
+        return store.op == .store_global and store.a == self.global and
             self.global < program.global_types.len and self.global < program.readonly_globals.len and !program.readonly_globals[self.global];
     }
 };
