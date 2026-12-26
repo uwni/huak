@@ -32,7 +32,7 @@ pub fn call(self: *Analysis, state: *State, instruction_: bc.Instruction, compti
             try self.push(state, result);
         },
         .call_value, .bind_function => {
-            const effect = instruction_.stackEffect();
+            const effect = instruction_.arity() orelse return self.invalid();
             if (effect.consumed > state.stack.items.len) return self.invalid();
             const values = state.stack.items[state.stack.items.len - effect.consumed ..];
             const function = values[0];

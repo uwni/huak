@@ -29,7 +29,7 @@ test "literal append elision combines one operation with both spans and nested c
         try std.testing.expectEqual(count, append.a);
         try std.testing.expectEqual(prepare_span.start, append.b);
         try std.testing.expectEqualDeep(append_span, locations[result.len - 2].span);
-        try std.testing.expectEqualDeep(Instruction.StackEffect{ .consumed = @as(usize, count) + 1, .produced = 0 }, append.stackEffect());
+        try std.testing.expectEqualDeep(Instruction.Arity{ .consumed = count + 1, .produced = 0 }, append.arity().?);
     }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

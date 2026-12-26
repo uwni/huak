@@ -39,11 +39,8 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
             var end = ip;
             while (end < function.code.len) : (end += 1) {
                 if (end != start and boundary[end]) break;
-                switch (function.code[end].op) {
-                    .jump, .jump_if_false, .return_value, .halt, .import_module, .typst, .typst_module, .typst_metrics, .store_local, .load_local, .list_append, .list_append_items, .make_dict, .make_record, .set_index, .set_field => break,
-                    else => {},
-                }
-                if (function.code[end].op == .store_global or function.code[end].op == .pop) break;
+                const op = function.code[end].op;
+                if (op == .pop or effects.expressionBarrier(op)) break;
             }
             if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] != null and depths[end].? == 1) {
                 const global = function.code[end].a;
@@ -146,7 +143,7 @@ fn stackDepths(allocator: Allocator, function: bc.Function) !?[]const ?usize {
     try pending.append(allocator, 0);
     while (pending.pop()) |ip| {
         const instruction = function.code[ip];
-        const effect = instruction.stackEffect();
+        const effect = instruction.arity() orelse return null;
         const depth = depths[ip].?;
         if (depth < effect.consumed) return null;
         const next = std.math.add(usize, depth - effect.consumed, effect.produced) catch return null;

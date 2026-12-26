@@ -85,10 +85,17 @@ pub fn mayHandle(kind: bc.Type) bool {
 
 fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindings) bool {
     var remaining: usize = limits.work - @min(limits.work, code.len);
-    for (code) |instruction| switch (instruction.op) {
-        .constant => if (instruction.a >= constants.len) return false,
-        .field, .set_field, .typst, .typst_module => if (instruction.a >= constants.len or constants[instruction.a] != .string) return false,
-        .bind_arguments => {
+    for (code) |instruction| {
+        const info = instruction.op.info();
+        if (info.flow.hasTarget() and instruction.a >= code.len) return false;
+        if (info.pool != .none and instruction.a >= constants.len) return false;
+        if (info.pool == .string and constants[instruction.a] != .string) return false;
+        switch (info.effect) {
+            .read_global, .write_global => if (instruction.a >= bindings.global_types.len) return false,
+            .read_local, .write_local => if (instruction.a >= bindings.local_types.len) return false,
+            else => {},
+        }
+        if (instruction.op == .bind_arguments) {
             if (instruction.a >= bindings.argument_bindings.len) return false;
             const binding = bindings.argument_bindings[instruction.a];
             if (binding.slots.len != instruction.b or binding.parameter_count != instruction.b or instruction.b > limits.stack) return false;
@@ -99,12 +106,8 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
                 if (slot >= instruction.b or supplied.isSet(slot)) return false;
                 supplied.set(slot);
             }
-        },
-        .load_global, .store_global => if (instruction.a >= bindings.global_types.len) return false,
-        .load_local, .store_local => if (instruction.a >= bindings.local_types.len) return false,
-        .jump, .jump_if_false => if (instruction.a >= code.len) return false,
-        else => {},
-    };
+        }
+    }
     return true;
 }
 

@@ -169,7 +169,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                 ip.* = self.pc;
                 const ins = f.code[self.pc];
                 self.pc += 1;
-                const consumed = @call(.always_inline, bc.Instruction.stackEffect, .{ins}).consumed;
+                const consumed = (@call(.always_inline, bc.Instruction.arity, .{ins}) orelse return error.Unsupported).consumed;
                 if (consumed > self.frame.items.len - stackBase(f)) return error.Unsupported;
                 const first = self.frame.items.len - consumed;
                 const args = self.frame.items[first..];

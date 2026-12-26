@@ -149,3 +149,70 @@ the default run costs `29 × 200000 + 13 = 5800013` steps, as measured.
    then compare optimized and unoptimized execution against their respective
    baselines, including malformed programs, callbacks, worker failures,
    Typst batches and symbolic limits.
+
+## Encoding measurements after the audit
+
+[Instruction.zig](../src/language/Instruction.zig) now holds one descriptor
+per opcode. At this stage the compiler and existing executor still use the
+unallocated mode. The following comparison holds the instruction count and
+source map fixed. It measures layout before register allocation or removal
+of redundant instructions.
+
+For the 13 VM inputs, `huak disassemble` at the stack baseline printed 956
+instructions. The largest existing `a` and `b` were 244 and 97. Repeating
+the count for each of the 21 top-level `examples/language/*.huak` programs,
+including each program's imported code, gave 70,847 instructions.
+Of these, 5,973 already had at least one operand above 255. The maxima were
+546 and 8,736. These counts exclude future register pressure. The packed
+Typst whole-module flag also needs bit 31, including for zero captured pairs.
+
+| Layout | Bits for dst, a, b | Bytes for 956 instructions before any extensions |
+| --- | --- | ---: |
+| 32 bits with 6-bit op and 2-bit mode | 8, 8, 8 | 3,824 |
+| 64 bits with 16-bit header | 16, 16, 16 | 7,648 |
+| 96 bits with 16-bit header | 16, 32, 32 | 11,472 |
+| Selected native struct | 32, 32, 32 | 15,296 |
+
+The first three rows are size calculations. Their narrower fields would
+require a checked wide encoding or a second lookup for large operands.
+The selected layout supports direct indexing by PC and full-width operands
+with no extension words. A separate fourth u32 input base would increase
+the total to 19,120 bytes. For calls, named bindings, records, fields and
+Typst, the compiler can reserve an exclusive contiguous window at dst.
+The callee may use every argument before the first slot receives the
+result. Binary operators take two independent frame indices in a and b.
+A local's index addresses the frame prefix. The decoder checks bounds
+using the remaining frame length, including for empty argument windows.
+
+The [instruction tests](../src/language/tests/instruction.zig) check a
+16-byte size and 4-byte alignment on aarch64 macOS and wasm32-wasi,
+including register 70,000 and windows near the u32 limit. Run the latter
+with `zig test src/language/Instruction.zig -target wasm32-wasi -O ReleaseSafe --test-cmd wasmtime --test-cmd-bin`.
+
+Against `184ba13` with the same ReleaseFast benchmark and input hashes,
+all 13 results, static instruction counts and charged VM steps matched.
+Code grew by 3,824 bytes. Compact locations still occupied 11,472 bytes.
+The table gives changes in **bytes** for allocator capacities per input.
+The execution peak was unchanged for every case. The largest compiler peak
+increase was on `mandel`, far above the 572-byte increase in its code.
+Compiler scratch and arena capacities must be remeasured after lowering.
+
+| Input | Program live | Compiler peak |
+| --- | ---: | ---: |
+| pi | +264 | −502 |
+| fib | +366 | +4,204 |
+| poly | +276 | +640 |
+| call | 0 | +140 |
+| trig | +228 | +938 |
+| rec | 0 | −596 |
+| mandel | +858 | +41,992 |
+| mat | +1,488 | +2,180 |
+| string | +270 | −480 |
+| list | +582 | +688 |
+| dict | +402 | +3,402 |
+| record | 0 | −158 |
+| units | +288 | +1,860 |
+
+The two full-process high-water RSS readings were 23,625,728 and 31,391,744
+bytes. They include previous workloads and the dynamic library. These
+single runs do not isolate RSS effects or establish a speed change.

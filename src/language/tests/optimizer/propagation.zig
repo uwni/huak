@@ -185,7 +185,7 @@ test "propagation unknown fields imports and typography remain host barriers" {
         try code.appendSlice(t.allocator, &.{ testing.ins(.constant, 0), testing.ins(.store_global, 0) });
         if (barrier.op == .field) try code.append(t.allocator, testing.ins(.constant, 0));
         try code.append(t.allocator, barrier);
-        if (barrier.stackEffect().produced != 0) try code.append(t.allocator, testing.ins(.pop, 0));
+        if (barrier.arity().?.produced != 0) try code.append(t.allocator, testing.ins(.pop, 0));
         try code.appendSlice(t.allocator, &.{ testing.ins(.load_global, 0), testing.ins(.pop, 0), testing.ins(.halt, 0) });
         try t.expect((try propagation.rewrite(t.allocator, code.items, t.allocator, &constants, .{ .global_types = &.{.int} })) == null);
     }

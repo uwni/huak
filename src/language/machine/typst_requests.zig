@@ -70,7 +70,7 @@ pub fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, frame_ind
     const text = try interpreter.stringConstant(self, instruction.a);
     if (self.host.vtable.typst == null) return self.fail("Typst content requires a host", .{});
     const operands = instruction.typstCaptures();
-    const length = @as(usize, operands.pairs) * 2;
+    const length = instruction.arity().?.consumed;
     if (length > self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
     const offset = self.stack.items.len - length;
     const captured = (try captures(self.gpa, self.stack.items[offset..])) orelse return self.fail(invalid_captures, .{});
@@ -85,7 +85,7 @@ pub fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, frame_ind
 /// captured shows.
 pub fn textMetrics(self: *Machine, instruction: bytecode.Instruction) Error!void {
     if (self.host.vtable.typstMetrics == null) return self.fail("typ.metrics requires a Typst host", .{});
-    const length = @as(usize, instruction.typstCaptures().pairs) * 2;
+    const length = instruction.arity().?.consumed;
     if (length > self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
     const offset = self.stack.items.len - length;
     const captured = (try captures(self.gpa, self.stack.items[offset..])) orelse return self.fail(invalid_captures, .{});
@@ -101,9 +101,9 @@ pub fn createModule(self: *Machine, instruction: bytecode.Instruction) Error!voi
     const code = try interpreter.stringConstant(self, instruction.a);
     if (self.host.vtable.typstModule == null) return self.fail("typ.module requires a Typst host", .{});
     const operands = instruction.typstCaptures();
-    const length = @as(usize, operands.pairs) * 2;
-    if (length >= self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
-    const offset = self.stack.items.len - length - 1;
+    const length = instruction.arity().?.consumed;
+    if (length > self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
+    const offset = self.stack.items.len - length;
     const name = self.stack.items[offset];
     if (name != .string or name.string.len == 0 or !std.unicode.utf8ValidateSlice(name.string)) return self.fail("invalid Typst capture operands", .{});
     const captured = (try captures(self.gpa, self.stack.items[offset + 1 ..])) orelse return self.fail(invalid_captures, .{});
@@ -160,7 +160,7 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame_index: usize, fu
     if (position + 1 >= function.code.len) return null;
     const produce = function.code[position];
     if (produce.op != .typst or produce.a >= self.program.constants.len or self.program.constants[produce.a] != .string) return null;
-    const count = @as(usize, produce.typstCaptures().pairs) * 2;
+    const count = produce.arity().?.consumed;
     const values = if (first) blk: {
         if (count > self.stack.items.len) return null;
         break :blk self.stack.items[self.stack.items.len - count ..];

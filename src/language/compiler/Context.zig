@@ -44,10 +44,13 @@ pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) 
 }
 pub fn emit(self: *Context, op: bc.Op, a: u32, b: u32, span: Span) !u32 {
     const instruction: bc.Instruction = .{ .op = op, .a = a, .b = b };
-    const effect = instruction.stackEffect();
-    std.debug.assert(self.stack_depth >= effect.consumed);
-    self.stack_depth = self.stack_depth - effect.consumed + effect.produced;
-    if (op == .call or op == .call_value or op == .import_module) self.type_env.invalidateGlobals();
+    const arity = instruction.arity() orelse return self.compiler.fail(span, "program exceeds bytecode index capacity", .{});
+    std.debug.assert(self.stack_depth >= arity.consumed);
+    self.stack_depth = self.stack_depth - arity.consumed + arity.produced;
+    switch (op.info().effect) {
+        .call, .import_module => self.type_env.invalidateGlobals(),
+        else => {},
+    }
     if (self.type_only) return 0;
     const index = try self.compiler.narrow(self.code.len, span);
     try self.code.append(self.compiler.build.syntax_allocator, .{

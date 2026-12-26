@@ -1,0 +1,326 @@
+//! One fixed-width instruction per PC. Unallocated expressions and their
+//! assigned frame-relative registers share the same instruction format.
+//! Each PC retains its own source map entry and costs one tick before any
+//! checks or writes. Extra work never moves to a later PC.
+const std = @import("std");
+const Instruction = @This();
+
+op: Op,
+mode: Mode = .unallocated,
+dst: u32 = 0,
+a: u32 = 0,
+b: u32 = 0,
+
+/// A numeric mode requires proof of the exact tag of *every* input.
+/// Mixed operands, unit-bearing values and uncertain joins stay tagged.
+/// A mode never licenses skipping finite, overflow or domain checks.
+pub const Mode = enum { unallocated, tagged, int, number };
+
+pub const Op = enum {
+    constant,
+    load_global,
+    store_global,
+    load_local,
+    store_local,
+    pop,
+    duplicate,
+    add,
+    subtract,
+    multiply,
+    divide,
+    remainder,
+    power,
+    positive,
+    negate,
+    logical_not,
+    equal,
+    not_equal,
+    less,
+    less_equal,
+    greater,
+    greater_equal,
+    jump,
+    jump_if_false,
+    iterate_init,
+    iterate_test,
+    iterate_advance,
+    call,
+    call_builtin,
+    /// Callee followed by b arguments; a=0 is positional, otherwise names[a-1].
+    call_value,
+    bind_function,
+    import_module,
+    check_module,
+    return_value,
+    make_vec2,
+    make_vec3,
+    make_list,
+    /// a key/value pairs, in source order.
+    make_dict,
+    /// a=Program.records index, b=complete field count.
+    make_record,
+    /// Reorder already evaluated arguments. a=descriptor, b=source count.
+    bind_arguments,
+    list_append,
+    /// target, a literal items -> no result. b=RHS span start; span=append.
+    /// Materializes and validates the items before checking the target.
+    list_append_items,
+    index,
+    set_index,
+    /// object, start, stop, step -> new shallow list. a=1 omits stop;
+    /// its slot is unit. a=0 requires an explicit integer stop.
+    slice,
+    field,
+    set_field,
+    /// Typst content constant a and captured (name, value) pairs -> text; b
+    /// is a TypstCaptures. A pair named `.member.path` applies that member
+    /// of its typ.module value around the content; these follow the data
+    /// pairs, outermost first.
+    typst,
+    /// Typst file content constant a, a name string and captured (name,
+    /// value) pairs -> a typ.module of that name snapshotting the data; b is
+    /// a TypstCaptures. The span covers exactly the code in its module source.
+    typst_module,
+    /// `.member.path` pairs, as typst takes its shows -> the font metrics of
+    /// the text style typ content starts in under those shows; b is a
+    /// TypstCaptures.
+    typst_metrics,
+    halt,
+
+    pub fn info(self: Op) Info {
+        return descriptions.get(self);
+    }
+
+    fn describe(self: Op) Info {
+        return switch (self) {
+            .constant => .{ .pool = .value },
+            .load_global => .{ .effect = .read_global },
+            .store_global => .{ .inputs = .{ .b = .one }, .outputs = .none, .effect = .write_global },
+            .load_local => .{ .effect = .read_local },
+            .store_local => .{ .inputs = .{ .b = .one }, .outputs = .none, .effect = .write_local },
+            .pop => .{ .inputs = .{ .b = .one }, .outputs = .none, .failure = .structural },
+            // Materialize once. Both destinations share the resulting identity.
+            .duplicate => .{ .inputs = .{ .b = .one }, .outputs = .two },
+            .positive => .{ .inputs = .{ .b = .one }, .numeric = .same },
+            .negate => .{ .inputs = .{ .b = .one }, .numeric = .same, .effect = .operator },
+            .logical_not => .{ .inputs = .{ .b = .one } },
+            .add, .subtract, .multiply, .remainder => .{ .inputs = .ab, .numeric = .same, .effect = .operator },
+            .divide, .power => .{ .inputs = .ab, .numeric = .number, .effect = .operator },
+            .equal, .not_equal => .{ .inputs = .ab, .numeric = .boolean, .effect = .read_object, .extra = .equality },
+            .less, .less_equal, .greater, .greater_equal => .{ .inputs = .ab, .numeric = .boolean },
+            .jump => .{ .flow = .jump, .outputs = .none, .failure = .structural },
+            .jump_if_false => .{ .flow = .branch, .inputs = .{ .b = .one }, .outputs = .none },
+            .iterate_init => .{ .inputs = .{ .b = .iterable }, .outputs = .three, .effect = .read_object },
+            .iterate_test, .iterate_advance => .{ .inputs = .{ .b = .three }, .outputs = .two, .effect = .read_object },
+            .call => .{ .inputs = .{ .dst = .arguments }, .effect = .call },
+            .call_builtin => .{ .inputs = .{ .dst = .arguments }, .effect = .builtin },
+            .call_value => .{ .inputs = .{ .dst = .callable }, .effect = .call },
+            .bind_function => .{ .inputs = .{ .dst = .callable }, .effect = .construct },
+            .import_module => .{ .outputs = .none, .effect = .import_module },
+            .check_module => .{ .outputs = .none, .effect = .check_module },
+            .return_value => .{ .inputs = .{ .b = .one }, .outputs = .none, .flow = .stop },
+            .make_vec2 => .{ .inputs = .ab },
+            .make_vec3 => .{ .inputs = .{ .b = .three } },
+            .make_list => .{ .inputs = .{ .b = .elements }, .effect = .construct },
+            .make_dict => .{ .inputs = .{ .b = .entries }, .effect = .construct },
+            .make_record => .{ .inputs = .{ .dst = .arguments }, .effect = .construct },
+            .bind_arguments => .{ .inputs = .{ .dst = .arguments }, .outputs = .arguments },
+            .list_append => .{ .inputs = .ab, .outputs = .none, .effect = .mutate },
+            .list_append_items => .{ .inputs = .{ .dst = .target_items }, .outputs = .none, .effect = .mutate, .failure = .literal_then_target },
+            .index => .{ .inputs = .ab, .effect = .read_object },
+            .set_index => .{ .inputs = .{ .b = .three }, .outputs = .none, .effect = .mutate },
+            .slice => .{ .inputs = .{ .b = .four }, .effect = .read_object, .extra = .slice },
+            // a names the field, b is the optional one-based record field index.
+            .field => .{ .inputs = .{ .dst = .one }, .pool = .string, .effect = .field },
+            .set_field => .{ .inputs = .{ .dst = .two }, .outputs = .none, .pool = .string, .effect = .mutate },
+            .typst => .{ .inputs = .{ .dst = .captures }, .pool = .string, .effect = .typst },
+            .typst_module => .{ .inputs = .{ .dst = .named_captures }, .pool = .string, .effect = .typst },
+            .typst_metrics => .{ .inputs = .{ .dst = .captures }, .effect = .typst },
+            .halt => .{ .outputs = .none, .flow = .stop, .failure = .structural },
+        };
+    }
+};
+
+const descriptions = table: {
+    var entries: std.EnumArray(Op, Info) = undefined;
+    for (std.enums.values(Op)) |op| entries.set(op, op.describe());
+    break :table entries;
+};
+
+pub const Flow = enum {
+    next,
+    jump,
+    branch,
+    stop,
+
+    pub fn hasTarget(self: Flow) bool {
+        return self == .jump or self == .branch;
+    }
+};
+
+/// External dependencies in addition to explicit temporary operands.
+/// An operator can enter the host for handles. A field read can also enter
+/// the host. Calls require a callee or builtin-specific effect proof.
+pub const Effect = enum {
+    value,
+    read_global,
+    write_global,
+    read_local,
+    write_local,
+    operator,
+    construct,
+    read_object,
+    mutate,
+    field,
+    call,
+    builtin,
+    import_module,
+    check_module,
+    typst,
+};
+
+pub const Info = struct {
+    /// Binary sources are independent. Other inputs form a contiguous
+    /// window starting at b or, when both immediates are occupied, at dst.
+    /// A dst window is exclusive staging space. Read all arguments before
+    /// committing results, including across callbacks. No still-live value
+    /// may be lost to the overwrite. A zero-argument call still writes dst.
+    inputs: union(enum) { none, ab, b: Count, dst: Count } = .none,
+    outputs: Count = .one,
+    flow: Flow = .next,
+    effect: Effect = .value,
+    /// Constant pool reference in a.
+    pool: enum { none, value, string } = .none,
+    /// Result tag for homogeneous int or number inputs only.
+    numeric: enum { unsupported, same, number, boolean } = .unsupported,
+    /// Malformed code and exhausted budgets can fail on any instruction.
+    /// Literal validation uses b as the RHS start before target checks.
+    failure: enum { structural, checked, literal_then_target } = .checked,
+    /// Additional ticks at this PC, including the root pair for equality.
+    /// Re-entered code (calls and module initializers) pays at its own PCs.
+    extra: enum { none, equality, slice } = .none,
+};
+
+const Count = enum {
+    none,
+    one,
+    two,
+    three,
+    four,
+    iterable,
+    elements,
+    entries,
+    arguments,
+    callable,
+    target_items,
+    captures,
+    named_captures,
+
+    fn resolve(count: Count, ins: Instruction) ?u32 {
+        return switch (count) {
+            .none => 0,
+            .one => 1,
+            .two => 2,
+            .three => 3,
+            .four => 4,
+            .iterable => if (ins.a == 0) 3 else 1,
+            .elements => ins.a,
+            .entries => std.math.mul(u32, ins.a, 2) catch null,
+            .arguments => ins.b,
+            .callable => std.math.add(u32, ins.b, 1) catch null,
+            .target_items => std.math.add(u32, ins.a, 1) catch null,
+            .captures, .named_captures => @as(u32, ins.typstCaptures().pairs) * 2 + @intFromBool(count == .named_captures),
+        };
+    }
+};
+
+/// Operand b of typst, typst_module and typst_metrics.
+pub const TypstCaptures = packed struct(u32) {
+    /// (name, value) pairs in source order.
+    pairs: u31 = 0,
+    /// The code uses `huak` as a whole value, so the host binds it even when
+    /// no member is captured.
+    whole: bool = false,
+};
+
+pub fn moduleReady(self: Instruction, states: []const u8) bool {
+    return self.a < states.len and states[self.a] == 2;
+}
+
+pub fn typstCaptures(self: Instruction) TypstCaptures {
+    return @bitCast(self.b);
+}
+
+pub const Arity = struct { consumed: u32, produced: u32 };
+
+/// The expression operands only. A binding access is an additional effect.
+/// Overflow cannot describe a valid window on either 32- or 64-bit targets.
+pub fn arity(self: Instruction) ?Arity {
+    const info = self.op.info();
+    return .{
+        .consumed = switch (info.inputs) {
+            .none => 0,
+            .ab => 2,
+            .b, .dst => |count| count.resolve(self) orelse return null,
+        },
+        .produced = info.outputs.resolve(self) orelse return null,
+    };
+}
+
+pub const Window = struct {
+    base: u32,
+    len: u32,
+
+    fn fits(self: Window, frame_len: u32) bool {
+        return self.base <= frame_len and self.len <= frame_len - self.base;
+    }
+};
+
+pub const Registers = struct {
+    reads: union(enum) { window: Window, pair: [2]u32 },
+    writes: Window,
+};
+
+/// Resolve all frame accesses. Declared locals are the frame prefix and a
+/// local's index is its register. Check descriptors, local count, definite
+/// assignment and actual representations separately against the function.
+pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, InvalidMode, InvalidRegister }!Registers {
+    const info = self.op.info();
+    switch (self.mode) {
+        .unallocated => return error.Unallocated,
+        .tagged => {},
+        .int, .number => if (info.numeric == .unsupported) return error.InvalidMode,
+    }
+    const n = self.arity() orelse return error.InvalidRegister;
+    const writes: Window = if (info.effect == .write_local)
+        .{ .base = self.a, .len = 1 }
+    else
+        .{ .base = self.dst, .len = n.produced };
+    if (!writes.fits(frame_len)) return error.InvalidRegister;
+    const window: Window = switch (info.inputs) {
+        .none => if (info.effect == .read_local) .{ .base = self.a, .len = 1 } else .{ .base = 0, .len = 0 },
+        .ab => {
+            if (self.a >= frame_len or self.b >= frame_len) return error.InvalidRegister;
+            return .{ .reads = .{ .pair = .{ self.a, self.b } }, .writes = writes };
+        },
+        .b => .{ .base = self.b, .len = n.consumed },
+        .dst => .{ .base = self.dst, .len = n.consumed },
+    };
+    if (!window.fits(frame_len)) return error.InvalidRegister;
+    return .{ .reads = .{ .window = window }, .writes = writes };
+}
+
+/// The false edge precedes fallthrough. Consumers validate each target
+/// against the current function, including fallthrough at the end of code.
+pub fn successors(self: Instruction, ip: usize) [2]?usize {
+    return switch (self.op.info().flow) {
+        .stop => .{ null, null },
+        .jump => .{ self.a, null },
+        .branch => .{ self.a, ip + 1 },
+        .next => .{ ip + 1, null },
+    };
+}
+
+test {
+    _ = @import("tests/instruction.zig");
+}

@@ -46,7 +46,10 @@ fn pop(self: *Analysis) propagation.Fact {
 }
 
 fn unknownResult(self: *Analysis, instruction: bc.Instruction, result: propagation.Fact) Allocator.Error!void {
-    const effect = instruction.stackEffect();
+    const effect = instruction.arity() orelse {
+        self.invalid = true;
+        return;
+    };
     if (effect.consumed > self.stack.items.len) {
         self.invalid = true;
         return;
@@ -107,7 +110,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
         .bind_arguments => try self.bindArguments(instruction),
         .positive, .negate, .logical_not => {
             const operand = self.pop();
-            if (instruction.op == .negate and operand.may_handle) self.forgetBindings();
+            if (instruction.op.info().effect == .operator and operand.may_handle) self.forgetBindings();
             try self.push(.{
                 .value = if (operand.value) |value| values.unary(instruction.op, value) else null,
                 .may_handle = instruction.op != .logical_not and operand.may_handle,
@@ -129,10 +132,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
         => {
             const right = self.pop();
             const left = self.pop();
-            const native = switch (instruction.op) {
-                .add, .subtract, .multiply, .divide, .remainder, .power => left.may_handle or right.may_handle,
-                else => false,
-            };
+            const native = instruction.op.info().effect == .operator and (left.may_handle or right.may_handle);
             if (native) self.forgetBindings();
             const result = if (left.value != null and right.value != null) values.binary(instruction.op, left.value.?, right.value.?) else null;
             try self.push(.{ .value = if (result != null and values.scalarValid(result.?)) result else null, .may_handle = native });

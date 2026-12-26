@@ -73,13 +73,13 @@ pub fn expectTypstRequests(program: *const bc.Program, function: bc.Function, ex
         try std.testing.expectEqual(want.whole, instruction.typstCaptures().whole);
         // A module's name precedes its captured pairs.
         const named = instruction.op == .typst_module;
-        try std.testing.expectEqual(pairs * 2 + @intFromBool(named), instruction.stackEffect().consumed);
+        try std.testing.expectEqual(pairs * 2 + @intFromBool(named), instruction.arity().?.consumed);
         if (want.module) |name| {
             const constant = function.code[position - pairs * 2 - 1];
             try std.testing.expectEqual(bc.Op.constant, constant.op);
             try std.testing.expectEqualStrings(name, program.constants[constant.a].string);
         }
-        try std.testing.expectEqual(@as(usize, 1), instruction.stackEffect().produced);
+        try std.testing.expectEqual(@as(usize, 1), instruction.arity().?.produced);
         const inputs = function.code[position - pairs * 2 .. position];
         for (want.names, 0..) |name, capture| {
             try std.testing.expectEqual(bc.Op.constant, inputs[capture * 2].op);

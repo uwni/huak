@@ -11,10 +11,6 @@ const unary = immutable.unary;
 const binary = immutable.binary;
 const optimizer = @import("../optimizer.zig");
 
-fn isJump(op: bc.Op) bool {
-    return op == .jump or op == .jump_if_false;
-}
-
 /// Rewrites only contract a block. The output column cannot overtake the
 /// corresponding input, so origins can follow survivors in their own buffer.
 const Output = struct {
@@ -44,7 +40,7 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
     // Malformed bytecode remains the VM's responsibility. Avoid changing its
     // error merely because this pass also serves low-level embedding callers.
     for (code) |instruction| {
-        if ((isJump(instruction.op) and instruction.a >= code.len) or
+        if ((instruction.op.info().flow.hasTarget() and instruction.a >= code.len) or
             (instruction.op == .constant and instruction.a >= constants.items.len))
             return allocator.dupe(Instruction, code);
     }
@@ -120,7 +116,7 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
         rewritten.append(instruction, origin);
     }
     old_to_new[code.len] = rewritten.items.len;
-    for (rewritten.items) |*instruction| if (isJump(instruction.op)) {
+    for (rewritten.items) |*instruction| if (instruction.op.info().flow.hasTarget()) {
         instruction.a = std.math.cast(u32, old_to_new[instruction.a]) orelse return error.BytecodeCapacity;
     };
     return removeUnreachable(allocator, scratch, rewritten.items, locations);
@@ -137,15 +133,9 @@ fn removeUnreachable(allocator: Allocator, scratch: Allocator, code: []const Ins
         while (current < code.len and !reachable[current]) : (current += 1) {
             reachable[current] = true;
             const instruction = code[current];
-            switch (instruction.op) {
-                .jump => {
-                    try pending.append(scratch, instruction.a);
-                    break;
-                },
-                .jump_if_false => try pending.append(scratch, instruction.a),
-                .return_value, .halt => break,
-                else => {},
-            }
+            const flow = instruction.op.info().flow;
+            if (flow.hasTarget()) try pending.append(scratch, instruction.a);
+            if (flow == .jump or flow == .stop) break;
         }
     }
     // A jump into the next surviving instruction has the same effect as
@@ -172,7 +162,7 @@ fn removeUnreachable(allocator: Allocator, scratch: Allocator, code: []const Ins
         if (!keep) continue;
         result[destination] = instruction;
         if (locations.len != 0) locations[destination] = locations[index];
-        if (isJump(instruction.op)) result[destination].a = positions[instruction.a];
+        if (instruction.op.info().flow.hasTarget()) result[destination].a = positions[instruction.a];
         destination += 1;
     }
     return result;

@@ -74,33 +74,20 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 return .boolean;
             }
             const right = try expressions.compileExpression(self, context, binary_.right);
-            const result = try binaryType(self, binary_.op, left, right, span);
-            _ = try context.emit(switch (binary_.op) {
-                .add => .add,
-                .subtract => .subtract,
-                .multiply => .multiply,
-                .divide => .divide,
-                .remainder => .remainder,
-                .power => .power,
-                .equal => .equal,
-                .not_equal => .not_equal,
-                .less => .less,
-                .less_equal => .less_equal,
-                .greater => .greater,
-                .greater_equal => .greater_equal,
+            const op: bc.Op = switch (binary_.op) {
                 .logical_and, .logical_or, .coalesce => unreachable,
-            }, 0, 0, span);
+                inline else => |tag| @field(bc.Op, @tagName(tag)),
+            };
+            const result = try binaryType(self, op, left, right, span);
+            _ = try context.emit(op, 0, 0, span);
             return result;
         },
         else => unreachable,
     }
 }
 
-pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Type, span: Span) !Type {
-    const comparison = switch (operation) {
-        .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => true,
-        else => false,
-    };
+pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, span: Span) !Type {
+    const comparison = operation.info().numeric == .boolean;
     if (left.isScalar() and right.isScalar()) {
         const left_dimension = left.scalarDimension();
         const right_dimension = right.scalarDimension();
@@ -140,7 +127,7 @@ pub fn binaryType(self: *Compiler, operation: ast.Binary, left: Type, right: Typ
     }
     const left_number = left.is(.int) or left.is(.number);
     const right_number = right.is(.int) or right.is(.number);
-    if (left_number and right_number) return if (operation == .divide or operation == .power or left.is(.number) or right.is(.number)) .number else .int;
+    if (left_number and right_number) return if (operation.info().numeric == .number or left.is(.number) or right.is(.number)) .number else .int;
     if (operation == .add and left.is(.string) and right.is(.string)) return .string;
     if ((operation == .add or operation == .subtract) and left.isVector() and left.eql(right)) return left;
     if ((operation == .multiply or operation == .divide) and left.isVector() and right.isScalar()) return left;

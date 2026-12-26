@@ -64,13 +64,10 @@ fn defaultSource(program: *const bytecode.Program) ?u32 {
     if (origin == destination) return null;
     for (code, 0..) |instruction, index| {
         if (index > saved and instruction.op == .store_global and instruction.a == origin) return null;
-        switch (instruction.op) {
-            .jump, .jump_if_false => {
-                // Reject entry into the store without its load and any edge
-                // which could repeat the snapshot after an earlier rebinding.
-                if (instruction.a == saved or (index > saved and instruction.a <= saved)) return null;
-            },
-            else => {},
+        if (instruction.op.info().flow.hasTarget()) {
+            // Reject entry into the store without its load and any edge
+            // which could repeat the snapshot after an earlier rebinding.
+            if (instruction.a == saved or (index > saved and instruction.a <= saved)) return null;
         }
     }
     var initializer: ?usize = null;

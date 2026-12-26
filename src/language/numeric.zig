@@ -129,7 +129,7 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
             return @unionInit(Value, name, result);
         }
     }
-    if (left == .int and right == .int and op != .divide and op != .power) {
+    if (left == .int and right == .int and op.info().numeric == .same) {
         return .{ .int = try switch (op) {
             .add => integerAdd(left.int, right.int),
             .subtract => integerSubtract(left.int, right.int),

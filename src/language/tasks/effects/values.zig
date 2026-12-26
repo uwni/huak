@@ -100,26 +100,11 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
 /// dictionaries and records, and reads by index, slice and field.
 pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
     switch (op) {
-        .list_append => {
-            _ = state.pop(self);
-            _ = state.pop(self);
-            self.safe = false;
-        },
-        .list_append_items => {
-            const arguments = self.args(state, instruction_.a);
-            if (self.malformed) return;
-            state.stack.items.len -= arguments.len;
-            _ = state.pop(self);
-            self.safe = false;
-        },
-        .set_index => {
-            for (0..3) |_| _ = state.pop(self);
-            self.safe = false;
-        },
-        .set_field => {
-            if (instruction_.a >= self.program.constants.len or self.program.constants[instruction_.a] != .string) return self.invalid();
-            _ = state.pop(self);
-            _ = state.pop(self);
+        .list_append, .list_append_items, .set_index, .set_field => {
+            if (op.info().pool == .string and (instruction_.a >= self.program.constants.len or self.program.constants[instruction_.a] != .string)) return self.invalid();
+            const count = (instruction_.arity() orelse return self.invalid()).consumed;
+            if (count > state.stack.items.len) return self.invalid();
+            state.stack.items.len -= count;
             self.safe = false;
         },
         .make_vec2, .make_vec3 => {
@@ -139,8 +124,7 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
             try self.push(state, Value.ordinary(.list));
         },
         .make_dict, .make_record => {
-            const effect = instruction_.stackEffect();
-            const count = std.math.cast(u32, effect.consumed) orelse return self.invalid();
+            const count = (instruction_.arity() orelse return self.invalid()).consumed;
             const arguments = self.args(state, count);
             if (self.malformed) return;
             var kind: Type = .dict;
@@ -204,7 +188,7 @@ pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, compt
             self.uses_typst = true;
             // A module's name precedes its captured pairs.
             const named = instruction_.op == .typst_module;
-            const count = @as(u32, instruction_.typstCaptures().pairs) * 2 + @intFromBool(named);
+            const count = (instruction_.arity() orelse return self.invalid()).consumed;
             const operands = self.args(state, count);
             if (operands.len != count) return self.invalid();
             if (named and !operands[0].kind.unwrap().is(.string)) self.safe = false;

@@ -113,13 +113,6 @@ pub fn sameCode(left: []const Instruction, right: []const Instruction) bool {
     return true;
 }
 
-fn refersToConstant(op: bc.Op) bool {
-    return switch (op) {
-        .constant, .field, .set_field, .typst, .typst_module => true,
-        else => false,
-    };
-}
-
 /// Finalize all linked functions together: intern immutable scalar/string
 /// values and remove unused constants. Lists and native handles retain their
 /// identities; floating keys preserve their exact bits, including signed zero.
@@ -129,7 +122,7 @@ pub fn compactConstants(allocator: Allocator, functions: []bc.Function, constant
     const scratch = temporary.allocator();
     var used = try scratch.alloc(bool, constants.items.len);
     @memset(used, false);
-    for (functions) |function| for (function.code) |instruction| if (refersToConstant(instruction.op)) {
+    for (functions) |function| for (function.code) |instruction| if (instruction.op.info().pool != .none) {
         if (instruction.a >= constants.items.len) return;
         used[instruction.a] = true;
     };
@@ -153,11 +146,11 @@ pub fn compactConstants(allocator: Allocator, functions: []bc.Function, constant
     @memset(replacements, null);
     errdefer for (replacements) |replacement| if (replacement) |code| allocator.free(code);
     for (functions, replacements) |function, *replacement| {
-        for (function.code) |instruction| if (refersToConstant(instruction.op) and indices[instruction.a] != instruction.a) {
+        for (function.code) |instruction| if (instruction.op.info().pool != .none and indices[instruction.a] != instruction.a) {
             replacement.* = try allocator.dupe(Instruction, function.code);
             break;
         };
-        if (replacement.*) |code| for (code) |*instruction| if (refersToConstant(instruction.op)) {
+        if (replacement.*) |code| for (code) |*instruction| if (instruction.op.info().pool != .none) {
             instruction.a = indices[instruction.a];
         };
     }

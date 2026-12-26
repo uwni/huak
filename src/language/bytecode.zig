@@ -10,144 +10,10 @@ pub const function_types = @import("function_types.zig");
 pub const FunctionType = function_types.FunctionType;
 const Bytecode = @This();
 
-pub const Op = enum {
-    constant,
-    load_global,
-    store_global,
-    load_local,
-    store_local,
-    pop,
-    duplicate,
-    add,
-    subtract,
-    multiply,
-    divide,
-    remainder,
-    power,
-    positive,
-    negate,
-    logical_not,
-    equal,
-    not_equal,
-    less,
-    less_equal,
-    greater,
-    greater_equal,
-    jump,
-    jump_if_false,
-    iterate_init,
-    iterate_test,
-    iterate_advance,
-    call,
-    call_builtin,
-    /// Callee followed by b arguments; a=0 is positional, otherwise names[a-1].
-    call_value,
-    bind_function,
-    import_module,
-    check_module,
-    return_value,
-    make_vec2,
-    make_vec3,
-    make_list,
-    /// a key/value pairs, in source order.
-    make_dict,
-    /// a=Program.records index, b=complete field count.
-    make_record,
-    /// Reorder already evaluated arguments. a=descriptor, b=source count.
-    bind_arguments,
-    list_append,
-    /// target, a literal items -> no result. b=RHS span start; span=append.
-    /// Materializes and validates the items before checking the target.
-    list_append_items,
-    index,
-    set_index,
-    /// object, start, stop, step -> new shallow list. a=1 omits stop;
-    /// its stack slot is unit. a=0 requires an explicit integer stop.
-    slice,
-    field,
-    set_field,
-    /// Typst content constant a and captured (name, value) pairs -> text; b
-    /// is a TypstCaptures. A pair named `.member.path` applies that member
-    /// of its typ.module value around the content; these follow the data
-    /// pairs, outermost first.
-    typst,
-    /// Typst file content constant a, a name string and captured (name,
-    /// value) pairs -> a typ.module of that name snapshotting the data; b is
-    /// a TypstCaptures. The span covers exactly the code in its module source.
-    typst_module,
-    /// `.member.path` pairs, as typst takes its shows -> the font metrics of
-    /// the text style typ content starts in under those shows; b is a
-    /// TypstCaptures.
-    typst_metrics,
-    halt,
-};
-/// Operand b of typst, typst_module and typst_metrics.
-pub const TypstCaptures = packed struct(u32) {
-    /// (name, value) pairs on the stack.
-    pairs: u31 = 0,
-    /// The code uses `huak` as a whole value, so the host binds it even when
-    /// no member is captured.
-    whole: bool = false,
-};
-pub const Instruction = struct {
-    pub fn moduleReady(self: Instruction, states: []const u8) bool {
-        return self.a < states.len and states[self.a] == 2;
-    }
+pub const Instruction = @import("Instruction.zig");
+pub const Op = Instruction.Op;
+pub const TypstCaptures = Instruction.TypstCaptures;
 
-    op: Op,
-    a: u32 = 0,
-    b: u32 = 0,
-
-    pub const StackEffect = struct { consumed: usize, produced: usize };
-
-    pub fn typstCaptures(self: Instruction) TypstCaptures {
-        return @bitCast(self.b);
-    }
-
-    /// Stack changes within the current frame. Callee/module execution is
-    /// represented by its net effect, independently of the analysis being run.
-    pub fn stackEffect(self: Instruction) StackEffect {
-        return switch (self.op) {
-            .constant, .load_global, .load_local => .{ .consumed = 0, .produced = 1 },
-            // Each captured name is followed by its current value on the stack.
-            .typst, .typst_metrics => .{ .consumed = @as(usize, self.typstCaptures().pairs) * 2, .produced = 1 },
-            .typst_module => .{ .consumed = @as(usize, self.typstCaptures().pairs) * 2 + 1, .produced = 1 },
-            .store_global, .store_local, .pop, .jump_if_false, .return_value => .{ .consumed = 1, .produced = 0 },
-            .list_append => .{ .consumed = 2, .produced = 0 },
-            .list_append_items => .{ .consumed = @as(usize, self.a) + 1, .produced = 0 },
-            .set_index => .{ .consumed = 3, .produced = 0 },
-            .set_field => .{ .consumed = 2, .produced = 0 },
-            .duplicate => .{ .consumed = 1, .produced = 2 },
-            .positive, .negate, .logical_not, .field => .{ .consumed = 1, .produced = 1 },
-            .add, .subtract, .multiply, .divide, .remainder, .power, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .make_vec2, .index => .{ .consumed = 2, .produced = 1 },
-            .make_vec3 => .{ .consumed = 3, .produced = 1 },
-            .slice => .{ .consumed = 4, .produced = 1 },
-            .iterate_init => .{ .consumed = if (self.a == 0) 3 else 1, .produced = 3 },
-            .iterate_test => .{ .consumed = 3, .produced = 2 },
-            .iterate_advance => .{ .consumed = 3, .produced = 2 },
-            .call, .call_builtin => .{ .consumed = self.b, .produced = 1 },
-            .call_value, .bind_function => .{ .consumed = @as(usize, self.b) + 1, .produced = 1 },
-            .make_list => .{ .consumed = self.a, .produced = 1 },
-            .make_dict => .{ .consumed = std.math.mul(usize, self.a, 2) catch std.math.maxInt(usize), .produced = 1 },
-            .make_record => .{ .consumed = self.b, .produced = 1 },
-            // The compiler fills b with the count and emits only complete
-            // mappings. Program-aware consumers can inspect the descriptor.
-            .bind_arguments => .{ .consumed = self.b, .produced = self.b },
-            .jump, .import_module, .check_module, .halt => .{ .consumed = 0, .produced = 0 },
-        };
-    }
-
-    /// Possible next instructions in this frame; callers validate destinations
-    /// against their code slice. ip must identify the current instruction.
-    pub fn successors(self: Instruction, ip: usize) [2]?usize {
-        return switch (self.op) {
-            .return_value, .halt => .{ null, null },
-            .jump => .{ self.a, null },
-            .jump_if_false => .{ self.a, ip + 1 },
-            else => .{ ip + 1, null },
-        };
-    }
-};
 /// A template expansion can put code from a different source module into
 /// a function. An omitted origin in hand-built bytecode inherits its module.
 pub const Location = struct {
@@ -429,16 +295,11 @@ fn markStarts(comptime T: type, starts: []T, code: []const Instruction, comptime
     @memset(starts, std.mem.zeroes(T));
     if (code.len == 0) return;
     starts[0] = mark;
-    for (code, 0..) |instruction, ip| switch (instruction.op) {
-        .jump, .jump_if_false => {
-            if (instruction.a < code.len) starts[instruction.a] = mark;
-            if (ip + 1 < code.len) starts[ip + 1] = mark;
-        },
-        .return_value, .halt => if (ip + 1 < code.len) {
-            starts[ip + 1] = mark;
-        },
-        else => {},
-    };
+    for (code, 0..) |instruction, ip| {
+        const flow = instruction.op.info().flow;
+        if (flow.hasTarget() and instruction.a < code.len) starts[instruction.a] = mark;
+        if (flow != .next and ip + 1 < code.len) starts[ip + 1] = mark;
+    }
 }
 
 /// Each consumer supplies its own per-block state and index width.

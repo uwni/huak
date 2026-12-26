@@ -52,8 +52,7 @@ test "bytecode block layout bounds include the exclusive end" {
     try t.expectError(error.OutOfMemory, bc.blockLayout(Block, t.failing_allocator, code[0..1], owners[0..1]));
 }
 
-test "bytecode instruction and compact location entry stay 12 bytes" {
-    try std.testing.expectEqual(@as(usize, 12), @sizeOf(bc.Instruction));
+test "compact location entries stay 12 bytes" {
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(bc.SourceMap.Entry));
 }
 

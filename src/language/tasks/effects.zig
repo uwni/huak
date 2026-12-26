@@ -239,6 +239,18 @@ fn propagate(analysis: *Analysis, states: []?State, pending: *std.ArrayList(usiz
     }
 }
 
+/// A worker evaluating one RHS cannot depend on the coordinator's local
+/// frame, change its state, or cross a control-flow or typesetting boundary.
+pub fn expressionBarrier(op: bc.Op) bool {
+    const info = op.info();
+    if (info.flow != .next) return true;
+    return switch (info.effect) {
+        .write_global, .read_local, .write_local, .import_module, .typst, .mutate => true,
+        .construct => op == .make_dict or op == .make_record,
+        else => false,
+    };
+}
+
 /// Analyze one straight RHS with an initially empty stack. Local execution
 /// frames, jumps and settings changes must stay with the coordinating VM.
 pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *const bc.Program, summaries: []const Summary, code: []const bc.Instruction, remaining: *usize) Allocator.Error!?Summary {
@@ -250,9 +262,10 @@ pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *
     var analysis = try Analysis.init(temporary.allocator(), scratch_allocator, program, summaries, &budget);
     var state: State = .{ .locals = &.{} };
     for (code) |instruction| {
+        if (expressionBarrier(instruction.op)) return null;
         switch (instruction.op) {
-            .constant, .load_global, .pop, .duplicate, .add, .subtract, .multiply, .divide, .remainder, .power, .positive, .negate, .logical_not, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .call, .call_builtin, .check_module, .make_vec2, .make_vec3, .make_list, .bind_arguments, .index, .slice, .field => {},
-            else => return null,
+            .iterate_init, .iterate_test, .iterate_advance, .bind_function, .call_value => return null,
+            else => {},
         }
         try analysis.instruction(&state, instruction);
         if (!analysis.safe or analysis.malformed) return null;
