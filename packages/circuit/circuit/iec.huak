@@ -1,12 +1,6 @@
-//! Call a named IEC constructor directly, or select its preset by S-code. The
-//! top-level functions choose a family through `Style.standard`. In this
-//! namespace the constructor already fixes the family. To look up a diagram by
-//! name, use `iec.symbols`.
-//!
-//! Page numbers in the S-code entries follow `iec.grid_page` for `iec.edition`.
-//!
-//! The two drawings below use the same receiver. The first selects it by function
-//! and the second by IEC number.
+//! Use a constructor by name or its IEC 60617 preset by S-code. Both
+//! examples below draw the same receiver. For lookup by name at run time,
+//! use `iec.symbols`. Page references follow `iec.edition`.
 //!
 //! ```example
 //! import "@self/circuit" as c
@@ -19,94 +13,10 @@
 //! default d.picture
 //! ```
 
-// Self-contained IEC 60617:2020-12 DS symbol implementation.
 import "iec/grid.huak".{edition, grid_page}
-import "iec/discrete.huak".*
-import "iec/switching.huak".*
-import "iec/active.huak".*
-import "iec/logic.huak".*
-import "iec/blocks.huak".*
-import "iec/optoelectronics.huak".*
-import "iec/pulses.huak".{positive_pulse, negative_pulse}
-import "iec/optics.huak".*
-import "iec/lasers.huak".*
-import "iec/transmission.huak".*
-import "iec/waveguide.huak".*
-import "iec/waveguide_junctions.huak".*
-import "iec/waveguide_parts.huak".*
-import "iec/waveguide_couplers.huak".*
-import "iec/antenna.huak".*
-import "iec/antenna_types.huak".*
-import "iec/rf.huak".*
-import "iec/rf_sources.huak".*
-import "iec/rf_networks.huak".*
-import "iec/scodes.huak".*
-
 export edition, grid_page
-export ic, mux, demux, alu
-export npn, pnp, nmos, pmos, op_amp, amplification, amplifier_triangle, amplifier_box, amplifier, tapped_delay
-export resistor, potentiometer, capacitor, polarized_capacitor, inductor, transformer
-export switch, spdt, fuse, lamp
-export connecting_stage, branching_stage, trunk_stage, automatic_switching_equipment
-export marking_stage, switching_stage, mixed_marking_stage, mixed_switching_stage
-export diode, zener, led, photodiode, battery, voltage_source, current_source, ground
-export buffer, inverter, and_gate, nand_gate, or_gate, nor_gate, xor_gate, xnor_gate, d_flip_flop
-export radiation, coherent_radiation, ionizing_radiation, bidirectional_radiation, bidirectional_coherent_radiation
-export positive_pulse, negative_pulse
-export photoresistor, photovoltaic_cell, phototransistor, optocoupler, slot_optocoupler
-export optical_fibre, multimode_fibre, singlemode_fibre, graded_index_fibre
-export optical_transmitter, optical_receiver, coherent_transmitter, mode_scrambler, cladding_mode_stripper
-export optical_splitter, optical_combiner, optical_tap, fused_tap, star_coupler, reflective_star_coupler, directional_coupler
-export maser, maser_amplifier, laser, laser_generator, ruby_laser, xenon_ruby_laser
-export waveguide_rectangular, waveguide_mode, waveguide_circular, waveguide_ridged, waveguide_coaxial
-export stripline, stripline_three, waveguide_gas_filled, waveguide_flexible, waveguide_twisted, mode_suppressor
-export resonator, reflector, partial_reflector
-export microwave_isolator, directional_phase_changer, gyrator, short_circuit_termination, sliding_short, matched_termination
-export three_port_junction, e_plane_tee, h_plane_tee, power_divider, four_port_junction, four_port_coupler
-export magic_tee, magic_tee_dot, waveguide_coupler, quadrature_hybrid, hybrid_ring
-export circulator_three, circulator_four, reversible_circulator, polarization_rotator
-export microwave_switch_2, microwave_switch_3, microwave_switch_4
-export discontinuity, matching_device, slide_screw_tuner, eh_tuner, multi_stub_tuner
-export shunt_discontinuity, series_discontinuity, capacitive_discontinuity, series_resonant_discontinuity, parallel_resonant_discontinuity, terminal_discontinuity
-export waveguide_transition, circular_rectangular_transition, taper_transition, cavity_resonator, gas_discharge_filter, mode_filter
-export coupler, cavity_coupler, waveguide_feed_coupler, aperture_coupler, junction_aperture_coupler, e_plane_aperture_coupler
-export loop_coupler, probe_coupler, sliding_probe
-export connection_group, connection_bus, coaxial_pair, coaxial_terminals, coaxial_screened, terminal, coaxial_connector, coaxial_choke, ferrite_bead
-export delay_line_magnetostrictive, delay_line_detached, delay_line_coaxial, delay_line_solid
-export delay_line_tapped, delay_line_coaxial_block, delay_line_mercury, delay_line_artificial
-export polarization_plane, polarization_circular, radiation_azimuth, radiation_azimuth_variable
-export radiation_elevation, radiation_elevation_variable, radiation_azimuth_elevation, direction_finder_mark
-export antenna, antenna_circular, antenna_azimuth_variable, antenna_azimuth_horizontal, antenna_elevation_variable
-export direction_finding_antenna, directional_antenna, radar_antenna, turnstile_antenna
-export loop_antenna, rhombic_antenna, ferrite_antenna, dipole, folded_dipole, folded_dipole_balun
-export slot_antenna, horn_antenna, cheese_antenna, parabolic_antenna, horn_reflector_antenna
-export delay_line, attenuator, variable_attenuator, filter, high_pass_filter, low_pass_filter, band_pass_filter, band_stop_filter
-export phase_changer, mixer, base_limiter, modulator, mux_qualifier, demux_qualifier, muldex_qualifier, balun
-export signal_generator, sine_generator, sawtooth_generator, pulse_generator, variable_sine_generator
-export frequency_converter, frequency_multiplier, frequency_divider, pulse_inverter, code_converter, clock_code_converter, pulse_regenerator
-export pre_emphasis, de_emphasis, compressor, expander, artificial_line
-export distortion_corrector, attenuation_equalizer, phase_equalizer, delay_equalizer, amplitude_limiter, chopper
-export clipper, preset_base_limiter, positive_peak_clipper, negative_peak_clipper, dsb_modulator, pcm_modulator
-
-export S00002, S00003, S00011, S00012, S00013, S00017, S00042
-export S00127, S00128, S00129, S00130, S00131, S00132, S00133, S00205, S00206
-export S00583, S00591, S00592, S00604, S00605, S00606, S00607, S00608, S00609, S00610, S00611, S00612
-export S00641, S00684, S00686, S00687, S00691, S00692, S00842, S00965
-export S00981, S00982, S00983, S00984, S00985, S00986, S00987, S00988, S00989, S00990, S00991, S00994
-export S01094, S01095, S01096, S01097, S01098, S01099, S01100, S01101, S01102, S01103, S01104, S01105
-export S01106, S01107, S01108, S01109, S01110, S01111, S01112, S01114, S01115, S01116, S01119, S01120
-export S01121, S01122, S01123, S01124, S01138, S01139, S01140, S01141, S01142, S01143, S01144, S01146
-export S01147, S01148, S01149, S01153, S01154, S01155, S01156, S01157, S01158, S01159, S01160, S01161
-export S01162, S01163, S01164, S01165, S01166, S01169, S01170, S01171, S01172, S01173, S01174, S01175
-export S01176, S01177, S01178, S01179, S01180, S01185, S01186, S01187, S01188, S01189, S01190, S01191
-export S01192, S01193, S01194, S01195, S01196, S01197, S01198, S01199, S01200, S01201, S01202, S01203
-export S01204, S01205, S01206, S01207, S01208, S01209, S01210, S01211, S01212, S01213, S01214, S01215
-export S01216, S01217, S01225, S01226, S01227, S01228, S01229, S01232, S01233, S01234, S01235, S01236
-export S01237, S01238, S01239, S01240, S01244, S01245, S01246, S01247, S01248, S01249, S01250, S01251
-export S01252, S01253, S01254, S01255, S01256, S01257, S01258, S01259, S01260, S01261, S01262, S01263
-export S01267, S01268, S01269, S01270, S01271, S01278, S01279, S01280, S01286, S01287, S01288, S01318
-export S01319, S01320, S01321, S01326, S01327, S01328, S01332, S01333, S01334, S01335, S01336, S01337
-export S01338, S01339, S01340, S01418, S01457, S01657, S01781, S01782, S01919, S01920
+export import "components.huak".*
+export import "iec/scodes.huak".*
 
 /// Map semantic names to IEC constructors. Look up a name such as `"resistor"`,
 /// then pass the arguments required by that constructor. The S-code presets are
@@ -115,7 +25,7 @@ export S01338, S01339, S01340, S01418, S01457, S01657, S01781, S01782, S01919, S
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(margin: 4pt)
+/// d := ng.Scene(margin: 5pt)
 /// for i in 0:2 do
 ///     id := ["resistor","capacitor","inductor"][i]
 ///     make:function := c.iec.symbols[id]
@@ -124,18 +34,46 @@ export S01338, S01339, S01340, S01418, S01457, S01657, S01781, S01782, S01919, S
 /// default ng.finish(d)
 /// ```
 export symbols := {
+    "square_object": square_object, "rectangular_object": rectangular_object, "circular_object": circular_object,
+    "circular_envelope": circular_envelope, "elongated_envelope": elongated_envelope,
+    "permanent_magnet": permanent_magnet, "movable_contact": movable_contact,
+    "conductor": conductor, "connection_point": connection_point, "tee": tee,
+    "double_junction": double_junction, "socket": socket, "plug": plug,
+    "plug_socket": plug_socket, "adjustability": adjustability, "nonlinear_adjustability": nonlinear_adjustability,
+    "variability": variability, "nonlinear_variability": nonlinear_variability, "preset_adjustment": preset_adjustment,
+    "manual_actuator": manual_actuator, "push_actuator": push_actuator, "break_contact": break_contact,
+    "center_off": center_off, "manual_switch": manual_switch, "push_button": push_button,
+    "manual_break_switch": manual_break_switch, "relay_coil": relay_coil, "slow_release_coil": slow_release_coil,
+    "slow_operate_coil": slow_operate_coil, "slow_relay_coil": slow_relay_coil, "high_speed_coil": high_speed_coil,
+    "ac_immune_coil": ac_immune_coil, "ac_relay_coil": ac_relay_coil, "latched_coil": latched_coil,
+    "polarized_coil": polarized_coil, "adjustable_resistor": adjustable_resistor, "varistor": varistor,
+    "rheostat": rheostat, "preset_potentiometer": preset_potentiometer, "tapped_resistor": tapped_resistor,
+    "four_terminal_resistor": four_terminal_resistor, "heating_element": heating_element, "adjustable_capacitor": adjustable_capacitor,
+    "trimmer_capacitor": trimmer_capacitor, "core_inductor": core_inductor, "gapped_inductor": gapped_inductor,
+    "variable_inductor": variable_inductor, "tapped_inductor": tapped_inductor, "protective_bonding": protective_bonding,
+    "functional_bonding": functional_bonding, "direct_current": direct_current, "alternating_current": alternating_current,
+    "ac_supply": ac_supply, "indicating_instrument": indicating_instrument, "recording_instrument": recording_instrument,
+    "integrating_instrument": integrating_instrument, "ammeter": ammeter, "voltmeter": voltmeter,
+    "wattmeter": wattmeter, "reactive_ammeter": reactive_ammeter, "demand_indicator": demand_indicator,
+    "varmeter": varmeter, "power_factor_meter": power_factor_meter, "phase_meter": phase_meter,
+    "frequency_meter": frequency_meter, "synchronoscope": synchronoscope, "wavemeter": wavemeter,
+    "oscilloscope": oscilloscope, "differential_voltmeter": differential_voltmeter, "galvanometer": galvanometer,
+    "salinity_meter": salinity_meter, "thermometer": thermometer, "tachometer": tachometer,
+    "recording_wattmeter": recording_wattmeter, "power_recorder": power_recorder, "oscillograph": oscillograph,
+    "hour_meter": hour_meter, "ampere_hour_meter": ampere_hour_meter, "watt_hour_meter": watt_hour_meter,
     "connecting_stage": connecting_stage, "branching_stage": branching_stage, "trunk_stage": trunk_stage,
     "marking_stage": marking_stage, "mixed_marking_stage": mixed_marking_stage,
     "switching_stage": switching_stage, "mixed_switching_stage": mixed_switching_stage,
     "automatic_switching_equipment": automatic_switching_equipment,
     "ic": ic, "mux": mux, "demux": demux, "alu": alu,
-    "npn": npn, "pnp": pnp, "nmos": nmos, "pmos": pmos, "op_amp": op_amp,
+    "npn": npn, "npn_enclosed": npn_enclosed, "pnp": pnp, "nmos": nmos, "pmos": pmos, "op_amp": op_amp,
     "amplification": amplification, "amplifier_triangle": amplifier_triangle, "amplifier_box": amplifier_box,
     "amplifier": amplifier, "tapped_delay": tapped_delay,
     "resistor": resistor, "potentiometer": potentiometer, "capacitor": capacitor, "polarized_capacitor": polarized_capacitor,
     "inductor": inductor, "transformer": transformer, "switch": switch, "spdt": spdt, "fuse": fuse, "lamp": lamp,
     "diode": diode, "zener": zener, "led": led, "photodiode": photodiode, "battery": battery,
     "voltage_source": voltage_source, "current_source": current_source, "ground": ground,
+    "protective_earth": protective_earth, "functional_earth": functional_earth,
     "buffer": buffer, "inverter": inverter, "and_gate": and_gate, "nand_gate": nand_gate,
     "or_gate": or_gate, "nor_gate": nor_gate, "xor_gate": xor_gate, "xnor_gate": xnor_gate, "d_flip_flop": d_flip_flop,
     "radiation": radiation, "coherent_radiation": coherent_radiation, "ionizing_radiation": ionizing_radiation,

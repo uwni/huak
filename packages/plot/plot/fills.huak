@@ -17,7 +17,7 @@ import object.fill
 /// import paint.{drawing,fill,rectangle}
 /// wash := linear((0,0),(0,1),
 ///     [c.alpha(c.ultramarine,0),c.ultramarine])
-/// f := Figure(192pt,84pt,background: none,margin: 5pt)
+/// f := Figure(192pt,84pt,background: none,margin: 8pt)
 /// p := add_panel(f)
 /// insert(p,area([0,1,2,3,4],[1,4,2,3,1],fill: wash))
 /// default drawing picture(192,84) do

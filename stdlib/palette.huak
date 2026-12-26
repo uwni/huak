@@ -22,7 +22,7 @@
 //!         ink := gradient.linear((42,y), (171,y),
 //!                                maps[i][1])
 //!         +fill(rectangle((42,y),129,11), ink)
-//!         title := typ[#text(size:9pt, huak.name)]
+//!         title := typ[#text(size: 9pt, huak.name)]
 //!         +title at (0,y+2)
 //!     end
 //! end

@@ -2,116 +2,147 @@
 // Blue dots mark the 1M reference grid behind each symbol; they belong to this catalog only.
 import assertions.assert
 import color.rgb
-import geometry.{circle, point_at}
-import math.{abs, ceil, floor, max, min}
+import geometry.circle
+import math.{ceil, floor, max, min, norm, round, sqrt}
 import object.{append, fill}
 import "@uwni/nodegraph" as ng
 import "@uwni/nodegraph".{Node, absolute, insert, relative}
 import "../circuit.huak" as c
+import "../circuit/core.huak".modulus
 
-style := c.Style(standard: "iec")
+style := c.Style()
+// Record a reference dot in local M units when the centre is between dots.
+// The final field lists ports on a rim, a bisector or another off-grid point.
+// Neither a misplaced port nor the order of the strokes can move the grid.
+half_x := (0.5, 0)
+half_y := (0, 0.5)
+half_xy := (0.5, 0.5)
 parts := [
-    [c.connection_group, "S00002"], [c.connection_bus, "S00003"],
-    [c.coaxial_pair, "S00011"], [c.coaxial_terminals, "S00012"], [c.coaxial_screened, "S00013"],
-    [c.terminal, "S00017"], [c.coaxial_connector, "S00042"], [c.radiation, "S00127"], [c.coherent_radiation, "S00128"],
-    [c.ionizing_radiation, "S00129"], [c.bidirectional_radiation, "S00130"], [c.bidirectional_coherent_radiation, "S00131"],
-    [c.positive_pulse, "S00132"], [c.negative_pulse, "S00133"],
-    [c.current_source, "S00205"], [c.voltage_source, "S00206"], [c.inductor, "S00583"],
-    [c.coaxial_choke, "S00591"], [c.ferrite_bead, "S00592"], [c.delay_line_magnetostrictive, "S00604"],
-    [c.delay_line_detached, "S00605"], [c.delay_line_coaxial, "S00606"], [c.delay_line_solid, "S00607"],
-    [c.delay_line, "S00608"], [c.delay_line_tapped, "S00609"], [c.delay_line_coaxial_block, "S00610"],
-    [c.delay_line_mercury, "S00611"], [c.delay_line_artificial, "S00612"], [c.diode, "S00641"],
-    [c.photoresistor, "S00684"], [c.photovoltaic_cell, "S00686"], [c.phototransistor, "S00687"],
-    [c.optocoupler, "S00691"], [c.slot_optocoupler, "S00692"], [c.transformer, "S00842"],
-    [c.lamp, "S00965"],
-    [c.connecting_stage, "S00981"], [c.iec.S00982, "S00982"], [c.iec.S00983, "S00983"],
-    [c.branching_stage, "S00984"], [c.trunk_stage, "S00985"],
-    [c.marking_stage, "S00986"], [c.iec.S00987, "S00987"], [c.mixed_marking_stage, "S00988"],
-    [c.switching_stage, "S00989"], [c.iec.S00990, "S00990"], [c.mixed_switching_stage, "S00991"],
-    [c.automatic_switching_equipment, "S00994"],
-    [c.polarization_plane, "S01094"], [c.polarization_circular, "S01095"],
-    [c.radiation_azimuth, "S01096"], [c.radiation_azimuth_variable, "S01097"], [c.radiation_elevation, "S01098"],
-    [c.radiation_elevation_variable, "S01099"], [c.radiation_azimuth_elevation, "S01100"], [c.direction_finder_mark, "S01101"],
-    [c.antenna, "S01102"], [c.antenna_circular, "S01103"], [c.antenna_azimuth_variable, "S01104"],
-    [c.antenna_azimuth_horizontal, "S01105"], [c.antenna_elevation_variable, "S01106"], [c.direction_finding_antenna, "S01107"],
-    [c.directional_antenna, "S01108"], [c.radar_antenna, "S01109"], [c.turnstile_antenna, "S01110"],
-    [c.loop_antenna, "S01111"], [c.rhombic_antenna, "S01112"], [c.ferrite_antenna, "S01114"],
-    [c.dipole, "S01115"], [c.folded_dipole, "S01116"], [c.folded_dipole_balun, "S01119"],
-    [c.slot_antenna, "S01120"], [c.horn_antenna, "S01121"], [c.cheese_antenna, "S01122"],
-    [c.parabolic_antenna, "S01123"], [c.horn_reflector_antenna, "S01124"],
-    [c.waveguide_rectangular, "S01138"], [c.waveguide_mode, "S01139"], [c.waveguide_circular, "S01140"],
-    [c.waveguide_ridged, "S01141"], [c.waveguide_coaxial, "S01142"], [c.stripline, "S01143"],
-    [c.stripline_three, "S01144"], [c.waveguide_gas_filled, "S01146"], [c.waveguide_flexible, "S01147"],
-    [c.waveguide_twisted, "S01148"], [c.mode_suppressor, "S01149"], [c.resonator, "S01153"],
-    [c.reflector, "S01154"], [c.partial_reflector, "S01155"], [c.discontinuity, "S01156"],
-    [c.matching_device, "S01157"], [c.slide_screw_tuner, "S01158"], [c.eh_tuner, "S01159"],
+    [c.conductor, "S00001"], [c.connection_group, "S00002"], [c.connection_bus, "S00003"], [c.coaxial_pair, "S00011"],
+    [c.coaxial_terminals, "S00012"], [c.coaxial_screened, "S00013"], [c.connection_point, "S00016"],
+    [c.terminal, "S00017", (0, 0), {"A": (-0.25, 0), "B": (0.25, 0), "N": (0, 0.25), "S": (0, -0.25)}],
+    [c.tee, "S00019"], [c.iec.S00020, "S00020"], [c.double_junction, "S00021"], [c.iec.S00022, "S00022"],
+    [c.socket, "S00031"], [c.plug, "S00032"], [c.plug_socket, "S00033", half_x], [c.coaxial_connector, "S00042"],
+    [c.square_object.with(typ[\[TX\]]), "S00059"], [c.rectangular_object.with(typ[\[TX\]]), "S00060"],
+    [c.circular_object.with(typ[\[TX\]]), "S00061"], [c.circular_envelope, "S00062"], [c.elongated_envelope, "S00063"],
+    [c.adjustability, "S00081", half_xy], [c.nonlinear_adjustability, "S00082", half_y],
+    [c.variability, "S00083", half_xy], [c.nonlinear_variability, "S00084", half_y], [c.preset_adjustment, "S00085"],
+    [c.radiation, "S00127"], [c.coherent_radiation, "S00128"], [c.ionizing_radiation, "S00129"],
+    [c.bidirectional_radiation, "S00130", half_y], [c.bidirectional_coherent_radiation, "S00131", half_y],
+    [c.positive_pulse, "S00132", half_x], [c.negative_pulse, "S00133", half_x], [c.manual_actuator, "S00167", half_x],
+    [c.push_actuator, "S00171", half_x], [c.ground, "S00200", half_y], [c.protective_earth, "S00202"],
+    [c.protective_bonding, "S00204"], [c.current_source, "S00205"], [c.voltage_source, "S00206"],
+    [c.permanent_magnet, "S00210", half_y], [c.movable_contact, "S00211"], [c.switch, "S00227"],
+    [c.break_contact, "S00229"], [c.spdt, "S00230"], [c.center_off, "S00231"], [c.manual_switch, "S00253"],
+    [c.push_button, "S00254"], [c.relay_coil, "S00305"], [c.slow_release_coil, "S00311", half_x],
+    [c.slow_operate_coil, "S00312", half_x], [c.slow_relay_coil, "S00313"], [c.high_speed_coil, "S00314", half_x],
+    [c.ac_immune_coil, "S00315"], [c.ac_relay_coil, "S00316"], [c.latched_coil, "S00318", half_x],
+    [c.polarized_coil, "S00319", half_x], [c.fuse, "S00362"], [c.resistor, "S00555"], [c.adjustable_resistor, "S00557"],
+    [c.varistor, "S00558"], [c.rheostat, "S00559"], [c.potentiometer, "S00561"], [c.preset_potentiometer, "S00562"],
+    [c.tapped_resistor, "S00563"], [c.four_terminal_resistor, "S00564"], [c.heating_element, "S00566"],
+    [c.capacitor, "S00567"], [c.polarized_capacitor, "S00571"], [c.adjustable_capacitor, "S00573"],
+    [c.trimmer_capacitor, "S00575"], [c.inductor, "S00583"], [c.core_inductor, "S00585"], [c.gapped_inductor, "S00586"],
+    [c.variable_inductor, "S00587"], [c.tapped_inductor, "S00588"], [c.coaxial_choke, "S00591"],
+    [c.ferrite_bead, "S00592"], [c.delay_line_magnetostrictive, "S00604", half_y], [c.delay_line_detached, "S00605"],
+    [c.delay_line_coaxial, "S00606"], [c.delay_line_solid, "S00607"], [c.delay_line, "S00608"],
+    [c.delay_line_tapped, "S00609"], [c.delay_line_coaxial_block, "S00610"], [c.delay_line_mercury, "S00611"],
+    [c.delay_line_artificial, "S00612"], [c.diode, "S00641"], [c.zener, "S00646"], [c.pnp, "S00663"],
+    [c.npn_enclosed, "S00664"], [c.pmos, "S00673"], [c.nmos, "S00674"], [c.photoresistor, "S00684"],
+    [c.photovoltaic_cell, "S00686"], [c.phototransistor, "S00687"], [c.optocoupler, "S00691"],
+    [c.slot_optocoupler, "S00692"], [c.transformer, "S00842"], [c.indicating_instrument.with(typ[A]), "S00910"],
+    [c.recording_instrument.with(typ[mV]), "S00911"], [c.integrating_instrument.with(typ[kWh]), "S00912"],
+    [c.voltmeter, "S00913"], [c.reactive_ammeter, "S00914"], [c.demand_indicator, "S00915"], [c.varmeter, "S00916"],
+    [c.power_factor_meter, "S00917"], [c.phase_meter, "S00918"], [c.frequency_meter, "S00919"],
+    [c.synchronoscope, "S00920"], [c.wavemeter, "S00921"], [c.oscilloscope, "S00922"],
+    [c.differential_voltmeter, "S00923"], [c.galvanometer, "S00924"], [c.salinity_meter, "S00925"],
+    [c.thermometer, "S00926"], [c.tachometer, "S00927"], [c.recording_wattmeter, "S00928"],
+    [c.power_recorder, "S00929"], [c.oscillograph, "S00930"], [c.hour_meter, "S00931"], [c.ampere_hour_meter, "S00932"],
+    [c.watt_hour_meter, "S00933"], [c.lamp, "S00965"], [c.connecting_stage, "S00981"], [c.iec.S00982, "S00982"],
+    [c.iec.S00983, "S00983"], [c.branching_stage, "S00984"], [c.trunk_stage, "S00985", half_x],
+    [c.marking_stage, "S00986"], [c.iec.S00987, "S00987"], [c.mixed_marking_stage, "S00988", half_xy],
+    [c.switching_stage, "S00989"], [c.iec.S00990, "S00990"], [c.mixed_switching_stage, "S00991", half_xy],
+    [c.automatic_switching_equipment, "S00994"], [c.polarization_plane, "S01094", half_x],
+    [c.polarization_circular, "S01095", half_x], [c.radiation_azimuth, "S01096", half_x],
+    [c.radiation_azimuth_variable, "S01097", half_x], [c.radiation_elevation, "S01098"],
+    [c.radiation_elevation_variable, "S01099"], [c.radiation_azimuth_elevation, "S01100", half_x],
+    [c.direction_finder_mark, "S01101", half_xy], [c.antenna, "S01102"], [c.antenna_circular, "S01103", half_x],
+    [c.antenna_azimuth_variable, "S01104"], [c.antenna_azimuth_horizontal, "S01105", half_x],
+    [c.antenna_elevation_variable, "S01106", half_x], [c.direction_finding_antenna, "S01107"],
+    [c.directional_antenna, "S01108", half_xy], [c.radar_antenna, "S01109"], [c.turnstile_antenna, "S01110", half_x],
+    [c.loop_antenna, "S01111", half_y], [c.rhombic_antenna, "S01112", half_y], [c.ferrite_antenna, "S01114", half_y],
+    [c.dipole, "S01115", half_xy], [c.folded_dipole, "S01116", half_x], [c.folded_dipole_balun, "S01119", half_x],
+    [c.slot_antenna, "S01120", half_xy, {"A": (0, -2.5)}], [c.horn_antenna, "S01121"], [c.cheese_antenna, "S01122"],
+    [c.parabolic_antenna, "S01123"], [c.horn_reflector_antenna, "S01124"], [c.waveguide_rectangular, "S01138", half_x],
+    [c.waveguide_mode, "S01139", half_x], [c.waveguide_circular, "S01140"], [c.waveguide_ridged, "S01141", half_x],
+    [c.waveguide_coaxial, "S01142"], [c.stripline, "S01143", half_x], [c.stripline_three, "S01144", half_x],
+    [c.waveguide_gas_filled, "S01146", half_x], [c.waveguide_flexible, "S01147"],
+    [c.waveguide_twisted, "S01148", half_x, {"B": (7, 0)}], [c.mode_suppressor, "S01149", half_x, {"B": (7, 0)}],
+    [c.resonator, "S01153"], [c.reflector, "S01154", half_xy], [c.partial_reflector, "S01155", half_y],
+    [c.discontinuity, "S01156"], [c.matching_device, "S01157"], [c.slide_screw_tuner, "S01158"], [c.eh_tuner, "S01159"],
     [c.multi_stub_tuner, "S01160"], [c.shunt_discontinuity, "S01161"], [c.series_discontinuity, "S01162"],
-    [c.capacitive_discontinuity, "S01163"], [c.series_resonant_discontinuity, "S01164"], [c.parallel_resonant_discontinuity, "S01165"],
-    [c.terminal_discontinuity, "S01166"], [c.waveguide_transition, "S01169"], [c.circular_rectangular_transition, "S01170"],
-    [c.taper_transition, "S01171"], [c.cavity_resonator, "S01172"], [c.gas_discharge_filter, "S01173"],
+    [c.capacitive_discontinuity, "S01163"], [c.series_resonant_discontinuity, "S01164"],
+    [c.parallel_resonant_discontinuity, "S01165"], [c.terminal_discontinuity, "S01166"],
+    [c.waveguide_transition, "S01169"], [c.circular_rectangular_transition, "S01170", half_x],
+    [c.taper_transition, "S01171", half_x], [c.cavity_resonator, "S01172"], [c.gas_discharge_filter, "S01173"],
     [c.mode_filter, "S01174"], [c.microwave_isolator, "S01175"], [c.directional_phase_changer, "S01176"],
-    [c.gyrator, "S01177"], [c.short_circuit_termination, "S01178"], [c.sliding_short, "S01179"],
+    [c.gyrator, "S01177"], [c.short_circuit_termination, "S01178"], [c.sliding_short, "S01179", half_x],
     [c.matched_termination, "S01180"], [c.three_port_junction, "S01185"], [c.e_plane_tee, "S01186"],
     [c.h_plane_tee, "S01187"], [c.power_divider, "S01188"], [c.four_port_junction, "S01189"],
     [c.four_port_coupler, "S01190"], [c.magic_tee, "S01191"], [c.magic_tee_dot, "S01192"],
     [c.waveguide_coupler, "S01193"], [c.quadrature_hybrid, "S01194"], [c.hybrid_ring, "S01195"],
     [c.circulator_three, "S01196"], [c.circulator_four, "S01197"], [c.reversible_circulator, "S01198"],
     [c.polarization_rotator, "S01199"], [c.microwave_switch_2, "S01200"], [c.microwave_switch_3, "S01201"],
-    [c.microwave_switch_4, "S01202"], [c.coupler, "S01203"], [c.cavity_coupler, "S01204"],
-    [c.waveguide_feed_coupler, "S01205"], [c.aperture_coupler, "S01206"], [c.junction_aperture_coupler, "S01207"],
-    [c.e_plane_aperture_coupler, "S01208"], [c.loop_coupler, "S01209"], [c.probe_coupler, "S01210"],
-    [c.sliding_probe, "S01211"], [c.maser, "S01212"], [c.maser_amplifier, "S01213"],
-    [c.laser, "S01214"], [c.laser_generator, "S01215"], [c.ruby_laser, "S01216"],
+    [c.microwave_switch_4, "S01202", (0, 0), {"P3": (0, -3.5)}], [c.coupler, "S01203"], [c.cavity_coupler, "S01204"],
+    [c.waveguide_feed_coupler, "S01205", half_x], [c.aperture_coupler, "S01206"],
+    [c.junction_aperture_coupler, "S01207"], [c.e_plane_aperture_coupler, "S01208"], [c.loop_coupler, "S01209", half_y],
+    [c.probe_coupler, "S01210"], [c.sliding_probe, "S01211", half_y], [c.maser, "S01212"],
+    [c.maser_amplifier, "S01213"], [c.laser, "S01214"], [c.laser_generator, "S01215"], [c.ruby_laser, "S01216"],
     [c.xenon_ruby_laser, "S01217"], [c.signal_generator, "S01225"], [c.sine_generator, "S01226"],
     [c.sawtooth_generator, "S01227"], [c.pulse_generator, "S01228"], [c.variable_sine_generator, "S01229"],
     [c.frequency_converter, "S01232"], [c.frequency_multiplier, "S01233"], [c.frequency_divider, "S01234"],
     [c.pulse_inverter, "S01235"], [c.code_converter, "S01236"], [c.clock_code_converter, "S01237"],
-    [c.pulse_regenerator, "S01238"], [c.amplifier_triangle, "S01239"], [c.amplifier_box, "S01240"],
-    [c.attenuator, "S01244"], [c.variable_attenuator, "S01245"], [c.filter, "S01246"],
+    [c.pulse_regenerator, "S01238"], [c.amplifier_triangle, "S01239", (-sqrt(3), 0), {"out": (sqrt(3), 0)}],
+    [c.amplifier_box, "S01240"], [c.attenuator, "S01244"], [c.variable_attenuator, "S01245"], [c.filter, "S01246"],
     [c.high_pass_filter, "S01247"], [c.low_pass_filter, "S01248"], [c.band_pass_filter, "S01249"],
-    [c.band_stop_filter, "S01250"], [c.pre_emphasis, "S01251"], [c.de_emphasis, "S01252"],
-    [c.compressor, "S01253"], [c.expander, "S01254"], [c.artificial_line, "S01255"],
-    [c.phase_changer, "S01256"], [c.distortion_corrector, "S01257"], [c.attenuation_equalizer, "S01258"],
-    [c.phase_equalizer, "S01259"], [c.delay_equalizer, "S01260"], [c.amplitude_limiter, "S01261"],
-    [c.mixer, "S01262"], [c.chopper, "S01263"], [c.clipper, "S01267"],
-    [c.base_limiter, "S01268"], [c.preset_base_limiter, "S01269"], [c.positive_peak_clipper, "S01270"],
-    [c.negative_peak_clipper, "S01271"], [c.modulator, "S01278"], [c.dsb_modulator, "S01279"],
-    [c.pcm_modulator, "S01280"], [c.mux_qualifier, "S01286"], [c.demux_qualifier, "S01287"],
-    [c.muldex_qualifier, "S01288"], [c.optical_fibre, "S01318"], [c.multimode_fibre, "S01319"],
-    [c.singlemode_fibre, "S01320"], [c.graded_index_fibre, "S01321"], [c.optical_transmitter, "S01326"],
-    [c.optical_receiver, "S01327"], [c.coherent_transmitter, "S01328"], [c.mode_scrambler, "S01332"],
-    [c.cladding_mode_stripper, "S01333"], [c.optical_splitter, "S01334"], [c.optical_combiner, "S01335"],
-    [c.optical_tap, "S01336"], [c.fused_tap, "S01337"], [c.star_coupler, "S01338"],
-    [c.reflective_star_coupler, "S01339"], [c.directional_coupler, "S01340"], [c.balun, "S01418"],
-    [c.amplification, "S01457"], [c.led, "S01919"], [c.photodiode, "S01920"],
+    [c.band_stop_filter, "S01250"], [c.pre_emphasis, "S01251"], [c.de_emphasis, "S01252"], [c.compressor, "S01253"],
+    [c.expander, "S01254"], [c.artificial_line, "S01255"], [c.phase_changer, "S01256"],
+    [c.distortion_corrector, "S01257"], [c.attenuation_equalizer, "S01258"], [c.phase_equalizer, "S01259"],
+    [c.delay_equalizer, "S01260"], [c.amplitude_limiter, "S01261"], [c.mixer, "S01262"], [c.chopper, "S01263"],
+    [c.clipper, "S01267"], [c.base_limiter, "S01268"], [c.preset_base_limiter, "S01269"],
+    [c.positive_peak_clipper, "S01270"], [c.negative_peak_clipper, "S01271"], [c.modulator, "S01278"],
+    [c.dsb_modulator, "S01279"], [c.pcm_modulator, "S01280"], [c.mux_qualifier, "S01286", half_y],
+    [c.demux_qualifier, "S01287", half_xy], [c.muldex_qualifier, "S01288", half_y], [c.optical_fibre, "S01318"],
+    [c.multimode_fibre, "S01319"], [c.singlemode_fibre, "S01320"], [c.graded_index_fibre, "S01321"],
+    [c.optical_transmitter, "S01326"], [c.optical_receiver, "S01327"], [c.coherent_transmitter, "S01328"],
+    [c.mode_scrambler, "S01332"], [c.cladding_mode_stripper, "S01333"], [c.optical_splitter, "S01334"],
+    [c.optical_combiner, "S01335"], [c.optical_tap, "S01336"], [c.fused_tap, "S01337"], [c.star_coupler, "S01338"],
+    [c.reflective_star_coupler, "S01339"], [c.directional_coupler, "S01340"], [c.battery, "S01342"],
+    [c.direct_current, "S01401"], [c.alternating_current, "S01403"], [c.functional_earth, "S01408"],
+    [c.functional_bonding, "S01409", half_y], [c.iec.S01410, "S01410", half_y], [c.balun, "S01418", half_x],
+    [c.amplification, "S01457", (sqrt(3)/4, 0.5)], [c.ac_supply, "S01903"], [c.manual_break_switch, "S01912"],
+    [c.led, "S01919"], [c.photodiode, "S01920"],
 ]
 cols := 8
 dx := 136pt
-m := 10*style.unit_length
+m := modulus(style)
 grid_ink := rgb(0.28, 0.56, 0.84)
 rows := int(floor((len(parts)+cols-1)/cols))
 
-fn half_shift(v:length, step:length) -> length
-    f := v/step-floor(v/step)
-    if abs(f-0.5) < 0.01 then 0.5*step else 0pt end
+fn check_ports(n:Node, entry:list, origin:vec2, step:length)
+    off_grid := if len(entry) == 4 then entry[3] else {} end
+    for pin in n.anchors do
+        if not pin.port then continue end
+        p := (pin.point.x/step, pin.point.y/step)
+        delta := p-origin
+        expected := origin+(round(delta.x), round(delta.y))
+        if dict_contains(off_grid, pin.name) then expected = off_grid[pin.name] end
+        assert(norm(p-expected) < 0.000001, entry[1]+" grid mismatch at "+pin.name)
+    end
 end
 
-fn grid_dots(id:string, n:Node, step:length) -> picture
-    ox := 0pt
-    oy := 0pt
-    if len(n.anchors) > 0 then
-        p := n.anchors[0].point
-        ox = half_shift(p.x, step)
-        oy = half_shift(p.y, step)
-    else
-        art := n.content ?? picture()
-        if len(art.paths) > 0 then
-            p := point_at(art.paths[0], 0)
-            ox = half_shift(p.x, step)
-            oy = half_shift(p.y, step)
-        end
-    end
-    if id == "S01120" then ox = 0.5*step end
+fn grid_dots(n:Node, origin:vec2, step:length) -> picture
+    ox := origin.x*step
+    oy := origin.y*step
     x0 := -(n.width ?? 0pt)/2
     x1 := (n.width ?? 0pt)/2
     y0 := -(n.height ?? 0pt)/2
@@ -171,7 +202,9 @@ for r in 0:rows-1 do
         caption := id+" p."+str(page ?? 0)
         at := absolute(((i-first)*dx, center_y))
         n:Node := nodes[i]
-        d.insert(Node(typ[], at, content: grid_dots(id, n, m), shape: none))
+        origin:vec2 := if len(parts[i]) >= 3 then parts[i][2] else (0, 0) end
+        check_ports(n, parts[i], origin, m)
+        d.insert(Node(typ[], at, content: grid_dots(n, origin, m), shape: none))
         n.position = at
         d.insert(n)
         d.insert(Node(typ[#text(size: 8.5pt)[#huak.caption]], relative(at, (0pt, -row_h/2-18pt)), shape: none))
@@ -179,7 +212,7 @@ for r in 0:rows-1 do
     cursor = cursor-row_h-52pt
 end
 // Gridless IEC 60617-12 / 60617-13 functional blocks (no reference grid dots).
-block_style := c.Style(standard: "iec")
+block_style := c.Style()
 blocks := [
     [c.tapped_delay(style: block_style), "S01657", 1354],
     [c.amplifier(function: typ[$Sigma$], inputs: c.numbered("in", 2), style: block_style), "S01781", 1502],

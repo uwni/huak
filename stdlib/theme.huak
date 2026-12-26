@@ -15,10 +15,10 @@
 //!         +fill(rectangle((x,0),50,46), s.paper)
 //!         for y in 7:8:39 do
 //!             line := (x+4,y)--(x+46,y)
-//!             +draw line with pen(s.grid, 0.7pt)
+//!             +draw line with pen(s.grid, 0.4pt)
 //!         end
 //!         wave := (x+4,9) ~~ (x+21,33) ~~ (x+45,16)
-//!         +draw wave with pen(s.primary, 2pt)
+//!         +draw wave with pen(s.primary, 1.2pt)
 //!         +fill(circle((x+21,33),4), s.accent)
 //!     end
 //! end

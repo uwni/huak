@@ -1,0 +1,71 @@
+// IEC 60617-2. Object outlines identify the device. Envelopes
+// indicate a physical enclosure and can have the same outline.
+import assertions.assert
+import geometry.{circle, rectangle}
+import "@uwni/nodegraph".{Node, Pill, grid, shape_outline}
+import "../core.huak".{Style, legend, modulus}
+import "grid.huak".symbol
+
+export fn round_outline(m:length) -> path
+    circle((0pt, 0pt), 2*m)
+end
+
+fn identified(ref:string, identification:text, at:any = grid(0, 0); style:Style = Style()) -> Node
+    assert(identification.width > 0pt, "an object requires an identification")
+    m := modulus(style)
+    x := if ref == "S00060" then 4*m else 2*m end
+    body := if ref == "S00061" then round_outline(m) else rectangle((-x, -2*m), 2*x, 4*m) end
+    art := picture()
+    legend(art, identification, (0pt, 0pt), style, max_width: 2*x-0.75*m)
+    symbol(at, (2*x, 4*m), [], style, outline: body, content: art, grid_reference: ref)
+end
+
+/// `S00059`. Name the device inside the 4M square (`A00013`). The brackets
+/// here identify a user legend. These three standalone forms have no ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Square","Rectangle","Circle"])
+/// ng.drawing d do
+///     +c.square_object(typ[\[TX\]],grid(0,0))
+///     +c.rectangular_object(typ[\[TX\]],grid(1,0))
+///     +c.circular_object(typ[\[TX\]],grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export square_object := identified.with("S00059")
+/// `S00060`. The 8M by 4M form leaves more space for the identification.
+export rectangular_object := identified.with("S00060")
+/// `S00061`. Circular object, diameter 4M. The same outline encloses
+/// the sine wave in `ac_supply`.
+export circular_object := identified.with("S00061")
+
+/// `S00062`. Enclosure of a device. Its outline may be omitted when
+/// unambiguous, but must be shown if connected (`A00016`).
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Circular","Elongated","Enclosed NPN"])
+/// ng.drawing d do
+///     +c.circular_envelope(grid(0,0))
+///     +c.elongated_envelope(grid(1,0))
+///     +c.npn_enclosed(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export fn circular_envelope(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    symbol(at, (4*m, 4*m), [], style, outline: round_outline(m), grid_reference: "S00062")
+end
+
+/// `S00063`. An 8M straight section joins two semicircles of radius 2M.
+export fn elongated_envelope(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    size := (12*m, 4*m)
+    body := shape_outline(Pill(), (0pt, 0pt), size)
+    symbol(at, size, [], style, outline: body, grid_reference: "S00063")
+end

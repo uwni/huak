@@ -185,12 +185,9 @@ fn writeDocMarkup(
             switch (figure) {
                 .file => |path| try writeTypstString(w, path),
                 .input => |key| {
-                    // Measure without the column's width constraint. A scale
-                    // specified as an absolute length measures in the column
-                    // first, which can hide overflow of a wider drawing.
-                    try w.writeAll("layout(size => { let fig = sys.inputs.at(");
+                    try w.writeAll("sys.inputs.at(");
                     try writeTypstString(w, key);
-                    try w.writeAll(")\n  scale(100% * (size.width / measure(fig).width), reflow: true, fig) })");
+                    try w.writeByte(')');
                 },
             }
             try w.writeByte(')');
@@ -225,7 +222,7 @@ test "template.typ strips its preview section cleanly" {
     try std.testing.expect(std.mem.find(u8, preamble, "#let huak_doc(") != null);
 }
 
-test "renderTypst emits template calls with side-by-side examples" {
+test "renderTypst leaves physical figure dimensions to the drawing" {
     const pkg: PackageDoc = .{
         .meta = .{ .name = "demo", .version = "1.0.0", .description = "Demo pkg" },
         .root = .{
@@ -246,16 +243,20 @@ test "renderTypst emits template calls with side-by-side examples" {
             .code = "default picture(20pt, 20pt)",
         }},
     };
-    const rendered = try renderTypst(std.testing.allocator, pkg, &.{.{ .file = "assets/example-001.svg" }});
+    const rendered = try renderTypst(std.testing.allocator, pkg, &.{.{ .file = "assets/example-001.pdf" }});
     defer std.testing.allocator.free(rendered);
     try std.testing.expect(std.mem.find(u8, rendered, "#show: huak_doc.with(") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "#set raw(syntaxes: bytes(") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "file_extensions: [huak]") != null);
-    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(20pt, 20pt)\", \"assets/example-001.svg\")") != null);
+    try std.testing.expect(std.mem.find(u8, rendered, "#huak_example(\"default picture(20pt, 20pt)\", \"assets/example-001.pdf\")") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "Intro $alpha + beta$.") != null);
     try std.testing.expect(std.mem.find(u8, rendered, "dot <r>") != null);
     const native = try renderTypst(std.testing.allocator, pkg, &.{.{ .input = "named \"figure\"" }});
     defer std.testing.allocator.free(native);
     try std.testing.expect(std.mem.find(u8, native, "sys.inputs.at(\"named \\\"figure\\\"\")") != null);
     try std.testing.expect(std.mem.find(u8, native, "assets/example-") == null);
+    for ([_][]const u8{ native, rendered }) |source| {
+        try std.testing.expect(std.mem.find(u8, source, "scale(") == null);
+        try std.testing.expect(std.mem.find(u8, source, "image(asset, width:") == null);
+    }
 }

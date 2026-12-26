@@ -9,12 +9,12 @@
 //! ```example
 //! import "@self/nodegraph" as ng
 //! import colors as c
-//! d := ng.Scene(margin: 6pt, spacing: (42pt,22pt))
+//! d := ng.Scene(margin: 5pt, spacing: (42pt,22pt))
 //! ng.drawing d do
 //!     a := +Node(typ[Read],grid(0,0),shape: ng.Pill(),
-//!                thickness: 1pt, stroke: c.ultramarine)
+//!                thickness: 0.6pt, stroke: c.ultramarine)
 //!     b := +Node(typ[Check],grid(1,0),shape: ng.Diamond(),
-//!                thickness: 1pt, stroke: c.cinnabar)
+//!                thickness: 0.6pt, stroke: c.cinnabar)
 //!     +Edge(a,b,marks: ng.arrows("->"))
 //!     +Edge(b,b,loop_size: 26pt,marks: ng.arrows("->"),
 //!           label: typ[retry], label_side: "right")
@@ -43,11 +43,11 @@ import "nodegraph/render.huak" as render
 /// ```example
 /// import "@self/nodegraph" as ng
 /// import colors as c
-/// d := ng.Scene(margin: 6pt, debug: true)
+/// d := ng.Scene(margin: 5pt, debug: true)
 /// ng.drawing d do
-///     +Node(typ[A],grid(0,0),thickness: 1pt)
-///     +Node(typ[Long label],grid(0,1),thickness: 1pt)
-///     +Node(typ[B],grid(1,0),thickness: 1pt)
+///     +Node(typ[A],grid(0,0),thickness: 0.6pt)
+///     +Node(typ[Long label],grid(0,1),thickness: 0.6pt)
+///     +Node(typ[B],grid(1,0),thickness: 0.6pt)
 ///     +Edge(grid(0,0),grid(1,0),stroke: c.cinnabar)
 /// end
 /// default d.picture
@@ -112,7 +112,7 @@ end
 /// ng.drawing d do
 ///     a := +node typ[CPU] at grid(0,0)
 ///     b := +node typ[RAM] at grid(1,0)
-///     +ng.bus_edge(a,b,1pt,10pt,c.ultramarine,typ[16])
+///     +ng.bus_edge(a,b,0.6pt,10pt,c.ultramarine,typ[16])
 /// end
 /// default d.picture
 /// ```
@@ -237,7 +237,7 @@ end
 ///             name: "ab",bend: 25deg)
 /// ], spacing: (64pt,24pt))
 /// default drawing picture() do
-///     +draw(ng.route(g,"ab"),pen(c.ultramarine,2pt))
+///     +draw(ng.route(g,"ab"),pen(c.ultramarine,1.2pt))
 ///     for id in ["a","b"] do
 ///         +fill(circle(ng.anchor(g,id),3pt),c.cinnabar)
 ///     end
@@ -289,12 +289,12 @@ end
 /// ```example
 /// import "@self/nodegraph" as ng
 /// a := ng.Node(typ[Start],ng.grid(0,0),name: "a",
-///              shape: ng.Pill(),thickness: 1pt)
+///              shape: ng.Pill(),thickness: 0.6pt)
 /// b := ng.Node(typ[End],ng.grid(1,0),name: "b",
-///              shape: ng.Pill(),thickness: 1pt)
+///              shape: ng.Pill(),thickness: 0.6pt)
 /// link := ng.Edge(ng.automatic(),ng.automatic(),
 ///                 marks: ng.arrows("-|>"))
-/// default ng.diagram([a,link,b],margin: 6pt)
+/// default ng.diagram([a,link,b],margin: 5pt)
 /// ```
 export fn diagram(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 0pt), axes:list = [(1, 0), (0, -1)], margin:length = 0pt, node_defocus:float = 0.2, debug:bool = false, debug_level:int = 0) -> picture
     render_geometry(geometry(items, spacing:, cell_size:, axes:, node_defocus:), margin:, debug:, debug_level:)
@@ -331,7 +331,7 @@ end
 ///
 /// ```example
 /// import "@self/nodegraph" as ng
-/// d := ng.Scene(margin: 4pt)
+/// d := ng.Scene(margin: 5pt)
 /// a := ng.insert(d,ng.Node(typ[A],ng.grid(0,0)))
 /// for i in 0:2 do
 ///     b := ng.insert(d,ng.Node(typ[#huak.i],
@@ -383,7 +383,7 @@ end
 /// p := ng.route_edge(d,e)
 /// center := ng.anchor_node(d,a)
 /// pic := picture()
-/// object.append(pic,object.draw(p,pen(c.cinnabar,2pt)))
+/// object.append(pic,object.draw(p,pen(c.cinnabar,1.2pt)))
 /// dot := geometry.circle(center,2pt)
 /// object.append(pic,object.fill(dot,c.ultramarine))
 /// default pic

@@ -2,7 +2,7 @@
 import color.rgb
 import math.floor
 import "@uwni/nodegraph" as ng
-import "@uwni/nodegraph".{Node, Scene, absolute, insert, junction, port, relative}
+import "@uwni/nodegraph".{Node, Scene, grid, insert, junction, port}
 import "../circuit.huak" as c
 
 terminal := rgb(0.89, 0.34, 0.12)
@@ -43,27 +43,67 @@ parts := [
     ["1 to 4", c.demux.with(4)],
     ["ALU", c.alu],
     ["Custom IC", c.ic.with(typ[*IC*], left: c.numbered("D", 4), right: ["Q", "R"], top: ["VCC"], bottom: ["GND"])],
+    ["T-connection", c.tee],
+    ["Offset branches", c.double_junction],
+    ["Common point", c.iec.S00022],
+    ["Socket", c.socket],
+    ["Plug", c.plug],
+    ["Plug and socket", c.plug_socket],
+    ["Protective earth", c.protective_earth],
+    ["Functional earth", c.functional_earth],
+    ["Protective bonding", c.protective_bonding],
+    ["Functional bonding", c.functional_bonding],
+    ["Simplified bonding", c.iec.S01410],
+    ["AC supply", c.ac_supply],
+    ["Break contact", c.break_contact],
+    ["Center off", c.center_off],
+    ["Manual make", c.manual_switch],
+    ["Push-button", c.push_button],
+    ["Manual break", c.manual_break_switch],
+    ["Movable contact", c.movable_contact],
+    ["Relay coil", c.relay_coil],
+    ["Slow release", c.slow_release_coil],
+    ["Slow operate", c.slow_operate_coil],
+    ["Both delays", c.slow_relay_coil],
+    ["AC coil", c.ac_relay_coil],
+    ["Polarized coil", c.polarized_coil],
+    ["Adjustable resistor", c.adjustable_resistor],
+    ["Rheostat", c.rheostat],
+    ["Preset potentiometer", c.preset_potentiometer],
+    ["Tapped resistor", c.tapped_resistor],
+    ["Four terminals", c.four_terminal_resistor],
+    ["Varistor", c.varistor],
+    ["Adjustable capacitor", c.adjustable_capacitor],
+    ["Trimmer", c.trimmer_capacitor],
+    ["Magnetic core", c.core_inductor],
+    ["Gapped core", c.gapped_inductor],
+    ["Variable inductor", c.variable_inductor],
+    ["Tapped inductor", c.tapped_inductor],
+    ["Ammeter", c.ammeter],
+    ["Voltmeter", c.voltmeter],
+    ["Demand indicator", c.demand_indicator],
+    ["Oscilloscope", c.oscilloscope],
+    ["Power recorder", c.power_recorder],
+    ["Energy meter", c.watt_hour_meter],
 ]
 
-fn draw_catalog(standard:string) -> picture
-    ink := c.Style(standard:, stroke: rgb(0.07, 0.18, 0.28), fill: rgb(0.90, 0.95, 0.98))
-    d := Scene(margin: 12pt)
+fn draw_catalog() -> picture
+    ink := c.Style(stroke: rgb(0.07, 0.18, 0.28), fill: rgb(0.90, 0.95, 0.98))
+    d := Scene(spacing: (14pt, 13pt), margin: 12pt)
     for i in 0:len(parts)-1 do
         name:string := parts[i][0]
         make:function := parts[i][1]
         row := int(floor(i/6))
-        at := absolute(((i%6)*92pt, -row*84pt))
+        at := grid(i%6, 2*row)
         device:Node := make(at, style: ink)
         handle := d.insert(device)
         for a in device.anchors do
             if a.port then d.insert(junction(handle.port(a.name), radius: 1.8pt, color: terminal)) end
         end
         caption := typ[#text(size: 9pt, fill: rgb("#244A60"))[#huak.name]]
-        offset:length := [31pt, 36pt, 30pt, 37pt, 30pt, 43pt][row]
-        d.insert(Node(caption, relative(at, (0pt, -offset)), shape: none))
+        d.insert(Node(caption, grid(i%6, 2*row+1), shape: none, inset: 0pt))
     end
     ng.finish(d)
 end
-export catalog := draw_catalog("iec")
-export ieee := draw_catalog("ieee")
+export catalog := draw_catalog()
 default catalog

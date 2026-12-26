@@ -1,13 +1,13 @@
 // Reusable local artwork. The parent supplies the placement, terminals,
 // external leads and any extra contacts or annotations.
 import assertions.assert
-import geometry.{arc, bezier, circle, joined, point_at, rectangle, reverse}
+import geometry.{arc, bezier, circle, intersections, joined, point_at, rectangle, reverse}
 import math.{PI, atan2, floor, lerp, max, sqrt}
-import object.{append, fill}
+import object.append
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/arrows" as tips
 import "@uwni/nodegraph".{Anchor, Node}
-import "core.huak".{Style, arrow, bank, check_spacing, default_unit_length, extent, legend, modulus, pin_pitch, round_style, schematic_step, symbol, terminals, trace, triangle_tip, unit, with_leads}
+import "core.huak".{Style, arrow, bank, check_spacing, dot, default_unit_length, extent, legend, modulus, pin_pitch, schematic_step, symbol, trace, triangle_tip, unit, with_leads}
 
 // The external connection point follows the far edge of the inversion bubble.
 export fn bubble(art:picture, at:vec2, style:Style; side:int = 1) -> vec2
@@ -31,22 +31,20 @@ fn repeat_turn(turn:path, chord:length, n:int) -> path
     coil
 end
 
-// A turn spans one chord, including the shallow arcs in Device:L.
 /// Build a centered winding path with a positive chord per turn. `sagitta`
 /// measures the rise above the chord. It defaults to half a chord. Compare two
-/// windings and a zigzag of the same span.
+/// windings of the same span at different heights.
 ///
 /// ```example
 /// import "@self/circuit" as c
 /// import paint.*
-/// ink := pen(color.hex("294a76"),1.5pt)
+/// import colors.ultramarine
+/// ink := pen(ultramarine,c.default_thickness)
 /// p := c.winding(14pt,turns: 6)
 /// q := c.winding(14pt,turns: 6,sagitta: 3pt)
-/// r := c.zigzag(84pt,10pt,bends: 8)
-/// default drawing picture(104,70) do
-///     +draw(p,ink) shifted (52,54)
-///     +draw(q,ink) shifted (52,34)
-///     +draw(r,ink) shifted (52,14)
+/// default drawing picture(104,48) do
+///     +draw(p,ink) shifted (52,32)
+///     +draw(q,ink) shifted (52,12)
 /// end
 /// ```
 export fn winding(chord:length; turns:int = 4, sagitta:length? = none) -> path
@@ -60,20 +58,6 @@ export fn winding(chord:length; turns:int = 4, sagitta:length? = none) -> path
     repeat_turn(turn, chord, turns)
 end
 
-// A half-step at each end meets the straight leads on the centreline.
-/// Create a path with `bends` alternating peaks. The ends lie on the centerline.
-/// `height` is the full peak-to-peak distance. Set `first_up: false` to start
-/// below the line.
-export fn zigzag(width:length, height:length; bends:int = 6, first_up:bool = true) -> path
-    assert(bends > 0 and width > 0pt and height > 0pt, "zigzag needs positive dimensions and bend count")
-    rise := height/2
-    if not first_up then rise = -rise end
-    points := [(-width/2, 0pt)]
-    points += [((2*i+1-bends)*width/(2*bends), (1-2*(i%2))*rise) for i in 0:bends-1]
-    points += [(width/2, 0pt)]
-    path(points)
-end
-
 // The cathode can be replaced independently, e.g. by a Zener's bent bar.
 /// Draw only the junction and cathode, centered at the origin. Substitute a local
 /// cathode path to shape its ends.
@@ -81,8 +65,7 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import paint.*
-/// bar := (8pt,12pt)--(14pt,10pt)--(14pt,-10pt)--
-///        (20pt,-12pt)
+/// bar := (14pt,10pt)--(14pt,-10pt)--(7pt,-10pt)
 /// default drawing picture(120,50) do
 ///     +c.diode_body(28pt,20pt) shifted (28,25)
 ///     z := c.diode_body(28pt,20pt,cathode: bar)
@@ -95,32 +78,9 @@ export fn diode_body(width:length, height:length; cathode:path? = none, style:St
     h := height/2
     junction := path([(-x, h), (x, 0pt), (-x, -h)], true)
     art := picture()
-    if round_style(style) then
-        trace(art, junction, style)
-    else
-        append(art, fill(junction, style.stroke))
-    end
+    trace(art, junction, style)
     trace(art, cathode ?? path((x, -h), (x, h)), style)
     art
-end
-
-// AutoCAD Electrical Q020901. In the local frame the shaft and the head
-// each span half a ray. The midpoint between the two head bases is (0,0).
-// Rotate the entire pair so the separation stays normal to both shafts.
-/// Rotate a pair of light arrows about the midpoint between their head bases.
-/// Each head occupies half a ray.
-export fn light_rays(length:length? = none; direction:angle = -45deg, style:Style = Style()) -> picture
-    half := (length ?? 12*unit(style))/2
-    assert(half > 0pt, "ray length must be positive")
-    ray := picture()
-    trace(ray, path((-half, 0pt), (0pt, 0pt)), style)
-    line := tips.Line(paint: style.stroke, thickness: style.thickness)
-    append(ray, tips.glyph(triangle_tip(line, length: half)), translate((half, 0pt)))
-    pair := picture()
-    for y in [half/2, -half/2] do
-        append(pair, copy(ray), compose(translate((0pt, y)), rotate(direction)))
-    end
-    pair
 end
 
 /// Center two vertical plates about the origin. The second height defaults to the
@@ -155,28 +115,25 @@ export fn polarity(size:length; positive:bool = true, style:Style = Style()) -> 
     art
 end
 
-// The lead joins the middle of the first bar, at the local origin.
-/// Stack bars of decreasing width below the origin. The lead meets the center of
-/// the first bar. The positive `step` sets the vertical pitch.
-///
-/// ```example
-/// import "@self/circuit" as c
-/// import paint.*
-/// default drawing picture(122,50) do
-///     for i in 0:2 do
-///         g := c.ground_bars(4pt,count: 2+i)
-///         +g shifted (22+39*i,30)
-///     end
-/// end
-/// ```
-export fn ground_bars(step:length; count:int = 3, style:Style = Style()) -> picture
-    assert(step > 0pt and count > 0, "ground needs positive spacing and bar count")
-    art := picture()
-    for i in 0:count-1 do
-        w := (count-i)*step
-        y := -i*step
-        trace(art, path((-w, y), (w, y)), style)
+// Fix the chosen bar at the reference point. Keep all coordinates in the
+// symbol's frame so a second transform cannot round the reference row.
+export fn trace_ground(art:picture, center:vec2, bar:int, style:Style; lead:vec2? = none)
+    m := modulus(style)
+    pitch := 0.4*m
+    check_spacing(pitch, style)
+    if lead != none then trace(art, path(lead, center+(0pt, bar*pitch)), style) end
+    for i in 0:2 do
+        mid := center+(0pt, (bar-i)*pitch)
+        half := ((3-i)*m/2, 0pt)
+        trace(art, path(mid-half, mid+half), style)
     end
+end
+
+/// The three bars of IEC `S00200`. The longest bar is centered at the
+/// local origin and accepts the lead. The two shorter bars lie below it.
+export fn ground_bars(; style:Style = Style()) -> picture
+    art := picture()
+    trace_ground(art, (0pt, 0pt), 0, style)
     art
 end
 
@@ -220,19 +177,17 @@ end
 
 // S00127-S00131 radiation arrow pairs, centered on the pair midpoint.
 /// Create two rays centered between their shafts. Change their spacing
-/// independently of length. Compare plain, coherent and ionizing radiation with
-/// the short light arrows on the right.
+/// independently of length. Compare plain, coherent and ionizing radiation.
 ///
 /// ```example
 /// import "@self/circuit" as c
 /// import paint.*
-/// default drawing picture(168,48) do
+/// default drawing picture(126,48) do
 ///     +c.radiation_pair(28pt) shifted (20,24)
 ///     b := c.radiation_pair(28pt,coherent: true)
 ///     +b shifted (62,24)
 ///     z := c.radiation_pair(28pt,ionizing: true)
 ///     +z shifted (104,24)
-///     +c.light_rays(24pt) shifted (146,24)
 /// end
 /// ```
 export fn radiation_pair(length:length? = none; spacing:length? = none, direction:angle = 45deg, coherent:bool = false, bidirectional:bool = false, ionizing:bool = false, style:Style = Style()) -> picture
@@ -324,7 +279,7 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import paint.*
-/// s := c.Style(unit_length: 0.45mm,thickness: 0.45mm)
+/// s := c.Style(unit_length: 0.45mm)
 /// default drawing picture(162,56) do
 ///     +c.amplification_triangle(24pt) shifted (26,28)
 ///     +c.optical_fibre_mark(16pt) shifted (80,28)
@@ -340,19 +295,22 @@ export fn maser_mark(; style:Style = Style()) -> picture
     art
 end
 
-// IEC-grid transistor core (S00687 PNP, S00691/S00692 NPN) with base bar at x=0.
-export fn bipolar_core(p_type:bool, style:Style) -> picture
+// S00625 and S00627 differ in emitter direction. The emitter is above
+// the collector in S00663, S00664 and S00687, below it in S00691/2.
+export fn bipolar_core(p_type:bool, style:Style; emitter_up:bool? = none, case_tied:bool = false) -> picture
     m := modulus(style)
+    y := if emitter_up ?? p_type then m else -m end
     art := picture()
     trace(art, path((0pt, -m), (0pt, m)), style)
-    upper := path((0pt, 0.5*m), (2*m, 2*m))
-    lower := path((0pt, -0.5*m), (2*m, -2*m))
-    if p_type then
-        arrow(art, geometry.reverse(upper), style, length: 0.7*m, middle: true)
-        trace(art, lower, style)
-    else
-        trace(art, upper, style)
-        arrow(art, lower, style, length: 0.7*m, middle: true)
+    emitter := path((0pt, 0.5*y), (2*m, 2*y))
+    collector := path((0pt, -0.5*y), (2*m, -2*y))
+    if p_type then emitter = reverse(emitter) end
+    arrow(art, emitter, style, length: 0.7*m, middle: true)
+    trace(art, collector, style)
+    if case_tied then
+        envelope := circle((0.5*m, 0pt), 2*m)
+        trace(art, envelope, style)
+        dot(art, intersections(collector, envelope)[0], 0.2*m, style)
     end
     art
 end
@@ -367,26 +325,6 @@ export fn hatched_rod(width:length, height:length, style:Style) -> picture
         trace(art, path((x-height/2, -height/2), (x+height/2, height/2)), style)
     end
     art
-end
-
-export fn body_span(style:Style) -> length
-    48*schematic_step(style)
-end
-
-export fn pair_symbol(at:any, art:picture, gap:length, height:length, style:Style; left:string = "A", right:string = "B", outline:path? = none, extra:list = []) -> Node
-    pins := terminals(left, right, reach: body_span(style)/2)
-    trace(art, path(pins[0].point, (-gap, 0pt)), style)
-    trace(art, path((gap, 0pt), pins[1].point), style)
-    pins += extra
-    symbol(at, (body_span(style), height), pins, style, content: art, outline:)
-end
-
-export fn continuous_symbol(at:any, body:path, height:length, style:Style; art:picture = picture(), right:string = "B", extra:list = [], outline:path? = none, reach:length? = none) -> Node
-    r := reach ?? body_span(style)/2
-    pins := terminals("A", right, reach: r)
-    trace(art, with_leads(pins[0].point, body, pins[1].point), style)
-    pins += extra
-    symbol(at, (2*r, height), pins, style, content: art, outline:)
 end
 
 export fn transformer_windings(art:picture, column:length, reach:length, primary:path, primary_turns:int, primary_taps:dict, secondary:path, secondary_turns:int, secondary_taps:dict, style:Style) -> list
@@ -412,22 +350,6 @@ export fn transformer_windings(art:picture, column:length, reach:length, primary
         end
     end
     pins
-end
-
-export fn fuse_symbol(at:any, style:Style) -> Node
-    u := schematic_step(style)
-    check_spacing(5*u, style)
-    continuous_symbol(at, path((-13*u, 0pt), (13*u, 0pt)), 10*u, style, outline: rectangle((-13*u, -5*u), 26*u, 10*u))
-end
-
-export fn ground_symbol(at:any, step_units:int, style:Style) -> Node
-    step := step_units*schematic_step(style)
-    check_spacing(step, style)
-    art := picture()
-    pin := Anchor("GND", (0pt, 3*step), port: true)
-    trace(art, path(pin.point, (0pt, -step)), style)
-    append(art, ground_bars(step, style:), translate((0pt, -step)))
-    symbol(at, (6*step, 6*step), [pin], style, content: art)
 end
 
 export fn ic_symbol(body:text, at:any, left:list, right:list, top:list, bottom:list, pitch:length?, style:Style) -> Node

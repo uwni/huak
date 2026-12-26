@@ -1,44 +1,65 @@
 // Shared paged and HTML styles for huak doc. The standalone preview at
 // the end is stripped from the preamble embedded by the generator.
 #let is_html = sys.inputs.at("huak-target", default: "paged") == "html"
-#let ink = rgb("#182e42")
-#let accent = rgb("#116c6d")
-#let quiet = rgb("#526779")
-#let hairline = 0.45pt + rgb("#ccd9df")
-#let paper = rgb("#f2f6f8")
+// Match the unstyled typ[] used by the drawings, including math and raw.
+// The smaller size is shared by plot ticks, component labels and page furniture.
+#let body-size = 11pt
+#let note-size = 9pt
+#let ink = rgb("#212121")
+#let accent = rgb("#3157a4")
+#let quiet = rgb("#535f6b")
+#let hairline = 0.4pt + rgb("#cbd3db")
+#let paper = rgb("#f3f5f7")
+#let inset = 8pt
+#let gutter = 12pt
+#let margins = (x: 19mm, top: 19mm, bottom: 18mm)
+#let text-height = 297mm - margins.top - margins.bottom
 #let mark(path) = label("huak-" + path)
 #let mono(code) = raw(lang: "huak", code)
 
-#let huak_code(code) = if is_html {
+#let listing(code) = {
+  set par(leading: 3pt)
   raw(block: true, lang: "huak", code)
-} else {
-  block(width: 100%, fill: paper, inset: 8pt, radius: 2pt,
-    breakable: code.split("\n").len() > 36,
-    text(size: 10pt, raw(block: true, lang: "huak", code)))
 }
 
+#let huak_code(code) = if is_html { listing(code) } else {
+  block(width: 100%, fill: paper, inset: inset, listing(code))
+}
+
+// Only the columns adapt. Measure outside the available region: a PDF image
+// laid out in a narrow column would otherwise silently shrink to fit.
 #let huak_example(code, asset) = {
-  let graphic = if type(asset) == str {
-    if is_html { image(asset) } else { image(asset, width: 100%) }
-  } else { asset }
+  let graphic = if type(asset) == str { image(asset) } else { asset }
   if is_html {
-    huak_code(code)
-    graphic
+    html.elem("div", attrs: (class: "example"), {
+      huak_code(code)
+      html.elem("div", attrs: (class: "drawing"), graphic)
+    })
   } else {
-    let lines = code.split("\n")
-    let wide = lines.any(line => line.len() > 56)
-    block(width: 100%, breakable: lines.len() > 36, stroke: hairline, radius: 2pt, {
-      let source = block(width: 100%, fill: paper, inset: 8pt, {
-        set par(leading: 3pt)
-        text(size: 10pt, raw(block: true, lang: "huak", code))
+    layout(area => {
+      let art = measure(graphic)
+      assert(art.width <= area.width and art.height <= text-height,
+        message: "Drawing " + repr(art.width) + " × " + repr(art.height)
+          + " exceeds the available " + repr(area.width) + " × " + repr(text-height)
+          + ". Reduce the canvas or split the example at the source.")
+      let original = block(width: art.width, height: art.height,
+        above: 0pt, below: 0pt, breakable: false, graphic)
+      let code-size = measure(listing(code))
+      let needed = code-size.width + 2 * inset
+      let room = area.width - art.width - gutter
+      let pair = needed <= room
+      let height = code-size.height + 2 * inset + if pair { 0pt } else { gutter + art.height }
+      block(width: 100%, breakable: height > text-height, above: 6pt, below: 8pt, {
+        if pair {
+          let column = calc.min(room, calc.max(needed, area.width * 0.52))
+          grid(columns: (column, 1fr), column-gutter: gutter,
+            align: (left + horizon, center + horizon), huak_code(code), original)
+        } else {
+          huak_code(code)
+          v(gutter)
+          align(center, original)
+        }
       })
-      if wide {
-        source
-        align(center, block(width: 55%, inset: 8pt, graphic))
-      } else {
-        grid(columns: (61%, 39%), align: (horizon, horizon),
-          source, block(width: 100%, inset: 9pt, graphic))
-      }
     })
   }
 }
@@ -62,7 +83,7 @@
     ..fields.map(f => (
       {
         mono(f.name + ": " + f.type)
-        if f.positional [ #text(size: 8pt, fill: quiet)[positional]]
+        if f.positional [ #text(size: note-size, fill: quiet)[positional]]
         if f.default != none {
           linebreak()
           text(fill: quiet, mono("= " + f.default))
@@ -122,7 +143,7 @@
       } else {
         block(width: 100%, above: 11pt, below: 4pt, sticky: doc != none or fields.len() > 0 or forms != none, {
           set par(leading: 3pt)
-          text(size: 10.9pt, weight: "bold", fill: ink, mono(declaration))
+          text(size: body-size, weight: "bold", fill: ink, mono(declaration))
         })
       }
     }
@@ -159,41 +180,52 @@
     if repository != none { par(link(repository)) }
   }
   if is_html {
+    html.elem("style", "
+      body { max-width: 172mm; margin: 2em auto; padding: 0 1em;
+             font: " + repr(body-size) + "/1.4 'Libertinus Serif', serif; color: " + ink.to-hex() + " }
+      math { font-family: 'New Computer Modern Math', math }
+      a, h2 { color: " + accent.to-hex() + " }
+      code { font: " + repr(body-size * 0.8) + "/1.3 'DejaVu Sans Mono', monospace }
+      pre { background: " + paper.to-hex() + "; padding: " + repr(inset) + "; overflow-x: auto; line-height: 1.15 }
+      .example { display: flex; flex-wrap: wrap; align-items: center;
+                 gap: " + repr(gutter) + "; margin-block: 1em }
+      .example pre { flex: 1 1 auto; margin: 0 }
+      .drawing { flex: 1 1 auto; text-align: center; overflow-x: auto }
+      .drawing img { display: block; margin: auto; max-width: none }
+    ")
     heading(level: 1, name)
     if version != none [v#version]
     metadata
     body
   } else {
-    let top = 19mm
     set page(
-      paper: "a4", margin: (x: 19mm, top: top, bottom: 18mm),
+      paper: "a4", margin: margins,
       header: context {
         let page-number = here().page()
         if page-number > 1 {
-          set text(size: 8pt, fill: quiet)
+          set text(size: note-size, fill: quiet)
           // A section starting at the top of the text area already owns this
           // page even though its heading comes after the header in the flow.
           let active = none
           for chapter in query(heading.where(outlined: true)) {
             let loc = chapter.location()
             if loc.page() > page-number { break }
-            if loc.page() == page-number and loc.position().y > top + 1pt { break }
+            if loc.page() == page-number and loc.position().y > margins.top + 1pt { break }
             active = chapter.body
           }
           [#name #h(1fr) #active]
         }
       },
       footer: context {
-        set text(size: 8pt, fill: quiet)
+        set text(size: note-size, fill: quiet)
         line(length: 100%, stroke: hairline)
         [Huak #h(1fr) #counter(page).display("1 / 1", both: true)]
       },
     )
-    set text(size: 10.3pt, fill: ink)
+    set text(size: body-size, fill: ink)
     set par(leading: 4.2pt, spacing: 5pt)
-    show raw.where(lang: none): set text(size: 0.97em)
     show link: set text(fill: accent)
-    text(size: 9pt, fill: accent, tracking: 1.5pt, weight: "bold")[API REFERENCE]
+    text(size: note-size, fill: accent, tracking: 1.5pt, weight: "bold")[API REFERENCE]
     heading(level: 1, outlined: false, text(size: 25pt, fill: ink, name))
     if version != none [v#version]
     metadata
@@ -204,7 +236,7 @@
         grid(columns: (1fr, 1fr), column-gutter: 24pt, row-gutter: 0pt,
           ..chapters.map(ch => link(ch.location(), block(
             width: 100%, stroke: (bottom: hairline), inset: (y: 5pt),
-          )[#ch.body #h(1fr) #text(fill: quiet, size: 9pt)[#ch.location().page()]])))
+          )[#ch.body #h(1fr) #text(fill: quiet, size: note-size)[#ch.location().page()]])))
         v(8pt)
       }
     }
@@ -234,7 +266,7 @@ Overview text with inline `code` and math $a^2 + b^2 = c^2$.
 
     #huak_example(
       "import paint.*\ndefault picture(40pt, 40pt)",
-      align(center, circle(radius: 16pt, fill: rgb("#3157a4"))),
+      circle(radius: 16pt, fill: accent),
     )
   ],
   fields: (

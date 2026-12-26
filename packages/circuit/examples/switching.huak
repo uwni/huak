@@ -10,9 +10,9 @@ wire := c.wire.with(style: c.Style(stroke: rgb(0.02, 0.45, 0.46)))
 m := 10*ink.unit_length
 d := ng.Scene(margin: 10pt)
 ng.drawing d do
-    a := +c.connecting_stage(absolute((0pt, m)), inlets: typ[16], outlets: typ[8], groups: typ[4], style: ink)
+    a := +c.connecting_stage(absolute((0pt, -m)), inlets: typ[16], outlets: typ[8], groups: typ[4], style: ink)
     b := +c.marking_stage(absolute((14*m, 0pt)), stages: 3, style: ink)
-    s := +c.mixed_switching_stage(absolute((33.5*m, -m/2)), style: ink)
+    s := +c.mixed_switching_stage(absolute((33.5*m, m/2)), style: ink)
     +wire(a.port("out"), b.port("in"))
     +wire(b.port("out"), s.port("in"))
     +Node(typ[Connecting], absolute((0pt, -6*m)), shape: none)

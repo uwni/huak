@@ -1,0 +1,53 @@
+// Current qualifiers and supplies. The mark has no terminals; the enclosing
+// source exposes points on its circumference for the two conductors.
+import "outlines.huak".round_outline
+import "@uwni/nodegraph".{Node, grid}
+import "../core.huak".{Style, check_spacing, modulus, terminals, trace}
+import "../parts.huak".sine_cycle
+import "grid.huak".symbol
+
+/// `S01401`. Direct current. The solid and broken lines identify the
+/// kind of current. Neither line is a wire.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["DC","AC","AC supply","AC relay"])
+/// ng.drawing d do
+///     +c.direct_current(grid(0,0))
+///     +c.alternating_current(grid(1,0))
+///     +c.ac_supply(grid(2,0))
+///     +c.ac_relay_coil(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export fn direct_current(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    check_spacing(m/2, style)
+    art := picture()
+    trace(art, path((-m, 0pt), (m, 0pt)), style)
+    for k in 0:2 do
+        x := (-1+0.75*k)*m
+        trace(art, path((x, -m/2), (x+m/2, -m/2)), style)
+    end
+    symbol(at, (2*m, m), [], style, content: art, grid_reference: "S01401")
+end
+
+fn ac(supply:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, sine_cycle(2*m, 0.42*m), style)
+    if not supply then
+        return symbol(at, (2*m, m), [], style, content: art, grid_reference: "S01403")
+    end
+    r := 2*m
+    symbol(at, (2*r, 2*r), terminals("A", "B", reach: r), style, outline: round_outline(m), content: art, grid_reference: "S01903")
+end
+
+/// `S01403`. A single cycle denotes alternating current. This qualifier
+/// has no electrical ports.
+export alternating_current := ac.with(false)
+/// `S01903`. AC supply. The circle (`S00061`) encloses the AC mark
+/// (`S01403`). Connect `A` and `B` on the left and right of the circle.
+export ac_supply := ac.with(true)

@@ -25,7 +25,7 @@ end
 ///     +a.line((12,52)--(124,52),ink,tip: a.bar)
 ///     +a.line((12,20)--(124,20),ink,
 ///         tip: a.bar.with(align: "end"))
-///     +draw((124,2)--(124,70),pen(c.cinnabar,1pt))
+///     +draw((124,2)--(124,70),pen(c.cinnabar,0.6pt))
 /// end
 /// ```
 export fn bar(line:Line; width:length? = none, align:string = "center") -> Mark

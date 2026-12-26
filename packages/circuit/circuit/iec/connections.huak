@@ -1,0 +1,145 @@
+// IEC 60617-3. A wire routes between two points. These symbols have
+// the spans and branching topology of the individual database entries.
+import geometry.{arc, rectangle}
+import object.{append, fill}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, dot, modulus, terminals, trace}
+import "grid.huak".symbol
+
+/// `S00001`. A straight 12M conductor between `A` and `B`. Use `wire` for
+/// a connection whose length follows the positions of other devices.
+export fn conductor(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    pins := terminals("A", "B", reach: 6*m)
+    art := picture()
+    trace(art, path(pins[0].point, pins[1].point), style)
+    symbol(at, (12*m, m), pins, style, content: art, grid_reference: "S00001")
+end
+
+// S00016. The single contact coordinate is also the dot centre.
+fn junction_dot(art:picture, style:Style)
+    dot(art, (0pt, 0pt), modulus(style)/4, style)
+end
+
+/// `S00016`. The filled dot joins conductors at a common point `P`. An
+/// open circle (`terminal`) marks a terminal instead.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Point","Terminal","T","T with dot"])
+/// ng.drawing d do
+///     +c.connection_point(grid(0,0))
+///     +c.terminal(grid(1,0))
+///     +c.tee(grid(2,0))
+///     +c.tee(grid(3,0),dotted: true)
+/// end
+/// default d.picture
+/// ```
+export fn connection_point(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    junction_dot(art, style)
+    pin := Anchor("P", (0pt, 0pt), port: true)
+    symbol(at, (m/2, m/2), [pin], style, content: art, grid_reference: "S00016")
+end
+
+fn branch(art:picture, x:length, y:length, name:string, style:Style) -> Anchor
+    pin := Anchor(name, (x, y), port: true)
+    trace(art, path((x, 0pt), pin.point), style)
+    pin
+end
+
+fn junction(double:bool, at:any, dotted:bool, style:Style) -> Node
+    m := modulus(style)
+    art := picture()
+    dx := if double and not dotted then m else 0pt end
+    reach := 2*m+dx
+    pins := terminals("A", "B", reach:)
+    trace(art, path(pins[0].point, pins[1].point), style)
+    if double then pins += [branch(art, -dx, 2*m, "N", style)] end
+    pins += [branch(art, dx, -2*m, "S", style)]
+    if dotted then junction_dot(art, style) end
+    ref := if double then (if dotted then "S00022" else "S00021" end)
+           else (if dotted then "S00020" else "S00019" end) end
+    symbol(at, (2*reach, 4*m), pins, style, content: art, grid_reference: ref)
+end
+
+/// `S00019`. Join the branch `S` to the conductor from `A` to `B`.
+/// Set `dotted: true` for the second form, `S00020`.
+export fn tee(at:any = grid(0, 0); dotted:bool = false, style:Style = Style()) -> Node
+    junction(false, at, dotted, style)
+end
+
+/// `S00021`. The two branches `N` and `S` meet `A`–`B` two steps apart.
+/// With `dotted: true` (`S00022`), all four conductors meet at the dot.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Offset branches","Common point"])
+/// ng.drawing d do
+///     +c.iec.S00021(grid(0,0))
+///     +c.iec.S00022(grid(1,0))
+/// end
+/// default d.picture
+/// ```
+export fn double_junction(at:any = grid(0, 0); dotted:bool = false, style:Style = Style()) -> Node
+    junction(true, at, dotted, style)
+end
+
+// S00031 and S00032 are drawn at half size inside S00042.
+export fn socket_end(art:picture, start:vec2, center:vec2, radius:length, style:Style)
+    trace(art, path(start, center-(radius, 0pt)), style)
+    trace(art, arc(center, radius, 90deg, 180deg), style)
+end
+
+export fn plug_end(art:picture, start:vec2, stop:vec2, radius:length, style:Style)
+    half := 0.44*radius
+    append(art, fill(rectangle(start-(0pt, half), 2*radius, 2*half), style.stroke))
+    trace(art, path(start+(2*radius, 0pt), stop), style)
+end
+
+fn contact_pair(female:bool, male:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    paired := female and male
+    reach := if paired then 3.5*m else 2*m end
+    pins := []
+    seam := (-0.5*m, 0pt)
+    if female then
+        left := Anchor("A", (-reach, 0pt), port: true)
+        socket_end(art, left.point, if paired then seam else (reach, 0pt) end, m, style)
+        pins += [left]
+    end
+    if male then
+        right := Anchor("B", (reach, 0pt), port: true)
+        plug_end(art, if paired then seam else (-reach, 0pt) end, right.point, m, style)
+        pins += [right]
+    end
+    ref := if paired then "S00033" elseif female then "S00031" else "S00032" end
+    symbol(at, (2*reach, 2*m), pins, style, content: art, grid_reference: ref)
+end
+
+/// `S00031`. Female contact. Connect the wire at `A` on the left.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Socket","Plug","Mated"])
+/// ng.drawing d do
+///     +c.socket(grid(0,0))
+///     +c.plug(grid(1,0))
+///     +c.plug_socket(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export socket := contact_pair.with(true, false)
+/// `S00032`. Male contact. Connect the wire at `B` on the right.
+export plug := contact_pair.with(false, true)
+/// `S00033`. The two contacts form one connector. The external ports are
+/// `A` on the socket side and `B` on the plug side.
+export plug_socket := contact_pair.with(true, true)

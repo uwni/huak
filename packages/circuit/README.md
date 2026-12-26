@@ -16,11 +16,13 @@ of 0.25 mm. Body geometry, lead lengths, taps, arrowheads, gaps,
 lettering, default pin pitch and named anchors all scale with the unit
 length. The insertion point stays fixed.
 
-Stroke width is independent, set by `c.Style(thickness: 0.5mm)`, with
+Stroke width is independent, set by `c.Style(thickness: 0.3mm)`, with
 the default `c.default_thickness` of 0.25 mm. Changing `thickness`
 changes the line weight of the symbol and its internal artwork without
 resizing the symbol. Apply the same style to connecting wires for a
-matching stroke.
+matching stroke. Where parallel strokes are spaced 0.4M apart, as in
+a capacitor or earth symbol, keep the pen width at or below 0.4M/3.
+At the default module of 2.5 mm this limit is one third of a millimeter.
 
 Pass both `thickness` and `unit_length` to scale a symbol and its line
 weight together. Explicit lengths such as `pitch: 4mm` or a chord passed
@@ -28,23 +30,35 @@ to `winding` keep the specified length. The scene controls page margins
 and distances between devices. The node's affine transform acts on the
 finished device.
 
-## Choose a drawing standard
+## Find a symbol in IEC 60617
 
-The package separates semantic symbol definitions (`circuit.huak`) from
-self-contained standard implementations (`circuit/iec.huak` for **IEC 60617:2020-12 DS**
-and `circuit/ieee.huak` for **IEEE 315 / ANSI Y32.2**).
+The library uses the IEC 60617:2020-12 DS snapshot. After
+`import "@uwni/circuit" as c`, use `c.ground()` for general earth.
+The same drawing is available as `c.iec.S00200()`. Both expose port
+`GND`. Use `c.protective_earth()` for the enclosing circle or
+`c.functional_earth()` for the arc. Both reuse the bars of S00200.
 
-The default `c.Style(standard: "iec")` uses IEC 60617 symbols with round line
-ends and joins, including both grid-backed M-modulus symbols and gridless
-IEC 60617-12/13 functional blocks (`amplifier`, `op_amp`, `tapped_delay`).
-To draw IEEE 315 / ANSI Y32.2 symbols (zigzag resistor, distinctive-shape logic
-gates, butt/miter strokes), use `us := c.Style(standard: "ieee")` and
-`c.resistor(style: us)`. Requesting a symbol not defined in the chosen standard
-raises an explicit error.
+The database lists the components of a symbol under **Applies**. Look up a
+component and follow **Applied in** to find symbols using it. For example,
+S00561 combines a fixed resistor (S00555) and a movable contact (S00211).
+Its third port `W` belongs to that contact. An adjustable resistor
+(`c.adjustable_resistor()`) has just `A` and `B`. Its diagonal arrow
+denotes adjustability. A rheostat (`c.rheostat()`) has `A` and `W`.
 
-After `import "@uwni/circuit" as c`, use `c.iec` for direct access to IEC
-constructors such as `c.iec.optical_receiver()` and S-codes such as
-`c.iec.S01327()`.
+To show a reading, pass the unit or quantity in place of the database
+asterisk. For example, `c.indicating_instrument(typ[mA])` and
+`c.iec.S00910(typ[mA])` both put mA inside a circle. Use
+`c.recording_instrument(typ[mA])` to record the same quantity or
+`c.integrating_instrument(typ[mAh])` for accumulated charge.
+`c.ammeter()` and `c.wattmeter()` specialize S00910 with A and W.
+The ports on an instrument frame are drawing anchors. Actual instruments
+may have more terminals.
+
+Pass a legend to `square_object`, `rectangular_object` or `circular_object`
+to identify the device (A00013). The [reference grid](gallery/iec.svg)
+uses `[TX]` as an example. An envelope identifies an enclosure, which
+must be shown when it has a connection (A00016).
+
 `c.iec_edition` gives the IEC snapshot edition and
 `c.iec_grid_page("S00583")` returns 521 (or `none` for gridless blocks).
 
@@ -54,27 +68,12 @@ constructors such as `c.iec.optical_receiver()` and S-codes such as
 as in the S01263 chopper. A positive integer `count` gives a total width
 of `(2*count+1)M`. The train represents an idealized waveform.
 
-Compare the [IEC catalog](gallery/catalog.svg), [IEEE catalog](gallery/ansi.svg),
-and full [IEC 60617 gallery](gallery/iec.svg). See [STANDARDS.md](STANDARDS.md),
-[STANDARDS_EM.md](STANDARDS_EM.md), [STANDARDS_EM2.md](STANDARDS_EM2.md) and [STANDARDS_RF.md](STANDARDS_RF.md) for
-the full entry table. The default module is 2.5 mm and the default line width is
-0.25 mm; pass the same value for `thickness` and `unit_length` when scaling an
-IEC symbol so M = 10w stays proportional.
-
-Use `c.kicad("Device:R")` for the rectangle from KiCad 10.0.6, or replace
-the ID with `"Device:R_US"`, `"Device:C"` or `"Device:L"`. These
-[four symbols](gallery/kicad.svg) preserve the library geometry and expose
-pins 1 and 2 as `A` and `B` after a quarter turn. They accept an optional
-position, `stroke` color and `thickness`. The base width for these symbols
-is the original 0.1524 mm pin stroke. Explicit body weights scale with it.
-KiCad is only needed for source comparison.
-
-For the full **AutoCAD Electrical 2027** IEC 60617 library, import the
-[optional Autodesk package](autodesk/README.md) and call
-`ad.symbol("HRE1B")`. The local catalog has 3,538 DWG entries, including
-single-line blocks, attribute templates and spacers. Use the original
-connection tags, e.g. `r.port("X1TERM02")`. The CAD data is loaded only
-when you import this package. The 2020 IEC preset stays independent.
+The [IEC gallery](gallery/iec.svg) shows each numbered preset and its PDF
+page. The [port gallery](gallery/catalog.svg) marks wiring points in orange. The [construction notes](STANDARDS.md) link the drawings to PDF
+pages and distinguish the measured grid from estimates of details between
+grid points. The three functional blocks without a grid have adjustable
+frames. Customizations such as extra winding taps and user-defined pin
+groups are described separately.
 
 ## Connect two devices
 
@@ -135,7 +134,7 @@ available as `c.iec.S00981()` through `c.iec.S00991()` and `c.iec.S00994()`.
 `mux(n, at)` accepts any integer `n >= 2`. It puts `D0` at the top and
 `D(n-1)` at the bottom. `demux(n, at)` puts the numbered outputs on the
 right. Both expose the whole select bus as `S` at the midpoint of the lower
-edge, horizontal in the default style and sloped in ANSI. In
+edge. In
 [the comparison](examples/components.huak), at the default unit length, 2, 4
 and 8 inputs give heights of 44, 60 and 116 pt.
 
@@ -166,7 +165,7 @@ chip := c.ic(
 `numbered("D", 3, start: 1)` returns `["D1", "D2", "D3"]`.
 For an irregular symbol, define `ng.Anchor(name, local_point, port: true)`
 directly, or combine individual anchors with `ng.linear_anchors`.
-See the IEEE [transistors](circuit/ieee/active.huak) and [ALU](circuit/ieee/blocks.huak).
+See the [transistors](circuit/iec/active.huak) and [ALU](circuit/iec/blocks.huak).
 Names must be distinct within one node and follow Nodegraph's anchor rules.
 
 ## Compose devices from reusable parts
@@ -174,13 +173,13 @@ Names must be distinct within one node and follow Nodegraph's anchor rules.
 ![Windings, diodes and plate pairs at the same scale](gallery/parts.svg)
 
 The [examples](examples/parts.huak) use the same [parts](circuit/parts.huak)
-as the KiCad and Autodesk libraries. A part has local geometry. Its parent
+as the IEC constructors. A part has local geometry. Its parent
 adds the leads, named ports and final transform.
 
 ```huak
 coil := c.winding(8pt, turns: 5, sagitta: 3pt)
-emission := c.light_rays(12pt, direction: 45deg)
-reception := c.light_rays(12pt, direction: -45deg)
+emission := c.radiation_pair(direction: 45deg)
+reception := c.radiation_pair(direction: -45deg)
 choke := c.inductor(turns: 7)
 tx := c.transformer(
     primary_turns: 6, secondary_turns: 3,
@@ -191,8 +190,8 @@ tx := c.transformer(
 Each turn adds one arc of the given chord. The default sagitta is half
 the chord, giving a semicircle. The winding spans `turns*chord` and is
 centered on the local x axis. Complete devices default to four turns.
-The inductor preserves the lead length as its body grows. Transformer
-windings are centered independently and the longer one sets the core height.
+The inductor terminals coincide with the ends of the winding. Transformer
+windings are centered independently and the longer one sets the height.
 Tap names are ordinary ports, e.g. `tx.port("CT")` after naming or inserting
 the device. A tap number counts complete turns from the top, strictly
 between zero and the winding's turn count. The fixed IEC 2020 constructions
@@ -201,27 +200,18 @@ retain four turns per winding and no taps.
 | Part | Result and uses |
 | --- | --- |
 | `winding(chord, turns: 4, sagitta: none)` | One path for inductors and transformer windings |
-| `zigzag(width, height, bends: 6, first_up: true)` | One path with half steps for attaching resistor leads |
 | `diode_body(width, height, cathode: none)` | Junction and replaceable cathode bar for diodes, LEDs and photodiodes |
-| `light_rays(length = none, direction: -45deg)` | Two parallel light arrows of default length `12 × unit_length`, centered between their head bases |
 | `plates(gap, height, second: none)` | Two plates with optional unequal heights for capacitors and cells |
 | `polarity(size, positive: true)` | Plus or minus mark for polarized devices, sources and amplifier inputs |
-| `ground_bars(step, count: 3)` | Decreasing bars with the first connection at the origin |
+| `ground_bars()` | Three bars of S00200. The lead meets the center of the longest bar at the origin. |
 | `amplification_triangle(side, direction: 0deg)` | Equilateral S01457 triangle centered on its bounding box |
 | `radiation_pair(length = none, spacing = none, direction: 45deg, coherent: false, bidirectional: false, ionizing: false)` | IEC 02-09 radiation arrow pairs (S00127–S00131) |
 | `optical_fibre_mark(radius)` | Circle with enclosed +45° rays (S01318–S01321) |
 | `filter_wave(width, amplitude, slashed: false)` | Single sine cycle with optional cancellation slash (S01246–S01250) |
 | `maser_mark()` | Stimulated-emission bar-and-arrow qualifier (S01212–S01217) |
 
-The last five return pictures and accept `style:`. The two paths can be
-joined directly to leads before stroking, keeping the joins continuous.
-
-`light_rays()` uses the size and direction of AutoCAD Electrical's
-`Q020901`. The length runs from tail to tip. The head and shaft each
-take half that length, and the two axes are also half a length apart.
-The head width is one third of the length. Rotation moves both arrows
-as a unit. The [CAD references](STANDARDS.md) determine the size and
-position of the pair on `led()` and `photodiode()` independently.
+Use `style:` to set the pen and drawing unit of a picture. A winding is a
+path so that its leads and turns can be stroked in one continuous pass.
 
 ## Port reference
 
@@ -234,24 +224,38 @@ paths. Typst controls the lettering.
 | Constructor | Port names |
 | --- | --- |
 | `resistor`, `capacitor`, `inductor`, `fuse`, `lamp`, `switch(closed: false)` | `A` left, `B` right |
-| `potentiometer` | `A`, `B`, `W` wiper |
+| `conductor`, `plug_socket`, `ac_supply` | `A` left, `B` right |
+| `socket`, `plug` | `A` on the socket, `B` on the plug |
+| `connection_point`, `protective_bonding`, `functional_bonding` | `P` |
+| `tee`, `double_junction` | `A` left, `B` right, `S` below. The double junction adds `N` above. Set `dotted: true` for the common point. |
+| `break_contact`, `manual_switch`, `push_button`, `manual_break_switch` | `A` left, `B` right |
+| `center_off` | `COM` left, `A` upper right, `B` lower right |
+| `relay_coil` and the qualified coils | `A1` above, `A2` below |
+| `movable_contact`, `rheostat` | `W` on the movable contact. The rheostat also has `A` at the fixed end. |
+| `potentiometer`, `preset_potentiometer` | `A`, `B`, `W` wiper |
+| `adjustable_resistor`, `varistor`, `heating_element`, `adjustable_capacitor`, `trimmer_capacitor` | `A` left, `B` right |
+| `core_inductor`, `gapped_inductor`, `variable_inductor` | `A` lower left, `B` lower right |
+| `tapped_resistor`, `tapped_inductor` | `A`, `B` and taps `T1`, `T2` from left to right |
+| `four_terminal_resistor` | Current terminals `I1`, `I2` and voltage terminals `V1`, `V2` |
+| Indicating, recording and integrating instruments | `A` on the left, `B` on the right. On `demand_indicator`, `A` is at the start of the incoming lead. |
+| Object outlines, envelopes, `permanent_magnet`, adjustment marks, actuators, `direct_current`, `alternating_current` | None |
 | `transformer` | `P1`, `P2` primary and `S1`, `S2` secondary, top to bottom |
 | `spdt(switched: false)` | `COM`, `NC`, `NO` |
 | `battery`, `polarized_capacitor` | `+` left, `-` right |
 | `voltage_source`, `current_source` | `+` top and `-` bottom, or `in` bottom and `out` top |
-| `ground` | `GND` |
+| `ground`, `protective_earth`, `functional_earth` | `GND` |
 | `diode`, `zener`, `led`, `photodiode` | `A` anode, `K` cathode |
-| `npn`, `pnp` | `B`, `C`, `E`. Use `ng.anchor_node` to query the additional construction point `bar`. |
+| `npn`, `npn_enclosed`, `pnp` | `B`, `C`, `E`. Use `ng.anchor_node` to query the additional construction point `bar`. |
 | `nmos`, `pmos` | `G`, `D`, `S` |
 | `op_amp` | `+`, `-`, `out`. Use `power: true` to add `V+` and `V-`. |
 | `amplifier_triangle`, `amplifier_box` | `in`, `out` (S01239, S01240) |
-| `amplifier` | Custom `inputs` (default `["in"]`), `outputs` (default `["out"]`), optional `function`, `gain`, `weights`, `output_gains`, `width`, `height`, `power: true` (S01781, `schematic`/`ansi`) |
+| `amplifier` | Custom `inputs` (default `["in"]`), `outputs` (default `["out"]`), optional `function`, `gain`, `weights`, `output_gains`, `width`, `height`, `power: true` (S01781) |
 | `amplification`, `radiation`, `coherent_radiation`, `ionizing_radiation`, `bidirectional_radiation`, `bidirectional_coherent_radiation`, `resonator`, `reflector`, `partial_reflector`, `mux_qualifier`, `demux_qualifier`, `muldex_qualifier`, `polarization_plane`, `polarization_circular`, `radiation_azimuth`, `radiation_azimuth_variable`, `radiation_elevation`, `radiation_elevation_variable`, `radiation_azimuth_elevation`, `direction_finder_mark`, `waveguide_transition`, `cavity_resonator`, `aperture_coupler` | None (qualifying symbols / outlines) |
 | `positive_pulse(count: 1)`, `negative_pulse(count: 1)` | None (waveform qualifiers) |
 | `connecting_stage`, `marking_stage`, `switching_stage`, `automatic_switching_equipment` | `in`, `out` |
 | `branching_stage` | `in`, `out0`, `out1` (top to bottom) |
-| `trunk_stage` | `both` left, `in` upper right, `out` lower right |
-| `mixed_marking_stage`, `mixed_switching_stage` | `in`, `out0`, `out1`, `out2` (top to bottom) |
+| `trunk_stage` | `both` left, `in` lower right, `out` upper right |
+| `mixed_marking_stage`, `mixed_switching_stage` | `in` left, `out0`, `out1`, `out2` on the right (bottom to top) |
 | `photoresistor` | `A` top, `B` bottom |
 | `photovoltaic_cell` | `-` top, `+` bottom |
 | `phototransistor` | `E` top-right, `C` bottom-right (PNP) |
@@ -308,10 +312,8 @@ zig run -OReleaseSafe tests/acceptance.zig -- ../../zig-out/bin/huak ../../libty
 
 Append the path to the 1,971-page IEC 60617:2020-12 DS PDF to verify
 the edition and the symbol and application note numbers on the cited
-pages of [STANDARDS.md](STANDARDS.md). The test uses `pdftotext` and
-checks references only. Drawing geometry is checked in [iec.huak](tests/iec.huak) and [switching.huak](tests/switching.huak).
-
-Independently, append a path to `Device.kicad_sym` to check the four KiCad symbols
-against the local library. The optional reader expects KiCad 10's
-tab-indented symbol format. For a standard macOS install the path is
-`/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols/Device.kicad_sym`.
+pages of [STANDARDS.md](STANDARDS.md). The test uses `pdftotext` to check the cited
+pages and the **Applied in** references for each preset’s **Applies** list.
+For a withdrawn part it checks the successor’s **Replacing** field.
+Geometry is tested separately in [iec.huak](tests/iec.huak),
+[iec_devices.huak](tests/iec_devices.huak), the two IEC batch suites and [switching.huak](tests/switching.huak).

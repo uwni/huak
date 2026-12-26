@@ -52,7 +52,6 @@ fn check_flow(style:c.Style)
     end
 end
 
-assert(mark(">", c.Style(standard: "ieee")).pieces[0].join == "miter")
 presets := [
     c.iec.S00981, c.iec.S00982, c.iec.S00983, c.iec.S00984, c.iec.S00985, c.iec.S00986,
     c.iec.S00987, c.iec.S00988, c.iec.S00989, c.iec.S00990, c.iec.S00991, c.iec.S00994,
@@ -80,17 +79,25 @@ for k in [0.5, 1, 2] do
     end
 
     grouped := c.iec.S00983(inlets: typ[16], outlets: typ[8], groups: typ[4], style:)
-    near(grouped.anchors[0].point, (-3*m, -m))
-    near(grouped.anchors[1].point, (3*m, -m))
+    near(grouped.anchors[0].point, (-3*m, m))
+    near(grouped.anchors[1].point, (3*m, m))
     assert(len((grouped.content ?? picture()).children) == 5)
-    for make in [c.iec.S00984, c.iec.S00985] do
-        part := make(style:)
-        x := (part.width ?? 0pt)/2
-        near(part.anchors[0].point, (-x, 0pt))
-        near(part.anchors[1].point, (x, m))
-        near(part.anchors[2].point, (x, -m))
+    branch := c.iec.S00984(style:)
+    near(branch.anchors[0].point, (-3*m, 0pt))
+    near(branch.anchors[1].point, (3*m, m))
+    near(branch.anchors[2].point, (3*m, -m))
+    // S00985 p.818: the upper arrow points out, the lower one points in.
+    trunk := c.iec.S00985(style:)
+    near(trunk.anchors[0].point, (-3.5*m, 0pt))
+    assert(trunk.anchors[1].name == "in" and trunk.anchors[2].name == "out")
+    near(trunk.anchors[1].point, (3.5*m, -m))
+    near(trunk.anchors[2].point, (3.5*m, m))
+    trunks := (trunk.content ?? picture()).paths
+    // The arrow renderer returns the filled outline of each shaft.
+    for i in 1:2 do
+        span := bounds(trunks[i])
+        near((1.5*m, trunk.anchors[i].point.y), (span[0]+span[1])/2)
     end
-    trunks := (c.iec.S00985(style:).content ?? picture()).paths
     assert(point_at(trunks[1], 0).x > point_at(trunks[1], 1).x)
     assert(point_at(trunks[2], 0).x < point_at(trunks[2], 1).x)
 
@@ -114,22 +121,22 @@ for k in [0.5, 1, 2] do
         if marking then make = c.iec.S00988 end
         mixed := make(style:)
         paths := (mixed.content ?? picture()).paths
-        near(mixed.anchors[0].point, (-8.5*m, 0.5*m))
+        near(mixed.anchors[0].point, (-8.5*m, -0.5*m))
         for i in 0:2 do
-            y := [2.5, -0.5, -2.5][i]*m
+            y := [-2.5, 0.5, 2.5][i]*m
             lead := paths[3+4*i]
             near(point_at(lead, 0), ((3*i-4.5)*m, y))
             near(point_at(lead, 1), (8.5*m, y))
             near(mixed.anchors[i+1].point, (8.5*m, y))
         end
-        box(paths[5], (-4.5*m, -1.5*m), (-1.5*m, -1.5*m))
-        box(paths[9], (-1.5*m, -2.5*m), (1.5*m, -2.5*m))
+        box(paths[5], (-4.5*m, 1.5*m), (-1.5*m, 1.5*m))
+        box(paths[9], (-1.5*m, 2.5*m), (1.5*m, 2.5*m))
         if not marking then
-            box(paths[1], (-7*m, 0pt), (-6.5*m, m))
-            box(paths[12], (3.5*m, -3*m), (4*m, -2*m))
+            box(paths[1], (-7*m, -m), (-6.5*m, 0pt))
+            box(paths[12], (3.5*m, 2*m), (4*m, 3*m))
         else
-            box(paths[1], (-6.75*m, 0.25*m), (-6.25*m, 0.75*m))
-            box(paths[12], (3.25*m, -2.75*m), (3.75*m, -2.25*m))
+            box(paths[1], (-6.75*m, -0.75*m), (-6.25*m, -0.25*m))
+            box(paths[12], (3.25*m, 2.25*m), (3.75*m, 2.75*m))
         end
     end
     equipment := c.iec.S00994(style:)

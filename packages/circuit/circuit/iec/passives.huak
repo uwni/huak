@@ -1,0 +1,311 @@
+// Passive components and their IEC 60617-2 qualifiers.
+import geometry.rectangle
+import object.append
+import transform.translate
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, arrow, check_spacing, legend, modulus, terminals, trace, with_leads}
+import "../parts.huak".{plates, polarity, winding}
+import "grid.huak".symbol
+import "adjustment.huak".adjustment_mark
+
+// Only the length of the horizontal lead changes when the contact
+// is fitted to a resistance. Its elbow and head retain their dimensions.
+fn wiper(art:picture, terminal:vec2, tip:vec2, style:Style)
+    arrow(art, path([terminal, (tip.x, terminal.y), tip]), style, length: 0.9*modulus(style))
+end
+
+/// `S00211`. Movable contact with one wiring port `W` at the free
+/// end. The tip touches the resistance in a rheostat or potentiometer.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Contact","Rheostat","Potentiometer"])
+/// ng.drawing d do
+///     +c.movable_contact(grid(0,0))
+///     +c.rheostat(grid(1,0))
+///     +c.potentiometer(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export fn movable_contact(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    pin := Anchor("W", (2*m, m), port: true)
+    art := picture()
+    wiper(art, pin.point, (-2*m, -0.6*m), style)
+    symbol(at, (4*m, 2*m), [pin], style, content: art, grid_reference: "S00211")
+end
+
+// Keep the external conductors out of the symbol body.
+fn leads(art:picture, pins:list, half_gap:length, style:Style)
+    trace(art, path(pins[0].point, (-half_gap, 0pt)), style)
+    trace(art, path((half_gap, 0pt), pins[1].point), style)
+end
+
+fn resistance(ref:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    check_spacing(0.8*m, style)
+    art := picture()
+    fixed_taps := ref == "S00563" or ref == "S00564"
+    reach := if fixed_taps then 3*m else 2*m end
+    half := if ref == "S00564" then m else 1.4*m end
+    box := rectangle((-half, -0.4*m), 2*half, 0.8*m)
+    pins := if ref == "S00564" then terminals("I1", "I2", reach:)
+            else terminals("A", "B", reach:) end
+    if ref == "S00559" then
+        // This form omits the right fixed terminal entirely.
+        pins = [pins[0]]
+        trace(art, path(pins[0].point, (-half, 0pt)), style)
+    else
+        leads(art, pins, half, style)
+    end
+    height := 0.8*m
+    if ref == "S00559" or ref == "S00561" or ref == "S00562" then
+        w := Anchor("W", (2*m, 2*m), port: true)
+        wiper(art, w.point, (0pt, 0.4*m), style)
+        pins += [w]
+        height = 4*m
+        if ref == "S00562" then
+            adjustment_mark(art, "S00085", (-m, -m), (1.25*m, 1.25*m), style)
+        end
+    elseif fixed_taps then
+        names := if ref == "S00564" then ["V1", "V2"] else ["T1", "T2"] end
+        for i in 0:1 do
+            x := (2*i-1)*m
+            tap := Anchor(names[i], (x, 2*m), port: true)
+            trace(art, path((x, 0.4*m), tap.point), style)
+            pins += [tap]
+        end
+        height = 4*m
+    elseif ref == "S00557" then
+        adjustment_mark(art, "S00081", (-m, -m), (1.35*m, 1.35*m), style)
+        height = 3*m
+    elseif ref == "S00558" then
+        adjustment_mark(art, "S00084", (-m, -m), (1.4*m, 1.4*m), style, foot: 0.6*m)
+        legend(art, typ[$U$], (-m, -1.85*m), style)
+        height = 5*m
+    elseif ref == "S00566" then
+        for x in [-0.8*m, 0pt, 0.8*m] do trace(art, path((x, -0.4*m), (x, 0.4*m)), style) end
+    end
+    symbol(at, (2*reach, height), pins, style, outline: box, content: art, grid_reference: ref)
+end
+
+/// `S00555`. Rectangular fixed resistor. Ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Fixed","Wiper","Plates","Polarized"])
+/// ng.drawing d do
+///     +c.iec.resistor(grid(0,0))
+///     +c.iec.potentiometer(grid(1,0))
+///     +c.iec.capacitor(grid(2,0))
+///     +c.iec.polarized_capacitor(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export resistor := resistance.with("S00555")
+/// `S00561`. The movable contact `S00211` adds port `W` to the fixed
+/// resistor `S00555`. Its end terminals remain `A` and `B`.
+export potentiometer := resistance.with("S00561")
+
+/// `S00557`. Adjust the resistance between `A` and `B`. The diagonal
+/// arrow is a qualifier. Only a wiper arrow adds a terminal `W`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Adjustable","Rheostat","Potentiometer","Preset"])
+/// ng.drawing d do
+///     +c.adjustable_resistor(grid(0,0))
+///     +c.rheostat(grid(1,0))
+///     +c.potentiometer(grid(2,0))
+///     +c.preset_potentiometer(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export adjustable_resistor := resistance.with("S00557")
+/// `S00558`. The bent line and `U` denote nonlinear dependence on
+/// voltage across `A` and `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Voltage dependent","Heating element"])
+/// ng.drawing d do
+///     +c.varistor(grid(0,0))
+///     +c.heating_element(grid(1,0))
+/// end
+/// default d.picture
+/// ```
+export varistor := resistance.with("S00558")
+/// `S00559`. Two-terminal rheostat. Connect the fixed end `A` and wiper `W`.
+export rheostat := resistance.with("S00559")
+/// `S00562`. The transverse cap marks a preset. Ports `A`, `B` and `W`.
+export preset_potentiometer := resistance.with("S00562")
+/// `S00563`. `T1` and `T2` tap the resistive element between `A` and `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Fixed taps","Separate sensing"])
+/// ng.drawing d do
+///     +c.tapped_resistor(grid(0,0))
+///     +c.four_terminal_resistor(grid(1,0))
+/// end
+/// default d.picture
+/// ```
+export tapped_resistor := resistance.with("S00563")
+/// `S00564`. Pass current through `I1` and `I2`. Sense the voltage at
+/// the two upper terminals `V1` and `V2`.
+export four_terminal_resistor := resistance.with("S00564")
+/// `S00566`. Heating element. Three internal bars span the body. Ports `A`, `B`.
+export heating_element := resistance.with("S00566")
+
+fn plate_pair(ref:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    gap := 0.4*m
+    check_spacing(gap, style)
+    height := if ref == "S01342" then 4*m else 2*m end
+    art := plates(gap, height, second: 2*m, style:)
+    pins := if ref == "S00571" or ref == "S01342" then terminals("+", "-", reach: 2*m)
+            else terminals("A", "B", reach: 2*m) end
+    leads(art, pins, gap/2, style)
+    if ref == "S00571" then
+        append(art, polarity(0.7*m, style:), translate((-m, m)))
+    elseif ref == "S00573" then
+        adjustment_mark(art, "S00081", (-1.4*m, -1.4*m), (1.4*m, 1.4*m), style)
+        height = 3*m
+    elseif ref == "S00575" then
+        adjustment_mark(art, "S00085", (-m, -m), (1.3*m, 1.3*m), style)
+        height = 3.4*m
+    end
+    symbol(at, (4*m, height), pins, style, content: art, grid_reference: ref)
+end
+
+/// `S00567`. Two parallel plates with interchangeable terminal labels. Ports `A`, `B`.
+export capacitor := plate_pair.with("S00567")
+/// `S00571`. The positive polarity mark `S00077` identifies the `+` plate
+/// of `S00567`. The opposite plate is `-`.
+export polarized_capacitor := plate_pair.with("S00571")
+/// `S00573`. An oblique arrow indicates adjustable capacitance between
+/// `A` and `B`. A capped diagonal indicates a preset.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Fixed","Adjustable","Trimmer"])
+/// ng.drawing d do
+///     +c.capacitor(grid(0,0))
+///     +c.adjustable_capacitor(grid(1,0))
+///     +c.trimmer_capacitor(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export adjustable_capacitor := plate_pair.with("S00573")
+/// `S00575`. Trimmer capacitor between `A` and `B`.
+export trimmer_capacitor := plate_pair.with("S00575")
+
+/// `S01342`. Battery. The long plate is positive. Ports `+`, `-`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Battery","Voltage","Current","Ground"])
+/// ng.drawing d do
+///     +c.iec.battery(grid(0,0))
+///     +c.iec.voltage_source(grid(1,0))
+///     +c.iec.current_source(grid(2,0))
+///     +c.iec.ground(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export battery := plate_pair.with("S01342")
+
+// S00583: inductor (default 4 turns on M grid).
+/// `S00583`. Draw a coil with a positive number of turns. Default ports `A`, `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Inductor","Transformer"])
+/// ng.drawing d do
+///     +c.iec.inductor(grid(0,0))
+///     +c.iec.transformer(grid(1,0))
+/// end
+/// default d.picture
+/// ```
+export fn inductor(at:any = grid(0, 0); turns:int = 4, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, winding(m, turns:), style)
+    reach := turns*m/2
+    symbol(at, (2*reach, m), terminals("A", "B", reach:), style, content: art, grid_reference: "S00583")
+end
+
+fn magnetic(ref:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    tapped := ref == "S00588"
+    y := if tapped then -2*m else -m end
+    pins := [Anchor("A", (-2*m, y), port: true), Anchor("B", (2*m, y), port: true)]
+    trace(art, with_leads(pins[0].point, winding(m), pins[1].point), style)
+    if tapped then
+        // S00588 taps the first two gaps, at x = -M and x = 0.
+        for i in 0:1 do
+            x := (i-1)*m
+            tap := Anchor("T"+str(i+1), (x, -m), port: true)
+            trace(art, path((x, 0pt), tap.point), style)
+            pins += [tap]
+        end
+    else
+        check_spacing(m/2, style)
+        if ref == "S00586" then
+            for side in [-1, 1] do
+                trace(art, path((side*2*m, m), (side*m/2, m)), style)
+            end
+        else
+            trace(art, path((-2*m, m), (2*m, m)), style)
+        end
+        if ref == "S00587" then
+            adjustment_mark(art, "S00081", (-1.3*m, -0.7*m), (1.7*m, 2.3*m), style)
+            trace(art, path((2.1*m, 1.7*m), (2.7*m, 2.3*m)), style)
+        end
+    end
+    size := if ref == "S00587" then (5.4*m, 4.6*m)
+            elseif tapped then (4*m, 4*m) else (4*m, 2*m) end
+    symbol(at, size, pins, style, content: art, grid_reference: ref)
+end
+
+/// `S00585`. A continuous line above the four turns denotes a magnetic
+/// core. Connect the leads below the winding at `A` and `B`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Core","Gap","Variable","Taps"])
+/// ng.drawing d do
+///     +c.core_inductor(grid(0,0))
+///     +c.gapped_inductor(grid(1,0))
+///     +c.variable_inductor(grid(2,0))
+///     +c.tapped_inductor(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export core_inductor := magnetic.with("S00585")
+/// `S00586`. A one-step break in the core line denotes an air gap.
+export gapped_inductor := magnetic.with("S00586")
+/// `S00587`. Continuously adjustable winding on a magnetic core.
+export variable_inductor := magnetic.with("S00587")
+/// `S00588`. The short leads `T1` and `T2` tap the first two gaps
+/// between turns, counted from `A` toward `B`.
+export tapped_inductor := magnetic.with("S00588")

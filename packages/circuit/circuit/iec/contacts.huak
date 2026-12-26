@@ -1,0 +1,136 @@
+// IEC 60617-2 actuators and IEC 60617-7 contact symbols.
+import geometry.circle
+import math.unit
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, modulus, terminals, trace}
+import "grid.huak".symbol
+
+// The three dashes end at the blade. A push actuator has two extra arms.
+fn operator_link(art:picture, head:vec2, stop:vec2, push:bool, style:Style)
+    axis := stop-head
+    step := unit(axis)*modulus(style)/2
+    side := (-step.y, step.x)
+    trace(art, path(head-side, head+side), style)
+    if push then
+        for end_point in [head-side, head+side] do
+            trace(art, path(end_point, end_point+step), style)
+        end
+    end
+    for i in 0:2 do
+        first := head+i*axis/2.5
+        trace(art, path(first, first+axis/5), style)
+    end
+end
+
+fn actuator(push:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    operator_link(art, (-1.5*m, 0pt), (1.5*m, 0pt), push, style)
+    ref := if push then "S00171" else "S00167" end
+    symbol(at, (3*m, m), [], style, content: art, grid_reference: ref)
+end
+
+/// `S00167`. Manual actuator. The dashed link denotes mechanical action
+/// and has no electrical ports.
+export manual_actuator := actuator.with(false)
+/// `S00171`. Push actuator. The short arms point toward the operated device.
+export push_actuator := actuator.with(true)
+
+// Rotate the whole vertical construction clockwise. The two terminals
+// and the stationary contact stay put when the blade moves.
+export fn single_throw(ref:string, closed:bool, at:any, style:Style) -> Node
+    m := modulus(style)
+    art := picture()
+    pins := terminals("A", "B", reach: 3*m)
+    pivot := (-m, 0pt)
+    stop := (m, 0pt)
+    trace(art, path(pins[0].point, pivot), style)
+    is_break := ref == "S00229" or ref == "S01912"
+    if is_break then
+        trace(art, path([pins[1].point, stop, (m, -m)]), style)
+    else
+        trace(art, path(stop, pins[1].point), style)
+    end
+    tip := if not closed then (1.2*m, m)
+           elseif is_break then (1.2*m, -0.7*m) else stop end
+    trace(art, path(pivot, tip), style)
+    height := 2*m
+    if ref == "S00253" or ref == "S00254" or ref == "S01912" then
+        link := (0pt, tip.y*m/(tip.x+m))
+        y := if is_break then 2.5*m else 3.5*m end
+        operator_link(art, (0pt, y), link, ref == "S00254", style)
+        height = 2*y
+    end
+    symbol(at, (6*m, height), pins, style, content: art, grid_reference: ref)
+end
+
+/// `S00229`. The blade rests against the fixed contact. Actuation opens
+/// the circuit between `A` and `B`. A closed make contact lacks the fixed
+/// contact's short transverse stroke.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (12pt,10pt),margin: 5pt)
+/// ng.drawing d do
+///     +Node(typ[Make],grid(1,0),shape: none)
+///     +Node(typ[Break],grid(2,0),shape: none)
+///     +Node(typ[Rest],grid(0,1),shape: none)
+///     +Node(typ[Actuated],grid(0,2),shape: none)
+///     for i in 0:1 do
+///         +c.switch(grid(1,i+1),closed: i==1)
+///         +c.break_contact(grid(2,i+1),actuated: i==1)
+///     end
+/// end
+/// default d.picture
+/// ```
+export fn break_contact(at:any = grid(0, 0); actuated:bool = false, style:Style = Style()) -> Node
+    single_throw("S00229", not actuated, at, style)
+end
+
+/// `S00231`. Changeover contact in the off position. The common arm `COM`
+/// rests between throws `A` and `B`. Both paths are open.
+export fn center_off(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    hub := (-m, 0pt)
+    r := 0.25*m
+    pins := [Anchor("COM", (-3*m, 0pt), port: true)]
+    trace(art, path(pins[0].point, hub-(r, 0pt)), style)
+    trace(art, circle(hub, r), style)
+    trace(art, path(hub+(r, 0pt), (1.2*m, 0pt)), style)
+    for i in 0:1 do
+        y := (1-2*i)*m
+        pin := Anchor(if i == 0 then "A" else "B" end, (3*m, y), port: true)
+        trace(art, path((m, y), pin.point), style)
+        pins += [pin]
+    end
+    symbol(at, (6*m, 2*m), pins, style, content: art, grid_reference: "S00231")
+end
+
+fn manual(ref:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    single_throw(ref, ref == "S01912", at, style)
+end
+
+/// `S00253`. Manual make switch in its rest position. Only the two ends
+/// of the solid conductor, `A` and `B`, accept wires.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Make","Break","Push","Centre off"])
+/// ng.drawing d do
+///     +c.manual_switch(grid(0,0))
+///     +c.manual_break_switch(grid(1,0))
+///     +c.push_button(grid(2,0))
+///     +c.center_off(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export manual_switch := manual.with("S00253")
+/// `S00254`. Press to connect `A` and `B`. The contact opens on release.
+export push_button := manual.with("S00254")
+/// `S01912`. Manually operated break contact. Ports `A` and `B` are
+/// connected at rest.
+export manual_break_switch := manual.with("S01912")

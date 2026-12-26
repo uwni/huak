@@ -1,8 +1,8 @@
 // Radiation qualifiers (IEC 60617-2 02-09) and optoelectronic devices (05-06).
-// Newly added grid-backed symbols share their IEC M-grid geometry across styles.
 import geometry.rectangle
 import object.append
-import transform.{compose, rotate, translate}
+import transform.{apply, compose, rotate, transformed, translate}
+import "passives.huak".resistor
 import "@uwni/nodegraph".{Anchor, Node, grid}
 import "../core.huak".{Style, modulus, optical_style, trace}
 import "../parts.huak".{bipolar_core, diode_body, plates, radiation_pair}
@@ -22,17 +22,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Standard","Coherent","Ionizing"])
 /// ng.drawing d do
 ///     +c.iec.radiation(grid(0,0))
 ///     +c.iec.coherent_radiation(grid(1,0))
 ///     +c.iec.ionizing_radiation(grid(2,0))
-///     tags := ["Standard","Coherent","Ionizing"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -51,16 +46,11 @@ export ionizing_radiation := qualifier_rays.with("S00129", (2, 2), 1.4, 0.8, -45
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Two-way","Coherent"])
 /// ng.drawing d do
 ///     +c.iec.bidirectional_radiation(grid(0,0))
 ///     +c.iec.bidirectional_coherent_radiation(grid(1,0))
-///     tags := ["Two-way","Coherent"]
-///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -70,33 +60,30 @@ export bidirectional_radiation := qualifier_rays.with("S00130", (4, 2), 3.4, 1.0
 export bidirectional_coherent_radiation := qualifier_rays.with("S00131", (4, 2), 3.4, 1.0, 0deg, true, true, false)
 
 // S00684: light-dependent resistor (LDR).
-/// `S00684`. Light-sensitive resistor with radiation aimed at the body. Ports
-/// `A`, `B`.
+/// `S00684`. Light-sensitive resistor. The rays of `S00127` point toward
+/// the rotated resistor `S00555`. Port `A` is above `B`.
 ///
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["LDR","Solar cell","Transistor"])
 /// ng.drawing d do
 ///     +c.iec.photoresistor(grid(0,0))
 ///     +c.iec.photovoltaic_cell(grid(1,0))
 ///     +c.iec.phototransistor(grid(2,0))
-///     tags := ["LDR","Solar cell","Transistor"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
 export fn photoresistor(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
-    trace(art, rectangle((-0.4*m, -1.5*m), 0.8*m, 3*m), style)
-    pins := [Anchor("A", (0pt, 2*m), port: true), Anchor("B", (0pt, -2*m), port: true)]
-    trace(art, path((0pt, 2*m), (0pt, 1.5*m)), style)
-    trace(art, path((0pt, -1.5*m), (0pt, -2*m)), style)
+    // S00684 applies the radiation qualifier S00127 to a rotated S00555.
+    r := resistor(style:)
+    turn := rotate(-90deg)
+    trace(art, transformed(r.outline ?? path([]), turn), style)
+    append(art, r.content ?? picture(), turn)
+    pins := [Anchor(pin.name, apply(turn, pin.point), port: true) for pin in r.anchors]
     append(art, radiation_pair(1.2*m, spacing: 0.8*m, direction: -45deg, style: optical_style(style)), translate((-1.8*m, 0.85*m)))
     symbol(at, (6*m, 4*m), pins, style, content: art, grid_reference: "S00684")
 end
@@ -157,16 +144,11 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Enclosed","Slotted"])
 /// ng.drawing d do
 ///     +c.iec.optocoupler(grid(0,0))
 ///     +c.iec.slot_optocoupler(grid(1,0))
-///     tags := ["Enclosed","Slotted"]
-///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```

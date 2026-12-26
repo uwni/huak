@@ -1,0 +1,93 @@
+// IEC 60617 S00200, S00202 and S01408. The enclosure changes the length
+// of the lead and the position of the bars, never the bars themselves.
+import geometry.{arc, circle}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, modulus, trace}
+import "../parts.huak".trace_ground
+import "grid.huak".symbol
+
+// Measure the reference row down from GND, independently of the bar pitch.
+fn earth(reference:string, at:any, style:Style, top:length, width:length, art:picture; bar:int, depth:length) -> Node
+    pin := Anchor("GND", (0pt, top), port: true)
+    trace_ground(art, pin.point-(0pt, depth), bar, style, lead: pin.point)
+    symbol(at, (width, 2*top), [pin], style, content: art, grid_reference: reference)
+end
+
+/// `S00200`. General earth. The middle bar is two grid steps below `GND`.
+/// Its ends are one step to either side of the lead. All three symbols use
+/// the same bars. Their spacing is estimated from the bitmap at 0.4 grid steps.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Earth","Protective","Functional"])
+/// ng.drawing d do
+///     +c.ground(grid(0,0))
+///     +c.protective_earth(grid(1,0))
+///     +c.functional_earth(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export fn ground(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    earth("S00200", at, style, 1.5*m, 3*m, picture(), bar: 1, depth: 2*m)
+end
+
+/// `S00202`. Protective earthing. The middle bar sits four grid steps below
+/// `GND`. The lead crosses the circle without adding a terminal.
+export fn protective_earth(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, circle((0pt, 0pt), 2*m), style)
+    earth("S00202", at, style, 3*m, 4*m, art, bar: 1, depth: 4*m)
+end
+
+/// `S01408`. Functional earthing. The shortest bar and both ends of the
+/// arc sit four grid steps below `GND`.
+export fn functional_earth(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, arc((0pt, -2*m), 2*m, 0deg, 180deg), style)
+    earth("S01408", at, style, 2*m, 4*m, art, bar: 2, depth: 4*m)
+end
+
+/// `S00204`. Protective equipotential bonding. The conductor meets the
+/// midpoint of the triangle's upper side. Port `P`.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Earth","Protective bond","Functional bond","Simplified"])
+/// ng.drawing d do
+///     +c.ground(grid(0,0))
+///     +c.protective_bonding(grid(1,0))
+///     +c.functional_bonding(grid(2,0))
+///     +c.functional_bonding(grid(3,0),simplified: true)
+/// end
+/// default d.picture
+/// ```
+export fn protective_bonding(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    pin := Anchor("P", (0pt, 2*m), port: true)
+    art := picture()
+    trace(art, path(pin.point, (0pt, m/2)), style)
+    trace(art, path([(-1.4*m, m/2), (1.4*m, m/2), (0pt, -1.6*m)], true), style)
+    symbol(at, (2.8*m, 4*m), [pin], style, content: art, grid_reference: "S00204")
+end
+
+/// `S01409`. Functional equipotential bonding. The simplified form
+/// (`S01410`) replaces the three slanted strokes with a heavy bar. Port `P`.
+export fn functional_bonding(at:any = grid(0, 0); simplified:bool = false, style:Style = Style()) -> Node
+    m := modulus(style)
+    pin := Anchor("P", (0pt, 1.5*m), port: true)
+    art := picture()
+    trace(art, path(pin.point, (0pt, 0pt)), style)
+    trace(art, path((-m, 0pt), (m, 0pt)), style, factor: if simplified then 2 else 1 end)
+    if not simplified then
+        for x in [-m, 0pt, m] do trace(art, path((x, 0pt), (x-m/2, -m)), style) end
+    end
+    ref := if simplified then "S01410" else "S01409" end
+    symbol(at, (3*m, 3*m), [pin], style, content: art, grid_reference: ref)
+end

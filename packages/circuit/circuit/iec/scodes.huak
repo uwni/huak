@@ -1,22 +1,8 @@
 // IEC 60617:2020-12 DS S-code aliases for direct lookup (e.g. iec.S01327).
-import "discrete.huak".*
-import "switching.huak".*
-import "active.huak".*
-import "optoelectronics.huak".*
-import "pulses.huak".{positive_pulse, negative_pulse}
-import "optics.huak".*
-import "lasers.huak".*
-import "transmission.huak".*
-import "waveguide.huak".*
-import "waveguide_junctions.huak".*
-import "waveguide_parts.huak".*
-import "waveguide_couplers.huak".*
-import "antenna.huak".*
-import "antenna_types.huak".*
-import "rf.huak".*
-import "rf_sources.huak".*
-import "rf_networks.huak".*
+import "../components.huak".*
 
+/// Straight conductor. Grid p. 4.
+export S00001 := conductor
 /// Draw one slash per connection in a group. Grid p. 5.
 export S00002 := connection_group
 /// One slash with an optional typeset count. Grid p. 6.
@@ -27,10 +13,46 @@ export S00011 := coaxial_pair
 export S00012 := coaxial_terminals
 /// Screened coaxial pair. Grid p. 16.
 export S00013 := coaxial_screened
+/// Common connection point. Grid p. 19.
+export S00016 := connection_point
 /// Open terminal circle. Grid p. 20.
 export S00017 := terminal
+/// T-connection with a plain branch. Grid p. 22.
+export S00019 := tee
+/// T-connection with a marked junction. Grid p. 23.
+export S00020 := tee.with(dotted: true)
+/// Two offset T-connections. Grid p. 24.
+export S00021 := double_junction
+/// Four conductors joined at one point. Grid p. 25.
+export S00022 := double_junction.with(dotted: true)
+/// Female contact. Grid p. 34.
+export S00031 := socket
+/// Male contact. Grid p. 35.
+export S00032 := plug
+/// Mated plug and socket. Grid p. 36.
+export S00033 := plug_socket
 /// Coaxial plug and socket together. Grid p. 45.
 export S00042 := coaxial_connector
+/// Square object with identification. Grid p. 62.
+export S00059 := square_object
+/// Rectangular object with identification. Grid p. 63.
+export S00060 := rectangular_object
+/// Circular object with identification. Grid p. 64.
+export S00061 := circular_object
+/// Circular envelope. Grid p. 65.
+export S00062 := circular_envelope
+/// Elongated envelope. Grid p. 66.
+export S00063 := elongated_envelope
+/// External adjustment. Grid p. 79.
+export S00081 := adjustability
+/// Nonlinear external adjustment. Grid p. 80.
+export S00082 := nonlinear_adjustability
+/// Internal variation. Grid p. 81.
+export S00083 := variability
+/// Nonlinear internal variation. Grid p. 82.
+export S00084 := nonlinear_variability
+/// Preset adjustment. Grid p. 83.
+export S00085 := preset_adjustment
 /// Pair of arrows denoting non-ionizing radiation. Grid p. 124.
 export S00127 := radiation
 /// Coherent non-ionizing radiation. Grid p. 125.
@@ -45,12 +67,92 @@ export S00131 := bidirectional_coherent_radiation
 export S00132 := positive_pulse
 /// Negative-going counterpart of `positive_pulse`. Grid p. 130.
 export S00133 := negative_pulse
+/// Manual operating mechanism. Grid p. 160.
+export S00167 := manual_actuator
+/// Push mechanism. Grid p. 164.
+export S00171 := push_actuator
+/// General earth. Grid p. 191.
+export S00200 := ground
+/// Protective earthing. Grid p. 192.
+export S00202 := protective_earth
+/// Protective equipotential bonding. Grid p. 193.
+export S00204 := protective_bonding
 /// Ideal current source. Grid p. 194.
 export S00205 := current_source
 /// Ideal voltage source. Grid p. 195.
 export S00206 := voltage_source
+/// Permanent magnet. Grid p. 199.
+export S00210 := permanent_magnet
+/// Movable contact. Grid p. 200.
+export S00211 := movable_contact
+/// Make contact. Grid p. 213.
+export S00227 := switch
+/// Normally closed contact. Grid p. 214.
+export S00229 := break_contact
+/// Changeover, break before make. Grid p. 215.
+export S00230 := spdt
+/// Changeover contact resting between throws. Grid p. 216.
+export S00231 := center_off
+/// Manually operated make contact. Grid p. 234.
+export S00253 := manual_switch
+/// Momentary push-to-make switch. Grid p. 235.
+export S00254 := push_button
+/// Relay coil. Grid p. 271.
+export S00305 := relay_coil
+/// Delayed release. Grid p. 273.
+export S00311 := slow_release_coil
+/// Delayed operation. Grid p. 274.
+export S00312 := slow_operate_coil
+/// Delayed operation and release. Grid p. 275.
+export S00313 := slow_relay_coil
+/// High-speed relay. Grid p. 276.
+export S00314 := high_speed_coil
+/// Relay unaffected by alternating current. Grid p. 277.
+export S00315 := ac_immune_coil
+/// Alternating-current relay. Grid p. 278.
+export S00316 := ac_relay_coil
+/// Mechanically latched relay. Grid p. 280.
+export S00318 := latched_coil
+/// Polarized relay. Grid p. 281.
+export S00319 := polarized_coil
+/// Fuse. Grid p. 323.
+export S00362 := fuse
+/// Fixed resistor. Grid p. 502.
+export S00555 := resistor
+/// Two-terminal adjustable resistor. Grid p. 503.
+export S00557 := adjustable_resistor
+/// Voltage-dependent resistor. Grid p. 504.
+export S00558 := varistor
+/// One fixed end and a movable contact. Grid p. 505.
+export S00559 := rheostat
+/// Resistor with a movable contact and two end terminals. Grid p. 507.
+export S00561 := potentiometer
+/// Potentiometer with a preset wiper. Grid p. 508.
+export S00562 := preset_potentiometer
+/// Resistor with two fixed taps. Grid p. 509.
+export S00563 := tapped_resistor
+/// Separate current and voltage terminals. Grid p. 510.
+export S00564 := four_terminal_resistor
+/// Heating element. Grid p. 512.
+export S00566 := heating_element
+/// Capacitor. Grid p. 513.
+export S00567 := capacitor
+/// Capacitor with positive polarity marked. Grid p. 514.
+export S00571 := polarized_capacitor
+/// Adjustable capacitance. Grid p. 515.
+export S00573 := adjustable_capacitor
+/// Preset capacitance. Grid p. 516.
+export S00575 := trimmer_capacitor
 /// Draw a coil with a positive number of turns. Grid p. 521.
 export S00583 := inductor
+/// Winding with a magnetic core. Grid p. 522.
+export S00585 := core_inductor
+/// Winding with an air gap in the core. Grid p. 523.
+export S00586 := gapped_inductor
+/// Continuously adjustable inductor. Grid p. 524.
+export S00587 := variable_inductor
+/// Winding with two fixed taps. Grid p. 525.
+export S00588 := tapped_inductor
 /// Coaxial choke with a magnetic core. Grid p. 528.
 export S00591 := coaxial_choke
 /// Conductor passing through a ferrite bead. Grid p. 529.
@@ -75,6 +177,16 @@ export S00611 := delay_line_mercury
 export S00612 := delay_line_artificial
 /// Horizontal semiconductor diode. Grid p. 571.
 export S00641 := diode
+/// Unidirectional breakdown diode. Grid p. 575.
+export S00646 := zener
+/// PNP transistor. Grid p. 592.
+export S00663 := pnp
+/// NPN transistor with collector tied to the envelope. Grid p. 593.
+export S00664 := npn_enclosed
+/// P-channel enhancement MOS transistor. Grid p. 602.
+export S00673 := pmos
+/// N-channel enhancement MOS transistor. Grid p. 603.
+export S00674 := nmos
 /// Light-sensitive resistor with radiation aimed at the body. Grid p. 613.
 export S00684 := photoresistor
 /// Photovoltaic cell. Grid p. 614.
@@ -88,6 +200,54 @@ export S00691 := optocoupler
 export S00692 := slot_optocoupler
 /// Transformer with two windings with optional intermediate ports. Grid p. 692.
 export S00842 := transformer
+/// Indicating instrument with a required quantity or unit. Grid p. 759.
+export S00910 := indicating_instrument
+/// Recording instrument with a required quantity or unit. Grid p. 760.
+export S00911 := recording_instrument
+/// Single-register instrument with a required quantity or unit. Grid p. 761.
+export S00912 := integrating_instrument
+/// Voltage indication. Grid p. 762.
+export S00913 := voltmeter
+/// Reactive current indication. Grid p. 763.
+export S00914 := reactive_ammeter
+/// Maximum demand. Grid p. 764.
+export S00915 := demand_indicator
+/// Reactive power. Grid p. 765.
+export S00916 := varmeter
+/// Power factor. Grid p. 766.
+export S00917 := power_factor_meter
+/// Phase angle. Grid p. 767.
+export S00918 := phase_meter
+/// Frequency. Grid p. 768.
+export S00919 := frequency_meter
+/// Synchronism indication. Grid p. 769.
+export S00920 := synchronoscope
+/// Wavelength. Grid p. 770.
+export S00921 := wavemeter
+/// Trace displayed on a screen. Grid p. 771.
+export S00922 := oscilloscope
+/// Differential voltage. Grid p. 772.
+export S00923 := differential_voltmeter
+/// Galvanometer. Grid p. 773.
+export S00924 := galvanometer
+/// Salinity. Grid p. 774.
+export S00925 := salinity_meter
+/// Temperature. Grid p. 775.
+export S00926 := thermometer
+/// Rotational speed. Grid p. 776.
+export S00927 := tachometer
+/// Recording of active power. Grid p. 777.
+export S00928 := recording_wattmeter
+/// Combined active and reactive power recording. Grid p. 778.
+export S00929 := power_recorder
+/// Recorded trace. Grid p. 779.
+export S00930 := oscillograph
+/// Elapsed hours. Grid p. 780.
+export S00931 := hour_meter
+/// Integrated charge. Grid p. 781.
+export S00932 := ampere_hour_meter
+/// Integrated energy. Grid p. 782.
+export S00933 := watt_hour_meter
 /// Indicator lamp with a crossed filament inside the circle. Grid p. 807.
 export S00965 := lamp
 /// Label the inlet and outlet groups on a connecting stage. Grid p. 814.
@@ -463,6 +623,18 @@ export S01339 := reflective_star_coupler
 /// Directional optical coupler with a through path and a separate tap. Grid p.
 /// 1103.
 export S01340 := directional_coupler
+/// Battery of cells. Grid p. 1105.
+export S01342 := battery
+/// Direct-current qualifier. Grid p. 1116.
+export S01401 := direct_current
+/// Alternating-current qualifier. Grid p. 1118.
+export S01403 := alternating_current
+/// Functional earthing. Grid p. 1123.
+export S01408 := functional_earth
+/// Functional equipotential bonding. Grid p. 1124.
+export S01409 := functional_bonding
+/// Simplified functional bonding. Grid p. 1125.
+export S01410 := functional_bonding.with(simplified: true)
 /// Balancing unit between a balanced and an unbalanced path. Grid p. 1132.
 export S01418 := balun
 /// Rotate a standalone amplification qualifier about its center. Grid p. 1145.
@@ -473,6 +645,10 @@ export S01657 := tapped_delay
 export S01781 := amplifier
 /// Operational amplifier with signed inputs and one output. Gridless block.
 export S01782 := op_amp
+/// AC power supply. Grid p. 1589.
+export S01903 := ac_supply
+/// Manually operated break contact. Grid p. 1596.
+export S01912 := manual_break_switch
 /// Light-emitting diode with rays pointing away from the junction. Grid p. 1603.
 export S01919 := led
 /// Photodiode with rays directed toward the junction. Grid p. 1604.

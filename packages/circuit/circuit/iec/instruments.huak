@@ -1,0 +1,288 @@
+// IEC 60617-8. The instrument outline describes how the information is
+// presented. A00144 requires replacing the database placeholder.
+import assertions.assert
+import geometry.{arc, circle, rectangle}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, arrow, legend, modulus, terminals, trace}
+import "grid.huak".symbol
+
+// S00922 and S00930 use the same trace in different frames.
+fn sweep(art:picture, m:length, style:Style)
+    trace(art, path([(-1.5*m, -m/2), (0pt, m/2), (0pt, -m/2), (1.5*m, m/2)]), style)
+end
+
+fn reading_label(art:picture, reading:text, center:vec2, max_width:length, style:Style)
+    assert(reading.width > 0pt, "an instrument requires a reading label")
+    legend(art, reading, center, style, max_width:)
+end
+
+fn dial(ref:string, art:picture, at:any, style:Style) -> Node
+    m := modulus(style)
+    r := 2*m
+    pins := terminals("A", "B", reach: r)
+    width := 2*r
+    if ref == "S00915" then
+        pins[0] = Anchor("A", (-5*m, 0pt), port: true)
+        arrow(art, path(pins[0].point, (-r, 0pt)), style, middle: true)
+        width = 10*m
+    end
+    symbol(at, (width, 2*r), pins, style, outline: circle((0pt, 0pt), r), content: art, grid_reference: ref)
+end
+
+fn indicator(ref:string, reading:text, at:any = grid(0, 0); detail:text? = none, style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    if detail == none then
+        reading_label(art, reading, (0pt, 0pt), 3.25*m, style)
+    else
+        reading_label(art, reading, (0pt, 0.85*m), 2.5*m, style)
+        reading_label(art, detail, (0pt, -0.6*m), 2.85*m, style)
+    end
+    dial(ref, art, at, style)
+end
+
+/// `S00910`. Show the quantity, unit or formula in a circular dial
+/// (`A00144`). Use `detail` for a second line below the unit (`A00146`).
+/// The drawing ports `A` and `B` lie on the horizontal diameter.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Current","Voltage","Power","Frequency"])
+/// ng.drawing d do
+///     +c.indicating_instrument(typ[mA],grid(0,0))
+///     +c.voltmeter(grid(1,0))
+///     +c.wattmeter(grid(2,0))
+///     +c.frequency_meter(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export indicating_instrument := indicator.with("S00910")
+/// `S00910` with the unit `A`. Wire the ammeter in series and the
+/// voltmeter across the two ends of the resistor.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := +c.ammeter(absolute((24pt,0pt)))
+///     l := +c.connection_point(absolute((60pt,0pt)))
+///     r := +c.resistor(absolute((100pt,0pt)))
+///     h := +c.connection_point(absolute((140pt,0pt)))
+///     v := +c.voltmeter(absolute((100pt,42pt)))
+///     +c.wire(shift(a.port("A"),"left",12pt),a.port("A"))
+///     +c.wire(a.port("B"),l.port("P"))
+///     +c.wire(l.port("P"),r.port("A"))
+///     +c.wire(r.port("B"),h.port("P"))
+///     +c.wire(h.port("P"),shift(h.port("P"),"right",24pt))
+///     +c.wire(l.port("P"),v.port("A"),
+///             via: [absolute((60pt,42pt))])
+///     +c.wire(h.port("P"),v.port("B"),
+///             via: [absolute((140pt,42pt))])
+/// end
+/// default d.picture
+/// ```
+export ammeter := indicating_instrument.with(typ[A])
+/// `S00910` with the unit `W`. Use `recording_wattmeter` for a recorder.
+export wattmeter := indicating_instrument.with(typ[W])
+/// `S00913`. Voltage indication in volts. Ports `A` and `B`.
+export voltmeter := indicator.with("S00913", typ[V])
+/// `S00914`. The formula below `A` identifies the reactive component
+/// of the current.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Reactive","Differential","Peak demand"])
+/// ng.drawing d do
+///     +c.reactive_ammeter(grid(0,0))
+///     +c.differential_voltmeter(grid(1,0))
+///     +c.demand_indicator(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export reactive_ammeter := indicator.with("S00914", typ[A], detail: typ[$I sin phi$])
+/// `S00915`. Maximum demand. The direction mark lies inside the incoming lead.
+export demand_indicator := indicator.with("S00915", typ[W], detail: typ[$P_"max"$])
+/// `S00916`. Reactive power in var.
+export varmeter := indicator.with("S00916", typ[var])
+/// `S00917`. Power factor. Contrast the cosine with the angle on a phase meter.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Power factor","Phase","Reactive power"])
+/// ng.drawing d do
+///     +c.power_factor_meter(grid(0,0))
+///     +c.phase_meter(grid(1,0))
+///     +c.varmeter(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export power_factor_meter := indicator.with("S00917", typ[$cos phi$])
+/// `S00918`. Phase angle.
+export phase_meter := indicator.with("S00918", typ[$phi$])
+/// `S00919`. Frequency in hertz.
+export frequency_meter := indicator.with("S00919", typ[Hz])
+
+/// `S00920`. A curved two-headed arrow straddles the reference line.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Synchronoscope","Galvanometer","Scope","Recorder"])
+/// ng.drawing d do
+///     +c.synchronoscope(grid(0,0))
+///     +c.galvanometer(grid(1,0))
+///     +c.oscilloscope(grid(2,0))
+///     +c.oscillograph(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export fn synchronoscope(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((0pt, -1.4*m), (0pt, 1.4*m)), style)
+    arrow(art, arc((0pt, -0.2*m), 1.6*m, 20deg, 140deg), style, length: 0.75*m, both: true)
+    dial("S00920", art, at, style)
+end
+
+/// `S00921`. The wavelength symbol identifies a wavemeter.
+export wavemeter := indicator.with("S00921", typ[$lambda$])
+/// `S00922`. A sawtooth trace in a circular indicating instrument.
+export fn oscilloscope(at:any = grid(0, 0); style:Style = Style()) -> Node
+    art := picture()
+    sweep(art, modulus(style), style)
+    dial("S00922", art, at, style)
+end
+
+/// `S00923`. The second line distinguishes a differential reading in volts.
+export differential_voltmeter := indicator.with("S00923", typ[V], detail: typ[$U_"d"$])
+/// `S00924`. A vertical pointer inside the dial marks a galvanometer.
+export fn galvanometer(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    arrow(art, path((0pt, -1.2*m), (0pt, m)), style, length: 0.75*m)
+    dial("S00924", art, at, style)
+end
+
+/// `S00925`. The chemical formula identifies a salinity measurement.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Salinity","Temperature","Speed","Wavelength"])
+/// ng.drawing d do
+///     +c.salinity_meter(grid(0,0))
+///     +c.thermometer(grid(1,0))
+///     +c.tachometer(grid(2,0))
+///     +c.wavemeter(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export salinity_meter := indicator.with("S00925", typ[NaCl])
+/// `S00926`. Thermometer or pyrometer.
+export thermometer := indicator.with("S00926", typ[$Theta$])
+/// `S00927`. Tachometer indicating rotational speed.
+export tachometer := indicator.with("S00927", typ[$n$])
+
+fn recorder(ref:string, art:picture, at:any, style:Style; pair:bool = false) -> Node
+    m := modulus(style)
+    x := if pair then 4*m else 2*m end
+    if pair then trace(art, path((0pt, -2*m), (0pt, 2*m)), style) end
+    box := rectangle((-x, -2*m), 2*x, 4*m)
+    symbol(at, (2*x, 4*m), terminals("A", "B", reach: x), style, outline: box, content: art, grid_reference: ref)
+end
+
+fn recorded(ref:string, reading:text, at:any = grid(0, 0); style:Style = Style()) -> Node
+    art := picture()
+    reading_label(art, reading, (0pt, 0pt), 3.5*modulus(style), style)
+    recorder(ref, art, at, style)
+end
+
+/// `S00911`. The square frame denotes recording. Compare how the same
+/// unit appears in the indicating and recording forms.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Indicate","Record","Integrate"])
+/// ng.drawing d do
+///     +c.indicating_instrument(typ[A],grid(0,0))
+///     +c.recording_instrument(typ[A],grid(1,0))
+///     +c.integrating_instrument(typ[Ah],grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export recording_instrument := recorded.with("S00911")
+
+/// `S00928`. Recording wattmeter. Ports `A` and `B`.
+export recording_wattmeter := recorded.with("S00928", typ[W])
+/// `S00929`. Two recording frames share one side (`A00147`). The left
+/// records active power and the right records reactive power.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Active","Active and reactive"])
+/// ng.drawing d do
+///     +c.recording_wattmeter(grid(0,0))
+///     +c.power_recorder(grid(1,0))
+/// end
+/// default d.picture
+/// ```
+export fn power_recorder(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    reading_label(art, typ[W], (-2*m, 0pt), 3.5*m, style)
+    reading_label(art, typ[var], (2*m, 0pt), 3.5*m, style)
+    recorder("S00929", art, at, style, pair: true)
+end
+
+/// `S00930`. The square frame identifies a recorded trace.
+export fn oscillograph(at:any = grid(0, 0); style:Style = Style()) -> Node
+    art := picture()
+    sweep(art, modulus(style), style)
+    recorder("S00930", art, at, style)
+end
+
+fn integrator(ref:string, reading:text, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    trace(art, path((-2*m, m), (2*m, m)), style)
+    reading_label(art, reading, (0pt, -m), 3.5*m, style)
+    box := rectangle((-2*m, -3*m), 4*m, 6*m)
+    pins := [Anchor("A", (-2*m, -m), port: true), Anchor("B", (2*m, -m), port: true)]
+    symbol(at, (4*m, 6*m), pins, style, outline: box, content: art, grid_reference: ref)
+end
+
+/// `S00912`. One register above the quantity indicates one accumulated
+/// total (`A00148`). `A` and `B` lie beside the quantity.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Time","Charge","Energy"])
+/// ng.drawing d do
+///     +c.hour_meter(grid(0,0))
+///     +c.ampere_hour_meter(grid(1,0))
+///     +c.watt_hour_meter(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export integrating_instrument := integrator.with("S00912")
+/// `S00931`. Accumulated running time in hours.
+export hour_meter := integrator.with("S00931", typ[h])
+/// `S00932`. Accumulated charge in ampere-hours.
+export ampere_hour_meter := integrator.with("S00932", typ[Ah])
+/// `S00933`. Accumulated energy in watt-hours.
+export watt_hour_meter := integrator.with("S00933", typ[Wh])

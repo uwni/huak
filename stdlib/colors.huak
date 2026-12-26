@@ -18,7 +18,7 @@
 //!         name:string := names[i]
 //!         y := 114 - 14*i
 //!         +fill(rectangle((60,y),80,11), inks[name])
-//!         +typ[#text(size:10pt, huak.name)] at (0,y+2)
+//!         +typ[#text(size: 9pt, huak.name)] at (0,y+2)
 //!     end
 //! end
 //! ```

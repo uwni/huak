@@ -38,6 +38,38 @@ for make in [c.resistor, c.capacitor, c.inductor, c.switch, c.fuse, c.lamp] do
     check(make(), ["A", "B"])
 end
 check(c.switch(closed: true), ["A", "B"])
+for make in [
+    c.conductor, c.plug_socket, c.break_contact, c.break_contact.with(actuated: true),
+    c.manual_switch, c.push_button, c.manual_break_switch, c.ac_supply, c.adjustable_resistor,
+    c.varistor, c.heating_element, c.adjustable_capacitor, c.trimmer_capacitor,
+    c.core_inductor, c.gapped_inductor, c.variable_inductor, c.ammeter, c.voltmeter,
+    c.demand_indicator, c.oscilloscope, c.power_recorder, c.watt_hour_meter,
+] do check(make(), ["A", "B"]) end
+for make in [c.connection_point, c.protective_bonding, c.functional_bonding, c.iec.S01410] do
+    check(make(), ["P"])
+end
+check(c.socket(), ["A"])
+check(c.plug(), ["B"])
+check(c.movable_contact(), ["W"])
+for dotted in [false, true] do
+    check(c.tee(dotted:), ["A", "B", "S"])
+    check(c.double_junction(dotted:), ["A", "B", "N", "S"])
+end
+check(c.center_off(), ["COM", "A", "B"])
+for make in [
+    c.relay_coil, c.slow_release_coil, c.slow_operate_coil, c.slow_relay_coil, c.high_speed_coil,
+    c.ac_immune_coil, c.ac_relay_coil, c.latched_coil, c.polarized_coil,
+] do check(make(), ["A1", "A2"]) end
+check(c.rheostat(), ["A", "W"])
+check(c.preset_potentiometer(), ["A", "B", "W"])
+for make in [c.tapped_resistor, c.tapped_inductor] do check(make(), ["A", "B", "T1", "T2"]) end
+check(c.four_terminal_resistor(), ["I1", "I2", "V1", "V2"])
+for make in [
+    c.adjustability, c.nonlinear_adjustability, c.variability, c.nonlinear_variability, c.preset_adjustment,
+    c.manual_actuator, c.push_actuator, c.direct_current, c.alternating_current,
+    c.square_object.with(typ[X]), c.rectangular_object.with(typ[X]), c.circular_object.with(typ[X]),
+    c.circular_envelope, c.elongated_envelope, c.permanent_magnet,
+] do assert(len(make().anchors) == 0) end
 check(c.spdt(switched: true), ["COM", "NC", "NO"])
 check(c.potentiometer(), ["A", "B", "W"])
 check(c.transformer(), ["P1", "P2", "S1", "S2"])
@@ -54,11 +86,11 @@ check(c.trunk_stage(), ["both", "in", "out"])
 for make in [c.mixed_marking_stage, c.mixed_switching_stage] do
     check(make(), ["in", "out0", "out1", "out2"])
 end
-check(c.ground(), ["GND"])
+for make in [c.ground, c.protective_earth, c.functional_earth] do check(make(), ["GND"]) end
 for make in [c.diode, c.led, c.zener, c.photodiode] do
     check(make(), ["A", "K"])
 end
-for make in [c.npn, c.pnp] do
+for make in [c.npn, c.pnp, c.npn_enclosed] do
     check(make(), ["B", "C", "E"])
 end
 for make in [c.nmos, c.pmos] do
@@ -91,28 +123,17 @@ fn check_conductor(device:Node, first:int, last:int)
     end
     assert(connected == 1, "expected a single continuous stroke between terminals")
 end
-for make in [c.resistor, c.potentiometer] do
-    check_conductor(make(style: c.Style(standard: "ieee", thickness: 2pt)), 0, 1)
-end
-for family in ["iec", "ieee"] do
-    ink := c.Style(standard: family)
-    check_conductor(c.inductor(style: ink), 0, 1)
-    check_conductor(c.fuse(style: ink), 0, 1)
-    transformer := c.transformer(style: ink)
-    check_conductor(transformer, 0, 1)
-    check_conductor(transformer, 2, 3)
-end
+check_conductor(c.inductor(), 0, 1)
+check_conductor(c.fuse(), 0, 1)
+transformer := c.transformer()
+check_conductor(transformer, 0, 1)
+check_conductor(transformer, 2, 3)
 for make in [c.diode, c.zener, c.led, c.photodiode] do
     check_conductor(make(), 0, 1)
 end
-for part in ["Device:R", "Device:R_US", "Device:C", "Device:L"] do
-    check(c.kicad(part), ["A", "B"])
-end
-check_conductor(c.kicad("Device:R_US"), 0, 1)
-check_conductor(c.kicad("Device:L"), 0, 1)
 
 // Batch 1 photonics, waveguide, laser, RF and amplifier ports.
-iec := c.Style(standard: "iec")
+iec := c.Style()
 for make in [c.diode, c.led, c.photodiode] do check(make(style: iec), ["A", "K"]) end
 for make in [
     c.amplification, c.radiation, c.coherent_radiation, c.ionizing_radiation,
@@ -172,6 +193,6 @@ cap.transform = rotate(-90deg)
 cap.anchors[0].name = "input"
 next := c.capacitor()
 assert(next.anchors[0].name == "A")
-near(apply(next.transform, next.anchors[0].point), (-24pt, 0pt))
-near(apply(cap.transform, cap.anchors[0].point), (0pt, 24pt))
+near(apply(next.transform, next.anchors[0].point), (-5mm, 0pt))
+near(apply(cap.transform, cap.anchors[0].point), (0pt, 5mm))
 print("ports checks passed")

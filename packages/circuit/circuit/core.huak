@@ -1,5 +1,4 @@
-// Standard-agnostic circuit core: Style contract, scale helpers, node assembly,
-// wiring (including IEC S00099-S00103 flow marks), and shared drawing primitives.
+// IEC drawing scale, node assembly and wire marks.
 import assertions.assert
 import color.rgb
 import geometry.{circle, joined, point_at}
@@ -16,7 +15,7 @@ export default_thickness := 0.25mm
 /// Geometry unit used by `Style`. Ten default units make a 2.5 mm IEC module.
 export default_unit_length := 0.25mm
 
-/// Choose the standard and the two lengths independently. Use equal `unit_length`
+/// Set geometry and stroke width independently. Use equal `unit_length`
 /// and `thickness` to scale an IEC symbol proportionally. Explicit dimensions
 /// such as pin pitch retain their lengths.
 ///
@@ -37,8 +36,6 @@ export default_unit_length := 0.25mm
 /// default d.picture
 /// ```
 export struct Style
-    /// Use `"iec"` or `"ieee"`. A missing symbol raises an error.
-    standard:string = "iec"
     /// Line color of symbols and wires.
     stroke:color = rgb(0, 0, 0)
     /// Optional replacement stroke for optical parts.
@@ -77,17 +74,14 @@ export fn optical_style(style:Style) -> Style
     s
 end
 
-export fn unit(style:Style) -> length
+fn validate(style:Style)
     assert(style.thickness > 0pt, "circuit stroke width must be positive")
     assert(style.unit_length > 0pt, "circuit unit length must be positive")
-    style.unit_length
 end
 
-export fn round_style(style:Style) -> bool
-    assert(style.standard == "iec" or style.standard == "ieee", "circuit standard must be iec or ieee")
-    assert(style.thickness > 0pt, "circuit stroke width must be positive")
-    assert(style.unit_length > 0pt, "circuit unit length must be positive")
-    style.standard == "iec"
+export fn unit(style:Style) -> length
+    validate(style)
+    style.unit_length
 end
 
 export fn modulus(style:Style) -> length
@@ -118,33 +112,22 @@ export fn legend(art:picture, body:text, center:vec2, style:Style; factor:float 
     append(art, frame, compose(scale(s), translate(center+(dx, 0pt))))
 end
 
-fn cap(style:Style) -> string
-    if round_style(style) then "round" else "butt" end
-end
-
-fn join(style:Style) -> string
-    if round_style(style) then "round" else "miter" end
-end
-
 fn brush(style:Style, factor:float = 1) -> pen
+    validate(style)
     assert(factor > 0, "stroke factor must be positive")
-    pen(style.stroke, style.thickness*factor, cap: cap(style), join: join(style), miter_limit: 4)
+    pen(style.stroke, style.thickness*factor, cap: "round", join: "round", miter_limit: 4)
 end
 
-// IEC TS 63064 §7.3 asks for at least two line widths of clear space between
-// parallel lines; IEEE only requires that parallel strokes do not touch.
+// IEC TS 63064 §7.3: leave two stroke widths clear between parallel strokes.
 export fn check_spacing(distance:length, style:Style)
-    if round_style(style) then
-        assert(distance+0.001pt >= 3*style.thickness, "parallel strokes need at least two stroke widths of clear space")
-    else
-        assert(distance > style.thickness, "parallel strokes overlap")
-    end
+    validate(style)
+    assert(distance+0.001pt >= 3*style.thickness, "parallel strokes need at least two stroke widths of clear space")
 end
 
 // S00099 centre-line span, estimated from the IEC 60617 bitmaps (STANDARDS_RF.md).
 // The two round ends and the round corner add one pen width to each ink extent.
 fn flow_span(style:Style) -> length
-    if round_style(style) then 0.73*modulus(style) else modulus(style) end
+    0.73*modulus(style)
 end
 
 fn chevron(center:vec2, span:length, rev:bool = false) -> path
@@ -168,10 +151,6 @@ fn iec_head(line:tips.Line; span:length, rev:bool) -> tips.Mark
     tips.Mark(pieces: [piece], back: extent, bend: false)
 end
 
-fn open_head(style:Style, span:length, rev:bool = false) -> fn(tips.Line) -> tips.Mark
-    if round_style(style) then iec_head.with(span:, rev:) else tips.straight.with(length: span, width: span, rev:) end
-end
-
 // IEC 60617 S00099-S00103 signal/energy-flow marks placed along a line:
 //   ">" / "<"  : S00099 p.97  propagation (one way)
 //   "><"       : S00100 p.98  propagation, both ways, simultaneously
@@ -193,6 +172,7 @@ end
 ///         a := absolute((0pt,-18pt*i))
 ///         f := signs[i]
 ///         +Edge(a,shift(a,"right",112pt),
+///               thickness: c.default_thickness,
 ///               marks: [c.flow_mark(f)])
 ///         +node typ[#raw(huak.f)] at shift(a,"left",14pt)
 ///     end
@@ -203,11 +183,9 @@ export fn flow_mark(flow:string = ">", style:Style = Style(); position:float = 0
     assert(position > 0 and position < 1, "IEC S00099-S00103 flow mark must lie strictly inside (0, 1)")
     m := modulus(style)
     span := flow_span(style)
-    fwd := open_head(style, span)
-    bwd := open_head(style, span, true)
-    align := "center"
-    if round_style(style) then align = "end" end
-    node := tips.disk.with(length: 0.55*m, fill: true, align:)
+    fwd := iec_head.with(span:, rev: false)
+    bwd := iec_head.with(span:, rev: true)
+    node := tips.disk.with(length: 0.55*m, fill: true, align: "end")
     sep := tips.gap(0.35*m)
     shape:(fn(tips.Line) -> tips.Mark)? := none
     if flow == ">" then shape = fwd
@@ -237,7 +215,7 @@ end
 ///     b := absolute((124pt,0pt))
 ///     +Edge(a,b,marks: [c.bus_mark(position: 0.35)],
 ///           label: typ[8],label_pos: 0.35,label_sep: 10pt,
-///           thickness: 1.2pt)
+///           thickness: c.default_thickness)
 /// end
 /// default d.picture
 /// ```
@@ -266,15 +244,17 @@ end
 /// default d.picture
 /// ```
 export fn wire(first:any, last:any; via:list = [], flow:string? = none, flow_pos:float = 0.5, style:Style = Style()) -> Edge
+    validate(style)
     marks := []
     if flow != none then
         marks = [flow_mark(flow, style, position: flow_pos)]
     end
-    Edge(first, last, marks:, via:, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+    Edge(first, last, marks:, via:, stroke: style.stroke, thickness: style.thickness, cap: "round", join: "round")
 end
 
 export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none) -> Node
-    item := Node(typ[], at, width: size.x, height: size.y, anchors:, outline:, content:, fill: style.fill, stroke: style.stroke, thickness: style.thickness, cap: cap(style), join: join(style))
+    validate(style)
+    item := Node(typ[], at, width: size.x, height: size.y, anchors:, outline:, content:, fill: style.fill, stroke: style.stroke, thickness: style.thickness, cap: "round", join: "round")
     if outline == none then item.shape = none end
     item
 end
@@ -296,7 +276,7 @@ export fn arrow(art:picture, curve:path, style:Style; length:length? = none, mid
     axis := transformed(curve, scale(1/k))
     ink := brush(style, 1/k)
     if middle then
-        head := open_head(style, (length ?? flow_span(style))/k)
+        head := iec_head.with(span: (length ?? flow_span(style))/k, rev: false)
         append(art, tips.line(axis, ink, marks: [tips.along(head)]), scale(k))
         return
     end

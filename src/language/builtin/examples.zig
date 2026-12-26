@@ -12,8 +12,9 @@ pub const sampling =
     \\g := (8,10)--(36,10)--(136,10)
     \\m := geometry.measure(g)
     \\default drawing picture(144,44) do
-    \\    +draw g with pen(c.graphite, 1pt)
-    \\    +shifted(draw(g), (0,24))
+    \\    ink := pen(c.graphite, 0.6pt)
+    \\    +draw g with ink
+    \\    +shifted(draw(g, ink), (0,24))
     \\    for i in 0:8 do
     \\        a := geometry.point_at(g, i/4)
     \\        b := geometry.sample_at_fraction(m, i/8)
@@ -42,7 +43,7 @@ pub const strokes =
     \\        p := pen(c.azurite, 10pt, cap: ends[i],
     \\                 join: corners[i])
     \\        +draw g with p
-    \\        +draw g with pen(c.white, 0.7pt)
+    \\        +draw g with pen(c.white, 0.6pt)
     \\    end
     \\end
     \\```

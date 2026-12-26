@@ -27,18 +27,27 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Connect","Branch","Trunk","Automatic"])
 /// ng.drawing d do
 ///     +c.iec.connecting_stage(grid(0,0))
 ///     +c.iec.branching_stage(grid(1,0))
 ///     +c.iec.trunk_stage(grid(2,0))
 ///     +c.iec.automatic_switching_equipment(grid(3,0))
-///     tags := ["Connect","Branch","Trunk","Automatic"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
+/// end
+/// default d.picture
+/// ```
+///
+/// Compare the basic stage with two labeled presets.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     +c.iec.S00981(grid(0,0))
+///     +c.iec.S00982(grid(1,0))
+///     +c.iec.S00983(grid(2,0))
 /// end
 /// default d.picture
 /// ```
@@ -49,21 +58,21 @@ export fn connecting_stage(at:any = grid(0, 0); inlets:text? = none, outlets:tex
     y := 0pt
     if groups != none then
         ref = "S00983"
-        y = -m
-        legend(art, groups, (0pt, 2*m), style, max_width: 3*m)
+        y = m
+        legend(art, groups, (0pt, -2*m), style, max_width: 3*m)
     elseif inlets != none or outlets != none then
         ref = "S00982"
     end
     through(art, 3*m, y, style)
     if ref != "S00981" then
-        legend(art, inlets ?? typ[$x$], (-2*m, y-m), style, max_width: 2*m)
-        legend(art, outlets ?? typ[$y$], (2*m, y-m), style, max_width: 2*m)
+        legend(art, inlets ?? typ[$x$], (-2*m, y+m), style, max_width: 2*m)
+        legend(art, outlets ?? typ[$y$], (2*m, y+m), style, max_width: 2*m)
     end
     pins := [Anchor("in", (-3*m, y), port: true), Anchor("out", (3*m, y), port: true)]
-    symbol(at, (6*m, 4*m-2*y), pins, style, content: art, grid_reference: ref)
+    symbol(at, (6*m, 4*m+2*y), pins, style, content: art, grid_reference: ref)
 end
 
-// S00984 and S00985. The upper unidirectional trunk is incoming.
+// S00984 and S00985. The upper unidirectional trunk is outgoing.
 fn branch(trunks:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
@@ -79,6 +88,7 @@ fn branch(trunks:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     trace(art, path(pins[0].point, (x, 0pt)), style)
     for i in 0:1 do
         y := (1-2*i)*m
+        if trunks then y = -y end
         start := (x, y)
         stop := (3*m-x, y)
         pins += [Anchor(names[i+1], stop, port: true)]
@@ -95,8 +105,8 @@ end
 
 /// `S00984`. Branch one inlet into two outlet groups. Ports `in`, `out0`, `out1`.
 export branching_stage := branch.with(false)
-/// `S00985`. Trunk stage with a bidirectional group `both` and separate incoming
-/// and outgoing groups. Ports `both`, `in`, `out`.
+/// `S00985`. The bidirectional group `both` is on the left. On the right,
+/// the upper trunk points out (`out`) and the lower trunk points in (`in`).
 export trunk_stage := branch.with(true)
 
 // A00202/A00203: qualify only the entrance and the exits of the stage.
@@ -136,18 +146,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Mark","Switch","Mixed mark","Mixed switch"])
 /// ng.drawing d do
 ///     +c.iec.marking_stage(grid(0,0))
 ///     +c.iec.switching_stage(grid(1,0))
 ///     +c.iec.mixed_marking_stage(grid(2,0))
 ///     +c.iec.mixed_switching_stage(grid(3,0))
-///     tags := ["Mark","Switch","Mixed mark","Mixed switch"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -168,19 +173,19 @@ fn mixed(marking:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     end
     reach := 8.5*m
     x := 4*m-reach
-    y := m/2
+    y := -m/2
     pins := [Anchor("in", (-reach, y), port: true)]
     trace(art, path(pins[0].point, (x, y)), style)
     boundary(art, (x-2*m, y), marking, true, style)
     for i in 0:2 do
         offset := (2-i)*m
-        exit := y+offset
+        exit := y-offset
         bar(art, x, y, heights[i]*m, style)
         pins += [Anchor("out"+str(i), (reach, exit), port: true)]
         trace(art, path((x, exit), (reach, exit)), style)
         boundary(art, (x+2*m, exit), marking, false, style)
         if i < 2 then
-            y = y-offset
+            y = y+offset
             trace(art, path((x, y), (x+3*m, y)), style)
             x = x+3*m
         end
@@ -188,10 +193,11 @@ fn mixed(marking:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
     symbol(at, (2*reach, 7*m), pins, style, content: art, grid_reference: ref)
 end
 
-/// `S00988`. Mixed marking network. Ports `in`, `out0`, `out1`, `out2`.
+/// `S00988`. From `in`, reach `out0`, `out1` and `out2` after one, two and
+/// three bars respectively. The outlets run from bottom to top.
 export mixed_marking_stage := mixed.with(true)
-/// `S00991`. Mixed switching network with three successively tapped routes. Ports
-/// `in`, `out0`, `out1`, `out2`.
+/// `S00991`. Mixed switching network. The three routes from `in` end at
+/// `out0`, `out1` and `out2`, from bottom to top.
 export mixed_switching_stage := mixed.with(false)
 
 // S00994, 09-02-01. The internal S00981 is a qualifier; wire the enclosure.

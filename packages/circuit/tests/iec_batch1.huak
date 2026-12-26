@@ -72,7 +72,7 @@ end
 
 for factor in [0.5, 1, 3] do
     m := factor*2.5mm
-    s := c.Style(standard: "iec", thickness: factor*c.default_thickness, unit_length: factor*c.default_unit_length)
+    s := c.Style(thickness: factor*c.default_thickness, unit_length: factor*c.default_unit_length)
     // Diode, LED, photodiode
     for make in [c.diode, c.led, c.photodiode] do
         d := make(style: s)
@@ -154,7 +154,12 @@ for factor in [0.5, 1, 3] do
     end
     check_pins(c.mixer(style: s), [(-3, 1), (-3, 0), (-3, -1), (3, 0)], m)
     check_pins(c.modulator(style: s), [(-4, 0), (4, 0)], m)
-    check_pins(c.balun(style: s), [(-0.5, 0.15), (0.5, 0.15)], m)
+    // S01418 p.1132: both dots and both ends of the arc share the grid row.
+    balun := c.balun(style: s)
+    check_pins(balun, [(-0.5, 0), (0.5, 0)], m)
+    link:path := (balun.content ?? picture()).paths[2]
+    near(point_at(link, 0), balun.anchors[0].point)
+    near(point_at(link, len(link)), balun.anchors[1].point)
     // Schematic-only S01781 summing amplifier and S01782 op-amp
     sum := c.amplifier(function: typ[Σ], gain: typ[1], inputs: ["a", "b"], outputs: ["y"], weights: [typ[+], typ[+]], power: true)
     assert(len(sum.anchors) == 5)

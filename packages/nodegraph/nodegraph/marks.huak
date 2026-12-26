@@ -25,7 +25,7 @@ slash_angle := 60deg
 ///     specs := ["->>","<->","-|>","hook->"]
 ///     for i in 0:3 do
 ///         a := absolute((0pt,-18pt*i))
-///         +Edge(a,relative(a,(116pt,0pt)),thickness: 1pt,
+///         +Edge(a,relative(a,(116pt,0pt)),thickness: 0.6pt,
 ///               marks: ng.arrows(specs[i]))
 ///     end
 /// end
@@ -49,7 +49,7 @@ slash_angle := 60deg
 ///           "bracket", "parenthesis", "hook", "hooks",
 ///           "n", "n?", "n!", "1",
 ///           "1?", "1!", "crowfoot", "none"]
-/// d := ng.Scene(margin: 6pt)
+/// d := ng.Scene(margin: 5pt)
 /// ng.drawing d do
 ///     for i in 0:len(names)-1 do
 ///         id := names[i]
@@ -57,7 +57,7 @@ slash_angle := 60deg
 ///         p := absolute((x,-20pt*(i%16)))
 ///         +Node(typ[#raw(huak.id)],relative(p,(-46pt,0pt)),shape: none)
 ///         +Edge(p,relative(p,(60pt,0pt)),marks: [ng.Mark(id)],
-///               mark_size: 9pt,thickness: 1pt,stroke: c.ultramarine)
+///               mark_size: 9pt,thickness: 0.6pt,stroke: c.ultramarine)
 ///     end
 /// end
 /// default d.picture

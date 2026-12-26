@@ -90,7 +90,11 @@ pub fn run(context: *h.Harness) !void {
     try h.contains(try context.pdfText("out/shapes.pdf", false), "Ink42");
     const fonts = try context.process(&.{ "pdffonts", pdf_out });
     try t.expect(fonts.term == .exited and fonts.term.exited == 0);
-    try t.expectEqual(1, std.mem.count(u8, fonts.stdout, "+LibertinusSerif-Regular"));
+    const plain = try context.path("out/plain.pdf");
+    _ = try context.invoke(&.{ "doc", pkg_dir, "--no-examples", "--output", plain, "--libtypst", context.library }, true);
+    const plain_fonts = try context.process(&.{ "pdffonts", plain });
+    try t.expect(plain_fonts.term == .exited and plain_fonts.term.exited == 0);
+    try t.expectEqual(std.mem.count(u8, plain_fonts.stdout, "\n"), std.mem.count(u8, fonts.stdout, "\n"));
 
     // 3. HTML output emits native MathML and embeds rendered example SVG.
     _ = try context.invoke(&.{ "doc", pkg_dir, "--output", html_out, "--libtypst", context.library }, true);
@@ -104,6 +108,8 @@ pub fn run(context: *h.Harness) !void {
     try t.expect(std.mem.find(u8, html_bytes, "_kind") == null);
     try t.expect(std.mem.find(u8, html_bytes, "data:image/svg+xml") != null or std.mem.find(u8, html_bytes, "<svg") != null);
     try h.excludes(html_bytes, "data:application/pdf");
+    try h.contains(html_bytes, "class=\"drawing\"");
+    try h.contains(html_bytes, "overflow-x: auto");
     try t.expectEqualStrings("occupied", try context.read("out/assets"));
     try context.absent("assets");
     try context.absent("pkg/assets");
@@ -122,6 +128,8 @@ pub fn run(context: *h.Harness) !void {
     try h.contains(try context.pdfText("src/assets/example-001.pdf", false), "Ink42");
     try context.absent("src/assets/example-001.svg");
     try context.absent("src/assets/example-002.pdf");
+    const width = try labelWidth(context, try context.path("src/assets/example-001.pdf"));
+    try t.expectApproxEqAbs(width, try labelWidth(context, pdf_out), 0.01);
 
     // 5. Broken ```huak``` example fails `--check` with a clear diagnostic.
     try context.write("pkg/broken.huak",
@@ -181,4 +189,42 @@ pub fn run(context: *h.Harness) !void {
         try h.contains(animated.stderr, "doc example #1");
         try h.contains(animated.stderr, "animation.snapshot");
     }
+
+    // 10. A drawing wider than a column stacks at the same physical size.
+    // One wider than the text area must not be silently resized or clipped.
+    for ([_]usize{ 410, 600 }) |points| {
+        const sample = try context.script("natural-size", try context.fmt(
+            \\//! ```example
+            \\//! import paint.*
+            \\//! default drawing picture({d},40) do
+            \\//!     +typ[Ink42] at (368,2)
+            \\//! end
+            \\//! ```
+            \\export unit := 1
+        , .{points}));
+        const path = try context.path("out/size.pdf");
+        const result = try context.invoke(&.{ "doc", sample, "--output", path, "--libtypst", context.library }, points == 410);
+        if (points == 410) {
+            try t.expectApproxEqAbs(width, try labelWidth(context, path), 0.01);
+        } else {
+            try h.contains(result.stderr, "exceeds the available");
+        }
+    }
+}
+
+fn labelWidth(context: *h.Harness, path: []const u8) !f64 {
+    const result = try context.process(&.{ "pdftotext", "-bbox", path, "-" });
+    try t.expect(result.term == .exited and result.term.exited == 0);
+    var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.find(u8, line, ">Ink42</word>") == null) continue;
+        return try coordinate(line, "xMax") - try coordinate(line, "xMin");
+    }
+    return error.MissingFigureLabel;
+}
+
+fn coordinate(line: []const u8, comptime name: []const u8) !f64 {
+    const key = name ++ "=\"";
+    const start = (std.mem.find(u8, line, key) orelse return error.MissingCoordinate) + key.len;
+    return std.fmt.parseFloat(f64, std.mem.sliceTo(line[start..], '"'));
 }

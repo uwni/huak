@@ -1,0 +1,65 @@
+// IEC 60617-2, A00261. A plain oblique line and an arrow carry
+// different meanings even when they cross the same component.
+import math.unit
+import "@uwni/nodegraph".{Node, grid}
+import "../core.huak".{Style, arrow, modulus, trace}
+import "grid.huak".symbol
+
+// The parent specifies the two ends of the diagonal in its own frame.
+export fn adjustment_mark(art:picture, ref:string, start:vec2, tip:vec2, style:Style; foot:length = 0pt)
+    m := modulus(style)
+    curve := path(start, tip)
+    if ref == "S00082" or ref == "S00084" then
+        curve = path([start-(foot, 0pt), start, tip])
+    end
+    if ref == "S00081" or ref == "S00082" then
+        arrow(art, curve, style, length: m)
+    else
+        trace(art, curve, style)
+        if ref == "S00085" then
+            axis := unit(tip-start)
+            cap := (-axis.y, axis.x)*m/2
+            trace(art, path(tip-cap, tip+cap), style)
+        end
+    end
+end
+
+fn qualifier(ref:string, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    art := picture()
+    half := if ref == "S00085" then m else 1.5*m end
+    x := if ref == "S00082" or ref == "S00084" then m/2 else 0pt end
+    adjustment_mark(art, ref, (x-half, -half), (x+half, half), style, foot: 2*x)
+    symbol(at, (2*(half+x), 2*half+m), [], style, content: art, grid_reference: ref)
+end
+
+/// `S00081`. The arrow denotes a setting controlled externally. A line
+/// without an arrow denotes dependence on internal conditions (`A00261`).
+/// The horizontal foot in the second row marks a nonlinear relationship.
+/// These qualifiers have no electrical ports.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(spacing: (14pt,7pt),margin: 5pt)
+/// ng.drawing d do
+///     +Node(typ[Adjustable],grid(1,0),shape: none)
+///     +Node(typ[Variable],grid(2,0),shape: none)
+///     +Node(typ[General],grid(0,1),shape: none)
+///     +Node(typ[Nonlinear],grid(0,2),shape: none)
+///     +c.adjustability(grid(1,1))
+///     +c.variability(grid(2,1))
+///     +c.nonlinear_adjustability(grid(1,2))
+///     +c.nonlinear_variability(grid(2,2))
+/// end
+/// default d.picture
+/// ```
+export adjustability := qualifier.with("S00081")
+/// `S00082`. Nonlinear adjustment. The foot is at the tail of the arrow.
+export nonlinear_adjustability := qualifier.with("S00082")
+/// `S00083`. Variation due to conditions within a device.
+export variability := qualifier.with("S00083")
+/// `S00084`. Nonlinear dependence. See `varistor` for a labeled example.
+export nonlinear_variability := qualifier.with("S00084")
+/// `S00085`. A perpendicular cap denotes a preset. See `trimmer_capacitor`.
+export preset_adjustment := qualifier.with("S00085")

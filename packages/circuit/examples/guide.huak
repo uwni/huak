@@ -1,0 +1,13 @@
+// A common row for the reference manual. Caption widths participate in
+// the grid layout. The components keep their own module and pen width.
+import "@uwni/nodegraph" as ng
+
+export fn gallery(names:list) -> ng.Scene
+    scene := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+    for i in 0:len(names)-1 do
+        name:string := names[i]
+        label := typ[#text(size: 9pt, huak.name)]
+        ng.insert(scene,ng.Node(label,ng.grid(i,1),shape: none,inset: 0pt))
+    end
+    scene
+end

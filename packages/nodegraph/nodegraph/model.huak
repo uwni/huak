@@ -105,7 +105,7 @@ end
 ///     pins := ng.linear_anchors(["a","b","c"],
 ///         (22pt,20pt),(0pt,-20pt),port: true)
 ///     u := +Node(typ[M],absolute((0pt,0pt)),anchors: pins,
-///                width: 44pt,height: 64pt,thickness: 1pt)
+///                width: 44pt,height: 64pt,thickness: 0.6pt)
 ///     for id in ["a","b","c"] do
 ///         p := port(u,id)
 ///         +Edge(p,relative(p,(44pt,0pt)),label: typ[#huak.id],
@@ -124,13 +124,13 @@ end
 ///
 /// ```example
 /// import "@self/nodegraph" as ng
-/// d := ng.Scene(spacing: (14pt,14pt), margin: 6pt)
+/// d := ng.Scene(spacing: (14pt,14pt), margin: 5pt)
 /// ng.drawing d do
-///     +Node(typ[IO],grid(0,0),thickness: 1pt)
+///     +Node(typ[IO],grid(0,0),thickness: 0.6pt)
 ///     +Node(typ[IO],grid(1,0),width: 46pt,
-///           corner_radius: 6pt,thickness: 1pt)
+///           corner_radius: 6pt,thickness: 0.6pt)
 ///     +Node(typ[IO],grid(2,0),shape: ng.Circle(),
-///           extrude: [0pt,3pt],thickness: 1pt)
+///           extrude: [0pt,3pt],thickness: 0.6pt)
 /// end
 /// default d.picture
 /// ```
@@ -204,7 +204,7 @@ end
 ///     p := +junction at absolute((48pt,0pt))
 ///     for q in [(0pt,0pt),(96pt,0pt),(48pt,34pt)] do
 ///         +Edge(p,absolute(q),marks: [],snap: false,
-///               thickness: 1.5pt)
+///               thickness: 0.6pt)
 ///     end
 /// end
 /// default d.picture
@@ -224,7 +224,7 @@ end
 ///     x := +node typ[X] at grid(0,0)
 ///     y := +node typ[Y] at grid(1,0)
 ///     +Enclosure([x,y],typ[],inset: 7pt,
-///                corner_radius: 6pt,thickness: 1pt,
+///                corner_radius: 6pt,thickness: 0.6pt,
 ///                layer: -1,stroke: c.ultramarine)
 ///     +Edge(x,y,marks: ng.arrows("->"))
 /// end
@@ -298,7 +298,7 @@ end
 /// import colors as c
 /// corners := ["none","vertical","none"]
 /// modes := ["line","poly","smooth"]
-/// d := ng.Scene(margin: 7pt)
+/// d := ng.Scene(margin: 5pt)
 /// ng.drawing d do
 ///     for i in 0:2 do
 ///         a := absolute((52pt*i,0pt))
@@ -457,13 +457,13 @@ end
 /// ```example
 /// import "@self/nodegraph" as ng
 /// import colors as c
-/// d := ng.Scene(margin: 12pt)
+/// d := ng.Scene(margin: 5pt)
 /// ng.drawing d do
 ///     m := [ng.Mark("dot",position: 0),
 ///           ng.Mark("bar",position: 0.35,size: 12pt),
 ///           ng.Mark("solid",fill: c.cinnabar,size: 15pt)]
 ///     +Edge(absolute((0pt,0pt)),absolute((130pt,0pt)),
-///           marks: m,stroke: c.ultramarine,thickness: 2pt)
+///           marks: m,stroke: c.ultramarine,thickness: 0.6pt)
 /// end
 /// default d.picture
 /// ```
@@ -552,7 +552,7 @@ end
 /// ng.drawing d do
 ///     pin := ng.Anchor("out",(24pt,0pt),port: true)
 ///     u := +Node(typ[Q],absolute((0pt,0pt)),anchors: [pin],
-///         width: 48pt,height: 26pt,thickness: 1pt,
+///         width: 48pt,height: 26pt,thickness: 0.6pt,
 ///         transform: transform.rotate(25deg))
 ///     p := port(u,"out")
 ///     +Edge(p,relative(p,(56pt,0pt)),marks: ng.arrows("->"))
@@ -605,7 +605,7 @@ end
 ///     for i in 0:5 do
 ///         p := polar(o,60deg*i,38pt)
 ///         +Edge(o,p,snap: false,marks: ng.arrows("-|>"),
-///               stroke: c.ultramarine,thickness: 1pt)
+///               stroke: c.ultramarine,thickness: 0.6pt)
 ///     end
 /// end
 /// default d.picture
@@ -625,7 +625,7 @@ end
 ///     a := absolute((0pt,0pt))
 ///     b := absolute((136pt,0pt))
 ///     m := between(a,b,0.25)
-///     +Edge(a,b,marks: [],thickness: 1pt)
+///     +Edge(a,b,marks: [],thickness: 0.6pt)
 ///     +junction(m,color: c.cinnabar,radius: 3pt)
 ///     +node typ[25%] at shift(m,"up",12pt)
 /// end
@@ -723,7 +723,7 @@ end
 ///     for i in 0:2 do
 ///         a := absolute((0pt,-20pt*i))
 ///         e := Edge(a,relative(a,(132pt,0pt)),
-///                   thickness: 1pt,decoration: kinds[i],
+///                   thickness: 0.6pt,decoration: kinds[i],
 ///                   amplitude: 3pt,stroke: c.ultramarine)
 ///         +ng.marked(e,ng.arrows("<->"))
 ///     end

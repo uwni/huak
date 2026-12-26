@@ -28,10 +28,6 @@ for example in [[2, 44pt], [3, 46pt], [4, 60pt], [8, 116pt], [16, 228pt]] do
     near(ng.anchor(g, "m", "S"), point_at(frame.outline, 0.5))
     near(ng.anchor(g, "m", "S"), (0pt, -height/2))
     near(ng.anchor(g, "m", "Y"), (26pt, 0pt))
-    other := c.mux(count, origin, style: c.Style(standard: "ieee"))
-    side := ng.geometry([ng.called(other, "us")])
-    near(ng.anchor(side, "us", "S"), (0pt, -height/2+6.5pt))
-    near(ng.anchor(side, "us", "S"), point_at(side.by_name["us"].outline, 2.5))
 end
 
 // The default placement uses the node's actual footprint in the grid.

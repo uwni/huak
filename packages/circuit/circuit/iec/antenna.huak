@@ -15,16 +15,11 @@ import "grid.huak".symbol
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Plane","Circular"])
 /// ng.drawing d do
 ///     +c.iec.polarization_plane(grid(0,0))
 ///     +c.iec.polarization_circular(grid(1,0))
-///     tags := ["Plane","Circular"]
-///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -53,18 +48,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Fixed az.","Variable az.","Fixed el.","Variable el."])
 /// ng.drawing d do
 ///     +c.iec.radiation_azimuth(grid(0,0))
 ///     +c.iec.radiation_azimuth_variable(grid(1,0))
 ///     +c.iec.radiation_elevation(grid(2,0))
 ///     +c.iec.radiation_elevation_variable(grid(3,0))
-///     tags := ["Fixed az.","Variable az.","Fixed el.","Variable el."]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -114,16 +104,11 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Both axes","Finder"])
 /// ng.drawing d do
 ///     +c.iec.radiation_azimuth_elevation(grid(0,0))
 ///     +c.iec.direction_finder_mark(grid(1,0))
-///     tags := ["Both axes","Finder"]
-///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -158,17 +143,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Antenna","Circular","Scan az."])
 /// ng.drawing d do
 ///     +c.iec.antenna(grid(0,0))
 ///     +c.iec.antenna_circular(grid(1,0))
 ///     +c.iec.antenna_azimuth_variable(grid(2,0))
-///     tags := ["Antenna","Circular","Scan az."]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -207,17 +187,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Horizontal","Scan el.","Finder"])
 /// ng.drawing d do
 ///     +c.iec.antenna_azimuth_horizontal(grid(0,0))
 ///     +c.iec.antenna_elevation_variable(grid(1,0))
 ///     +c.iec.direction_finding_antenna(grid(2,0))
-///     tags := ["Horizontal","Scan el.","Finder"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -271,17 +246,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Directional","Radar","Turnstile"])
 /// ng.drawing d do
 ///     +c.iec.directional_antenna(grid(0,0))
 ///     +c.iec.radar_antenna(grid(1,0))
 ///     +c.iec.turnstile_antenna(grid(2,0))
-///     tags := ["Directional","Radar","Turnstile"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```

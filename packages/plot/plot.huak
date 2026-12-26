@@ -12,6 +12,7 @@
 //! ```example
 //! import "@self/plot".*
 //! fig := figure with width 254pt height 154pt
+//! fig.margin = 8pt
 //! p := add_panel(fig)
 //! t := Ticks(step: 1)
 //! xs := [0,1,2,3,4]

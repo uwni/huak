@@ -1,0 +1,149 @@
+// Exercise each new family with independent changes to stroke and pitch.
+import assertions.assert
+import geometry.point_at
+import math.norm
+import object.bounds
+import "@uwni/nodegraph".Node
+import "../circuit.huak" as c
+import "scaling.huak".check_styles
+
+check_styles([
+    c.square_object.with(typ[X]), c.rectangular_object.with(typ[X]), c.circular_object.with(typ[X]),
+    c.circular_envelope, c.elongated_envelope, c.permanent_magnet,
+    c.conductor, c.connection_point, c.tee, c.iec.S00020, c.double_junction, c.iec.S00022,
+    c.socket, c.plug, c.plug_socket, c.variability, c.nonlinear_variability, c.preset_adjustment,
+    c.manual_actuator, c.push_actuator, c.break_contact, c.break_contact.with(actuated: true),
+    c.center_off, c.manual_switch, c.push_button, c.manual_break_switch,
+    c.relay_coil, c.slow_release_coil, c.slow_operate_coil, c.slow_relay_coil, c.high_speed_coil,
+    c.ac_immune_coil, c.ac_relay_coil, c.latched_coil, c.polarized_coil,
+    c.varistor, c.tapped_resistor, c.four_terminal_resistor, c.heating_element, c.tapped_inductor,
+    c.protective_bonding, c.functional_bonding, c.iec.S01410, c.alternating_current, c.ac_supply,
+    c.indicating_instrument.with(typ[mA]), c.recording_instrument.with(typ[mV]), c.integrating_instrument.with(typ[kWh]),
+    c.ammeter, c.voltmeter, c.wattmeter, c.reactive_ammeter, c.varmeter, c.power_factor_meter,
+    c.phase_meter, c.frequency_meter, c.wavemeter, c.oscilloscope, c.differential_voltmeter,
+    c.salinity_meter, c.thermometer, c.tachometer, c.recording_wattmeter, c.power_recorder,
+    c.oscillograph, c.hour_meter, c.ampere_hour_meter, c.watt_hour_meter,
+])
+check_styles([
+    c.adjustability, c.nonlinear_adjustability, c.adjustable_resistor, c.rheostat, c.preset_potentiometer,
+    c.movable_contact, c.demand_indicator, c.synchronoscope, c.galvanometer,
+], arrows: true)
+check_styles([c.trimmer_capacitor, c.core_inductor, c.gapped_inductor, c.direct_current], tight: true)
+check_styles([c.adjustable_capacitor, c.variable_inductor], arrows: true, tight: true)
+
+fn near(actual:vec2, expected:vec2)
+    assert(norm(actual-expected) < 0.000001mm, "IEC device coordinate mismatch")
+end
+
+fn strokes(node:Node) -> list
+    (node.content ?? picture()).paths
+end
+
+fn segment(curve:path, start:vec2, stop:vec2)
+    assert(len(curve) == 1)
+    near(point_at(curve, 0), start)
+    near(point_at(curve, 1), stop)
+end
+
+fn frame(node:Node, lo:vec2, hi:vec2)
+    box := bounds(node.outline ?? path([]))
+    near(box[0], lo)
+    near(box[1], hi)
+end
+
+fn connections(style:c.Style, m:length)
+    segment(strokes(c.conductor(style:))[0], (-6*m, 0pt), (6*m, 0pt))
+    // The two plain junctions are offset. The dotted form has one common point.
+    split := strokes(c.iec.S00021(style:))
+    segment(split[0], (-3*m, 0pt), (3*m, 0pt))
+    segment(split[1], (-m, 0pt), (-m, 2*m))
+    segment(split[2], (m, 0pt), (m, -2*m))
+    cross := strokes(c.iec.S00022(style:))
+    segment(cross[1], (0pt, 0pt), (0pt, 2*m))
+    segment(cross[2], (0pt, 0pt), (0pt, -2*m))
+    near(bounds(cross[3])[1], (m/4, m/4))
+    // The fixed contact stays in place when the blade opens.
+    closed := strokes(c.break_contact(style:))
+    opened := strokes(c.break_contact(actuated: true, style:))
+    for lines in [closed, opened] do
+        near(point_at(lines[1], 1), (m, 0pt))
+        near(point_at(lines[1], 2), (m, -m))
+        near(point_at(lines[2], 0), (-m, 0pt))
+    end
+    near(point_at(closed[2], 1), (1.2*m, -0.7*m))
+    near(point_at(opened[2], 1), (1.2*m, m))
+    for make in [c.manual_switch, c.push_button, c.manual_break_switch] do
+        lines := strokes(make(style:))
+        // Last dash meets the blade on the middle column.
+        near(point_at(lines[len(lines)-1], 1), point_at(lines[2], 1/2.2))
+    end
+end
+
+fn coils(style:c.Style, m:length)
+    magnet := strokes(c.permanent_magnet(style:))[0]
+    near(bounds(magnet)[0], (-m, -m/2))
+    near(bounds(magnet)[1], (m, m/2))
+    // The magnet in S00319 is the same path rotated 90 degrees.
+    rotated := strokes(c.polarized_coil(style:))[3]
+    for i in 0:len(magnet)-1 do
+        p := point_at(magnet, i)
+        near(point_at(rotated, i), (-2*m-p.y, p.x))
+    end
+    frame(c.relay_coil(style:), (-2*m, -m), (2*m, m))
+    // S00313 preserves the 4M body, with half a module of white space
+    // between the 1M band and the crossed 1M cell.
+    both := c.slow_relay_coil(style:)
+    frame(both, (-3.5*m, -m), (3*m, m))
+    lines := strokes(both)
+    segment(lines[0], (m, 3*m), (m, m))
+    segment(lines[1], (m, -3*m), (m, -m))
+    near(bounds(lines[3])[1], (-2.5*m, m))
+    segment(lines[4], (-2*m, -m), (-2*m, m))
+    segment(lines[5], (-2*m, -m), (-m, m))
+    segment(lines[6], (-2*m, m), (-m, -m))
+end
+
+fn passives(style:c.Style, m:length)
+    frame(c.four_terminal_resistor(style:), (-m, -0.4*m), (m, 0.4*m))
+    for make in [c.four_terminal_resistor, c.tapped_resistor] do
+        lines := strokes(make(style:))
+        segment(lines[2], (-m, 0.4*m), (-m, 2*m))
+        segment(lines[3], (m, 0.4*m), (m, 2*m))
+    end
+    core := strokes(c.gapped_inductor(style:))
+    segment(core[1], (-2*m, m), (-m/2, m))
+    segment(core[2], (2*m, m), (m/2, m))
+    taps := strokes(c.tapped_inductor(style:))
+    near(point_at(taps[0], 0), (-2*m, -2*m))
+    near(point_at(taps[0], len(taps[0])), (2*m, -2*m))
+    segment(taps[1], (-m, 0pt), (-m, -m))
+    segment(taps[2], (0pt, 0pt), (0pt, -m))
+end
+
+fn instruments(style:c.Style, m:length)
+    frame(c.iec.S00059(typ[X], style:), (-2*m, -2*m), (2*m, 2*m))
+    frame(c.iec.S00060(typ[X], style:), (-4*m, -2*m), (4*m, 2*m))
+    frame(c.iec.S00061(typ[X], style:), (-2*m, -2*m), (2*m, 2*m))
+    frame(c.circular_envelope(style:), (-2*m, -2*m), (2*m, 2*m))
+    frame(c.elongated_envelope(style:), (-6*m, -2*m), (6*m, 2*m))
+    frame(c.iec.S00910(typ[A], style:), (-2*m, -2*m), (2*m, 2*m))
+    pair := c.iec.S00929(style:)
+    frame(pair, (-4*m, -2*m), (4*m, 2*m))
+    lines := strokes(pair)
+    segment(lines[len(lines)-1], (0pt, -2*m), (0pt, 2*m))
+    for make in [c.iec.S00912.with(typ[kWh]), c.hour_meter, c.ampere_hour_meter, c.watt_hour_meter] do
+        meter:Node := make(style:)
+        frame(meter, (-2*m, -3*m), (2*m, 3*m))
+        segment(strokes(meter)[0], (-2*m, m), (2*m, m))
+        near(meter.anchors[0].point, (-2*m, -m))
+        near(meter.anchors[1].point, (2*m, -m))
+    end
+end
+
+for m in [1.25mm, 2.5mm, 7.5mm] do
+    s := c.Style(unit_length: m/10, thickness: m/10)
+    connections(s, m)
+    coils(s, m)
+    passives(s, m)
+    instruments(s, m)
+end

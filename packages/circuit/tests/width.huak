@@ -4,40 +4,12 @@ import object.{bounds, region}
 import "@uwni/nodegraph".{grid}
 import "../circuit.huak" as c
 import "../circuit/core.huak" as common
-import "scaling.huak".{check_scale, check_shape, check_geometry, check_art, check_paths, check_anchors, check_outline, check_frame, check_direct_paths, check_nonpaths}
+import "scaling.huak".{check_styles, check_art, check_paths}
 
-devices := [
-    c.resistor, c.potentiometer, c.capacitor, c.polarized_capacitor,
-    c.inductor.with(turns: 5), c.transformer.with(primary_turns: 6, primary_taps: {"CT": 3}),
-    c.switch, c.spdt, c.lamp, c.fuse, c.ground, c.battery, c.voltage_source, c.current_source,
-    c.led, c.photodiode, c.diode, c.zener, c.npn, c.pnp, c.nmos, c.pmos, c.op_amp.with(power: true),
-    c.buffer, c.inverter, c.d_flip_flop, c.and_gate, c.nand_gate, c.or_gate, c.nor_gate,
-    c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
-    c.ic.with(typ[*Controller*], left: ["A", "B"], top: ["Clock", "VCC"]),
-    c.amplification, c.amplifier_triangle, c.amplifier_box,
-    c.amplifier.with(function: typ[Σ], gain: typ[1], inputs: ["a", "b"], weights: [typ[+], typ[-]], power: true),
-    c.radiation, c.coherent_radiation, c.ionizing_radiation, c.bidirectional_radiation, c.bidirectional_coherent_radiation,
-    c.positive_pulse, c.negative_pulse.with(count: 3),
-    c.photoresistor, c.photovoltaic_cell, c.phototransistor, c.optocoupler, c.slot_optocoupler,
-    c.optical_fibre, c.multimode_fibre, c.singlemode_fibre, c.graded_index_fibre,
-    c.optical_transmitter, c.optical_receiver, c.coherent_transmitter, c.mode_scrambler, c.cladding_mode_stripper,
-    c.optical_splitter, c.optical_combiner, c.optical_tap, c.fused_tap, c.star_coupler, c.reflective_star_coupler, c.directional_coupler,
-    c.maser, c.maser_amplifier, c.laser, c.laser_generator, c.ruby_laser, c.xenon_ruby_laser,
-    c.waveguide_rectangular, c.waveguide_mode, c.waveguide_circular, c.waveguide_ridged, c.waveguide_coaxial,
-    c.stripline, c.stripline_three, c.waveguide_gas_filled, c.waveguide_flexible, c.waveguide_twisted, c.mode_suppressor,
-    c.resonator, c.reflector, c.partial_reflector,
-    c.microwave_isolator, c.directional_phase_changer, c.gyrator, c.short_circuit_termination, c.sliding_short, c.matched_termination,
-    c.three_port_junction, c.e_plane_tee, c.h_plane_tee, c.power_divider, c.four_port_junction, c.four_port_coupler,
-    c.magic_tee, c.magic_tee_dot, c.waveguide_coupler, c.quadrature_hybrid, c.hybrid_ring,
-    c.circulator_three, c.circulator_four, c.reversible_circulator, c.polarization_rotator,
-    c.microwave_switch_2, c.microwave_switch_3, c.microwave_switch_4,
-    c.delay_line, c.attenuator, c.variable_attenuator, c.filter, c.high_pass_filter, c.low_pass_filter, c.band_pass_filter, c.band_stop_filter,
-    c.phase_changer, c.mixer, c.base_limiter, c.modulator, c.mux_qualifier, c.demux_qualifier, c.muldex_qualifier, c.balun,
-]
 direct_devices := [
-    c.resistor, c.capacitor, c.polarized_capacitor,
+    c.resistor, c.led, c.photodiode,
     c.inductor.with(turns: 5), c.transformer.with(primary_turns: 6, primary_taps: {"CT": 3}),
-    c.switch, c.spdt, c.lamp, c.fuse, c.ground, c.battery, c.voltage_source,
+    c.switch, c.spdt, c.lamp, c.voltage_source,
     c.diode, c.zener, c.op_amp.with(power: true),
     c.buffer, c.inverter, c.d_flip_flop, c.and_gate, c.nand_gate, c.or_gate, c.nor_gate,
     c.xor_gate.with(3), c.xnor_gate, c.mux.with(8), c.demux.with(4), c.alu,
@@ -59,84 +31,31 @@ direct_devices := [
     c.phase_changer, c.mixer, c.base_limiter, c.modulator, c.mux_qualifier, c.demux_qualifier, c.muldex_qualifier, c.balun,
 ]
 arrow_devices := [
-    c.potentiometer, c.current_source, c.npn, c.pnp, c.nmos, c.pmos,
+    c.potentiometer, c.current_source, c.npn, c.npn_enclosed, c.pnp,
     c.phototransistor, c.optocoupler, c.slot_optocoupler, c.mode_scrambler, c.cladding_mode_stripper,
     c.maser, c.maser_amplifier, c.laser, c.laser_generator, c.ruby_laser, c.xenon_ruby_laser,
     c.microwave_isolator, c.directional_phase_changer, c.gyrator, c.sliding_short,
     c.circulator_three, c.circulator_four, c.reversible_circulator, c.polarization_rotator,
     c.microwave_switch_2, c.microwave_switch_3, c.microwave_switch_4, c.variable_attenuator,
 ]
-optical_devices := [c.led, c.photodiode]
+check_styles(direct_devices)
+check_styles(arrow_devices, arrows: true)
+check_styles([c.capacitor, c.polarized_capacitor, c.fuse, c.ground, c.protective_earth, c.functional_earth, c.battery], tight: true)
+check_styles([c.nmos, c.pmos], arrows: true, tight: true)
 
+base := c.Style()
 for k in [0.5, 2.0] do
-    for family in ["iec"] do
-        base := c.Style(standard: family)
-        uniform := c.Style(standard: family, thickness: k*base.thickness, unit_length: k*base.unit_length)
-        for make in devices do check_scale(make(style: base), make(style: uniform), k) end
-        check_art(c.light_rays(style: base), c.light_rays(style: uniform), k)
-
-        resized := c.Style(standard: family, unit_length: k*base.unit_length)
-        for make in direct_devices do check_geometry(make(style: base), make(style: resized), k) end
-        for make in arrow_devices do
-            first := make(style: base)
-            second := make(style: resized)
-            check_frame(first, second, k)
-            check_direct_paths(first, second, k)
-            check_nonpaths(first.content ?? picture(), second.content ?? picture(), k)
-        end
-        for make in optical_devices do
-            first := make(style: base)
-            second := make(style: resized)
-            check_anchors(first, second, k)
-            check_outline(first, second, k)
-            check_paths(first.content ?? picture(), second.content ?? picture(), k)
-            check_nonpaths(first.content ?? picture(), second.content ?? picture(), k)
-        end
-        check_paths(c.light_rays(style: base), c.light_rays(style: resized), k)
-        // Only explicitly requested lengths are physical overrides.
-        pins := c.mux(4, pitch: 4mm, style: resized).anchors
-        assert(abs(norm(pins[0].point-pins[1].point)-4mm) < 0.00001mm)
-
-        weighted := c.Style(standard: family, thickness: k*base.thickness)
-        for make in direct_devices do
-            first := make(style: base)
-            second := make(style: weighted)
-            check_shape(first, second, 1)
-            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
-        end
-        for make in arrow_devices do
-            first := make(style: base)
-            second := make(style: weighted)
-            check_frame(first, second, 1)
-            check_direct_paths(first, second, 1)
-            check_nonpaths(first.content ?? picture(), second.content ?? picture(), 1)
-            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
-        end
-        for make in optical_devices do
-            first := make(style: base)
-            second := make(style: weighted)
-            check_anchors(first, second, 1)
-            check_outline(first, second, 1)
-            check_paths(first.content ?? picture(), second.content ?? picture(), 1)
-            check_nonpaths(first.content ?? picture(), second.content ?? picture(), 1)
-            assert(abs(second.thickness-k*first.thickness) < 0.00001pt)
-        end
-        check_paths(c.light_rays(style: base), c.light_rays(style: weighted), 1)
-        wire := c.wire(grid(0, 0), grid(1, 0), style: weighted)
-        assert(abs(wire.thickness-k*base.thickness) < 0.00001pt)
-    end
-    for id in ["Device:R", "Device:R_US", "Device:C", "Device:L"] do
-        src := c.kicad(id)
-        check_scale(src, c.kicad(id, thickness: k*src.thickness), k)
-    end
-    iec_base := c.Style(standard: "iec")
-    iec_uniform := c.Style(standard: "iec", thickness: k*iec_base.thickness, unit_length: k*iec_base.unit_length)
-    iec_resized := c.Style(standard: "iec", unit_length: k*iec_base.unit_length)
-    for make in [c.diode, c.led, c.photodiode, c.star_coupler] do
-        check_scale(make(style: iec_base), make(style: iec_uniform), k)
-        check_geometry(make(style: iec_base), make(style: iec_resized), k)
-    end
-    check_scale(c.reversible_circulator(style: iec_base), c.reversible_circulator(style: iec_uniform), k)
+    uniform := c.Style(thickness: k*base.thickness, unit_length: k*base.unit_length)
+    resized := c.Style(unit_length: k*base.unit_length)
+    weighted := c.Style(thickness: k*base.thickness)
+    check_art(c.radiation_pair(), c.radiation_pair(style: uniform), k)
+    check_paths(c.radiation_pair(), c.radiation_pair(style: resized), k)
+    check_paths(c.radiation_pair(), c.radiation_pair(style: weighted), 1)
+    // Only explicitly requested lengths are physical overrides.
+    pins := c.mux(4, pitch: 4mm, style: resized).anchors
+    assert(abs(norm(pins[0].point-pins[1].point)-4mm) < 0.00001mm)
+    wire := c.wire(grid(0, 0), grid(1, 0), style: weighted)
+    assert(abs(wire.thickness-k*base.thickness) < 0.00001pt)
 end
 
 // Arrowheads follow the drawing unit, while the shaft follows thickness.
@@ -145,35 +64,21 @@ fn box_of(style:c.Style) -> list
     common.arrow(art, path((0pt, 0pt), (20pt, 0pt)), style)
     bounds(region(art))
 end
-base_style := c.Style()
-wide_style := c.Style(unit_length: 2*base_style.unit_length)
-heavy_style := c.Style(thickness: 2*base_style.thickness)
-base_box := box_of(base_style)
+wide_style := c.Style(unit_length: 2*base.unit_length)
+heavy_style := c.Style(thickness: 2*base.thickness)
+base_box := box_of(base)
 wide_box := box_of(wide_style)
 heavy_box := box_of(heavy_style)
 assert(abs((wide_box[1].y-wide_box[0].y)-2*(base_box[1].y-base_box[0].y)) < 0.001pt)
 assert(abs((heavy_box[1].y-heavy_box[0].y)-(base_box[1].y-base_box[0].y)) < 0.001pt)
 assert(abs(wide_box[0].x-base_box[0].x) < 0.001pt)
-assert(abs((base_box[0].x-heavy_box[0].x)-(heavy_style.thickness-base_style.thickness)/2) < 0.001pt)
+assert(abs((base_box[0].x-heavy_box[0].x)-(heavy_style.thickness-base.thickness)/2) < 0.001pt)
 
 // Reused artwork must take its pen width from thickness, not unit_length.
-step := 4pt
-count := 3
-expected_span := (count-1)*step
-for family in ["iec", "ieee"] do
-    base := c.Style(standard: family)
-    thick := c.Style(standard: family, thickness: 2*base.thickness)
-    large := c.Style(standard: family, unit_length: 2*base.unit_length)
-    thin_bars := c.ground_bars(step, count: count, style: base)
-    thick_bars := c.ground_bars(step, count: count, style: thick)
-    large_bars := c.ground_bars(step, count: count, style: large)
-    check_paths(thin_bars, thick_bars, 1)
-    check_paths(thin_bars, large_bars, 1)
-    thin_box := bounds(region(thin_bars))
-    thick_box := bounds(region(thick_bars))
-    large_box := bounds(region(large_bars))
-    assert(abs((thin_box[1].y-thin_box[0].y)-(expected_span+base.thickness)) < 0.001pt)
-    assert(abs((thick_box[1].y-thick_box[0].y)-(expected_span+thick.thickness)) < 0.001pt)
-    assert(abs((large_box[1].y-large_box[0].y)-(expected_span+base.thickness)) < 0.001pt)
+for style in [base, wide_style, c.Style(thickness: 0.9pt)] do
+    bars := c.ground_bars(style:)
+    check_paths(c.ground_bars(), bars, style.unit_length/base.unit_length)
+    box := bounds(region(bars))
+    assert(abs((box[1].y-box[0].y)-(8*style.unit_length+style.thickness)) < 0.001pt)
 end
 print("stroke and drawing scale checks passed")

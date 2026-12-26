@@ -8,8 +8,9 @@ import "@uwni/nodegraph".{Anchor, Node, grid}
 import "../core.huak".{Style, arrow, legend, modulus, terminals, trace, with_leads}
 import "../parts.huak".{hatched_rod, winding}
 import "grid.huak".symbol
+import "connections.huak".{socket_end, plug_end}
 
-fn coax_ring(art:picture, center:vec2, r:length, style:Style; left_bar:bool = true, right_bar:bool = true)
+export fn coax_ring(art:picture, center:vec2, r:length, style:Style; left_bar:bool = true, right_bar:bool = true)
     trace(art, circle(center, r), style)
     x0 := center.x
     x1 := center.x
@@ -30,16 +31,11 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Group","Bus"])
 /// ng.drawing d do
 ///     +c.iec.connection_group(grid(0,0))
 ///     +c.iec.connection_bus(grid(1,0))
-///     tags := ["Group","Bus"]
-///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -75,17 +71,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Coaxial","Terminals","Screen"])
 /// ng.drawing d do
 ///     +c.iec.coaxial_pair(grid(0,0))
 ///     +c.iec.coaxial_terminals(grid(1,0))
 ///     +c.iec.coaxial_screened(grid(2,0))
-///     tags := ["Coaxial","Terminals","Screen"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -138,18 +129,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Terminal","Connector","Choke","Bead"])
 /// ng.drawing d do
 ///     +c.iec.terminal(grid(0,0))
 ///     +c.iec.coaxial_connector(grid(1,0))
 ///     +c.iec.coaxial_choke(grid(2,0))
 ///     +c.iec.ferrite_bead(grid(3,0))
-///     tags := ["Terminal","Connector","Choke","Bead"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -171,11 +157,9 @@ export fn coaxial_connector(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
     pins := terminals("A", "B", reach: 7*m)
-    trace(art, path((-7*m, 0pt), (-1.5*m, 0pt)), style)
+    socket_end(art, pins[0].point, (-m, 0pt), m/2, style)
     coax_ring(art, (-4*m, 0pt), m, style)
-    trace(art, arc((-m, 0pt), 0.5*m, 90deg, 180deg), style)
-    append(art, fill(rectangle((m, -0.22*m), m, 0.44*m), style.stroke))
-    trace(art, path((2*m, 0pt), (7*m, 0pt)), style)
+    plug_end(art, (m, 0pt), pins[1].point, m/2, style)
     coax_ring(art, (4*m, 0pt), m, style)
     symbol(at, (14*m, 2*m), pins, style, content: art, grid_reference: "S00042")
 end
@@ -213,16 +197,11 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Three coils","Detached"])
 /// ng.drawing d do
 ///     +c.iec.delay_line_magnetostrictive(grid(0,0))
 ///     +c.iec.delay_line_detached(grid(1,0))
-///     tags := ["Three coils","Detached"]
-///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -278,17 +257,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Coaxial","Solid","Tapped"])
 /// ng.drawing d do
 ///     +c.iec.delay_line_coaxial(grid(0,0))
 ///     +c.iec.delay_line_solid(grid(1,0))
 ///     +c.iec.delay_line_tapped(grid(2,0))
-///     tags := ["Coaxial","Solid","Tapped"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -354,17 +328,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Coaxial","Mercury","Artificial"])
 /// ng.drawing d do
 ///     +c.iec.delay_line_coaxial_block(grid(0,0))
 ///     +c.iec.delay_line_mercury(grid(1,0))
 ///     +c.iec.delay_line_artificial(grid(2,0))
-///     tags := ["Coaxial","Mercury","Artificial"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```

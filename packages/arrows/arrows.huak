@@ -31,6 +31,7 @@
 //! A to T point forward. Without A, local positive x points forward. The `Mark`
 //! example shows how this changes a rigid head on a curve.
 //!
+//! #block(breakable: false)[
 //! *Two distances measured back from T*
 //!
 //! `back` places the next mark in a combination. `neck` stops the shaft where its
@@ -41,11 +42,14 @@
 //! import "@self/arrows" as a
 //! import "examples/guide.huak".dimensions
 //! import colors as c
-//! line := a.Line(paint: c.ultramarine,thickness: 10pt)
-//! head := a.triangle(line,length: 96pt,width: 64pt)
+//! line := a.Line(paint: c.ultramarine,
+//!                thickness: 10pt)
+//! head := a.triangle(line,length: 96pt,
+//!                    width: 64pt)
 //! head.back = 126pt
 //! default dimensions(head,line)
 //! ```
+//! ]
 //!
 //! #block(breakable: false)[
 //! *Built-in marks*

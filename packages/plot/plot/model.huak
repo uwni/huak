@@ -480,7 +480,7 @@ end
 /// p := Panel()
 /// insert(p,Bar(["A","B","C"],[3,-2,5],enter: growth))
 /// insert(p,HLine(0))
-/// chart := render(Figure(112pt,102pt,panels: [p]))
+/// chart := render(Figure(112pt,102pt,margin: 8pt,panels: [p]))
 /// default drawing picture(232,102) do
 ///     +animation.snapshot(chart,0.15)
 ///     +animation.snapshot(chart,1.0) shifted (120,0)
@@ -506,7 +506,7 @@ end
 ///     +Axis("bottom",p.x,ticks: Ticks())
 ///     +Axis("left",p.y,ticks: Ticks())
 ///     +Bar(["A","B","C"],[3,-2,1],baseline: 1)
-///     +HLine(1,width: 1.6pt)
+///     +HLine(1)
 /// end
 /// default render(fig)
 /// ```
@@ -1259,7 +1259,7 @@ end
 /// insert(b,Lines(xs,[2,0,1,1,2]))
 /// insert(b,Axis("bottom",time,ticks: t))
 /// g := Grid(x: time,ticks: t,across: [a,b])
-/// default render(Figure(228pt,160pt,margin: 10pt,
+/// default render(Figure(228pt,160pt,margin: 8pt,
 ///     panels: [a,b],grids: [g]))
 /// ```
 export struct Grid
@@ -1288,7 +1288,7 @@ defaults := theme.light()
 ///
 /// ```example
 /// import "@self/plot".*
-/// fig := Figure(272pt,128pt,gap: 14pt)
+/// fig := Figure(272pt,128pt,margin: 8pt,gap: 14pt)
 /// for i in 0:1 do
 ///     p := add_panel(fig,Panel(cell: (0,i)))
 ///     insert(p,Axis("bottom",p.x,ticks: Ticks()))
@@ -1338,7 +1338,7 @@ end
 ///
 /// ```example
 /// import "@self/plot".*
-/// f := Figure(222pt,116pt)
+/// f := Figure(222pt,116pt,margin: 8pt)
 /// a := add_panel(f)
 /// b := add_panel(f,Panel(cell: (0,1),y: a.y))
 /// insert(a,Bar(["A","B"],[1,4]))

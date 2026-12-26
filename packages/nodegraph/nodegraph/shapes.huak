@@ -13,12 +13,12 @@ import assertions.assert
 /// ```example
 /// import "@self/nodegraph" as ng
 /// import colors as c
-/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 5pt)
 /// ng.drawing d do
 ///     forms := [ng.Rect(),ng.Pill(),ng.Circle(),ng.Ellipse()]
 ///     for i in 0:3 do
 ///         +Node(typ[A],grid(i,0),shape: forms[i],
-///               width: 36pt,height: 24pt,thickness: 1pt,
+///               width: 36pt,height: 24pt,thickness: 0.6pt,
 ///               stroke: c.ultramarine)
 ///     end
 /// end
@@ -58,12 +58,12 @@ end
 /// ```example
 /// import "@self/nodegraph" as ng
 /// import colors as c
-/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 5pt)
 /// ng.drawing d do
 ///     forms := [ng.Diamond(),ng.Parallelogram(),ng.Trapezium(),ng.Triangle()]
 ///     for i in 0:3 do
 ///         +Node(typ[A],grid(i,0),shape: forms[i],
-///               width: 36pt,height: 24pt,thickness: 1pt,
+///               width: 36pt,height: 24pt,thickness: 0.6pt,
 ///               stroke: c.ultramarine)
 ///     end
 /// end
@@ -124,12 +124,12 @@ end
 /// ```example
 /// import "@self/nodegraph" as ng
 /// import colors as c
-/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 5pt)
 /// ng.drawing d do
 ///     forms := [ng.House(),ng.Chevron(),ng.Hexagon(),ng.Octagon()]
 ///     for i in 0:3 do
 ///         +Node(typ[A],grid(i,0),shape: forms[i],
-///               width: 36pt,height: 24pt,thickness: 1pt,
+///               width: 36pt,height: 24pt,thickness: 0.6pt,
 ///               stroke: c.ultramarine)
 ///     end
 /// end
@@ -184,10 +184,10 @@ end
 /// d := ng.Scene(margin: 5pt)
 /// ng.drawing d do
 ///     +Node(typ[DB],grid(0,0),shape: ng.Cylinder(),
-///           width: 52pt,height: 44pt,thickness: 1pt)
+///           width: 52pt,height: 44pt,thickness: 0.6pt)
 ///     drum := ng.Cylinder(rings: [-9pt,6pt])
 ///     +Node(typ[],grid(1,0),shape: drum,
-///           width: 52pt,height: 44pt,thickness: 1pt)
+///           width: 52pt,height: 44pt,thickness: 0.6pt)
 /// end
 /// default d.picture
 /// ```
@@ -208,12 +208,12 @@ end
 /// ```example
 /// import "@self/nodegraph" as ng
 /// import colors as c
-/// d := ng.Scene(spacing: (10pt,12pt), margin: 6pt)
+/// d := ng.Scene(spacing: (10pt,12pt), margin: 5pt)
 /// ng.drawing d do
 ///     forms := [ng.Brace(),ng.Bracket(),ng.Paren()]
 ///     for i in 0:2 do
 ///         +Node(typ[A],grid(i,0),shape: forms[i],
-///               width: 36pt,height: 24pt,thickness: 1pt,
+///               width: 36pt,height: 24pt,thickness: 0.6pt,
 ///               fill: c.ultramarine)
 ///     end
 /// end
@@ -325,7 +325,7 @@ end
 /// q := ng.ellipse_shape((130pt,24pt),(72pt,32pt))
 /// default drawing picture(176pt,48pt) do
 ///     +fill(p,c.ultramarine)
-///     +draw(q,pen(c.cinnabar,2pt))
+///     +draw(q,pen(c.cinnabar,1.2pt))
 /// end
 /// ```
 export fn shape_outline(shape:any, center:vec2, size:vec2, radius:length = 0pt) -> path

@@ -58,7 +58,7 @@ export then_motion
 ///         p := pen(c.azurite, nib:, motion: m,
 ///                  tolerance: 0.02pt)
 ///         +draw g with p
-///         +draw g with pen(c.chalk, 0.7pt)
+///         +draw g with pen(c.white, 0.6pt)
 ///     end
 /// end
 /// ```

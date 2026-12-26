@@ -104,7 +104,7 @@ end
 /// end
 ///
 /// curve := arc((104,28),74pt,180deg,-90deg)
-/// ink := pen(c.graphite,3pt)
+/// ink := pen(c.graphite,2pt)
 /// default drawing picture(288,138) do
 ///     for i in 0:1 do
 ///         tip := a.inked(head.with(use_axis: i == 1),c.ultramarine)
@@ -269,7 +269,7 @@ end
 /// d := a.disk.with(length: 18pt)
 /// default drawing picture(150,54) do
 ///     +a.line((16,14)--(78,14)--(132,38),
-///         pen(c.cinnabar,1.6pt), strands: [-3pt,3pt],
+///         pen(c.cinnabar,2pt), strands: [-3pt,3pt],
 ///         tip: a.bending(d), toe: a.bending(d))
 /// end
 /// ```
@@ -292,7 +292,7 @@ end
 /// import colors as c
 /// tip := a.inked(a.stealth,c.cinnabar)
 /// default drawing picture(140,36) do
-///     +a.line((14,18)--(126,18),pen(c.ultramarine,3pt),
+///     +a.line((14,18)--(126,18),pen(c.ultramarine,2pt),
 ///         toe: a.disk, tip:)
 /// end
 /// ```

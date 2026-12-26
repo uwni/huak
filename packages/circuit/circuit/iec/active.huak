@@ -1,28 +1,28 @@
 // IEC 60617 active semiconductors and IEC 60617-12/13 functional blocks.
 import assertions.assert
-import geometry.rectangle
+import geometry.{rectangle}
 import math.{max, sqrt}
 import object.append
 import transform.translate
 import "@uwni/nodegraph".{Anchor, Node, grid}
 import "../core.huak".{Style, arrow, bank, check_spacing, default_unit_length, extent, legend, modulus, numbered, pin_pitch, schematic_step, trace, unit}
-import "../parts.huak".{amplification_triangle, polarity}
+import "../parts.huak".{amplification_triangle, bipolar_core, polarity}
 import "grid.huak".symbol
 
-fn bipolar(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
-    u := schematic_step(style)
-    base := Anchor("B", (-24*u, 0pt), port: true)
-    collector := Anchor("C", (24*u, 24*u), port: true)
-    emitter := Anchor("E", (24*u, -24*u), port: true)
+// S00663 uses S00613, S00625 and S00629. The complementary emitter
+// S00627 also appears in S00664, whose envelope is tied to the collector.
+fn bipolar(p_type:bool, enclosed:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    up := p_type or enclosed
+    ey := if up then 2*m else -2*m end
+    base := Anchor("B", (-2*m, 0pt), port: true)
+    collector := Anchor("C", (2*m, -ey), port: true)
+    emitter := Anchor("E", (2*m, ey), port: true)
     bar := Anchor("bar", (0pt, 0pt))
-    art := picture()
-    trace(art, path(bar.point+(0pt, 12*u), bar.point-(0pt, 12*u)), style)
+    art := bipolar_core(p_type, style, emitter_up: up, case_tied: enclosed)
     trace(art, path(base.point, bar.point), style)
-    trace(art, path(bar.point+(0pt, 6*u), collector.point), style)
-    branch := path(bar.point-(0pt, 6*u), emitter.point)
-    if p_type then branch = geometry.reverse(branch) end
-    arrow(art, branch, style, length: 8*u, middle: true)
-    symbol(at, (50*u, 50*u), [base, collector, emitter, bar], style, content: art)
+    code := if p_type then "S00663" elseif enclosed then "S00664" else none end
+    symbol(at, (if enclosed then 5*m else 4*m end, 4*m), [base, collector, emitter, bar], style, content: art, grid_reference: code)
 end
 
 /// NPN transistor with the emitter arrow pointing out. Ports `B`, `C`, `E`.
@@ -30,53 +30,55 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["NPN","Case tied","PNP","NMOS","PMOS"])
 /// ng.drawing d do
 ///     +c.iec.npn(grid(0,0))
-///     +c.iec.pnp(grid(1,0))
-///     +c.iec.nmos(grid(2,0))
-///     +c.iec.pmos(grid(3,0))
-///     tags := ["NPN","PNP","NMOS","PMOS"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
+///     +c.iec.npn_enclosed(grid(1,0))
+///     +c.iec.pnp(grid(2,0))
+///     +c.iec.nmos(grid(3,0))
+///     +c.iec.pmos(grid(4,0))
 /// end
 /// default d.picture
 /// ```
-export npn := bipolar.with(false)
-/// PNP transistor with the emitter arrow pointing in. Ports `B`, `C`, `E`.
-export pnp := bipolar.with(true)
+export npn := bipolar.with(false, false)
+/// `S00663`. PNP transistor with the emitter arrow pointing in. Ports `B`, `C`, `E`.
+export pnp := bipolar.with(true, false)
+/// `S00664`. The top lead is the emitter. The dot ties the collector to the envelope. Use `npn` for
+/// the open symbol without this connection. Ports `B`, `C`, `E`.
+export npn_enclosed := bipolar.with(false, true)
 
 // S00673 / S00674 enhancement-mode MOSFET without external substrate terminal.
 fn mos(p_type:bool, at:any = grid(0, 0); style:Style = Style()) -> Node
-    u := schematic_step(style)
-    check_spacing(5*u, style)
-    y := 12*u
-    if p_type then y = -y end
+    m := modulus(style)
+    gap := 0.4*m
+    check_spacing(gap, style)
+    drain_y := if p_type then -m else m end
     pins := [
-        Anchor("G", (-24*u, -y), port: true),
-        Anchor("D", (24*u, y), port: true),
-        Anchor("S", (24*u, -y), port: true),
+        Anchor("G", (-2*m, -m), port: true),
+        Anchor("D", (2*m, drain_y), port: true),
+        Anchor("S", (2*m, -drain_y), port: true),
     ]
     art := picture()
-    trace(art, path([pins[0].point, (-5*u, -y), (-5*u, y)]), style)
-    for level in [-12*u, 0pt, 12*u] do
-        trace(art, path((0pt, level-3*u), (0pt, level+3*u)), style)
+    // The gate S00624 stands apart from the three segments of S00618.
+    trace(art, path([pins[0].point, (-gap, -m), (-gap, m)]), style)
+    for level in [-m, 0pt, m] do
+        trace(art, path((0pt, level-0.4*m), (0pt, level+0.4*m)), style)
     end
     for pin in [pins[1], pins[2]] do
         trace(art, path((0pt, pin.point.y), pin.point), style)
     end
-    branch := path((14*u, 0pt), (0pt, 0pt))
+    // S00622 and S00623 have opposite directions of conductivity.
+    branch := path((1.1*m, 0pt), (0pt, 0pt))
     if p_type then branch = geometry.reverse(branch) end
-    arrow(art, branch, style, length: 9*u, middle: true)
-    symbol(at, (48*u, 30*u), pins, style, content: art)
+    arrow(art, branch, style, length: 0.65*m, middle: true)
+    ref := if p_type then "S00673" else "S00674" end
+    symbol(at, (4*m, 3*m), pins, style, content: art, grid_reference: ref)
 end
 
-/// N-channel MOS transistor. Ports `G`, `D`, `S`.
+/// `S00674`. N-channel MOS transistor. Ports `G`, `D`, `S`.
 export nmos := mos.with(false)
-/// P-channel counterpart with gate, drain and source in the same order. Ports
+/// `S00673`. P-channel counterpart with gate, drain and source in the same order. Ports
 /// `G`, `D`, `S`.
 export pmos := mos.with(true)
 
@@ -147,15 +149,27 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Amplifier","Delay"])
 /// ng.drawing d do
 ///     +c.iec.amplifier(grid(0,0))
 ///     +c.iec.tapped_delay(grid(1,0))
-///     tags := ["Amplifier","Delay"]
+/// end
+/// default d.picture
+/// ```
+///
+/// Follow the input weights as the amplifier turns downward.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// dirs := ["right","down"]
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
 ///     for i in 0:1 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
+///         +c.amplifier(grid(i,0),inputs: ["x","y"],
+///             weights: [typ[2],typ[3]],gain: typ[$k$],
+///             pitch: 18pt,orientation: dirs[i])
 ///     end
 /// end
 /// default d.picture
@@ -290,17 +304,33 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Op amp","Qualifier","Triangle","Box"])
 /// ng.drawing d do
 ///     +c.iec.op_amp(grid(0,0))
 ///     +c.iec.amplification(grid(1,0))
 ///     +c.iec.amplifier_triangle(grid(2,0))
 ///     +c.iec.amplifier_box(grid(3,0))
-///     tags := ["Op amp","Qualifier","Triangle","Box"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
+/// end
+/// default d.picture
+/// ```
+///
+/// The signs identify the inputs. Red dots locate the optional supply pins.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import colors as ink
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     u := +c.op_amp(grid(0,0),power: true)
+///     for id in ["+","-"] do
+///         p := u.port(id)
+///         +c.wire(shift(p,"left",12pt),p)
+///         +node typ[#huak.id] at shift(p,"left",18pt)
+///     end
+///     for id in ["V+","V-"] do
+///         +junction(u.port(id),color: ink.cinnabar)
 ///     end
 /// end
 /// default d.picture

@@ -1,0 +1,150 @@
+// IEC 60617-7. The main rectangle and its leads keep their dimensions
+// when a qualifier is attached on the left.
+import geometry.rectangle
+import math.floor
+import object.{append, fill}
+import transform.{compose, rotate, transformed, translate}
+import "@uwni/nodegraph".{Anchor, Node, grid}
+import "../core.huak".{Style, modulus, trace}
+import "../parts.huak".sine_cycle
+import "grid.huak".symbol
+
+fn magnet(m:length, style:Style) -> object
+    shape := path([
+        (-m, -m/2), (m, -m/2), (m, m/2), (m/2, m/2),
+        (m/2, 0pt), (-m/2, 0pt), (-m/2, m/2), (-m, m/2),
+    ], true)
+    fill(shape, style.stroke)
+end
+
+/// `S00210`. The poles point up. In `polarized_coil`, the same magnet
+/// turns a quarter turn so its poles face left.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Magnet","Coil","Polarized"])
+/// ng.drawing d do
+///     +c.permanent_magnet(grid(0,0))
+///     +c.relay_coil(grid(1,0))
+///     +c.polarized_coil(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export fn permanent_magnet(at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    symbol(at, (2*m, m), [], style, content: magnet(m, style), grid_reference: "S00210")
+end
+
+fn band(art:picture, origin:vec2, width:length, height:length, style:Style)
+    append(art, fill(rectangle(origin, width, height), style.stroke))
+end
+
+// S00311 uses a solid band. S00312 has a crossed cell. In S00313
+// the original leaves half a module between them.
+fn timing(art:picture, ref:string, edge:length, m:length, style:Style)
+    if ref != "S00312" then
+        x := if ref == "S00313" then edge-2.5*m else edge-m end
+        band(art, (x, -m), m, 2*m, style)
+    end
+    if ref != "S00311" then
+        if ref == "S00313" then trace(art, path((edge-m, -m), (edge-m, m)), style) end
+        for y in [-m, m] do trace(art, path((edge-m, y), (edge, -y)), style) end
+    end
+end
+
+fn coil(ref:string, extra:float, at:any = grid(0, 0); style:Style = Style()) -> Node
+    m := modulus(style)
+    // Keep the lead axis on a whole or half module. The edge of the
+    // unqualified rectangle is always 2M from the lead axis.
+    x := floor(extra)*m/2
+    edge := x-2*m
+    left := edge-extra*m
+    art := picture()
+    pins := []
+    for i in 0:1 do
+        y := (1-2*i)*m
+        pin := Anchor(if i == 0 then "A1" else "A2" end, (x, 3*y), port: true)
+        trace(art, path(pin.point, (x, y)), style)
+        pins += [pin]
+    end
+    box := rectangle((left, -m), (4+extra)*m, 2*m)
+    if extra > 0 then trace(art, path((edge, -m), (edge, m)), style) end
+    if ref == "S00311" or ref == "S00312" or ref == "S00313" then
+        timing(art, ref, edge, m, style)
+    elseif ref == "S00314" then
+        trace(art, path((left, 0pt), (edge, 0pt)), style)
+    elseif ref == "S00315" then
+        for y in [-m, 0.5*m] do band(art, (left, y), 4*m, m/2, style) end
+    elseif ref == "S00316" then
+        wave := sine_cycle(1.25*m, 0.26*m)
+        trace(art, transformed(wave, translate((edge-m, 0pt))), style)
+    elseif ref == "S00318" then
+        trace(art, path([(edge, m), (left, 0pt), (edge, -m)]), style)
+    elseif ref == "S00319" then
+        append(art, magnet(m, style), compose(rotate(90deg), translate((edge-m/2, 0pt))))
+    end
+    symbol(at, (-2*left, 6*m), pins, style, outline: box, content: art, grid_reference: ref)
+end
+
+/// `S00305`. Single relay coil. `A1` and `A2` connect to the winding. Draw
+/// the contacts separately. The marks on the left specify which transition
+/// is delayed.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Coil","Slow release","Slow operate","Both"])
+/// ng.drawing d do
+///     +c.relay_coil(grid(0,0))
+///     +c.slow_release_coil(grid(1,0))
+///     +c.slow_operate_coil(grid(2,0))
+///     +c.slow_relay_coil(grid(3,0))
+/// end
+/// default d.picture
+/// ```
+export relay_coil := coil.with("S00305", 0)
+/// `S00311`. The solid band denotes delayed release after de-energization.
+export slow_release_coil := coil.with("S00311", 1)
+/// `S00312`. The crossed cell denotes delayed operation after energization.
+export slow_operate_coil := coil.with("S00312", 1)
+/// `S00313`. Both operation and release are delayed.
+export slow_relay_coil := coil.with("S00313", 2.5)
+/// `S00314`. The divided cell identifies a high-speed relay.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Fast","Latched","Polarized"])
+/// ng.drawing d do
+///     +c.high_speed_coil(grid(0,0))
+///     +c.latched_coil(grid(1,0))
+///     +c.polarized_coil(grid(2,0))
+/// end
+/// default d.picture
+/// ```
+export high_speed_coil := coil.with("S00314", 1)
+/// `S00315`. Horizontal bands indicate that alternating current does not
+/// operate the relay.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Unaffected by AC","Operated by AC"])
+/// ng.drawing d do
+///     +c.ac_immune_coil(grid(0,0))
+///     +c.ac_relay_coil(grid(1,0))
+/// end
+/// default d.picture
+/// ```
+export ac_immune_coil := coil.with("S00315", 0)
+/// `S00316`. The wave identifies an AC-operated relay.
+export ac_relay_coil := coil.with("S00316", 2)
+/// `S00318`. The wedge identifies a mechanical latch.
+export latched_coil := coil.with("S00318", 1.5)
+/// `S00319`. The magnet identifies a polarized relay.
+export polarized_coil := coil.with("S00319", 1)

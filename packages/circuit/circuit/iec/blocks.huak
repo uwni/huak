@@ -13,18 +13,32 @@ import "grid.huak".symbol
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["IC","Mux","Demux","ALU"])
 /// ng.drawing d do
 ///     +c.iec.ic(typ[U], grid(0,0))
 ///     +c.iec.mux(3, grid(1,0))
 ///     +c.iec.demux(3, grid(2,0))
 ///     +c.iec.alu(grid(3,0))
-///     tags := ["IC","Mux","Demux","ALU"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
+/// end
+/// default d.picture
+/// ```
+///
+/// List side pins top to bottom and horizontal banks left to right.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     u := +c.ic(typ[ADC],grid(0,0),left: ["in"],
+///         right: ["D0","D1"],bottom: ["clk"],pitch: 16pt)
+///     for id in ["D0","D1"] do
+///         p := u.port(id)
+///         +c.wire(p,shift(p,"right",30pt))
 ///     end
+///     q := u.port("clk")
+///     +c.wire(shift(q,"down",20pt),q)
 /// end
 /// default d.picture
 /// ```
@@ -51,6 +65,26 @@ end
 
 /// Select one of at least two data inputs. For three ways the ports are `D0`,
 /// `D1`, `D2`, `Y`, `S`.
+///
+/// Connect the selector output to the single input of a demultiplexer.
+///
+/// ```example
+/// import "@self/circuit" as c
+/// import "@uwni/nodegraph" as ng
+/// d := ng.Scene(margin: 5pt)
+/// ng.drawing d do
+///     a := +c.mux(3,grid(0,0))
+///     b := +c.demux(3,grid(1,0))
+///     +c.wire(a.port("Y"),b.port("D"))
+///     for i in 0:2 do
+///         x := a.port("D"+str(i))
+///         y := b.port("Y"+str(i))
+///         +c.wire(shift(x,"left",16pt),x)
+///         +c.wire(y,shift(y,"right",16pt))
+///     end
+/// end
+/// default d.picture
+/// ```
 export fn mux(n:int, at:any = grid(0, 0); pitch:length? = none, style:Style = Style()) -> Node
     selector(at, numbered("D", n), "Y", typ[MUX], -26*schematic_step(style), pin_pitch(pitch, style), style)
 end

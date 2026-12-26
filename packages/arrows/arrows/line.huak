@@ -149,7 +149,7 @@ end
 /// p := (10,12)--(68,12)--(104,54)--(156,54)
 /// default drawing picture(166,66) do
 ///     +draw(a.strand(p,6pt),pen(c.ultramarine,2pt))
-///     +draw(p,pen(c.graphite,1pt))
+///     +draw(p,pen(c.graphite,0.6pt))
 ///     +draw(a.strand(p,-6pt),pen(c.cinnabar,2pt))
 /// end
 /// ```
@@ -406,7 +406,7 @@ end
 /// import "@self/arrows" as a
 /// import paint.*
 /// import colors as c
-/// s := a.Line(paint: c.ultramarine, thickness: 3pt)
+/// s := a.Line(paint: c.ultramarine, thickness: 2pt)
 /// default drawing picture(144,46) do
 ///     +a.glyph(a.stealth(s)) shifted (30,23)
 ///     +a.glyph(a.bar(s)) shifted (72,23)

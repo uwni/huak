@@ -19,17 +19,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Rectangular","Mode","Circular"])
 /// ng.drawing d do
 ///     +c.iec.waveguide_rectangular(grid(0,0))
 ///     +c.iec.waveguide_mode(grid(1,0))
 ///     +c.iec.waveguide_circular(grid(2,0))
-///     tags := ["Rectangular","Mode","Circular"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -69,18 +64,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Ridged","Coaxial","Two strips","Three strips"])
 /// ng.drawing d do
 ///     +c.iec.waveguide_ridged(grid(0,0))
 ///     +c.iec.waveguide_coaxial(grid(1,0))
 ///     +c.iec.stripline(grid(2,0))
 ///     +c.iec.stripline_three(grid(3,0))
-///     tags := ["Ridged","Coaxial","Two strips","Three strips"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -132,18 +122,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Gas","Flexible","Twisted","Suppressor"])
 /// ng.drawing d do
 ///     +c.iec.waveguide_gas_filled(grid(0,0))
 ///     +c.iec.waveguide_flexible(grid(1,0))
 ///     +c.iec.waveguide_twisted(grid(2,0))
 ///     +c.iec.mode_suppressor(grid(3,0))
-///     tags := ["Gas","Flexible","Twisted","Suppressor"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -200,17 +185,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Resonator","Full","Partial"])
 /// ng.drawing d do
 ///     +c.iec.resonator(grid(0,0))
 ///     +c.iec.reflector(grid(1,0))
 ///     +c.iec.partial_reflector(grid(2,0))
-///     tags := ["Resonator","Full","Partial"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -253,17 +233,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Isolator","Phase","Gyrator"])
 /// ng.drawing d do
 ///     +c.iec.microwave_isolator(grid(0,0))
 ///     +c.iec.directional_phase_changer(grid(1,0))
 ///     +c.iec.gyrator(grid(2,0))
-///     tags := ["Isolator","Phase","Gyrator"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -310,17 +285,12 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Short","Sliding","Matched"])
 /// ng.drawing d do
 ///     +c.iec.short_circuit_termination(grid(0,0))
 ///     +c.iec.sliding_short(grid(1,0))
 ///     +c.iec.matched_termination(grid(2,0))
-///     tags := ["Short","Sliding","Matched"]
-///     for i in 0:2 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```

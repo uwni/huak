@@ -23,18 +23,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Delay","Fixed","Variable","Filter"])
 /// ng.drawing d do
 ///     +c.iec.delay_line(grid(0,0))
 ///     +c.iec.attenuator(grid(1,0))
 ///     +c.iec.variable_attenuator(grid(2,0))
 ///     +c.iec.filter(grid(3,0))
-///     tags := ["Delay","Fixed","Variable","Filter"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -88,18 +83,13 @@ export filter := wave_filter.with([[0.0, true]], "S01246")
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["High pass","Low pass","Band pass","Band stop"])
 /// ng.drawing d do
 ///     +c.iec.high_pass_filter(grid(0,0))
 ///     +c.iec.low_pass_filter(grid(1,0))
 ///     +c.iec.band_pass_filter(grid(2,0))
 ///     +c.iec.band_stop_filter(grid(3,0))
-///     tags := ["High pass","Low pass","Band pass","Band stop"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -121,18 +111,13 @@ export band_stop_filter := wave_filter.with([[1.0, false], [0.0, true], [-1.0, f
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Phase","Mixer","Threshold","Modulator"])
 /// ng.drawing d do
 ///     +c.iec.phase_changer(grid(0,0))
 ///     +c.iec.mixer(grid(1,0))
 ///     +c.iec.base_limiter(grid(2,0))
 ///     +c.iec.modulator(grid(3,0))
-///     tags := ["Phase","Mixer","Threshold","Modulator"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -206,18 +191,13 @@ end
 /// ```example
 /// import "@self/circuit" as c
 /// import "@uwni/nodegraph" as ng
-/// d := ng.Scene(spacing: (12pt,8pt), margin: 5pt)
+/// import "examples/guide.huak".gallery
+/// d := gallery(["Mux","Demux","Both","Balun"])
 /// ng.drawing d do
 ///     +c.iec.mux_qualifier(grid(0,0))
 ///     +c.iec.demux_qualifier(grid(1,0))
 ///     +c.iec.muldex_qualifier(grid(2,0))
 ///     +c.iec.balun(grid(3,0))
-///     tags := ["Mux","Demux","Both","Balun"]
-///     for i in 0:3 do
-///         t := tags[i]
-///         +Node(typ[#text(size: 8pt)[#huak.t]],grid(i,1),
-///               shape: none,inset: 0pt)
-///     end
 /// end
 /// default d.picture
 /// ```
@@ -236,9 +216,8 @@ export muldex_qualifier := text_qualifier.with(typ[MULDEX], 6.5, "S01288")
 export fn balun(at:any = grid(0, 0); style:Style = Style()) -> Node
     m := modulus(style)
     art := picture()
-    dot(art, (-0.5*m, 0.15*m), 0.22*m, style)
-    dot(art, (0.5*m, 0.15*m), 0.22*m, style)
-    trace(art, arc((0pt, 0.15*m), 0.5*m, 180deg, 180deg), style)
-    pins := [Anchor("P1", (-0.5*m, 0.15*m), port: true), Anchor("P2", (0.5*m, 0.15*m), port: true)]
+    pins := terminals("P1", "P2", reach: m/2)
+    for pin in pins do dot(art, pin.point, 0.22*m, style) end
+    trace(art, arc((0pt, 0pt), m/2, 180deg, 180deg), style)
     symbol(at, (2*m, m), pins, style, content: art, grid_reference: "S01418")
 end

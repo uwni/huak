@@ -11,8 +11,8 @@
 //! import colors as c
 //! box := s.box(32pt, 24pt, 26pt)
 //! q := s.project([box], s.orthographic())
-//! edge := pen(c.ultramarine, 1.4pt)
-//! back := pen(c.ochre, 1pt, dash: [3pt,2pt])
+//! edge := pen(c.ultramarine, 1.2pt)
+//! back := pen(c.ochre, 0.6pt, dash: [3pt,2pt])
 //! default drawing picture(162,58) do
 //!     for line in q.lines do
 //!         if line.visible then
