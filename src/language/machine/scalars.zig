@@ -36,7 +36,9 @@ pub inline fn execute(frame: View, ins: I) Error!void {
             if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
             const right = try frame.read(ins.b);
             if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
-            try frame.output(ins.dst, 1);
+            // As in the general path, preflight a write before a possible
+            // host effect or equality charge. Pure operators evaluate first.
+            if (info.effect != .value) try frame.output(ins.dst, 1);
             if (!binary) break :result try unary(vm, ins.op, right);
             if (info.numeric == .boolean) {
                 // Validate the original tags in source order. Equality
@@ -54,6 +56,7 @@ pub inline fn execute(frame: View, ins: I) Error!void {
             break :result try evaluate(vm, ins.op, a, b);
         } else return vm.fail("invalid bytecode instruction mode or operands", .{}),
     };
+    if (info.effect == .value) try frame.output(ins.dst, 1);
     frame.put(ins.dst, value);
 }
 

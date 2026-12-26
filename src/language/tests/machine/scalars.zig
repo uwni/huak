@@ -289,6 +289,34 @@ test "nonfinite scalar diagnostics precede equality cost, promotion and incompat
     }
 }
 
+test "numeric output conflicts respect the original order of operand errors and effects" {
+    for ([_]bc.Op{ .positive, .less, .negate, .equal }) |op| for ([_]I.Mode{ .number, .tagged }) |mode| {
+        const code = [_]I{
+            .{ .op = .load_global, .mode = .tagged, .dst = 1 },
+            .{ .op = op, .mode = mode, .a = 1, .b = 1, .dst = 0 },
+            .{ .op = .halt, .mode = .tagged },
+        };
+        const f: bc.Function = .{
+            .name = "script",
+            .parameters = &.{},
+            .result = .unit,
+            .local_types = &.{.number},
+            .code = &code,
+            .frame_len = 2,
+        };
+        var program = try testing.registerProgram(&.{f}, &.{}, &.{"x"}, &.{.number});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        vm.globals[0] = .{ .number = std.math.nan(f64) };
+        vm.initialized[0] = true;
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(2, vm.steps);
+        const message = if (op == .positive or op == .less) "arithmetic produced a non-finite value" else "invalid bytecode register index";
+        try t.expectEqualStrings(message, vm.failure.?.text());
+    };
+}
+
 test "typed register bytecode validates input representations, conversions, units and output windows" {
     const input: bc.Value = .{ .number = 2 };
     const quantity: bc.Value = .{ .quantity = try units.applyUnit(1, .mm) };
