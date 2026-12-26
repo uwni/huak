@@ -68,7 +68,7 @@ the default run costs `29 × 200000 + 13 = 5800013` steps, as measured.
 
 | Consumer | Constraint on register lowering |
 | --- | --- |
-| `compiler/control.zig`, `operators.zig`, `blocks.zig` | Branch values, short circuits and `??` merge at a common destination. Early return, break and continue discard pending operands. Evaluate each operand once and preserve its value across later side effects. `duplicate` materializes a template once and shares the result. |
+| `compiler/control.zig`, `compiler/operators.zig`, `compiler/blocks.zig` | Branch values, short circuits and `??` merge at a common destination. Early return, break and continue discard pending operands. Evaluate each operand once and preserve its value across later side effects. `duplicate` materializes a template once and shares the result. |
 | `compiler/control.zig`, `machine/iteration.zig` | Loops and comprehensions use three private state slots independent of the user variable. Preserve initialization before an empty loop, inclusive bounds, descending and mixed ranges, overshoot termination, stalled-float errors and list length checks. Give test and advance explicit outputs or edges. |
 | `optimizer.zig`, `optimizer/propagation/`, `optimizer/folding.zig` | Propagation merges stack and binding facts to a bounded fixed point. Folding inspects adjacent producers within a block, remaps jumps and origins, and fuses literal appends. Use explicit definitions and uses. Preserve exact immutable constants, coercion and effect barriers, reachable failures, and the shared pool remap including field and Typst references. Exhausted proof budgets permit conservative code. |
 | `tasks/effects.zig`, `tasks/plan.zig`, `tasks/Executor.zig` | Empty-stack entry and one value before a store currently delimit isolated RHS code. Require a single-entry region with no incoming temporary dependencies or escaping writes except its explicit result. Retain the ownership, identity, global read and Typst proofs. Workers inherit a frozen snapshot. Publish in order, charge the coordinator store once, preserve successful prefixes and roll back for serial execution on insufficient budget. |
@@ -78,16 +78,21 @@ the default run costs `29 × 200000 + 13 = 5800013` steps, as measured.
 
 ## Calls and checks that remain observable
 
-- `compiler/calls.zig` evaluates arguments in source order, then fills
-  missing slots and permutes when needed. Use register lists in parameter
-  order for resolved calls. Retain `arguments.zig` for dynamic targets,
-  named and partial calls, default callbacks and fresh typed rest lists.
+- `compiler/calls.zig` evaluates arguments in source order. Ordinary
+  positional calls pass the actual count. Named arguments and variadic
+  functions with named parameters require binding before dispatch.
+  Use register lists in parameter order for resolved calls.
+  `arguments.zig` binds explicit arguments and
+  describes missing slots for dynamic, named and partial calls.
+  `machine/function_calls.zig` evaluates defaults and creates fresh rest lists.
   Keep omitted builtin slots distinct from `unit` and `none`.
 - `Machine.invokeFunction` can re-enter from a default or a native mapping
   or projection callback. Use frame-relative indices and an explicit return
-  destination. Keep the host's borrowed `[]const Value` stable during nested
-  calls, even if the register file grows. Restore caller state and cursor
-  on failure. Share globals, execution budget, call depth and trace.
+  destination. Under `machine/Host.zig`, borrowed arguments expire on
+  re-entry. The host copies any values it still needs before calling back.
+  Reacquire VM storage by index after a callback that may grow it. Restore
+  caller frame state and cursor on return or failure. Share globals,
+  execution budget, call depth and trace.
 - Module graph order resolves names. `import_module` executes an initializer
   once, rejects cycles and marks completion on return. A function value can
   call into an entered module. `check_module` requires completion. Preserve
