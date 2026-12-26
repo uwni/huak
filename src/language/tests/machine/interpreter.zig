@@ -72,6 +72,28 @@ test "compiler output runs recursive functions loops short circuits and zero bas
     try std.testing.expectEqual(@as(f64, 4), machine.getGlobal("px").?.number);
 }
 
+test "mixed numeric branches retain their tag until the inferred number store" {
+    const compiler = @import("../../compiler.zig");
+    const input =
+        \\param flag: bool = true
+        \\direct := typeof(if flag then 1 else 2.0 end)
+        \\x := if flag then 1 else 2.0 end
+        \\stored := typeof(x)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?source.Diagnostic = null;
+        var program = try compiler.compile(std.testing.allocator, input, "join.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        for ([_]bool{ true, false }) |flag| {
+            var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer machine.deinit();
+            _ = try machine.execute(&.{.{ .name = "flag", .value = if (flag) "true" else "false" }});
+            try std.testing.expectEqualStrings(if (flag) "int" else "number", machine.getGlobal("direct").?.string);
+            try std.testing.expectEqualStrings("number", machine.getGlobal("stored").?.string);
+        }
+    }
+}
+
 test "inline then and do blocks match multiline execution with and without optimization" {
     const compiler = @import("../../compiler.zig");
     const inline_source = "selected:=0; total:=0; for i in 1:3 do j:=0; while j<2 do j=j+1; if true then j:=99; j=100 end; if i==1 then total=total+1 elseif i==2 then total=total+10 else total=total+100 end end end; if false and (1/0>0) then selected=0 elseif true or (1/0>0) then selected=total+1 else selected=1%0 end";

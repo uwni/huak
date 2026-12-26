@@ -11,6 +11,36 @@ const Allocator = std.mem.Allocator;
 const Program = l.bytecode.Program;
 const clock = std.Io.Clock.awake;
 
+const Layout = struct {
+    size: usize,
+    alignment: usize,
+
+    fn of(comptime T: type) Layout {
+        return .{ .size = @sizeOf(T), .alignment = @alignOf(T) };
+    }
+};
+
+/// Static declarations, including compiler temporaries. A function counts
+/// once regardless of its call frequency or recursion depth.
+const Slots = struct {
+    total: usize = 0,
+    int: usize = 0,
+    number: usize = 0,
+    boolean: usize = 0,
+    any: usize = 0,
+
+    fn add(self: *Slots, types: []const l.bytecode.Type) void {
+        self.total += types.len;
+        for (types) |kind| switch (kind.builtinKind() orelse continue) {
+            .int => self.int += 1,
+            .number => self.number += 1,
+            .boolean => self.boolean += 1,
+            .any => self.any += 1,
+            else => {},
+        };
+    }
+};
+
 const Samples = [7]u64;
 const compiles_per_sample = 16;
 
@@ -29,10 +59,14 @@ const Code = struct {
     static_instructions: usize = 0,
     bytecode_bytes: usize = 0,
     source_map_bytes: usize = 0,
+    globals: Slots = .{},
+    locals: Slots = .{},
 
     fn of(program: *const Program) Code {
         var code: Code = .{};
+        code.globals.add(program.global_types);
         for (program.functions) |function| {
+            code.locals.add(function.local_types);
             code.static_instructions += function.code.len;
             code.bytecode_bytes += std.mem.sliceAsBytes(function.code).len;
             code.source_map_bytes += switch (function.locations) {
@@ -121,6 +155,13 @@ fn run(init: std.process.Init, lib: *typst.Library, case: cases.Case, writer: *s
         .os = @tagName(builtin.os.tag),
         .arch = @tagName(builtin.cpu.arch),
         .result = case.result,
+        .layout = .{
+            .value = Layout.of(l.bytecode.Value),
+            .instruction = Layout.of(l.bytecode.Instruction),
+            .slot_type = Layout.of(l.bytecode.Type),
+            .compact_location = Layout.of(l.bytecode.SourceMap.Entry),
+            .wide_location = Layout.of(l.bytecode.Location),
+        },
         .code = probe.code,
         .vm_steps = probe.run.vm_steps,
         .compiles_per_sample = compiles_per_sample,
