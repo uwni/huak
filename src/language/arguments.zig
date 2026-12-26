@@ -112,7 +112,11 @@ pub fn Binding(comptime T: type) type {
             }
             const slots = try a.alloc(Slot, capacity);
             @memset(slots, .empty);
-            return .{ .params = params, .slots = slots, .count = params.native_minimum orelse params.names.len, .rest = params.names.len };
+            // Only fixed parameters have slots before any values are supplied.
+            // A variadic minimum constrains invocation, including after .with().
+            const fixed = params.names.len;
+            const count = @min(fixed, params.native_minimum orelse fixed);
+            return .{ .params = params, .slots = slots, .count = count, .rest = fixed };
         }
 
         fn put(self: *Self, slot: usize, value: Slot) void {

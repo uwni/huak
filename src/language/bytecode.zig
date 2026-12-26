@@ -173,7 +173,7 @@ pub const Task = struct {
     /// Only parameterless entries can start mid-frame. The source register
     /// still needs its ordinary initialization check at the store's PC.
     pub fn valid(self: Task, program: *const Program) bool {
-        if (self.function >= program.functions.len) return false;
+        if (self.function >= program.functions.len or !program.isEntry(self.function)) return false;
         const f = &program.functions[self.function];
         if (f.parameters.len != 0 or self.start >= self.end or self.end >= f.code.len) return false;
         const store = f.code[self.end];

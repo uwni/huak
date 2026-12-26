@@ -86,9 +86,9 @@ test "isolated entry checks the function, global metadata and result register be
         halt,
     };
     const task: bc.Task = .{ .function = 0, .start = 0, .end = 1, .global = 0, .reads = &.{} };
-    for (0..5) |i| {
+    for (0..6) |i| {
         var code = valid;
-        var functions = [_]bc.Function{script(&code, 1)};
+        var functions = [_]bc.Function{ script(&code, 1), script(&.{halt}, 0) };
         var program = try testing.registerProgram(&functions, &.{}, &.{"value"}, &.{.int});
         defer program.deinit();
         switch (i) {
@@ -96,6 +96,7 @@ test "isolated entry checks the function, global metadata and result register be
             1 => code[1].mode = .dead,
             2 => program.global_names = &.{},
             3 => program.readonly_globals = &.{true},
+            4 => program.entry = 1,
             else => {
                 functions[0].parameters = &.{.int};
                 functions[0].local_types = &.{.int};

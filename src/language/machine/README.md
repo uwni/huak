@@ -15,7 +15,8 @@
 | `interpreter.zig` | 按帧执行已分配寄存器的指令，维护指令预算、来源位置、任务边界与返回目的 |
 | `operators.zig`、`aggregates.zig`、`lists.zig`、`iteration.zig` | 算术/比较运算、列表/字典/记录聚合操作与范围/集合迭代 |
 | `function_calls.zig`、`builtin_calls.zig` | 用户函数、默认参数表达式、偏应用（`.with`）与内建函数调用分派 |
-| `templates.zig`、`typst_requests.zig` | `typ[...]` 模板展开与排版批请求组装 |
+| `templates.zig` | 将程序常量和宿主返回的集合转为本次执行拥有的对象，保留别名和环 |
+| `typst_requests.zig` | 捕获 Typst 绑定，组装并执行单次与批量排版请求 |
 | `partition.zig` | 供一维符号分段使用的 VM 适配入口 |
 | `validation.zig`、`failures.zig` | 运行时类型校验与带源位置的诊断错误构造 |
 

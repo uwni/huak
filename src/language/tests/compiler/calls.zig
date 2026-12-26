@@ -65,6 +65,26 @@ test "explicit partial application retains values and ordinary mixfix calls" {
     }
 }
 
+test "empty partial application defers the native variadic minimum until invocation" {
+    const t = std.testing;
+    const input =
+        \\make := geometry.path.with()
+        \\later := make.with((0, 0))
+        \\bad := make()
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator, input, "partial-variadic.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try @import("../../Machine.zig").init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(0, vm.getGlobal("make").?.function.bound.arguments.len);
+        try t.expectEqual(1, vm.getGlobal("later").?.function.bound.arguments.len);
+        try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "invalid argument count for"));
+    }
+}
+
 test "ordinary and dot record calls retain their signatures" {
     const input =
         \\struct Empty;end

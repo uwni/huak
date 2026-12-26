@@ -15,6 +15,7 @@ const Failure = struct {
     second_initialized: bool,
     third_initialized: bool,
     steps: u64,
+    tasks: usize,
 
     fn deinit(self: *Failure) void {
         t.allocator.free(self.message);
@@ -45,6 +46,7 @@ fn failingOptions(library: *typst.Library, program: *const l.bytecode.Program, j
         .second_initialized = machine.getGlobal("second") != null,
         .third_initialized = machine.getGlobal("third") != null,
         .steps = machine.steps,
+        .tasks = executor.stats.tasks,
     };
 }
 
@@ -113,6 +115,7 @@ test "a worker validates the concrete object kind at the store and commits only 
         try t.expect(serial.first_initialized and !serial.second_initialized and !serial.third_initialized);
         var parallel = try failing(&library, &program, 4, .{});
         defer parallel.deinit();
+        try t.expect(parallel.tasks > 0);
         try expectSameFailure(serial, parallel);
         const limits: l.Machine.Limits = .{ .instructions = serial.steps - 1 };
         var limited = try failing(&library, &program, 1, limits);
