@@ -60,7 +60,8 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             defer context.stack_depth = depth;
             while (context.stack_depth > loop.stack_depth) _ = try context.emit(.pop, 0, 0, span);
             const instruction = try context.emit(.jump, 0, 0, span);
-            if (statement_.value == .break_loop) try loop.breaks.append(self.allocator, instruction) else try loop.continues.append(self.allocator, instruction);
+            const pending = if (statement_.value == .break_loop) &loop.breaks else &loop.continues;
+            try pending.append(self.build.syntax_allocator, instruction);
         },
         .while_loop => |while_loop| {
             const alloc = self.build.syntax_allocator;
@@ -159,9 +160,9 @@ pub fn compileConditional(
 }
 
 fn newLoop(self: *Compiler, context: *Context) !*Loop {
-    const loop = try self.allocator.create(Loop);
+    const loop = try self.build.syntax_allocator.create(Loop);
     loop.* = .{ .stack_depth = context.stack_depth };
-    try context.loops.append(self.allocator, loop);
+    try context.loops.append(self.build.syntax_allocator, loop);
     return loop;
 }
 

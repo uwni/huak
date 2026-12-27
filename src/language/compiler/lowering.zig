@@ -103,10 +103,10 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         if (ast.isPolymorphic(function.params)) {
             const tid = try compiler.narrow(build.templates.items.len, statement.span);
             try build.templates.append(build.syntax_allocator, .{ .module = module_index, .statement = statement });
-            try compiler.environment.templates.put(memory, function.name, tid);
+            try compiler.environment.templates.put(build.syntax_allocator, function.name, tid);
         } else {
             const index = try compiler.narrow(compiler.declarations.items.len + compiler.function_base, statement.span);
-            try compiler.environment.functions.put(memory, function.name, index);
+            try compiler.environment.functions.put(build.syntax_allocator, function.name, index);
             try compiler.declarations.append(build.syntax_allocator, statement);
             const is_inferred = function.result != null and function.result.?.value == .inferred;
             try compiler.inferred_state.append(build.syntax_allocator, if (is_inferred) .pending else .ready);

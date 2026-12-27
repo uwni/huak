@@ -37,10 +37,11 @@ fn parameterType(self: *Compiler, parameter: @FieldType(@FieldType(ast.Stmt, "va
 pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {
     if (self.environment.globals.contains(name)) return self.fail(span, "duplicate declaration '{s}'", .{name});
     const index = try self.narrow(self.global_names.items.len + self.global_base, span);
-    try self.environment.globals.put(self.allocator, name, .{ .index = index, .kind = kind, .readonly = readonly, .inferable = inferable });
-    try self.global_names.append(self.allocator, name);
-    try self.global_types.append(self.allocator, kind);
-    try self.readonly_globals.append(self.allocator, readonly);
+    const scratch = self.build.syntax_allocator;
+    try self.environment.globals.put(scratch, name, .{ .index = index, .kind = kind, .readonly = readonly, .inferable = inferable });
+    try self.global_names.append(scratch, name);
+    try self.global_types.append(scratch, kind);
+    try self.readonly_globals.append(scratch, readonly);
 }
 
 pub fn collectGlobals(self: *Compiler, statements: []const *ast.Stmt) !void {
@@ -125,7 +126,7 @@ pub fn declareRecords(self: *Compiler) !void {
         if (self.environment.records.contains(structure.name) or Type.parse(structure.name) != null)
             return self.fail(statement.span, "duplicate or builtin type '{s}'", .{structure.name});
         const index = try self.narrow(self.build.records.items.len, statement.span);
-        try self.environment.records.put(self.allocator, structure.name, index);
+        try self.environment.records.put(self.build.syntax_allocator, structure.name, index);
         try self.build.records.append(self.allocator, .{ .name = structure.name, .module = self.environment.module_index, .fields = &.{} });
     }
     for (self.environment.unit.script.statements) |statement| {
@@ -163,7 +164,7 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
                 .span = field.span,
             });
             try self.output_locations.append(self.build.syntax_allocator, &.{});
-            try self.expression_defaults.append(self.allocator, .{ .expression = expression, .function = function, .kind = kind, .span = field.span });
+            try self.expression_defaults.append(self.build.syntax_allocator, .{ .expression = expression, .function = function, .kind = kind, .span = field.span });
         }
     }
     // Function defaults use the same expression functions as struct fields.
@@ -184,7 +185,7 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
             @constCast(self.output.items[function_index].default_functions)[slot] = index;
             try self.output.append(self.build.syntax_allocator, .{ .module = self.environment.module_index, .name = try self.allocator.print("<{s}.{s} default>", .{ function.name, param.name }), .code = &.{}, .parameters = &.{}, .result = kind, .local_types = &.{}, .span = param.span });
             try self.output_locations.append(self.build.syntax_allocator, &.{});
-            try self.expression_defaults.append(self.allocator, .{ .expression = expression, .function = index, .kind = kind, .span = param.span });
+            try self.expression_defaults.append(self.build.syntax_allocator, .{ .expression = expression, .function = index, .kind = kind, .span = param.span });
         }
     }
 }

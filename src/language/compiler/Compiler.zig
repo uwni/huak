@@ -20,6 +20,8 @@ const ExpressionDefault = symbols.ExpressionDefault;
 const Build = lowering.Build;
 
 environment: *Environment,
+/// Persistent payloads only. Name resolution, loop patch lists and the
+/// per-module staging columns belong to build.syntax_allocator.
 allocator: std.mem.Allocator,
 diagnostic: *?Diagnostic,
 global_names: std.ArrayList([]const u8) = .empty,

@@ -171,7 +171,7 @@ pub fn exportNameAt(self: *Compiler, name: []const u8, span: Span, name_span: Sp
             forms[index] = copies;
         } else if (imported_function) |item| forms[index] = item.mixfix[index];
     };
-    try self.export_names.put(self.allocator, name, {});
+    try self.export_names.put(self.build.syntax_allocator, name, {});
     try self.exports.append(self.allocator, .{ .name = name, .target = target, .span = span, .mixfix = forms });
 }
 

@@ -103,7 +103,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     if (variadic) _ = try context.emit(.make_list, @intCast(count - fixed), 0, span);
     // Reverse bound values on the stack so `store_local` pops slots 0..params.len in order.
     if (params.len > 1) {
-        const slots = try self.allocator.alloc(u32, params.len);
+        const slots = try self.build.syntax_allocator.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
         const index = try calls.appendArgumentBinding(self, context, slots, span);
         _ = try context.emit(.bind_arguments, index, @intCast(params.len), span);
