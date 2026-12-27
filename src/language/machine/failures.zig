@@ -10,10 +10,14 @@ pub const TraceEntry = struct { function: []const u8, span: source.Span, module:
 pub const RuntimeDiagnostic = struct {
     diagnostic: source.Diagnostic,
     native_message: []const u8 = "",
+    /// Innermost first. A failed worker trace allocation can leave only
+    /// the enclosing frames captured later by the coordinator.
     trace: []const TraceEntry = &.{},
-    /// The originating event can differ from the active frame's PC, e.g.
-    /// when a native operation evaluates another function symbolically.
+    /// Record both parts of the origin before allocating a trace. Recursion
+    /// can revisit the same event, and a native operation may evaluate an
+    /// independent event without entering another frame.
     site: Machine.Cursor = .initial,
+    frame_depth: usize = 0,
 
     pub fn text(self: *const RuntimeDiagnostic) []const u8 {
         return self.diagnostic.text();
@@ -51,23 +55,22 @@ pub inline fn nativeValue(self: *Machine, outcome: anyerror!Value) Error!Value {
 pub fn resolveBatchCaller(self: *Machine, producer: usize) void {
     const failure = if (self.failure) |*detail| detail else return;
     const depth = self.frames.items.len;
-    if (depth == 0 or failure.trace.len < depth) return; // Trace allocation failed.
-    const index = failure.trace.len - depth;
-    // A native target adds no frame. Only a diagnostic which borrowed
-    // the suspended entry PC belongs to this request.
-    if (index == 0 and !std.meta.eql(failure.site, self.cursor)) return;
+    const primary = depth == failure.frame_depth;
+    if (primary and !std.meta.eql(failure.site, self.cursor)) return;
     var site = self.cursor;
     site.instruction.ip = producer;
     const location = site.location(self.program);
-    // Readers borrow a const slice. Both capture and task transfer
-    // allocate these entries in the execution's own arena.
-    const caller: *TraceEntry = @constCast(&failure.trace[index]);
-    caller.module = location.module;
-    caller.span = location.span;
-    if (index == 0) {
+    if (primary) {
         failure.site = site;
         failure.diagnostic.span = location.span;
         setSource(self, failure, location.module);
+    }
+    if (depth != 0 and depth <= failure.trace.len) {
+        // Readers borrow a const slice. Both capture and task transfer
+        // allocate these entries in the execution's own arena.
+        const caller: *TraceEntry = @constCast(&failure.trace[failure.trace.len - depth]);
+        caller.module = location.module;
+        caller.span = location.span;
     }
 }
 
@@ -84,7 +87,11 @@ pub noinline fn report(self: *Machine, detail: ?[]const u8, comptime format: []c
     if (self.failure_cause) |cause| return cause;
     self.failure_cause = error.RuntimeFailed;
     const location = self.cursor.location(self.program);
-    self.failure = .{ .diagnostic = .{ .span = location.span }, .site = self.cursor };
+    self.failure = .{
+        .diagnostic = .{ .span = location.span },
+        .site = self.cursor,
+        .frame_depth = self.frames.items.len,
+    };
     const failure = &self.failure.?;
     failure.diagnostic.writeMessage(format, args);
     capture(self, failure, location.module, detail) catch |err| {
@@ -103,7 +110,7 @@ fn setSource(self: *const Machine, failure: *RuntimeDiagnostic, origin: u32) voi
 
 fn capture(self: *Machine, failure: *RuntimeDiagnostic, origin: u32, detail: ?[]const u8) error{OutOfMemory}!void {
     setSource(self, failure, origin);
-    const trace = try self.arena.allocator().alloc(TraceEntry, self.frames.items.len);
+    const trace = try self.arena.allocator().alloc(TraceEntry, failure.frame_depth);
     if (trace.len != 0) {
         const top = self.frames.items[trace.len - 1];
         trace[0] = .{ .function = self.program.functions[top.function].name, .module = origin, .span = failure.diagnostic.span };
@@ -117,6 +124,7 @@ pub fn copyTaskDiagnostic(self: *Machine, detail: *const RuntimeDiagnostic) erro
     var copy = detail.*;
     copy.native_message = try self.arena.allocator().dupe(u8, detail.native_message);
     const ancestors = self.frames.items.len -| 1;
+    copy.frame_depth += ancestors;
     const trace = try self.arena.allocator().alloc(TraceEntry, detail.trace.len + ancestors);
     @memcpy(trace[0..detail.trace.len], detail.trace);
     captureAncestors(self, trace[detail.trace.len..]);

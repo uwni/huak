@@ -99,6 +99,19 @@ test "text batch failures preserve successful bindings source positions and effe
     }
 }
 
+// Force the trace itself to require a fresh page. Frame and argument
+// allocations still use the ordinary allocator.
+fn withoutTrace(vm: *Machine, target: bytecode.Value, args: []const bytecode.Value) !void {
+    const saved = vm.arena;
+    vm.arena = .init(std.testing.failing_allocator);
+    defer {
+        vm.arena.deinit();
+        vm.arena = saved;
+    }
+    _ = try vm.invokeFunction(target, args);
+    return error.ExpectedCallbackFailure;
+}
+
 test "native callbacks in a Typst batch distinguish a borrowed request site from an inner expression" {
     const t = std.testing;
     const Id = @import("../../builtin.zig").Id;
@@ -106,6 +119,7 @@ test "native callbacks in a Typst batch distinguish a borrowed request site from
     const Probe = struct {
         vm: *Machine = undefined,
         target: Id,
+        fail_trace: bool,
 
         fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, out: []Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
             const self: *@This() = @ptrCast(@alignCast(ptr.?));
@@ -117,7 +131,9 @@ test "native callbacks in a Typst batch distinguish a borrowed request site from
                 &.{.{ .string = "second request" }}
             else
                 &.{ self.vm.getGlobal("f").?, .{ .number = -1 }, .{ .number = 1 } };
-            _ = try self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(self.target) } }, args);
+            const target: Value = .{ .function = .{ .native = @backingInt(self.target) } };
+            if (self.fail_trace) return withoutTrace(self.vm, target, args);
+            _ = try self.vm.invokeFunction(target, args);
             return error.ExpectedCallbackFailure;
         }
     };
@@ -132,22 +148,63 @@ test "native callbacks in a Typst batch distinguish a borrowed request site from
     for ([_]bool{ false, true }) |optimize| {
         var program = try TypstBatchProbe.compile(input, optimize);
         defer program.deinit();
-        for ([_]Id{ .panic, .expr_roots }) |target| {
-            var probe: Probe = .{ .target = target };
+        for ([_]Id{ .panic, .expr_roots }) |target| for ([_]bool{ false, true }) |fail_trace| {
+            var probe: Probe = .{ .target = target, .fail_trace = fail_trace };
             var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Probe.batch } }, .{});
             defer vm.deinit();
             probe.vm = &vm;
-            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectError(if (fail_trace) error.OutOfMemory else error.RuntimeFailed, vm.execute(&.{}));
             try t.expect(vm.getGlobal("first") != null);
             try t.expect(vm.getGlobal("second") == null);
             try t.expectEqual(second, vm.cursor.location(&program).span.start);
             const detail = &vm.failure.?;
             try t.expectEqualStrings(if (target == .panic) "panic" else "division by zero", detail.text());
             try t.expectEqual(if (target == .panic) second else division, detail.diagnostic.span.start);
-            try t.expectEqual(1, detail.trace.len);
-            try t.expectEqual(detail.diagnostic.span, detail.trace[0].span);
-        }
+            try t.expectEqual(@as(usize, if (target == .panic) 4 else 1), detail.diagnostic.position(input).line);
+            try t.expectEqual(@as(usize, if (fail_trace) 0 else 1), detail.trace.len);
+            if (!fail_trace) try t.expectEqual(detail.diagnostic.span, detail.trace[0].span);
+        };
     }
+}
+
+test "recursive Typst batches at the same PC keep the innermost failure without a trace" {
+    const t = std.testing;
+    const Probe = struct {
+        vm: *Machine = undefined,
+        nested: bool = false,
+
+        fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, _: []const Machine.TypstRequest, out: []bytecode.Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            if (self.nested) {
+                const panic = @import("../../builtin.zig").Id.panic;
+                return withoutTrace(self.vm, .{ .function = .{ .native = @backingInt(panic) } }, &.{.{ .string = "inner" }});
+            }
+            out[0] = .{ .handle = .{ .kind = .text, .index = 0 } };
+            diagnostic.completed = 1;
+            self.nested = true;
+            _ = try self.vm.invokeFunction(self.vm.getGlobal("render").?, &.{});
+            return error.ExpectedCallbackFailure;
+        }
+    };
+    const input =
+        \\fn labels()->text
+        \\  a := typ[A]
+        \\  b := typ[B]
+        \\  return b
+        \\end
+        \\render := labels
+        \\result := labels()
+    ;
+    var program = try TypstBatchProbe.compile(input, false);
+    defer program.deinit();
+    var probe: Probe = .{};
+    var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Probe.batch } }, .{});
+    defer vm.deinit();
+    probe.vm = &vm;
+    try t.expectError(error.OutOfMemory, vm.execute(&.{}));
+    try t.expectEqual(0, vm.failure.?.trace.len);
+    try t.expectEqual(std.mem.find(u8, input, "typ[A]").?, vm.failure.?.diagnostic.span.start);
+    try t.expectEqual(std.mem.find(u8, input, "typ[B]").?, vm.cursor.location(&program).span.start);
 }
 
 test "text batch planning preserves instruction limits without speculative requests" {
