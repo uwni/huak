@@ -9,24 +9,39 @@ const testing = @import("testing.zig");
 test "propagation malformed bytecode and proof limits leave the pool untouched" {
     var constants = try testing.pool(t.allocator, &.{.{ .int = 7 }});
     defer constants.deinit(t.allocator);
-    const bad = [_][]const bc.Instruction{
-        &.{ testing.ins(.jump, 999), testing.ins(.halt, 0) },
-        &.{ testing.ins(.constant, 999), testing.ins(.halt, 0) },
-        &.{ testing.ins(.load_global, 999), testing.ins(.halt, 0) },
-        &.{ testing.ins(.add, 0), testing.ins(.halt, 0) },
-        // Diverging stack depth at a reachable join.
-        &.{ testing.ins(.load_global, 0), testing.ins(.jump_if_false, 4), testing.ins(.constant, 0), testing.ins(.jump, 4), testing.ins(.halt, 0) },
+    // A valid tail would publish the known local. Underflow and unequal
+    // joins must cancel that replacement, even after visiting the load.
+    const bindings: propagation.Bindings = .{ .global_types = &.{.boolean}, .local_types = &.{.int} };
+    const prefix = [_]bc.Instruction{
+        testing.ins(.constant, 0), testing.ins(.store_local, 0), testing.ins(.load_local, 0), testing.ins(.pop, 0),
     };
-    for (bad) |code| try t.expect((try propagation.rewrite(t.allocator, code, t.allocator, &constants, .{ .global_types = &.{.boolean} })) == null);
+    const branch = prefix ++ [_]bc.Instruction{
+        testing.ins(.load_global, 0), testing.ins(.jump_if_false, 8), testing.ins(.constant, 0),
+    };
+    const halt = testing.ins(.halt, 0);
+    const bad = [_][]const bc.Instruction{
+        &(prefix ++ [_]bc.Instruction{ testing.ins(.jump, 999), halt }),
+        &(prefix ++ [_]bc.Instruction{ testing.ins(.constant, 999), halt }),
+        &(prefix ++ [_]bc.Instruction{ testing.ins(.load_global, 999), halt }),
+        &(prefix ++ [_]bc.Instruction{ testing.ins(.add, 0), halt }),
+        &(branch ++ [_]bc.Instruction{ testing.ins(.jump, 8), halt }),
+    };
+    for (bad) |code| try t.expect((try propagation.rewrite(t.allocator, code, t.allocator, &constants, bindings)) == null);
+    const balanced = branch ++ [_]bc.Instruction{ testing.ins(.pop, 0), halt };
     const long = try t.allocator.alloc(bc.Instruction, propagation.limits.instructions + 1);
     defer t.allocator.free(long);
-    @memset(long, testing.ins(.halt, 0));
-    try t.expect((try propagation.rewrite(t.allocator, long, t.allocator, &constants, .{})) == null);
+    @memcpy(long[0..balanced.len], &balanced);
+    @memset(long[balanced.len..], halt);
+    try t.expect((try propagation.rewrite(t.allocator, long, t.allocator, &constants, bindings)) == null);
     const many = try t.allocator.alloc(bc.Type, propagation.limits.bindings + 1);
     defer t.allocator.free(many);
     @memset(many, .any);
-    try t.expect((try propagation.rewrite(t.allocator, &.{testing.ins(.halt, 0)}, t.allocator, &constants, .{ .global_types = many })) == null);
+    many[0] = .int;
+    try t.expect((try propagation.rewrite(t.allocator, &balanced, t.allocator, &constants, .{ .global_types = bindings.global_types, .local_types = many })) == null);
     try t.expectEqual(@as(usize, 1), constants.items.len);
+    const result = (try propagation.rewrite(t.allocator, &balanced, t.allocator, &constants, bindings)).?;
+    defer t.allocator.free(result);
+    try testing.expectInt(result, constants.items, 2, 7);
 }
 
 fn allocationExercise(a: Allocator) !void {
@@ -70,15 +85,26 @@ test "argument permutations preserve evaluated facts and release every failed al
 test "invalid argument descriptors leave propagation and the constant pool unchanged" {
     var constants = try testing.pool(t.allocator, &.{.{ .int = 7 }});
     defer constants.deinit(t.allocator);
-    const code = [_]bc.Instruction{ testing.ins(.constant, 0), testing.ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 2 }, testing.ins(.halt, 0) };
+    const code = [_]bc.Instruction{
+        testing.ins(.constant, 0),    testing.ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 2 },
+        testing.ins(.store_local, 0), testing.ins(.pop, 0),      testing.ins(.load_local, 0),
+        testing.ins(.pop, 0),         testing.ins(.halt, 0),
+    };
     for ([_]bc.ArgumentBinding{
         .{ .slots = &.{ 0, 0 }, .parameter_count = 2 },
         .{ .slots = &.{ 0, 2 }, .parameter_count = 2 },
         .{ .slots = &.{0}, .parameter_count = 2 },
         .{ .slots = &.{ 0, 1 }, .parameter_count = 3 },
     }) |binding| {
-        try t.expect((try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .argument_bindings = &.{binding} })) == null);
+        try t.expect((try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .local_types = &.{.int}, .argument_bindings = &.{binding} })) == null);
         try t.expectEqual(@as(usize, 1), constants.items.len);
     }
-    try t.expect((try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{})) == null);
+    try t.expect((try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .local_types = &.{.int} })) == null);
+    try t.expectEqual(@as(usize, 1), constants.items.len);
+    const result = (try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{
+        .local_types = &.{.int},
+        .argument_bindings = &.{.{ .slots = &.{ 0, 1 }, .parameter_count = 2 }},
+    })).?;
+    defer t.allocator.free(result);
+    try testing.expectInt(result, constants.items, 5, 7);
 }

@@ -154,14 +154,19 @@ by a serial function can expose allocation order in earlier tasks.
 
 [Register assignment](../src/language/registers.zig) marks adjacent
 comparisons and conditional jumps within a block with `follow=branch`.
-It marks the successful iterator edges leading to the common store with
-`follow=bind`. The [VM](../src/language/machine/interpreter.zig) can
-dispatch the pair in one turn. It checks that the actual successor reads
-the produced register and has the expected opcode and mode. Both PCs,
-register writes and charges remain observable. The VM dispatches the
-successor separately for a stale hint, a worker entry frame or an entry
-with active task scheduling. Symbolic execution still sees the comparison
-and jump separately. See the [layout, prefix, alias and reentry tests](../src/language/tests/machine/iteration.zig).
+It marks a successful iterator edge to the common store or a specialized
+numeric result followed by a matching local store with `follow=bind`.
+The [VM](../src/language/machine/interpreter.zig) checks the actual
+successor opcode, mode and input register before dispatching a pair.
+A stale hint leaves the successor to ordinary dispatch. Both PCs,
+register writes and charges remain observable. Symbolic execution sees
+the comparison and jump separately.
+
+At worker entry and during task scheduling, only a numeric operation
+with no extra charge can dispatch its store within the current [fetch
+bound](vm-budget.md#checking-a-straight-line-prefix). Other pairs
+dispatch separately there. See the [iteration tests](../src/language/tests/machine/iteration.zig)
+and [store fusion tests](../src/language/tests/machine/fusion.zig).
 
 ### Compile scratch after restoring the logical joins
 

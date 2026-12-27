@@ -19,8 +19,10 @@ code. A fallthrough across an unexecuted incoming edge can keep its bound.
 There is no length hint, preliminary code scan or per-PC allocation.
 
 Each fetched instruction increments the actual count. The VM never
-reserves steps beyond the current PC. Dynamic charges, a followed
-successor, a frame change or a possible callback end the segment. The
+reserves steps beyond the current PC. A numeric operation that pays
+only its fetch step can dispatch a matching local store inside the same
+bound. The store increments the count again at its own PC. Dynamic
+charges, frame changes and possible callbacks end the segment. The
 next fetch uses the updated count. Internal charges can share one check
 only between observable effects at a common origin. Exhaustion in a
 segment reports the first unpaid PC. If that PC is already outside the

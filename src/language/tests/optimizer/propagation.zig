@@ -11,14 +11,16 @@ test "private iterator slots cannot replace ordinary reads even with literal inp
     var constants = try testing.pool(t.allocator, &.{.{ .int = 1 }});
     defer constants.deinit(t.allocator);
     for (0..3) |slot| {
+        const read = testing.ins(.load_local, @intCast(slot));
         const code = [_]bc.Instruction{
-            testing.ins(.constant, 0),     testing.ins(.constant, 0),                testing.ins(.constant, 0),
-            testing.ins(.iterate_test, 6), testing.ins(.load_local, @intCast(slot)), testing.ins(.pop, 0),
-            testing.ins(.pop, 0),          testing.ins(.halt, 0),
+            testing.ins(.constant, 0), testing.ins(.store_local, read.a), read,                      testing.ins(.pop, 0),
+            testing.ins(.constant, 0), testing.ins(.constant, 0),         testing.ins(.constant, 0), testing.ins(.iterate_test, 10),
+            read,                      testing.ins(.pop, 0),              testing.ins(.pop, 0),      testing.ins(.halt, 0),
         };
-        const result = try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .local_types = &.{ .int, .int, .int } });
-        defer if (result) |rewritten| t.allocator.free(rewritten);
-        try t.expect(result == null);
+        const result = (try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .local_types = &.{ .int, .int, .int } })).?;
+        defer t.allocator.free(result);
+        try testing.expectInt(result, constants.items, 2, 1);
+        try t.expectEqualDeep(read, result[8]);
     }
 }
 

@@ -145,6 +145,8 @@ test "typed instructions and tagged equivalents fail at the same PC for every bu
         .{ .source = "param x:float=1e308; a:=x!=0.0; broken:=2*x", .message = "arithmetic produced a non-finite value" },
         .{ .source = "param x:float=-0.0; a:=1mm*x; broken:=1mm/a", .message = "division by zero" },
         .{ .source = "param n:int=128; broken:=1mm^n", .message = "quantity dimension exponent overflow" },
+        // Equal scalar payloads must not let a cached real power bypass dimension checks.
+        .{ .source = "param n:int=128; x:=1.0^n; broken:=1pt^n", .message = "quantity dimension exponent overflow" },
     };
     for (cases) |case| for ([_]bool{ false, true }) |optimize| {
         var program = try compile(case.source, optimize);

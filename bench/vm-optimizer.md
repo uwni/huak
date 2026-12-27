@@ -66,8 +66,11 @@ native stack and process RSS.
 | record | 51 → 35 | 55,828 → 42,638 | 6,990 → 3,876 |
 | units | 34 → 29 | 51,264 → 45,954 | 7,628 → 2,998 |
 
-The matrix program's 956-byte peak increase is repeatable. At the end of
-lowering the syntax arena grew from 92,900 to 97,118 bytes of capacity and
+The matrix program's 956-byte peak increase is repeatable. Sharing the
+built-in precedence table at `d50d73c` first raised the peak to 258,058
+bytes. Later scratch changes reduced that by eight bytes. From the start
+to the end of this phase, the syntax arena capacity measured immediately
+after lowering grew from 92,900 to 97,118 bytes and
 the program arena shrank from 5,550 to 2,312. They coexist during
 optimization. Delaying allocation of the replacement table added two
 allocator requests on eight workloads. Indexing it by binding reads alone
@@ -155,8 +158,9 @@ retained by a function, frame or shared program.
 An experiment using four occurrences of `x^y` per iteration used 131,072
 iterations, initial `x = 1.125` and `y = 3.0`. The changing version assigns
 `x = (i % 8) + 1.0` at the start of every iteration. The control alternates
-the two bases 1.125 and 2.0 on successive powers. Medians below use 28
-samples per build in rotation. Columns add one execution change at a time
+the two bases 1.125 and 2.0 on successive powers. It performs two powers
+and one multiplication per iteration, so compare builds within each row.
+Medians use 28 samples per build in rotation. Columns add one execution change at a time
 after the call binding change. The prototype compiler in the last three
 columns still used the discarded lazy allocation experiment.
 
@@ -181,3 +185,36 @@ were 0.13% and 0.21% respectively. Both slowed down in 9 of 12 rotations.
 `dict` changed by −0.08% with an A/A difference of 0.64%. These deltas
 measure the incremental execution changes after direct binding. The whole
 phase has a different baseline and compiler configuration.
+
+## Whole pass
+
+Alternating `4158b0e` with `d940464` for 21 samples per input kept each
+result, logical step count and execution allocation peak unchanged. The
+largest execution change was recursive Fibonacci, from 201.04 to 179.59 ms.
+The polynomial call loop went from 40.06 to 38.55 ms and Mandelbrot from
+90.32 to 89.14 ms. In a separate instrumented run the latter went from
+16,030,473 to 13,802,863 visits to the main dispatch loop.
+
+Six inputs took longer in the initial comparison. For each, we repeated
+12 rotations with two copies of the baseline and one candidate, varying
+the order and using the median of seven executions per process. The change
+is the median relative to the mean of both baseline times in each rotation.
+The control column is the median absolute relative difference between those
+two baseline times. It measures local variation without providing a confidence
+interval.
+
+| Input | Execution time change | Control difference | Candidate slower than both controls |
+| --- | ---: | ---: | ---: |
+| pi | +1.22% | 0.28% | 10/12 |
+| mat | +0.75% | 0.30% | 10/12 |
+| fib | +1.01% | 0.80% | 7/12 |
+| list | −1.20% | 1.02% | 1/12 |
+| record | +0.21% | 1.07% | 4/12 |
+| units | −0.25% | 0.66% | 1/12 |
+
+Fewer dispatches alone do not guarantee a faster loop. The straight-line
+store check is on the scalar path even where no store follows. On `pi`
+one of six scalar operations per iteration takes the fused store. On
+`mat` only 64 visits disappear over the full run. The earlier trials
+show sensitivity to changes in dispatch and call handling. They do not
+isolate a single cause for these small regressions.
