@@ -9,56 +9,6 @@ const Diagnostic = source.Diagnostic;
 const compilation = @import("../../compiler.zig");
 const compile = compilation.compile;
 
-test "an incompatible specialized default requires its positional prefix only" {
-    const input =
-        \\fn pair(a=1, b=2) -> _; [a, b]; end
-        \\p := pair(3, "x")
-        \\events := []
-        \\fn mark(n:int) -> int; events += n; n; end
-        \\fn collect(a=mark(1), b=mark(2), c=mark(3); d=mark(4), e=5) -> list
-        \\    [a,b,c,d,e]
-        \\end
-        \\x := collect(mark(6), "x", e:"named")
-        \\f: fn(int, string; e:string) -> list := collect
-        \\y := f(7, "y", e:"indirect")
-        \\z := collect()
-        \\g := pair.with(8, "bound")
-        \\q := g()
-    ;
-    for ([_]bool{ false, true }) |optimize| {
-        var diagnostic: ?Diagnostic = null;
-        var program = try compile(std.testing.allocator, input, "specialized-defaults.huak", .{ .optimize = optimize }, &diagnostic);
-        defer program.deinit();
-        var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
-        defer vm.deinit();
-        _ = try vm.execute(&.{});
-        try std.testing.expectEqualStrings("x", vm.getGlobal("p").?.list.get(1).string);
-        try std.testing.expectEqualStrings("bound", vm.getGlobal("q").?.list.get(1).string);
-        try std.testing.expectEqualStrings("indirect", vm.getGlobal("y").?.list.get(4).string);
-        try std.testing.expectEqual(5, vm.getGlobal("z").?.list.get(4).int);
-        const expected = [_]i64{ 6, 3, 4, 3, 4, 1, 2, 3, 4 };
-        const events = vm.getGlobal("events").?.list;
-        try std.testing.expectEqual(expected.len, events.len());
-        for (expected, 0..) |n, i| try std.testing.expectEqual(n, events.get(i).int);
-        var generated: usize = 0;
-        for (program.functions) |function| {
-            if (std.mem.eql(u8, function.name, "<collect.a default>")) generated += 1;
-            if (std.mem.eql(u8, function.name, "collect") and function.parameters[1].is(.string)) {
-                try std.testing.expectEqual(2, function.requiredPositionalCount());
-                try std.testing.expectEqualStrings("e", function.requiredNamedParameter().?);
-            }
-        }
-        try std.testing.expectEqual(1, generated);
-        diagnostic = null;
-        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator,
-            \\fn bad() -> string; "x"; end
-            \\fn f(a:int=bad(), b=1) -> int; a; end
-            \\answer := f(1, "x")
-        , "unused-default.huak", .{ .optimize = optimize }, &diagnostic));
-        try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "expected int") != null);
-    }
-}
-
 test "parameter defaults infer supported types without changing explicit annotations" {
     var diagnostic: ?Diagnostic = null;
     var program = try compile(std.testing.allocator,

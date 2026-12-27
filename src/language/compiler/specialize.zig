@@ -60,26 +60,22 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     return expressions.compileExpression(self, &scratch, expr);
 }
 
-/// Compile a parameter/field default, or just check it against its declared
-/// type if the specialization can never use it.
-pub fn compileDefaultFunction(
+/// Lower defaults in the ordinary value context. Unlike a type(expr) query,
+/// this allows a reference to a global whose type is still being inferred.
+pub fn compileDefaultBody(
     self: *Compiler,
     expression: *ast.Expr,
     kind: Type,
-    function_index: ?u32,
     span: Span,
-) anyerror!void {
+) anyerror!Context.Body {
     var context = Context.init(self, false, false, kind);
-    context.type_only = function_index == null;
     var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
     try self.require(kind, actual, expression.span);
     try typst.checkTypstReads(self, &context);
-    const index = function_index orelse return;
     _ = try context.emit(.return_value, 0, 0, span);
-    const out_index = index - self.function_base;
-    try context.finish(&self.output.items[out_index], &self.output_locations.items[out_index]);
+    return context.finish();
 }
 
 /// Compile a function body into `context` (whose parameter locals are already
@@ -243,7 +239,7 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
 
     const final_result = try compileFunctionBody(self, &context, statement, function.result, known_result);
     self.output.items[out_index].result = final_result;
-    try context.finish(&self.output.items[out_index], &self.output_locations.items[out_index]);
+    context.finish().install(self, out_index);
     self.build.templates.items[template_id].specializations.items[spec_index].result = final_result;
     self.build.templates.items[template_id].specializations.items[spec_index].compiling = false;
     return .{ .function = fn_index, .result = final_result };
@@ -257,12 +253,12 @@ fn resolveSpecializationDefaults(
 ) !struct { defaults: []?Value, default_functions: []?u32 } {
     const memory = self.allocator;
     const syntax = self.build.syntax_allocator;
-    // A specialization can require a previously optional argument. No
-    // positional default to its left can then be used. Delay emitting
-    // expression functions until the required prefix is known. Named
-    // parameters are independent, even when they follow a variadic slot.
+    // Lower in declaration order so a bad expression reports before errors in
+    // later defaults. A later required positional argument can still hide a
+    // previous default, so defer assigning function IDs until the prefix is
+    // known. Nested instantiations may append to both output tables meanwhile.
     var constants: []?Value = &.{};
-    var expressions_pending: std.ArrayList(usize) = .empty;
+    var pending: std.ArrayList(struct { slot: usize, body: Context.Body }) = .empty;
     var required: usize = 0;
     for (function.params, 0..) |param, ast_index| {
         const expression = param.default orelse continue;
@@ -285,16 +281,17 @@ fn resolveSpecializationDefaults(
                 @memset(constants, null);
             }
             constants[slot] = value;
-        } else try expressions_pending.append(syntax, slot);
+        } else {
+            const body = try compileDefaultBody(self, expression, expected_slot, param.span);
+            try pending.append(syntax, .{ .slot = slot, .body = body });
+        }
     }
     if (constants.len != 0) @memset(constants[0..required], null);
     var default_functions: []?u32 = &.{};
-    for (expressions_pending.items) |slot| {
+    for (pending.items) |item| {
+        const slot = item.slot;
+        if (slot < required) continue;
         const param = ast.parameterAtSlot(function.params, slot);
-        if (slot < required) {
-            if (param.annotation != null) try compileDefaultFunction(self, param.default.?, parameters[slot], null, param.span);
-            continue;
-        }
         if (default_functions.len == 0) {
             default_functions = try memory.alloc(?u32, parameters.len);
             @memset(default_functions, null);
@@ -304,14 +301,13 @@ fn resolveSpecializationDefaults(
         try self.output.append(syntax, .{
             .module = module,
             .name = try memory.print("<{s}.{s} default>", .{ function.name, param.name }),
-            .code = &.{},
+            .code = item.body.code,
             .parameters = &.{},
             .result = parameters[slot],
-            .local_types = &.{},
+            .local_types = item.body.local_types,
             .span = param.span,
         });
-        try self.output_locations.append(syntax, &.{});
-        try compileDefaultFunction(self, param.default.?, parameters[slot], def_index, param.span);
+        try self.output_locations.append(syntax, item.body.locations);
     }
     return .{ .defaults = constants, .default_functions = default_functions };
 }

@@ -115,7 +115,7 @@ pub const Declarations = struct {
 pub fn declareLocal(self: *Compiler, context: *Context, name: []const u8, kind: Type, inferable: bool, span: Span) !void {
     if (context.locals.contains(span.start)) return self.fail(span, "duplicate declaration '{s}'", .{name});
     const index = try context.temporary(kind, span);
-    try context.locals.put(self.allocator, span.start, .{ .index = index, .kind = kind, .inferable = inferable, .available_after = span.end });
+    try context.locals.put(self.build.syntax_allocator, span.start, .{ .index = index, .kind = kind, .inferable = inferable, .available_after = span.end });
 }
 
 pub fn declareRecords(self: *Compiler) !void {

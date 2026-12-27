@@ -63,11 +63,29 @@ pub fn patch(self: *Context, instruction: u32, destination: usize) !void {
     if (self.type_only) return;
     self.code.items(.instruction)[instruction].a = try self.compiler.narrow(destination, self.code.items(.location)[instruction].span);
 }
-pub fn finish(self: *Context, function: *bc.Function, locations: *[]bc.Location) !void {
-    function.code = self.code.items(.instruction);
-    locations.* = self.code.items(.location);
-    function.local_types = try self.local_types.toOwnedSlice(self.compiler.allocator);
+
+/// All three columns borrow the syntax arena until register assignment.
+/// A specialized default can be lowered before it has a function table slot.
+pub const Body = struct {
+    code: []const bc.Instruction,
+    locations: []bc.Location,
+    local_types: []const Type,
+
+    pub fn install(self: Body, compiler: *Compiler, local_index: usize) void {
+        compiler.output.items[local_index].code = self.code;
+        compiler.output.items[local_index].local_types = self.local_types;
+        compiler.output_locations.items[local_index] = self.locations;
+    }
+};
+
+pub fn finish(self: *Context) Body {
+    return .{
+        .code = self.code.items(.instruction),
+        .locations = self.code.items(.location),
+        .local_types = self.local_types.items,
+    };
 }
+
 pub fn addConstant(self: *Context, value: Value, span: Span) !u32 {
     if (self.type_only) return 0;
     return self.compiler.addConstant(value, span);
@@ -128,7 +146,7 @@ pub fn resolve(self: *Context, name: []const u8, span: Span) ?Binding {
 }
 pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
     const index = try self.compiler.narrow(self.local_types.items.len, span);
-    try self.local_types.append(self.compiler.allocator, kind);
+    try self.local_types.append(self.compiler.build.syntax_allocator, kind);
     return index;
 }
 pub fn load(self: *Context, binding: anytype, span: Span) !void {

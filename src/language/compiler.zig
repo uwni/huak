@@ -104,8 +104,8 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // Finish every arena allocation before copying its owner into Program.
     // A later allocation can grow the arena and make an earlier owner copy
     // omit the newly allocated block during deinit.
-    // Publish only the final instruction and location columns. No discarded
-    // lowering buffers or pre-compaction constant indices survive in Program.
+    // Publish only the final instruction, location and local type columns.
+    // No discarded lowering buffers or pre-compaction indices survive in Program.
     const functions = try memory.dupe(bc.Function, build.functions.items);
     const parameters = try build.parameters.toOwnedSlice(memory);
     const records = try build.records.toOwnedSlice(memory);
@@ -140,6 +140,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // transient CFG with the planner. Only the regions survive publication.
     var planner = try task_plan.Builder.init(syntax, allocator, &program);
     for (functions, build.locations.items, 0..) |*function, locations, index| {
+        function.local_types = try memory.dupe(bc.Type, function.local_types);
         const layout = try bc.registers.allocate(function, &program, memory, allocator);
         defer layout.deinit(allocator);
         function.locations = try .init(memory, locations[0..function.code.len]);
@@ -277,6 +278,7 @@ test {
     _ = @import("tests/compiler/named_params.zig");
     _ = @import("tests/compiler/optional.zig");
     _ = @import("tests/compiler/polymorphism.zig");
+    _ = @import("tests/compiler/specialized_defaults.zig");
     _ = @import("tests/compiler/typst_reads.zig");
     _ = @import("tests/compiler/typst_show.zig");
 }

@@ -84,7 +84,7 @@ fn compileDeclaredFunction(self: *Compiler, local_index: usize) anyerror!void {
     const known_result: ?Type = if (is_inferred) null else self.output.items[local_index].result;
     const final_result = try specialize.compileFunctionBody(self, &context, statement, function.result, known_result);
     self.output.items[local_index].result = final_result;
-    try context.finish(&self.output.items[local_index], &self.output_locations.items[local_index]);
+    context.finish().install(self, local_index);
     self.inferred_state.items[local_index] = .ready;
 }
 
@@ -195,13 +195,14 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         try entry.constant(.unit, finish);
         _ = try entry.emit(.return_value, 0, 0, finish);
     }
-    try entry.finish(&compiler.output.items[0], &compiler.output_locations.items[0]);
+    entry.finish().install(&compiler, 0);
     for (compiler.declarations.items[1..], 1..) |_, index| {
         if (compiler.output.items[index].code.len != 0) continue;
         try compileDeclaredFunction(&compiler, index);
     }
     for (compiler.expression_defaults.items) |default| {
-        try specialize.compileDefaultFunction(&compiler, default.expression, default.kind, default.function, default.span);
+        const body = try specialize.compileDefaultBody(&compiler, default.expression, default.kind, default.span);
+        body.install(&compiler, default.function - compiler.function_base);
     }
 
     for (compiler.global_names.items) |local_name| {
