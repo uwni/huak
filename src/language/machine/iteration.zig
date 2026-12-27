@@ -118,10 +118,14 @@ pub fn initializeRange(self: *Machine, start: Value, stop: Value, step: Value) E
     return .{ start, stop, step };
 }
 
-fn listLength(vm: *Machine, state: *const [3]Value) Error!usize {
+/// A hint may ignore a changed length. Only entry and advance diagnose it.
+fn unchangedLength(state: *const [3]Value) ?usize {
     const length = state[1].list.len();
-    if (length != @as(u64, @bitCast(state[2].int))) return vm.fail("collection structure changed during iteration", .{});
-    return length;
+    return if (length == @as(u64, @bitCast(state[2].int))) length else null;
+}
+
+fn listLength(vm: *Machine, state: *const [3]Value) Error!usize {
+    return unchangedLength(state) orelse vm.fail("collection structure changed during iteration", .{});
 }
 
 /// The range was normalized by initializeRange or stored by enter. In
@@ -175,8 +179,7 @@ pub fn remainingCount(frame: View, ins: bc.Instruction) ?usize {
     const count = switch (status[0]) {
         .int_up, .int_down => integerCount(state[0].int, state[1].int, state[2].int) orelse return null,
         .list => blk: {
-            const length = state[1].list.len();
-            if (length != @as(u64, @bitCast(state[2].int))) return null;
+            const length = unchangedLength(state) orelse return null;
             break :blk length - @as(usize, @intCast(state[0].int));
         },
         else => return null,

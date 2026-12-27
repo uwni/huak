@@ -119,6 +119,7 @@ test "one dynamic range switches direction and representation across calls and d
 test "list mutation and stalled ranges fail on the fourth logical step of advance" {
     const cases = [_]struct { input: []const u8, message: []const u8 }{
         .{ .input = "xs:=[1]; alias:=xs; for x in xs do alias+=x end", .message = "collection structure changed during iteration" },
+        .{ .input = "xs:=[1]; alias:=xs; ys:=[block alias+=x; x end for x in xs]", .message = "collection structure changed during iteration" },
         .{ .input = "xs:=[]; for x in 1e30:1.0:2e30 do xs+=x end", .message = "range step is too small to advance the current value" },
         .{ .input = "xs:=[]; for x in 2e30mm:-1mm:1e30mm do xs+=x end", .message = "range step is too small to advance the current value" },
     };

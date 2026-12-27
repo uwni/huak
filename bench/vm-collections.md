@@ -46,13 +46,15 @@ list the original length must still match. The next advance remains
 responsible for diagnosing any structural change.
 
 If the current length is `n`, let `g` be the standard array growth
-capacity for `n + 1`. For a nonempty full column, the new capacity is
-at least `n + floor((g - n) / 2)` and at most `g`. Within these bounds
-the hint trims excess space at the last growth. The first allocation
+capacity for `n + 1`. When an append grows a nonempty full column
+without changing its representation, capacity is at least
+`n + floor((g - n) / 2)` and at most `g`. Within these bounds the hint
+trims excess space at the last growth. The first allocation
 may use any capacity from 1 to `g`. Even malicious repeated hints keep
 geometric growth. Large range endpoints cannot request a large initial
-buffer. The actual first value chooses the payload type. A later change
-of tag still reserves space for the promoted data before publishing it.
+buffer. The actual first value chooses the payload type. The first
+append with a different tag reserves exactly `n + 1` mixed slots
+before publishing the new column. This promotion happens at most once.
 
 ## Copies and external values
 
@@ -103,7 +105,9 @@ For each input, four runs per build in separate processes yielded 28
 timed samples per build after warmup. The table gives sample medians.
 The ratio divides the earlier execution time by the new one. Each
 compile sample averages 16 compilations. Parameters, source hashes,
-results, logical steps and instruction bytes matched between builds.
+results, logical steps and bytecode sizes matched between builds.
+The instructions themselves changed, including the operands of
+comprehension appends.
 
 | Input | Before ms | After ms | Ratio | Compile µs before | Compile µs after |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -168,3 +172,11 @@ from 38.9 to 57.6 ms before the change and from 41.1 to 58.1 ms after.
 | fib | 1.017 | |
 | record | | 1.453 |
 | string | | 1.557 |
+
+A further control ran `poly` in 12 triplets, each with two processes
+using the same `1b06e09` binary and one using `8db3a46`. Each process
+reported the median of seven samples. The six possible orders each
+ran twice. In this higher-load run the median absolute difference
+between identical binaries was 12.92% of the first control. The new
+build took longer than both controls in two triplets. These data
+cannot resolve a 2–3% change. The earlier slowdowns remain open.
