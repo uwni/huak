@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     const cwd = std.Io.Dir.cwd();
     const run = Run{ .a = a, .io = io, .binary = try cwd.realPathFileAlloc(io, args[1], a), .library = args[2] };
     try cwd.createDirPath(io, "target/acceptance");
-    for ([_][]const u8{ "blocks", "ports", "ports_batch2", "parts", "iec", "iec_devices", "iec_batch1", "iec_batch2", "switching", "width", "width_batch2" }) |name| {
+    for ([_][]const u8{ "blocks", "ports", "ports_batch2", "parts", "iec", "iec_devices", "iec_batch1", "iec_batch2", "switching", "width", "width_batch2", "schematic" }) |name| {
         try run.huak(&.{try a.print("tests/{s}.huak", .{name})}, null);
     }
 
@@ -86,6 +86,7 @@ pub fn main(init: std.process.Init) !void {
         .{ .file = "examples/catalog.huak", .exports = &.{"catalog"} },
         .{ .file = "examples/parts.huak", .exports = &.{"parts"} },
         .{ .file = "examples/filter.huak", .exports = &.{"filter"} },
+        .{ .file = "examples/opamp741.huak", .exports = &.{"opamp741"} },
         .{ .file = "examples/switching.huak", .exports = &.{"switching"} },
         .{ .file = "examples/iec.huak", .exports = &.{"iec"} },
         .{ .file = "tests/standards.huak", .exports = &.{"parity"} },

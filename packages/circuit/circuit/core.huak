@@ -243,13 +243,13 @@ end
 /// end
 /// default d.picture
 /// ```
-export fn wire(first:any, last:any; via:list = [], flow:string? = none, flow_pos:float = 0.5, style:Style = Style()) -> Edge
+export fn wire(first:any, last:any; via:list = [], corner:string = "none", flow:string? = none, flow_pos:float = 0.5, bridge:bool = false, snap:bool = true, style:Style = Style()) -> Edge
     validate(style)
     marks := []
     if flow != none then
         marks = [flow_mark(flow, style, position: flow_pos)]
     end
-    Edge(first, last, marks:, via:, stroke: style.stroke, thickness: style.thickness, cap: "round", join: "round")
+    Edge(first, last, marks:, via:, corner:, bridge:, snap:, stroke: style.stroke, thickness: style.thickness, cap: "round", join: "round")
 end
 
 export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none) -> Node

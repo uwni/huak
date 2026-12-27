@@ -1,0 +1,84 @@
+// Verify CircuiTikZ-style schematic DSL: bipole auto-orientation, centered IEC
+// S00016/S00017 pole marks, pin-anchored mirrored devices, orthogonal coordinates,
+// and stage enclosures.
+import assertions.assert
+import color.rgb
+import math.{abs, norm}
+import object.bounds
+import "@uwni/nodegraph" as ng
+import "../circuit.huak" as c
+
+fn near(a:vec2, b:vec2) -> bool
+    norm(a-b) < 0.1pt
+end
+
+ink := c.Style(stroke: rgb(0.08, 0.16, 0.25))
+m := 10*ink.unit_length
+
+d := ng.Scene(margin: 8pt)
+q1_name := ""
+q3_name := ""
+r1_name := ""
+c1_name := ""
+diag_name := ""
+box_name := ""
+
+c.schematic(d, style: ink) do
+    q1 := +npn(origin) labeled typ[$Q_1$] on "nw"
+    q3 := +pnp(q1.port("E") down 2*m) anchored "E" mirrored "x" labeled typ[$Q_3$] on "ne"
+    vee := q3.port("C") down 12*m
+    r1 := +R from q3.port("C") to q3.port("C") vh vee labeled typ[1 kΩ] on "right" poles "-*"
+    c1 := +C from q1.port("C") to (q1.port("C") right 10*m) labeled typ[30 pF] poles "*-o"
+    diag := +R from (origin right 20*m) to (origin right 30*m up 10*m) labeled typ[$R_d$]
+    +wire from q1.port("E") to q3.port("E")
+    +wire from q1.port("B") to (q1.port("B") left 4*m) poles "-o"
+    box := +Enclosure([q1, q3, r1], typ[], fill: rgb(0.92, 0.96, 0.99), stroke: rgb(0.3, 0.5, 0.7), thickness: 0.45pt, cap: "round", join: "round", layer: -1) labeled typ[Stage] on "south"
+    q1_name = q1.name
+    q3_name = q3.name
+    r1_name = r1.name
+    c1_name = c1.name
+    diag_name = diag.name
+    box_name = box.name
+end
+
+// Q1.E and Q3.E align vertically on the exact same x column.
+p_q1_e := ng.anchor(d, q1_name, "E")
+p_q3_e := ng.anchor(d, q3_name, "E")
+assert(abs(p_q1_e.x-p_q3_e.x) < 0.05pt)
+assert(abs((p_q1_e.y-p_q3_e.y)-2*m) < 0.05pt)
+
+// Vertical resistor R1 oriented downward: A above B on Q3.C column.
+p_r1_a := ng.anchor(d, r1_name, "A")
+p_r1_b := ng.anchor(d, r1_name, "B")
+p_q3_c := ng.anchor(d, q3_name, "C")
+assert(abs(p_r1_a.x-p_q3_c.x) < 0.05pt)
+assert(abs(p_r1_b.x-p_q3_c.x) < 0.05pt)
+assert(p_r1_a.y > p_r1_b.y)
+
+// Horizontal capacitor C1 oriented rightward: A left of B.
+p_c1_a := ng.anchor(d, c1_name, "A")
+p_c1_b := ng.anchor(d, c1_name, "B")
+assert(abs(p_c1_a.y-p_c1_b.y) < 0.05pt)
+assert(p_c1_b.x > p_c1_a.x)
+
+// Diagonal resistor oriented at 45 degrees.
+p_da := ng.anchor(d, diag_name, "A")
+p_db := ng.anchor(d, diag_name, "B")
+assert(abs((p_db.x-p_da.x)-(p_db.y-p_da.y)) < 0.05pt)
+
+// Enclosure frames Q1, Q3, R1 and R1's west-side label.
+box_w := ng.anchor(d, box_name, "west")
+assert(box_w.x < p_r1_a.x-2*m)
+
+// Pole dots (`*`) are centered on endpoints with IEC S00016 diameter M/2 (radius M/4),
+// not shifted backward onto the wire shaft.
+pole_scene := ng.Scene()
+c.schematic(pole_scene, style: ink) do
+    +wire from origin to (origin right 8*m) poles "*-*"
+end
+pb := bounds(pole_scene.picture)
+// Centered M/2 dots extend by radius M/4 past both x = 0 and x = 8*m (total span 8*m + m/2).
+assert(abs((pb[1].x-pb[0].x)-(8*m+m/2)) < 0.15pt)
+assert(abs((pb[1].y-pb[0].y)-m/2) < 0.15pt)
+
+print("schematic checks passed")

@@ -1,7 +1,7 @@
 // Deferred diagram entities; no drawing or typography is performed here.
 import math.{cos, floor, sin}
 import color.rgb
-import transform.scale
+import transform.{compose, rotate, scale}
 import assertions.assert
 import "shapes.huak" as shapes
 import "@uwni/arrows" as tips
@@ -58,6 +58,17 @@ export struct BetweenCoordinate
     position:float = 0.5
     /// Tag used to distinguish this record during layout and rendering.
     kind:string = "between"
+end
+
+/// An orthogonal intersection taking the x coordinate of `x_origin` and the y
+/// coordinate of `y_origin`. Construct with `ortho`, `vh` or `hv`.
+export struct OrthoCoordinate
+    /// Coordinate supplying the horizontal position.
+    x_origin:any
+    /// Coordinate supplying the vertical position.
+    y_origin:any
+    /// Tag used to distinguish this record during layout and rendering.
+    kind:string = "ortho"
 end
 
 /// A placeholder for the preceding or following node in insertion order. Use
@@ -170,6 +181,18 @@ export struct Node(
     extrude:list = [0pt]
     /// Local affine map shared by artwork and anchors.
     transform:transform = scale(1)
+    /// Optional anchor name (named anchor, compass point, or `"outward"`) placed at `position`.
+    anchor:string? = none
+    /// Optional pair `[from, to]` of coordinates orienting the node's local +x axis along `from -> to`.
+    orient:list = []
+    /// Optional upright external label placed outside or beside the node.
+    label:text? = none
+    /// Placement side for `label`: compass (`"north"`, `"south"`, `"east"`, `"west"`, `"n"`, `"s"`, `"e"`, `"w"`), corner (`"ne"`, `"nw"`, `"se"`, `"sw"`), or local axis (`"left"`, `"right"`).
+    label_side:string = "north"
+    /// Clearance between the node outline and its external `label`.
+    label_sep:length = 4pt
+    /// Extra displacement applied to the external `label`.
+    label_offset:vec2 = (0pt, 0pt)
     /// Custom artwork positioned in the local node frame.
     content:object? = none
     /// Lower layers paint first. Insertion order breaks ties.
@@ -266,6 +289,14 @@ export struct Enclosure(
     extrude:list = [0pt]
     /// Local affine map shared by artwork and anchors.
     transform:transform = scale(1)
+    /// Optional upright external label placed outside the enclosure.
+    label:text? = none
+    /// Placement side for `label` (`"north"`, `"south"`, `"east"`, `"west"`, etc.).
+    label_side:string = "south"
+    /// Clearance between the enclosure outline and its external `label`.
+    label_sep:length = 6pt
+    /// Extra displacement applied to the external `label`.
+    label_offset:vec2 = (0pt, 0pt)
     /// Custom artwork positioned in the local node frame.
     content:object? = none
     /// Lower layers paint first. Insertion order breaks ties.
@@ -635,18 +666,67 @@ export fn between(first:any, last:any, position:float = 0.5) -> BetweenCoordinat
     BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
 end
 
+/// Combine the x coordinate of `x_origin` with the y coordinate of `y_origin`.
+export fn ortho(x_origin:any, y_origin:any) -> OrthoCoordinate
+    OrthoCoordinate(x_origin: endpoint(x_origin), y_origin: endpoint(y_origin))
+end
+
+/// Orthogonal projection `(first.x, last.y)`: move vertically from `first` to the height of `last`.
+export fn vh(first:any, last:any) -> OrthoCoordinate
+    ortho(first, last)
+end
+
+/// Orthogonal projection `(last.x, first.y)`: move horizontally from `first` to the column of `last`.
+export fn hv(first:any, last:any) -> OrthoCoordinate
+    ortho(last, first)
+end
+
 /// Move in a named direction such as `"up"`, `"left"` or `"ne"`. A diagonal moves
 /// by `distance` along each axis.
 export fn shift(origin:any, direction:string, distance:length = 6pt) -> RelativeCoordinate
     directions := {
-        "u": (0, 1), "up": (0, 1), "north": (0, 1), "t": (0, 1), "top": (0, 1),
-        "d": (0, -1), "down": (0, -1), "south": (0, -1), "b": (0, -1), "bottom": (0, -1),
-        "l": (-1, 0), "left": (-1, 0), "west": (-1, 0), "w": (-1, 0),
-        "r": (1, 0), "right": (1, 0), "east": (1, 0), "e": (1, 0),
-        "ur": (1, 1), "ru": (1, 1), "ne": (1, 1), "en": (1, 1), "northeast": (1, 1), "north-east": (1, 1),
-        "ul": (-1, 1), "lu": (-1, 1), "nw": (-1, 1), "wn": (-1, 1), "northwest": (-1, 1), "north-west": (-1, 1),
-        "dr": (1, -1), "rd": (1, -1), "se": (1, -1), "es": (1, -1), "southeast": (1, -1), "south-east": (1, -1),
-        "dl": (-1, -1), "ld": (-1, -1), "sw": (-1, -1), "ws": (-1, -1), "southwest": (-1, -1), "south-west": (-1, -1),
+        "u": (0, 1),
+        "up": (0, 1),
+        "north": (0, 1),
+        "t": (0, 1),
+        "top": (0, 1),
+        "d": (0, -1),
+        "down": (0, -1),
+        "south": (0, -1),
+        "b": (0, -1),
+        "bottom": (0, -1),
+        "l": (-1, 0),
+        "left": (-1, 0),
+        "west": (-1, 0),
+        "w": (-1, 0),
+        "r": (1, 0),
+        "right": (1, 0),
+        "east": (1, 0),
+        "e": (1, 0),
+        "ur": (1, 1),
+        "ru": (1, 1),
+        "ne": (1, 1),
+        "en": (1, 1),
+        "northeast": (1, 1),
+        "north-east": (1, 1),
+        "ul": (-1, 1),
+        "lu": (-1, 1),
+        "nw": (-1, 1),
+        "wn": (-1, 1),
+        "northwest": (-1, 1),
+        "north-west": (-1, 1),
+        "dr": (1, -1),
+        "rd": (1, -1),
+        "se": (1, -1),
+        "es": (1, -1),
+        "southeast": (1, -1),
+        "south-east": (1, -1),
+        "dl": (-1, -1),
+        "ld": (-1, -1),
+        "sw": (-1, -1),
+        "ws": (-1, -1),
+        "southwest": (-1, -1),
+        "south-west": (-1, -1),
     }
     assert(dict_contains(directions, direction), "unknown direction shorthand: " + direction)
     delta:vec2 := directions[direction]
@@ -703,11 +783,67 @@ end
 /// end
 /// default d.picture
 /// ```
-export fn labeled(item:Edge, body:text) -> Edge
+export fn labeled(item:any, body:text) -> any
+    kind:string := item.kind
+    assert(kind == "node" or kind == "enclose" or kind == "edge", "labeled requires a Node, Enclosure, or Edge")
     result := copy(item)
     result.label = body
     result
 end
+
+/// Place a node's, enclosure's, or edge's label on a chosen side.
+export fn on_side(item:any, side:string) -> any
+    kind:string := item.kind
+    assert(kind == "node" or kind == "enclose" or kind == "edge", "on_side requires a Node, Enclosure, or Edge")
+    result := copy(item)
+    result.label_side = side
+    result
+end
+
+/// Pin a node by a named anchor, compass point, or `"outward"`.
+export fn anchored(item:Node, name:string) -> Node
+    result := copy(item)
+    result.anchor = name
+    result
+end
+
+/// Rotate a node or enclosure about its local origin.
+export fn turned(item:any, deg:angle) -> any
+    kind:string := item.kind
+    assert(kind == "node" or kind == "enclose", "turned requires a Node or Enclosure")
+    result := copy(item)
+    result.transform = compose(result.transform, rotate(deg))
+    result
+end
+
+/// Reflect a node or enclosure across `"x"` (horizontal mirror) or `"y"` (vertical flip).
+export fn mirrored(item:any, axis:string) -> any
+    kind:string := item.kind
+    assert(kind == "node" or kind == "enclose", "mirrored requires a Node or Enclosure")
+    assert(axis == "x" or axis == "y", "mirrored axis must be 'x' or 'y'")
+    flip := if axis == "x" then scale(-1, 1) else scale(1, -1) end
+    result := copy(item)
+    result.transform = compose(result.transform, flip)
+    result
+end
+
+/// Set orthogonal L-routing on an edge (`"vh"`/`"vertical"`, `"hv"`/`"horizontal"`, or `"none"`).
+export fn cornered(item:Edge, mode:string) -> Edge
+    result := copy(item)
+    if mode == "vh" or mode == "vertical" then result.corner = "vertical"
+    elseif mode == "hv" or mode == "horizontal" then result.corner = "horizontal"
+    else
+        assert(mode == "none", "corner must be 'vh', 'hv', 'vertical', 'horizontal', or 'none'")
+        result.corner = "none"
+    end
+    result
+end
+
+/// Directional shift helpers for coordinate mixfix.
+export fn shift_up(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "up", distance); end
+export fn shift_down(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "down", distance); end
+export fn shift_left(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "left", distance); end
+export fn shift_right(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "right", distance); end
 
 /// Copy an edge with a new mark list. Use `arrows` for common combinations or a
 /// list of `Mark` objects for custom spacing.
@@ -779,21 +915,53 @@ export fn routed_via(item:Edge, points:list) -> Edge
     result
 end
 
-/// Attribute forms associate to the left. Apply `shaped` or `called` to a node
-/// and `labeled`, `marked`, `bent` or `via` to an edge before insertion.
+/// Coordinate shift combinators bind looser than arithmetic and tighter than orthogonal projection.
+precedence coord_shift
+    below addition
+    above path
+    associativity left
+end
+/// Orthogonal projections `vh` and `hv` bind looser than shifts and tighter than diagram entities.
+precedence coord_ortho
+    below coord_shift
+    above path
+    associativity left
+end
+/// Attribute forms associate to the left. Apply `shaped`, `called`, `anchored`,
+/// `mirrored`, `turned`, `labeled`, `on`, `corner`, `filled`, `stroked`, `marked`,
+/// `bent`, or `via` before insertion.
 precedence attributes
     below logical_or
     associativity left
 end
-export attributes
+/// Diagram entities bind looser than coordinates and tighter than postfix attributes.
+precedence entity
+    below logical_or
+    above attributes
+    associativity left
+end
+export coord_shift, coord_ortho, entity, attributes
 
-mixfix(Node) node _ at _ in unary
-mixfix(junction) junction at _ in unary
-mixfix(Edge) edge from _ to _ in unary
-mixfix(Enclosure) enclose _ containing _ in unary
+mixfix(shift_up) _ up _ in coord_shift
+mixfix(shift_down) _ down _ in coord_shift
+mixfix(shift_left) _ left _ in coord_shift
+mixfix(shift_right) _ right _ in coord_shift
+mixfix(vh) _ vh _ in coord_ortho
+mixfix(hv) _ hv _ in coord_ortho
+
+mixfix(Node) node _ at _ in entity
+mixfix(junction) junction at _ in entity
+mixfix(Edge) edge from _ to _ in entity
+mixfix(Enclosure) enclose _ containing _ in entity
+
 mixfix(called) _ called _ in attributes
 mixfix(shaped) _ shaped _ in attributes
+mixfix(anchored) _ anchored _ in attributes
+mixfix(turned) _ turned _ in attributes
+mixfix(mirrored) _ mirrored _ in attributes
 mixfix(labeled) _ labeled _ in attributes
+mixfix(on_side) _ on _ in attributes
+mixfix(cornered) _ corner _ in attributes
 mixfix(marked) _ marked _ in attributes
 mixfix(bent) _ bent _ in attributes
 mixfix(routed_via) _ via _ in attributes

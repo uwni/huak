@@ -117,8 +117,17 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
         content:object? := node.content
         if content != none then append(result, copy(content)) end
         shapes.text_center(result, item.body, item.body_offset)
-        object.transform(result, item.placement)
-        if content == none and item.body.width == 0pt and item.body.height == 0pt then solid = shell.solid end
+        ext_center := layout.external_label_center(item)
+        if ext_center != none then
+            wrapped := picture()
+            append(wrapped, result, item.placement)
+            shapes.text_center(wrapped, item.source.label ?? typ[], ext_center)
+            result = wrapped
+            solid = none
+        else
+            object.transform(result, item.placement)
+            if content == none and item.body.width == 0pt and item.body.height == 0pt then solid = shell.solid end
+        end
     else
         visible := copy(item)
         shown := copy(node)

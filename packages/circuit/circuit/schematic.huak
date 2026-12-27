@@ -1,0 +1,148 @@
+// Declarative schematic DSL on top of Nodegraph's entities and mixfix rules.
+// Multi-port devices remain ordinary Nodegraph `Node`s, wires remain `Edge`s,
+// junctions remain `junction`s, and stages remain `Enclosure`s. The sole new
+// domain entity is `Bipole`, which places and wires a two-port `Node` in series
+// along a path between two endpoints.
+import assertions.assert
+import transform.{compose, rotate}
+import "@uwni/arrows" as tips
+import "@uwni/nodegraph" as ng
+import "@uwni/nodegraph".{Edge, Mark, Node, NodeHandle, Scene, attributes, between, entity, finish, insert, port}
+import "core.huak".{Style, modulus, wire}
+import "components.huak" as dev
+
+precedence schematic_insert
+    below attributes
+    associativity right
+end
+export schematic_insert
+
+/// Two-terminal component placed at `between(first, last, pos)`, auto-oriented
+/// along `first -> last`, and wired to both endpoints with optional pole marks.
+export struct Bipole(device:Node, first:any, last:any)
+    ports:list = ["A", "B"]
+    pos:float = 0.5
+    poles:string = "--"
+    style:Style = Style()
+    kind:string = "circuit_bipole"
+end
+
+/// Build a `Bipole` from any two-port symbol constructor and two endpoints.
+export fn bipole(make:function, first:any, last:any; ports:list = ["A", "B"], base_rotation:angle = 0deg, style:Style = Style()) -> Bipole
+    node:Node := make(between(first, last), style:)
+    node.label_side = "left"
+    node.label_sep = 0.5*modulus(style)
+    if base_rotation != 0deg then
+        node.transform = compose(node.transform, rotate(base_rotation))
+    end
+    Bipole(node, first, last, ports:, style:)
+end
+
+fn pole_ends(spec:string) -> list
+    table := {
+        "--": ["-", "-"], "---": ["-", "-"],
+        "*-": ["*", "-"], "*-*": ["*", "*"], "-*": ["-", "*"],
+        "o-": ["o", "-"], "o-o": ["o", "o"], "-o": ["-", "o"],
+        "o-*": ["o", "*"], "*-o": ["*", "o"],
+        "**": ["*", "*"], "oo": ["o", "o"], "o*": ["o", "*"], "*o": ["*", "o"],
+    }
+    assert(dict_contains(table, spec), "invalid poles specification: "+spec)
+    table[spec]
+end
+
+fn pole_marks(spec:string, m:length) -> list
+    ends := pole_ends(spec)
+    result := []
+    // IEC 60617 S00016 (filled connection point) and S00017 (open terminal) both have diameter M/2.
+    diameter := m/2
+    for entry in [[ends[0], 0.0], [ends[1], 1.0]] do
+        ch:string := entry[0]
+        pos:float := entry[1]
+        if ch == "*" then
+            result += [Mark("pole_dot", position: pos, draw: tips.disk.with(length: diameter, fill: true, align: "center"), bend: false)]
+        elseif ch == "o" then
+            result += [Mark("pole_open", position: pos, draw: tips.disk.with(length: diameter, fill: false, align: "center"), bend: false)]
+        end
+    end
+    result
+end
+
+/// Attach CircuiTikZ-style pole marks (`*`, `o`, `-`) to a wire `Edge` or `Bipole`.
+export fn poles(item:any, spec:string; style:Style = Style()) -> any
+    k:string := item.kind
+    if k == "circuit_bipole" then
+        r := copy(item)
+        r.poles = spec
+        return r
+    end
+    assert(k == "edge", "poles requires a wire Edge or Bipole")
+    r:Edge := copy(item)
+    existing:list := copy(r.marks ?? [])
+    existing += pole_marks(spec, modulus(style))
+    r.marks = existing
+    r
+end
+
+/// Set the fractional position along `first -> last` for a `Bipole`.
+export fn at_pos(item:Bipole, fraction:float) -> Bipole
+    assert(fraction > 0 and fraction < 1, "bipole position must lie in (0, 1)")
+    r := copy(item)
+    r.pos = fraction
+    r
+end
+
+/// Set an external label on a `Bipole`, `Node`, `Enclosure`, or `Edge`.
+export fn label_item(item:any, body:text) -> any
+    if item.kind == "circuit_bipole" then
+        r:Bipole := copy(item)
+        r.device = ng.labeled(r.device, body)
+        return r
+    end
+    ng.labeled(item, body)
+end
+
+/// Set the label side on a `Bipole`, `Node`, `Enclosure`, or `Edge`.
+export fn side_item(item:any, side:string) -> any
+    if item.kind == "circuit_bipole" then
+        r:Bipole := copy(item)
+        r.device = ng.on_side(r.device, side)
+        return r
+    end
+    ng.on_side(item, side)
+end
+
+/// Insert a `Bipole` (expanding into the oriented `Node` plus both lead wires)
+/// or any ordinary Nodegraph `Node`, `Edge`, or `Enclosure` into `target`.
+export fn insert_item(target:Scene, item:any) -> any
+    if item.kind == "circuit_bipole" then
+        b:Bipole := item
+        node:Node := copy(b.device)
+        node.position = between(b.first, b.last, b.pos)
+        node.orient = [b.first, b.last]
+        h := target.insert(node)
+        p0:string := b.ports[0]
+        p1:string := b.ports[1]
+        ends := pole_ends(b.poles)
+        first_spec:string := ends[0]
+        last_spec:string := ends[1]
+        target.insert(poles(wire(b.first, h.port(p0), snap: false, style: b.style), first_spec+"-", style: b.style))
+        target.insert(poles(wire(h.port(p1), b.last, snap: false, style: b.style), "-"+last_spec, style: b.style))
+        return h
+    end
+    target.insert(item)
+end
+
+// Bipole shorthand constructors (curried with `style:` inside `schematic`).
+export fn R(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.resistor, a, b, style:); end
+export fn C(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.capacitor, a, b, style:); end
+export fn Cp(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.polarized_capacitor, a, b, ports: ["+", "-"], style:); end
+export fn L(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.inductor, a, b, style:); end
+export fn D(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.diode, a, b, ports: ["A", "K"], style:); end
+export fn Z(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.zener, a, b, ports: ["A", "K"], style:); end
+export fn LED(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.led, a, b, ports: ["A", "K"], style:); end
+export fn V(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.voltage_source, a, b, ports: ["+", "-"], base_rotation: 90deg, style:); end
+export fn I(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.current_source, a, b, ports: ["out", "in"], base_rotation: 90deg, style:); end
+export fn Bat(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.battery, a, b, ports: ["+", "-"], style:); end
+export fn Fuse(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.fuse, a, b, style:); end
+export fn Lamp(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.lamp, a, b, style:); end
+export fn Sw(a:any, b:any; style:Style = Style()) -> Bipole; bipole(dev.switch, a, b, style:); end

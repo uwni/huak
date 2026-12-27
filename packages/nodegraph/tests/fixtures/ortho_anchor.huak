@@ -1,0 +1,116 @@
+// Verify orthogonal projection (vh/hv), anchor-pinned placement, two-point
+// orientation, and upright external labels on Node and Enclosure.
+import assertions.assert
+import math.{abs, norm}
+import object.bounds
+import "../../nodegraph.huak" as ng
+import "../../nodegraph.huak".{Anchor, Enclosure, Node, Scene, absolute, between, hv, ortho, port, shift, vh}
+
+fn near(a:vec2, b:vec2) -> bool
+    norm(a-b) < 0.05pt
+end
+
+// 1. Orthogonal projection coordinates (`vh`, `hv`, `ortho`) and shift mixfix.
+d := Scene()
+vh_name := ""
+hv_name := ""
+up_name := ""
+ng.drawing d do
+    a := +node typ[A] at absolute((10pt, 20pt))
+    b := +node typ[B] at absolute((80pt, 90pt))
+    p_vh := +junction at a vh b
+    p_hv := +junction at a hv b
+    p_up := +junction at a up 15pt right 25pt
+    +edge from a to p_vh marked []
+    +edge from p_vh to b marked []
+    vh_name = p_vh.name
+    hv_name = p_hv.name
+    up_name = p_up.name
+end
+assert(near(ng.anchor(d, vh_name), (10pt, 90pt)))
+assert(near(ng.anchor(d, hv_name), (80pt, 20pt)))
+assert(near(ng.anchor(d, up_name), (35pt, 35pt)))
+
+g := ng.geometry([
+    ng.Node(typ[A], absolute((10pt, 20pt)), name: "a"),
+    ng.Node(typ[B], absolute((80pt, 90pt)), name: "b"),
+    ng.junction(vh(ng.named("a"), ng.named("b")), name: "p_vh"),
+    ng.junction(hv(ng.named("a"), ng.named("b")), name: "p_hv"),
+    ng.junction(ortho(ng.named("a"), ng.named("b")), name: "p_ortho"),
+])
+assert(near(ng.anchor(g, "p_vh"), (10pt, 90pt)))
+assert(near(ng.anchor(g, "p_hv"), (80pt, 20pt)))
+assert(near(ng.anchor(g, "p_ortho"), (10pt, 90pt)))
+
+// 2. Anchor-pinned placement: named anchor, mirrored named anchor, compass anchor.
+pin_node := ng.Node(
+    typ[],
+    absolute((50pt, 60pt)),
+    name: "p1",
+    width: 20pt,
+    height: 20pt,
+    anchors: [Anchor("E", (10pt, -10pt), port: true)],
+    anchor: "E",
+)
+mirrored_pin := ng.mirrored(
+    ng.Node(
+        typ[],
+        absolute((50pt, 60pt)),
+        name: "p2",
+        width: 20pt,
+        height: 20pt,
+        anchors: [Anchor("E", (10pt, -10pt), port: true)],
+        anchor: "E",
+    ),
+    "x",
+)
+west_box := ng.Node(typ[], absolute((100pt, 0pt)), name: "wbox", width: 30pt, height: 10pt, anchor: "west")
+g2 := ng.geometry([pin_node, mirrored_pin, west_box])
+assert(near(ng.anchor(g2, "p1", "E"), (50pt, 60pt)))
+assert(near(ng.anchor(g2, "p1", "center"), (40pt, 70pt)))
+assert(near(ng.anchor(g2, "p2", "E"), (50pt, 60pt)))
+assert(near(ng.anchor(g2, "p2", "center"), (60pt, 70pt)))
+assert(near(ng.anchor(g2, "wbox", "west"), (100pt, 0pt)))
+assert(near(ng.anchor(g2, "wbox", "center"), (115pt, 0pt)))
+
+// 3. Two-point orientation (`orient: [a, b]`) on vertical and diagonal pairs.
+g3 := ng.geometry([
+    ng.junction(absolute((0pt, 100pt)), name: "top"),
+    ng.junction(absolute((0pt, 0pt)), name: "bot"),
+    ng.junction(absolute((40pt, 40pt)), name: "d0"),
+    ng.junction(absolute((100pt, 100pt)), name: "d1"),
+    ng.Node(
+        typ[],
+        between(ng.named("top"), ng.named("bot")),
+        name: "vert",
+        width: 20pt,
+        height: 8pt,
+        anchors: [Anchor("A", (-10pt, 0pt), port: true), Anchor("B", (10pt, 0pt), port: true)],
+        orient: [ng.named("top"), ng.named("bot")],
+        label: typ[10k],
+        label_side: "left",
+        label_sep: 4pt,
+    ),
+    ng.Node(
+        typ[],
+        between(ng.named("d0"), ng.named("d1")),
+        name: "diag",
+        width: 20pt,
+        height: 8pt,
+        anchors: [Anchor("A", (-10pt, 0pt), port: true), Anchor("B", (10pt, 0pt), port: true)],
+        orient: [ng.named("d0"), ng.named("d1")],
+    ),
+    ng.Enclosure([ng.named("vert")], typ[], name: "enc", inset: 4pt),
+])
+assert(near(ng.anchor(g3, "vert", "A"), (0pt, 60pt)))
+assert(near(ng.anchor(g3, "vert", "B"), (0pt, 40pt)))
+// Diagonal 45 deg: A is down-left of midpoint (70, 70), B is up-right.
+da := ng.anchor(g3, "diag", "A")
+db := ng.anchor(g3, "diag", "B")
+assert(abs((db.x-da.x)-(db.y-da.y)) < 0.05pt)
+assert(abs(norm(db-da)-20pt) < 0.05pt)
+// Enclosure expands to include `vert`'s upright external label on the east side.
+enc_east := ng.anchor(g3, "enc", "east")
+assert(enc_east.x > 16pt)
+
+print("ortho_anchor checks passed")

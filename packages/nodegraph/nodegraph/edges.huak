@@ -47,8 +47,8 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
         if not layout.find(objects, coordinate.name).source.snap then return Snap(endpoint) end
         return Snap(snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start))
     end
-    // Relative endpoints keep their exact positions even near other nodes.
-    if coordinate.kind == "relative" then return Snap(endpoint) end
+    // Relative and orthogonal endpoints keep their exact positions even near other nodes.
+    if coordinate.kind == "relative" or coordinate.kind == "ortho" then return Snap(endpoint) end
     // Grid, between and absolute endpoints snap to nearby nodes. Highest
     // numeric snap priority wins; snap: false disables a node.
     selected := Snap(endpoint)

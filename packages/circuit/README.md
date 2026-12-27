@@ -113,6 +113,19 @@ two junctions. These are drawing primitives with no electrical simulation.
 
 ![RC low-pass filter](gallery/filter.svg)
 
+For multi-stage schematics, `c.schematic` adds CircuiTikZ-style bipole paths
+(`R from a to b`, `C from a to b`, `bipole ... from a to b`), exact
+`wire from a to b` with `corner` and `poles` (`"*-*"`, `"*-"`, `"-*"`,
+`"o-"`), and reuses Nodegraph's orthogonal projections (`vh`, `hv`),
+directional shifts (`up`, `down`, `left`, `right`), pin anchoring
+(`anchored "E"`), reflection (`mirrored "x"`), upright external labels
+(`labeled ... on ...`) and automatic `Enclosure` framing. The
+[μA741 internal schematic](examples/opamp741.huak) builds twenty bipolar
+transistors, eleven resistors, a Miller compensation capacitor and five
+shaded functional stages this way.
+
+![μA741 operational amplifier internal schematic](gallery/opamp741.svg)
+
 ## Draw a switching network
 
 The [switching example](examples/switching.huak) connects three devices by

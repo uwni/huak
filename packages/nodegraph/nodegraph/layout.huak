@@ -88,6 +88,11 @@ fn grid_points(coordinate:any) -> list
         result += grid_points(coordinate.last)
         return result
     end
+    if kind == "ortho" then
+        result := grid_points(coordinate.x_origin)
+        result += grid_points(coordinate.y_origin)
+        return result
+    end
     []
 end
 
@@ -109,7 +114,10 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
     points := []
     for i in 0:len(items)-1 do
         item:any := items[i]
-        if item.kind == "node" then points += grid_points(item.position) end
+        if item.kind == "node" then
+            points += grid_points(item.position)
+            points += [p for o in item.orient for p in grid_points(o)]
+        end
         if item.kind == "edge" then
             e:model.Edge := item
             points += grid_points(e.first)
@@ -260,12 +268,73 @@ fn snapping_outline(outline:path, outset:length) -> path
     if outset > 0pt then offset(outline, outset, join: "round") else outline end
 end
 
+// External upright label center for a resolved Node or Enclosure.
+export fn external_label_center(item:ResolvedNode) -> vec2?
+    lbl_opt:text? := item.source.label
+    if lbl_opt == none then return none end
+    lbl:text := lbl_opt
+    side:string := item.source.label_side
+    sep:length := item.source.label_sep
+    off:vec2 := item.source.label_offset
+    box := bounds(item.outline)
+    cx := (box[0].x+box[1].x)/2
+    cy := (box[0].y+box[1].y)/2
+    w := box[1].x-box[0].x
+    h := box[1].y-box[0].y
+    if side == "north" or side == "n" or side == "above" or side == "up" then
+        return (cx, box[1].y+sep+lbl.height/2)+off
+    elseif side == "south" or side == "s" or side == "below" or side == "down" then
+        return (cx, box[0].y-sep-lbl.height/2)+off
+    elseif side == "east" or side == "e" then
+        return (box[1].x+sep+lbl.width/2, cy)+off
+    elseif side == "west" or side == "w" then
+        return (box[0].x-sep-lbl.width/2, cy)+off
+    elseif side == "ne" then
+        return (cx+0.35*w, cy+0.45*h)+off
+    elseif side == "nw" then
+        return (cx-0.35*w, cy+0.45*h)+off
+    elseif side == "se" then
+        return (cx+0.35*w, cy-0.45*h)+off
+    elseif side == "sw" then
+        return (cx-0.35*w, cy-0.45*h)+off
+    elseif side == "left" or side == "right" then
+        up_vec := apply(item.placement, (0pt, 1pt))-item.center
+        assert(norm(up_vec) > 0pt, "degenerate node placement for left/right label")
+        dir := if side == "left" then unit(up_vec) else -unit(up_vec) end
+        half_body := norm(apply(item.placement, (0pt, item.size.y/2))-item.center)
+        half_lbl := abs(dir.x)*lbl.width/2+abs(dir.y)*lbl.height/2
+        return item.center+dir*(half_body+sep+half_lbl)+off
+    end
+    panic("unknown label_side: "+side)
+    item.center
+end
+
+fn member_bounds(member:ResolvedNode, local:transform) -> list
+    box := bounds(transformed(member.snapping, local))
+    low:vec2 := box[0]
+    high:vec2 := box[1]
+    lc_opt := external_label_center(member)
+    if lc_opt != none then
+        lc:vec2 := lc_opt
+        lbl:text := member.source.label
+        hw := lbl.width/2
+        hh := lbl.height/2
+        for corner in [lc+(-hw, -hh), lc+(hw, -hh), lc+(hw, hh), lc+(-hw, hh)] do
+            p := apply(local, corner)
+            low = (min(low.x, p.x), min(low.y, p.y))
+            high = (max(high.x, p.x), max(high.y, p.y))
+        end
+    end
+    [low, high]
+end
+
 export fn ready(coordinate:any, nodes:Geometry) -> bool
     kind:string := coordinate.kind
     if kind == "grid" or kind == "absolute" then return true end
     if kind == "named" or kind == "part" then return known(nodes, coordinate.name) end
     if kind == "relative" then return ready(coordinate.origin, nodes) end
     if kind == "between" then return ready(coordinate.first, nodes) and ready(coordinate.last, nodes) end
+    if kind == "ortho" then return ready(coordinate.x_origin, nodes) and ready(coordinate.y_origin, nodes) end
     panic("unknown coordinate kind: " + kind)
     false
 end
@@ -283,13 +352,65 @@ export fn resolve(coordinate:any, nodes:Geometry, cells:list, axes:list) -> vec2
     if kind == "between" then
         return lerp(resolve(coordinate.first, nodes, cells, axes), resolve(coordinate.last, nodes, cells, axes), coordinate.position)
     end
+    if kind == "ortho" then
+        return (resolve(coordinate.x_origin, nodes, cells, axes).x, resolve(coordinate.y_origin, nodes, cells, axes).y)
+    end
     panic("unresolved coordinate: " + kind)
     (0pt, 0pt)
 end
 
-export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt)) -> ResolvedNode
+fn outward_direction(coordinate:any, point:vec2, nodes:Geometry) -> vec2
+    kind:string := coordinate.kind
+    if kind == "relative" then
+        delta:vec2 := coordinate.delta
+        if norm(delta) > 0pt then return unit(delta) end
+    elseif kind == "named" then
+        origin:vec2 := find(nodes, coordinate.name).center
+        diff := point-origin
+        if norm(diff) > 0pt then return unit(diff) end
+    end
+    (0, 0)
+end
+
+fn anchor_offset(item:any, local:path, xform:transform, position:vec2, nodes:Geometry) -> vec2
+    key_opt:string? := item.anchor
+    if key_opt == none then return (0pt, 0pt) end
+    key:string := key_opt
+    if key == "center" then return apply(xform, (0pt, 0pt)) end
+    if key == "outward" then
+        dir := outward_direction(item.position, position, nodes)
+        if norm(dir) == 0 then return (0pt, 0pt) end
+        linear := compose(xform, translate(-apply(xform, (0pt, 0pt))))
+        box := bounds(transformed(local, linear))
+        half := (box[1]-box[0])/2
+        return -dir*(abs(dir.x)*half.x+abs(dir.y)*half.y)
+    end
+    for entry in item.anchors do
+        a:model.Anchor := entry
+        if a.name == key then return apply(xform, a.point) end
+    end
+    direction := shapes.compass_direction(key)
+    linear := compose(xform, translate(-apply(xform, (0pt, 0pt))))
+    curve := transformed(local, linear)
+    box := bounds(curve)
+    reach := 2*norm(box[1]-box[0])
+    hits := intersections(path((0pt, 0pt), unit(direction)*reach), curve)
+    assert(len(hits) > 0, "anchor ray misses node outline")
+    best:vec2 := hits[0]
+    for i in 1:len(hits)-1 do
+        if norm(hits[i]) > norm(best) then best = hits[i] end
+    end
+    best+apply(xform, (0pt, 0pt))
+end
+
+export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt); xform:transform? = none, nodes:Geometry? = none) -> ResolvedNode
     local := local_outline(item, size)
-    placement := compose(item.transform, translate(position))
+    effective := xform ?? item.transform
+    origin := position
+    if item.kind == "node" and item.anchor != none then
+        origin = position-anchor_offset(item, local, effective, position, nodes ?? Geometry(objects: [], by_name: {}))
+    end
+    placement := compose(effective, translate(origin))
     outline := transformed(local, placement)
     outset:length := item.outset
     local_snapping := snapping_outline(local, outset)
@@ -335,8 +456,19 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
         for i in 0:len(pending)-1 do
             item:any := pending[i]
             if item.kind == "node" then
-                if ready(item.position, result) then
-                    resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item))
+                orient:list := item.orient
+                assert(len(orient) == 0 or len(orient) == 2, "node orient requires two coordinates")
+                orient_ready := len(orient) == 0 or (ready(orient[0], result) and ready(orient[1], result))
+                if ready(item.position, result) and orient_ready then
+                    xform:transform := item.transform
+                    if len(orient) == 2 then
+                        p0 := resolve(orient[0], result, cells, axes)
+                        p1 := resolve(orient[1], result, cells, axes)
+                        dir := p1-p0
+                        assert(norm(dir) > 0pt, "node orient endpoints must be distinct")
+                        xform = compose(xform, rotate(atan2(dir.y, dir.x)))
+                    end
+                    resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item), xform:, nodes: result)
                     result.objects += [resolved]
                     result.by_name[resolved.name] = resolved
                 else waiting += [item] end
@@ -350,11 +482,11 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
                     // Its translation offsets the fitted frame exactly once.
                     axes_transform := compose(enc.transform, translate(-apply(enc.transform, (0pt, 0pt))))
                     local := inverse(axes_transform)
-                    first := bounds(transformed(find(result, members[0]).snapping, local))
+                    first := member_bounds(find(result, members[0]), local)
                     low:vec2 := first[0]
                     high:vec2 := first[1]
                     for j in 1:len(members)-1 do
-                        box := bounds(transformed(find(result, members[j]).snapping, local))
+                        box := member_bounds(find(result, members[j]), local)
                         low = (min(low.x, box[0].x), min(low.y, box[0].y))
                         high = (max(high.x, box[1].x), max(high.y, box[1].y))
                     end
