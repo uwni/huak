@@ -111,8 +111,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         const rest = bound.suffix(try self.narrow(fixed, span));
         bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));
     }
-    // Commit in declaration order. The last value of the reversed window
-    // is the first one to be checked and assigned.
+    // Reverse the window so slot zero is checked and assigned first.
     if (params.len > 1) {
         const slots = try self.build.syntax_allocator.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
