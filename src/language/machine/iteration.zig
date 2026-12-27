@@ -10,6 +10,7 @@ const failures = @import("failures.zig");
 const validation = @import("validation.zig");
 const RegisterFile = @import("RegisterFile.zig");
 const Status = RegisterFile.Status;
+const Iteration = bc.Instruction.Iteration;
 const View = RegisterFile.View;
 const Error = Machine.Error;
 
@@ -43,7 +44,7 @@ pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bo
         const arg = try frame.read(ins.dst + offset);
         frame.put(slot, try validation.assign(vm, .tagged, arg, locals[slot]));
     }
-    try charge(vm, 4); // three logical reads, first test
+    try charge(vm, Iteration.decision - 1); // branch follows materialization
     const state = frame.values[ins.b..][0..3];
     const kind = try classify(vm, state);
     if (kind) |tag| {
@@ -65,10 +66,10 @@ pub fn advance(frame: View, ins: bc.Instruction) Error!bool {
     // case charge the two remaining reads and the advance together.
     const due: u64 = switch (status[0]) {
         .empty, .value, .limit, .stride => 0,
-        else => if (status[1] != .limit) 1 else if (status[2] != .stride) 2 else 3,
+        else => if (status[1] != .limit) 1 else if (status[2] != .stride) 2 else Iteration.slots,
     };
     try charge(vm, due);
-    if (due != 3) return vm.fail("invalid iterator state", .{});
+    if (due != Iteration.slots) return vm.fail("invalid iterator state", .{});
     const state = frame.values[ins.b..][0..3];
     const value = try next(vm, status[0], state) orelse {
         frame.put(ins.dst, .unit);
@@ -77,7 +78,7 @@ pub fn advance(frame: View, ins: bc.Instruction) Error!bool {
     };
     try charge(vm, 2); // continuing branch and cursor store
     state[0] = value;
-    try charge(vm, 5); // back jump, three reads and the test
+    try charge(vm, Iteration.decision); // back jump, three reads and the test
     frame.put(ins.dst, try item(vm, status[0], state));
     try vm.tick(); // enter the body
     return true;

@@ -377,8 +377,25 @@ pub const Registers = struct {
     updates: Window = .{ .base = 0, .len = 0 },
 };
 
+/// Logical loop edges shared by the proof and execution budgets. Setup
+/// stores the three slots. Each decision reads them, computes and branches.
+/// A successful advance commits the cursor and returns to the header.
+pub const Iteration = struct {
+    pub const slots = 3;
+    pub const decision = slots + 2;
+    pub const commit = 2;
+
+    pub fn cost(op: Op) usize {
+        return switch (op) {
+            .iterate_test => slots + decision,
+            .iterate_advance => decision + commit,
+            else => unreachable,
+        };
+    }
+};
+
 pub fn iterator(self: Instruction) Window {
-    return .{ .base = self.b, .len = 3 };
+    return .{ .base = self.b, .len = Iteration.slots };
 }
 
 /// The original load still checks initialization and consumes its tick.

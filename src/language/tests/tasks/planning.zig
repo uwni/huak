@@ -274,6 +274,8 @@ test "task planning distinguishes stable object display from allocation identity
         "print([a])",
         "fn unused(p:picture)->string;return str(p);end",
         "s:=str(path((0,0),(1,1)))",
+        "fn dump(xs:any);for x in xs do print(x) end;end;dump([[a]])",
+        "fn dump(xs:any);for x in xs do print(str(x)) end;end;dump([path((0,0),(1,1))])",
     };
     for (suffixes) |suffix| for ([_]bool{ false, true }) |optimize| {
         const input = try std.testing.allocator.print("a:=figure()\nb:=figure()\nfn figure()->picture\ntemporary:=picture(640, 480)\nreturn picture(640, 480)\nend\n{s}", .{suffix});

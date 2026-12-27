@@ -43,9 +43,17 @@ comptime {
 
 pub const Block = struct {
     start: Index,
+    queued: bool = false,
     end: u32,
     input: ?[]Fact = null,
-    queued: bool = false,
+    loop: ?*Loop = null,
+};
+
+/// A compact loop still has two logical joins. The entry and back edge
+/// meet at the header. Only continuing advances reach the cursor store.
+pub const Loop = struct {
+    header: ?[]Fact = null,
+    commit: ?[]Fact = null,
 };
 
 /// Match VM storage only when no coercion changes the immutable value. The
@@ -84,7 +92,8 @@ pub fn mayHandle(kind: bc.Type) bool {
 }
 
 fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindings) bool {
-    var remaining: usize = limits.work - @min(limits.work, code.len);
+    var size = code.len;
+    var remaining: usize = limits.work - size;
     for (code) |instruction| {
         const info = instruction.op.info();
         if (info.flow.hasTarget() and instruction.a >= code.len) return false;
@@ -93,7 +102,13 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
         switch (info.effect) {
             .read_global, .write_global => if (instruction.a >= bindings.global_types.len) return false,
             .read_local, .write_local => if (instruction.a >= bindings.local_types.len) return false,
-            .iteration => if (!instruction.iterator().fits(bindings.local_types.len)) return false,
+            .iteration => {
+                if (!instruction.iterator().fits(bindings.local_types.len)) return false;
+                const extra = bc.Instruction.Iteration.cost(instruction.op) - 1;
+                if (extra > limits.instructions - size or extra > remaining) return false;
+                size += extra;
+                remaining -= extra;
+            },
             else => {},
         }
         if (instruction.op == .bind_arguments) {

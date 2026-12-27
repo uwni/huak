@@ -93,12 +93,14 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             if (instruction_.op == .iterate_test) {
                 for (0..slots.len) |i| values.storeLocal(self, state, window.base + slots.len - 1 - i);
             }
-            // Mutable list elements have unknown provenance. Only the
-            // homogeneous scalar case is proven safe in a task.
+            // A dynamically typed collection also has an integer cursor.
+            // Only a proven scalar range yields that cursor as its item.
+            // Identity observation still matters even for serial callees.
             for (slots) |value| if (!value.initialized or !value.kind.unwrap().isScalar()) {
                 self.safe = false;
+                return self.push(state, Value.ordinary(.any));
             };
-            try self.push(state, Value.ordinary(if (slots[1].kind.unwrap().is(.list)) .any else slots[0].kind));
+            try self.push(state, Value.ordinary(slots[0].kind));
         },
         .check_module, .jump => {},
         .return_value => {

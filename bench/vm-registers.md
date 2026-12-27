@@ -140,6 +140,15 @@ four. A short budget stops before the first unpaid effect. Entry reads
 each input when its store is charged. A damaged cursor, limit or stride
 fails on the first, second or third logical read of the advance.
 
+The propagation pass counts the same logical operations and keeps the
+join states for the loop header and the continuing edge. Compressing
+these edges otherwise changes which functions fit the proof budget.
+That can enable folding in the rest of a function, moving a visible
+store to an earlier execution step. The [budget test](../src/language/tests/optimizer/pipeline.zig)
+checks both sides of the limit. Worker analysis treats list elements
+as unknown even when the index is a proven integer. An element displayed
+by a serial function can expose allocation order in earlier tasks.
+
 [Register assignment](../src/language/registers.zig) marks adjacent
 comparisons and conditional jumps within a block with `follow=branch`.
 It marks the successful iterator edges leading to the common store with

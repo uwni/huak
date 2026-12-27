@@ -5,6 +5,7 @@ const values = @import("../value.zig");
 const Allocator = std.mem.Allocator;
 const Value = bc.Value;
 const propagation = @import("../propagation.zig");
+const Iteration = bc.Instruction.Iteration;
 const Analysis = @This();
 
 allocator: Allocator,
@@ -167,13 +168,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             self.forgetBindings();
             try self.unknownResult(instruction, .{});
         },
-        .iterate_test, .iterate_advance => {
-            const base = self.bindings.global_types.len + instruction.b;
-            const changed: usize = if (instruction.op == .iterate_test) instruction.iterator().len else 1;
-            @memset(self.current[base..][0..changed], .{ .may_handle = false });
-            // Iteration can yield any list element, including a handle.
-            try self.unknownResult(instruction, .{});
-        },
+        .iterate_test, .iterate_advance => unreachable, // loop terminators have distinct edge transfers
         .iterate_init,
         .make_list,
         .make_dict,
@@ -198,52 +193,124 @@ fn merge(self: *Analysis, ip: usize) Allocator.Error!void {
     }
     const index = self.owners[ip];
     const block = &self.blocks[index];
+    if (try self.join(&block.input) and !block.queued) {
+        try self.pending.append(self.allocator, index);
+        block.queued = true;
+    }
+}
+
+fn join(self: *Analysis, saved: *?[]propagation.Fact) Allocator.Error!bool {
     const count = self.current.len + self.stack.items.len;
-    if (!self.charge(count)) return;
+    if (!self.charge(count)) return false;
     var changed = false;
-    if (block.input) |input| {
+    if (saved.*) |input| {
         if (input.len != count) {
             self.invalid = true;
-            return;
+            return false;
         }
         for (input[0..self.current.len], self.current) |*fact, incoming| changed = propagation.join(fact, incoming) or changed;
         for (input[self.current.len..], self.stack.items) |*fact, incoming| changed = propagation.join(fact, incoming) or changed;
     } else {
         if (count > propagation.limits.cells - self.cells) {
             self.invalid = true;
-            return;
+            return false;
         }
         const input = try self.allocator.alloc(propagation.Fact, count);
         self.cells += count;
         @memcpy(input[0..self.current.len], self.current);
         @memcpy(input[self.current.len..], self.stack.items);
-        block.input = input;
+        saved.* = input;
         changed = true;
     }
-    if (changed and !block.queued) {
-        try self.pending.append(self.allocator, index);
-        block.queued = true;
+    return changed;
+}
+
+fn visit(self: *Analysis, input: []const propagation.Fact, work: usize) Allocator.Error!bool {
+    if (!self.charge(input.len + work)) return false;
+    @memcpy(self.current, input[0..self.current.len]);
+    try self.stack.resize(self.allocator, input.len - self.current.len);
+    @memcpy(self.stack.items, input[self.current.len..]);
+    return true;
+}
+
+/// The continuing edge and then the header are next in the LIFO work
+/// list. Visit them inline, with the same limits and joins as explicit
+/// blocks. A changed header must update both the body and the exit.
+fn iterate(self: *Analysis, block: propagation.Block) Allocator.Error!void {
+    const ins = self.code[block.end - 1];
+    const locals = self.bindings.global_types.len;
+    const window = ins.iterator();
+    const body = if (ins.op == .iterate_test) block.end else ins.a;
+    if (ins.op == .iterate_test) {
+        if (!self.charge(Iteration.slots)) return;
+        for (0..window.len) |i| {
+            const slot = window.base + window.len - 1 - i;
+            self.store(locals + slot, self.bindings.local_types[slot]);
+        }
+    } else {
+        if (!self.charge(Iteration.decision)) return;
+        if (self.stack.items.len > propagation.limits.stack - Iteration.slots) {
+            self.invalid = true;
+            return;
+        }
+        // On exhaustion there is a discard, but no cursor store.
+        try self.push(.{ .may_handle = false });
+        try self.merge(block.end);
+        const loop = block.loop.?;
+        if (!try self.join(&loop.commit) or !try self.visit(loop.commit.?, Iteration.commit)) return;
+        self.store(locals + window.base, self.bindings.local_types[window.base]);
     }
+    if (self.invalid) return;
+    if (block.loop) |loop| {
+        if (!try self.join(&loop.header) or !try self.visit(loop.header.?, Iteration.decision)) return;
+    } else if (!self.charge(Iteration.decision)) return;
+    // A list can yield any element, including a handle.
+    try self.push(.{});
+    try self.merge(self.code[body - 1].a);
+    try self.merge(body);
+}
+
+/// A loop whose body always exits can lose its back edge in a previous
+/// round. Its single-entry header then needs no separate join state.
+fn linkLoops(self: *Analysis) Allocator.Error!bool {
+    for (self.blocks) |*block| {
+        const advance = self.code[block.end - 1];
+        if (advance.op != .iterate_advance) continue;
+        if (advance.a == 0) return false;
+        const test_pc = advance.a - 1;
+        const entry = self.code[test_pc];
+        const setup = &self.blocks[self.owners[test_pc]];
+        if (entry.op != .iterate_test or entry.b != advance.b or setup.loop != null) return false;
+        const loop = try self.allocator.create(propagation.Loop);
+        loop.* = .{};
+        setup.loop = loop;
+        block.loop = loop;
+    }
+    return true;
 }
 
 pub fn run(self: *Analysis) Allocator.Error!bool {
+    if (!try self.linkLoops()) return false;
     self.forgetBindings();
     try self.merge(0);
     while (self.pending.pop()) |index| {
         self.blocks[index].queued = false;
         const block = self.blocks[index];
-        const input = block.input.?;
-        if (!self.charge(input.len + block.end - block.start)) return false;
-        @memcpy(self.current, input[0..self.current.len]);
-        try self.stack.resize(self.allocator, input.len - self.current.len);
-        @memcpy(self.stack.items, input[self.current.len..]);
+        const final = block.end - 1;
+        const instruction = self.code[final];
+        const iteration = instruction.op.info().effect == .iteration;
+        const end = if (iteration) final else block.end;
+        if (!try self.visit(block.input.?, end - block.start)) return false;
         var condition: ?bool = null;
-        for (block.start..block.end) |ip| {
+        for (block.start..end) |ip| {
             condition = try self.transfer(ip);
             if (self.invalid) return false;
         }
-        const final = block.end - 1;
-        const instruction = self.code[final];
+        if (iteration) {
+            try self.iterate(block);
+            if (self.invalid) return false;
+            continue;
+        }
         for (instruction.successors(final), 0..) |successor, edge| if (successor) |destination| {
             if (instruction.op == .jump_if_false and condition != null and edge != @intFromBool(condition.?)) continue;
             try self.merge(destination);
