@@ -49,7 +49,7 @@ test "register producers select scalar arithmetic, comparison, unit and conversi
         try t.expect(has(&program, .add, .int_float));
         try t.expect(has(&program, .multiply, .number_float));
         try t.expect(has(&program, .less, .float_int));
-        try t.expect(has(&program, .multiply, .quantity));
+        try t.expect(has(&program, .multiply, .length));
         try t.expect(has(&program, .divide, .quantity));
         try t.expect(has(&program, .store_global, .to_number));
         try t.expect(has(&program, .store_global, .to_length));

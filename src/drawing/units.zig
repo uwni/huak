@@ -38,7 +38,7 @@ pub const Dimension = struct {
 pub const Quantity = struct {
     value: f64,
     dimension: Dimension = .scalar,
-    pub fn checked(self: Quantity) Error!Quantity {
+    pub fn checked(self: Quantity) error{NonFinite}!Quantity {
         if (!std.math.isFinite(self.value)) return error.NonFinite;
         return self;
     }
@@ -113,7 +113,7 @@ pub const Arithmetic = enum {
 
     /// The operands already crossed a finite-value boundary. The operation
     /// must still check its domain and the newly produced magnitude.
-    fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
+    pub fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
         if ((op == .divide or op == .remainder) and b == 0) return error.DivisionByZero;
         const result = switch (op) {
             .add => a + b,
@@ -131,8 +131,14 @@ pub const Arithmetic = enum {
 pub fn arithmetic(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {
     _ = try a.checked();
     _ = try b.checked();
+    return arithmeticFinite(op, a, b, null);
+}
+
+/// A supplied dimension is the result of resultDimension for these
+/// operands and operation. Dynamic powers still use the exponent value.
+pub fn arithmeticFinite(op: Arithmetic, a: Quantity, b: Quantity, known: ?Dimension) Error!Quantity {
     if (op == .divide and b.value == 0) return error.DivisionByZero;
-    const dimension = try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByNumber(b.value);
+    const dimension = known orelse (try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByNumber(b.value));
     if (op == .power and a.value == 0 and b.value < 0) return error.DivisionByZero;
     return .{ .value = try op.applyFinite(a.value, b.value), .dimension = dimension };
 }

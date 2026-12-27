@@ -38,7 +38,7 @@ pub fn positive(self: *Machine, value: Value) Error!Value {
         },
         else => return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(value.valueType())}),
     }
-    try validation.checkFinite(self, value);
+    try validation.checkInput(self, value);
     return value;
 }
 
@@ -48,7 +48,7 @@ pub fn negate(self: *Machine, value: Value) Error!Result {
         if (value.handle.kind == .expr) return nativeBinary(self, .negate, .unit, value);
         return nativeBinary(self, .subtract, .{ .int = 0 }, value);
     }
-    const result = numeric.negate(value) catch |err| return switch (err) {
+    const result = (if (self.scalar_inputs == .finite) numeric.negateScalarValidated(value) else numeric.negate(value)) catch |err| return switch (err) {
         error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
         else => failures.numericFailure(self, err),
     };
@@ -64,7 +64,7 @@ pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Er
         @memcpy(result[left.string.len..], right.string);
         return .{ .local = .{ .string = result } };
     }
-    return .{ .local = numeric.valueArithmetic(op, left, right) catch |err| return failures.numericFailure(self, err) };
+    return .{ .local = numeric.arithmetic(op, left, right, self.scalar_inputs) catch |err| return failures.numericFailure(self, err) };
 }
 
 fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
@@ -74,11 +74,8 @@ fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Erro
 
 pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
     // Preserve left-to-right diagnostics even for incompatible values.
-    inline for (.{ left, right }) |value| switch (value) {
-        .int, .string => {},
-        .number, .quantity => try validation.checkScalar(self, value),
-        else => try validation.checkFinite(self, value),
-    };
+    try validation.checkInput(self, left);
+    try validation.checkInput(self, right);
     return numeric.compareValidated(left, right) catch |err| switch (err) {
         error.IncompatibleValues => self.fail("comparison requires compatible values", .{}),
         error.NotOrderable => self.fail("ordering requires numbers or strings", .{}),
@@ -93,8 +90,8 @@ pub fn valuesEqualExternal(self: *Machine, left: Value, right: Value) Error!bool
 }
 
 pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
-    try validation.checkFinite(self, left);
-    try validation.checkFinite(self, right);
+    try validation.checkInput(self, left);
+    try validation.checkInput(self, right);
     return equalValidated(self, left, right);
 }
 

@@ -12,11 +12,11 @@ const I = bc.Instruction;
 const Value = bc.Value;
 const Error = Machine.Error;
 
-fn accepts(comptime input: I.Scalar, value: *const Value) bool {
+fn accepts(input: I.Scalar, value: *const Value) bool {
     return switch (input) {
         .int => value.* == .int,
         .number => value.* == .number,
-        .quantity => value.* == .quantity,
+        .quantity, .length, .angle => value.* == .quantity,
         .float => value.* == .number or (value.* == .quantity and value.quantity.dimension.eql(.scalar)),
     };
 }
@@ -35,7 +35,7 @@ pub const Power = struct {
         if (self.result) |n| {
             if (base == self.base and exponent == self.exponent) return .{ .number = n };
         }
-        const value = numeric.scalarArithmetic(.power, x, y) catch |err| return failures.numericFailure(vm, err);
+        const value = numeric.arithmeticFinite(.power, .number, x, y) catch |err| return failures.numericFailure(vm, err);
         self.* = .{ .base = base, .exponent = exponent, .result = value.number };
         return value;
     }
@@ -57,35 +57,28 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     // Scalar evaluation never calls the host. Both borrows expire before
     // the only write, even when dst aliases either input.
     const left = if (binary) lhs orelse try frame.borrow(ins.a) else &@as(Value, .unit);
-    // Specialize the ordered input checks. Once both have passed, share
-    // evaluation across modes that admit the same physical payloads.
-    const Payloads = enum { integers, reals, int_real, real_int, quantities };
-    var right: *const Value = undefined;
-    const pair: Payloads = switch (ins.mode) {
-        inline else => |mode| if (comptime mode.inputs()) |tags| check: {
-            if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
-            right = rhs orelse try frame.borrow(ins.b);
-            if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
-            if (left.* == .quantity or right.* == .quantity) break :check .quantities;
-            if (tags[0] == .int) break :check if (tags[1] == .int) .integers else .int_real;
-            break :check if (tags[1] == .int) .real_int else .reals;
-        } else return vm.fail("invalid bytecode instruction mode or operands", .{}),
-    };
+    // Check each physical input once, in source order. Unit hints share
+    // the quantity representation and only refine the arithmetic rule.
+    const tags = ins.mode.inputs() orelse return vm.fail("invalid bytecode instruction mode or operands", .{});
+    if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
+    const right = rhs orelse try frame.borrow(ins.b);
+    if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
     if (addr.bind == .none and info.effect != .value) try frame.output(ins.dst, 1);
-    if (binary and info.numeric == .boolean) {
-        try validation.checkScalar(vm, left.*);
-        try validation.checkScalar(vm, right.*);
-        if (info.extra == .equality) try vm.charge(1);
+    if (vm.scalar_inputs == .unchecked) {
+        if (binary) try validateInput(vm, ins.op, left.*);
+        try validateInput(vm, ins.op, right.*);
     }
+    if (info.extra == .equality) try vm.charge(1);
     const value = if (!binary)
         try unary(vm, ins.op, right.*)
-    else switch (pair) {
-        .integers => try evaluate(vm, ins.op, left.int, right.int, power),
-        .reals => try evaluate(vm, ins.op, left.number, right.number, power),
-        .int_real => try evaluate(vm, ins.op, left.int, right.number, power),
-        .real_int => try evaluate(vm, ins.op, left.number, right.int, power),
-        .quantities => try evaluate(vm, ins.op, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power),
-    };
+    else if (left.* == .quantity or right.* == .quantity)
+        try evaluate(vm, ins, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power)
+    else if (left.* == .int)
+        if (right.* == .int) try evaluate(vm, ins, left.int, right.int, power) else try evaluate(vm, ins, left.int, right.number, power)
+    else if (right.* == .int)
+        try evaluate(vm, ins, left.number, right.int, power)
+    else
+        try evaluate(vm, ins, left.number, right.number, power);
     if (addr.bind != .none) return operands.bind(frame, function, ins, value);
     if (info.effect == .value) try frame.output(ins.dst, 1);
     frame.put(ins.dst, value);
@@ -97,20 +90,23 @@ inline fn direct(frame: View, source: I.Source, index: u32) Error!*const Value {
     return value;
 }
 
-fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {
-    if (op == .positive) {
-        try validation.checkScalar(vm, operand);
-        return operand;
-    }
-    return numeric.negate(operand) catch |err| failures.numericFailure(vm, err);
+fn validateInput(vm: *Machine, op: bc.Op, value: Value) Error!void {
+    if (op == .positive or op.info().numeric == .boolean) return validation.checkScalar(vm, value);
+    numeric.checkScalar(value) catch |err| return failures.numericFailure(vm, err);
 }
 
-fn evaluate(vm: *Machine, op: bc.Op, a: anytype, b: anytype, power: *Power) Error!Value {
+fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {
+    if (op == .positive) return operand;
+    return numeric.negateScalarValidated(operand) catch |err| failures.numericFailure(vm, err);
+}
+
+fn evaluate(vm: *Machine, ins: I, a: anytype, b: anytype, power: *Power) Error!Value {
+    const op = ins.op;
     if (numeric.comparisonOp(op)) |cmp| {
         const order = numeric.compareFinite(a, b) catch |err| return failures.numericFailure(vm, err);
         return .{ .boolean = cmp.matches(order) };
     }
-    if (@TypeOf(a) != bc.types.units.Quantity and @TypeOf(b) != bc.types.units.Quantity and op == .power)
+    if (@TypeOf(a) != bc.types.units.Quantity and op == .power)
         return power.compute(vm, bc.types.scalarQuantity(a).value, bc.types.scalarQuantity(b).value);
-    return numeric.scalarArithmetic(op, a, b) catch |err| failures.numericFailure(vm, err);
+    return numeric.arithmeticFinite(op, ins.mode, a, b) catch |err| failures.numericFailure(vm, err);
 }

@@ -16,7 +16,7 @@ pub const Fact = struct {
         return switch (kind.builtinKind() orelse return .{}) {
             .int => .{ .tag = .int },
             .number => .{ .tag = .float },
-            .length, .angle, .quantity => .{ .tag = .quantity, .dimension = kind.scalarDimension() },
+            .length, .angle, .quantity => quantity(kind.scalarDimension()),
             else => .{},
         };
     }
@@ -25,16 +25,25 @@ pub const Fact = struct {
         return switch (value) {
             .int => .{ .tag = .int },
             .number => .{ .tag = .number },
-            .quantity => |q| .{ .tag = .quantity, .dimension = q.dimension },
+            .quantity => |q| quantity(q.dimension),
             else => .{},
         };
+    }
+
+    fn quantity(dim: ?Dimension) Fact {
+        const tag: I.Scalar = if (dim) |d| switch (bc.Type.fromDimension(d).builtinKind().?) {
+            .length => .length,
+            .angle => .angle,
+            else => .quantity,
+        } else .quantity;
+        return .{ .tag = tag, .dimension = dim };
     }
 
     fn conversion(self: Fact, expected: bc.Type) I.Mode {
         const actual: bc.Type = switch (self.tag orelse return .tagged) {
             .int => .int,
             .number, .float => .number,
-            .quantity => return .tagged,
+            .quantity, .angle, .length => return .tagged,
         };
         return numeric.conversionMode(expected, actual);
     }
@@ -46,12 +55,11 @@ pub const Fact = struct {
         const result = ins.op.info().numeric;
         if (result == .boolean) return .{};
         if (a == .int and b == .int and result == .same) return .{ .tag = .int };
-        if (a != .quantity and b != .quantity) return .{ .tag = .number };
         // A ratio can cancel all units. A power can depend on the actual
         // exponent. Leave errors and value-dependent dimensions to the VM.
         const op = numeric.arithmeticOp(ins.op).?;
         const d = (op.resultDimension(left.dimension orelse return .{}, right.dimension orelse return .{}) catch return .{}) orelse return .{};
-        return if (d.eql(.scalar)) .{ .tag = .number } else .{ .tag = .quantity, .dimension = d };
+        return if (d.eql(.scalar)) .{ .tag = .number } else quantity(d);
     }
 };
 

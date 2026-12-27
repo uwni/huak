@@ -150,7 +150,23 @@ pub fn follower(self: Instruction, next: Instruction) Follow {
 /// Numeric operands after register allocation. A stored float may still
 /// be a dimensionless quantity. In that case use quantity semantics, even
 /// for comparisons with an integer. A literal number requires the f64 tag.
-pub const Scalar = enum { int, number, quantity, float };
+pub const Scalar = enum {
+    int,
+    number,
+    quantity,
+    float,
+    length,
+    angle,
+
+    pub fn dimension(self: Scalar) ?@import("drawing").units.Dimension {
+        return switch (self) {
+            .int, .number, .float => .scalar,
+            .length => .distance,
+            .angle => .rotation,
+            .quantity => null,
+        };
+    }
+};
 
 /// A numeric mode describes ordered inputs. Conversions are attached to
 /// their original assignment event, independently of the producer's mode.
@@ -176,16 +192,41 @@ pub const Mode = enum {
     float_number,
     quantity_float,
     float_quantity,
+    length,
+    angle,
+    length_int,
+    int_length,
+    length_number,
+    number_length,
+    length_float,
+    float_length,
+    length_quantity,
+    quantity_length,
+    angle_int,
+    int_angle,
+    angle_number,
+    number_angle,
+    angle_float,
+    float_angle,
+    angle_quantity,
+    quantity_angle,
+    length_angle,
+    angle_length,
     to_number,
     to_length,
     to_angle,
 
     // A homogeneous mode also describes one unary input.
-    const pairs = [4][4]Mode{
-        .{ .int, .int_number, .int_quantity, .int_float },
-        .{ .number_int, .number, .number_quantity, .number_float },
-        .{ .quantity_int, .quantity_number, .quantity, .quantity_float },
-        .{ .float_int, .float_number, .float_quantity, .float },
+    const pairs = table: {
+        const tags = std.enums.values(Scalar);
+        var modes: [tags.len][tags.len]Mode = undefined;
+        for (&modes, tags) |*row, a| {
+            for (row, tags) |*slot, b| {
+                const name = if (a == b) @tagName(a) else @tagName(a) ++ "_" ++ @tagName(b);
+                slot.* = @field(Mode, name);
+            }
+        }
+        break :table modes;
     };
 
     pub fn binary(left: Scalar, right: Scalar) Mode {
@@ -216,8 +257,10 @@ pub const Mode = enum {
             .unallocated, .dead => false,
             .tagged => true,
             .to_number, .to_length, .to_angle => op == .store_local or op == .store_global or op == .return_value,
-            .int, .number, .quantity, .float => op.info().numeric != .unsupported,
-            else => op.info().binaryNumeric(),
+            else => blk: {
+                const tags = mode.inputs().?;
+                break :blk if (tags[0] == tags[1]) op.info().numeric != .unsupported else op.info().binaryNumeric();
+            },
         };
     }
 };

@@ -7,6 +7,10 @@ const types = @import("types.zig");
 const Value = types.Value;
 const units = types.units;
 
+/// A parser or execution boundary may already establish finite scalar
+/// inputs. Every operation still checks its newly computed result.
+pub const ScalarInputs = enum { unchecked, finite };
+
 pub const NumericError = error{ Overflow, DivisionByZero, NonFinite };
 pub const ValueError = NumericError || units.Error || error{TypeMismatch};
 pub const CompareError = NumericError || units.Error || error{ IncompatibleValues, NotOrderable };
@@ -17,10 +21,23 @@ pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Val
 }
 
 pub fn negate(value: Value) ValueError!Value {
+    try checkScalar(value);
+    return negateScalarValidated(value);
+}
+
+pub fn checkScalar(value: Value) error{NonFinite}!void {
+    switch (value) {
+        .number => |n| if (!std.math.isFinite(n)) return error.NonFinite,
+        .quantity => |q| _ = try q.checked(),
+        else => {},
+    }
+}
+
+pub fn negateScalarValidated(value: Value) ValueError!Value {
     return switch (value) {
         .int => |integer| .{ .int = try integerSubtract(0, integer) },
-        .number => |x| if (std.math.isFinite(x)) .{ .number = -x } else error.NonFinite,
-        .quantity => |q| .{ .quantity = (try q.checked()).negate() },
+        .number => |x| .{ .number = -x },
+        .quantity => |q| .{ .quantity = q.negate() },
         .vec2 => |pair| .{ .vec2 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
         .vec3 => |pair| .{ .vec3 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
         else => error.TypeMismatch,
@@ -29,11 +46,8 @@ pub fn negate(value: Value) ValueError!Value {
 
 /// Exact ordering on finite scalars and strings, shared by the VM and optimizer.
 pub fn compare(left: Value, right: Value) CompareError!std.math.Order {
-    inline for (.{ left, right }) |value| switch (value) {
-        .number => |n| if (!std.math.isFinite(n)) return error.NonFinite,
-        .quantity => |q| _ = try q.checked(),
-        else => {},
-    };
+    try checkScalar(left);
+    try checkScalar(right);
     return compareValidated(left, right);
 }
 
@@ -148,6 +162,11 @@ pub fn comparisonOp(op: Op) ?Comparison {
 }
 
 pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
+    return arithmetic(op, left, right, .unchecked);
+}
+
+/// Validation of aggregate and vector operands stays with their own rules.
+pub fn arithmetic(op: Op, left: Value, right: Value, inputs: ScalarInputs) ValueError!Value {
     inline for (.{ "vec2", "vec3" }) |name| {
         const tag = @field(std.meta.Tag(Value), name);
         if (left == tag or right == tag) {
@@ -177,15 +196,50 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
             return @unionInit(Value, name, result);
         }
     }
-    if (left == .int and right == .int) return scalarArithmetic(op, left.int, right.int);
+    if (left == .int and right == .int) return arithmeticFinite(op, .tagged, left.int, right.int);
     const a = try types.asQuantity(left);
     const b = try types.asQuantity(right);
-    if (left == .quantity or right == .quantity) return scalarArithmetic(op, a, b);
-    return scalarArithmetic(op, a.value, b.value);
+    if (inputs == .unchecked) {
+        _ = try a.checked();
+        _ = try b.checked();
+    }
+    if (left == .quantity or right == .quantity) return arithmeticFinite(op, .tagged, a, b);
+    return arithmeticFinite(op, .tagged, a.value, b.value);
 }
 
-/// Typed and dynamic arithmetic use the same domain and finite checks.
-pub fn scalarArithmetic(op: Op, left: anytype, right: anytype) ValueError!Value {
+/// Resolve the dimension algebra once for each representable pair.
+/// The checks at use also cover raw globals and hand-built modes. If a
+/// hint is stale the ordinary operation owns domain and dimension errors.
+const UnitPlan = struct {
+    left: units.Dimension,
+    right: units.Dimension,
+    result: units.Dimension,
+};
+
+const plans = table: {
+    @setEvalBranchQuota(20000);
+    const Row = std.EnumArray(units.Arithmetic, ?UnitPlan);
+    var entries = std.EnumArray(Mode, Row).initFill(Row.initFill(null));
+    for (std.enums.values(Mode)) |mode| {
+        const tags = mode.inputs() orelse continue;
+        const a = tags[0].dimension() orelse continue;
+        const b = tags[1].dimension() orelse continue;
+        for (std.enums.values(units.Arithmetic)) |op| {
+            const result = (op.resultDimension(a, b) catch continue) orelse continue;
+            entries.getPtr(mode).set(op, .{ .left = a, .right = b, .result = result });
+        }
+    }
+    break :table entries;
+};
+
+fn resultDimension(mode: Mode, op: units.Arithmetic, a: units.Dimension, b: units.Dimension) ?units.Dimension {
+    const plan = plans.getPtrConst(mode).get(op) orelse return null;
+    return if (plan.left.eql(a) and plan.right.eql(b)) plan.result else null;
+}
+
+/// The caller established finite inputs. Both tagged and typed paths
+/// still check every integer overflow, domain and newly produced result.
+pub fn arithmeticFinite(op: Op, mode: Mode, left: anytype, right: anytype) ValueError!Value {
     if (@TypeOf(left) == i64 and @TypeOf(right) == i64 and op.info().numeric == .same) {
         return .{ .int = try switch (op) {
             .add => integerAdd(left, right),
@@ -199,10 +253,9 @@ pub fn scalarArithmetic(op: Op, left: anytype, right: anytype) ValueError!Value 
     const a = types.scalarQuantity(left);
     const b = types.scalarQuantity(right);
     if (@TypeOf(left) == units.Quantity or @TypeOf(right) == units.Quantity)
-        return types.fromQuantity(try units.arithmetic(operation, a, b));
-    return .{ .number = try operation.scalar(a.value, b.value) };
+        return types.fromQuantity(try units.arithmeticFinite(operation, a, b, resultDimension(mode, operation, a.dimension, b.dimension)));
+    return .{ .number = try operation.applyFinite(a.value, b.value) };
 }
-
 fn integerAdd(a: i64, b: i64) NumericError!i64 {
     const result = @addWithOverflow(a, b);
     if (result[1] != 0) return error.Overflow;

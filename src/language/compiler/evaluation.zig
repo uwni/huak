@@ -32,7 +32,7 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
         .grouped => |inner| constantValue(self, storage, inner, function_parameters),
         .integer => |value| integer(self, value, expression_.span),
         .float => |value| .{ .number = value },
-        .quantity => |quantity| numeric.valueArithmetic(.multiply, try constantValue(self, storage, quantity.operand, function_parameters), .{ .quantity = try units.applyUnit(1, quantity.unit) }) catch |err| self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)}),
+        .quantity => |quantity| numeric.arithmetic(.multiply, try constantValue(self, storage, quantity.operand, function_parameters), .{ .quantity = try units.applyUnit(1, quantity.unit) }, .finite) catch |err| self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)}),
         .binary => |binary| blk: {
             const op: bc.Op = switch (binary.op) {
                 inline .add, .subtract, .multiply, .divide, .remainder, .power => |tag| @field(bc.Op, @tagName(tag)),
@@ -40,7 +40,7 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
             };
             const left = try constantValue(self, storage, binary.left, function_parameters);
             const right = try constantValue(self, storage, binary.right, function_parameters);
-            break :blk numeric.valueArithmetic(op, left, right) catch |err| self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)});
+            break :blk numeric.arithmetic(op, left, right, .finite) catch |err| self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)});
         },
         .boolean => |value| .{ .boolean = value },
         .none => .none,
@@ -104,7 +104,7 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
             const operand = try constantValue(self, storage, unary.operand, function_parameters);
             switch (unary.op) {
                 .positive => if (operand.valueType().isScalar() or operand.valueType().isVector()) break :blk operand,
-                .negate => break :blk numeric.negate(operand) catch |err|
+                .negate => break :blk numeric.negateScalarValidated(operand) catch |err|
                     self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)}),
                 .logical_not => if (operand == .boolean) break :blk .{ .boolean = !operand.boolean },
             }

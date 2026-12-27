@@ -66,13 +66,13 @@ fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
     for (args, 0..) |arg, index| {
         const parameter = signature.parameter(index).?;
         if (arg == .omitted and parameter.allows_omitted) continue;
-        const checked = try validation.coerce(self, arg, parameter.kind);
-        if (!parameter.kind.convertsOnStore(arg.valueType())) continue;
+        const mode = try validation.inputConversion(self, arg, parameter.kind);
+        if (mode == .tagged) continue;
         if (copy == null) {
             copy = if (args.len <= fixed.len) fixed[0..args.len] else try self.gpa.alloc(Value, args.len);
             @memcpy(copy.?, args);
         }
-        copy.?[index] = checked;
+        copy.?[index] = try validation.convert(self, arg, mode);
     }
     return invoke(self, id, copy orelse args, signature.result);
 }
@@ -83,7 +83,10 @@ fn invoke(self: *Machine, id: builtin.Id, args: []const Value, expected: types.T
         if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{builtin.signature(id).name});
         break :host try failures.nativeValue(self, self.host.callBuiltin(self.arena.allocator(), id, args, self));
     };
-    if (try validation.exactScalar(self, &value, expected)) return value;
+    if (validation.matchesScalar(&value, expected)) {
+        try validation.checkScalar(self, value);
+        return value;
+    }
     if (core != null) try validation.checkFinite(self, value) else try validation.checkFiniteExternal(self, value);
     const materialized = try templates.materializeValidated(self, value);
     return validation.coerceValidated(self, materialized, expected);

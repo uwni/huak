@@ -131,7 +131,8 @@ instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm)
 /// towards the same limit and keep diagnostic limits in user units.
 outer_call_depth: usize = 0,
 started: bool = false,
-checked: bool = false,
+program_state: validation.ProgramState = .unchecked,
+scalar_inputs: @import("numeric.zig").ScalarInputs = .unchecked,
 parameters_prepared: bool = false,
 /// Execution-local, reproducible stream; never shared with isolated tasks.
 random: std.Random.Xoshiro256 = .init(0),
@@ -205,7 +206,7 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
     @memcpy(self.globals, parent.globals);
     @memcpy(self.initialized, parent.initialized);
     @memcpy(self.module_states, parent.module_states);
-    self.checked = parent.checked;
+    self.program_state = parent.program_state;
     self.parameters_prepared = true;
 }
 
@@ -221,6 +222,10 @@ pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
 fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Value {
     function_calls.enter(self, function, .empty, .external) catch |err| return failures.record(self, err);
     if (task) |region| self.frames.items[0].ip = region.start;
+    // Only a top-level invocation owns its complete set of producers.
+    // Standalone callbacks and raw frame entries take checked inputs.
+    self.scalar_inputs = validation.scalarInputs(self);
+    defer self.scalar_inputs = .unchecked;
     return self.run(task);
 }
 
@@ -240,18 +245,6 @@ pub fn taskFailure(self: *Machine, cause: anyerror) Error {
     return self.fail("parallel construction failed: {s}", .{@errorName(cause)});
 }
 
-fn checkProgram(self: *Machine) Error!void {
-    if (self.checked) return;
-    if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
-        return self.fail("invalid bytecode global metadata", .{});
-    // Program is immutable. Validate the address forms and the logical
-    // source map once, including code entered by a callback or worker.
-    for (self.program.functions) |*function| {
-        if (!function.validSteps()) return self.fail("invalid bytecode instruction addressing", .{});
-    }
-    self.checked = true;
-}
-
 pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     try self.checkFailure();
     return self.runFrames(task) catch |err| failures.record(self, err);
@@ -259,7 +252,7 @@ pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
 
 fn runFrames(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     // Tasks and native callbacks may enter without preparing parameters.
-    try self.checkProgram();
+    try validation.checkProgram(self);
     return interpreter.run(self, task);
 }
 
@@ -339,7 +332,7 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
 
 fn readParameters(self: *Machine, overrides: []const Override) Error!void {
     if (self.parameters_prepared) return self.fail("parameters have already been prepared", .{});
-    try self.checkProgram();
+    try validation.checkProgram(self);
     for (overrides, 0..) |override, index| {
         for (overrides[0..index]) |earlier| if (std.mem.eql(u8, earlier.name, override.name)) return self.fail("parameter '{s}' was supplied twice", .{override.name});
         var found = false;
@@ -415,6 +408,7 @@ test {
     _ = @import("machine/templates.zig");
     _ = @import("machine/operators.zig");
     _ = @import("tests/machine/equality.zig");
+    _ = @import("tests/machine/numeric_inputs.zig");
     _ = @import("machine/iteration.zig");
     _ = @import("tests/machine/aggregates.zig");
     _ = @import("tests/machine/collections.zig");

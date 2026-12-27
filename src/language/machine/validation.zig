@@ -13,6 +13,41 @@ const templates = @import("templates.zig");
 const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
 
+pub const ProgramState = enum { unchecked, finite_scalars, check_on_use };
+
+/// A host may seed globals before execution. Keep a borrowed graph or
+/// nonfinite preload on the checked path for the entire invocation. This
+/// preserves the original consumer PC through arbitrary copies and calls.
+pub fn scalarInputs(self: *const Machine) numeric.ScalarInputs {
+    for (self.initialized, self.globals) |present, value| {
+        if (!present) continue;
+        switch (value) {
+            .number, .quantity => numeric.checkScalar(value) catch return .unchecked,
+            inline .vec2, .vec3 => |v| if (!v.isFinite()) return .unchecked,
+            else => if (isContainer(value)) return .unchecked,
+        }
+    }
+    return .finite;
+}
+
+/// Immutable bytecode, including scalar constants, is checked once per
+/// execution. A malformed constant can be unreachable. In that case leave
+/// the error at the original charged load, including in a fused instruction.
+pub fn checkProgram(self: *Machine) Error!void {
+    if (self.program_state != .unchecked) return;
+    const program = self.program;
+    if (program.global_names.len != self.globals.len or program.readonly_globals.len != self.globals.len)
+        return self.fail("invalid bytecode global metadata", .{});
+    for (program.functions) |*function| {
+        if (!function.validSteps()) return self.fail("invalid bytecode instruction addressing", .{});
+    }
+    for (program.constants) |value| numeric.checkScalar(value) catch {
+        self.program_state = .check_on_use;
+        return;
+    };
+    self.program_state = .finite_scalars;
+}
+
 pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []const u8) Error!Value {
     if (!parameter.kind.isCliParameter()) return self.fail("parameter '{s}' has an unsupported CLI type", .{parameter.name});
     return switch (parameter.kind.builtinKind().?) {
@@ -32,8 +67,8 @@ pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []con
     };
 }
 
-fn acceptsRuntimeValue(self: *Machine, expected: Type, value: Value) Error!bool {
-    if (Type.accepts(expected, value.valueType())) return true;
+fn acceptsRuntimeValue(self: *Machine, expected: Type, actual: Type, value: Value) Error!bool {
+    if (Type.accepts(expected, actual)) return true;
     if (value != .function) return false;
     const sig_id = expected.unwrap().functionIndex() orelse return false;
     if (sig_id >= self.program.function_types.len) return false;
@@ -44,20 +79,27 @@ fn acceptsRuntimeValue(self: *Machine, expected: Type, value: Value) Error!bool 
 }
 
 pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
-    return coerceValue(self, value, expected, false);
+    return convert(self, value, try inputConversion(self, value, expected));
+}
+
+pub fn inputConversion(self: *Machine, value: Value, expected: Type) Error!bytecode.Instruction.Mode {
+    const mode = try conversion(self, value, expected);
+    try checkInput(self, value);
+    return mode;
 }
 
 /// Coerces a value whose reachable graph has already been validated.
 pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value {
-    return coerceValue(self, value, expected, true);
+    return convert(self, value, try conversion(self, value, expected));
 }
 
-fn coerceValue(self: *Machine, value: Value, expected: Type, comptime validated: bool) Error!Value {
-    const unchanged = expected.is(.any) or expected.eql(value.valueType());
-    if (!unchanged and !try acceptsRuntimeValue(self, expected, value))
-        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(value.valueType()) });
-    if (!validated) try checkFinite(self, value);
-    return if (unchanged) value else convert(self, value, numeric.conversionMode(expected, value.valueType()));
+fn conversion(self: *Machine, value: Value, expected: Type) Error!bytecode.Instruction.Mode {
+    if (expected.is(.any)) return .tagged;
+    const actual = value.valueType();
+    if (expected.eql(actual)) return .tagged;
+    if (!try acceptsRuntimeValue(self, expected, actual, value))
+        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(actual) });
+    return numeric.conversionMode(expected, actual);
 }
 
 /// Host results have no ownership-based validation shortcut.
@@ -66,7 +108,7 @@ pub fn coerceExternal(self: *Machine, value: Value, expected: Type) Error!Value 
     return coerceValidated(self, value, expected);
 }
 
-fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Error!Value {
+pub fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Error!Value {
     return switch (mode) {
         .tagged => value,
         .to_number => .{ .number = @floatFromInt(value.int) },
@@ -94,7 +136,7 @@ noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: 
         if ((value != .int and value != .number and value != .quantity) or
             mode != numeric.conversionMode(expected, value.valueType()))
             return self.fail("invalid bytecode numeric conversion", .{});
-        try checkScalar(self, value);
+        if (self.scalar_inputs == .unchecked) try checkScalar(self, value);
         return convert(self, value, mode);
     }
     if (expected.is(.any)) return element(self, value);
@@ -106,7 +148,7 @@ noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: 
 /// borrowed graph must still be validated.
 pub fn element(self: *Machine, value: Value) Error!Value {
     if (!isContainer(value)) {
-        try checkFiniteLeaf(self, value);
+        try checkInput(self, value);
         return value;
     }
     if (templates.isTemplate(value)) return templates.materialize(self, value);
@@ -117,15 +159,19 @@ pub fn element(self: *Machine, value: Value) Error!Value {
 /// A matching scalar in an argument slot needs neither reboxing nor a
 /// write. Preloaded globals can still supply a nonfinite payload.
 pub inline fn exactScalar(self: *Machine, value: *const Value, expected: Type) Error!bool {
-    switch (value.*) {
-        .int => return expected.is(.int) or expected.is(.scalar),
-        .boolean => return expected.is(.boolean),
-        .number => if (!expected.is(.number) and !expected.is(.scalar)) return false,
-        .quantity => if (!expected.is(.scalar) and !expected.eql(value.valueType())) return false,
-        else => return false,
-    }
-    try checkScalar(self, value.*);
+    if (!matchesScalar(value, expected)) return false;
+    if (self.scalar_inputs == .unchecked) try checkScalar(self, value.*);
     return true;
+}
+
+pub fn matchesScalar(value: *const Value, expected: Type) bool {
+    return switch (value.*) {
+        .int => expected.is(.int) or expected.is(.scalar) or expected.is(.any),
+        .boolean => expected.is(.boolean) or expected.is(.any),
+        .number => expected.is(.number) or expected.is(.scalar) or expected.is(.any),
+        .quantity => expected.is(.scalar) or expected.eql(value.valueType()) or expected.is(.any),
+        else => false,
+    };
 }
 
 /// A resolved scalar signature determines the conversion for each real
@@ -136,7 +182,7 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
         inline .int, .number => |_, tag| {
             const kind: Type = comptime @field(Type, @tagName(tag));
             if (comptime expected.accepts(kind)) {
-                try checkScalar(self, value);
+                if (self.scalar_inputs == .unchecked) try checkScalar(self, value);
                 return convert(self, value, comptime numeric.conversionMode(expected, kind));
             }
         },
@@ -144,6 +190,14 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
         else => {},
     }
     return coerce(self, value, expected);
+}
+
+pub inline fn checkInput(self: *Machine, value: Value) Error!void {
+    switch (value) {
+        .int, .string, .boolean, .unit, .none => return,
+        .number, .quantity => if (self.scalar_inputs == .unchecked) try checkScalar(self, value),
+        else => try checkFinite(self, value),
+    }
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
@@ -259,7 +313,8 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
             .record => |record_value| {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
                 for (descriptor.fields, record_value.fields) |field, field_value| {
-                    if (!try acceptsRuntimeValue(self, field.kind, field_value)) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(field_value.valueType()) });
+                    const actual = field_value.valueType();
+                    if (!try acceptsRuntimeValue(self, field.kind, actual, field_value)) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(actual) });
                 }
                 try checkChildren(self, &pending, .{ .view = record_value.fields }, external);
             },
@@ -281,15 +336,10 @@ pub fn isValidHandleKind(kind: types.Builtin) bool {
 }
 
 pub inline fn checkScalar(self: *Machine, value: Value) Error!void {
-    switch (value) {
-        .number => |numeric_value| if (!std.math.isFinite(numeric_value)) {
-            return self.fail("arithmetic produced a non-finite value", .{});
-        },
-        .quantity => |quantity| if (!std.math.isFinite(quantity.value)) {
-            return self.fail("arithmetic produced a non-finite quantity", .{});
-        },
-        else => {},
-    }
+    numeric.checkScalar(value) catch return if (value == .quantity)
+        self.fail("arithmetic produced a non-finite quantity", .{})
+    else
+        self.fail("arithmetic produced a non-finite value", .{});
 }
 
 pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
