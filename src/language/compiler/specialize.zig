@@ -175,8 +175,9 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     const parameters = try memory.alloc(Type, function.params.len);
     const parameter_names = try memory.alloc([]const u8, function.params.len);
     var variadic: ?Type = null;
+    const layout = ast.ParameterLayout.init(function.params);
     for (0..function.params.len) |slot| {
-        const param = ast.parameterAtSlot(function.params, slot);
+        const param = layout.at(slot);
         parameter_names[slot] = param.name;
         if (param.variadic) {
             parameters[slot] = .list;
@@ -192,7 +193,7 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
         .code = &.{},
         .parameters = parameters,
         .parameter_names = parameter_names,
-        .positional_count = ast.positionalCount(function.params),
+        .positional_count = layout.positional,
         .variadic = variadic,
         .result = .unit,
         .local_types = &.{},
@@ -224,7 +225,7 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     // Declare parameter locals before resolving `-> type(expr)` so parameters are in scope.
     var context = Context.init(self, false, true, .unit);
     for (0..function.params.len) |slot| {
-        const param = ast.parameterAtSlot(function.params, slot);
+        const param = layout.at(slot);
         try symbols.declareLocal(self, &context, param.name, parameters[slot], false, param.span);
     }
 
@@ -260,9 +261,10 @@ fn resolveSpecializationDefaults(
     var constants: []?Value = &.{};
     var pending: std.ArrayList(struct { slot: usize, body: Context.Body }) = .empty;
     var required: usize = 0;
+    const layout = ast.ParameterLayout.init(function.params);
     for (function.params, 0..) |param, ast_index| {
         const expression = param.default orelse continue;
-        const slot = ast.parameterSlot(function.params, ast_index);
+        const slot = layout.slot(ast_index);
         const expected_slot = parameters[slot];
         var references: DefaultReferences = .{ .compiler = self, .parameters = function.params };
         try ast_walk.walk(&references, .{ .expression = expression });
@@ -291,7 +293,7 @@ fn resolveSpecializationDefaults(
     for (pending.items) |item| {
         const slot = item.slot;
         if (slot < required) continue;
-        const param = ast.parameterAtSlot(function.params, slot);
+        const param = layout.at(slot);
         if (default_functions.len == 0) {
             default_functions = try memory.alloc(?u32, parameters.len);
             @memset(default_functions, null);

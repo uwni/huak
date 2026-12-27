@@ -259,6 +259,9 @@ test "cross-module calls and expanded templates report exact origin modules and 
         \\  ...
         \\  checked
         \\end
+        \\export expand_block wrap()
+        \\  ...
+        \\end
     ;
     const Resolver = struct {
         fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8) !compiler.ResolvedSource {
@@ -336,5 +339,27 @@ test "cross-module calls and expanded templates report exact origin modules and 
         try std.testing.expectEqual(@as(usize, 1), detail.trace.len);
         try std.testing.expectEqualStrings(case.file, program.modules[detail.trace[0].module].name);
         try std.testing.expectEqual(detail.diagnostic.span, detail.trace[0].span);
+    };
+
+    // The synthesized unit is the value of the caller's block. Exhaust
+    // the budget just before it, then check both locations in the error.
+    for ([_][]const u8{ "t.wrap() do end", "t.wrap() do y := 1 end" }) |call| for ([_]bool{ false, true }) |optimize| {
+        const prefix = "import \"tmpl.huak\" as t\nx := ";
+        const src = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, call });
+        defer std.testing.allocator.free(src);
+        var diagnostic: ?source.Diagnostic = null;
+        var program = try compiler.compile(std.testing.allocator, src, "root.huak", .{ .optimize = optimize, .import_resolver = resolver }, &diagnostic);
+        defer program.deinit();
+        var full = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer full.deinit();
+        _ = try full.execute(&.{});
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = full.steps - 3 });
+        defer vm.deinit();
+        try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        const failure = vm.failure.?;
+        try std.testing.expectEqualStrings("root.huak", failure.diagnostic.fileName().?);
+        try std.testing.expectEqual(Span{ .start = prefix.len, .end = src.len }, failure.diagnostic.span);
+        try std.testing.expectEqual(failure.diagnostic.span, failure.trace[0].span);
+        try std.testing.expectEqual(0, failure.trace[0].module);
     };
 }

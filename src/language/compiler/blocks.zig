@@ -24,6 +24,7 @@ pub const Expansion = struct {
     definition_locals: std.AutoHashMapUnmanaged(usize, Symbol),
     insertion_position: usize,
     environment: *Environment,
+    invocation_span: Span,
     scope: Parser.ScopeId,
     locals: std.AutoHashMapUnmanaged(usize, Symbol),
     body: []const *ast.Stmt,
@@ -45,7 +46,7 @@ pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, com
     context.locals = insertion.locals;
     context.insertion = insertion.insertion_parent;
     const result = if (value_mode)
-        try statements.compileBodyValue(self, context, insertion.body, expected, span)
+        try statements.compileBodyValue(self, context, insertion.body, expected, insertion.invocation_span)
     else
         try statements.compileStatements(self, context, insertion.body);
     insertion.inserted = true;
@@ -78,25 +79,22 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     }
     self.environment = owner;
     const params = definition.params;
-    const positional_count = ast.positionalCount(params);
-    const variadic = ast.variadicIndex(params) != null;
-    const fixed = params.len - @intFromBool(variadic);
+    const layout = ast.ParameterLayout.init(params);
+    const fixed = layout.fixed();
     const kinds = try self.build.syntax_allocator.alloc(Type, params.len);
     const names = try self.build.syntax_allocator.alloc([]const u8, fixed);
     const defaults = try self.build.syntax_allocator.alloc(?Value, fixed);
     @memset(defaults, null);
-    for (params, 0..) |param, i| if (!param.variadic) {
-        names[ast.parameterSlot(params, i)] = param.name;
-    };
+    for (names, 0..) |*name, i| name.* = layout.at(i).name;
     var order = try calls.ArgumentOrder.init(self, .{
         .names = names,
         .kinds = kinds[0..fixed],
-        .positional_count = positional_count,
+        .positional_count = layout.positional,
         .defaults = defaults,
-        .variadic = if (variadic) .any else null,
+        .variadic = if (layout.rest != null) .any else null,
     }, invocation.args, invocation.argument_names);
     for (params, 0..) |param, i| {
-        const slot = ast.parameterSlot(params, i);
+        const slot = layout.slot(i);
         kinds[slot] = try self.typeOf(param.annotation.?);
         if (param.variadic) {
             order.binding.params.variadic = kinds[slot];
@@ -109,7 +107,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     }
     self.environment = caller;
     var bound = try order.compile(self, context, definition.name, invocation.args, span);
-    if (variadic) {
+    if (layout.rest != null) {
         const rest = bound.suffix(try self.narrow(fixed, span));
         bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));
     }
@@ -124,7 +122,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     self.environment = owner;
     context.locals = .{};
     for (0..params.len) |slot| {
-        const param = ast.parameterAtSlot(params, slot);
+        const param = layout.at(slot);
         try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
         const index = context.locals.get(param.span.start).?.index;
         const store = try context.effect(.{ .op = .store_local, .a = index }, bound.suffix(bound.len - 1), span);
@@ -137,7 +135,19 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         scope_id = header.scope;
         break;
     };
-    var expansion: Expansion = .{ .parent = parent_expansion, .definition = owner.unit, .definition_body = owner.unit.headers.scopes[scope_id].body, .definition_locals = context.locals, .insertion_position = owner.unit.headers.scopes[scope_id].insertion.?, .environment = caller, .scope = invocation.scope, .locals = caller_locals, .body = invocation.body, .insertion_parent = parent_insertion };
+    var expansion: Expansion = .{
+        .parent = parent_expansion,
+        .definition = owner.unit,
+        .definition_body = owner.unit.headers.scopes[scope_id].body,
+        .definition_locals = context.locals,
+        .insertion_position = owner.unit.headers.scopes[scope_id].insertion.?,
+        .environment = caller,
+        .invocation_span = span,
+        .scope = invocation.scope,
+        .locals = caller_locals,
+        .body = invocation.body,
+        .insertion_parent = parent_insertion,
+    };
     context.expansion = &expansion;
     context.insertion = &expansion;
     const result = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);

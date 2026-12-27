@@ -77,8 +77,9 @@ fn compileDeclaredFunction(self: *Compiler, local_index: usize) anyerror!void {
     defer self.environment = saved_env;
 
     var context = Context.init(self, false, true, .unit);
+    const layout = ast.ParameterLayout.init(function.params);
     for (0..function.params.len) |slot| {
-        const parameter = ast.parameterAtSlot(function.params, slot);
+        const parameter = layout.at(slot);
         try symbols.declareLocal(self, &context, parameter.name, self.output.items[local_index].parameters[slot], false, parameter.span);
     }
     const known_result: ?Type = if (is_inferred) null else self.output.items[local_index].result;
@@ -131,8 +132,9 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
             break;
         };
         var variadic: ?Type = null;
+        const layout = ast.ParameterLayout.init(function.params);
         for (function.params, 0..) |parameter, ast_index| {
-            const slot = ast.parameterSlot(function.params, ast_index);
+            const slot = layout.slot(ast_index);
             parameter_names[slot] = parameter.name;
             const declared = try compiler.typeOf(parameter.annotation.?);
             parameters[slot] = if (parameter.variadic) .list else declared;
@@ -155,7 +157,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
             }
             break :blk try compiler.typeOf(annotation);
         } else .unit;
-        try compiler.output.append(build.syntax_allocator, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .positional_count = ast.positionalCount(function.params), .defaults = defaults, .variadic = variadic, .result = resolved_result, .local_types = &.{}, .span = statement.span, .module = module_index });
+        try compiler.output.append(build.syntax_allocator, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .positional_count = layout.positional, .defaults = defaults, .variadic = variadic, .result = resolved_result, .local_types = &.{}, .span = statement.span, .module = module_index });
         try compiler.output_locations.append(build.syntax_allocator, &.{});
     }
     try symbols.declareExpressionDefaults(&compiler);
@@ -166,8 +168,9 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         const annotation = function.result orelse continue;
         if (annotation.value == .inferred or !symbols.hasTypeOfAnnotation(annotation)) continue;
         var param_ctx = Context.init(&compiler, false, false, .unit);
+        const layout = ast.ParameterLayout.init(function.params);
         for (0..function.params.len) |slot| {
-            const parameter = ast.parameterAtSlot(function.params, slot);
+            const parameter = layout.at(slot);
             try symbols.declareLocal(&compiler, &param_ctx, parameter.name, compiler.output.items[index].parameters[slot], false, parameter.span);
         }
         compiler.output.items[index].result = try compiler.typeOfInContext(&param_ctx, annotation);

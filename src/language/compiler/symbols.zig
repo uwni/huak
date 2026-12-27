@@ -171,9 +171,10 @@ pub fn declareExpressionDefaults(self: *Compiler) !void {
     // Literal defaults remain immutable Program values and need no call.
     for (self.declarations.items[1..], 1..) |declaration, function_index| {
         const function = declaration.?.value.function;
+        const layout = ast.ParameterLayout.init(function.params);
         for (function.params, 0..) |param, ast_index| {
             const expression = param.default orelse continue;
-            const slot = ast.parameterSlot(function.params, ast_index);
+            const slot = layout.slot(ast_index);
             if (self.output.items[function_index].defaults[slot] != null) continue;
             if (self.output.items[function_index].default_functions.len == 0) {
                 const slots = try self.allocator.alloc(?u32, function.params.len);

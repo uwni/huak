@@ -277,44 +277,41 @@ pub fn isPolymorphic(params: []const Parameter) bool {
     return false;
 }
 
-/// Index of the variadic parameter in `params`, if any.
-pub fn variadicIndex(params: []const Parameter) ?usize {
-    for (params, 0..) |parameter, index| if (parameter.variadic) return index;
-    return null;
-}
+/// Slots keep declaration order except that the variadic parameter moves
+/// past all named parameters. Both directions use the same split point.
+pub const ParameterLayout = struct {
+    params: []const Parameter,
+    positional: usize = 0,
+    rest: ?usize = null,
 
-/// Number of fixed positional parameters (before ';' and excluding any '...').
-pub fn positionalCount(params: []const Parameter) usize {
-    var count: usize = 0;
-    for (params) |parameter| if (!parameter.named and !parameter.variadic) {
-        count += 1;
-    };
-    return count;
-}
+    pub fn init(params: []const Parameter) ParameterLayout {
+        var layout: ParameterLayout = .{ .params = params };
+        for (params, 0..) |param, i| {
+            if (param.variadic) layout.rest = i else if (!param.named) layout.positional += 1;
+        }
+        return layout;
+    }
 
-/// Number of required fixed positional parameters (trailing defaulted ones excluded).
-pub fn requiredPositionalCount(params: []const Parameter) usize {
-    var count = positionalCount(params);
-    while (count != 0 and parameterAtSlot(params, count - 1).default != null) count -= 1;
-    return count;
-}
+    pub fn fixed(self: ParameterLayout) usize {
+        return self.params.len - @intFromBool(self.rest != null);
+    }
 
-/// Slot index of an AST parameter: positional [0..P), named [P..P+K), variadic last.
-pub fn parameterSlot(params: []const Parameter, ast_index: usize) usize {
-    if (params[ast_index].variadic) return params.len - 1;
-    var slot: usize = 0;
-    for (params[0..ast_index]) |parameter| if (!parameter.variadic) {
-        slot += 1;
-    };
-    return slot;
-}
+    pub fn slot(self: ParameterLayout, i: usize) usize {
+        const rest = self.rest orelse return i;
+        return if (i == rest) self.fixed() else i - @intFromBool(i > rest);
+    }
 
-/// Inverse of `parameterSlot`: returns the AST parameter occupying `slot`.
-pub fn parameterAtSlot(params: []const Parameter, slot: usize) Parameter {
-    const rest = variadicIndex(params) orelse return params[slot];
-    if (slot == params.len - 1) return params[rest];
-    return params[if (slot < rest) slot else slot + 1];
-}
+    pub fn at(self: ParameterLayout, index: usize) Parameter {
+        const rest = self.rest orelse return self.params[index];
+        return self.params[if (index == self.fixed()) rest else index + @intFromBool(index >= rest)];
+    }
+
+    pub fn requiredPositionalCount(self: ParameterLayout) usize {
+        var count = self.positional;
+        while (count != 0 and self.at(count - 1).default != null) count -= 1;
+        return count;
+    }
+};
 pub const RecordField = struct { name: []const u8, annotation: Annotation, default: ?*Expr = null, span: Span, doc: ?Span = null };
 pub const Branch = struct { condition: *Expr, body: []const *Stmt };
 pub const Conditional = struct { branches: []const Branch, otherwise: ?[]const *Stmt };

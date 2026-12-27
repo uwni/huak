@@ -289,7 +289,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
 
         /// A whole formula has one return and no interval stack. Real-valued
         /// execution must retain discarded computations in order. Exact
-        /// polynomial extraction only needs the returned expression.
+        /// extraction visits the entire DAG, so it needs no separate checks.
         pub const Formula = struct {
             root: Root,
             checks: []const Observation,

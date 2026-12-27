@@ -7,6 +7,33 @@ const Machine = @import("../../Machine.zig");
 const Diagnostic = source.Diagnostic;
 const compile = compilation.compile;
 
+test "parameter slots preserve fixed order and put the variadic argument last" {
+    const ast = @import("../../ast.zig");
+    const t = std.testing;
+    var params: [8]ast.Parameter = undefined;
+    for (0..params.len + 1) |rest| {
+        var fixed: usize = 0;
+        for (&params, 0..) |*param, i| {
+            param.* = .{
+                .name = "p",
+                .annotation = null,
+                .span = .{ .start = i, .end = i + 1 },
+                .variadic = i == rest,
+                .named = i > rest,
+            };
+        }
+        const layout = ast.ParameterLayout.init(&params);
+        try t.expectEqual(rest, layout.positional);
+        for (params, 0..) |param, i| {
+            const expected = if (param.variadic) params.len - 1 else fixed;
+            try t.expectEqual(expected, layout.slot(i));
+            try t.expectEqual(param.span, layout.at(expected).span);
+            fixed += @intFromBool(!param.variadic);
+        }
+        try t.expectEqual(fixed, layout.fixed());
+    }
+}
+
 test "required and optional named parameters work in any order with punning and fresh defaults" {
     const input =
         \\events := []

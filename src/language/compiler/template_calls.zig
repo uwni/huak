@@ -18,8 +18,7 @@ const specialize = @import("specialize.zig");
 const ungroup = ast.ungroup;
 
 const TemplateParams = struct {
-    pos_count: usize,
-    fixed: usize,
+    layout: ast.ParameterLayout,
     names: []const []const u8,
     declared_kinds: []const ?Type,
     declared_variadic: ?Type,
@@ -29,9 +28,8 @@ const TemplateParams = struct {
 fn prepareTemplateParams(self: *Compiler, template: specialize.Template) !TemplateParams {
     const function = template.statement.value.function;
     const syntax = self.build.syntax_allocator;
-    const pos_count = ast.positionalCount(function.params);
-    const variadic_idx = ast.variadicIndex(function.params);
-    const fixed = function.params.len - @intFromBool(variadic_idx != null);
+    const layout = ast.ParameterLayout.init(function.params);
+    const fixed = layout.fixed();
 
     const names = try syntax.alloc([]const u8, fixed);
     const declared_kinds = try syntax.alloc(?Type, fixed);
@@ -42,26 +40,25 @@ fn prepareTemplateParams(self: *Compiler, template: specialize.Template) !Templa
     self.environment = self.build.environments[template.module];
     defer self.environment = saved_env;
     for (0..fixed) |slot| {
-        const param = ast.parameterAtSlot(function.params, slot);
+        const param = layout.at(slot);
         names[slot] = param.name;
         declared_kinds[slot] = if (param.annotation) |ann| try self.typeOf(ann) else null;
         param_kinds[slot] = declared_kinds[slot] orelse .any;
     }
-    if (variadic_idx) |vi| {
+    if (layout.rest) |vi| {
         // Parser always attaches an annotation (defaulting unannotated `rest...` to `any`).
         declared_variadic = try self.typeOf(function.params[vi].annotation.?);
     }
 
     return .{
-        .pos_count = pos_count,
-        .fixed = fixed,
+        .layout = layout,
         .names = names,
         .declared_kinds = declared_kinds,
         .declared_variadic = declared_variadic,
         .bind_params = .{
             .names = names,
             .kinds = param_kinds,
-            .positional_count = pos_count,
+            .positional_count = layout.positional,
             .variadic = declared_variadic,
         },
     };
@@ -95,7 +92,7 @@ fn bindTemplateArgs(
         const destination = binding.supply(label, .any) catch |err|
             return calls.supplyError(self, err, label, callee_name, argument.span);
         if (label) |l| try bound_named.append(syntax, l) else pos_seen += 1;
-        const expected: ?Type = if (destination < info.fixed) info.declared_kinds[destination] else info.declared_variadic;
+        const expected: ?Type = if (destination < info.layout.fixed()) info.declared_kinds[destination] else info.declared_variadic;
         const actual = try expressions.compileExpressionWithExpected(self, context, argument, expected);
         if (expected) |exp| try self.require(exp, actual.kind, argument.span);
         inputs.append(actual);
@@ -123,13 +120,13 @@ pub fn compileTemplateCall(
     var bound = try bindTemplateArgs(self, context, info, args, labels, call.name);
 
     const slot_types = try syntax.alloc(Type, function.params.len);
-    for (0..info.fixed) |slot| {
+    for (0..info.layout.fixed()) |slot| {
         if (bound.binding.slots[slot].value()) |supplied_type| {
             slot_types[slot] = info.declared_kinds[slot] orelse supplied_type;
         } else {
-            const param = ast.parameterAtSlot(function.params, slot);
+            const param = info.layout.at(slot);
             const default_expr = param.default orelse {
-                if (slot >= info.pos_count)
+                if (slot >= info.layout.positional)
                     return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ info.names[slot], call.name })
                 else
                     return self.fail(span, "missing argument '{s}' for '{s}'", .{ info.names[slot], call.name });
@@ -144,11 +141,11 @@ pub fn compileTemplateCall(
             }
         }
     }
-    if (info.declared_variadic) |v| slot_types[info.fixed] = v;
+    if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
     const callee_params = arguments.Parameters.bytecode(calls.callFunction(self, instantiated.function));
-    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.fixed], &bound.slots, bound.inputs, callee_params, call.name, span);
+    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.layout.fixed()], &bound.slots, bound.inputs, callee_params, call.name, span);
     return context.define(.{ .op = .call, .a = instantiated.function, .b = inputs.len }, inputs, instantiated.result, span);
 }
 
@@ -199,7 +196,7 @@ pub fn compileTemplateWith(
     const bound = try bindTemplateArgs(self, context, info, args, labels, function.name);
 
     const slot_types = try syntax.alloc(Type, function.params.len);
-    for (0..info.fixed) |slot| {
+    for (0..info.layout.fixed()) |slot| {
         if (bound.binding.slots[slot].value()) |supplied| {
             slot_types[slot] = info.declared_kinds[slot] orelse supplied;
         } else if (info.declared_kinds[slot]) |declared| {
@@ -208,7 +205,7 @@ pub fn compileTemplateWith(
             return self.fail(span, "cannot partially apply polymorphic function '{s}': unannotated parameter '{s}' must be bound in '.with'", .{ function.name, info.names[slot] });
         }
     }
-    if (info.declared_variadic) |v| slot_types[info.fixed] = v;
+    if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
     if (callee.origin) |site| {
@@ -237,8 +234,8 @@ pub fn instantiateForExpected(
     const syntax = self.build.syntax_allocator;
     const info = try prepareTemplateParams(self, template);
 
-    if (ast.requiredPositionalCount(function.params) > expected_sig.requiredPositionalCount() or
-        (info.declared_variadic == null and expected_sig.positional_count > info.pos_count) or
+    if (info.layout.requiredPositionalCount() > expected_sig.requiredPositionalCount() or
+        (info.declared_variadic == null and expected_sig.positional_count > info.layout.positional) or
         (expected_sig.variadic != null and info.declared_variadic == null))
     {
         return self.fail(span, "polymorphic function '{s}' does not match expected type {f}", .{ function.name, self.fmtType(Type.functionSignature(expected_sig_id)) });
@@ -249,10 +246,10 @@ pub fn instantiateForExpected(
     self.environment = self.build.environments[template.module];
     defer self.environment = saved_env;
 
-    for (0..info.fixed) |slot| {
-        const param = ast.parameterAtSlot(function.params, slot);
+    for (0..info.layout.fixed()) |slot| {
+        const param = info.layout.at(slot);
         const declared = info.declared_kinds[slot];
-        if (slot < info.pos_count) {
+        if (slot < info.layout.positional) {
             if (slot < expected_sig.positional_count) {
                 const exp_param = expected_sig.params[slot].kind;
                 if (declared) |d| {
@@ -283,7 +280,7 @@ pub fn instantiateForExpected(
             }
         }
     }
-    if (info.declared_variadic) |v| slot_types[info.fixed] = v;
+    if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
     self.environment = saved_env;
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
@@ -297,10 +294,9 @@ pub fn instantiateForExpected(
 /// Check whether a template's AST parameters satisfy a mixfix arity.
 pub fn checkMixfixTemplate(self: *Compiler, template_id: u32, name: []const u8, arity: usize, span: Span) !void {
     const function = self.build.templates.items[template_id].statement.value.function;
-    const pos_count = ast.positionalCount(function.params);
-    const variadic = ast.variadicIndex(function.params) != null;
+    const layout = ast.ParameterLayout.init(function.params);
     for (function.params) |param| if (param.named and param.default == null)
         return self.fail(span, "mixfix function '{s}' has required named parameter '{s}'", .{ name, param.name });
-    const ok = arity >= ast.requiredPositionalCount(function.params) and (variadic or arity <= pos_count);
+    const ok = arity >= layout.requiredPositionalCount() and (layout.rest != null or arity <= layout.positional);
     if (!ok) return self.fail(span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });
 }
