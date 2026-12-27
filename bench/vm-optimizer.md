@@ -1,0 +1,183 @@
+# Optimizing the register VM
+
+The [benchmark](vm.md) measures compilation and execution separately.
+Comparisons here use Zig 0.17.1 in ReleaseFast on arm64 macOS. The baseline
+for this pass is the register interpreter at `4158b0e`. Each comparison
+checks the same program, result and logical step count in both builds.
+Optimized and unoptimized compilations can have different budgets. Preserve
+each configuration's original accounting independently.
+
+## Compile-time work and ownership
+
+The built-in precedence groups have immutable names, associativity and a
+fixed transitive closure. [The precedence table](../src/language/precedence.zig)
+derives them once at comptime. A successful custom declaration starts a
+private table and only a custom table needs to publish its own metadata.
+Syntax storage owns per-module lookups, staging columns and temporary loop
+fixups. The program owns the linked descriptors, their payloads, final code
+and source locations. A specialized parameter default can still create
+other functions, constants and diagnostics during lowering. Its temporary
+code can expire without dropping those effects or resequencing defaults.
+
+[Propagation](../src/language/optimizer/propagation.zig) starts with unknown
+bindings. Only literals can seed a known value, and only a compatible store
+can make it available to another binding read. The validation pass checks
+for a literal and a matching read/write domain before building a control
+flow graph. At joins all executable predecessors must agree, including the
+bits of signed zero, quantity dimensions and possible handle operations.
+Loop back edges can revoke earlier replacements. Host effects invalidate
+knowledge about bindings while previously evaluated operands retain their
+values. Work, size and iteration bounds remain independent of VM limits.
+
+[Folding](../src/language/optimizer/folding.zig) uses the same numeric rules
+as execution. Failures remain at their original source sites. Removing a
+known branch can expose new propagation opportunities on the next round.
+Once a block contracts, its input boundary marks can serve as the reachability
+bitmap. The target map has room for entry plus one pending target per visited
+instruction. The same scratch then holds the final indices of surviving PCs.
+Backward edges, including self-jumps, retain their charge.
+
+The [register proof](../src/language/registers.zig) records entry heights
+and block boundaries in one allocation per function. An instruction enters
+the worklist once. Its unused destination in a private copy links pending
+PCs until assignment. The task planner borrows these columns before the
+compiler releases them. The opcode descriptions also generate specialized
+operand counts for variable-width windows and fixed cases.
+
+The table uses the [counting allocator](support/Counter.zig) for one
+optimized compilation of each standard input. Bytes include allocator
+capacity. Peak covers concurrent live requests during compilation and
+retained counts only the returned program. These metrics exclude the
+native stack and process RSS.
+
+| Input | Allocations before → after | Peak bytes before → after | Retained bytes before → after |
+| --- | ---: | ---: | ---: |
+| pi | 32 → 28 | 41,303 → 35,710 | 6,892 → 4,792 |
+| fib | 34 → 30 | 46,586 → 45,732 | 7,516 → 5,224 |
+| poly | 32 → 28 | 42,007 → 36,074 | 7,048 → 4,972 |
+| call | 42 → 32 | 48,924 → 43,550 | 5,992 → 5,392 |
+| trig | 31 → 26 | 29,910 → 28,880 | 6,430 → 2,418 |
+| rec | 41 → 22 | 29,646 → 27,588 | 5,406 → 2,474 |
+| mandel | 36 → 31 | 113,394 → 108,494 | 13,388 → 7,724 |
+| mat | 38 → 33 | 257,094 → 258,050 | 13,594 → 8,180 |
+| string | 32 → 28 | 46,232 → 36,274 | 7,358 → 5,300 |
+| list | 34 → 29 | 69,540 → 69,420 | 8,830 → 3,912 |
+| dict | 32 → 28 | 44,713 → 43,295 | 7,492 → 5,944 |
+| record | 51 → 35 | 55,828 → 42,638 | 6,990 → 3,876 |
+| units | 34 → 29 | 51,264 → 45,954 | 7,628 → 2,998 |
+
+The matrix program's 956-byte peak increase is repeatable. At the end of
+lowering the syntax arena grew from 92,900 to 97,118 bytes of capacity and
+the program arena shrank from 5,550 to 2,312. They coexist during
+optimization. Delaying allocation of the replacement table added two
+allocator requests on eight workloads. Indexing it by binding reads alone
+added two requests on nine workloads and increased the matrix peak to
+265,044 bytes. The simpler eager per-PC table remains.
+
+## Local copies, effects and calls
+
+For `a + (b * c)`, the multiplication can leave `a` in its local slot if
+its numeric mode excludes host calls. The read of `a` still checks
+initialization and pays its tick before either inner operand. Each pending
+local read points back to its predecessor in the expression, using the
+unused `b` field restored before publication. Reads are pushed and popped
+at most once. A block boundary, assignment, tagged operator or possible
+callback discards the proof. A call, list constructor or other contiguous
+window always gets private staging space, even for one argument. A local
+can refer to a mutable aggregate. Forwarding its slot gives no permission to
+reuse a field, an element or an operation on that aggregate.
+
+Only the binding of complete fixed-parameter calls that transfer their
+argument window is inlined. Matching scalars use the existing finite-value
+check in place. Conversion and materialization still use the normal binding
+rules. The call retains its original count, defaults validation, depth
+check and frame. Inlining a user function body by substituting expressions
+would need to reproduce the actual call site, argument order, logical
+frame, task boundaries and suspension points visible to reentrant hosts.
+The current interpreter already executes bytecode calls without native
+recursion. The [call contract](vm-calls.md) also applies to recursive calls.
+
+In a four-build rotation with 28 execution samples per case, isolating
+binding and operand decoding (`ae6a95b` to `de5b449`) changed recursive
+Fibonacci from 198.412 to 187.606 ms and the polynomial call loop from
+40.661 to 39.214 ms. Both retained their original steps and allocation
+counts. The same comparison showed 33.560 to 33.947 ms on matrix
+multiplication and 10.164 to 10.509 ms on record updates. Small differences
+outside the changed path need matched repeats.
+
+## Dispatch experiments
+
+The profile of Mandelbrot before this pass counted 6,268,800 coalesced
+local reads out of 16,030,473 dispatches. A separate scan of consecutive
+local reads before each general dispatch slowed all 13 benchmarks in
+21-sample comparisons. Mandelbrot went from 91.632 to 104.124 ms.
+Decoding a second load only after a coalesced read was cheaper. Against
+`de5b449`, 42 samples gave 93.375 to 90.614 ms on Mandelbrot and
+186.762 to 183.027 ms on recursive Fibonacci, with 33.947 to 34.402 ms
+on matrix multiplication. Restricting the second load to a coalesced
+local reduced the observed benefit to about 1% on both target cases.
+Neither speculative scanning scheme remains in the dispatch loop.
+
+A numeric producer can instead request the existing binding continuation
+for a matching fallthrough local store in the same block. The interpreter
+checks the actual instruction, input register and mode before following.
+The producer commits its temporary first. A store inside the budget and
+task interval pays its own step and validates the binding at its own PC.
+An operation with extra work, such as equality, uses the checked charge
+after paying for that work. The [prefix tests](../src/language/tests/machine/fusion.zig)
+exercise both paths with and without hints, including a task offer between
+the operations and a malformed store.
+
+## Common expressions and loop invariants
+
+Only successful immutable operations can be reused. An empty loop, an
+untaken branch or an earlier failure may prevent the first evaluation.
+Hoisting a division, power or local read before that edge could change the
+first diagnostic or make a valid script fail. A global, an aggregate or a
+host result can change even when the source expression repeats. The existing
+fixed-point pass propagates proven constant loop invariants. Explicit read
+checks and charges stay in place for dynamic operands. Multiplication and
+addition retain separate rounding, overflow and finite checks. No FMA
+contraction or reassociation is requested.
+
+For a specialized real power the [scalar evaluator](../src/language/machine/scalars.zig)
+can reuse the most recent successful result for the same two converted f64
+bit patterns. The first execution stays at its original PC. Each subsequent
+execution still reads and checks its operands, pays for the PC and commits
+its result independently. A different pair computes and replaces the
+entry. Quantity payloads, including dimensionless quantities, always use
+the dimension-aware operation. Two keys and one optional result use
+32 bytes on the tested target per invocation of the dispatch loop. A
+recursive bytecode call in that loop can reuse a result solely by value.
+Reentrant dispatch and worker tasks have their own storage. Nothing is
+retained by a function, frame or shared program.
+
+An experiment using four occurrences of `x^y` per iteration used 131,072
+iterations, initial `x = 1.125` and `y = 3.0`. The changing version assigns
+`x = (i % 8) + 1.0` at the start of every iteration. The control alternates
+the two bases 1.125 and 2.0 on successive powers. Medians below use 28
+samples per build in rotation. Columns add one execution change at a time
+after the call binding change. The prototype compiler in the last three
+columns still used the discarded lazy allocation experiment.
+
+| Execution, ms | Direct binding | + Forwarding | + Store fusion | + Power reuse |
+| --- | ---: | ---: | ---: | ---: |
+| Invariant power | 20.705 | 20.629 | 19.843 | 14.252 |
+| Changing power | 25.607 | 25.684 | 24.971 | 21.261 |
+| Alternating bases | 18.456 | 18.512 | 18.515 | 17.888 |
+| Invariant product | 17.259 | 17.088 | 15.754 | 15.912 |
+| rec | 183.498 | 185.422 | 178.388 | 178.125 |
+| mandel | 89.717 | 89.913 | 88.869 | 89.510 |
+| mat | 33.505 | 33.174 | 32.908 | 32.707 |
+| pi | 24.044 | 24.125 | 24.321 | 24.777 |
+| dict | 5.371 | 5.363 | 5.332 | 5.431 |
+
+Among these probes only the two repeated-power inputs exercise the intended
+cache hits. To check smaller effects, 12 further A/B/A rotations compared
+the intermediate direct-binding build `de5b449` (A) with the prototype
+in the last column (B). Against the mean of the controls per rotation,
+`pi` slowed by 1.06% and `call` by 0.57%. The median absolute A/A differences
+were 0.13% and 0.21% respectively. Both slowed down in 9 of 12 rotations.
+`dict` changed by −0.08% with an A/A difference of 0.64%. These deltas
+measure the incremental execution changes after direct binding. The whole
+phase has a different baseline and compiler configuration.

@@ -239,8 +239,9 @@ private window until it returns. Even a zero-argument call gets a result
 slot above the values still needed by the caller.
 
 The register layout lets a consumer within a block read a local directly.
-For a binary left operand, the intervening instruction must load a local,
-a global or a constant. The original load still checks initialization at
+A binary left operand can stay in its local slot across reads of locals,
+globals and constants and across [specialized numeric operations](vm-optimizer.md).
+The original load still checks initialization at
 its own PC. Its destination equals its source and `checksLocal()` identifies
 this case. Contiguous inputs always use temporaries, including one-item
 lists. This keeps arguments private during permutation and materialization.

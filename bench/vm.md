@@ -28,6 +28,7 @@ zig build bench -Dbench=vm -Doptimize=ReleaseFast -p "$prefix" -- mat
 
 集合负载的索引次数、元素表示、容量估计与对照结果见[集合执行说明](vm-collections.md)。
 执行预算的逻辑步数、调用栈和分段取指对照见[预算与诊断](vm-budget.md)。
+常量传播、局部变量转发、参数绑定及分配对照见[优化器与分发实验](vm-optimizer.md)。
 
 ## JSON Lines 字段
 
