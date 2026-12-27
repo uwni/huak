@@ -15,17 +15,18 @@ folding can still change how much work a different compilation executes.
 Let `p` be the first PC, `e` the exclusive end of the code or the next
 scheduling boundary and `r` the remaining budget. [Dispatch](../src/language/machine/interpreter.zig)
 uses `p + min(e - p, r)` as its fetch bound. Clipping the distance first
-also works with a full u64 budget on 32-bit targets. A branch ends the
-segment. An incoming jump starts at its actual target, even in hand-built
-code. A fallthrough across an unexecuted incoming edge can keep its bound.
-There is no length hint, preliminary code scan or per-PC allocation.
+also works with a full u64 budget on 32-bit targets. A taken jump starts
+at its actual target, even in hand-built code. A conditional jump that
+falls through keeps its bound. There is no length hint, preliminary
+code scan or per-PC allocation.
 
 Each fetched instruction increments the actual count. The VM never
 reserves steps beyond the current PC. A numeric operation that pays
 only its fetch step can dispatch a matching local store inside the same
 bound. The store increments the count again at its own PC. Direct
-addressing, dynamic charges, frame changes and possible callbacks end
-the segment. The next fetch uses the updated count. Internal charges can share one check
+addressing and dynamic charges recompute the bound from the next PC and
+the updated count. The scheduling boundary and register view remain valid
+on a straight-line path. Internal charges can share one check
 only between observable effects at a common origin. Exhaustion in a
 segment reports the first unpaid event, including its offset inside a
 combined PC. At a fetch outside the function or worker range, the
@@ -50,8 +51,11 @@ pins this continuation before executing script and restores it by frame
 index afterwards. A pending default saves the original cursor separately
 so it can resume a call with no enclosing script frame.
 
-The [scheduler](../src/language/machine/scheduling.zig) looks up the next
-region at segment entry. A worker uses the same VM with a private frame
+In a scheduled frame, [dispatch](../src/language/machine/interpreter.zig)
+asks the [scheduler](../src/language/machine/scheduling.zig) for a boundary
+on entry, on reaching that boundary and after a taken jump or host call.
+Frame changes and re-entry require a fresh register view. A worker
+uses the same VM with a private frame
 and instruction counter. Its outer depth includes the coordinator's
 ancestors. The [executor](../src/language/tasks/Executor.zig) installs
 only a structurally consistent plan for the canonical runtime. It relies

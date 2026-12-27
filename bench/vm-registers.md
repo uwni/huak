@@ -251,10 +251,9 @@ At nine slots, the call variant favored scalar integers and tagged
 floating-point values. The ratios converged near one for both integer
 variants at 1,024 slots. This synthetic experiment
 omits dispatch, class selection and layout metadata. It does not measure
-whole-program speed. The VM uses one tagged layout to preserve contiguous
-argument windows and a common frame lifetime. Numeric modes now identify
-individual scalar operands. Separating storage also requires identifying
-the representation of each slot across its lifetime.
+whole-program speed. The [full interpreter comparison](vm-storage.md)
+measures both indexed and statically grouped scalar storage, including
+dispatch, recursive frames and host re-entry.
 
 ## First measurements with register execution
 
