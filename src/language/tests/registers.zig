@@ -100,6 +100,59 @@ test "register allocation preserves a snapshot across writes, calls and incoming
     try t.expectEqual(2, code[9].dst);
 }
 
+test "nested numeric right operands forward outer locals without dropping checks or leaking links" {
+    var program = try @import("machine/testing.zig").registerProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    const input = [_]I{
+        .{ .op = .load_local, .a = 0, .b = 11 },
+        .{ .op = .load_local, .a = 1, .b = 12 },
+        .{ .op = .load_local, .a = 2, .b = 13 },
+        .{ .op = .load_local, .a = 3, .b = 14 },
+        .{ .op = .multiply },
+        .{ .op = .negate },
+        .{ .op = .subtract },
+        .{ .op = .add },
+        .{ .op = .return_value },
+    };
+    for ([_]bc.Type{ .int, .any }) |kind| {
+        var f = function(&input, &.{ .int, .int, .int, kind });
+        const layout = try bc.registers.allocate(&f, &program, t.allocator, t.allocator);
+        defer layout.deinit(t.allocator);
+        defer t.allocator.free(f.code);
+        const typed = kind.is(.int);
+        for (f.code[0..4], 0..) |read, pc| {
+            try t.expectEqual(typed or pc >= 2, read.checksLocal());
+            try t.expectEqual(input[pc].b, read.b);
+        }
+        try t.expectEqual(if (typed) @as(u32, 1) else 5, f.code[6].a);
+        try t.expectEqual(6, f.code[6].b);
+        try t.expectEqual(if (typed) @as(u32, 0) else 4, f.code[7].a);
+        try t.expectEqual(5, f.code[7].b);
+    }
+}
+
+test "a nested RHS with intervening writes, host effects or argument windows keeps snapshots" {
+    const load: I = .{ .op = .load_local };
+    const value: I = .{ .op = .constant };
+    const add: I = .{ .op = .add };
+    const stop: I = .{ .op = .return_value };
+    for ([_][]const I{
+        &.{ load, value, .{ .op = .store_local }, value, add, stop },
+        &.{ load, value, .{ .op = .store_global }, value, add, stop },
+        &.{ load, value, .{ .op = .call, .b = 1 }, add, stop },
+        &.{ load, value, .{ .op = .field }, add, stop },
+        &.{ load, load, .{ .op = .make_list, .a = 1 }, add, stop },
+        &.{ load, load, .{ .op = .duplicate }, add, add, stop },
+        &.{ load, value, .{ .op = .jump_if_false, .a = 5 }, value, .{ .op = .jump, .a = 6 }, load, add, stop },
+    }) |input| {
+        const f = try assign(input, &.{.int});
+        defer t.allocator.free(f.code);
+        try t.expectEqual(1, f.code[0].dst);
+        try t.expectEqual(1, f.code[input.len - 2].a);
+        try t.expectEqual(2, f.code[input.len - 2].b);
+    }
+}
+
 test "register allocation checks loop joins and ignores dead instruction sizes" {
     const f = try assign(&.{
         .{ .op = .constant },     .{ .op = .duplicate },                                 .{ .op = .jump_if_false, .a = 6 },

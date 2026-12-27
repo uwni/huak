@@ -20,7 +20,27 @@ fn accepts(comptime input: I.Scalar, value: Value) bool {
     };
 }
 
-pub inline fn execute(frame: View, ins: I) Error!void {
+/// One successful real power per invocation of the dispatch loop.
+/// Compare both scalar payloads after the same conversion as arithmetic.
+/// No identities, PCs, references into frames or failed results survive.
+pub const Power = struct {
+    base: u64 = undefined,
+    exponent: u64 = undefined,
+    result: ?f64 = null,
+
+    fn compute(self: *Power, vm: *Machine, x: f64, y: f64) Error!Value {
+        const base: u64 = @bitCast(x);
+        const exponent: u64 = @bitCast(y);
+        if (self.result) |n| {
+            if (base == self.base and exponent == self.exponent) return .{ .number = n };
+        }
+        const value = numeric.scalarArithmetic(.power, x, y) catch |err| return failures.numericFailure(vm, err);
+        self.* = .{ .base = base, .exponent = exponent, .result = value.number };
+        return value;
+    }
+};
+
+pub inline fn execute(frame: View, ins: I, power: *Power) Error!void {
     const vm = frame.machine;
     const info = ins.op.info();
     const binary = info.inputs == .ab;
@@ -50,10 +70,10 @@ pub inline fn execute(frame: View, ins: I) Error!void {
             // All unit combinations share the dimension and domain rules.
             // Unitless quantities can arrive through an ordinary float slot.
             if (left == .quantity or right == .quantity)
-                break :result try evaluate(vm, ins.op, bc.types.asQuantity(left) catch unreachable, bc.types.asQuantity(right) catch unreachable);
+                break :result try evaluate(vm, ins.op, bc.types.asQuantity(left) catch unreachable, bc.types.asQuantity(right) catch unreachable, power);
             const a = if (tags[0] == .int) left.int else left.number;
             const b = if (tags[1] == .int) right.int else right.number;
-            break :result try evaluate(vm, ins.op, a, b);
+            break :result try evaluate(vm, ins.op, a, b, power);
         } else return vm.fail("invalid bytecode instruction mode or operands", .{}),
     };
     if (info.effect == .value) try frame.output(ins.dst, 1);
@@ -68,10 +88,12 @@ fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {
     return numeric.negate(operand) catch |err| failures.numericFailure(vm, err);
 }
 
-fn evaluate(vm: *Machine, op: bc.Op, a: anytype, b: anytype) Error!Value {
+fn evaluate(vm: *Machine, op: bc.Op, a: anytype, b: anytype, power: *Power) Error!Value {
     if (numeric.comparisonOp(op)) |cmp| {
         const order = numeric.compareFinite(a, b) catch |err| return failures.numericFailure(vm, err);
         return .{ .boolean = cmp.matches(order) };
     }
+    if (@TypeOf(a) != bc.types.units.Quantity and @TypeOf(b) != bc.types.units.Quantity and op == .power)
+        return power.compute(vm, bc.types.scalarQuantity(a).value, bc.types.scalarQuantity(b).value);
     return numeric.scalarArithmetic(op, a, b) catch |err| failures.numericFailure(vm, err);
 }

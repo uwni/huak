@@ -23,7 +23,7 @@ pub const Follow = enum { none, branch, bind };
 pub fn follower(self: Instruction, next: Instruction) Follow {
     if (next.mode != .tagged or next.b != self.dst) return .none;
     if (next.op == .jump_if_false and self.op.info().numeric == .boolean) return .branch;
-    if (next.op == .store_local and self.op.info().effect == .iteration) return .bind;
+    if (next.op == .store_local and (self.op.info().effect == .iteration or self.mode.inputs() != null)) return .bind;
     return .none;
 }
 

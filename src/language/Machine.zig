@@ -365,6 +365,7 @@ test {
     _ = @import("tests/machine/callbacks.zig");
     _ = @import("tests/machine/function_calls.zig");
     _ = @import("tests/machine/transfer.zig");
+    _ = @import("tests/machine/fusion.zig");
     _ = @import("tests/machine/interpreter.zig");
     _ = @import("tests/machine/registers.zig");
     _ = @import("tests/machine/scalars.zig");

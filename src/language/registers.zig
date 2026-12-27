@@ -88,10 +88,10 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     const facts = if (spill) try scratch.alloc(specialization.Fact, peak) else &small;
     defer if (spill) scratch.free(facts);
     var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
-    var start: usize = 0;
+    var forwarding: Forwarding = .{};
     for (code, heights, starts, 0..) |*ins, height, boundary, ip| {
         if (ins.mode != .unallocated or ins.follow != .none or ins.transfer) return error.InvalidBytecode;
-        if (boundary) start = ip;
+        if (boundary) forwarding = .{};
         const before = height orelse {
             ins.mode = .dead;
             continue;
@@ -112,13 +112,10 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
             .ab => {
                 ins.a = base;
                 ins.b = std.math.add(u32, base, 1) catch return error.BytecodeCapacity;
-                forwardLocals(ins, code[start..ip]);
             },
-            .b => |count| {
-                ins.b = base;
-                if (count == .one) forwardLocals(ins, code[start..ip]);
-            },
+            .b => ins.b = base,
         }
+        forwarding.apply(code, ip, base);
     }
     // Coalescing can remove the last use of a slot. Every non-local input
     // comes from an earlier write on its path, so writes determine the peak.
@@ -126,14 +123,15 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     var first_call = code.len;
     for (code, starts, 0..) |*ins, boundary, ip| {
         if (ins.mode == .dead) continue;
+        if (ins.op == .load_local) ins.b = function.code[ip].b;
         const regs = ins.registers(std.math.maxInt(u32)) catch return error.BytecodeCapacity;
         frame_len = @max(frame_len, regs.writes.base + regs.writes.len);
-        // A comparison can consume its own fallthrough branch only within
-        // one block. Both iterator edges deliberately share the binding PC.
+        // Fuse a scalar with its store or branch only within one block.
+        // Both iterator edges deliberately share the binding PC.
         // Keep the PC intact for other incoming edges and exact charging.
         switch (ins.op) {
             .call => first_call = @min(first_call, ip),
-            .jump_if_false => if (!boundary) {
+            .jump_if_false, .store_local => if (!boundary) {
                 code[ip - 1].follow = code[ip - 1].follower(ins.*);
             },
             .iterate_test => ins.follow = ins.follower(code[ip + 1]),
@@ -153,32 +151,47 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     return .{ .columns = columns };
 }
 
-/// A local immediately consumed by a scalar operand needs only its original
-/// initialization check. For the left operand the intervening producer must
-/// itself be a simple read. Never cross a block boundary, store or call, and
-/// never forward into a contiguous window (even one of runtime length one).
-fn forwardLocals(ins: *Instruction, block: []Instruction) void {
-    if (block.len == 0) return;
-    const right = &block[block.len - 1];
-    if (right.op == .load_local) {
-        right.dst = right.a;
-        ins.b = right.a;
+/// Pending local reads are nested in expression order. Link their PCs in
+/// the unused b field of the private copy, restored before publication.
+/// Each read is pushed once and popped at most once, even for a deep RHS.
+const Forwarding = struct {
+    const end = std.math.maxInt(u32);
+    top: u32 = end,
+
+    fn apply(self: *Forwarding, code: []Instruction, ip: usize, base: u32) void {
+        const ins = &code[ip];
+        if (ins.op == .load_local) {
+            ins.b = self.top;
+            self.top = @intCast(ip);
+            return;
+        }
+        const inputs = ins.op.info().inputs;
+        while (self.top != end) {
+            const pc = self.top;
+            const load = &code[pc];
+            if (load.dst < base) break;
+            self.top = load.b;
+            // Only individual operands can name a local. Even one-element
+            // argument windows require a private consecutive temporary.
+            if (inputs == .ab and load.dst == base) {
+                ins.a = load.a;
+                if (ip - pc == 2) {
+                    const right = &code[ip - 1];
+                    if (right.op == .constant or right.op == .load_global) {
+                        right.dst = base;
+                        ins.b = base;
+                    }
+                }
+            } else if (inputs == .ab or (inputs == .b and inputs.b == .one)) {
+                ins.b = load.a;
+            } else continue;
+            load.dst = load.a;
+        }
+        // Only validated numeric modes exclude host operators. Keep the
+        // original snapshot across all other effects, stores and calls.
+        if (ins.op != .constant and ins.op != .load_global and ins.mode.inputs() == null) self.top = end;
     }
-    if (ins.op.info().inputs != .ab or block.len < 2) return;
-    const left = &block[block.len - 2];
-    if (left.op != .load_local) return;
-    switch (right.op) {
-        .load_local => {},
-        .constant, .load_global => {
-            // The right producer can reuse the released temporary.
-            right.dst = left.dst;
-            ins.b = left.dst;
-        },
-        else => return,
-    }
-    left.dst = left.a;
-    ins.a = left.a;
-}
+};
 
 test {
     _ = @import("tests/registers.zig");

@@ -1,0 +1,280 @@
+//! Dispatch combinations are valid at every entry and budget prefix.
+const std = @import("std");
+const t = std.testing;
+const bc = @import("../../bytecode.zig");
+const Machine = @import("../../Machine.zig");
+const testing = @import("testing.zig");
+const I = bc.Instruction;
+
+fn script(code: []const I) bc.Function {
+    return .{
+        .name = "script",
+        .parameters = &.{},
+        .local_types = &.{ .int, .int },
+        .frame_len = 4,
+        .result = .unit,
+        .code = code,
+    };
+}
+
+const check: I = .{ .op = .load_local, .mode = .tagged };
+const halt: I = .{ .op = .halt, .mode = .tagged };
+const init_local = [_]I{
+    .{ .op = .constant, .mode = .tagged, .dst = 2 },
+    .{ .op = .store_local, .mode = .tagged, .b = 2 },
+};
+
+test "local read prefixes preserve every write and malformed operand at a branch target" {
+    for ([_]struct { ins: I, message: []const u8 }{
+        .{ .ins = .{ .op = .load_local, .mode = .tagged, .a = 1, .dst = 1 }, .message = "local variable is used before initialization" },
+        .{ .ins = .{ .op = .load_local, .mode = .tagged, .a = 2, .dst = 2 }, .message = "invalid bytecode local index" },
+        .{ .ins = .{ .op = .load_local, .mode = .tagged, .dst = 1 }, .message = "invalid bytecode register index" },
+        .{ .ins = .{ .op = .load_local, .mode = .int }, .message = "invalid bytecode instruction mode or operands" },
+        .{ .ins = .{ .op = .load_local, .mode = .dead }, .message = "invalid bytecode instruction mode or operands" },
+    }) |case| {
+        const code = init_local ++ [_]I{
+            .{ .op = .jump, .mode = .tagged, .a = 4 },
+            .{ .op = .load_local, .mode = .tagged, .a = 1, .dst = 1 },
+            check,
+            .{ .op = .load_local, .mode = .tagged, .dst = 3 },
+            check,
+            case.ins,
+            halt,
+        };
+        var entry = script(&code);
+        var sites: [code.len]bc.Location = undefined;
+        for (&sites, 0..) |*site, pc| site.* = .{ .span = .{ .start = pc, .end = pc + 1 } };
+        entry.locations = .{ .wide = &sites };
+        var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 7 }}, &.{}, &.{});
+        defer program.deinit();
+        for (3..9) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            const pc = @min(limit + 1, 7);
+            try t.expectEqual(pc, vm.cursor.instruction.ip);
+            try t.expectEqual(@min(7, limit), vm.steps);
+            try t.expectEqual(@min(8, limit + 1), vm.frames.items[0].ip);
+            try t.expectEqual(sites[pc].span, vm.failure.?.diagnostic.span);
+            try t.expectEqual(limit >= 5, vm.registers.status.items[3] == .value);
+            if (limit >= 5) try t.expectEqual(7, vm.registers.values.items[3].int);
+            if (limit >= 7) try t.expectEqualStrings(case.message, vm.failure.?.text());
+        }
+    }
+}
+
+test "the next task is offered before reading its locals" {
+    const Hook = struct {
+        offered: bool = false,
+
+        fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            if (region.start != 3 or vm.steps != 3 or vm.cursor.instruction.ip != 3 or vm.registers.status.items[3] != .empty)
+                return error.RuntimeFailed;
+            self.offered = true;
+            return false;
+        }
+    };
+    const code = init_local ++ [_]I{
+        check,
+        .{ .op = .load_local, .mode = .tagged, .dst = 3 },
+        check,
+        .{ .op = .add, .mode = .int, .a = 3, .b = 0, .dst = 2 },
+        .{ .op = .store_global, .mode = .tagged, .b = 2 },
+        halt,
+    };
+    var program = try testing.registerProgram(&.{script(&code)}, &.{.{ .int = 7 }}, &.{"sum"}, &.{.int});
+    defer program.deinit();
+    program.task_regions = &.{.{ .function = 0, .start = 3, .end = 7, .tasks = &.{} }};
+    var hook: Hook = .{};
+    var vm = try Machine.init(t.allocator, &program, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{});
+    defer vm.deinit();
+    _ = try vm.execute(&.{});
+    try t.expect(hook.offered);
+    try t.expectEqual(8, vm.steps);
+    try t.expectEqual(14, vm.getGlobalAt(0).?.int);
+}
+
+test "paired local, global and constant reads preserve the second operand failure" {
+    for ([_]struct { ins: I, message: []const u8 }{
+        .{ .ins = .{ .op = .constant, .mode = .tagged, .dst = 3, .a = 2 }, .message = "invalid bytecode constant index" },
+        .{ .ins = .{ .op = .constant, .mode = .tagged, .dst = 3, .a = 1 }, .message = "arithmetic produced a non-finite value" },
+        .{ .ins = .{ .op = .load_global, .mode = .tagged, .dst = 3 }, .message = "variable 'unset' is used before initialization" },
+        .{ .ins = .{ .op = .load_global, .mode = .tagged, .a = 1, .dst = 3 }, .message = "invalid bytecode global index" },
+    }) |case| {
+        const code = init_local ++ [_]I{ check, case.ins, halt };
+        var program = try testing.registerProgram(&.{script(&code)}, &.{ .{ .int = 7 }, .{ .number = std.math.nan(f64) } }, &.{"unset"}, &.{.number});
+        defer program.deinit();
+        for (3..6) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(3, vm.cursor.instruction.ip);
+            try t.expectEqual(@min(limit, 4), vm.steps);
+            try t.expectEqual(@min(limit, 4), vm.frames.items[0].ip);
+            try t.expectEqual(.empty, vm.registers.status.items[3]);
+            try t.expectEqualStrings(if (limit == 3) "instruction limit (3) exceeded" else case.message, vm.failure.?.text());
+        }
+    }
+}
+
+test "scalar store fusion charges each PC, keeps paid writes and rechecks stale hints" {
+    for ([_]struct { store: I, result: ?i64 = null, message: []const u8 }{
+        .{ .store = .{ .op = .store_local, .mode = .tagged, .a = 1, .b = 3 }, .result = 14, .message = "invalid bytecode constant index" },
+        .{ .store = .{ .op = .store_local, .mode = .tagged, .a = 1, .b = 2 }, .result = 7, .message = "invalid bytecode constant index" },
+        .{ .store = .{ .op = .store_local, .mode = .tagged, .a = 2, .b = 3 }, .message = "invalid bytecode local index" },
+        .{ .store = .{ .op = .store_local, .mode = .tagged, .a = 1, .b = 4 }, .message = "invalid bytecode register index" },
+        .{ .store = .{ .op = .store_local, .mode = .to_number, .a = 1, .b = 3 }, .message = "invalid bytecode numeric conversion" },
+        .{ .store = .{ .op = .store_local, .mode = .int, .a = 1, .b = 3 }, .message = "invalid bytecode instruction mode or operands" },
+    }) |case| {
+        for (std.enums.values(I.Follow)) |hint| {
+            const code = init_local ++ [_]I{
+                .{ .op = .add, .mode = .int, .a = 2, .b = 2, .dst = 3, .follow = hint },
+                case.store,
+                .{ .op = .constant, .mode = .tagged, .a = 5 },
+            };
+            var program = try testing.registerProgram(&.{script(&code)}, &.{.{ .int = 7 }}, &.{}, &.{});
+            defer program.deinit();
+            for (2..6) |limit| {
+                var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+                defer vm.deinit();
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                const pc: usize = if (case.result != null) 4 else 3;
+                try t.expectEqual(@min(limit, pc), vm.cursor.instruction.ip);
+                try t.expectEqual(@min(limit, pc + 1), vm.steps);
+                try t.expectEqual(vm.steps, vm.frames.items[0].ip);
+                try t.expectEqual(limit >= 3, vm.registers.status.items[3] == .value);
+                if (limit >= 3) try t.expectEqual(14, vm.registers.values.items[3].int);
+                const written = limit >= 4 and case.result != null;
+                try t.expectEqual(written, vm.registers.status.items[1] == .value);
+                if (written) try t.expectEqual(case.result.?, vm.registers.values.items[1].int);
+                if (limit > pc) try t.expectEqualStrings(case.message, vm.failure.?.text());
+            }
+        }
+    }
+}
+
+test "compiled arithmetic and equality bind only a matching fallthrough store" {
+    const source =
+        \\fn check_sum(a:int, b:int) -> int
+        \\    sum := a + b
+        \\    same := sum == a
+        \\    if same then return b end
+        \\    return sum
+        \\end
+        \\result := check_sum(3,4)
+    ;
+    const compiler = @import("../../compiler.zig");
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, source, "sum.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const functions = try t.allocator.dupe(bc.Function, program.functions);
+        defer t.allocator.free(functions);
+        const code = try t.allocator.dupe(I, functions[1].code);
+        defer t.allocator.free(code);
+        var pairs: usize = 0;
+        for (code, 0..) |*ins, pc| {
+            if (ins.follow != .bind) continue;
+            try t.expect(ins.op == .add or ins.op == .equal);
+            try t.expectEqual(.store_local, code[pc + 1].op);
+            try t.expectEqual(ins.dst, code[pc + 1].b);
+            ins.follow = .none;
+            pairs += 1;
+        }
+        try t.expectEqual(2, pairs);
+        functions[1].code = code;
+        var plain = program;
+        plain.functions = functions;
+        for (0..64) |limit| {
+            var a = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer a.deinit();
+            var b = try Machine.init(t.allocator, &plain, .{}, .{ .instructions = limit });
+            defer b.deinit();
+            if (a.execute(&.{})) |_| {
+                _ = try b.execute(&.{});
+                try t.expectEqual(7, a.getGlobal("result").?.int);
+                try t.expectEqualDeep(b.globals, a.globals);
+                try t.expectEqual(b.steps, a.steps);
+                break;
+            } else |err| try t.expectEqual(error.RuntimeFailed, err);
+            try t.expectError(error.RuntimeFailed, b.execute(&.{}));
+            try t.expectEqualDeep(b.cursor, a.cursor);
+            try t.expectEqualDeep(b.failure.?.trace, a.failure.?.trace);
+            try t.expectEqualStrings(b.failure.?.text(), a.failure.?.text());
+            try t.expectEqualDeep(b.registers.status.items, a.registers.status.items);
+            try t.expectEqual(b.steps, a.steps);
+        } else return error.NoSuccessfulPrefix;
+    }
+}
+
+test "a task offer between scalar and store precedes that store and its budget check" {
+    const Hook = struct {
+        offered: bool = false,
+
+        fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            if (region.start != 3 or vm.steps != 3 or vm.cursor.instruction.ip != 3 or
+                vm.registers.status.items[1] != .empty or vm.registers.status.items[3] != .value or
+                vm.registers.values.items[3].int != 14) return error.RuntimeFailed;
+            self.offered = true;
+            return false;
+        }
+    };
+    const code = init_local ++ [_]I{
+        .{ .op = .add, .mode = .int, .a = 2, .b = 2, .dst = 3, .follow = .bind },
+        .{ .op = .store_local, .mode = .tagged, .a = 1, .b = 3 },
+        halt,
+    };
+    var program = try testing.registerProgram(&.{script(&code)}, &.{.{ .int = 7 }}, &.{}, &.{});
+    defer program.deinit();
+    program.task_regions = &.{.{ .function = 0, .start = 3, .end = 4, .tasks = &.{} }};
+    for (3..5) |limit| {
+        var hook: Hook = .{};
+        var vm = try Machine.init(t.allocator, &program, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{ .instructions = limit });
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expect(hook.offered);
+        try t.expectEqual(limit, vm.cursor.instruction.ip);
+        try t.expectEqual(limit, vm.steps);
+        try t.expectEqual(limit == 4, vm.registers.status.items[1] == .value);
+    }
+}
+
+test "repeated powers preserve input bits, output registers, changed exponents and arithmetic failures" {
+    const power: I = .{ .op = .power, .mode = .number, .a = 2, .b = 3, .dst = 4 };
+    const code = [_]I{
+        .{ .op = .constant, .mode = .tagged, .dst = 2 },
+        .{ .op = .constant, .mode = .tagged, .dst = 3, .a = 1 },
+        power,
+        .{ .op = .store_global, .mode = .tagged, .b = 4 },
+        .{ .op = .power, .mode = .number, .a = 2, .b = 3, .dst = 5 },
+        .{ .op = .constant, .mode = .tagged, .dst = 2, .a = 2 },
+        power,
+        .{ .op = .store_global, .mode = .tagged, .b = 4, .a = 1 },
+        .{ .op = .constant, .mode = .tagged, .dst = 3, .a = 3 },
+        power,
+        .{ .op = .constant, .mode = .tagged, .dst = 3, .a = 4 },
+        power,
+        halt,
+    };
+    var entry = script(&code);
+    entry.frame_len = 6;
+    var program = try testing.registerProgram(&.{entry}, &.{
+        .{ .number = 0.0 }, .{ .number = 3.0 }, .{ .number = -0.0 }, .{ .number = 0.0 }, .{ .number = -1.0 },
+    }, &.{ "a", "b" }, &.{ .number, .number });
+    defer program.deinit();
+    for (2..14) |limit| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(@min(limit, 11), vm.cursor.instruction.ip);
+        try t.expectEqual(@min(limit, 12), vm.steps);
+        try t.expectEqual(limit >= 5, vm.registers.status.items[5] == .value);
+        if (limit >= 4) try t.expect(!std.math.signbit(vm.getGlobalAt(0).?.number));
+        if (limit >= 5) try t.expect(!std.math.signbit(vm.registers.values.items[5].number));
+        if (limit >= 8) try t.expect(std.math.signbit(vm.getGlobalAt(1).?.number));
+        if (limit >= 10) try t.expectEqual(1.0, vm.registers.values.items[4].number);
+        if (limit >= 12) try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+    }
+}

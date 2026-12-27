@@ -21,6 +21,7 @@ const scheduling = @import("scheduling.zig");
 const Error = Machine.Error;
 
 pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
+    var power: scalars.Power = .{};
     dispatch: while (self.frames.items.len != 0) {
         const index = self.frames.items.len - 1;
         const active = self.frames.items[index];
@@ -58,9 +59,12 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 self.steps += 1;
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
-                        try scalars.execute(frame, ins);
-                        if (ins.follow == .none and ins.op.info().extra == .none) continue;
-                        if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip);
+                        try scalars.execute(frame, ins, &power);
+                        if (ins.follow != .branch and ins.op.info().extra == .none) {
+                            if (ins.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
+                            continue;
+                        }
+                        if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip, false);
                         continue :block;
                     }
                     if (!ins.mode.accepts(ins.op)) return self.fail("invalid bytecode instruction mode or operands", .{});
@@ -144,7 +148,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
                             try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
                         }
-                        if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip);
+                        if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip, false);
                         continue :block;
                     },
                     .jump, .jump_if_false => {
@@ -160,7 +164,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     .iterate_test, .iterate_advance => {
                         const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
                         if (more == (ins.op == .iterate_advance)) ip = try target(self, code, ins);
-                        if (more and ins.follow != .none and can_follow) try follow(frame, function, ins, &ip);
+                        if (more and ins.follow != .none and can_follow) try follow(frame, function, ins, &ip, false);
                         continue :block;
                     },
                     .call, .call_builtin, .call_value, .bind_function => {
@@ -283,14 +287,14 @@ inline fn storeLocal(frame: View, function: *const bytecode.Function, ins: bytec
 
 /// Keep both writes and both PCs. A stale hint or a task boundary simply
 /// returns control to the normal dispatch of the successor.
-inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize) Error!void {
+inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize, comptime within_limit: bool) Error!void {
     const code = function.code;
     if (ip.* >= code.len) return;
     const next = code[ip.*];
     if (ins.follower(next) != ins.follow) return;
     const vm = frame.machine;
     vm.cursor.instruction.ip = ip.*;
-    try vm.charge(1);
+    if (within_limit) vm.steps += 1 else try vm.charge(1);
     ip.* += 1;
     switch (ins.follow) {
         .branch => if (!frame.values[ins.dst].boolean) {
