@@ -7,6 +7,21 @@ const t = std.testing;
 const propagation = @import("../../optimizer/propagation.zig");
 const testing = @import("testing.zig");
 
+test "private iterator slots cannot replace ordinary reads even with literal inputs" {
+    var constants = try testing.pool(t.allocator, &.{.{ .int = 1 }});
+    defer constants.deinit(t.allocator);
+    for (0..3) |slot| {
+        const code = [_]bc.Instruction{
+            testing.ins(.constant, 0),     testing.ins(.constant, 0),                testing.ins(.constant, 0),
+            testing.ins(.iterate_test, 6), testing.ins(.load_local, @intCast(slot)), testing.ins(.pop, 0),
+            testing.ins(.pop, 0),          testing.ins(.halt, 0),
+        };
+        const result = try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .local_types = &.{ .int, .int, .int } });
+        defer if (result) |rewritten| t.allocator.free(rewritten);
+        try t.expect(result == null);
+    }
+}
+
 test "propagation follows known branch edges through arithmetic and local stores" {
     var constants = try testing.pool(t.allocator, &.{ .{ .int = 2 }, .{ .int = 3 }, .{ .int = 5 } });
     defer constants.deinit(t.allocator);

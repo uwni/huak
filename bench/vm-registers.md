@@ -160,6 +160,24 @@ successor separately for a stale hint, a worker entry frame or an entry
 with active task scheduling. Symbolic execution still sees the comparison
 and jump separately. See the [layout, prefix, alias and reentry tests](../src/language/tests/machine/iteration.zig).
 
+### Compile scratch after restoring the logical joins
+
+For the matrix workload, the added states exposed growth of nested arenas.
+Propagation and folding each own a temporary arena. A further arena around
+both passes kept scratch capacity until the end of the optimization round.
+The passes now release scratch directly to the backing allocator. The next
+round takes ownership of the folded instructions without an extra copy.
+
+| Matrix compilation | Allocations | Cumulative bytes | Peak live bytes | Retained program bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Stack baseline | 24 | 514558 | 303070 | 16662 |
+| Initial compact edges | 27 | 349214 | 220446 | 15654 |
+| Logical joins with nested arenas | 29 | 1030386 | 561032 | 15654 |
+| Per-pass scratch | 38 | 448338 | 257918 | 15654 |
+
+The per-pass allocation count is higher. The reduction in peak capacity
+comes from shorter scratch lifetimes and excludes process RSS.
+
 ### Initial comparison with numeric register execution
 
 This ReleaseFast sample compares `be2eabe` with the first loop build

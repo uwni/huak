@@ -89,20 +89,22 @@ pub fn optimize(allocator: Allocator, code: []const Instruction, constants: *std
     var owned: ?[]const Instruction = null;
     defer if (owned) |previous| backing.free(previous);
     for (0..limits.rounds) |_| {
-        var temporary: std.heap.ArenaAllocator = .init(backing);
-        defer temporary.deinit();
-        const scratch = temporary.allocator();
-        const propagated = try propagation.rewrite(scratch, current, allocator, constants, .{
+        // Each pass owns its scratch arena. Return it to the backing
+        // allocator before the next pass and retain only the output code.
+        const propagated = try propagation.rewrite(backing, current, allocator, constants, .{
             .global_types = context.global_types,
             .local_types = context.local_types,
             .argument_bindings = context.argument_bindings,
         });
-        const rewritten = try folding.fold(scratch, propagated orelse current, context.locations, allocator, constants, pool_index);
-        if (sameCode(current, rewritten)) break;
-        const next = try backing.dupe(Instruction, rewritten);
+        defer if (propagated) |replacement| backing.free(replacement);
+        const rewritten = try folding.fold(backing, propagated orelse current, context.locations, allocator, constants, pool_index);
+        if (sameCode(current, rewritten)) {
+            backing.free(rewritten);
+            break;
+        }
         if (owned) |previous| backing.free(previous);
-        owned = next;
-        current = next;
+        owned = rewritten;
+        current = rewritten;
     }
     return allocator.dupe(Instruction, current);
 }

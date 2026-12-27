@@ -243,10 +243,10 @@ fn iterate(self: *Analysis, block: propagation.Block) Allocator.Error!void {
     const body = if (ins.op == .iterate_test) block.end else ins.a;
     if (ins.op == .iterate_test) {
         if (!self.charge(Iteration.slots)) return;
-        for (0..window.len) |i| {
-            const slot = window.base + window.len - 1 - i;
-            self.store(locals + slot, self.bindings.local_types[slot]);
-        }
+        // Successful entry makes these slots private. Even literal
+        // operands cannot justify replacing a later ordinary local read.
+        for (0..window.len) |_| _ = self.pop();
+        @memset(self.current[locals + window.base ..][0..window.len], .{ .may_handle = false });
     } else {
         if (!self.charge(Iteration.decision)) return;
         if (self.stack.items.len > propagation.limits.stack - Iteration.slots) {
