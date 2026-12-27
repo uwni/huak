@@ -185,6 +185,24 @@ test "every iterator budget prefix commits exactly the paid private stores and u
     try t.expectEqual(pcs.len, vm.steps);
 }
 
+test "empty loops leave no readable private locals on the exit edge" {
+    for ([_]bool{ false, true }) |list| for (0..3) |slot| {
+        var code = [_]I{ one, two, stride, entry, bind, back, discard, halt };
+        if (list) {
+            code[1] = .{ .op = .make_list, .mode = .tagged, .dst = 4, .b = 4 };
+            code[2] = .{ .op = .iterate_init, .mode = .tagged, .dst = 4, .a = 1, .b = 4 };
+        }
+        code[6] = .{ .op = .load_local, .mode = .tagged, .a = @intCast(slot), .dst = 4 };
+        var program = try testing.registerProgram(&.{script(&code)}, &.{ .{ .int = 2 }, .{ .int = 1 } }, &.{}, &.{});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(6, vm.cursor.instruction.ip);
+        try t.expectEqualStrings("local variable is used before initialization", vm.failure.?.text());
+    };
+}
+
 test "entry does not inspect an uninitialized operand before its store is charged" {
     for (0..3) |missing| {
         var code = [_]I{ one, two, stride, entry, halt };

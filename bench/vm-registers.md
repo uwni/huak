@@ -108,7 +108,9 @@ survive a nested loop. A user assignment to `rI` leaves the cursor alone.
 operands in reverse order, then tests the first value. On success the
 cursor's status records the representation and direction. The following
 slots have distinct limit and stride markers. Only entry can install the
-pattern. A write to any member or an overlapping iterator invalidates it.
+pattern. An empty loop clears all three markers before exiting, so the
+private slots cannot be read as ordinary locals on either edge. A write
+to any member or an overlapping iterator invalidates the pattern.
 An advance checks the frame boundary and all three roles before reading
 typed payloads. Each activation owns its own markers. Calls can relocate
 the frame, and returning releases the markers with the slots.

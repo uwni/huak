@@ -50,7 +50,12 @@ pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bo
     if (kind) |tag| {
         frame.status[ins.b..][0..3].* = .{ tag, .limit, .stride };
         frame.put(ins.dst, try item(vm, tag, state));
-    } else frame.put(ins.dst, .unit);
+    } else {
+        // No active cursor exists, and the three setup stores are private
+        // on the exit edge just as they are on the edge into the body.
+        @memset(frame.status[ins.b..][0..Iteration.slots], .empty);
+        frame.put(ins.dst, .unit);
+    }
     try vm.tick(); // branch
     return kind != null;
 }
