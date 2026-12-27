@@ -48,6 +48,22 @@ test "register allocation reuses the consumed suffix and coalesces local checks"
     try t.expectEqual(0, code[9].b);
 }
 
+test "register allocation bounds direct call cleanup by the supplied arguments" {
+    // All four sites share three temporaries. Only the last two can
+    // afford to surrender the complete suffix on every return.
+    const f = try assign(&.{
+        .{ .op = .constant }, .{ .op = .call, .b = 1 },
+        .{ .op = .call },     .{ .op = .call, .b = 1 },
+        .{ .op = .call },     .{ .op = .halt },
+    }, &.{});
+    defer t.allocator.free(f.code);
+    try t.expectEqual(3, f.frame_len);
+    for (f.code[1..5], [_]bool{ false, false, true, true }) |call, expected| {
+        try t.expectEqual(expected, call.transfer);
+        try t.expect((try call.registers(f.frame_len)).discard.len <= call.b);
+    }
+}
+
 test "register allocation keeps both local and temporary indices wider than u16" {
     const high = 1 << 16;
     const locals = try t.allocator.alloc(bc.Type, high + 1);

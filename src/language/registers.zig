@@ -91,9 +91,6 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
         ins.mode = .tagged;
         if (scalar) |*state| state.select(ins, before, n, boundary);
         ins.dst = if (n.produced != 0 or info.inputs == .dst) base else 0;
-        // The height proof includes all incoming edges. Only the prefix
-        // below dst survives this call, even with no arguments.
-        ins.transfer = ins.op == .call;
         switch (info.inputs) {
             // Windows with two immediates start at dst. The lower prefix is
             // still live and the entire argument window is private to this PC.
@@ -112,6 +109,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     // Coalescing can remove the last use of a slot. Every non-local input
     // comes from an earlier write on its path, so writes determine the peak.
     var frame_len = locals;
+    var first_call = code.len;
     for (code, starts, 0..) |*ins, boundary, ip| {
         if (ins.mode == .dead) continue;
         const regs = ins.registers(std.math.maxInt(u32)) catch return error.BytecodeCapacity;
@@ -120,6 +118,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
         // one block. Both iterator edges deliberately share the binding PC.
         // Keep the PC intact for other incoming edges and exact charging.
         switch (ins.op) {
+            .call => first_call = @min(first_call, ip),
             .jump_if_false => if (!boundary) {
                 code[ip - 1].follow = code[ip - 1].follower(ins.*);
             },
@@ -127,6 +126,13 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
             .iterate_advance => ins.follow = ins.follower(code[ins.a]),
             else => {},
         }
+    }
+    // All incoming edges keep live values below dst. Transfer only if
+    // restoring the final frame clears at most one flag per argument.
+    // Otherwise an unrelated wide expression would tax every return.
+    for (code[first_call..]) |*ins| {
+        if (ins.op == .call and ins.mode != .dead)
+            ins.transfer = frame_len - (ins.dst + 1) <= ins.b;
     }
     function.code = code;
     function.frame_len = frame_len;

@@ -8,7 +8,6 @@ const testing = @import("testing.zig");
 const I = bc.Instruction;
 const Value = bc.Value;
 const halt: I = .{ .op = .halt, .mode = .tagged };
-const modules = [_]bc.Module{.{ .name = "module", .source_text = "", .entry = 0, .exports = &.{} }};
 
 fn script(code: []const I, size: u32) bc.Function {
     return .{ .name = "script", .code = code, .frame_len = size, .parameters = &.{}, .result = .unit, .local_types = &.{} };

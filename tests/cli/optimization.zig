@@ -27,7 +27,7 @@ pub fn run(ctx: *h.Harness) !void {
     const loop = try ctx.script("optimization/iteration",
         \\param n:int=4
         \\fn id(x:int) -> int; x; end
-        \\for i in 1:n do if id(i)>2 then continue end end
+        \\for i in 1:n do if 2<id(i) then continue end end
     );
     const control = try ctx.command("disassemble", loop, &.{}, true);
     for ([_][]const u8{ "iterate_test", "iterate_advance", "follow=bind", "follow=branch", " + r1..r3", "jump_if_false", "transfer" }) |word|

@@ -6,9 +6,13 @@ The compiler resolves each direct target to a function index. A call with
 `dst=d` and `b=n` reads `r[d..d+n)` and writes its result to `r[d]`. This
 applies even when `n=0`. [Register assignment](../src/language/registers.zig)
 knows the height before the call on every incoming edge. All locals and
-pending values other than the arguments occupy indices below `d`. It
-therefore sets `transfer` on a direct call. This uses a spare byte in
-the 16-byte [instruction](../src/language/Instruction.zig).
+pending values other than the arguments occupy indices below `d`. After
+coalescing, the allocator sets `transfer` if `frame_len - (d + 1) <= n`.
+This bounds the work of clearing slots on return by the number of
+arguments checked on entry. A larger suffix, for instance one needed by
+a later list literal, stays in the caller and the callee receives its
+own window. The flag fits in the 16-byte
+[instruction](../src/language/Instruction.zig).
 
 In a hand-built register program the default is to preserve all other
 slots, including arguments used again after return. Setting `transfer`
@@ -51,8 +55,11 @@ an incompatible default on an unannotated positional parameter makes
 that position and every earlier one required. Otherwise a caller could
 omit an earlier argument only by also omitting a required one. Later
 positional defaults and all named defaults retain their own contracts.
-The compiler determines this prefix before emitting any expression
-functions. It still checks annotated defaults whose code is unnecessary.
+The compiler lowers defaults in declaration order with ordinary expression
+semantics and publishes their functions once the prefix is known. This
+preserves the first diagnostic and lets annotated defaults refer to
+globals whose types are still being inferred. Discarded bodies stay in
+compiler scratch. Their shared constants can remain in unoptimized code.
 The runtime continues to reject external signatures with a gap.
 
 ## Native calls
@@ -78,8 +85,8 @@ remains in the runtime. The pure VM has no direct dependency on it.
 ## Measurements
 
 This sample compares `0e4dab8` to the first build with both changes,
-before the final type-only check for unreachable specialized defaults
-and the read-only annotation on borrowed argument slices. Each time
+before the final changes to specialized defaults, borrowed argument
+slices and the cost bound for window transfer. Each time
 is the median of 21 interleaved ReleaseFast samples on aarch64 macOS
 using Zig 0.17.1 and the [VM benchmark](vm.md). Result values, code
 sizes, logical steps, compiler peak bytes, retained program capacity
@@ -101,7 +108,7 @@ separate such changes from run-to-run variation.
 The [recursive Fibonacci input](vm/rec.huak) returns 832040 in
 26,925,370 logical steps with both layouts. Its first recursive call
 starts at r1. The second starts at r2, keeping the first result in r1.
-Each function still declares three slots. A Debug probe on aarch64
+The script declares one slot and `fib` declares three. A Debug probe on aarch64
 macOS with Zig 0.17.1 read the retained array capacities after return.
 Their sum matches peak live execution bytes from the ReleaseFast
 [benchmark](vm.md). These counts exclude compiler scratch and process RSS.
@@ -129,4 +136,4 @@ virtual trace frames and separate budget positions.
 See the [window and host tests](../src/language/tests/machine/transfer.zig),
 [callback checks](../src/language/tests/machine/callbacks.zig),
 [malformed programs](../src/language/tests/machine/registers.zig)
-and [specialization tests](../src/language/tests/compiler/defaults.zig).
+and [specialization tests](../src/language/tests/compiler/specialized_defaults.zig).
