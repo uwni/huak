@@ -77,7 +77,15 @@ pub fn conversionMode(expected: types.Type, actual: types.Type) Mode {
 
 /// Equality of non-container values; returns null for lists, dicts, records, and omitted slots.
 pub fn primitiveEqual(left: Value, right: Value) CompareError!?bool {
-    if (left.valueType().isScalar() and right.valueType().isScalar()) return (try compare(left, right)) == .eq;
+    return primitiveEquality(left, right, compare);
+}
+
+pub fn primitiveEqualValidated(left: Value, right: Value) CompareError!?bool {
+    return primitiveEquality(left, right, compareValidated);
+}
+
+fn primitiveEquality(left: Value, right: Value, comptime order: @TypeOf(compare)) CompareError!?bool {
+    if (left.valueType().isScalar() and right.valueType().isScalar()) return (try order(left, right)) == .eq;
     if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
     return switch (left) {
         .unit, .none => true,

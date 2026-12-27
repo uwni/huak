@@ -86,7 +86,19 @@ pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
     };
 }
 
+pub fn valuesEqualExternal(self: *Machine, left: Value, right: Value) Error!bool {
+    try validation.checkFiniteExternal(self, left);
+    try validation.checkFiniteExternal(self, right);
+    return equalValidated(self, left, right);
+}
+
 pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
+    try validation.checkFinite(self, left);
+    try validation.checkFinite(self, right);
+    return equalValidated(self, left, right);
+}
+
+fn equalValidated(self: *Machine, left: Value, right: Value) Error!bool {
     const Pair = struct { left: Value, right: Value };
     const SequencePair = struct { left: usize, right: usize, length: usize, kind: enum { list, dict, record } = .list };
     const Work = union(enum) {
@@ -98,8 +110,6 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
     defer pending.deinit(self.gpa);
     var seen: std.AutoHashMapUnmanaged(SequencePair, void) = .empty;
     defer seen.deinit(self.gpa);
-    try validation.checkFinite(self, left);
-    try validation.checkFinite(self, right);
     var current: ?Pair = .{ .left = left, .right = right };
     while (current != null or pending.items.len != 0) {
         const pair: Pair = if (current) |pair| blk: {
@@ -135,8 +145,6 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
         try self.charge(1);
         const a = pair.left;
         const b = pair.right;
-        try validation.checkFiniteLeaf(self, a);
-        try validation.checkFiniteLeaf(self, b);
         if (a == .dict) {
             if (b != .dict or a.dict.entries.count() != b.dict.entries.count()) return false;
             const count = a.dict.entries.count();
@@ -181,7 +189,7 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
             try pending.append(self.gpa, .{ .list = .{ .left = items, .right = other, .remaining = count } });
             continue;
         }
-        const equal = (numeric.primitiveEqual(a, b) catch |err| return switch (err) {
+        const equal = (numeric.primitiveEqualValidated(a, b) catch |err| return switch (err) {
             error.IncompatibleValues => self.fail("comparison requires compatible values", .{}),
             error.NotOrderable => self.fail("ordering requires numbers or strings", .{}),
             else => |num_err| failures.numericFailure(self, num_err),
@@ -215,9 +223,8 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                if (av != bv or !std.math.isFinite(av)) {
+                if (av != bv) {
                     self.steps += checked + 1;
-                    if (!std.math.isFinite(av) or !std.math.isFinite(bv)) return self.fail("arithmetic produced a non-finite value", .{});
                     return false;
                 }
             }
@@ -228,11 +235,7 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                if (!std.math.isFinite(av.value) or !std.math.isFinite(bv.value)) {
-                    self.steps += checked + 1;
-                    return self.fail("arithmetic produced a non-finite quantity", .{});
-                }
-                const order = types.units.compare(av, bv) catch |err| {
+                const order = types.units.compareFinite(av, bv) catch |err| {
                     self.steps += checked + 1;
                     return failures.numericFailure(self, err);
                 };
@@ -268,9 +271,8 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                if (!std.meta.eql(av, bv) or !av.isFinite()) {
+                if (!std.meta.eql(av, bv)) {
                     self.steps += checked + 1;
-                    if (!av.isFinite() or !bv.isFinite()) return self.fail("arithmetic produced a non-finite vector", .{});
                     return false;
                 }
             }
@@ -281,13 +283,11 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                self.steps += 1;
-                try validation.checkFiniteLeaf(self, .{ .handle = av });
-                try validation.checkFiniteLeaf(self, .{ .handle = bv });
-                if (!av.eql(bv)) return false;
+                if (!av.eql(bv)) {
+                    self.steps += checked + 1;
+                    return false;
+                }
             }
-            if (limit < count) return self.exhausted();
-            return true;
         },
         inline .function, .object => |a, tag| {
             const b = @field(right.column, @tagName(tag)).items;

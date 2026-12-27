@@ -27,6 +27,22 @@ fn makeNumericList(machine: *Machine, count: usize, as_float: bool) !Value {
     return value;
 }
 
+test "host equality validates both operands before length shortcuts even with matching owner" {
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    for ([_]bool{ false, true }) |swap| {
+        var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        const invalid = try makeNumericList(&machine, 2, true);
+        invalid.list.owned.values.column.number.items[0] = std.math.nan(f64);
+        const empty = types.listView(&.{});
+        try std.testing.expectError(error.RuntimeFailed, machine.valuesEqual(if (swap) empty else invalid, if (swap) invalid else empty));
+        try std.testing.expectEqualStrings("arithmetic produced a non-finite value", machine.failure.?.text());
+        try std.testing.expectError(error.RuntimeFailed, machine.valuesEqual(.unit, .unit));
+        try std.testing.expectEqual(0, machine.steps);
+    }
+}
+
 test "long homogeneous list equality uses zero temporary allocations and exact tick counts" {
     var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
     defer program.deinit();

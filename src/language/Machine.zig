@@ -180,7 +180,7 @@ pub inline fn checkFailure(self: *const Machine) Error!void {
 /// budget as bytecode and can fail while traversing a borrowed graph.
 pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
     try self.checkFailure();
-    return @import("machine/operators.zig").valuesEqual(self, left, right) catch |err| failures.record(self, err);
+    return @import("machine/operators.zig").valuesEqualExternal(self, left, right) catch |err| failures.record(self, err);
 }
 
 fn beginExecution(self: *Machine) Error!void {
