@@ -153,9 +153,13 @@ fn checkDepth(self: *Machine) Error!void {
         return self.fail("call depth limit ({d}) exceeded", .{self.limits.call_depth});
 }
 
-fn checkParameters(self: *Machine, f: *const bytecode.Function, count: usize) Error!void {
+inline fn checkParameters(self: *Machine, f: *const bytecode.Function, count: usize) Error!void {
     if (!f.acceptsCount(count) or f.parameters.len > f.local_types.len)
         return self.fail("invalid argument count for '{s}'", .{f.name});
+    if (f.variadic != null or f.defaults.len != 0 or f.default_functions.len != 0) try checkOptional(self, f);
+}
+
+fn checkOptional(self: *Machine, f: *const bytecode.Function) Error!void {
     const fixed = f.fixedCount();
     if (f.variadic != null and !f.parameters[fixed].is(.list))
         return self.fail("invalid variadic parameter for '{s}'", .{f.name});
@@ -184,6 +188,15 @@ pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Retu
     const base = try self.registers.reserve(self, f, count, if (transfer) source.window.base else null);
     errdefer if (transfer) self.registers.restore(base, destination.transfer) else self.registers.release(base);
     const args = source.values(self);
+    // A complete, transferred fixed window is already the callee's
+    // parameter prefix. Inline only binding for this shape. All calls
+    // still enter a real frame before the first callee instruction.
+    if (transfer and f.variadic == null and count == f.parameters.len) {
+        for (f.parameters, args, 0..) |expected, *arg, i| {
+            try bindSupplied(self, base + i, arg, expected, true, false);
+        }
+        return self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination });
+    }
     if (count < f.fixedCount() and f.default_functions.len != 0) {
         if (!transfer) {
             @memcpy(self.registers.values.items[base..][0..count], args);
@@ -252,6 +265,11 @@ fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: boo
     return validation.coerce(self, try templates.materialize(self, arg), expected);
 }
 
+inline fn bindSupplied(self: *Machine, slot: usize, arg: *const Value, expected: types.Type, in_place: bool, external: bool) Error!void {
+    if (in_place and try validation.exactScalar(self, arg, expected)) return;
+    self.registers.put(slot, try bindArgument(self, arg.*, expected, external));
+}
+
 fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []const Value, present: ?[]const @import("RegisterFile.zig").Status) Error!void {
     const fixed = f.fixedCount();
     // Only Machine.Callback supplies arguments to external entries. It has
@@ -260,10 +278,13 @@ fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, de
     const in_place = destination == .transfer or present != null;
     for (f.parameters[0..fixed], 0..) |expected, i| {
         const supplied = if (present) |slots| slots[i] == .value else i < args.len;
-        if (supplied and in_place and try validation.exactScalar(self, &args[i], expected)) continue;
-        const arg = if (supplied) args[i] else f.defaults[i].?;
-        if (!supplied) try validation.checkFiniteExternal(self, arg);
-        self.registers.put(base + i, try bindArgument(self, arg, expected, external or !supplied));
+        if (supplied) {
+            try bindSupplied(self, base + i, &args[i], expected, in_place, external);
+        } else {
+            const arg = f.defaults[i].?;
+            try validation.checkFiniteExternal(self, arg);
+            self.registers.put(base + i, try bindArgument(self, arg, expected, true));
+        }
     }
     if (f.variadic) |element| {
         const remaining = args[@min(fixed, args.len)..];

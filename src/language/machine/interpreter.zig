@@ -166,7 +166,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     .call, .call_builtin, .call_value, .bind_function => {
                         try frame.output(ins.dst, 1);
                         const destination = base + ins.dst;
-                        const count = (ins.arity() orelse return frame.invalid()).consumed;
+                        const count = (@call(.always_inline, bytecode.Instruction.arity, .{ins}) orelse return frame.invalid()).consumed;
                         const args = try frame.inputs(ins.dst, count);
                         self.frames.items[index].ip = ip;
                         if (ins.op == .call) {
