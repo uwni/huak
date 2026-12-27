@@ -67,34 +67,60 @@ pub fn binaryBuiltin(op: ast.Binary) Builtin {
     };
 }
 
+/// Builtins form a total order. Generate its closure and disassembly
+/// metadata once, directly from the parser's order and associativity.
+const initial: struct {
+    groups: [std.enums.values(Builtin).len]Group,
+    reach: [std.enums.values(Builtin).len]Row,
+} = table: {
+    const groups = std.enums.values(Builtin);
+    var metadata: [groups.len]Group = undefined;
+    var reach: [groups.len]Row = @splat(.empty);
+    for (groups, 0..) |group, i| {
+        metadata[i] = .{
+            .name = @tagName(group),
+            .module = std.math.maxInt(u32),
+            .associativity = builtinAssociativity(group),
+            .span = .{ .start = 0, .end = 0 },
+        };
+        reach[i].setRangeValue(.{ .start = 0, .end = i }, true);
+    }
+    break :table .{ .groups = metadata, .reach = reach };
+};
+
 pub const Table = struct {
     allocator: Allocator,
-    groups: std.ArrayList(Group) = .empty,
+    owned: std.ArrayList(Group) = .empty,
     // Incremental transitive closure: bit B in row A means A binds more tightly
     // than B. Comparisons require no graph walk or allocation while parsing.
     reach: std.ArrayList(Row) = .empty,
 
-    pub fn init(allocator: Allocator) Error!Table {
-        var result: Table = .{ .allocator = allocator };
-        errdefer result.deinit();
-        for (std.enums.values(Builtin)) |group| {
-            _ = try result.add(@tagName(group), std.math.maxInt(u32), builtinAssociativity(group), .{ .start = 0, .end = 0 });
-            const id = builtinId(group);
-            if (id != 0) try result.above(id, id - 1);
-        }
-        return result;
+    pub fn init(allocator: Allocator) Table {
+        return .{ .allocator = allocator };
+    }
+    pub fn groups(self: *const Table) []const Group {
+        return if (self.owned.items.len == 0) &initial.groups else self.owned.items;
+    }
+    pub fn publish(self: *const Table, storage: Allocator) Allocator.Error![]const Group {
+        return if (self.owned.items.len == 0) &initial.groups else storage.dupe(Group, self.owned.items);
     }
     pub fn deinit(self: *Table) void {
-        self.groups.deinit(self.allocator);
+        self.owned.deinit(self.allocator);
         self.reach.deinit(self.allocator);
         self.* = undefined;
     }
     pub fn add(self: *Table, name: []const u8, module: u32, associativity: ast.Associativity, span: ast.Span) Error!Id {
-        if (self.groups.items.len == max_groups) return error.TooManyGroups;
-        try self.groups.ensureUnusedCapacity(self.allocator, 1);
-        try self.reach.ensureUnusedCapacity(self.allocator, 1);
-        const id: Id = @intCast(self.groups.items.len);
-        self.groups.appendAssumeCapacity(.{ .name = name, .module = module, .associativity = associativity, .span = span });
+        const id: Id = @intCast(self.groups().len);
+        if (id == max_groups) return error.TooManyGroups;
+        // Reserve both columns before installing either. Custom relations
+        // can extend built-in rows, so they need private copies as well.
+        try self.owned.ensureTotalCapacity(self.allocator, id + 1);
+        try self.reach.ensureTotalCapacity(self.allocator, id + 1);
+        if (self.owned.items.len == 0) {
+            self.owned.appendSliceAssumeCapacity(&initial.groups);
+            self.reach.appendSliceAssumeCapacity(&initial.reach);
+        }
+        self.owned.appendAssumeCapacity(.{ .name = name, .module = module, .associativity = associativity, .span = span });
         self.reach.appendAssumeCapacity(.empty);
         return id;
     }
@@ -111,7 +137,7 @@ pub const Table = struct {
         }
     }
     pub fn validate(self: *const Table) Error!void {
-        if (self.groups.items.len != self.reach.items.len) return error.InvalidGroup;
+        if (self.owned.items.len != self.reach.items.len) return error.InvalidGroup;
         for (self.reach.items, 0..) |row, id| if (row.isSet(id)) return error.CyclicPrecedence;
     }
     pub fn compare(self: *const Table, a: Id, b: Id) Error!Comparison {
@@ -123,10 +149,11 @@ pub const Table = struct {
         return .unrelated;
     }
     fn check(self: *const Table, id: Id) Error!void {
-        if (id >= self.groups.items.len) return error.InvalidGroup;
+        if (id >= self.groups().len) return error.InvalidGroup;
     }
     fn reaches(self: *const Table, a: Id, b: Id) bool {
-        return self.reach.items[a].isSet(b);
+        const rows: []const Row = if (self.reach.items.len == 0) &initial.reach else self.reach.items;
+        return rows[a].isSet(b);
     }
 };
 
@@ -155,8 +182,43 @@ pub fn resolve(allocator: Allocator, table: *const Table, expression: *ast.Expr,
     return binding.bind();
 }
 
+test "builtin tables need no allocation and survive a failed transition to custom groups" {
+    const t = std.testing;
+    var backing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 1 });
+    var table = Table.init(backing.allocator());
+    defer table.deinit();
+    const metadata = try table.publish(backing.allocator());
+    for (std.enums.values(Builtin)) |left| {
+        const id = builtinId(left);
+        try t.expectEqualStrings(@tagName(left), metadata[id].name);
+        try t.expectEqual(builtinAssociativity(left), metadata[id].associativity);
+        for (std.enums.values(Builtin)) |right| {
+            const other = builtinId(right);
+            const expected: Comparison = if (id > other) .higher else if (id == other) .same else .lower;
+            try t.expectEqual(expected, try table.compare(id, other));
+            if (id > other) try table.above(id, other) else try t.expectError(error.CyclicPrecedence, table.above(id, other));
+        }
+    }
+    try t.expectEqual(0, backing.alloc_index);
+    const next: Id = @intCast(metadata.len);
+    const span: ast.Span = .{ .start = 1, .end = 4 };
+    try t.expectError(error.OutOfMemory, table.add("def", 0, .none, span));
+    try t.expectError(error.InvalidGroup, table.compare(next, 0));
+    try t.expectError(error.InvalidGroup, table.above(0, next));
+    try t.expectEqual(metadata.ptr, (try table.publish(backing.allocator())).ptr);
+    try table.validate();
+    backing.fail_index = std.math.maxInt(usize);
+    try t.expectEqual(next, try table.add("def", 0, .none, span));
+    try table.above(0, next);
+    try t.expectEqual(.higher, try table.compare(builtinId(.power), next));
+    var independent = Table.init(t.allocator);
+    defer independent.deinit();
+    try t.expectEqual(next, try independent.add("abc", 1, .left, span));
+    try t.expectEqual(.unrelated, try independent.compare(builtinId(.power), next));
+}
+
 test "groups retain a partial order and reject cycles without changing prior relations" {
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     const a = try table.add("transform", 0, .left, .{ .start = 0, .end = 1 });
     const b = try table.add("other", 1, .right, .{ .start = 2, .end = 3 });
@@ -176,7 +238,7 @@ test "groups retain a partial order and reject cycles without changing prior rel
 }
 
 fn allocationExercise(allocator: Allocator) !void {
-    var table = try Table.init(allocator);
+    var table = Table.init(allocator);
     defer table.deinit();
     for (0..max_groups - std.enums.values(Builtin).len) |index| {
         const id = try table.add("custom", @intCast(index), .left, .{ .start = 0, .end = 0 });

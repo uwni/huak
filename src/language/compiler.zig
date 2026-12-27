@@ -147,7 +147,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
         if (planner) |*p| try p.add(index, layout);
     }
     program.constants = try memory.dupe(bc.Value, build.constants.items);
-    program.groups = try memory.dupe(bc.PrecedenceGroup, build.precedence.groups.items);
+    program.groups = try build.precedence.publish(memory);
     if (planner) |*p| program.task_regions = try p.finish(memory);
     // The regions are allocated in memory; copy the arena owner only afterwards.
     program.arena = arena;

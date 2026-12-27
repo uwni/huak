@@ -88,12 +88,12 @@ fn linkPrecedenceRelations(self: *Compiler) !void {
     const scratch = self.build.syntax_allocator;
     // A module can insert its groups into an established order, but must
     // not change the meaning of two groups owned by another module.
-    const count = table.groups.items.len;
+    const count = table.groups().len;
     var before = try std.bit_set.Dynamic.initEmpty(scratch, count * count);
     defer before.deinit(scratch);
-    for (table.groups.items, 0..) |left, i| {
+    for (table.groups(), 0..) |left, i| {
         if (left.module == self.environment.module_index) continue;
-        for (table.groups.items[0..i], 0..) |right, j| {
+        for (table.groups()[0..i], 0..) |right, j| {
             if (right.module == self.environment.module_index) continue;
             if ((try table.compare(@intCast(i), @intCast(j))) == .unrelated) before.set(i * count + j);
         }
@@ -118,9 +118,9 @@ fn linkPrecedenceRelations(self: *Compiler) !void {
         if (err == error.OutOfMemory) return err;
         return self.fail(last_span, "invalid precedence graph: {s}", .{@errorName(err)});
     };
-    for (table.groups.items, 0..) |left, i| {
+    for (table.groups(), 0..) |left, i| {
         if (left.module == self.environment.module_index) continue;
-        for (table.groups.items[0..i], 0..) |right, j| {
+        for (table.groups()[0..i], 0..) |right, j| {
             if (right.module == self.environment.module_index or !before.isSet(i * count + j)) continue;
             if ((try table.compare(@intCast(i), @intCast(j))) != .unrelated)
                 return self.fail(last_span, "cannot change the precedence relationship between existing groups '{s}' and '{s}'", .{ left.name, right.name });

@@ -16,7 +16,7 @@ test "native path joins bind through the shared path group and preserve mixed ed
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     var context: TestResolver = .{ .id = builtinId(.path) };
     var diagnostic: ?source.Diagnostic = null;
@@ -42,7 +42,7 @@ test "word chains obey left right and none associations" {
     for ([_]ast.Associativity{ .left, .right, .none }) |association| {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
         defer arena.deinit();
-        var table = try Table.init(std.testing.allocator);
+        var table = Table.init(std.testing.allocator);
         defer table.deinit();
         const id = try table.add("mix", 0, association, .{ .start = 0, .end = 0 });
         var context: TestResolver = .{ .id = id };
@@ -65,7 +65,7 @@ test "word operators bind against builtin arithmetic and prefix groups" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     const id = try table.add("mix", 0, .left, .{ .start = 0, .end = 0 });
     try table.above(id, builtinId(.addition));
@@ -93,7 +93,7 @@ test "parentheses and postfix operands are binding barriers and qualified calls 
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     const id = try table.add("isolated", 0, .none, .{ .start = 0, .end = 0 });
     var context: TestResolver = .{ .id = id };
@@ -114,7 +114,7 @@ test "parentheses and postfix operands are binding barriers and qualified calls 
 fn bindingAllocationExercise(allocator: Allocator) !void {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
-    var table = try Table.init(allocator);
+    var table = Table.init(allocator);
     defer table.deinit();
     const id = try table.add("mix", 0, .left, .{ .start = 0, .end = 0 });
     try table.above(builtinId(.addition), id);
@@ -135,7 +135,7 @@ test "long unresolved operator chains fail before overflowing the compiler stack
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     var context: TestResolver = .{ .id = builtinId(.addition) };
     const one = try a.create(ast.Expr);
