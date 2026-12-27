@@ -8,22 +8,20 @@ const Machine = @import("../Machine.zig");
 const interpreter = @import("interpreter.zig");
 const templates = @import("templates.zig");
 const validation = @import("validation.zig");
-const failures = @import("failures.zig");
+const Result = @import("operators.zig").Result;
 const lists = @import("lists.zig");
 const Error = Machine.Error;
 
 /// Reads a vector component, a record field or a native field.
-pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Value) Error!Value {
+pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Value) Error!Result {
     const name = try interpreter.stringConstant(self, instruction.a);
     if (object == .record) {
         const field = try recordField(self, object.record, name, instruction.b);
-        return templates.materialize(self, field.value.*);
+        return .{ .local = try templates.materialize(self, field.value.*) };
     }
-    if (object.vectorField(name)) |component| return component;
+    if (object.vectorField(name)) |component| return .{ .local = component };
     if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
-    const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err, null);
-    try validation.checkFiniteExternal(self, result);
-    return templates.materializeValidated(self, result);
+    return Result.fromHost(self, self.host.field(self.arena.allocator(), object, name));
 }
 
 /// Writes a field of a record this execution owns.

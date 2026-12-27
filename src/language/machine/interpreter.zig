@@ -106,35 +106,29 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     },
                     .positive => try frame.write(ins.dst, try operators.positive(self, try frame.read(ins.b))),
                     .add, .subtract, .multiply, .divide, .remainder, .power, .negate, .field => {
-                        // Inspect the tags before the host can move the
-                        // register file. Only indices survive that call.
-                        var may_reenter: bool = undefined;
-                        const value = switch (ins.op) {
+                        const result = switch (ins.op) {
                             .field => blk: {
                                 try frame.output(ins.dst, 1);
-                                const object = try frame.borrow(ins.dst);
-                                may_reenter = object.* != .record;
-                                break :blk try aggregates.readField(self, ins, object.*);
+                                break :blk try aggregates.readField(self, ins, try frame.read(ins.dst));
                             },
                             .negate => blk: {
                                 try frame.output(ins.dst, 1);
-                                const operand = try frame.borrow(ins.b);
-                                may_reenter = operand.* == .handle;
-                                break :blk try operators.negate(self, operand.*);
+                                break :blk try operators.negate(self, try frame.read(ins.b));
                             },
                             else => blk: {
                                 const left = try frame.borrow(ins.a);
                                 const right = try frame.borrow(ins.b);
                                 try frame.output(ins.dst, 1);
-                                may_reenter = left.* == .handle or right.* == .handle;
                                 break :blk try operators.arithmetic(self, ins.op, left.*, right.*);
                             },
                         };
-                        if (may_reenter) {
-                            self.registers.put(base + ins.dst, value);
-                            continue :region;
+                        switch (result) {
+                            .local => |value| frame.put(ins.dst, value),
+                            .host => |value| {
+                                self.registers.put(base + ins.dst, value);
+                                continue :region;
+                            },
                         }
-                        frame.put(ins.dst, value);
                     },
                     .logical_not => {
                         const value = try validation.boolean(self, try frame.read(ins.b));

@@ -15,6 +15,20 @@ const Error = Machine.Error;
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
+/// Arithmetic and field access can call the host. A local result keeps
+/// the current frame borrow valid. A host result ends that borrow even
+/// if the returned value is a scalar.
+pub const Result = union(enum) {
+    local: Value,
+    host: Value,
+
+    pub fn fromHost(vm: *Machine, outcome: anyerror!Value) Error!Result {
+        const value = outcome catch |err| return failures.nativeFailure(vm, err, null);
+        try validation.checkFiniteExternal(vm, value);
+        return .{ .host = try templates.materializeValidated(vm, value) };
+    }
+};
+
 /// Unary `+` preserves a numeric, vector, linear or symbolic value.
 pub fn positive(self: *Machine, value: Value) Error!Value {
     switch (value) {
@@ -29,35 +43,33 @@ pub fn positive(self: *Machine, value: Value) Error!Value {
 }
 
 /// Unary `-`.
-pub fn negate(self: *Machine, value: Value) Error!Value {
-    return if (value == .handle and value.handle.kind == .expr)
-        nativeBinary(self, .negate, .unit, value)
-    else if (value == .handle)
-        nativeBinary(self, .subtract, .{ .int = 0 }, value)
-    else
-        numeric.negate(value) catch |err| return switch (err) {
-            error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
-            else => failures.numericFailure(self, err),
-        };
+pub fn negate(self: *Machine, value: Value) Error!Result {
+    if (value == .handle) {
+        if (value.handle.kind == .expr) return nativeBinary(self, .negate, .unit, value);
+        return nativeBinary(self, .subtract, .{ .int = 0 }, value);
+    }
+    const result = numeric.negate(value) catch |err| return switch (err) {
+        error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
+        else => failures.numericFailure(self, err),
+    };
+    return .{ .local = result };
 }
 
-pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {
+pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
     if (left == .handle or right == .handle) return nativeBinary(self, op, left, right);
     if (op == .add and left == .string and right == .string) {
         const len = std.math.add(usize, left.string.len, right.string.len) catch return error.OutOfMemory;
         const result = try self.arena.allocator().alloc(u8, len);
         @memcpy(result[0..left.string.len], left.string);
         @memcpy(result[left.string.len..], right.string);
-        return .{ .string = result };
+        return .{ .local = .{ .string = result } };
     }
-    return numeric.valueArithmetic(op, left, right) catch |err| return failures.numericFailure(self, err);
+    return .{ .local = numeric.valueArithmetic(op, left, right) catch |err| return failures.numericFailure(self, err) };
 }
 
-fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {
+fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
     if (self.host.vtable.binary == null) return self.fail("operator {s} requires a host for these operands", .{@tagName(op)});
-    const result = self.host.binary(self.arena.allocator(), op, left, right) catch |err| return failures.nativeFailure(self, err, null);
-    try validation.checkFiniteExternal(self, result);
-    return templates.materializeValidated(self, result);
+    return Result.fromHost(self, self.host.binary(self.arena.allocator(), op, left, right));
 }
 
 pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
@@ -307,6 +319,12 @@ test "arithmetic lists pairs and finite errors execute without a native library"
     try std.testing.expectEqual(@as(f64, 6), point.x);
     try std.testing.expectEqual(@as(f64, 4), point.y);
     try std.testing.expectEqualStrings("first", machine.getGlobal("first").?.string);
+    const negative = try negate(&machine, .{ .int = 3 });
+    try std.testing.expectEqual(-3, negative.local.int);
+    const sum = try arithmetic(&machine, .add, negative.local, .{ .int = 5 });
+    try std.testing.expectEqual(2, sum.local.int);
+    const joined = try arithmetic(&machine, .add, .{ .string = "one" }, .{ .string = "two" });
+    try std.testing.expectEqualStrings("onetwo", joined.local.string);
     try std.testing.expectError(error.RuntimeFailed, arithmetic(&machine, .multiply, .{ .number = 1e308 }, .{ .number = 1e308 }));
 }
 

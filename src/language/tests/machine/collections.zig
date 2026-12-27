@@ -211,8 +211,27 @@ test "record field slots require the full declared name and still convert stored
     const record = try aggregates.makeRecord(&vm, 0, &.{.{ .int = 7 }});
     try t.expectEqual(7.0, record.record.fields[0].number);
     try aggregates.writeField(&vm, .{ .op = .set_field, .b = 1 }, record, .{ .int = 9 });
-    try t.expectEqual(9.0, (try aggregates.readField(&vm, .{ .op = .field, .b = 1 }, record)).number);
+    try t.expectEqual(9.0, (try aggregates.readField(&vm, .{ .op = .field, .b = 1 }, record)).local.number);
     try t.expectError(error.RuntimeFailed, aggregates.writeField(&vm, .{ .op = .set_field, .a = 1, .b = 1 }, record, .{ .int = 11 }));
     try t.expectEqualStrings("invalid bytecode struct field slot", vm.failure.?.text());
     try t.expectEqual(9.0, record.record.fields[0].number);
+}
+
+test "vector components retain the frame borrow and only missing fields cross the host boundary" {
+    const Native = struct {
+        fn field(_: ?*anyopaque, _: std.mem.Allocator, object: bc.Value, name: []const u8) !bc.Value {
+            if (object != .vec2 or !std.mem.eql(u8, name, "z")) return error.UnexpectedField;
+            return .{ .number = 7 };
+        }
+    };
+    var program = try testing.testProgram(&.{}, &.{ .{ .string = "x" }, .{ .string = "z" } }, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{ .vtable = &.{ .field = Native.field } }, .{});
+    defer vm.deinit();
+    const point: bc.Value = .{ .vec2 = .{ .x = 3, .y = 4 } };
+    const spatial: bc.Value = .{ .vec3 = .{ .x = 3, .y = 4, .z = 5 } };
+    const z: bc.Instruction = .{ .op = .field, .a = 1 };
+    try t.expectEqual(3.0, (try aggregates.readField(&vm, .{ .op = .field }, point)).local.number);
+    try t.expectEqual(5.0, (try aggregates.readField(&vm, z, spatial)).local.number);
+    try t.expectEqual(7.0, (try aggregates.readField(&vm, z, point)).host.number);
 }
