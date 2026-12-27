@@ -278,6 +278,60 @@ test "task entry on direct operands cannot pay only for physical instructions" {
     }
 }
 
+test "a jump or fallthrough reaches the next task before charging its direct operands" {
+    const Hook = struct {
+        const starts = [_]u32{ 4, 1, 8 };
+        const paid = [_]u64{ 1, 6, 13 };
+        n: usize = 0,
+
+        fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            if (self.n >= starts.len or starts[self.n] != region.start or paid[self.n] != vm.steps or
+                vm.cursor.instruction.ip != region.start or vm.cursor.instruction.offset != 0)
+                return vm.fail("wrong scheduling boundary", .{});
+            self.n += 1;
+            return false;
+        }
+    };
+    const constants: I.Address = .{ .left = .constant, .right = .constant };
+    const entry = script(&.{
+        .{ .op = .jump, .mode = .tagged, .a = 4 },
+        .{ .op = .add, .mode = .int, .dst = 1, .a = 1, .b = 1, .address = constants },
+        .{ .op = .store_global, .mode = .tagged, .b = 1 },
+        .{ .op = .jump, .mode = .tagged, .a = 7 },
+        .{ .op = .add, .mode = .int, .dst = 1, .b = 1, .address = constants },
+        .{ .op = .store_global, .mode = .tagged, .a = 1, .b = 1 },
+        .{ .op = .jump, .mode = .tagged, .a = 1 },
+        .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } },
+        .{ .op = .add, .mode = .int, .dst = 1, .b = 1, .address = .{ .left = .global, .right = .global } },
+        .{ .op = .store_global, .mode = .tagged, .a = 2, .b = 1 },
+        halt,
+    }, &.{ 0, 1, 4, 5, 6, 9, 10, 11, 13, 16, 17 }, 18, &.{.int}, 2);
+    var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 3 }, .{ .int = 4 } }, &.{ "x", "y", "z" }, &.{ .int, .int, .int });
+    defer program.deinit();
+    program.task_regions = &.{
+        .{ .function = 0, .start = 1, .end = 3, .tasks = &.{} },
+        .{ .function = 0, .start = 4, .end = 6, .tasks = &.{} },
+        .{ .function = 0, .start = 8, .end = 10, .tasks = &.{} },
+    };
+    const sites = [_]usize{ 0, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17 };
+    for (0..sites.len + 1) |limit| {
+        var hook: Hook = .{};
+        var vm = try Machine.init(t.allocator, &program, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{ .instructions = limit });
+        defer vm.deinit();
+        if (limit < sites.len) {
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(2 * sites[limit], vm.failure.?.diagnostic.span.start);
+        } else _ = try vm.execute(&.{});
+        try t.expectEqual(limit, vm.steps);
+        try t.expectEqualSlices(bool, &.{ limit >= 10, limit >= 5, limit >= 17 }, vm.initialized);
+        if (limit >= 17) try t.expectEqual(15, vm.globals[2].int);
+        var expected: usize = 0;
+        for (Hook.paid) |n| expected += @intFromBool(limit >= n);
+        try t.expectEqual(expected, hook.n);
+    }
+}
+
 test "compiled direct globals keep subtraction order and non-finite diagnostics" {
     const compiler = @import("../../compiler.zig");
     const source = "param x: float = 11.0\nparam y: float = 3.0\nresult := x - y";

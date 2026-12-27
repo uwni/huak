@@ -114,23 +114,26 @@ pub const InstructionProbe = struct {
     };
 };
 
-gpa: std.mem.Allocator,
-arena: @import("ValueArena.zig"),
-program: *const bytecode.Program,
-host: Host,
+// A dispatch publishes both its site and paid prefix before any
+// fallible operation. Keep them together, away from the diagnostic.
+cursor: Cursor = .initial,
+steps: u64 = 0,
 limits: Limits,
+program: *const bytecode.Program,
 globals: []Value,
 initialized: []bool,
-module_states: []u8,
-cursor: Cursor = .initial,
 registers: @import("machine/RegisterFile.zig") = .{},
 frames: std.ArrayList(Frame) = .empty,
+
+gpa: std.mem.Allocator,
+arena: @import("ValueArena.zig"),
+host: Host,
+module_states: []u8,
 pending: std.ArrayList(function_calls.Pending) = .empty,
 /// Stable identity survives moves of Machine itself. Collection nodes and
 /// their buffers belong to this execution's arena.
 identity: *const types.Ownership,
 failure: ?RuntimeDiagnostic = null,
-steps: u64 = 0,
 instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm) null else {},
 /// Frames retained by a suspended coordinating execution. They count
 /// towards the same limit and keep diagnostic limits in user units.

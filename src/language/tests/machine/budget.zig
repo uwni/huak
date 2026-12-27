@@ -222,8 +222,18 @@ test "a default that fails conversion restores the external call site without a 
     try t.expectEqual(0, vm.failure.?.trace.len);
 }
 
-test "a reentrant field or operator preserves the suspended call PC and updates the following budget" {
+test "a reentrant field or operator restores the suspended PC, register view and following budget" {
     const site: bc.Span = .{ .start = 2, .end = 4 };
+    // Grow both arrays under the outer operator. Its result replaces
+    // the first input and the following store must see the new slot.
+    const locals: [512]bc.Type = @splat(.int);
+    var callback = Callback.body;
+    callback.local_types = &locals;
+    callback.frame_len = locals.len + 1;
+    callback.code = &.{
+        .{ .op = .constant, .mode = .tagged, .a = 1, .dst = locals.len },
+        .{ .op = .return_value, .mode = .tagged, .b = locals.len },
+    };
     for ([_]bc.Op{ .add, .negate, .field }) |op| {
         const code = [_]I{
             .{ .op = .constant, .mode = .tagged },
@@ -234,7 +244,7 @@ test "a reentrant field or operator preserves the suspended call PC and updates 
         };
         var entry = script(&code);
         entry.locations = .{ .wide = &.{ .{}, .{}, .{ .span = site }, .{}, .{} } };
-        var program = try testing.registerProgram(&.{ entry, Callback.body }, &.{
+        var program = try testing.registerProgram(&.{ entry, callback }, &.{
             .{ .handle = .{ .kind = .expr, .index = 0 } }, .{ .int = 42 }, .{ .string = "unknown" },
         }, &.{"out"}, &.{.int});
         defer program.deinit();
@@ -257,6 +267,7 @@ test "a reentrant field or operator preserves the suspended call PC and updates 
             } else _ = try vm.execute(&.{});
             try t.expectEqual(limit, vm.steps);
             try t.expectEqual(limit >= 6, vm.initialized[0]);
+            if (limit >= 6) try t.expectEqual(42, vm.globals[0].int);
         }
     }
 }

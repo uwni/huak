@@ -12,12 +12,12 @@ const I = bc.Instruction;
 const Value = bc.Value;
 const Error = Machine.Error;
 
-fn accepts(comptime input: I.Scalar, value: Value) bool {
+fn accepts(comptime input: I.Scalar, value: *const Value) bool {
     return switch (input) {
-        .int => value == .int,
-        .number => value == .number,
-        .quantity => value == .quantity,
-        .float => value == .number or (value == .quantity and value.quantity.dimension.eql(.scalar)),
+        .int => value.* == .int,
+        .number => value.* == .number,
+        .quantity => value.* == .quantity,
+        .float => value.* == .number or (value.* == .quantity and value.quantity.dimension.eql(.scalar)),
     };
 }
 
@@ -54,27 +54,29 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     if (!ins.mode.accepts(ins.op) or (addr.bind == .none and ins.dst >= len) or
         (addr.right == .register and ins.b >= len) or (binary and addr.left == .register and ins.a >= len))
         return vm.fail("invalid bytecode instruction mode or operands", .{});
-    const left: Value = if (binary) (lhs orelse try frame.borrow(ins.a)).* else .unit;
+    // Scalar evaluation never calls the host. Both borrows expire before
+    // the only write, even when dst aliases either input.
+    const left = if (binary) lhs orelse try frame.borrow(ins.a) else &@as(Value, .unit);
     const value = switch (ins.mode) {
         inline else => |mode| if (comptime mode.inputs()) |tags| result: {
             if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
-            const right = (rhs orelse try frame.borrow(ins.b)).*;
+            const right = rhs orelse try frame.borrow(ins.b);
             if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
             // As in the general path, preflight a write before a possible
             // host effect or equality charge. Pure operators evaluate first.
             if (addr.bind == .none and info.effect != .value) try frame.output(ins.dst, 1);
-            if (!binary) break :result try unary(vm, ins.op, right);
+            if (!binary) break :result try unary(vm, ins.op, right.*);
             if (info.numeric == .boolean) {
                 // Validate the original tags in source order. Equality
                 // charges the root pair only after both checks pass.
-                try validation.checkScalar(vm, left);
-                try validation.checkScalar(vm, right);
+                try validation.checkScalar(vm, left.*);
+                try validation.checkScalar(vm, right.*);
                 if (info.extra == .equality) try vm.charge(1);
             }
             // All unit combinations share the dimension and domain rules.
             // Unitless quantities can arrive through an ordinary float slot.
-            if (left == .quantity or right == .quantity)
-                break :result try evaluate(vm, ins.op, bc.types.asQuantity(left) catch unreachable, bc.types.asQuantity(right) catch unreachable, power);
+            if (left.* == .quantity or right.* == .quantity)
+                break :result try evaluate(vm, ins.op, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power);
             const a = if (tags[0] == .int) left.int else left.number;
             const b = if (tags[1] == .int) right.int else right.number;
             break :result try evaluate(vm, ins.op, a, b, power);

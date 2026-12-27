@@ -25,32 +25,31 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
     var power: scalars.Power = .{};
     dispatch: while (self.frames.items.len != 0) {
         const index = self.frames.items.len - 1;
-        const active = self.frames.items[index];
-        const function = &self.program.functions[active.function];
+        const id = self.frames.items[index].function;
+        const function = &self.program.functions[id];
         const code = function.code;
-        const base = active.base;
-        const tasks = if (stop == null and (index == 0 or active.destination == .module_init) and self.program.task_regions.len != 0) self.host.tasks else null;
+        const base = self.frames.items[index].base;
+        const tasks = if (stop == null and self.program.task_regions.len != 0 and (index == 0 or self.frames.items[index].destination == .module_init)) self.host.tasks else null;
         const boundary = if (index == 0) stop else null;
-        const can_follow = boundary == null and tasks == null;
-        var frame = View.init(self, base, function);
-        var ip = active.ip;
+        const whole_function = boundary == null and tasks == null;
+        var ip = self.frames.items[index].ip;
         errdefer if (self.frames.items.len == index + 1) {
             self.frames.items[index].ip = ip;
         };
-        if (ip < code.len) self.cursor = .{ .instruction = .{ .function = active.function, .ip = ip } };
-        block: while (true) {
+        if (ip < code.len) self.cursor = .{ .instruction = .{ .function = id, .ip = ip } };
+        // Only a transfer of control can skip a task entry. Extra charges
+        // shorten the fetch bound without invalidating this frame or the
+        // next scheduling boundary. No view survives possible re-entry.
+        region: while (true) {
             if (boundary) |task| {
                 if (ip < task.start or ip > task.end) return self.fail("invalid task region", .{});
             }
             if (ip >= code.len) return self.fail("function '{s}' has no return instruction", .{function.name});
-            var stop_ip = code.len;
-            if (boundary) |task| stop_ip = @min(stop_ip, @as(usize, task.end) +| 1);
-            if (tasks) |schedule| {
-                stop_ip = try scheduling.offer(self, schedule, index, active.function, ip) orelse continue :dispatch;
-                frame = View.init(self, base, function);
-            }
-            // Recompute after a branch, additional charge or re-entry.
-            const limit = ip + @min(stop_ip - ip, self.remaining());
+            const stop_ip = if (tasks) |schedule|
+                try @call(.never_inline, scheduling.offer, .{ self, schedule, index, id, ip }) orelse continue :dispatch
+            else if (boundary) |task| @min(code.len, @as(usize, task.end) +| 1) else code.len;
+            const frame = View.init(self, base, function);
+            var limit = fetchLimit(self, ip, stop_ip);
             while (ip < limit) {
                 const ins = code[ip];
                 self.selectInstruction(ip);
@@ -64,8 +63,9 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             if (ins.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
                             continue;
                         }
-                        if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip, false);
-                        continue :block;
+                        if (ins.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        limit = fetchLimit(self, ip, stop_ip);
+                        continue;
                     }
                     if (!ins.mode.accepts(ins.op)) return self.fail("invalid bytecode instruction mode or operands", .{});
                 }
@@ -81,7 +81,8 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         const value = try operands.borrow(frame, source, ins.a);
                         if (ins.address.bind != .none) {
                             try operands.bind(frame, function, ins, value.*);
-                            continue :block;
+                            limit = fetchLimit(self, ip, stop_ip);
+                            continue;
                         }
                         if (source != .local or ins.dst != ins.a) try frame.write(ins.dst, value.*);
                     },
@@ -98,30 +99,42 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         self.initialized[ins.a] = true;
                     },
                     .store_local => try operands.store(frame, function, ins),
-                    .pop => _ = try frame.read(ins.b),
+                    .pop => _ = try frame.borrow(ins.b),
                     .duplicate => {
                         const value = try templates.materialize(self, try frame.read(ins.b));
                         try frame.writeMany(ins.dst, &.{ value, value });
                     },
-                    .add, .subtract, .multiply, .divide, .remainder, .power => {
-                        const left = try frame.read(ins.a);
-                        const right = try frame.read(ins.b);
-                        try frame.output(ins.dst, 1);
-                        const value = try operators.arithmetic(self, ins.op, left, right);
-                        if (left == .handle or right == .handle) {
-                            frame = View.init(self, base, function);
-                            frame.put(ins.dst, value);
-                            continue :block;
+                    .positive => try frame.write(ins.dst, try operators.positive(self, try frame.read(ins.b))),
+                    .add, .subtract, .multiply, .divide, .remainder, .power, .negate, .field => {
+                        // Inspect the tags before the host can move the
+                        // register file. Only indices survive that call.
+                        var may_reenter: bool = undefined;
+                        const value = switch (ins.op) {
+                            .field => blk: {
+                                try frame.output(ins.dst, 1);
+                                const object = try frame.borrow(ins.dst);
+                                may_reenter = object.* != .record;
+                                break :blk try aggregates.readField(self, ins, object.*);
+                            },
+                            .negate => blk: {
+                                try frame.output(ins.dst, 1);
+                                const operand = try frame.borrow(ins.b);
+                                may_reenter = operand.* == .handle;
+                                break :blk try operators.negate(self, operand.*);
+                            },
+                            else => blk: {
+                                const left = try frame.borrow(ins.a);
+                                const right = try frame.borrow(ins.b);
+                                try frame.output(ins.dst, 1);
+                                may_reenter = left.* == .handle or right.* == .handle;
+                                break :blk try operators.arithmetic(self, ins.op, left.*, right.*);
+                            },
+                        };
+                        if (may_reenter) {
+                            self.registers.put(base + ins.dst, value);
+                            continue :region;
                         }
                         frame.put(ins.dst, value);
-                    },
-                    .positive => try frame.write(ins.dst, try operators.positive(self, try frame.read(ins.b))),
-                    .negate => {
-                        try frame.output(ins.dst, 1);
-                        const value = try operators.negate(self, try frame.read(ins.b));
-                        frame = View.init(self, base, function);
-                        frame.put(ins.dst, value);
-                        continue :block;
                     },
                     .logical_not => {
                         const value = try validation.boolean(self, try frame.read(ins.b));
@@ -136,12 +149,15 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
                             try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
                         }
-                        if (ins.follow != .none and can_follow) try follow(frame, function, ins, &ip, false);
-                        continue :block;
+                        if (ins.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        limit = fetchLimit(self, ip, stop_ip);
                     },
                     .jump, .jump_if_false => {
-                        if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) ip = try target(self, code, ins);
-                        continue :block;
+                        if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) {
+                            ip = try target(self, code, ins);
+                            if (!whole_function) continue :region;
+                            limit = fetchLimit(self, ip, stop_ip);
+                        }
                     },
                     .iterate_init => {
                         const n = ins.arity() orelse return self.fail("invalid bytecode iteration mode", .{});
@@ -151,9 +167,12 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     },
                     .iterate_test, .iterate_advance => {
                         const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
-                        if (more == (ins.op == .iterate_advance)) ip = try target(self, code, ins);
-                        if (more and ins.follow != .none and can_follow) try follow(frame, function, ins, &ip, false);
-                        continue :block;
+                        if (more == (ins.op == .iterate_advance)) {
+                            ip = try target(self, code, ins);
+                            if (!whole_function) continue :region;
+                        }
+                        if (more and ins.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        limit = fetchLimit(self, ip, stop_ip);
                     },
                     .call, .call_builtin, .call_value, .bind_function => {
                         try frame.output(ins.dst, 1);
@@ -177,9 +196,10 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     .return_value => {
                         if (boundary != null) return self.fail("invalid task return", .{});
                         const result = try validation.assign(self, ins.mode, try frame.read(ins.b), function.result);
+                        const destination = self.frames.items[index].destination;
                         self.frames.items.len = index;
-                        if (active.destination != .transfer) self.registers.release(base);
-                        switch (active.destination) {
+                        if (destination != .transfer) self.registers.release(base);
+                        switch (destination) {
                             .external => return result,
                             .register => |slot| self.registers.put(slot, result),
                             .transfer => |end| {
@@ -216,14 +236,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     },
                     .slice => {
                         try lists.slice(self, ins, frame);
-                        continue :block;
-                    },
-                    .field => {
-                        try frame.output(ins.dst, 1);
-                        const value = try aggregates.readField(self, ins, try frame.read(ins.dst));
-                        frame = View.init(self, base, function);
-                        frame.put(ins.dst, value);
-                        continue :block;
+                        limit = fetchLimit(self, ip, stop_ip);
                     },
                     .set_field => {
                         const args = try frame.inputs(ins.dst, 2);
@@ -235,14 +248,15 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         // A batch owns complete assignments. A task's terminal
                         // store must instead return a value for deferred publication.
                         const batch_scope = if (boundary == null) function else null;
-                        typst_requests.execute(self, ins, index, batch_scope, ip - 1, frame) catch |err| {
+                        // Keep batch scratch off the native stack of ordinary invocations.
+                        @call(.never_inline, typst_requests.execute, .{ self, ins, index, batch_scope, ip - 1, frame }) catch |err| {
                             ip = self.frames.items[index].ip;
                             return err;
                         };
                         continue :dispatch;
                     },
                     .halt => {
-                        if (index != 0 or boundary != null or active.function != self.program.entry or active.destination != .external)
+                        if (index != 0 or boundary != null or id != self.program.entry or self.frames.items[index].destination != .external)
                             return self.fail("halt is only valid in the script", .{});
                         if (self.module_states.len != 0) self.module_states[0] = 2;
                         self.frames.clearRetainingCapacity();
@@ -258,6 +272,10 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
         }
     }
     return .unit;
+}
+
+inline fn fetchLimit(self: *const Machine, ip: usize, end: usize) usize {
+    return ip + @min(end - ip, self.remaining());
 }
 
 inline fn target(self: *Machine, code: []const bytecode.Instruction, ins: bytecode.Instruction) Error!usize {
