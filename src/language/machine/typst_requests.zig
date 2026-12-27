@@ -247,7 +247,10 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     };
     // A nested script failed before this batch returned. Do not replay a
     // prefix in that case. OOM can interrupt capture of the nested trace.
-    self.checkFailure() catch |err| return if (cause == error.OutOfMemory) error.OutOfMemory else err;
+    self.checkFailure() catch |err| {
+        if (cause) |failure| if (failure == error.OutOfMemory) return error.OutOfMemory;
+        return err;
+    };
     const completed = if (cause != null) diagnostic.completed else count;
     const failed_index = if (cause != null) diagnostic.request_index orelse completed else count;
     if (cause != null and (failed_index < completed or failed_index >= count))
