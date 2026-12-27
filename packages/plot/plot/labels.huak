@@ -2,6 +2,7 @@ import object.{append, label, bounds}
 import transform.{apply, transformed, rotate, translate}
 import math.{abs, log10, floor, pow, min, max}
 import assertions.assert
+import "label_cuts.huak" as label_cuts
 
 // A tick style module's `style` applies around tick text as typ.show applies
 // it around typ content. Without one the text is typeset plainly, with no rule
@@ -54,8 +55,11 @@ end
 // The anchor is a fraction of the text's extent. With part, it is a fraction
 // of the extent of the element labeled part in the text, such as the x_0 of
 // `$f(#box[$x_0$] <x>)$`.
-export fn place(dst:picture, body:text, point:vec2, anchor:vec2 = (0.5, 0.5), angle:angle = 0deg, part:string = "")
-    item := transformed(label(body, (0pt, 0pt)), rotate(angle))
+export fn place(dst:picture, body:text, point:vec2, anchor:vec2 = (0.5, 0.5), angle:angle = 0deg, part:string = ""; cuts:label_cuts.Plan? = none)
+    item := picture()
+    append(item, label(body, (0pt, 0pt)))
+    if cuts != none then label_cuts.record(cuts, item, angle) end
+    object.transform(item, rotate(angle))
     box := bounds(item)
     if part != "" then
         anchors := body.anchors

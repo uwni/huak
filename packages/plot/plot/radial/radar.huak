@@ -2,13 +2,14 @@ import assertions.assert
 import colors.alpha
 import object.{append, draw, fill}
 import "../markers.huak" as markers
+import "../label_cuts.huak" as label_cuts
 import "../scales.huak" as scales
 import "geometry.huak".Layout
 import "model.huak".Radar
 
 // Start after a gap, if present. This preserves a valid last-to-first
 // edge without ever bridging a missing value or filling an open profile.
-export fn paint(dst:picture, g:Layout, series:Radar, ink:color, stroke:pen)
+export fn paint(dst:picture, g:Layout, series:Radar, ink:color, stroke:pen, cuts:label_cuts.Plan?)
     values := series.values
     n := len(values)
     first := 0
@@ -38,7 +39,7 @@ export fn paint(dst:picture, g:Layout, series:Radar, ink:color, stroke:pen)
         outlines += [outline]
     end
     // Marker clearance belongs to the outline alone, never the area under it.
-    strokes := markers.underlay(dst, symbol)
+    strokes := markers.underlay(dst, symbol, cuts: cuts)
     for outline in outlines do append(strokes, draw(outline, stroke)) end
     markers.finish(dst, strokes, symbol, positions, ink)
 end

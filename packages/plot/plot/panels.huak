@@ -4,6 +4,7 @@ import math.max
 import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, ColorScale, horizontal, validate_cell}
 import "plot3d/model.huak".{Panel3D, Axis3D, validate_panel3d}
 import "axes.huak".AxisLayout
+import "label_cuts.huak" as label_cuts
 import "plot3d/axes.huak".{Axis3DLayout, Fit3D}
 import "breaks.huak".Mapping
 export Mapping
@@ -20,6 +21,7 @@ export struct LegendEntry(index:int, label:text)
 end
 
 export struct View
+    label_cuts:label_cuts.Plan? = none
     source:any
     layers:list
     series_indices:list = []

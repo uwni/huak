@@ -1,0 +1,87 @@
+// One plan per render. A shared grid can cross several panels and their
+// margins, and a legend is positioned only after its text has been measured.
+import geometry.{rectangle, compound}
+import object.{append, bounds, exclude}
+import transform.{rotate, translate, transformed}
+
+pad := (1pt, 1pt)
+
+struct Caption(item:object)
+    rotated:path? = none
+end
+struct Group(parent:picture, strokes:picture, shift:vec2)
+end
+struct Mask(low:vec2, high:vec2)
+    shape:path? = none
+end
+
+export struct Plan
+    labels:list = []
+    groups:list = []
+end
+
+// Record before rotation, so a long slanted label only interrupts
+// strokes inside its oriented rectangle.
+export fn record(plan:Plan, item:object, rotation:angle)
+    caption := Caption(item)
+    if rotation != 0deg then
+        box := bounds(item)
+        size := box[1]-box[0]
+        if size.x == 0pt or size.y == 0pt then return end
+        size = size+2*pad
+        caption.rotated = transformed(rectangle(-size/2, size.x, size.y), rotate(rotation))
+    end
+    plan.labels += [caption]
+end
+
+// Only draw lines in this group. Fills and markers stay at their original
+// positions in the parent, outside any exclusion applied to the lines.
+export fn lines(parent:picture, plan:Plan?; shift:vec2 = (0pt, 0pt)) -> picture
+    if plan == none then return parent end
+    strokes := picture()
+    append(parent, strokes)
+    plan.groups += [Group(parent, strokes, shift)]
+    strokes
+end
+
+export fn finish(plan:Plan?)
+    if plan == none or len(plan.labels) == 0 or len(plan.groups) == 0 then return end
+    masks := []
+    for entry in plan.labels do
+        caption:Caption := entry
+        box := bounds(caption.item)
+        if len(box) == 0 then continue end
+        if box[0].x == box[1].x or box[0].y == box[1].y then continue end
+        rotated := caption.rotated
+        if rotated == none then
+            // Most edge labels never overlap any ink. Build their paths lazily.
+            masks += [Mask(box[0]-pad, box[1]+pad)]
+        else
+            center := (box[0]+box[1])/2
+            shape := transformed(rotated, translate(center))
+            corners := bounds(shape)
+            masks += [Mask(corners[0], corners[1], shape: shape)]
+        end
+    end
+    for entry in plan.groups do
+        group:Group := entry
+        box := bounds(group.strokes)
+        if len(box) == 0 then continue end
+        holes := []
+        for item in masks do
+            mask:Mask := item
+            if mask.high.x <= box[0].x or mask.low.x >= box[1].x or mask.high.y <= box[0].y or mask.low.y >= box[1].y then continue end
+            if mask.shape == none then
+                size := mask.high-mask.low
+                mask.shape = rectangle(mask.low, size.x, size.y)
+            end
+            holes += [mask.shape]
+        end
+        if len(holes) == 0 then continue end
+        // Exclusions are local to the parent. A projected 3D scene is
+        // translated as a unit after all of its depth layers are painted.
+        hole := compound(holes)
+        if group.shift != (0pt, 0pt) then hole = transformed(hole, translate(-group.shift)) end
+        exclude(group.parent, [group.strokes], hole)
+    end
+end

@@ -142,7 +142,7 @@ end
 
 完整参数和数据语义见 [API 文档](docs/plot.md)；示例及真实 SVG/PDF 见 [图集](docs/gallery.md)。实际运行记录及限制见 [验证记录](docs/verification.md)。
 
-如需指定图题与顶轴之间的留白，在渲染前设置 `ax.title_gap = 12pt`。间距从顶轴可见内容的上缘量至图题下缘。无顶轴时从绘图区上边量起，默认 `none` 沿用自动布局。
+用 `ax.title_gap = 12pt` 设定顶轴可见内容上缘到图题下缘的距离。无顶轴时从绘图区上边量起。默认 `none` 沿用自动布局。
 
 ## 沿曲线取色
 
@@ -183,7 +183,9 @@ end
 
 ## 配色
 
-画布默认透明，刻度文字和图例不铺底。三维背板默认只画边线。轴线和网格取色自 `theme.light()`。可用 `Figure(background: ...)` 给整张图指定底色。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
+画布默认透明，标签和图例不铺底。所有面板默认在标签下断开网格线和曲线，保留填色。用 `Figure(cut_labels: false)` 关闭，标记的 `gap` 独立生效。
+
+三维背板默认只画边线。轴线和网格取色自 `theme.light()`。用 `Figure(background: ...)` 指定画布颜色。下面切换到深色主题。
 
 `Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。系列默认循环使用 `palette.huak()` 的群青、朱砂、石绿、粉紫、赭黄和浅石青。热图默认用 `palette.sequential()`，按 `clim` 在色标间插值，并与色条共用取色规则。`palette.diverging()` 从群青经过白垩过渡到朱砂。
 
@@ -273,7 +275,7 @@ end
 +lines x [0, 1, 2] y [1, 2, 1] marked marker("circle", size: 6pt, gap: 1pt)
 ```
 
-`gap` 从描边外缘量起，默认 `0pt`，也适用于 `custom_marker`、哑铃图、误差棒和图例中的线条。见[标记示例](examples/markers.huak)和[效果图](gallery/markers.svg)。
+`gap` 从描边外缘量起，默认 `0pt`，也适用于 `custom_marker`、哑铃图、误差棒和图例中的线条。雷达图只断开轮廓，保留填色。见[标记示例](examples/markers.huak)和[效果图](gallery/markers.svg)。
 
 ## 柱上标签
 

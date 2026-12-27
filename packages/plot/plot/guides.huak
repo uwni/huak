@@ -3,7 +3,7 @@ import math.{min, max}
 import colors.alpha
 import geometry.{rectangle}
 import object.{append, draw, fill, bounds}
-import transform.{translate, transformed}
+import transform.translate
 import "model.huak".{Figure, Segments, horizontal}
 import "axes.huak" as axes
 import "radial/axes.huak" as radial
@@ -39,7 +39,7 @@ export fn decorations(dst:picture, panel:View, fig:Figure)
     heading := ax.title
     if heading != none then
         share := title_share(ax.title_align)
-        labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.title_offset), (share, 1))
+        labels.place(dst, heading, (o.x+s.x*share, o.y+s.y+panel.title_offset), (share, 1), cuts: panel.label_cuts)
     end
 end
 
@@ -122,7 +122,7 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
             end
         end
         markers.finish(dst, strokes, symbol, [at+(12pt, 0pt)], ink)
-        labels.place(dst, entry.label, at+(28pt, 0pt), (0, 0.5))
+        labels.place(dst, entry.label, at+(28pt, 0pt), (0, 0.5), cuts: panel.label_cuts)
         box := bounds(dst)
         if len(box) > 0 then
             low = (min(low.x, box[0].x), min(low.y, box[0].y))
@@ -139,7 +139,11 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
     box := bounds(grid)
     if len(box) == 0 then return end
     panel.legend_size = box[1]-box[0]
-    panel.legend_body = transformed(grid, translate(-box[0]))
+    // Keep the recorded labels attached to the cells when placing the key.
+    body := picture()
+    append(body, grid)
+    object.transform(body, translate(-box[0]))
+    panel.legend_body = body
 end
 
 export fn legend(dst:picture, panel:View)
@@ -173,11 +177,11 @@ export fn colorbar(dst:picture, panel:View, ink:color)
         if vertical then
             p := origin+(size.x, size.y*t)
             axes.segment(dst, p, p+(3pt, 0pt), stroke)
-            labels.place(dst, panel.color_labels[i], p+(bar_label_offset, 0pt), (0, 0.5))
+            labels.place(dst, panel.color_labels[i], p+(bar_label_offset, 0pt), (0, 0.5), cuts: panel.label_cuts)
         else
             p := origin+(size.x*t, 0pt)
             axes.segment(dst, p, p-(0pt, 3pt), stroke)
-            labels.place(dst, panel.color_labels[i], p-(0pt, bar_label_offset), (0.5, 1))
+            labels.place(dst, panel.color_labels[i], p-(0pt, bar_label_offset), (0.5, 1), cuts: panel.label_cuts)
         end
     end
 end

@@ -106,6 +106,19 @@ pub fn probePixels(ppm: []const u8) ![]const u8 {
     return ppm[header.len..];
 }
 
+pub fn verifyLabelCuts(ppm: []const u8) !void {
+    const pixels = try probePixels(ppm);
+    // At the centers of the three O's the paper, opaque band and translucent
+    // band must match the undisturbed area just to the right and above.
+    for ([_]usize{ 55, 100, 145 }, [_]u8{ 255, 0, 127 }) |x, rg| {
+        const at = pixels[(100 * 200 + x) * 3 ..][0..3];
+        const reference = pixels[(80 * 200 + x + 5) * 3 ..][0..3];
+        if (!std.mem.eql(u8, at, reference) or at[0] != at[1] or at[2] != 255 or @max(at[0], rg) - @min(at[0], rg) > 1) return error.LabelChangedFill;
+        if (!std.mem.eql(u8, pixels[(80 * 200 + x) * 3 ..][0..3], &.{ 0, 255, 0 })) return error.MissingGridOutsideLabel;
+        if (!std.mem.eql(u8, pixels[(100 * 200 + x + 12) * 3 ..][0..3], &.{ 255, 0, 0 })) return error.MissingLineOutsideLabel;
+    }
+}
+
 pub fn verifyMarkerGap(ppm: []const u8) !void {
     const pixels = try probePixels(ppm);
     // The center is (101.5, 98.5). Sample away from antialiased boundaries.

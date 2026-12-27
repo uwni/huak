@@ -9,9 +9,11 @@ import "../scales.huak" as scales
 import "../breaks.huak".Mapping
 import "../ticks.huak" as selections
 import "../labels.huak" as labels
+import "../label_cuts.huak" as label_cuts
 import "../marks.huak" as marks
 
 export struct Axis3DLayout(spec:Axis3D, mapping:Mapping)
+    label_cuts:label_cuts.Plan? = none
     ticks:selections.TickSet? = none
     bodies:list = []
     measured_ticks:list? = none
@@ -214,7 +216,7 @@ export fn paint_axes(dst:picture, panel:Panel3D, fit:Fit3D, axes:list, fig:Figur
         p0 := center+space.project_point(edge_point(spec.axis, frame, 0.0, ratio, scale_pt), camera)
         p1 := center+space.project_point(edge_point(spec.axis, frame, 1.0, ratio, scale_pt), camera)
         if spec.line_visible then
-            append(dst, draw(path(p0, p1), stroke))
+            append(label_cuts.lines(dst, r.label_cuts), draw(path(p0, p1), stroke))
         end
         out := outward_2d(spec.axis, frame, camera, ratio, scale_pt)
         anchor := label_anchor(spec.axis, out)
@@ -247,7 +249,7 @@ export fn paint_axes(dst:picture, panel:Panel3D, fit:Fit3D, axes:list, fig:Figur
                 rot = 90deg
                 offset = tick+4pt+r.max_w+7pt
             end
-            labels.place(dst, heading, mid+out*offset, anchor, rot)
+            labels.place(dst, heading, mid+out*offset, anchor, rot, cuts: r.label_cuts)
         end
     end
 end

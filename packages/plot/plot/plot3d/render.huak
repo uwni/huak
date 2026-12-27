@@ -12,6 +12,7 @@ import "../model.huak".Figure
 import "model.huak".{Panel3D, Ribbon3D}
 import "../scales.huak" as scales
 import "../markers.huak" as markers
+import "../label_cuts.huak" as label_cuts
 import "../layers.huak".series_color
 import "axes.huak" as axes3d
 import "axes.huak".Fit3D
@@ -203,15 +204,16 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
             append(scene, space.shaded(solid_lit, all_inks, translucent: true))
         end
         // 2) Layer lines in space.project's own back-to-front 3D depth order.
+        strokes := label_cuts.lines(scene, panel_view.label_cuts, shift: fit.center_2d)
         for line in layer.lines do
             if not translucent and not line.visible then continue end
             st:SourceStyle := styles[line.source]
             stroke := st.stroke
             if stroke == none then continue end
             if line.kind == "curve" then
-                append(scene, draw(line.curve, stroke))
+                append(strokes, draw(line.curve, stroke))
             elseif (line.kind == "edge" or line.kind == "outline") and not is_diagonal_edge(line.curve, st.skip_diag) then
-                append(scene, draw(line.curve, stroke))
+                append(strokes, draw(line.curve, stroke))
             end
         end
         // 3) 2D screen-space markers anchored to probes in this layer.

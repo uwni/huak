@@ -7,6 +7,7 @@ import "model.huak".Axis
 import "ticks.huak" as selections
 import "breaks.huak".Mapping
 import "labels.huak" as labels
+import "label_cuts.huak" as label_cuts
 import "marks.huak" as marks
 import "marks.huak".{minor_scale, segment, TerminalTicks}
 export segment
@@ -15,6 +16,7 @@ import "@uwni/arrows" as tips
 import "breaks.huak" as cuts
 
 export struct AxisLayout(spec:Axis, mapping:Mapping)
+    label_cuts:label_cuts.Plan? = none
     ticks:selections.TickSet? = none
     distance:length = 0pt
     reserve:bool = false
@@ -195,11 +197,11 @@ export fn paint(dst:picture, r:AxisLayout, origin:vec2, size:vec2, ink:pen)
             end
         end
     end
-    if spec.line_visible then spine(dst, r.mapping, start, stroke, ends: spec.arrow, arrow_size: spec.arrow_size, arrow_head: spec.arrow_head, ticks:) end
+    if spec.line_visible then spine(label_cuts.lines(dst, r.label_cuts), r.mapping, start, stroke, ends: spec.arrow, arrow_size: spec.arrow_size, arrow_head: spec.arrow_head, ticks:) end
     heading := spec.label
     if heading != none then
         title_rot := 0deg
         if not along_x then title_rot = 90deg end
-        labels.place(dst, heading, start+span/2+normal*r.label_offset, anchor, title_rot)
+        labels.place(dst, heading, start+span/2+normal*r.label_offset, anchor, title_rot, cuts: r.label_cuts)
     end
 end

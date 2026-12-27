@@ -11,6 +11,7 @@ import "axes.huak".{segment, occupies}
 import "scales.huak" as scales
 import "radial/geometry.huak" as polar
 import "radial/axes.huak" as radial
+import "label_cuts.huak" as label_cuts
 import object.{append, draw}
 
 fn member(views:list, panel:any) -> View
@@ -250,11 +251,13 @@ export fn entries3d(layouts:list, fig:Figure, view:View) -> list
 end
 
 export fn paint(dst:picture, fig:Figure, layouts:list, foreground:bool = false)
+    strokes:picture? := none
     for item in layouts do
         layout:GridLayout := item
         if layout.is_3d then continue end
         grid:Grid := layout.spec
         if grid.foreground != foreground then continue end
-        draw_lines(dst, layout, grid_pen(grid, fig))
+        if strokes == none then strokes = label_cuts.lines(dst, layout.targets[0].label_cuts) end
+        draw_lines(strokes, layout, grid_pen(grid, fig))
     end
 end

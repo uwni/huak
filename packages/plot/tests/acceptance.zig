@@ -65,6 +65,9 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.count(u8, dashed, "stroke-dasharray=\"7 1\"") != 2 or std.mem.count(u8, dashed, "<clipPath") != 3) return error.WrongDashedMarkerGap;
     _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/marker-gap.pdf", "target/acceptance/marker-gap" }, true);
     try raster.verifyMarkerGap(try check.read("target/acceptance/marker-gap.ppm"));
+    try contains(try check.huak(&.{ "run", "tests/label_cuts.huak", "--output=target/acceptance/label-cuts.pdf" }, true), "plot label cut checks passed");
+    _ = try check.process(&.{ "pdftoppm", "-r", "72", "-singlefile", "target/acceptance/label-cuts.pdf", "target/acceptance/label-cuts" }, true);
+    try raster.verifyLabelCuts(try check.read("target/acceptance/label-cuts.ppm"));
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
     const Probe = enum { linear, logarithmic, crossing, fade, ramp, source, shared, joined };
@@ -117,7 +120,7 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try check.fmt("import \"../../plot.huak\".*\nf:=Figure(400pt,300pt)\n{s}\n", .{case.source}) });
         try contains(try check.huak(&.{ "run", path }, false), case.expected);
     }
-    std.debug.print("Plot acceptance passed: {d} numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, bar entrance animation, clipping/marker/marker-gap/dumbbell/axis/shared-grid/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ suites.len + 7, examples.len, examples.len * 4, invalid.cases.len });
+    std.debug.print("Plot acceptance passed: {d} numerical/DSL suites, {d} galleries, {d} SVG/PDF gallery exports, repeated/parallel equality, native PDF text, bar entrance animation, clipping/marker/marker-gap/label-cut/dumbbell/axis/shared-grid/arrow/break/crossing-band/gradient raster contracts, {d} negative cases.\n", .{ suites.len + 8, examples.len, examples.len * 4, invalid.cases.len });
 }
 
 fn verifyBarEntrance(check: Check) !void {

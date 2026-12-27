@@ -10,6 +10,7 @@ import "placement.huak".{layout}
 import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 import "bar_labels.huak" as bar_labels
+import "label_cuts.huak" as label_cuts
 import "grids.huak" as grids
 import "radial/geometry.huak" as radial
 import "plot3d/render.huak" as render3d
@@ -33,6 +34,13 @@ export fn render(fig:Figure) -> picture
     colors := fig.palette ?? palette.huak()
     assert(len(colors) > 0, "palette must not be empty")
     panels := prepare(fig)
+    cuts:label_cuts.Plan? := if fig.cut_labels then label_cuts.Plan() else none end
+    if cuts != none then
+        for panel in panels do
+            panel.label_cuts = cuts
+            for axis in panel.axes do axis.label_cuts = cuts end
+        end
+    end
     grid_layouts := layout(fig, panels, colors)
     // auto_bounds crops the output to the drawn content instead of the figure.
     dst := if fig.auto_bounds then picture() else picture(fig.width, fig.height) end
@@ -89,5 +97,6 @@ export fn render(fig:Figure) -> picture
         legend(dst, panel)
         colorbar(dst, panel, fig.ink)
     end
+    label_cuts.finish(cuts)
     dst
 end

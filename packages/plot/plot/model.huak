@@ -1315,6 +1315,8 @@ export struct Figure(
     gap:length = 16pt
     /// Optional canvas color. Figures are transparent by default.
     background:color? = none
+    /// Cut grid lines and curves under labels in every panel. Fills stay intact.
+    cut_labels:bool = true
     /// Nonempty sequence of layer colors.
     palette:list? = none
     /// Size of generated text, inherited unless overridden.

@@ -90,7 +90,7 @@ export fn paint(dst:picture, r, i:int, minor:bool, at:vec2, out:vec2, ink:pen, a
         segment(dst, at+out*span.x, at+out*span.y, ink)
     end
     if not minor and r.spec.labels_visible then
-        labels.place(dst, r.bodies[i], at+out*offset, anchor, rotation)
+        labels.place(dst, r.bodies[i], at+out*offset, anchor, rotation, cuts: r.label_cuts)
     end
 end
 

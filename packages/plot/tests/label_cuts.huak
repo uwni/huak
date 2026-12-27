@@ -1,0 +1,125 @@
+import "../plot.huak".*
+import assertions.assert
+import color.rgb
+import colors.alpha
+import geometry.{rectangle, region_intersection}
+import object.{bounds, label, region}
+
+// Probe the counter of O. A background patch, an uncut stroke and a
+// displaced caption all have different footprints from a transparent cut.
+body := typ[#text(size: 20pt)[O]]
+center := (100pt, 100pt)
+unit := Scale(limits: [0, 1])
+middle := Ticks(values: [0.5])
+note := Annotate(0.5, 0.5, body)
+line := Lines([0, 1], [0.5, 0.5], width: 2pt)
+
+fn covered(ink:path, at:vec2) -> bool
+    len(region_intersection(ink, rectangle(at-(0.05pt, 0.05pt), 0.1pt, 0.1pt))) > 0
+end
+
+fn check(fig:Figure, at:vec2)
+    assert(fig.cut_labels)
+    on := render(fig)
+    fig.cut_labels = false
+    off := render(fig)
+    fig.cut_labels = true
+    assert(covered(region(off), at), "the control must cross the label")
+    assert(not covered(region(on), at), "ink under the label")
+    assert(len(on.paths) == len(off.paths), "a cut must not split the source paths or add patches")
+end
+
+panel := Panel(x: unit, y: unit, layers: [line, note])
+figure := Figure(200pt, 200pt, panels: [panel])
+for foreground in [false, true] do
+    figure.grids = [Grid(x: unit, ticks: middle, across: [panel], foreground: foreground)]
+    check(figure, center)
+    ink := region(render(figure))
+    for distance in [-20pt, 20pt] do
+        assert(covered(ink, center+(distance, 0pt)) and covered(ink, center+(0pt, distance)))
+    end
+end
+export transparent := render(figure)
+figure.cut_labels = false
+export continuous := render(figure)
+figure.cut_labels = true
+
+// An interior axis puts a tick label directly on a foreground grid line.
+panel.layers = []
+panel.axes = [Axis("bottom", unit, at: 0.5, ticks: middle, tick_size: 0pt, labels: [body])]
+box := bounds(label(body, (0pt, 0pt)))
+check(figure, center-(0pt, 3pt+(box[1].y-box[0].y)/2))
+panel.axes = []
+figure.grids = []
+
+// The same grid crosses both panels and the gutter. A label belonging
+// to just the upper panel must leave the rest of that stroke intact.
+upper := Panel(x: unit, y: unit, layers: [note])
+lower := Panel(x: unit, y: unit, cell: (1, 0))
+pair := Figure(200pt, 420pt, gap: 20pt, panels: [upper, lower], grids: [Grid(x: unit, ticks: middle, across: [lower, upper])])
+check(pair, (100pt, 320pt))
+across := region(render(pair))
+assert(covered(across, (100pt, 210pt)) and covered(across, center))
+
+// Marker gaps remain independent of the switch. A filled symbol under a
+// label survives, but the line connecting it to its neighbors does not.
+panel.layers = [Lines([0, 0.25, 0.75, 1], [0.5, 0.5, 0.5, 0.5], marker: marker(size: 4pt, gap: 4pt, stroked: false)), note]
+check(figure, center)
+for enabled in [false, true] do
+    figure.cut_labels = enabled
+    ink := region(render(figure))
+    assert(covered(ink, (55pt, 100pt)) and not covered(ink, (59pt, 100pt)))
+end
+panel.layers = [Lines([0, 0.5, 1], [0.5, 0.5, 0.5], marker: marker(size: 4pt)), note]
+assert(covered(region(render(figure)), center))
+
+// The two sides of a long oblique label must not lose ink in the
+// unoccupied corners of its axis-aligned bounding box.
+bars := Bar(["A"], [1], filled: false, labels: BarLabels(position: "center", rotation: 45deg, texts: [typ[MMMMMMMM]]))
+slanted := Panel(y: unit, layers: [bars, HLine(0.5)])
+oblique := region(render(Figure(200pt, 200pt, panels: [slanted])))
+assert(covered(oblique, (120pt, 100pt)))
+
+// Polar data and grid share a point halfway along the zero-degree ray.
+fn half(x:float) -> float; 0.5 end
+polar := PolarPanel(r: unit, axes: [], theta_ticks: Ticks(values: [0]), r_ticks: middle, layers: [Graph(half, [0, 360]), Annotate(0, 0.5, body)])
+check(Figure(200pt, 200pt, panels: [polar]), (145pt, 100pt))
+
+// At r=1 the angle axis is the grid ring. Its stroke must stop too.
+polar.layers = []
+polar.axes = [Axis("theta", polar.theta), Axis("r", unit, ticks: Ticks(values: [1]), labels: [body], tick_size: 0pt)]
+edge := 90pt-(box[1].x-box[0].x)/2
+drop := 3pt+(box[1].y-box[0].y)/2
+check(Figure(200pt, 200pt, panels: [polar]), center+(math.sqrt(1-(drop/edge)*(drop/edge))*edge, -drop))
+
+// The radial label sits left of the first (upward) spoke. Make the
+// northwest edge of a diamond pass through its center.
+dx := 3pt+(box[1].x-box[0].x)/2
+r := 0.5+dx/90pt
+axis := Axis("r", unit, ticks: middle, labels: [body], line_visible: false, tick_size: 0pt)
+web := RadarPanel(["A", "B", "C", "D"], r: unit, axes: [axis], layers: [Radar([r, r, r, r], filled: false, width: 2pt)])
+diamond := Figure(200pt, 200pt, panels: [web])
+spot := (100pt-dx, 145pt)
+check(diamond, spot)
+web.layers[0].filled = true
+assert(covered(region(render(diamond)), spot-(0pt, 2pt)), "radar fill was cut")
+
+// The legend and the 3D projection are translated independently. With
+// symmetric limits and no walls, the diagonal meets the text at page center.
+space_panel := Panel3D(x: unit, y: unit, z: unit, walls: false, legend: inside(x: 0.5, y: 0.5))
+insert3d(space_panel, Lines3D([0, 1], [0, 1], [0, 1], label: body, legend_line: false))
+check(Figure(200pt, 200pt, panels: [space_panel]), center)
+
+// PDF probe. The same grid and curve cross three labels, over empty
+// space, an opaque band and a half-transparent band, respectively.
+xs := [0.25, 0.5, 0.75]
+blue := rgb(0, 0, 1)
+panel.layers = [
+    Band([0.4, 0.6], [0, 0], [1, 1], fill: blue),
+    Band([0.65, 0.85], [0, 0], [1, 1], fill: blue.alpha(0.5)),
+    Lines([0, 1], [0.5, 0.5], width: 2pt, color: rgb(1, 0, 0)),
+]
+for x in xs do insert(panel, Annotate(x, 0.5, body)) end
+figure.grids = [Grid(x: unit, ticks: Ticks(values: xs), across: [panel], pen: pen(rgb(0, 1, 0), 2pt), foreground: true)]
+default render(figure)
+print("plot label cut checks passed")

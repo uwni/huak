@@ -15,6 +15,7 @@ import "scales.huak" as scales
 import "markers.huak" as markers
 import "fills.huak".relative_fill
 import "labels.huak" as labels
+import "label_cuts.huak" as label_cuts
 import "bar_labels.huak" as bar_labels
 import "heatmap.huak" as heat
 import "curve_paths.huak" as curve_paths
@@ -84,7 +85,7 @@ end
 
 fn lines(dst:picture, panel:View, item:Lines, ink:color, width:length)
     symbol := item.marker
-    strokes := markers.underlay(dst, symbol)
+    strokes := markers.underlay(dst, symbol, cuts: panel.label_cuts)
     stroke := series_pen(item, ink, width)
     points := []
     positions := []
@@ -153,7 +154,7 @@ export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length
     if kind == "lines" then lines(dst, panel, item, ink, width); return end
     if kind == "radar_series" then
         g := panel.radial
-        if g != none then radar.paint(dst, g, item, ink, series_pen(item, ink, width)) end
+        if g != none then radar.paint(dst, g, item, ink, series_pen(item, ink, width), panel.label_cuts) end
         return
     end
     if kind == "scatter" then scatter(dst, panel, item, ink); return end
@@ -199,9 +200,9 @@ export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length
         s:Segments := item
         stroke := series_pen(s, ink, width)
         ends := s.ends
-        strokes := dst
+        strokes := if ends == none then label_cuts.lines(dst, panel.label_cuts)
+        else markers.underlay(dst, ends.start.marker, ends.finish.marker, cuts: panel.label_cuts) end
         starts := []; finishes := []
-        if ends != none then strokes = markers.underlay(dst, ends.start.marker, ends.finish.marker) end
         for i in 0:len(s.xs)-1 do
             a := raw_point(panel, s, s.xs[i], s.ys[i], i)
             b := raw_point(panel, s, s.x1[i], s.y1[i], i)
@@ -236,7 +237,7 @@ export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length
         ar:Arrow := item
         stroke := series_pen(ar, ink, width)
         endpoints := [affine_point(panel, ar.start.x, ar.start.y), affine_point(panel, ar.finish.x, ar.finish.y)]
-        directed_stroke(dst, panel, endpoints, stroke, ar.arrow, ar.arrow_size, ar.arrow_head)
+        directed_stroke(label_cuts.lines(dst, panel.label_cuts), panel, endpoints, stroke, ar.arrow, ar.arrow_size, ar.arrow_head)
     elseif kind == "hline" or kind == "vline" then
         stroke := series_pen(item, ink, width)
         a := panel.origin; b := panel.origin+panel.size
@@ -257,7 +258,7 @@ export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length
             if reversed then ends = arrows.visible_ends(ends, not piece.cut_after, not piece.cut_before)
             else ends = arrows.visible_ends(ends, not piece.cut_before, not piece.cut_after) end
         end
-        arrows.stroke(dst, endpoints, stroke, ends, item.arrow_size, item.arrow_head)
+        arrows.stroke(label_cuts.lines(dst, panel.label_cuts), endpoints, stroke, ends, item.arrow_size, item.arrow_head)
     elseif kind == "annotation" then
         note:Annotate := item
         sample := sampler(panel)
@@ -268,10 +269,10 @@ export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length
         if alignment == "left" then anchor = (0, 0.5)
         elseif alignment == "right" then anchor = (1, 0.5)
         elseif alignment != "center" then panic("unknown annotation align: "+alignment) end
-        if retained(panel, p) then labels.place(dst, note.body, p, anchor, 0deg, note.part) end
+        if retained(panel, p) then labels.place(dst, note.body, p, anchor, 0deg, note.part, cuts: panel.label_cuts) end
     elseif kind == "errorbars" then
         eb:Errorbars := item
-        strokes := markers.underlay(dst, eb.marker)
+        strokes := markers.underlay(dst, eb.marker, cuts: panel.label_cuts)
         positions := []
         stroke := series_pen(eb, ink, width)
         upper := errorbar_upper(eb)

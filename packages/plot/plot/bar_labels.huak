@@ -65,7 +65,7 @@ end
 export fn paint(dst:picture, panel:View, batch:BarCaptions, body:text, p:vec2, a:vec2, b:vec2)
     spec := batch.spec
     if spec.position == "center" then
-        labels.place(dst, body, p, (0.5, 0.5), spec.rotation)
+        labels.place(dst, body, p, (0.5, 0.5), spec.rotation, cuts: panel.label_cuts)
         return
     end
     delta := b.y-a.y
@@ -88,5 +88,5 @@ export fn paint(dst:picture, panel:View, batch:BarCaptions, body:text, p:vec2, a
     elseif spec.position == "inside" then sign = -sign end
     direction:vec2 := (0, sign)
     if batch.horizontal then direction = (sign, 0) end
-    labels.place(dst, body, p+direction*spec.gap, ((1, 1)-direction)/2, spec.rotation)
+    labels.place(dst, body, p+direction*spec.gap, ((1, 1)-direction)/2, spec.rotation, cuts: panel.label_cuts)
 end

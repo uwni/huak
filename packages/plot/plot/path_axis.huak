@@ -12,6 +12,7 @@ import "axes.huak".AxisLayout
 import "ticks.huak" as selections
 import "marks.huak" as marks
 import "labels.huak" as labels
+import "label_cuts.huak" as label_cuts
 
 struct Site(i:int, minor:bool, at:vec2, normal:vec2)
     joined:bool = false
@@ -128,12 +129,13 @@ end
 export fn paint(dst:picture, plan:Layout, ink:pen)
     r := plan.axis
     stroke := r.spec.pen ?? ink
-    if r.spec.line_visible then spine(dst, plan, stroke) end
+    // A visible axis replaces a coincident ring or spoke of the grid.
+    if r.spec.line_visible then spine(label_cuts.lines(dst, r.label_cuts), plan, stroke) end
     for s in plan.sites do
         marks.paint(dst, r, s.i, s.minor, s.at, s.normal, stroke, (0.5, 0.5), s.rotation, s.offset, joined: s.joined)
     end
     heading := plan.heading
-    if heading != none then labels.place(dst, heading.body, heading.at+heading.normal*heading.offset) end
+    if heading != none then labels.place(dst, heading.body, heading.at+heading.normal*heading.offset, cuts: r.label_cuts) end
 end
 
 /// Draw a ruler on a path. An open path labels its left side. On a closed

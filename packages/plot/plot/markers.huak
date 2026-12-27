@@ -4,6 +4,7 @@ import transform.{transformed, translate, scale, rotate}
 import math.{sin, cos, max}
 import assertions.assert
 import "model.huak".{Marker, Endpoints}
+import "label_cuts.huak" as label_cuts
 
 fn validate_gap(gap:length)
     assert(gap >= 0pt, "marker gap must be nonnegative")
@@ -115,9 +116,9 @@ export fn paint(dst:picture, symbol:Marker, shape:path, position:vec2, ink:color
     else append(dst, filldraw(shifted, interior, stroke)) end
 end
 
-// Isolate only the strokes belonging to this series. With no gap the caller
-// keeps drawing directly into its original destination.
-export fn underlay(dst:picture, symbol:Marker?, other:Marker? = none) -> picture
+// Marker gaps and label cuts share the same stroke group.
+export fn underlay(dst:picture, symbol:Marker?, other:Marker? = none; cuts:label_cuts.Plan? = none) -> picture
+    if cuts != none then return label_cuts.lines(dst, cuts) end
     if (symbol == none or symbol.gap <= 0pt) and (other == none or other.gap <= 0pt) then return dst end
     strokes := picture()
     append(dst, strokes)
