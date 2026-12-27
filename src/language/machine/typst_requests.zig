@@ -187,15 +187,32 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame: View, function:
     return .{ .begin = begin, .produce = position, .end = position + 2, .store = store, .loads = operands.items, .request = .{ .source = self.program.constants[produce.a].string, .bindings = captured.bindings, .shows = captured.shows, .whole = produce.typstCaptures().whole } };
 }
 
-fn chargeText(self: *Machine, frame_index: usize, begin: usize, end: usize) Error!void {
-    if (begin == end) return;
+fn advanceText(self: *Machine, frame_index: usize, end: usize) usize {
+    const begin = self.frames.items[frame_index].ip;
     // The scanner validated these consecutive loads and the exact store.
     // A reentrant host may have spent more steps since the plan was made.
     const next = begin + @min(end - begin, self.remaining());
     self.steps += next - begin;
     self.frames.items[frame_index].ip = next;
     self.cursor.instruction.ip = if (next == end) next - 1 else next;
-    if (next != end) return self.exhausted();
+    return next;
+}
+
+fn prepareProducer(self: *Machine, frame_index: usize, function: *const bytecode.Function, assignment: TextAssignment) Error!void {
+    const next = advanceText(self, frame_index, assignment.produce + 1);
+    var loads = assignment.loads;
+    if (next < assignment.produce) {
+        // Only a callback can shorten a planned batch. Replay the paid
+        // loads without treating module checks as register writes.
+        var count: usize = 0;
+        if (next > assignment.begin) {
+            for (function.code[assignment.begin..next]) |ins| count += @intFromBool(ins.op != .check_module);
+        }
+        loads = loads[0..count];
+    }
+    const first = self.frames.items[frame_index].base + assignment.store.b;
+    for (loads, first..) |item, slot| self.registers.put(slot, item);
+    if (next <= assignment.produce) return self.exhausted();
 }
 
 /// Bounded, dependency-free requests share one host call. Captures remain
@@ -234,16 +251,12 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     const failed_index = diagnostic.request_index orelse completed;
     if (cause != null and (completed > count or failed_index < completed or failed_index >= count))
         return self.fail("host returned an invalid Typst batch failure index", .{});
-    var charged = start + 1; // The outer loop already charged the first typ.
     for (values[0..completed], 0..) |value, index| {
         const assignment = assignments[index];
-        try chargeText(self, frame_index, charged, assignment.produce + 1);
-        for (assignment.loads, base + assignment.store.b..) |item, slot| self.registers.put(slot, item);
-        self.cursor.instruction.ip = assignment.produce;
+        try prepareProducer(self, frame_index, function, assignment);
         const text = try validation.coerceExternal(self, value, .text);
         self.registers.put(base + assignment.store.b, text);
-        try chargeText(self, frame_index, assignment.produce + 1, assignment.end);
-        charged = assignment.end;
+        if (advanceText(self, frame_index, assignment.end) != assignment.end) return self.exhausted();
         if (assignment.store.op == .store_global) {
             self.globals[assignment.store.a] = text;
             self.initialized[assignment.store.a] = true;
@@ -253,9 +266,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     }
     if (cause) |failure| {
         const failed = assignments[failed_index];
-        try chargeText(self, frame_index, charged, failed.produce + 1);
-        for (failed.loads, base + failed.store.b..) |item, slot| self.registers.put(slot, item);
-        self.cursor.instruction.ip = failed.produce;
+        try prepareProducer(self, frame_index, function, failed);
         return failures.nativeFailureMessage(self, failure, diagnostic.message);
     }
     return true;

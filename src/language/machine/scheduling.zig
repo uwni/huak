@@ -25,24 +25,39 @@ pub fn offer(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, function: u3
     if (i == regions.len or regions[i].function != function) return code.len;
     const region = &regions[i];
     if (region.start == ip) {
-        if (code[ip].mode == .tagged) {
-            vm.frames.items[index].ip = ip;
-            vm.cursor.instruction.ip = ip;
-            const paid = vm.steps;
-            const accepted = try tasks.dispatch(vm, region);
-            if (vm.frames.items.len != index + 1 or vm.frames.items[index].function != function)
-                return vm.fail("invalid task continuation", .{});
-            const next = vm.frames.items[index].ip;
-            if (accepted) {
-                if (next != region.end or next <= ip or next > code.len or
-                    vm.steps > vm.limits.instructions or vm.steps -| paid < next - ip)
-                    return vm.fail("invalid task continuation", .{});
-                return null;
-            }
-            if (next != ip or vm.steps != paid) return vm.fail("invalid task continuation", .{});
-        }
+        if (code[ip].mode == .tagged and try handoff(vm, tasks, index, region, code.len)) return null;
         i += 1;
     }
     if (i == regions.len or regions[i].function != function or regions[i].start <= ip) return code.len;
     return @min(code.len, regions[i].start);
+}
+
+/// A successful hook may advance only the PC within the suspended frame.
+/// Keep the entry by value across re-entry, including for diagnostics when
+/// a hook returns a different frame or removes the caller.
+fn handoff(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, region: *const bc.TaskRegion, end: usize) Machine.Error!bool {
+    vm.frames.items[index].ip = region.start;
+    vm.cursor.instruction.ip = region.start;
+    const caller = vm.frames.items[index];
+    const site = vm.cursor;
+    const paid = vm.steps;
+    const accepted = try tasks.dispatch(vm, region);
+    var expected = caller;
+    if (accepted) expected.ip = region.end;
+    const progress = if (accepted)
+        region.end > region.start and region.end <= end and
+            vm.steps <= vm.limits.instructions and vm.steps -| paid >= region.end - region.start
+    else
+        vm.steps == paid;
+    vm.cursor = site;
+    if (!progress or vm.frames.items.len != index + 1 or !std.meta.eql(expected, vm.frames.items[index])) {
+        vm.steps = paid;
+        if (vm.frames.items.len >= index and vm.frames.capacity > index) {
+            vm.frames.items.len = index + 1;
+            vm.frames.items[index] = caller;
+        }
+        return vm.fail("invalid task continuation", .{});
+    }
+    if (accepted) vm.cursor.instruction.ip = region.end - 1;
+    return accepted;
 }

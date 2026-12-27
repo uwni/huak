@@ -97,19 +97,28 @@ test "leaving an isolated task or a function without return precedes charging an
 
 test "task hooks cannot skip a charge, stall dispatch or decline with a changed continuation" {
     const Hook = struct {
-        mode: enum { stall, unpaid, skip, decline, spend },
+        mode: enum { function, base, pop, stall, unpaid, skip, decline, spend },
 
         fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
             const self: *@This() = @ptrCast(@alignCast(ptr.?));
             if (vm.steps != 2 or vm.cursor.instruction.ip != 2) return error.RuntimeFailed;
             switch (self.mode) {
-                .stall => {},
-                .unpaid => vm.frames.items[0].ip = region.end,
-                .skip => vm.frames.items[0].ip = region.end + 1,
+                .function => vm.frames.items[0].function = std.math.maxInt(u32),
+                .base => vm.frames.items[0].base += 1,
+                .pop => _ = vm.frames.pop(),
+                .stall => return true,
+                .unpaid, .skip => {
+                    vm.frames.items[0].ip = region.end;
+                    if (self.mode == .skip) {
+                        vm.steps += region.end - region.start;
+                        vm.frames.items[0].ip += 1;
+                    }
+                    return true;
+                },
                 .decline => vm.frames.items[0].ip = region.end,
                 .spend => vm.steps += 1,
             }
-            return self.mode != .decline and self.mode != .spend;
+            return false;
         }
     };
     const code = [_]I{
@@ -128,6 +137,11 @@ test "task hooks cannot skip a charge, stall dispatch or decline with a changed 
         defer vm.deinit();
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
         try t.expectEqualStrings("invalid task continuation", vm.failure.?.text());
+        try t.expectEqual(2, vm.steps);
+        try t.expectEqual(1, vm.failure.?.trace.len);
+        try t.expectEqualStrings("script", vm.failure.?.trace[0].function);
+        try t.expectEqual(0, vm.frames.items[0].base);
+        try t.expectEqual(0, vm.frames.items[0].function);
         try t.expectEqual(2, vm.frames.items[0].ip);
         try t.expectEqual(17, vm.getGlobalAt(0).?.int);
     }
@@ -169,7 +183,7 @@ const Callback = struct {
 
     fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, out: []bc.Value, _: *Machine.TypstBatchDiagnostic) !void {
         try t.expectEqual(2, requests.len);
-        _ = try invoke(ptr);
+        for (requests) |_| _ = try invoke(ptr);
         for (out, 0..) |*value, i| value.* = .{ .handle = .{ .kind = .text, .index = i } };
     }
 };
@@ -218,6 +232,7 @@ test "a Typst batch charges only affordable PCs after host re-entry consumes its
         .{ .op = .typst, .mode = .tagged },
         .{ .op = .store_global, .mode = .tagged },
         .{ .op = .constant, .mode = .tagged, .a = 2 },
+        .{ .op = .check_module, .mode = .tagged, .a = 1 },
         .{ .op = .constant, .mode = .tagged, .a = 1, .dst = 1 },
         .{ .op = .typst, .mode = .tagged, .a = 3, .b = 1 },
         .{ .op = .store_global, .mode = .tagged, .a = 1 },
@@ -227,18 +242,27 @@ test "a Typst batch charges only affordable PCs after host re-entry consumes its
         .{ .string = "A" }, .{ .int = 42 }, .{ .string = "n" }, .{ .string = "B" },
     }, &.{ "first", "second" }, &.{ .text, .text });
     defer program.deinit();
-    program.modules = &Callback.modules;
-    for ([_]u64{ 6, 7, 8, 9, std.math.maxInt(u64) }) |limit| {
+    const modules = Callback.modules ++ Callback.modules;
+    program.modules = &modules;
+    // Two calls spend four steps after planning. At 7 and 8 only the
+    // first load has executed, on either side of the module check.
+    for ([_]u64{ 7, 8, 9, 10, 11, 12, std.math.maxInt(u64) }) |limit| {
         var probe: Callback = .{};
         var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.batch } }, .{ .instructions = limit });
         defer vm.deinit();
         probe.vm = &vm;
-        if (limit < 9) {
+        vm.module_states[1] = 2;
+        if (limit < 12) {
             try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-            try t.expectEqual(limit - 2, vm.cursor.instruction.ip);
-            try t.expectEqual(limit - 2, vm.frames.items[0].ip);
+            try t.expectEqual(limit - 4, vm.cursor.instruction.ip);
+            try t.expectEqual(limit - 4, vm.frames.items[0].ip);
+            if (limit <= 9) try t.expectEqualDeep(bc.Value{ .string = "n" }, vm.registers.values.items[0]);
+            if (limit < 9)
+                try t.expectEqual(.empty, vm.registers.status.items[1])
+            else
+                try t.expectEqualDeep(bc.Value{ .int = 42 }, vm.registers.values.items[1]);
         } else _ = try vm.execute(&.{});
-        try t.expectEqual(@min(limit, 9), vm.steps);
-        try t.expectEqualSlices(bool, &.{ true, limit >= 8 }, vm.initialized);
+        try t.expectEqual(@min(limit, 12), vm.steps);
+        try t.expectEqualSlices(bool, &.{ true, limit >= 11 }, vm.initialized);
     }
 }

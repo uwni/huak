@@ -176,7 +176,6 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
         parent.initialized[task.global] = true;
     }
     parent.steps += shared.spent;
-    parent.cursor = .{ .instruction = .{ .function = region.function, .ip = region.end - 1 } };
     parent.frames.items[parent.frames.items.len - 1].ip = region.end;
     committed = true;
     return true;
