@@ -70,6 +70,7 @@ fn prepareTemplateParams(self: *Compiler, template: specialize.Template) !Templa
 const BoundTemplateArgs = struct {
     binding: arguments.Binding(Type),
     slots: std.ArrayList(u32),
+    inputs: Context.Window,
     pos_seen: usize,
     bound_named: std.ArrayList([]const u8),
 };
@@ -87,6 +88,7 @@ fn bindTemplateArgs(
     var slots: std.ArrayList(u32) = .empty;
     var bound_named: std.ArrayList([]const u8) = .empty;
     var pos_seen: usize = 0;
+    var inputs = context.window();
 
     for (args, 0..) |argument, i| {
         const label = if (labels.len == 0) null else labels[i];
@@ -95,11 +97,12 @@ fn bindTemplateArgs(
         if (label) |l| try bound_named.append(syntax, l) else pos_seen += 1;
         const expected: ?Type = if (destination < info.fixed) info.declared_kinds[destination] else info.declared_variadic;
         const actual = try expressions.compileExpressionWithExpected(self, context, argument, expected);
-        if (expected) |exp| try self.require(exp, actual, argument.span);
-        binding.slots[destination] = .{ .supplied = actual };
+        if (expected) |exp| try self.require(exp, actual.kind, argument.span);
+        inputs.append(actual);
+        binding.slots[destination] = .{ .supplied = actual.kind };
         try slots.append(syntax, try self.narrow(destination, argument.span));
     }
-    return .{ .binding = binding, .slots = slots, .pos_seen = pos_seen, .bound_named = bound_named };
+    return .{ .binding = binding, .slots = slots, .inputs = inputs, .pos_seen = pos_seen, .bound_named = bound_named };
 }
 
 /// Compile a direct call to a polymorphic template function.
@@ -110,7 +113,7 @@ pub fn compileTemplateCall(
     call: @FieldType(@FieldType(ast.Expr, "value"), "call"),
     skip: usize,
     span: Span,
-) anyerror!Type {
+) anyerror!Context.Ref {
     const template = self.build.templates.items[template_id];
     const function = template.statement.value.function;
     const syntax = self.build.syntax_allocator;
@@ -145,9 +148,8 @@ pub fn compileTemplateCall(
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
     const callee_params = arguments.Parameters.bytecode(calls.callFunction(self, instantiated.function));
-    const count = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.fixed], &bound.slots, callee_params, call.name, span);
-    _ = try context.emit(.call, instantiated.function, try self.narrow(count, span), span);
-    return instantiated.result;
+    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.fixed], &bound.slots, bound.inputs, callee_params, call.name, span);
+    return context.define(.{ .op = .call, .a = instantiated.function, .b = inputs.len }, inputs, instantiated.result, span);
 }
 
 /// Resolve `expr` if it directly names a polymorphic template function
@@ -184,7 +186,7 @@ pub fn compileTemplateWith(
     template_id: u32,
     call: @FieldType(@FieldType(ast.Expr, "value"), "call"),
     span: Span,
-) anyerror!Type {
+) anyerror!Context.Ref {
     const template = self.build.templates.items[template_id];
     const function = template.statement.value.function;
     const syntax = self.build.syntax_allocator;
@@ -192,8 +194,8 @@ pub fn compileTemplateWith(
     const args = call.args[1..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[1..];
 
-    // Reserve callee slot below arguments; patch its constant once instantiated.
-    const callee_inst = try context.emit(.constant, 0, 0, call.args[0].span);
+    // Reserve the callee's evaluation point before its arguments.
+    const callee = try context.read(.constant, 0, .function, call.args[0].span);
     const bound = try bindTemplateArgs(self, context, info, args, labels, function.name);
 
     const slot_types = try syntax.alloc(Type, function.params.len);
@@ -209,15 +211,16 @@ pub fn compileTemplateWith(
     if (info.declared_variadic) |v| slot_types[info.fixed] = v;
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
-    if (!context.type_only) {
+    if (callee.origin) |site| {
         const fn_const = try self.addConstant(.{ .function = .{ .bytecode = instantiated.function } }, call.args[0].span);
-        context.code.items(.instruction)[callee_inst].a = fn_const;
+        context.code.items(.instruction)[site.constant].a = fn_const;
     }
 
-    _ = try context.emit(.bind_function, try calls.callNames(self, context, call.argument_names, 1, span), try self.narrow(args.len, span), span);
+    const names = try calls.callNames(self, context, call.argument_names, 1, span);
+    const bound_function = try context.fixed(.{ .op = .bind_function, .a = names, .b = bound.inputs.len }, callee.withArguments(bound.inputs), span);
     const concrete_sig = try function_types.fromBytecode(syntax, calls.callFunction(self, instantiated.function));
     const remaining = try function_types.partialApply(syntax, concrete_sig, bound.pos_seen, bound.bound_named.items);
-    return Type.functionSignature(try self.internFunctionType(remaining));
+    return bound_function.as(.functionSignature(try self.internFunctionType(remaining)));
 }
 
 /// Instantiate a polymorphic template to satisfy a target `fn(...) -> R` type.
@@ -227,7 +230,7 @@ pub fn instantiateForExpected(
     template_id: u32,
     expected_sig_id: u32,
     span: Span,
-) anyerror!Type {
+) anyerror!Context.Ref {
     const template = self.build.templates.items[template_id];
     const function = template.statement.value.function;
     const expected_sig = self.build.function_types.items[expected_sig_id];
@@ -287,8 +290,8 @@ pub fn instantiateForExpected(
     const concrete_sig = try function_types.fromBytecode(syntax, calls.callFunction(self, instantiated.function));
     const concrete_type = Type.functionSignature(try self.internFunctionType(concrete_sig));
     try self.require(Type.functionSignature(expected_sig_id), concrete_type, span);
-    try context.constant(.{ .function = .{ .bytecode = instantiated.function } }, span);
-    return concrete_type;
+    const callee = try context.constant(.{ .function = .{ .bytecode = instantiated.function } }, span);
+    return callee.as(concrete_type);
 }
 
 /// Check whether a template's AST parameters satisfy a mixfix arity.

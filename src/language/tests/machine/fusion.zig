@@ -171,19 +171,19 @@ test "compiled arithmetic and equality bind only a matching fallthrough store" {
         defer program.deinit();
         const functions = try t.allocator.dupe(bc.Function, program.functions);
         defer t.allocator.free(functions);
-        const code = try t.allocator.dupe(I, functions[1].code);
-        defer t.allocator.free(code);
+        const f = &functions[1];
         var pairs: usize = 0;
-        for (code, 0..) |*ins, pc| {
-            if (ins.follow != .bind) continue;
-            try t.expect(ins.op == .add or ins.op == .equal);
-            try t.expectEqual(.store_local, code[pc + 1].op);
-            try t.expectEqual(ins.dst, code[pc + 1].b);
-            ins.follow = .none;
-            pairs += 1;
+        for (f.code) |ins| {
+            if (ins.address.bind != .none) {
+                try t.expect(ins.op == .add or ins.op == .equal);
+                try t.expectEqual(.tagged, ins.address.bind);
+                try t.expectEqual(2 + pairs, ins.dst);
+                pairs += 1;
+            }
         }
         try t.expectEqual(2, pairs);
-        functions[1].code = code;
+        f.* = try testing.taggedReference(f);
+        defer t.allocator.free(f.code);
         var plain = program;
         plain.functions = functions;
         for (0..64) |limit| {
@@ -199,10 +199,13 @@ test "compiled arithmetic and equality bind only a matching fallthrough store" {
                 break;
             } else |err| try t.expectEqual(error.RuntimeFailed, err);
             try t.expectError(error.RuntimeFailed, b.execute(&.{}));
-            try t.expectEqualDeep(b.cursor, a.cursor);
+            try t.expectEqualDeep(b.cursor.location(&plain), a.cursor.location(&program));
             try t.expectEqualDeep(b.failure.?.trace, a.failure.?.trace);
             try t.expectEqualStrings(b.failure.?.text(), a.failure.?.text());
-            try t.expectEqualDeep(b.registers.status.items, a.registers.status.items);
+            for (a.frames.items, b.frames.items) |af, bf| {
+                const n = program.functions[af.function].local_types.len;
+                try t.expectEqualDeep(b.registers.status.items[bf.base..][0..n], a.registers.status.items[af.base..][0..n]);
+            }
             try t.expectEqual(b.steps, a.steps);
         } else return error.NoSuccessfulPrefix;
     }

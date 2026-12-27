@@ -13,78 +13,91 @@ const function_types = @import("../function_types.zig");
 const ungroup = ast.ungroup;
 
 /// Unary and binary operators, `and`/`or`/`??` short-circuiting.
-pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Type {
+pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     const span = expression_.span;
     switch (expression_.value) {
         .unary => |unary| {
             const literal = ungroup(unary.operand);
             if (unary.op == .negate and literal.value == .integer and literal.value.integer == @as(u64, 1) << 63) {
-                try context.constant(.{ .int = std.math.minInt(i64) }, span);
-                return .int;
+                return context.constant(.{ .int = std.math.minInt(i64) }, span);
             }
-            const kind = try expressions.compileExpression(self, context, unary.operand);
+            const operand = try expressions.compileExpression(self, context, unary.operand);
+            const kind = operand.kind;
             switch (unary.op) {
                 .logical_not => {
                     try self.require(bc.Op.logical_not.fixedInput(0), kind, span);
-                    _ = try context.emit(.logical_not, 0, 0, span);
-                    return bc.Op.logical_not.contract().fixedResult();
+                    return context.fixed(.{ .op = .logical_not }, operand.window(), span);
                 },
                 .positive, .negate => {
                     if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear) and !kind.is(.expr)) try self.require(.scalar, kind, span);
-                    _ = try context.emit(if (unary.op == .negate) .negate else .positive, 0, 0, span);
-                    return if (unary.op == .negate and kind.is(.variable)) .linear else kind;
+                    const op: bc.Op = if (unary.op == .negate) .negate else .positive;
+                    return context.define(.{ .op = op }, operand.window(), if (op == .negate and kind.is(.variable)) .linear else kind, span);
                 },
             }
         },
         .binary => |binary_| {
-            if (binary_.op == .coalesce) {
-                const left_expected: ?Type = if (expected) |e| (if (e.isOptional()) e else e.optionalOf()) else null;
-                const left = try expressions.compileExpressionWithExpected(self, context, binary_.left, left_expected);
-                if (!left.isOptional() and !left.is(.none) and !left.is(.any))
-                    return self.fail(span, "operator '??' expects an optional left operand, found {f}", .{self.fmtType(left)});
-                _ = try context.emit(.duplicate, 0, 0, span);
-                try context.constant(.none, span);
-                _ = try context.emit(.equal, 0, 0, span);
-                const skip = try context.emit(.jump_if_false, 0, 0, span);
-                _ = try context.emit(.pop, 0, 0, span);
-                const alloc = self.build.syntax_allocator;
-                const before_right = try context.type_env.snapshot(alloc);
-                const right_expected: ?Type = expected orelse if (left.isOptional()) left.unwrap() else null;
-                const right = try expressions.compileExpressionWithExpected(self, context, binary_.right, right_expected);
-                context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
-                try context.patch(skip, context.code.len);
-                return function_types.coalesceType(self.build.function_types.items, left, right, expected) orelse
-                    return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
-            }
-            const left = try expressions.compileExpression(self, context, binary_.left);
-            if (binary_.op == .logical_and or binary_.op == .logical_or) {
-                const condition_type = bc.Op.jump_if_false.fixedInput(0);
-                try self.require(condition_type, left, binary_.left.span);
-                _ = try context.emit(.duplicate, 0, 0, span);
-                if (binary_.op == .logical_or) _ = try context.emit(.logical_not, 0, 0, span);
-                const skip = try context.emit(.jump_if_false, 0, 0, span);
-                _ = try context.emit(.pop, 0, 0, span);
-                const alloc = self.build.syntax_allocator;
-                const before_right = try context.type_env.snapshot(alloc);
-                const left_facts = try TypeEnv.extractFacts(self, context, binary_.left);
-                try context.type_env.apply(alloc, if (binary_.op == .logical_and) left_facts.when_true else left_facts.when_false);
-                const right_kind = try expressions.compileExpression(self, context, binary_.right);
-                context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
-                try self.require(condition_type, right_kind, binary_.right.span);
-                try context.patch(skip, context.code.len);
-                return condition_type;
-            }
-            const right = try expressions.compileExpression(self, context, binary_.right);
             const op: bc.Op = switch (binary_.op) {
-                .logical_and, .logical_or, .coalesce => unreachable,
+                .logical_and, .logical_or, .coalesce => return shortCircuit(self, context, expression_, expected),
                 inline else => |tag| @field(bc.Op, @tagName(tag)),
             };
-            const result = try binaryType(self, op, left, right, span);
-            _ = try context.emit(op, 0, 0, span);
-            return result;
+            const left = try expressions.compileExpression(self, context, binary_.left);
+            const right = try expressions.compileExpression(self, context, binary_.right);
+            return binary(self, context, op, left, right, span);
         },
         else => unreachable,
     }
+}
+
+fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?Type) !Context.Ref {
+    const pair = expr.value.binary;
+    const span = expr.span;
+    const coalesce = pair.op == .coalesce;
+    const condition_type = bc.Op.jump_if_false.fixedInput(0);
+    const left_expected = if (coalesce and expected != null)
+        (if (expected.?.isOptional()) expected else expected.?.optionalOf())
+    else
+        null;
+    const left = try expressions.compileExpressionWithExpected(self, context, pair.left, left_expected);
+    if (coalesce) {
+        if (!left.kind.isOptional() and !left.kind.is(.none) and !left.kind.is(.any))
+            return self.fail(span, "operator '??' expects an optional left operand, found {f}", .{self.fmtType(left.kind)});
+    } else try self.require(condition_type, left.kind, pair.left.span);
+
+    // Evaluate once. One result reaches the join on the skipped edge, the
+    // other is consumed by the test. Only fallthrough replaces the former.
+    const copies = try context.emit(.{ .op = .duplicate }, left.window(), span);
+    const retained = copies.at(0, left.kind);
+    const test_value = copies.at(1, left.kind);
+    const condition = switch (pair.op) {
+        .coalesce => try context.fixed(.{ .op = .equal }, .of(&.{ test_value, try context.constant(.none, span) }), span),
+        .logical_or => try context.fixed(.{ .op = .logical_not }, test_value.window(), span),
+        .logical_and => test_value,
+        else => unreachable,
+    };
+    const skip = try context.effect(.{ .op = .jump_if_false }, condition.window(), span);
+    _ = try context.effect(.{ .op = .pop }, retained.window(), span);
+    const alloc = self.build.syntax_allocator;
+    const before_right = try context.type_env.snapshot(alloc);
+    if (!coalesce) {
+        const facts = try TypeEnv.extractFacts(self, context, pair.left);
+        try context.type_env.apply(alloc, if (pair.op == .logical_and) facts.when_true else facts.when_false);
+    }
+    const right_expected: ?Type = if (coalesce) expected orelse if (left.kind.isOptional()) left.kind.unwrap() else null else null;
+    const right = try expressions.compileExpressionWithExpected(self, context, pair.right, right_expected);
+    context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
+    if (!coalesce) try self.require(condition_type, right.kind, pair.right.span);
+    try context.patch(skip, context.code.len);
+    const result = if (coalesce)
+        function_types.coalesceType(self.build.function_types.items, left.kind, right.kind, expected) orelse
+            return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(left.kind), self.fmtType(right.kind) })
+    else
+        condition_type;
+    return retained.join(right, result);
+}
+
+pub fn binary(self: *Compiler, context: *Context, op: bc.Op, left: Context.Ref, right: Context.Ref, span: Span) !Context.Ref {
+    const kind = try binaryType(self, op, left.kind, right.kind, span);
+    return context.define(.{ .op = op }, .of(&.{ left, right }), kind, span);
 }
 
 pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, span: Span) !Type {

@@ -30,16 +30,19 @@ test "worker arithmetic agrees with compiler types for integer division, powers 
     var state: effects.State = .{ .locals = &.{} };
     const expected = [_]bc.Type{ .number, .number, .int, .length, .number, .quantity, .scalar, .scalar };
     var stores: usize = 0;
-    for (program.functions[program.entry].code) |ins| switch (ins.op) {
-        .store_global => {
-            try std.testing.expect(stores < expected.len);
-            try std.testing.expectEqual(expected[stores], program.global_types[ins.a]);
-            try std.testing.expectEqual(expected[stores], state.pop(&analysis).kind);
-            stores += 1;
-        },
-        .halt => break,
-        else => try analysis.instruction(&state, ins),
-    };
+    for (program.functions[program.entry].code) |instruction| {
+        var offset: u32 = 0;
+        while (instruction.event(offset)) |ins| : (offset += 1) switch (ins.op) {
+            .store_global => {
+                try std.testing.expect(stores < expected.len);
+                try std.testing.expectEqual(expected[stores], program.global_types[ins.a]);
+                try std.testing.expectEqual(expected[stores], state.pop(&analysis).kind);
+                stores += 1;
+            },
+            .halt => break,
+            else => try analysis.instruction(&state, ins),
+        };
+    }
     try std.testing.expect(analysis.safe);
     try std.testing.expectEqual(expected.len, stores);
 }

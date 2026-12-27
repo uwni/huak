@@ -97,7 +97,7 @@ fn checkScalar(_: void, _: *Runtime, vm: *Machine) !void {
         defer bounds.deinit();
         try bounds.start(.{ .{ .lo = -1, .hi = 1 }, .point(0.5) });
         try t.expectEqual(null, try flow.run(&bounds, values, &ip));
-        try t.expectEqual(.jump_if_false, engine.function.code[ip].op);
+        try t.expectEqual(.jump_if_false, engine.function.logicalEvent(ip).?.op);
         try bounds.start(.{ .{ .lo = 0.125, .hi = 0.375 }, .{ .lo = 0.5, .hi = 1 } });
         const result = (try flow.run(&bounds, values, &ip)).?;
         const bound = try bounds.evaluate(try result.operand());
@@ -128,6 +128,8 @@ fn twoLocals(_: void, _: *Runtime, vm: *Machine) !void {
     // two symbols, exceeding the layout estimate for each array.
     var f = engine.function.*;
     f.local_types = &.{ .number, .number, .number, .number };
+    f.first_steps = &.{};
+    f.locations = .{ .compact = &.{} };
     f.code = &.{
         .{ .op = .load_local, .a = 0 },
         .{ .op = .load_local, .a = 1 },
@@ -203,7 +205,7 @@ fn checkColors(_: void, rt: *Runtime, vm: *Machine) !void {
             try points.start(.{ x, y });
             if (std.mem.eql(u8, name, "guarded") and x > 0 and y > x) {
                 try t.expectError(error.InvalidColor, flow.run(&points, values, &ip));
-                try t.expectEqual(.call_builtin, engine.function.code[ip].op);
+                try t.expectEqual(.call_builtin, engine.function.logicalEvent(ip).?.op);
                 continue;
             }
             const expected = try rt.color(try call(vm, f, x, y));
@@ -270,7 +272,7 @@ fn checkSeries(context: Series, rt: *Runtime, vm: *Machine) !void {
         try t.expectEqual(n, flow.definitions);
         try t.expectEqual(3 * n + 1, flow.blocks.len);
         try t.expect(flow.work <= 16 * n);
-        try t.expect(Scalar.max_work - engine.remaining <= engine.function.code.len);
+        try t.expect(Scalar.max_work - engine.remaining <= engine.function.firstStep(engine.function.code.len));
         var work: usize = 0;
         var pass = Pass.init(t.allocator, graph, &work);
         defer pass.deinit();

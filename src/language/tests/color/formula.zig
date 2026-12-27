@@ -128,7 +128,7 @@ fn checkErrors(_: void, rt: *Runtime, vm: *Machine) !void {
     var ip: usize = 0;
     const guard = vm.getGlobal("guard").?.function;
     try t.expectError(error.Unsupported, Formula(2).bind(arena.allocator(), rt, vm, guard, &ip));
-    try t.expectEqual(.less, vm.program.functions[guard.target().bytecode].code[ip].op);
+    try t.expectEqual(.less, vm.program.functions[guard.target().bytecode].logicalEvent(ip).?.op);
     const f = try Formula(2).bind(arena.allocator(), rt, vm, vm.getGlobal("eager").?.function, &ip);
     var work: usize = 1024;
     var pass = Graph(2).Values.init(t.allocator, f.graph, &work);
@@ -188,15 +188,15 @@ const Decision = struct {
 
     fn prepare(self: *Decision, rt: *Runtime, vm: *Machine) !void {
         const f = vm.getGlobal("field_color").?;
-        const code = vm.program.functions[f.function.target().bytecode].code;
+        const function = &vm.program.functions[f.function.target().bytecode];
         var ip: usize = 0;
         self.bound = try Field.bind(self.arena, rt, vm, f.function, .{ .{ .low = -1, .high = 1 }, .{ .low = 0, .high = 1 } }, &ip);
         const plan = self.bound.source.program.plan;
         try t.expect(plan.inputs.predicates.len != 0);
         try t.expectEqual(2, plan.inputs.targets.len);
-        for (code, 0..) |ins, i| {
+        for (function.code, 0..) |ins, i| {
             if (ins.op == .divide) {
-                self.failure = i;
+                self.failure = function.firstStep(i) + ins.address.operationOffset();
                 break;
             }
         } else return error.MissingDivision;
@@ -285,7 +285,7 @@ fn checkTables(_: void, rt: *Runtime, vm: *Machine) !void {
     defer pass.deinit();
     try pass.start(.{ 0.25, 0.75 });
     try t.expectError(error.InvalidStyle, blocks.plan.run(&pass, values, &ip));
-    const failed = vm.program.functions[f.function.target().bytecode].code[ip];
+    const failed = vm.program.functions[f.function.target().bytecode].logicalEvent(ip).?;
     try t.expect(failed.op == .call_value or failed.op == .call_builtin);
     try pass.start(.{ 0.75, 0.25 });
     const root = (try blocks.plan.run(&pass, values, &ip)).?;

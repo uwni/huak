@@ -41,8 +41,8 @@ fn check(source: []const u8, comptime verify: anytype) !void {
         const size = runtime.colors.items.len;
         const prepared = Function.bind(arena.allocator(), &runtime, &machine, f.function, unit, &ip) catch |err| {
             if (f.function.target() == .bytecode) {
-                const code = program.functions[f.function.target().bytecode].code;
-                std.debug.print("color analysis at {d} {any}\n", .{ ip, code[ip] });
+                const function = &program.functions[f.function.target().bytecode];
+                std.debug.print("color analysis at {d} {any}\n", .{ ip, function.logicalEvent(ip) });
             }
             return err;
         };

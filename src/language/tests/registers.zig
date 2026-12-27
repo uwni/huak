@@ -3,6 +3,7 @@ const std = @import("std");
 const t = std.testing;
 const bc = @import("../bytecode.zig");
 const I = bc.Instruction;
+const assemble = @import("machine/testing.zig").assemble;
 
 fn function(code: []const I, locals: []const bc.Type) bc.Function {
     return .{ .name = "fixture", .code = code, .parameters = &.{}, .result = .unit, .local_types = locals };
@@ -10,7 +11,7 @@ fn function(code: []const I, locals: []const bc.Type) bc.Function {
 
 fn assign(code: []const I, locals: []const bc.Type) !bc.Function {
     var f = function(code, locals);
-    const layout = try bc.registers.allocate(&f, null, t.allocator, t.allocator);
+    const layout = try assemble(&f, null, t.allocator, t.allocator);
     defer layout.deinit(t.allocator);
     errdefer t.allocator.free(f.code);
     for (f.code, code) |ins, original| {
@@ -116,7 +117,7 @@ test "nested numeric right operands forward outer locals without dropping checks
     };
     for ([_]bc.Type{ .int, .any }) |kind| {
         var f = function(&input, &.{ .int, .int, .int, kind });
-        const layout = try bc.registers.allocate(&f, &program, t.allocator, t.allocator);
+        const layout = try assemble(&f, &program, t.allocator, t.allocator);
         defer layout.deinit(t.allocator);
         defer t.allocator.free(f.code);
         const typed = kind.is(.int);
@@ -125,9 +126,10 @@ test "nested numeric right operands forward outer locals without dropping checks
             try t.expectEqual(input[pc].b, read.b);
         }
         try t.expectEqual(if (typed) @as(u32, 1) else 5, f.code[6].a);
-        try t.expectEqual(6, f.code[6].b);
+        try t.expectEqual(if (typed) @as(u32, 4) else 6, f.code[6].b);
         try t.expectEqual(if (typed) @as(u32, 0) else 4, f.code[7].a);
-        try t.expectEqual(5, f.code[7].b);
+        try t.expectEqual(if (typed) @as(u32, 4) else 5, f.code[7].b);
+        try t.expectEqual(if (typed) @as(u32, 5) else 7, f.frame_len);
     }
 }
 
@@ -181,7 +183,7 @@ test "register proof visits converging and duplicate edges once with private scr
     };
     var f = function(&original, &.{});
     var backing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 1 });
-    const layout = try bc.registers.allocate(&f, null, t.allocator, backing.allocator());
+    const layout = try assemble(&f, null, t.allocator, backing.allocator());
     defer layout.deinit(backing.allocator());
     defer t.allocator.free(f.code);
     try t.expectEqual(1, backing.alloc_index);
@@ -263,7 +265,7 @@ test "register allocation rejects malformed expression flow before reserving arg
         &.{.{ .op = .halt, .mode = .tagged }},
     }) |code| {
         var f = function(code, &.{});
-        try t.expectError(error.InvalidBytecode, bc.registers.allocate(&f, null, t.allocator, t.allocator));
+        try t.expectError(error.InvalidBytecode, assemble(&f, null, t.allocator, t.allocator));
         try t.expect(f.code.ptr == code.ptr);
         try t.expectEqual(0, f.frame_len);
     }
@@ -272,13 +274,13 @@ test "register allocation rejects malformed expression flow before reserving arg
 test "register allocation rejects preassigned logical locations" {
     var f = function(&.{.{ .op = .halt }}, &.{});
     f.first_steps = &.{0};
-    try t.expectError(error.InvalidBytecode, bc.registers.allocate(&f, null, t.allocator, t.allocator));
+    try t.expectError(error.InvalidBytecode, assemble(&f, null, t.allocator, t.allocator));
 }
 
 fn allocationFailure(allocator: std.mem.Allocator) !void {
     const code = [_]I{ .{ .op = .constant }, .{ .op = .jump_if_false, .a = 3 }, .{ .op = .halt }, .{ .op = .halt } };
     var f = function(&code, &.{});
-    const layout = bc.registers.allocate(&f, null, allocator, allocator) catch |err| {
+    const layout = assemble(&f, null, allocator, allocator) catch |err| {
         try t.expect(f.code.ptr == &code);
         try t.expectEqual(0, f.frame_len);
         return err;
@@ -300,7 +302,7 @@ fn deepSpecialization(allocator: std.mem.Allocator) !void {
     var f = function(&code, &.{});
     var program = try @import("machine/testing.zig").registerProgram(&.{}, &.{.{ .int = 1 }}, &.{}, &.{});
     defer program.deinit();
-    const layout = bc.registers.allocate(&f, &program, allocator, allocator) catch |err| {
+    const layout = assemble(&f, &program, allocator, allocator) catch |err| {
         try t.expect(f.code.ptr == &code);
         return err;
     };
@@ -347,4 +349,63 @@ test "register allocation retains PCs and source spans after two early returns" 
         try t.expectEqual(2, returns);
         try t.expectEqual(!optimize, dead_add);
     }
+}
+
+test "lowered value windows must match every reachable definition and use" {
+    const input = [_]I{
+        .{ .op = .constant },
+        .{ .op = .load_local, .dst = 1 },
+        .{ .op = .add },
+        .{ .op = .return_value },
+    };
+    for (0..input.len) |ip| {
+        var code = input;
+        code[ip].dst ^= 1;
+        var f = function(&code, &.{.int});
+        const layout = try bc.registers.Layout.init(&f, t.allocator);
+        defer layout.deinit(t.allocator);
+        try t.expectError(error.InvalidBytecode, layout.publish(&f, null, t.allocator, t.allocator));
+        try t.expect(f.code.ptr == &code and f.frame_len == 0);
+    }
+}
+
+fn groupedFailure(allocator: std.mem.Allocator) !void {
+    // An incoming edge may enter the first read, never an absorbed
+    // operand or store. Both arms rejoin at the final halt.
+    const code = [_]I{
+        .{ .op = .load_local, .a = 0 },
+        .{ .op = .jump_if_false, .a = 5 },
+        .{ .op = .constant },
+        .{ .op = .store_local, .a = 1 },
+        .{ .op = .jump, .a = 9 },
+        .{ .op = .constant },
+        .{ .op = .load_local, .dst = 1, .a = 1 },
+        .{ .op = .subtract },
+        .{ .op = .store_local, .a = 1 },
+        .{ .op = .halt },
+    };
+    var f = function(&code, &.{ .boolean, .int });
+    const sites: [code.len]bc.Location = @splat(.{});
+    f.locations = .{ .wide = &sites };
+    var program = try @import("machine/testing.zig").registerProgram(&.{}, &.{.{ .int = 1 }}, &.{}, &.{});
+    defer program.deinit();
+    const layout = try bc.registers.Layout.init(&f, allocator);
+    defer layout.deinit(allocator);
+    layout.publish(&f, &program, allocator, allocator) catch |err| {
+        try t.expect(f.code.ptr == &code and f.frame_len == 0 and f.first_steps.len == 0);
+        return err;
+    };
+    defer allocator.free(f.code);
+    defer allocator.free(f.first_steps);
+    try t.expect(f.validSteps());
+    try t.expectEqualSlices(u32, &.{ 0, 1, 2, 4, 5, 9 }, f.first_steps);
+    try t.expectEqual(4, f.code[1].a);
+    try t.expectEqual(5, f.code[3].a);
+    try t.expectEqual(.subtract, f.code[4].op);
+    try t.expectEqual(.tagged, f.code[4].address.bind);
+    try t.expectEqual(2, f.frame_len);
+}
+
+test "grouped publication rolls back allocation failures and relocates both edges" {
+    try t.checkAllAllocationFailures(t.allocator, groupedFailure, .{});
 }

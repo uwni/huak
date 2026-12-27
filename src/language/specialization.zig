@@ -64,7 +64,7 @@ pub const State = struct {
     first: u32 = 0,
 
     pub fn select(self: *State, ins: *I, before: u32, n: I.Arity, boundary: bool) void {
-        const base = before - n.consumed;
+        const base = ins.dst;
         if (boundary) self.first = before;
         const known = base >= self.first;
         self.first = @min(self.first, base);

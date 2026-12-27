@@ -23,17 +23,30 @@ pub const Location = struct {
     span: Span = .{ .start = 0, .end = 0 },
 };
 
-/// Indexed by logical event. A wide source never has its offsets
-/// truncated; only functions using such offsets need a full-width table.
+/// Indexed by logical event. Omit the module column when all events
+/// inherit the function's source and both byte offsets fit in 16 bits.
 pub const SourceMap = union(enum) {
+    local: []const Local,
     compact: []const Entry,
     wide: []const Location,
 
+    pub const Local = struct { start: u16, end: u16 };
     pub const Entry = struct { module: u32, start: u32, end: u32 };
 
-    pub fn init(allocator: std.mem.Allocator, locations: []const Location) !SourceMap {
-        for (locations) |value| if (@max(value.span.start, value.span.end) > std.math.maxInt(u32))
-            return .{ .wide = try allocator.dupe(Location, locations) };
+    pub fn init(allocator: std.mem.Allocator, module: u32, locations: []const Location) !SourceMap {
+        var local = locations.len != 0;
+        for (locations) |value| {
+            const limit = @max(value.span.start, value.span.end);
+            if (limit > std.math.maxInt(u32)) return .{ .wide = try allocator.dupe(Location, locations) };
+            if (limit > std.math.maxInt(u16) or (value.module != module and value.module != std.math.maxInt(u32))) local = false;
+        }
+        if (local) {
+            const entries = try allocator.alloc(Local, locations.len);
+            for (locations, entries) |value, *entry| {
+                entry.* = .{ .start = @intCast(value.span.start), .end = @intCast(value.span.end) };
+            }
+            return .{ .local = entries };
+        }
         const entries = try allocator.alloc(Entry, locations.len);
         for (locations, entries) |value, *entry| {
             entry.* = .{ .module = value.module, .start = @intCast(value.span.start), .end = @intCast(value.span.end) };
@@ -49,10 +62,11 @@ pub const SourceMap = union(enum) {
 
     pub fn get(self: SourceMap, ip: usize) Location {
         switch (self) {
-            .compact => |entries| {
+            inline .local, .compact => |entries| {
                 if (ip >= entries.len) return .{};
                 const entry = entries[ip];
-                return .{ .module = entry.module, .span = .{ .start = entry.start, .end = entry.end } };
+                const module = if (@TypeOf(entry) == Local) std.math.maxInt(u32) else entry.module;
+                return .{ .module = module, .span = .{ .start = entry.start, .end = entry.end } };
             },
             .wide => |entries| return if (ip < entries.len) entries[ip] else .{},
         }
@@ -98,7 +112,18 @@ pub const Task = struct {
 };
 /// Adjacent tasks in one basic block. end is after the final store_global.
 /// A read binds to an earlier producer in this region, or to its entry snapshot.
-pub const TaskRegion = struct { function: u32, start: u32, end: u32, tasks: []const Task };
+pub const TaskRegion = struct {
+    function: u32,
+    start: u32,
+    end: u32,
+    tasks: []const Task,
+
+    /// The RHS and terminal store of every task run straight through.
+    pub fn minimumSteps(self: TaskRegion, program: *const Program) usize {
+        const f = &program.functions[self.function];
+        return f.firstStep(self.end) - f.firstStep(self.start);
+    }
+};
 pub const RecordField = struct { name: []const u8, kind: Type, span: Span, default_function: ?u32 = null };
 pub const Record = struct {
     name: []const u8,

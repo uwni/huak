@@ -124,7 +124,7 @@ fn checkLogic(_: void, _: *Runtime, vm: *Machine) !void {
     const eager = vm.getGlobal("discarded").?.function;
     var stats: Stats = .{};
     try t.expectError(error.DivisionByZero, predicate(2, vm, eager, .{ 0, 1 }, &stats));
-    try t.expectEqual(.greater, vm.program.functions[eager.target().bytecode].code[stats.ip].op);
+    try t.expectEqual(.greater, vm.program.functions[eager.target().bytecode].logicalEvent(stats.ip).?.op);
 }
 
 test "symbolic boolean locals, equality, negation, short circuit and eager comparisons agree with VM" {
@@ -165,7 +165,7 @@ fn checkReturns(_: void, _: *Runtime, vm: *Machine) !void {
     const v = flow.blocks[0].exit.returned;
     var values: [1]?bool = undefined;
     try t.expectEqual(1, flow.definitions);
-    try t.expectEqual(.less, engine.function.code[flow.operations[0].ip].op);
+    try t.expectEqual(.less, engine.function.logicalEvent(flow.operations[0].ip).?.op);
     try t.expectError(error.Unsupported, v.operand());
     try t.expectError(error.Unsupported, v.store(.number));
     const condition = try v.truth();

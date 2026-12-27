@@ -31,7 +31,7 @@ pub const Expansion = struct {
     inserted: bool = false,
 };
 
-pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, value_mode: bool, span: Span) anyerror!Type {
+pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, comptime value_mode: bool, span: Span) anyerror!(if (value_mode) Context.Ref else void) {
     const insertion = context.insertion orelse return self.fail(span, "'...' requires an expand_block definition", .{});
     const owner = self.environment;
     const locals = context.locals;
@@ -44,17 +44,15 @@ pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, val
     self.environment = insertion.environment;
     context.locals = insertion.locals;
     context.insertion = insertion.insertion_parent;
-    const kind: Type = if (value_mode)
+    const result = if (value_mode)
         try statements.compileBodyValue(self, context, insertion.body, expected, span)
-    else blk: {
+    else
         try statements.compileStatements(self, context, insertion.body);
-        break :blk .unit;
-    };
     insertion.inserted = true;
-    return kind;
+    return result;
 }
 
-pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldType(@FieldType(ast.Expr, "value"), "expansion"), expected: ?Type, span: Span) anyerror!Type {
+pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldType(@FieldType(ast.Expr, "value"), "expansion"), expected: ?Type, span: Span) anyerror!Context.Ref {
     const definition = invocation.definition.value.expand_block;
     const caller = self.environment;
     const caller_locals = context.locals;
@@ -99,21 +97,26 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         }
     }
     self.environment = caller;
-    const count = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .variadic = if (variadic) kinds[fixed] else null }, span);
-    if (variadic) _ = try context.emit(.make_list, @intCast(count - fixed), 0, span);
-    // Reverse bound values on the stack so `store_local` pops slots 0..params.len in order.
+    var bound = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .variadic = if (variadic) kinds[fixed] else null }, span);
+    if (variadic) {
+        const rest = bound.suffix(try self.narrow(fixed, span));
+        bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));
+    }
+    // Commit in declaration order. The last value of the reversed window
+    // is the first one to be checked and assigned.
     if (params.len > 1) {
         const slots = try self.build.syntax_allocator.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
         const index = try calls.appendArgumentBinding(self, context, slots, span);
-        _ = try context.emit(.bind_arguments, index, @intCast(params.len), span);
+        bound = (try context.emit(.{ .op = .bind_arguments, .a = index, .b = bound.len }, bound, span)).values;
     }
     self.environment = owner;
     context.locals = .{};
     for (0..params.len) |slot| {
         const param = ast.parameterAtSlot(params, slot);
         try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
-        const store = try context.emit(.store_local, context.locals.get(param.span.start).?.index, 0, span);
+        const index = context.locals.get(param.span.start).?.index;
+        const store = try context.effect(.{ .op = .store_local, .a = index }, bound.suffix(bound.len - 1), span);
         if (!context.type_only) context.code.items(.location)[store].module = caller.module_index;
     }
     const declared_result: ?Type = if (definition.result) |annotation| try self.typeOfInContext(context, annotation) else null;
@@ -126,7 +129,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     var expansion: Expansion = .{ .parent = parent_expansion, .definition = owner.unit, .definition_body = owner.unit.headers.scopes[scope_id].body, .definition_locals = context.locals, .insertion_position = owner.unit.headers.scopes[scope_id].insertion.?, .environment = caller, .scope = invocation.scope, .locals = caller_locals, .body = invocation.body, .insertion_parent = parent_insertion };
     context.expansion = &expansion;
     context.insertion = &expansion;
-    const kind = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);
-    if (declared_result) |res| try self.require(res, kind, definition.result.?.span);
-    return if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) .any else kind;
+    const result = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);
+    if (declared_result) |res| try self.require(res, result.kind, definition.result.?.span);
+    return if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) result.as(.any) else result;
 }

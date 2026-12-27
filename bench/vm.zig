@@ -171,6 +171,7 @@ fn run(init: std.process.Init, lib: *typst.Library, case: cases.Case, writer: *s
             .value = Layout.of(l.bytecode.Value),
             .instruction = Layout.of(l.bytecode.Instruction),
             .slot_type = Layout.of(l.bytecode.Type),
+            .local_location = Layout.of(l.bytecode.SourceMap.Local),
             .compact_location = Layout.of(l.bytecode.SourceMap.Entry),
             .wide_location = Layout.of(l.bytecode.Location),
         },

@@ -242,3 +242,131 @@ test "callee failure reports the exact event and the caller's physical continuat
         if (limit >= 6) try t.expectEqualStrings("integer overflow", vm.failure.?.text());
     }
 }
+
+test "task entry on direct operands cannot pay only for physical instructions" {
+    const Hook = struct {
+        charge: u64,
+
+        fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            vm.steps += self.charge;
+            vm.frames.items[0].ip = region.end;
+            return true;
+        }
+    };
+    const entry = script(&.{
+        .{ .op = .subtract, .mode = .int, .address = .{ .left = .constant, .right = .constant } },
+        .{ .op = .store_global, .mode = .tagged },
+        halt,
+    }, &.{ 0, 3, 4 }, 5, &.{}, 1);
+    var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 1 }}, &.{"x"}, &.{.int});
+    defer program.deinit();
+    program.task_regions = &.{.{ .function = 0, .start = 0, .end = 2, .tasks = &.{} }};
+    for (2..5) |paid| {
+        var hook: Hook = .{ .charge = paid };
+        var vm = try Machine.init(t.allocator, &program, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{});
+        defer vm.deinit();
+        if (paid == 4) {
+            _ = try vm.execute(&.{});
+            try t.expectEqual(5, vm.steps);
+            try t.expect(!vm.initialized[0]);
+        } else {
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqualStrings("invalid task continuation", vm.failure.?.text());
+            try t.expectEqual(0, vm.steps);
+        }
+    }
+}
+
+test "compiled direct globals keep subtraction order and non-finite diagnostics" {
+    const compiler = @import("../../compiler.zig");
+    const source = "param x: float = 11.0\nparam y: float = 3.0\nresult := x - y";
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, source, "diff.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const f = &program.functions[program.entry];
+        const ins = f.code[0];
+        try t.expectEqual(.subtract, ins.op);
+        try t.expectEqual(.global, ins.address.left);
+        try t.expectEqual(.global, ins.address.right);
+        for ([_]f64{ 3, std.math.inf(f64), std.math.nan(f64) }) |y| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            try vm.prepareParameters(&.{});
+            vm.globals[ins.b] = .{ .number = y };
+            if (std.math.isFinite(y)) {
+                _ = try vm.execute(&.{});
+                try t.expectEqual(8.0, vm.getGlobal("result").?.number);
+            } else {
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                const span = vm.failure.?.diagnostic.span;
+                try t.expectEqualStrings("x - y", source[span.start..span.end]);
+                try t.expectEqual(3, vm.steps);
+            }
+        }
+    }
+}
+
+test "compiled affine and Horner assignments reuse one slot and preserve every paid site" {
+    const compiler = @import("../../compiler.zig");
+    const affine =
+        \\param n: float = 1.5
+        \\fn affine(x: float, y: float, a: float) -> float
+        \\    z := 0.0
+        \\    z = x * y + a
+        \\    return z
+        \\end
+        \\result := affine(n, n, n)
+    ;
+    const horner =
+        \\param n: float = 1.5
+        \\fn horner(x: float) -> float
+        \\    y := 0.0
+        \\    y = ((2.0 * x - 3.0) * x + 4.0) * x - 1.0
+        \\    return y
+        \\end
+        \\result := horner(n)
+    ;
+    const Case = struct { source: []const u8, ops: []const bc.Op, events: u32, steps: u64, result: f64 };
+    for ([_]Case{
+        .{ .source = affine, .ops = &.{ .multiply, .add }, .events = 6, .steps = 16, .result = 3.75 },
+        .{ .source = horner, .ops = &.{ .multiply, .subtract, .multiply, .add, .multiply, .subtract }, .events = 14, .steps = 22, .result = 5 },
+    }) |case| for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, case.source, "shape.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const f = &program.functions[1];
+        const tmp = f.local_types.len;
+        try t.expectEqual(tmp + 1, f.frame_len);
+        var emitted: usize = 0;
+        var events: u32 = 0;
+        for (f.code, 0..) |ins, pc| {
+            const site = f.location(pc);
+            if (std.mem.countScalar(u8, case.source[0..site.span.start], '\n') != 3) continue;
+            try t.expect(emitted < case.ops.len);
+            try t.expectEqual(case.ops[emitted], ins.op);
+            try t.expect(ins.mode.inputs() != null);
+            if (emitted != 0) try t.expect(ins.address.left == .register and ins.a == tmp);
+            const last = emitted + 1 == case.ops.len;
+            try t.expectEqual(if (last) tmp - 1 else tmp, ins.dst);
+            try t.expectEqual(if (last) I.Bind.tagged else I.Bind.none, ins.address.bind);
+            events += ins.address.steps();
+            emitted += 1;
+        }
+        try t.expectEqual(case.ops.len, emitted);
+        try t.expectEqual(case.events, events);
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(case.steps, vm.steps);
+        try t.expectEqual(case.result, vm.getGlobal("result").?.number);
+        if (case.ops.len == 2) for ([_][2]usize{ .{ 91, 92 }, .{ 95, 96 }, .{ 91, 96 }, .{ 99, 100 }, .{ 91, 100 }, .{ 87, 100 } }, 6..) |span, limit| {
+            var short = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer short.deinit();
+            try t.expectError(error.RuntimeFailed, short.execute(&.{}));
+            try t.expectEqual(limit, short.steps);
+            try t.expectEqualDeep(bc.Span{ .start = span[0], .end = span[1] }, short.failure.?.diagnostic.span);
+        };
+    };
+}

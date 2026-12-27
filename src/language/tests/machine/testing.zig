@@ -27,10 +27,46 @@ pub fn assign(program: *bytecode.Program, functions: []const bytecode.Function, 
     const storage = program.arena.allocator();
     const result = try storage.dupe(bytecode.Function, functions);
     for (result) |*function| {
-        const layout = try bytecode.registers.allocate(function, null, storage, scratch);
+        const layout = try assemble(function, null, storage, scratch);
         defer layout.deinit(scratch);
     }
     program.functions = result;
+}
+
+/// Handwritten fixtures supply only operations and immediates. Give them
+/// explicit window bases from the independently verified edge heights.
+pub fn assemble(function: *bytecode.Function, program: ?*const bytecode.Program, storage: std.mem.Allocator, scratch: std.mem.Allocator) !bytecode.registers.Layout {
+    const layout = try bytecode.registers.Layout.init(function, scratch);
+    errdefer layout.deinit(scratch);
+    for (layout.instructions(), layout.heights()) |*instruction, depth| {
+        if (depth) |h| instruction.dst = h - instruction.arity().?.consumed;
+    }
+    try layout.publish(function, program, storage, scratch);
+    return layout;
+}
+
+/// Expand the compiler's logical events, then reassign them using only
+/// tagged instructions. The original source map still names every step.
+pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
+    const a = std.testing.allocator;
+    const code = try a.alloc(I, f.firstStep(f.code.len));
+    defer a.free(code);
+    for (f.code, 0..) |physical, pc| {
+        var offset: u32 = 0;
+        while (physical.event(offset)) |event| : (offset += 1) {
+            const op = &code[f.firstStep(pc) + offset];
+            op.* = event;
+            op.mode = .unallocated;
+            if (op.op.info().flow.hasTarget()) op.a = @intCast(f.firstStep(op.a));
+            if (op.op == .list_collect) op.a = event.dst;
+        }
+    }
+    var result = f.*;
+    result.code = code;
+    result.first_steps = &.{};
+    const layout = try assemble(&result, null, a, a);
+    defer layout.deinit(a);
+    return result;
 }
 
 /// Explicit registers for malformed code and control-flow probes.

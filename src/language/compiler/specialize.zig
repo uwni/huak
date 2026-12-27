@@ -57,7 +57,7 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     }
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
-    return expressions.compileExpression(self, &scratch, expr);
+    return (try expressions.compileExpression(self, &scratch, expr)).kind;
 }
 
 /// Lower defaults in the ordinary value context. Unlike a type(expr) query,
@@ -72,9 +72,9 @@ pub fn compileDefaultBody(
     var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
-    try self.require(kind, actual, expression.span);
+    try self.require(kind, actual.kind, expression.span);
     try typst.checkTypstReads(self, &context);
-    _ = try context.emit(.return_value, 0, 0, span);
+    _ = try context.effect(.{ .op = .return_value }, actual.window(), span);
     return context.finish();
 }
 
@@ -100,8 +100,8 @@ pub fn compileFunctionBody(
         try statements.compileStatements(self, context, function.body);
         try typst.checkTypstReads(self, context);
         if (!definitelyReturns(function.body)) {
-            try context.constant(.unit, statement.span);
-            _ = try context.emit(.return_value, 0, 0, statement.span);
+            const unit = try context.constant(.unit, statement.span);
+            _ = try context.effect(.{ .op = .return_value }, unit.window(), statement.span);
         }
         return Type.unit;
     }
@@ -119,12 +119,12 @@ pub fn compileFunctionBody(
         const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, if (inferring) null else expected);
         context.block_depth -= 1;
         const final_type = if (inferring)
-            joinResult(self.build.function_types.items, context.inferred_result, actual)
+            joinResult(self.build.function_types.items, context.inferred_result, actual.kind)
         else blk: {
-            try self.require(expected, actual, last.span);
+            try self.require(expected, actual.kind, last.span);
             break :blk expected;
         };
-        _ = try context.emit(.return_value, 0, 0, last.span);
+        _ = try context.effect(.{ .op = .return_value }, actual.window(), last.span);
         try typst.checkTypstReads(self, context);
         return final_type;
     }
@@ -135,8 +135,8 @@ pub fn compileFunctionBody(
         if (context.inferred_result) |returned| if (!returned.is(.unit)) {
             return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(returned) });
         };
-        try context.constant(.unit, statement.span);
-        _ = try context.emit(.return_value, 0, 0, statement.span);
+        const unit = try context.constant(.unit, statement.span);
+        _ = try context.effect(.{ .op = .return_value }, unit.window(), statement.span);
         return Type.unit;
     }
     return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(expected) });

@@ -121,7 +121,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
         .arena = undefined,
         .source_text = build.modules[0].source_text,
         .name = build.modules[0].name,
-        .functions = functions,
+        .functions = build.functions.items,
         .constants = build.constants.items,
         .records = records,
         .function_types = function_types,
@@ -140,12 +140,14 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // transient CFG with the planner. Only the regions survive publication.
     var planner = try task_plan.Builder.init(syntax, allocator, &program);
     for (functions, build.locations.items, 0..) |*function, locations, index| {
-        function.local_types = try memory.dupe(bc.Type, function.local_types);
-        const layout = try bc.registers.allocate(function, &program, memory, allocator);
+        const layout = try bc.registers.Layout.init(function, allocator);
         defer layout.deinit(allocator);
-        function.locations = try .init(memory, locations[0..function.code.len]);
         if (planner) |*p| try p.add(index, layout);
+        function.local_types = try memory.dupe(bc.Type, function.local_types);
+        function.locations = try .init(memory, function.module, locations[0..function.code.len]);
+        try layout.publish(function, &program, memory, allocator);
     }
+    program.functions = functions;
     program.constants = try memory.dupe(bc.Value, build.constants.items);
     program.groups = try build.precedence.publish(memory);
     if (planner) |*p| program.task_regions = try p.finish(memory);
@@ -273,6 +275,7 @@ test {
     _ = @import("tests/compiler/exports.zig");
     _ = @import("tests/compiler/imports.zig");
     _ = @import("tests/compiler/expressions.zig");
+    _ = @import("tests/compiler/references.zig");
     _ = @import("tests/compiler/infix.zig");
     _ = @import("tests/compiler/mixfix.zig");
     _ = @import("tests/compiler/named_params.zig");

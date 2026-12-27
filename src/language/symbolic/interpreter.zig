@@ -50,6 +50,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         // the whole local table before the operand stack.
         frame: std.ArrayList(Value) = .empty,
         pc: usize = 0,
+        offset: u32 = 0,
         remaining: usize = max_work,
         slots: if (partitioned) usize else void,
 
@@ -166,9 +167,17 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             while (self.pc < (if (conditional) context.end else f.code.len)) {
                 if (self.remaining == 0) return error.ExpressionLimit;
                 self.remaining -= 1;
-                ip.* = self.pc;
-                const ins = f.code[self.pc];
-                self.pc += 1;
+                const physical = f.code[self.pc];
+                ip.* = f.firstStep(self.pc) + self.offset;
+                // A logical expression can only absorb a suffix of
+                // its arguments, in the original evaluation order.
+                if (physical.address.left != .register and physical.address.right == .register) return error.Unsupported;
+                const ins = physical.event(self.offset) orelse return error.Unsupported;
+                self.offset += 1;
+                if (self.offset == physical.address.steps()) {
+                    self.pc += 1;
+                    self.offset = 0;
+                }
                 const consumed = (@call(.always_inline, bc.Instruction.arity, .{ins}) orelse return error.Unsupported).consumed;
                 if (consumed > self.frame.items.len - stackBase(f)) return error.Unsupported;
                 const first = self.frame.items.len - consumed;
@@ -297,6 +306,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             const Facts = @TypeOf(consumer.*).Facts;
             const Fork = struct {
                 pc: usize,
+                offset: u32,
                 saved: []const Value,
                 rest: Parts,
                 facts: Facts,
@@ -332,7 +342,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                                 if (@hasDecl(@TypeOf(consumer.*), "reserve")) try consumer.reserve(pending + n);
                                 self.slots -= slots;
                                 pending += n - 1;
-                                try forks.append(a, .{ .pc = self.pc, .saved = try a.dupe(Value, self.frame.items[fixed..]), .rest = parts, .facts = facts });
+                                try forks.append(a, .{ .pc = self.pc, .offset = self.offset, .saved = try a.dupe(Value, self.frame.items[fixed..]), .rest = parts, .facts = facts });
                             }
                             try self.frame.append(a, first);
                             continue;
@@ -343,6 +353,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                 if (forks.items.len == 0) return;
                 const fork = &forks.items[forks.items.len - 1];
                 self.pc = fork.pc;
+                self.offset = fork.offset;
                 self.frame.items.len = fixed + fork.saved.len;
                 @memcpy(self.frame.items[fixed..], fork.saved);
                 facts = fork.facts;

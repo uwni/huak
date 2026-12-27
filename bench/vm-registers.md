@@ -1,7 +1,7 @@
 # Register execution
 
 The [data flow audit and register layout](vm-dataflow.md) describe how
-the compiler assigns operands and preserves source PCs.
+the compiler assigns operands and preserves logical source positions.
 
 [RegisterFile.zig](../src/language/machine/RegisterFile.zig) owns a contiguous
 array of `Value` slots and one status byte per slot. A frame reserves
@@ -9,7 +9,9 @@ the declared local prefix and the temporary suffix assigned by the compiler.
 The VM bounds the suffix by twice the instruction count before allocating.
 Any reachable PC has a simple path from the entry because the assembler
 requires equal heights at joins. Each instruction on that path adds at most
-two slots. The largest increase comes from starting list iteration.
+two slots. The largest increase comes from starting list iteration. A
+combined arithmetic PC produces at most one temporary. A combined local
+binding produces none. This bound still holds on physical code.
 
 The [dispatch loop](../src/language/machine/interpreter.zig) holds the current
 PC and a view of one frame. It checks the actual source indices, initialization
@@ -49,8 +51,8 @@ discards any incoming prefix at a block boundary. Each new load records
 the binding's post-coercion contract. Forwarding a local changes its
 register index and preserves that contract. Calls through a value, fields,
 indices and expressions with unresolved tags keep dynamic dispatch.
-The first 64 pending facts use local scratch. A deeper function needs a
-single temporary allocation sized by the measured peak expression depth.
+The first 64 pending facts and producer indices use local scratch. Each
+column spills once at the measured peak for deeper functions.
 No facts or additional PCs survive in the program.
 
 The mode printed by `huak disassemble` gives the operands in source order.
@@ -154,8 +156,10 @@ by a serial function can expose allocation order in earlier tasks.
 
 [Register assignment](../src/language/registers.zig) marks adjacent
 comparisons and conditional jumps within a block with `follow=branch`.
-It marks a successful iterator edge to the common store or a specialized
-numeric result followed by a matching local store with `follow=bind`.
+An adjacent leaf or binary scalar can write its local result at the same PC,
+with its own source position and charge. A successful iterator edge uses
+`follow=bind` to reach the shared store. The same hint applies to a separate
+local store following a unary scalar operation.
 The [VM](../src/language/machine/interpreter.zig) checks the actual
 successor opcode, mode and input register before dispatching a pair.
 A stale hint leaves the successor to ordinary dispatch. Both PCs,

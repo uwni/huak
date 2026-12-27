@@ -49,7 +49,7 @@ fn usablePlan(program: *const bc.Program) bool {
         }
         if (region.function >= program.functions.len or region.tasks.len < 2 or region.tasks.len > globals) return false;
         const function = &program.functions[region.function];
-        if (region.start >= region.end or region.end > function.code.len or !work.consume(region.end - region.start)) return false;
+        if (region.start >= region.end or region.end > function.code.len) return false;
         var writers: std.bit_set.Static(effects.limits.globals) = .empty;
         var next = region.start;
         for (region.tasks) |task| {
@@ -64,9 +64,14 @@ fn usablePlan(program: *const bc.Program) bool {
                 reads.set(global);
             }
             for (function.code[task.start..task.end]) |ins| {
-                if (!effects.allowedInTask(ins.op)) return false;
-                if (ins.op == .load_global and (ins.a >= globals or !reads.isSet(ins.a))) return false;
+                if (!ins.validAddress() or !work.consume(ins.address.steps())) return false;
+                var offset: u32 = 0;
+                while (ins.event(offset)) |event| : (offset += 1) {
+                    if (!effects.allowedInTask(event.op)) return false;
+                    if (event.op == .load_global and (event.a >= globals or !reads.isSet(event.a))) return false;
+                }
             }
+            if (!work.consume(1)) return false;
             next = task.end + 1;
         }
         if (next != region.end) return false;
@@ -81,9 +86,8 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
     const concurrency = budget.limit(region.tasks.len);
     if (concurrency <= 1) return false;
     const remaining = parent.remaining();
-    // Every successful path executes at least the RHS PCs and terminal
-    // stores. Run short prefixes directly, including any earlier errors.
-    if (remaining < region.end - region.start) return false;
+    // Run short prefixes directly, including any earlier errors.
+    if (remaining < region.minimumSteps(parent.program)) return false;
     // A tiny bounded region amortizes planning and owner transfer; the
     // compiler supplies only whole construction expressions, never glyphs.
     var arena: std.heap.ArenaAllocator = .init(self.allocator);

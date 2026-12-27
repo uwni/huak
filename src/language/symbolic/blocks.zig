@@ -66,29 +66,32 @@ const Layout = struct {
         var stores: usize = 0;
         var redefinitions: usize = 0;
         var operations: usize = 0;
-        for (code, 0..) |ins, i| {
-            const counts = sites.get(ins.op);
-            scalars += counts.scalar;
-            operations += counts.operation;
-            if ((ins.op == .load_local or ins.op == .store_local) and ins.a < last.len) {
-                if (ins.op == .store_local) {
-                    stores += 1;
-                    redefinitions += @intFromBool(last[ins.a] != unseen);
-                    // Storing a predicate records a binding but cannot
-                    // require evaluation of a scalar or color.
-                    operations += @intFromBool(!f.local_types[ins.a].is(.boolean));
+        for (code, 0..) |instruction, i| {
+            var offset: u32 = 0;
+            while (instruction.event(offset)) |ins| : (offset += 1) {
+                const counts = sites.get(ins.op);
+                scalars += counts.scalar;
+                operations += counts.operation;
+                if ((ins.op == .load_local or ins.op == .store_local) and ins.a < last.len) {
+                    if (ins.op == .store_local) {
+                        stores += 1;
+                        redefinitions += @intFromBool(last[ins.a] != unseen);
+                        // Storing a predicate records a binding but cannot
+                        // require evaluation of a scalar or color.
+                        operations += @intFromBool(!f.local_types[ins.a].is(.boolean));
+                    }
+                    last[ins.a] = @intCast(i);
                 }
-                last[ins.a] = @intCast(i);
+                if (has_colors) switch (ins.op) {
+                    .call_builtin => if (builtins.idAt(ins.a)) |id| {
+                        const ink = builtins.signature(id).result.is(.color);
+                        colors += @intFromBool(ink);
+                        scalars += @intFromBool(!ink);
+                    },
+                    .call_value => colors += 1,
+                    else => {},
+                };
             }
-            if (has_colors) switch (ins.op) {
-                .call_builtin => if (builtins.idAt(ins.a)) |id| {
-                    const ink = builtins.signature(id).result.is(.color);
-                    colors += @intFromBool(ink);
-                    scalars += @intFromBool(!ink);
-                },
-                .call_value => colors += 1,
-                else => {},
-            };
         }
         var branches: usize = 0;
         for (entries) |entry| {
@@ -259,7 +262,7 @@ pub fn Blocks(comptime Engine: type) type {
         pub fn analyze(work: Allocator, engine: *Engine, ip: *usize) !Self {
             const a = engine.terms.arena;
             const f = engine.function;
-            if (f.code.len > engine.remaining) return error.ExpressionLimit;
+            if (f.firstStep(f.code.len) > engine.remaining) return error.ExpressionLimit;
             const layout = try Layout.init(work, f, Observation != expr.Id);
             const capacity = @import("Parameters.zig").max_slots - f.local_types.len;
             const context = try Frame.init(engine, work, layout.frame, capacity);
@@ -281,7 +284,8 @@ pub fn Blocks(comptime Engine: type) type {
             for (layout.entries, 0..) |*entry, index| {
                 if (index != 0 and entry.len == 0) continue;
                 engine.pc = entry.start;
-                ip.* = entry.start;
+                engine.offset = 0;
+                ip.* = f.firstStep(entry.start);
                 b.frame.end = entry.end;
                 const first = b.ops.items.len;
                 const first_id = b.frame.next_id;

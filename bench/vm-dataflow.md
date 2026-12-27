@@ -225,13 +225,16 @@ single runs do not isolate RSS effects or establish a speed change.
 
 [registers.zig](../src/language/registers.zig) runs after constant-pool
 compaction, or directly after lowering when optimization is disabled.
-`bc.registers.allocate(function, program, storage, scratch)` reads borrowed expression code.
+`bc.registers.Layout.init(function, scratch)` verifies the live window at
+each reachable block entry. Task planning uses these heights on the linked
+logical code, including every read and binding.
 The linked program supplies the descriptors for [numeric mode selection](vm-registers.md#numeric-instructions).
 An unlinked expression fixture passes null and keeps tagged operations.
-On success it replaces the function's code with one slice owned by `storage`
-and sets `frame_len`. The caller releases the returned layout with
-`layout.deinit(scratch)`. The compiler uses this layout to plan isolated
-picture tasks before releasing it. Failure leaves the function unchanged.
+On success `layout.publish(function, program, storage, scratch)` replaces the
+function's code, sets `frame_len` and records each physical PC's first logical
+step if any operands were combined. The caller releases the work columns with
+`layout.deinit(scratch)`. Failure leaves the function unchanged. The planner
+then relocates its task boundaries through the published map.
 
 Parameters and other locals occupy the frame prefix. Pending expression
 values at basic block boundaries occupy a consecutive suffix. Every edge
@@ -243,12 +246,12 @@ slot above the values still needed by the caller.
 The register layout lets a consumer within a block read a local directly.
 A binary left operand can stay in its local slot across reads of locals,
 globals and constants and across [specialized numeric operations](vm-optimizer.md).
-The original load still checks initialization at
-its own PC. Its destination equals its source and `checksLocal()` identifies
-this case. Contiguous inputs always use temporaries, including one-item
+An adjacent read can share a PC with the operation. An earlier read
+still checks initialization at its own PC. Its destination equals its source
+and `checksLocal()` identifies this case. Contiguous inputs always use temporaries, including one-item
 lists. This keeps arguments private during permutation and materialization.
 
-Each PC keeps its own origin and budget charge. Several logical steps
+Every logical event keeps its own origin and budget charge. Several logical steps
 of [an iterator edge](vm-registers.md#iteration-and-branches) can share a
 single origin. Unreachable PCs retain their
 opcodes for static analysis and have mode `dead`. They have no registers and

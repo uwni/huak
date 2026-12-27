@@ -26,39 +26,37 @@ const unreadable_show = "typ.show needs a readable typ.module value, found '{s}'
 
 const unsupported_show = "typ.show needs a typ.module value; '{s}' has type {f}";
 
-fn emit(context: *Context, comptime op: bc.Op, source_index: u32, captures: bc.TypstCaptures, span: Span) !Type {
-    _ = try context.emit(op, source_index, @bitCast(captures), span);
-    return op.contract().fixedResult();
+fn emit(context: *Context, comptime op: bc.Op, source_index: u32, inputs: Context.Window, whole: bool, span: Span) !Context.Ref {
+    // A module name occupies the single unpaired slot.
+    const captures: bc.TypstCaptures = .{ .pairs = @intCast(inputs.len / 2), .whole = whole };
+    return context.fixed(.{ .op = op, .a = source_index, .b = @bitCast(captures) }, inputs, span);
 }
 
 /// A `typ[…]` block: its reads, the shows in scope and the Typst code.
-pub fn compileTypstBlock(self: *Compiler, context: *Context, block: ast.Typst, span: Span) anyerror!Type {
-    var count: u32 = 0;
-    try compileTypstReads(self, context, block, &count);
-    try compileTypstShows(self, context, span, &count);
-    const captures: bc.TypstCaptures = .{ .pairs = @intCast(count), .whole = block.whole };
-    return emit(context, .typst, try self.addConstant(.{ .string = block.code }, span), captures, span);
+pub fn compileTypstBlock(self: *Compiler, context: *Context, block: ast.Typst, span: Span) anyerror!Context.Ref {
+    var inputs = context.window();
+    try compileTypstReads(self, context, block, &inputs);
+    try compileTypstShows(self, context, span, &inputs);
+    return emit(context, .typst, try context.addConstant(.{ .string = block.code }, span), inputs, block.whole, span);
 }
 
 /// `typ.metrics`: the shows in scope, as a `typ[…]` here captures them.
-pub fn compileTypstMetrics(self: *Compiler, context: *Context, span: Span) anyerror!Type {
-    var count: u32 = 0;
-    try compileTypstShows(self, context, span, &count);
-    const captures: bc.TypstCaptures = .{ .pairs = @intCast(count) };
-    return emit(context, .typst_metrics, 0, captures, span);
+pub fn compileTypstMetrics(self: *Compiler, context: *Context, span: Span) anyerror!Context.Ref {
+    var inputs = context.window();
+    try compileTypstShows(self, context, span, &inputs);
+    return emit(context, .typst_metrics, 0, inputs, false, span);
 }
 
 /// The typ.module's Typst name is the name it is assigned to, as a file's
 /// stem names the module it holds, or "module".
-pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, span: Span, name: ?[]const u8) !Type {
-    try context.constant(.{ .string = try self.allocator.dupe(u8, name orelse "module") }, span);
-    var count: u32 = 0;
-    try compileTypstReads(self, context, block, &count);
+pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, span: Span, name: ?[]const u8) !Context.Ref {
+    const module = try context.constant(.{ .string = try self.allocator.dupe(u8, name orelse "module") }, span);
+    var inputs = module.window();
+    try compileTypstReads(self, context, block, &inputs);
     // The instruction spans exactly the code, which locates
     // native diagnostics within this module's source.
     const code: Span = .{ .start = span.end - block.code.len, .end = span.end };
-    const captures: bc.TypstCaptures = .{ .pairs = @intCast(count), .whole = block.whole };
-    return emit(context, .typst_module, try self.addConstant(.{ .string = block.code }, code), captures, code);
+    return emit(context, .typst_module, try context.addConstant(.{ .string = block.code }, code), inputs, block.whole, code);
 }
 
 /// Whether Typst can receive a value of this type: as data, or as the
@@ -106,17 +104,16 @@ pub fn checkTypstReads(self: *Compiler, context: *Context) !void {
     }
 }
 
-fn countCapture(self: *Compiler, count: *u32, span: Span) !void {
+fn checkCapacity(self: *Compiler, inputs: Context.Window, span: Span) !void {
     const max_pairs = std.math.maxInt(@FieldType(bc.TypstCaptures, "pairs"));
-    if (count.* == max_pairs) return self.fail(span, "Typst instruction exceeds the limit of {d} capture pairs", .{max_pairs});
-    count.* += 1;
+    if (inputs.len / 2 == max_pairs) return self.fail(span, "Typst instruction exceeds the limit of {d} capture pairs", .{max_pairs});
 }
 
-/// Pushes a (name, value) pair for each Huak name the Typst code reads,
+/// Append a (name, value) pair for each Huak name the Typst code reads,
 /// in order of first use. When the code binds `huak` itself, a use may
 /// name that binding, so only names that are readable here and passable
 /// to Typst are captured.
-fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, count: *u32) !void {
+fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, inputs: *Context.Window) !void {
     for (block.uses, 0..) |use, index| {
         // A block reads few names; an earlier use of this one captured it.
         const repeated = for (block.uses[0..index]) |earlier| {
@@ -138,10 +135,10 @@ fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, count
             if (!passable(read, context.type_env.typeOf(binding)) or (binding.local and use.span.start < binding.symbol.available_after)) continue;
         }
         try recordTypstRead(self, context, read);
-        try countCapture(self, count, use.span);
+        try checkCapacity(self, inputs.*, use.span);
         // The name is a slice of the module source, which the program keeps.
-        try context.constant(.{ .string = use.name }, use.span);
-        try context.load(read.binding, use.span);
+        inputs.append(try context.constant(.{ .string = use.name }, use.span));
+        inputs.append(try context.load(read.binding, use.span));
     }
 }
 
@@ -180,26 +177,26 @@ fn samePath(a: []const ast.ExportName, b: []const ast.ExportName) bool {
     return true;
 }
 
-/// Pushes a (".member.path", value) pair for each `typ.show` in scope at
+/// Append a (".member.path", value) pair for each `typ.show` in scope at
 /// span: outer scopes first, each in source order, so the outermost
 /// applies outermost. Paths resolve at the typ block; a repeated path
 /// applies once, where it first appears.
-fn compileTypstShows(self: *Compiler, context: *Context, span: Span, count: *u32) !void {
+fn compileTypstShows(self: *Compiler, context: *Context, span: Span, inputs: *Context.Window) !void {
     const unit = self.environment.unit;
     if (unit.headers.typst_declarations.len == 0) return;
-    try compileScopeShows(self, context, unit.scopeAt(span.start), span, count);
+    try compileScopeShows(self, context, unit.scopeAt(span.start), span, inputs);
 }
 
-fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.ScopeId, span: Span, count: *u32) !void {
+fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.ScopeId, span: Span, inputs: *Context.Window) !void {
     const headers = self.environment.unit.headers;
-    if (headers.scopes[scope].parent) |parent| try compileScopeShows(self, context, parent, span, count);
+    if (headers.scopes[scope].parent) |parent| try compileScopeShows(self, context, parent, span, inputs);
     for (headers.typst_declarations, 0..) |header, index| {
         if (header.scope != scope or shownBefore(self, scope, index)) continue;
         const path = header.statement.value.typst_show;
         const base = try typstShowBase(self, context, path, span);
-        try countCapture(self, count, span);
-        try context.constant(.{ .string = try showMembers(self, path, base.taken) }, header.statement.span);
-        try context.load(base.binding, span);
+        try checkCapacity(self, inputs.*, span);
+        inputs.append(try context.constant(.{ .string = try showMembers(self, path, base.taken) }, header.statement.span));
+        inputs.append(try context.load(base.binding, span));
     }
 }
 

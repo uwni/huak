@@ -65,7 +65,7 @@ test "SourceMap stores 32-bit spans compactly and resolves inherited and explici
         .{ .module = 3, .span = .{ .start = 0, .end = boundary } },
         .{ .module = 0, .span = .{ .start = boundary, .end = boundary } },
     };
-    const map = try bc.SourceMap.init(arena.allocator(), &input);
+    const map = try bc.SourceMap.init(arena.allocator(), 0, &input);
     try std.testing.expect(map == .compact);
     try std.testing.expectEqual(@as(usize, input.len), map.compact.len);
 
@@ -84,7 +84,7 @@ test "SourceMap stores 32-bit spans compactly and resolves inherited and explici
     // Out-of-bounds addresses inherit the function module with an empty span.
     try std.testing.expectEqualDeep(bc.Location{ .module = 2, .span = .{ .start = 0, .end = 0 } }, function.location(3));
 
-    const empty = try bc.SourceMap.init(arena.allocator(), &.{});
+    const empty = try bc.SourceMap.init(arena.allocator(), 0, &.{});
     try std.testing.expect(empty == .compact);
     try std.testing.expectEqual(@as(usize, 0), empty.compact.len);
     const unlocated: bc.Function = .{
@@ -109,7 +109,7 @@ test "SourceMap promotes spans exceeding 32-bit offsets without truncation" {
         .{ .module = std.math.maxInt(u32), .span = .{ .start = wide_start, .end = wide_end } },
         .{ .module = 4, .span = .{ .start = 0, .end = wide_start } },
     };
-    const map = try bc.SourceMap.init(arena.allocator(), &input);
+    const map = try bc.SourceMap.init(arena.allocator(), 0, &input);
     try std.testing.expect(map == .wide);
     try std.testing.expectEqual(@as(usize, input.len), map.wide.len);
 
@@ -133,19 +133,17 @@ fn sourceMapAllocationCase(allocator: std.mem.Allocator) !void {
         .{ .module = 0, .span = .{ .start = 1, .end = 2 } },
         .{ .module = 1, .span = .{ .start = 3, .end = 4 } },
     };
-    const compact = try bc.SourceMap.init(allocator, &compact_input);
+    const compact = try bc.SourceMap.init(allocator, 0, &compact_input);
     switch (compact) {
-        .compact => |entries| allocator.free(entries),
-        .wide => |entries| allocator.free(entries),
+        inline else => |entries| allocator.free(entries),
     }
     if (std.math.add(usize, std.math.maxInt(u32), 1)) |wide_offset| {
         const wide_input = [_]bc.Location{
             .{ .module = 0, .span = .{ .start = wide_offset, .end = wide_offset + 5 } },
         };
-        const wide = try bc.SourceMap.init(allocator, &wide_input);
+        const wide = try bc.SourceMap.init(allocator, 0, &wide_input);
         switch (wide) {
-            .compact => |entries| allocator.free(entries),
-            .wide => |entries| allocator.free(entries),
+            inline else => |entries| allocator.free(entries),
         }
     } else |_| {}
 }
@@ -183,7 +181,7 @@ test "indexed locations recover each logical origin, operation site and exclusiv
         var arena: std.heap.ArenaAllocator = .init(t.allocator);
         defer arena.deinit();
         var f = indexedFunction();
-        f.locations = try bc.SourceMap.init(arena.allocator(), &origins);
+        f.locations = try bc.SourceMap.init(arena.allocator(), 0, &origins);
         try t.expectEqual(base > std.math.maxInt(u32), f.locations == .wide);
         try t.expect(f.validSteps());
         try t.expectEqual(7, f.firstStep(f.code.len));
@@ -196,11 +194,18 @@ test "indexed locations recover each logical origin, operation site and exclusiv
                 var expected = origins[i];
                 if (i == op and op != 6) expected.module = 7;
                 try t.expectEqualDeep(expected, f.eventLocation(pc, @intCast(offset)));
+                const site = f.addressOf(i).?;
+                try t.expectEqual(pc, site.ip);
+                try t.expectEqual(offset, site.offset);
+                try t.expectEqualDeep(f.code[pc].event(@intCast(offset)), f.logicalEvent(i));
             }
             try t.expectEqualDeep(absent, f.eventLocation(pc, f.code[pc].address.steps()));
             try t.expectEqualDeep(absent, f.eventLocation(pc, std.math.maxInt(u32)));
         }
         try t.expectEqualDeep(absent, f.location(f.code.len));
+        try t.expectEqual(3, f.addressOf(7).?.ip);
+        try t.expectEqual(0, f.addressOf(7).?.offset);
+        try t.expect(f.logicalEvent(7) == null and f.addressOf(8) == null);
         try t.expectEqualDeep(absent, f.eventLocation(std.math.maxInt(usize), 0));
     }
 }
@@ -314,4 +319,31 @@ test "mutable input windows exclude local slots but allow a local list target" {
     try t.expectError(error.InvalidRegister, f.validateOperands(&p, 0));
     code[0].dst = 2;
     try t.expectEqual(0, (try f.validateOperands(&p, 0)).writable_inputs.?.len);
+}
+
+test "a local source table preserves inclusive u16 bounds and promotes foreign modules" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const limit = std.math.maxInt(u16);
+    const sites = [_]bc.Location{
+        .{ .module = 3, .span = .{ .start = 0, .end = limit } },
+        .{ .span = .{ .start = limit, .end = limit } },
+    };
+    var f = indexedFunction();
+    f.module = 3;
+    f.code = &.{ .{ .op = .constant }, .{ .op = .halt } };
+    f.first_steps = &.{};
+    f.locations = try .init(arena.allocator(), f.module, &sites);
+    try t.expectEqual(4, @sizeOf(bc.SourceMap.Local));
+    try t.expect(f.locations == .local);
+    try t.expectEqualDeep(sites[0], f.location(0));
+    try t.expectEqual(3, f.location(1).module);
+    try t.expectEqualDeep(sites[1].span, f.location(1).span);
+    f.locations = try .init(arena.allocator(), 2, &sites);
+    try t.expect(f.locations == .compact);
+    try t.expectEqualDeep(sites[0], f.location(0));
+    f.locations = try .init(arena.allocator(), 3, &.{.{ .module = 3, .span = .{ .start = limit, .end = limit + 1 } }});
+    try t.expect(f.locations == .compact);
+    try t.expectEqual(limit + 1, f.location(0).span.end);
 }

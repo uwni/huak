@@ -138,7 +138,7 @@ test "conversion of a dimensionless host quantity uses the established points an
     }
 }
 
-test "typed instructions and tagged equivalents fail at the same PC for every budget prefix" {
+test "typed instructions and tagged equivalents fail at the same event for every budget prefix" {
     const cases = [_]struct { source: []const u8, message: []const u8 }{
         .{ .source = "param n:int=9223372036854775807; a:=n==1; b:float:=n; broken:=n+1", .message = "integer overflow" },
         .{ .source = "param n:int=-9223372036854775808; a:=n%(-1); broken:=-n", .message = "integer overflow" },
@@ -152,21 +152,15 @@ test "typed instructions and tagged equivalents fail at the same PC for every bu
         var program = try compile(case.source, optimize);
         defer program.deinit();
         const original = &program.functions[program.entry];
-        const tagged = try t.allocator.dupe(I, original.code);
-        defer t.allocator.free(tagged);
-        var changed = false;
-        for (tagged) |*instruction| {
-            if (instruction.mode == .dead or instruction.mode == .tagged) continue;
-            instruction.mode = .tagged;
-            changed = true;
-        }
-        try t.expect(changed);
-        var entry = original.*;
-        entry.code = tagged;
+        const entry = try testing.taggedReference(original);
+        defer t.allocator.free(entry.code);
+        for (original.code) |instruction| {
+            if (instruction.mode.inputs() != null) break;
+        } else return error.MissingSpecialization;
         var reference = program;
         reference.functions = &.{entry};
         try t.expectEqual(0, reference.entry);
-        for (0..tagged.len * 2 + 1) |limit| {
+        for (0..entry.code.len * 2 + 1) |limit| {
             var fast = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
             defer fast.deinit();
             var generic = try Machine.init(t.allocator, &reference, .{}, .{ .instructions = limit });

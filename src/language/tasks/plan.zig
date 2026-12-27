@@ -82,11 +82,11 @@ pub const Builder = struct {
         try flush(scratch, &self.regions, &tasks);
     }
 
-    pub fn finish(self: *const Builder, allocator: Allocator) Allocator.Error![]const bc.TaskRegion {
+    pub fn finish(self: *const Builder, allocator: Allocator) ![]const bc.TaskRegion {
         // Publish a complete plan only. Exactly spending the proof budget
         // succeeds even if the final expression has no global dependencies.
         if (self.budget.exhausted) return &.{};
-        return duplicate(allocator, self.regions.items);
+        return duplicate(allocator, self.program, self.regions.items);
     }
 };
 
@@ -121,7 +121,13 @@ fn flush(allocator: Allocator, regions: *std.ArrayList(bc.TaskRegion), tasks: *s
     tasks.clearRetainingCapacity();
 }
 
-fn duplicate(allocator: Allocator, regions: []const bc.TaskRegion) ![]const bc.TaskRegion {
+fn boundaryPC(function: *const bc.Function, logical: u32) !u32 {
+    const step = function.addressOf(logical) orelse return error.InvalidBytecode;
+    if (step.offset != 0) return error.InvalidBytecode;
+    return @intCast(step.ip);
+}
+
+fn duplicate(allocator: Allocator, program: *const bc.Program, regions: []const bc.TaskRegion) ![]const bc.TaskRegion {
     const output = try allocator.alloc(bc.TaskRegion, regions.len);
     errdefer allocator.free(output);
     var completed: usize = 0;
@@ -130,16 +136,21 @@ fn duplicate(allocator: Allocator, regions: []const bc.TaskRegion) ![]const bc.T
         allocator.free(region.tasks);
     };
     for (regions, output) |region, *out| {
+        const function = &program.functions[region.function];
         const tasks = try allocator.alloc(bc.Task, region.tasks.len);
         errdefer allocator.free(tasks);
         var task_count: usize = 0;
         errdefer for (tasks[0..task_count]) |task| allocator.free(task.reads);
         for (region.tasks, tasks) |task, *destination| {
             destination.* = task;
+            destination.start = try boundaryPC(function, task.start);
+            destination.end = try boundaryPC(function, task.end);
             destination.reads = try allocator.dupe(u32, task.reads);
             task_count += 1;
         }
         out.* = region;
+        out.start = tasks[0].start;
+        out.end = tasks[tasks.len - 1].end + 1;
         out.tasks = tasks;
         completed += 1;
     }
@@ -197,12 +208,9 @@ fn build(allocator: Allocator, backing: Allocator, input: *const bc.Program) ![]
     var temporary: std.heap.ArenaAllocator = .init(backing);
     defer temporary.deinit();
     const scratch = temporary.allocator();
-    var program = input.*;
-    const functions = try scratch.dupe(bc.Function, input.functions);
-    program.functions = functions;
-    var planner = (try Builder.init(scratch, backing, &program)) orelse return &.{};
-    for (functions, 0..) |*function, index| {
-        const layout = try bc.registers.allocate(function, &program, scratch, backing);
+    var planner = (try Builder.init(scratch, backing, input)) orelse return &.{};
+    for (input.functions, 0..) |*function, index| {
+        const layout = try bc.registers.Layout.init(function, backing);
         defer layout.deinit(backing);
         try planner.add(index, layout);
     }
@@ -241,7 +249,7 @@ test "proof exhaustion discards even regions already flushed by an earlier barri
     const root = ProofTest.root[0 .. ProofTest.root.len - 1].* ++ barrier ++ ProofTest.root;
     functions[0].code = &root;
     const initial = (try Builder.init(arena, gpa, &program)).?;
-    const layout = try bc.registers.allocate(&functions[0], &program, arena, gpa);
+    const layout = try bc.registers.Layout.init(&functions[0], gpa);
     defer layout.deinit(gpa);
     var measured = initial;
     try measured.add(0, layout);
@@ -264,7 +272,7 @@ fn checkPlanBudget(body: []const bc.Instruction) !void {
     program.functions = functions;
     functions[1].code = body;
     const initial = (try Builder.init(arena, gpa, &program)).?;
-    const layout = try bc.registers.allocate(&functions[0], &program, arena, gpa);
+    const layout = try bc.registers.Layout.init(&functions[0], gpa);
     defer layout.deinit(gpa);
     var measured = initial;
     try measured.add(0, layout);

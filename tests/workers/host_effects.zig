@@ -165,3 +165,49 @@ test "custom host callbacks retain their behavior when construction workers are 
     try t.expect(calls > 0);
     try t.expectEqual(@as(usize, 0), executor.stats.tasks);
 }
+
+test "worker plans relocate arithmetic entries and check the hidden global dependency" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try harness.compile(&library,
+            \\param size:int=40
+            \\fn make(width:int) -> picture
+            \\    return picture(width,80)
+            \\end
+            \\unused:=size+1
+            \\first:=make(size*2)
+            \\second:=make(100-size)
+        , optimize);
+        defer program.deinit();
+        try t.expectEqual(1, program.task_regions.len);
+        const original = program.task_regions[0];
+        try t.expectEqual(2, original.tasks.len);
+        const f = &program.functions[original.function];
+        try t.expect(original.start < f.firstStep(original.start));
+        try t.expectEqual(10, original.minimumSteps(&program));
+        for (original.tasks) |task| {
+            try t.expectEqualSlices(u32, &.{0}, task.reads);
+            try t.expectEqual(2, f.code[task.start].address.operationOffset());
+            try t.expectEqual(.store_global, f.code[task.end].op);
+        }
+        for (0..3) |omit| {
+            var tasks = original.tasks[0..2].*;
+            if (omit < 2) tasks[omit].reads = &.{};
+            var region = original;
+            region.tasks = &tasks;
+            var supplied = program;
+            supplied.task_regions = &.{region};
+            var runtime = try l.Runtime.initWithBackends(t.allocator, t.allocator, .{ .typst = &library, .workers = .init(t.io, 4) }, .{});
+            defer runtime.deinit();
+            var machine = try l.Machine.init(t.allocator, &supplied, runtime.host(), .{});
+            defer machine.deinit();
+            var executor: l.tasks.Executor = .{ .allocator = t.allocator, .runtime = &runtime };
+            executor.attach(&machine);
+            try t.expectEqual(omit == 2, machine.host.tasks != null);
+            _ = try machine.execute(&.{});
+            try t.expectEqual(@as(usize, if (omit == 2) 2 else 0), executor.stats.tasks);
+            try t.expect(machine.getGlobal("first") != null and machine.getGlobal("second") != null);
+        }
+    }
+}

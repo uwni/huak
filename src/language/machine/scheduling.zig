@@ -25,7 +25,9 @@ pub fn offer(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, function: u3
     if (i == regions.len or regions[i].function != function) return code.len;
     const region = &regions[i];
     if (region.start == ip) {
-        if (code[ip].mode == .tagged and try handoff(vm, tasks, index, region, code.len)) return null;
+        const entry = code[ip];
+        if ((entry.mode == .tagged or entry.address.operationOffset() == 2) and
+            try handoff(vm, tasks, index, region, code.len)) return null;
         i += 1;
     }
     if (i == regions.len or regions[i].function != function or regions[i].start <= ip) return code.len;
@@ -46,7 +48,7 @@ fn handoff(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, region: *const
     if (accepted) expected.ip = region.end;
     const progress = if (accepted)
         region.end > region.start and region.end <= end and
-            vm.steps <= vm.limits.instructions and vm.steps -| paid >= region.end - region.start
+            vm.steps <= vm.limits.instructions and vm.steps -| paid >= region.minimumSteps(vm.program)
     else
         vm.steps == paid;
     vm.cursor = site;

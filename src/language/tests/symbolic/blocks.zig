@@ -14,7 +14,7 @@ const Bound = struct {
     flow: Engine.Blocks,
     axes: expr.Bindings(2),
     instructions: usize,
-    code: []const bc.Instruction,
+    function: *const bc.Function,
 
     fn analyze(a: Allocator, vm: *Machine, f: bc.types.Function) !Bound {
         var engine = (try Engine.bind(a, vm.program, vm.module_states, f, .boolean, .{}, {})).?;
@@ -24,7 +24,7 @@ const Bound = struct {
             .flow = flow,
             .axes = try engine.terms.builder.program().bind(2, engine.terms.variables),
             .instructions = Engine.max_work - engine.remaining,
-            .code = engine.function.code,
+            .function = engine.function,
         };
     }
 
@@ -40,7 +40,7 @@ const Bound = struct {
             const v = (try self.flow.run(&pass, values, &ip)).?;
             const expected = try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } });
             try t.expectEqual(expected.boolean, (try v.truth()).result(values).?);
-            try t.expectEqual(.return_value, self.code[ip].op);
+            try t.expectEqual(.return_value, self.function.logicalEvent(ip).?.op);
         };
     }
 
@@ -197,12 +197,12 @@ fn checkErrors(_: void, _: *Runtime, vm: *Machine) !void {
     try t.expect((try (try bound.flow.run(&pass, values, &ip)).?.truth()).known);
     try pass.start(.{ 1, 1 });
     try t.expectError(error.DivisionByZero, bound.flow.run(&pass, values, &ip));
-    try t.expectEqual(.divide, bound.code[ip].op);
+    try t.expectEqual(.divide, bound.function.logicalEvent(ip).?.op);
     var box = expr.Bounds(2).init(t.allocator, bound.axes, &work);
     defer box.deinit();
     try box.start(.{ .{ .lo = -1, .hi = 1 }, .{ .lo = 0, .hi = 1 } });
     try t.expectEqual(null, try bound.flow.run(&box, values, &ip));
-    try t.expectEqual(.jump_if_false, bound.code[ip].op);
+    try t.expectEqual(.jump_if_false, bound.function.logicalEvent(ip).?.op);
     const eager = try Bound.analyze(arena.allocator(), vm, vm.getGlobal("eager").?.function);
     var other = expr.PointValues(2).init(t.allocator, eager.axes, &work);
     defer other.deinit();
@@ -210,7 +210,7 @@ fn checkErrors(_: void, _: *Runtime, vm: *Machine) !void {
     try t.expect((try (try eager.flow.run(&other, values, &ip)).?.truth()).known);
     try other.start(.{ -1, 0 });
     try t.expectError(error.DivisionByZero, eager.flow.run(&other, values, &ip));
-    try t.expectEqual(.store_local, eager.code[ip].op);
+    try t.expectEqual(.store_local, eager.function.logicalEvent(ip).?.op);
 }
 
 test "symbolic blocks defer branch-local failures and suspend a box at the undecided jump" {
@@ -230,7 +230,7 @@ fn checkChain(n: usize, _: *Runtime, vm: *Machine) !void {
     var choices: usize = 0;
     for (flow.operations) |op| choices += @intFromBool(op.kind == .select);
     try t.expectEqual(n - 1, choices);
-    try t.expect(bound.instructions <= bound.code.len);
+    try t.expect(bound.instructions <= bound.function.firstStep(bound.function.code.len));
     try t.expect(flow.work <= 16 * n);
     try bound.validate(vm, f, &.{ -1, 0, 1, @as(f64, @floatFromInt(n)) });
 }
@@ -271,7 +271,7 @@ fn checkColors(_: void, rt: *Runtime, vm: *Machine) !void {
     }
     try pass.start(.{ -0.25, 0.75 });
     try t.expectError(error.InvalidColor, flow.run(&pass, values, &ip));
-    try t.expectEqual(.call_builtin, vm.program.functions[f.function.target().bytecode].code[ip].op);
+    try t.expectEqual(.call_builtin, vm.program.functions[f.function.target().bytecode].logicalEvent(ip).?.op);
     try pass.start(.{ 0, 0 });
     try t.expectError(error.ExpressionLimit, flow.run(&pass, values[0..0], &ip));
 }
@@ -311,7 +311,7 @@ fn exhausted(_: void, _: *Runtime, vm: *Machine) !void {
     engine.function = &full;
     var ip: usize = 0;
     try t.expectError(error.ExpressionLimit, Engine.Blocks.analyze(arena.allocator(), &engine, &ip));
-    try t.expectEqual(.jump_if_false, full.code[ip].op);
+    try t.expectEqual(.jump_if_false, full.logicalEvent(ip).?.op);
 
     // No edge needs any state budget for a straight-line body. Keep
     // bytecode operands wide until the local index has been validated.
@@ -325,6 +325,8 @@ fn exhausted(_: void, _: *Runtime, vm: *Machine) !void {
         .{ .op = .return_value },
     };
     full.code = &body;
+    full.first_steps = &.{};
+    full.locations = .{ .compact = &.{} };
     for ([_]usize{ 0, 1, 2 }) |bad| {
         var linear = (try Engine.bind(arena.allocator(), vm.program, vm.module_states, f, .boolean, .{}, {})).?;
         linear.function = &full;

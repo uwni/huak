@@ -132,7 +132,7 @@ test "list mutation and stalled ranges fail on the fourth logical step of advanc
         } else return error.NoAdvance;
         // Entry charges eight logical PCs. All other preceding operations
         // in these straight-line prefixes cost one step.
-        const failure = advance + 7 + 4;
+        const failure = f.firstStep(advance) + 7 + 4;
         for (failure - 4..failure + 2) |limit| {
             var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
             defer vm.deinit();

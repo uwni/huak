@@ -72,7 +72,7 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                     // Both spans share their end. A block boundary excludes
                     // incoming jumps to append, so only one operation remains.
                     rewritten.drop(1);
-                    rewritten.append(.{ .op = .list_append_items, .a = previous.a, .b = start }, origin);
+                    rewritten.append(.{ .op = .list_append_items, .dst = original.dst, .a = previous.a, .b = start }, origin);
                     continue;
                 }
             }
@@ -85,18 +85,18 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                 continue;
             }
             if (instruction.op == .duplicate and scalarValid(value)) {
-                rewritten.append(.{ .op = .constant, .a = previous.a }, origin);
+                rewritten.append(.{ .op = .constant, .dst = std.math.add(u32, original.dst, 1) catch return error.BytecodeCapacity, .a = previous.a }, origin);
                 continue;
             }
             if (instruction.op == .jump_if_false and value == .boolean) {
                 rewritten.drop(1);
-                if (!value.boolean) rewritten.append(.{ .op = .jump, .a = original.a }, origin);
+                if (!value.boolean) rewritten.append(.{ .op = .jump, .dst = original.dst, .a = original.a }, origin);
                 continue;
             }
             if (unary(instruction.op, value)) |result| {
                 const constant = try pool_index.intern(pool_allocator, constants, result);
                 rewritten.drop(1);
-                rewritten.append(.{ .op = .constant, .a = constant }, origin);
+                rewritten.append(.{ .op = .constant, .dst = original.dst, .a = constant }, origin);
                 continue;
             }
         }
@@ -107,7 +107,7 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                 if (binary(instruction.op, constants.items[left.a], constants.items[right.a])) |result| {
                     const constant = try pool_index.intern(pool_allocator, constants, result);
                     rewritten.drop(2);
-                    rewritten.append(.{ .op = .constant, .a = constant }, origin);
+                    rewritten.append(.{ .op = .constant, .dst = original.dst, .a = constant }, origin);
                     continue;
                 }
             }

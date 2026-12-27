@@ -19,14 +19,14 @@ const CallableTarget = modules.CallableTarget;
 const CallTarget = modules.CallTarget;
 const ungroup = ast.ungroup;
 
-fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
+fn compileResolvedCall(self: *Compiler, context: *Context, imported_symbol: CallableTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
     const target = imported_symbol.target;
     if (target == .global) {
         const kind = self.build.types.items[target.global];
         if (!kind.isCallable() and !kind.is(.any)) return self.fail(span, "export '{s}' is not callable", .{call.name});
         if (imported_symbol.module) |module| try context.checkImport(module, imported_symbol.initializer, span);
-        _ = try context.emit(.load_global, target.global, 0, span);
-        return function_values.callFunctionValue(self, context, kind, call, skip, span);
+        const callee = try context.read(.global, target.global, kind, span);
+        return function_values.callFunctionValue(self, context, callee, call, skip, span);
     }
     if (target != .function and target != .template and target != .builtin and target != .record) return self.fail(span, "export '{s}' is not a function or struct", .{call.name});
     if (imported_symbol.module) |module| try context.checkImport(module, imported_symbol.initializer, span);
@@ -66,46 +66,42 @@ pub fn supplyError(
     };
 }
 
-/// Emit missing parameter defaults into the operand stack and, when supplied
-/// arguments are not already in slot order, emit `.bind_arguments`.
+/// Extend the supplied window with defaults and permute to parameter order.
 pub fn emitMissingAndPermute(
     self: *Compiler,
     context: *Context,
     comptime T: type,
     binding_slots: []const arguments.Binding(T).Slot,
     slots: *std.ArrayList(u32),
+    supplied: Context.Window,
     parameters: arguments.Parameters,
     callee_name: []const u8,
     span: Span,
-) !usize {
+) !Context.Window {
+    var inputs = supplied;
     for (binding_slots, 0..) |slot, index| {
         if (slot != .empty) continue;
-        switch (parameters.missing(index)) {
-            .call => |callee| _ = try context.emit(.call, callee, 0, span),
-            .constant => |value| try context.constant(value, span),
+        const value = switch (parameters.missing(index)) {
+            .call => |callee| try context.define(.{ .op = .call, .a = callee }, context.window(), parameters.kind(index), span),
+            .constant => |default| try context.constant(default, span),
             .omitted => try context.constant(.omitted, span),
             .required => if (index >= parameters.positional_count)
                 return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], callee_name })
             else
                 return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], callee_name }),
-        }
+        };
+        inputs.append(value);
         try slots.append(self.build.syntax_allocator, @intCast(index));
     }
-    var ordered = true;
+    std.debug.assert(inputs.len == slots.items.len);
     for (slots.items, 0..) |slot, index| if (slot != index) {
-        ordered = false;
-        break;
+        const binding = try appendArgumentBinding(self, context, slots.items, span);
+        return (try context.emit(.{ .op = .bind_arguments, .a = binding, .b = inputs.len }, inputs, span)).values;
     };
-    if (!ordered) {
-        const count = try self.narrow(slots.items.len, span);
-        const index = try appendArgumentBinding(self, context, slots.items, span);
-        _ = try context.emit(.bind_arguments, index, count, span);
-        return count;
-    }
-    return slots.items.len;
+    return inputs;
 }
 
-fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
+fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
     switch (target) {
         .template => |template_id| return template_calls.compileTemplateCall(self, context, template_id, call, skip, span),
         inline .function, .builtin => |index, kind| {
@@ -115,24 +111,29 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
             const params = if (kind == .function) arguments.Parameters.bytecode(callee) else arguments.Parameters.native(callee);
             const args = call.args[skip..];
             const needs_binding = call.argument_names.len != 0 or (kind == .function and callee.hasNamedParameters() and callee.variadic != null);
-            const count = if (needs_binding)
+            const inputs = if (needs_binding)
                 try compileBoundArguments(self, context, call, skip, params, span)
-            else count: {
+            else positional: {
                 const minimum = if (kind == .function) callee.requiredPositionalCount() else callee.minimum;
-                try compileArguments(self, context, call.name, args, params.kinds[0..params.positional_count], minimum, params.variadic, span);
+                const values = try compileArguments(self, context, call.name, args, params.kinds[0..params.positional_count], minimum, params.variadic, span);
                 if (kind == .function) if (callee.requiredNamedParameter()) |missing|
                     return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ missing, call.name });
-                break :count args.len;
+                break :positional values;
             };
-            _ = try context.emit(if (kind == .function) .call else .call_builtin, if (kind == .function) index else @backingInt(index), try self.narrow(count, span), span);
-            return if (kind == .builtin) inference.builtinResult(self, context, callee, args) else callee.result;
+            const ins: bc.Instruction = .{
+                .op = if (kind == .function) .call else .call_builtin,
+                .a = if (kind == .function) index else @backingInt(index),
+                .b = inputs.len,
+            };
+            const result = if (kind == .builtin) inference.builtinResult(self, context, callee, args) else callee.result;
+            return context.define(ins, inputs, result, span);
         },
         .record => |index| return compileRecordCall(self, context, index, call, skip, span),
         else => unreachable,
     }
 }
 
-fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Type {
+fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
     const record = self.build.records.items[index];
     const syntax = self.build.syntax_allocator;
     const names = try syntax.alloc([]const u8, record.fields.len);
@@ -143,48 +144,55 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
         kind.* = field.kind;
         default.* = field.default_function;
     }
-    const count = try compileBoundArguments(self, context, call, skip, .{
+    const inputs = try compileBoundArguments(self, context, call, skip, .{
         .names = names,
         .kinds = kinds,
         .positional_count = record.positional_count,
         .default_functions = defaults,
     }, span);
-    _ = try context.emit(.make_record, index, try self.narrow(count, span), span);
-    return Type.record(index);
+    return context.define(.{ .op = .make_record, .a = index, .b = inputs.len }, inputs, .record(index), span);
 }
 
 /// Evaluate explicit arguments once, in source order, then materialize only
 /// the missing defaults and permute the resulting values into parameter slots.
-pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, span: Span) anyerror!usize {
+pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, span: Span) anyerror!Context.Window {
     const syntax = self.build.syntax_allocator;
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
     var binding = try arguments.Binding(void).init(syntax, parameters, &.{}, args.len, labels);
     var slots: std.ArrayList(u32) = .empty;
+    var inputs = context.window();
     for (args, 0..) |argument, source_index| {
         const label = if (labels.len == 0) null else labels[source_index];
         const destination = binding.supply(label, {}) catch |err| return supplyError(self, err, label, call.name, argument.span);
-        try self.require(parameters.kind(destination), try expressions.compileExpressionWithExpected(self, context, argument, parameters.kind(destination)), argument.span);
+        const expected = parameters.kind(destination);
+        const value = try expressions.compileExpressionWithExpected(self, context, argument, expected);
+        try self.require(expected, value.kind, argument.span);
+        inputs.append(value);
         try slots.append(syntax, try self.narrow(destination, argument.span));
     }
-    return emitMissingAndPermute(self, context, void, binding.slots[0..binding.count], &slots, parameters, call.name, span);
+    return emitMissingAndPermute(self, context, void, binding.slots[0..binding.count], &slots, inputs, parameters, call.name, span);
 }
 
-fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!void {
+fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!Context.Window {
     const count = args.len;
     if (count < minimum or (variadic == null and count > fixed.len)) {
         if (variadic != null) return self.fail(span, "function '{s}' expects at least {d} arguments, found {d}", .{ name, minimum, count });
         if (minimum == fixed.len) return self.fail(span, "function '{s}' expects {d} arguments, found {d}", .{ name, minimum, count });
         return self.fail(span, "function '{s}' expects {d}..{d} arguments, found {d}", .{ name, minimum, fixed.len, count });
     }
+    var inputs = context.window();
     for (args, 0..) |argument, i| {
         const kind = bc.types.ParameterSlot.resolve(fixed, variadic, null, i).?.kind;
-        try self.require(kind, try expressions.compileExpressionWithExpected(self, context, argument, kind), argument.span);
+        const value = try expressions.compileExpressionWithExpected(self, context, argument, kind);
+        try self.require(kind, value.kind, argument.span);
+        inputs.append(value);
     }
+    return inputs;
 }
 
 /// A call: partial application, native namespaces, module members, bindings and declared functions.
-pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), span: Span) anyerror!Type {
+pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), span: Span) anyerror!Context.Ref {
     if (call.qualified) |name| return compileResolvedCall(self, context, try modules.qualifiedTarget(self, name.*), call, 0, span);
     if (call.dot and std.mem.eql(u8, call.name, "with")) return function_values.compileWithCall(self, context, call, span);
     if (call.dot and call.args.len != 0 and ungroup(call.args[0]).value == .name) {
@@ -201,8 +209,8 @@ pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldTyp
     if (context.resolve(call.name, span)) |binding| {
         const kind = context.type_env.typeOf(binding);
         if (!kind.isCallable() and !kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
-        try context.load(binding, span);
-        return function_values.callFunctionValue(self, context, kind, call, 0, span);
+        const callee = try context.load(binding, span);
+        return function_values.callFunctionValue(self, context, callee, call, 0, span);
     }
     if (scoped_call.shadowed) return self.fail(span, "binding '{s}' is not callable", .{call.name});
     const target = (if (scoped_call.namespace) |owner| modules.namespaceCallTarget(self, owner, call.name) else modules.callTarget(self, call.name, scoped_call.member)) orelse {

@@ -177,12 +177,12 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         const span: Span = .{ .start = 0, .end = unit.source_text.len };
         const name = ModuleGraph.Unit.value_export;
         try symbols.declareGlobal(&compiler, name, value.valueType(), false, false, span);
-        switch (value) {
+        const result = switch (value) {
             .constant => |data| try entry.constant(data, span),
             // A standalone file has its own scope, independent of where it is imported.
-            .typst_module => |code| _ = try typst.compileTypstModule(&compiler, &entry, .{ .code = code }, span, std.Io.Dir.path.stem(unit.name)),
-        }
-        _ = try entry.emit(.store_global, compiler.environment.globals.get(name).?.index, 0, span);
+            .typst_module => |code| try typst.compileTypstModule(&compiler, &entry, .{ .code = code }, span, std.Io.Dir.path.stem(unit.name)),
+        };
+        _ = try entry.effect(.{ .op = .store_global, .a = compiler.environment.globals.get(name).?.index }, result.window(), span);
         try modules.exportName(&compiler, name, span, span, .value);
     }
     try symbols.collectLocals(&compiler, &entry, unit.script.statements);
@@ -190,10 +190,10 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     try typst.checkTypstReads(&compiler, &entry);
     const finish = Span{ .start = unit.source_text.len, .end = unit.source_text.len };
     if (module_index == 0) {
-        _ = try entry.emit(.halt, 0, 0, finish);
+        _ = try entry.effect(.{ .op = .halt }, entry.window(), finish);
     } else {
-        try entry.constant(.unit, finish);
-        _ = try entry.emit(.return_value, 0, 0, finish);
+        const result = try entry.constant(.unit, finish);
+        _ = try entry.effect(.{ .op = .return_value }, result.window(), finish);
     }
     entry.finish().install(&compiler, 0);
     for (compiler.declarations.items[1..], 1..) |_, index| {

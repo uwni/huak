@@ -42,6 +42,33 @@ pub fn firstStep(self: *const Function, ip: usize) usize {
     return if (ip < self.first_steps.len) self.first_steps[ip] else self.locations.len();
 }
 
+const Step = struct {
+    ip: usize,
+    offset: u32,
+};
+
+fn compareStep(step: usize, first: u32) std.math.Order {
+    return std.math.order(step, @as(usize, first));
+}
+
+/// Invert a checked map for frozen diagnostics and task endpoints.
+/// Include the one-past-end position of a half-open range.
+pub fn addressOf(self: *const Function, step: usize) ?Step {
+    const end = self.firstStep(self.code.len);
+    if (step > end) return null;
+    if (step == end) return .{ .ip = self.code.len, .offset = 0 };
+    if (self.first_steps.len == 0) return .{ .ip = step, .offset = 0 };
+    const after = std.sort.upperBound(u32, self.first_steps, step, compareStep);
+    if (after == 0 or after > self.code.len) return null;
+    return .{ .ip = after - 1, .offset = @intCast(step - self.first_steps[after - 1]) };
+}
+
+pub fn logicalEvent(self: *const Function, step: usize) ?Instruction {
+    const site = self.addressOf(step) orelse return null;
+    if (site.ip == self.code.len) return null;
+    return self.code[site.ip].event(site.offset);
+}
+
 /// Check once before walking indexed code. A missing column cannot
 /// represent a direct read or binding, even when their origins coincide.
 /// Ordinary hand-written programs may omit any suffix of their map.
