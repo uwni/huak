@@ -7,6 +7,7 @@ const Machine = @import("../Machine.zig");
 const Runtime = @import("../Runtime.zig");
 const Value = @import("../types.zig").Value;
 const Workers = @import("workers");
+const effects = @import("effects.zig");
 
 pub const Stats = struct {
     regions: usize = 0,
@@ -30,7 +31,47 @@ pub fn attach(self: *Executor, machine: *Machine) void {
     const expected = self.runtime.host();
     if (machine.host.ptr != expected.ptr or machine.host.tasks != null or
         !std.meta.eql(machine.host.vtable.*, expected.vtable.*)) return;
+    if (!usablePlan(machine.program)) return;
     machine.host.tasks = .{ .ptr = self, .vtable = &.{ .dispatch = dispatch } };
+}
+
+/// Validate the scheduling structure once before installing the hook.
+/// Transitive reads, callee effects and ownership are compiler proofs about
+/// immutable code. A host assembling its own bytecode must omit the plan.
+fn usablePlan(program: *const bc.Program) bool {
+    const globals = program.global_types.len;
+    if (globals > effects.limits.globals) return false;
+    var work: effects.Budget = .{};
+    for (program.task_regions, 0..) |region, i| {
+        if (i != 0) {
+            const prev = program.task_regions[i - 1];
+            if (prev.function > region.function or (prev.function == region.function and prev.end > region.start)) return false;
+        }
+        if (region.function >= program.functions.len or region.tasks.len < 2 or region.tasks.len > globals) return false;
+        const function = &program.functions[region.function];
+        if (region.start >= region.end or region.end > function.code.len or !work.consume(region.end - region.start)) return false;
+        var writers: std.bit_set.Static(effects.limits.globals) = .empty;
+        var next = region.start;
+        for (region.tasks) |task| {
+            if (task.function != region.function or task.start != next or task.end >= region.end or !task.valid(program)) return false;
+            const kind = program.global_types[task.global];
+            if ((!kind.is(.picture) and !kind.is(.object)) or writers.isSet(task.global)) return false;
+            writers.set(task.global);
+            if (task.reads.len > globals or !work.consume(task.reads.len)) return false;
+            var reads: @TypeOf(writers) = .empty;
+            for (task.reads) |global| {
+                if (global >= globals or global == task.global or reads.isSet(global)) return false;
+                reads.set(global);
+            }
+            for (function.code[task.start..task.end]) |ins| {
+                if (!effects.allowedInTask(ins.op)) return false;
+                if (ins.op == .load_global and (ins.a >= globals or !reads.isSet(ins.a))) return false;
+            }
+            next = task.end + 1;
+        }
+        if (next != region.end) return false;
+    }
+    return true;
 }
 
 fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
@@ -39,18 +80,10 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
     const io = budget.io orelse return false;
     const concurrency = budget.limit(region.tasks.len);
     if (concurrency <= 1) return false;
-    if (region.function >= parent.program.functions.len or region.tasks.len < 2) return false;
-    const code = parent.program.functions[region.function].code;
-    if (region.start >= region.end or region.end > code.len) return false;
-    var next = region.start;
-    for (region.tasks) |task| {
-        if (task.function != region.function or task.start != next or !task.valid(parent.program)) return false;
-        for (task.reads) |global| if (global >= parent.globals.len) return false;
-        next = task.end + 1;
-    }
-    if (next != region.end) return false;
-    const remaining = parent.limits.instructions - parent.steps;
-    if (remaining == 0) return false;
+    const remaining = parent.remaining();
+    // Every successful path executes at least the RHS PCs and terminal
+    // stores. Run short prefixes directly, including any earlier errors.
+    if (remaining < region.end - region.start) return false;
     // A tiny bounded region amortizes planning and owner transfer; the
     // compiler supplies only whole construction expressions, never glyphs.
     var arena: std.heap.ArenaAllocator = .init(self.allocator);
@@ -89,7 +122,6 @@ fn dispatch(context: ?*anyopaque, parent: *Machine, region: *const bc.TaskRegion
         else
             try a.dupe(usize, &.{ index * 2, index * 2 - 1 });
     }
-    parent.cursor = .{ .instruction = .{ .function = region.function, .ip = region.start } };
     const previous_diagnostic = self.runtime.native_message;
     self.runtime.prepareTasks(needs_typst) catch |err| {
         // Preparation is speculative: a later text request must not hide
@@ -214,7 +246,7 @@ const Shared = struct {
         };
         const child = &outcome.machine.?;
         child.steps = self.parent.steps;
-        child.outer_call_depth = ancestor_count;
+        child.outer_call_depth = self.parent.outer_call_depth +| ancestor_count;
         child.inherit(self.parent) catch |err| {
             outcome.cause = err;
             return false;

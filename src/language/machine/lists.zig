@@ -101,7 +101,7 @@ pub fn sliceList(self: *Machine, object: Value, start: Value, stop: ?Value, step
     if (try iteration.classify(self, &range)) |kind| while (true) {
         // One instruction cannot bypass the execution budget by selecting
         // an arbitrarily large list. Charge each selected element.
-        try self.tick();
+        try self.charge(1);
         const item = items.get(try listIndex(self, range[0].int, items.len()));
         try validation.checkFinite(self, item);
         const value = try templates.materializeGraph(self, item, &seen, 0);
@@ -122,7 +122,7 @@ fn fastSlice(self: *Machine, items: types.List, start_i: i64, end_i: i64, step_i
         result.list.owned.owner = self.identity;
         return result;
     }
-    if (count > self.limits.instructions -| self.steps) return null;
+    if (count > self.remaining()) return null;
     const length = items.len();
     if (start_i < 0 or @as(u64, @intCast(start_i)) >= length) return null;
     const last_i = @as(i128, start_i) + @as(i128, @intCast(count - 1)) * @as(i128, step_i);

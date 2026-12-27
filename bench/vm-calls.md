@@ -43,10 +43,12 @@ fails at its own PC. It cannot observe a leftover value or iterator.
 Calls through a function value, imports and native callbacks still take
 separate windows. Indirect calls check module entry and bind named and
 partial arguments against the actual target. A missing dynamic default
-suspends the call with register indices only. Defaults run in order
+suspends the call with register indices and the original call cursor. Defaults run in order
 before the callee enters the trace and can re-enter through a native
 callback. The callback retains its own argument copy, and restores the
 frame count, pending calls, register boundary and charged cursor on exit.
+On failure the [trace](vm-budget.md) uses the saved continuation of each
+suspended caller. A normal call no longer copies a cursor into the callee.
 
 ## Default availability
 

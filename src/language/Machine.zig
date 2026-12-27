@@ -69,10 +69,10 @@ pub const Error = error{ RuntimeFailed, OutOfMemory };
 pub const Return = union(enum) { external, register: usize, transfer: usize, module_init: u32, default };
 const Frame = struct {
     function: u32,
+    /// While suspended for a call, this points immediately past its PC.
     ip: usize = 0,
     base: usize,
     destination: Return,
-    call_site: Cursor,
 };
 
 /// Keep the address of the charged instruction, independent of the next
@@ -209,15 +209,7 @@ pub fn copyTaskFailure(self: *Machine, child: *const Machine) Error!void {
     const ancestors = self.frames.items.len -| 1;
     const trace = try self.arena.allocator().alloc(TraceEntry, detail.trace.len + ancestors);
     @memcpy(trace[0..detail.trace.len], detail.trace);
-    for (0..ancestors) |index| {
-        const frame = self.frames.items[ancestors - 1 - index];
-        const call = self.frames.items[ancestors - index].call_site.location(self.program);
-        trace[detail.trace.len + index] = .{
-            .function = self.program.functions[frame.function].name,
-            .module = call.module,
-            .span = call.span,
-        };
-    }
+    failures.captureAncestors(self, trace[detail.trace.len..]);
     copy.trace = trace;
     self.failure = copy;
 }
@@ -275,8 +267,14 @@ fn invokeChecked(self: *Machine, function: Value, args: []const Value, context: 
     const pending = self.pending.items.len;
     const base = self.registers.values.items.len;
     const cursor = self.cursor;
+    // Host operators and field readers can enter here while the dispatch
+    // loop still holds its local PC. Pin their call site through re-entry
+    // just as for a bytecode call, then restore the original continuation.
+    const saved_ip = if (depth != 0) self.frames.items[depth - 1].ip else 0;
+    if (depth != 0 and cursor == .instruction) self.frames.items[depth - 1].ip = cursor.instruction.ip + 1;
     defer {
         self.frames.items.len = depth;
+        if (depth != 0) self.frames.items[depth - 1].ip = saved_ip;
         self.pending.items.len = pending;
         self.registers.release(base);
         self.cursor = cursor;
@@ -324,12 +322,28 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
     self.cursor = .initial;
 }
 
-pub fn tick(self: *Machine) Error!void {
-    if (self.steps >= self.limits.instructions) return self.fail("instruction limit ({d}) exceeded", .{self.limits.instructions});
-    self.steps += 1;
+pub inline fn remaining(self: *const Machine) u64 {
+    return self.limits.instructions -| self.steps;
 }
 
-pub fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
+/// Logical work within a single PC. Group only steps with no intervening
+/// effect, failure or change of source location. Keep the paid prefix.
+pub inline fn charge(self: *Machine, count: u64) Error!void {
+    if (count == 1) {
+        if (self.steps >= self.limits.instructions) return self.exhausted();
+    } else if (count > self.remaining()) {
+        self.steps += self.remaining();
+        return self.exhausted();
+    }
+    self.steps += count;
+}
+
+pub noinline fn exhausted(self: *Machine) Error {
+    return self.fail("instruction limit ({d}) exceeded", .{self.limits.instructions});
+}
+
+pub noinline fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
+    @branchHint(.cold);
     if (self.failure != null) return error.RuntimeFailed;
     const location = self.cursor.location(self.program);
     self.failure = .{ .diagnostic = .{ .span = location.span } };
@@ -356,6 +370,7 @@ test {
     _ = @import("tests/machine/scalars.zig");
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
+    _ = @import("tests/machine/budget.zig");
     _ = @import("tests/machine/ranges.zig");
     _ = @import("tests/machine/iteration.zig");
     _ = @import("tests/machine/slices.zig");

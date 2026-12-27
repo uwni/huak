@@ -22,16 +22,6 @@ pub fn iterateInit(self: *Machine, args: []const Value) Error![3]Value {
     return .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.len())) } };
 }
 
-/// Only steps at this instruction's origin, with no intervening write,
-/// failure or callback, can share a charge. Exhaust the available prefix.
-inline fn charge(vm: *Machine, count: u64) Error!void {
-    if (vm.limits.instructions - vm.steps < count) {
-        vm.steps = vm.limits.instructions;
-        return vm.tick();
-    }
-    vm.steps += count;
-}
-
 /// Entry has already paid for the step store. Store step, stop and current,
 /// including ownership conversion of a list, before checking emptiness.
 pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bool {
@@ -39,12 +29,12 @@ pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bo
     if (!ins.iterator().fits(frame.locals)) return frame.invalid();
     try frame.output(ins.dst, 3);
     inline for (.{ 2, 1, 0 }) |offset| {
-        if (offset != 2) try vm.tick();
+        if (offset != 2) try vm.charge(1);
         const slot = ins.b + offset;
         const arg = try frame.read(ins.dst + offset);
         frame.put(slot, try validation.assign(vm, .tagged, arg, locals[slot]));
     }
-    try charge(vm, Iteration.decision - 1); // branch follows materialization
+    try vm.charge(Iteration.decision - 1); // branch follows materialization
     const state = frame.values[ins.b..][0..3];
     const kind = try classify(vm, state);
     if (kind) |tag| {
@@ -56,7 +46,7 @@ pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bo
         @memset(frame.status[ins.b..][0..Iteration.slots], .empty);
         frame.put(ins.dst, .unit);
     }
-    try vm.tick(); // branch
+    try vm.charge(1); // branch
     return kind != null;
 }
 
@@ -73,19 +63,19 @@ pub fn advance(frame: View, ins: bc.Instruction) Error!bool {
         .empty, .value, .limit, .stride => 0,
         else => if (status[1] != .limit) 1 else if (status[2] != .stride) 2 else Iteration.slots,
     };
-    try charge(vm, due);
+    try vm.charge(due);
     if (due != Iteration.slots) return vm.fail("invalid iterator state", .{});
     const state = frame.values[ins.b..][0..3];
     const value = try next(vm, status[0], state) orelse {
         frame.put(ins.dst, .unit);
-        try vm.tick(); // exit branch
+        try vm.charge(1); // exit branch
         return false;
     };
-    try charge(vm, 2); // continuing branch and cursor store
+    try vm.charge(Iteration.commit); // continuing branch and cursor store
     state[0] = value;
-    try charge(vm, Iteration.decision); // back jump, three reads and the test
+    try vm.charge(Iteration.decision); // back jump, three reads and the test
     frame.put(ins.dst, try item(vm, status[0], state));
-    try vm.tick(); // enter the body
+    try vm.charge(1); // enter the body
     return true;
 }
 
@@ -184,7 +174,7 @@ pub fn remainingCount(frame: View, ins: bc.Instruction) ?usize {
         },
         else => return null,
     };
-    const available = frame.machine.limits.instructions -| frame.machine.steps;
+    const available = frame.machine.remaining();
     const edge_cost = Iteration.cost(.iterate_advance) + Iteration.decision;
     return if (count -| 1 <= available / edge_cost) count else null;
 }

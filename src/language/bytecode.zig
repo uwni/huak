@@ -277,6 +277,9 @@ pub const Program = struct {
     global_types: []const Type,
     readonly_globals: []const bool,
     entry: u32 = 0,
+    /// Compiler effect proofs, valid only for this immutable linked program.
+    /// Hand-built code and rewrites must leave this empty. The scheduler
+    /// checks plan structure, not the transitive effects of arbitrary calls.
     task_regions: []const TaskRegion = &.{},
 
     pub fn outputNamed(self: *const Program, name: []const u8) ?*const Output {

@@ -37,13 +37,22 @@ pub fn captureTrace(self: *Machine, failure: *RuntimeDiagnostic, origin: u32) er
         failure.diagnostic.setSource(module_.name, module_.source_text);
     }
     const trace = try self.arena.allocator().alloc(TraceEntry, self.frames.items.len);
-    for (trace, 0..) |*entry, index| {
-        const frame = self.frames.items[self.frames.items.len - 1 - index];
-        const site = if (index == 0)
-            @import("../bytecode.zig").Location{ .module = origin, .span = failure.diagnostic.span }
-        else
-            self.frames.items[self.frames.items.len - index].call_site.location(self.program);
-        entry.* = .{ .function = self.program.functions[frame.function].name, .module = site.module, .span = site.span };
+    if (trace.len != 0) {
+        const top = self.frames.items[trace.len - 1];
+        trace[0] = .{ .function = self.program.functions[top.function].name, .module = origin, .span = failure.diagnostic.span };
+        captureAncestors(self, trace[1..]);
     }
     failure.trace = trace;
+}
+
+/// A caller's saved PC is the continuation of the call or import. Only a
+/// failing execution needs its source map. An isolated worker supplies its
+/// own top frame and borrows the same suspended chain on the coordinator.
+pub fn captureAncestors(self: *const Machine, trace: []TraceEntry) void {
+    for (trace, 0..) |*entry, index| {
+        const frame = self.frames.items[trace.len - 1 - index];
+        const function = &self.program.functions[frame.function];
+        const site = function.location(frame.ip -| 1);
+        entry.* = .{ .function = function.name, .module = site.module, .span = site.span };
+    }
 }

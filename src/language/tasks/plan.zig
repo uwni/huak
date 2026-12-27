@@ -49,7 +49,7 @@ pub const Builder = struct {
             while (end < function.code.len) : (end += 1) {
                 if (end != start and boundary[end]) break;
                 const op = function.code[end].op;
-                if (op == .pop or effects.expressionBarrier(op)) break;
+                if (effects.expressionBarrier(op)) break;
             }
             if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] == 1) {
                 const global = function.code[end].a;
@@ -228,6 +228,31 @@ test "the last proof unit can pay for an expression or its final dependency" {
     const without_global = ProofTest.builder[0..4].* ++ ProofTest.builder[10..].*;
     try checkPlanBudget(&without_global);
     try checkPlanBudget(&ProofTest.builder);
+}
+
+test "proof exhaustion discards even regions already flushed by an earlier barrier" {
+    const gpa = std.testing.allocator;
+    var program = ProofTest.program(gpa);
+    defer program.deinit();
+    const arena = program.arena.allocator();
+    const functions = try arena.dupe(bc.Function, program.functions);
+    program.functions = functions;
+    const barrier = [_]bc.Instruction{ .{ .op = .constant }, .{ .op = .pop } };
+    const root = ProofTest.root[0 .. ProofTest.root.len - 1].* ++ barrier ++ ProofTest.root;
+    functions[0].code = &root;
+    const initial = (try Builder.init(arena, gpa, &program)).?;
+    const layout = try bc.registers.allocate(&functions[0], &program, arena, gpa);
+    defer layout.deinit(gpa);
+    var measured = initial;
+    try measured.add(0, layout);
+    try std.testing.expectEqual(2, (try measured.finish(arena)).len);
+    var short = initial;
+    short.budget.remaining = initial.budget.remaining - measured.budget.remaining - 1;
+    try short.add(0, layout);
+    try std.testing.expect(short.budget.exhausted);
+    try std.testing.expectEqual(1, short.regions.items.len);
+    var denied = std.testing.FailingAllocator.init(gpa, .{ .fail_index = 0 });
+    try std.testing.expectEqual(0, (try short.finish(denied.allocator())).len);
 }
 
 fn checkPlanBudget(body: []const bc.Instruction) !void {

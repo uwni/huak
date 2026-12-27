@@ -80,7 +80,9 @@ pub const Tasks = struct {
     }
 
     pub const VTable = struct {
-        /// False leaves execution untouched and uses the ordinary instruction loop.
+        /// False leaves execution untouched and uses the ordinary instruction
+        /// loop. True publishes the entire straight-line region, charges the
+        /// actual work and advances the same frame to its exclusive end.
         dispatch: *const fn (?*anyopaque, *Machine, *const bytecode.TaskRegion) Error!bool,
     };
 };

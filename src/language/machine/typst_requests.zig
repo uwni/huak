@@ -188,11 +188,14 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame: View, function:
 }
 
 fn chargeText(self: *Machine, frame_index: usize, begin: usize, end: usize) Error!void {
-    for (begin..end) |position| {
-        self.cursor.instruction.ip = position;
-        try self.tick();
-        self.frames.items[frame_index].ip = position + 1;
-    }
+    if (begin == end) return;
+    // The scanner validated these consecutive loads and the exact store.
+    // A reentrant host may have spent more steps since the plan was made.
+    const next = begin + @min(end - begin, self.remaining());
+    self.steps += next - begin;
+    self.frames.items[frame_index].ip = next;
+    self.cursor.instruction.ip = if (next == end) next - 1 else next;
+    if (next != end) return self.exhausted();
 }
 
 /// Bounded, dependency-free requests share one host call. Captures remain
@@ -206,13 +209,13 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     var values: [maximum]Value = undefined;
     var temporary: std.heap.ArenaAllocator = .init(self.gpa);
     defer temporary.deinit();
-    const available = self.limits.instructions - self.steps + 1;
+    const available = self.remaining();
     var cost: u64 = 0;
     var count: usize = 0;
     var next = start;
     while (count < maximum) {
         const assignment = try planText(self, temporary.allocator(), frame, function, next, if (count == 0) initial else null, assignments[0..count]) orelse break;
-        const needed = assignment.end - assignment.begin;
+        const needed = assignment.end - assignment.begin - @intFromBool(count == 0);
         if (needed > available - cost) break;
         assignments[count] = assignment;
         requests[count] = assignment.request;

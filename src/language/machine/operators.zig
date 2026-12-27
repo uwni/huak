@@ -120,7 +120,7 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
                 break :blk .{ .left = a, .right = b };
             },
         };
-        try self.tick();
+        try self.charge(1);
         const a = pair.left;
         const b = pair.right;
         try validation.checkFiniteLeaf(self, a);
@@ -184,17 +184,9 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
 fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *const types.List.Storage) Error!?bool {
     if (std.meta.activeTag(left.column) != std.meta.activeTag(right.column)) return null;
     const count = left.len();
-    const limit = @min(count, self.limits.instructions -| self.steps);
+    const limit = @min(count, self.remaining());
     switch (left.column) {
-        .unit, .none => {
-            if (limit < count) {
-                self.steps += limit;
-                try self.tick();
-                unreachable;
-            }
-            self.steps += count;
-            return true;
-        },
+        .unit, .none => {},
         .int => |a| {
             const b = right.column.int.items;
             for (0..limit) |checked| {
@@ -282,10 +274,7 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 try validation.checkFiniteLeaf(self, .{ .handle = bv });
                 if (!av.eql(bv)) return false;
             }
-            if (limit < count) {
-                try self.tick();
-                unreachable;
-            }
+            if (limit < count) return self.exhausted();
             return true;
         },
         inline .function, .object => |a, tag| {
@@ -300,12 +289,7 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
         },
         .omitted, .list, .dict, .record, .mixed => return null,
     }
-    if (limit < count) {
-        self.steps += limit;
-        try self.tick();
-        unreachable;
-    }
-    self.steps += count;
+    try self.charge(count);
     return true;
 }
 

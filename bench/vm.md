@@ -27,6 +27,7 @@ zig build bench -Dbench=vm -Doptimize=ReleaseFast -p "$prefix" -- mat
 [参考结果](vm/cases.zig)在计时前和每次执行后核对。数值按类型和值精确比较。浮点数取固定输入和运算顺序下的舍入结果，跨平台数学库差异也可能触发失败。预热与各轮的字节码大小和 VM 步数在同一构建内必须一致。跨版本比较时应先核对 `source_sha256`、`n`、`result`、Zig 版本、构建选项和目标架构，按负载交替运行两个版本，保留各自的原始数据。
 
 集合负载的索引次数、元素表示、容量估计与对照结果见[集合执行说明](vm-collections.md)。
+执行预算的逻辑步数、调用栈和分段取指对照见[预算与诊断](vm-budget.md)。
 
 ## JSON Lines 字段
 

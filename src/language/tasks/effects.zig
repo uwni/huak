@@ -243,11 +243,20 @@ fn propagate(analysis: *Analysis, states: []?State, pending: *std.ArrayList(usiz
 /// frame, change its state, or cross a control-flow or typesetting boundary.
 pub fn expressionBarrier(op: bc.Op) bool {
     const info = op.info();
-    if (info.flow != .next) return true;
+    if (op == .pop or info.flow != .next) return true;
     return switch (info.effect) {
         .write_global, .read_local, .write_local, .import_module, .typst, .mutate => true,
         .construct => op == .make_dict or op == .make_record,
         else => false,
+    };
+}
+
+/// An instruction can lie inside an expression yet still disqualify it
+/// for isolation. Keep the planner and handoff checks in agreement.
+pub fn allowedInTask(op: bc.Op) bool {
+    return switch (op) {
+        .iterate_init, .bind_function, .call_value => false,
+        else => !expressionBarrier(op),
     };
 }
 
@@ -260,11 +269,7 @@ pub fn expression(allocator: Allocator, scratch_allocator: Allocator, program: *
     var analysis = try Analysis.init(temporary.allocator(), scratch_allocator, program, summaries, budget);
     var state: State = .{ .locals = &.{} };
     for (code) |instruction| {
-        if (expressionBarrier(instruction.op)) return null;
-        switch (instruction.op) {
-            .iterate_init, .bind_function, .call_value => return null,
-            else => {},
-        }
+        if (!allowedInTask(instruction.op)) return null;
         try analysis.instruction(&state, instruction);
         if (!analysis.safe or analysis.malformed) return null;
     }

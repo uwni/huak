@@ -45,7 +45,7 @@ pub inline fn execute(frame: View, ins: I) Error!void {
                 // charges the root pair only after both checks pass.
                 try validation.checkScalar(vm, left);
                 try validation.checkScalar(vm, right);
-                if (info.extra == .equality) try vm.tick();
+                if (info.extra == .equality) try vm.charge(1);
             }
             // All unit combinations share the dimension and domain rules.
             // Unitless quantities can arrive through an ordinary float slot.

@@ -203,10 +203,14 @@ pub const Pending = struct {
     destination: Machine.Return,
     count: usize,
     next: usize = 0,
+    // Save only while evaluating defaults. The outer invocation may
+    // have no caller frame, e.g. a host calling a script directly.
+    site: @FieldType(Machine, "cursor") = .initial,
 };
 
 pub fn resumeDefault(self: *Machine, value: Value) Error!void {
     const call = self.pending.pop().?;
+    self.cursor = call.site;
     errdefer if (call.destination == .transfer) self.registers.restore(call.base, call.destination.transfer) else self.registers.release(call.base);
     self.registers.put(call.base + call.next - 1, value);
     try complete(self, call);
@@ -222,6 +226,7 @@ fn complete(self: *Machine, call: Pending) Error!void {
             if (expression.parameters.len != 0) return self.fail("invalid function defaults", .{});
             var pending = call;
             pending.next = i + 1;
+            pending.site = self.cursor;
             try self.pending.append(self.gpa, pending);
             errdefer _ = self.pending.pop();
             return enter(self, index, .empty, .default);
@@ -272,5 +277,5 @@ fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, de
             self.registers.release(base + f.frame_len);
         }
     }
-    try self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination, .call_site = self.cursor });
+    try self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination });
 }
