@@ -11,12 +11,16 @@ Huak 绘图脚本语言的完整前端、优化器、虚拟机、并行构图调
 ## 管线与子模块
 
 ```text
-源码 ─▶ Lexer / parser ─▶ module_graph / precedence ─▶ compiler (types) ─▶ optimizer ─▶ bytecode
-                                                                                          │
-                       ┌──────────────────────────────────────────────────────────────────┤
-                       ▼                                                                  ▼
-                Machine (machine/) ◀──▶ Runtime (runtime/ + builtin/ + tasks/)     symbolic/ ─▶ color/
+parseModules → lowerGraph → [optimizer] → [effects]
+                                             ↓
+Program ← [task plan] ← registers.allocate ←─┘
+  ├→ Machine ↔ Host
+  └→ symbolic → 分段与颜色分析
 ```
+
+方括号内的步骤按需运行。编译器和执行器共用 [Instruction](Instruction.zig)。编译期间，`arity` 描述各条指令消费和产生的值。分配器据此检查控制流汇合处的值数，给每个函数分配固定的局部槽和可复用的临时槽。关闭优化也要分配寄存器。分配器把基本块起点和待用值数借给任务规划器，处理完该函数即释放。编译结果保留指令、源码位置与已证明的任务区间。
+
+`Machine` 从指令中读取实际寄存器编号，用同一套执行循环处理入口、用户函数、宿主回调和构图任务。符号分析只接受编译器产生的指令序列，按逻辑操作重建表达式。详见[执行内核](machine/README.md)与[验收记录](../../bench/vm-acceptance.md)。
 
 | 子模块 / 入口 | 职责 |
 | --- | --- |
@@ -33,8 +37,8 @@ Huak 绘图脚本语言的完整前端、优化器、虚拟机、并行构图调
 
 ## 测试
 
-本模块的单元测试统一镜像存放在 `tests/` 目录下（前端测试由 `tooling` 与 `backend` 运行，运行时与符号/颜色测试由 `backend` 运行）：
+单元测试见 [tests/](tests/) 和各模块的 Zig 测试块。工具、原生运行时与并行任务另有集成测试。
 
 ```sh
-zig build test -p "$(mktemp -d)" -Dsuite=backend -Dsuite=language_native
+zig build test -p "$(mktemp -d)" -Dsuite=backend -Dsuite=tools -Dsuite=language_native -Dsuite=workers
 ```

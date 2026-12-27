@@ -124,6 +124,9 @@ Their sum matches peak live execution bytes from the ReleaseFast
 | Pending defaults | 0 | 0 |
 | Total bytes | 7425 | 4265 |
 
+These capacities describe the two builds in this experiment. The later
+[cursor change](vm-budget.md) reduced the same input's peak to 2,897 bytes.
+
 ## Inlining and tail calls
 
 Inlining has to preserve the call and return charges, argument and result

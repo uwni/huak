@@ -58,15 +58,17 @@ The benchmark reports allocator capacity and process peak RSS separately.
 | Locals including parameters and compiler temporaries | 126 | 90 | 12 | 0 | 16 | 8 |
 
 Each function counts once. These totals exclude recursion depth and
-temporary operand pressure. Run `huak disassemble bench/vm/pi.huak`
-for a separate check. The five declared locals coexist with a peak operand
+temporary operand pressure. The addresses below come from
+`huak disassemble bench/vm/pi.huak` at `9b36257`. For the same loop after
+register assignment see the [acceptance check](vm-acceptance.md).
+The five declared locals coexist with a peak operand
 depth of five immediately after instruction 25 (`s`, `4.0`, `1.0`, `x`,
 `x`). A full iteration executes addresses 9 through 37. Six of those
 29 steps just reload the current value, stop and step for test and advance.
 The last iteration skips 36 and 37. With nine setup and six exit steps,
 the default run costs `29 × 200000 + 13 = 5800013` steps, as measured.
 
-## Dependencies on the current encoding
+## Dependencies on the stack encoding
 
 | Consumer | Constraint on register lowering |
 | --- | --- |

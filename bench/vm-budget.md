@@ -96,5 +96,8 @@ two segmented builds had identical allocation peaks. The recursive
 input executed 26,925,370 steps and returned 832040. Removing the
 per-frame cursor changed the [frame allocation](vm-calls.md#measurements)
 from 42 × 64 to 33 × 40 bytes on this target. The 1,368-byte difference
-accounts for its execution peak change. Allocator capacity excludes the
-native stack, and process RSS also includes library residency.
+accounts for its execution peak change. This input never suspends a call
+for a default expression. Each such pending call now stores its own
+cursor. Frame size alone cannot predict the peak for nested defaults.
+Allocator capacity excludes the native stack, and process RSS also
+includes library residency.
