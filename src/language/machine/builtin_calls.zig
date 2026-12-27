@@ -15,24 +15,78 @@ const Error = Machine.Error;
 const ins = testing.ins;
 const testProgram = testing.testProgram;
 
-pub fn callBuiltin(self: *Machine, index_: u32, args: []Value) Error!Value {
-    const id = builtin.idAt(index_) orelse return self.fail("invalid bytecode builtin", .{});
-    const signature = builtin.signature(id);
-    if (!signature.acceptsCount(args.len)) return self.fail("invalid argument count for '{s}'", .{signature.name});
-    for (args, 0..) |*arg, index| {
-        if (arg.* == .omitted and index >= signature.minimum) continue;
+/// Native IDs already index the signature registry. Derive the small
+/// fixed-arity adapters once, with no per-Program descriptors or cache.
+const Adapter = *const fn (*Machine, builtin.Id, []const Value) Error!Value;
+const adapters = table: {
+    @setEvalBranchQuota(20_000);
+    var result: [builtin.signatures.len]Adapter = @splat(general);
+    for (builtin.signatures, &result) |s, *adapter| {
+        if (s.variadic != null or s.minimum != s.args.len or s.args.len == 0 or !s.result.isScalar()) continue;
+        for (s.args) |kind| {
+            if (!kind.isScalar()) break;
+        } else adapter.* = scalar(s.args, s.result);
+    }
+    break :table result;
+};
+
+pub inline fn callBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    return adapters[@backingInt(id)](self, id, args);
+}
+
+fn scalar(comptime kinds: []const types.Type, comptime result: types.Type) Adapter {
+    return struct {
+        fn call(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+            if (args.len != kinds.len) return invalidCount(self, id);
+            var checked: [kinds.len]Value = undefined;
+            inline for (kinds, 0..) |kind, i| checked[i] = try validation.scalarArgument(self, args[i], kind);
+            return invoke(self, id, &checked, result);
+        }
+    }.call;
+}
+
+fn invalidCount(self: *Machine, id: builtin.Id) Error {
+    return self.fail("invalid argument count for '{s}'", .{builtin.signature(id).name});
+}
+
+const max_fixed = size: {
+    var size: usize = 0;
+    for (builtin.signatures) |s| size = @max(size, s.args.len);
+    break :size size;
+};
+
+fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    const signature = &builtin.signatures[@backingInt(id)];
+    if (!signature.acceptsCount(args.len)) return invalidCount(self, id);
+    // A hand-built caller may still need a later operand. Borrow the
+    // original window until a conversion requires a private buffer.
+    var fixed: [max_fixed]Value = undefined;
+    var copy: ?[]Value = null;
+    defer if (copy != null and args.len > fixed.len) self.gpa.free(copy.?);
+    for (args, 0..) |arg, index| {
+        if (arg == .omitted and index >= signature.minimum) continue;
         const expected = if (index < signature.args.len) signature.args[index] else signature.variadic.?;
-        arg.* = try validation.coerce(self, arg.*, expected);
+        const checked = try validation.coerce(self, arg, expected);
+        if (!expected.convertsOnStore(arg.valueType())) continue;
+        if (copy == null) {
+            copy = if (args.len <= fixed.len) fixed[0..args.len] else try self.gpa.alloc(Value, args.len);
+            @memcpy(copy.?, args);
+        }
+        copy.?[index] = checked;
     }
-    if (try coreBuiltin(self, id, args)) |value| {
-        try validation.checkFinite(self, value);
-        return validation.coerceValidated(self, try templates.materializeValidated(self, value), signature.result);
-    }
-    if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{signature.name});
-    const value = self.host.callBuiltin(self.arena.allocator(), id, args, self) catch |err| return failures.nativeFailure(self, err);
-    try validation.checkFiniteExternal(self, value);
+    return invoke(self, id, copy orelse args, signature.result);
+}
+
+fn invoke(self: *Machine, id: builtin.Id, args: []const Value, expected: types.Type) Error!Value {
+    const core = try coreBuiltin(self, id, args);
+    const value = core orelse host: {
+        if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{builtin.signature(id).name});
+        break :host self.host.callBuiltin(self.arena.allocator(), id, args, self) catch |err| return failures.nativeFailure(self, err);
+    };
+    if (try validation.exactScalar(self, &value, expected)) return value;
+    if (core != null) try validation.checkFinite(self, value) else try validation.checkFiniteExternal(self, value);
     const materialized = try templates.materializeValidated(self, value);
-    return validation.coerceValidated(self, materialized, signature.result);
+    return validation.coerceValidated(self, materialized, expected);
 }
 
 /// Language primitives need no geometry/typesetting host.

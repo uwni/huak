@@ -76,7 +76,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
     var start: usize = 0;
     for (code, heights, starts, 0..) |*ins, height, boundary, ip| {
-        if (ins.mode != .unallocated or ins.follow != .none) return error.InvalidBytecode;
+        if (ins.mode != .unallocated or ins.follow != .none or ins.transfer) return error.InvalidBytecode;
         if (boundary) start = ip;
         const before = height orelse {
             ins.mode = .dead;
@@ -91,6 +91,9 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
         ins.mode = .tagged;
         if (scalar) |*state| state.select(ins, before, n, boundary);
         ins.dst = if (n.produced != 0 or info.inputs == .dst) base else 0;
+        // The height proof includes all incoming edges. Only the prefix
+        // below dst survives this call, even with no arguments.
+        ins.transfer = ins.op == .call;
         switch (info.inputs) {
             // Windows with two immediates start at dst. The lower prefix is
             // still live and the entire argument window is private to this PC.

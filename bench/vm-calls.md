@@ -1,0 +1,132 @@
+# Calls in the register VM
+
+## Direct calls
+
+The compiler resolves each direct target to a function index. A call with
+`dst=d` and `b=n` reads `r[d..d+n)` and writes its result to `r[d]`. This
+applies even when `n=0`. [Register assignment](../src/language/registers.zig)
+knows the height before the call on every incoming edge. All locals and
+pending values other than the arguments occupy indices below `d`. It
+therefore sets `transfer` on a direct call. This uses a spare byte in
+the 16-byte [instruction](../src/language/Instruction.zig).
+
+In a hand-built register program the default is to preserve all other
+slots, including arguments used again after return. Setting `transfer`
+explicitly gives up the temporary suffix starting at `d`. Disassembly
+shows the additional registers made undefined. The VM checks the actual
+input and result windows before granting the suffix. In particular the
+destination cannot be a local or any part of a private iterator.
+
+[Entry](../src/language/machine/function_calls.zig) checks the target,
+depth, signature metadata and frame bounds at the charged call site.
+In a transfer, the first argument is already at local zero. The
+[register file](../src/language/machine/RegisterFile.zig) keeps the
+supplied prefix and clears all other initialization flags in the new
+frame. Exact scalar arguments stay in place after checking finite
+payloads. Other values go through ordinary materialization and coercion.
+A variadic tail uses callee storage until its freshly owned list exists.
+No tail element can initialize a temporary.
+
+The return continuation records the old end of the caller in place of
+the result index, since the callee base is the destination. A shorter
+callee can shrink the live array and a nested call can grow it again.
+On return the VM restores the caller length, clears all surrendered
+status bytes beyond the result and writes the checked return value.
+Clearing the suffix costs one byte per released slot, even if the
+callee used only a small part of it. A later read in malformed code
+fails at its own PC. It cannot observe a leftover value or iterator.
+
+Calls through a function value, imports and native callbacks still take
+separate windows. Indirect calls check module entry and bind named and
+partial arguments against the actual target. A missing dynamic default
+suspends the call with register indices only. Defaults run in order
+before the callee enters the trace and can re-enter through a native
+callback. The callback retains its own argument copy, and restores the
+frame count, pending calls, register boundary and charged cursor on exit.
+
+## Default availability
+
+For a [specialized function](../src/language/compiler/specialize.zig),
+an incompatible default on an unannotated positional parameter makes
+that position and every earlier one required. Otherwise a caller could
+omit an earlier argument only by also omitting a required one. Later
+positional defaults and all named defaults retain their own contracts.
+The compiler determines this prefix before emitting any expression
+functions. It still checks annotated defaults whose code is unnecessary.
+The runtime continues to reject external signatures with a gap.
+
+## Native calls
+
+Direct calls contain the registry ID. A dynamic function reference
+must resolve to a valid ID before dispatch. The
+[adapter table](../src/language/machine/builtin_calls.zig) is generated
+by Zig from [the signatures](../src/language/builtin.zig) and shared by
+all machines. An entry with required, fixed scalar inputs and a scalar
+result has a fixed-size argument buffer. For each integer or number
+input the adapter knows the permitted conversion from the registry.
+Quantities can also represent dimensionless values. Their dimension
+still participates in type checking and conversion. The general path
+borrows the original argument slice until it needs a converted copy.
+Omitted optional operands keep their distinct tag.
+
+Both paths invoke the same language primitives and the installed
+`Host.vtable.callBuiltin`. They preserve the host's error message,
+result type checks, finite payload checks and external graph validation.
+The production [math implementation](../src/language/runtime/math.zig)
+remains in the runtime. The pure VM has no direct dependency on it.
+
+## Measurements
+
+This sample compares `0e4dab8` to the first build with both changes,
+before the final type-only check for unreachable specialized defaults
+and the read-only annotation on borrowed argument slices. Each time
+is the median of 21 interleaved ReleaseFast samples on aarch64 macOS
+using Zig 0.17.1 and the [VM benchmark](vm.md). Result values, code
+sizes, logical steps, compiler peak bytes, retained program capacity
+and execution allocation counts agreed for each pair.
+
+| Input | Before ms | Calls ms | Ratio | Compile µs before | Compile µs calls | Execution peak bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| call | 53.115 | 50.505 | 1.052 | 14.85 | 15.11 | 1188 |
+| trig | 56.136 | 41.574 | 1.350 | 12.04 | 11.60 | 1188 |
+| rec | 327.871 | 268.511 | 1.221 | 11.04 | 11.36 | 7425 → 4265 |
+| pi | 31.156 | 31.436 | 0.991 | 12.80 | 12.94 | 1229 |
+| mat | 44.595 | 44.504 | 1.002 | 48.28 | 47.19 | 125452 |
+| list | 16.325 | 16.327 | 1.000 | 19.34 | 20.33 | 1333361 |
+
+The last three inputs serve as controls. The pi median was 0.9% slower
+and the list compile median rose by 0.99 µs. This sample alone cannot
+separate such changes from run-to-run variation.
+
+The [recursive Fibonacci input](vm/rec.huak) returns 832040 in
+26,925,370 logical steps with both layouts. Its first recursive call
+starts at r1. The second starts at r2, keeping the first result in r1.
+Each function still declares three slots. A Debug probe on aarch64
+macOS with Zig 0.17.1 read the retained array capacities after return.
+Their sum matches peak live execution bytes from the ReleaseFast
+[benchmark](vm.md). These counts exclude compiler scratch and process RSS.
+
+| Component | Before transfer | With transfer |
+| --- | ---: | ---: |
+| VM arena and header | 128 | 128 |
+| 42 call frames of 64 bytes | 2688 | 2688 |
+| Status capacity | 129 | 129 |
+| Value slots at 40 bytes each | 112 × 40 | 33 × 40 |
+| Pending defaults | 0 | 0 |
+| Total bytes | 7425 | 4265 |
+
+## Inlining and tail calls
+
+Inlining has to preserve the call and return charges, argument and result
+conversion sites, the depth limit and source frames. Eliminating a tail
+call also has to restore every pending return conversion in order and
+retain enough information for failures in each caller. This change
+shares storage while retaining logical frames and PCs. The
+[polynomial pair](vm.md) measures the remaining short-call overhead.
+Future fusion can use these costs to decide which calls justify keeping
+virtual trace frames and separate budget positions.
+
+See the [window and host tests](../src/language/tests/machine/transfer.zig),
+[callback checks](../src/language/tests/machine/callbacks.zig),
+[malformed programs](../src/language/tests/machine/registers.zig)
+and [specialization tests](../src/language/tests/compiler/defaults.zig).

@@ -26,10 +26,11 @@ pub fn run(ctx: *h.Harness) !void {
 
     const loop = try ctx.script("optimization/iteration",
         \\param n:int=4
-        \\for i in 1:n do if i>2 then continue end end
+        \\fn id(x:int) -> int; x; end
+        \\for i in 1:n do if id(i)>2 then continue end end
     );
     const control = try ctx.command("disassemble", loop, &.{}, true);
-    for ([_][]const u8{ "iterate_test", "iterate_advance", "follow=bind", "follow=branch", " + r1..r3", "jump_if_false" }) |word|
+    for ([_][]const u8{ "iterate_test", "iterate_advance", "follow=bind", "follow=branch", " + r1..r3", "jump_if_false", "transfer" }) |word|
         try h.contains(control.stdout, word);
 
     const overflow = try ctx.script("optimization/overflow", "A:=9223372036854775807\nresult:=A+1");

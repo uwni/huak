@@ -91,18 +91,38 @@ pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, exp
         try checkScalar(self, value);
         return convert(self, value, mode);
     }
+    if (try exactScalar(self, &value, expected)) return value;
+    return coerce(self, try templates.materialize(self, value), expected);
+}
+
+/// A matching scalar in an argument slot needs neither reboxing nor a
+/// write. Preloaded globals can still supply a nonfinite payload.
+pub inline fn exactScalar(self: *Machine, value: *const Value, expected: Type) Error!bool {
+    switch (value.*) {
+        .int => return expected.is(.int) or expected.is(.scalar),
+        .boolean => return expected.is(.boolean),
+        .number => if (!expected.is(.number) and !expected.is(.scalar)) return false,
+        .quantity => if (!expected.is(.scalar) and !expected.eql(value.valueType())) return false,
+        else => return false,
+    }
+    try checkScalar(self, value.*);
+    return true;
+}
+
+/// A resolved scalar signature determines the conversion for each real
+/// representation. Quantities still need their actual dimension, and a
+/// mismatched type keeps coerce's diagnostic order.
+pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Type) Error!Value {
     switch (value) {
-        .int => if (expected.is(.int)) return value,
-        .number => if (expected.is(.number)) {
-            try checkScalar(self, value);
-            return value;
+        inline .int, .number => |_, tag| {
+            const kind: Type = comptime @field(Type, @tagName(tag));
+            if (comptime expected.accepts(kind)) {
+                try checkScalar(self, value);
+                return convert(self, value, comptime numeric.conversionMode(expected, kind));
+            }
         },
-        .quantity => if (expected.eql(value.valueType())) {
-            try checkScalar(self, value);
-            return value;
-        },
-        .boolean => if (expected.is(.boolean)) return value,
-        else => return coerce(self, try templates.materialize(self, value), expected),
+        .quantity => if (try exactScalar(self, &value, expected)) return value,
+        else => {},
     }
     return coerce(self, value, expected);
 }

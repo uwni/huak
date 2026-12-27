@@ -76,6 +76,10 @@ fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
             .window => |read| try window(writer, read),
             .pair => |pair| try writer.print(" r{d}, r{d}", .{ pair[0], pair[1] }),
         }
+        if (ins.op == .call and ins.transfer) {
+            try writer.writeAll("  transfer");
+            try window(writer, regs.discard);
+        }
     }
     switch (ins.op) {
         .constant => try writer.print("  k{d}", .{ins.a}),

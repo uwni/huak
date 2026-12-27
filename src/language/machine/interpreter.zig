@@ -14,6 +14,7 @@ const scalars = @import("scalars.zig");
 const lists = @import("lists.zig");
 const iteration = @import("iteration.zig");
 const builtin_calls = @import("builtin_calls.zig");
+const builtin = @import("../builtin.zig");
 const failures = @import("failures.zig");
 const aggregates = @import("aggregates.zig");
 const typst_requests = @import("typst_requests.zig");
@@ -156,10 +157,11 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     const args = try frame.inputs(ins.dst, count);
                     self.frames.items[index].ip = ip;
                     if (ins.op == .call) {
-                        try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, .{ .register = destination });
+                        const result: Machine.Return = if (ins.transfer) .{ .transfer = base + function.frame_len } else .{ .register = destination };
+                        try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, result);
                     } else {
                         const value = if (ins.op == .call_builtin)
-                            try builtin_calls.callBuiltin(self, ins.a, args)
+                            try builtin_calls.callBuiltin(self, builtin.idAt(ins.a) orelse return self.fail("invalid bytecode builtin", .{}), args)
                         else
                             try function_calls.indirect(self, ins, destination, args[0]) orelse continue :dispatch;
                         self.registers.put(destination, value);
@@ -174,10 +176,14 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     if (boundary != null) return self.fail("invalid task return", .{});
                     const result = try validation.assign(self, ins.mode, try frame.read(ins.b), function.result);
                     self.frames.items.len = index;
-                    self.registers.release(base);
+                    if (active.destination != .transfer) self.registers.release(base);
                     switch (active.destination) {
                         .external => return result,
                         .register => |slot| self.registers.put(slot, result),
+                        .transfer => |end| {
+                            self.registers.restore(base + 1, end);
+                            self.registers.put(base, result);
+                        },
                         .module_init => |module| self.module_states[module] = 2,
                         .default => {
                             self.cursor = active.call_site;

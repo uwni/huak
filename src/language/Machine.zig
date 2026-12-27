@@ -64,7 +64,9 @@ pub const RuntimeDiagnostic = struct {
     }
 };
 pub const Error = error{ RuntimeFailed, OutOfMemory };
-pub const Return = union(enum) { external, register: usize, module_init: u32, default };
+/// A transferred frame starts at the result register. Its continuation
+/// saves the original end of the caller instead of a result index.
+pub const Return = union(enum) { external, register: usize, transfer: usize, module_init: u32, default };
 const Frame = struct {
     function: u32,
     ip: usize = 0,
@@ -347,6 +349,7 @@ test {
     _ = @import("tests/machine/validation.zig");
     _ = @import("tests/machine/callbacks.zig");
     _ = @import("tests/machine/function_calls.zig");
+    _ = @import("tests/machine/transfer.zig");
     _ = @import("tests/machine/interpreter.zig");
     _ = @import("tests/machine/registers.zig");
     _ = @import("tests/machine/scalars.zig");

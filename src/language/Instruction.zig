@@ -8,6 +8,10 @@ const Instruction = @This();
 op: Op,
 mode: Mode = .unallocated,
 follow: Follow = .none,
+/// On a direct call the caller can surrender its temporary suffix from
+/// dst to the callee. On return only dst is defined in that suffix. The
+/// default contract for arbitrary register layouts preserves all other slots.
+transfer: bool = false,
 dst: u32 = 0,
 a: u32 = 0,
 b: u32 = 0,
@@ -375,6 +379,8 @@ pub const Registers = struct {
     /// In addition to the expression result, iteration initializes three
     /// locals or updates the current one on the continuing edge.
     updates: Window = .{ .base = 0, .len = 0 },
+    /// Registers made undefined at this PC, excluding the result.
+    discard: Window = .{ .base = 0, .len = 0 },
 };
 
 /// Logical loop edges shared by the proof and execution budgets. Setup
@@ -444,7 +450,12 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
         .dst => .{ .base = self.dst, .len = n.consumed },
     };
     if (!window.fits(frame_len)) return error.InvalidRegister;
-    return .{ .reads = .{ .window = window }, .writes = writes };
+    var result: Registers = .{ .reads = .{ .window = window }, .writes = writes };
+    if (self.op == .call and self.transfer) {
+        const first = self.dst + 1;
+        result.discard = .{ .base = first, .len = frame_len - first };
+    }
+    return result;
 }
 
 /// The target precedes fallthrough. Consumers validate each target

@@ -33,13 +33,16 @@ pub fn deinit(self: *RegisterFile, allocator: std.mem.Allocator) void {
     self.status.deinit(allocator);
 }
 
-pub fn reserve(self: *RegisterFile, machine: *Machine, function: *const bc.Function, supplied: usize) Error!usize {
+/// Start at the caller's end, or at the first argument for a transferred
+/// suffix. Only the latter has already initialized its supplied slots.
+pub fn reserve(self: *RegisterFile, machine: *Machine, function: *const bc.Function, supplied: usize, transfer: ?usize) Error!usize {
     const locals = function.local_types.len;
     // Bound allocation by the supplied metadata and code, not an untrusted
     // length. A simple path to the peak crosses each PC at most once.
     if (function.frame_len < locals or function.frame_len - locals > function.code.len *| bc.Instruction.max_growth)
         return machine.fail("invalid bytecode register frame size", .{});
-    const base = self.values.items.len;
+    const base = transfer orelse self.values.items.len;
+    const first = if (transfer != null) base + supplied else base;
     // Pending calls may also hold explicit variadic arguments until the
     // defaults finish. This count comes from the actual argument buffer.
     const end = std.math.add(usize, base, @max(function.frame_len, supplied)) catch return error.OutOfMemory;
@@ -49,13 +52,20 @@ pub fn reserve(self: *RegisterFile, machine: *Machine, function: *const bc.Funct
     self.values.items.len = end;
     self.status.items.len = end;
     // Undefined slots can never be read, even on a reused frame.
-    @memset(self.status.items[base..], .empty);
+    @memset(self.status.items[first..], .empty);
     return base;
 }
 
 pub inline fn release(self: *RegisterFile, base: usize) void {
     self.values.items.len = base;
     self.status.items.len = base;
+}
+
+/// A short callee or its descendants may have reused any part of the
+/// surrendered suffix. Both arrays still have the old capacity.
+pub inline fn restore(self: *RegisterFile, base: usize, end: usize) void {
+    self.release(end);
+    @memset(self.status.items[base..end], .empty);
 }
 
 pub inline fn put(self: *RegisterFile, index: usize, value: Value) void {

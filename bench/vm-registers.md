@@ -18,8 +18,9 @@ binding at its original PC without copying its value. The modes `dead` and
 `unallocated` cannot execute. An externally supplied numeric mode also requires
 the expected operand tags.
 
-[Calls](../src/language/machine/function_calls.zig) save the destination index
-and resume PC. An ordinary return writes into the caller's slot. Imports
+[Calls](vm-calls.md) save the continuation and resume PC. A direct
+call can transfer the caller's temporary suffix to the callee. An
+ordinary return writes into the caller's slot. Imports
 complete the module on return. Default expressions use the same dispatch
 loop. The waiting callee holds its supplied values until all defaults have
 run, then enters the trace after argument coercion. A native callback copies
@@ -306,7 +307,7 @@ residency and cannot isolate VM storage.
 | record | 8045257 | 8045261 | 500 → 499 | 23298048 | 19300352 |
 | units | 1266 | 1311 | 5 → 4 | 6955008 | 7004160 |
 
-### Recursion
+### Recursion before transferring argument windows
 
 A separate Debug probe ran [fib(30)](vm/rec.huak) in both VMs and read
 the retained array capacities after each returned 832040. The observed
@@ -329,3 +330,4 @@ extra 60 slots of capacity at 40 bytes each account for the 2,400-byte
 increase. Reuse of a caller's suffix requires a proof that the overwritten
 registers are dead across that call. The VM accepts hand-built layouts in
 which registers above the argument window stay live until after return.
+See [transferred calls](vm-calls.md) for the new contract and measured capacity.

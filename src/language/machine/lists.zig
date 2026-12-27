@@ -31,6 +31,10 @@ pub fn makeList(self: *Machine, items: []const Value) Error!Value {
     // Validate before assigning our owner. Internal copies can then rely
     // on this invariant; every mutation validates its new references.
     try checkFiniteItems(self, items);
+    return fromValidated(self, items);
+}
+
+pub fn fromValidated(self: *Machine, items: []const Value) Error!Value {
     const value = try allocateList(self, .{ .view = items });
     value.list.owned.owner = self.identity;
     return value;
@@ -50,9 +54,7 @@ pub fn literal(self: *Machine, items: []const Value) Error!Value {
         const copy = try self.gpa.dupe(Value, items);
         defer self.gpa.free(copy);
         try prepareListItems(self, copy);
-        const result = try allocateList(self, .{ .view = copy });
-        result.list.owned.owner = self.identity;
-        return result;
+        return fromValidated(self, copy);
     };
     return makeList(self, items);
 }

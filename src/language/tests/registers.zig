@@ -119,6 +119,8 @@ test "register allocation preserves all immediates and protects a live prefix fo
         try t.expectEqual(4 + @max(n.consumed, n.produced), f.frame_len);
         const ins = f.code[ip];
         const regs = try ins.registers(f.frame_len);
+        try t.expectEqual(op == .call, ins.transfer);
+        try t.expectEqual(if (op == .call) n.consumed - 1 else 0, regs.discard.len);
         try t.expectEqualDeep(n, ins.arity().?);
         if (op.info().inputs != .ab) try t.expectEqual(code[ip].a, ins.a);
         if (op.info().inputs == .dst) try t.expectEqual(code[ip].b, ins.b);
@@ -159,6 +161,7 @@ test "register allocation rejects malformed expression flow before reserving arg
         &.{ .{ .op = .constant }, .{ .op = .jump_if_false, .a = 3 }, .{ .op = .constant }, .{ .op = .halt } },
         &.{ .{ .op = .constant }, .{ .op = .add }, .{ .op = .halt } },
         &.{ .{ .op = .bind_arguments, .b = max }, .{ .op = .halt } },
+        &.{ .{ .op = .call, .transfer = true }, .{ .op = .halt } },
         &.{ .{ .op = .call_value, .b = max }, .{ .op = .halt } },
         &.{ .{ .op = .typst_module, .b = max }, .{ .op = .halt } },
         &.{ .{ .op = .load_local }, .{ .op = .halt } },

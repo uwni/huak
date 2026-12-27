@@ -25,11 +25,11 @@ pub fn callable(self: *Machine, index: u32) Error!*const bytecode.Function {
 /// owned by a native invocation. Only offsets survive growth of the file.
 pub const Args = union(enum) {
     window: struct { base: usize, count: usize },
-    external: []Value,
+    external: []const Value,
 
     pub const empty: Args = .{ .external = &.{} };
 
-    pub fn values(self: Args, vm: *Machine) []Value {
+    pub fn values(self: Args, vm: *Machine) []const Value {
         return switch (self) {
             .window => |w| vm.registers.values.items[w.base..][0..w.count],
             .external => |args| args,
@@ -51,7 +51,7 @@ pub fn callValue(self: *Machine, value: Value, args: Args, destination: Machine.
         },
         .native => |index| {
             const id = builtin.idAt(index) orelse return self.fail("invalid native function reference", .{});
-            if (!builtin.signature(id).hasNamedParameters()) return try builtin_calls.callBuiltin(self, index, args.values(self));
+            if (!builtin.signature(id).hasNamedParameters()) return try builtin_calls.callBuiltin(self, id, args.values(self));
         },
         .bound => {},
     }
@@ -105,7 +105,8 @@ fn applyFunction(self: *Machine, function: types.Function, args: []const Value, 
         .bytecode => |index| {
             const f = &self.program.functions[index];
             try checkParameters(self, f, ordered.len);
-            const base = try self.registers.reserve(self, f, ordered.len);
+            const base = try self.registers.reserve(self, f, ordered.len, null);
+            errdefer self.registers.release(base);
             for (ordered, 0..) |slot, i| if (slot.value()) |item| self.registers.put(base + i, item);
             try complete(self, .{ .function = index, .base = base, .destination = destination, .count = ordered.len });
             return null;
@@ -117,7 +118,7 @@ fn applyFunction(self: *Machine, function: types.Function, args: []const Value, 
                 .omitted => .omitted,
                 else => return self.fail("missing function argument '{s}'", .{parameters.names[i]}),
             };
-            return try builtin_calls.callBuiltin(self, index, values);
+            return try builtin_calls.callBuiltin(self, builtin.idAt(index).?, values);
         },
     }
 }
@@ -179,11 +180,15 @@ pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Retu
     const f = &self.program.functions[index];
     const count = source.values(self).len;
     try checkParameters(self, f, count);
-    const base = try self.registers.reserve(self, f, 0);
+    const transfer = destination == .transfer;
+    const base = try self.registers.reserve(self, f, count, if (transfer) source.window.base else null);
+    errdefer if (transfer) self.registers.restore(base, destination.transfer) else self.registers.release(base);
     const args = source.values(self);
     if (count < f.fixedCount() and f.default_functions.len != 0) {
-        @memcpy(self.registers.values.items[base..][0..count], args);
-        @memset(self.registers.status.items[base..][0..count], .value);
+        if (!transfer) {
+            @memcpy(self.registers.values.items[base..][0..count], args);
+            @memset(self.registers.status.items[base..][0..count], .value);
+        }
         return complete(self, .{ .function = index, .base = base, .destination = destination, .count = f.fixedCount(), .next = count });
     }
     try bind(self, f, index, base, destination, args, null);
@@ -202,6 +207,7 @@ pub const Pending = struct {
 
 pub fn resumeDefault(self: *Machine, value: Value) Error!void {
     const call = self.pending.pop().?;
+    errdefer if (call.destination == .transfer) self.registers.restore(call.base, call.destination.transfer) else self.registers.release(call.base);
     self.registers.put(call.base + call.next - 1, value);
     try complete(self, call);
 }
@@ -217,6 +223,7 @@ fn complete(self: *Machine, call: Pending) Error!void {
             var pending = call;
             pending.next = i + 1;
             try self.pending.append(self.gpa, pending);
+            errdefer _ = self.pending.pop();
             return enter(self, index, .empty, .default);
         };
         // Leave constant defaults absent until bind. Their Program graphs
@@ -232,10 +239,7 @@ fn complete(self: *Machine, call: Pending) Error!void {
     // a missing required argument takes precedence over the depth limit.
     try checkDepth(self);
     const args = self.registers.values.items[call.base..][0..call.count];
-    // The variadic tail is staging space, never an initialized temporary.
-    @memset(self.registers.status.items[call.base + f.parameters.len ..], .empty);
     try bind(self, f, call.function, call.base, call.destination, args, self.registers.status.items[call.base..][0..f.fixedCount()]);
-    self.registers.release(call.base + f.frame_len);
 }
 
 fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: bool) Error!Value {
@@ -243,21 +247,30 @@ fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: boo
     return validation.coerce(self, try templates.materialize(self, arg), expected);
 }
 
-fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []Value, present: ?[]const @import("RegisterFile.zig").Status) Error!void {
+fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []const Value, present: ?[]const @import("RegisterFile.zig").Status) Error!void {
     const fixed = f.fixedCount();
     // Only Machine.Callback supplies arguments to external entries. It has
     // already validated the samples, bound arguments and shared context.
     const external = destination == .external;
+    const in_place = destination == .transfer or present != null;
     for (f.parameters[0..fixed], 0..) |expected, i| {
         const supplied = if (present) |slots| slots[i] == .value else i < args.len;
+        if (supplied and in_place and try validation.exactScalar(self, &args[i], expected)) continue;
         const arg = if (supplied) args[i] else f.defaults[i].?;
         if (!supplied) try validation.checkFiniteExternal(self, arg);
         self.registers.put(base + i, try bindArgument(self, arg, expected, external or !supplied));
     }
     if (f.variadic) |element| {
         const remaining = args[@min(fixed, args.len)..];
-        for (remaining) |*arg| arg.* = try bindArgument(self, arg.*, element, external);
-        self.registers.put(base + fixed, try lists.makeList(self, remaining));
+        // Even a hand-built caller can keep using its argument slots.
+        // Stage conversions in the callee and hide that space after packing.
+        const tail = self.registers.values.items[base + fixed ..][0..remaining.len];
+        for (remaining, tail) |arg, *out| out.* = try bindArgument(self, arg, element, external);
+        self.registers.put(base + fixed, try lists.fromValidated(self, tail));
+        if (args.len > f.parameters.len) {
+            @memset(self.registers.status.items[base + f.parameters.len .. base + args.len], .empty);
+            self.registers.release(base + f.frame_len);
+        }
     }
     try self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination, .call_site = self.cursor });
 }

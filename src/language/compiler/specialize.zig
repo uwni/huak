@@ -60,22 +60,25 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     return expressions.compileExpression(self, &scratch, expr);
 }
 
-/// Compile a synthesized parameter/field default expression into `function_index`.
+/// Compile a parameter/field default, or just check it against its declared
+/// type if the specialization can never use it.
 pub fn compileDefaultFunction(
     self: *Compiler,
     expression: *ast.Expr,
     kind: Type,
-    function_index: u32,
+    function_index: ?u32,
     span: Span,
 ) anyerror!void {
     var context = Context.init(self, false, false, kind);
+    context.type_only = function_index == null;
     var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
     try self.require(kind, actual, expression.span);
     try typst.checkTypstReads(self, &context);
+    const index = function_index orelse return;
     _ = try context.emit(.return_value, 0, 0, span);
-    const out_index = function_index - self.function_base;
+    const out_index = index - self.function_base;
     try context.finish(&self.output.items[out_index], &self.output_locations.items[out_index]);
 }
 
@@ -254,55 +257,63 @@ fn resolveSpecializationDefaults(
 ) !struct { defaults: []?Value, default_functions: []?u32 } {
     const memory = self.allocator;
     const syntax = self.build.syntax_allocator;
-    var defaults: []?Value = &.{};
-    var default_functions: []?u32 = &.{};
-    for (function.params) |param| if (param.default != null) {
-        defaults = try memory.alloc(?Value, function.params.len);
-        @memset(defaults, null);
-        break;
-    };
-    if (defaults.len == 0) return .{ .defaults = defaults, .default_functions = default_functions };
-
+    // A specialization can require a previously optional argument. No
+    // positional default to its left can then be used. Delay emitting
+    // expression functions until the required prefix is known. Named
+    // parameters are independent, even when they follow a variadic slot.
+    var constants: []?Value = &.{};
+    var expressions_pending: std.ArrayList(usize) = .empty;
+    var required: usize = 0;
     for (function.params, 0..) |param, ast_index| {
         const expression = param.default orelse continue;
         const slot = ast.parameterSlot(function.params, ast_index);
         const expected_slot = parameters[slot];
         var references: DefaultReferences = .{ .compiler = self, .parameters = function.params };
         try ast_walk.walk(&references, .{ .expression = expression });
-        if (!references.dynamic) {
-            const value = try evaluation.constantValue(self, expression, function.params);
-            if (param.annotation == null and !function_types.acceptsType(self.build.function_types.items, expected_slot, value.valueType(), true)) {
-                // Caller explicitly supplied a different type for this unannotated
-                // parameter; omit the default from this specialization.
+        const literal = if (references.dynamic) null else try evaluation.constantValue(self, expression, function.params);
+        if (param.annotation == null) {
+            const kind = if (literal) |value| value.valueType() else try evalTypeOf(self, null, expression);
+            if (!function_types.acceptsType(self.build.function_types.items, expected_slot, kind, true)) {
+                if (!param.named) required = slot + 1;
                 continue;
             }
-            try self.require(expected_slot, value.valueType(), expression.span);
-            defaults[slot] = value;
-        } else {
-            if (param.annotation == null) {
-                const default_type = try evalTypeOf(self, null, expression);
-                if (!function_types.acceptsType(self.build.function_types.items, expected_slot, default_type, true)) continue;
-            }
-            if (default_functions.len == 0) {
-                default_functions = try memory.alloc(?u32, function.params.len);
-                @memset(default_functions, null);
-            }
-            const def_index = try self.narrow(self.output.items.len + self.function_base, param.span);
-            default_functions[slot] = def_index;
-            try self.output.append(syntax, .{
-                .module = module,
-                .name = try memory.print("<{s}.{s} default>", .{ function.name, param.name }),
-                .code = &.{},
-                .parameters = &.{},
-                .result = expected_slot,
-                .local_types = &.{},
-                .span = param.span,
-            });
-            try self.output_locations.append(syntax, &.{});
-            try compileDefaultFunction(self, expression, expected_slot, def_index, param.span);
         }
+        if (literal) |value| {
+            try self.require(expected_slot, value.valueType(), expression.span);
+            if (constants.len == 0) {
+                constants = try memory.alloc(?Value, parameters.len);
+                @memset(constants, null);
+            }
+            constants[slot] = value;
+        } else try expressions_pending.append(syntax, slot);
     }
-    return .{ .defaults = defaults, .default_functions = default_functions };
+    if (constants.len != 0) @memset(constants[0..required], null);
+    var default_functions: []?u32 = &.{};
+    for (expressions_pending.items) |slot| {
+        const param = ast.parameterAtSlot(function.params, slot);
+        if (slot < required) {
+            if (param.annotation != null) try compileDefaultFunction(self, param.default.?, parameters[slot], null, param.span);
+            continue;
+        }
+        if (default_functions.len == 0) {
+            default_functions = try memory.alloc(?u32, parameters.len);
+            @memset(default_functions, null);
+        }
+        const def_index = try self.narrow(self.output.items.len + self.function_base, param.span);
+        default_functions[slot] = def_index;
+        try self.output.append(syntax, .{
+            .module = module,
+            .name = try memory.print("<{s}.{s} default>", .{ function.name, param.name }),
+            .code = &.{},
+            .parameters = &.{},
+            .result = parameters[slot],
+            .local_types = &.{},
+            .span = param.span,
+        });
+        try self.output_locations.append(syntax, &.{});
+        try compileDefaultFunction(self, param.default.?, parameters[slot], def_index, param.span);
+    }
+    return .{ .defaults = constants, .default_functions = default_functions };
 }
 
 fn sameKey(a: []const Type, b: []const Type) bool {
