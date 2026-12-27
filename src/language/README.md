@@ -13,12 +13,16 @@ Huak 绘图脚本语言的完整前端、优化器、虚拟机、并行构图调
 ```text
 parseModules → lowerGraph → [optimizer] → [effects]
                                              ↓
-Program ← [task plan] ← registers.allocate ←─┘
+每个函数   Layout.init → [planner.add] → layout.publish
+                                             ↓
+Program ← [planner.finish] ←─────────────────┘
   ├→ Machine ↔ Host
   └→ symbolic → 分段与颜色分析
 ```
 
-方括号内的步骤按需运行。编译器和执行器共用 [Instruction](Instruction.zig)。编译期间，`arity` 描述各条指令消费和产生的值。分配器据此检查控制流汇合处的值数，给每个函数分配固定的局部槽和可复用的临时槽。关闭优化也要分配寄存器。分配器把基本块起点和待用值数借给任务规划器，处理完该函数即释放。编译结果保留指令、源码位置与已证明的任务区间。
+方括号内的步骤按需运行。编译器用显式值引用和连续的操作数窗口生成逻辑指令。分配器依据 [Instruction](Instruction.zig) 的 `arity` 检查控制流汇合处的值数，给每个函数分配固定的局部槽和可复用的临时槽。关闭优化也要分配寄存器。
+
+任务规划器在逻辑指令上划分区间，借用的基本块起点和待用值数只在处理该函数时有效。`layout.publish` 合并可直接寻址的读写，重定位跳转，保留各逻辑步骤的源码位置。`planner.finish` 将已证明的任务区间转换为物理指令区间。
 
 [操作定义](opcodes.zig)同时给出布局和[类型约束](TypeContract.zig)。`Op.info()` 供分派和控制流分析使用，`Op.contract()` 列出各逻辑输入和输出由固定类型、声明、实参或动态操作决定的规则。复合指令通过 `Instruction.event` 按求值顺序访问各步，数值输入的表示与写回时的转换各有自己的模式。调用签名取自函数描述符和内建注册表，量纲与数值规则仍由 [numeric.zig](numeric.zig) 处理。
 
