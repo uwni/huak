@@ -13,7 +13,7 @@ pub const RuntimeDiagnostic = struct {
     trace: []const TraceEntry = &.{},
     /// The originating event can differ from the active frame's PC, e.g.
     /// when a native operation evaluates another function symbolically.
-    site: @FieldType(Machine, "cursor") = .initial,
+    site: Machine.Cursor = .initial,
 
     pub fn text(self: *const RuntimeDiagnostic) []const u8 {
         return self.diagnostic.text();
@@ -89,8 +89,9 @@ pub noinline fn report(self: *Machine, detail: ?[]const u8, comptime format: []c
     failure.diagnostic.writeMessage(format, args);
     capture(self, failure, location.module, detail) catch |err| {
         self.failure_cause = err;
+        return err;
     };
-    return self.failure_cause.?;
+    return error.RuntimeFailed;
 }
 
 fn setSource(self: *const Machine, failure: *RuntimeDiagnostic, origin: u32) void {

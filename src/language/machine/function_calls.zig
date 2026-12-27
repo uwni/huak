@@ -217,7 +217,7 @@ pub const Pending = struct {
     next: usize = 0,
     // Save only while evaluating defaults. The outer invocation may
     // have no caller frame, e.g. a host calling a script directly.
-    site: @FieldType(Machine, "cursor") = .initial,
+    site: Machine.Cursor = .initial,
 };
 
 pub fn resumeDefault(self: *Machine, value: Value) Error!void {

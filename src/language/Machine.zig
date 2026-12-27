@@ -66,7 +66,7 @@ const Frame = struct {
 
 /// Keep the address of the charged instruction, independent of the next
 /// address in the frame (jumps, returns and batching can all change it).
-const Cursor = union(enum) {
+pub const Cursor = union(enum) {
     initial,
     parameter: *const bytecode.Parameter,
     instruction: Address,
