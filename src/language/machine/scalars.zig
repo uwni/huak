@@ -59,12 +59,16 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     const left = if (binary) lhs orelse try frame.borrow(ins.a) else &@as(Value, .unit);
     // Specialize the ordered input checks. Once both have passed, share
     // evaluation across modes that admit the same physical payloads.
-    const right = switch (ins.mode) {
+    const Payloads = enum { integers, reals, int_real, real_int, quantities };
+    var right: *const Value = undefined;
+    const pair: Payloads = switch (ins.mode) {
         inline else => |mode| if (comptime mode.inputs()) |tags| check: {
             if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
-            const operand = rhs orelse try frame.borrow(ins.b);
-            if (!accepts(tags[1], operand)) return vm.fail("invalid bytecode numeric input", .{});
-            break :check operand;
+            right = rhs orelse try frame.borrow(ins.b);
+            if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
+            if (left.* == .quantity or right.* == .quantity) break :check .quantities;
+            if (tags[0] == .int) break :check if (tags[1] == .int) .integers else .int_real;
+            break :check if (tags[1] == .int) .real_int else .reals;
         } else return vm.fail("invalid bytecode instruction mode or operands", .{}),
     };
     if (addr.bind == .none and info.effect != .value) try frame.output(ins.dst, 1);
@@ -75,14 +79,12 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     }
     const value = if (!binary)
         try unary(vm, ins.op, right.*)
-    else if (left.* == .quantity or right.* == .quantity)
-        try evaluate(vm, ins.op, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power)
-    else switch (left.*) {
-        inline .int, .number => |a| switch (right.*) {
-            inline .int, .number => |b| try evaluate(vm, ins.op, a, b, power),
-            else => unreachable,
-        },
-        else => unreachable,
+    else switch (pair) {
+        .integers => try evaluate(vm, ins.op, left.int, right.int, power),
+        .reals => try evaluate(vm, ins.op, left.number, right.number, power),
+        .int_real => try evaluate(vm, ins.op, left.int, right.number, power),
+        .real_int => try evaluate(vm, ins.op, left.number, right.int, power),
+        .quantities => try evaluate(vm, ins.op, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power),
     };
     if (addr.bind != .none) return operands.bind(frame, function, ins, value);
     if (info.effect == .value) try frame.output(ins.dst, 1);
