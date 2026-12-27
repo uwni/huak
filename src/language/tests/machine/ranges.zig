@@ -296,7 +296,7 @@ test "range loop budget preserves the source position and visible writes at ever
             try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
             const d = &vm.failure.?.diagnostic;
             var message: [64]u8 = undefined;
-            try t.expectEqualStrings(try std.fmt.bufPrint(&message, "instruction limit ({d}) exceeded", .{budget}), d.text());
+            try t.expectEqualStrings(try std.mem.print(&message, "instruction limit ({d}) exceeded", .{budget}), d.text());
             try t.expectEqualStrings("budget.huak", d.fileName().?);
             const position = d.position(input);
             const line: usize = if (budget < 2) 2 else if (budget == columns.len - 1) 6 else if ((budget >= 15 and budget <= 18) or (budget >= 32 and budget <= 35)) 4 else 3;

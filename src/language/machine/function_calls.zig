@@ -1,5 +1,4 @@
 //! Entering bytecode functions and module entries: argument binding, defaults, variadic lists and function values.
-const std = @import("std");
 const bytecode = @import("../bytecode.zig");
 const builtin = @import("../builtin.zig");
 const types = @import("../types.zig");
