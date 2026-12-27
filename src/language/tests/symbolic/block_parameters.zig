@@ -6,7 +6,6 @@ const expr = @import("drawing").expr;
 const bc = @import("../../bytecode.zig");
 const Machine = @import("../../Machine.zig");
 const Runtime = @import("../../Runtime.zig");
-const conversions = @import("../../runtime/conversions.zig");
 const withVm = @import("test_vm.zig").withVm;
 const Policy = @import("../../symbolic/analysis.zig").Formula(2, .conditional);
 const Scalar = @import("../../symbolic/interpreter.zig").With(Policy, void);
@@ -207,7 +206,7 @@ fn checkColors(_: void, rt: *Runtime, vm: *Machine) !void {
                 try t.expectEqual(.call_builtin, engine.function.code[ip].op);
                 continue;
             }
-            const expected = try conversions.color(rt, try call(vm, f, x, y));
+            const expected = try rt.color(try call(vm, f, x, y));
             const root = (try flow.run(&points, values, &ip)).?;
             try t.expectEqual(expected, try points.evaluate(root));
         };
@@ -222,7 +221,7 @@ fn checkColors(_: void, rt: *Runtime, vm: *Machine) !void {
             for (0..9) |i| for (0..9) |j| {
                 const u = @as(f64, @floatFromInt(i)) / 8;
                 const v = @as(f64, @floatFromInt(j)) / 8;
-                const c = try conversions.color(rt, try call(vm, f, 0.125 + u * 0.25, 0.25 + v * 0.25));
+                const c = try rt.color(try call(vm, f, 0.125 + u * 0.25, 0.25 + v * 0.25));
                 for (&channels, c.values()) |*ch, value| try enclosed(ch, .{ u, v }, value);
             };
         }
@@ -281,7 +280,7 @@ fn checkSeries(context: Series, rt: *Runtime, vm: *Machine) !void {
             const root = (try flow.run(&pass, values, &ip)).?;
             const expected = try call(vm, f, x, 0.375);
             if (ink) {
-                try t.expectEqual(try conversions.color(rt, expected), try pass.evaluate(root));
+                try t.expectEqual(try rt.color(expected), try pass.evaluate(root));
             } else {
                 try t.expectEqual(expected.number, try pass.evaluate(try root.operand()));
             }

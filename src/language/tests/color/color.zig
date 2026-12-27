@@ -6,7 +6,6 @@ const Runtime = @import("../../Runtime.zig");
 const Function = @import("../../color/function.zig").ColorFunction(1);
 const Interval = @import("drawing").expr.partition.Interval;
 const Color = @import("drawing").style.Color;
-const conversions = @import("../../runtime/conversions.zig");
 const unit: Interval = .{ .low = 0, .high = 1 };
 
 const Pieces = struct {
@@ -56,7 +55,7 @@ fn check(source: []const u8, comptime verify: anytype) !void {
         for (0..65) |i| {
             const x = @as(f64, @floatFromInt(i)) / 64;
             const actual = try prepared.sample(x);
-            const expected = try conversions.color(&runtime, try machine.invokeFunction(f, &.{.{ .number = x }}));
+            const expected = try runtime.color(try machine.invokeFunction(f, &.{.{ .number = x }}));
             try t.expectEqual(expected, actual);
         }
     }

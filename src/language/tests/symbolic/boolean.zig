@@ -209,7 +209,7 @@ fn checkInk(_: void, rt: *Runtime, vm: *Machine) !void {
         try values.start(.{ x, y });
         const root = (try flow.run(&values, results, &ip)).?;
         const expected = try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } });
-        try t.expectEqual(try @import("../../runtime/conversions.zig").color(rt, expected), try values.evaluate(root));
+        try t.expectEqual(try rt.color(expected), try values.evaluate(root));
     };
 }
 

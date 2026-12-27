@@ -57,9 +57,9 @@ pub fn sample(self: *Runtime, arg: builtin.Arguments(.sample)) !Color {
     const entries = try sequence(arg.colors);
     if (entries.len() == 0) return error.InvalidStyle;
     const at = Gradient.Scale.uniformInterval(entries.len(), position);
-    const first = try conversions.color(self, entries.get(at.index));
+    const first = try self.color(entries.get(at.index));
     if (at.fraction == 0) return first;
-    return first.mix(try conversions.color(self, entries.get(at.index + 1)), at.fraction, space);
+    return first.mix(try self.color(entries.get(at.index + 1)), at.fraction, space);
 }
 
 pub fn readScale(self: *Runtime, allocator: std.mem.Allocator, color_list: Value, positions: ?Value) !Gradient.Scale {
@@ -86,7 +86,7 @@ pub fn stops(self: *Runtime, allocator: std.mem.Allocator, lists: StopLists) !Di
 fn colors(self: *Runtime, allocator: std.mem.Allocator, values: types.List) ![]Color {
     const result = try allocator.alloc(Color, values.len());
     errdefer allocator.free(result);
-    for (result, 0..) |*dest, i| dest.* = try conversions.color(self, values.get(i));
+    for (result, 0..) |*dest, i| dest.* = try self.color(values.get(i));
     return result;
 }
 

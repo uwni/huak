@@ -7,7 +7,6 @@ const Field = ColorFunction(2);
 const Machine = @import("../../Machine.zig");
 const Runtime = @import("../../Runtime.zig");
 const Color = @import("drawing").style.Color;
-const conversions = @import("../../runtime/conversions.zig");
 
 const unit: Curve.Domain = .{ .low = 0, .high = 1 };
 const square: Field.Domain = @splat(unit);
@@ -85,7 +84,7 @@ fn checkSurface(_: void, rt: *Runtime, vm: *Machine) !void {
         const x = @as(f64, @floatFromInt(i)) / 16;
         for (0..17) |j| {
             const y = @as(f64, @floatFromInt(j)) / 16;
-            const expected = try conversions.color(rt, try vm.invokeFunction(paint, &.{ .{ .number = x }, .{ .number = y } }));
+            const expected = try rt.color(try vm.invokeFunction(paint, &.{ .{ .number = x }, .{ .number = y } }));
             try t.expectEqual(expected, try field.sample(.{ x, y }));
             if (x == 0.5) {
                 try t.expectEqual(expected, try curve.sample(y));

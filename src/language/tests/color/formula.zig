@@ -3,7 +3,6 @@ const t = std.testing;
 const withVm = @import("../symbolic/test_vm.zig").withVm;
 const Machine = @import("../../Machine.zig");
 const Runtime = @import("../../Runtime.zig");
-const conversions = @import("../../runtime/conversions.zig");
 const expr = @import("drawing").expr;
 const Color = @import("drawing").style.Color;
 const ColorFunction = @import("../../color/function.zig").ColorFunction;
@@ -86,7 +85,7 @@ const Frozen = struct {
         self.slice = try Formula(1).bind(self.arena, rt, vm, vm.getGlobal("slice").?.function, &ip);
         for (samples, &self.expected) |x, *row| {
             for (samples, row) |y, *v| {
-                v.* = try conversions.color(rt, try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
+                v.* = try rt.color(try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
             }
         }
     }
@@ -203,7 +202,7 @@ const Decision = struct {
         } else return error.MissingDivision;
         for (grid, &self.expected) |x, *row| {
             for (grid, row) |y, *v| {
-                v.* = try conversions.color(rt, try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
+                v.* = try rt.color(try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
             }
         }
     }
@@ -292,7 +291,7 @@ fn checkTables(_: void, rt: *Runtime, vm: *Machine) !void {
     const root = (try blocks.plan.run(&pass, values, &ip)).?;
     const expected = try vm.invokeFunction(f, &.{ .{ .number = 0.75 }, .{ .number = 0.25 } });
     const actual = try pass.evaluate(root);
-    try t.expectEqual(try conversions.color(rt, expected), actual);
+    try t.expectEqual(try rt.color(expected), actual);
     const remaining = work;
     try t.expectEqual(actual, try pass.evaluate(root));
     try t.expectEqual(remaining, work);

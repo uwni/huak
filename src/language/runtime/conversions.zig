@@ -32,10 +32,6 @@ pub fn store(self: *Runtime, comptime T: type, list: *std.ArrayList(T), value: T
     return handle(kind, index);
 }
 
-pub fn color(self: *Runtime, value: Value) !DisplayList.Color {
-    return self.colors.items[try checkedIndex(value, .color, self.colors.items.len)];
-}
-
 pub fn penValue(self: *Runtime, value: Value) !DisplayList.Pen {
     return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)].*;
 }
@@ -47,7 +43,7 @@ fn gradientValue(self: *Runtime, value: Value) !*const DisplayList.Gradient {
 /// A color or a gradient, as what paints a fill or a stroke.
 pub fn paint(self: *Runtime, value: Value) !DisplayList.Paint {
     if (value == .handle and value.handle.kind == .gradient) return .{ .gradient = try gradientValue(self, value) };
-    return .{ .color = try color(self, value) };
+    return .{ .color = try self.color(value) };
 }
 
 /// The value of a paint: its color, or its gradient.
@@ -224,13 +220,25 @@ test "native geometry converts physical lengths while vector arithmetic retains 
     try std.testing.expectError(error.DimensionMismatch, builtin_calls.invoke(&runtime, a, .rotate, &.{cm}));
 }
 
+test "runtime color lookup checks the registry and the handle kind" {
+    const a = std.testing.allocator;
+    var unused_library: typst.Library = undefined;
+    var runtime = try Runtime.init(a, a, &unused_library, .{});
+    defer runtime.deinit();
+    const black = try paintResult(&runtime, .{ .color = .black });
+    try std.testing.expectEqual(DisplayList.Color.black, try runtime.color(black));
+    try std.testing.expectError(error.TypeMismatch, runtime.color(handle(.pen, black.handle.index)));
+    try std.testing.expectError(error.TypeMismatch, runtime.color(handle(.color, runtime.colors.items.len)));
+    try std.testing.expectError(error.TypeMismatch, runtime.color(.unit));
+}
+
 test "aggregate runtime sparse optional builtin slots retain host defaults" {
     const a = std.testing.allocator;
     var unused_library: typst.Library = undefined;
     var runtime = try Runtime.init(a, a, &unused_library, .{});
     defer runtime.deinit();
     const red = try builtin_calls.invoke(&runtime, a, .rgb, &.{ .{ .int = 1 }, .{ .int = 0 }, .{ .int = 0 }, .omitted });
-    try std.testing.expectEqual(@as(f64, 1), (try color(&runtime, red)).a);
+    try std.testing.expectEqual(@as(f64, 1), (try runtime.color(red)).a);
     const default_pen = try penValue(&runtime, try builtin_calls.invoke(&runtime, a, .pen, &.{red}));
     const brush = try penValue(&runtime, try builtin_calls.invoke(&runtime, a, .pen, &.{ red, .omitted, .omitted, .{ .string = "round" }, .omitted, .omitted, .omitted, .omitted }));
     try std.testing.expectEqual(default_pen.width, brush.width);

@@ -190,7 +190,7 @@ pub fn Colors(comptime Analysis: type) type {
         pub fn literal(self: *Self, v: bc.Value) !Value {
             return switch (v) {
                 .int, .number, .boolean => .{ .number = try .literal(v) },
-                .handle => if (v.handle.kind == .gradient) .{ .captured = v } else self.add(.{ .fixed = try conversions.color(self.runtime, v) }),
+                .handle => if (v.handle.kind == .gradient) .{ .captured = v } else self.add(.{ .fixed = try self.runtime.color(v) }),
                 .quantity => .{ .angle = .{ .number = try conversions.angular(v) } },
                 .string, .list, .function, .omitted => .{ .captured = v },
                 else => error.Unsupported,

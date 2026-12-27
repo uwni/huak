@@ -267,7 +267,7 @@ fn checkColors(_: void, rt: *Runtime, vm: *Machine) !void {
         try pass.start(p);
         const expected = try vm.invokeFunction(f, &.{ .{ .number = p[0] }, .{ .number = p[1] } });
         const root = (try flow.run(&pass, values, &ip)).?;
-        try t.expectEqual(try @import("../../runtime/conversions.zig").color(rt, expected), try pass.evaluate(root));
+        try t.expectEqual(try rt.color(expected), try pass.evaluate(root));
     }
     try pass.start(.{ -0.25, 0.75 });
     try t.expectError(error.InvalidColor, flow.run(&pass, values, &ip));

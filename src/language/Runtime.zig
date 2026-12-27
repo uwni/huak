@@ -351,6 +351,9 @@ fn diagnostic(ctx: ?*anyopaque) []const u8 {
 pub fn path(self: *Runtime, value: Value) !Path {
     return self.path_values.items[try checkedIndex(value, .path, self.path_values.items.len)];
 }
+pub fn color(self: *const Runtime, value: Value) !DisplayList.Color {
+    return self.colors.items[try checkedIndex(value, .color, self.colors.items.len)];
+}
 pub fn affineValue(self: *Runtime, value: Value) !Transform {
     return self.transforms.items[try checkedIndex(value, .transform, self.transforms.items.len)];
 }

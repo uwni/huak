@@ -151,7 +151,7 @@ pub fn invoke(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id
                 .workers = self.backends.workers,
                 .approximations = &approx,
             };
-            if (arg.paper) |value| options.paper = try conversions.color(self, value);
+            if (arg.paper) |value| options.paper = try self.color(value);
             if (options.paper.a != 1) {
                 self.native_message = "flatten_transparency needs an opaque paper";
                 return error.InvalidColor;

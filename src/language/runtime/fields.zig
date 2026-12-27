@@ -26,7 +26,7 @@ pub fn field(ctx: ?*anyopaque, allocator: std.mem.Allocator, object: Value, name
         .shape_kind => .{ .string = @tagName((try self.model(object)).kind) },
         .shape_arguments => types.listView((try self.model(object)).arguments),
         .color_r, .color_g, .color_b, .color_a => {
-            const rgba = try conversions.color(self, object);
+            const rgba = try self.color(object);
             return .{ .number = switch (spec.id) {
                 .color_r => rgba.r,
                 .color_g => rgba.g,

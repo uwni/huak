@@ -322,7 +322,7 @@ fn parsePointValue(raw: Value, comptime dimension: units.Dimension) !geometry.Po
 
 fn parseColorValue(raw: Value, runtime: ?*Runtime) !DisplayList.Color {
     const rt = runtime orelse return error.TypeMismatch;
-    const c = try conversions.color(rt, raw);
+    const c = try rt.color(raw);
     if (!c.valid()) return error.InvalidColor;
     return c;
 }
