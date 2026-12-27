@@ -24,11 +24,14 @@ const Pc = struct {
 
 const Function = struct { name: []const u8, pcs: []Pc };
 const Event = struct { function: u32, pc: usize, kind: Probe.Kind, before: u64 };
+const Resume = struct { function: u32, pc: usize };
 
 const Profile = struct {
+    arena: std.mem.Allocator,
     program: *const Program,
     functions: []Function,
     loop: ?Loop,
+    returns: std.ArrayList(Resume) = .empty,
     previous: ?Event = null,
     failure: ?anyerror = null,
 
@@ -53,49 +56,72 @@ const Profile = struct {
                 };
             }
         }
-        return .{ .program = program, .functions = functions, .loop = loop };
+        return .{ .arena = arena, .program = program, .functions = functions, .loop = loop };
     }
 
     fn visit(ptr: *anyopaque, function: u32, pc: usize, kind: Probe.Kind, before: u64) void {
         const self: *Profile = @ptrCast(@alignCast(ptr));
         if (self.failure != null) return;
-        if (self.previous == null and (function != self.program.entry or pc != 0 or kind != .dispatch)) {
-            self.failure = error.UnobservedPrefix;
-            return;
-        }
-        self.account(before, pc) catch |err| {
+        self.advance(.{ .function = function, .pc = pc, .kind = kind, .before = before }) catch |err| {
             self.failure = err;
         };
-        self.previous = .{ .function = function, .pc = pc, .kind = kind, .before = before };
     }
 
-    // One pending event is enough to measure the cost of a PC, including
-    // the terminating advance and the portion beyond the fetch charge.
-    fn account(self: *Profile, after: u64, next_pc: ?usize) !void {
+    // The frozen scripts use direct calls only. Save the continuation even
+    // for recursion, where a function index alone cannot identify the frame.
+    fn advance(self: *Profile, next: Event) !void {
+        if (next.function >= self.functions.len or next.pc >= self.functions[next.function].pcs.len)
+            return error.InvalidAddress;
         const event = self.previous orelse {
-            if (after != 0) return error.UnobservedPrefix;
+            if (next.function != self.program.entry or next.pc != 0 or next.kind != .dispatch or next.before != 0)
+                return error.UnobservedPrefix;
+            self.previous = next;
             return;
         };
+        const ins = self.program.functions[event.function].code[event.pc];
+        const targets = ins.successors(event.pc);
+        switch (ins.op) {
+            .call => {
+                if (next.function != ins.a or next.pc != 0) return error.InvalidCallTarget;
+                try self.returns.append(self.arena, .{ .function = event.function, .pc = targets[0] orelse return error.InvalidCallTarget });
+            },
+            .return_value => {
+                const expected = self.returns.pop() orelse return error.InvalidReturn;
+                if (next.function != expected.function or next.pc != expected.pc) return error.InvalidReturn;
+            },
+            else => if (next.function != event.function or (next.pc != targets[0] and next.pc != targets[1]))
+                return error.MissingInstruction,
+        }
+        if (next.kind == .follow) {
+            const follower = self.program.functions[next.function].code[next.pc];
+            if (event.kind != .dispatch or ins.follow == .none or ins.follower(follower) != ins.follow)
+                return error.InvalidFollower;
+        }
+        try self.account(event, next.before, next.pc);
+        self.previous = next;
+    }
+
+    // Settle the preceding PC only after checking the edge to its successor.
+    fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
         if (after <= event.before) return error.MissingCharge;
+        if (after - event.before != 1 and self.program.functions[event.function].code[event.pc].op.info().extra == .none)
+            return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
             .instructions = 1,
             .vm_steps = after - event.before,
         };
         self.functions[event.function].pcs[event.pc].work.add(work);
-        if (self.loop) |*loop| {
-            // These five entry functions have no calls. Every executed PC,
-            // including a follower, must be a successor in the published code.
-            const ins = self.program.functions[event.function].code[event.pc];
-            const targets = ins.successors(event.pc);
-            if (next_pc != targets[0] and (next_pc == null or next_pc != targets[1])) return error.MissingInstruction;
-            try loop.visit(event.pc, next_pc, work);
-        }
+        if (self.loop) |*loop| try loop.visit(event.pc, next_pc, work);
     }
 
     fn finish(self: *Profile, vm: *const l.Machine, n: usize) !Counts {
         if (self.failure) |err| return err;
-        try self.account(vm.steps, null);
+        const last = self.previous orelse return error.IncompleteExecution;
+        if (vm.failure != null or self.returns.items.len != 0 or last.function != self.program.entry or
+            self.program.functions[last.function].code[last.pc].op != .halt)
+            return error.IncompleteExecution;
+        try self.account(last, vm.steps, null);
         var total: Counts = .{};
         for (self.functions) |function| {
             for (function.pcs) |row| total.add(row.work);
@@ -206,25 +232,102 @@ test "the profile counts a paid follower, a stale hint and an unpaid follower se
         vm.instruction_probe = .{ .ptr = &profile, .vtable = &.{ .visit = Profile.visit } };
         if (scenario.limit < code.len) {
             try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-        } else _ = try vm.execute(&.{});
+            // A failed prefix has no halt. The last paid event is pending,
+            // and the unpaid successor must not be present at all.
+            try t.expectError(error.IncompleteExecution, profile.finish(&vm, 0));
+            try t.expectEqual(scenario.limit, vm.steps);
+            try t.expectEqual(2, profile.previous.?.pc);
+            try t.expectEqual(Counts{}, profile.functions[0].pcs[3].work);
+            continue;
+        }
+        _ = try vm.execute(&.{});
         const total = try profile.finish(&vm, 0);
         try t.expectEqual(scenario.dispatches, total.dispatches);
         try t.expectEqual(scenario.limit, total.instructions);
         try t.expectEqual(scenario.limit, total.vm_steps);
         const store = profile.functions[0].pcs[3].work;
-        try t.expectEqual(@as(u64, @intFromBool(scenario.limit > 3)), store.instructions);
+        try t.expectEqual(1, store.instructions);
         try t.expectEqual(@as(u64, @intFromBool(scenario.store_source == 2)), store.dispatches);
     }
 }
 
-test "a skipped PC fails the profile even if the next event accounts for its budget" {
+test "a skipped PC fails with or without a selected loop even if its budget is accounted for" {
     const t = std.testing;
+    for ([_]bool{ true, false }) |selected| {
+        var diag: ?l.compiler.Diagnostic = null;
+        const source = if (selected) "s := 0\nfor i in 1:2 do s = s + i end" else "s := 0\nresult := s + 1";
+        var program = try l.compiler.compile(t.allocator, source, if (selected) "pi" else "plain", .{ .optimize = true }, &diag);
+        defer program.deinit();
+        var profile = try Profile.init(program.arena.allocator(), &program);
+        try t.expectEqual(selected, profile.loop != null);
+        Profile.visit(&profile, program.entry, 0, .dispatch, 0);
+        Profile.visit(&profile, program.entry, 2, .dispatch, 2);
+        try t.expectEqual(error.MissingInstruction, profile.failure.?);
+    }
+}
+
+test "validate the observed call target, recursive continuation, caller and final halt" {
+    const t = std.testing;
+    const Fault = enum { none, wrong_callee, skip_entry, skip_resume, wrong_caller, skip_halt };
+    // Alter exactly one observed event without changing execution or budget.
+    const Filter = struct {
+        profile: *Profile,
+        fault: Fault,
+        changed: bool = false,
+
+        fn visit(ptr: *anyopaque, function: u32, pc: usize, kind: Probe.Kind, before: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            const profile = self.profile;
+            const program = profile.program;
+            if (!self.changed) {
+                if (profile.previous) |prev| {
+                    const op = program.functions[prev.function].code[prev.pc].op;
+                    const change = switch (self.fault) {
+                        .none => false,
+                        .wrong_callee, .skip_entry => op == .call,
+                        .skip_resume => op == .return_value and function == prev.function,
+                        .wrong_caller => op == .return_value and function != prev.function,
+                        .skip_halt => program.functions[function].code[pc].op == .halt,
+                    };
+                    if (change) {
+                        self.changed = true;
+                        if (self.fault == .wrong_callee or self.fault == .wrong_caller)
+                            Profile.visit(profile, prev.function, pc, kind, before);
+                        return;
+                    }
+                }
+            }
+            Profile.visit(profile, function, pc, kind, before);
+        }
+    };
+    const source =
+        \\param n: int = 3
+        \\fn sum(k: int) -> int
+        \\    if k < 1 then return k end
+        \\    return sum(k - 1) + k
+        \\end
+        \\result := sum(n)
+    ;
     var diag: ?l.compiler.Diagnostic = null;
-    var program = try l.compiler.compile(t.allocator, "s := 0\nfor i in 1:2 do s = s + i end", "pi", .{ .optimize = true }, &diag);
+    var program = try l.compiler.compile(t.allocator, source, "recursive", .{ .optimize = true }, &diag);
     defer program.deinit();
-    var profile = try Profile.init(program.arena.allocator(), &program);
-    try t.expect(profile.loop != null);
-    Profile.visit(&profile, program.entry, 0, .dispatch, 0);
-    Profile.visit(&profile, program.entry, 2, .dispatch, 2);
-    try t.expectEqual(error.MissingInstruction, profile.failure.?);
+    for (std.enums.values(Fault)) |fault| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var profile = try Profile.init(arena.allocator(), &program);
+        var filter: Filter = .{ .profile = &profile, .fault = fault };
+        var vm = try l.Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        vm.instruction_probe = .{ .ptr = &filter, .vtable = &.{ .visit = Filter.visit } };
+        _ = try vm.execute(&.{});
+        try t.expectEqual(6, vm.getGlobal("result").?.int);
+        try t.expectEqual(fault != .none, filter.changed);
+        const result = profile.finish(&vm, 3);
+        switch (fault) {
+            .none => try t.expectEqual(vm.steps, (try result).vm_steps),
+            .wrong_callee, .skip_entry => try t.expectError(error.InvalidCallTarget, result),
+            .wrong_caller, .skip_resume => try t.expectError(error.InvalidReturn, result),
+            .skip_halt => try t.expectError(error.IncompleteExecution, result),
+        }
+    }
 }
