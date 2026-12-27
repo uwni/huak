@@ -62,7 +62,8 @@ pub fn resolveBatchCaller(self: *Machine, producer: usize) void {
     const location = site.location(self.program);
     if (primary) {
         failure.site = site;
-        failure.diagnostic.span = location.span;
+        // The new location may have no module source of its own.
+        failure.diagnostic.setLocation(&.{ .span = location.span });
         setSource(self, failure, location.module);
     }
     if (depth != 0 and depth <= failure.trace.len) {

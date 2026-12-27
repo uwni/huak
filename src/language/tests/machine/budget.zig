@@ -346,3 +346,48 @@ test "a reentrant Typst batch commits the completed prefix and preserves the scr
         try t.expectEqual(if (first_ready) second else first, detail.trace[1].span);
     };
 }
+
+test "a batch failure without module text falls back to its own span just like a single request" {
+    const Probe = struct {
+        vm: *Machine = undefined,
+
+        fn one(ptr: ?*anyopaque, _: std.mem.Allocator, request: Machine.TypstRequest) !bc.Value {
+            if (request.source[0] == 'A') return .{ .handle = .{ .kind = .text, .index = 0 } };
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            const panic = @import("../../builtin.zig").Id.panic;
+            return self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(panic) } }, &.{.{ .string = "second" }});
+        }
+
+        fn batch(ptr: ?*anyopaque, a: std.mem.Allocator, requests: []const Machine.TypstRequest, out: []bc.Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
+            for (requests, out) |request, *result| {
+                result.* = try one(ptr, a, request);
+                diagnostic.completed += 1;
+            }
+        }
+    };
+    var entry = script(&.{
+        .{ .op = .typst, .mode = .tagged },
+        .{ .op = .store_global, .mode = .tagged },
+        .{ .op = .typst, .mode = .tagged, .a = 1 },
+        .{ .op = .store_global, .mode = .tagged, .a = 1 },
+        halt,
+    });
+    const second: bc.Span = .{ .start = 2, .end = 3 };
+    entry.locations = .{ .wide = &.{ .{ .module = 0 }, .{}, .{ .module = 1, .span = second } } };
+    var program = try testing.registerProgram(&.{entry}, &.{ .{ .string = "A" }, .{ .string = "B" } }, &.{ "a", "b" }, &.{ .text, .text });
+    defer program.deinit();
+    program.modules = &Callback.modules;
+    for ([_]bool{ false, true }) |batch| {
+        var probe: Probe = .{};
+        const hooks: Machine.Host.VTable = .{ .typst = Probe.one, .typstBatch = if (batch) Probe.batch else null };
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &hooks }, .{});
+        defer vm.deinit();
+        probe.vm = &vm;
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        const fault = &vm.failure.?;
+        try t.expectEqual(second, fault.diagnostic.span);
+        try t.expectEqual(1, fault.trace[0].module);
+        try t.expect(fault.diagnostic.fileName() == null);
+        try t.expectEqual(2, fault.diagnostic.position("A\nB").line);
+    }
+}
