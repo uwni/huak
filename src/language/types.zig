@@ -8,6 +8,22 @@ pub const Builtin = kind.Builtin;
 pub const NonOptional = kind.NonOptional;
 pub const Type = kind.Type;
 
+/// A supplied argument addresses a fixed parameter or a variadic element.
+/// Only native signatures use an omitted marker. A bytecode default fills
+/// its slot with a real value before the function body starts.
+pub const ParameterSlot = struct {
+    kind: Type,
+    allows_omitted: bool,
+
+    pub fn resolve(fixed: []const Type, variadic: ?Type, native_minimum: ?usize, index: usize) ?ParameterSlot {
+        const expected = if (index < fixed.len) fixed[index] else variadic orelse return null;
+        return .{
+            .kind = expected,
+            .allows_omitted = if (native_minimum) |required| index >= required else false,
+        };
+    }
+};
+
 pub const Vec2 = struct {
     x: f64,
     y: f64,

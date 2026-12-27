@@ -178,7 +178,7 @@ fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: 
         return self.fail(span, "function '{s}' expects {d}..{d} arguments, found {d}", .{ name, minimum, fixed.len, count });
     }
     for (args, 0..) |argument, i| {
-        const kind = if (i < fixed.len) fixed[i] else variadic.?;
+        const kind = bc.types.ParameterSlot.resolve(fixed, variadic, null, i).?.kind;
         try self.require(kind, try expressions.compileExpressionWithExpected(self, context, argument, kind), argument.span);
     }
 }

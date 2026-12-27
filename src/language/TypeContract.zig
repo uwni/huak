@@ -69,7 +69,7 @@ pub const Declaration = enum {
     field,
     record,
 
-    fn builtinParameter(ins: I, slot: usize) ?builtin.Signature.Parameter {
+    fn builtinParameter(ins: I, slot: usize) ?bc.types.ParameterSlot {
         if (ins.op != .call_builtin or slot >= ins.b) return null;
         const signature = builtin.signature(builtin.idAt(ins.a) orelse return null);
         return signature.parameter(slot);
@@ -96,7 +96,8 @@ pub const Declaration = enum {
                 const target = &program.functions[index];
                 if (self == .callee_result) return target.result;
                 if (slot >= ins.b) return null;
-                return if (slot < target.fixedCount()) target.parameters[slot] else target.variadic;
+                const fixed = target.parameters[0..target.fixedCount()];
+                return (bc.types.ParameterSlot.resolve(fixed, target.variadic, null, slot) orelse return null).kind;
             },
             .builtin_parameter => return (builtinParameter(ins, slot) orelse return null).kind,
             .builtin_result => return builtin.signature(builtin.idAt(index) orelse return null).result,

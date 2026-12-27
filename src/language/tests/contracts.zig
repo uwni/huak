@@ -207,12 +207,15 @@ test "type contracts match binding for every native signature including variadic
         const call: I = .{ .op = .call_builtin, .a = @backingInt(signature.id), .b = @intCast(count) };
         const rule = call.op.contract().inputs.declared;
         for (0..count) |slot| {
-            const expected = params.kind(slot);
+            const expected = if (slot < signature.args.len) signature.args[slot] else signature.variadic.?;
+            try t.expect(params.kind(slot).eql(expected));
             try t.expect(rule.resolve(&program, null, call, slot).?.eql(expected));
-            try t.expectEqual(params.missing(slot) == .omitted, rule.allowsOmitted(call, slot));
+            try t.expectEqual(slot >= signature.minimum, params.missing(slot) == .omitted);
+            try t.expectEqual(slot >= signature.minimum, rule.allowsOmitted(call, slot));
         }
         try t.expect(rule.resolve(&program, null, call, count) == null);
         try t.expect(!rule.allowsOmitted(call, count));
+        if (signature.variadic == null) try t.expect(params.missing(count) == .required);
     }
 }
 

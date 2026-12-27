@@ -1,6 +1,7 @@
 //! Builtin names and signatures shared by the compiler and native runtime.
 const std = @import("std");
 const Type = @import("types.zig").Type;
+const ParameterSlot = @import("types.zig").ParameterSlot;
 const Value = @import("types.zig").Value;
 
 /// Native API ownership. These namespaces do not load source standard modules.
@@ -108,13 +109,8 @@ pub const Signature = struct {
         return count >= self.minimum and (self.variadic != null or count <= self.args.len);
     }
 
-    /// The placeholder for a skipped argument is distinct from unit and
-    /// from optional Huak types. A variadic minimum can extend past args.
-    pub const Parameter = struct { kind: Type, allows_omitted: bool };
-
-    pub fn parameter(self: *const Signature, slot: usize) ?Parameter {
-        const kind = if (slot < self.args.len) self.args[slot] else self.variadic orelse return null;
-        return .{ .kind = kind, .allows_omitted = slot >= self.minimum };
+    pub fn parameter(self: *const Signature, slot: usize) ?ParameterSlot {
+        return ParameterSlot.resolve(self.args, self.variadic, self.minimum, slot);
     }
 };
 

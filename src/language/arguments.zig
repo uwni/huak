@@ -47,8 +47,12 @@ pub const Parameters = struct {
         }
     }
 
+    fn parameter(self: *const Parameters, slot: usize) ?bc.types.ParameterSlot {
+        return bc.types.ParameterSlot.resolve(self.kinds, self.variadic, self.native_minimum, slot);
+    }
+
     pub fn kind(self: Parameters, slot: usize) bc.Type {
-        return if (slot < self.kinds.len) self.kinds[slot] else self.variadic.?;
+        return self.parameter(slot).?.kind;
     }
 
     pub fn name(self: Parameters, slot: usize) Label {
@@ -60,7 +64,7 @@ pub const Parameters = struct {
     pub fn missing(self: Parameters, i: usize) Default {
         if (i < self.default_functions.len) if (self.default_functions[i]) |callee| return .{ .call = callee };
         if (i < self.defaults.len) if (self.defaults[i]) |v| return .{ .constant = v };
-        if (self.native_minimum) |minimum| if (i >= minimum) return .omitted;
+        if (self.parameter(i)) |p| if (p.allows_omitted) return .omitted;
         return .required;
     }
 
