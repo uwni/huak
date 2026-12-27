@@ -153,8 +153,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
                     const object = try expressions.compileExpression(self, context, index.object);
                     if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
                     const key = try expressions.compileExpression(self, context, index.index);
-                    if (object.is(.list)) try self.require(.int, key, index.index.span);
-                    if (object.is(.dict)) try self.require(.string, key, index.index.span);
+                    if (@import("../TypeContract.zig").keyType(object)) |expected_key| try self.require(expected_key, key, index.index.span);
                     _ = try expressions.compileExpression(self, context, assignment.value);
                     _ = try context.emit(.set_index, 0, 0, span);
                 },

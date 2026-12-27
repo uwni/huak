@@ -268,12 +268,26 @@ pub const Window = struct {
 pub const Registers = struct {
     reads: union(enum) { window: Window, pair: [2]u32 },
     writes: Window,
+    /// Input slots that may be rewritten in place. Even an empty window
+    /// must start outside the binding prefix.
+    writable_inputs: ?Window = null,
     /// In addition to the expression result, iteration initializes three
     /// locals or updates the current one on the continuing edge.
     updates: Window = .{ .base = 0, .len = 0 },
     /// Registers made undefined at this PC, excluding the result.
     discard: Window = .{ .base = 0, .len = 0 },
 };
+
+pub fn writableInputs(self: Instruction) error{InvalidRegister}!?Window {
+    return switch (self.op) {
+        .bind_arguments => .{ .base = self.dst, .len = self.b },
+        .list_append_items => .{
+            .base = std.math.add(u32, self.dst, 1) catch return error.InvalidRegister,
+            .len = self.a,
+        },
+        else => null,
+    };
+}
 
 /// Logical loop edges shared by the proof and execution budgets. Setup
 /// stores the three slots. Each decision reads them, computes and branches.
@@ -294,18 +308,22 @@ pub const Iteration = struct {
 
 /// Successful charge for a known edge, excluding any re-entered code.
 /// Dynamic equality and slices need the actual values. An advance costs
-/// the full decision and commit only on the continuing edge.
-pub fn fixedCost(self: Instruction, next_pc: ?usize) ?u32 {
+/// the full decision and commit only on the continuing edge. The next
+/// address cannot tell us which edge ran if the two targets coincide.
+pub fn fixedCost(self: Instruction, pc: usize, next_pc: ?usize) ?u32 {
     return switch (self.op.info().extra) {
         .none => self.address.steps(),
         .slice => null,
         .equality => if (self.mode.inputs() != null) self.address.steps() + 1 else null,
         .iteration => switch (self.op) {
             .iterate_test => @intCast(Iteration.cost(self.op)),
-            .iterate_advance => if ((next_pc orelse return null) == self.a)
-                @intCast(Iteration.cost(self.op) + Iteration.decision)
-            else
-                Iteration.decision,
+            .iterate_advance => blk: {
+                const next = next_pc orelse return null;
+                const taken = next == self.a;
+                const falls_through = next == pc +| 1;
+                if (taken == falls_through) return null;
+                break :blk if (taken) @intCast(Iteration.cost(self.op) + Iteration.decision) else Iteration.decision;
+            },
             else => unreachable,
         },
     };
@@ -376,7 +394,7 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
         .dst => .{ .base = self.dst, .len = n.consumed },
     };
     if (!window.fits(frame_len)) return error.InvalidRegister;
-    var result: Registers = .{ .reads = .{ .window = window }, .writes = writes };
+    var result: Registers = .{ .reads = .{ .window = window }, .writes = writes, .writable_inputs = try self.writableInputs() };
     if (self.address.transfer) {
         const first = self.dst + 1;
         result.discard = .{ .base = first, .len = frame_len - first };

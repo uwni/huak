@@ -295,3 +295,23 @@ test "operand validation checks independent local, global, constant and temporar
     code[1] = .{ .op = .store_global, .mode = .tagged };
     try t.expectError(error.InvalidGlobal, f.validateOperands(&p, 1));
 }
+
+test "mutable input windows exclude local slots but allow a local list target" {
+    const t = std.testing;
+    var p = try @import("machine/testing.zig").registerProgram(&.{}, &.{}, &.{}, &.{});
+    defer p.deinit();
+    var f = indexedFunction();
+    var code = [_]bc.Instruction{.{ .op = .list_append_items, .mode = .tagged, .a = 1 }};
+    f.code = &code;
+    f.first_steps = &.{};
+    f.frame_len = 2;
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, 0));
+    f.frame_len = 3;
+    code[0].dst = 1;
+    const regs = try f.validateOperands(&p, 0);
+    try t.expectEqualDeep(bc.Instruction.Window{ .base = 2, .len = 1 }, regs.writable_inputs.?);
+    code[0] = .{ .op = .bind_arguments, .mode = .tagged, .dst = 1 };
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, 0));
+    code[0].dst = 2;
+    try t.expectEqual(0, (try f.validateOperands(&p, 0)).writable_inputs.?.len);
+}

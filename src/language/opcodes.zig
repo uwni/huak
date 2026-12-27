@@ -1,6 +1,13 @@
 //! The operand, result, control and effect schema of one logical operation.
 const std = @import("std");
 const Instruction = @import("Instruction.zig");
+const TypeContract = @import("TypeContract.zig");
+
+const Definition = struct { info: Info, contract: TypeContract };
+
+fn define(inputs: TypeContract.Inputs, outputs: TypeContract.Outputs, info: Info) Definition {
+    return .{ .info = info, .contract = .{ .inputs = inputs, .outputs = outputs } };
+}
 
 pub const Op = enum {
     constant,
@@ -82,7 +89,18 @@ pub const Op = enum {
     halt,
 
     pub fn info(self: Op) Info {
-        return descriptions.get(self);
+        return descriptions.layout.get(self);
+    }
+
+    pub fn contract(self: Op) TypeContract {
+        return descriptions.types.get(self);
+    }
+
+    /// Only for a fixed builtin slot whose type and existence do not
+    /// depend on an immediate or a linked descriptor.
+    pub fn fixedInput(comptime op: Op, comptime slot: usize) @import("bytecode.zig").Type {
+        const kind = comptime op.contract().input(.{ .op = op }, slot).?.kind;
+        return .fromBuiltin(kind);
     }
 
     /// Data still to decode after accounting for the frame accesses.
@@ -132,62 +150,68 @@ pub const Op = enum {
         };
     }
 
-    fn describe(self: Op) Info {
+    fn describe(self: Op) Definition {
         return switch (self) {
-            .constant => .{ .pool = .value },
-            .load_global => .{ .effect = .read_global },
-            .store_global => .{ .inputs = .{ .b = .one }, .outputs = .none, .effect = .write_global },
-            .load_local => .{ .effect = .read_local },
-            .store_local => .{ .inputs = .{ .b = .one }, .outputs = .none, .effect = .write_local },
-            .pop => .{ .inputs = .{ .b = .one }, .outputs = .none, .failure = .structural },
+            .constant => define(.none, .literal, .{ .pool = .value }),
+            .load_global => define(.none, .{ .declared = .global }, .{ .effect = .read_global }),
+            .store_global => define(.{ .declared = .global }, .none, .{ .inputs = .{ .b = .one }, .outputs = .none, .effect = .write_global }),
+            .load_local => define(.none, .{ .declared = .local }, .{ .effect = .read_local }),
+            .store_local => define(.{ .declared = .local }, .none, .{ .inputs = .{ .b = .one }, .outputs = .none, .effect = .write_local }),
+            .pop => define(.any, .none, .{ .inputs = .{ .b = .one }, .outputs = .none, .failure = .structural }),
             // Materialize once. Both destinations share the resulting identity.
-            .duplicate => .{ .inputs = .{ .b = .one }, .outputs = .two },
-            .positive => .{ .inputs = .{ .b = .one }, .numeric = .same },
-            .negate => .{ .inputs = .{ .b = .one }, .numeric = .same, .effect = .operator },
-            .logical_not => .{ .inputs = .{ .b = .one } },
-            .add, .subtract, .multiply, .remainder => .{ .inputs = .ab, .numeric = .same, .effect = .operator },
-            .divide, .power => .{ .inputs = .ab, .numeric = .number, .effect = .operator },
-            .equal, .not_equal => .{ .inputs = .ab, .numeric = .boolean, .effect = .read_object, .extra = .equality },
-            .less, .less_equal, .greater, .greater_equal => .{ .inputs = .ab, .numeric = .boolean },
-            .jump => .{ .flow = .jump, .outputs = .none, .failure = .structural },
-            .jump_if_false => .{ .flow = .branch, .inputs = .{ .b = .one }, .outputs = .none },
-            .iterate_init => .{ .inputs = .{ .b = .iterable }, .outputs = .three, .effect = .read_object },
-            .iterate_test => .{ .inputs = .{ .dst = .three }, .flow = .branch, .effect = .iteration, .extra = .iteration },
-            .iterate_advance => .{ .flow = .branch, .effect = .iteration, .extra = .iteration },
-            .call => .{ .inputs = .{ .dst = .arguments }, .effect = .call },
-            .call_builtin => .{ .inputs = .{ .dst = .arguments }, .effect = .builtin },
-            .call_value => .{ .inputs = .{ .dst = .callable }, .effect = .call },
-            .bind_function => .{ .inputs = .{ .dst = .callable }, .effect = .construct },
-            .import_module => .{ .outputs = .none, .effect = .import_module },
-            .check_module => .{ .outputs = .none, .effect = .check_module },
-            .return_value => .{ .inputs = .{ .b = .one }, .outputs = .none, .flow = .stop },
-            .make_vec2 => .{ .inputs = .ab },
-            .make_vec3 => .{ .inputs = .{ .b = .three } },
-            .make_list => .{ .inputs = .{ .b = .elements }, .effect = .construct },
-            .make_dict => .{ .inputs = .{ .b = .entries }, .effect = .construct },
-            .make_record => .{ .inputs = .{ .dst = .arguments }, .effect = .construct },
-            .bind_arguments => .{ .inputs = .{ .dst = .arguments }, .outputs = .arguments },
-            .list_append => .{ .inputs = .ab, .outputs = .none, .effect = .mutate },
-            .list_append_items => .{ .inputs = .{ .dst = .target_items }, .outputs = .none, .effect = .mutate, .failure = .literal_then_target },
-            .list_collect => .{ .inputs = .ab, .outputs = .none, .effect = .mutate },
-            .index => .{ .inputs = .ab, .effect = .read_object },
-            .set_index => .{ .inputs = .{ .b = .three }, .outputs = .none, .effect = .mutate },
-            .slice => .{ .inputs = .{ .b = .four }, .effect = .read_object, .extra = .slice },
+            .duplicate => define(.any, .copy, .{ .inputs = .{ .b = .one }, .outputs = .two }),
+            .positive => define(.arithmetic, .arithmetic, .{ .inputs = .{ .b = .one }, .numeric = .same }),
+            .negate => define(.arithmetic, .arithmetic, .{ .inputs = .{ .b = .one }, .numeric = .same, .effect = .operator }),
+            .logical_not => define(.boolean, .{ .fixed = .boolean }, .{ .inputs = .{ .b = .one } }),
+            .add, .subtract, .multiply, .remainder => define(.arithmetic, .arithmetic, .{ .inputs = .ab, .numeric = .same, .effect = .operator }),
+            .divide, .power => define(.arithmetic, .arithmetic, .{ .inputs = .ab, .numeric = .number, .effect = .operator }),
+            .equal, .not_equal => define(.any, .{ .fixed = .boolean }, .{ .inputs = .ab, .numeric = .boolean, .effect = .read_object, .extra = .equality }),
+            .less, .less_equal, .greater, .greater_equal => define(.ordered, .{ .fixed = .boolean }, .{ .inputs = .ab, .numeric = .boolean }),
+            .jump => define(.none, .none, .{ .flow = .jump, .outputs = .none, .failure = .structural }),
+            .jump_if_false => define(.boolean, .none, .{ .flow = .branch, .inputs = .{ .b = .one }, .outputs = .none }),
+            .iterate_init => define(.iterable, .iterator, .{ .inputs = .{ .b = .iterable }, .outputs = .three, .effect = .read_object }),
+            .iterate_test => define(.iterator, .item_or_unit, .{ .inputs = .{ .dst = .three }, .flow = .branch, .effect = .iteration, .extra = .iteration }),
+            .iterate_advance => define(.none, .item_or_unit, .{ .flow = .branch, .effect = .iteration, .extra = .iteration }),
+            .call => define(.{ .declared = .parameter }, .{ .declared = .callee_result }, .{ .inputs = .{ .dst = .arguments }, .effect = .call }),
+            .call_builtin => define(.{ .declared = .builtin_parameter }, .{ .declared = .builtin_result }, .{ .inputs = .{ .dst = .arguments }, .effect = .builtin }),
+            .call_value => define(.callable, .indirect_result, .{ .inputs = .{ .dst = .callable }, .effect = .call }),
+            .bind_function => define(.callable, .{ .fixed = .function }, .{ .inputs = .{ .dst = .callable }, .effect = .construct }),
+            .import_module => define(.none, .none, .{ .outputs = .none, .effect = .import_module }),
+            .check_module => define(.none, .none, .{ .outputs = .none, .effect = .check_module }),
+            .return_value => define(.{ .declared = .result }, .none, .{ .inputs = .{ .b = .one }, .outputs = .none, .flow = .stop }),
+            .make_vec2 => define(.coordinates, .{ .fixed = .vec2 }, .{ .inputs = .ab }),
+            .make_vec3 => define(.coordinates, .{ .fixed = .vec3 }, .{ .inputs = .{ .b = .three } }),
+            .make_list => define(.any, .{ .fixed = .list }, .{ .inputs = .{ .b = .elements }, .effect = .construct }),
+            .make_dict => define(.entries, .{ .fixed = .dict }, .{ .inputs = .{ .b = .entries }, .effect = .construct }),
+            .make_record => define(.{ .declared = .field }, .{ .declared = .record }, .{ .inputs = .{ .dst = .arguments }, .effect = .construct }),
+            .bind_arguments => define(.any, .permutation, .{ .inputs = .{ .dst = .arguments }, .outputs = .arguments }),
+            .list_append => define(.list_items, .none, .{ .inputs = .ab, .outputs = .none, .effect = .mutate }),
+            .list_append_items => define(.list_items, .none, .{ .inputs = .{ .dst = .target_items }, .outputs = .none, .effect = .mutate, .failure = .literal_then_target }),
+            .list_collect => define(.list_items, .none, .{ .inputs = .ab, .outputs = .none, .effect = .mutate }),
+            .index => define(.indexed, .{ .fixed = .any }, .{ .inputs = .ab, .effect = .read_object }),
+            .set_index => define(.indexed, .none, .{ .inputs = .{ .b = .three }, .outputs = .none, .effect = .mutate }),
+            .slice => define(.slice, .{ .fixed = .list }, .{ .inputs = .{ .b = .four }, .effect = .read_object, .extra = .slice }),
             // a names the field, b is the optional one-based record field index.
-            .field => .{ .inputs = .{ .dst = .one }, .pool = .string, .effect = .field },
-            .set_field => .{ .inputs = .{ .dst = .two }, .outputs = .none, .pool = .string, .effect = .mutate },
-            .typst => .{ .inputs = .{ .dst = .captures }, .pool = .string, .effect = .typst },
-            .typst_module => .{ .inputs = .{ .dst = .named_captures }, .pool = .string, .effect = .typst },
-            .typst_metrics => .{ .inputs = .{ .dst = .captures }, .effect = .typst },
-            .halt => .{ .outputs = .none, .flow = .stop, .failure = .structural },
+            .field => define(.receiver, .field, .{ .inputs = .{ .dst = .one }, .pool = .string, .effect = .field }),
+            .set_field => define(.record_update, .none, .{ .inputs = .{ .dst = .two }, .outputs = .none, .pool = .string, .effect = .mutate }),
+            .typst => define(.captures, .{ .fixed = .text }, .{ .inputs = .{ .dst = .captures }, .pool = .string, .effect = .typst }),
+            .typst_module => define(.bindings, .{ .fixed = .typst_module }, .{ .inputs = .{ .dst = .named_captures }, .pool = .string, .effect = .typst }),
+            .typst_metrics => define(.shows, .{ .fixed = .font_metrics }, .{ .inputs = .{ .dst = .captures }, .effect = .typst }),
+            .halt => define(.none, .none, .{ .outputs = .none, .flow = .stop, .failure = .structural }),
         };
     }
 };
 
+// Keep type relations out of the hot layout table and the instruction word.
 const descriptions = table: {
-    var entries: std.EnumArray(Op, Info) = undefined;
-    for (std.enums.values(Op)) |op| entries.set(op, op.describe());
-    break :table entries;
+    var layout: std.EnumArray(Op, Info) = undefined;
+    var types: std.EnumArray(Op, TypeContract) = undefined;
+    for (std.enums.values(Op)) |op| {
+        const def = op.describe();
+        layout.set(op, def.info);
+        types.set(op, def.contract);
+    }
+    break :table .{ .layout = layout, .types = types };
 };
 
 pub const Flow = enum {
@@ -281,3 +305,7 @@ const Count = enum {
         };
     }
 };
+
+test {
+    _ = @import("tests/contracts.zig");
+}

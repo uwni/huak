@@ -109,7 +109,7 @@ const Profile = struct {
     fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
         if (after <= event.before) return error.MissingCharge;
         const ins = self.program.functions[event.function].code[event.pc];
-        if (ins.fixedCost(next_pc)) |steps| if (after - event.before != steps) return error.UnexpectedCharge;
+        if (ins.fixedCost(event.pc, next_pc)) |steps| if (after - event.before != steps) return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
             .instructions = 1,

@@ -20,6 +20,8 @@ Program ← [task plan] ← registers.allocate ←─┘
 
 方括号内的步骤按需运行。编译器和执行器共用 [Instruction](Instruction.zig)。编译期间，`arity` 描述各条指令消费和产生的值。分配器据此检查控制流汇合处的值数，给每个函数分配固定的局部槽和可复用的临时槽。关闭优化也要分配寄存器。分配器把基本块起点和待用值数借给任务规划器，处理完该函数即释放。编译结果保留指令、源码位置与已证明的任务区间。
 
+[操作定义](opcodes.zig)同时给出布局和[类型约束](TypeContract.zig)。`Op.info()` 供分派和控制流分析使用，`Op.contract()` 列出各逻辑输入和输出由固定类型、声明、实参或动态操作决定的规则。复合指令通过 `Instruction.event` 按求值顺序访问各步，数值输入的表示与写回时的转换各有自己的模式。调用签名取自函数描述符和内建注册表，量纲与数值规则仍由 [numeric.zig](numeric.zig) 处理。
+
 `Machine` 从指令中读取实际寄存器编号，用同一套执行循环处理入口、用户函数、宿主回调和构图任务。符号分析只接受编译器产生的指令序列，按逻辑操作重建表达式。详见[执行内核](machine/README.md)与[验收记录](../../bench/vm-acceptance.md)。
 
 | 子模块 / 入口 | 职责 |
@@ -28,7 +30,8 @@ Program ← [task plan] ← registers.allocate ←─┘
 | [module_graph/](module_graph/README.md)、[precedence/](precedence/README.md)、[types/](types/README.md) | 模块导入图、自定义运算符/mixfix 优先级与语言类型系统 |
 | [builtin/](builtin/README.md)（`builtin.zig`） | 按命名空间声明的内建函数静态签名表 |
 | [compiler/](compiler/README.md)（`compiler.zig`）、[optimizer/](optimizer/README.md)（`optimizer.zig`） | 名称与类型检查、字节码降级及常量折叠/传播/死分支消除 |
-| [Instruction.zig](Instruction.zig)、[registers.zig](registers.zig)、[specialization.zig](specialization.zig)、`bytecode.zig` | 指令效果、控制流与寄存器分配、数值操作数表示、程序与源码位置表 |
+| [opcodes.zig](opcodes.zig)、[Instruction.zig](Instruction.zig)、[Function.zig](Function.zig)、`bytecode.zig` | 操作数与类型约束、效果和控制流、寄存器读写窗口、程序与逻辑位置表 |
+| [registers.zig](registers.zig)、[specialization.zig](specialization.zig) | 寄存器分配与数值操作数表示 |
 | [numeric.zig](numeric.zig) | 常量折叠和 VM 共用的整数算术、精确比较及量纲运算入口 |
 | `Machine.zig`、[machine/](machine/README.md) | 寄存器式字节码 VM、调用帧、执行预算与运行时诊断 |
 | `Runtime.zig`、`OutputBatch.zig`、[runtime/](runtime/README.md)、[tasks/](tasks/README.md) | 宿主资源登记表、内建函数执行实现、副作用分析与并行构图任务调度 |

@@ -26,14 +26,18 @@ const unreadable_show = "typ.show needs a readable typ.module value, found '{s}'
 
 const unsupported_show = "typ.show needs a typ.module value; '{s}' has type {f}";
 
+fn emit(context: *Context, comptime op: bc.Op, source_index: u32, captures: bc.TypstCaptures, span: Span) !Type {
+    _ = try context.emit(op, source_index, @bitCast(captures), span);
+    return op.contract().fixedResult();
+}
+
 /// A `typ[…]` block: its reads, the shows in scope and the Typst code.
 pub fn compileTypstBlock(self: *Compiler, context: *Context, block: ast.Typst, span: Span) anyerror!Type {
     var count: u32 = 0;
     try compileTypstReads(self, context, block, &count);
     try compileTypstShows(self, context, span, &count);
     const captures: bc.TypstCaptures = .{ .pairs = @intCast(count), .whole = block.whole };
-    _ = try context.emit(.typst, try self.addConstant(.{ .string = block.code }, span), @bitCast(captures), span);
-    return .text;
+    return emit(context, .typst, try self.addConstant(.{ .string = block.code }, span), captures, span);
 }
 
 /// `typ.metrics`: the shows in scope, as a `typ[…]` here captures them.
@@ -41,8 +45,7 @@ pub fn compileTypstMetrics(self: *Compiler, context: *Context, span: Span) anyer
     var count: u32 = 0;
     try compileTypstShows(self, context, span, &count);
     const captures: bc.TypstCaptures = .{ .pairs = @intCast(count) };
-    _ = try context.emit(.typst_metrics, 0, @bitCast(captures), span);
-    return .font_metrics;
+    return emit(context, .typst_metrics, 0, captures, span);
 }
 
 /// The typ.module's Typst name is the name it is assigned to, as a file's
@@ -55,8 +58,7 @@ pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, 
     // native diagnostics within this module's source.
     const code: Span = .{ .start = span.end - block.code.len, .end = span.end };
     const captures: bc.TypstCaptures = .{ .pairs = @intCast(count), .whole = block.whole };
-    _ = try context.emit(.typst_module, try self.addConstant(.{ .string = block.code }, code), @bitCast(captures), code);
-    return .typst_module;
+    return emit(context, .typst_module, try self.addConstant(.{ .string = block.code }, code), captures, code);
 }
 
 /// Whether Typst can receive a value of this type: as data, or as the

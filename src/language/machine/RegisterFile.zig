@@ -94,8 +94,19 @@ pub const View = struct {
         return self.values[index];
     }
 
-    pub inline fn inputs(self: View, first: u32, count: u32) Error![]Value {
-        if (first > self.values.len or count > self.values.len - first) return self.invalid();
+    pub inline fn inputs(self: View, first: u32, count: u32) Error![]const Value {
+        const window: bc.Instruction.Window = .{ .base = first, .len = count };
+        if (!window.fits(self.values.len)) return self.invalid();
+        return self.initialized(first, count);
+    }
+
+    pub inline fn writableInputs(self: View, ins: bc.Instruction) Error![]Value {
+        const window = (ins.writableInputs() catch return self.invalid()) orelse return self.invalid();
+        try self.output(window.base, window.len);
+        return self.initialized(window.base, window.len);
+    }
+
+    inline fn initialized(self: View, first: u32, count: u32) Error![]Value {
         for (self.status[first..][0..count], first..) |state, i| if (state != .value) return self.uninitialized(i);
         return self.values[first..][0..count];
     }
@@ -103,7 +114,8 @@ pub const View = struct {
     /// Writable expression windows exclude the binding prefix. Parameters,
     /// checked local stores and the private iterator have separate writes.
     pub inline fn output(self: View, first: u32, count: u32) Error!void {
-        if (first < self.locals or first > self.values.len or count > self.values.len - first) return self.invalid();
+        const window: bc.Instruction.Window = .{ .base = first, .len = count };
+        if (first < self.locals or !window.fits(self.values.len)) return self.invalid();
     }
 
     pub inline fn write(self: View, index: u32, value: Value) Error!void {

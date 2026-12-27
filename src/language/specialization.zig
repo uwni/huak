@@ -2,7 +2,6 @@
 //! folding. These facts describe the pending operands before a PC. Local
 //! forwarding can change their register numbers but never their values.
 const bc = @import("bytecode.zig");
-const builtin = @import("builtin.zig");
 const numeric = @import("numeric.zig");
 const I = bc.Instruction;
 const Dimension = bc.types.units.Dimension;
@@ -69,31 +68,24 @@ pub const State = struct {
         if (boundary) self.first = before;
         const known = base >= self.first;
         self.first = @min(self.first, base);
-        if (n.produced > 1 or ins.op == .bind_arguments) {
-            if (ins.op == .duplicate and known) {
+        const contract = ins.op.contract();
+        if (n.produced > 1 or contract.outputs == .permutation) {
+            if (contract.outputs == .copy and known) {
                 self.facts[base + 1] = self.facts[base];
             } else self.first = base + n.produced;
             return;
         }
         if (n.produced == 0) {
-            if (known and n.consumed == 1) {
-                const target = switch (ins.op) {
-                    .store_local => self.function.local_types[ins.a],
-                    .store_global => if (ins.a < self.program.global_types.len) self.program.global_types[ins.a] else return,
-                    .return_value => self.function.result,
-                    else => return,
-                };
+            if (known and n.consumed == 1 and contract.inputs == .declared) {
+                const target = contract.inputs.declared.resolve(self.program, self.function, ins.*, 0) orelse return;
                 ins.mode = self.facts[base].conversion(target);
             }
             return;
         }
         const info = ins.op.info();
-        self.facts[base] = switch (ins.op) {
-            .constant => if (ins.a < self.program.constants.len) Fact.literal(self.program.constants[ins.a]) else .{},
-            .load_local => Fact.stored(self.function.local_types[ins.a]),
-            .load_global => if (ins.a < self.program.global_types.len) Fact.stored(self.program.global_types[ins.a]) else .{},
-            .call => if (ins.a < self.program.functions.len) Fact.stored(self.program.functions[ins.a].result) else .{},
-            .call_builtin => if (builtin.idAt(ins.a)) |id| Fact.stored(builtin.signature(id).result) else .{},
+        self.facts[base] = switch (contract.outputs) {
+            .literal => if (ins.a < self.program.constants.len) Fact.literal(self.program.constants[ins.a]) else .{},
+            .declared => |source| if (source.resolve(self.program, self.function, ins.*, 0)) |kind| Fact.stored(kind) else .{},
             else => if (!known or info.numeric == .unsupported)
                 .{}
             else if (info.inputs == .ab)

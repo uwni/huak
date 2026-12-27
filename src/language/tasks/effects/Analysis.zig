@@ -69,12 +69,17 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
             self.observe(condition);
         },
         .iterate_init => {
-            if (instruction_.a == 1) {
+            const contract = comptime bc.Op.iterate_init.contract();
+            const source = contract.input(instruction_, 0) orelse return self.invalid();
+            const n = instruction_.arity() orelse return self.invalid();
+            if (source.kind == .list) {
                 const collection = state.pop(self);
                 self.observe(collection);
-                try self.push(state, Value.ordinary(.int));
-                try self.push(state, collection);
-                try self.push(state, Value.ordinary(.int));
+                for (0..n.produced) |slot| {
+                    const kind = contract.output(instruction_, slot).?.fixed;
+                    // Keep the original collection's provenance and type.
+                    try self.push(state, if (kind == .list) collection else Value.ordinary(.fromBuiltin(kind)));
+                }
                 return;
             }
             const step = state.pop(self);
@@ -84,7 +89,7 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
                 if (!value.kind.unwrap().isScalar() or !value.initialized) self.safe = false;
             }
             const kind = Type.join(Type.join(start.kind.unwrap(), stop.kind.unwrap()), step.kind.unwrap());
-            for (0..3) |_| try self.push(state, Value.ordinary(kind));
+            for (0..n.produced) |_| try self.push(state, Value.ordinary(kind));
         },
         .iterate_test, .iterate_advance => {
             const window = instruction_.iterator();

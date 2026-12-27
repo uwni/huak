@@ -107,6 +107,60 @@ test "a scalar binding converts independently of the arithmetic input mode" {
     try t.expect(vm.globals[2].quantity.dimension.eql(.rotation));
 }
 
+test "subtraction reads a direct left source before overwriting the right register" {
+    const entry = script(&.{
+        .{ .op = .constant, .mode = .tagged },
+        .{ .op = .subtract, .mode = .int, .a = 1, .address = .{ .left = .constant } },
+        .{ .op = .store_global, .mode = .tagged },
+        halt,
+    }, &.{ 0, 1, 3, 4 }, 5, &.{}, 1);
+    var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 3 }, .{ .int = 10 } }, &.{"x"}, &.{.int});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    _ = try vm.execute(&.{});
+    try t.expectEqual(7, vm.globals[0].int);
+}
+
+test "coincident advance targets can correspond to different successful charges" {
+    const entry = script(&.{
+        .{ .op = .constant, .mode = .tagged, .dst = 3 },
+        .{ .op = .constant, .mode = .tagged, .dst = 4, .a = 1 },
+        .{ .op = .constant, .mode = .tagged, .dst = 5 },
+        .{ .op = .iterate_test, .mode = .tagged, .dst = 3, .a = 5 },
+        .{ .op = .iterate_advance, .mode = .tagged, .dst = 3, .a = 5 },
+        halt,
+    }, &.{}, 6, &.{ .int, .int, .int }, 6);
+    try t.expect(entry.code[4].fixedCost(4, 5) == null);
+    for ([_]i64{ 1, 2 }, [_]u64{ 5, 12 }) |stop, charge| {
+        var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .int = stop } }, &.{}, &.{});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(3 + 8 + charge + 1, vm.steps);
+    }
+}
+
+test "writable input checks reject local staging even when the result window is empty" {
+    for ([_]I{
+        .{ .op = .list_append_items, .mode = .tagged, .a = 1, .b = 7 },
+        .{ .op = .bind_arguments, .mode = .tagged },
+    }) |ins| {
+        var entry = script(&.{ ins, halt }, &.{}, 2, &.{ .list, .int }, 2);
+        entry.locations = .{ .wide = &.{ .{ .span = .{ .start = 4, .end = 10 } }, .{} } };
+        var program = try testing.registerProgram(&.{entry}, &.{}, &.{}, &.{});
+        defer program.deinit();
+        try t.expectError(error.InvalidRegister, entry.validateOperands(&program, 0));
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("invalid bytecode register index", vm.failure.?.text());
+        try t.expectEqual(@as(usize, if (ins.op == .list_append_items) 7 else 4), vm.failure.?.diagnostic.span.start);
+        try t.expectEqual(1, vm.steps);
+    }
+}
+
 test "equality charges its pair at the comparison before a followed branch" {
     const entry = script(&.{
         .{ .op = .equal, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant }, .follow = .branch },

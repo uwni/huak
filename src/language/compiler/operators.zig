@@ -25,9 +25,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
             const kind = try expressions.compileExpression(self, context, unary.operand);
             switch (unary.op) {
                 .logical_not => {
-                    try self.require(.boolean, kind, span);
+                    try self.require(bc.Op.logical_not.fixedInput(0), kind, span);
                     _ = try context.emit(.logical_not, 0, 0, span);
-                    return .boolean;
+                    return bc.Op.logical_not.contract().fixedResult();
                 },
                 .positive, .negate => {
                     if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear) and !kind.is(.expr)) try self.require(.scalar, kind, span);
@@ -58,7 +58,8 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
             }
             const left = try expressions.compileExpression(self, context, binary_.left);
             if (binary_.op == .logical_and or binary_.op == .logical_or) {
-                try self.require(.boolean, left, binary_.left.span);
+                const condition_type = bc.Op.jump_if_false.fixedInput(0);
+                try self.require(condition_type, left, binary_.left.span);
                 _ = try context.emit(.duplicate, 0, 0, span);
                 if (binary_.op == .logical_or) _ = try context.emit(.logical_not, 0, 0, span);
                 const skip = try context.emit(.jump_if_false, 0, 0, span);
@@ -69,9 +70,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 try context.type_env.apply(alloc, if (binary_.op == .logical_and) left_facts.when_true else left_facts.when_false);
                 const right_kind = try expressions.compileExpression(self, context, binary_.right);
                 context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
-                try self.require(.boolean, right_kind, binary_.right.span);
+                try self.require(condition_type, right_kind, binary_.right.span);
                 try context.patch(skip, context.code.len);
-                return .boolean;
+                return condition_type;
             }
             const right = try expressions.compileExpression(self, context, binary_.right);
             const op: bc.Op = switch (binary_.op) {

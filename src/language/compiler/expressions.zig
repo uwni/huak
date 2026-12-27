@@ -94,7 +94,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
         .list => |values| {
             for (values) |value| _ = try compileExpression(self, context, value);
             _ = try context.emit(.make_list, try self.narrow(values.len, span), 0, span);
-            return .list;
+            return bc.Op.make_list.contract().fixedResult();
         },
         .dict => |entries| {
             for (entries) |entry| {
@@ -102,22 +102,27 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
                 _ = try compileExpression(self, context, entry.value);
             }
             _ = try context.emit(.make_dict, try self.narrow(entries.len, span), 0, span);
-            return .dict;
+            return bc.Op.make_dict.contract().fixedResult();
         },
         .vector => |v| {
+            const ins: bc.Instruction = .{ .op = if (v.z == null) .make_vec2 else .make_vec3 };
+            const contract = ins.op.contract();
+            const coordinate_type = Type.fromBuiltin(contract.input(ins, 0).?.kind);
+            const coordinates = [_]?*ast.Expr{ v.x, v.y, v.z };
             var dimension: ?units.Dimension = null;
-            for ([_]?*ast.Expr{ v.x, v.y, v.z }) |coordinate| if (coordinate) |expr| {
+            for (coordinates[0..ins.arity().?.consumed]) |coordinate| {
+                const expr = coordinate.?;
                 const kind = try compileExpression(self, context, expr);
-                try self.require(.scalar, kind, expr.span);
+                try self.require(coordinate_type, kind, expr.span);
                 if (kind.scalarDimension()) |d| {
                     if (d.eql(.scalar) and zeroLiteral(expr)) continue;
                     if (dimension) |prior| if (!prior.eql(d))
                         return self.fail(span, "vector coordinates have incompatible dimensions", .{});
                     dimension = d;
                 }
-            };
-            _ = try context.emit(if (v.z == null) .make_vec2 else .make_vec3, 0, 0, span);
-            return if (v.z == null) .vec2 else .vec3;
+            }
+            _ = try context.emit(ins.op, 0, 0, span);
+            return contract.fixedResult();
         },
         else => unreachable,
     }
@@ -150,11 +155,12 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
     switch (expression_.value) {
         .index => |index| {
             const object = try compileExpression(self, context, index.object);
-            if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
+            const key_type = @import("../TypeContract.zig").keyType(object);
+            if (key_type == null and !object.is(.any)) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
             const key = try compileExpression(self, context, index.index);
-            if (object.is(.dict)) try self.require(.string, key, index.index.span) else if (object.is(.list)) try self.require(.int, key, index.index.span);
+            if (key_type) |expected_key| try self.require(expected_key, key, index.index.span);
             _ = try context.emit(.index, 0, 0, span);
-            return .any;
+            return bc.Op.index.contract().fixedResult();
         },
         .slice => |slice| {
             const object = try compileExpression(self, context, slice.object);
@@ -168,7 +174,7 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
                 try self.require(.int, try compileExpression(self, context, step), step.span);
             } else try context.constant(.{ .int = 1 }, span);
             _ = try context.emit(.slice, @intFromBool(slice.range.stop == null), 0, span);
-            return .list;
+            return bc.Op.slice.contract().fixedResult();
         },
         .member => |member| {
             if (ungroup(member.object).value == .name) {

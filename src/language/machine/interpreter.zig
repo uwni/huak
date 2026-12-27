@@ -170,10 +170,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         }
                         continue :dispatch;
                     },
-                    .bind_arguments => {
-                        try frame.output(ins.dst, ins.b);
-                        try function_calls.bindArguments(self, ins.a, try frame.inputs(ins.dst, ins.b));
-                    },
+                    .bind_arguments => try function_calls.bindArguments(self, ins.a, try frame.writableInputs(ins)),
                     .return_value => {
                         if (boundary != null) return self.fail("invalid task return", .{});
                         const result = try validation.assign(self, ins.mode, try frame.read(ins.b), function.result);

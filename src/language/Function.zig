@@ -94,6 +94,7 @@ pub fn validateOperands(self: *const Function, program: *const bc.Program, ip: u
     if (ip >= self.code.len or locals > self.frame_len) return error.InvalidRegister;
     const ins = self.code[ip];
     const regs = try ins.registers(self.frame_len);
+    if (regs.writable_inputs) |range| if (range.base < locals) return error.InvalidRegister;
     if (regs.writes.len != 0 and regs.writes.base < locals and ins.op != .store_local and ins.address.bind == .none)
         return error.InvalidRegister;
     if (ins.op.info().effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidRegister;

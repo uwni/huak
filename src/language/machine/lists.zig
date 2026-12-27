@@ -198,9 +198,7 @@ pub fn collect(self: *Machine, frame: View, ins: bytecode.Instruction) Error!voi
 pub fn appendListItems(self: *Machine, frame: View, instruction: bytecode.Instruction) Error!void {
     const append = self.cursor;
     self.cursor = .{ .literal = append.instruction };
-    const first = std.math.add(u32, instruction.dst, 1) catch return frame.invalid();
-    try frame.output(first, instruction.a);
-    const items = try frame.inputs(first, instruction.a);
+    const items = try frame.writableInputs(instruction);
     if (items.len == 1) {
         items[0] = try validation.element(self, items[0]);
     } else try prepareListItems(self, items);

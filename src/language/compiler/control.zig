@@ -15,6 +15,7 @@ const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
 const symbols = @import("symbols.zig");
 const Binding = symbols.Binding;
+const condition_type = bc.Op.jump_if_false.fixedInput(0);
 
 pub const Loop = struct {
     breaks: std.ArrayList(u32) = .empty,
@@ -68,7 +69,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try context.type_env.invalidateLoop(context, while_loop.body);
             const loop = try newLoop(self, context);
             const head = context.code.len;
-            try self.require(.boolean, try expressions.compileExpression(self, context, while_loop.condition), while_loop.condition.span);
+            try self.require(condition_type, try expressions.compileExpression(self, context, while_loop.condition), while_loop.condition.span);
             const cond_facts = try TypeEnv.extractFacts(self, context, while_loop.condition);
             const exit = try context.emit(.jump_if_false, 0, 0, span);
             const after_cond = try context.type_env.snapshot(alloc);
@@ -108,7 +109,7 @@ pub fn compileConditional(
     for (conditional.branches) |branch| {
         if (mode == .value) context.stack_depth = entry_depth;
         context.type_env.restore(try fallthrough.clone(alloc));
-        try self.require(.boolean, try expressions.compileExpression(self, context, branch.condition), branch.condition.span);
+        try self.require(condition_type, try expressions.compileExpression(self, context, branch.condition), branch.condition.span);
         const cond_facts = try TypeEnv.extractFacts(self, context, branch.condition);
         const skip = try context.emit(.jump_if_false, 0, 0, branch.condition.span);
         // Preserve any global narrowings cleared during condition evaluation.
@@ -285,7 +286,7 @@ fn compileComprehensionClauses(
             context.type_env.restore(before_body);
         },
         .if_clause => |condition| {
-            try self.require(.boolean, try expressions.compileExpression(self, context, condition), condition.span);
+            try self.require(condition_type, try expressions.compileExpression(self, context, condition), condition.span);
             const cond_facts = try TypeEnv.extractFacts(self, context, condition);
             const skip = try context.emit(.jump_if_false, 0, 0, condition.span);
             const after_cond = try context.type_env.snapshot(alloc);

@@ -229,7 +229,7 @@ test "direct sources preserve their own reads, operation types and independent b
                 try t.expect(i.event(offset) == null);
                 try t.expect(i.event(std.math.maxInt(u32)) == null);
                 try t.expectEqual(offset, i.address.steps());
-                try t.expectEqual(offset, i.fixedCost(null).?);
+                try t.expectEqual(offset, i.fixedCost(0, null).?);
                 const regs = try i.registers(70004);
                 try t.expectEqualDeep(I.Window{ .base = 70003, .len = 1 }, regs.writes);
                 try t.expectError(error.InvalidRegister, i.registers(70003));
@@ -268,19 +268,21 @@ test "direct comparison and binding retain extra charges and cannot double-commi
     var eq: I = .{ .op = .equal, .mode = .int, .address = .{ .left = .local, .right = .constant } };
     try t.expectEqual(I.Follow.branch, eq.follower(jump));
     try t.expectEqual(I.Follow.bind, eq.follower(store));
-    try t.expectEqual(4, eq.fixedCost(5).?);
+    try t.expectEqual(4, eq.fixedCost(4, 5).?);
     store.address.transfer = true;
     try t.expectEqual(I.Follow.none, eq.follower(store));
     store.address = .{};
     eq.address.bind = .tagged;
     try t.expectEqual(I.Follow.none, eq.follower(store));
     try t.expectEqual(I.Follow.none, eq.follower(jump));
-    try t.expectEqual(5, eq.fixedCost(5).?);
+    try t.expectEqual(5, eq.fixedCost(4, 5).?);
     const back: I = .{ .op = .iterate_advance, .mode = .tagged, .a = 2 };
-    try t.expectEqual(12, back.fixedCost(2).?);
-    try t.expectEqual(5, back.fixedCost(9).?);
-    try t.expect(back.fixedCost(null) == null);
-    try t.expectEqual(8, (I{ .op = .iterate_test, .mode = .tagged }).fixedCost(2).?);
+    try t.expectEqual(12, back.fixedCost(8, 2).?);
+    try t.expectEqual(5, back.fixedCost(8, 9).?);
+    try t.expect(back.fixedCost(8, null) == null);
+    try t.expect(back.fixedCost(1, 2) == null);
+    try t.expect(back.fixedCost(8, 3) == null);
+    try t.expectEqual(8, (I{ .op = .iterate_test, .mode = .tagged }).fixedCost(1, 2).?);
     for ([_]I.Op{ .slice, .equal, .not_equal }) |op|
-        try t.expect((I{ .op = op, .mode = .tagged }).fixedCost(1) == null);
+        try t.expect((I{ .op = op, .mode = .tagged }).fixedCost(0, 1) == null);
 }

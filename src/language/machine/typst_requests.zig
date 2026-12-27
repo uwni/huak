@@ -14,6 +14,7 @@ const Error = Machine.Error;
 const TypstRequest = Machine.TypstRequest;
 const TypstBatchDiagnostic = Machine.TypstBatchDiagnostic;
 const TypstOrigin = Machine.TypstOrigin;
+const text_result = bytecode.Op.typst.contract().fixedResult();
 
 const invalid_captures = "Typst code can read finite numbers, bool, UTF-8 strings, lengths, colors and typ.module values from huak; typ.show requires typ.module values";
 
@@ -79,7 +80,7 @@ pub fn execute(self: *Machine, instruction: bytecode.Instruction, frame_index: u
         .typst_metrics => try textMetrics(self, args),
         else => unreachable,
     };
-    self.registers.put(destination, value);
+    self.registers.put(destination, try validation.coerceExternal(self, value, instruction.op.contract().fixedResult()));
 }
 
 fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const Value) Error!Value {
@@ -88,8 +89,7 @@ fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const
     const operands = instruction.typstCaptures();
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
-    const result = self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| return failures.nativeFailure(self, err, null);
-    return validation.coerceExternal(self, result, .text);
+    return self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| failures.nativeFailure(self, err, null);
 }
 
 /// The font metrics of the text style that typ content starts in under the
@@ -99,8 +99,7 @@ fn textMetrics(self: *Machine, args: []const Value) Error!Value {
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
     if (captured.bindings.len != 0) return self.fail("invalid Typst capture operands", .{});
-    const result = self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| return failures.nativeFailure(self, err, null);
-    return validation.coerceExternal(self, result, .font_metrics);
+    return self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| failures.nativeFailure(self, err, null);
 }
 
 /// Makes a typ.module value from its code and captured bindings.
@@ -115,8 +114,7 @@ fn createModule(self: *Machine, instruction: bytecode.Instruction, args: []const
     if (captured.shows.len != 0) return self.fail("invalid Typst capture operands", .{});
     const location = self.cursor.location(self.program);
     const origin = typstOrigin(self, location.module, location.span.start);
-    const result = self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| return failures.nativeFailure(self, err, null);
-    return validation.coerceExternal(self, result, .typst_module);
+    return self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| failures.nativeFailure(self, err, null);
 }
 
 const TextAssignment = struct {
@@ -180,8 +178,8 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame: View, function:
     _ = store.registers(function.frame_len) catch return null;
     switch (store.op) {
         .store_global => if (store.a >= self.globals.len or store.a >= self.program.global_types.len or
-            self.program.readonly_globals[store.a] or !self.program.global_types[store.a].is(.text)) return null,
-        .store_local => if (store.a >= function.local_types.len or !function.local_types[store.a].is(.text)) return null,
+            self.program.readonly_globals[store.a] or !self.program.global_types[store.a].eql(text_result)) return null,
+        .store_local => if (store.a >= function.local_types.len or !function.local_types[store.a].eql(text_result)) return null,
         else => return null,
     }
     return .{ .begin = begin, .produce = position, .end = position + 2, .store = store, .loads = operands.items, .request = .{ .source = self.program.constants[produce.a].string, .bindings = captured.bindings, .shows = captured.shows, .whole = produce.typstCaptures().whole } };
@@ -257,7 +255,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
         // A fatal batch can identify a request without returning earlier
         // results. Account for each intervening assignment in PC order,
         // but only completed requests have a value to validate and store.
-        const result = if (index < completed) try validation.coerceExternal(self, values[index], .text) else null;
+        const result = if (index < completed) try validation.coerceExternal(self, values[index], text_result) else null;
         if (result) |text| self.registers.put(base + assignment.store.b, text);
         if (advanceText(self, frame_index, assignment.end) != assignment.end) return self.exhausted();
         const text = result orelse continue;
