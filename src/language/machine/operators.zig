@@ -55,7 +55,7 @@ pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Er
 
 fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {
     if (self.host.vtable.binary == null) return self.fail("operator {s} requires a host for these operands", .{@tagName(op)});
-    const result = self.host.binary(self.arena.allocator(), op, left, right) catch |err| return failures.nativeFailure(self, err);
+    const result = self.host.binary(self.arena.allocator(), op, left, right) catch |err| return failures.nativeFailure(self, err, null);
     try validation.checkFiniteExternal(self, result);
     return templates.materializeValidated(self, result);
 }

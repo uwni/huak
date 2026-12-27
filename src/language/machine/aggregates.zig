@@ -21,7 +21,7 @@ pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Valu
     }
     if (object.vectorField(name)) |component| return component;
     if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
-    const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err);
+    const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err, null);
     try validation.checkFiniteExternal(self, result);
     return templates.materializeValidated(self, result);
 }

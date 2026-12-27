@@ -88,7 +88,7 @@ fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const
     const operands = instruction.typstCaptures();
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
-    const result = self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| return failures.nativeFailure(self, err);
+    const result = self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| return failures.nativeFailure(self, err, null);
     return validation.coerceExternal(self, result, .text);
 }
 
@@ -99,7 +99,7 @@ fn textMetrics(self: *Machine, args: []const Value) Error!Value {
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
     if (captured.bindings.len != 0) return self.fail("invalid Typst capture operands", .{});
-    const result = self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| return failures.nativeFailure(self, err);
+    const result = self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| return failures.nativeFailure(self, err, null);
     return validation.coerceExternal(self, result, .font_metrics);
 }
 
@@ -115,7 +115,7 @@ fn createModule(self: *Machine, instruction: bytecode.Instruction, args: []const
     if (captured.shows.len != 0) return self.fail("invalid Typst capture operands", .{});
     const location = self.cursor.location(self.program);
     const origin = typstOrigin(self, location.module, location.span.start);
-    const result = self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| return failures.nativeFailure(self, err);
+    const result = self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| return failures.nativeFailure(self, err, null);
     return validation.coerceExternal(self, result, .typst_module);
 }
 
@@ -267,7 +267,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     if (cause) |failure| {
         const failed = assignments[failed_index];
         try prepareProducer(self, frame_index, function, failed);
-        return failures.nativeFailureMessage(self, failure, diagnostic.message);
+        return failures.nativeFailure(self, failure, diagnostic.message);
     }
     return true;
 }

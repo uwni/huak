@@ -16,15 +16,12 @@ pub fn numericFailure(self: *Machine, err: anyerror) Error {
     };
 }
 
-pub fn nativeFailure(self: *Machine, err: anyerror) Error {
-    if (err == error.RuntimeFailed and self.failure != null) return error.RuntimeFailed;
+/// A reentrant script may already have recorded the original failure.
+/// Only a new native failure owns a batch detail or the host's last error.
+pub fn nativeFailure(self: *Machine, err: anyerror, detail: ?[]const u8) Error {
     if (err == error.OutOfMemory) return error.OutOfMemory;
-    const message = self.host.errorMessage();
-    return nativeFailureMessage(self, err, message);
-}
-
-pub fn nativeFailureMessage(self: *Machine, err: anyerror, message: []const u8) Error {
-    if (err == error.OutOfMemory) return error.OutOfMemory;
+    if (self.failure != null) return error.RuntimeFailed;
+    const message = detail orelse self.host.errorMessage();
     const failure_error = self.fail("native operation failed: {s}", .{@errorName(err)});
     if (failure_error == error.OutOfMemory) return error.OutOfMemory;
     if (self.failure) |*failure| failure.native_message = self.arena.allocator().dupe(u8, message) catch return error.OutOfMemory;

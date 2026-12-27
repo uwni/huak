@@ -188,6 +188,33 @@ const Callback = struct {
     }
 };
 
+test "a default that fails conversion restores the external call site without a caller frame" {
+    const site: bc.Span = .{ .start = 1, .end = 3 };
+    var entry = script(&.{halt});
+    entry.locations = .{ .wide = &.{.{ .span = site }} };
+    const function: bc.Function = .{
+        .name = "identity",
+        .parameters = &.{.string},
+        .parameter_names = &.{"name"},
+        .local_types = &.{.string},
+        .default_functions = &.{2},
+        .frame_len = 1,
+        .code = &.{.{ .op = .return_value, .mode = .tagged }},
+        .result = .string,
+    };
+    var program = try testing.registerProgram(&.{ entry, function, Callback.body }, &.{ .unit, .{ .int = 42 } }, &.{}, &.{});
+    defer program.deinit();
+    program.modules = &Callback.modules;
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    _ = try vm.execute(&.{});
+    try t.expectError(error.RuntimeFailed, vm.invokeFunction(.{ .function = .{ .bytecode = 1 } }, &.{}));
+    try t.expectEqual(3, vm.steps);
+    try t.expectEqualStrings("expected string, received int", vm.failure.?.text());
+    try t.expectEqual(site, vm.failure.?.diagnostic.span);
+    try t.expectEqual(0, vm.failure.?.trace.len);
+}
+
 test "a reentrant field or operator preserves the suspended call PC and updates the following budget" {
     const site: bc.Span = .{ .start = 2, .end = 4 };
     for ([_]bc.Op{ .add, .negate, .field }) |op| {
@@ -265,4 +292,36 @@ test "a Typst batch charges only affordable PCs after host re-entry consumes its
         try t.expectEqual(@min(limit, 12), vm.steps);
         try t.expectEqualSlices(bool, &.{ true, limit >= 11 }, vm.initialized);
     }
+}
+
+test "a reentrant Typst batch keeps the script failure and its native message" {
+    const code = [_]I{
+        .{ .op = .typst, .mode = .tagged },
+        .{ .op = .store_global, .mode = .tagged },
+        .{ .op = .typst, .mode = .tagged },
+        .{ .op = .store_global, .mode = .tagged, .a = 1 },
+        halt,
+    };
+    var callback = Callback.body;
+    callback.code = &.{
+        .{ .op = .constant, .mode = .tagged, .a = 1 },
+        .{ .op = .call_builtin, .mode = .tagged, .a = @backingInt(@import("../../builtin.zig").Id.panic), .b = 1 },
+    };
+    var program = try testing.registerProgram(&.{ script(&code), callback }, &.{
+        .{ .string = "A" }, .{ .string = "inner" },
+    }, &.{ "first", "second" }, &.{ .text, .text });
+    defer program.deinit();
+    program.modules = &Callback.modules;
+    var probe: Callback = .{};
+    var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.batch } }, .{});
+    defer vm.deinit();
+    probe.vm = &vm;
+    try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+    const detail = vm.failure.?;
+    try t.expectEqualStrings("panic", detail.text());
+    try t.expectEqualStrings("inner", detail.native_message);
+    try t.expectEqual(2, detail.trace.len);
+    try t.expectEqualStrings("callback", detail.trace[0].function);
+    try t.expectEqualStrings("script", detail.trace[1].function);
+    try t.expectEqualSlices(bool, &.{ false, false }, vm.initialized);
 }
