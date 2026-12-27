@@ -1,7 +1,9 @@
 # Logical work and diagnostics in the register VM
 
-Each dispatched PC pays one step before its checks and effects. A
-comparison with equality semantics also pays for each visited pair,
+Each dispatched PC pays for its first event on entry. A direct
+instruction can cover a left read, a right read, the operation and a
+local binding. It pays for each present event before its checks and
+effects. Equality comparisons also pay for each visited pair,
 including the root. A slice pays for each selected item. The [iterator
 edges](vm-registers.md#iteration-and-branches) account for multiple
 logical operations sharing an origin. A followed branch or binding pays
@@ -21,12 +23,13 @@ There is no length hint, preliminary code scan or per-PC allocation.
 Each fetched instruction increments the actual count. The VM never
 reserves steps beyond the current PC. A numeric operation that pays
 only its fetch step can dispatch a matching local store inside the same
-bound. The store increments the count again at its own PC. Dynamic
-charges, frame changes and possible callbacks end the segment. The
-next fetch uses the updated count. Internal charges can share one check
+bound. The store increments the count again at its own PC. Direct
+addressing, dynamic charges, frame changes and possible callbacks end
+the segment. The next fetch uses the updated count. Internal charges can share one check
 only between observable effects at a common origin. Exhaustion in a
-segment reports the first unpaid PC. If that PC is already outside the
-function or worker range, the structural error takes precedence.
+segment reports the first unpaid event, including its offset inside a
+combined PC. At a fetch outside the function or worker range, the
+structural error takes precedence.
 
 A [Typst batch](../src/language/machine/typst_requests.zig) plans only
 whole assignments that fit. It accounts for the initial producer once

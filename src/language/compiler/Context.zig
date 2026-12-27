@@ -221,6 +221,14 @@ pub fn constant(self: *Context, value: Value, span: Span) !Ref {
     const index = try self.addConstant(value, span);
     return self.read(.constant, index, value.valueType(), span);
 }
+
+/// A type query borrows the spelling only until constant() returns.
+/// Nested specializations emit their own constants in a separate context.
+pub fn stringLiteral(self: *Context, text: []const u8, span: Span) !Ref {
+    const value = if (self.type_only) text else try self.compiler.allocator.dupe(u8, text);
+    return self.constant(.{ .string = value }, span);
+}
+
 pub fn resolve(self: *Context, name: []const u8, span: Span) ?Binding {
     const compiler = self.compiler;
     const unit = compiler.environment.unit;

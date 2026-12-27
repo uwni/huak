@@ -74,7 +74,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
         },
         .boolean => |value| return context.constant(.{ .boolean = value }, span),
         .none => return context.constant(.none, span),
-        .string => |value| return context.constant(.{ .string = try self.allocator.dupe(u8, value) }, span),
+        .string => |value| return context.stringLiteral(value, span),
         .list => |values| {
             var items = context.window();
             for (values) |value| items.append(try compileExpression(self, context, value));
@@ -83,7 +83,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
         .dict => |entries| {
             var items = context.window();
             for (entries) |entry| {
-                items.append(try context.constant(.{ .string = try self.allocator.dupe(u8, entry.key) }, entry.span));
+                items.append(try context.stringLiteral(entry.key, entry.span));
                 items.append(try compileExpression(self, context, entry.value));
             }
             return context.fixed(.{ .op = .make_dict, .a = items.len / 2 }, items, span);
@@ -203,9 +203,13 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
     }
     const list = try context.fixed(.{ .op = .make_list, .a = items.len }, items, expression_.span);
     const closure = try context.constant(.{ .boolean = closed }, expression_.span);
-    const values = try self.allocator.alloc(Value, joins.items.len);
-    for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
-    const segments = try context.constant(bc.types.listView(values), expression_.span);
+    const segments = if (context.type_only)
+        try context.read(.constant, 0, .list, expression_.span)
+    else blk: {
+        const values = try self.allocator.alloc(Value, joins.items.len);
+        for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
+        break :blk try context.constant(bc.types.listView(values), expression_.span);
+    };
     const result: Type = if (dimension.is(.vec2)) .path else if (dimension.is(.vec3)) .shape else .any;
     return context.define(.{ .op = .call_builtin, .a = @backingInt(builtin.Id.path), .b = 3 }, .of(&.{ list, closure, segments }), result, expression_.span);
 }

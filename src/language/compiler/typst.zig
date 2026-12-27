@@ -50,7 +50,7 @@ pub fn compileTypstMetrics(self: *Compiler, context: *Context, span: Span) anyer
 /// The typ.module's Typst name is the name it is assigned to, as a file's
 /// stem names the module it holds, or "module".
 pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, span: Span, name: ?[]const u8) !Context.Ref {
-    const module = try context.constant(.{ .string = try self.allocator.dupe(u8, name orelse "module") }, span);
+    const module = try context.stringLiteral(name orelse "module", span);
     var inputs = module.window();
     try compileTypstReads(self, context, block, &inputs);
     // The instruction spans exactly the code, which locates
@@ -195,7 +195,11 @@ fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.ScopeId, 
         const path = header.statement.value.typst_show;
         const base = try typstShowBase(self, context, path, span);
         try checkCapacity(self, inputs.*, span);
-        inputs.append(try context.constant(.{ .string = try showMembers(self, path, base.taken) }, header.statement.span));
+        const members = if (context.type_only)
+            try context.read(.constant, 0, .string, header.statement.span)
+        else
+            try context.constant(.{ .string = try showMembers(self, path, base.taken) }, header.statement.span);
+        inputs.append(members);
         inputs.append(try context.load(base.binding, span));
     }
 }

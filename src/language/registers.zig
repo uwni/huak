@@ -123,7 +123,10 @@ pub const Layout = struct {
             if (self.starts()[start] and aliases != 0) return error.InvalidBytecode;
             const bind = if (ins.address.bind != .none) code[ip + 1].a else null;
             try assign(ins, use, bind, locals, &aliases, refs);
-            const regs = ins.registers(std.math.maxInt(u32)) catch return error.BytecodeCapacity;
+            const regs = ins.registers(std.math.maxInt(u32)) catch |err| switch (err) {
+                error.InvalidRegister => return error.BytecodeCapacity,
+                error.InvalidMode, error.DeadInstruction, error.Unallocated => return error.InvalidBytecode,
+            };
             frame_len = @max(frame_len, regs.writes.base + regs.writes.len);
             switch (ins.op) {
                 .call => first_call = @min(first_call, pc),

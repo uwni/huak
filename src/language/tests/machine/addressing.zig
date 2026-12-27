@@ -328,10 +328,28 @@ test "compiled affine and Horner assignments reuse one slot and preserve every p
         \\end
         \\result := horner(n)
     ;
-    const Case = struct { source: []const u8, ops: []const bc.Op, events: u32, steps: u64, result: f64 };
+    const Case = struct { source: []const u8, ops: []const bc.Op, sites: []const [2]usize, first: usize, steps: u64, result: f64 };
     for ([_]Case{
-        .{ .source = affine, .ops = &.{ .multiply, .add }, .events = 6, .steps = 16, .result = 3.75 },
-        .{ .source = horner, .ops = &.{ .multiply, .subtract, .multiply, .add, .multiply, .subtract }, .events = 14, .steps = 22, .result = 5 },
+        .{
+            .source = affine,
+            .ops = &.{ .multiply, .add },
+            .first = 6,
+            .steps = 16,
+            .result = 3.75,
+            .sites = &.{ .{ 91, 92 }, .{ 95, 96 }, .{ 91, 96 }, .{ 99, 100 }, .{ 91, 100 }, .{ 87, 100 } },
+        },
+        .{
+            .source = horner,
+            .ops = &.{ .multiply, .subtract, .multiply, .add, .multiply, .subtract },
+            .first = 4,
+            .steps = 22,
+            .result = 5,
+            .sites = &.{
+                .{ 73, 76 },  .{ 79, 80 },   .{ 73, 80 },  .{ 83, 86 },  .{ 73, 86 },
+                .{ 90, 91 },  .{ 72, 91 },   .{ 94, 97 },  .{ 72, 97 },  .{ 101, 102 },
+                .{ 71, 102 }, .{ 105, 108 }, .{ 71, 108 }, .{ 67, 108 },
+            },
+        },
     }) |case| for ([_]bool{ false, true }) |optimize| {
         var diagnostic: ?compiler.Diagnostic = null;
         var program = try compiler.compile(t.allocator, case.source, "shape.huak", .{ .optimize = optimize }, &diagnostic);
@@ -355,18 +373,18 @@ test "compiled affine and Horner assignments reuse one slot and preserve every p
             emitted += 1;
         }
         try t.expectEqual(case.ops.len, emitted);
-        try t.expectEqual(case.events, events);
+        try t.expectEqual(case.sites.len, events);
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
         defer vm.deinit();
         _ = try vm.execute(&.{});
         try t.expectEqual(case.steps, vm.steps);
         try t.expectEqual(case.result, vm.getGlobal("result").?.number);
-        if (case.ops.len == 2) for ([_][2]usize{ .{ 91, 92 }, .{ 95, 96 }, .{ 91, 96 }, .{ 99, 100 }, .{ 91, 100 }, .{ 87, 100 } }, 6..) |span, limit| {
+        for (case.sites, case.first..) |span, limit| {
             var short = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
             defer short.deinit();
             try t.expectError(error.RuntimeFailed, short.execute(&.{}));
             try t.expectEqual(limit, short.steps);
             try t.expectEqualDeep(bc.Span{ .start = span[0], .end = span[1] }, short.failure.?.diagnostic.span);
-        };
+        }
     };
 }

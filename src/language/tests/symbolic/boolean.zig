@@ -282,10 +282,17 @@ fn checkBudget(_: void, _: *Runtime, vm: *Machine) !void {
     var engine = (try Engine.bind(arena.allocator(), vm.program, vm.module_states, f, .boolean, .{}, {})).?;
     var ip: usize = 0;
     const saved_len = engine.frame.items.len;
-    engine.remaining = 0;
-    try t.expectError(error.ExpressionLimit, Engine.Blocks.analyze(arena.allocator(), &engine, &ip));
-    try t.expectEqual(0, engine.pc);
-    try t.expectEqual(saved_len, engine.frame.items.len);
+    const physical = engine.function.code.len;
+    const logical = engine.function.firstStep(physical);
+    try t.expect(physical < logical);
+    for ([_]usize{ 0, physical, logical - 1 }) |budget| {
+        engine.remaining = budget;
+        try t.expectError(error.ExpressionLimit, Engine.Blocks.analyze(t.failing_allocator, &engine, &ip));
+        try t.expectEqual(budget, engine.remaining);
+        try t.expectEqual(0, ip);
+        try t.expectEqual(0, engine.pc);
+        try t.expectEqual(saved_len, engine.frame.items.len);
+    }
     engine.remaining = Engine.max_work;
     const flow = try Engine.Blocks.analyze(arena.allocator(), &engine, &ip);
     try t.expect(flow.work > 0);

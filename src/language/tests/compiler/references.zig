@@ -12,12 +12,44 @@ const testing = @import("testing.zig");
 const expect = std.testing.expect;
 const equal = std.testing.expectEqual;
 
+fn initCompiler(alloc: std.mem.Allocator, input: []const u8) !Compiler {
+    const graph = try parse(alloc, input);
+    const build = try alloc.create(lowering.Build);
+    build.* = .{
+        .allocator = alloc,
+        .syntax_allocator = alloc,
+        .graph = graph,
+        .modules = try alloc.alloc(bc.Module, 1),
+        .environments = try alloc.alloc(*symbols.Environment, 1),
+        .precedence = .init(alloc),
+    };
+    return Compiler.init(alloc, graph.diagnostic, graph.units.items[0], 0, build);
+}
+
+test "type queries allocate no persistent literal payloads" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var compiler = try initCompiler(arena.allocator(),
+        \\block
+        \\    words := {"key": "value"}
+        \\    curve := (0mm,0mm)--(1mm,2mm)~~(3mm,4mm)
+        \\    theme := typ.module[#let style(b) = b]
+        \\    typ.show theme . style
+        \\    typ[ok]
+        \\end
+    );
+    compiler.allocator = std.testing.failing_allocator;
+    compiler.build.allocator = std.testing.failing_allocator;
+    const expr = compiler.environment.unit.script.statements[0].value.expression;
+    const result = try @import("../../compiler/specialize.zig").evalTypeOf(&compiler, null, expr);
+    try equal(bc.Type.text, result);
+    try equal(0, compiler.constants.items.len);
+}
+
 test "expression references retain their defining read and join only live branches" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const alloc = arena.allocator();
-    var diagnostic: ?compilation.Diagnostic = null;
-    const graph = try compilation.parseModules(alloc, alloc,
+    var compiler = try initCompiler(arena.allocator(),
         \\param g:int=5
         \\fn probe(x:int)
         \\    7
@@ -27,17 +59,8 @@ test "expression references retain their defining read and join only live branch
         \\    if x > 0 then x else g end
         \\    x > 0 and g > 0
         \\end
-    , "refs.huak", .{}, &diagnostic);
-    const unit = graph.units.items[0];
-    var build: lowering.Build = .{
-        .allocator = alloc,
-        .syntax_allocator = alloc,
-        .graph = &graph,
-        .modules = try alloc.alloc(bc.Module, 1),
-        .environments = try alloc.alloc(*symbols.Environment, 1),
-        .precedence = .init(alloc),
-    };
-    var compiler = try Compiler.init(alloc, &diagnostic, unit, 0, &build);
+    );
+    const unit = compiler.environment.unit;
     try symbols.collectGlobals(&compiler, unit.script.statements);
     const function = unit.script.statements[1].value.function;
     var context = Context.init(&compiler, false, true, .unit);
@@ -69,14 +92,18 @@ test "expression references retain their defining read and join only live branch
     try equal(1, context.next_slot);
 }
 
-fn lower(arena: std.mem.Allocator, input: []const u8) !lowering.Build {
+fn parse(arena: std.mem.Allocator, input: []const u8) !*@import("../../ModuleGraph.zig") {
     const diagnostic = try arena.create(?compilation.Diagnostic);
     const graph = try arena.create(@import("../../ModuleGraph.zig"));
     errdefer if (diagnostic.*) |detail| {
         std.debug.print("{s} at byte {d}\n", .{ detail.text(), detail.span.start });
     };
     graph.* = try compilation.parseModules(arena, arena, input, "virtual.huak", testing.typstOptions(false), diagnostic);
-    return lowering.lowerGraph(graph, arena, arena);
+    return graph;
+}
+
+fn lower(arena: std.mem.Allocator, input: []const u8) !lowering.Build {
+    return lowering.lowerGraph(try parse(arena, input), arena, arena);
 }
 
 test "expression references keep the evaluated left operand across a rebind and an expanded call" {
