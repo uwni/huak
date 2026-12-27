@@ -14,7 +14,7 @@ constants: []const Value,
 bindings: propagation.Bindings,
 blocks: []propagation.Block,
 owners: []const propagation.Index,
-replacements: []?Value,
+replacements: ?[]?Value = null,
 pending: std.ArrayList(propagation.Index) = .empty,
 stack: std.ArrayList(propagation.Fact) = .empty,
 current: []propagation.Fact,
@@ -68,9 +68,13 @@ fn forgetBindings(self: *Analysis) void {
 
 fn load(self: *Analysis, ip: usize, slot: usize) Allocator.Error!void {
     const fact = self.current[slot];
-    // This is overwritten on every visit: a later loop/back-edge merge
-    // which loses a fact must also revoke an earlier replacement.
-    self.replacements[ip] = fact.value;
+    // Many functions never load a known binding. Allocate on the first
+    // candidate, then overwrite on every visit to revoke lost loop facts.
+    if (self.replacements == null and fact.value != null) {
+        self.replacements = try self.allocator.alloc(?Value, self.code.len);
+        @memset(self.replacements.?, null);
+    }
+    if (self.replacements) |table| table[ip] = fact.value;
     try self.push(fact);
 }
 

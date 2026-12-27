@@ -145,8 +145,6 @@ pub fn rewrite(allocator: Allocator, code: []const bc.Instruction, pool_allocato
     const scratch = arena.allocator();
     const owners = try scratch.alloc(Index, code.len);
     const blocks = try bc.blockLayout(Block, scratch, code, owners);
-    const replacements = try scratch.alloc(?Value, code.len);
-    @memset(replacements, null);
     var analysis: Analysis = .{
         .allocator = scratch,
         .code = code,
@@ -154,10 +152,10 @@ pub fn rewrite(allocator: Allocator, code: []const bc.Instruction, pool_allocato
         .bindings = bindings,
         .blocks = blocks,
         .owners = owners,
-        .replacements = replacements,
         .current = try scratch.alloc(Fact, slots),
     };
     if (!try analysis.run()) return null;
+    const replacements = analysis.replacements orelse return null;
     var changes: usize = 0;
     for (replacements) |fact| if (fact != null) {
         changes += 1;
