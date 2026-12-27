@@ -9,11 +9,14 @@ import "../scales.huak" as scales
 import "../breaks.huak".Mapping
 import "../ticks.huak" as selections
 import "../labels.huak" as labels
+import "../marks.huak" as marks
 
 export struct Axis3DLayout(spec:Axis3D, mapping:Mapping)
     ticks:selections.TickSet? = none
     bodies:list = []
     measured_ticks:list? = none
+    tick_span:vec2 = (0pt, 0pt)
+    tick_label_offset:length = 0pt
     max_w:length = 0pt
     max_h:length = 0pt
 end
@@ -95,37 +98,17 @@ fn label_anchor(axis:string, out:vec2) -> vec2
     (ax, ay)
 end
 
-export fn prepare(r:Axis3DLayout, sets:list, cell:vec2)
-    r.measured_ticks = none
-    r.ticks = none
-    spec := r.spec.ticks
-    if spec == none then
-        assert(r.spec.labels == none, "axis tick labels require ticks")
-        return
-    end
-    selected := selections.bind(sets, spec, r.mapping, cell)
-    if r.spec.labels != none then selected.fixed = true end
-    r.ticks = selected
-end
-
-fn tick_text(r:Axis3DLayout, values:list, font:length, tick_style:typ.module?) -> list
-    labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
-end
-
 export fn measure(r:Axis3DLayout, font:length, tick_style:typ.module?)
+    if not marks.measure(r, font, tick_style) then return end
     spec := r.spec
-    assert(spec.tick_size >= 0pt, "tick size must be nonnegative")
-    selected := r.ticks
-    if selected != none then
-        measured := r.measured_ticks
-        if measured != none and same_ref(measured, selected.major) then return end
-        r.measured_ticks = selected.major
-        r.bodies = tick_text(r, selected.major, font, tick_style)
-    else r.bodies = [] end
     r.max_w = 0pt; r.max_h = 0pt
     if spec.labels_visible then
         for body in r.bodies do
-            ext := labels.extent(body)
+            ext := labels.extent(body, spec.tick_rotation)
+            if spec.tick_orientation != "horizontal" then
+                diagonal := norm(ext)
+                ext = (diagonal, diagonal)
+            end
             r.max_w = max(r.max_w, ext.x)
             r.max_h = max(r.max_h, ext.y)
         end
@@ -238,24 +221,20 @@ export fn paint_axes(dst:picture, panel:Panel3D, fit:Fit3D, axes:list, fig:Figur
         selected := r.ticks
         tick := spec.tick_size
         if selected != none then
-            values := selected.major
-            for i in 0:len(values)-1 do
-                t := scales.coordinate(r.mapping.domain, values[i])
-                if t >= -1e-9 and t <= 1+1e-9 then
-                    at := center+space.project_point(edge_point(spec.axis, frame, t, ratio, scale_pt), camera)
-                    if spec.ticks_visible and tick > 0pt then
-                        append(dst, draw(path(at, at+out*tick), stroke))
-                    end
-                    if spec.labels_visible and i < len(r.bodies) then
-                        labels.place(dst, r.bodies[i], at+out*(tick+3pt), anchor)
-                    end
-                end
+            tangent := (out.y, -out.x)
+            if spec.tick_orientation == "tangent" then
+                span := norm(p1-p0)
+                if span > 1e-8pt then tangent = (p1-p0)/span end
             end
-            for value in selected.minor do
-                t := scales.coordinate(r.mapping.domain, value)
-                if t >= -1e-9 and t <= 1+1e-9 and spec.ticks_visible and tick > 0pt then
-                    at := center+space.project_point(edge_point(spec.axis, frame, t, ratio, scale_pt), camera)
-                    append(dst, draw(path(at, at+out*(tick*0.5)), stroke))
+            rotation := marks.rotation(spec, tangent, out)
+            for minor in [false, true] do
+                values := if minor then selected.minor else selected.major end
+                for i in 0:len(values)-1 do
+                    t := scales.coordinate(r.mapping.domain, values[i])
+                    if t >= -1e-9 and t <= 1+1e-9 then
+                        at := center+space.project_point(edge_point(spec.axis, frame, t, ratio, scale_pt), camera)
+                        marks.paint(dst, r, i, minor, at, out, stroke, anchor, rotation, r.tick_label_offset)
+                    end
                 end
             end
         end

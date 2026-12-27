@@ -9,6 +9,9 @@ import "breaks.huak".{Mapping, span, Interval, position}
 import "panels.huak".{View, projection, projection3d}
 import "axes.huak".{segment, occupies}
 import "scales.huak" as scales
+import "radial/geometry.huak" as polar
+import "radial/axes.huak" as radial
+import object.{append, draw}
 
 fn member(views:list, panel:any) -> View
     i := 0
@@ -25,6 +28,7 @@ end
 struct GridLayout(spec:Grid, targets:list, reference:Mapping, ticks:selections.TickSet)
     is_3d:bool = false
     axis:string = ""
+    frame:bool = false
 end
 
 export struct Grid3DEntry(axis:string, domain:scales.Domain, ticks:list, pen:pen)
@@ -68,17 +72,52 @@ fn bind3d(layouts:list, views:list, grid:Grid, scale:Scale, axis:string, sets:li
     end
 end
 
+fn bind_radial(layouts:list, views:list, grid:Grid, sets:list, cell:vec2; frame:bool = false)
+    assert(grid.x == none and grid.y == none and grid.z == none, "use theta or r alone for radial grids")
+    seen := []
+    for target in grid.across do
+        view := member(views, target)
+        g := view.radial
+        assert(g != none, "theta and r grids require radial panels")
+        for prev in seen do assert(not same_ref(prev, target), "grid repeats a panel") end
+        seen += [target]
+        if g == none then continue end
+        for angular in [true, false] do
+            scale := if angular then grid.theta else grid.r end
+            if scale == none then continue end
+            m := projection(view, scale, angular)
+            assert(m != none, "grid scale is not used in the requested direction by every panel")
+            if m != none then
+                set := selections.bind(sets, grid.ticks, m, cell, available: radial.budget(g, angular, cell))
+                layouts += [GridLayout(grid, [view], m, set, frame: frame and not angular)]
+            end
+        end
+    end
+end
+
 export fn prepare(fig:Figure, views:list, sets:list, cell:vec2) -> list
     result := []
+    for v in views do
+        if v.radial != none then
+            for grid in v.radial.spec.grids do
+                bind_radial(result, views, grid, sets, cell, frame: v.radial.spec.categories != none)
+            end
+        end
+    end
     for item in fig.grids do
         grid:Grid := item
         x := grid.x; y := grid.y; z := grid.z
-        assert(x != none or y != none or z != none, "grid requires an x or y scale")
         assert(len(grid.across) > 0, "grid requires at least one panel")
         assert(grid.level == "major" or grid.level == "minor", "grid level must be major or minor")
+        if grid.theta != none or grid.r != none then
+            bind_radial(result, views, grid, sets, cell)
+            continue
+        end
+        assert(x != none or y != none or z != none, "grid requires an x or y scale")
         has_2d := false; has_3d := false
         for target in grid.across do
             v := member(views, target)
+            assert(v.radial == none, "use theta or r for radial grids")
             if v.is_3d then has_3d = true else has_2d = true end
         end
         assert(z == none or not has_2d, "z grid requires a 3D panel")
@@ -128,9 +167,39 @@ fn runs(views:list, along_x:bool, distance:length? = none) -> list
     result
 end
 
+fn draw_radial(dst:picture, view:View, g:polar.Layout, layout:GridLayout, ink:pen)
+    angular := layout.reference.along_x
+    set := layout.ticks
+    places := selections.locate(set, set.partition.pieces, set.available, layout.spec.level == "minor", angular and g.loop)
+    // The frame closes the spokes even if the last numeric tick is
+    // inside the domain. It has no value or label of its own.
+    frame := layout.frame
+    if frame then
+        for a in view.axes do
+            if a.mapping.along_x and a.spec.line_visible and radial.cross(g, a) == 1 then frame = false end
+        end
+    end
+    for d in places.distances do
+        u := d/set.available
+        if abs(u-1) < 1e-12 then frame = false end
+        skip := false
+        for a in view.axes do
+            if a.mapping.along_x == angular or not a.spec.line_visible then continue end
+            delta := abs(radial.cross(g, a)-u)
+            if delta < 1e-12 or (angular and g.loop and abs(delta-1) < 1e-12) then skip = true; break end
+        end
+        if skip then continue end
+        if angular then segment(dst, g.center, polar.point(g, u, 1), ink)
+        elseif u > 0 then append(dst, draw(polar.ring(g, u), ink)) end
+    end
+    if frame then append(dst, draw(polar.ring(g, 1), ink)) end
+end
+
 fn draw_lines(dst:picture, layout:GridLayout, ink:pen)
     targets := layout.targets
     first:View := targets[0]
+    g := first.radial
+    if g != none then draw_radial(dst, first, g, layout, ink); return end
     reference := layout.reference
     along_x := reference.along_x
     start := span(first.origin, along_x)

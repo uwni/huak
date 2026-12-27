@@ -186,7 +186,6 @@ end
 /// flow := sankey(links,width: 192pt,height: 96pt,
 ///                node_width: 8pt,opacity: 0.72)
 /// default drawing picture(252,120) do
-///     +fill(rectangle((30,0),192,120),c.white)
 ///     tiles := [rectangle((30+x,y),12,12)
 ///               for y in 0:12:108 for x in (y%24):24:180]
 ///     +fill(geometry.compound(tiles),c.hex("bcbcbc"))

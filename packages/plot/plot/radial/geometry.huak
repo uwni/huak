@@ -1,0 +1,57 @@
+// Native angular coordinates. Data and guides have the same start and
+// signed sweep, independently of whether there are visible axes.
+import math.{abs, cos, sin}
+import assertions.assert
+import geometry.{arc, circle, joined, closed}
+import "../scales.huak" as scales
+import "prepare.huak".Description
+
+export struct Layout(spec:Description, theta:scales.Domain, r:scales.Domain)
+    center:vec2 = (0pt, 0pt)
+    radius:length = 0pt
+    start:angle = 0deg
+    loop:bool = false
+    spokes:list = []
+    directions:list = []
+    rulers:list = []
+end
+
+export fn direction(g:Layout, u:float) -> vec2
+    a := if g.loop and u == 1 then g.start else g.start+u*g.spec.sweep end
+    (cos(a), sin(a))
+end
+
+export fn make(d:Description, theta:scales.Domain, r:scales.Domain, domains:list) -> Layout
+    assert(r.kind != "category", "radius requires a numeric scale")
+    g := Layout(d, theta, r, start: d.start, loop: abs(d.sweep) == 360deg)
+    if theta.kind == "category" then
+        cats := theta.categories
+        assert(len(cats) > 0, "angular category scale is empty")
+        assert(d.categories == none or cats == d.categories, "shared radar scales require the same ordered categories")
+        if g.loop then g.start = d.start-d.sweep*scales.coordinate(theta, cats[0]) end
+        g.directions = [direction(g, scales.coordinate(theta, c)) for c in cats]
+    end
+    for i in d.spokes do
+        domain := domains[i]
+        assert(domain.kind != "category", "radar spokes require numeric scales")
+        g.spokes += [domain]
+    end
+    g
+end
+
+export fn point(g:Layout, u:float, v:float) -> vec2
+    g.center+direction(g, u)*(g.radius*v)
+end
+
+export fn ring(g:Layout, level:float) -> path
+    radius := level*g.radius
+    if g.spec.polygon then return path([g.center+radius*v for v in g.directions], true) end
+    if g.loop then return circle(g.center, radius) end
+    arc(g.center, radius, g.start, g.spec.sweep)
+end
+
+export fn region(g:Layout) -> path
+    rim := ring(g, 1)
+    if g.loop then return rim end
+    closed(joined(path(g.center, geometry.point_at(rim, 0)), rim))
+end

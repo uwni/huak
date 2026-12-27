@@ -144,7 +144,8 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
         space.project(shapes, panel.camera, faces: true)
     end
     scene := picture()
-    paper := fig.background ?? rgb(1, 1, 1)
+    // Keep each projected layer compositable over whatever is behind it.
+    // Only the figure itself may paint a requested canvas color.
     translucent := has_translucent(styles, data_count)
     all_inks := [st.ink ?? rgb(0, 0, 0) for st in styles]
     layer_list := proj.layers
@@ -171,7 +172,7 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
             if len(st.ramp_colors) >= 2 and face.field != none then
                 if st.planar and st.light and len(face.field.diffuse) > 0 then
                     lit_ramp := [diffuse_color(c, face.field.diffuse[0]) for c in st.ramp_colors]
-                    append(scene, space.colored([face], lit_ramp, st.ramp_levels, light: false, paper:, translucent:))
+                    append(scene, space.colored([face], lit_ramp, st.ramp_levels, light: false, translucent: true))
                 else
                     placed := false
                     for grp in field_groups do
@@ -196,10 +197,10 @@ export fn paint(dst:picture, fig:Figure, panel_view:any, grid_entries:list, colo
             end
         end
         for grp in field_groups do
-            append(scene, space.colored(grp[0], grp[1], grp[2], light: grp[3], paper:, translucent:))
+            append(scene, space.colored(grp[0], grp[1], grp[2], light: grp[3], translucent: true))
         end
         if len(solid_lit) > 0 then
-            append(scene, space.shaded(solid_lit, all_inks, paper:, translucent:))
+            append(scene, space.shaded(solid_lit, all_inks, translucent: true))
         end
         // 2) Layer lines in space.project's own back-to-front 3D depth order.
         for line in layer.lines do

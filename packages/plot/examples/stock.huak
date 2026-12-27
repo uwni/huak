@@ -1,6 +1,6 @@
 import "../plot.huak" as plot
 import "../plot.huak".*
-import colors.{alpha, white}
+import colors.alpha
 
 // Simulated prices at five-minute intervals from 09:30 to 16:00.
 prices := [
@@ -20,7 +20,7 @@ teal := color.hex("#008769")
 muted := color.hex("#627482")
 wash := plot.linear((0, 0), (0, 1), [teal.alpha(0), teal.alpha(0.44)])
 
-fig := Figure(480pt, 240pt, margin: 16pt, background: white, grid_color: color.hex("#dce6e9"))
+fig := Figure(480pt, 240pt, margin: 16pt, grid_color: color.hex("#dce6e9"))
 dollars := Ticks(step: 1)
 ax := add_panel(fig, Panel(title_align: "left"))
 plotting ax do
@@ -37,7 +37,7 @@ plotting ax do
     +area(minutes, prices, baseline: 99) filled wash
     +HLine(prices[0], color: muted, width: 0.7pt, dash: [3pt, 3pt])
     +Lines(minutes, prices, color: teal, width: 1.6pt)
-    +Scatter([390], [last], color: teal, marker: marker(size: 7pt, pen: pen(white, 1.4pt)), clip: false)
+    +Scatter([390], [last], color: teal, marker: marker(size: 7pt, stroked: false), clip: false)
 end
 fig.grids += [Grid(y: ax.y, ticks: dollars, across: [ax])]
 default render fig

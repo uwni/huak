@@ -1,0 +1,44 @@
+import assertions.assert
+import colors.alpha
+import object.{append, draw, fill}
+import "../markers.huak" as markers
+import "../scales.huak" as scales
+import "geometry.huak".Layout
+import "model.huak".Radar
+
+// Start after a gap, if present. This preserves a valid last-to-first
+// edge without ever bridging a missing value or filling an open profile.
+export fn paint(dst:picture, g:Layout, series:Radar, ink:color, stroke:pen)
+    values := series.values
+    n := len(values)
+    first := 0
+    for i in 0:n-1 do
+        if values[i] == none then first = i+1; break end
+    end
+    points := []
+    positions := []
+    symbol := series.marker
+    outlines := []
+    for step in 0:n-1 do
+        i := (first+step)%n
+        if values[i] == none then
+            if len(points) > 1 then outlines += [path(points)] end
+            points = []
+        else
+            v := scales.coordinate(g.spokes[i], values[i])
+            assert(v >= 0, "radar value below the center of its spoke")
+            p := g.center+g.directions[i]*(g.radius*v)
+            points += [p]
+            if symbol != none then positions += [p] end
+        end
+    end
+    if first == 0 then
+        outline := path(points, true)
+        if series.filled then append(dst, fill(outline, series.fill ?? ink.alpha(0.13))) end
+        outlines += [outline]
+    end
+    // Marker clearance belongs to the outline alone, never the area under it.
+    strokes := markers.underlay(dst, symbol)
+    for outline in outlines do append(strokes, draw(outline, stroke)) end
+    markers.finish(dst, strokes, symbol, positions, ink)
+end

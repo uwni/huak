@@ -1,0 +1,90 @@
+// Coordinates in these panels are angles and radii, or named spokes.
+// Scales and tick policies are ordinary Plot objects shared by reference.
+import "../model.huak".{Scale, Ticks, Marker}
+import "../position.huak".Position
+
+/// Plot radius against angle. The default theta scale is 0 to 360 degrees,
+/// starting at the right and increasing counterclockwise. Angles in the data
+/// use numeric scale units. Start and sweep are physical drawing angles.
+///
+/// ```example
+/// import "@self/plot".*
+/// fn gain(x:float) -> float; 2+math.cos(3deg*x) end
+/// f := Figure(210pt,200pt)
+/// add_panel(f,PolarPanel(layers:[Graph(gain,[0,360])]))
+/// default render(f)
+/// ```
+export struct PolarPanel
+    theta:Scale = Scale(limits: [0, 360])
+    r:Scale = Scale()
+    start:angle = 0deg
+    sweep:angle = 360deg
+    /// Override the default angular ticks. Custom ranges use automatic ticks.
+    theta_ticks:Ticks? = none
+    r_ticks:Ticks = Ticks()
+    /// Set false for custom Figure grids.
+    grid:bool = true
+    /// Replace the built-in axes with a list of Axis("theta",...) and Axis("r",...).
+    axes:list? = none
+    layers:list = []
+    cell:vec2 = (0, 0)
+    title:text? = none
+    title_align:string = "center"
+    title_gap:length? = none
+    font_size:length? = none
+    tick_style:typ.module? = none
+    legend:Position? = none
+    legend_columns:int = 1
+    kind:string = "polar"
+end
+
+/// One value per spoke in RadarPanel order. A missing value leaves a gap in
+/// both adjacent edges and suppresses the interior fill for that series.
+export struct Radar(values:list)
+    label:text? = none
+    color:color? = none
+    pen:pen? = none
+    width:length? = none
+    dash:list = []
+    marker:Marker? = none
+    filled:bool = true
+    fill:color? = none
+    clip:bool = true
+    legend_line:bool = true
+    kind:string = "radar_series"
+end
+
+/// Compare profiles on at least three ordered spokes. Supply a common scale r
+/// or one scale per category. The first category points up by default.
+///
+/// ```example
+/// import "@self/plot".*
+/// p := RadarPanel(["A","B","C","D","E"], layers:[
+///     Radar([8,6,9,4,7]), Radar([5,8,6,7,4])
+/// ])
+/// default render(Figure(210pt,190pt,panels:[p]))
+/// ```
+export struct RadarPanel(categories:list)
+    /// Angular category scale shared with custom axes or grids.
+    theta:Scale = Scale(kind: "category")
+    r:Scale = Scale()
+    /// Optional independent numeric scales, one per category in order.
+    scales:list = []
+    start:angle = 90deg
+    clockwise:bool = true
+    /// Shape of each level line, "polygon" or "circle".
+    rings:string = "polygon"
+    r_ticks:Ticks = Ticks()
+    grid:bool = true
+    axes:list? = none
+    layers:list = []
+    cell:vec2 = (0, 0)
+    title:text? = none
+    title_align:string = "center"
+    title_gap:length? = none
+    font_size:length? = none
+    tick_style:typ.module? = none
+    legend:Position? = none
+    legend_columns:int = 1
+    kind:string = "radar"
+end

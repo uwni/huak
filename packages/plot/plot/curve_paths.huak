@@ -9,10 +9,11 @@ import object.{append, draw, fill}
 import transform.mapped
 import "curves.huak".prepare
 import "model.huak".PreparedCurve
-import "panels.huak".{View, affine_point}
+import "panels.huak".{View, affine_point, projected_point}
+import "radial/geometry.huak" as polar
 import "scales.huak" as scales
 
-struct CurveMap(panel:View, f:function, low:float, high:float, piece:dict?, a:length, b:length, start:length, stop:length, slow_start:bool, slow_stop:bool)
+struct CurveMap(panel:View, f:function, low:float, high:float, piece:dict?, a:length, b:length, start:length, stop:length, slow_start:bool, slow_stop:bool, project:function)
 end
 
 // Make dx/dt vanish at a vertical tangent. This keeps the endpoint
@@ -46,7 +47,8 @@ fn graph_point(p:vec2, context:CurveMap) -> vec2
     elseif x > context.high then x = context.high end
     f := context.f
     y:float := f(x)
-    affine_point(panel, x, y)
+    project := context.project
+    project(panel, x, y)
 end
 
 // Raw arguments are already inside the piece. At its endpoints use
@@ -61,7 +63,8 @@ fn graph_at(x:float, context:CurveMap) -> vec2
         f := context.f
         f(x)
     end
-    affine_point(context.panel, x, y)
+    project := context.project
+    project(context.panel, x, y)
 end
 
 fn parametric_point(p:vec2, context:CurveMap) -> vec2
@@ -69,7 +72,8 @@ fn parametric_point(p:vec2, context:CurveMap) -> vec2
     high := context.high
     f := context.f
     q:vec2 := f(min(max(low+(high-low)*(p.x/1pt), low), high))
-    affine_point(context.panel, q.x, q.y)
+    project := context.project
+    project(context.panel, q.x, q.y)
 end
 
 // The original grid chooses each subdivision, including at a vertical
@@ -95,6 +99,7 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
     if start >= stop then return end
     grid := [(start*1pt, 0pt)]
     count := item.samples
+    if panel.radial != none then count = max(count, 4) end
     for i in 1:count-1 do
         j := i
         if a > b then j = count-i end
@@ -114,7 +119,8 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
         end
         if slow_start or slow_stop then point = vertical_point end
     end
-    context := CurveMap(panel, item.f, low, high, piece, a*1pt, b*1pt, start*1pt, stop*1pt, slow_start, slow_stop)
+    project := if panel.radial == none then affine_point else projected_point end
+    context := CurveMap(panel, item.f, low, high, piece, a*1pt, b*1pt, start*1pt, stop*1pt, slow_start, slow_stop, project)
     if stroke.uses_source then
         if item.kind == "prepared_graph" then
             source := draw(path(grid), stroke)
@@ -135,7 +141,15 @@ fn step_vertex(panel:View, x:any, y:any) -> vec2
 end
 
 fn step_point(p:vec2, panel:View) -> vec2
+    g := panel.radial
+    if g != none then return polar.point(g, scales.coordinate(panel.x, p.x/1pt), p.y/1pt) end
     (panel.origin.x+panel.size.x*scales.coordinate(panel.x, p.x/1pt), p.y)
+end
+
+// Hold intervals are circular arcs. Keep the original x for source-based
+// strokes and sample the radius in normalized units.
+fn polar_step_vertex(panel:View, x:any, y:any) -> vec2
+    (x*1pt, max(0, scales.coordinate(panel.y, y))*1pt)
 end
 
 fn flush(dst:picture, points:list, stroke:pen, panel:View, tolerance:length)
@@ -160,6 +174,7 @@ end
 fn staircase(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, high:float)
     vertex := affine_point
     if stroke.uses_source then vertex = step_vertex end
+    if panel.radial != none then vertex = polar_step_vertex end
     points := []
     xs := item.xs
     ys := item.ys
@@ -170,7 +185,15 @@ fn staircase(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float,
     if xs[first] > low then points += [vertex(panel, low, ys[first-1])] end
     points += [vertex(panel, xs[i], ys[i]) for i in first:stop-1]
     if xs[stop-1] < high then points += [vertex(panel, high, ys[stop-1])] end
-    flush(dst, points, stroke, panel, item.tolerance)
+    if panel.radial != none and len(points) > 1 then
+        step := max(1pt, (high-low)*1pt)
+        if stroke.uses_source then
+            source := draw(path(points), stroke, parameters: [p.x/1pt for p in points])
+            append(dst, mapped(source, step_point, panel, tolerance: item.tolerance, max_step: step))
+        else
+            append(dst, draw(mapped(path(points), step_point, panel, tolerance: item.tolerance, max_step: step), stroke))
+        end
+    else flush(dst, points, stroke, panel, item.tolerance) end
 end
 
 fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:length, low:float, high:float)
@@ -209,12 +232,12 @@ fn partitioned(dst:picture, panel:View, item:PreparedCurve, stroke:pen, width:le
             if not on_left and not on_right then
                 flush(dst, points, stroke, panel, item.tolerance)
                 points = []
-                dot := circle(affine_point(panel, a, value), max(width, 1pt))
+                dot := circle(projected_point(panel, a, value), max(width, 1pt))
                 if stroke.uses_source then append(dst, fill(dot, sample(stroke.paint, a)))
                 else append(dst, fill(dot, stroke.paint)) end
             end
         elseif b > low and a < high then
-            if kind == "curve" or (kind == "linear" and (not linear or piece["uncertainty"] > budget)) then
+            if panel.radial != none or kind == "curve" or (kind == "linear" and (not linear or piece["uncertainty"] > budget)) then
                 flush(dst, points, stroke, panel, item.tolerance)
                 points = []
                 adaptive(dst, panel, item, stroke, a, b, piece)

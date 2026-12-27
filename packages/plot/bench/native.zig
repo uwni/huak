@@ -17,6 +17,7 @@ pub fn main(init: std.process.Init) !void {
     var log: std.ArrayList(u8) = .empty;
     for ([_]struct { kind: []const u8, count: []const u8, batch: []const u8 = "1" }{
         .{ .kind = "lines", .count = "1000" },                   .{ .kind = "lines", .count = "10000" },                   .{ .kind = "lines", .count = "100000" },
+        .{ .kind = "polar", .count = "10000" },                  .{ .kind = "radar", .count = "6" },                       .{ .kind = "ruler", .count = "100" },
         .{ .kind = "scatter", .count = "1000" },                 .{ .kind = "scatter", .count = "10000" },                 .{ .kind = "scatter", .count = "100000" },
         .{ .kind = "heatmap", .count = "10000" },                .{ .kind = "lines", .count = "100", .batch = "100" },     .{ .kind = "graph", .count = "1000" },
         .{ .kind = "graph", .count = "10000" },                  .{ .kind = "pulse", .count = "1000", .batch = "10" },     .{ .kind = "ramp", .count = "1000", .batch = "10" },

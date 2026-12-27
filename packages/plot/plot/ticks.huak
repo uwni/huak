@@ -14,15 +14,18 @@ export struct TickSet(spec:Ticks, domain:scales.Domain, available:length, count:
     partition:cuts.Partition = cuts.Partition()
 end
 
-export fn bind(sets:list, spec:Ticks, mapping:cuts.Mapping, cell:vec2) -> TickSet
-    available := cuts.span(cell, mapping.along_x)
+export fn bind(sets:list, spec:Ticks, mapping:cuts.Mapping, cell:vec2; available:length? = none) -> TickSet
+    span := available ?? cuts.span(cell, mapping.along_x)
     estimate := 40pt
     if mapping.along_x then estimate = 65pt end
-    count := max(2, int(available/estimate))
+    // A spoke carries a short numeric label across its width. Refine
+    // this initial estimate against actual label boxes in the fitted plot.
+    if available != none then estimate = if mapping.along_x then 28pt else 18pt end end
+    count := max(2, int(span/estimate))
     for item in sets do
         existing:TickSet := item
         if same_ref(existing.domain, mapping.domain) and same_ref(existing.spec, spec) then
-            existing.available = min(existing.available, available)
+            existing.available = min(existing.available, span)
             existing.count = min(existing.count, count)
             return existing
         end
@@ -30,7 +33,7 @@ export fn bind(sets:list, spec:Ticks, mapping:cuts.Mapping, cell:vec2) -> TickSe
     assert(spec.decades == none or (spec.values == none and spec.step == none), "decades conflicts with values or step")
     assert(spec.step == none or spec.values == none, "step conflicts with explicit ticks")
     assert(spec.step == none or mapping.domain.kind != "category", "tick step requires a numeric scale")
-    result := TickSet(spec, mapping.domain, available, count)
+    result := TickSet(spec, mapping.domain, span, count)
     result.fixed = spec.values != none or spec.step != none or spec.decades != none
     sets += [result]
     result
@@ -113,4 +116,34 @@ export fn refine(sets:list) -> bool
         changed = true
     end
     changed
+end
+
+// Keep the original label index. Only a closed reader identifies its two
+// endpoints. The source set may at the same time serve an open ruler.
+export struct Locations
+    indices:list = []
+    distances:list = []
+end
+
+export fn locate(set:TickSet, parts:list, span:length, minor:bool, loop:bool) -> Locations
+    result := Locations()
+    seam := false
+    if minor and loop then
+        for v in set.major do
+            d := cuts.position(parts, v)
+            if d == 0pt or d == span then seam = true; break end
+        end
+    end
+    values := if minor then set.minor else set.major end
+    for i in 0:len(values)-1 do
+        d := cuts.position(parts, values[i])
+        if d == none then continue end
+        if loop and (d == 0pt or d == span) then
+            if seam then continue end
+            seam = true
+        end
+        result.indices += [i]
+        result.distances += [d]
+    end
+    result
 end

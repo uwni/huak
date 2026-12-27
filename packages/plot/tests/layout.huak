@@ -9,7 +9,7 @@ import "../plot/scales.huak" as scales
 
 fig := figure with width 480pt height 360pt
 light := theme.light()
-assert(fig.background == light.paper and fig.ink == light.ink)
+assert(fig.background == none and fig.ink == light.ink)
 grid := fig.grid_color
 assert(grid.r == light.grid.r and grid.g == light.grid.g and grid.b == light.grid.b and grid.a == light.grid.a)
 a := add_panel(fig)
@@ -66,6 +66,7 @@ e := add_panel(empty)
 plotting e do +lines x [] y []; +hist []; +scatter x [none] y [none] end
 blank := render empty
 assert(blank.width == 200pt and blank.height == 160pt)
+assert(len(render(Figure(panels: [Panel()])).paths) == 0, "empty panels must not paint the canvas")
 // A missing upper band sample contributes neither endpoint to auto limits.
 gaps := Figure(240pt, 180pt)
 gap_axis := add_panel(gaps)

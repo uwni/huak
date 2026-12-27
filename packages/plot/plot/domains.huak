@@ -1,0 +1,61 @@
+// The same domain registry serves whole figures and stand-alone rulers.
+import assertions.assert
+import "model.huak".{Scale, default_break_gap}
+import "scales.huak" as scales
+
+// Accumulate observations in figure order, including both dimensions if
+// the same object is used twice. Decorative references add no observations.
+export struct Input(source:Scale)
+    values:list = []
+    categorical:bool = false
+    radial:bool = false
+    parent:int = -1
+    kind:string? = none
+end
+
+// Register bases first, even if the only reference is via a secondary axis.
+export fn slot(inputs:list, spec:Scale, trail:list? = none) -> int
+    for i in 0:len(inputs)-1 do
+        if same_ref(inputs[i].source, spec) then return i end
+    end
+    input := Input(spec, kind: spec.kind)
+    units := spec.conversion
+    if units != none then
+        assert(spec.kind == none and spec.limits == none and not spec.reverse and len(spec.breaks) == 0 and spec.break_gap == default_break_gap, "derived scale inherits its base mapping")
+        seen := trail ?? []
+        for parent in seen do assert(not same_ref(spec, parent), "cyclic scale conversion") end
+        seen += [spec]
+        input.parent = slot(inputs, units.base, seen)
+        input.kind = "derived"
+    end
+    inputs += [input]
+    len(inputs)-1
+end
+
+export fn resolve(inputs:list) -> list
+    // Pool observations in base units before applying automatic padding once.
+    for i in len(inputs)-1:-1:0 do
+        input:Input := inputs[i]
+        units := input.source.conversion
+        if units != none then
+            inverse := units.inverse
+            if input.radial then inputs[input.parent].radial = true end
+            inputs[input.parent].values += [inverse(value) for value in input.values]
+        end
+    end
+    result := []
+    for item in inputs do
+        input:Input := item
+        spec := input.source
+        units := spec.conversion
+        if units != none then
+            result += [scales.derive(spec, units, result[input.parent])]
+        else
+            kind := "linear"
+            if input.categorical then kind = "category" end
+            result += [scales.resolve(input.values, spec.kind ?? kind, spec.limits, spec.reverse, spec:, radial: input.radial)]
+        end
+    end
+    result
+end
+

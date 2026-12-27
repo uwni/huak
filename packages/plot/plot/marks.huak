@@ -1,0 +1,99 @@
+// The locator owns the point, directed tangent and outward vector. Ink and
+// text are in page units, even on a perspective edge or a curved path.
+import assertions.assert
+import math.{abs, atan2}
+import object.{append, draw}
+import "ticks.huak" as selections
+import "labels.huak" as labels
+import "model.huak".Axis
+
+export minor_scale := 0.5
+
+export fn prepare(r, sets:list, cell:vec2; available:length? = none)
+    r.measured_ticks = none
+    r.ticks = none
+    spec := r.spec.ticks
+    if spec == none then
+        assert(r.spec.labels == none, "axis tick labels require ticks")
+        return
+    end
+    selected := selections.bind(sets, spec, r.mapping, cell, available:)
+    if r.spec.labels != none then selected.fixed = true end
+    r.ticks = selected
+end
+
+// A change to a shared selection invalidates every reader's measured text.
+export fn measure(r, font:length, style:typ.module?) -> bool
+    spec := r.spec
+    assert(spec.tick_size >= 0pt, "tick size must be nonnegative")
+    direction := spec.tick_direction
+    assert(direction == "out" or direction == "in" or direction == "both", "unknown tick direction")
+    orientation := spec.tick_orientation
+    assert(orientation == "horizontal" or orientation == "tangent" or orientation == "normal", "unknown tick orientation")
+    selected := r.ticks
+    tick := 0pt
+    if selected != none then
+        measured := r.measured_ticks
+        if measured != none and same_ref(measured, selected.major) then return false end
+        r.measured_ticks = selected.major
+        r.bodies = labels.tick_labels(selected.major, r.mapping.domain.kind, spec.labels, spec.labels_visible, spec.format, spec.font_size ?? font, spec.tick_style ?? style)
+        tick = spec.tick_size
+    else r.bodies = [] end
+    r.tick_span = (0pt, tick)
+    if direction == "in" then r.tick_span = (0pt, -tick) end
+    if direction == "both" then r.tick_span = (-tick/2, tick/2) end
+    r.tick_label_offset = tick+3pt
+    true
+end
+
+export fn rotation(spec, tangent:vec2, normal:vec2) -> angle
+    if spec.tick_orientation == "horizontal" then return spec.tick_rotation end
+    v := if spec.tick_orientation == "normal" then normal else tangent end
+    // Use the upright representative of the unoriented baseline.
+    if v.x < 0 or (v.x == 0 and v.y < 0) then v = -v end
+    atan2(v.y, v.x)+spec.tick_rotation
+end
+
+export fn segment(dst:picture, a:vec2, b:vec2, stroke:pen)
+    append(dst, draw(path(a, b), stroke))
+end
+
+// A one-sided terminal mark is a leg of the shaft. A two-sided mark
+// crosses it, in the same stroke to avoid doubling translucent paint.
+export struct TerminalTicks
+    low:vec2? = none
+    high:vec2? = none
+    both:bool = false
+end
+
+export fn join(ticks:TerminalTicks, spec:Axis, gaps:list, distance:length, span:length, normal:vec2, tip:length, minor:bool; loop:bool = false) -> bool
+    if not spec.line_visible then return false end
+    for gap in gaps do
+        if abs(distance-gap.start) < 1e-8pt or abs(distance-gap.stop) < 1e-8pt then return true end
+    end
+    if loop or not spec.ticks_visible or spec.tick_size == 0pt then return false end
+    if minor then tip = tip*minor_scale end
+    if abs(distance) < 1e-8pt then
+        if ticks.low == none then ticks.low = normal*tip end
+    elseif abs(distance-span) < 1e-8pt then
+        if ticks.high == none then ticks.high = normal*tip end
+    else return false end
+    true
+end
+
+// Straight edges can stream through this function without allocating a
+// position list. A shaft can take ownership of a terminal stroke.
+export fn paint(dst:picture, r, i:int, minor:bool, at:vec2, out:vec2, ink:pen, anchor:vec2, rotation:angle, offset:length; joined:bool = false)
+    if not joined and r.spec.ticks_visible and r.spec.tick_size > 0pt then
+        span := r.tick_span
+        if minor then span = span*minor_scale end
+        segment(dst, at+out*span.x, at+out*span.y, ink)
+    end
+    if not minor and r.spec.labels_visible then
+        labels.place(dst, r.bodies[i], at+out*offset, anchor, rotation)
+    end
+end
+
+export fn reach(size:vec2, normal:vec2) -> length
+    (abs(normal.x)*size.x+abs(normal.y)*size.y)/2
+end

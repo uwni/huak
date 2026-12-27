@@ -21,7 +21,6 @@ import object.fill
 /// p := add_panel(f)
 /// insert(p,area([0,1,2,3,4],[1,4,2,3,1],fill: wash))
 /// default drawing picture(192,84) do
-///     +fill(rectangle((0,0),192,84),c.white)
 ///     tiles := [rectangle((x,y),12,12)
 ///               for y in 0:12:72 for x in (y%24):24:180]
 ///     +fill(geometry.compound(tiles),c.hex("bcbcbc"))

@@ -1,0 +1,14 @@
+import "../plot.huak".*
+import geometry.{arc, bezier}
+import object.append
+import color.hex
+p := picture(382pt, 164pt)
+ink := pen(hex("#0d5977"), 0.86pt)
+scale := Scale(limits: [0, 100])
+marks := Ticks(step: 10, minor: true)
+dial := arc((91pt, 73pt), 64pt, 215deg, -250deg)
+rail := bezier((206pt, 39pt), (224pt, 172pt), (324pt, 3pt), (361pt, 122pt))
+for curve in [dial, rail] do
+    append(p, axis_on(curve, scale, ticks: marks, pen: ink, tick_size: 4pt))
+end
+default p

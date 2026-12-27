@@ -1,0 +1,39 @@
+import "../plot.huak".*
+import assertions.assert
+import geometry.{circle, arc, reverse, point_at}
+import math.{abs, norm}
+o := (0pt, 0pt)
+function_scale := Scale(limits: [0, 360])
+ticks := Ticks(step: 45, minor: true)
+for curve in [circle(o, 72pt), reverse(circle(o, 72pt)), arc(o, 72pt, 90deg, 360deg), arc(o, 72pt, 90deg, -360deg)] do
+    marks := axis_on(curve, function_scale, ticks:, line_visible: false, labels_visible: false).paths
+    assert(len(marks) == 40)
+    for j in 0:39 do
+        a := point_at(marks[j], 0)
+        b := point_at(marks[j], 1)
+        assert(abs(norm(a)-72pt) < 1e-8pt)
+        assert(abs(norm(b)-72pt-(if j < 8 then 3pt else 1.5pt end)) < 1e-8pt)
+    end
+end
+quarter := arc(o, 30pt, 0deg, 90deg)
+assert(len(axis_on(quarter, function_scale, ticks:, line_visible: false, labels_visible: false).paths) == 41)
+assert(len(axis_on(quarter, function_scale, ticks: Ticks(values: [0, 360]), labels_visible: false).paths) == 1)
+assert(len(axis_on(quarter, function_scale, ticks: none).paths) == 1)
+ends := Ticks(values: [0], minor: [360])
+assert(len(axis_on(circle(o, 72pt), function_scale, ticks: ends, line_visible: false, labels_visible: false).paths) == 1)
+assert(len(axis_on(quarter, function_scale, ticks: ends, line_visible: false, labels_visible: false).paths) == 2)
+bent := path(o, (10pt, 0pt), (10pt, 30pt))
+mid := axis_on(bent, ticks: Ticks(values: [0.5]), line_visible: false, tick_direction: "both", tick_size: 6pt).paths[0]
+assert(norm(point_at(mid, 0)-(13pt, 10pt)) < 1e-8pt)
+assert(norm(point_at(mid, 1)-(7pt, 10pt)) < 1e-8pt)
+broken := Scale(limits: [0, 100], breaks: [[30, 70]], reverse: true)
+assert(len(axis_on(quarter, broken, ticks: Ticks(values: [0, 30, 50, 70, 100]), labels_visible: false).paths) == 4)
+// Camera, straight edge and path retain the same label options.
+f := Figure(460pt, 210pt)
+line := add_panel(f, Panel(x: function_scale))
+insert(line, Axis("bottom", function_scale, ticks: Ticks(step: 90), tick_orientation: "normal", tick_direction: "in"))
+surface := add_panel3d(f, Panel3D(cell: (0, 1)))
+insert3d(surface, Axis3D("z", surface.z, ticks: Ticks(step: 0.5), tick_direction: "both", tick_orientation: "tangent"))
+assert(len(render(f).paths) > 0)
+default axis_on(arc(o, 100pt, 0deg, 225deg), function_scale, ticks:, side: "right", tick_orientation: "tangent")
+print("path axis checks passed")

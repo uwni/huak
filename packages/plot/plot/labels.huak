@@ -16,6 +16,13 @@ export fn literal(value:string, size:length = 9pt, tick_style:typ.module? = none
 end
 
 export fn number(value:float, size:length = 9pt, format:string = "auto", tick_style:typ.module? = none) -> text
+    if format == "degrees" then
+        if tick_style == none then return typ[#text(size:huak.size)[#calc.round(huak.value,digits:8)°]]
+        else
+            typ.show tick_style.style
+            return typ[#text(size:huak.size)[#calc.round(huak.value,digits:8)°]]
+        end
+    end
     assert(format == "auto" or format == "scientific" or format == "fixed" or format == "power10", "unknown tick format")
     // A fixed form prints the value; a scaled form prints the mantissa times
     // a power of ten, and a power form only the power, for a unit mantissa.

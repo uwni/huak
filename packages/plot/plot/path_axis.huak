@@ -1,0 +1,181 @@
+// A one-dimensional axis may follow any single contour. The measured path
+// owns only geometry. Numeric choices always come from the shared TickSet.
+import assertions.assert
+import math.{abs, max}
+import geometry.{measure, point_at, samples_at_length, trimmed, joined, compound, signed_area}
+import object.{append, draw}
+import theme
+import "model.huak".{Scale, Ticks, Axis}
+import "domains.huak" as domains
+import "breaks.huak" as cuts
+import "axes.huak".AxisLayout
+import "ticks.huak" as selections
+import "marks.huak" as marks
+import "labels.huak" as labels
+
+struct Site(i:int, minor:bool, at:vec2, normal:vec2)
+    joined:bool = false
+    rotation:angle = 0deg
+    offset:length = 0pt
+    size:vec2 = (0pt, 0pt)
+end
+
+struct Heading(body:text, at:vec2, normal:vec2, offset:length, size:vec2)
+end
+
+export struct Layout(axis:AxisLayout, curve:path, metric:measure, right:bool, parts:cuts.Partition)
+    sites:list = []
+    terminals:marks.TerminalTicks = marks.TerminalTicks()
+    heading:Heading? = none
+end
+
+fn touches(a:Site, b:Site) -> bool
+    delta := a.at+a.normal*a.offset-b.at-b.normal*b.offset
+    abs(delta.x) < (a.size.x+b.size.x)/2+2pt and abs(delta.y) < (a.size.y+b.size.y)/2+2pt
+end
+
+export fn layout(axis:AxisLayout, curve:path, metric:measure, right:bool, loop:bool; omit_start:bool = false) -> Layout
+    spec := axis.spec
+    // The same angular scale may be drawn on multiple concentric arcs.
+    // Each has its own length, even when it reads the same tick selection.
+    partition := cuts.partition(axis.mapping.domain, metric.length)
+    plan := Layout(axis, curve, metric, right, partition)
+    plan.terminals.both = spec.tick_direction == "both"
+    set := axis.ticks
+    if set != none then locate(plan, set, loop, omit_start) end
+    body := spec.label
+    if body != none then
+        mid := geometry.sample_at_fraction(metric, 0.5)
+        t:vec2 := mid[2]
+        out := if right then (t.y, -t.x) else (-t.y, t.x) end
+        depth := axis.tick_label_offset
+        for s in plan.sites do depth = max(depth, s.offset+marks.reach(s.size, s.normal)) end
+        size := labels.extent(body)
+        plan.heading = Heading(body, mid[1], out, depth+3pt+marks.reach(size, out), size)
+    end
+    plan
+end
+
+fn locate(plan:Layout, set:selections.TickSet, loop:bool, omit_start:bool)
+    axis := plan.axis
+    spec := axis.spec
+    partition := plan.parts
+    metric := plan.metric
+    for minor in [false, true] do
+        if minor and not spec.ticks_visible then break end
+        positions := selections.locate(set, partition.pieces, metric.length, minor, loop)
+        rows := samples_at_length(metric, positions.distances)
+        for j in 0:len(rows)-1 do
+            if omit_start and positions.distances[j] == 0pt then continue end
+            i := positions.indices[j]
+            row := rows[j]
+            tangent:vec2 := row[2]
+            out := if plan.right then (tangent.y, -tangent.x) else (-tangent.y, tangent.x) end
+            s := Site(i, minor, row[1], out)
+            if not minor and spec.labels_visible then
+                s.rotation = marks.rotation(spec, tangent, out)
+                s.size = labels.extent(axis.bodies[i], s.rotation)
+                s.offset = axis.tick_label_offset+marks.reach(s.size, out)
+                if not set.fixed and set.fit == set.count and set.count > 2 then
+                    for previous in plan.sites do
+                        if touches(previous, s) then
+                            set.fit = max(2, int(set.count*0.8))
+                            break
+                        end
+                    end
+                end
+            elseif spec.ticks_visible then
+                s.offset = max(0pt, axis.tick_span.y)
+                if minor then s.offset = s.offset*marks.minor_scale end
+            end
+            s.joined = marks.join(plan.terminals, spec, partition.gaps, positions.distances[j], metric.length, out, axis.tick_span.y, minor, loop:)
+            plan.sites += [s]
+        end
+    end
+end
+
+fn spine(dst:picture, plan:Layout, ink:pen)
+    parts := plan.parts
+    both := plan.terminals.both
+    for piece in parts.pieces do
+        shaft := plan.curve
+        if len(parts.gaps) > 0 then
+            ends := samples_at_length(plan.metric, [piece.start, piece.stop])
+            shaft = trimmed(shaft, ends[0][3], ends[1][3])
+        end
+        low := plan.terminals.low; high := plan.terminals.high
+        if low != none and piece.start == 0pt then
+            a := point_at(shaft, 0)
+            if both then shaft = compound([shaft, path(a-low, a+low)])
+            else shaft = joined(path(a+low, a), shaft) end
+        end
+        if high != none and piece.stop == plan.metric.length then
+            b := point_at(plan.curve, len(plan.curve))
+            if both then shaft = compound([shaft, path(b-high, b+high)])
+            else shaft = joined(shaft, path(b, b+high)) end
+        end
+        append(dst, draw(shaft, ink))
+    end
+    for gap in parts.gaps do
+        for row in samples_at_length(plan.metric, [gap.start, gap.stop]) do
+            t:vec2 := row[2]
+            slash := t*2pt+(-t.y, t.x)*4pt
+            marks.segment(dst, row[1]-slash, row[1]+slash, ink)
+        end
+    end
+end
+
+export fn paint(dst:picture, plan:Layout, ink:pen)
+    r := plan.axis
+    stroke := r.spec.pen ?? ink
+    if r.spec.line_visible then spine(dst, plan, stroke) end
+    for s in plan.sites do
+        marks.paint(dst, r, s.i, s.minor, s.at, s.normal, stroke, (0.5, 0.5), s.rotation, s.offset, joined: s.joined)
+    end
+    heading := plan.heading
+    if heading != none then labels.place(dst, heading.body, heading.at+heading.normal*heading.offset) end
+end
+
+/// Draw a ruler on a path. An open path labels its left side. On a closed
+/// curve labels face outwards and the two endpoint ticks coincide.
+///
+/// ```example
+/// import "@self/plot".*
+/// import geometry.arc
+/// default axis_on(arc((0,0),65pt,0deg,180deg),
+///     Scale(limits: [0,100]),ticks: Ticks(step: 20, minor: true),side: "right")
+/// ```
+export fn axis_on(curve:path, scale:Scale = Scale(limits: [0, 1]); ticks:Ticks? = Ticks(), side:string = "auto", labels:list? = none, format:string = "auto", pen:pen? = none, tick_size:length = 3pt, tick_direction:string = "out", tick_orientation:string = "horizontal", tick_rotation:angle = 0deg, line_visible:bool = true, ticks_visible:bool = true, labels_visible:bool = true, font_size:length = 9pt, tick_style:typ.module? = none) -> picture
+    m := measure(curve)
+    assert(m.contours == 1 and m.length > 0pt, "axis_on requires one nonempty contour")
+    assert(side == "auto" or side == "left" or side == "right", "axis_on side must be auto, left or right")
+    loop := point_at(curve, 0) == point_at(curve, len(curve))
+    right := side == "right" or (side == "auto" and loop and signed_area(curve) > 0)
+    inputs := []
+    index := domains.slot(inputs, scale)
+    if scale.kind == "category" then
+        values := if ticks != none then ticks.values ?? [] else [] end
+        assert(len(values) > 0, "a category ruler requires explicit values")
+        inputs[index].values = values
+    end
+    domain := domains.resolve(inputs)[index]
+    mapping := cuts.Mapping(domain, true)
+    spec := Axis(side, scale, ticks:, labels:, format:, pen:, tick_size:, tick_direction:, tick_orientation:, tick_rotation:, line_visible:, ticks_visible:, labels_visible:, font_size:, tick_style:)
+    r := AxisLayout(spec, mapping)
+    sets := []
+    marks.prepare(r, sets, (m.length, m.length), available: m.length)
+    selections.initial(sets)
+    dst := picture()
+    again := true
+    while again do
+        marks.measure(r, font_size, tick_style)
+        plan := layout(r, curve, m, right, loop)
+        again = selections.refine(sets)
+        if not again then paint(dst, plan, default_ink()) end
+    end
+    dst
+end
+
+fn default_ink() -> pen
+    pen(theme.light().ink, 0.6pt)
+end

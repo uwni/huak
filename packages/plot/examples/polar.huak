@@ -1,0 +1,32 @@
+import "../plot.huak".*
+import color.hex
+
+// One set of synthetic samples. Plot the same function against the same
+// scales twice. Only the full circle identifies the two endpoint labels.
+fn response(theta:float) -> float
+    56+22*math.cos((theta-25)*2deg)+13*math.cos((theta+4)*3deg)+6*math.cos((theta-22)*1deg)
+end
+phase := Scale(limits: [0, 360])
+gain := Scale(limits: [0, 100])
+angles := Ticks(step: 45, minor: true)
+levels := Ticks(step: 20)
+model := Graph(response, [0, 360], width: 1.7pt)
+samples := [i*45 for i in 0:7]
+data := Scatter(samples, [response(a) for a in samples], marker: marker(size: 5pt, stroked: false), clip: false)
+fig := Figure(632pt, 292pt, margin: 9pt, gap: 10pt, ink: hex("#1f354a"), grid_color: hex("#b6c9d8"), palette: [hex("#006fb1")])
+a := add_panel(fig, Panel(x: phase, y: gain))
+b := add_panel(fig, PolarPanel(theta: phase, r: gain, theta_ticks: angles, r_ticks: levels, cell: (0, 1)))
+plotting a do
+    title typ[*Response by phase*]
+    +Axis("bottom", phase, ticks: angles, format: "degrees")
+    +Axis("left", gain, ticks: levels)
+    +model
+    +data
+end
+fig.grids += [Grid(x: phase, ticks: angles, across: [a]), Grid(y: gain, ticks: levels, across: [a])]
+plotting_polar b do
+    title typ[*Polar response*]
+    +model
+    +data
+end
+default render(fig)

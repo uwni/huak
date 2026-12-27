@@ -41,7 +41,7 @@ export fn degenerate_pad(value:float) -> float
     max(abs(value)*0.05, 0.5)
 end
 
-export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool = false; spec:Scale = Scale()) -> Domain
+export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool = false; spec:Scale = Scale(), radial:bool = false) -> Domain
     assert(kind == "linear" or kind == "log10" or kind == "category", "unknown axis scale: "+kind)
     cats := []
     low := 0.0
@@ -63,6 +63,9 @@ export fn resolve(values:list, kind:string, limits:list? = none, reversed:bool =
         end
     end
     if kind == "category" then low = -0.5; high = max(0.5, float(len(cats))-0.5)
+    elseif found and radial and kind == "linear" and low >= 0 then
+        low = 0.0
+        if high == 0 then high = 1.0 else high = high*1.05 end
     elseif found then
         pad := (high-low)*0.05
         if pad == 0 then pad = degenerate_pad(low) end

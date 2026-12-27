@@ -1,6 +1,7 @@
 // A render owns one domain per Scale, projected per panel and direction.
 import assertions.assert
-import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, ColorScale, horizontal, validate_cell, default_break_gap}
+import math.max
+import "model.huak".{Figure, Panel, Scale, Axis, Endpoint, Errorbars, Band, ColorScale, horizontal, validate_cell}
 import "plot3d/model.huak".{Panel3D, Axis3D, validate_panel3d}
 import "axes.huak".AxisLayout
 import "plot3d/axes.huak".{Axis3DLayout, Fit3D}
@@ -8,8 +9,11 @@ import "breaks.huak".Mapping
 export Mapping
 import "breaks.huak" as cuts
 import "scales.huak" as scales
+import "domains.huak".{Input, slot, resolve}
 import "statistics.huak" as statistics
 import "plot3d/prepare.huak" as prepare3d
+import "radial/prepare.huak" as radial
+import "radial/geometry.huak" as polar
 
 export struct LegendEntry(index:int, label:text)
     endpoint:Endpoint? = none
@@ -24,6 +28,7 @@ export struct View
     z:scales.Domain? = none
     is_3d:bool = false
     fit3d:Fit3D? = none
+    radial:polar.Layout? = none
     axes:list = []
     // Shared figure domains include conversions used only by a grid.
     domains:list = []
@@ -62,60 +67,6 @@ export fn errorbar_upper(item:Errorbars) -> list
         end
     end
     upper
-end
-
-// Accumulate observations in figure order, including both dimensions if
-// the same object is used twice. Decorative references add no observations.
-struct Input(source:Scale)
-    values:list = []
-    categorical:bool = false
-    parent:int = -1
-    kind:string? = none
-end
-
-// Register bases first, even if the only reference is via a secondary axis.
-fn slot(inputs:list, spec:Scale, trail:list? = none) -> int
-    for i in 0:len(inputs)-1 do
-        if same_ref(inputs[i].source, spec) then return i end
-    end
-    input := Input(spec, kind: spec.kind)
-    units := spec.conversion
-    if units != none then
-        assert(spec.kind == none and spec.limits == none and not spec.reverse and len(spec.breaks) == 0 and spec.break_gap == default_break_gap, "derived scale inherits its base mapping")
-        seen := trail ?? []
-        for parent in seen do assert(not same_ref(spec, parent), "cyclic scale conversion") end
-        seen += [spec]
-        input.parent = slot(inputs, units.base, seen)
-        input.kind = "derived"
-    end
-    inputs += [input]
-    len(inputs)-1
-end
-
-fn domains(inputs:list) -> list
-    // Pool observations in base units before applying automatic padding once.
-    for i in len(inputs)-1:-1:0 do
-        input:Input := inputs[i]
-        units := input.source.conversion
-        if units != none then
-            inverse := units.inverse
-            inputs[input.parent].values += [inverse(value) for value in input.values]
-        end
-    end
-    result := []
-    for item in inputs do
-        input:Input := item
-        spec := input.source
-        units := spec.conversion
-        if units != none then
-            result += [scales.derive(spec, units, result[input.parent])]
-        else
-            kind := "linear"
-            if input.categorical then kind = "category" end
-            result += [scales.resolve(input.values, spec.kind ?? kind, spec.limits, spec.reverse, spec:)]
-        end
-    end
-    result
 end
 
 fn collect(input:Input, item:any, axis:string)
@@ -190,6 +141,7 @@ end
 // Resolve object identities to dense indices while collecting observations.
 // The second pass only reads these indices and cannot register a new scale.
 struct Prepared(x:int, y:int)
+    radial:radial.Description? = none
     z:int = -1
     is_3d:bool = false
     axis_scales:list = []
@@ -198,12 +150,13 @@ struct Prepared(x:int, y:int)
     groups:list = []
 end
 
-fn prepare_layers(panel:Panel, inputs:list) -> Prepared
+fn prepare_layers(layers:list, axes:list, xscale:Scale, yscale:Scale, inputs:list) -> Prepared
     groups := {}
     ordered := []
-    result := Prepared(slot(inputs, panel.x), slot(inputs, panel.y))
-    for i in 0:len(panel.layers)-1 do
-        layer:any := panel.layers[i]
+    result := Prepared(slot(inputs, xscale), slot(inputs, yscale))
+    for i in 0:len(layers)-1 do
+        layer:any := layers[i]
+        assert(layer.kind != "radar_series", "Radar requires a radar panel")
         x := result.x; y := result.y
         if layer.x != none then x = slot(inputs, layer.x) end
         if layer.y != none then y = slot(inputs, layer.y) end
@@ -215,7 +168,7 @@ fn prepare_layers(panel:Panel, inputs:list) -> Prepared
         result.groups += [group]
         ordered += [[]]
     end
-    result.axis_scales = [slot(inputs, axis.scale) for axis in panel.axes]
+    result.axis_scales = [slot(inputs, axis.scale) for axis in axes]
     for key in keys(groups) do
         group:Group := groups[key]
         expanded := statistics.expand(group.layers, inputs[group.x].kind, inputs[group.y].kind, group.indices)
@@ -329,24 +282,32 @@ export fn prepare(fig:Figure) -> list
     inputs := []; prepared := []
     for i in 0:len(fig.panels)-1 do
         panel:any := fig.panels[i]
+        validate_cell(panel.cell)
+        for j in 0:i-1 do assert(fig.panels[j].cell != panel.cell, "panel cell is already occupied") end
         if panel.kind == "panel3d" then
             p3:Panel3D := panel
             validate_panel3d(p3)
-            for j in 0:i-1 do assert(fig.panels[j].cell != p3.cell, "panel cell is already occupied") end
             prepared += [prepare_layers3d(p3, inputs)]
+        elseif panel.kind == "polar" or panel.kind == "radar" then
+            d := radial.describe(panel, inputs)
+            if d.categories != none then
+                prepared += [Prepared(slot(inputs, d.theta), slot(inputs, d.r), radial: d, layers: panel.layers, indices: [k for k in 0:len(panel.layers)-1], axis_scales: [slot(inputs, a.scale) for a in d.axes])]
+            else
+                data := prepare_layers(panel.layers, d.axes, d.theta, d.r, inputs)
+                data.radial = d
+                prepared += [data]
+            end
         else
             p2:Panel := panel
-            validate_cell(p2.cell)
-            for j in 0:i-1 do assert(fig.panels[j].cell != p2.cell, "panel cell is already occupied") end
-            prepared += [prepare_layers(p2, inputs)]
+            prepared += [prepare_layers(p2.layers, p2.axes, p2.x, p2.y, inputs)]
         end
     end
     for grid in fig.grids do
-        for scale in [grid.x, grid.y, grid.z] do
+        for scale in [grid.x, grid.y, grid.z, grid.theta, grid.r] do
             if scale != none and scale.conversion != none then slot(inputs, scale) end
         end
     end
-    resolved := domains(inputs)
+    resolved := resolve(inputs)
     views := []
     for i in 0:len(fig.panels)-1 do
         panel:any := fig.panels[i]
@@ -362,15 +323,28 @@ export fn prepare(fig:Figure) -> list
             view.axes = [Axis3DLayout(p3.axes[j], Mapping(resolved[data.axis_scales[j]], p3.axes[j].axis != "z")) for j in 0:len(p3.axes)-1]
             views += [view]
         else
-            p2:Panel := panel
-            view := View(source: p2, layers: data.layers, series_indices: data.indices, x:, y:, domains: resolved)
+            view := View(source: panel, layers: data.layers, series_indices: data.indices, x:, y:, domains: resolved)
             bind(view, x, true)
             bind(view, y, false)
             view.bindings = [Binding(bind(view, resolved[group.x], true), bind(view, resolved[group.y], false)) for group in data.groups]
-            for j in 0:len(p2.axes)-1 do
-                spec:Axis := p2.axes[j]
-                m := bind(view, resolved[data.axis_scales[j]], horizontal(spec.side))
+            d := data.radial
+            if d != none then
+                view.radial = polar.make(d, x, y, resolved)
+                if d.categories != none then view.bindings = [Binding(view.maps[0], view.maps[1]) for i in data.indices] end
+                for idx in d.spokes do bind(view, resolved[idx], false) end
+            end
+            axis_list:list := if d != none then d.axes else panel.axes end
+            for j in 0:len(axis_list)-1 do
+                spec:Axis := axis_list[j]
+                first := if d != none then spec.side == "theta" else horizontal(spec.side) end
+                m := bind(view, resolved[data.axis_scales[j]], first)
                 view.axes += [AxisLayout(spec, m)]
+            end
+            if d != none then
+                for m in view.maps do
+                    assert(len(root(m.domain).spec.breaks) == 0, "radial panels do not support scale breaks")
+                    assert(m.along_x or m.domain.kind != "category", "radius requires a numeric scale")
+                end
             end
             views += [view]
         end
@@ -379,6 +353,7 @@ export fn prepare(fig:Figure) -> list
 end
 
 export fn point(panel:View, x:any, y:any) -> vec2
+    if panel.radial != none then return projected_point(panel, x, y) end
     result := affine_point(panel, x, y)
     for i in 0:1 do
         partition := panel.maps[i].partition
@@ -401,6 +376,29 @@ end
 // clipping then finds the actual crossings, including lines with both ends outside.
 export fn affine_point(panel:View, x:any, y:any) -> vec2
     panel.origin+(panel.size.x*scales.coordinate(panel.x, x), panel.size.y*scales.coordinate(panel.y, y))
+end
+
+// The center is the lower physical bound of a radius. Continuing through
+// it would draw out-of-range geometry on the opposite spoke.
+export fn projected_point(panel:View, x:any, y:any) -> vec2
+    g := panel.radial
+    if g != none then return polar.point(g, scales.coordinate(panel.x, x), max(0, scales.coordinate(panel.y, y))) end
+    affine_point(panel, x, y)
+end
+
+// Samples outside the angular domain would wrap into the visible region.
+// Keep the original row indices (per-point sizes and colors use them).
+fn polar_sample(panel:View, x:any, y:any) -> vec2?
+    g := panel.radial
+    if g == none then return none end
+    u := scales.coordinate(panel.x, x)
+    v := scales.coordinate(panel.y, y)
+    if u < 0 or u > 1 or v < 0 then return none end
+    polar.point(g, u, v)
+end
+
+export fn sampler(panel:View) -> function
+    if panel.radial == none then affine_point else polar_sample end
 end
 
 fn raw_value(scale:scales.Domain, item:any, value:float, dimension:string, row:int) -> float

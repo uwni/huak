@@ -176,7 +176,8 @@ end
 /// default render(fig)
 /// ```
 export struct Axis(
-    /// Choose `"left"`, `"right"`, `"top"` or `"bottom"`.
+    /// Choose `"left"`, `"right"`, `"top"` or `"bottom"` on a Cartesian panel.
+    /// Polar and radar panels use `"theta"` and `"r"`.
     side:string,
     /// Mapping shared with the data shown along this axis.
     scale:Scale,
@@ -191,7 +192,7 @@ export struct Axis(
     line_visible:bool = true
     /// One pre-typeset label per major tick.
     labels:list? = none
-    /// Number format, one of `"auto"`, `"fixed"`, `"scientific"` or `"power10"`.
+    /// Number format, one of `"auto"`, `"fixed"`, `"scientific"`, `"degrees"` or `"power10"`.
     format:string = "auto"
     /// Axis title, separate from the tick labels.
     label:text? = none
@@ -209,6 +210,8 @@ export struct Axis(
     tick_size:length = 3pt
     /// Rotate major tick labels by this angle.
     tick_rotation:angle = 0deg
+    /// Label baseline before rotation, "horizontal", "tangent" or "normal".
+    tick_orientation:string = "horizontal"
     /// Show tick marks independently of the labels.
     ticks_visible:bool = true
     /// Show tick text independently of the marks.
@@ -1271,6 +1274,10 @@ export struct Grid
     y:Scale? = none
     /// Place grid lines at z tick positions.
     z:Scale? = none
+    /// Draw spokes at angular ticks in polar panels.
+    theta:Scale? = none
+    /// Draw level lines in polar or radar panels.
+    r:Scale? = none
     /// Use the axis tick object to match its positions exactly.
     ticks:Ticks
     /// Draw `"major"` or `"minor"` locations.
@@ -1306,8 +1313,8 @@ export struct Figure(
     margin:length = 0pt
     /// Space separating adjacent cells.
     gap:length = 16pt
-    /// Canvas color. Use `none` for a transparent background.
-    background:color? = defaults.paper
+    /// Optional canvas color. Figures are transparent by default.
+    background:color? = none
     /// Nonempty sequence of layer colors.
     palette:list? = none
     /// Size of generated text, inherited unless overridden.
@@ -1347,7 +1354,8 @@ end
 /// b.title = typ[After]
 /// default render(f)
 /// ```
-export fn add_panel(fig:Figure, panel:Panel = Panel()) -> Panel
+export fn add_panel(fig:Figure, panel = Panel()) -> type(panel)
+    assert(panel.kind == "panel" or panel.kind == "polar" or panel.kind == "radar", "use add_panel3d for a 3D panel")
     validate_cell(panel.cell)
     for existing in fig.panels do assert(existing.cell != panel.cell, "panel cell is already occupied") end
     fig.panels += [panel]
@@ -1403,15 +1411,27 @@ end
 /// Append an axis to `target.axes` or a checked layer to `target.layers`. Use
 /// this in a loop or a helper that receives a panel. The `add_panel` example uses
 /// the returned panels as targets.
-export fn insert(target:Panel, item:any)
+export fn insert(target:any, item:any)
+    radial := target.kind == "polar" or target.kind == "radar"
+    assert(radial or target.kind == "panel", "use plotting3d for a 3D panel")
     if item.kind == "axis" then
         s:Axis := item
-        horizontal(s.side)
-        target.axes += [s]
+        if radial then
+            assert(s.side == "theta" or s.side == "r", "radial axis requires theta or r")
+            add_axis(target, s)
+        else
+            horizontal(s.side)
+            target.axes += [s]
+        end
     else
         validate_layer(item)
         target.layers += [item]
     end
+end
+
+fn add_axis(target:any, spec:Axis)
+    if target.axes == none then target.axes = [] end
+    target.axes += [spec]
 end
 
 /// Copy a layer and give it explicit x and y scales. To overlay an independent
@@ -1550,7 +1570,7 @@ end
 ///     ylim [0,5]
 ///     +Axis("bottom",p.x,ticks: Ticks())
 ///     +Axis("left",p.y,ticks: Ticks())
-///     m := marker("circle",size: 11pt,fill: c.white)
+///     m := marker("circle",size: 11pt,filled: false,gap: 1pt)
 ///     ring := stroked(m,pen(c.cinnabar,2pt))
 ///     +Lines([0,1,2,3],[3,2,4,1],marker: ring)
 /// end

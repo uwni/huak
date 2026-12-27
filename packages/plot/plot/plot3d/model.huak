@@ -31,7 +31,7 @@ export struct Axis3D(
     line_visible:bool = true
     /// One pre-typeset label per major tick.
     labels:list? = none
-    /// Number format, one of `"auto"`, `"fixed"`, `"scientific"` or `"power10"`.
+    /// Number format, one of `"auto"`, `"fixed"`, `"scientific"`, `"degrees"` or `"power10"`.
     format:string = "auto"
     /// Title for this dimension.
     label:text? = none
@@ -39,6 +39,12 @@ export struct Axis3D(
     pen:pen? = none
     /// Length of the major tick marks.
     tick_size:length = 3pt
+    /// Direction relative to the projected edge, "out", "in" or "both".
+    tick_direction:string = "out"
+    /// Optional extra rotation after orienting the baseline.
+    tick_rotation:angle = 0deg
+    /// Use "horizontal", "tangent" or "normal".
+    tick_orientation:string = "horizontal"
     /// Show tick marks independently of the labels.
     ticks_visible:bool = true
     /// Show tick text independently of the marks.
@@ -568,7 +574,7 @@ export struct Panel3D
     light:vec3? = none
     /// Show the enclosing back planes.
     walls:bool = true
-    /// Color used for the back planes.
+    /// Optional fill for the back planes. Only their edges are drawn by default.
     wall_color:color? = none
     /// Typeset heading above the data box.
     title:text? = none

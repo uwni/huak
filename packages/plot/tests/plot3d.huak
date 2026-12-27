@@ -35,6 +35,13 @@ assert(views[1].z.low <= 0 and views[1].z.high >= 4, "3D z domain includes basel
 pic := render(fig)
 assert(len(pic.children) > 0, "mixed 2D/3D render produces content")
 
+// A default box keeps its edges without backing the plot with filled faces.
+box := Panel3D()
+box_fig := Figure(panels: [box])
+edges := len(render(box_fig).paths)
+box.wall_color = rgb(0.8, 0.6, 0.5)
+assert(edges > 0 and len(render(box_fig).paths) > edges)
+
 // 2) Negative bars and vertical gradient mode on Heatmap3D, unequal edges, tight Lego mode.
 fig_neg := Figure(320pt, 240pt)
 p_neg := add_panel3d(fig_neg)

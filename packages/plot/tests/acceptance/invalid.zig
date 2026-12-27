@@ -3,7 +3,7 @@
 //! figure `f` and runs it through the real CLI.
 pub const Case = struct { source: []const u8, expected: []const u8 };
 
-pub const cases = [_]Case{
+pub const cases = @import("radial.zig").cases ++ [_]Case{
     .{ .source = "inside(x: -0.1)", .expected = "legend x must be between 0 and 1" },
     .{ .source = "inside(y: 1.1)", .expected = "legend y must be between 0 and 1" },
     .{ .source = "outside(\"right\", at: -0.1)", .expected = "legend at must be between 0 and 1" },

@@ -1,0 +1,12 @@
+import "../plot.huak".*
+import color.hex
+
+names := ["Precision", "Speed", "Capacity", "Efficiency", "Coverage", "Reliability"]
+p := RadarPanel(names, r: Scale(limits: [0, 100]), r_ticks: Ticks(step: 20), legend_columns: 2)
+points := marker(size: 5pt, stroked: false, gap: 0.8pt)
+plotting_radar p do
+    +Radar([90, 62, 81, 57, 83, 72]) marked points named typ[Model A]
+    +Radar([61, 87, 54, 85, 63, 93]) marked points named typ[Model B]
+    legend outside("bottom", gap: 8pt)
+end
+default render(Figure(354pt, 308pt, panels: [p], margin: 6pt, line_width: 1.45pt, grid_color: hex("#b3c5d3"), palette: [hex("#007964"), hex("#c14d20")]))

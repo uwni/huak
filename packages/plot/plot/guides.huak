@@ -3,9 +3,10 @@ import math.{min, max}
 import colors.alpha
 import geometry.{rectangle}
 import object.{append, draw, fill, bounds}
-import transform.translate
+import transform.{translate, transformed}
 import "model.huak".{Figure, Segments, horizontal}
 import "axes.huak" as axes
+import "radial/axes.huak" as radial
 import "arrows.huak" as arrows
 import "markers.huak" as markers
 import "fills.huak".relative_fill
@@ -18,7 +19,10 @@ import "layers.huak".{series_color, series_pen, series_marker}
 export fn decorations(dst:picture, panel:View, fig:Figure)
     ax := panel.source
     o := panel.origin; s := panel.size
-    if not panel.is_3d then
+    g := panel.radial
+    if g != none then
+        radial.paint(dst, g, pen(fig.ink, 0.6pt))
+    elseif not panel.is_3d then
         ink := pen(fig.ink, 0.6pt)
         for r in panel.axes do
             axes.paint(dst, r, o, s, ink)
@@ -77,11 +81,11 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
                 markers.endpoints(dst, strokes, ends, [a], [b], ink)
             end
         elseif item.legend_line then
-            if kind == "lines" or kind == "errorbars" or kind == "curve3d" then strokes = markers.underlay(dst, symbol) end
+            if kind == "lines" or kind == "radar_series" or kind == "errorbars" or kind == "curve3d" then strokes = markers.underlay(dst, symbol) end
             if kind == "arrow" or kind == "lines" or kind == "hline" or kind == "vline" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(strokes, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, item.arrow, item.arrow_size, item.arrow_head)
-            elseif kind == "curve3d" or kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
+            elseif kind == "radar_series" or kind == "curve3d" or kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
                 stroke := series_pen(item, ink, fig.line_width)
                 arrows.stroke(strokes, [at+(2pt, 0pt), at+(22pt, 0pt)], stroke, "none", 6pt, none)
             elseif kind == "errorbars" then
@@ -135,13 +139,7 @@ export fn prepare_legend(panel:View, fig:Figure, colors:list)
     box := bounds(grid)
     if len(box) == 0 then return end
     panel.legend_size = box[1]-box[0]
-    body := picture()
-    bg := fig.background
-    if bg != none then
-        append(body, fill(rectangle((0pt, 0pt), panel.legend_size.x, panel.legend_size.y), bg.alpha(bg.a*0.94)))
-    end
-    append(body, grid, translate(-box[0]))
-    panel.legend_body = body
+    panel.legend_body = transformed(grid, translate(-box[0]))
 end
 
 export fn legend(dst:picture, panel:View)

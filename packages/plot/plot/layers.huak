@@ -18,7 +18,8 @@ import "labels.huak" as labels
 import "bar_labels.huak" as bar_labels
 import "heatmap.huak" as heat
 import "curve_paths.huak" as curve_paths
-import "panels.huak".{View, Mapping, affine_point, raw_point, errorbar_upper}
+import "radial/radar.huak" as radar
+import "panels.huak".{View, Mapping, affine_point, raw_point, errorbar_upper, sampler}
 
 export fn series_color(item:any, series_index:int, colors:list, default_ink:color? = none) -> color
     kind:string := item.kind
@@ -42,7 +43,7 @@ end
 
 export fn series_marker(item:any) -> Marker?
     kind:string := item.kind
-    if kind == "lines" or kind == "errorbars" or kind == "curve3d" then
+    if kind == "lines" or kind == "radar_series" or kind == "errorbars" or kind == "curve3d" then
         item.marker
     elseif kind == "scatter" or kind == "points3d" then
         symbol := item.marker ?? markers.marker()
@@ -87,12 +88,15 @@ fn lines(dst:picture, panel:View, item:Lines, ink:color, width:length)
     stroke := series_pen(item, ink, width)
     points := []
     positions := []
-    for i in 0:len(item.xs)-1 do
-        if item.xs[i] == none or item.ys[i] == none then
+    sample := sampler(panel)
+    xs := item.xs; ys := item.ys
+    for i in 0:len(xs)-1 do
+        x := xs[i]; y := ys[i]
+        p:vec2? := if x == none or y == none then none else sample(panel, x, y) end
+        if p == none then
             directed_stroke(strokes, panel, points, stroke, item.arrow, item.arrow_size, item.arrow_head)
             points = []
         else
-            p := affine_point(panel, item.xs[i], item.ys[i])
             points += [p]
             if symbol != none and retained(panel, p) then positions += [p] end
         end
@@ -109,9 +113,13 @@ fn scatter(dst:picture, panel:View, item:Scatter, ink:color)
     assert(len(sizes) == 0 or len(sizes) == len(item.xs), "marker sizes length differs from data")
     assert(len(colors) == 0 or len(colors) == len(item.xs), "marker colors length differs from data")
     shape := markers.prepare(symbol)
-    for i in 0:len(item.xs)-1 do
-        if item.xs[i] == none or item.ys[i] == none then continue end
-        p := affine_point(panel, item.xs[i], item.ys[i])
+    sample := sampler(panel)
+    xs := item.xs; ys := item.ys
+    for i in 0:len(xs)-1 do
+        x := xs[i]; y := ys[i]
+        if x == none or y == none then continue end
+        p:vec2? := sample(panel, x, y)
+        if p == none then continue end
         if not retained(panel, p) then continue end
         color := ink
         if len(colors) > 0 then color = colors[i] end
@@ -143,6 +151,11 @@ end
 export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length; full_panel:View? = none)
     kind:string := item.kind
     if kind == "lines" then lines(dst, panel, item, ink, width); return end
+    if kind == "radar_series" then
+        g := panel.radial
+        if g != none then radar.paint(dst, g, item, ink, series_pen(item, ink, width)) end
+        return
+    end
     if kind == "scatter" then scatter(dst, panel, item, ink); return end
     if kind == "graph" or kind == "parametric" or kind == "prepared_graph" or kind == "prepared_parametric" then
         curve_paths.paint(dst, panel, item, series_pen(item, ink, width), item.width ?? width)
@@ -247,7 +260,9 @@ export fn paint_layer(dst:picture, panel:View, item:any, ink:color, width:length
         arrows.stroke(dst, endpoints, stroke, ends, item.arrow_size, item.arrow_head)
     elseif kind == "annotation" then
         note:Annotate := item
-        p := affine_point(panel, note.at_x, note.at_y)
+        sample := sampler(panel)
+        p:vec2? := sample(panel, note.at_x, note.at_y)
+        if p == none then return end
         alignment := note.align
         anchor:vec2 := (0.5, 0.5)
         if alignment == "left" then anchor = (0, 0.5)

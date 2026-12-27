@@ -24,6 +24,18 @@ fn reciprocal(x:float) -> float; 1/(x-0.5) end
 
 fn make_chart(kind:string, count:int) -> picture
     f := figure with width 400pt height 280pt
+    if kind == "ruler" then
+        return axis_on(geometry.circle((0pt, 0pt), 100pt), Scale(limits: [0, count]), ticks: Ticks(step: 1), labels_visible: false)
+    elseif kind == "polar" then
+        angles := [360.0*i/(count-1) for i in 0:count-1]
+        values := [2+wave(x*3) for x in angles]
+        add_panel(f, PolarPanel(layers: [Lines(angles, values)]))
+        return render(f)
+    elseif kind == "radar" then
+        categories := [str(i) for i in 1:count]
+        add_panel(f, RadarPanel(categories, layers: [Radar([2+wave(360.0*i/count) for i in 1:count])]))
+        return render(f)
+    end
     ticks := Ticks()
     a := add_panel(f)
     insert(a, Axis("bottom", a.x, ticks:))

@@ -37,9 +37,11 @@ import "plot/plot3d/model.huak".{Panel3D, Axis3D, Heatmap3D, Bar3D, Surface3D, G
 import space
 import "plot/markers.huak".{marker, custom_marker}
 import "plot/render.huak".render
+export import "plot/path_axis.huak".axis_on
 import "plot/fills.huak".linear
 import "plot/statistics.huak".{area, where_above, where_below}
 export Figure, Panel, Panel3D, Scale, Ticks, Axis, Axis3D, Grid, Marker, BarLabels, BarDatum, GrowFromBaseline
+export import "plot/radial/model.huak".{PolarPanel, RadarPanel, Radar}
 export Lines, Scatter, Dumbbell, Bar, Hist, Errorbars, Band, Boxplot, Heatmap, HLine, VLine, Arrow, Annotate, Graph, Parametric
 export Heatmap3D, Bar3D, Surface3D, Graph3D, Lines3D, Band3D, Scatter3D, Waterfall3D, area3d
 export add_panel, add_panel3d, derived, area, where_above, where_below
@@ -156,6 +158,33 @@ export expand_block plotting(target:Panel)
     /// Place a color key at `"right"` or `"bottom"`.
     mixfix(colorbar) colorbar _ in logical_or
     ...
+    target
+end
+
+// Only commands shared by the two radial panels belong in this block.
+expand_block radial_layers(target:any)
+    add := insert.with(target)
+    title := set_title.with(target)
+    legend := set_legend.with(target)
+    mixfix(add) + _ in insertion
+    mixfix(title) title _ in logical_or
+    mixfix(legend) legend _ in logical_or
+    ...
+end
+
+/// Add layers, axes, a title or a legend to a polar panel.
+export expand_block plotting_polar(target:PolarPanel)
+    radial_layers target do
+        ...
+    end
+    target
+end
+
+/// Add profiles, axes, a title or a legend to a radar panel.
+export expand_block plotting_radar(target:RadarPanel)
+    radial_layers target do
+        ...
+    end
     target
 end
 

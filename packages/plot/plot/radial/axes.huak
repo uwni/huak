@@ -1,0 +1,88 @@
+import assertions.assert
+import math.{abs, min}
+import geometry.{measure, arc}
+import "../path_axis.huak" as rulers
+import "../marks.huak" as marks
+import "../scales.huak" as scales
+import "../axes.huak".AxisLayout
+import "geometry.huak".{Layout, point}
+
+// Locations of axes are coordinates on the other default dimension.
+// Store them as fractions, independent of final paper size.
+export fn cross(g:Layout, a:AxisLayout) -> float
+    at := a.spec.at
+    ring := a.mapping.along_x
+    if at == none then
+        if ring then return 1.0 end
+        if g.theta.kind == "category" then return scales.coordinate(g.theta, g.theta.categories[0]) end
+        return 0.0
+    end
+    u := scales.coordinate(if ring then g.r else g.theta end, at)
+    assert(u >= 0 and u <= 1, "radial axis position outside the panel")
+    assert(not ring or u > 0, "an angular axis needs a positive physical radius")
+    u
+end
+
+export fn budget(g:Layout, angular:bool, cell:vec2) -> length
+    radius := min(cell.x, cell.y)/2
+    if angular then radius*abs(g.spec.sweep/1rad) else radius end
+end
+
+export fn prepare(g:Layout, axes:list, sets:list, cell:vec2)
+    for a in axes do
+        angular:bool := a.mapping.along_x
+        level := cross(g, a)
+        span := budget(g, angular, cell)
+        if angular then span = span*level end
+        marks.prepare(a, sets, cell, available: span)
+    end
+end
+
+fn plan(g:Layout, a:AxisLayout) -> rulers.Layout
+    u := cross(g, a)
+    ring := a.mapping.along_x
+    guide := if ring then arc(g.center, g.radius*u, g.start, g.spec.sweep)
+    else path(g.center, point(g, u, 1)) end
+    metric := measure(guide)
+    rulers.layout(a, guide, metric, g.spec.sweep > 0deg, ring and g.loop, omit_start: not ring and g.spec.separate_origins)
+end
+
+// At fixed angles all tick origins move linearly with radius. Intersect
+// the bounds from both coordinates of each actual (rotated) label box.
+fn limit(radius:length, half:length, component:float, offset:length, extent:length) -> length
+    if component == 0 then
+        assert(abs(offset)+extent <= half, "figure is too small for radial labels")
+        return radius
+    end
+    min(radius, (half-extent-(if component > 0 then offset else -offset end))/abs(component))
+end
+
+fn reserve(g:Layout, radius:length, size:vec2, s) -> length
+    v := (s.at-g.center)/g.radius
+    delta := s.normal*s.offset
+    radius = limit(radius, size.x/2, v.x, delta.x, s.size.x/2)
+    limit(radius, size.y/2, v.y, delta.y, s.size.y/2)
+end
+
+export fn fit(g:Layout, axes:list, origin:vec2, size:vec2)
+    g.center = origin+size/2
+    g.radius = min(size.x, size.y)/2
+    radius := g.radius
+    g.rulers = []
+    for a in axes do
+        p := plan(g, a)
+        g.rulers += [p]
+        for s in p.sites do radius = reserve(g, radius, size, s) end
+        heading := p.heading
+        if heading != none then radius = reserve(g, radius, size, heading) end
+    end
+    assert(radius > 5pt, "figure is too small for radial labels")
+    if radius < g.radius then
+        g.radius = radius
+        g.rulers = [plan(g, a) for a in axes]
+    end
+end
+
+export fn paint(dst:picture, g:Layout, ink:pen)
+    for p in g.rulers do rulers.paint(dst, p, ink) end
+end

@@ -7,6 +7,9 @@ import "model.huak".Axis
 import "ticks.huak" as selections
 import "breaks.huak".Mapping
 import "labels.huak" as labels
+import "marks.huak" as marks
+import "marks.huak".{minor_scale, segment, TerminalTicks}
+export segment
 import "arrows.huak" as arrows
 import "@uwni/arrows" as tips
 import "breaks.huak" as cuts
@@ -26,26 +29,6 @@ export struct AxisLayout(spec:Axis, mapping:Mapping)
     label_offset:length = 0pt
 end
 
-minor_scale := 0.5
-
-export fn prepare(r:AxisLayout, sets:list, cell:vec2)
-    r.reserve = false
-    r.measured_ticks = none
-    r.ticks = none
-    spec := r.spec.ticks
-    if spec == none then
-        assert(r.spec.labels == none, "axis tick labels require ticks")
-        return
-    end
-    selected := selections.bind(sets, spec, r.mapping, cell)
-    if r.spec.labels != none then selected.fixed = true end
-    r.ticks = selected
-end
-
-fn tick_text(r:AxisLayout, values:list, font:length, tick_style:typ.module?) -> list
-    labels.tick_labels(values, r.mapping.domain.kind, r.spec.labels, r.spec.labels_visible, r.spec.format, r.spec.font_size ?? font, r.spec.tick_style ?? tick_style)
-end
-
 // The final span includes equal-aspect fitting and the margins of peers
 // in the row and column. Omitted intervals cannot hold labels.
 export fn constrain(r:AxisLayout, size:vec2)
@@ -61,26 +44,13 @@ export fn constrain(r:AxisLayout, size:vec2)
 end
 
 export fn measure(r:AxisLayout, font:length, tick_style:typ.module?)
+    if not marks.measure(r, font, tick_style) then return end
     spec := r.spec
     along_x := r.mapping.along_x
-    rotation := spec.tick_rotation
+    rotation := if along_x then marks.rotation(spec, (1, 0), (0, 1)) else marks.rotation(spec, (0, 1), (1, 0)) end
     selected := r.ticks
-    assert(spec.tick_size >= 0pt, "tick size must be nonnegative")
-    tick := 0pt
-    if selected != none then
-        measured := r.measured_ticks
-        if measured != none and same_ref(measured, selected.major) then return end
-        r.measured_ticks = selected.major
-        r.bodies = tick_text(r, selected.major, font, tick_style)
-        tick = spec.tick_size
-    else r.bodies = [] end
+    tick := if selected == none then 0pt else spec.tick_size end
     r.longest = 0pt
-    direction := spec.tick_direction
-    assert(direction == "out" or direction == "in" or direction == "both", "unknown tick direction")
-    r.tick_span = (0pt, tick)
-    if direction == "in" then r.tick_span = (0pt, -tick) end
-    if direction == "both" then r.tick_span = (-tick/2, tick/2) end
-    r.tick_label_offset = tick+3pt
 
     // Depth includes a margin. Extent ends at the visible guide, where
     // the requested gap to an outside legend begins.
@@ -107,9 +77,6 @@ export fn measure(r:AxisLayout, font:length, tick_style:typ.module?)
     end
 end
 
-export fn segment(dst:picture, a:vec2, b:vec2, stroke:pen)
-    append(dst, draw(path(a, b), stroke))
-end
 
 // Distance from the left or bottom in page units. Both the painter and
 // the grid consume this exact position after aspect fitting and breaks.
@@ -139,14 +106,6 @@ export fn occupies(axes:list, along_x:bool, distance:length) -> bool
         if r.spec.line_visible and r.mapping.along_x == along_x and math.abs(r.distance-distance) < 1e-8pt then return true end
     end
     false
-end
-
-// A single-sided terminal tick is the first or last leg of the shaft.
-// Two separate butt caps would leave the outside of the corner unpainted.
-struct TerminalTicks
-    low:vec2? = none
-    high:vec2? = none
-    both:bool = false
 end
 
 fn shaft(dst:picture, a:vec2, b:vec2, ink:pen, ends:string, size:length, head:(fn(tips.Line; length:length) -> tips.Mark)?, first:vec2?, last:vec2?, both:bool)
@@ -203,13 +162,6 @@ export fn spine(dst:picture, mapping:Mapping, start:vec2, ink:pen; ends:string =
     end
 end
 
-fn break_endpoint(gaps:list, distance:length) -> bool
-    for gap in gaps do
-        if math.abs(distance-gap.start) < 1e-8pt or math.abs(distance-gap.stop) < 1e-8pt then return true end
-    end
-    false
-end
-
 export fn paint(dst:picture, r:AxisLayout, origin:vec2, size:vec2, ink:pen)
     spec := r.spec
     along_x := r.mapping.along_x
@@ -224,34 +176,22 @@ export fn paint(dst:picture, r:AxisLayout, origin:vec2, size:vec2, ink:pen)
         if spec.side == "right" then normal = (1, 0); anchor = (0, 0.5) end
     end
     stroke := spec.pen ?? ink
+    rotation := marks.rotation(spec, (normal.y, -normal.x), normal)
     ticks := TerminalTicks(both: spec.tick_direction == "both")
     length := cuts.span(size, along_x)
     selected := r.ticks
     for minor in [false, true] do
         if selected == none then break end
         points := selected.major
-        factor := 1.0
-        if minor then points = selected.minor; factor = minor_scale end
+        if minor then points = selected.minor end
         for i in 0:len(points)-1 do
             distance := cuts.position(r.mapping.partition.pieces, points[i])
             if distance != none then
                 offset := (distance, 0pt)
                 if not along_x then offset = (0pt, distance) end
                 at := start+offset
-                has_slash := spec.line_visible and break_endpoint(r.mapping.partition.gaps, distance)
-                if spec.ticks_visible and spec.tick_size > 0pt and not has_slash then
-                    tip := normal*(r.tick_span.y*factor)
-                    if spec.line_visible and math.abs(distance) < 1e-8pt then
-                        if ticks.low == none then ticks.low = tip end
-                    elseif spec.line_visible and math.abs(distance-length) < 1e-8pt then
-                        if ticks.high == none then ticks.high = tip end
-                    else
-                        segment(dst, at+normal*(r.tick_span.x*factor), at+tip, stroke)
-                    end
-                end
-                if not minor and spec.labels_visible then
-                    labels.place(dst, r.bodies[i], at+normal*r.tick_label_offset, anchor, spec.tick_rotation)
-                end
+                joined := marks.join(ticks, spec, r.mapping.partition.gaps, distance, length, normal, r.tick_span.y, minor)
+                marks.paint(dst, r, i, minor, at, normal, stroke, anchor, rotation, r.tick_label_offset, joined:)
             end
         end
     end

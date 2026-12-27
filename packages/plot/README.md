@@ -1,6 +1,6 @@
 # Plot for Huak
 
-Plot 是独立的二维绘图包。主要接口使用 Huak 的块、mixfix 和图层组合，几何和文字通过 Huak 引擎输出 SVG/PDF。
+Plot 是 Huak 的绘图包。下例画直角坐标图。另见[极坐标、雷达图与曲线刻度尺](radial.md)。
 
 ```huak
 import "../plot.huak".*
@@ -183,7 +183,7 @@ end
 
 ## 配色
 
-默认配色取自 `theme.light()`。画布采用白垩底色，添加坐标轴和网格时分别使用石墨色与浅色。图例沿用图表底色，`background: none` 时两者都透明。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
+画布默认透明，刻度文字和图例不铺底。三维背板默认只画边线。轴线和网格取色自 `theme.light()`。可用 `Figure(background: ...)` 给整张图指定底色。下面的示例切换到深色主题，并为自动刻度指定文字颜色。
 
 `Figure.palette` 和 `Heatmap.colormap` 都接受原生颜色列表。系列默认循环使用 `palette.huak()` 的群青、朱砂、石绿、粉紫、赭黄和浅石青。热图默认用 `palette.sequential()`，按 `clim` 在色标间插值，并与色条共用取色规则。`palette.diverging()` 从群青经过白垩过渡到朱砂。
 

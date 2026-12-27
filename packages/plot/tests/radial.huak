@@ -1,0 +1,154 @@
+import "../plot.huak".*
+import "../plot/panels.huak" as panels
+import "../plot/placement.huak" as placement
+import assertions.assert
+import math.{abs, norm}
+import geometry.{rectangle, region_intersection}
+import object.region
+r := Scale(limits: [0, 100])
+f := Figure(680pt, 320pt)
+p := add_panel(f, PolarPanel(r: r))
+q := add_panel(f, RadarPanel(["A", "B", "C", "D", "E"], r: r, cell: (0, 1)))
+fn gain(t:float) -> float; 55+32*math.cos(t*3deg) end
+plotting_polar p do
+    +Graph(gain, [0, 360])
+    +Scatter([0, 90, 180, 270], [87, 55, 23, 55])
+end
+plotting_radar q do
+    +Radar([83, 76, 49, 54, 62])
+    +Radar([73, 66, 79, 64, 52])
+end
+views := panels.prepare(f)
+assert(same_ref(views[0].y, views[1].y))
+layouts := placement.layout(f, views)
+default render(f)
+
+// Explicit paper adds only one canvas rectangle, no patches behind ticks.
+clear := len(render(f).paths)
+f.background = color.rgb(0.2, 0.5, 0.6)
+assert(len(render(f).paths) == clear+1)
+f.background = none
+
+// Test positions independently of the axis painter. Axis and grid read one set.
+g := views[0].radial
+web := views[1].radial
+assert(same_ref(layouts[0].ticks, views[0].axes[0].ticks))
+assert(same_ref(layouts[3].ticks, views[1].axes[1].ticks))
+assert(len(g.rulers[0].sites) == 8)
+assert(len(web.directions) == 5 and norm(web.directions[0]-(0, 1)) < 1e-10)
+assert(norm(panels.point(views[0], 90, 50)-g.center-(0pt, g.radius/2)) < 1e-8pt)
+
+// A shared straight ruler must retain both endpoint labels. Spokes, ring
+// ticks and a separate panel can all use one identity without changing it.
+s := Scale(limits: [0, 360])
+t := Ticks(step: 90, minor: true)
+a := Panel(x: s, axes: [Axis("bottom", s, ticks: t)])
+b := PolarPanel(theta: s, theta_ticks: t, cell: (0, 1), r: r)
+pair := Figure(500pt, 240pt, panels: [a, b])
+pair_views := panels.prepare(pair)
+grids := placement.layout(pair, pair_views)
+shared := pair_views[0].axes[0].ticks
+assert(same_ref(shared, pair_views[1].axes[0].ticks))
+assert(same_ref(shared, grids[0].ticks))
+assert(shared.major == [0, 90, 180, 270, 360])
+assert(len(pair_views[1].radial.rulers[0].sites) == 20)
+assert(len(render(pair).paths) > 0)
+assert(b.axes == none and len(pair.grids) == 0)
+
+// Concentric rulers have distinct paper lengths, even with the same scale,
+// ticks and set of values. Titles reserve room in the fitted box.
+inset := PolarPanel(theta: s, r: r, grid: false)
+rt := Ticks(step: 20)
+plotting_polar inset do
+    +Axis("theta", s, ticks: t, at: 50, tick_orientation: "tangent")
+    +Axis("theta", s, ticks: t, at: 100, label: typ[Phase])
+    +Axis("r", r, ticks: rt, at: 90)
+end
+custom := Figure(280pt, 260pt, panels: [inset], grids: [Grid(theta: s, ticks: t, across: [inset], level: "minor"), Grid(r: r, ticks: rt, across: [inset])])
+iv := panels.prepare(custom)
+ig := placement.layout(custom, iv)
+assert(same_ref(ig[1].ticks, iv[0].axes[2].ticks))
+assert(same_ref(ig[0].ticks, iv[0].axes[1].ticks))
+arcs := iv[0].radial.rulers
+assert(abs(arcs[0].metric.length*2-arcs[1].metric.length) < 1e-7pt)
+assert(norm(arcs[2].sites[5].at-iv[0].radial.center-(0pt, iv[0].radial.radius)) < 1e-7pt)
+assert(len(render(custom).paths) > 0)
+
+fn constant(x:float) -> float; 1.0 end
+circle_panel := PolarPanel(r: Scale(limits: [0, 2]), grid: false, axes: [], layers: [Graph(constant, [0, 360], samples: 1)])
+disk := Figure(220pt, 220pt, background: none, panels: [circle_panel])
+ring := render(disk).paths
+assert(len(ring) == 1 and abs(geometry.arclength(ring[0])-100*math.PI*1pt) < 0.02pt)
+fn held(x:int) -> float; 1.0 end
+circle_panel.layers = [Graph(held, [0, 360])]
+assert(abs(geometry.arclength(render(disk).paths[0])-100*math.PI*1pt) < 0.02pt)
+circle_panel.layers = [Scatter([-1, 10, 361, 20], [1, -0.5, 1, 1])]
+assert(len(render(disk).paths) == 1)
+circle_panel.layers = [Graph(constant, [0, 360], samples: 1)]
+circle_panel.sweep = -180deg
+circle_panel.start = 90deg
+half := render(disk).paths[0]
+assert(norm(geometry.point_at(half, 0)-(110pt, 160pt)) < 1e-7pt)
+assert(norm(geometry.point_at(half, len(half))-(110pt, 60pt)) < 1e-7pt)
+assert(abs(geometry.arclength(half)-50*math.PI*1pt) < 0.02pt)
+circle_panel.theta.reverse = true
+circle_panel.layers = [Lines([0, 180, 360], [1, 2, 1])]
+p0 := render(disk).paths[0]
+assert(norm(geometry.point_at(p0, 0)-(110pt, 60pt)) < 1e-7pt)
+assert(norm(geometry.point_at(p0, 1)-(210pt, 110pt)) < 1e-7pt)
+
+// Different physical units, equal normalized coordinates. Changing or
+// hiding labels does not change the number, order or position of spokes.
+independent := RadarPanel(["A", "B", "C", "D"], scales: [Scale(limits: [0, 10]), Scale(kind: "log10", limits: [1, 100]), Scale(limits: [0, 1], reverse: true), Scale(limits: [-10, 10])], grid: false, axes: [], layers: [Radar([5, 10, 0.5, 0], filled: false)])
+chart := Figure(220pt, 220pt, background: none, panels: [independent])
+shape := render(chart).paths[0]
+for i in 0:3 do
+    expected := [(110pt, 160pt), (160pt, 110pt), (110pt, 60pt), (60pt, 110pt)]
+    assert(norm(geometry.point_at(shape, i)-expected[i]) < 1e-7pt)
+end
+independent.layers = [Radar([5, none, 0.5, 0])]
+gap := render(chart).paths
+assert(len(gap) == 1 and len(gap[0]) == 2)
+assert(norm(geometry.point_at(gap[0], 0)-(110pt, 60pt)) < 1e-7pt)
+assert(norm(geometry.point_at(gap[0], 2)-(110pt, 160pt)) < 1e-7pt)
+independent.axes = none
+independent.grid = true
+independent.rings = "circle"
+export varied := render(chart)
+tv := panels.prepare(chart)
+placement.layout(chart, tv)
+for i in 1:4 do
+    for site in tv[0].radial.rulers[i].sites do assert(site.at != tv[0].radial.center) end
+end
+
+// A radar and a polar panel may share named directions and their ordering.
+names := ["A", "B", "C", "D"]
+named_angles := Scale(kind: "category")
+left := RadarPanel(names, theta: named_angles, layers: [Radar([4, 5, 9, 7])])
+right := PolarPanel(theta: named_angles, start: 90deg, sweep: -360deg, cell: (0, 1), layers: [Lines(names, [4, 5, 9, 7])])
+comparison := Figure(450pt, 220pt, panels: [left, right])
+registered := panels.prepare(comparison)
+placement.layout(comparison, registered)
+assert(same_ref(registered[0].x, registered[1].x))
+assert(registered[0].radial.directions == registered[1].radial.directions)
+assert(registered[0].y.low == 0 and registered[0].y.high > 9)
+assert(len(render(comparison).paths) > 0 and len(names) == 4)
+// Default frame is independent of the last labeled level.
+grid_only := RadarPanel(names, r: r, r_ticks: Ticks(values: [50]), axes: [])
+frame := Figure(220pt, 220pt, panels: [grid_only], background: none)
+assert(len(render(frame).paths) == 6)
+grid_only.r_ticks = Ticks(values: [50, 100])
+assert(len(render(frame).paths) == 6)
+
+// Diamond vertices are (100,145), (145,100), (100,55), (55,100).
+// In the 2..6pt annulus around the top vertex only its stroke is removed.
+profile := Radar([0.5, 0.5, 0.5, 0.5], width: 2pt, marker: marker(size: 4pt, gap: 4pt, stroked: false))
+diamond := RadarPanel(names, r: Scale(limits: [0, 1]), axes: [], grid: false, layers: [profile])
+footprint := region(render(Figure(200pt, 200pt, panels: [diamond])))
+fn covered(at:vec2) -> bool
+    len(region_intersection(footprint, rectangle(at-(0.05pt, 0.05pt), 0.1pt, 0.1pt))) > 0
+end
+assert(covered((100pt, 141pt)), "marker gap must preserve the interior fill")
+assert(not covered((103pt, 142.5pt)), "the outline must stop within the gap")
+assert(covered((110.5pt, 135pt)), "the outline must resume beyond the gap")
+print("radial checks passed")

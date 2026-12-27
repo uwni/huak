@@ -11,6 +11,7 @@ import "layers.huak".{paint_layer, paint_intervals, series_color}
 import "guides.huak".{decorations, legend, colorbar}
 import "bar_labels.huak" as bar_labels
 import "grids.huak" as grids
+import "radial/geometry.huak" as radial
 import "plot3d/render.huak" as render3d
 
 /// Lay out all panels and return a picture. Insert every layer before rendering
@@ -65,7 +66,9 @@ export fn render(fig:Figure) -> picture
             if is_clipped then
                 if clipped_group == none then
                     group := picture()
-                    clip_picture(group, rectangle(panel.origin, panel.size.x, panel.size.y))
+                    boundary := if panel.radial != none then radial.region(panel.radial)
+                    else rectangle(panel.origin, panel.size.x, panel.size.y) end
+                    clip_picture(group, boundary)
                     append(dst, group)
                     clipped_group = group
                 end

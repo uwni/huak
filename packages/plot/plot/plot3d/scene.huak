@@ -1,7 +1,6 @@
 // 3D scene shape builders for walls, background grids, bars/boxes, and surfaces.
 import assertions.assert
 import math.{min, abs}
-import color.mix
 import colors.alpha
 import palette
 import space
@@ -29,20 +28,12 @@ export fn field_ramp(cs:ColorScale, z_domain:scales.Domain, ratio_z:float, scale
     [colors, levels]
 end
 
-fn wall_fill(panel:Panel3D, fig:Figure) -> color
-    custom := panel.wall_color
-    if custom != none then return custom end
-    bg := fig.background
-    if bg != none then return mix(bg, fig.grid_color, 0.22) end
-    fig.grid_color.alpha(0.18)
-end
-
 export fn add_walls(shapes:list, styles:list, panel:Panel3D, fit:Fit3D, fig:Figure)
     if not panel.walls then return end
     frame := fit.frame
     r := panel.box_ratio
     s := fit.scale_pt
-    fill_c := wall_fill(panel, fig)
+    fill_c := panel.wall_color
     rim_pen := pen(fig.grid_color, 0.45pt)
     w0 := world_point(0, 0, frame.w_back, r, s)
     w1 := world_point(1, 0, frame.w_back, r, s)
