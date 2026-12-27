@@ -119,22 +119,24 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
     for (rewritten.items) |*instruction| if (instruction.op.info().flow.hasTarget()) {
         instruction.a = std.math.cast(u32, old_to_new[instruction.a]) orelse return error.BytecodeCapacity;
     };
-    return removeUnreachable(allocator, scratch, rewritten.items, locations);
+    // The contracted graph no longer needs the input block markers or
+    // target map. Reuse both for reachability and the final renumbering.
+    return removeUnreachable(allocator, rewritten.items, locations, boundary[0..rewritten.items.len], old_to_new);
 }
 
-fn removeUnreachable(allocator: Allocator, scratch: Allocator, code: []const Instruction, locations: []bc.Location) optimizer.Error![]const Instruction {
+fn removeUnreachable(allocator: Allocator, code: []const Instruction, locations: []bc.Location, reachable: []bool, positions: []usize) optimizer.Error![]const Instruction {
     if (code.len == 0) return allocator.dupe(Instruction, code);
-    const reachable = try scratch.alloc(bool, code.len);
     @memset(reachable, false);
-    var pending: std.ArrayList(usize) = .empty;
-    try pending.append(scratch, 0);
+    // Entry plus at most one branch target per visited instruction.
+    var pending = std.ArrayList(usize).initBuffer(positions);
+    pending.appendAssumeCapacity(0);
     while (pending.pop()) |start| {
         var current = start;
         while (current < code.len and !reachable[current]) : (current += 1) {
             reachable[current] = true;
             const instruction = code[current];
             const flow = instruction.op.info().flow;
-            if (flow.hasTarget()) try pending.append(scratch, instruction.a);
+            if (flow.hasTarget()) pending.appendAssumeCapacity(instruction.a);
             if (flow == .jump or flow == .stop) break;
         }
     }
@@ -149,7 +151,6 @@ fn removeUnreachable(allocator: Allocator, scratch: Allocator, code: []const Ins
             reachable[reverse] = false;
         } else next = reverse;
     }
-    const positions = try scratch.alloc(u32, code.len + 1);
     var count: usize = 0;
     for (reachable, 0..) |keep, index| {
         positions[index] = std.math.cast(u32, count) orelse return error.BytecodeCapacity;
@@ -162,7 +163,7 @@ fn removeUnreachable(allocator: Allocator, scratch: Allocator, code: []const Ins
         if (!keep) continue;
         result[destination] = instruction;
         if (locations.len != 0) locations[destination] = locations[index];
-        if (instruction.op.info().flow.hasTarget()) result[destination].a = positions[instruction.a];
+        if (instruction.op.info().flow.hasTarget()) result[destination].a = @intCast(positions[instruction.a]);
         destination += 1;
     }
     return result;
