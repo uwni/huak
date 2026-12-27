@@ -228,13 +228,15 @@ fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Va
 /// base frame replaces the current frame; enclosing imports/calls remain.
 pub fn copyTaskFailure(self: *Machine, child: *const Machine) Error!void {
     try self.checkFailure();
-    if (child.failure) |*detail| self.failure = try failures.copyTaskDiagnostic(self, detail);
+    if (child.failure) |*detail| {
+        self.failure = failures.copyTaskDiagnostic(self, detail) catch |err| return failures.record(self, err);
+    }
     self.failure_cause = child.failure_cause;
 }
 
 /// Scheduling/ownership failures are reported on the coordinating thread.
 pub fn taskFailure(self: *Machine, cause: anyerror) Error {
-    if (cause == error.OutOfMemory) return error.OutOfMemory;
+    if (cause == error.OutOfMemory) return failures.record(self, error.OutOfMemory);
     return self.fail("parallel construction failed: {s}", .{@errorName(cause)});
 }
 
@@ -428,6 +430,7 @@ test {
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
     _ = @import("tests/machine/budget.zig");
+    _ = @import("tests/machine/scheduling.zig");
     _ = @import("tests/machine/ranges.zig");
     _ = @import("tests/machine/iteration.zig");
     _ = @import("tests/machine/slices.zig");

@@ -95,58 +95,6 @@ test "leaving an isolated task or a function without return precedes charging an
     try t.expectEqualStrings("function 'script' has no return instruction", vm.failure.?.text());
 }
 
-test "task hooks cannot skip a charge, stall dispatch or decline with a changed continuation" {
-    const Hook = struct {
-        mode: enum { function, base, pop, stall, unpaid, skip, decline, spend },
-
-        fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
-            const self: *@This() = @ptrCast(@alignCast(ptr.?));
-            if (vm.steps != 2 or vm.cursor.instruction.ip != 2) return error.RuntimeFailed;
-            switch (self.mode) {
-                .function => vm.frames.items[0].function = std.math.maxInt(u32),
-                .base => vm.frames.items[0].base += 1,
-                .pop => _ = vm.frames.pop(),
-                .stall => return true,
-                .unpaid, .skip => {
-                    vm.frames.items[0].ip = region.end;
-                    if (self.mode == .skip) {
-                        vm.steps += region.end - region.start;
-                        vm.frames.items[0].ip += 1;
-                    }
-                    return true;
-                },
-                .decline => vm.frames.items[0].ip = region.end,
-                .spend => vm.steps += 1,
-            }
-            return false;
-        }
-    };
-    const code = [_]I{
-        .{ .op = .constant, .mode = .tagged },
-        .{ .op = .store_global, .mode = .tagged },
-        .{ .op = .constant, .mode = .tagged, .a = 1 },
-        .{ .op = .store_global, .mode = .tagged },
-        halt,
-    };
-    var program = try testing.registerProgram(&.{script(&code)}, &.{ .{ .int = 17 }, .{ .int = 42 } }, &.{"x"}, &.{.int});
-    defer program.deinit();
-    program.task_regions = &.{.{ .function = 0, .start = 2, .end = 4, .tasks = &.{} }};
-    for (std.enums.values(@FieldType(Hook, "mode"))) |mode| {
-        var hook: Hook = .{ .mode = mode };
-        var vm = try Machine.init(t.allocator, &program, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{});
-        defer vm.deinit();
-        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-        try t.expectEqualStrings("invalid task continuation", vm.failure.?.text());
-        try t.expectEqual(2, vm.steps);
-        try t.expectEqual(1, vm.failure.?.trace.len);
-        try t.expectEqualStrings("script", vm.failure.?.trace[0].function);
-        try t.expectEqual(0, vm.frames.items[0].base);
-        try t.expectEqual(0, vm.frames.items[0].function);
-        try t.expectEqual(2, vm.frames.items[0].ip);
-        try t.expectEqual(17, vm.getGlobalAt(0).?.int);
-    }
-}
-
 const Callback = struct {
     vm: *Machine = undefined,
     first_ready: bool = false,
