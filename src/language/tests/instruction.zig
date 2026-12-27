@@ -9,7 +9,12 @@ test "all operand shapes respect the dense frame growth bound" {
         // Counts are constant or monotone in one immediate. Check the
         // minimum input sizes and a large argument permutation.
         for ([_]u32{ 0, 1, 70000 }) |a| for ([_]u32{ 0, 1, 70000 }) |b| {
-            const n = (I{ .op = op, .a = a, .b = b }).arity().?;
+            const ins: I = .{ .op = op, .a = a, .b = b };
+            if (op.immediate() == .mode and a > 1) {
+                try t.expect(ins.arity() == null);
+                continue;
+            }
+            const n = ins.arity().?;
             peak = @max(peak, n.produced -| n.consumed);
         };
     }
@@ -229,7 +234,7 @@ test "direct sources preserve their own reads, operation types and independent b
                 try t.expect(i.event(offset) == null);
                 try t.expect(i.event(std.math.maxInt(u32)) == null);
                 try t.expectEqual(offset, i.address.steps());
-                try t.expectEqual(offset, i.fixedCost(0, null).?);
+                try t.expectEqual(offset, i.cost(0, null).?.exact);
                 const regs = try i.registers(70004);
                 try t.expectEqualDeep(I.Window{ .base = 70003, .len = 1 }, regs.writes);
                 try t.expectError(error.InvalidRegister, i.registers(70003));
@@ -268,21 +273,24 @@ test "direct comparison and binding retain extra charges and cannot double-commi
     var eq: I = .{ .op = .equal, .mode = .int, .address = .{ .left = .local, .right = .constant } };
     try t.expectEqual(I.Follow.branch, eq.follower(jump));
     try t.expectEqual(I.Follow.bind, eq.follower(store));
-    try t.expectEqual(4, eq.fixedCost(4, 5).?);
+    try t.expectEqual(4, eq.cost(4, 5).?.exact);
     store.address.transfer = true;
     try t.expectEqual(I.Follow.none, eq.follower(store));
     store.address = .{};
     eq.address.bind = .tagged;
     try t.expectEqual(I.Follow.none, eq.follower(store));
     try t.expectEqual(I.Follow.none, eq.follower(jump));
-    try t.expectEqual(5, eq.fixedCost(4, 5).?);
+    try t.expectEqual(5, eq.cost(4, 5).?.exact);
     const back: I = .{ .op = .iterate_advance, .mode = .tagged, .a = 2 };
-    try t.expectEqual(12, back.fixedCost(8, 2).?);
-    try t.expectEqual(5, back.fixedCost(8, 9).?);
-    try t.expect(back.fixedCost(8, null) == null);
-    try t.expect(back.fixedCost(1, 2) == null);
-    try t.expect(back.fixedCost(8, 3) == null);
-    try t.expectEqual(8, (I{ .op = .iterate_test, .mode = .tagged }).fixedCost(1, 2).?);
-    for ([_]I.Op{ .slice, .equal, .not_equal }) |op|
-        try t.expect((I{ .op = op, .mode = .tagged }).fixedCost(0, 1) == null);
+    try t.expectEqual(12, back.cost(8, 2).?.exact);
+    try t.expectEqual(5, back.cost(8, 9).?.exact);
+    try t.expect(back.cost(8, null) == null);
+    try t.expectEqualDeep([2]u32{ 5, 12 }, back.cost(1, 2).?.either);
+    try t.expect(back.cost(8, 3) == null);
+    try t.expectEqual(8, (I{ .op = .iterate_test, .mode = .tagged }).cost(1, 2).?.exact);
+    for ([_]I.Op{ .slice, .equal, .not_equal }) |op| {
+        const cost = (I{ .op = op, .mode = .tagged }).cost(0, 1).?;
+        try t.expectEqual(op == .slice, cost.accepts(1));
+        try t.expect(cost.accepts(2));
+    }
 }

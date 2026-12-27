@@ -5,6 +5,8 @@ const bc = @import("../bytecode.zig");
 const I = bc.Instruction;
 const Contract = @import("../TypeContract.zig");
 const builtin = @import("../builtin.zig");
+const Machine = @import("../Machine.zig");
+const testing = @import("machine/testing.zig");
 
 test "type contracts cover every input and output without widening physical instructions" {
     try t.expectEqual(16, @sizeOf(I));
@@ -72,7 +74,6 @@ test "type contracts distinguish list elements, dictionary keys, fields, slice b
     try checkInputs(.{ .op = .set_field }, &.{ .record, .field_value });
     try checkInputs(.{ .op = .slice, .a = 0 }, &.{ list, int, int, int });
     try checkInputs(.{ .op = .slice, .a = 1 }, &.{ list, int, .{ .kind = .unit }, int });
-    try t.expect(bc.Op.slice.contract().input(.{ .op = .slice, .a = 2 }, 2) == null);
     const range: I = .{ .op = .iterate_init };
     const sequence: I = .{ .op = .iterate_init, .a = 1 };
     try checkInputs(range, &.{ scalar, scalar, scalar });
@@ -95,7 +96,7 @@ test "type contracts resolve declarations, direct calls, rest arguments and nomi
         .result = .vec3,
         .variadic = .angle,
     };
-    var program = try @import("machine/testing.zig").registerProgram(&.{f}, &.{}, &.{"g"}, &.{.number});
+    var program = try testing.registerProgram(&.{f}, &.{}, &.{"g"}, &.{.number});
     defer program.deinit();
     const span: bc.Span = .{ .start = 0, .end = 0 };
     program.records = &.{.{ .name = "R", .fields = &.{ .{ .name = "name", .kind = .string, .span = span }, .{ .name = "v", .kind = .vec2, .span = span } } }};
@@ -117,6 +118,7 @@ test "type contracts resolve declarations, direct calls, rest arguments and nomi
         for (case.expected, 0..) |expected, slot| {
             const rule = i.op.contract().input(i, slot).?.declared;
             try t.expect(rule.resolve(&program, &f, i, slot).?.is(expected));
+            try t.expect(!rule.allowsOmitted(i, slot));
         }
     }
     const results = [_]struct { ins: I, expected: bc.Type }{
@@ -138,6 +140,139 @@ test "type contracts resolve declarations, direct calls, rest arguments and nomi
     try t.expect(bc.Op.bind_function.contract().fixedResult().is(.function));
     try t.expect(bc.Op.bind_arguments.contract().outputs == .permutation);
     try t.expect(bc.Op.duplicate.contract().outputs == .copy);
+}
+
+test "type contracts distinguish omitted native arguments from unit through named binding" {
+    const Probe = struct {
+        seen: bool = false,
+
+        fn call(context: ?*anyopaque, _: std.mem.Allocator, id: builtin.Id, args: []const bc.Value, _: ?*Machine) !bc.Value {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            try t.expectEqual(.smooth, id);
+            try t.expectEqual(3, args.len);
+            try t.expect(args[1] == .omitted);
+            const named = builtin.arguments(.smooth, args);
+            try t.expectEqual(2, named.points.list.len());
+            try t.expect(named.closed == null);
+            try t.expectEqual(1.2, named.tension.?.number);
+            self.seen = true;
+            return .{ .handle = .{ .kind = .path, .index = 0 } };
+        }
+    };
+    const input =
+        \\import geometry.smooth
+        \\points := [(0,0),(1,1)]
+        \\curve := smooth(points, tension: 1.2)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?@import("../source.zig").Diagnostic = null;
+        var program = try @import("../compiler.zig").compile(t.allocator, input, "smooth.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const call = for (program.functions[program.entry].code) |ins| {
+            if (ins.op == .call_builtin and ins.a == @backingInt(builtin.Id.smooth)) break ins;
+        } else return error.MissingBuiltinCall;
+        const contract = call.op.contract();
+        try t.expectEqual(3, call.b);
+        for ([_]bc.types.Builtin{ .list, .boolean, .number }, 0..) |kind, slot| {
+            const rule = contract.input(call, slot).?.declared;
+            try t.expect(rule.resolve(&program, null, call, slot).?.is(kind));
+            try t.expectEqual(slot != 0, rule.allowsOmitted(call, slot));
+        }
+        const rule = contract.inputs.declared;
+        var short = call;
+        short.b = 1;
+        var long = call;
+        long.b = 4;
+        var unknown = call;
+        unknown.a = std.math.maxInt(u32);
+        for ([_]I{ short, long, unknown }, [_]usize{ 1, 3, 1 }) |bad, slot| {
+            try t.expect(rule.resolve(&program, null, bad, slot) == null);
+            try t.expect(!rule.allowsOmitted(bad, slot));
+        }
+        var probe: Probe = .{};
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .callBuiltin = Probe.call } }, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expect(probe.seen);
+    }
+}
+
+test "type contracts match binding for every native signature including variadic tails" {
+    const Parameters = @import("../arguments.zig").Parameters;
+    var program = try testing.registerProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    for (builtin.signatures) |signature| {
+        const params = Parameters.native(signature);
+        const count = if (signature.variadic != null) @max(signature.minimum, signature.args.len) + 1 else signature.args.len;
+        const call: I = .{ .op = .call_builtin, .a = @backingInt(signature.id), .b = @intCast(count) };
+        const rule = call.op.contract().inputs.declared;
+        for (0..count) |slot| {
+            const expected = params.kind(slot);
+            try t.expect(rule.resolve(&program, null, call, slot).?.eql(expected));
+            try t.expectEqual(params.missing(slot) == .omitted, rule.allowsOmitted(call, slot));
+        }
+        try t.expect(rule.resolve(&program, null, call, count) == null);
+        try t.expect(!rule.allowsOmitted(call, count));
+    }
+}
+
+test "type contracts keep variadic native minima and reject required omissions or explicit unit" {
+    const invoke = @import("../machine/builtin_calls.zig").callBuiltin;
+    var program = try testing.registerProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    const path: I = .{ .op = .call_builtin, .a = @backingInt(builtin.Id.path), .b = 2 };
+    const rule = path.op.contract().inputs.declared;
+    try t.expect(!rule.allowsOmitted(path, 0));
+    try t.expect(rule.allowsOmitted(path, 1));
+    try t.expect(rule.resolve(&program, null, path, 1).?.is(.any));
+    const points = bc.types.listView(&.{});
+    for ([_]struct { id: builtin.Id = .smooth, args: []const bc.Value, message: []const u8 }{
+        .{ .args = &.{.omitted}, .message = "expected list" },
+        .{ .args = &.{ points, .unit }, .message = "expected bool" },
+        .{ .args = &.{ points, .omitted, .unit }, .message = "expected number" },
+        .{ .args = &.{ points, .omitted, .omitted, .omitted }, .message = "invalid argument count" },
+        .{ .id = .path, .args = &.{.omitted}, .message = "omitted argument marker" },
+    }) |case| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, invoke(&vm, case.id, case.args));
+        try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), case.message));
+    }
+}
+
+test "type contracts and register validation reject invalid modes at the first paid operation" {
+    for ([_]bc.Op{ .iterate_init, .slice }) |op| {
+        for ([_]u32{ 2, 256, std.math.maxInt(u32) }) |a| {
+            const ins: I = .{ .op = op, .mode = .tagged, .a = a };
+            const entry: bc.Function = .{
+                .name = "script",
+                .parameters = &.{},
+                .result = .unit,
+                .local_types = &.{},
+                .frame_len = 4,
+                .code = &.{ .{ .op = .constant, .mode = .tagged }, ins },
+                .first_steps = &.{ 0, 1 },
+                .locations = .{ .wide = &.{ .{ .span = .{ .start = 5, .end = 6 } }, .{ .span = .{ .start = 9, .end = 10 } } } },
+            };
+            var program = try testing.registerProgram(&.{entry}, &.{.unit}, &.{}, &.{});
+            defer program.deinit();
+            try t.expect(ins.arity() == null);
+            try t.expect(op.contract().input(ins, 0) == null);
+            try t.expect(op.contract().output(ins, 0) == null);
+            try t.expectError(error.InvalidMode, entry.validateOperands(&program, 1));
+            for (0..3) |limit| {
+                var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+                defer vm.deinit();
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expectEqual(limit, vm.steps);
+                try t.expectEqual(@as(usize, if (limit == 0) 5 else 9), vm.failure.?.diagnostic.span.start);
+                if (limit < 2)
+                    try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"))
+                else
+                    try t.expectEqualStrings(if (op == .slice) "invalid bytecode slice endpoint mode" else "invalid bytecode iteration mode", vm.failure.?.text());
+            }
+        }
+    }
 }
 
 test "type contracts keep Typst data, module names and shows separate" {

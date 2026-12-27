@@ -49,9 +49,8 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 stop_ip = try scheduling.offer(self, schedule, index, active.function, ip) orelse continue :dispatch;
                 frame = View.init(self, base, function);
             }
-            // Every PC pays at least one step. Direct operands pay for
-            // their own events and shorten this bound before the next PC.
-            var limit = ip + @min(stop_ip - ip, self.remaining());
+            // Recompute after a branch, additional charge or re-entry.
+            const limit = ip + @min(stop_ip - ip, self.remaining());
             while (ip < limit) {
                 const ins = code[ip];
                 self.selectInstruction(ip);
@@ -61,8 +60,9 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
                         try scalars.execute(frame, function, ins, &power);
-                        if (ins.follow != .branch and ins.op.info().extra == .none) {
-                            if (ins.address.direct()) limit = ip + @min(stop_ip - ip, self.remaining());
+                        if (ins.address.direct()) {
+                            self.cursor.instruction.offset = 0;
+                        } else if (ins.follow != .branch and ins.op.info().extra == .none) {
                             if (ins.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
                             continue;
                         }
@@ -79,8 +79,14 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     },
                     .check_module => try function_calls.checkModule(self, ins),
                     inline .constant, .load_global, .load_local => |op| {
-                        try operands.load(frame, function, ins, comptime bytecode.Instruction.Source.fromOp(op).?);
-                        if (ins.address.bind != .none) limit = ip + @min(stop_ip - ip, self.remaining());
+                        const source = comptime bytecode.Instruction.Source.fromOp(op).?;
+                        const value = try operands.borrow(frame, source, ins.a);
+                        if (ins.address.bind != .none) {
+                            try operands.bind(frame, function, ins, value.*);
+                            self.cursor.instruction.offset = 0;
+                            continue :block;
+                        }
+                        if (source != .local or ins.dst != ins.a) try frame.write(ins.dst, value.*);
                     },
                     .store_global => {
                         if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
@@ -141,8 +147,8 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         continue :block;
                     },
                     .iterate_init => {
-                        if (ins.a > 1) return self.fail("invalid bytecode iteration mode", .{});
-                        const args = try frame.inputs(ins.b, ins.arity().?.consumed);
+                        const n = ins.arity() orelse return self.fail("invalid bytecode iteration mode", .{});
+                        const args = try frame.inputs(ins.b, n.consumed);
                         const values = try iteration.iterateInit(self, args);
                         try frame.writeMany(ins.dst, &values);
                     },

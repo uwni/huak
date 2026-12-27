@@ -64,10 +64,10 @@ fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
     var copy: ?[]Value = null;
     defer if (copy != null and args.len > fixed.len) self.gpa.free(copy.?);
     for (args, 0..) |arg, index| {
-        if (arg == .omitted and index >= signature.minimum) continue;
-        const expected = if (index < signature.args.len) signature.args[index] else signature.variadic.?;
-        const checked = try validation.coerce(self, arg, expected);
-        if (!expected.convertsOnStore(arg.valueType())) continue;
+        const parameter = signature.parameter(index).?;
+        if (arg == .omitted and parameter.allows_omitted) continue;
+        const checked = try validation.coerce(self, arg, parameter.kind);
+        if (!parameter.kind.convertsOnStore(arg.valueType())) continue;
         if (copy == null) {
             copy = if (args.len <= fixed.len) fixed[0..args.len] else try self.gpa.alloc(Value, args.len);
             @memcpy(copy.?, args);

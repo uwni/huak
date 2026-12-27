@@ -131,7 +131,8 @@ test "coincident advance targets can correspond to different successful charges"
         .{ .op = .iterate_advance, .mode = .tagged, .dst = 3, .a = 5 },
         halt,
     }, &.{}, 6, &.{ .int, .int, .int }, 6);
-    try t.expect(entry.code[4].fixedCost(4, 5) == null);
+    const cost = entry.code[4].cost(4, 5).?;
+    for (1..14) |steps| try t.expectEqual(steps == 5 or steps == 12, cost.accepts(steps));
     for ([_]i64{ 1, 2 }, [_]u64{ 5, 12 }) |stop, charge| {
         var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .int = stop } }, &.{}, &.{});
         defer program.deinit();

@@ -232,6 +232,19 @@ pub fn typstCaptures(self: Instruction) TypstCaptures {
     return @bitCast(self.b);
 }
 
+/// Decode the full immediate before selecting an operand window. These
+/// checks belong to the operation itself, after its first step is charged.
+pub const IterationSource = enum { range, list };
+pub const SliceEndpoint = enum { explicit, open };
+
+pub fn iterationSource(self: Instruction) ?IterationSource {
+    return std.enums.fromInt(IterationSource, self.a);
+}
+
+pub fn sliceEndpoint(self: Instruction) ?SliceEndpoint {
+    return std.enums.fromInt(SliceEndpoint, self.a);
+}
+
 pub const Arity = struct { consumed: u32, produced: u32 };
 
 /// Maximum increase in live expression slots at a reachable instruction.
@@ -240,10 +253,10 @@ pub const Arity = struct { consumed: u32, produced: u32 };
 pub const max_growth = 2;
 
 /// The expression operands only. A binding access is an additional effect.
-/// Overflow cannot describe a valid window on either 32- or 64-bit targets.
+/// An unknown mode or an overflowing count cannot describe a valid window.
 pub fn arity(self: Instruction) ?Arity {
-    // Specialize the schema once per opcode. Only variable windows need
-    // to inspect an immediate, and fixed windows need no operand decoding.
+    // Specialize the schema once per opcode. Only modes and variable
+    // windows need to inspect an immediate.
     return switch (self.op) {
         inline else => |op| .{
             .consumed = switch (comptime op.info().inputs) {
@@ -306,23 +319,40 @@ pub const Iteration = struct {
     }
 };
 
-/// Successful charge for a known edge, excluding any re-entered code.
-/// Dynamic equality and slices need the actual values. An advance costs
-/// the full decision and commit only on the continuing edge. The next
-/// address cannot tell us which edge ran if the two targets coincide.
-pub fn fixedCost(self: Instruction, pc: usize, next_pc: ?usize) ?u32 {
+/// Successful charge, excluding re-entered code. Slices may be empty,
+/// equality always visits the root, and even when the two successors
+/// coincide an advance either exits or pays the full continuing cost.
+pub const Cost = union(enum) {
+    exact: u32,
+    minimum: u32,
+    either: [2]u32,
+
+    pub fn accepts(self: Cost, steps: u64) bool {
+        return switch (self) {
+            .exact => |n| steps == n,
+            .minimum => |n| steps >= n,
+            .either => |pair| steps == pair[0] or steps == pair[1],
+        };
+    }
+};
+
+pub fn cost(self: Instruction, pc: usize, next_pc: ?usize) ?Cost {
+    const events = self.address.steps();
     return switch (self.op.info().extra) {
-        .none => self.address.steps(),
-        .slice => null,
-        .equality => if (self.mode.inputs() != null) self.address.steps() + 1 else null,
+        .none => .{ .exact = events },
+        .slice => .{ .minimum = events },
+        .equality => if (self.mode.inputs() != null) .{ .exact = events + 1 } else .{ .minimum = events + 1 },
         .iteration => switch (self.op) {
-            .iterate_test => @intCast(Iteration.cost(self.op)),
+            .iterate_test => .{ .exact = @intCast(Iteration.cost(self.op)) },
             .iterate_advance => blk: {
                 const next = next_pc orelse return null;
                 const taken = next == self.a;
                 const falls_through = next == pc +| 1;
-                if (taken == falls_through) return null;
-                break :blk if (taken) @intCast(Iteration.cost(self.op) + Iteration.decision) else Iteration.decision;
+                const exit = Iteration.decision;
+                const more: u32 = @intCast(Iteration.cost(self.op) + exit);
+                if (taken and falls_through) break :blk .{ .either = .{ exit, more } };
+                if (!taken and !falls_through) return null;
+                break :blk .{ .exact = if (taken) more else exit };
             },
             else => unreachable,
         },
@@ -356,7 +386,7 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
         else => if (!self.mode.accepts(self.op)) return error.InvalidMode,
     }
     if (!self.validAddress()) return error.InvalidMode;
-    const n = self.arity() orelse return error.InvalidRegister;
+    const n = self.arity() orelse return if (self.op.immediate() == .mode) error.InvalidMode else error.InvalidRegister;
     const writes: Window = if (info.effect == .write_local)
         .{ .base = self.a, .len = 1 }
     else if (self.op == .list_collect)

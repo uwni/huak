@@ -8,36 +8,30 @@ const Value = bc.Value;
 const I = bc.Instruction;
 const Error = Machine.Error;
 
-pub inline fn read(frame: View, source: I.Source, index: u32) Error!Value {
+pub inline fn borrow(frame: View, source: I.Source, index: u32) Error!*const Value {
     const vm = frame.machine;
     switch (source) {
-        .register => return frame.read(index),
+        .register => return frame.borrow(index),
         .local => {
             if (index >= frame.locals) return vm.fail("invalid bytecode local index", .{});
-            return frame.read(index);
+            return frame.borrow(index);
         },
         .global => {
             if (index >= vm.globals.len) return vm.fail("invalid bytecode global index", .{});
             if (!vm.initialized[index]) return vm.fail("variable '{s}' is used before initialization", .{vm.program.global_names[index]});
-            return vm.globals[index];
+            return &vm.globals[index];
         },
         .constant => {
             if (index >= vm.program.constants.len) return vm.fail("invalid bytecode constant index", .{});
-            const value = vm.program.constants[index];
-            switch (value) {
+            const value = &vm.program.constants[index];
+            switch (value.*) {
                 .omitted, .int, .boolean, .none, .unit, .string => {},
-                .number, .quantity, .vec2, .vec3 => try validation.checkFiniteLeaf(vm, value),
-                else => try validation.checkFiniteExternal(vm, value),
+                .number, .quantity, .vec2, .vec3 => try validation.checkFiniteLeaf(vm, value.*),
+                else => try validation.checkFiniteExternal(vm, value.*),
             }
             return value;
         },
     }
-}
-
-pub inline fn load(frame: View, function: *const bc.Function, ins: I, comptime source: I.Source) Error!void {
-    const value = try read(frame, source, ins.a);
-    if (ins.address.bind != .none) return bind(frame, function, ins, value);
-    if (source != .local or !ins.checksLocal()) try frame.write(ins.dst, value);
 }
 
 pub inline fn bind(frame: View, function: *const bc.Function, ins: I, value: Value) Error!void {

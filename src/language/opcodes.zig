@@ -139,8 +139,8 @@ pub const Op = enum {
             .ab => if (self == .list_collect) .cursor else .none,
             .b => |count| switch (count) {
                 .entries, .elements => .count,
-                .iterable => .mode,
-                else => if (shape.extra == .slice) .mode else .none,
+                .iterable, .slice => .mode,
+                else => .none,
             },
             .dst => |count| switch (count) {
                 .arguments, .callable => .arguments,
@@ -190,7 +190,7 @@ pub const Op = enum {
             .list_collect => define(.list_items, .none, .{ .inputs = .ab, .outputs = .none, .effect = .mutate }),
             .index => define(.indexed, .{ .fixed = .any }, .{ .inputs = .ab, .effect = .read_object }),
             .set_index => define(.indexed, .none, .{ .inputs = .{ .b = .three }, .outputs = .none, .effect = .mutate }),
-            .slice => define(.slice, .{ .fixed = .list }, .{ .inputs = .{ .b = .four }, .effect = .read_object, .extra = .slice }),
+            .slice => define(.slice, .{ .fixed = .list }, .{ .inputs = .{ .b = .slice }, .effect = .read_object, .extra = .slice }),
             // a names the field, b is the optional one-based record field index.
             .field => define(.receiver, .field, .{ .inputs = .{ .dst = .one }, .pool = .string, .effect = .field }),
             .set_field => define(.record_update, .none, .{ .inputs = .{ .dst = .two }, .outputs = .none, .pool = .string, .effect = .mutate }),
@@ -278,7 +278,7 @@ const Count = enum {
     one,
     two,
     three,
-    four,
+    slice,
     iterable,
     elements,
     entries,
@@ -294,8 +294,11 @@ const Count = enum {
             .one => 1,
             .two => 2,
             .three => 3,
-            .four => 4,
-            .iterable => if (ins.a == 0) 3 else 1,
+            .slice => if (ins.sliceEndpoint() != null) 4 else null,
+            .iterable => switch (ins.iterationSource() orelse return null) {
+                .range => 3,
+                .list => 1,
+            },
             .elements => ins.a,
             .entries => std.math.mul(u32, ins.a, 2) catch null,
             .arguments => ins.b,

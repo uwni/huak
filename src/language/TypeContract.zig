@@ -69,6 +69,19 @@ pub const Declaration = enum {
     field,
     record,
 
+    fn builtinParameter(ins: I, slot: usize) ?builtin.Signature.Parameter {
+        if (ins.op != .call_builtin or slot >= ins.b) return null;
+        const signature = builtin.signature(builtin.idAt(ins.a) orelse return null);
+        return signature.parameter(slot);
+    }
+
+    /// Only native calls can carry an omitted marker in a live argument
+    /// slot. Bytecode defaults supply real values and records arrive whole.
+    pub fn allowsOmitted(self: Declaration, ins: I, slot: usize) bool {
+        if (self != .builtin_parameter) return false;
+        return (builtinParameter(ins, slot) orelse return false).allows_omitted;
+    }
+
     pub fn resolve(self: Declaration, program: *const bc.Program, function: ?*const bc.Function, ins: I, slot: usize) ?Type {
         const index = ins.a;
         switch (self) {
@@ -82,13 +95,11 @@ pub const Declaration = enum {
                 if (index >= program.functions.len) return null;
                 const target = &program.functions[index];
                 if (self == .callee_result) return target.result;
+                if (slot >= ins.b) return null;
                 return if (slot < target.fixedCount()) target.parameters[slot] else target.variadic;
             },
-            .builtin_parameter, .builtin_result => {
-                const signature = builtin.signature(builtin.idAt(index) orelse return null);
-                if (self == .builtin_result) return signature.result;
-                return if (slot < signature.args.len) signature.args[slot] else signature.variadic;
-            },
+            .builtin_parameter => return (builtinParameter(ins, slot) orelse return null).kind,
+            .builtin_result => return builtin.signature(builtin.idAt(index) orelse return null).result,
             .field, .record => {
                 if (index >= program.records.len) return null;
                 const fields = program.records[index].fields;
@@ -144,10 +155,9 @@ pub fn input(self: Contract, ins: I, slot: usize) ?Operand {
         .arithmetic => .arithmetic,
         .ordered => .ordered,
         .coordinates => .{ .kind = .scalar },
-        .iterable => switch (ins.a) {
-            0 => .{ .kind = .scalar },
-            1 => .{ .kind = .list },
-            else => null,
+        .iterable => switch (ins.iterationSource() orelse return null) {
+            .range => .{ .kind = .scalar },
+            .list => .{ .kind = .list },
         },
         .iterator => .iterator_slot,
         .callable => if (slot == 0) .{ .kind = .function } else .indirect_argument,
@@ -158,7 +168,7 @@ pub fn input(self: Contract, ins: I, slot: usize) ?Operand {
             1 => .key,
             else => .{ .kind = .any },
         },
-        .slice => if (ins.a > 1) null else .{ .kind = if (slot == 0) .list else if (slot == 2 and ins.a == 1) .unit else .int },
+        .slice => .{ .kind = if (slot == 0) .list else if (slot == 2 and ins.sliceEndpoint() == .open) .unit else .int },
         .receiver => .receiver,
         .record_update => if (slot == 0) .record else .field_value,
         .captures, .bindings, .shows => {
@@ -174,10 +184,9 @@ pub fn input(self: Contract, ins: I, slot: usize) ?Operand {
 pub fn output(self: Contract, ins: I, slot: usize) ?Outputs {
     if (slot >= (ins.arity() orelse return null).produced) return null;
     if (self.outputs != .iterator) return self.outputs;
-    return switch (ins.a) {
-        0 => .{ .fixed = .scalar },
-        1 => .{ .fixed = if (slot == 1) .list else .int },
-        else => null,
+    return switch (ins.iterationSource() orelse return null) {
+        .range => .{ .fixed = .scalar },
+        .list => .{ .fixed = if (slot == 1) .list else .int },
     };
 }
 

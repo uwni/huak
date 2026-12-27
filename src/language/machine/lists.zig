@@ -14,12 +14,12 @@ const View = @import("RegisterFile.zig").View;
 
 /// Slices a list by a range, open-ended when the instruction says so.
 pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: View) Error!void {
-    if (instruction.a > 1) return self.fail("invalid bytecode slice endpoint mode", .{});
+    const endpoint = instruction.sliceEndpoint() orelse return self.fail("invalid bytecode slice endpoint mode", .{});
     try frame.output(instruction.dst, 1);
     const args = (try frame.inputs(instruction.b, 4))[0..4];
     const object, const start, const stop, const step = args.*;
-    if (instruction.a == 1 and stop != .unit) return self.fail("invalid bytecode open slice endpoint", .{});
-    frame.put(instruction.dst, try sliceList(self, object, start, if (instruction.a == 1) null else stop, step));
+    if (endpoint == .open and stop != .unit) return self.fail("invalid bytecode open slice endpoint", .{});
+    frame.put(instruction.dst, try sliceList(self, object, start, if (endpoint == .open) null else stop, step));
 }
 
 pub inline fn mutableList(self: *Machine, value: Value) Error!*types.List.Storage {

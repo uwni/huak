@@ -89,9 +89,14 @@ pub const View = struct {
     }
 
     pub inline fn read(self: View, index: u32) Error!Value {
+        return (try self.borrow(index)).*;
+    }
+
+    /// A checked operand remains borrowed until the next write or re-entry.
+    pub inline fn borrow(self: View, index: u32) Error!*const Value {
         if (index >= self.values.len) return self.invalid();
         if (self.status[index] != .value) return self.uninitialized(index);
-        return self.values[index];
+        return &self.values[index];
     }
 
     pub inline fn inputs(self: View, first: u32, count: u32) Error![]const Value {

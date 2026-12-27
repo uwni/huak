@@ -109,7 +109,8 @@ const Profile = struct {
     fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
         if (after <= event.before) return error.MissingCharge;
         const ins = self.program.functions[event.function].code[event.pc];
-        if (ins.fixedCost(event.pc, next_pc)) |steps| if (after - event.before != steps) return error.UnexpectedCharge;
+        const cost = ins.cost(event.pc, next_pc) orelse return error.UnexpectedCharge;
+        if (!cost.accepts(after - event.before)) return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
             .instructions = 1,
@@ -208,6 +209,25 @@ fn probeProgram(functions: []const l.bytecode.Function) Program {
         .global_names = &.{},
         .readonly_globals = &.{},
     };
+}
+
+test "coincident targets cannot hide an invalid charge split" {
+    var p = probeProgram(&.{.{
+        .name = "loop",
+        .parameters = &.{},
+        .local_types = &.{},
+        .result = .unit,
+        .code = &.{
+            .{ .op = .iterate_advance, .mode = .tagged, .a = 1 },
+            .{ .op = .iterate_advance, .mode = .tagged, .a = 2 },
+            .{ .op = .halt, .mode = .tagged },
+        },
+    }});
+    defer p.deinit();
+    var profile = try Profile.init(p.arena.allocator(), &p);
+    for ([_]u64{ 0, 6, 17 }, 0..) |before, pc|
+        Profile.visit(&profile, 0, pc, .dispatch, before);
+    try std.testing.expectEqual(error.UnexpectedCharge, profile.failure.?);
 }
 
 test "direct reads and binding count as one PC with all four logical events" {

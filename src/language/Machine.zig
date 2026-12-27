@@ -347,8 +347,10 @@ pub inline fn remaining(self: *const Machine) u64 {
 }
 
 pub inline fn selectInstruction(self: *Machine, ip: usize) void {
+    // A completed addressed operation resets its own event offset. All
+    // other instructions remain at offset zero throughout execution.
+    std.debug.assert(self.cursor.instruction.offset == 0);
     self.cursor.instruction.ip = ip;
-    self.cursor.instruction.offset = 0;
 }
 
 pub inline fn nextEvent(self: *Machine) Error!void {

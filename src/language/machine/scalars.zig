@@ -48,17 +48,17 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     // Direct leaf events precede the operation, including its register and
     // tag checks. A local binding follows the successful operation.
     const addr = ins.address;
-    const lhs = if (addr.left != .register) try direct(frame, addr.left, ins.a) else undefined;
-    const rhs = if (addr.right != .register) try direct(frame, addr.right, ins.b) else undefined;
+    const lhs = if (addr.left != .register) try direct(frame, addr.left, ins.a) else null;
+    const rhs = if (addr.right != .register) try direct(frame, addr.right, ins.b) else null;
     const len = frame.values.len;
     if (!ins.mode.accepts(ins.op) or (addr.bind == .none and ins.dst >= len) or
         (addr.right == .register and ins.b >= len) or (binary and addr.left == .register and ins.a >= len))
         return vm.fail("invalid bytecode instruction mode or operands", .{});
-    const left: Value = if (!binary) .unit else if (addr.left == .register) try frame.read(ins.a) else lhs;
+    const left: Value = if (binary) (lhs orelse try frame.borrow(ins.a)).* else .unit;
     const value = switch (ins.mode) {
         inline else => |mode| if (comptime mode.inputs()) |tags| result: {
             if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
-            const right = if (addr.right == .register) try frame.read(ins.b) else rhs;
+            const right = (rhs orelse try frame.borrow(ins.b)).*;
             if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
             // As in the general path, preflight a write before a possible
             // host effect or equality charge. Pure operators evaluate first.
@@ -85,8 +85,8 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     frame.put(ins.dst, value);
 }
 
-inline fn direct(frame: View, source: I.Source, index: u32) Error!Value {
-    const value = try operands.read(frame, source, index);
+inline fn direct(frame: View, source: I.Source, index: u32) Error!*const Value {
+    const value = try operands.borrow(frame, source, index);
     try frame.machine.nextEvent();
     return value;
 }

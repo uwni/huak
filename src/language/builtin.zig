@@ -107,6 +107,15 @@ pub const Signature = struct {
     pub fn acceptsCount(self: Signature, count: usize) bool {
         return count >= self.minimum and (self.variadic != null or count <= self.args.len);
     }
+
+    /// The placeholder for a skipped argument is distinct from unit and
+    /// from optional Huak types. A variadic minimum can extend past args.
+    pub const Parameter = struct { kind: Type, allows_omitted: bool };
+
+    pub fn parameter(self: *const Signature, slot: usize) ?Parameter {
+        const kind = if (slot < self.args.len) self.args[slot] else self.variadic orelse return null;
+        return .{ .kind = kind, .allows_omitted = slot >= self.minimum };
+    }
 };
 
 fn entryType(comptime value: anytype) Type {
@@ -224,7 +233,7 @@ pub fn Arguments(comptime id: Id) type {
     @setEvalBranchQuota(100_000);
     const parameters = signature(id);
     var kinds: [parameters.parameter_names.len]type = undefined;
-    for (&kinds, 0..) |*kind, index| kind.* = if (index < parameters.minimum) Value else ?Value;
+    for (&kinds, 0..) |*kind, index| kind.* = if (parameters.parameter(index).?.allows_omitted) ?Value else Value;
     const attributes: [kinds.len]std.lang.Type.Struct.FieldAttributes = @splat(.{});
     return @Struct(.auto, null, parameters.parameter_names, &kinds, &attributes);
 }
@@ -235,7 +244,7 @@ pub fn arguments(comptime id: Id, values: []const Value) Arguments(id) {
     var result: Arguments(id) = undefined;
     inline for (parameters.parameter_names, 0..) |name, index| {
         const given = index < values.len and values[index] != .omitted;
-        @field(result, name) = if (index < parameters.minimum) (if (given) values[index] else .omitted) else if (given) values[index] else null;
+        @field(result, name) = if (comptime parameters.parameter(index).?.allows_omitted) (if (given) values[index] else null) else if (given) values[index] else .omitted;
     }
     return result;
 }
