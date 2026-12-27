@@ -1,5 +1,6 @@
 //! The first error ends execution. Its diagnostic belongs to the VM even
 //! when synchronous callbacks or worker tasks unwind before the caller.
+const std = @import("std");
 const Machine = @import("../Machine.zig");
 const Error = Machine.Error;
 const source = @import("../source.zig");
@@ -10,6 +11,9 @@ pub const RuntimeDiagnostic = struct {
     diagnostic: source.Diagnostic,
     native_message: []const u8 = "",
     trace: []const TraceEntry = &.{},
+    /// The originating event can differ from the active frame's PC, e.g.
+    /// when a native operation evaluates another function symbolically.
+    site: @FieldType(Machine, "cursor") = .initial,
 
     pub fn text(self: *const RuntimeDiagnostic) []const u8 {
         return self.diagnostic.text();
@@ -42,35 +46,33 @@ pub inline fn nativeValue(self: *Machine, outcome: anyerror!Value) Error!Value {
     return outcome catch |err| nativeFailure(self, err, null);
 }
 
-/// A callback captures the first PC of a batch while the caller is
-/// suspended. Only the returned failure index identifies the actual site.
-pub fn batchFailure(self: *Machine, err: anyerror, detail: []const u8) Error {
-    if (self.failure_cause) |cause| {
-        if (self.failure) |*failure| resolveCaller(self, failure);
-        return cause;
-    }
-    return nativeFailure(self, err, detail);
-}
-
-fn resolveCaller(self: *const Machine, failure: *RuntimeDiagnostic) void {
+/// The host has identified the failing request. Resolve the suspended
+/// frame now, even if the remaining budget cannot reach that producer.
+pub fn resolveBatchCaller(self: *Machine, producer: usize) void {
+    const failure = if (self.failure) |*detail| detail else return;
     const depth = self.frames.items.len;
     if (depth == 0 or failure.trace.len < depth) return; // Trace allocation failed.
     const index = failure.trace.len - depth;
-    const location = self.cursor.location(self.program);
+    // A native target adds no frame. Only a diagnostic which borrowed
+    // the suspended entry PC belongs to this request.
+    if (index == 0 and !std.meta.eql(failure.site, self.cursor)) return;
+    var site = self.cursor;
+    site.instruction.ip = producer;
+    const location = site.location(self.program);
     // Readers borrow a const slice. Both capture and task transfer
     // allocate these entries in the execution's own arena.
     const caller: *TraceEntry = @constCast(&failure.trace[index]);
     caller.module = location.module;
     caller.span = location.span;
     if (index == 0) {
-        // A callback to a native function adds no bytecode frame.
+        failure.site = site;
         failure.diagnostic.span = location.span;
         setSource(self, failure, location.module);
     }
 }
 
-fn nativeFailure(self: *Machine, err: anyerror, detail: ?[]const u8) Error {
-    if (err == error.OutOfMemory) return error.OutOfMemory;
+pub fn nativeFailure(self: *Machine, err: anyerror, detail: ?[]const u8) Error {
+    if (err == error.OutOfMemory) return record(self, error.OutOfMemory);
     return report(self, detail, "native operation failed: {s}", .{@errorName(err)});
 }
 
@@ -82,7 +84,7 @@ pub noinline fn report(self: *Machine, detail: ?[]const u8, comptime format: []c
     if (self.failure_cause) |cause| return cause;
     self.failure_cause = error.RuntimeFailed;
     const location = self.cursor.location(self.program);
-    self.failure = .{ .diagnostic = .{ .span = location.span } };
+    self.failure = .{ .diagnostic = .{ .span = location.span }, .site = self.cursor };
     const failure = &self.failure.?;
     failure.diagnostic.writeMessage(format, args);
     capture(self, failure, location.module, detail) catch |err| {

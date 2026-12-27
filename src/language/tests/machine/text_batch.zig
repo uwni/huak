@@ -99,6 +99,57 @@ test "text batch failures preserve successful bindings source positions and effe
     }
 }
 
+test "native callbacks in a Typst batch distinguish a borrowed request site from an inner expression" {
+    const t = std.testing;
+    const Id = @import("../../builtin.zig").Id;
+    const Value = bytecode.Value;
+    const Probe = struct {
+        vm: *Machine = undefined,
+        target: Id,
+
+        fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, out: []Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            try t.expectEqual(2, requests.len);
+            out[0] = .{ .handle = .{ .kind = .text, .index = 0 } };
+            diagnostic.completed = 1;
+            try t.expect(self.vm.getGlobal("first") == null);
+            const args: []const Value = if (self.target == .panic)
+                &.{.{ .string = "second request" }}
+            else
+                &.{ self.vm.getGlobal("f").?, .{ .number = -1 }, .{ .number = 1 } };
+            _ = try self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(self.target) } }, args);
+            return error.ExpectedCallbackFailure;
+        }
+    };
+    const input =
+        \\fn bad(x:float)->float return x/0 end
+        \\f := bad
+        \\first := typ[First]
+        \\second := typ[Second]
+    ;
+    const second = std.mem.find(u8, input, "typ[Second]").?;
+    const division = std.mem.find(u8, input, "x/0").?;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try TypstBatchProbe.compile(input, optimize);
+        defer program.deinit();
+        for ([_]Id{ .panic, .expr_roots }) |target| {
+            var probe: Probe = .{ .target = target };
+            var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Probe.batch } }, .{});
+            defer vm.deinit();
+            probe.vm = &vm;
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expect(vm.getGlobal("first") != null);
+            try t.expect(vm.getGlobal("second") == null);
+            try t.expectEqual(second, vm.cursor.location(&program).span.start);
+            const detail = &vm.failure.?;
+            try t.expectEqualStrings(if (target == .panic) "panic" else "division by zero", detail.text());
+            try t.expectEqual(if (target == .panic) second else division, detail.diagnostic.span.start);
+            try t.expectEqual(1, detail.trace.len);
+            try t.expectEqual(detail.diagnostic.span, detail.trace[0].span);
+        }
+    }
+}
+
 test "text batch planning preserves instruction limits without speculative requests" {
     var program = try TypstBatchProbe.compile(
         \\a:=typ[A]

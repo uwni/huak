@@ -375,16 +375,17 @@ test "a reentrant Typst batch commits the completed prefix and preserves the scr
     }, &.{ "first", "second" }, &.{ .text, .text });
     defer program.deinit();
     program.modules = &Callback.modules;
-    for ([_]bool{ false, true }) |first_ready| {
+    // Five steps pay the first store but leave the second producer unpaid.
+    for ([_]u64{ 5, 6, std.math.maxInt(u64) }) |limit| for ([_]bool{ false, true }) |first_ready| {
         var probe: Callback = .{ .first_ready = first_ready };
-        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.batch } }, .{});
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.batch } }, .{ .instructions = limit });
         defer vm.deinit();
         probe.vm = &vm;
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
         const failed_pc: usize = if (first_ready) 3 else 1;
-        try t.expectEqual(@as(u64, if (first_ready) 6 else 4), vm.steps);
+        try t.expectEqual(@min(limit, @as(u64, if (first_ready) 6 else 4)), vm.steps);
         try t.expectEqual(failed_pc, vm.cursor.instruction.ip);
-        try t.expectEqual(failed_pc + 1, vm.frames.items[0].ip);
+        try t.expectEqual(@min(limit - 2, failed_pc + 1), vm.frames.items[0].ip);
         try t.expectEqualSlices(bool, &.{ first_ready, false }, vm.initialized);
         if (first_ready) try t.expectEqualDeep(bc.Value{ .handle = .{ .kind = .text, .index = 0 } }, vm.globals[0]);
         const detail = vm.failure.?;
@@ -395,5 +396,5 @@ test "a reentrant Typst batch commits the completed prefix and preserves the scr
         try t.expectEqualStrings("script", detail.trace[1].function);
         try t.expectEqual(inner, detail.trace[0].span);
         try t.expectEqual(if (first_ready) second else first, detail.trace[1].span);
-    }
+    };
 }

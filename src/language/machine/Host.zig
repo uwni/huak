@@ -57,8 +57,12 @@ pub const VTable = struct {
     field: ?*const fn (?*anyopaque, std.mem.Allocator, Value, []const u8) anyerror!Value = null,
     binary: ?*const fn (?*anyopaque, std.mem.Allocator, bytecode.Op, Value, Value) anyerror!Value = null,
     typst: ?*const fn (?*anyopaque, std.mem.Allocator, TypstRequest) anyerror!Value = null,
-    /// Success initializes every output. Errors initialize only the diagnostic's
-    /// completed prefix. Neither descriptor slice may be retained by the host.
+    /// All requests use one snapshot of their captures. The VM publishes
+    /// bindings in source order after the whole batch returns. Hosts that
+    /// need each binding published before the next request must use only
+    /// the single-request typst hook. Success initializes every output.
+    /// Errors initialize only the diagnostic's completed prefix. Neither
+    /// descriptor slice may be retained by the host.
     typstBatch: ?*const fn (?*anyopaque, std.mem.Allocator, []const TypstRequest, []Value, *TypstBatchDiagnostic) anyerror!void = null,
     /// Makes a typ.module from the content of a Typst file, snapshotting
     /// the bindings its code reads. Inputs are borrowed.
