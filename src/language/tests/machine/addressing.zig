@@ -56,6 +56,20 @@ test "two arithmetic PCs preserve all six sites of x * y + a and update x only a
     }
 }
 
+test "an unterminated function reports its last completed event" {
+    const entry = script(&.{
+        .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } },
+    }, &.{0}, 2, &.{.int}, 1);
+    var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 1 }}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+    try t.expectEqualStrings("function 'script' has no return instruction", vm.failure.?.text());
+    try t.expectEqual(2, vm.steps);
+    try t.expectEqual(2, vm.failure.?.diagnostic.span.start);
+}
+
 test "direct sources and local writes report their own failures in source order" {
     const read: I.Address = .{ .left = .constant, .right = .constant, .bind = .tagged };
     const cases = [_]struct { a: u32 = 0, b: u32 = 0, dst: u32 = 0, addr: I.Address = read, steps: u32, msg: []const u8 }{

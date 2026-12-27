@@ -196,8 +196,11 @@ pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, compt
         const required = contract.input(instruction_, slot) orelse return self.invalid();
         const kind = arg.kind.unwrap();
         switch (required) {
-            .kind => |expected| if (!kind.is(expected)) {
-                self.safe = false;
+            .kind => |expected| {
+                // Capture names are compiler-generated strings. A show
+                // module can be dynamic, with its handle checked at use.
+                const allowed = if (expected == .typst_module) Type.accepts(.typst_module, kind) else kind.is(expected);
+                if (!allowed) self.safe = false;
             },
             .capture, .binding => if (!kind.isTypstPassable()) {
                 self.safe = false;

@@ -151,9 +151,10 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
                 },
                 .index => |index| {
                     const object = try expressions.compileExpression(self, context, index.object);
-                    if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
+                    const key_type = @import("../TypeContract.zig").keyType(object);
+                    if (key_type == null and !object.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
                     const key = try expressions.compileExpression(self, context, index.index);
-                    if (@import("../TypeContract.zig").keyType(object)) |expected_key| try self.require(expected_key, key, index.index.span);
+                    if (key_type) |expected_key| try self.require(expected_key, key, index.index.span);
                     _ = try expressions.compileExpression(self, context, assignment.value);
                     _ = try context.emit(.set_index, 0, 0, span);
                 },

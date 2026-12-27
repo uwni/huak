@@ -60,9 +60,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
                         try scalars.execute(frame, function, ins, &power);
-                        if (ins.address.direct()) {
-                            self.cursor.instruction.offset = 0;
-                        } else if (ins.follow != .branch and ins.op.info().extra == .none) {
+                        if (!ins.address.direct() and ins.follow != .branch and ins.op.info().extra == .none) {
                             if (ins.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
                             continue;
                         }
@@ -83,7 +81,6 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         const value = try operands.borrow(frame, source, ins.a);
                         if (ins.address.bind != .none) {
                             try operands.bind(frame, function, ins, value.*);
-                            self.cursor.instruction.offset = 0;
                             continue :block;
                         }
                         if (source != .local or ins.dst != ins.a) try frame.write(ins.dst, value.*);

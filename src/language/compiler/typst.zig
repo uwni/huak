@@ -66,7 +66,7 @@ pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, 
 /// same check on their actual value when captured. Forward declarations
 /// need not be initialized yet.
 fn passable(read: TypstRead, kind: Type) bool {
-    if (read.show) return kind.is(.any) or kind.is(.typst_module);
+    if (read.show) return Type.accepts(.typst_module, kind);
     return kind.isTypstPassable();
 }
 
