@@ -11,23 +11,24 @@ const Error = Allocator.Error || error{ InvalidBytecode, BytecodeCapacity };
 
 /// Heights before each reachable PC. The task planner also needs this proof
 /// to start an isolated RHS without depending on any pending operands.
-fn depths(allocator: Allocator, code: []const Instruction, peak: *u32) Error![]const ?u32 {
-    if (code.len == 0) return error.InvalidBytecode;
-    if (code.len > std.math.maxInt(u32)) return error.BytecodeCapacity;
-    const heights = try allocator.alloc(?u32, code.len);
-    errdefer allocator.free(heights);
+fn depths(code: []Instruction, heights: []?u32) Error!u32 {
+    // Each PC enters the worklist once. Until register assignment, dst
+    // has no meaning in the *private* copy and can link the pending PCs.
+    const end = std.math.maxInt(u32);
+    var peak: u32 = 0;
     @memset(heights, null);
-    var pending: std.ArrayList(u32) = .empty;
-    defer pending.deinit(allocator);
     heights[0] = 0;
-    try pending.append(allocator, 0);
-    while (pending.pop()) |ip| {
+    code[0].dst = end;
+    var pending: u32 = 0;
+    while (pending != end) {
+        const ip = pending;
         const ins = code[ip];
+        pending = ins.dst;
         const n = ins.arity() orelse return error.InvalidBytecode;
         const before = heights[ip].?;
         if (n.consumed > before) return error.InvalidBytecode;
         const after = std.math.add(u32, before - n.consumed, n.produced) catch return error.BytecodeCapacity;
-        peak.* = @max(peak.*, after);
+        peak = @max(peak, after);
         for (ins.successors(ip)) |successor| {
             const to = successor orelse continue;
             if (to >= code.len) return error.InvalidBytecode;
@@ -35,22 +36,31 @@ fn depths(allocator: Allocator, code: []const Instruction, peak: *u32) Error![]c
                 if (existing != after) return error.InvalidBytecode;
             } else {
                 heights[to] = after;
-                try pending.append(allocator, @intCast(to));
+                code[to].dst = pending;
+                pending = @intCast(to);
             }
         }
     }
-    return heights;
+    return peak;
 }
 
 /// Per-function proof shared with the task planner. Free it after consuming
 /// this function, independently of the published code and its source map.
 pub const Layout = struct {
-    heights: []const ?u32,
-    starts: []const bool,
+    const Columns = std.MultiArrayList(struct { height: ?u32, start: bool });
+    columns: Columns,
+
+    pub fn heights(self: Layout) []const ?u32 {
+        return self.columns.items(.height);
+    }
+
+    pub fn starts(self: Layout) []const bool {
+        return self.columns.items(.start);
+    }
 
     pub fn deinit(self: Layout, scratch: Allocator) void {
-        scratch.free(self.starts);
-        scratch.free(self.heights);
+        var columns = self.columns;
+        columns.deinit(scratch);
     }
 };
 
@@ -62,13 +72,17 @@ pub const Layout = struct {
 /// supplies the program descriptors needed to specialize numeric producers.
 pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Allocator, scratch: Allocator) Error!Layout {
     const locals = std.math.cast(u32, function.local_types.len) orelse return error.BytecodeCapacity;
-    var peak: u32 = 0;
-    const heights = try depths(scratch, function.code, &peak);
-    errdefer scratch.free(heights);
-    const starts = try bc.blockStarts(scratch, function.code);
-    errdefer scratch.free(starts);
+    if (function.code.len == 0) return error.InvalidBytecode;
+    if (function.code.len > std.math.maxInt(u32)) return error.BytecodeCapacity;
     const code = try storage.dupe(Instruction, function.code);
     errdefer storage.free(code);
+    var columns = try Layout.Columns.initCapacity(scratch, code.len);
+    errdefer columns.deinit(scratch);
+    columns.len = code.len;
+    const heights = columns.items(.height);
+    const starts = columns.items(.start);
+    const peak = try depths(code, heights);
+    bc.markStarts(bool, starts, code, true);
     var small: [64]specialization.Fact = undefined;
     const spill = program != null and peak > small.len;
     const facts = if (spill) try scratch.alloc(specialization.Fact, peak) else &small;
@@ -136,7 +150,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     }
     function.code = code;
     function.frame_len = frame_len;
-    return .{ .heights = heights, .starts = starts };
+    return .{ .columns = columns };
 }
 
 /// A local immediately consumed by a scalar operand needs only its original

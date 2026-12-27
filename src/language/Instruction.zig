@@ -358,14 +358,17 @@ pub const max_growth = 2;
 /// The expression operands only. A binding access is an additional effect.
 /// Overflow cannot describe a valid window on either 32- or 64-bit targets.
 pub fn arity(self: Instruction) ?Arity {
-    const info = self.op.info();
-    return .{
-        .consumed = switch (info.inputs) {
-            .none => 0,
-            .ab => 2,
-            .b, .dst => |count| count.resolve(self) orelse return null,
+    // Specialize the schema once per opcode. Only variable windows need
+    // to inspect an immediate, and fixed windows need no operand decoding.
+    return switch (self.op) {
+        inline else => |op| .{
+            .consumed = switch (comptime op.info().inputs) {
+                .none => 0,
+                .ab => 2,
+                .b, .dst => |count| count.resolve(self) orelse return null,
+            },
+            .produced = (comptime op.info().outputs).resolve(self) orelse return null,
         },
-        .produced = info.outputs.resolve(self) orelse return null,
     };
 }
 

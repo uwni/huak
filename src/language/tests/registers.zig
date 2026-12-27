@@ -115,6 +115,30 @@ test "register allocation checks loop joins and ignores dead instruction sizes" 
     try t.expectEqual(0, f.code[6].b);
 }
 
+test "register proof visits converging and duplicate edges once with private scratch" {
+    const original = [_]I{
+        .{ .op = .constant, .dst = 17 },
+        .{ .op = .jump_if_false, .a = 4, .dst = 19 },
+        .{ .op = .constant },
+        .{ .op = .jump, .a = 5 },
+        .{ .op = .constant },
+        .{ .op = .jump_if_false, .a = 6 },
+        .{ .op = .halt },
+        .{ .op = .jump, .a = 0 },
+    };
+    var f = function(&original, &.{});
+    var backing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 1 });
+    const layout = try bc.registers.allocate(&f, null, t.allocator, backing.allocator());
+    defer layout.deinit(backing.allocator());
+    defer t.allocator.free(f.code);
+    try t.expectEqual(1, backing.alloc_index);
+    try t.expectEqualSlices(?u32, &.{ 0, 1, 0, 1, 0, 1, 0, null }, layout.heights());
+    try t.expectEqualSlices(bool, &.{ true, false, true, false, true, true, true, true }, layout.starts());
+    try t.expectEqual(17, original[0].dst);
+    try t.expectEqual(19, original[1].dst);
+    for (f.code) |ins| try t.expectEqual(0, ins.dst);
+}
+
 test "register allocation preserves all immediates and protects a live prefix for every opcode" {
     for (std.enums.values(I.Op)) |op| {
         const original: I = .{

@@ -91,14 +91,20 @@ pub fn mayHandle(kind: bc.Type) bool {
     };
 }
 
-fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindings) bool {
+/// Only explicit stores can establish a known binding. A function
+/// without a matching class of reads and writes has nothing to propagate.
+fn candidate(code: []const bc.Instruction, constants: []const Value, bindings: Bindings) bool {
     var size = code.len;
     var remaining: usize = limits.work - size;
+    var effects: std.EnumSet(bc.Instruction.Effect) = .empty;
+    var has_literal = false;
     for (code) |instruction| {
         const info = instruction.op.info();
         if (info.flow.hasTarget() and instruction.a >= code.len) return false;
         if (info.pool != .none and instruction.a >= constants.len) return false;
         if (info.pool == .string and constants[instruction.a] != .string) return false;
+        has_literal = has_literal or instruction.op == .constant;
+        effects.insert(info.effect);
         switch (info.effect) {
             .read_global, .write_global => if (instruction.a >= bindings.global_types.len) return false,
             .read_local, .write_local => if (instruction.a >= bindings.local_types.len) return false,
@@ -124,7 +130,8 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
             }
         }
     }
-    return true;
+    return has_literal and ((effects.contains(.read_global) and effects.contains(.write_global)) or
+        (effects.contains(.read_local) and effects.contains(.write_local)));
 }
 
 /// Returned instructions belong to allocator. A null result leaves input and
@@ -132,7 +139,7 @@ fn valid(code: []const bc.Instruction, constants: []const Value, bindings: Bindi
 /// Facts are never seeded from parameter defaults or another function's state.
 pub fn rewrite(allocator: Allocator, code: []const bc.Instruction, pool_allocator: Allocator, constants: *std.ArrayList(Value), bindings: Bindings) Error!?[]bc.Instruction {
     const slots = std.math.add(usize, bindings.global_types.len, bindings.local_types.len) catch return null;
-    if (code.len == 0 or code.len > limits.instructions or slots > limits.bindings or !valid(code, constants.items, bindings)) return null;
+    if (code.len == 0 or code.len > limits.instructions or slots > limits.bindings or !candidate(code, constants.items, bindings)) return null;
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const scratch = arena.allocator();

@@ -311,7 +311,7 @@ pub fn blockStarts(allocator: std.mem.Allocator, code: []const Instruction) std.
     return starts;
 }
 
-fn markStarts(comptime T: type, starts: []T, code: []const Instruction, comptime mark: T) void {
+pub fn markStarts(comptime T: type, starts: []T, code: []const Instruction, comptime mark: T) void {
     @memset(starts, std.mem.zeroes(T));
     if (code.len == 0) return;
     starts[0] = mark;

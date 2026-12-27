@@ -33,8 +33,8 @@ pub const Builder = struct {
         const function = program.functions[index];
         if (!program.isEntry(index) or function.parameters.len != 0) return;
         const scratch = self.arena;
-        const boundary = layout.starts;
-        const depths = layout.heights;
+        const boundary = layout.starts();
+        const depths = layout.heights();
         var tasks: std.ArrayList(bc.Task) = .empty;
         var ip: usize = 0;
         while (ip < function.code.len) {
