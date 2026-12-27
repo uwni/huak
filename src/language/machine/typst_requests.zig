@@ -245,19 +245,16 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     self.host.typesetBatch(self.arena.allocator(), requests[0..count], values[0..count], &diagnostic) catch |err| {
         cause = err;
     };
-    // A nested script failed before this batch returned. Do not replay a
-    // prefix in that case. OOM can interrupt capture of the nested trace.
-    self.checkFailure() catch |err| {
-        if (cause) |failure| if (failure == error.OutOfMemory) return error.OutOfMemory;
-        return err;
-    };
+    // Only an error reports which requests had completed before failure.
+    // A success that hid a failed callback cannot establish such a prefix.
+    if (cause == null) try self.checkFailure();
     const completed = if (cause != null) diagnostic.completed else count;
     const failed_index = if (cause != null) diagnostic.request_index orelse completed else count;
     if (cause != null and (failed_index < completed or failed_index >= count))
         return self.fail("host returned an invalid Typst batch failure index", .{});
     for (assignments[0..count], 0..) |assignment, index| {
         try prepareProducer(self, frame_index, function, assignment);
-        if (index == failed_index) return failures.nativeFailure(self, cause.?, diagnostic.message);
+        if (index == failed_index) return failures.batchFailure(self, cause.?, diagnostic.message);
         // A fatal batch can identify a request without returning earlier
         // results. Account for each intervening assignment in PC order,
         // but only completed requests have a value to validate and store.

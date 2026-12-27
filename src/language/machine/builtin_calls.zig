@@ -106,12 +106,7 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
             if (min > max) return self.fail("math.randint requires min <= max", .{});
             return .{ .int = self.random.random().intRangeAtMost(i64, min, max) };
         },
-        .panic => {
-            const cause = self.fail("panic", .{});
-            if (cause == error.OutOfMemory) return error.OutOfMemory;
-            self.failure.?.native_message = try self.arena.allocator().dupe(u8, builtin.arguments(.panic, args).message.string);
-            return cause;
-        },
+        .panic => return failures.report(self, builtin.arguments(.panic, args).message.string, "panic", .{}),
         .len => switch (builtin.arguments(.len, args).value) {
             .string => |text| return .{ .int = @intCast(std.unicode.utf8CountCodepoints(text) catch return self.fail("len requires valid UTF-8", .{})) },
             .list => |list| return .{ .int = @intCast(list.len()) },

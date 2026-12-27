@@ -4,9 +4,7 @@ const std = @import("std");
 
 const bytecode = @import("bytecode.zig");
 const types = @import("types.zig");
-const source = @import("source.zig");
 const Value = types.Value;
-const Span = source.Span;
 pub const Host = @import("machine/Host.zig");
 pub const valuesEqual = @import("machine/operators.zig").valuesEqual;
 const function_calls = @import("machine/function_calls.zig");
@@ -53,16 +51,8 @@ pub const Limits = struct {
     call_depth: usize = 1024,
 };
 pub const Override = struct { name: []const u8, value: []const u8 };
-pub const TraceEntry = struct { function: []const u8, span: Span, module: u32 = 0 };
-pub const RuntimeDiagnostic = struct {
-    diagnostic: source.Diagnostic,
-    native_message: []const u8 = "",
-    trace: []const TraceEntry = &.{},
-
-    pub fn text(self: *const RuntimeDiagnostic) []const u8 {
-        return self.diagnostic.text();
-    }
-};
+pub const TraceEntry = failures.TraceEntry;
+pub const RuntimeDiagnostic = failures.RuntimeDiagnostic;
 pub const Error = error{ RuntimeFailed, OutOfMemory };
 /// A transferred frame starts at the result register. Its continuation
 /// saves the original end of the caller instead of a result index.
@@ -133,6 +123,9 @@ pending: std.ArrayList(function_calls.Pending) = .empty,
 /// Stable identity survives moves of Machine itself. Collection nodes and
 /// their buffers belong to this execution's arena.
 identity: *const types.Ownership,
+/// The first error ends execution. A diagnostic can be absent or only
+/// partly captured if the allocator failed.
+failure_cause: ?Error = null,
 failure: ?RuntimeDiagnostic = null,
 instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm) null else {},
 /// Frames retained by a suspended coordinating execution. They count
@@ -181,7 +174,7 @@ pub fn getGlobalAt(self: *const Machine, index: usize) ?Value {
 /// A script failure ends this execution, even if a synchronous host
 /// catches the callback error and attempts to resume or call again.
 pub inline fn checkFailure(self: *const Machine) Error!void {
-    if (self.failure != null) return error.RuntimeFailed;
+    if (self.failure_cause) |cause| return cause;
 }
 
 fn beginExecution(self: *Machine) Error!void {
@@ -196,8 +189,7 @@ pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
     if (self.module_states.len != 0) self.module_states[0] = 1;
-    try function_calls.enter(self, self.program.entry, .empty, .external);
-    return self.run(null);
+    return self.runEntry(self.program.entry, null);
 }
 
 /// Copy metadata while its owner is suspended. Proven read-only task
@@ -217,23 +209,21 @@ pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
     try self.beginExecution();
     if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
-    try function_calls.enter(self, task.function, .empty, .external);
-    self.frames.items[0].ip = task.start;
-    return self.run(&task);
+    return self.runEntry(task.function, &task);
+}
+
+fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Value {
+    function_calls.enter(self, function, .empty, .external) catch |err| return failures.record(self, err);
+    if (task) |region| self.frames.items[0].ip = region.start;
+    return self.run(task);
 }
 
 /// Keep a worker failure independently of its temporary arena. The worker's
 /// base frame replaces the current frame; enclosing imports/calls remain.
 pub fn copyTaskFailure(self: *Machine, child: *const Machine) Error!void {
-    const detail = child.failure orelse return;
-    var copy = detail;
-    copy.native_message = try self.arena.allocator().dupe(u8, detail.native_message);
-    const ancestors = self.frames.items.len -| 1;
-    const trace = try self.arena.allocator().alloc(TraceEntry, detail.trace.len + ancestors);
-    @memcpy(trace[0..detail.trace.len], detail.trace);
-    failures.captureAncestors(self, trace[detail.trace.len..]);
-    copy.trace = trace;
-    self.failure = copy;
+    try self.checkFailure();
+    if (child.failure) |*detail| self.failure = try failures.copyTaskDiagnostic(self, detail);
+    self.failure_cause = child.failure_cause;
 }
 
 /// Scheduling/ownership failures are reported on the coordinating thread.
@@ -255,8 +245,12 @@ fn checkProgram(self: *Machine) Error!void {
 }
 
 pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
-    // Tasks and native callbacks may enter without preparing parameters.
     try self.checkFailure();
+    return self.runFrames(task) catch |err| failures.record(self, err);
+}
+
+fn runFrames(self: *Machine, task: ?*const bytecode.Task) Error!Value {
+    // Tasks and native callbacks may enter without preparing parameters.
     try self.checkProgram();
     return interpreter.run(self, task);
 }
@@ -270,21 +264,27 @@ pub const Callback = struct {
     context: ?Value,
 
     pub fn init(machine: *Machine, function: Value, context: ?Value) Error!Callback {
-        try validation.checkFiniteExternal(machine, function);
-        if (context) |value| try validation.checkFiniteExternal(machine, value);
+        try machine.checkFailure();
+        try validate(machine, function);
+        if (context) |value| try validate(machine, value);
         return .{ .machine = machine, .function = function, .context = context };
     }
 
     /// A parametric mapping shares its context with the parameter function.
     pub fn withFunction(self: Callback, function: Value) Error!Callback {
-        try validation.checkFiniteExternal(self.machine, function);
+        try self.machine.checkFailure();
+        try validate(self.machine, function);
         return .{ .machine = self.machine, .function = function, .context = self.context };
     }
 
     pub fn invoke(self: Callback, args: []const Value) Error!Value {
         try self.machine.checkFailure();
-        for (args) |value| try validation.checkFiniteExternal(self.machine, value);
-        return self.machine.invokeChecked(self.function, args, self.context);
+        for (args) |value| try validate(self.machine, value);
+        return self.machine.invokeChecked(self.function, args, self.context) catch |err| failures.record(self.machine, err);
+    }
+
+    fn validate(machine: *Machine, value: Value) Error!void {
+        return validation.checkFiniteExternal(machine, value) catch |err| failures.record(machine, err);
     }
 };
 
@@ -319,13 +319,17 @@ fn invokeChecked(self: *Machine, function: Value, args: []const Value, context: 
     defer if (count > small.len) self.gpa.free(copy);
     @memcpy(copy[0..args.len], args);
     if (context) |value| copy[args.len] = value;
-    return try function_calls.callValue(self, function, .{ .external = copy }, .external) orelse self.run(null);
+    return try function_calls.callValue(self, function, .{ .external = copy }, .external) orelse self.runFrames(null);
 }
 
 /// Validate/parse CLI values before the native host is constructed. Calling
 /// execute(&.{}) subsequently reuses these values without parsing twice.
 pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void {
     try self.checkFailure();
+    return self.readParameters(overrides) catch |err| failures.record(self, err);
+}
+
+fn readParameters(self: *Machine, overrides: []const Override) Error!void {
     if (self.parameters_prepared) return self.fail("parameters have already been prepared", .{});
     try self.checkProgram();
     for (overrides, 0..) |override, index| {
@@ -394,15 +398,8 @@ pub noinline fn exhausted(self: *Machine) Error {
     return self.fail("instruction limit ({d}) exceeded", .{self.limits.instructions});
 }
 
-pub noinline fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
-    @branchHint(.cold);
-    if (self.failure != null) return error.RuntimeFailed;
-    const location = self.cursor.location(self.program);
-    self.failure = .{ .diagnostic = .{ .span = location.span } };
-    const failure = &self.failure.?;
-    failure.diagnostic.writeMessage(format, args);
-    failures.captureTrace(self, failure, location.module) catch return error.OutOfMemory;
-    return error.RuntimeFailed;
+pub inline fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
+    return failures.report(self, "", format, args);
 }
 
 test {

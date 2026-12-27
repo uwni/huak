@@ -116,7 +116,7 @@ const CatchingHost = struct {
     batched: bool = false,
     path: Path,
 
-    const Path = enum { binary, negate, field, builtin_call, text, module, metrics, batch, partial, accept, decline };
+    const Path = enum { binary, negate, field, builtin_call, text, module, metrics, batch, accept, decline };
     const callback: Value = .{ .function = .{ .bytecode = 1 } };
     const text_value: Value = .{ .handle = .{ .kind = .text, .index = 0 } };
     const vtable: Machine.Host.VTable = .{
@@ -169,13 +169,13 @@ const CatchingHost = struct {
     }
 
     fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, _: []const Machine.TypstRequest, out: []Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
+        // Even if the host tracked its progress, success supplies no
+        // failure index or contractual prefix for a swallowed panic.
+        out[0] = text_value;
+        diagnostic.completed = 1;
         const self = swallow(ptr);
         self.batched = true;
-        @memset(out, text_value);
-        if (self.path == .partial) {
-            diagnostic.* = .{ .completed = 1, .message = "later failure" };
-            return error.BatchFailed;
-        }
+        @memset(out[1..], text_value);
     }
 
     fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
@@ -204,7 +204,7 @@ test "host success cannot hide a callback panic or resume a failed script" {
     };
     for (std.enums.values(CatchingHost.Path)) |path| {
         const scheduled = path == .accept or path == .decline;
-        const batched = path == .batch or path == .partial;
+        const batched = path == .batch;
         const input: Value = switch (path) {
             .binary, .negate, .field => .{ .handle = .{ .kind = .expr, .index = 0 } },
             .builtin_call => .{ .number = 4 },
@@ -215,7 +215,7 @@ test "host success cannot hide a callback panic or resume a failed script" {
             .negate => .{ .op = .negate, .mode = .tagged },
             .field => .{ .op = .field, .mode = .tagged, .a = 1 },
             .builtin_call => .{ .op = .call_builtin, .mode = .tagged, .a = @backingInt(builtin.Id.sqrt), .b = 1 },
-            .text, .batch, .partial => .{ .op = .typst, .mode = .tagged, .a = 1 },
+            .text, .batch => .{ .op = .typst, .mode = .tagged, .a = 1 },
             .module => .{ .op = .typst_module, .mode = .tagged, .a = 1 },
             .metrics => .{ .op = .typst_metrics, .mode = .tagged },
             .accept, .decline => .{ .op = .constant, .mode = .tagged, .a = 1 },
@@ -302,4 +302,81 @@ test "fetching the native diagnostic cannot reenter and replace the original fai
     try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
     try t.expectEqualStrings("native operation failed: HostRejected", vm.failure.?.text());
     try t.expectEqualStrings("first", vm.failure.?.native_message);
+}
+
+const OomHost = struct {
+    const Target = enum { native, script, argument, diagnostic };
+    vm: *Machine = undefined,
+    target: Target,
+    failing: *t.FailingAllocator,
+    message: []const u8,
+    caught: ?Machine.Error = null,
+
+    fn call(_: ?*anyopaque, _: std.mem.Allocator, id: builtin.Id, _: []const Value, _: ?*Machine) !Value {
+        try t.expectEqual(builtin.Id.sqrt, id);
+        return error.OutOfMemory;
+    }
+
+    fn field(ptr: ?*anyopaque, _: std.mem.Allocator, _: Value, _: []const u8) !Value {
+        const self: *@This() = @ptrCast(@alignCast(ptr.?));
+        // Fail the first allocation in argument validation or panic capture.
+        // Restore the allocator before returning a valid substitute result.
+        if (self.target == .argument or self.target == .diagnostic)
+            self.failing.fail_index = self.failing.alloc_index;
+        defer self.failing.fail_index = std.math.maxInt(usize);
+        const result = switch (self.target) {
+            .native => self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(builtin.Id.sqrt) } }, &.{.{ .number = 4 }}),
+            .script => self.vm.invokeFunction(.{ .function = .{ .bytecode = 1 } }, &.{}),
+            .argument => self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(builtin.Id.len) } }, &.{bc.types.listView(&.{.{ .int = 1 }})}),
+            .diagnostic => self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(builtin.Id.panic) } }, &.{.{ .string = self.message }}),
+        };
+        _ = result catch |err| {
+            self.caught = err;
+            return .{ .int = 11 };
+        };
+        return error.ExpectedCallbackFailure;
+    }
+};
+
+fn expectCallbackOom(target: OomHost.Target) !void {
+    const input: Value = .{ .handle = .{ .kind = .expr, .index = 0 } };
+    var program = try testing.testProgram(&.{
+        .{ .name = "outer", .parameters = &.{}, .local_types = &.{}, .result = .unit, .code = &.{
+            ins(.constant, 0), ins(.field, 1), ins(.store_global, 0), ins(.halt, 0),
+        } },
+        .{ .name = "inner", .parameters = &.{}, .local_types = &.{}, .result = .number, .code = &.{
+            ins(.constant, 2), .{ .op = .call_builtin, .a = @backingInt(builtin.Id.sqrt), .b = 1 }, ins(.return_value, 0),
+        } },
+    }, &.{ input, .{ .string = "field" }, .{ .number = 4 } }, &.{"out"}, &.{.int});
+    defer program.deinit();
+    program.modules = &modules;
+    // The message needs a fresh allocation even if the trace fits in the arena.
+    const message = try t.allocator.alloc(u8, std.heap.pageSize());
+    defer t.allocator.free(message);
+    @memset(message, 'x');
+    var failing = t.FailingAllocator.init(t.allocator, .{});
+    var probe: OomHost = .{ .target = target, .failing = &failing, .message = message };
+    var vm = try Machine.init(failing.allocator(), &program, .{ .ptr = &probe, .vtable = &.{ .field = OomHost.field, .callBuiltin = OomHost.call } }, .{});
+    defer vm.deinit();
+    probe.vm = &vm;
+    try t.expectError(error.OutOfMemory, vm.execute(&.{}));
+    try t.expect(probe.caught.? == error.OutOfMemory);
+    try t.expectEqual(target == .diagnostic, vm.failure != null);
+    if (vm.failure) |*detail| try t.expectEqualStrings("panic", detail.text());
+    try t.expectError(error.OutOfMemory, vm.invokeFunction(reader, &.{}));
+    try t.expectError(error.OutOfMemory, vm.run(null));
+    try t.expectEqual(@as(u64, if (target == .script) 4 else 2), vm.steps);
+    try t.expectEqual(1, vm.cursor.instruction.ip);
+    try t.expectEqualDeep(input, vm.registers.values.items[0]);
+    try t.expect(!vm.initialized[0]);
+}
+
+test "host success cannot hide callback OOM before a diagnostic exists" {
+    try expectCallbackOom(.native);
+    try expectCallbackOom(.script);
+    try expectCallbackOom(.argument);
+}
+
+test "host success cannot hide callback OOM during diagnostic capture" {
+    try expectCallbackOom(.diagnostic);
 }

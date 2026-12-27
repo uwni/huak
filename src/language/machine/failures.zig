@@ -1,9 +1,28 @@
-//! Runtime diagnostics: the script call trace, and host and numeric errors.
+//! The first error ends execution. Its diagnostic belongs to the VM even
+//! when synchronous callbacks or worker tasks unwind before the caller.
 const Machine = @import("../Machine.zig");
 const Error = Machine.Error;
-const RuntimeDiagnostic = Machine.RuntimeDiagnostic;
-const TraceEntry = Machine.TraceEntry;
+const source = @import("../source.zig");
 const Value = @import("../bytecode.zig").Value;
+
+pub const TraceEntry = struct { function: []const u8, span: source.Span, module: u32 = 0 };
+pub const RuntimeDiagnostic = struct {
+    diagnostic: source.Diagnostic,
+    native_message: []const u8 = "",
+    trace: []const TraceEntry = &.{},
+
+    pub fn text(self: *const RuntimeDiagnostic) []const u8 {
+        return self.diagnostic.text();
+    }
+};
+
+/// An execution entry can fail before there is a diagnostic or even a
+/// bytecode frame. Remember that error before control returns to the host.
+pub fn record(self: *Machine, cause: Error) Error {
+    if (self.failure_cause) |first| return first;
+    self.failure_cause = cause;
+    return cause;
+}
 
 pub fn numericFailure(self: *Machine, err: anyerror) Error {
     return switch (err) {
@@ -17,32 +36,70 @@ pub fn numericFailure(self: *Machine, err: anyerror) Error {
     };
 }
 
-/// Accept a host value for validation only if every nested script
-/// succeeded. Batches and task hooks check before publishing any work.
+/// Accept a host value for validation only if every nested script succeeded.
 pub inline fn nativeValue(self: *Machine, outcome: anyerror!Value) Error!Value {
-    const value = outcome catch |err| return nativeFailure(self, err, null);
     try self.checkFailure();
-    return value;
+    return outcome catch |err| nativeFailure(self, err, null);
 }
 
-/// A reentrant script may already have recorded the original failure.
-/// Only a new native failure owns a batch detail or the host's last error.
-pub fn nativeFailure(self: *Machine, err: anyerror, detail: ?[]const u8) Error {
+/// A callback captures the first PC of a batch while the caller is
+/// suspended. Only the returned failure index identifies the actual site.
+pub fn batchFailure(self: *Machine, err: anyerror, detail: []const u8) Error {
+    if (self.failure_cause) |cause| {
+        if (self.failure) |*failure| resolveCaller(self, failure);
+        return cause;
+    }
+    return nativeFailure(self, err, detail);
+}
+
+fn resolveCaller(self: *const Machine, failure: *RuntimeDiagnostic) void {
+    const depth = self.frames.items.len;
+    if (depth == 0 or failure.trace.len < depth) return; // Trace allocation failed.
+    const index = failure.trace.len - depth;
+    const location = self.cursor.location(self.program);
+    // Readers borrow a const slice. Both capture and task transfer
+    // allocate these entries in the execution's own arena.
+    const caller: *TraceEntry = @constCast(&failure.trace[index]);
+    caller.module = location.module;
+    caller.span = location.span;
+    if (index == 0) {
+        // A callback to a native function adds no bytecode frame.
+        failure.diagnostic.span = location.span;
+        setSource(self, failure, location.module);
+    }
+}
+
+fn nativeFailure(self: *Machine, err: anyerror, detail: ?[]const u8) Error {
     if (err == error.OutOfMemory) return error.OutOfMemory;
-    if (self.failure != null) return error.RuntimeFailed;
-    const failure_error = self.fail("native operation failed: {s}", .{@errorName(err)});
-    if (failure_error == error.OutOfMemory) return error.OutOfMemory;
-    // Record the failure before calling back for the host diagnostic.
-    const message = detail orelse self.host.errorMessage();
-    if (self.failure) |*failure| failure.native_message = self.arena.allocator().dupe(u8, message) catch return error.OutOfMemory;
-    return error.RuntimeFailed;
+    return report(self, detail, "native operation failed: {s}", .{@errorName(err)});
 }
 
-pub fn captureTrace(self: *Machine, failure: *RuntimeDiagnostic, origin: u32) error{OutOfMemory}!void {
+/// Stop before asking a host for its last error (null detail), since that
+/// hook can re-enter too. Only allocation during this report can change
+/// its result to OutOfMemory.
+pub noinline fn report(self: *Machine, detail: ?[]const u8, comptime format: []const u8, args: anytype) Error {
+    @branchHint(.cold);
+    if (self.failure_cause) |cause| return cause;
+    self.failure_cause = error.RuntimeFailed;
+    const location = self.cursor.location(self.program);
+    self.failure = .{ .diagnostic = .{ .span = location.span } };
+    const failure = &self.failure.?;
+    failure.diagnostic.writeMessage(format, args);
+    capture(self, failure, location.module, detail) catch |err| {
+        self.failure_cause = err;
+    };
+    return self.failure_cause.?;
+}
+
+fn setSource(self: *const Machine, failure: *RuntimeDiagnostic, origin: u32) void {
     if (origin < self.program.modules.len) {
         const module_ = self.program.modules[origin];
         failure.diagnostic.setSource(module_.name, module_.source_text);
     }
+}
+
+fn capture(self: *Machine, failure: *RuntimeDiagnostic, origin: u32, detail: ?[]const u8) error{OutOfMemory}!void {
+    setSource(self, failure, origin);
     const trace = try self.arena.allocator().alloc(TraceEntry, self.frames.items.len);
     if (trace.len != 0) {
         const top = self.frames.items[trace.len - 1];
@@ -50,12 +107,24 @@ pub fn captureTrace(self: *Machine, failure: *RuntimeDiagnostic, origin: u32) er
         captureAncestors(self, trace[1..]);
     }
     failure.trace = trace;
+    failure.native_message = try self.arena.allocator().dupe(u8, detail orelse self.host.errorMessage());
+}
+
+pub fn copyTaskDiagnostic(self: *Machine, detail: *const RuntimeDiagnostic) error{OutOfMemory}!RuntimeDiagnostic {
+    var copy = detail.*;
+    copy.native_message = try self.arena.allocator().dupe(u8, detail.native_message);
+    const ancestors = self.frames.items.len -| 1;
+    const trace = try self.arena.allocator().alloc(TraceEntry, detail.trace.len + ancestors);
+    @memcpy(trace[0..detail.trace.len], detail.trace);
+    captureAncestors(self, trace[detail.trace.len..]);
+    copy.trace = trace;
+    return copy;
 }
 
 /// A caller's saved PC is the continuation of the call or import. Only a
 /// failing execution needs its source map. An isolated worker supplies its
 /// own top frame and borrows the same suspended chain on the coordinator.
-pub fn captureAncestors(self: *const Machine, trace: []TraceEntry) void {
+fn captureAncestors(self: *const Machine, trace: []TraceEntry) void {
     for (trace, 0..) |*entry, index| {
         const frame = self.frames.items[trace.len - 1 - index];
         const function = &self.program.functions[frame.function];

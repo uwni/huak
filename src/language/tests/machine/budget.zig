@@ -149,6 +149,7 @@ test "task hooks cannot skip a charge, stall dispatch or decline with a changed 
 
 const Callback = struct {
     vm: *Machine = undefined,
+    first_ready: bool = false,
 
     const modules = [_]bc.Module{.{ .name = "budget", .source_text = "script", .entry = 0, .exports = &.{} }};
     const body: bc.Function = .{
@@ -181,10 +182,14 @@ const Callback = struct {
         return invoke(ptr);
     }
 
-    fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, out: []bc.Value, _: *Machine.TypstBatchDiagnostic) !void {
+    fn batch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, out: []bc.Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
+        const self: *@This() = @ptrCast(@alignCast(ptr.?));
         try t.expectEqual(2, requests.len);
-        for (requests) |_| _ = try invoke(ptr);
-        for (out, 0..) |*value, i| value.* = .{ .handle = .{ .kind = .text, .index = i } };
+        for (out, 0..) |*value, i| {
+            if (i != 0 or !self.first_ready) _ = try invoke(ptr);
+            value.* = .{ .handle = .{ .kind = .text, .index = i } };
+            diagnostic.completed += 1;
+        }
     }
 
     fn fatalBatch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, _: []bc.Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
@@ -345,34 +350,50 @@ test "a fatal batch charges intermediate loads without publishing unavailable re
     }
 }
 
-test "a reentrant Typst batch keeps the script failure and its native message" {
+test "a reentrant Typst batch commits the completed prefix and preserves the script failure" {
+    const first: bc.Span = .{ .start = 1, .end = 2 };
+    const second: bc.Span = .{ .start = 3, .end = 4 };
+    const inner: bc.Span = .{ .start = 5, .end = 6 };
     const code = [_]I{
+        .{ .op = .constant, .mode = .tagged },
         .{ .op = .typst, .mode = .tagged },
         .{ .op = .store_global, .mode = .tagged },
         .{ .op = .typst, .mode = .tagged },
         .{ .op = .store_global, .mode = .tagged, .a = 1 },
         halt,
     };
+    var entry = script(&code);
+    entry.locations = .{ .wide = &.{ .{}, .{ .span = first }, .{}, .{ .span = second } } };
     var callback = Callback.body;
+    callback.locations = .{ .wide = &.{ .{}, .{ .span = inner } } };
     callback.code = &.{
         .{ .op = .constant, .mode = .tagged, .a = 1 },
         .{ .op = .call_builtin, .mode = .tagged, .a = @backingInt(@import("../../builtin.zig").Id.panic), .b = 1 },
     };
-    var program = try testing.registerProgram(&.{ script(&code), callback }, &.{
+    var program = try testing.registerProgram(&.{ entry, callback }, &.{
         .{ .string = "A" }, .{ .string = "inner" },
     }, &.{ "first", "second" }, &.{ .text, .text });
     defer program.deinit();
     program.modules = &Callback.modules;
-    var probe: Callback = .{};
-    var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.batch } }, .{});
-    defer vm.deinit();
-    probe.vm = &vm;
-    try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-    const detail = vm.failure.?;
-    try t.expectEqualStrings("panic", detail.text());
-    try t.expectEqualStrings("inner", detail.native_message);
-    try t.expectEqual(2, detail.trace.len);
-    try t.expectEqualStrings("callback", detail.trace[0].function);
-    try t.expectEqualStrings("script", detail.trace[1].function);
-    try t.expectEqualSlices(bool, &.{ false, false }, vm.initialized);
+    for ([_]bool{ false, true }) |first_ready| {
+        var probe: Callback = .{ .first_ready = first_ready };
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.batch } }, .{});
+        defer vm.deinit();
+        probe.vm = &vm;
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        const failed_pc: usize = if (first_ready) 3 else 1;
+        try t.expectEqual(@as(u64, if (first_ready) 6 else 4), vm.steps);
+        try t.expectEqual(failed_pc, vm.cursor.instruction.ip);
+        try t.expectEqual(failed_pc + 1, vm.frames.items[0].ip);
+        try t.expectEqualSlices(bool, &.{ first_ready, false }, vm.initialized);
+        if (first_ready) try t.expectEqualDeep(bc.Value{ .handle = .{ .kind = .text, .index = 0 } }, vm.globals[0]);
+        const detail = vm.failure.?;
+        try t.expectEqualStrings("panic", detail.text());
+        try t.expectEqualStrings("inner", detail.native_message);
+        try t.expectEqual(2, detail.trace.len);
+        try t.expectEqualStrings("callback", detail.trace[0].function);
+        try t.expectEqualStrings("script", detail.trace[1].function);
+        try t.expectEqual(inner, detail.trace[0].span);
+        try t.expectEqual(if (first_ready) second else first, detail.trace[1].span);
+    }
 }
