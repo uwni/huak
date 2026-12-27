@@ -152,6 +152,40 @@ fn direction(vm: *Machine, first: anytype, stop: @TypeOf(first), step: @TypeOf(f
     return if (first >= stop) down else null;
 }
 
+/// Inclusive integer traversal. A full i64 domain needs 2^64 elements.
+/// A window that cannot fit usize has no usable storage count.
+pub fn integerCount(first: i64, stop: i64, step: i64) ?usize {
+    if (step == 0) return null;
+    if ((step > 0 and first > stop) or (step < 0 and first < stop)) return 0;
+    const distance: u64 = @intCast(@abs(@as(i128, stop) - first));
+    const intervals = distance / @abs(step);
+    if (intervals >= std.math.maxInt(usize)) return null;
+    return @intCast(intervals + 1);
+}
+
+/// Advisory only. Never inspect a stale private slot, round floating
+/// ranges, advance a loop early, or report an error on behalf of advance.
+pub fn remainingCount(frame: View, ins: bc.Instruction) ?usize {
+    const window = ins.collectionCursor() orelse return null;
+    if (!window.fits(frame.locals)) return null;
+    const cursor = window.base;
+    const status = frame.status[cursor..][0..Iteration.slots];
+    if (status[1] != .limit or status[2] != .stride) return null;
+    const state = frame.values[cursor..][0..Iteration.slots];
+    const count = switch (status[0]) {
+        .int_up, .int_down => integerCount(state[0].int, state[1].int, state[2].int) orelse return null,
+        .list => blk: {
+            const length = state[1].list.len();
+            if (length != @as(u64, @bitCast(state[2].int))) return null;
+            break :blk length - @as(usize, @intCast(state[0].int));
+        },
+        else => return null,
+    };
+    const available = frame.machine.limits.instructions -| frame.machine.steps;
+    const edge_cost = Iteration.cost(.iterate_advance) + Iteration.decision;
+    return if (count -| 1 <= available / edge_cost) count else null;
+}
+
 /// Only an in-range current can reach this operation. The next candidate
 /// needs one bound check. Integer overflow and a floating infinity both
 /// overshoot a finite stop in the direction of the step.

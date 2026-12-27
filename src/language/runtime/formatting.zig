@@ -39,7 +39,22 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
 
 pub const FormatError = std.mem.Allocator.Error || error{ ValueNestingTooDeep, ValueFormattingLimit, InvalidValue };
 
-const SequenceIdentity = struct { address: usize, len: usize = 0, kind: enum { list, dict, record } = .list };
+/// Only aggregate calls on the current recursion path have an identity.
+/// Siblings can share a node without forming a cycle.
+const Ancestor = struct {
+    parent: ?*const Ancestor,
+    address: usize,
+    len: usize = 0,
+    kind: enum { list, dict, record } = .list,
+
+    fn repeats(self: *const Ancestor) bool {
+        var prev = self.parent;
+        while (prev) |node| : (prev = node.parent) {
+            if (node.address == self.address and node.kind == self.kind and node.len == self.len) return true;
+        }
+        return false;
+    }
+};
 
 /// Bound native work performed by one VM instruction. Lists may share nested
 /// values, so a small input graph can otherwise expand into unbounded output.
@@ -47,8 +62,7 @@ pub fn formatValue(a: std.mem.Allocator, value: Value) FormatError![]const u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(a);
     var remaining: usize = 100_000;
-    var ancestors: [257]?SequenceIdentity = @splat(null);
-    try appendValue(a, &result, value, 0, &remaining, &ancestors);
+    try appendValue(a, &result, value, 0, &remaining, null);
     return result.toOwnedSlice(a);
 }
 
@@ -108,6 +122,29 @@ test "list formatting preserves contents and marks cycles without exposing ident
     try std.testing.expectEqualStrings(rendered, borrowed);
 }
 
+test "formatting distinguishes shared siblings and charges vector children at the depth limit" {
+    const t = std.testing;
+    const child = types.listView(&.{.{ .int = 7 }});
+    const shared = try formatValue(t.allocator, types.listView(&.{ child, child }));
+    defer t.allocator.free(shared);
+    try t.expectEqualStrings("[[7], [7]]", shared);
+
+    var levels: [257]Value = undefined;
+    levels[0] = .none;
+    for (1..levels.len) |i| levels[i] = types.listView(levels[i - 1 .. i]);
+    const boundary = try formatValue(t.allocator, levels[256]);
+    defer t.allocator.free(boundary);
+    const open: [256]u8 = @splat('[');
+    const close: [256]u8 = @splat(']');
+    try t.expectEqualStrings(&(open ++ "none".* ++ close), boundary);
+    levels[0] = .{ .vec2 = .zero };
+    try t.expectError(error.ValueNestingTooDeep, formatValue(t.allocator, levels[256]));
+    levels[0] = levels[256];
+    const cycle = try formatValue(t.allocator, levels[256]);
+    defer t.allocator.free(cycle);
+    try t.expectEqualStrings(&(open ++ "[...]".* ++ close), cycle);
+}
+
 fn appendBytes(a: std.mem.Allocator, output: *std.ArrayList(u8), bytes: []const u8) FormatError!void {
     const limit = 8 * 1024 * 1024;
     if (bytes.len > limit - output.items.len) return error.ValueFormattingLimit;
@@ -136,53 +173,63 @@ fn appendQuoted(a: std.mem.Allocator, output: *std.ArrayList(u8), text: []const 
     try appendBytes(a, output, "\"");
 }
 
-fn appendValue(a: std.mem.Allocator, output: *std.ArrayList(u8), value: Value, depth: usize, remaining: *usize, ancestors: *[257]?SequenceIdentity) FormatError!void {
+fn appendValue(a: std.mem.Allocator, output: *std.ArrayList(u8), value: Value, depth: usize, remaining: *usize, parent: ?*const Ancestor) FormatError!void {
     if (depth > 256) return error.ValueNestingTooDeep;
     if (remaining.* == 0) return error.ValueFormattingLimit;
     remaining.* -= 1;
-    var buffer: [4096]u8 = undefined;
     switch (value) {
         .list => |list| {
-            for (ancestors[0..depth]) |previous| if (previous) |identity| {
-                if (identity.kind == .list and identity.address == list.address() and identity.len == list.len()) return appendBytes(a, output, "[...]");
-            };
-            ancestors[depth] = .{ .address = list.address(), .len = list.len() };
-            defer ancestors[depth] = null;
+            const path: Ancestor = .{ .parent = parent, .address = list.address(), .len = list.len() };
+            if (path.repeats()) return appendBytes(a, output, "[...]");
             try appendBytes(a, output, "[");
             for (0..list.len()) |index| {
                 if (index != 0) try appendBytes(a, output, ", ");
-                try appendValue(a, output, list.get(index), depth + 1, remaining, ancestors);
+                try appendValue(a, output, list.get(index), depth + 1, remaining, &path);
             }
             try appendBytes(a, output, "]");
         },
         .dict => |dict| {
-            for (ancestors[0..depth]) |previous| if (previous) |identity| {
-                if (identity.kind == .dict and identity.address == @intFromPtr(dict)) return appendBytes(a, output, "{...}");
-            };
-            ancestors[depth] = .{ .address = @intFromPtr(dict), .kind = .dict };
-            defer ancestors[depth] = null;
+            const path: Ancestor = .{ .parent = parent, .address = @intFromPtr(dict), .kind = .dict };
+            if (path.repeats()) return appendBytes(a, output, "{...}");
             try appendBytes(a, output, "{");
             for (dict.entries.keys(), dict.entries.values(), 0..) |key, item, index| {
                 if (index != 0) try appendBytes(a, output, ", ");
                 try appendQuoted(a, output, key);
                 try appendBytes(a, output, ": ");
-                try appendValue(a, output, item, depth + 1, remaining, ancestors);
+                try appendValue(a, output, item, depth + 1, remaining, &path);
             }
             try appendBytes(a, output, "}");
         },
         .record => |record_value| {
-            for (ancestors[0..depth]) |previous| if (previous) |identity| {
-                if (identity.kind == .record and identity.address == @intFromPtr(record_value)) return appendBytes(a, output, "struct{...}");
-            };
-            ancestors[depth] = .{ .address = @intFromPtr(record_value), .kind = .record };
-            defer ancestors[depth] = null;
+            const path: Ancestor = .{ .parent = parent, .address = @intFromPtr(record_value), .kind = .record };
+            if (path.repeats()) return appendBytes(a, output, "struct{...}");
             try appendBytes(a, output, "struct{");
             for (record_value.fields, 0..) |item, index| {
                 if (index != 0) try appendBytes(a, output, ", ");
-                try appendValue(a, output, item, depth + 1, remaining, ancestors);
+                try appendValue(a, output, item, depth + 1, remaining, &path);
             }
             try appendBytes(a, output, "}");
         },
+        inline .vec2, .vec3 => |x| {
+            try appendBytes(a, output, "(");
+            try appendValue(a, output, x.component(x.x), depth + 1, remaining, parent);
+            try appendBytes(a, output, ", ");
+            try appendValue(a, output, x.component(x.y), depth + 1, remaining, parent);
+            if (@hasField(@TypeOf(x), "z")) {
+                try appendBytes(a, output, ", ");
+                try appendValue(a, output, x.component(x.z), depth + 1, remaining, parent);
+            }
+            try appendBytes(a, output, ")");
+        },
+        else => try appendLeaf(a, output, value),
+    }
+}
+
+/// Only the leaf needs a formatting buffer, even at the nesting limit.
+noinline fn appendLeaf(a: std.mem.Allocator, output: *std.ArrayList(u8), value: Value) FormatError!void {
+    var buffer: [4096]u8 = undefined;
+    switch (value) {
+        .list, .dict, .record, .vec2, .vec3 => unreachable,
         .unit => try appendBytes(a, output, "()"),
         .none => try appendBytes(a, output, "none"),
         .omitted => return error.InvalidValue,
@@ -201,17 +248,6 @@ fn appendValue(a: std.mem.Allocator, output: *std.ArrayList(u8), value: Value, d
                 try appendBytes(a, output, "rad");
                 if (x.dimension.angle != 1) try appendBytes(a, output, std.mem.print(&buffer, "^{d}", .{x.dimension.angle}) catch return error.ValueFormattingLimit);
             }
-        },
-        inline .vec2, .vec3 => |x| {
-            try appendBytes(a, output, "(");
-            try appendValue(a, output, x.component(x.x), depth + 1, remaining, ancestors);
-            try appendBytes(a, output, ", ");
-            try appendValue(a, output, x.component(x.y), depth + 1, remaining, ancestors);
-            if (@hasField(@TypeOf(x), "z")) {
-                try appendBytes(a, output, ", ");
-                try appendValue(a, output, x.component(x.z), depth + 1, remaining, ancestors);
-            }
-            try appendBytes(a, output, ")");
         },
         .function => |x| try appendBytes(a, output, std.mem.print(&buffer, "<function:{s}:{d}>", .{ @tagName(x), switch (x) {
             .bytecode, .native => |i| i,

@@ -346,6 +346,7 @@ test {
     _ = @import("tests/machine/equality.zig");
     _ = @import("machine/iteration.zig");
     _ = @import("tests/machine/aggregates.zig");
+    _ = @import("tests/machine/collections.zig");
     _ = @import("tests/machine/validation.zig");
     _ = @import("tests/machine/callbacks.zig");
     _ = @import("tests/machine/function_calls.zig");

@@ -124,12 +124,11 @@ pub fn materializeGraph(self: *Machine, value: Value, seen: *std.AutoHashMapUnma
             return result;
         },
         .dict => |dict| {
-            const result = try self.arena.allocator().create(types.Dict);
-            result.* = .{};
+            const result = try aggregates.allocateDict(self, dict.entries.count());
             const output: Value = .{ .dict = result };
             try seen.put(self.gpa, key, output);
             for (dict.entries.keys(), dict.entries.values()) |name, item| {
-                try result.entries.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, name), try materializeGraph(self, item, seen, depth + 1));
+                result.entries.putAssumeCapacityNoClobber(try self.arena.allocator().dupe(u8, name), try materializeGraph(self, item, seen, depth + 1));
             }
             return output;
         },

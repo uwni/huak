@@ -15,27 +15,24 @@ const Error = Machine.Error;
 /// Reads a vector component, a record field or a native field.
 pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Value) Error!Value {
     const name = try interpreter.stringConstant(self, instruction.a);
-    if (object.vectorField(name)) |component| {
-        return component;
-    } else if (object == .record) {
-        const index = try recordField(self, object.record, name, instruction.b);
-        return templates.materialize(self, object.record.fields[index]);
-    } else {
-        if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
-        const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err);
-        try validation.checkFiniteExternal(self, result);
-        return templates.materializeValidated(self, result);
+    if (object == .record) {
+        const field = try recordField(self, object.record, name, instruction.b);
+        return templates.materialize(self, field.value.*);
     }
+    if (object.vectorField(name)) |component| return component;
+    if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
+    const result = self.host.field(self.arena.allocator(), object, name) catch |err| return failures.nativeFailure(self, err);
+    try validation.checkFiniteExternal(self, result);
+    return templates.materializeValidated(self, result);
 }
 
 /// Writes a field of a record this execution owns.
 pub fn writeField(self: *Machine, instruction: bytecode.Instruction, object: Value, value: Value) Error!void {
     const name = try interpreter.stringConstant(self, instruction.a);
     if (object == .record) {
-        const index = try recordField(self, object.record, name, instruction.b);
+        const field = try recordField(self, object.record, name, instruction.b);
         if (object.record.owner != self.identity) return self.fail("cannot modify a borrowed struct", .{});
-        const descriptor = self.program.records[object.record.kind.recordIndex().?];
-        object.record.fields[index] = try validation.coerce(self, try templates.materialize(self, value), descriptor.fields[index].kind);
+        field.value.* = try validation.assign(self, .tagged, value, field.kind);
     } else return self.fail("cannot assign field '{s}' of {s}", .{ name, object.valueType().name() });
 }
 
@@ -45,14 +42,22 @@ pub fn copyValue(self: *Machine, input: Value) Error!Value {
     try validation.checkFinite(self, value);
     switch (value) {
         .list => |list| {
+            // A flat immutable template just acquired a fresh outer node.
+            // Nested graphs might point back at that node, and owned hosts
+            // can be claimed in place. Those still need a shallow copy.
+            if (input.list != .owned and !list.owned.values.mayContainTemplate()) return value;
             const result = try lists.allocateList(self, list);
             result.list.owned.owner = self.identity;
             return result;
         },
         .dict => |dict| {
-            const result = try self.arena.allocator().create(types.Dict);
-            result.* = .{};
-            for (dict.entries.keys(), dict.entries.values()) |key, item| try result.entries.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, key), item);
+            const result = try allocateDict(self, dict.entries.count());
+            for (dict.entries.keys(), dict.entries.values()) |key, item| {
+                // Owned keys are immutable arena strings or static names,
+                // just as in keys(dict). Foreign bytes remain borrowed.
+                const name = if (dict.owner == self.identity) key else try self.arena.allocator().dupe(u8, key);
+                result.entries.putAssumeCapacityNoClobber(name, item);
+            }
             result.owner = self.identity;
             return .{ .dict = result };
         },
@@ -65,10 +70,11 @@ pub fn copyValue(self: *Machine, input: Value) Error!Value {
     }
 }
 
-fn reserveDict(self: *Machine, count: usize) Error!*types.Dict {
+/// Graph construction installs the owner only after every child is valid.
+pub fn allocateDict(self: *Machine, count: usize) Error!*types.Dict {
     const a = self.arena.allocator();
     const dict = try a.create(types.Dict);
-    dict.* = .{ .owner = self.identity };
+    dict.* = .{};
     // The complete key count is known. Reserve the columns exactly, then
     // let ArrayHashMap size its index. Incremental growth interleaved with
     // key allocations would retain old backing buffers in the VM arena.
@@ -82,7 +88,7 @@ fn reserveDict(self: *Machine, count: usize) Error!*types.Dict {
 /// Native result columns have static keys and already materialized values.
 /// Only the dictionary itself belongs to this execution.
 pub fn namedDict(self: *Machine, comptime keys: []const []const u8, values: [keys.len]Value) Error!*types.Dict {
-    const dict = try reserveDict(self, keys.len);
+    const dict = try allocateDict(self, keys.len);
     inline for (keys, 0..) |key, i| {
         comptime {
             if (!std.unicode.utf8ValidateSlice(key)) @compileError("invalid field name");
@@ -91,23 +97,25 @@ pub fn namedDict(self: *Machine, comptime keys: []const []const u8, values: [key
         try validation.checkFinite(self, values[i]);
         dict.entries.putAssumeCapacityNoClobber(key, values[i]);
     }
+    dict.owner = self.identity;
     return dict;
 }
 
 pub fn makeDict(self: *Machine, entries: []const Value) Error!Value {
     if (entries.len % 2 != 0) return self.fail("invalid bytecode dictionary entries", .{});
     const a = self.arena.allocator();
-    const dict = try reserveDict(self, entries.len / 2);
+    const dict = try allocateDict(self, entries.len / 2);
     var i: usize = 0;
     while (i < entries.len) : (i += 2) {
         const key = entries[i];
         if (key != .string) return self.fail("dictionary key must be string", .{});
         if (!std.unicode.utf8ValidateSlice(key.string)) return self.fail("dictionary key must be valid UTF-8", .{});
-        if (dict.entries.contains(key.string)) return self.fail("duplicate dictionary key '{s}'", .{key.string});
-        const value = try templates.materialize(self, entries[i + 1]);
-        try validation.checkFinite(self, value);
-        dict.entries.putAssumeCapacityNoClobber(try a.dupe(u8, key.string), value);
+        const entry = dict.entries.getOrPutAssumeCapacity(key.string);
+        if (entry.found_existing) return self.fail("duplicate dictionary key '{s}'", .{key.string});
+        entry.value_ptr.* = try validation.element(self, entries[i + 1]);
+        entry.key_ptr.* = try a.dupe(u8, key.string);
     }
+    dict.owner = self.identity;
     return .{ .dict = dict };
 }
 
@@ -117,12 +125,12 @@ pub fn makeRecord(self: *Machine, index: u32, values: []const Value) Error!Value
     if (values.len != descriptor.fields.len) return self.fail("invalid field count for struct '{s}'", .{descriptor.name});
     const record_value = try self.arena.allocator().create(types.Record);
     record_value.* = .{ .kind = Type.record(index), .fields = try self.arena.allocator().alloc(Value, values.len) };
-    for (record_value.fields, values, descriptor.fields) |*target, value, field| target.* = try validation.coerce(self, try templates.materialize(self, value), field.kind);
+    for (record_value.fields, values, descriptor.fields) |*target, value, field| target.* = try validation.assign(self, .tagged, value, field.kind);
     record_value.owner = self.identity;
     return .{ .record = record_value };
 }
 
-pub fn recordDescriptor(self: *Machine, record_value: *const types.Record) Error!*const bytecode.Record {
+pub inline fn recordDescriptor(self: *Machine, record_value: *const types.Record) Error!*const bytecode.Record {
     const index = record_value.kind.recordIndex() orelse return self.fail("invalid struct type", .{});
     if (index >= self.program.records.len) return self.fail("invalid struct type index", .{});
     const descriptor = &self.program.records[index];
@@ -130,14 +138,18 @@ pub fn recordDescriptor(self: *Machine, record_value: *const types.Record) Error
     return descriptor;
 }
 
-fn recordField(self: *Machine, record_value: *const types.Record, name: []const u8, slot: u32) Error!usize {
+const Field = struct { value: *Value, kind: Type };
+
+inline fn recordField(self: *Machine, record_value: *const types.Record, name: []const u8, slot: u32) Error!Field {
     const descriptor = try recordDescriptor(self, record_value);
     if (slot != 0) {
         const index = slot - 1;
         if (index >= descriptor.fields.len or !std.mem.eql(u8, descriptor.fields[index].name, name)) return self.fail("invalid bytecode struct field slot", .{});
-        return index;
+        return .{ .value = &record_value.fields[index], .kind = descriptor.fields[index].kind };
     }
-    for (descriptor.fields, 0..) |field, index| if (std.mem.eql(u8, field.name, name)) return index;
+    for (descriptor.fields, record_value.fields) |field, *value| {
+        if (std.mem.eql(u8, field.name, name)) return .{ .value = value, .kind = field.kind };
+    }
     return self.fail("unknown field '{s}' of struct '{s}'", .{ name, descriptor.name });
 }
 
@@ -147,9 +159,15 @@ pub fn readIndex(self: *Machine, object: Value, key: Value) Error!Value {
         const value = object.dict.entries.get(key.string) orelse return self.fail("dictionary has no key '{s}'", .{key.string});
         return templates.materialize(self, value);
     }
-    const items = types.sequence(object) orelse return self.fail("indexing requires a list or dictionary", .{});
+    if (object != .list) return self.fail("indexing requires a list or dictionary", .{});
     if (key != .int) return self.fail("list index must be int", .{});
-    return templates.materialize(self, items.get(try lists.listIndex(self, key.int, items.len())));
+    const items = object.list;
+    if (items.storage()) |storage| {
+        const index = try lists.listIndex(self, key.int, storage.len());
+        const value = @call(.always_inline, types.List.Storage.get, .{ storage, index });
+        return templates.materialize(self, value);
+    }
+    return templates.materialize(self, items.view[try lists.listIndex(self, key.int, items.view.len)]);
 }
 
 pub fn setIndex(self: *Machine, object: Value, key: Value, input: Value) Error!void {
@@ -157,17 +175,21 @@ pub fn setIndex(self: *Machine, object: Value, key: Value, input: Value) Error!v
         if (object.dict.owner != self.identity) return self.fail("cannot modify a borrowed dictionary", .{});
         if (key != .string) return self.fail("dictionary key must be string", .{});
         if (!std.unicode.utf8ValidateSlice(key.string)) return self.fail("dictionary key must be valid UTF-8", .{});
-        const value = try templates.materialize(self, input);
-        try validation.checkFinite(self, value);
-        const owned_key = if (object.dict.entries.contains(key.string)) key.string else try self.arena.allocator().dupe(u8, key.string);
-        const entry = try object.dict.entries.getOrPut(self.arena.allocator(), owned_key);
+        const value = try validation.element(self, input);
+        const a = self.arena.allocator();
+        const entry = try object.dict.entries.getOrPut(a, key.string);
         entry.value_ptr.* = value;
+        if (!entry.found_existing) {
+            // No callbacks between insertion and publication. Undo the
+            // appended slot if copying the borrowed key runs out of memory.
+            errdefer _ = object.dict.entries.pop();
+            entry.key_ptr.* = try a.dupe(u8, key.string);
+        }
         return;
     }
     const list = try lists.mutableList(self, object);
     if (key != .int) return self.fail("list index must be int", .{});
     const index = try lists.listIndex(self, key.int, list.len());
-    const value = try templates.materialize(self, input);
-    try validation.checkFinite(self, value);
+    const value = try validation.element(self, input);
     try list.set(self.arena.allocator(), index, value);
 }

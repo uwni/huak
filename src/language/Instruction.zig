@@ -155,6 +155,10 @@ pub const Op = enum {
     /// target, a literal items -> no result. b=RHS span start; span=append.
     /// Materializes and validates the items before checking the target.
     list_append_items,
+    /// Append one element without spreading a nested list. Optional
+    /// one-based cursor for a capacity hint in a (allocated code: dst).
+    /// It is never required to compute or validate either operand.
+    list_collect,
     index,
     set_index,
     /// object, start, stop, step -> new shallow list. a=1 omits stop;
@@ -218,6 +222,7 @@ pub const Op = enum {
             .bind_arguments => .{ .inputs = .{ .dst = .arguments }, .outputs = .arguments },
             .list_append => .{ .inputs = .ab, .outputs = .none, .effect = .mutate },
             .list_append_items => .{ .inputs = .{ .dst = .target_items }, .outputs = .none, .effect = .mutate, .failure = .literal_then_target },
+            .list_collect => .{ .inputs = .ab, .outputs = .none, .effect = .mutate },
             .index => .{ .inputs = .ab, .effect = .read_object },
             .set_index => .{ .inputs = .{ .b = .three }, .outputs = .none, .effect = .mutate },
             .slice => .{ .inputs = .{ .b = .four }, .effect = .read_object, .extra = .slice },
@@ -404,6 +409,12 @@ pub fn iterator(self: Instruction) Window {
     return .{ .base = self.b, .len = Iteration.slots };
 }
 
+pub fn collectionCursor(self: Instruction) ?Window {
+    const hint = if (self.mode == .unallocated or self.mode == .dead) self.a else self.dst;
+    if (hint == 0) return null;
+    return .{ .base = hint - 1, .len = Iteration.slots };
+}
+
 /// The original load still checks initialization and consumes its tick.
 /// Its consumer reads the binding directly, so no value is copied.
 pub fn checksLocal(self: Instruction) bool {
@@ -423,6 +434,8 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
     const n = self.arity() orelse return error.InvalidRegister;
     const writes: Window = if (info.effect == .write_local)
         .{ .base = self.a, .len = 1 }
+    else if (self.op == .list_collect)
+        .{ .base = 0, .len = 0 }
     else if (self.checksLocal())
         .{ .base = self.dst, .len = 0 }
     else

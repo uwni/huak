@@ -90,6 +90,7 @@ fn operands(writer: *std.Io.Writer, ins: bc.Instruction, frame_len: u32) !void {
         .call, .call_builtin, .call_value, .bind_function, .bind_arguments, .make_record => try writer.print("  {d} argc={d}", .{ ins.a, ins.b }),
         .field, .set_field => try writer.print("  k{d} hint={d}", .{ ins.a, ins.b }),
         .list_append_items => try writer.print("  count={d} rhs={d}", .{ ins.a, ins.b }),
+        .list_collect => if (ins.collectionCursor()) |cursor| try writer.print("  capacity from r{d}", .{cursor.base}),
         .make_list, .make_dict => try writer.print("  count={d}", .{ins.a}),
         .iterate_init, .slice => try writer.print("  mode={d}", .{ins.a}),
         .typst, .typst_module, .typst_metrics => {

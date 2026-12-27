@@ -1,0 +1,218 @@
+//! Collection boundary checks independent of the optimizer's tag facts.
+const std = @import("std");
+const t = std.testing;
+const bc = @import("../../bytecode.zig");
+const types = @import("../../types.zig");
+const compiler = @import("../../compiler.zig");
+const Machine = @import("../../Machine.zig");
+const aggregates = @import("../../machine/aggregates.zig");
+const iteration = @import("../../machine/iteration.zig");
+const lists = @import("../../machine/lists.zig");
+const testing = @import("testing.zig");
+
+fn compile(input: []const u8, optimize: bool) !bc.Program {
+    var diagnostic: ?compiler.Diagnostic = null;
+    return compiler.compile(t.allocator, input, "collections.huak", .{ .optimize = optimize }, &diagnostic) catch |err| {
+        if (diagnostic) |d| std.debug.print("{s}\n", .{d.text()});
+        return err;
+    };
+}
+
+test "collection counts include reachable endpoints without signed or target-width overflow" {
+    const max = std.math.maxInt(i64);
+    const min = std.math.minInt(i64);
+    const count = iteration.integerCount;
+    try t.expectEqual(null, count(min, max, 1));
+    try t.expectEqual(null, count(max, min, -1));
+    try t.expectEqual(null, count(0, 0, 0));
+    try t.expectEqual(0, count(max, min, 1).?);
+    try t.expectEqual(1, count(min, min, min).?);
+    try t.expectEqual(2, count(max, min, min).?);
+    try t.expectEqual(3, count(min, max, max).?);
+    try t.expectEqual(std.math.cast(usize, @as(u64, 1) << 32), count(0, std.math.maxInt(u32), 1));
+}
+
+test "collection hints size a single comprehension from the first real tag and private iterator" {
+    const input =
+        \\param n:int=3
+        \\a:=[i for i in n:-1:1]
+        \\b:=[i for i in a]
+        \\c:=[if i==1 then -0.0 else i end for i in 1:n]
+        \\units:=[i * 1mm for i in 1:n]
+        \\empty:=[i for i in 1:-1:n]
+        \\partial:=[i for i in a if i>1]
+        \\grid:=[i+j for i in a for j in 1:i]
+        \\nil:=[none for i in 1:n]
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(input, optimize);
+        defer program.deinit();
+        const f = program.functions[program.entry];
+        var hinted: usize = 0;
+        var dynamic: usize = 0;
+        for (f.code) |ins| {
+            if (ins.op != .list_collect) continue;
+            const regs = try ins.registers(f.frame_len);
+            try t.expect(regs.reads == .pair);
+            try t.expectEqual(0, regs.writes.len);
+            if (ins.collectionCursor()) |window| {
+                hinted += 1;
+                try t.expect(window.fits(f.local_types.len));
+            } else {
+                dynamic += 1;
+            }
+        }
+        try t.expectEqual(6, hinted);
+        try t.expectEqual(2, dynamic);
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        for ([_][]const u8{ "a", "b" }) |name| {
+            const list = vm.getGlobal(name).?.list;
+            try t.expectEqual(3, list.storage().?.column.int.capacity);
+            try t.expectEqualSlices(i64, &.{ 3, 2, 1 }, list.storage().?.column.int.items);
+        }
+        const mixed = vm.getGlobal("c").?.list;
+        try t.expect(mixed.storage().?.column == .mixed);
+        try t.expect(std.math.signbit(mixed.get(0).number));
+        try t.expectEqual(2, mixed.get(1).int);
+        try t.expect(vm.getGlobal("units").?.list.storage().?.column == .quantity);
+        try t.expectEqual(0, vm.getGlobal("empty").?.list.len());
+        try t.expectEqual(2, vm.getGlobal("partial").?.list.len());
+        try t.expectEqual(6, vm.getGlobal("grid").?.list.len());
+        try t.expect(vm.getGlobal("nil").?.list.storage().?.column == .none);
+    }
+}
+
+test "collection estimates cannot suppress early effects failures or budget exhaustion" {
+    const input =
+        \\seen:=[]
+        \\fn item(i:int)->int
+        \\  seen+=i
+        \\  if len(seen)==3 then panic("third") end
+        \\  return i
+        \\end
+        \\out:=[item(i) for i in -9223372036854775808:9223372036854775807]
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compile(input, optimize);
+        defer program.deinit();
+        var unlimited = try Machine.init(t.allocator, &program, .{}, .{ .instructions = std.math.maxInt(u64) });
+        defer unlimited.deinit();
+        try t.expectError(error.RuntimeFailed, unlimited.execute(&.{}));
+        try t.expectEqualStrings("third", unlimited.failure.?.native_message);
+        try t.expectEqual(3, unlimited.getGlobal("seen").?.list.len());
+        try t.expect(unlimited.getGlobal("out") == null);
+        for (0..@intCast(unlimited.steps)) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(limit, vm.steps);
+            try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+            try t.expect(vm.getGlobal("out") == null);
+        }
+    }
+}
+
+test "collection operands are checked even with a forged or stale iterator hint" {
+    const I = bc.Instruction;
+    for ([_]u32{ 0, 1, std.math.maxInt(u32) }) |hint| {
+        const code = [_]I{
+            .{ .op = .load_global, .mode = .tagged, .dst = 4 },
+            .{ .op = .load_global, .mode = .tagged, .dst = 3, .a = 1 },
+            .{ .op = .list_collect, .mode = .tagged, .dst = hint, .a = 4, .b = 3 },
+            .{ .op = .halt, .mode = .tagged },
+        };
+        var program = try testing.registerProgram(&.{.{
+            .name = "script",
+            .parameters = &.{},
+            .result = .unit,
+            .code = &code,
+            .local_types = &.{ .int, .int, .int },
+            .frame_len = 5,
+        }}, &.{}, &.{ "target", "element" }, &.{ .any, .any });
+        defer program.deinit();
+        for ([_]bc.Value{ .{ .int = 42 }, .omitted, .{ .number = std.math.nan(f64) }, .{ .handle = .{ .kind = .int, .index = 0 } } }) |value| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            const target = try lists.makeList(&vm, &.{});
+            vm.globals[0] = target;
+            vm.globals[1] = value;
+            @memset(vm.initialized, true);
+            if (value == .int) {
+                _ = try vm.execute(&.{});
+                try t.expectEqual(42, target.list.get(0).int);
+            } else {
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expectEqual(3, vm.steps);
+                try t.expectEqual(0, target.list.len());
+            }
+        }
+    }
+}
+
+test "dictionary updates retain owned keys and roll back a failed new key copy" {
+    var program = try testing.testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var failing = t.FailingAllocator.init(t.allocator, .{});
+    var vm = try Machine.init(failing.allocator(), &program, .{}, .{});
+    defer vm.deinit();
+    const dict = try aggregates.makeDict(&vm, &.{});
+    var key = "a".*;
+    try aggregates.setIndex(&vm, dict, .{ .string = &key }, .{ .int = 1 });
+    const stored = dict.dict.entries.keys()[0];
+    try t.expect(stored.ptr != &key);
+    try aggregates.setIndex(&vm, dict, .{ .string = &key }, .{ .int = 2 });
+    key[0] = 'b';
+    try t.expect(dict.dict.entries.keys()[0].ptr == stored.ptr);
+    const copy = try aggregates.copyValue(&vm, dict);
+    try t.expect(copy.dict.entries.keys()[0].ptr == stored.ptr);
+    try dict.dict.entries.ensureTotalCapacity(vm.arena.allocator(), 2);
+    const large = try t.allocator.alloc(u8, std.heap.pageSize());
+    defer t.allocator.free(large);
+    @memset(large, 'x');
+    failing.fail_index = failing.allocations;
+    try t.expectError(error.OutOfMemory, aggregates.setIndex(&vm, dict, .{ .string = large }, .none));
+    try t.expectEqual(1, dict.dict.entries.count());
+    try t.expectEqual(2, dict.dict.entries.get("a").?.int);
+    try t.expect(!dict.dict.entries.contains(large));
+}
+
+test "collection copies preserve cyclic template roots and independently own flat columns" {
+    var program = try testing.testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    var root: [1]bc.Value = undefined;
+    root[0] = types.listView(&root);
+    const copy = try aggregates.copyValue(&vm, root[0]);
+    const inner = copy.list.get(0);
+    try t.expect(copy.list.owned != inner.list.owned);
+    try t.expect(inner.list.owned == inner.list.get(0).list.owned);
+
+    const view = types.listView(&.{.{ .int = 5 }});
+    const a = try aggregates.copyValue(&vm, view);
+    const b = try aggregates.copyValue(&vm, view);
+    try aggregates.setIndex(&vm, a, .{ .int = 0 }, .{ .int = 6 });
+    try t.expectEqual(5, b.list.get(0).int);
+    try t.expectEqual(5, view.list.get(0).int);
+    try t.expectEqual(6, a.list.get(0).int);
+}
+
+test "record field slots require the full declared name and still convert stored numbers" {
+    const name = "count";
+    var other = name.*;
+    const constants = [_]bc.Value{ .{ .string = &other }, .{ .string = name[0..3] } };
+    var program = try testing.testProgram(&.{}, &constants, &.{}, &.{});
+    defer program.deinit();
+    program.records = &.{.{ .name = "Count", .fields = &.{.{ .name = name, .kind = .number, .span = .{ .start = 0, .end = 0 } }} }};
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    const record = try aggregates.makeRecord(&vm, 0, &.{.{ .int = 7 }});
+    try t.expectEqual(7.0, record.record.fields[0].number);
+    try aggregates.writeField(&vm, .{ .op = .set_field, .b = 1 }, record, .{ .int = 9 });
+    try t.expectEqual(9.0, (try aggregates.readField(&vm, .{ .op = .field, .b = 1 }, record)).number);
+    try t.expectError(error.RuntimeFailed, aggregates.writeField(&vm, .{ .op = .set_field, .a = 1, .b = 1 }, record, .{ .int = 11 }));
+    try t.expectEqualStrings("invalid bytecode struct field slot", vm.failure.?.text());
+    try t.expectEqual(9.0, record.record.fields[0].number);
+}

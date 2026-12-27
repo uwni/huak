@@ -143,11 +143,17 @@ pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {
     return index;
 }
 
-pub fn recordField(self: *Compiler, kind: Type, name: []const u8, span: Span) !?usize {
+/// Keep the declaration's spelling in the constant pool so the usual
+/// runtime slot check can compare identical slices. Equal names from
+/// other records, pooled constants or external programs still work.
+const Field = struct { slot: u32, name: []const u8, kind: Type };
+
+pub fn recordField(self: *Compiler, kind: Type, name: []const u8, span: Span) !?Field {
     const record_index = kind.recordIndex() orelse return null;
     if (record_index >= self.build.records.items.len) return self.fail(span, "invalid struct type", .{});
     const record = self.build.records.items[record_index];
-    for (record.fields, 0..) |field, index| if (std.mem.eql(u8, field.name, name)) return index;
+    for (record.fields, 0..) |field, index| if (std.mem.eql(u8, field.name, name))
+        return .{ .slot = try self.narrow(index + 1, span), .name = field.name, .kind = field.kind };
     return self.fail(span, "type {s} has no field '{s}'", .{ record.name, name });
 }
 

@@ -44,27 +44,26 @@ fn acceptsRuntimeValue(self: *Machine, expected: Type, value: Value) Error!bool 
 }
 
 pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
-    if (!try acceptsRuntimeValue(self, expected, value))
-        return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(value.valueType()) });
-    try checkFinite(self, value);
-    return convertValidated(self, value, expected);
+    return coerceValue(self, value, expected, false);
 }
 
 /// Coerces a value whose reachable graph has already been validated.
 pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value {
-    if (!try acceptsRuntimeValue(self, expected, value))
+    return coerceValue(self, value, expected, true);
+}
+
+fn coerceValue(self: *Machine, value: Value, expected: Type, comptime validated: bool) Error!Value {
+    const unchanged = expected.is(.any) or expected.eql(value.valueType());
+    if (!unchanged and !try acceptsRuntimeValue(self, expected, value))
         return self.fail("expected {f}, received {f}", .{ self.program.fmtType(expected), self.program.fmtType(value.valueType()) });
-    return convertValidated(self, value, expected);
+    if (!validated) try checkFinite(self, value);
+    return if (unchanged) value else convert(self, value, numeric.conversionMode(expected, value.valueType()));
 }
 
 /// Host results have no ownership-based validation shortcut.
 pub fn coerceExternal(self: *Machine, value: Value, expected: Type) Error!Value {
     try checkFiniteExternal(self, value);
     return coerceValidated(self, value, expected);
-}
-
-fn convertValidated(self: *Machine, value: Value, expected: Type) Error!Value {
-    return convert(self, value, numeric.conversionMode(expected, value.valueType()));
 }
 
 fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Error!Value {
@@ -84,6 +83,13 @@ fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Error!
 /// A register can contain a value from a preloaded global or a host
 /// collection. Respect the original assignment PC for its first use.
 pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, expected: Type) Error!Value {
+    if (mode == .tagged and try exactScalar(self, &value, expected)) return value;
+    return assignOther(self, mode, value, expected);
+}
+
+/// Keep graph materialization, dynamic type tests and conversions out
+/// of the frame for a matching scalar store.
+noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, expected: Type) Error!Value {
     if (mode != .tagged) {
         if ((value != .int and value != .number and value != .quantity) or
             mode != numeric.conversionMode(expected, value.valueType()))
@@ -91,8 +97,21 @@ pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, exp
         try checkScalar(self, value);
         return convert(self, value, mode);
     }
-    if (try exactScalar(self, &value, expected)) return value;
+    if (expected.is(.any)) return element(self, value);
     return coerce(self, try templates.materialize(self, value), expected);
+}
+
+/// A list or dictionary accepts any value. There is no conversion in
+/// this case, but a template must still become a private graph and a
+/// borrowed graph must still be validated.
+pub fn element(self: *Machine, value: Value) Error!Value {
+    if (!isContainer(value)) {
+        try checkFiniteLeaf(self, value);
+        return value;
+    }
+    if (templates.isTemplate(value)) return templates.materialize(self, value);
+    try checkFinite(self, value);
+    return value;
 }
 
 /// A matching scalar in an argument slot needs neither reboxing nor a

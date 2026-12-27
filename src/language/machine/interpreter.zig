@@ -209,6 +209,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 .make_record => try frame.write(ins.dst, try aggregates.makeRecord(self, ins.a, try frame.inputs(ins.dst, ins.b))),
                 .list_append => try lists.appendList(self, try frame.read(ins.a), try frame.read(ins.b)),
                 .list_append_items => try lists.appendListItems(self, frame, ins),
+                .list_collect => try lists.collect(self, frame, ins),
                 .index => try frame.write(ins.dst, try aggregates.readIndex(self, try frame.read(ins.a), try frame.read(ins.b))),
                 .set_index => {
                     const args = try frame.inputs(ins.b, 3);
@@ -296,7 +297,7 @@ fn taskRegion(self: *const Machine, function: u32, ip: usize) ?*const bytecode.T
     return &self.program.task_regions[index];
 }
 
-pub fn stringConstant(self: *Machine, index: u32) Error![]const u8 {
+pub inline fn stringConstant(self: *Machine, index: u32) Error![]const u8 {
     if (index >= self.program.constants.len or self.program.constants[index] != .string) return self.fail("invalid bytecode string constant", .{});
     return self.program.constants[index].string;
 }

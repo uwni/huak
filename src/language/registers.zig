@@ -90,7 +90,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
         const base = std.math.add(u32, locals, before - n.consumed) catch return error.BytecodeCapacity;
         ins.mode = .tagged;
         if (scalar) |*state| state.select(ins, before, n, boundary);
-        ins.dst = if (n.produced != 0 or info.inputs == .dst) base else 0;
+        ins.dst = if (ins.op == .list_collect) ins.a else if (n.produced != 0 or info.inputs == .dst) base else 0;
         switch (info.inputs) {
             // Windows with two immediates start at dst. The lower prefix is
             // still live and the entire argument window is private to this PC.

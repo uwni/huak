@@ -142,12 +142,12 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
             switch (target.value) {
                 .member => |member| {
                     const object = try expressions.compileExpression(self, context, member.object);
-                    const field_index = try self.recordField(object, member.name, target.span);
-                    if (field_index == null and !object.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object), member.name });
-                    const expected_field: ?bc.Type = if (field_index) |index| self.build.records.items[object.recordIndex().?].fields[index].kind else null;
-                    const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, expected_field);
-                    if (expected_field) |kind| try self.require(kind, actual, assignment.value.span);
-                    _ = try context.emit(.set_field, try context.addConstant(.{ .string = member.name }, target.span), if (field_index) |index| try self.narrow(index + 1, target.span) else 0, span);
+                    const field = try self.recordField(object, member.name, target.span);
+                    if (field == null and !object.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object), member.name });
+                    const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, if (field) |f| f.kind else null);
+                    if (field) |f| try self.require(f.kind, actual, assignment.value.span);
+                    const name = if (field) |f| f.name else member.name;
+                    _ = try context.emit(.set_field, try context.addConstant(.{ .string = name }, target.span), if (field) |f| f.slot else 0, span);
                 },
                 .index => |index| {
                     const object = try expressions.compileExpression(self, context, index.object);

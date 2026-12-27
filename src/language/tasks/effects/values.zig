@@ -111,7 +111,7 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
 /// dictionaries and records, and reads by index, slice and field.
 pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
     switch (op) {
-        .list_append, .list_append_items, .set_index, .set_field => {
+        .list_append, .list_append_items, .list_collect, .set_index, .set_field => {
             if (op.info().pool == .string and (instruction_.a >= self.program.constants.len or self.program.constants[instruction_.a] != .string)) return self.invalid();
             const count = (instruction_.arity() orelse return self.invalid()).consumed;
             if (count > state.stack.items.len) return self.invalid();

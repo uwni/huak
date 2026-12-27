@@ -61,7 +61,7 @@ test "list storage handles zero-sized unit and none columns through append self-
     try std.testing.expectEqual(@as(usize, 4), owned.values.len());
     for (0..4) |i| try std.testing.expect(owned.values.get(i) == .none);
 
-    var sliced = try owned.values.sliceCopy(a, 1, 2, 2);
+    var sliced = try owned.values.sliceCopy(a, .init(1, 2, 2));
     defer sliced.deinit(a);
     try std.testing.expect(sliced.column == .none);
     try std.testing.expectEqual(@as(usize, 2), sliced.len());
@@ -162,24 +162,45 @@ test "list storage sliceCopy handles contiguous strided reverse and extreme step
     defer nums.deinit(a);
     for (0..6) |i| try nums.append(a, .{ .number = @floatFromInt(i * 10) });
 
-    var contiguous = try nums.sliceCopy(a, 1, 1, 3);
+    var contiguous = try nums.sliceCopy(a, .init(1, 1, 3));
     defer contiguous.deinit(a);
     try std.testing.expect(contiguous.column == .number and contiguous.len() == 3);
     try std.testing.expectEqualSlices(f64, &.{ 10, 20, 30 }, contiguous.column.number.items);
 
-    var reverse = try nums.sliceCopy(a, 5, -2, 3);
+    var reverse = try nums.sliceCopy(a, .init(5, -2, 3));
     defer reverse.deinit(a);
     try std.testing.expect(reverse.column == .number and reverse.len() == 3);
     try std.testing.expectEqualSlices(f64, &.{ 50, 30, 10 }, reverse.column.number.items);
 
     // Extreme steps with count == 1 must never overflow index arithmetic.
     for ([_]i64{ std.math.maxInt(i64), std.math.minInt(i64) }) |extreme| {
-        var one = try nums.sliceCopy(a, 2, extreme, 1);
+        var one = try nums.sliceCopy(a, .init(2, extreme, 1));
         defer one.deinit(a);
         try std.testing.expectEqualSlices(f64, &.{20}, one.column.number.items);
     }
 
-    var empty = try nums.sliceCopy(a, 0, 1, 0);
+    var empty = try nums.sliceCopy(a, .init(0, 1, 0));
     defer empty.deinit(a);
     try std.testing.expectEqual(@as(usize, 0), empty.len());
+}
+
+test "list storage uses exact singleton capacity and bounded growth even for hostile estimates" {
+    const t = std.testing;
+    var result: Storage = .{};
+    defer result.deinit(t.allocator);
+    try result.appendList(t.allocator, .{ .view = &.{.{ .int = 4 }} });
+    try t.expectEqual(1, result.column.int.capacity);
+    for (1..4096) |i| {
+        const value: Value = .{ .int = @intCast(i) };
+        if (result.appendAvailable(value)) continue;
+        const ordinary = std.ArrayList(i64).growCapacity(i + 1);
+        try result.growAppend(t.allocator, value, if (i % 2 == 0) 1 else std.math.maxInt(usize));
+        try t.expect(result.column.int.capacity >= i + (ordinary - i) / 2);
+        try t.expect(result.column.int.capacity <= ordinary);
+    }
+    try result.growAppend(t.allocator, .{ .number = -0.0 }, std.math.maxInt(usize));
+    try t.expectEqual(4097, result.len());
+    try t.expectEqual(4, result.get(0).int);
+    try t.expectEqual(4095, result.get(4095).int);
+    try t.expect(std.math.signbit(result.get(4096).number));
 }

@@ -44,6 +44,24 @@ test "list slices use inclusive range progression in both directions" {
     try std.testing.expect(empty.list.owned != empty_range.list.owned);
 }
 
+test "single-element column slices never narrow an unused stride to usize" {
+    const t = std.testing;
+    var program = try testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    const source_list = try lists.makeList(&vm, &.{ .{ .number = 1 }, .{ .number = -0.0 } });
+    for ([_]Value{ source_list, .{ .list = .{ .template = &source_list.list.owned.values } } }) |input| {
+        for ([_]i64{ std.math.minInt(i64), std.math.maxInt(i64) }) |step| {
+            const result = try lists.sliceList(&vm, input, .{ .int = 1 }, .{ .int = 1 }, .{ .int = step });
+            try t.expectEqual(1, result.list.len());
+            try t.expect(std.math.signbit(result.list.get(0).number));
+            try t.expect(result.list.owned != source_list.list.owned);
+        }
+    }
+    try t.expectEqual(4, vm.steps);
+}
+
 test "list slices reject invalid selected indices and validate empty range operands" {
     var program = try testProgram(&.{}, &.{}, &.{}, &.{});
     defer program.deinit();

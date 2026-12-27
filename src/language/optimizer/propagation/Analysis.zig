@@ -180,7 +180,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             self.forgetBindings();
             try self.unknownResult(instruction, .{});
         },
-        .list_append, .list_append_items, .index, .return_value => try self.unknownResult(instruction, .{}),
+        .list_append, .list_append_items, .list_collect, .index, .return_value => try self.unknownResult(instruction, .{}),
         .jump, .check_module, .halt => {},
     }
     return null;

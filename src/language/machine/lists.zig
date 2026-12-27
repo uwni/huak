@@ -9,9 +9,11 @@ const validation = @import("validation.zig");
 const iteration = @import("iteration.zig");
 const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
+const Selection = types.List.Storage.Selection;
+const View = @import("RegisterFile.zig").View;
 
 /// Slices a list by a range, open-ended when the instruction says so.
-pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: @import("RegisterFile.zig").View) Error!void {
+pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: View) Error!void {
     if (instruction.a > 1) return self.fail("invalid bytecode slice endpoint mode", .{});
     try frame.output(instruction.dst, 1);
     const args = (try frame.inputs(instruction.b, 4))[0..4];
@@ -20,7 +22,7 @@ pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: @import("
     frame.put(instruction.dst, try sliceList(self, object, start, if (instruction.a == 1) null else stop, step));
 }
 
-pub fn mutableList(self: *Machine, value: Value) Error!*types.List.Storage {
+pub inline fn mutableList(self: *Machine, value: Value) Error!*types.List.Storage {
     if (value != .list) return self.fail("expected a list", .{});
     if (value.list != .owned) return self.fail("cannot modify a borrowed list view", .{});
     if (value.list.owned.owner != self.identity) return self.fail("cannot modify a borrowed task list", .{});
@@ -50,6 +52,7 @@ pub fn prepareListItems(self: *Machine, items: []Value) Error!void {
 /// A make_list source window need not alias its destination. Keep any
 /// still-live template registers unchanged when building fresh elements.
 pub fn literal(self: *Machine, items: []const Value) Error!Value {
+    if (items.len == 1) return fromValidated(self, &.{try validation.element(self, items[0])});
     for (items) |item| if (templates.isTemplate(item)) {
         const copy = try self.gpa.dupe(Value, items);
         defer self.gpa.free(copy);
@@ -72,7 +75,7 @@ pub fn allocateList(self: *Machine, items: types.List) Error!Value {
     return .{ .list = .{ .owned = list } };
 }
 
-pub fn listIndex(self: *Machine, index: i64, length: usize) Error!usize {
+pub inline fn listIndex(self: *Machine, index: i64, length: usize) Error!usize {
     if (index < 0 or @as(u64, @intCast(index)) >= length)
         return self.fail("list index {d} is outside length {d}", .{ index, length });
     return @intCast(index);
@@ -113,17 +116,7 @@ pub fn sliceList(self: *Machine, object: Value, start: Value, stop: ?Value, step
 fn fastSlice(self: *Machine, items: types.List, start_i: i64, end_i: i64, step_i: i64) Error!?Value {
     const src = items.storage() orelse return null;
     if (src.column == .omitted or src.mayContainTemplate()) return null;
-    const count: usize = if (step_i > 0) blk: {
-        if (start_i > end_i) break :blk 0;
-        const diff: u128 = @intCast(@as(i128, end_i) - @as(i128, start_i));
-        const step_u: u128 = @intCast(step_i);
-        break :blk std.math.cast(usize, diff / step_u + 1) orelse return null;
-    } else blk: {
-        if (start_i < end_i) break :blk 0;
-        const diff: u128 = @intCast(@as(i128, start_i) - @as(i128, end_i));
-        const step_u: u128 = @intCast(-@as(i128, step_i));
-        break :blk std.math.cast(usize, diff / step_u + 1) orelse return null;
-    };
+    const count = iteration.integerCount(start_i, end_i, step_i) orelse return null;
     if (count == 0) {
         const result = try allocateList(self, .{ .view = &.{} });
         result.list.owned.owner = self.identity;
@@ -134,37 +127,37 @@ fn fastSlice(self: *Machine, items: types.List, start_i: i64, end_i: i64, step_i
     if (start_i < 0 or @as(u64, @intCast(start_i)) >= length) return null;
     const last_i = @as(i128, start_i) + @as(i128, @intCast(count - 1)) * @as(i128, step_i);
     if (last_i < 0 or last_i >= @as(i128, length)) return null;
-    const start_idx: usize = @intCast(start_i);
+    const selection = Selection.init(@intCast(start_i), step_i, count);
     const owned_here = items == .owned and items.owned.owner == self.identity;
-    if (!owned_here and !sliceLeavesValid(src, start_idx, step_i, count)) return null;
+    if (!owned_here and !sliceLeavesValid(src, selection)) return null;
     const list = try self.arena.allocator().create(types.List.Owned);
     list.* = .{
         .owner = self.identity,
-        .values = try src.sliceCopy(self.arena.allocator(), start_idx, step_i, count),
+        .values = try src.sliceCopy(self.arena.allocator(), selection),
     };
     self.steps += count;
     return .{ .list = .{ .owned = list } };
 }
 
-fn sliceLeavesValid(src: *const types.List.Storage, start: usize, step: i64, count: usize) bool {
+fn sliceLeavesValid(src: *const types.List.Storage, selection: Selection) bool {
     switch (src.column) {
         .unit, .none, .int, .boolean, .string, .object => return true,
-        .number => |items| return sliceAll(f64, items.items, start, step, count, struct {
+        .number => |items| return sliceAll(f64, items.items, selection, struct {
             fn ok(v: f64) bool {
                 return std.math.isFinite(v);
             }
         }.ok),
-        .quantity => |items| return sliceAll(types.units.Quantity, items.items, start, step, count, struct {
+        .quantity => |items| return sliceAll(types.units.Quantity, items.items, selection, struct {
             fn ok(q: types.units.Quantity) bool {
                 return std.math.isFinite(q.value);
             }
         }.ok),
-        inline .vec2, .vec3 => |items| return sliceAll(@TypeOf(items.items[0]), items.items, start, step, count, struct {
+        inline .vec2, .vec3 => |items| return sliceAll(@TypeOf(items.items[0]), items.items, selection, struct {
             fn ok(v: @TypeOf(items.items[0])) bool {
                 return v.isFinite();
             }
         }.ok),
-        .handle => |items| return sliceAll(types.Handle, items.items, start, step, count, struct {
+        .handle => |items| return sliceAll(types.Handle, items.items, selection, struct {
             fn ok(h: types.Handle) bool {
                 return validation.isValidHandleKind(h.kind);
             }
@@ -173,25 +166,12 @@ fn sliceLeavesValid(src: *const types.List.Storage, start: usize, step: i64, cou
     }
 }
 
-fn sliceAll(comptime T: type, items: []const T, start: usize, step: i64, count: usize, comptime predicate: fn (T) bool) bool {
-    if (step == 1) {
-        for (items[start..][0..count]) |item| if (!predicate(item)) return false;
+fn sliceAll(comptime T: type, items: []const T, selection: Selection, comptime predicate: fn (T) bool) bool {
+    if (selection.contiguous()) {
+        for (items[selection.start..][0..selection.count]) |item| if (!predicate(item)) return false;
         return true;
     }
-    var index = start;
-    if (step > 0) {
-        const delta: usize = @intCast(step);
-        for (0..count) |i| {
-            if (!predicate(items[index])) return false;
-            if (i + 1 < count) index += delta;
-        }
-    } else {
-        const delta: usize = @intCast(-@as(i128, step));
-        for (0..count) |i| {
-            if (!predicate(items[index])) return false;
-            if (i + 1 < count) index -= delta;
-        }
-    }
+    for (0..selection.count) |i| if (!predicate(items[selection.index(i)])) return false;
     return true;
 }
 
@@ -199,22 +179,33 @@ pub fn appendList(self: *Machine, target: Value, input: Value) Error!void {
     const list = try mutableList(self, target);
     // Appending exposes nested elements through a mutable script list.
     // Import the complete graph once, retaining its internal aliases.
-    const value = try templates.materialize(self, input);
-    try validation.checkFinite(self, value);
+    const value = try validation.element(self, input);
     if (types.sequence(value)) |other|
         try list.appendList(self.arena.allocator(), other)
     else
         try list.append(self.arena.allocator(), value);
 }
 
-pub fn appendListItems(self: *Machine, frame: @import("RegisterFile.zig").View, instruction: bytecode.Instruction) Error!void {
+/// This is the element expression's own PC. No separate literal span or
+/// writable input window is needed, and list-valued elements stay nested.
+pub fn collect(self: *Machine, frame: View, ins: bytecode.Instruction) Error!void {
+    const value = try validation.element(self, try frame.read(ins.b));
+    const list = try mutableList(self, try frame.read(ins.a));
+    if (list.appendAvailable(value)) return;
+    try list.growAppend(self.arena.allocator(), value, iteration.remainingCount(frame, ins));
+}
+
+pub fn appendListItems(self: *Machine, frame: View, instruction: bytecode.Instruction) Error!void {
     const append = self.cursor;
     self.cursor = .{ .literal = append.instruction };
     const first = std.math.add(u32, instruction.dst, 1) catch return frame.invalid();
     try frame.output(first, instruction.a);
     const items = try frame.inputs(first, instruction.a);
-    try prepareListItems(self, items);
+    if (items.len == 1) {
+        items[0] = try validation.element(self, items[0]);
+    } else try prepareListItems(self, items);
     self.cursor = append;
     const list = try mutableList(self, try frame.read(instruction.dst));
+    if (items.len == 1) return list.append(self.arena.allocator(), items[0]);
     try list.appendList(self.arena.allocator(), .{ .view = items });
 }

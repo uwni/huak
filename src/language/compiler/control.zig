@@ -238,7 +238,9 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     context.type_env.restore(before_body);
 }
 
-pub fn compileComprehension(self: *Compiler, context: *Context, comp: @FieldType(@FieldType(ast.Expr, "value"), "comprehension"), span: Span) anyerror!Type {
+const Comprehension = @FieldType(@FieldType(ast.Expr, "value"), "comprehension");
+
+pub fn compileComprehension(self: *Compiler, context: *Context, comp: Comprehension, span: Span) anyerror!Type {
     const result_slot = try context.temporary(.list, span);
     _ = try context.emit(.make_list, 0, 0, span);
     _ = try context.emit(.store_local, result_slot, 0, span);
@@ -247,7 +249,7 @@ pub fn compileComprehension(self: *Compiler, context: *Context, comp: @FieldType
     context.comprehension_loop_base = context.loops.items.len;
     defer context.comprehension_loop_base = saved_base;
 
-    try compileComprehensionClauses(self, context, result_slot, comp.element, comp.clauses, span);
+    try compileComprehensionClauses(self, context, result_slot, comp, 0, 0, span);
     _ = try context.emit(.load_local, result_slot, 0, span);
     return .list;
 }
@@ -256,14 +258,19 @@ fn compileComprehensionClauses(
     self: *Compiler,
     context: *Context,
     result_slot: u32,
-    element: *ast.Expr,
-    clauses: []const ast.ComprehensionClause,
+    comp: Comprehension,
+    index: usize,
+    cursor: u32,
     span: Span,
 ) anyerror!void {
+    const clauses = comp.clauses[index..];
+    const element = comp.element;
     if (clauses.len == 0) {
         _ = try context.emit(.load_local, result_slot, 0, element.span);
         _ = try expressions.compileExpression(self, context, element);
-        _ = try context.emit(.list_append_items, 1, try self.narrow(element.span.start, element.span), element.span);
+        // Only a single unfiltered iterator has one result per item.
+        const hint = if (comp.clauses.len == 1) cursor + 1 else 0;
+        _ = try context.emit(.list_collect, hint, 0, element.span);
         return;
     }
     const alloc = self.build.syntax_allocator;
@@ -272,7 +279,7 @@ fn compileComprehensionClauses(
             const state = try IterationState.begin(self, context, clause.name_span, clause.iterable, span);
             try context.type_env.invalidateComprehensionBody(context, clauses[1..], element);
             const before_body = try context.type_env.snapshot(alloc);
-            try compileComprehensionClauses(self, context, result_slot, element, clauses[1..], span);
+            try compileComprehensionClauses(self, context, result_slot, comp, index + 1, state.current_slot, span);
             _ = try state.emitAdvanceAndExit(self, context, span);
             context.type_env.restore(before_body);
         },
@@ -282,7 +289,7 @@ fn compileComprehensionClauses(
             const skip = try context.emit(.jump_if_false, 0, 0, condition.span);
             const after_cond = try context.type_env.snapshot(alloc);
             try context.type_env.apply(alloc, cond_facts.when_true);
-            try compileComprehensionClauses(self, context, result_slot, element, clauses[1..], span);
+            try compileComprehensionClauses(self, context, result_slot, comp, index + 1, cursor, span);
             try context.patch(skip, context.code.len);
             context.type_env.restore(after_cond);
         },
