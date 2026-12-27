@@ -6,7 +6,6 @@ const bytecode = @import("bytecode.zig");
 const types = @import("types.zig");
 const Value = types.Value;
 pub const Host = @import("machine/Host.zig");
-pub const valuesEqual = @import("machine/operators.zig").valuesEqual;
 const function_calls = @import("machine/function_calls.zig");
 const interpreter = @import("machine/interpreter.zig");
 const validation = @import("machine/validation.zig");
@@ -175,6 +174,13 @@ pub fn getGlobalAt(self: *const Machine, index: usize) ?Value {
 /// catches the callback error and attempts to resume or call again.
 pub inline fn checkFailure(self: *const Machine) Error!void {
     if (self.failure_cause) |cause| return cause;
+}
+
+/// Structural comparison performed by a host consumes the same execution
+/// budget as bytecode and can fail while traversing a borrowed graph.
+pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
+    try self.checkFailure();
+    return @import("machine/operators.zig").valuesEqual(self, left, right) catch |err| failures.record(self, err);
 }
 
 fn beginExecution(self: *Machine) Error!void {

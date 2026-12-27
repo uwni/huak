@@ -263,6 +263,7 @@ test "host success cannot hide a callback panic or resume a failed script" {
         // Native callback targets may run without a bytecode frame.
         const retry: Value = .{ .function = .{ .native = @backingInt(builtin.Id.panic) } };
         try t.expectError(error.RuntimeFailed, vm.invokeFunction(retry, &.{.{ .string = "second" }}));
+        try t.expectError(error.RuntimeFailed, vm.valuesEqual(.unit, .unit));
         try t.expectError(error.RuntimeFailed, vm.run(null));
         try t.expectEqual(paid, vm.steps);
         const detail = vm.failure.?;
@@ -305,7 +306,7 @@ test "fetching the native diagnostic cannot reenter and replace the original fai
 }
 
 const OomHost = struct {
-    const Target = enum { native, script, argument, diagnostic };
+    const Target = enum { native, script, argument, equality, diagnostic };
     vm: *Machine = undefined,
     target: Target,
     failing: *t.FailingAllocator,
@@ -319,15 +320,20 @@ const OomHost = struct {
 
     fn field(ptr: ?*anyopaque, _: std.mem.Allocator, _: Value, _: []const u8) !Value {
         const self: *@This() = @ptrCast(@alignCast(ptr.?));
-        // Fail the first allocation in argument validation or panic capture.
+        // Fail the first allocation in external validation or panic capture.
         // Restore the allocator before returning a valid substitute result.
-        if (self.target == .argument or self.target == .diagnostic)
+        if (self.target != .native and self.target != .script)
             self.failing.fail_index = self.failing.alloc_index;
         defer self.failing.fail_index = std.math.maxInt(usize);
-        const result = switch (self.target) {
+        const result: Machine.Error!Value = switch (self.target) {
             .native => self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(builtin.Id.sqrt) } }, &.{.{ .number = 4 }}),
             .script => self.vm.invokeFunction(.{ .function = .{ .bytecode = 1 } }, &.{}),
             .argument => self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(builtin.Id.len) } }, &.{bc.types.listView(&.{.{ .int = 1 }})}),
+            .equality => blk: {
+                const items = bc.types.listView(&.{.{ .int = 1 }});
+                const equal = self.vm.valuesEqual(items, items) catch |err| break :blk err;
+                break :blk .{ .boolean = equal };
+            },
             .diagnostic => self.vm.invokeFunction(.{ .function = .{ .native = @backingInt(builtin.Id.panic) } }, &.{.{ .string = self.message }}),
         };
         _ = result catch |err| {
@@ -364,6 +370,7 @@ fn expectCallbackOom(target: OomHost.Target) !void {
     try t.expectEqual(target == .diagnostic, vm.failure != null);
     if (vm.failure) |*detail| try t.expectEqualStrings("panic", detail.text());
     try t.expectError(error.OutOfMemory, vm.invokeFunction(reader, &.{}));
+    try t.expectError(error.OutOfMemory, vm.valuesEqual(.unit, .unit));
     try t.expectError(error.OutOfMemory, vm.run(null));
     try t.expectEqual(@as(u64, if (target == .script) 4 else 2), vm.steps);
     try t.expectEqual(1, vm.cursor.instruction.ip);
@@ -375,6 +382,7 @@ test "host success cannot hide callback OOM before a diagnostic exists" {
     try expectCallbackOom(.native);
     try expectCallbackOom(.script);
     try expectCallbackOom(.argument);
+    try expectCallbackOom(.equality);
 }
 
 test "host success cannot hide callback OOM during diagnostic capture" {
