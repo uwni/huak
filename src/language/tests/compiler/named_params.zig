@@ -144,6 +144,8 @@ test "strict positional-only and named-only rules are enforced at compile time a
         .{ .input = "fn f(a:int; b:int) -> int return a+b end; mixfix(f) f _ in unary", .message = "required named parameter 'b'" },
         .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; mixfix(f) _ f _ in addition", .message = "does not accept 2 arguments" },
         .{ .input = "expand_block g(a:int; b:int) ... end; g(a: 1, b: 2) do end", .message = "positional-only" },
+        .{ .input = "expand_block g(a:int; b:int) ... end; g(false, bad: 2) do end", .message = "expected int" },
+        .{ .input = "expand_block g(a:int; b:int) ... end; g(1, bad: 2) do end", .message = "unknown argument 'bad'" },
         .{ .input = "expand_block g(a:int; b:int) ... end; g(1) do end", .message = "missing required named argument 'b'" },
         .{ .input = "expand_block g(a:int; b:int = 1) ... end; g(1, 2) do end", .message = "too many positional arguments" },
         .{ .input = "fn f(; b:int) end; f(b:)", .message = "unknown name 'b'" },

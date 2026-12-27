@@ -141,7 +141,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
                 var references: DefaultReferences = .{ .compiler = &compiler, .parameters = function.params };
                 try ast_walk.walk(&references, .{ .expression = expression });
                 if (!references.dynamic) {
-                    const value = try evaluation.constantValue(&compiler, expression, function.params);
+                    const value = try evaluation.constantValue(&compiler, compiler.allocator, expression, function.params);
                     try compiler.require(declared, value.valueType(), expression.span);
                     defaults[slot] = value;
                 }

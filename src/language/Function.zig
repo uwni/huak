@@ -93,9 +93,14 @@ pub fn addressOf(self: *const Function, step: usize) ?Step {
     return .{ .ip = lo - 1, .offset = @intCast(step - self.firstStep(lo - 1)) };
 }
 
-pub fn logicalEvent(self: *const Function, step: usize) ?Instruction {
+/// A diagnostic must identify an event, never a half-open range endpoint.
+pub fn eventAddress(self: *const Function, step: usize) ?Step {
     const site = self.addressOf(step) orelse return null;
-    if (site.ip == self.code.len) return null;
+    return if (site.ip < self.code.len) site else null;
+}
+
+pub fn logicalEvent(self: *const Function, step: usize) ?Instruction {
+    const site = self.eventAddress(step) orelse return null;
     return self.code[site.ip].event(site.offset);
 }
 

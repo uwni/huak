@@ -5,7 +5,9 @@ const typst = @import("libtypst");
 const options = @import("test_options");
 const harness = @import("harness.zig");
 
-pub fn run(source: []const u8, failure: ?[]const u8) !void {
+const Failure = struct { message: []const u8, site: ?[]const u8 = null };
+
+pub fn run(source: []const u8, failure: ?Failure) !void {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| {
@@ -15,9 +17,14 @@ pub fn run(source: []const u8, failure: ?[]const u8) !void {
         defer runtime.deinit();
         var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
         defer machine.deinit();
-        if (failure) |message| {
-            if (machine.execute(&.{})) |_| return error.MissingFailure else |_| {}
-            try t.expect(std.mem.find(u8, machine.failure.?.text(), message) != null);
+        if (failure) |expected| {
+            try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
+            const detail = machine.failure.?;
+            try t.expect(std.mem.find(u8, detail.text(), expected.message) != null);
+            if (expected.site) |site| {
+                const span = detail.diagnostic.span;
+                try t.expectEqualStrings(site, source[span.start..span.end]);
+            }
         } else try harness.execute(&machine);
         try t.expectEqual(0, runtime.expressionProgram().nodes.len);
     }
@@ -94,12 +101,12 @@ test "expr.partition surfaces reachable errors separately from unsupported code"
         \\import expr
         \\fn bad(x:float) -> float if x == 0.001 then return 1/0 end; return 0 end
         \\p := expr.partition(bad,0,1)
-    , "division by zero");
+    , .{ .message = "division by zero", .site = "1/0" });
     try run(
         \\import expr
         \\fn f(x:float) -> float return x end
         \\p := expr.partition(f,1,0)
-    , "low <= high");
+    , .{ .message = "low <= high" });
 }
 
 test "expr.partition composes shared expressions and checks unary domains at the selected ends" {

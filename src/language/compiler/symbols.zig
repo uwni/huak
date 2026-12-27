@@ -31,7 +31,7 @@ pub const Environment = struct {
 
 fn parameterType(self: *Compiler, parameter: @FieldType(@FieldType(ast.Stmt, "value"), "parameter")) !Type {
     if (parameter.annotation) |annotation| return self.typeOf(annotation);
-    return (try evaluation.constantValue(self, parameter.default.?, null)).valueType();
+    return (try evaluation.constantValue(self, self.build.syntax_allocator, parameter.default.?, null)).valueType();
 }
 
 pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {

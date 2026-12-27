@@ -80,12 +80,12 @@ pub fn Formula(comptime dimensions: usize, comptime mode: enum { polynomial, sca
         pub const plan: Plan = if (mode == .conditional) .blocks else .formula;
         pub const Domain = void;
         pub const Parts = noreturn;
-        pub const keep_eager = mode != .polynomial;
+        pub const exact = mode == .polynomial;
         pub const Boolean = if (plan == .blocks) @import("boolean.zig").Predicate else bool;
         const Terms = expressions.Terms(Self);
 
         pub fn unary(_: Self, terms: *Terms, op: units.Unary, arg: expr.Id, _: void) !Terms.Result {
-            if (mode == .polynomial) return error.Unsupported;
+            if (exact) return error.Unsupported;
             return .{ .value = .{ .scalar = try terms.builder.unary(terms.arena, op, arg) } };
         }
 
@@ -96,7 +96,7 @@ pub fn Formula(comptime dimensions: usize, comptime mode: enum { polynomial, sca
         pub fn extremum(_: Self, terms: *Terms, op: expr.Extremum, a: Operand, b: Operand, _: void) !Terms.Result {
             // The VM can select a literal integer. Rounding it to f64 here
             // could change subsequent integer arithmetic.
-            if (mode == .polynomial or a == .integer or b == .integer) return error.Unsupported;
+            if (exact or a == .integer or b == .integer) return error.Unsupported;
             return .{ .value = .{ .scalar = try terms.builder.extremum(terms.arena, op, a, b) } };
         }
 

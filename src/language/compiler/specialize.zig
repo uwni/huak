@@ -266,7 +266,7 @@ fn resolveSpecializationDefaults(
         const expected_slot = parameters[slot];
         var references: DefaultReferences = .{ .compiler = self, .parameters = function.params };
         try ast_walk.walk(&references, .{ .expression = expression });
-        const literal = if (references.dynamic) null else try evaluation.constantValue(self, expression, function.params);
+        const literal = if (references.dynamic) null else try evaluation.constantValue(self, self.allocator, expression, function.params);
         if (param.annotation == null) {
             const kind = if (literal) |value| value.valueType() else try evalTypeOf(self, null, expression);
             if (!function_types.acceptsType(self.build.function_types.items, expected_slot, kind, true)) {

@@ -46,6 +46,55 @@ test "type queries allocate no persistent literal payloads" {
     try equal(0, compiler.constants.items.len);
 }
 
+test "expand_block defaults retain payloads only when emitted" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]bool{ false, true }) |named| {
+        const source = if (named)
+            \\expand_block wrap(; data:dict={"key":["default"]}) -> int; ...; end
+            \\wrap() do 1 end
+            \\wrap(data:{}) do 2 end
+        else
+            \\expand_block wrap(data:dict={"key":["default"]}) -> int; ...; end
+            \\wrap() do 1 end
+            \\wrap({}) do 2 end
+        ;
+        var compiler = try initCompiler(arena.allocator(), source);
+        compiler.allocator = std.testing.failing_allocator;
+        compiler.build.allocator = std.testing.failing_allocator;
+        const body = compiler.environment.unit.script.statements;
+        const specialize = @import("../../compiler/specialize.zig");
+        try equal(bc.Type.int, try specialize.evalTypeOf(&compiler, null, body[1].value.expression));
+        try equal(0, compiler.constants.items.len);
+        var context = Context.init(&compiler, false, true, .unit);
+        const actual = try expressions.compileExpression(&compiler, &context, body[2].value.expression);
+        try equal(bc.Type.int, actual.kind);
+        try equal(1, compiler.constants.items.len);
+        try equal(2, compiler.constants.items[0].int);
+    }
+}
+
+test "expand_block defaults keep static errors when overridden and survive syntax teardown when used" {
+    var diagnostic: ?compilation.Diagnostic = null;
+    try std.testing.expectError(error.LanguageError, compilation.compile(std.testing.allocator,
+        \\expand_block wrap(data:dict={"key":1, "key":2}); ...; end
+        \\wrap({}) do 1 end
+    , "invalid.huak", .{}, &diagnostic));
+    try expect(std.mem.containsAtLeast(u8, diagnostic.?.text(), 1, "duplicate dictionary key"));
+    for ([_]bool{ true, false }) |optimize| {
+        var program = try compilation.compile(std.testing.allocator,
+            \\expand_block wrap(data:dict={"key":["default"]}); ...; data; end
+            \\result := wrap() do end
+        , "defaults.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        const values = machine.getGlobal("result").?.dict.entries.get("key").?.list;
+        try std.testing.expectEqualStrings("default", values.get(0).string);
+    }
+}
+
 test "expression references retain their defining read and join only live branches" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -236,4 +285,98 @@ test "expression references in type queries leave no code, captures or argument 
     try expect(build.constants.items.len == 0);
     try expect(build.argument_bindings.items.len == 0);
     try expect(build.argument_names.items.len == 0);
+}
+test "compiled affine and Horner assignments reuse one slot and preserve every paid site" {
+    const t = std.testing;
+    const Machine = @import("../../Machine.zig");
+    const I = bc.Instruction;
+    const affine =
+        \\param n: float = 1.5
+        \\fn affine(x: float, y: float, a: float) -> float
+        \\    z := 0.0
+        \\    z = x * y + a
+        \\    return z
+        \\end
+        \\result := affine(n, n, n)
+    ;
+    const horner =
+        \\param n: float = 1.5
+        \\fn horner(x: float) -> float
+        \\    y := 0.0
+        \\    y = ((2.0 * x - 3.0) * x + 4.0) * x - 1.0
+        \\    return y
+        \\end
+        \\result := horner(n)
+    ;
+    const Case = struct { source: []const u8, ops: []const bc.Op, sites: []const [2]usize, first: usize, steps: u64, result: f64 };
+    for ([_]Case{
+        .{
+            .source = affine,
+            .ops = &.{ .multiply, .add },
+            .first = 6,
+            .steps = 16,
+            .result = 3.75,
+            .sites = &.{ .{ 91, 92 }, .{ 95, 96 }, .{ 91, 96 }, .{ 99, 100 }, .{ 91, 100 }, .{ 87, 100 } },
+        },
+        .{
+            .source = horner,
+            .ops = &.{ .multiply, .subtract, .multiply, .add, .multiply, .subtract },
+            .first = 4,
+            .steps = 22,
+            .result = 5,
+            .sites = &.{
+                .{ 73, 76 },  .{ 79, 80 },   .{ 73, 80 },  .{ 83, 86 },  .{ 73, 86 },
+                .{ 90, 91 },  .{ 72, 91 },   .{ 94, 97 },  .{ 72, 97 },  .{ 101, 102 },
+                .{ 71, 102 }, .{ 105, 108 }, .{ 71, 108 }, .{ 67, 108 },
+            },
+        },
+    }) |case| for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compilation.Diagnostic = null;
+        var program = try compilation.compile(t.allocator, case.source, "shape.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const f = &program.functions[1];
+        const tmp = f.local_types.len;
+        try t.expectEqual(tmp + 1, f.frame_len);
+        var emitted: usize = 0;
+        var events: u32 = 0;
+        for (f.code, 0..) |ins, pc| {
+            const site = f.location(pc);
+            if (std.mem.countScalar(u8, case.source[0..site.span.start], '\n') != 3) continue;
+            try t.expect(emitted < case.ops.len);
+            try t.expectEqual(case.ops[emitted], ins.op);
+            try t.expect(ins.mode.inputs() != null);
+            if (emitted != 0) try t.expect(ins.address.left == .register and ins.a == tmp);
+            if (case.ops.len == 2) {
+                if (emitted == 0) try t.expect(ins.address.left == .local and ins.a == 0);
+                try t.expect(ins.address.right == .local and ins.b == emitted + 1);
+            } else {
+                if (emitted == 0) try t.expect(ins.address.left == .constant and program.constants[ins.a].number == 2);
+                if (emitted % 2 == 0) {
+                    try t.expect(ins.address.right == .local and ins.b == 0);
+                } else {
+                    const constants = [_]f64{ 3, 4, 1 };
+                    try t.expect(ins.address.right == .constant and program.constants[ins.b].number == constants[emitted / 2]);
+                }
+            }
+            const last = emitted + 1 == case.ops.len;
+            try t.expectEqual(if (last) tmp - 1 else tmp, ins.dst);
+            try t.expectEqual(if (last) I.Bind.tagged else I.Bind.none, ins.address.bind);
+            events += ins.address.steps();
+            emitted += 1;
+        }
+        try t.expectEqual(case.ops.len, emitted);
+        try t.expectEqual(case.sites.len, events);
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(case.steps, vm.steps);
+        try t.expectEqual(case.result, vm.getGlobal("result").?.number);
+        for (case.sites, case.first..) |span, limit| {
+            var short = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer short.deinit();
+            try t.expectError(error.RuntimeFailed, short.execute(&.{}));
+            try t.expectEqual(limit, short.steps);
+            try t.expectEqualDeep(bc.Span{ .start = span[0], .end = span[1] }, short.failure.?.diagnostic.span);
+        }
+    };
 }

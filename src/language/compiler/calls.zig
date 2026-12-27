@@ -51,9 +51,11 @@ pub fn appendArgumentBinding(self: *Compiler, context: *const Context, slots: []
     return index;
 }
 
+const SupplyError = error{ PositionalOnlyArgument, UnknownArgument, TooManyArguments, DuplicateArgument };
+
 pub fn supplyError(
     self: *Compiler,
-    err: error{ PositionalOnlyArgument, UnknownArgument, TooManyArguments, DuplicateArgument },
+    err: SupplyError,
     label: ?[]const u8,
     callee_name: []const u8,
     span: Span,
@@ -153,26 +155,47 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
     return context.define(.{ .op = .make_record, .a = index, .b = inputs.len }, inputs, .record(index), span);
 }
 
-/// Evaluate explicit arguments once, in source order, then materialize only
-/// the missing defaults and permute the resulting values into parameter slots.
-pub fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, span: Span) anyerror!Context.Window {
-    const syntax = self.build.syntax_allocator;
+fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, span: Span) anyerror!Context.Window {
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
-    var binding = try arguments.Binding(void).init(syntax, parameters, &.{}, args.len, labels);
-    var slots: std.ArrayList(u32) = .empty;
-    var inputs = context.window();
-    for (args, 0..) |argument, source_index| {
-        const label = if (labels.len == 0) null else labels[source_index];
-        const destination = binding.supply(label, {}) catch |err| return supplyError(self, err, label, call.name, argument.span);
-        const expected = parameters.kind(destination);
-        const value = try expressions.compileExpressionWithExpected(self, context, argument, expected);
-        try self.require(expected, value.kind, argument.span);
-        inputs.append(value);
-        try slots.append(syntax, try self.narrow(destination, argument.span));
-    }
-    return emitMissingAndPermute(self, context, void, binding.slots[0..binding.count], &slots, inputs, parameters, call.name, span);
+    var order = try ArgumentOrder.init(self, parameters, args, labels);
+    return order.compile(self, context, call.name, args, span);
 }
+
+/// Resolve supplied slots once, before an expansion decides which defaults
+/// need program storage. Report a bad label only after evaluating its prefix.
+pub const ArgumentOrder = struct {
+    binding: arguments.Binding(void),
+    slots: std.ArrayList(u32) = .empty,
+    failure: ?struct { err: SupplyError, label: ?[]const u8 } = null,
+
+    pub fn init(compiler: *Compiler, parameters: arguments.Parameters, args: []const *ast.Expr, labels: []const ?[]const u8) !ArgumentOrder {
+        const syntax = compiler.build.syntax_allocator;
+        var order: ArgumentOrder = .{ .binding = try .init(syntax, parameters, &.{}, args.len, labels) };
+        for (args, 0..) |argument, i| {
+            const label = if (labels.len == 0) null else labels[i];
+            const slot = order.binding.supply(label, {}) catch |err| {
+                order.failure = .{ .err = err, .label = label };
+                break;
+            };
+            try order.slots.append(syntax, try compiler.narrow(slot, argument.span));
+        }
+        return order;
+    }
+
+    pub fn compile(order: *ArgumentOrder, compiler: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, span: Span) anyerror!Context.Window {
+        const binding = order.binding;
+        var inputs = context.window();
+        for (args[0..order.slots.items.len], order.slots.items) |argument, slot| {
+            const expected = binding.params.kind(slot);
+            const value = try expressions.compileExpressionWithExpected(compiler, context, argument, expected);
+            try compiler.require(expected, value.kind, argument.span);
+            inputs.append(value);
+        }
+        if (order.failure) |bad| return supplyError(compiler, bad.err, bad.label, name, args[order.slots.items.len].span);
+        return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, name, span);
+    }
+};
 
 fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, fixed: []const Type, minimum: usize, variadic: ?Type, span: Span) anyerror!Context.Window {
     const count = args.len;

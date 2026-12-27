@@ -160,22 +160,22 @@ test "expr audit - extended bounds cannot certify a non-finite predicate" {
         \\import expr
         \\fn f(x:float)->bool return x!=0 and 1/x<1 end
         \\p:=expr.solve(f,-1,1)
-    , "non-finite");
+    , .{ .message = "non-finite" });
     try run(
         \\import expr
         \\fn f(x:float)->bool return 1e308/x>0 end
         \\p:=expr.solve(f,0.25,0.5)
-    , "non-finite");
+    , .{ .message = "non-finite" });
     try run(
         \\import expr
         \\fn f(x:float)->bool a:=1e308/x; return true end
         \\p:=expr.solve(f,0,1)
-    , "non-finite");
+    , .{ .message = "non-finite" });
     try run(
         \\import expr
         \\fn f(x:float)->float if 1e308/x>0 then return 1 end; return 2 end
         \\p:=expr.partition(f,0.25,0.5)
-    , "non-finite");
+    , .{ .message = "non-finite" });
     try run(
         \\import expr
         \\import assertions.assert
@@ -301,7 +301,12 @@ test "expr audit - exact roots do not evaluate local polynomials at floating end
         \\import expr
         \\fn bad(x:float)->float a:=x/0; return x end
         \\r:=expr.roots(bad,-1,1)
-    , "division by zero");
+    , .{ .message = "division by zero", .site = "x/0" });
+    try run(
+        \\import expr
+        \\fn bad(x:float)->float a:=x+1; b:=a/0+1; return x end
+        \\r:=expr.roots(bad,-1,1)
+    , .{ .message = "division by zero", .site = "a/0" });
 }
 
 test "expr roots cannot expose several distinct roots as one binary64 bracket" {

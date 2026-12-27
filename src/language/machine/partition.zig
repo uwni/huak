@@ -41,8 +41,9 @@ pub fn analyze(self: *Machine, comptime id: builtin.Id, args: builtin.Arguments(
     var ip: usize = 0;
     const result = analysis.analyze(a, self.gpa, self.program, self.module_states, func, .{ .low = low, .high = high }, query, &ip) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
-        if (self.program.functions[target.bytecode].addressOf(ip)) |site|
-            self.cursor = .{ .instruction = .{ .function = target.bytecode, .ip = site.ip, .offset = site.offset } };
+        const function = &self.program.functions[target.bytecode];
+        const site = function.eventAddress(ip) orelse return self.fail("invalid symbolic instruction index", .{});
+        self.cursor = .{ .instruction = .{ .function = target.bytecode, .ip = site.ip, .offset = site.offset } };
         return switch (err) {
             error.DivisionByZero, error.Overflow, error.NonFinite => @import("failures.zig").numericFailure(self, err),
             else => self.fail(name ++ ": {t}", .{err}),

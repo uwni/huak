@@ -205,6 +205,7 @@ test "indexed locations recover each logical origin, operation site and exclusiv
         try t.expectEqualDeep(absent, f.location(f.code.len));
         try t.expectEqual(3, f.addressOf(7).?.ip);
         try t.expectEqual(0, f.addressOf(7).?.offset);
+        try t.expect(f.eventAddress(7) == null and f.eventAddress(8) == null);
         try t.expect(f.logicalEvent(7) == null and f.addressOf(8) == null);
         try t.expectEqualDeep(absent, f.eventLocation(std.math.maxInt(usize), 0));
     }

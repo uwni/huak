@@ -26,6 +26,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         pub const Root = if (ordinary) Number else Extra.Root;
         const Terms = expressions.Terms(Analysis);
         const partitioned = Analysis.plan == .intervals;
+        const exact = Analysis.plan == .formula and Analysis.exact;
         const Domain = Analysis.Domain;
         const Parts = if (ordinary) Analysis.Parts else Extra.Parts;
         pub const Observation = if (ordinary) expr.Id else Extra.Observation;
@@ -53,6 +54,9 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         offset: u32 = 0,
         remaining: usize = max_work,
         slots: if (partitioned) usize else void,
+        // Exact arithmetic is deferred. Keep its logical steps beside the DAG,
+        // including any literal nodes inserted together with an operator.
+        origins: if (exact) std.ArrayList(u32) else void = if (exact) .empty else {},
 
         pub inline fn stackBase(f: *const bc.Function) usize {
             return if (conditional) f.parameters.len else f.local_types.len;
@@ -242,6 +246,10 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                     },
                     else => try self.apply(ins, args, d),
                 };
+                if (exact) {
+                    const count = self.terms.builder.nodes.items.len - self.origins.items.len;
+                    try self.origins.appendNTimes(a, @intCast(ip.*), count);
+                }
                 if (partitioned and outcome == .regions) {
                     self.frame.items.len = first;
                     return .{ .split = outcome.regions };
@@ -292,7 +300,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             var checks: std.ArrayList(Observation) = .empty;
             while (true) {
                 switch (try self.advance({}, ip, {})) {
-                    .eager => |item| if (Analysis.keep_eager) try checks.append(self.terms.arena, item),
+                    .eager => |item| if (!exact) try checks.append(self.terms.arena, item),
                     .returned => |v| return .{ .root = v, .checks = checks.items },
                     .split => unreachable,
                 }

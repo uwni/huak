@@ -85,19 +85,30 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     const names = try self.build.syntax_allocator.alloc([]const u8, fixed);
     const defaults = try self.build.syntax_allocator.alloc(?Value, fixed);
     @memset(defaults, null);
+    for (params, 0..) |param, i| if (!param.variadic) {
+        names[ast.parameterSlot(params, i)] = param.name;
+    };
+    var order = try calls.ArgumentOrder.init(self, .{
+        .names = names,
+        .kinds = kinds[0..fixed],
+        .positional_count = positional_count,
+        .defaults = defaults,
+        .variadic = if (variadic) .any else null,
+    }, invocation.args, invocation.argument_names);
     for (params, 0..) |param, i| {
         const slot = ast.parameterSlot(params, i);
         kinds[slot] = try self.typeOf(param.annotation.?);
-        if (!param.variadic) {
-            names[slot] = param.name;
-            if (param.default) |expression| {
-                defaults[slot] = try evaluation.constantValue(self, expression, params);
-                try self.require(kinds[slot], defaults[slot].?.valueType(), expression.span);
-            }
+        if (param.variadic) {
+            order.binding.params.variadic = kinds[slot];
+        } else if (param.default) |expression| {
+            const emit = !context.type_only and order.binding.slots[slot] == .empty;
+            const allocator = if (emit) self.allocator else self.build.syntax_allocator;
+            defaults[slot] = try evaluation.constantValue(self, allocator, expression, params);
+            try self.require(kinds[slot], defaults[slot].?.valueType(), expression.span);
         }
     }
     self.environment = caller;
-    var bound = try calls.compileBoundArguments(self, context, .{ .name = definition.name, .args = invocation.args, .argument_names = invocation.argument_names }, 0, .{ .names = names, .kinds = kinds[0..fixed], .positional_count = positional_count, .defaults = defaults, .variadic = if (variadic) kinds[fixed] else null }, span);
+    var bound = try order.compile(self, context, definition.name, invocation.args, span);
     if (variadic) {
         const rest = bound.suffix(try self.narrow(fixed, span));
         bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));

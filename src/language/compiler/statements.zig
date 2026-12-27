@@ -219,7 +219,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
             const binding = self.environment.globals.get(parameter.name).?;
             if (!binding.kind.isCliParameter()) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
-            const default = if (parameter.default) |expression| try evaluation.constantValue(self, expression, null) else null;
+            const default = if (parameter.default) |expression| try evaluation.constantValue(self, self.allocator, expression, null) else null;
             if (default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
             if (self.environment.module_index != 0 and default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});
             try self.parameters.append(self.build.syntax_allocator, .{ .name = parameter.name, .kind = binding.kind, .default = default, .global = binding.index, .span = span, .module = self.environment.module_index });
