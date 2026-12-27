@@ -8,7 +8,7 @@ const I = bc.Instruction;
 
 const halt: I = .{ .op = .halt, .mode = .tagged };
 
-fn script(code: []const I, first: []const u32, comptime events: usize, locals: []const bc.Type, frame: u32) bc.Function {
+fn script(code: []const I, first: []const u8, comptime events: usize, locals: []const bc.Type, frame: u32) bc.Function {
     const sites = comptime blk: {
         var result: [events]bc.Location = undefined;
         for (&result, 0..) |*site, i| site.* = .{ .span = .{ .start = i * 2, .end = i * 2 + 1 } };

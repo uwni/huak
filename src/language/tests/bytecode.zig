@@ -219,7 +219,7 @@ test "indexed locations reject missing, overlapping and overflowing columns" {
         try t.expect(!f.validSteps());
     }
     f.locations = .{ .wide = origins[0..7] };
-    for ([_][]const u32{ &.{}, &.{0}, &.{ 0, 3 }, &.{ 0, 3, 6, 7 }, &.{ 1, 3, 6 }, &.{ 0, 2, 6 }, &.{ 0, 4, 6 }, &.{ 0, 3, 3 }, &.{ 0, 3, 7 }, &.{ std.math.maxInt(u32), 3, 6 } }) |column| {
+    for ([_][]const u8{ &.{}, &.{0}, &.{ 0, 3 }, &.{ 0, 3, 6, 7 }, &.{ 1, 3, 6 }, &.{ 0, 2, 6 }, &.{ 0, 4, 6 }, &.{ 0, 3, 3 }, &.{ 0, 3, 7 }, &.{ std.math.maxInt(u8), 3, 6 } }) |column| {
         f.first_steps = column;
         try t.expect(!f.validSteps());
         if (column.len != 3 or column[0] != 0)
@@ -346,4 +346,32 @@ test "a local source table preserves inclusive u16 bounds and promotes foreign m
     f.locations = try .init(arena.allocator(), 3, &.{.{ .module = 3, .span = .{ .start = limit, .end = limit + 1 } }});
     try t.expect(f.locations == .compact);
     try t.expectEqual(limit + 1, f.location(0).span.end);
+}
+
+test "logical step indices span the entire byte range and promote past it" {
+    const t = std.testing;
+    for ([_]usize{ 256, 257, 70_001 }) |logical| {
+        const code = try t.allocator.alloc(bc.Instruction, logical - 1);
+        defer t.allocator.free(code);
+        @memset(code, .{ .op = .halt, .mode = .tagged });
+        code[0] = .{ .op = .load_local, .mode = .tagged, .address = .{ .bind = .tagged } };
+        const locations = try t.allocator.alloc(bc.SourceMap.Local, logical);
+        defer t.allocator.free(locations);
+        @memset(locations, .{ .start = 3, .end = 9 });
+        var f = indexedFunction();
+        f.code = code;
+        f.locations = .{ .local = locations };
+        const bytes = try bc.Function.indexSteps(t.allocator, code, logical);
+        defer t.allocator.free(bytes);
+        f.first_steps = bytes;
+        try t.expectEqual(code.len * @as(usize, if (logical <= 256) 1 else 4), bytes.len);
+        try t.expect(f.validSteps());
+        try t.expectEqual(.store_local, f.logicalEvent(1).?.op);
+        try t.expectEqual(logical - 1, f.firstStep(code.len - 1));
+        try t.expectEqual(code.len - 1, f.addressOf(logical - 1).?.ip);
+        try t.expectEqual(3, f.location(code.len - 1).span.start);
+        f.first_steps = bytes[0 .. bytes.len - 1];
+        try t.expect(!f.validSteps());
+        try t.expectEqual(0, f.location(code.len - 1).span.start);
+    }
 }

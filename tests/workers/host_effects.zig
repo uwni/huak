@@ -209,5 +209,32 @@ test "worker plans relocate arithmetic entries and check the hidden global depen
             try t.expectEqual(@as(usize, if (omit == 2) 2 else 0), executor.stats.tasks);
             try t.expect(machine.getGlobal("first") != null and machine.getGlobal("second") != null);
         }
+        // A local read or binding in the middle of a task violates the
+        // planner's isolation proof, even with the original number of sites.
+        const functions = try t.allocator.dupe(l.bytecode.Function, program.functions);
+        defer t.allocator.free(functions);
+        const code = try t.allocator.dupe(l.bytecode.Instruction, f.code);
+        defer t.allocator.free(code);
+        functions[original.function].code = code;
+        var supplied = program;
+        supplied.functions = functions;
+        const start = original.tasks[1].start;
+        for ([_]bool{ false, true }) |write| {
+            const ins = &code[start];
+            ins.* = f.code[start];
+            if (write) {
+                ins.address.right = .register;
+                ins.address.bind = .tagged;
+            } else ins.address.right = .local;
+            try t.expect(functions[original.function].validSteps());
+            try t.expect(original.tasks[1].valid(&supplied));
+            var runtime = try l.Runtime.initWithBackends(t.allocator, t.allocator, .{ .typst = &library, .workers = .init(t.io, 4) }, .{});
+            defer runtime.deinit();
+            var machine = try l.Machine.init(t.allocator, &supplied, runtime.host(), .{});
+            defer machine.deinit();
+            var executor: l.tasks.Executor = .{ .allocator = t.allocator, .runtime = &runtime };
+            executor.attach(&machine);
+            try t.expect(machine.host.tasks == null);
+        }
     }
 }

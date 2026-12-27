@@ -69,6 +69,13 @@ pub const Bind = enum(u3) {
             else => null,
         };
     }
+
+    pub fn fromMode(selected: Mode) ?Bind {
+        inline for (std.enums.values(Bind)) |bind| {
+            if (bind.mode() == selected) return bind;
+        }
+        return null;
+    }
 };
 
 pub const Address = packed struct(u8) {

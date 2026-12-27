@@ -139,13 +139,17 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // Summarize effects on linked expressions, then share each function's
     // transient CFG with the planner. Only the regions survive publication.
     var planner = try task_plan.Builder.init(syntax, allocator, &program);
+    // Functions are assigned serially. Reuse one 1 KiB work buffer
+    // (64 layout rows) across them and spill larger columns to the caller.
+    var buffer: [1024]u8 align(@alignOf(u32)) = undefined;
     for (functions, build.locations.items, 0..) |*function, locations, index| {
-        const layout = try bc.registers.Layout.init(function, allocator);
-        defer layout.deinit(allocator);
+        var work: std.heap.BufferFirstAllocator = .init(&buffer, allocator);
+        const layout = try bc.registers.Layout.init(function, work.allocator());
+        defer layout.deinit(work.allocator());
         if (planner) |*p| try p.add(index, layout);
         function.local_types = try memory.dupe(bc.Type, function.local_types);
         function.locations = try .init(memory, function.module, locations[0..function.code.len]);
-        try layout.publish(function, &program, memory, allocator);
+        try layout.publish(function, &program, memory, work.allocator());
     }
     program.functions = functions;
     program.constants = try memory.dupe(bc.Value, build.constants.items);

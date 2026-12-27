@@ -17,7 +17,7 @@ frame_len: u32 = 0,
 name: []const u8,
 code: []const Instruction,
 /// Physical PC to the first logical event. No column for one-to-one code.
-first_steps: []const u32 = &.{},
+first_steps: []const u8 = &.{},
 locations: SourceMap = .{ .compact = &.{} },
 parameters: []const Type,
 parameter_names: []const []const u8 = &.{},
@@ -35,21 +35,46 @@ result: Type,
 local_types: []const Type,
 span: Span = .{ .start = 0, .end = 0 },
 
+/// The logical length selects the width for the whole function. Large
+/// indices are stored in little-endian order without alignment padding.
+fn indexWidth(logical: usize) usize {
+    return if (logical <= 1 + std.math.maxInt(u8)) 1 else @sizeOf(u32);
+}
+
+pub fn indexSteps(storage: std.mem.Allocator, code: []const Instruction, logical: usize) ![]const u8 {
+    if (code.len == logical) return &.{};
+    const width = indexWidth(logical);
+    const size = std.math.mul(usize, width, code.len) catch return error.BytecodeCapacity;
+    const bytes = try storage.alloc(u8, size);
+    errdefer storage.free(bytes);
+    var next: u32 = 0;
+    for (code, 0..) |ins, pc| {
+        if (next >= logical) return error.InvalidBytecode;
+        if (width == 1) {
+            bytes[pc] = @intCast(next);
+        } else std.mem.writeInt(u32, bytes[pc * width ..][0..4], next, .little);
+        next = std.math.add(u32, next, ins.address.steps()) catch return error.BytecodeCapacity;
+    }
+    if (next != logical) return error.InvalidBytecode;
+    return bytes;
+}
+
+fn completeIndex(self: *const Function) bool {
+    const width = indexWidth(self.locations.len());
+    return self.first_steps.len % width == 0 and self.first_steps.len / width == self.code.len;
+}
+
 /// A physical half-open range maps to [firstStep(begin), firstStep(end)).
 /// The exclusive end has no stored index.
 pub fn firstStep(self: *const Function, ip: usize) usize {
     if (self.first_steps.len == 0) return ip;
-    return if (ip < self.first_steps.len) self.first_steps[ip] else self.locations.len();
+    const width = indexWidth(self.locations.len());
+    if (ip >= self.first_steps.len / width) return self.locations.len();
+    if (width == 1) return self.first_steps[ip];
+    return std.mem.readInt(u32, self.first_steps[ip * width ..][0..4], .little);
 }
 
-const Step = struct {
-    ip: usize,
-    offset: u32,
-};
-
-fn compareStep(step: usize, first: u32) std.math.Order {
-    return std.math.order(step, @as(usize, first));
-}
+const Step = struct { ip: usize, offset: u32 };
 
 /// Invert a checked map for frozen diagnostics and task endpoints.
 /// Include the one-past-end position of a half-open range.
@@ -58,9 +83,14 @@ pub fn addressOf(self: *const Function, step: usize) ?Step {
     if (step > end) return null;
     if (step == end) return .{ .ip = self.code.len, .offset = 0 };
     if (self.first_steps.len == 0) return .{ .ip = step, .offset = 0 };
-    const after = std.sort.upperBound(u32, self.first_steps, step, compareStep);
-    if (after == 0 or after > self.code.len) return null;
-    return .{ .ip = after - 1, .offset = @intCast(step - self.first_steps[after - 1]) };
+    var lo: usize = 0;
+    var hi = self.code.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (self.firstStep(mid) <= step) lo = mid + 1 else hi = mid;
+    }
+    if (lo == 0) return null;
+    return .{ .ip = lo - 1, .offset = @intCast(step - self.firstStep(lo - 1)) };
 }
 
 pub fn logicalEvent(self: *const Function, step: usize) ?Instruction {
@@ -74,12 +104,12 @@ pub fn logicalEvent(self: *const Function, step: usize) ?Instruction {
 /// Ordinary hand-written programs may omit any suffix of their map.
 pub fn validSteps(self: *const Function) bool {
     const indexed = self.first_steps.len != 0;
-    if (indexed and self.first_steps.len != self.code.len) return false;
+    if (indexed and !self.completeIndex()) return false;
     var first: u32 = 0;
     for (self.code, 0..) |ins, ip| {
         if (!ins.validAddress()) return false;
         if (indexed) {
-            if (self.first_steps[ip] != first) return false;
+            if (self.firstStep(ip) != first) return false;
         } else if (ins.address.direct()) return false;
         first = std.math.add(u32, first, ins.address.steps()) catch return false;
     }
@@ -97,7 +127,7 @@ pub fn eventLocation(self: *const Function, ip: usize, offset: u32) Location {
     } else {
         // Diagnostics can run while rejecting malformed bytecode. Do not
         // borrow a neighbouring instruction's location from a broken range.
-        if (self.first_steps.len != self.code.len) return missing;
+        if (!self.completeIndex()) return missing;
         const expected = if (ip == 0) 0 else self.firstStep(ip - 1) +| self.code[ip - 1].address.steps();
         if (first != expected or first +| count != self.firstStep(ip + 1)) return missing;
     }

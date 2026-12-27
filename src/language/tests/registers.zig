@@ -398,7 +398,7 @@ fn groupedFailure(allocator: std.mem.Allocator) !void {
     defer allocator.free(f.code);
     defer allocator.free(f.first_steps);
     try t.expect(f.validSteps());
-    try t.expectEqualSlices(u32, &.{ 0, 1, 2, 4, 5, 9 }, f.first_steps);
+    try t.expectEqualSlices(u8, &.{ 0, 1, 2, 4, 5, 9 }, f.first_steps);
     try t.expectEqual(4, f.code[1].a);
     try t.expectEqual(5, f.code[3].a);
     try t.expectEqual(.subtract, f.code[4].op);

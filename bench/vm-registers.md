@@ -52,7 +52,9 @@ the binding's post-coercion contract. Forwarding a local changes its
 register index and preserves that contract. Calls through a value, fields,
 indices and expressions with unresolved tags keep dynamic dispatch.
 The first 64 pending facts and producer indices use local scratch. Each
-column spills once at the measured peak for deeper functions.
+column spills once at the measured peak for deeper functions. The compiler
+also reuses one 1 KiB buffer across sequential function layouts. Larger
+columns use the backing allocator and are released after each function.
 No facts or additional PCs survive in the program.
 
 The mode printed by `huak disassemble` gives the operands in source order.

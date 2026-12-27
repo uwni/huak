@@ -38,10 +38,15 @@ pub fn assign(program: *bytecode.Program, functions: []const bytecode.Function, 
 pub fn assemble(function: *bytecode.Function, program: ?*const bytecode.Program, storage: std.mem.Allocator, scratch: std.mem.Allocator) !bytecode.registers.Layout {
     const layout = try bytecode.registers.Layout.init(function, scratch);
     errdefer layout.deinit(scratch);
-    for (layout.instructions(), layout.heights()) |*instruction, depth| {
+    const code = try storage.dupe(I, function.code);
+    defer storage.free(code);
+    for (code, layout.heights()) |*instruction, depth| {
         if (depth) |h| instruction.dst = h - instruction.arity().?.consumed;
     }
-    try layout.publish(function, program, storage, scratch);
+    var linked = function.*;
+    linked.code = code;
+    try layout.publish(&linked, program, storage, scratch);
+    function.* = linked;
     return layout;
 }
 

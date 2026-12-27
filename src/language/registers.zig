@@ -21,7 +21,8 @@ pub const Layout = struct {
     const Columns = std.MultiArrayList(struct {
         height: ?u32,
         start: bool,
-        instruction: I,
+        mode: I.Mode,
+        address: I.Address,
         use: Use,
         position: u32,
     });
@@ -34,10 +35,6 @@ pub const Layout = struct {
 
     pub fn starts(self: Layout) []const bool {
         return self.columns.items(.start);
-    }
-
-    pub fn instructions(self: Layout) []I {
-        return self.columns.items(.instruction);
     }
 
     pub fn deinit(self: Layout, scratch: Allocator) void {
@@ -59,7 +56,6 @@ pub const Layout = struct {
             if (ins.mode != .unallocated or ins.follow != .none or ins.address.transfer or ins.address.direct())
                 return error.InvalidBytecode;
         }
-        @memcpy(columns.items(.instruction), code);
         bc.markStarts(bool, columns.items(.start), code, true);
         const depth = columns.items(.height);
         const link = columns.items(.position);
@@ -96,32 +92,37 @@ pub const Layout = struct {
     /// location index. A failed allocation leaves the borrowed input intact.
     pub fn publish(self: Layout, function: *bc.Function, program: ?*const bc.Program, storage: Allocator, scratch: Allocator) Error!void {
         const locals: u32 = @intCast(function.local_types.len);
-        const code = self.instructions();
+        const code = function.code;
         const uses = self.columns.items(.use);
+        const addresses = self.columns.items(.address);
+        const modes = self.columns.items(.mode);
         @memset(uses, .{});
-        const count = try self.analyze(function, program, scratch);
+        @memset(addresses, .{});
+        // During analysis each slot names its producer. During emission
+        // reuse that space for the indices of direct and forwarded reads.
+        var small: [64]u32 = undefined;
+        const refs = if (self.peak > small.len) try scratch.alloc(u32, self.peak) else &small;
+        defer if (self.peak > small.len) scratch.free(refs);
+        const count = try self.analyze(function, program, refs, scratch);
         const output = try storage.alloc(I, count);
         errdefer storage.free(output);
-        const steps = try storage.alloc(u32, if (count == code.len) 0 else count);
-        errdefer storage.free(steps);
         const positions = self.columns.items(.position);
         var frame_len = locals;
         var aliases: u32 = 0;
         var first_call: usize = output.len;
         for (code, uses, positions, 0..) |original, use, pc, ip| {
+            if (use.definition != .materialize and original.op != .store_local) refs[original.dst] = original.a;
             if (use.definition == .absorbed) continue;
             const ins = &output[pc];
             ins.* = original;
+            ins.address = addresses[ip];
+            ins.mode = modes[ip];
             const start = ip - ins.address.operationOffset();
-            if (steps.len != 0) steps[pc] = @intCast(start);
             if (ins.op.info().flow.hasTarget() and ins.a < code.len) ins.a = positions[ins.a];
             if (ins.mode == .dead) continue;
             if (self.starts()[start] and aliases != 0) return error.InvalidBytecode;
             const bind = if (ins.address.bind != .none) code[ip + 1].a else null;
-            try assign(ins, use, bind, locals, &aliases);
-            // list_collect reuses its lowered cursor field for a source
-            // register. Forwarding may already have named that local.
-            if (ins.op == .list_collect) ins.dst = function.code[ip].a;
+            try assign(ins, use, bind, locals, &aliases, refs);
             const regs = ins.registers(std.math.maxInt(u32)) catch return error.BytecodeCapacity;
             frame_len = @max(frame_len, regs.writes.base + regs.writes.len);
             switch (ins.op) {
@@ -146,28 +147,28 @@ pub const Layout = struct {
             if (ins.op == .call and ins.mode != .dead)
                 ins.address.transfer = frame_len - (ins.dst + 1) <= ins.b;
         }
+        function.first_steps = try bc.Function.indexSteps(storage, output, code.len);
         function.code = output;
-        function.first_steps = steps;
         function.frame_len = frame_len;
     }
 
-    fn analyze(self: Layout, function: *const bc.Function, program: ?*const bc.Program, scratch: Allocator) Error!u32 {
-        var small: [64]u32 = undefined;
-        const defs = if (self.peak > small.len) try scratch.alloc(u32, self.peak) else &small;
-        defer if (self.peak > small.len) scratch.free(defs);
+    fn analyze(self: Layout, function: *const bc.Function, program: ?*const bc.Program, defs: []u32, scratch: Allocator) Error!u32 {
         var small_facts: [64]specialization.Fact = undefined;
         const spill = program != null and self.peak > small_facts.len;
         const facts = if (spill) try scratch.alloc(specialization.Fact, self.peak) else &small_facts;
         defer if (spill) scratch.free(facts);
         var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
-        const code = self.instructions();
+        const code = function.code;
+        const modes = self.columns.items(.mode);
+        const addresses = self.columns.items(.address);
         const uses = self.columns.items(.use);
         const group = program != null and function.locations.len() == code.len;
         const locals = function.local_types.len;
         var first: u32 = 0;
-        for (code, self.heights(), self.starts(), 0..) |*ins, height, boundary, index| {
+        for (code, self.heights(), self.starts(), 0..) |original, height, boundary, index| {
+            var ins = original;
             const before = height orelse {
-                ins.mode = .dead;
+                modes[index] = .dead;
                 continue;
             };
             const n = ins.arity().?;
@@ -178,31 +179,26 @@ pub const Layout = struct {
                 return error.InvalidBytecode;
             if (info.effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidBytecode;
             ins.mode = .tagged;
-            if (scalar) |*state| state.select(ins, before, n, boundary);
+            if (scalar) |*state| state.select(&ins, before, n, boundary);
+            modes[index] = ins.mode;
             const ip: u32 = @intCast(index);
             if (boundary) first = before;
             const use = &uses[ip];
             const typed = ins.mode.inputs() != null;
             if (group and ins.op == .store_local and base >= first and defs[base] == ip - 1) {
                 const prior = &code[ip - 1];
-                if (I.Source.fromOp(prior.op) != null or (prior.mode.inputs() != null and prior.op.info().binaryNumeric())) {
-                    prior.address.bind = switch (ins.mode) {
-                        .tagged => .tagged,
-                        .to_number => .to_number,
-                        .to_angle => .to_angle,
-                        .to_length => .to_length,
-                        else => return error.InvalidBytecode,
-                    };
+                if (I.Source.fromOp(prior.op) != null or (modes[ip - 1].inputs() != null and prior.op.info().binaryNumeric())) {
+                    addresses[ip - 1].bind = I.Bind.fromMode(ins.mode) orelse return error.InvalidBytecode;
                     use.definition = .absorbed;
                 }
             }
             if (info.inputs == .ab) {
                 if (base + 1 >= first)
-                    use.right_local = read(code, uses, defs[base + 1], if (group and typed) ip - 1 else null, ins, .right);
+                    use.right_local = read(code, uses, defs[base + 1], if (group and typed) ip - 1 else null, &addresses[ip], .right);
                 if (base >= first)
-                    use.left_local = read(code, uses, defs[base], if (ins.address.right != .register) ip - 2 else null, ins, .left);
+                    use.left_local = read(code, uses, defs[base], if (addresses[ip].right != .register) ip - 2 else null, &addresses[ip], .left);
             } else if (info.inputs == .b and info.inputs.b == .one and base >= first and use.definition != .absorbed) {
-                use.right_local = read(code, uses, defs[base], null, ins, .right);
+                use.right_local = read(code, uses, defs[base], null, &addresses[ip], .right);
             }
             // Only leaves and proven numeric operators preserve snapshots.
             // Invalidate the prefix in O(1) at effects and permutations.
@@ -222,19 +218,16 @@ pub const Layout = struct {
 
 /// A direct operand must be adjacent in evaluation order. An earlier
 /// local may still be read without copying, after its original check.
-fn read(code: []const I, uses: []Use, producer: u32, adjacent: ?u32, ins: *I, comptime side: enum { left, right }) bool {
+fn read(code: []const I, uses: []Use, producer: u32, adjacent: ?u32, address: *I.Address, comptime side: enum { left, right }) bool {
     const load = code[producer];
-    const index = if (side == .left) &ins.a else &ins.b;
     if (producer == adjacent) {
         if (I.Source.fromOp(load.op)) |kind| {
-            if (side == .left) ins.address.left = kind else ins.address.right = kind;
-            index.* = load.a;
+            if (side == .left) address.left = kind else address.right = kind;
             uses[producer].definition = .absorbed;
             return false;
         }
     }
     if (load.op != .load_local) return false;
-    index.* = load.a;
     uses[producer].definition = .check;
     return true;
 }
@@ -242,27 +235,28 @@ fn read(code: []const I, uses: []Use, producer: u32, adjacent: ?u32, ins: *I, co
 /// Materialized live values occupy a dense prefix in virtual order. Release
 /// aliases on last use before placing the result. Contiguous argument windows
 /// cannot contain aliases, even when they contain only one element.
-fn assign(ins: *I, use: Use, bind: ?u32, locals: u32, aliases: *u32) Error!void {
+fn assign(ins: *I, use: Use, bind: ?u32, locals: u32, aliases: *u32, refs: []const u32) Error!void {
     const info = ins.op.info();
     const n = ins.arity().?;
     aliases.* -= @intFromBool(use.left_local);
     aliases.* -= @intFromBool(use.right_local);
-    const base = std.math.add(u32, locals, ins.dst - aliases.*) catch return error.BytecodeCapacity;
-    ins.dst = if (bind) |slot| slot else if (use.definition == .check) check: {
+    const slot = ins.dst;
+    const base = std.math.add(u32, locals, slot - aliases.*) catch return error.BytecodeCapacity;
+    ins.dst = if (bind) |local| local else if (use.definition == .check) check: {
         aliases.* += 1;
         break :check ins.a;
-    } else if (n.produced != 0 or info.inputs == .dst) base else 0;
+    } else if (ins.op == .list_collect) ins.a else if (n.produced != 0 or info.inputs == .dst) base else 0;
     switch (info.inputs) {
         .none, .dst => {},
         .ab => {
             const left = !use.left_local and ins.address.left == .register;
-            if (left) ins.a = base;
-            if (!use.right_local and ins.address.right == .register)
-                ins.b = std.math.add(u32, base, @intFromBool(left)) catch return error.BytecodeCapacity;
+            ins.a = if (left) base else refs[slot];
+            ins.b = if (use.right_local or ins.address.right != .register)
+                refs[slot + 1]
+            else
+                std.math.add(u32, base, @intFromBool(left)) catch return error.BytecodeCapacity;
         },
-        .b => if (!use.right_local) {
-            ins.b = base;
-        },
+        .b => ins.b = if (use.right_local) refs[slot] else base,
     }
 }
 
