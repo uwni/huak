@@ -137,7 +137,7 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame: View, function:
     var position = begin;
     while (position < function.code.len) : (position += 1) {
         const instruction = function.code[position];
-        if (instruction.mode != .tagged) return null;
+        if (instruction.mode != .tagged or instruction.address.direct()) return null;
         _ = instruction.registers(function.frame_len) catch return null;
         if (instruction.op == .typst) break;
         if (initial != null) return null;
@@ -194,7 +194,7 @@ fn advanceText(self: *Machine, frame_index: usize, end: usize) usize {
     const next = begin + @min(end - begin, self.remaining());
     self.steps += next - begin;
     self.frames.items[frame_index].ip = next;
-    self.cursor.instruction.ip = if (next == end) next - 1 else next;
+    self.selectInstruction(if (next == end) next - 1 else next);
     return next;
 }
 

@@ -59,7 +59,7 @@ test "register allocation bounds direct call cleanup by the supplied arguments" 
     defer t.allocator.free(f.code);
     try t.expectEqual(3, f.frame_len);
     for (f.code[1..5], [_]bool{ false, false, true, true }) |call, expected| {
-        try t.expectEqual(expected, call.transfer);
+        try t.expectEqual(expected, call.address.transfer);
         try t.expect((try call.registers(f.frame_len)).discard.len <= call.b);
     }
 }
@@ -212,7 +212,7 @@ test "register allocation preserves all immediates and protects a live prefix fo
         try t.expectEqual(4 + @max(n.consumed, n.produced), f.frame_len);
         const ins = f.code[ip];
         const regs = try ins.registers(f.frame_len);
-        try t.expectEqual(op == .call, ins.transfer);
+        try t.expectEqual(op == .call, ins.address.transfer);
         try t.expectEqual(if (op == .call) n.consumed - 1 else 0, regs.discard.len);
         try t.expectEqualDeep(n, ins.arity().?);
         if (op.info().inputs != .ab) try t.expectEqual(code[ip].a, ins.a);
@@ -254,7 +254,9 @@ test "register allocation rejects malformed expression flow before reserving arg
         &.{ .{ .op = .constant }, .{ .op = .jump_if_false, .a = 3 }, .{ .op = .constant }, .{ .op = .halt } },
         &.{ .{ .op = .constant }, .{ .op = .add }, .{ .op = .halt } },
         &.{ .{ .op = .bind_arguments, .b = max }, .{ .op = .halt } },
-        &.{ .{ .op = .call, .transfer = true }, .{ .op = .halt } },
+        &.{ .{ .op = .call, .address = .{ .transfer = true } }, .{ .op = .halt } },
+        &.{ .{ .op = .constant, .address = .{ .bind = .tagged } }, .{ .op = .halt } },
+        &.{ .{ .op = .halt }, .{ .op = .add, .address = .{ .right = .local } } },
         &.{ .{ .op = .call_value, .b = max }, .{ .op = .halt } },
         &.{ .{ .op = .typst_module, .b = max }, .{ .op = .halt } },
         &.{ .{ .op = .load_local }, .{ .op = .halt } },
@@ -265,6 +267,12 @@ test "register allocation rejects malformed expression flow before reserving arg
         try t.expect(f.code.ptr == code.ptr);
         try t.expectEqual(0, f.frame_len);
     }
+}
+
+test "register allocation rejects preassigned logical locations" {
+    var f = function(&.{.{ .op = .halt }}, &.{});
+    f.first_steps = &.{0};
+    try t.expectError(error.InvalidBytecode, bc.registers.allocate(&f, null, t.allocator, t.allocator));
 }
 
 fn allocationFailure(allocator: std.mem.Allocator) !void {

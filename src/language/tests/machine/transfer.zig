@@ -53,7 +53,7 @@ test "a register call preserves live arguments or explicitly discards the entire
             .{ .op = .constant, .mode = .tagged, .dst = 4 },
             .{ .op = .constant, .mode = .tagged, .dst = 1 },
             .{ .op = .constant, .mode = .tagged, .dst = 2 },
-            .{ .op = .call, .mode = .tagged, .dst = 1, .a = 1, .b = 2, .transfer = transfer },
+            .{ .op = .call, .mode = .tagged, .dst = 1, .a = 1, .b = 2, .address = .{ .transfer = transfer } },
             .{ .op = .add, .mode = .int, .a = 0, .b = 1, .dst = 0 },
             .{ .op = .store_global, .mode = .tagged, .b = 0 },
             .{ .op = .store_global, .mode = .tagged, .a = 1, .b = read },
@@ -94,7 +94,7 @@ test "a transferred variadic tail cannot initialize callee temporaries" {
         .{ .op = .constant, .mode = .tagged, .dst = 0 },
         .{ .op = .constant, .mode = .tagged, .dst = 1 },
         .{ .op = .constant, .mode = .tagged, .dst = 2 },
-        .{ .op = .call, .mode = .tagged, .a = 1, .b = 3, .transfer = true },
+        .{ .op = .call, .mode = .tagged, .a = 1, .b = 3, .address = .{ .transfer = true } },
         halt,
     };
     var program = try testing.registerProgram(&.{
@@ -129,7 +129,7 @@ test "transferred calls reject nonfinite preloaded arguments at the call site" {
         },
     }, &.{}, &.{"input"}, &.{.number});
     defer program.deinit();
-    try t.expect(program.functions[0].code[1].transfer);
+    try t.expect(program.functions[0].code[1].address.transfer);
     for ([_]Value{ .{ .number = std.math.nan(f64) }, .{ .quantity = .{ .value = std.math.inf(f64), .dimension = .scalar } }, .omitted }) |invalid| {
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
         defer vm.deinit();

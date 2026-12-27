@@ -72,7 +72,7 @@ pub const Layout = struct {
 /// supplies the program descriptors needed to specialize numeric producers.
 pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Allocator, scratch: Allocator) Error!Layout {
     const locals = std.math.cast(u32, function.local_types.len) orelse return error.BytecodeCapacity;
-    if (function.code.len == 0) return error.InvalidBytecode;
+    if (function.code.len == 0 or function.first_steps.len != 0) return error.InvalidBytecode;
     if (function.code.len > std.math.maxInt(u32)) return error.BytecodeCapacity;
     const code = try storage.dupe(Instruction, function.code);
     errdefer storage.free(code);
@@ -90,7 +90,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
     var forwarding: Forwarding = .{};
     for (code, heights, starts, 0..) |*ins, height, boundary, ip| {
-        if (ins.mode != .unallocated or ins.follow != .none or ins.transfer) return error.InvalidBytecode;
+        if (ins.mode != .unallocated or ins.follow != .none or ins.address.transfer or ins.address.direct()) return error.InvalidBytecode;
         if (boundary) forwarding = .{};
         const before = height orelse {
             ins.mode = .dead;
@@ -144,7 +144,7 @@ pub fn allocate(function: *bc.Function, program: ?*const bc.Program, storage: Al
     // Otherwise an unrelated wide expression would tax every return.
     for (code[first_call..]) |*ins| {
         if (ins.op == .call and ins.mode != .dead)
-            ins.transfer = frame_len - (ins.dst + 1) <= ins.b;
+            ins.address.transfer = frame_len - (ins.dst + 1) <= ins.b;
     }
     function.code = code;
     function.frame_len = frame_len;

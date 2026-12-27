@@ -7,6 +7,7 @@ const Machine = @import("../Machine.zig");
 const View = @import("RegisterFile.zig").View;
 const failures = @import("failures.zig");
 const validation = @import("validation.zig");
+const operands = @import("operands.zig");
 const I = bc.Instruction;
 const Value = bc.Value;
 const Error = Machine.Error;
@@ -40,25 +41,28 @@ pub const Power = struct {
     }
 };
 
-pub inline fn execute(frame: View, ins: I, power: *Power) Error!void {
+pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: *Power) Error!void {
     const vm = frame.machine;
     const info = ins.op.info();
     const binary = info.inputs == .ab;
-    // All numeric instructions read b, optionally a, and write one slot.
-    // Check their extent before reading any operand, in the same order
-    // as Instruction.registers. No variadic window needs decoding here.
+    // Direct leaf events precede the operation, including its register and
+    // tag checks. A local binding follows the successful operation.
+    const addr = ins.address;
+    const lhs = if (addr.left != .register) try direct(frame, addr.left, ins.a) else undefined;
+    const rhs = if (addr.right != .register) try direct(frame, addr.right, ins.b) else undefined;
     const len = frame.values.len;
-    if (!ins.mode.accepts(ins.op) or ins.dst >= len or ins.b >= len or (binary and ins.a >= len))
+    if (!ins.mode.accepts(ins.op) or (addr.bind == .none and ins.dst >= len) or
+        (addr.right == .register and ins.b >= len) or (binary and addr.left == .register and ins.a >= len))
         return vm.fail("invalid bytecode instruction mode or operands", .{});
-    const left: Value = if (binary) try frame.read(ins.a) else .unit;
+    const left: Value = if (!binary) .unit else if (addr.left == .register) try frame.read(ins.a) else lhs;
     const value = switch (ins.mode) {
         inline else => |mode| if (comptime mode.inputs()) |tags| result: {
             if (binary and !accepts(tags[0], left)) return vm.fail("invalid bytecode numeric input", .{});
-            const right = try frame.read(ins.b);
+            const right = if (addr.right == .register) try frame.read(ins.b) else rhs;
             if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
             // As in the general path, preflight a write before a possible
             // host effect or equality charge. Pure operators evaluate first.
-            if (info.effect != .value) try frame.output(ins.dst, 1);
+            if (addr.bind == .none and info.effect != .value) try frame.output(ins.dst, 1);
             if (!binary) break :result try unary(vm, ins.op, right);
             if (info.numeric == .boolean) {
                 // Validate the original tags in source order. Equality
@@ -76,8 +80,15 @@ pub inline fn execute(frame: View, ins: I, power: *Power) Error!void {
             break :result try evaluate(vm, ins.op, a, b, power);
         } else return vm.fail("invalid bytecode instruction mode or operands", .{}),
     };
+    if (addr.bind != .none) return operands.bind(frame, function, ins, value);
     if (info.effect == .value) try frame.output(ins.dst, 1);
     frame.put(ins.dst, value);
+}
+
+inline fn direct(frame: View, source: I.Source, index: u32) Error!Value {
+    const value = try operands.read(frame, source, index);
+    try frame.machine.nextEvent();
+    return value;
 }
 
 fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {

@@ -83,7 +83,7 @@ const Cursor = union(enum) {
     instruction: Address,
     literal: Address,
 
-    const Address = struct { function: u32, ip: usize };
+    const Address = struct { function: u32, ip: usize, offset: u32 = 0 };
 
     pub fn location(self: Cursor, program: *const bytecode.Program) bytecode.Location {
         return switch (self) {
@@ -91,7 +91,7 @@ const Cursor = union(enum) {
             .parameter => |parameter| .{ .module = parameter.module, .span = parameter.span },
             .instruction, .literal => |address| blk: {
                 const function = &program.functions[address.function];
-                var result = function.location(address.ip);
+                var result = function.eventLocation(address.ip, address.offset);
                 if (self == .literal) result.span.start = function.code[address.ip].b;
                 break :blk result;
             },
@@ -136,6 +136,7 @@ instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm)
 /// towards the same limit and keep diagnostic limits in user units.
 outer_call_depth: usize = 0,
 started: bool = false,
+checked: bool = false,
 parameters_prepared: bool = false,
 /// Execution-local, reproducible stream; never shared with isolated tasks.
 random: std.Random.Xoshiro256 = .init(0),
@@ -197,6 +198,7 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
     @memcpy(self.globals, parent.globals);
     @memcpy(self.initialized, parent.initialized);
     @memcpy(self.module_states, parent.module_states);
+    self.checked = parent.checked;
     self.parameters_prepared = true;
 }
 
@@ -231,14 +233,21 @@ pub fn taskFailure(self: *Machine, cause: anyerror) Error {
     return self.fail("parallel construction failed: {s}", .{@errorName(cause)});
 }
 
-fn checkGlobals(self: *Machine) Error!void {
+fn checkProgram(self: *Machine) Error!void {
+    if (self.checked) return;
     if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
         return self.fail("invalid bytecode global metadata", .{});
+    // Program is immutable. Validate the address forms and the logical
+    // source map once, including code entered by a callback or worker.
+    for (self.program.functions) |*function| {
+        if (!function.validSteps()) return self.fail("invalid bytecode instruction addressing", .{});
+    }
+    self.checked = true;
 }
 
 pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     // Tasks and native callbacks may enter without preparing parameters.
-    try self.checkGlobals();
+    try self.checkProgram();
     return interpreter.run(self, task);
 }
 
@@ -307,7 +316,7 @@ fn invokeChecked(self: *Machine, function: Value, args: []const Value, context: 
 pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void {
     if (self.failure != null) return error.RuntimeFailed;
     if (self.parameters_prepared) return self.fail("parameters have already been prepared", .{});
-    try self.checkGlobals();
+    try self.checkProgram();
     for (overrides, 0..) |override, index| {
         for (overrides[0..index]) |earlier| if (std.mem.eql(u8, earlier.name, override.name)) return self.fail("parameter '{s}' was supplied twice", .{override.name});
         var found = false;
@@ -335,6 +344,16 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
 
 pub inline fn remaining(self: *const Machine) u64 {
     return self.limits.instructions -| self.steps;
+}
+
+pub inline fn selectInstruction(self: *Machine, ip: usize) void {
+    self.cursor.instruction.ip = ip;
+    self.cursor.instruction.offset = 0;
+}
+
+pub inline fn nextEvent(self: *Machine) Error!void {
+    self.cursor.instruction.offset += 1;
+    try self.charge(1);
 }
 
 /// A successful fetch owns its first step. Report the cumulative budget
@@ -388,6 +407,7 @@ test {
     _ = @import("tests/machine/function_calls.zig");
     _ = @import("tests/machine/transfer.zig");
     _ = @import("tests/machine/fusion.zig");
+    _ = @import("tests/machine/addressing.zig");
     _ = @import("tests/machine/interpreter.zig");
     _ = @import("tests/machine/registers.zig");
     _ = @import("tests/machine/scalars.zig");

@@ -146,3 +146,141 @@ test "conditional successors preserve target before fallthrough and exits do not
         try t.expectEqualDeep([2]?usize{ null, null }, (I{ .op = op }).successors(7));
     }
 }
+
+test "every address byte is admitted only for its own opcode and representation" {
+    try t.expectEqual(1, @sizeOf(I.Address));
+    try t.expectEqual(0, @as(u8, @bitCast(I.Address{})));
+    for (std.enums.values(I.Op)) |op| {
+        const binary = switch (op) {
+            .add,
+            .subtract,
+            .multiply,
+            .divide,
+            .power,
+            .remainder,
+            .equal,
+            .not_equal,
+            .less,
+            .less_equal,
+            .greater,
+            .greater_equal,
+            => true,
+            else => false,
+        };
+        const leaf = op == .constant or op == .load_local or op == .load_global;
+        for (std.enums.values(I.Mode)) |mode| {
+            const scalar = switch (mode) {
+                .unallocated, .dead, .tagged, .to_number, .to_length, .to_angle => false,
+                else => true,
+            };
+            for (0..256) |bits| {
+                const ins: I = .{ .op = op, .mode = mode, .address = @bitCast(@as(u8, @intCast(bits))) };
+                const expected = bits == 0 or (bits == 128 and op == .call and mode == .tagged) or
+                    (bits < 80 and ((binary and scalar) or (leaf and mode == .tagged and bits % 16 == 0)));
+                try t.expectEqual(expected, ins.validAddress());
+                if (!expected) {
+                    try t.expect(ins.event(0) == null);
+                    if (mode.accepts(op)) try t.expectError(error.InvalidMode, ins.registers(10));
+                }
+            }
+        }
+    }
+}
+
+test "direct sources preserve their own reads, operation types and independent binding event" {
+    const load = [_]?I.Op{ null, .load_local, .load_global, .constant };
+    const bindings = [_]?I.Mode{ null, .tagged, .to_number, .to_length, .to_angle };
+    for (std.enums.values(I.Source), load) |left, left_op| {
+        for (std.enums.values(I.Source), load) |right, right_op| {
+            for (bindings, 0..) |binding, bits| {
+                const i: I = .{
+                    .op = .multiply,
+                    .mode = .int_number,
+                    .address = .{ .left = left, .right = right, .bind = @fromBackingInt(@intCast(bits)) },
+                    .a = 70001,
+                    .b = 70002,
+                    .dst = 70003,
+                };
+                var offset: u32 = 0;
+                for ([_]?I.Op{ left_op, right_op }, [_]u32{ i.a, i.b }) |op, index| {
+                    const expected = op orelse continue;
+                    const read = i.event(offset).?;
+                    try t.expectEqual(expected, read.op);
+                    try t.expectEqual(I.Mode.tagged, read.mode);
+                    try t.expectEqual(index, read.a);
+                    try t.expectEqualDeep(I.Arity{ .consumed = 0, .produced = 1 }, read.arity().?);
+                    offset += 1;
+                }
+                try t.expectEqual(offset, i.address.operationOffset());
+                const operation = i.event(offset).?;
+                try t.expectEqual(i.op, operation.op);
+                try t.expectEqualDeep([2]I.Scalar{ .int, .number }, operation.mode.inputs().?);
+                try t.expectEqualDeep(I.Arity{ .consumed = 2, .produced = 1 }, operation.arity().?);
+                try t.expect(!operation.address.direct());
+                offset += 1;
+                if (binding) |expected| {
+                    const write = i.event(offset).?;
+                    try t.expectEqual(I.Op.store_local, write.op);
+                    try t.expectEqual(i.dst, write.a);
+                    try t.expectEqual(expected, write.mode);
+                    try t.expectEqualDeep(I.Arity{ .consumed = 1, .produced = 0 }, write.arity().?);
+                    offset += 1;
+                }
+                try t.expect(i.event(offset) == null);
+                try t.expect(i.event(std.math.maxInt(u32)) == null);
+                try t.expectEqual(offset, i.address.steps());
+                try t.expectEqual(offset, i.fixedCost(null).?);
+                const regs = try i.registers(70004);
+                try t.expectEqualDeep(I.Window{ .base = 70003, .len = 1 }, regs.writes);
+                try t.expectError(error.InvalidRegister, i.registers(70003));
+                const reads_a = left == .register or left == .local;
+                const reads_b = right == .register or right == .local;
+                if (reads_a and reads_b) {
+                    try t.expectEqualDeep([2]u32{ i.a, i.b }, regs.reads.pair);
+                } else if (reads_a or reads_b) {
+                    try t.expectEqualDeep(I.Window{ .base = if (reads_a) i.a else i.b, .len = 1 }, regs.reads.window);
+                } else try t.expectEqual(0, regs.reads.window.len);
+            }
+        }
+    }
+}
+
+test "wide external operands never become frame indices and a local self-binding still writes" {
+    const max = std.math.maxInt(u32);
+    var ins: I = .{ .op = .add, .mode = .int, .a = max, .b = max, .address = .{ .left = .global, .right = .constant } };
+    try t.expectEqual(0, (try ins.registers(1)).reads.window.len);
+    ins.address.left = .local;
+    try t.expectError(error.InvalidRegister, ins.registers(max));
+    ins.address.left = .constant;
+    ins.address.right = .register;
+    try t.expectError(error.InvalidRegister, ins.registers(max));
+    const assign: I = .{ .op = .load_local, .mode = .tagged, .a = 1, .dst = 1, .address = .{ .bind = .to_number } };
+    try t.expect(!assign.checksLocal());
+    const regs = try assign.registers(2);
+    try t.expectEqualDeep(I.Window{ .base = 1, .len = 1 }, regs.reads.window);
+    try t.expectEqualDeep(regs.reads.window, regs.writes);
+    try t.expectEqual(I.Mode.to_number, assign.event(1).?.mode);
+}
+
+test "direct comparison and binding retain extra charges and cannot double-commit a stale follower" {
+    const jump: I = .{ .op = .jump_if_false, .mode = .tagged };
+    var store: I = .{ .op = .store_local, .mode = .tagged };
+    var eq: I = .{ .op = .equal, .mode = .int, .address = .{ .left = .local, .right = .constant } };
+    try t.expectEqual(I.Follow.branch, eq.follower(jump));
+    try t.expectEqual(I.Follow.bind, eq.follower(store));
+    try t.expectEqual(4, eq.fixedCost(5).?);
+    store.address.transfer = true;
+    try t.expectEqual(I.Follow.none, eq.follower(store));
+    store.address = .{};
+    eq.address.bind = .tagged;
+    try t.expectEqual(I.Follow.none, eq.follower(store));
+    try t.expectEqual(I.Follow.none, eq.follower(jump));
+    try t.expectEqual(5, eq.fixedCost(5).?);
+    const back: I = .{ .op = .iterate_advance, .mode = .tagged, .a = 2 };
+    try t.expectEqual(12, back.fixedCost(2).?);
+    try t.expectEqual(5, back.fixedCost(9).?);
+    try t.expect(back.fixedCost(null) == null);
+    try t.expectEqual(8, (I{ .op = .iterate_test, .mode = .tagged }).fixedCost(2).?);
+    for ([_]I.Op{ .slice, .equal, .not_equal }) |op|
+        try t.expect((I{ .op = op, .mode = .tagged }).fixedCost(1) == null);
+}

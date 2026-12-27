@@ -9,10 +9,11 @@ const Counts = Loop.Counts;
 const Probe = l.Machine.InstructionProbe;
 const Program = l.bytecode.Program;
 const Instruction = l.bytecode.Instruction;
-const Iteration = Instruction.Iteration;
 
 const Pc = struct {
     pc: usize,
+    first_step: usize,
+    address: Instruction.Address,
     op: Instruction.Op,
     mode: Instruction.Mode,
     dst: u32,
@@ -47,6 +48,8 @@ const Profile = struct {
                 if (ins.op.info().effect == .typst) return error.UnobservedBatch;
                 row.* = .{
                     .pc = pc,
+                    .first_step = function.firstStep(pc),
+                    .address = ins.address,
                     .op = ins.op,
                     .mode = ins.mode,
                     .dst = ins.dst,
@@ -106,18 +109,7 @@ const Profile = struct {
     fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
         if (after <= event.before) return error.MissingCharge;
         const ins = self.program.functions[event.function].code[event.pc];
-        const expected: ?u64 = switch (ins.op.info().extra) {
-            .none => 1,
-            .iteration => switch (ins.op) {
-                .iterate_test => Iteration.cost(ins.op),
-                // Only a taken back edge commits the cursor and repeats
-                // the header decision before reaching the binding.
-                .iterate_advance => if (next_pc == ins.a) Iteration.cost(ins.op) + Iteration.decision else Iteration.decision,
-                else => unreachable,
-            },
-            .slice, .equality => null,
-        };
-        if (expected) |steps| if (after - event.before != steps) return error.UnexpectedCharge;
+        if (ins.fixedCost(next_pc)) |steps| if (after - event.before != steps) return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
             .instructions = 1,
@@ -204,6 +196,46 @@ pub fn main(init: std.process.Init) !void {
     if (args.len == 2 and missed != 0) return error.InstructionTargetExceeded;
 }
 
+fn probeProgram(functions: []const l.bytecode.Function) Program {
+    return .{
+        .arena = .init(std.testing.allocator),
+        .name = "probe",
+        .source_text = "",
+        .functions = functions,
+        .constants = &.{ .{ .int = 3 }, .{ .int = 7 } },
+        .parameters = &.{},
+        .global_types = &.{},
+        .global_names = &.{},
+        .readonly_globals = &.{},
+    };
+}
+
+test "direct reads and binding count as one PC with all four logical events" {
+    const t = std.testing;
+    var program = probeProgram(&.{.{
+        .name = "<script>",
+        .parameters = &.{},
+        .local_types = &.{.int},
+        .frame_len = 1,
+        .result = .unit,
+        .code = &.{
+            .{ .op = .add, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant, .bind = .tagged } },
+            .{ .op = .halt, .mode = .tagged },
+        },
+        .first_steps = &.{ 0, 4 },
+        .locations = .{ .wide = &@as([5]l.bytecode.Location, @splat(.{})) },
+    }});
+    defer program.deinit();
+    var profile = try Profile.init(program.arena.allocator(), &program);
+    var vm = try l.Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    vm.instruction_probe = .{ .ptr = &profile, .vtable = &.{ .visit = Profile.visit } };
+    _ = try vm.execute(&.{});
+    try t.expectEqual(Counts{ .dispatches = 2, .instructions = 2, .vm_steps = 5 }, try profile.finish(&vm, 0));
+    try t.expectEqual(4, profile.functions[0].pcs[0].work.vm_steps);
+    try t.expectEqual(4, profile.functions[0].pcs[1].first_step);
+}
+
 test "the profile counts a paid follower, a stale hint and an unpaid follower separately" {
     const t = std.testing;
     const Scenario = struct { store_source: u32, limit: u64, dispatches: u64 };
@@ -219,24 +251,14 @@ test "the profile counts a paid follower, a stale hint and an unpaid follower se
             .{ .op = .store_local, .mode = .tagged, .b = scenario.store_source },
             .{ .op = .halt, .mode = .tagged },
         };
-        var program: Program = .{
-            .arena = .init(t.allocator),
-            .name = "probe",
-            .source_text = "",
-            .functions = &.{.{
-                .name = "<script>",
-                .parameters = &.{},
-                .local_types = &.{.int},
-                .frame_len = 3,
-                .result = .unit,
-                .code = &code,
-            }},
-            .constants = &.{ .{ .int = 3 }, .{ .int = 7 } },
+        var program = probeProgram(&.{.{
+            .name = "<script>",
             .parameters = &.{},
-            .global_types = &.{},
-            .global_names = &.{},
-            .readonly_globals = &.{},
-        };
+            .local_types = &.{.int},
+            .frame_len = 3,
+            .result = .unit,
+            .code = &code,
+        }});
         defer program.deinit();
         var profile = try Profile.init(program.arena.allocator(), &program);
         var vm = try l.Machine.init(t.allocator, &program, .{}, .{ .instructions = scenario.limit });

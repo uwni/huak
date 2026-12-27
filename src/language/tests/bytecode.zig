@@ -153,3 +153,145 @@ fn sourceMapAllocationCase(allocator: std.mem.Allocator) !void {
 test "SourceMap.init releases allocations on failure for compact and wide tables" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, sourceMapAllocationCase, .{});
 }
+
+fn indexedFunction() bc.Function {
+    return .{
+        .module = 7,
+        .name = "indexed",
+        .frame_len = 3,
+        .parameters = &.{.int},
+        .local_types = &.{ .int, .number },
+        .result = .unit,
+        .code = &.{
+            .{ .op = .multiply, .mode = .int, .dst = 2, .address = .{ .left = .local, .right = .global } },
+            .{ .op = .add, .mode = .int, .a = 2, .dst = 1, .address = .{ .right = .constant, .bind = .to_number } },
+            .{ .op = .halt, .mode = .tagged },
+        },
+        .first_steps = &.{ 0, 3, 6 },
+    };
+}
+
+test "indexed locations recover each logical origin, operation site and exclusive end" {
+    const t = std.testing;
+    const absent: bc.Location = .{ .module = 7 };
+    for ([_]usize{ 0, std.math.maxInt(usize) - 8 }) |base| {
+        var origins: [7]bc.Location = undefined;
+        for (&origins, 0..) |*location, i| location.* = .{
+            .module = if (i == 2 or i == 4) std.math.maxInt(u32) else @intCast(i),
+            .span = .{ .start = base + i, .end = base + i + 1 },
+        };
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        var f = indexedFunction();
+        f.locations = try bc.SourceMap.init(arena.allocator(), &origins);
+        try t.expectEqual(base > std.math.maxInt(u32), f.locations == .wide);
+        try t.expect(f.validSteps());
+        try t.expectEqual(7, f.firstStep(f.code.len));
+        try t.expectEqual(3, f.firstStep(2) - f.firstStep(1));
+        for ([_]usize{ 0, 3, 6 }, [_]usize{ 2, 4, 6 }, 0..) |start, op, pc| {
+            try t.expectEqual(start, f.firstStep(pc));
+            try t.expectEqual(base + op, f.location(pc).span.start);
+            try t.expectEqual(if (op == 6) @as(u32, 6) else 7, f.location(pc).module);
+            for (start..f.firstStep(pc + 1), 0..) |i, offset| {
+                var expected = origins[i];
+                if (i == op and op != 6) expected.module = 7;
+                try t.expectEqualDeep(expected, f.eventLocation(pc, @intCast(offset)));
+            }
+            try t.expectEqualDeep(absent, f.eventLocation(pc, f.code[pc].address.steps()));
+            try t.expectEqualDeep(absent, f.eventLocation(pc, std.math.maxInt(u32)));
+        }
+        try t.expectEqualDeep(absent, f.location(f.code.len));
+        try t.expectEqualDeep(absent, f.eventLocation(std.math.maxInt(usize), 0));
+    }
+}
+
+test "indexed locations reject missing, overlapping and overflowing columns" {
+    const t = std.testing;
+    const origins: [8]bc.Location = @splat(.{ .module = 2 });
+    var f = indexedFunction();
+    for ([_]usize{ 0, 1, 6, 8 }) |n| {
+        f.locations = .{ .wide = origins[0..n] };
+        try t.expect(!f.validSteps());
+    }
+    f.locations = .{ .wide = origins[0..7] };
+    for ([_][]const u32{ &.{}, &.{0}, &.{ 0, 3 }, &.{ 0, 3, 6, 7 }, &.{ 1, 3, 6 }, &.{ 0, 2, 6 }, &.{ 0, 4, 6 }, &.{ 0, 3, 3 }, &.{ 0, 3, 7 }, &.{ std.math.maxInt(u32), 3, 6 } }) |column| {
+        f.first_steps = column;
+        try t.expect(!f.validSteps());
+        if (column.len != 3 or column[0] != 0)
+            try t.expectEqualDeep(bc.Location{ .module = 7 }, f.location(0));
+    }
+    f.first_steps = &.{ 0, 3, 6 };
+    var code = f.code[0..3].*;
+    f.code = &code;
+    try t.expect(f.validSteps());
+    code[2].address.transfer = true;
+    try t.expect(!f.validSteps());
+    code[2].address.transfer = false;
+    code[1].address.bind = @fromBackingInt(7);
+    try t.expect(!f.validSteps());
+}
+
+test "ordinary hand-written functions may omit any suffix of the location column" {
+    const t = std.testing;
+    var f = indexedFunction();
+    const code: [4]bc.Instruction = @splat(.{ .op = .halt, .mode = .tagged });
+    f.code = &code;
+    f.first_steps = &.{};
+    const origins: [5]bc.Location = @splat(.{ .module = 2 });
+    for (0..code.len + 1) |n| {
+        f.locations = .{ .wide = origins[0..n] };
+        try t.expect(f.validSteps());
+        for (0..code.len) |pc| {
+            try t.expectEqual(pc, f.firstStep(pc));
+            try t.expectEqual(if (pc < n) @as(u32, 2) else 7, f.location(pc).module);
+        }
+        try t.expectEqual(code.len, f.firstStep(code.len));
+    }
+    f.locations = .{ .wide = &origins };
+    try t.expect(!f.validSteps());
+}
+
+test "operand validation checks independent local, global, constant and temporary ranges" {
+    const t = std.testing;
+    var p = try @import("machine/testing.zig").registerProgram(&.{}, &.{.{ .int = 2 }}, &.{"g"}, &.{.int});
+    defer p.deinit();
+    var f = indexedFunction();
+    const origins: [7]bc.Location = @splat(.{});
+    f.locations = .{ .wide = &origins };
+    var code = f.code[0..3].*;
+    f.code = &code;
+    for (0..code.len) |ip| _ = try f.validateOperands(&p, ip);
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, code.len));
+    code[0].a = 2;
+    try t.expectError(error.InvalidLocal, f.validateOperands(&p, 0));
+    code[0].a = 0;
+    code[0].b = 1;
+    try t.expectError(error.InvalidGlobal, f.validateOperands(&p, 0));
+    code[0].b = 0;
+    code[0].dst = 1;
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, 0));
+    code[1].b = 1;
+    try t.expectError(error.InvalidConstant, f.validateOperands(&p, 1));
+    code[1].b = 0;
+    code[1].dst = 2;
+    try t.expectError(error.InvalidLocal, f.validateOperands(&p, 1));
+    code[1].dst = 1;
+    code[1].a = 3;
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, 1));
+    code[1] = .{ .op = .field, .mode = .tagged, .dst = 2 };
+    try t.expectError(error.InvalidConstant, f.validateOperands(&p, 1));
+    code[1] = .{ .op = .call, .mode = .tagged, .dst = 1, .address = .{ .transfer = true } };
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, 1));
+    code[1] = .{ .op = .iterate_advance, .mode = .tagged, .dst = 2 };
+    try t.expectError(error.InvalidRegister, f.validateOperands(&p, 1));
+    code[1] = .{ .op = .jump, .mode = .tagged, .a = 4 };
+    try t.expectError(error.InvalidTarget, f.validateOperands(&p, 1));
+    const saved = p.global_names;
+    p.global_names = &.{};
+    code[0].dst = 2;
+    try t.expectError(error.InvalidGlobal, f.validateOperands(&p, 0));
+    p.global_names = saved;
+    p.readonly_globals = &.{true};
+    code[1] = .{ .op = .store_global, .mode = .tagged };
+    try t.expectError(error.InvalidGlobal, f.validateOperands(&p, 1));
+}

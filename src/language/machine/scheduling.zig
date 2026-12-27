@@ -37,7 +37,7 @@ pub fn offer(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, function: u3
 /// a hook returns a different frame or removes the caller.
 fn handoff(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, region: *const bc.TaskRegion, end: usize) Machine.Error!bool {
     vm.frames.items[index].ip = region.start;
-    vm.cursor.instruction.ip = region.start;
+    vm.selectInstruction(region.start);
     const caller = vm.frames.items[index];
     const site = vm.cursor;
     const paid = vm.steps;
@@ -58,6 +58,6 @@ fn handoff(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, region: *const
         }
         return vm.fail("invalid task continuation", .{});
     }
-    if (accepted) vm.cursor.instruction.ip = region.end - 1;
+    if (accepted) vm.selectInstruction(region.end - 1);
     return accepted;
 }

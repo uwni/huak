@@ -8,6 +8,7 @@ const View = @import("RegisterFile.zig").View;
 const templates = @import("templates.zig");
 const function_calls = @import("function_calls.zig");
 const validation = @import("validation.zig");
+const operands = @import("operands.zig");
 const operators = @import("operators.zig");
 const scalars = @import("scalars.zig");
 const lists = @import("lists.zig");
@@ -48,20 +49,20 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 stop_ip = try scheduling.offer(self, schedule, index, active.function, ip) orelse continue :dispatch;
                 frame = View.init(self, base, function);
             }
-            // Until an actual branch, extra charge or re-entry, each
-            // consecutive PC costs exactly one step. Clip before narrowing
-            // to usize. A short budget executes just the affordable prefix.
-            const limit = ip + @min(stop_ip - ip, self.remaining());
+            // Every PC pays at least one step. Direct operands pay for
+            // their own events and shorten this bound before the next PC.
+            var limit = ip + @min(stop_ip - ip, self.remaining());
             while (ip < limit) {
                 const ins = code[ip];
-                self.cursor.instruction.ip = ip;
+                self.selectInstruction(ip);
                 ip += 1;
                 self.steps += 1;
                 self.observeInstruction(.dispatch);
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
-                        try scalars.execute(frame, ins, &power);
+                        try scalars.execute(frame, function, ins, &power);
                         if (ins.follow != .branch and ins.op.info().extra == .none) {
+                            if (ins.address.direct()) limit = ip + @min(stop_ip - ip, self.remaining());
                             if (ins.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
                             continue;
                         }
@@ -77,21 +78,9 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         continue :dispatch;
                     },
                     .check_module => try function_calls.checkModule(self, ins),
-                    .constant => {
-                        if (ins.a >= self.program.constants.len) return self.fail("invalid bytecode constant index", .{});
-                        // Immutable templates can go directly to native readers.
-                        const value = self.program.constants[ins.a];
-                        switch (value) {
-                            .omitted, .int, .boolean, .none, .unit, .string => {},
-                            .number, .quantity, .vec2, .vec3 => try validation.checkFiniteLeaf(self, value),
-                            else => try validation.checkFiniteExternal(self, value),
-                        }
-                        try frame.write(ins.dst, value);
-                    },
-                    .load_global => {
-                        if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
-                        if (!self.initialized[ins.a]) return self.fail("variable '{s}' is used before initialization", .{self.program.global_names[ins.a]});
-                        try frame.write(ins.dst, self.globals[ins.a]);
+                    inline .constant, .load_global, .load_local => |op| {
+                        try operands.load(frame, function, ins, comptime bytecode.Instruction.Source.fromOp(op).?);
+                        if (ins.address.bind != .none) limit = ip + @min(stop_ip - ip, self.remaining());
                     },
                     .store_global => {
                         if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
@@ -105,12 +94,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         self.globals[ins.a] = value;
                         self.initialized[ins.a] = true;
                     },
-                    .load_local => {
-                        if (ins.a >= function.local_types.len) return self.fail("invalid bytecode local index", .{});
-                        if (frame.status[ins.a] != .value) return self.fail("local variable is used before initialization", .{});
-                        if (ins.dst != ins.a) try frame.write(ins.dst, frame.values[ins.a]);
-                    },
-                    .store_local => try storeLocal(frame, function, ins),
+                    .store_local => try operands.store(frame, function, ins),
                     .pop => _ = try frame.read(ins.b),
                     .duplicate => {
                         const value = try templates.materialize(self, try frame.read(ins.b));
@@ -175,7 +159,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         const args = try frame.inputs(ins.dst, count);
                         self.frames.items[index].ip = ip;
                         if (ins.op == .call) {
-                            const result: Machine.Return = if (ins.transfer) .{ .transfer = base + function.frame_len } else .{ .register = destination };
+                            const result: Machine.Return = if (ins.address.transfer) .{ .transfer = base + function.frame_len } else .{ .register = destination };
                             try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, result);
                         } else {
                             const value = if (ins.op == .call_builtin)
@@ -268,7 +252,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 }
             }
             if (ip < stop_ip) {
-                self.cursor.instruction.ip = ip;
+                self.selectInstruction(ip);
                 return self.exhausted();
             }
         }
@@ -281,11 +265,6 @@ inline fn target(self: *Machine, code: []const bytecode.Instruction, ins: byteco
     return ins.a;
 }
 
-inline fn storeLocal(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction) Error!void {
-    if (ins.a >= frame.locals) return frame.machine.fail("invalid bytecode local index", .{});
-    frame.put(ins.a, try validation.assign(frame.machine, ins.mode, try frame.read(ins.b), function.local_types[ins.a]));
-}
-
 /// Keep both writes and both PCs. A stale hint or a task boundary simply
 /// returns control to the normal dispatch of the successor.
 inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize, comptime within_limit: bool) Error!void {
@@ -294,7 +273,7 @@ inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.
     const next = code[ip.*];
     if (ins.follower(next) != ins.follow) return;
     const vm = frame.machine;
-    vm.cursor.instruction.ip = ip.*;
+    vm.selectInstruction(ip.*);
     if (within_limit) vm.steps += 1 else try vm.charge(1);
     vm.observeInstruction(.follow);
     ip.* += 1;
@@ -302,7 +281,7 @@ inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.
         .branch => if (!frame.values[ins.dst].boolean) {
             ip.* = try target(vm, code, next);
         },
-        .bind => try storeLocal(frame, function, next),
+        .bind => try operands.store(frame, function, next),
         .none => unreachable,
     }
 }

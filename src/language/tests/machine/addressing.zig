@@ -1,0 +1,175 @@
+//! Each charged source, operation and local write retains its own site.
+const std = @import("std");
+const t = std.testing;
+const bc = @import("../../bytecode.zig");
+const Machine = @import("../../Machine.zig");
+const testing = @import("testing.zig");
+const I = bc.Instruction;
+
+const halt: I = .{ .op = .halt, .mode = .tagged };
+
+fn script(code: []const I, first: []const u32, comptime events: usize, locals: []const bc.Type, frame: u32) bc.Function {
+    const sites = comptime blk: {
+        var result: [events]bc.Location = undefined;
+        for (&result, 0..) |*site, i| site.* = .{ .span = .{ .start = i * 2, .end = i * 2 + 1 } };
+        const frozen = result;
+        break :blk &frozen;
+    };
+    return .{
+        .name = "script",
+        .parameters = &.{},
+        .local_types = locals,
+        .frame_len = frame,
+        .result = .unit,
+        .code = code,
+        .first_steps = first,
+        .locations = .{ .wide = sites },
+    };
+}
+
+test "two arithmetic PCs preserve all six sites of x * y + a and update x only at the last event" {
+    const entry = script(&.{
+        .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } },
+        .{ .op = .constant, .mode = .tagged, .a = 1, .dst = 1, .address = .{ .bind = .tagged } },
+        .{ .op = .constant, .mode = .tagged, .a = 2, .dst = 2, .address = .{ .bind = .tagged } },
+        .{ .op = .multiply, .mode = .number, .a = 0, .b = 1, .dst = 3, .address = .{ .left = .local, .right = .local } },
+        .{ .op = .add, .mode = .number, .a = 3, .b = 2, .dst = 0, .address = .{ .right = .local, .bind = .tagged } },
+        .{ .op = .store_global, .mode = .tagged },
+        halt,
+    }, &.{ 0, 2, 4, 6, 9, 12, 13 }, 14, &.{ .number, .number, .number }, 4);
+    var program = try testing.registerProgram(&.{entry}, &.{ .{ .number = 1.5 }, .{ .number = 3 }, .{ .number = 2 } }, &.{"x"}, &.{.number});
+    defer program.deinit();
+    for (0..16) |limit| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+        defer vm.deinit();
+        const result = vm.execute(&.{});
+        try t.expectEqual(@min(limit, 14), vm.steps);
+        if (limit < 14) {
+            try t.expectError(error.RuntimeFailed, result);
+            try t.expectEqual(2 * limit, vm.failure.?.diagnostic.span.start);
+            try t.expectEqual(limit >= 2, vm.registers.status.items[0] == .value);
+            if (limit >= 2) try t.expectEqual(@as(f64, if (limit >= 12) 6.5 else 1.5), vm.registers.values.items[0].number);
+            try t.expectEqual(limit >= 9, vm.registers.status.items[3] == .value);
+        } else _ = try result;
+        try t.expectEqual(limit >= 13, vm.initialized[0]);
+        if (limit >= 13) try t.expectEqual(6.5, vm.globals[0].number);
+    }
+}
+
+test "direct sources and local writes report their own failures in source order" {
+    const read: I.Address = .{ .left = .constant, .right = .constant, .bind = .tagged };
+    const cases = [_]struct { a: u32 = 0, b: u32 = 0, dst: u32 = 0, addr: I.Address = read, steps: u32, msg: []const u8 }{
+        .{ .a = 10, .b = 10, .steps = 1, .msg = "invalid bytecode constant index" },
+        .{ .addr = .{ .left = .local, .right = .global }, .steps = 1, .msg = "local variable is used before initialization" },
+        .{ .addr = .{ .left = .global, .right = .constant }, .a = 1, .steps = 1, .msg = "invalid bytecode global index" },
+        .{ .addr = .{ .right = .global }, .a = 10, .steps = 1, .msg = "variable 'x' is used before initialization" },
+        .{ .addr = .{ .left = .constant, .right = .local }, .b = 1, .steps = 2, .msg = "invalid bytecode local index" },
+        .{ .a = 1, .b = 10, .steps = 2, .msg = "invalid bytecode constant index" },
+        .{ .a = 1, .steps = 3, .msg = "invalid bytecode numeric input" },
+        .{ .b = 2, .steps = 3, .msg = "integer overflow" },
+        .{ .dst = 1, .steps = 4, .msg = "invalid bytecode local index" },
+        .{ .addr = .{ .left = .constant, .right = .constant, .bind = .to_number }, .steps = 4, .msg = "invalid bytecode numeric conversion" },
+    };
+    inline for (cases) |case| {
+        const ins: I = .{ .op = .add, .mode = .int, .a = case.a, .b = case.b, .dst = case.dst, .address = case.addr };
+        const entry = script(&.{ins}, &.{0}, comptime case.addr.steps(), &.{.int}, 1);
+        var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .boolean = true }, .{ .int = std.math.maxInt(i64) } }, &.{"x"}, &.{.int});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings(case.msg, vm.failure.?.text());
+        try t.expectEqual(case.steps, vm.steps);
+        try t.expectEqual(2 * (case.steps - 1), vm.failure.?.diagnostic.span.start);
+        try t.expectEqual(.empty, vm.registers.status.items[0]);
+    }
+}
+
+test "a scalar binding converts independently of the arithmetic input mode" {
+    const entry = script(&.{
+        .{ .op = .load_global, .mode = .tagged, .dst = 0, .address = .{ .bind = .to_number } },
+        .{ .op = .add, .mode = .number_int, .dst = 1, .address = .{ .left = .local, .right = .constant, .bind = .to_length } },
+        .{ .op = .load_local, .mode = .tagged, .dst = 2, .address = .{ .bind = .to_angle } },
+        .{ .op = .store_global, .mode = .tagged, .a = 1, .b = 1 },
+        .{ .op = .store_global, .mode = .tagged, .a = 2, .b = 2 },
+        halt,
+    }, &.{ 0, 2, 6, 8, 9, 10 }, 11, &.{ .number, .length, .angle }, 3);
+    var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 2 }}, &.{ "n", "d", "theta" }, &.{ .int, .length, .angle });
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    vm.globals[0] = .{ .int = 5 };
+    vm.initialized[0] = true;
+    _ = try vm.execute(&.{});
+    try t.expectEqual(11, vm.steps);
+    try t.expectEqual(bc.types.units.fromPoints(7), vm.globals[1].quantity);
+    try t.expectEqual(5, vm.globals[2].quantity.value);
+    try t.expect(vm.globals[2].quantity.dimension.eql(.rotation));
+}
+
+test "equality charges its pair at the comparison before a followed branch" {
+    const entry = script(&.{
+        .{ .op = .equal, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant }, .follow = .branch },
+        .{ .op = .jump_if_false, .mode = .tagged, .a = 3 },
+        .{ .op = .constant, .mode = .tagged, .a = 10 },
+        halt,
+    }, &.{ 0, 3, 4, 5 }, 6, &.{}, 1);
+    var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});
+    defer program.deinit();
+    for ([_]usize{ 0, 1, 2, 2, 3, 5 }, 0..) |site, limit| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(2 * site, vm.failure.?.diagnostic.span.start);
+        try t.expectEqual(limit, vm.steps);
+    }
+}
+
+test "invalid addresses and incomplete logical maps cannot execute" {
+    const ins: I = .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } };
+    for ([_]bc.Function{
+        script(&.{ ins, halt }, &.{}, 3, &.{.int}, 1),
+        script(&.{ ins, halt }, &.{ 0, 1 }, 3, &.{.int}, 1),
+        script(&.{ ins, halt }, &.{ 0, 2 }, 2, &.{.int}, 1),
+        script(&.{.{ .op = .halt, .mode = .tagged, .address = .{ .left = .local } }}, &.{0}, 2, &.{}, 0),
+        script(&.{.{ .op = .halt, .mode = .tagged, .address = .{ .transfer = true } }}, &.{}, 1, &.{}, 0),
+    }) |entry| {
+        var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 1 }}, &.{}, &.{});
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("invalid bytecode instruction addressing", vm.failure.?.text());
+        try t.expectEqual(0, vm.steps);
+    }
+}
+
+test "callee failure reports the exact event and the caller's physical continuation" {
+    const caller = script(&.{
+        .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } },
+        .{ .op = .call, .mode = .tagged, .a = 1, .dst = 1 },
+        halt,
+    }, &.{ 0, 2, 3 }, 4, &.{.int}, 2);
+    var callee = script(&.{
+        .{ .op = .add, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant, .bind = .tagged } },
+        .{ .op = .return_value, .mode = .tagged },
+    }, &.{ 0, 4 }, 5, &.{.int}, 1);
+    callee.name = "inner";
+    callee.result = .int;
+    var program = try testing.registerProgram(&.{ caller, callee }, &.{ .{ .int = 1 }, .{ .int = std.math.maxInt(i64) } }, &.{}, &.{});
+    defer program.deinit();
+    for (3..8) |limit| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(@min(6, limit), vm.steps);
+        const trace = vm.failure.?.trace;
+        try t.expectEqual(2, trace.len);
+        try t.expectEqualStrings("inner", trace[0].function);
+        const event: usize = @min(2, limit - 3);
+        try t.expectEqual(2 * event, trace[0].span.start);
+        try t.expectEqualStrings("script", trace[1].function);
+        try t.expectEqual(4, trace[1].span.start);
+        if (limit >= 6) try t.expectEqualStrings("integer overflow", vm.failure.?.text());
+    }
+}

@@ -1,0 +1,183 @@
+//! One bytecode function owns a frame layout, a physical code range and
+//! the correspondence between that range and its logical source locations.
+const std = @import("std");
+const bc = @import("bytecode.zig");
+const Type = bc.Type;
+const Value = bc.Value;
+const Instruction = bc.Instruction;
+const SourceMap = bc.SourceMap;
+const Location = bc.Location;
+const Span = bc.Span;
+const Function = @This();
+
+module: u32 = 0,
+/// Total frame slots. Parameters and other locals occupy the prefix
+/// [0, local_types.len). Temporaries may be reused after their last read.
+frame_len: u32 = 0,
+name: []const u8,
+code: []const Instruction,
+/// Physical PC to the first logical event. No column for one-to-one code.
+first_steps: []const u32 = &.{},
+locations: SourceMap = .{ .compact = &.{} },
+parameters: []const Type,
+parameter_names: []const []const u8 = &.{},
+/// Fixed positional parameters at the start of `parameters`; named-only
+/// parameters occupy `positionalCount()..fixedCount()`.
+positional_count: ?usize = null,
+/// Constant default templates, aligned with parameters when nonempty.
+/// Rest slots have no default; a call materializes its missing values.
+defaults: []const ?Value = &.{},
+default_functions: []const ?u32 = &.{},
+/// A variadic function stores its remaining arguments in the final list
+/// parameter. This is the element type used to check each actual argument.
+variadic: ?Type = null,
+result: Type,
+local_types: []const Type,
+span: Span = .{ .start = 0, .end = 0 },
+
+/// A physical half-open range maps to [firstStep(begin), firstStep(end)).
+/// The exclusive end has no stored index.
+pub fn firstStep(self: *const Function, ip: usize) usize {
+    if (self.first_steps.len == 0) return ip;
+    return if (ip < self.first_steps.len) self.first_steps[ip] else self.locations.len();
+}
+
+/// Check once before walking indexed code. A missing column cannot
+/// represent a direct read or binding, even when their origins coincide.
+/// Ordinary hand-written programs may omit any suffix of their map.
+pub fn validSteps(self: *const Function) bool {
+    const indexed = self.first_steps.len != 0;
+    if (indexed and self.first_steps.len != self.code.len) return false;
+    var first: u32 = 0;
+    for (self.code, 0..) |ins, ip| {
+        if (!ins.validAddress()) return false;
+        if (indexed) {
+            if (self.first_steps[ip] != first) return false;
+        } else if (ins.address.direct()) return false;
+        first = std.math.add(u32, first, ins.address.steps()) catch return false;
+    }
+    return if (indexed) self.locations.len() == first else self.locations.len() <= first;
+}
+
+pub fn eventLocation(self: *const Function, ip: usize, offset: u32) Location {
+    const missing: Location = .{ .module = self.module };
+    if (ip >= self.code.len) return missing;
+    const count = self.code[ip].address.steps();
+    if (offset >= count) return missing;
+    const first = self.firstStep(ip);
+    if (self.first_steps.len == 0) {
+        if (count != 1) return missing;
+    } else {
+        // Diagnostics can run while rejecting malformed bytecode. Do not
+        // borrow a neighbouring instruction's location from a broken range.
+        if (self.first_steps.len != self.code.len) return missing;
+        const expected = if (ip == 0) 0 else self.firstStep(ip - 1) +| self.code[ip - 1].address.steps();
+        if (first != expected or first +| count != self.firstStep(ip + 1)) return missing;
+    }
+    var value = self.locations.get(first +| offset);
+    if (value.module == std.math.maxInt(u32)) value.module = self.module;
+    return value;
+}
+
+/// Operation itself, irrespective of direct sources or binding.
+pub fn location(self: *const Function, ip: usize) Location {
+    if (ip >= self.code.len) return .{ .module = self.module };
+    return self.eventLocation(ip, self.code[ip].address.operationOffset());
+}
+
+/// Static register, binding and pool checks for inspection of a physical
+/// instruction. Check validSteps once for the containing function. The VM
+/// still checks each access, its initialized state and its value at the
+/// event that actually observes it.
+pub fn validateOperands(self: *const Function, program: *const bc.Program, ip: usize) !Instruction.Registers {
+    const locals = self.local_types.len;
+    if (ip >= self.code.len or locals > self.frame_len) return error.InvalidRegister;
+    const ins = self.code[ip];
+    const regs = try ins.registers(self.frame_len);
+    if (regs.writes.len != 0 and regs.writes.base < locals and ins.op != .store_local and ins.address.bind == .none)
+        return error.InvalidRegister;
+    if (ins.op.info().effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidRegister;
+    if (ins.op.info().flow.hasTarget() and ins.a >= self.code.len) return error.InvalidTarget;
+    var offset: u32 = 0;
+    while (ins.event(offset)) |step| : (offset += 1) {
+        const info = step.op.info();
+        switch (info.effect) {
+            .read_local, .write_local => if (step.a >= locals) return error.InvalidLocal,
+            .read_global, .write_global => {
+                if (step.a >= program.global_types.len or step.a >= program.global_names.len or step.a >= program.readonly_globals.len)
+                    return error.InvalidGlobal;
+                if (info.effect == .write_global and program.readonly_globals[step.a]) return error.InvalidGlobal;
+            },
+            else => {},
+        }
+        if (info.pool != .none) {
+            if (step.a >= program.constants.len) return error.InvalidConstant;
+            if (info.pool == .string and program.constants[step.a] != .string) return error.InvalidConstant;
+        }
+    }
+    return regs;
+}
+
+/// A function is callable during its own module's initialization.
+/// An explicit check_module instruction requires completed initialization.
+pub fn moduleEntered(self: *const Function, states: []const u8) bool {
+    return self.module < states.len and states[self.module] != 0;
+}
+
+pub fn fixedCount(self: Function) usize {
+    return self.parameters.len -| @intFromBool(self.variadic != null);
+}
+
+pub fn hasValidPositionalCount(self: Function) bool {
+    return if (self.positional_count) |count| count <= self.fixedCount() else true;
+}
+
+pub fn positionalCount(self: Function) usize {
+    const fixed = self.fixedCount();
+    return if (self.positional_count) |count| @min(count, fixed) else fixed;
+}
+
+fn hasDefault(self: Function, index: usize) bool {
+    return (index < self.defaults.len and self.defaults[index] != null) or
+        (index < self.default_functions.len and self.default_functions[index] != null);
+}
+
+pub fn hasNamedParameters(self: Function) bool {
+    return self.positionalCount() < self.fixedCount();
+}
+
+pub fn requiredNamedParameter(self: Function) ?[]const u8 {
+    for (self.positionalCount()..self.fixedCount()) |index| if (!self.hasDefault(index)) {
+        return if (index < self.parameter_names.len) self.parameter_names[index] else "";
+    };
+    return null;
+}
+
+pub fn requiredPositionalCount(self: Function) usize {
+    var count = self.positionalCount();
+    while (count != 0 and self.hasDefault(count - 1)) count -= 1;
+    return count;
+}
+
+/// Whether a positional-only call (such as a mixfix template) with `count`
+/// positional arguments can invoke this function.
+pub fn acceptsPositionalCount(self: Function, count: usize) bool {
+    if (self.requiredNamedParameter() != null) return false;
+    return count >= self.requiredPositionalCount() and (if (self.variadic != null)
+        self.parameters.len != 0
+    else
+        count <= self.positionalCount());
+}
+
+pub fn acceptsCount(self: Function, count: usize) bool {
+    if (!self.hasValidPositionalCount()) return false;
+    if (self.defaults.len != 0 and self.defaults.len != self.parameters.len) return false;
+    if (self.default_functions.len != 0 and self.default_functions.len != self.parameters.len) return false;
+    const fixed = self.fixedCount();
+    if (self.variadic != null) {
+        if (self.parameters.len == 0) return false;
+        if (self.hasNamedParameters()) return count >= fixed;
+    } else if (count > fixed) return false;
+    for (@min(count, fixed)..fixed) |index| if (!self.hasDefault(index)) return false;
+    return true;
+}
