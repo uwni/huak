@@ -42,3 +42,36 @@ zig build bench -Dbench=vm -Doptimize=ReleaseFast -p "$prefix" -- mat
 - `code.frame_slots` 是每个函数的帧长之和，含局部槽和复用后的临时槽。`max_frame_slots` 是最大的单帧长度，两者均不计递归深度。`local_loads` 统计可达的局部读取指令，其中 `coalesced_loads` 条只需检查初始化，后续指令可直接读取该局部槽。这些都是静态计数。
 - `compile_memory` 和 `execute_memory` 分开用 [Counter](support/Counter.zig) 统计编译与整次执行的分配请求。执行包括 Runtime 和 Machine 的创建及销毁，借用编译好的程序。两者各自释放后存活字节必须归零。`allocations` 计成功分配次数，`allocated_bytes` 累计请求容量和扩容量，`peak_live_bytes` 计同时存活的请求容量峰值。`program_live_bytes` 为编译完成后程序持有的容量，含元数据和分配器余量。
 - `process_peak_rss_bytes` 为当前进程至此的常驻内存高水位，包含动态库和先前运行的负载。读数为零时基准报错。比较单项 RSS 时分别用 `-- 名称` 启动独立进程。
+
+## 动态指令与分派
+
+[独立基准](vm_dispatch.zig)使用同一组输入、优化编译和结果核验，各执行一次。只有该基准和它的测试在编译时打开探针。计时、分配量和 RSS 仍用上面的 `vm` 入口测量。
+
+```sh
+prefix=$(mktemp -d)
+zig build test -Dsuite=vm_dispatch -p "$prefix"
+zig build bench -Dbench=vm_dispatch -Doptimize=ReleaseFast -p "$prefix" > "$prefix/dispatch.jsonl"
+zig build bench -Dbench=vm_dispatch -Doptimize=ReleaseFast -p "$prefix" -- --check > "$prefix/check.jsonl"
+```
+
+每行的 `total` 和 `functions[].pcs[].work` 分别列出整次执行和各 PC 的计数。每个 PC 还列出操作码、模式、操作数和源码字节区间。
+
+- `dispatches` 统计进入[主取指循环](../src/language/machine/interpreter.zig)的次数。
+- `instructions` 统计实际执行的字节码指令。共用分派的后继只有在匹配并付费后才计入。一次分派可以执行两条指令，失效的合并提示不影响计数。
+- `vm_steps` 统计逻辑预算。相邻两次取指前的累计步数之差归给前一个 PC，最后一个 PC 结算到执行结束。迭代边的额外扣费不增加指令数。
+
+测量范围限于现有串行工作负载。基准拒绝启用任务调度的宿主和含批量排版路径的程序。[循环统计](vm/Loop.zig)在五项单函数输入中用源码起点及字节码控制流查找回边，按实际事件检查相邻 PC 和轮数。一次正常迭代从回边目的 PC 算到回边指令，包含最后一次范围推进。提前退出单独统计。全程不按平均值折算。
+
+下表是 `f1ca3b0` 的执行逻辑在 macOS arm64、Zig 0.17.1 ReleaseFast 下的测量。PC 区间含两端，实际跳过的 PC 不计。五项均未达到原目标。
+
+| 负载 | PC | 正常迭代数 | 每轮主分派 | 每轮执行指令 | 每轮逻辑步 | 目标区间 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| pi | 7–24 | 200000 | 16 | 18 | 22–29 | 8–12 |
+| fib | 17–26 | 198000 | 8 | 10 | 14–21 | 4–6 |
+| poly | 7–28 | 200000 | 20 | 22 | 26–33 | 9–13 |
+| mat | 103–120 | 262144 | 17 | 18 | 22–29 | 9–14 |
+| mandel | 44–81 | 434478 | 30 | 37 | 37 | 14–20 |
+
+`mandel` 正常路径跳过 PC 62。另有 17170 次经 PC 62 逃逸，每次 15 次分派、19 条指令。3566 次在 PC 47 达到上限，每次 3 次分派、4 条指令。退出次数由逐像素核验后的结果独立检查。
+
+`loop.normal`、`loop.escaped` 和 `loop.capped` 分别列出轮数与三项计数的最小值、最大值。正常轮的主分派和执行指令分别按最大值标记为 `above`、`within` 或 `below`。低于下限也通过。加上 `--check` 时，任一项超过上限会在写完全部结果后报 `InstructionTargetExceeded`。缺失回边、漏记 PC、轮数或结果不符在两种模式下都报错。

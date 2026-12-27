@@ -104,6 +104,16 @@ const Cursor = union(enum) {
 /// Keep Program and Host alive until deinit; diagnostic borrows this Machine.
 const Machine = @This();
 
+const profile_vm = @import("build_options").profile_vm;
+pub const InstructionProbe = struct {
+    ptr: *anyopaque,
+    vtable: *const VTable,
+    pub const Kind = enum { dispatch, follow };
+    pub const VTable = struct {
+        visit: *const fn (*anyopaque, u32, usize, Kind, u64) void,
+    };
+};
+
 gpa: std.mem.Allocator,
 arena: @import("ValueArena.zig"),
 program: *const bytecode.Program,
@@ -121,6 +131,7 @@ pending: std.ArrayList(function_calls.Pending) = .empty,
 identity: *const types.Ownership,
 failure: ?RuntimeDiagnostic = null,
 steps: u64 = 0,
+instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm) null else {},
 /// Frames retained by a suspended coordinating execution. They count
 /// towards the same limit and keep diagnostic limits in user units.
 outer_call_depth: usize = 0,
@@ -324,6 +335,17 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
 
 pub inline fn remaining(self: *const Machine) u64 {
     return self.limits.instructions -| self.steps;
+}
+
+/// A successful fetch owns its first step. Report the cumulative budget
+/// before that step so the next fetch delimits any extra charges.
+pub inline fn observeInstruction(self: *Machine, kind: InstructionProbe.Kind) void {
+    if (profile_vm) {
+        if (self.instruction_probe) |probe| {
+            const address = self.cursor.instruction;
+            probe.vtable.visit(probe.ptr, address.function, address.ip, kind, self.steps - 1);
+        }
+    }
 }
 
 /// Logical work within a single PC. Group only steps with no intervening

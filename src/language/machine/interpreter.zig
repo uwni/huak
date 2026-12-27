@@ -57,6 +57,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 self.cursor.instruction.ip = ip;
                 ip += 1;
                 self.steps += 1;
+                self.observeInstruction(.dispatch);
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
                         try scalars.execute(frame, ins, &power);
@@ -295,6 +296,7 @@ inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.
     const vm = frame.machine;
     vm.cursor.instruction.ip = ip.*;
     if (within_limit) vm.steps += 1 else try vm.charge(1);
+    vm.observeInstruction(.follow);
     ip.* += 1;
     switch (ins.follow) {
         .branch => if (!frame.values[ins.dst].boolean) {
