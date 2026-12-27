@@ -105,7 +105,8 @@ pub fn checkTypstReads(self: *Compiler, context: *Context) !void {
 }
 
 fn countCapture(self: *Compiler, count: *u32, span: Span) !void {
-    if (count.* == std.math.maxInt(u32) / 2) return self.fail(span, "Typst code reads more Huak values than the bytecode stack holds", .{});
+    const max_pairs = std.math.maxInt(@FieldType(bc.TypstCaptures, "pairs"));
+    if (count.* == max_pairs) return self.fail(span, "Typst instruction exceeds the limit of {d} capture pairs", .{max_pairs});
     count.* += 1;
 }
 
