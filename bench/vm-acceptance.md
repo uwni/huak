@@ -4,7 +4,7 @@
 
 ## 一段循环的三种计数
 
-运行 `huak disassemble bench/vm/pi.huak`。在 `61fa4df`，[这个脚本](vm/pi.huak)编译成 31 条指令，帧长 9 个槽。局部槽 `r0` 与 `r1` 保存 `i` 与 `x`，`r2..r4` 保存游标、终点和步长。4 个临时槽由表达式复用。
+在 `61fa4df`，[圆周率脚本](vm/pi.huak)编译成 31 条指令，帧长 9 个槽。局部槽 `r0` 与 `r1` 保存 `i` 与 `x`，`r2..r4` 保存游标、终点和步长。4 个临时槽由表达式复用。反汇编命令见下一节。
 
 | 指令地址 | 执行效果 |
 | --- | --- |
@@ -34,12 +34,13 @@
 ```sh
 prefix=$(mktemp -d)
 zig build test examples install lint -p "$prefix" --summary all
+"$prefix/bin/huak" disassemble bench/vm/pi.huak
+"$prefix/bin/huak" run packages/brushes/tests/seal_knife.huak
 zig build test -p "$prefix" -Dsuite=vscode
 zig build playground test -p "$prefix" -Dsuite=playground -Dtarget=wasm32-wasi
-"$prefix/bin/huak" disassemble bench/vm/pi.huak
 ```
 
-在 `packages/arrows`、`packages/circuit`、`packages/nodegraph`、`packages/plot` 目录分别运行 `zig run -OReleaseSafe tests/acceptance.zig -- HUAK LIBTYPST`，两个参数换成同一构建的 CLI 和动态库绝对路径。画笔包从仓库根目录运行 `huak run packages/brushes/tests/seal_knife.huak`。各包驱动所需的外部渲染和文件检查工具见对应源码。
+在 `packages/arrows`、`packages/circuit`、`packages/nodegraph`、`packages/plot` 目录分别运行 `zig run -OReleaseSafe tests/acceptance.zig -- HUAK LIBTYPST`，两个参数换成同一构建的 CLI 和动态库绝对路径。各包驱动所需的外部渲染和文件检查工具见对应源码。
 
 ## 差分范围
 
@@ -84,7 +85,7 @@ macOS arm64，Zig 0.17.1，ReleaseFast，脚本优化开启。按[基准方法](
 | record | 26.825 | 10.314 | 2.601 | 16.12→15.18 | 23265280→15310848 |
 | units | 49.786 | 18.888 | 2.636 | 15.98→16.10 | 6955008→7143424 |
 
-13 项执行倍率为 2.148 至 5.838。原定七项数值负载都达到 2 倍目标，其中 `pi`、`fib` 和 `mat` 达到 3 倍探索目标。另有 `list` 超过 3 倍。倍率只适用于表中的计算过程，不含启动、排版和图形导出。编译时间在 `mandel`、`string`、`dict`、`units` 分别增加 0.21、0.49、0.24、0.12 µs。4 个进程的 RSS 中位数中，11 项升高，`string` 与 `record` 降低。
+13 项执行倍率为 2.148 至 5.838。原定七项数值负载都达到 2 倍目标，其中 `pi`、`fib` 和 `mat` 达到 3 倍探索目标。另有 `list` 超过 3 倍。倍率只适用于表中的计算过程，不含启动、排版和图形导出。按取整前的中位数计算，`mandel`、`string`、`dict`、`units` 编译时间分别增加 0.22、0.49、0.24、0.12 µs。4 个进程的 RSS 中位数中，11 项升高，`string` 与 `record` 降低。
 
 ### 编译时间和进程峰值复测
 
