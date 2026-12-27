@@ -1,4 +1,5 @@
-//! Name tables, and declaring globals, locals, record types and default-expression functions.
+//! Name tables and lexical bindings. Global annotations may depend on
+//! signatures, but no initializer executes while resolving those types.
 const std = @import("std");
 const ast = @import("../ast.zig");
 const ast_walk = @import("../ast_walk.zig");
@@ -17,8 +18,6 @@ const Names = std.StringHashMapUnmanaged(Symbol);
 
 pub const Binding = struct { symbol: Symbol, local: bool, declaration: usize = 0, module: ?u32 = null, initializer: ?u32 = null };
 
-pub const ExpressionDefault = struct { expression: *ast.Expr, function: u32, kind: Type, span: Span };
-
 pub const Environment = struct {
     globals: Names = .{},
     functions: std.StringHashMapUnmanaged(u32) = .{},
@@ -29,10 +28,7 @@ pub const Environment = struct {
     module_index: u32,
 };
 
-fn parameterType(self: *Compiler, parameter: @FieldType(@FieldType(ast.Stmt, "value"), "parameter")) !Type {
-    if (parameter.annotation) |annotation| return self.typeOf(annotation);
-    return (try evaluation.constantValue(self, self.build.syntax_allocator, parameter.default.?, null)).valueType();
-}
+pub const GlobalAnnotation = struct { annotation: ast.Annotation, resolving: bool = false };
 
 pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {
     if (self.environment.globals.contains(name)) return self.fail(span, "duplicate declaration '{s}'", .{name});
@@ -45,8 +41,61 @@ pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bo
 }
 
 pub fn collectGlobals(self: *Compiler, statements: []const *ast.Stmt) !void {
-    var visitor: Declarations = .{ .compiler = self };
-    try ast_walk.walkStatements(&visitor, statements);
+    // Only top-level statements can introduce globals. Reserve all their
+    // slots before evaluating type(expr) in a parameter or a signature.
+    for (statements) |statement| switch (statement.value) {
+        .assignment => |a| if (a.declaration) try global(self, a.name, a.annotation, false, statement.span),
+        .exported => |e| if (e.value != null) try global(self, e.names[0].name, e.annotation, false, statement.span),
+        .parameter => |p| {
+            try global(self, p.name, p.annotation, true, statement.span);
+            const index = self.environment.globals.get(p.name).?.index;
+            // Only an inferred parameter needs its default during collection.
+            // Keep an explicit parameter's diagnostics at its declaration.
+            const default = if (p.annotation == null) try evaluation.constantValue(self, self.allocator, p.default.?, null) else null;
+            if (p.annotation == null) setGlobalType(self, p.name, default.?.valueType());
+            try self.parameters.append(self.build.syntax_allocator, .{
+                .name = p.name,
+                .global = index,
+                .default = default,
+                .kind = self.environment.globals.get(p.name).?.kind,
+                .span = statement.span,
+                .module = self.environment.module_index,
+            });
+        },
+        else => {},
+    };
+    for (self.parameters.items) |*param| {
+        _ = try resolveGlobal(self, null, param.global, param.span);
+        param.kind = self.global_types.items[param.global - self.global_base];
+    }
+}
+
+fn global(self: *Compiler, name: []const u8, annotation: ?ast.Annotation, readonly: bool, span: Span) !void {
+    const deferred = if (annotation) |ann| hasTypeOfAnnotation(ann) else false;
+    const kind = if (annotation != null and !deferred) try self.typeOf(annotation.?) else Type.any;
+    try declareGlobal(self, name, kind, readonly, deferred or annotation == null, span);
+    if (deferred) try self.global_annotations.put(self.build.syntax_allocator, self.environment.globals.get(name).?.index, .{ .annotation = annotation.? });
+}
+
+pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
+    const symbol = self.environment.globals.getPtr(name).?;
+    symbol.kind = kind;
+    symbol.inferable = false;
+    self.global_types.items[symbol.index - self.global_base] = kind;
+}
+
+/// Ordinary declarations resolve at their assignment site, with the current
+/// narrowings. A signature can request an explicit annotation earlier, in
+/// module scope. An unannotated initializer is never speculatively executed.
+pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span) anyerror!?Type {
+    const pending = self.global_annotations.getPtr(index) orelse return null;
+    const name = self.global_names.items[index - self.global_base];
+    if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
+    pending.resolving = true;
+    const kind = try self.typeOfInContext(context, pending.annotation);
+    setGlobalType(self, name, kind);
+    _ = self.global_annotations.remove(index);
+    return kind;
 }
 
 pub fn collectLocals(self: *Compiler, context: *Context, statements: []const *ast.Stmt) !void {
@@ -56,47 +105,26 @@ pub fn collectLocals(self: *Compiler, context: *Context, statements: []const *as
 
 pub const Declarations = struct {
     compiler: *Compiler,
-    context: ?*Context = null,
+    context: *Context,
 
-    fn declare(self: *Declarations, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {
-        const global = self.compiler.environment.unit.scopeAt(span.start) == 0;
-        if (self.context) |context| {
-            if (context.entry and global) return;
-            try declareLocal(self.compiler, context, name, kind, inferable, span);
-        } else if (global) try declareGlobal(self.compiler, name, kind, readonly, inferable, span);
+    fn declare(self: *Declarations, name: []const u8, annotation: ?ast.Annotation, span: Span) !void {
+        if (self.context.entry and self.compiler.environment.unit.scopeAt(span.start) == 0) return;
+        const deferred = annotation == null or hasTypeOfAnnotation(annotation.?);
+        const kind = if (deferred) Type.any else try self.compiler.typeOf(annotation.?);
+        try declareLocal(self.compiler, self.context, name, kind, deferred, span);
     }
     pub fn enter(self: *Declarations, node: ast_walk.Node) !bool {
         switch (node) {
             .statement => |statement| switch (statement.value) {
                 .function, .structure, .expand_block => return false,
-                .assignment => |value| if (value.declaration) {
-                    const has_type_of = if (value.annotation) |ann| hasTypeOfAnnotation(ann) else false;
-                    // Local `type(expr)` annotations are resolved at the assignment site once
-                    // preceding declarations have been inferred.
-                    const kind = if (value.annotation) |annotation|
-                        (if (has_type_of) Type.any else try self.compiler.typeOf(annotation))
-                    else
-                        Type.any;
-                    try self.declare(value.name, kind, false, value.annotation == null or has_type_of, statement.span);
-                },
-                .parameter => |value| if (self.context == null) {
-                    try self.declare(value.name, try parameterType(self.compiler, value), true, false, statement.span);
-                },
-                .exported => |value| if (value.value != null) {
-                    const has_type_of = if (value.annotation) |ann| hasTypeOfAnnotation(ann) else false;
-                    const kind = if (value.annotation) |annotation|
-                        (if (has_type_of) Type.any else try self.compiler.typeOf(annotation))
-                    else
-                        Type.any;
-                    try self.declare(value.names[0].name, kind, false, value.annotation == null or has_type_of, statement.span);
-                },
-                .for_loop => |value| if (self.context) |context| {
-                    try declareLocal(self.compiler, context, value.name, .any, true, value.name_span);
-                },
+                .assignment => |value| if (value.declaration) try self.declare(value.name, value.annotation, statement.span),
+                .exported => |value| if (value.value != null) try self.declare(value.names[0].name, value.annotation, statement.span),
+                .for_loop => |value| try declareLocal(self.compiler, self.context, value.name, .any, true, value.name_span),
                 else => {},
             },
             .expression => |expression| switch (expression.value) {
-                .comprehension => |comp| if (self.context) |context| {
+                .comprehension => |comp| {
+                    const context = self.context;
                     for (comp.clauses) |clause| if (clause == .for_clause) {
                         const item = clause.for_clause;
                         try declareLocal(self.compiler, context, item.name, .any, true, item.name_span);
@@ -117,78 +145,6 @@ pub fn declareLocal(self: *Compiler, context: *Context, name: []const u8, kind: 
     if (context.locals.contains(span.start)) return self.fail(span, "duplicate declaration '{s}'", .{name});
     const index = try context.temporary(kind, span);
     try context.locals.put(self.build.syntax_allocator, span.start, .{ .index = index, .kind = kind, .inferable = inferable, .available_after = span.end });
-}
-
-pub fn declareRecords(self: *Compiler) !void {
-    for (self.environment.unit.script.statements) |statement| {
-        if (statement.value != .structure) continue;
-        const structure = statement.value.structure;
-        if (self.environment.records.contains(structure.name) or Type.parse(structure.name) != null)
-            return self.fail(statement.span, "duplicate or builtin type '{s}'", .{structure.name});
-        const index = try self.narrow(self.build.records.items.len, statement.span);
-        try self.environment.records.put(self.build.syntax_allocator, structure.name, index);
-        try self.build.records.append(self.allocator, .{ .name = structure.name, .module = self.environment.module_index, .fields = &.{} });
-    }
-    for (self.environment.unit.script.statements) |statement| {
-        if (statement.value != .structure) continue;
-        const structure = statement.value.structure;
-        const fields = try self.allocator.alloc(bc.RecordField, structure.fields.len);
-        for (structure.fields, fields, 0..) |field, *destination, index| {
-            for (structure.fields[0..index]) |previous| if (std.mem.eql(u8, previous.name, field.name))
-                return self.fail(field.span, "duplicate field '{s}'", .{field.name});
-            destination.* = .{ .name = field.name, .kind = try self.typeOf(field.annotation), .span = field.span };
-        }
-        const record = &self.build.records.items[self.environment.records.get(structure.name).?];
-        record.fields = fields;
-        record.positional_count = structure.positional_count;
-    }
-}
-
-pub fn declareExpressionDefaults(self: *Compiler) !void {
-    for (self.environment.unit.script.statements) |statement| {
-        if (statement.value != .structure) continue;
-        const structure = statement.value.structure;
-        const record_index = self.environment.records.get(structure.name).?;
-        for (structure.fields, 0..) |field, index| {
-            const expression = field.default orelse continue;
-            const function = try self.narrow(self.output.items.len + self.function_base, field.span);
-            const kind = self.build.records.items[record_index].fields[index].kind;
-            @constCast(self.build.records.items[record_index].fields)[index].default_function = function;
-            try self.output.append(self.build.syntax_allocator, .{
-                .module = self.environment.module_index,
-                .name = try self.allocator.print("<{s}.{s} default>", .{ structure.name, field.name }),
-                .code = &.{},
-                .parameters = &.{},
-                .result = kind,
-                .local_types = &.{},
-                .span = field.span,
-            });
-            try self.output_locations.append(self.build.syntax_allocator, &.{});
-            try self.expression_defaults.append(self.build.syntax_allocator, .{ .expression = expression, .function = function, .kind = kind, .span = field.span });
-        }
-    }
-    // Function defaults use the same expression functions as struct fields.
-    // Literal defaults remain immutable Program values and need no call.
-    for (self.declarations.items[1..], 1..) |declaration, function_index| {
-        const function = declaration.?.value.function;
-        const layout = ast.ParameterLayout.init(function.params);
-        for (function.params, 0..) |param, ast_index| {
-            const expression = param.default orelse continue;
-            const slot = layout.slot(ast_index);
-            if (self.output.items[function_index].defaults[slot] != null) continue;
-            if (self.output.items[function_index].default_functions.len == 0) {
-                const slots = try self.allocator.alloc(?u32, function.params.len);
-                @memset(slots, null);
-                self.output.items[function_index].default_functions = slots;
-            }
-            const index: u32 = @intCast(self.output.items.len + self.function_base);
-            const kind = self.output.items[function_index].parameters[slot];
-            @constCast(self.output.items[function_index].default_functions)[slot] = index;
-            try self.output.append(self.build.syntax_allocator, .{ .module = self.environment.module_index, .name = try self.allocator.print("<{s}.{s} default>", .{ function.name, param.name }), .code = &.{}, .parameters = &.{}, .result = kind, .local_types = &.{}, .span = param.span });
-            try self.output_locations.append(self.build.syntax_allocator, &.{});
-            try self.expression_defaults.append(self.build.syntax_allocator, .{ .expression = expression, .function = index, .kind = kind, .span = param.span });
-        }
-    }
 }
 
 pub fn hasTypeOfAnnotation(annotation: ast.Annotation) bool {

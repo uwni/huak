@@ -1,0 +1,128 @@
+//! A default is independent of the supplied arguments. Resolve it once in
+//! the defining module. Applicability and the conversion at its return site
+//! depend on the concrete parameter type of each specialization.
+const std = @import("std");
+const ast = @import("../ast.zig");
+const bc = @import("../bytecode.zig");
+const Type = bc.Type;
+const Compiler = @import("Compiler.zig");
+const Context = @import("Context.zig");
+const Pool = @import("Pool.zig");
+const specialize = @import("specialize.zig");
+const declarations = @import("declarations.zig");
+const function_types = @import("../function_types.zig");
+const evaluation = @import("evaluation.zig");
+
+const Expression = struct {
+    body: Context.Body,
+    pool: Pool,
+    published: std.ArrayList(struct { kind: Type, function: u32 }) = .empty,
+
+    fn publish(self: *Expression, compiler: *Compiler, owner: []const u8, param: ast.Parameter, result: Type) !u32 {
+        for (self.published.items) |entry| if (entry.kind.eql(result)) return entry.function;
+        const index = try declarations.addDefault(compiler, owner, param.name, result, param.span);
+        const syntax = compiler.build.syntax_allocator;
+        var body = self.body;
+        if (self.published.items.len == 0) {
+            try self.pool.publish(compiler, body.code, body.locations);
+        } else {
+            // Another target conversion may optimize differently. It shares
+            // the immutable pool indices, never the mutable lowering columns.
+            body.code = try syntax.dupe(bc.Instruction, body.code);
+            body.locations = try syntax.dupe(bc.Location, body.locations);
+        }
+        body.install(compiler, index - compiler.function_base);
+        try self.published.append(syntax, .{ .kind = result, .function = index });
+        return index;
+    }
+};
+
+const Candidate = struct {
+    kind: Type,
+    value: union(enum) {
+        literal: struct { value: bc.Value, retained: bool = false },
+        expression: Expression,
+    },
+};
+
+pub const Defaults = union(enum) {
+    pending,
+    resolving,
+    resolved: []const ?*Candidate,
+};
+
+/// Check the defaults in source order, including ones later ruled out by a
+/// different positional argument. The source of a failure is the expression
+/// itself, regardless of which call first required its type.
+pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Span) anyerror![]const ?*Candidate {
+    const f = template.statement.value.function;
+    switch (template.defaults) {
+        .resolved => |items| return items,
+        .resolving => return compiler.fail(span, "cyclic type dependency in defaults of '{s}'", .{f.name}),
+        .pending => template.defaults = .resolving,
+    }
+    const saved = compiler.environment;
+    compiler.environment = compiler.build.environments[template.module];
+    defer compiler.environment = saved;
+    const syntax = compiler.build.syntax_allocator;
+    const info = template.parameters.?;
+    var items: []?*Candidate = &.{};
+    for (f.params, 0..) |param, i| {
+        const expression = param.default orelse continue;
+        if (items.len == 0) {
+            items = try syntax.alloc(?*Candidate, info.layout.fixed());
+            @memset(items, null);
+        }
+        const slot = info.layout.slot(i);
+        const expected = info.declared_kinds[slot];
+        const candidate = try syntax.create(Candidate);
+        if (try evaluation.defaultLiteral(compiler, syntax, expression, f.params)) |value| {
+            const actual = value.valueType();
+            if (expected) |kind| try compiler.require(kind, actual, expression.span);
+            candidate.* = .{ .kind = actual, .value = .{ .literal = .{ .value = value } } };
+        } else {
+            var pool: Pool = .{};
+            const compiled = try specialize.compileDefaultBody(compiler, expression, expected, param.span, &pool);
+            candidate.* = .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
+        }
+        items[slot] = candidate;
+    }
+    template.defaults = .{ .resolved = items };
+    return items;
+}
+
+pub fn publish(compiler: *Compiler, template: *specialize.Template, parameters: []const Type, slot: usize, span: bc.Span) !void {
+    const items = try resolve(compiler, template, span);
+    const layout = template.parameters.?.layout;
+    const owner = template.statement.value.function.name;
+    var constants: []?bc.Value = &.{};
+    var functions: []?u32 = &.{};
+    // Only a suffix of positional slots can be omitted. Named slots have
+    // independent defaults. Determine the suffix before retaining payloads.
+    var required: usize = 0;
+    for (items, 0..) |entry, i| {
+        if (i >= layout.positional) break;
+        const candidate = entry orelse continue;
+        if (!function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) required = i + 1;
+    }
+    for (items[required..], required..) |entry, i| {
+        const candidate = entry orelse continue;
+        if (i >= layout.positional and !function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) continue;
+        switch (candidate.value) {
+            .literal => |*literal| {
+                if (constants.len == 0) constants = try declarations.defaultSlots(compiler, bc.Value, parameters.len);
+                if (!literal.retained) {
+                    literal.value = try Pool.retain(compiler.allocator, literal.value);
+                    literal.retained = true;
+                }
+                constants[i] = literal.value;
+            },
+            .expression => |*expr| {
+                if (functions.len == 0) functions = try declarations.defaultSlots(compiler, u32, parameters.len);
+                functions[i] = try expr.publish(compiler, owner, layout.at(i), parameters[i]);
+            },
+        }
+    }
+    compiler.output.items[slot].defaults = constants;
+    compiler.output.items[slot].default_functions = functions;
+}

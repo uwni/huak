@@ -100,13 +100,13 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
             order.binding.params.variadic = kinds[slot];
         } else if (param.default) |expression| {
             const emit = !context.type_only and order.binding.slots[slot] == .empty;
-            const allocator = if (emit) self.allocator else self.build.syntax_allocator;
+            const allocator = if (emit) context.payloadAllocator() else self.build.syntax_allocator;
             defaults[slot] = try evaluation.constantValue(self, allocator, expression, params);
             try self.require(kinds[slot], defaults[slot].?.valueType(), expression.span);
         }
     }
     self.environment = caller;
-    var bound = try order.compile(self, context, definition.name, invocation.args, span);
+    var bound = try order.compile(self, context, definition.name, invocation.args, null, span);
     if (layout.rest != null) {
         const rest = bound.suffix(try self.narrow(fixed, span));
         bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));
@@ -115,7 +115,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     if (params.len > 1) {
         const slots = try self.build.syntax_allocator.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
-        const index = try calls.appendArgumentBinding(self, context, slots, span);
+        const index = try context.argumentBinding(slots, span);
         bound = (try context.emit(.{ .op = .bind_arguments, .a = index, .b = bound.len }, bound, span)).values;
     }
     self.environment = owner;

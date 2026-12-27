@@ -13,11 +13,13 @@ const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const expressions = @import("expressions.zig");
 const calls = @import("calls.zig");
+const declarations = @import("declarations.zig");
 const modules = @import("modules.zig");
 const specialize = @import("specialize.zig");
+const defaults = @import("template_defaults.zig");
 const ungroup = ast.ungroup;
 
-const TemplateParams = struct {
+pub const TemplateParams = struct {
     layout: ast.ParameterLayout,
     names: []const []const u8,
     declared_kinds: []const ?Type,
@@ -25,8 +27,13 @@ const TemplateParams = struct {
     bind_params: arguments.Parameters,
 };
 
-fn prepareTemplateParams(self: *Compiler, template: specialize.Template) !TemplateParams {
+fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: Span) !*const TemplateParams {
+    if (template.parameters) |params| return params;
     const function = template.statement.value.function;
+    if (template.resolving_parameters)
+        return self.fail(span, "cyclic type dependency in signature of '{s}'", .{function.name});
+    template.resolving_parameters = true;
+    defer template.resolving_parameters = false;
     const syntax = self.build.syntax_allocator;
     const layout = ast.ParameterLayout.init(function.params);
     const fixed = layout.fixed();
@@ -50,7 +57,8 @@ fn prepareTemplateParams(self: *Compiler, template: specialize.Template) !Templa
         declared_variadic = try self.typeOf(function.params[vi].annotation.?);
     }
 
-    return .{
+    const params = try syntax.create(TemplateParams);
+    params.* = .{
         .layout = layout,
         .names = names,
         .declared_kinds = declared_kinds,
@@ -62,6 +70,8 @@ fn prepareTemplateParams(self: *Compiler, template: specialize.Template) !Templa
             .variadic = declared_variadic,
         },
     };
+    template.parameters = params;
+    return params;
 }
 
 const BoundTemplateArgs = struct {
@@ -75,7 +85,7 @@ const BoundTemplateArgs = struct {
 fn bindTemplateArgs(
     self: *Compiler,
     context: *Context,
-    info: TemplateParams,
+    info: *const TemplateParams,
     args: []const *ast.Expr,
     labels: []const ?[]const u8,
     callee_name: []const u8,
@@ -111,10 +121,10 @@ pub fn compileTemplateCall(
     skip: usize,
     span: Span,
 ) anyerror!Context.Ref {
-    const template = self.build.templates.items[template_id];
+    const template = &self.build.templates.items[template_id];
     const function = template.statement.value.function;
     const syntax = self.build.syntax_allocator;
-    const info = try prepareTemplateParams(self, template);
+    const info = try prepareTemplateParams(self, template, span);
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
     var bound = try bindTemplateArgs(self, context, info, args, labels, call.name);
@@ -125,28 +135,26 @@ pub fn compileTemplateCall(
             slot_types[slot] = info.declared_kinds[slot] orelse supplied_type;
         } else {
             const param = info.layout.at(slot);
-            const default_expr = param.default orelse {
+            if (param.default == null) {
                 if (slot >= info.layout.positional)
                     return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ info.names[slot], call.name })
                 else
                     return self.fail(span, "missing argument '{s}' for '{s}'", .{ info.names[slot], call.name });
-            };
+            }
             if (info.declared_kinds[slot]) |exp| {
                 slot_types[slot] = exp;
             } else {
-                const saved_env = self.environment;
-                self.environment = self.build.environments[template.module];
-                defer self.environment = saved_env;
-                slot_types[slot] = try specialize.evalTypeOf(self, null, default_expr);
+                slot_types[slot] = (try defaults.resolve(self, template, span))[slot].?.kind;
             }
         }
     }
     if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
-    const callee_params = arguments.Parameters.bytecode(calls.callFunction(self, instantiated.function));
+    const callee = declarations.descriptor(self, instantiated);
+    const callee_params = arguments.Parameters.bytecode(callee);
     const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.layout.fixed()], &bound.slots, bound.inputs, callee_params, call.name, span);
-    return context.define(.{ .op = .call, .a = instantiated.function, .b = inputs.len }, inputs, instantiated.result, span);
+    return context.define(.{ .op = .call, .a = instantiated, .b = inputs.len }, inputs, callee.result, span);
 }
 
 /// Resolve `expr` if it directly names a polymorphic template function
@@ -184,10 +192,10 @@ pub fn compileTemplateWith(
     call: @FieldType(@FieldType(ast.Expr, "value"), "call"),
     span: Span,
 ) anyerror!Context.Ref {
-    const template = self.build.templates.items[template_id];
+    const template = &self.build.templates.items[template_id];
     const function = template.statement.value.function;
     const syntax = self.build.syntax_allocator;
-    const info = try prepareTemplateParams(self, template);
+    const info = try prepareTemplateParams(self, template, span);
     const args = call.args[1..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[1..];
 
@@ -209,13 +217,13 @@ pub fn compileTemplateWith(
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
     if (callee.origin) |site| {
-        const fn_const = try self.addConstant(.{ .function = .{ .bytecode = instantiated.function } }, call.args[0].span);
+        const fn_const = try context.immediate(site.constant, .{ .constant = .{ .function = .{ .bytecode = instantiated } } }, call.args[0].span);
         context.code.items(.instruction)[site.constant].a = fn_const;
     }
 
-    const names = try calls.callNames(self, context, call.argument_names, 1, span);
+    const names = try context.callNames(call.argument_names, 1, span);
     const bound_function = try context.fixed(.{ .op = .bind_function, .a = names, .b = bound.inputs.len }, callee.withArguments(bound.inputs), span);
-    const concrete_sig = try function_types.fromBytecode(syntax, calls.callFunction(self, instantiated.function));
+    const concrete_sig = try function_types.fromBytecode(syntax, declarations.descriptor(self, instantiated));
     const remaining = try function_types.partialApply(syntax, concrete_sig, bound.pos_seen, bound.bound_named.items);
     return bound_function.as(.functionSignature(try self.internFunctionType(remaining)));
 }
@@ -228,11 +236,11 @@ pub fn instantiateForExpected(
     expected_sig_id: u32,
     span: Span,
 ) anyerror!Context.Ref {
-    const template = self.build.templates.items[template_id];
+    const template = &self.build.templates.items[template_id];
     const function = template.statement.value.function;
     const expected_sig = self.build.function_types.items[expected_sig_id];
     const syntax = self.build.syntax_allocator;
-    const info = try prepareTemplateParams(self, template);
+    const info = try prepareTemplateParams(self, template, span);
 
     if (info.layout.requiredPositionalCount() > expected_sig.requiredPositionalCount() or
         (info.declared_variadic == null and expected_sig.positional_count > info.layout.positional) or
@@ -242,10 +250,6 @@ pub fn instantiateForExpected(
     }
 
     const slot_types = try syntax.alloc(Type, function.params.len);
-    const saved_env = self.environment;
-    self.environment = self.build.environments[template.module];
-    defer self.environment = saved_env;
-
     for (0..info.layout.fixed()) |slot| {
         const param = info.layout.at(slot);
         const declared = info.declared_kinds[slot];
@@ -260,8 +264,8 @@ pub fn instantiateForExpected(
                     slot_types[slot] = exp_param;
                 }
             } else {
-                const def_expr = param.default orelse return self.fail(span, "polymorphic function '{s}' does not match expected type {f}", .{ function.name, self.fmtType(Type.functionSignature(expected_sig_id)) });
-                slot_types[slot] = declared orelse try specialize.evalTypeOf(self, null, def_expr);
+                if (param.default == null) return self.fail(span, "polymorphic function '{s}' does not match expected type {f}", .{ function.name, self.fmtType(Type.functionSignature(expected_sig_id)) });
+                slot_types[slot] = declared orelse (try defaults.resolve(self, template, span))[slot].?.kind;
             }
         } else {
             if (expected_sig.findNamed(param.name)) |exp_named| {
@@ -275,19 +279,18 @@ pub fn instantiateForExpected(
                     slot_types[slot] = exp_named.kind;
                 }
             } else {
-                const def_expr = param.default orelse return self.fail(span, "polymorphic function '{s}' does not match expected type {f}", .{ function.name, self.fmtType(Type.functionSignature(expected_sig_id)) });
-                slot_types[slot] = declared orelse try specialize.evalTypeOf(self, null, def_expr);
+                if (param.default == null) return self.fail(span, "polymorphic function '{s}' does not match expected type {f}", .{ function.name, self.fmtType(Type.functionSignature(expected_sig_id)) });
+                slot_types[slot] = declared orelse (try defaults.resolve(self, template, span))[slot].?.kind;
             }
         }
     }
     if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
-    self.environment = saved_env;
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
-    const concrete_sig = try function_types.fromBytecode(syntax, calls.callFunction(self, instantiated.function));
+    const concrete_sig = try function_types.fromBytecode(syntax, declarations.descriptor(self, instantiated));
     const concrete_type = Type.functionSignature(try self.internFunctionType(concrete_sig));
     try self.require(Type.functionSignature(expected_sig_id), concrete_type, span);
-    const callee = try context.constant(.{ .function = .{ .bytecode = instantiated.function } }, span);
+    const callee = try context.constant(.{ .function = .{ .bytecode = instantiated } }, span);
     return callee.as(concrete_type);
 }
 

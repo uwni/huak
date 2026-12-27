@@ -1,5 +1,4 @@
 //! Unary and binary operators, and the dimension and operand-type rules.
-const std = @import("std");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
@@ -10,17 +9,14 @@ const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
 const function_types = @import("../function_types.zig");
-const ungroup = ast.ungroup;
+const evaluation = @import("evaluation.zig");
 
 /// Unary and binary operators, `and`/`or`/`??` short-circuiting.
 pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     const span = expression_.span;
     switch (expression_.value) {
         .unary => |unary| {
-            const literal = ungroup(unary.operand);
-            if (unary.op == .negate and literal.value == .integer and literal.value.integer == @as(u64, 1) << 63) {
-                return context.constant(.{ .int = std.math.minInt(i64) }, span);
-            }
+            if (evaluation.signedMinimum(unary)) |minimum| return context.constant(minimum, span);
             const operand = try expressions.compileExpression(self, context, unary.operand);
             const kind = operand.kind;
             switch (unary.op) {

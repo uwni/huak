@@ -7,7 +7,7 @@ const builtin = @import("../builtin.zig");
 const Span = source.Span;
 const precedence = @import("../precedence.zig");
 const modules = @import("modules.zig");
-const calls = @import("calls.zig");
+const declarations = @import("declarations.zig");
 const template_calls = @import("template_calls.zig");
 const Compiler = @import("Compiler.zig");
 
@@ -43,6 +43,11 @@ pub fn collectPrecedence(self: *Compiler) !void {
         try self.environment.group_names.put(scratch, group.name, id);
     }
     if (self.environment.group_names.count() != 0) try linkPrecedenceRelations(self);
+}
+
+/// This pass only needs arity, so it can validate all declarations without
+/// requesting the bodies of functions with an inferred result.
+pub fn checkMixfix(self: *Compiler) !void {
     for (self.environment.unit.headers.operators) |header| {
         const statement = header.statement;
         const binding = statement.value.mixfix_binding;
@@ -64,7 +69,7 @@ pub fn collectPrecedence(self: *Compiler) !void {
         const arity = binding.form.arity();
         switch (target orelse return self.fail(statement.span, "mixfix binding requires a callable function '{s}'", .{name})) {
             inline .function, .builtin => |index, kind| {
-                const callee = if (kind == .function) calls.callFunction(self, index) else builtin.signature(index);
+                const callee = if (kind == .function) declarations.descriptor(self, index) else builtin.signature(index);
                 if (kind == .function) if (callee.requiredNamedParameter()) |missing|
                     return self.fail(statement.span, "mixfix function '{s}' has required named parameter '{s}'", .{ name, missing });
                 if (!callee.acceptsPositionalCount(arity)) return self.fail(statement.span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });

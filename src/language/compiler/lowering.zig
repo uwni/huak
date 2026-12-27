@@ -1,7 +1,5 @@
 //! Lowering a module graph in dependency order, and each unit through declarations, signatures, precedence, bodies and publication into the build.
 const std = @import("std");
-const ast = @import("../ast.zig");
-const ast_walk = @import("../ast_walk.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
 const Type = bc.Type;
@@ -12,18 +10,15 @@ const precedence = @import("../precedence.zig");
 const Diagnostic = source.Diagnostic;
 const symbols = @import("symbols.zig");
 const modules = @import("modules.zig");
-const evaluation = @import("evaluation.zig");
+const declarations = @import("declarations.zig");
 const groups = @import("groups.zig");
 const statements = @import("statements.zig");
 const typst = @import("typst.zig");
-const expressions = @import("expressions.zig");
 const specialize = @import("specialize.zig");
 const function_types = @import("../function_types.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const Environment = symbols.Environment;
-const namedConstant = expressions.namedConstant;
-const DefaultReferences = evaluation.DefaultReferences;
 
 pub const Build = struct {
     allocator: std.mem.Allocator,
@@ -49,132 +44,15 @@ pub const Build = struct {
     precedence: precedence.Table,
 };
 
-/// Compile a concrete declared function (index in `1..compiler.declarations.len`)
-/// on demand so forward calls to `-> _` functions resolve their inferred return type.
-pub fn ensureConcreteFunctionCompiled(self: *Compiler, local_index: usize, call_span: Span) anyerror!void {
-    if (local_index == 0 or local_index >= self.inferred_state.items.len) return;
-    switch (self.inferred_state.items[local_index]) {
-        .ready => return,
-        .compiling => {
-            const function = self.declarations.items[local_index].?.value.function;
-            return self.fail(call_span, "recursive function '{s}' with inferred return type '_' requires an explicit return type", .{function.name});
-        },
-        .pending => {
-            try compileDeclaredFunction(self, local_index);
-        },
-    }
-}
-
-fn compileDeclaredFunction(self: *Compiler, local_index: usize) anyerror!void {
-    const statement = self.declarations.items[local_index].?;
-    const function = statement.value.function;
-    const is_inferred = function.result != null and function.result.?.value == .inferred;
-    if (is_inferred) self.inferred_state.items[local_index] = .compiling;
-
-    const saved_env = self.environment;
-    const owner_module = self.output.items[local_index].module;
-    self.environment = self.build.environments[owner_module];
-    defer self.environment = saved_env;
-
-    var context = Context.init(self, false, true, .unit);
-    const layout = ast.ParameterLayout.init(function.params);
-    for (0..function.params.len) |slot| {
-        const parameter = layout.at(slot);
-        try symbols.declareLocal(self, &context, parameter.name, self.output.items[local_index].parameters[slot], false, parameter.span);
-    }
-    const known_result: ?Type = if (is_inferred) null else self.output.items[local_index].result;
-    const final_result = try specialize.compileFunctionBody(self, &context, statement, function.result, known_result);
-    self.output.items[local_index].result = final_result;
-    context.finish().install(self, local_index);
-    self.inferred_state.items[local_index] = .ready;
-}
-
 fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagnostic: *?Diagnostic) !void {
     const memory = build.allocator;
     var compiler = try Compiler.init(memory, diagnostic, unit, module_index, build);
-    try compiler.declarations.append(build.syntax_allocator, null);
-    try compiler.inferred_state.append(build.syntax_allocator, .ready);
-    try symbols.declareRecords(&compiler);
     try modules.collectImportedSymbols(&compiler);
-    for (unit.script.statements) |statement| if (statement.value == .function) {
-        const function = statement.value.function;
-        if (unit.resolver().namespace(0, function.name) != null) return compiler.fail(statement.span, "function '{s}' conflicts with an import namespace", .{function.name});
-        if (unit.resolver().callable(0, function.name).member != null) return compiler.fail(statement.span, "function '{s}' conflicts with an imported binding", .{function.name});
-        if (compiler.environment.functions.contains(function.name) or compiler.environment.templates.contains(function.name) or compiler.environment.records.contains(function.name) or namedConstant(function.name) != null) return compiler.fail(statement.span, "duplicate function '{s}'", .{function.name});
-        if (ast.isPolymorphic(function.params)) {
-            const tid = try compiler.narrow(build.templates.items.len, statement.span);
-            try build.templates.append(build.syntax_allocator, .{ .module = module_index, .statement = statement });
-            try compiler.environment.templates.put(build.syntax_allocator, function.name, tid);
-        } else {
-            const index = try compiler.narrow(compiler.declarations.items.len + compiler.function_base, statement.span);
-            try compiler.environment.functions.put(build.syntax_allocator, function.name, index);
-            try compiler.declarations.append(build.syntax_allocator, statement);
-            const is_inferred = function.result != null and function.result.?.value == .inferred;
-            try compiler.inferred_state.append(build.syntax_allocator, if (is_inferred) .pending else .ready);
-        }
-    };
-    // Collect globals before resolving function signatures so parameter and
-    // return `type(...)` annotations can reference explicitly typed globals.
-    try symbols.collectGlobals(&compiler, unit.script.statements);
-    // Resolve every signature before compiling bodies, including forward calls.
-    // Local and imported calls then share the same bytecode function metadata.
-    try compiler.output.append(build.syntax_allocator, .{ .name = "<script>", .code = &.{}, .parameters = &.{}, .result = .unit, .local_types = &.{}, .module = module_index });
-    try compiler.output_locations.append(build.syntax_allocator, &.{});
-    for (compiler.declarations.items[1..]) |declaration| {
-        const statement = declaration.?;
-        const function = statement.value.function;
-        const parameters = try memory.alloc(Type, function.params.len);
-        const parameter_names = try memory.alloc([]const u8, function.params.len);
-        var defaults: []?Value = &.{};
-        for (function.params) |parameter| if (parameter.default != null) {
-            defaults = try memory.alloc(?Value, function.params.len);
-            @memset(defaults, null);
-            break;
-        };
-        var variadic: ?Type = null;
-        const layout = ast.ParameterLayout.init(function.params);
-        for (function.params, 0..) |parameter, ast_index| {
-            const slot = layout.slot(ast_index);
-            parameter_names[slot] = parameter.name;
-            const declared = try compiler.typeOf(parameter.annotation.?);
-            parameters[slot] = if (parameter.variadic) .list else declared;
-            if (parameter.variadic) variadic = declared;
-            if (parameter.default) |expression| {
-                var references: DefaultReferences = .{ .compiler = &compiler, .parameters = function.params };
-                try ast_walk.walk(&references, .{ .expression = expression });
-                if (!references.dynamic) {
-                    const value = try evaluation.constantValue(&compiler, compiler.allocator, expression, function.params);
-                    try compiler.require(declared, value.valueType(), expression.span);
-                    defaults[slot] = value;
-                }
-            }
-        }
-        const resolved_result: Type = if (function.result) |annotation| blk: {
-            if (annotation.value == .inferred) break :blk .any;
-            if (symbols.hasTypeOfAnnotation(annotation)) {
-                // Defer `type(expr)` resolution until all concrete function signatures exist.
-                break :blk .any;
-            }
-            break :blk try compiler.typeOf(annotation);
-        } else .unit;
-        try compiler.output.append(build.syntax_allocator, .{ .name = function.name, .code = &.{}, .parameters = parameters, .parameter_names = parameter_names, .positional_count = layout.positional, .defaults = defaults, .variadic = variadic, .result = resolved_result, .local_types = &.{}, .span = statement.span, .module = module_index });
-        try compiler.output_locations.append(build.syntax_allocator, &.{});
-    }
-    try symbols.declareExpressionDefaults(&compiler);
+    try declarations.collect(&compiler);
     try groups.collectPrecedence(&compiler);
-    // Resolve concrete `-> type(expr)` return annotations now that parameters, globals, and functions exist.
-    for (compiler.declarations.items[1..], 1..) |declaration, index| {
-        const function = declaration.?.value.function;
-        const annotation = function.result orelse continue;
-        if (annotation.value == .inferred or !symbols.hasTypeOfAnnotation(annotation)) continue;
-        var param_ctx = Context.init(&compiler, false, false, .unit);
-        const layout = ast.ParameterLayout.init(function.params);
-        for (0..function.params.len) |slot| {
-            const parameter = layout.at(slot);
-            try symbols.declareLocal(&compiler, &param_ctx, parameter.name, compiler.output.items[index].parameters[slot], false, parameter.span);
-        }
-        compiler.output.items[index].result = try compiler.typeOfInContext(&param_ctx, annotation);
-    }
+    try symbols.collectGlobals(&compiler, unit.script.statements);
+    try declarations.resolve(&compiler);
+    try groups.checkMixfix(&compiler);
     var entry = Context.init(&compiler, true, false, .unit);
     if (unit.file_value) |value| {
         const span: Span = .{ .start = 0, .end = unit.source_text.len };
@@ -199,14 +77,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         _ = try entry.effect(.{ .op = .return_value }, result.window(), finish);
     }
     entry.finish().install(&compiler, 0);
-    for (compiler.declarations.items[1..], 1..) |_, index| {
-        if (compiler.output.items[index].code.len != 0) continue;
-        try compileDeclaredFunction(&compiler, index);
-    }
-    for (compiler.expression_defaults.items) |default| {
-        const body = try specialize.compileDefaultBody(&compiler, default.expression, default.kind, default.span);
-        body.install(&compiler, default.function - compiler.function_base);
-    }
+    try declarations.finish(&compiler);
 
     for (compiler.global_names.items) |local_name| {
         try build.names.append(memory, if (module_index == 0) local_name else try memory.print("{s}::{s}", .{ unit.name, local_name }));

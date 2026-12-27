@@ -181,3 +181,94 @@ test "nested specializations preserve default indices, locals and source locatio
         }
     }
 }
+
+test "unavailable defaults retain neither payload arrays nor expression immediates" {
+    const input =
+        \\fn choose(; a:int, b:int) -> int; a+b; end
+        \\fn discard(a:dict={"unused":["literal"]}, b:int=block
+        \\    hidden := "hidden body"
+        \\    cb := choose
+        \\    cb(b:231, a:45)+choose(b:7, a:5)
+        \\end, c=["rejected"]; d={"hidden":[0]}) -> int; b; end
+        \\answer := discard({}, 12, true, d:1)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        errdefer if (diagnostic) |d| std.debug.print("{s} at {d}\n", .{ d.text(), d.span.start });
+        var program = try compile(std.testing.allocator, input, "discarded.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        try std.testing.expectEqual(0, program.argument_names.len);
+        try std.testing.expectEqual(0, program.argument_bindings.len);
+        for (program.constants) |value| switch (value) {
+            .string, .list, .dict, .function => return error.UnusedConstant,
+            .int => |n| try std.testing.expect(n == 12 or n == 1),
+            else => {},
+        };
+        for (program.functions) |function| {
+            try std.testing.expectEqual(0, function.defaults.len);
+            try std.testing.expectEqual(0, function.default_functions.len);
+            try std.testing.expect(!std.mem.endsWith(u8, function.name, " default>"));
+        }
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try std.testing.expectEqual(12, machine.getGlobal("answer").?.int);
+    }
+}
+
+fn exercisePublishedDefaults(allocator: std.mem.Allocator, optimize: bool) !void {
+    const input =
+        \\fn mark(; a:int, b:int) -> int; a+b; end
+        \\fn id(x) -> type(x); x; end
+        \\fn read(a:dict={"key":["kept"]}, b=block
+        \\    cb := mark
+        \\    bound := id.with(17)
+        \\    cb(b:1,a:2) + mark(b:3,a:4) + bound()
+        \\end, c=0) -> list; [a,b,c]; end
+        \\hidden := read({}, 9, "rejected")
+        \\as_int := read()
+        \\other := read()
+        \\as_float:fn(dict=_, float=_, int=_) -> list := read
+        \\converted := as_float()
+        \\nested := as_int[0]["key"]
+        \\nested += "unique"
+    ;
+    var diagnostic: ?Diagnostic = null;
+    errdefer if (diagnostic) |d| std.debug.print("{s} at {d}\n", .{ d.text(), d.span.start });
+    var program = try compile(allocator, input, "kept.huak", .{ .optimize = optimize }, &diagnostic);
+    defer program.deinit();
+    try std.testing.expectEqual(1, program.argument_names.len);
+    try std.testing.expectEqual(1, program.argument_bindings.len);
+    var machine = try @import("../../Machine.zig").init(allocator, &program, .{}, .{});
+    defer machine.deinit();
+    _ = try machine.execute(&.{});
+    try std.testing.expectEqual(9, machine.getGlobal("hidden").?.list.get(1).int);
+    try std.testing.expectEqual(27, machine.getGlobal("as_int").?.list.get(1).int);
+    try std.testing.expectEqual(27.0, machine.getGlobal("converted").?.list.get(1).number);
+    const other = machine.getGlobal("other").?.list.get(0).dict.entries.get("key").?.list;
+    try std.testing.expectEqual(1, other.len());
+    try std.testing.expectEqualStrings("kept", other.get(0).string);
+    try std.testing.expectEqual(2, machine.getGlobal("nested").?.list.len());
+}
+
+test "deferred defaults publish only accepted bodies and share immutable slots across result conversions" {
+    for ([_]bool{ false, true }) |optimize| try exercisePublishedDefaults(std.testing.allocator, optimize);
+    var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
+    try std.testing.checkAllAllocationFailures(stable.allocator(), exercisePublishedDefaults, .{false});
+}
+
+test "unary constant failures retain their arithmetic cause and exact source" {
+    const expression = "-(-9223372036854775808)";
+    const cases = [_][]const u8{
+        "param n=" ++ expression,
+        "fn f(n:int=" ++ expression ++ ") -> int; n; end",
+        "fn f(n=" ++ expression ++ ") -> int; 1; end; f(2)",
+    };
+    for (cases) |input| for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "sign.huak", .{ .optimize = optimize }, &diagnostic));
+        const detail = diagnostic.?;
+        try std.testing.expectEqualStrings("invalid constant parameter default: Overflow", detail.text());
+        try std.testing.expectEqualStrings(expression, input[detail.span.start..detail.span.end]);
+    };
+}

@@ -11,12 +11,12 @@ const modules = @import("modules.zig");
 const groups = @import("groups.zig");
 const symbols = @import("symbols.zig");
 const lowering = @import("lowering.zig");
+const declarations = @import("declarations.zig");
 const specialize = @import("specialize.zig");
 const Context = @import("Context.zig");
 const function_types = @import("../function_types.zig");
 const Compiler = @This();
 const Environment = symbols.Environment;
-const ExpressionDefault = symbols.ExpressionDefault;
 const Build = lowering.Build;
 
 environment: *Environment,
@@ -27,13 +27,15 @@ diagnostic: *?Diagnostic,
 global_names: std.ArrayList([]const u8) = .empty,
 global_types: std.ArrayList(Type) = .empty,
 readonly_globals: std.ArrayList(bool) = .empty,
-declarations: std.ArrayList(?*ast.Stmt) = .empty,
-inferred_state: std.ArrayList(enum { ready, pending, compiling }) = .empty,
-expression_defaults: std.ArrayList(ExpressionDefault) = .empty,
+global_annotations: std.AutoHashMapUnmanaged(u32, symbols.GlobalAnnotation) = .{},
+functions: std.ArrayList(declarations.Function) = .empty,
+records: std.ArrayList(declarations.Record) = .empty,
+expression_defaults: std.ArrayList(declarations.ExpressionDefault) = .empty,
 output: std.ArrayList(bc.Function) = .empty,
 output_locations: std.ArrayList([]bc.Location) = .empty,
 constants: std.ArrayList(Value) = .empty,
 parameters: std.ArrayList(bc.Parameter) = .empty,
+next_parameter: usize = 0,
 exports: std.ArrayList(bc.Export) = .empty,
 export_names: std.StringHashMapUnmanaged(void) = .{},
 default_output: ?bc.Output = null,
@@ -145,6 +147,15 @@ pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {
     return index;
 }
 
+/// The slot is the function's identity from declaration through publication.
+/// Keep both columns aligned even when lowering one signature needs another.
+pub fn addFunction(self: *Compiler, function: bc.Function) !u32 {
+    const index = try self.narrow(self.output.items.len + self.function_base, function.span);
+    try self.output.append(self.build.syntax_allocator, function);
+    try self.output_locations.append(self.build.syntax_allocator, &.{});
+    return index;
+}
+
 /// Keep the declaration's spelling in the constant pool so the usual
 /// runtime slot check can compare identical slices. Equal names from
 /// other records, pooled constants or external programs still work.
@@ -153,7 +164,7 @@ const Field = struct { slot: u32, name: []const u8, kind: Type };
 pub fn recordField(self: *Compiler, kind: Type, name: []const u8, span: Span) !?Field {
     const record_index = kind.recordIndex() orelse return null;
     if (record_index >= self.build.records.items.len) return self.fail(span, "invalid struct type", .{});
-    const record = self.build.records.items[record_index];
+    const record = try declarations.record(self, record_index, span);
     for (record.fields, 0..) |field, index| if (std.mem.eql(u8, field.name, name))
         return .{ .slot = try self.narrow(index + 1, span), .name = field.name, .kind = field.kind };
     return self.fail(span, "type {s} has no field '{s}'", .{ record.name, name });

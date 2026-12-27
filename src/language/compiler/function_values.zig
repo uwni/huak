@@ -10,18 +10,17 @@ const Span = source.Span;
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const expressions = @import("expressions.zig");
-const lowering = @import("lowering.zig");
+const declarations = @import("declarations.zig");
 const modules = @import("modules.zig");
-const calls = @import("calls.zig");
 const template_calls = @import("template_calls.zig");
 const CallTarget = modules.CallTarget;
 
 pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, expected: ?Type, span: Span) anyerror!Context.Ref {
     switch (target) {
         .function => |index| {
-            if (index >= self.function_base) try lowering.ensureConcreteFunctionCompiled(self, index - self.function_base, span);
+            const function = try declarations.function(self, index, span);
             const callee = try context.constant(.{ .function = .{ .bytecode = index } }, span);
-            const sig = try function_types.fromBytecode(self.build.syntax_allocator, calls.callFunction(self, index));
+            const sig = try function_types.fromBytecode(self.build.syntax_allocator, function);
             return callee.as(.functionSignature(try self.internFunctionType(sig)));
         },
         .builtin => |id| {
@@ -109,7 +108,7 @@ pub fn callFunctionValue(self: *Compiler, context: *Context, callee: Context.Ref
             return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ np.name.?, call.name });
     }
 
-    const names = try calls.callNames(self, context, call.argument_names, skip, span);
+    const names = try context.callNames(call.argument_names, skip, span);
     const result = try context.define(.{ .op = .call_value, .a = names, .b = matched.inputs.len }, callee.withArguments(matched.inputs), sig.result, span);
     // Validate and coerce covariant indirect returns (e.g. int -> float, object -> picture, any -> T).
     if (!sig.result.is(.any) and !sig.result.is(.unit)) {
@@ -131,7 +130,7 @@ pub fn compileWithCall(self: *Compiler, context: *Context, call: @FieldType(@Fie
     const sig_id = callee.kind.functionIndex() orelse return dynamicCall(self, context, callee, call, 1, .bind_function, span);
     const sig = self.build.function_types.items[sig_id];
     const matched = try matchFunctionTypeArgs(self, context, sig, args, labels, ".with");
-    const names = try calls.callNames(self, context, call.argument_names, 1, span);
+    const names = try context.callNames(call.argument_names, 1, span);
     const result = try context.fixed(.{ .op = .bind_function, .a = names, .b = matched.inputs.len }, callee.withArguments(matched.inputs), span);
     const remaining = try function_types.partialApply(self.build.syntax_allocator, sig, matched.pos_seen, matched.bound_named.items);
     return result.as(.functionSignature(try self.internFunctionType(remaining)));
@@ -140,7 +139,7 @@ pub fn compileWithCall(self: *Compiler, context: *Context, call: @FieldType(@Fie
 fn dynamicCall(self: *Compiler, context: *Context, callee: Context.Ref, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, comptime op: bc.Op, span: Span) !Context.Ref {
     var inputs = context.window();
     for (call.args[skip..]) |arg| inputs.append(try expressions.compileExpression(self, context, arg));
-    const names = try calls.callNames(self, context, call.argument_names, skip, span);
+    const names = try context.callNames(call.argument_names, skip, span);
     const result: Type = if (op == .call_value) .any else op.contract().fixedResult();
     return context.define(.{ .op = op, .a = names, .b = inputs.len }, callee.withArguments(inputs), result, span);
 }

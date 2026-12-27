@@ -18,6 +18,7 @@ const Expansion = blocks.Expansion;
 const TypstRead = typst.TypstRead;
 const Binding = symbols.Binding;
 const Instruction = bc.Instruction;
+const Pool = @import("Pool.zig");
 
 compiler: *Compiler,
 code: std.MultiArrayList(struct { instruction: bc.Instruction, location: bc.Location }) = .empty,
@@ -32,6 +33,8 @@ result: Type,
 infer_result: bool = false,
 inferred_result: ?Type = null,
 type_only: bool = false,
+pending: ?*Pool = null,
+require_known_globals: bool = false,
 block_depth: usize = 0,
 /// First free virtual slot on this control-flow edge. Instructions name
 /// their input values explicitly. Only a new, empty window starts here.
@@ -193,7 +196,7 @@ pub fn patch(self: *Context, instruction: u32, destination: usize) !void {
 /// All three columns borrow the syntax arena until register assignment.
 /// A specialized default can be lowered before it has a function table slot.
 pub const Body = struct {
-    code: []const bc.Instruction,
+    code: []bc.Instruction,
     locations: []bc.Location,
     local_types: []const Type,
 
@@ -213,10 +216,34 @@ pub fn finish(self: *Context) Body {
     };
 }
 
-pub fn addConstant(self: *Context, value: Value, span: Span) !u32 {
+/// Index field a of the instruction at pc. Callers usually construct the
+/// next instruction, except for the reserved callee of a template .with.
+pub fn immediate(self: *const Context, pc: usize, item: Pool.Item, span: Span) !u32 {
     if (self.type_only) return 0;
-    return self.compiler.addConstant(value, span);
+    if (self.pending) |pool| {
+        try pool.reserve(self.compiler, pc, item, span);
+        return 0;
+    }
+    return item.publish(self.compiler, span);
 }
+
+pub fn addConstant(self: *Context, value: Value, span: Span) !u32 {
+    return self.immediate(self.code.len, .{ .constant = value }, span);
+}
+
+pub fn callNames(self: *const Context, names: []const ?[]const u8, skip: usize, span: Span) !u32 {
+    if (names.len == 0) return 0;
+    return self.immediate(self.code.len, .{ .names = names[skip..] }, span);
+}
+
+pub fn argumentBinding(self: *const Context, slots: []const u32, span: Span) !u32 {
+    return self.immediate(self.code.len, .{ .binding = slots }, span);
+}
+
+pub fn payloadAllocator(self: *const Context) std.mem.Allocator {
+    return if (self.pending != null or self.type_only) self.compiler.build.syntax_allocator else self.compiler.allocator;
+}
+
 pub fn constant(self: *Context, value: Value, span: Span) !Ref {
     const index = try self.addConstant(value, span);
     return self.read(.constant, index, value.valueType(), span);
@@ -225,7 +252,7 @@ pub fn constant(self: *Context, value: Value, span: Span) !Ref {
 /// A type query borrows the spelling only until constant() returns.
 /// Nested specializations emit their own constants in a separate context.
 pub fn stringLiteral(self: *Context, text: []const u8, span: Span) !Ref {
-    const value = if (self.type_only) text else try self.compiler.allocator.dupe(u8, text);
+    const value = if (self.type_only or self.pending != null) text else try self.compiler.allocator.dupe(u8, text);
     return self.constant(.{ .string = value }, span);
 }
 
@@ -288,7 +315,18 @@ pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);
-    return self.read(if (binding.local) .local else .global, binding.symbol.index, self.type_env.typeOf(binding), span);
+    var kind = self.type_env.typeOf(binding);
+    if (!binding.local and binding.symbol.inferable) {
+        const compiler = self.compiler;
+        const index = binding.symbol.index;
+        if (try symbols.resolveGlobal(compiler, null, index, span)) |explicit| {
+            kind = explicit;
+        } else if (self.type_only or self.require_known_globals) {
+            const name = compiler.global_names.items[index - compiler.global_base];
+            return compiler.fail(span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
+        }
+    }
+    return self.read(if (binding.local) .local else .global, binding.symbol.index, kind, span);
 }
 pub fn checkImport(self: *Context, module: u32, initializer: ?u32, span: Span) !void {
     if (initializer) |owner| if (owner != module) {

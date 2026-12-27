@@ -198,7 +198,7 @@ fn compileScopeShows(self: *Compiler, context: *Context, scope: Parser.ScopeId, 
         const members = if (context.type_only)
             try context.read(.constant, 0, .string, header.statement.span)
         else
-            try context.constant(.{ .string = try showMembers(self, path, base.taken) }, header.statement.span);
+            try context.constant(.{ .string = try showMembers(context, path, base.taken) }, header.statement.span);
         inputs.append(members);
         inputs.append(try context.load(base.binding, span));
     }
@@ -223,12 +223,12 @@ fn shownBefore(self: *const Compiler, scope: Parser.ScopeId, index: usize) bool 
 /// The members after the path's Huak names, as ".a.b". The leading '.'
 /// marks a show pair; Huak names never start with one. A path written
 /// without spaces is borrowed from the module source.
-fn showMembers(self: *Compiler, path: []const ast.ExportName, taken: usize) ![]const u8 {
+fn showMembers(context: *Context, path: []const ast.ExportName, taken: usize) ![]const u8 {
     var length: usize = 0;
     for (path[taken..]) |segment| length += 1 + segment.name.len;
-    const written = self.environment.unit.source_text[path[taken - 1].span.end..path[path.len - 1].span.end];
+    const written = context.compiler.environment.unit.source_text[path[taken - 1].span.end..path[path.len - 1].span.end];
     if (written.len == length) return written;
-    const text = try self.allocator.alloc(u8, length);
+    const text = try context.payloadAllocator().alloc(u8, length);
     var at: usize = 0;
     for (path[taken..]) |segment| {
         text[at] = '.';

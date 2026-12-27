@@ -1,0 +1,237 @@
+//! A declaration owns its published index before any annotation can request
+//! another declaration, a specialization or an expression default.
+const std = @import("std");
+const ast = @import("../ast.zig");
+const bc = @import("../bytecode.zig");
+const Span = @import("../source.zig").Span;
+const Compiler = @import("Compiler.zig");
+const Context = @import("Context.zig");
+const symbols = @import("symbols.zig");
+const evaluation = @import("evaluation.zig");
+const specialize = @import("specialize.zig");
+
+pub const Function = struct {
+    statement: *ast.Stmt,
+    state: enum { pending, resolving, declared, inferring, complete } = .pending,
+
+    fn inferred(self: Function) bool {
+        const annotation = self.statement.value.function.result orelse return false;
+        return annotation.value == .inferred;
+    }
+};
+
+pub const Record = struct {
+    statement: *ast.Stmt,
+    state: enum { pending, resolving, complete } = .pending,
+};
+
+pub const ExpressionDefault = struct { expression: *ast.Expr, function: u32 };
+
+/// Only this pass assigns indices to non-template source functions. The
+/// script occupies slot zero and all generated code follows the declarations.
+pub fn collect(self: *Compiler) !void {
+    const env = self.environment;
+    const syntax = self.build.syntax_allocator;
+    _ = try self.addFunction(.{ .name = "<script>", .module = env.module_index, .parameters = &.{}, .result = .unit, .code = &.{}, .local_types = &.{} });
+    for (env.unit.script.statements) |statement| {
+        if (statement.value != .structure) continue;
+        const structure = statement.value.structure;
+        const name = structure.name;
+        if (env.records.contains(name) or bc.Type.parse(name) != null)
+            return self.fail(statement.span, "duplicate or builtin type '{s}'", .{name});
+        const index = try self.narrow(self.build.records.items.len, statement.span);
+        try env.records.put(syntax, name, index);
+        try self.records.append(syntax, .{ .statement = statement });
+        try self.build.records.append(self.allocator, .{ .name = name, .module = env.module_index, .fields = &.{}, .positional_count = structure.positional_count });
+    }
+    for (env.unit.script.statements) |statement| {
+        if (statement.value != .function) continue;
+        const f = statement.value.function;
+        const name = f.name;
+        if (env.unit.resolver().namespace(0, name) != null) return self.fail(statement.span, "function '{s}' conflicts with an import namespace", .{name});
+        if (env.unit.resolver().callable(0, name).member != null) return self.fail(statement.span, "function '{s}' conflicts with an imported binding", .{name});
+        if (env.functions.contains(name) or env.templates.contains(name) or env.records.contains(name) or @import("expressions.zig").namedConstant(name) != null)
+            return self.fail(statement.span, "duplicate function '{s}'", .{name});
+        if (ast.isPolymorphic(f.params)) {
+            const tid = try self.narrow(self.build.templates.items.len, statement.span);
+            try self.build.templates.append(syntax, .{ .module = env.module_index, .statement = statement });
+            try env.templates.put(syntax, name, tid);
+        } else {
+            const index = try self.addFunction(.{
+                .module = env.module_index,
+                .name = name,
+                .span = statement.span,
+                .parameters = &.{},
+                .code = &.{},
+                .local_types = &.{},
+                .result = .unit,
+            });
+            try env.functions.put(syntax, name, index);
+            try self.functions.append(syntax, .{ .statement = statement });
+        }
+    }
+}
+
+pub fn resolve(self: *Compiler) !void {
+    const base = self.build.records.items.len - self.records.items.len;
+    for (self.records.items, base..) |decl, index| _ = try record(self, @intCast(index), decl.statement.span);
+    for (self.functions.items, 1..) |decl, slot| try signature(self, slot, decl.statement.span);
+}
+
+pub fn addDefault(self: *Compiler, owner: []const u8, name: []const u8, kind: bc.Type, span: Span) !u32 {
+    return self.addFunction(.{
+        .module = self.environment.module_index,
+        .name = try self.allocator.print("<{s}.{s} default>", .{ owner, name }),
+        .code = &.{},
+        .parameters = &.{},
+        .result = kind,
+        .local_types = &.{},
+        .span = span,
+    });
+}
+
+fn declareDefault(self: *Compiler, owner: []const u8, param: anytype, kind: bc.Type) !u32 {
+    const index = try addDefault(self, owner, param.name, kind, param.span);
+    try self.expression_defaults.append(self.build.syntax_allocator, .{ .function = index, .expression = param.default.? });
+    return index;
+}
+
+/// Nominal type references need only the index. Construction and field
+/// access need the actual fields and their default slots.
+pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
+    const records = self.build.records.items;
+    const base = records.len - self.records.items.len;
+    if (index < base) return records[index];
+    const decl = &self.records.items[index - base];
+    const structure = decl.statement.value.structure;
+    switch (decl.state) {
+        .complete => return records[index],
+        .resolving => return self.fail(span, "cyclic type dependency in fields of '{s}'", .{structure.name}),
+        .pending => decl.state = .resolving,
+    }
+    const fields = try self.allocator.alloc(bc.RecordField, structure.fields.len);
+    for (structure.fields, fields, 0..) |field, *destination, i| {
+        for (structure.fields[0..i]) |previous| if (std.mem.eql(u8, previous.name, field.name))
+            return self.fail(field.span, "duplicate field '{s}'", .{field.name});
+        const kind = try self.typeOf(field.annotation);
+        destination.* = .{
+            .name = field.name,
+            .kind = kind,
+            .span = field.span,
+            .default_function = if (field.default != null) try declareDefault(self, structure.name, field, kind) else null,
+        };
+    }
+    records[index].fields = fields;
+    decl.state = .complete;
+    return records[index];
+}
+
+pub fn declareParameters(self: *Compiler, context: *Context, layout: ast.ParameterLayout, parameters: []const bc.Type) !void {
+    for (parameters, 0..) |kind, slot| {
+        const param = layout.at(slot);
+        try symbols.declareLocal(self, context, param.name, kind, false, param.span);
+    }
+}
+
+fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
+    const decl = &self.functions.items[slot - 1];
+    const f = decl.statement.value.function;
+    switch (decl.state) {
+        .pending => decl.state = .resolving,
+        .resolving => return self.fail(span, "cyclic type dependency in signature of '{s}'", .{f.name}),
+        .declared, .complete, .inferring => return,
+    }
+    // Never hold a pointer into output while resolving a nested declaration.
+    var callee = self.output.items[slot];
+    const layout = ast.ParameterLayout.init(f.params);
+    const parameters = try self.allocator.alloc(bc.Type, f.params.len);
+    const names = try self.allocator.alloc([]const u8, f.params.len);
+    var values: []?bc.Value = &.{};
+    var functions: []?u32 = &.{};
+    for (f.params, 0..) |param, i| {
+        const dest = layout.slot(i);
+        names[dest] = param.name;
+        const kind = try self.typeOf(param.annotation.?);
+        parameters[dest] = if (param.variadic) .list else kind;
+        if (param.variadic) callee.variadic = kind;
+        const expression = param.default orelse continue;
+        if (try evaluation.defaultLiteral(self, self.allocator, expression, f.params)) |value| {
+            try self.require(kind, value.valueType(), expression.span);
+            if (values.len == 0) values = try defaultSlots(self, bc.Value, f.params.len);
+            values[dest] = value;
+        } else {
+            if (functions.len == 0) functions = try defaultSlots(self, u32, f.params.len);
+            functions[dest] = try declareDefault(self, f.name, param, kind);
+        }
+    }
+    callee.parameters = parameters;
+    callee.parameter_names = names;
+    callee.positional_count = layout.positional;
+    callee.defaults = values;
+    callee.default_functions = functions;
+    if (f.result) |annotation| {
+        if (symbols.hasTypeOfAnnotation(annotation)) {
+            var context = Context.init(self, false, false, .unit);
+            try declareParameters(self, &context, layout, parameters);
+            callee.result = try self.typeOfInContext(&context, annotation);
+        } else if (!decl.inferred()) callee.result = try self.typeOf(annotation);
+    }
+    self.output.items[slot] = callee;
+    decl.state = .declared;
+}
+
+pub fn defaultSlots(self: *Compiler, comptime T: type, n: usize) ![]?T {
+    const slots = try self.allocator.alloc(?T, n);
+    @memset(slots, null);
+    return slots;
+}
+
+/// Already resolved metadata. Copy the descriptor because resolving a
+/// dependent argument can reallocate this module's output table.
+pub fn descriptor(self: *Compiler, index: u32) bc.Function {
+    return if (index < self.function_base) self.build.functions.items[index] else self.output.items[index - self.function_base];
+}
+
+pub fn recursiveInference(self: *Compiler, span: Span, name: []const u8) error{LanguageError} {
+    return self.fail(span, "recursive function '{s}' with inferred return type '_' requires an explicit return type", .{name});
+}
+
+/// A call needs a complete signature. Its body is a type dependency only
+/// when the result is inferred. Explicitly typed mutual recursion is legal.
+pub fn function(self: *Compiler, index: u32, span: Span) anyerror!bc.Function {
+    if (index < self.function_base) return descriptor(self, index);
+    const slot = index - self.function_base;
+    if (slot > 0 and slot <= self.functions.items.len) {
+        try signature(self, slot, span);
+        const decl = self.functions.items[slot - 1];
+        if (decl.state == .inferring) return recursiveInference(self, span, decl.statement.value.function.name);
+        if (decl.state == .declared and decl.inferred()) try compileBody(self, slot);
+    }
+    return self.output.items[slot];
+}
+
+fn compileBody(self: *Compiler, slot: usize) anyerror!void {
+    const decl = &self.functions.items[slot - 1];
+    const f = decl.statement.value.function;
+    const callee = self.output.items[slot];
+    const inferred = decl.inferred();
+    if (inferred) decl.state = .inferring;
+    var context = Context.init(self, false, true, .unit);
+    try declareParameters(self, &context, .init(f.params), callee.parameters);
+    const result = try specialize.compileFunctionBody(self, &context, decl.statement, if (inferred) null else callee.result);
+    self.output.items[slot].result = result;
+    context.finish().install(self, slot);
+    decl.state = .complete;
+}
+
+pub fn finish(self: *Compiler) !void {
+    for (self.functions.items, 1..) |decl, slot| {
+        if (decl.state == .declared) try compileBody(self, slot);
+    }
+    for (self.expression_defaults.items) |item| {
+        const slot = item.function - self.function_base;
+        const callee = self.output.items[slot];
+        const compiled = try specialize.compileDefaultBody(self, item.expression, callee.result, callee.span, null);
+        compiled.body.install(self, slot);
+    }
+}

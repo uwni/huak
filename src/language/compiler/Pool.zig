@@ -1,0 +1,69 @@
+//! A default expression can become unavailable when a later positional
+//! parameter becomes required. Its private immediates belong to syntax until
+//! the owning body gets a function slot. A nested function has its own pool.
+const std = @import("std");
+const bc = @import("../bytecode.zig");
+const Compiler = @import("Compiler.zig");
+const Span = @import("../source.zig").Span;
+const Pool = @This();
+
+const Entry = struct { pc: u32, item: Item };
+entries: std.ArrayList(Entry) = .empty,
+
+pub const Item = union(enum) {
+    constant: bc.Value,
+    names: []const ?[]const u8,
+    binding: []const u32,
+
+    pub fn publish(item: Item, compiler: *Compiler, span: Span) !u32 {
+        const memory = compiler.allocator;
+        switch (item) {
+            .constant => |value| return compiler.addConstant(value, span),
+            .names => |names| {
+                try compiler.build.argument_names.append(memory, try memory.dupe(?[]const u8, names));
+                return compiler.narrow(compiler.build.argument_names.items.len, span);
+            },
+            .binding => |slots| {
+                const index = try compiler.narrow(compiler.build.argument_bindings.items.len, span);
+                const count = try compiler.narrow(slots.len, span);
+                try compiler.build.argument_bindings.append(memory, .{ .slots = try memory.dupe(u32, slots), .parameter_count = count });
+                return index;
+            },
+        }
+    }
+};
+
+pub fn reserve(self: *Pool, compiler: *Compiler, pc: usize, item: Item, span: Span) !void {
+    try self.entries.append(compiler.build.syntax_allocator, .{ .pc = try compiler.narrow(pc, span), .item = item });
+}
+
+pub fn publish(self: Pool, compiler: *Compiler, code: []bc.Instruction, locations: []const bc.Location) !void {
+    for (self.entries.items) |entry| {
+        var item = entry.item;
+        if (item == .constant) item.constant = try retain(compiler.allocator, item.constant);
+        code[entry.pc].a = try item.publish(compiler, locations[entry.pc].span);
+    }
+}
+
+/// Compiler literal trees have no aliases or cycles. Copy only the immutable
+/// payloads that escape the syntax arena, without evaluating them again.
+pub fn retain(memory: std.mem.Allocator, value: bc.Value) std.mem.Allocator.Error!bc.Value {
+    switch (value) {
+        .string => |s| return .{ .string = try memory.dupe(u8, s) },
+        .list => |items| {
+            const values = try memory.alloc(bc.Value, items.len());
+            for (values, 0..) |*v, i| v.* = try retain(memory, items.get(i));
+            return bc.types.listView(values);
+        },
+        .dict => |dict| {
+            const copy = try memory.create(bc.types.Dict);
+            copy.* = .{};
+            try copy.entries.ensureTotalCapacity(memory, dict.entries.count());
+            for (dict.entries.keys(), dict.entries.values()) |key, v| {
+                copy.entries.putAssumeCapacityNoClobber(try memory.dupe(u8, key), try retain(memory, v));
+            }
+            return .{ .dict = copy };
+        },
+        else => return value,
+    }
+}

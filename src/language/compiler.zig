@@ -276,6 +276,7 @@ test {
     _ = @import("tests/compiler/calls.zig");
     _ = @import("tests/compiler/comprehensions.zig");
     _ = @import("tests/compiler/defaults.zig");
+    _ = @import("tests/compiler/dependencies.zig");
     _ = @import("tests/compiler/exports.zig");
     _ = @import("tests/compiler/imports.zig");
     _ = @import("tests/compiler/expressions.zig");

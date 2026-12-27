@@ -11,6 +11,7 @@ const Span = source.Span;
 const precedence = @import("../precedence.zig");
 const units = @import("drawing").units;
 const operators = @import("operators.zig");
+const evaluation = @import("evaluation.zig");
 const calls = @import("calls.zig");
 const function_values = @import("function_values.zig");
 const statements = @import("statements.zig");
@@ -61,10 +62,7 @@ pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, express
 fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Context.Ref {
     const span = expression_.span;
     switch (expression_.value) {
-        .integer => |value| {
-            if (value > std.math.maxInt(i64)) return self.fail(span, "integer literal is outside int range", .{});
-            return context.constant(.{ .int = @intCast(value) }, span);
-        },
+        .integer => |value| return context.constant(try evaluation.integer(self, value, span), span),
         .float => |value| return context.constant(.{ .number = value }, span),
         .quantity => |quantity| {
             const operand = try compileExpression(self, context, quantity.operand);
@@ -113,11 +111,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
 
 /// A name: a binding, a named constant, or a callable target as a function value.
 fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?Type, span: Span) anyerror!Context.Ref {
-    if (context.resolve(name, span)) |binding| {
-        if (context.type_only and binding.symbol.inferable)
-            return self.fail(span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
-        return context.load(binding, span);
-    }
+    if (context.resolve(name, span)) |binding| return context.load(binding, span);
     if (modules.imported(self, name, span) != null) return self.fail(span, "module namespace '{s}' is not a readable value", .{name});
     if (namedConstant(name)) |value| return context.constant(value, span);
     const resolved = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), name);
@@ -206,11 +200,11 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
     const segments = if (context.type_only)
         try context.read(.constant, 0, .list, expression_.span)
     else blk: {
-        const values = try self.allocator.alloc(Value, joins.items.len);
+        const values = try context.payloadAllocator().alloc(Value, joins.items.len);
         for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
         break :blk try context.constant(bc.types.listView(values), expression_.span);
     };
-    const result: Type = if (dimension.is(.vec2)) .path else if (dimension.is(.vec3)) .shape else .any;
+    const result = @import("inference.zig").curveType(dimension) orelse Type.any;
     return context.define(.{ .op = .call_builtin, .a = @backingInt(builtin.Id.path), .b = 3 }, .of(&.{ list, closure, segments }), result, expression_.span);
 }
 

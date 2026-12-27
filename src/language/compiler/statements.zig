@@ -55,10 +55,7 @@ fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding,
         entry.inferable = false;
         context.local_types.items[binding.symbol.index] = kind;
     } else if (!context.type_only) {
-        const entry = self.environment.globals.getPtr(name).?;
-        entry.kind = kind;
-        entry.inferable = false;
-        self.global_types.items[binding.symbol.index - self.global_base] = kind;
+        symbols.setGlobalType(self, name, kind);
     }
 }
 
@@ -67,8 +64,14 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
     if (!declaration and binding.local and span.start < binding.symbol.available_after)
         return self.fail(span, "local variable assigned before its declaration", .{});
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
-    if (declaration and annotation != null and symbols.hasTypeOfAnnotation(annotation.?)) {
-        setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
+    if (binding.symbol.inferable) {
+        if (binding.local and declaration and annotation != null) {
+            setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
+        } else if (!binding.local and (annotation != null or !declaration)) {
+            if (try symbols.resolveGlobal(self, if (declaration) context else null, binding.symbol.index, span)) |_| {
+                binding.symbol = self.environment.globals.get(name).?;
+            }
+        }
     }
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
     // A module assigned to a name is named after it, like a file.
@@ -76,7 +79,7 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
         try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
     else
         try expressions.compileExpressionWithExpected(self, context, value, expected);
-    if (binding.symbol.inferable) {
+    if (declaration and binding.symbol.inferable) {
         setBindingType(self, context, &binding, name, actual.kind);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
@@ -160,8 +163,8 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
         .list_append => |append| {
             const binding = context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
             if (binding.symbol.readonly and binding.module == null) return self.fail(span, "cannot modify readonly parameter '{s}'", .{append.name});
-            try self.require(bc.Op.list_append.fixedInput(0), context.type_env.typeOf(binding), span);
             const list = try context.load(binding, span);
+            try self.require(bc.Op.list_append.fixedInput(0), list.kind, span);
             const value = try expressions.compileExpression(self, context, append.value);
             _ = try context.effect(.{ .op = .list_append }, .of(&.{ list, value }), span);
         },
@@ -217,12 +220,14 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .parameter => |parameter| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
-            const binding = self.environment.globals.get(parameter.name).?;
+            const binding = &self.parameters.items[self.next_parameter];
+            self.next_parameter += 1;
             if (!binding.kind.isCliParameter()) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
-            const default = if (parameter.default) |expression| try evaluation.constantValue(self, self.allocator, expression, null) else null;
-            if (default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
-            if (self.environment.module_index != 0 and default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});
-            try self.parameters.append(self.build.syntax_allocator, .{ .name = parameter.name, .kind = binding.kind, .default = default, .global = binding.index, .span = span, .module = self.environment.module_index });
+            if (parameter.annotation != null) {
+                if (parameter.default) |expr| binding.default = try evaluation.constantValue(self, self.allocator, expr, null);
+            }
+            if (binding.default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
+            if (self.environment.module_index != 0 and binding.default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});
         },
         .function => |function| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "functions must be declared at script top level", .{});
