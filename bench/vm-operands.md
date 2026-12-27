@@ -38,7 +38,7 @@
 
 正式 VM 与原生 ABI 已无操作数栈。余下的依赖有两类。编译器、优化器、效果分析与符号分析还按求值次序模拟待用值。执行器的调用、记录、部分集合操作和 Typst 捕获需要独占的连续窗口。
 
-- `compiler/calls.zig` 按源码顺序求显式实参。需要绑定时在其后按声明次序补默认值，再通过 `bind_arguments` 置换。位置调用可只传实际个数。`arguments.zig` 也供间接调用、偏应用和效果分析使用。保留 `omitted`、`unit` 和 `none` 的区别。
+- `compiler/calls.zig` 按源码顺序求显式实参。需要绑定时在其后按声明次序补默认值，仅当槽位顺序与参数顺序不一致时才发出 `bind_arguments` 置换。位置调用可只传实际个数。`arguments.zig` 也供间接调用、偏应用和效果分析使用。保留 `omitted`、`unit` 和 `none` 的区别。
 - [function_calls.zig](../src/language/machine/function_calls.zig) 的直接调用用函数号和 `[dst,dst+n)`，零参数也有返回槽。只有没有跨调用活值的后缀可以移交，当前还要求 `frame_len-(dst+1) <= n` 来限制清理量。移交后实参已在新帧前缀，返回时恢复长度、清除让渡状态并写结果。普通调用要保留其它槽。间接调用先取实际目标，核对模块、签名、名称和预绑定值。表达式默认值通过 `Pending` 保存调用位置和槽索引，在被调函数进入诊断栈前依次求值。变参形成独立列表。
 - `builtin_calls.zig` 已用注册表 ID 和编译时生成的固定标量适配器。通用分支借用原窗口，需转换时再复制。`Runtime.host` 经 [Host.VTable](../src/language/machine/Host.zig) 接收值切片、字段、二元操作或 Typst 请求。语言原语留在 VM，绘图等使用实际安装的宿主。保留宿主返回检查及原生错误信息。
 - `runtime/Mapping.zig` 与 `runtime/projection.zig` 使用同步回调。宿主对参数切片的借用在首次重入时结束。`Machine.invokeChecked` 在扩容前复制传回的参数，保存帧、挂起调用、寄存器边界和光标，退出时一并恢复。全局、步数、深度和失败共享。潜在重入后只能凭基址和索引重取视图。
