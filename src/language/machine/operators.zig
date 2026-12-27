@@ -23,7 +23,7 @@ pub const Result = union(enum) {
     host: Value,
 
     pub fn fromHost(vm: *Machine, outcome: anyerror!Value) Error!Result {
-        const value = outcome catch |err| return failures.nativeFailure(vm, err, null);
+        const value = try failures.nativeValue(vm, outcome);
         try validation.checkFiniteExternal(vm, value);
         return .{ .host = try templates.materializeValidated(vm, value) };
     }

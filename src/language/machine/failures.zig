@@ -3,6 +3,7 @@ const Machine = @import("../Machine.zig");
 const Error = Machine.Error;
 const RuntimeDiagnostic = Machine.RuntimeDiagnostic;
 const TraceEntry = Machine.TraceEntry;
+const Value = @import("../bytecode.zig").Value;
 
 pub fn numericFailure(self: *Machine, err: anyerror) Error {
     return switch (err) {
@@ -16,14 +17,23 @@ pub fn numericFailure(self: *Machine, err: anyerror) Error {
     };
 }
 
+/// Accept a host value for validation only if every nested script
+/// succeeded. Batches and task hooks check before publishing any work.
+pub inline fn nativeValue(self: *Machine, outcome: anyerror!Value) Error!Value {
+    const value = outcome catch |err| return nativeFailure(self, err, null);
+    try self.checkFailure();
+    return value;
+}
+
 /// A reentrant script may already have recorded the original failure.
 /// Only a new native failure owns a batch detail or the host's last error.
 pub fn nativeFailure(self: *Machine, err: anyerror, detail: ?[]const u8) Error {
     if (err == error.OutOfMemory) return error.OutOfMemory;
     if (self.failure != null) return error.RuntimeFailed;
-    const message = detail orelse self.host.errorMessage();
     const failure_error = self.fail("native operation failed: {s}", .{@errorName(err)});
     if (failure_error == error.OutOfMemory) return error.OutOfMemory;
+    // Record the failure before calling back for the host diagnostic.
+    const message = detail orelse self.host.errorMessage();
     if (self.failure) |*failure| failure.native_message = self.arena.allocator().dupe(u8, message) catch return error.OutOfMemory;
     return error.RuntimeFailed;
 }

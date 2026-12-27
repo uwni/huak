@@ -178,8 +178,14 @@ pub fn getGlobalAt(self: *const Machine, index: usize) ?Value {
     return self.globals[index];
 }
 
-fn beginExecution(self: *Machine) Error!void {
+/// A script failure ends this execution, even if a synchronous host
+/// catches the callback error and attempts to resume or call again.
+pub inline fn checkFailure(self: *const Machine) Error!void {
     if (self.failure != null) return error.RuntimeFailed;
+}
+
+fn beginExecution(self: *Machine) Error!void {
+    try self.checkFailure();
     if (self.started) return self.fail("an execution cannot be reused; create a new Machine", .{});
     self.started = true;
 }
@@ -250,6 +256,7 @@ fn checkProgram(self: *Machine) Error!void {
 
 pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     // Tasks and native callbacks may enter without preparing parameters.
+    try self.checkFailure();
     try self.checkProgram();
     return interpreter.run(self, task);
 }
@@ -275,6 +282,7 @@ pub const Callback = struct {
     }
 
     pub fn invoke(self: Callback, args: []const Value) Error!Value {
+        try self.machine.checkFailure();
         for (args) |value| try validation.checkFiniteExternal(self.machine, value);
         return self.machine.invokeChecked(self.function, args, self.context);
     }
@@ -317,7 +325,7 @@ fn invokeChecked(self: *Machine, function: Value, args: []const Value, context: 
 /// Validate/parse CLI values before the native host is constructed. Calling
 /// execute(&.{}) subsequently reuses these values without parsing twice.
 pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void {
-    if (self.failure != null) return error.RuntimeFailed;
+    try self.checkFailure();
     if (self.parameters_prepared) return self.fail("parameters have already been prepared", .{});
     try self.checkProgram();
     for (overrides, 0..) |override, index| {

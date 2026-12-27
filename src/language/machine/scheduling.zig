@@ -44,6 +44,7 @@ fn handoff(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, region: *const
     const site = vm.cursor;
     const paid = vm.steps;
     const accepted = try tasks.dispatch(vm, region);
+    try vm.checkFailure();
     var expected = caller;
     if (accepted) expected.ip = region.end;
     const progress = if (accepted)
