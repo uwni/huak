@@ -9,6 +9,7 @@ const Counts = Loop.Counts;
 const Probe = l.Machine.InstructionProbe;
 const Program = l.bytecode.Program;
 const Instruction = l.bytecode.Instruction;
+const Iteration = Instruction.Iteration;
 
 const Pc = struct {
     pc: usize,
@@ -104,8 +105,19 @@ const Profile = struct {
     // Settle the preceding PC only after checking the edge to its successor.
     fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
         if (after <= event.before) return error.MissingCharge;
-        if (after - event.before != 1 and self.program.functions[event.function].code[event.pc].op.info().extra == .none)
-            return error.UnexpectedCharge;
+        const ins = self.program.functions[event.function].code[event.pc];
+        const expected: ?u64 = switch (ins.op.info().extra) {
+            .none => 1,
+            .iteration => switch (ins.op) {
+                .iterate_test => Iteration.cost(ins.op),
+                // Only a taken back edge commits the cursor and repeats
+                // the header decision before reaching the binding.
+                .iterate_advance => if (next_pc == ins.a) Iteration.cost(ins.op) + Iteration.decision else Iteration.decision,
+                else => unreachable,
+            },
+            .slice, .equality => null,
+        };
+        if (expected) |steps| if (after - event.before != steps) return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
             .instructions = 1,
@@ -328,6 +340,60 @@ test "validate the observed call target, recursive continuation, caller and fina
             .wrong_callee, .skip_entry => try t.expectError(error.InvalidCallTarget, result),
             .wrong_caller, .skip_resume => try t.expectError(error.InvalidReturn, result),
             .skip_halt => try t.expectError(error.IncompleteExecution, result),
+        }
+    }
+}
+
+test "a legal iteration successor cannot conceal a whole missing trip and its call" {
+    const t = std.testing;
+    const Filter = struct {
+        profile: *Profile,
+        start: Instruction.Op,
+        skip: usize,
+        omitted_calls: usize = 0,
+
+        fn visit(ptr: *anyopaque, function: u32, pc: usize, kind: Probe.Kind, before: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            const functions = self.profile.program.functions;
+            if (self.profile.previous) |prev| {
+                if (self.skip != 0 and functions[prev.function].code[prev.pc].op == self.start) {
+                    switch (functions[function].code[pc].op) {
+                        .call => self.omitted_calls += 1,
+                        .iterate_advance => self.skip -= 1,
+                        else => {},
+                    }
+                    return;
+                }
+            }
+            Profile.visit(self.profile, function, pc, kind, before);
+        }
+    };
+    const source =
+        \\fn square(i: int) -> int
+        \\    return i * i
+        \\end
+        \\s := 0
+        \\for i in 1:3 do s = s + square(i) end
+        \\result := s
+    ;
+    var diag: ?l.compiler.Diagnostic = null;
+    var program = try l.compiler.compile(t.allocator, source, "calls", .{ .optimize = false }, &diag);
+    defer program.deinit();
+    // Resume at another binding, or skip all remaining trips and land on
+    // the legal loop exit. Both edges preserve the actual execution budget.
+    for ([_]Instruction.Op{ .iterate_test, .iterate_advance }) |start| {
+        for ([_]usize{ 1, if (start == .iterate_test) 3 else 2 }) |skip| {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var profile = try Profile.init(arena.allocator(), &program);
+            var filter: Filter = .{ .profile = &profile, .start = start, .skip = skip };
+            var vm = try l.Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            vm.instruction_probe = .{ .ptr = &filter, .vtable = &.{ .visit = Filter.visit } };
+            _ = try vm.execute(&.{});
+            try t.expectEqual(14, vm.getGlobal("result").?.int);
+            try t.expectEqual(skip, filter.omitted_calls);
+            try t.expectError(error.UnexpectedCharge, profile.finish(&vm, 3));
         }
     }
 }
