@@ -30,7 +30,10 @@ A [Typst batch](../src/language/machine/typst_requests.zig) plans only
 whole assignments that fit. It accounts for the initial producer once
 and updates the paid positions again on return from the host. Validated
 loads and the next producer can share one range charge. Conversion and
-the final store remain separate failure points.
+the final store remain separate failure points. When a fatal batch
+identifies a later request without returning earlier results, dispatch
+accounts for the intervening PCs and applies paid register loads. Only
+requests with a returned result can publish an assignment.
 
 ## Calls and tasks
 

@@ -186,6 +186,13 @@ const Callback = struct {
         for (requests) |_| _ = try invoke(ptr);
         for (out, 0..) |*value, i| value.* = .{ .handle = .{ .kind = .text, .index = i } };
     }
+
+    fn fatalBatch(ptr: ?*anyopaque, _: std.mem.Allocator, requests: []const Machine.TypstRequest, _: []bc.Value, diagnostic: *Machine.TypstBatchDiagnostic) !void {
+        try t.expectEqual(3, requests.len);
+        for (requests) |_| _ = try invoke(ptr);
+        diagnostic.* = .{ .request_index = 2, .message = "fatal" };
+        return error.TypstPanic;
+    }
 };
 
 test "a default that fails conversion restores the external call site without a caller frame" {
@@ -254,17 +261,18 @@ test "a reentrant field or operator preserves the suspended call PC and updates 
     }
 }
 
+const assignments = [_]I{
+    .{ .op = .typst, .mode = .tagged },
+    .{ .op = .store_global, .mode = .tagged },
+    .{ .op = .constant, .mode = .tagged, .a = 2 },
+    .{ .op = .check_module, .mode = .tagged, .a = 1 },
+    .{ .op = .constant, .mode = .tagged, .a = 1, .dst = 1 },
+    .{ .op = .typst, .mode = .tagged, .a = 3, .b = 1 },
+    .{ .op = .store_global, .mode = .tagged, .a = 1 },
+};
+
 test "a Typst batch charges only affordable PCs after host re-entry consumes its initial headroom" {
-    const code = [_]I{
-        .{ .op = .typst, .mode = .tagged },
-        .{ .op = .store_global, .mode = .tagged },
-        .{ .op = .constant, .mode = .tagged, .a = 2 },
-        .{ .op = .check_module, .mode = .tagged, .a = 1 },
-        .{ .op = .constant, .mode = .tagged, .a = 1, .dst = 1 },
-        .{ .op = .typst, .mode = .tagged, .a = 3, .b = 1 },
-        .{ .op = .store_global, .mode = .tagged, .a = 1 },
-        halt,
-    };
+    const code = assignments ++ [_]I{halt};
     var program = try testing.registerProgram(&.{ script(&code), Callback.body }, &.{
         .{ .string = "A" }, .{ .int = 42 }, .{ .string = "n" }, .{ .string = "B" },
     }, &.{ "first", "second" }, &.{ .text, .text });
@@ -291,6 +299,38 @@ test "a Typst batch charges only affordable PCs after host re-entry consumes its
         } else _ = try vm.execute(&.{});
         try t.expectEqual(@min(limit, 12), vm.steps);
         try t.expectEqualSlices(bool, &.{ true, limit >= 11 }, vm.initialized);
+    }
+}
+
+test "a fatal batch charges intermediate loads without publishing unavailable results" {
+    const code = assignments ++ [_]I{
+        .{ .op = .typst, .mode = .tagged },
+        .{ .op = .store_global, .mode = .tagged, .a = 2 },
+        halt,
+    };
+    var program = try testing.registerProgram(&.{ script(&code), Callback.body }, &.{
+        .{ .string = "A" }, .{ .int = 42 }, .{ .string = "n" }, .{ .string = "B" },
+    }, &.{ "first", "second", "third" }, &.{ .text, .text, .text });
+    defer program.deinit();
+    const modules = Callback.modules ++ Callback.modules;
+    program.modules = &modules;
+    for (9..16) |limit| {
+        var probe: Callback = .{};
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &probe, .vtable = &.{ .typstBatch = Callback.fatalBatch } }, .{ .instructions = limit });
+        defer vm.deinit();
+        probe.vm = &vm;
+        vm.module_states[1] = 2;
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(@min(limit, 14), vm.steps);
+        try t.expectEqual(@min(limit - 6, 7), vm.cursor.instruction.ip);
+        try t.expectEqual(.value, vm.registers.status.items[0]);
+        try t.expectEqualDeep(bc.Value{ .string = "n" }, vm.registers.values.items[0]);
+        if (limit < 11)
+            try t.expectEqual(.empty, vm.registers.status.items[1])
+        else
+            try t.expectEqualDeep(bc.Value{ .int = 42 }, vm.registers.values.items[1]);
+        try t.expectEqualSlices(bool, &.{ false, false, false }, vm.initialized);
+        try t.expectEqualStrings(if (limit >= 14) "fatal" else "", vm.failure.?.native_message);
     }
 }
 

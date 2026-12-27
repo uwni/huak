@@ -248,26 +248,25 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
         cause = err;
     };
     const completed = if (cause != null) diagnostic.completed else count;
-    const failed_index = diagnostic.request_index orelse completed;
-    if (cause != null and (completed > count or failed_index < completed or failed_index >= count))
+    const failed_index = if (cause != null) diagnostic.request_index orelse completed else count;
+    if (cause != null and (failed_index < completed or failed_index >= count))
         return self.fail("host returned an invalid Typst batch failure index", .{});
-    for (values[0..completed], 0..) |value, index| {
-        const assignment = assignments[index];
+    for (assignments[0..count], 0..) |assignment, index| {
         try prepareProducer(self, frame_index, function, assignment);
-        const text = try validation.coerceExternal(self, value, .text);
-        self.registers.put(base + assignment.store.b, text);
+        if (index == failed_index) return failures.nativeFailure(self, cause.?, diagnostic.message);
+        // A fatal batch can identify a request without returning earlier
+        // results. Account for each intervening assignment in PC order,
+        // but only completed requests have a value to validate and store.
+        const result = if (index < completed) try validation.coerceExternal(self, values[index], .text) else null;
+        if (result) |text| self.registers.put(base + assignment.store.b, text);
         if (advanceText(self, frame_index, assignment.end) != assignment.end) return self.exhausted();
+        const text = result orelse continue;
         if (assignment.store.op == .store_global) {
             self.globals[assignment.store.a] = text;
             self.initialized[assignment.store.a] = true;
         } else {
             self.registers.put(base + assignment.store.a, text);
         }
-    }
-    if (cause) |failure| {
-        const failed = assignments[failed_index];
-        try prepareProducer(self, frame_index, function, failed);
-        return failures.nativeFailure(self, failure, diagnostic.message);
     }
     return true;
 }
