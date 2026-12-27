@@ -43,13 +43,16 @@ requests with a returned result can publish an assignment.
 
 ## Calls and tasks
 
-The current cursor records the faulting address or the literal portion
-of an append. Each suspended caller already retains the address just
-past the call. [Trace capture](../src/language/machine/failures.zig)
+At failure, the VM records the cursor and frame depth before allocating
+the trace. This identifies the event, including a literal within an
+append, even if the trace allocation fails. Each suspended caller retains
+the address just past the call. [Trace capture](../src/language/machine/failures.zig)
 maps the preceding PC for that frame, including imports. Native re-entry
-pins this continuation before executing script and restores it by frame
-index afterwards. A pending default saves the original cursor separately
-so it can resume a call with no enclosing script frame.
+pins this continuation and restores the caller's cursor on return. Read
+the error position from `failure.diagnostic` when present. For example,
+a batch can resume at a Typst request whose callback failed inside a
+different expression. A pending default saves the original cursor
+separately so it can resume a call with no enclosing script frame.
 
 In a scheduled frame, [dispatch](../src/language/machine/interpreter.zig)
 asks the [scheduler](../src/language/machine/scheduling.zig) for a boundary
