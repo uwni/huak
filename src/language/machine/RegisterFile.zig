@@ -105,10 +105,13 @@ pub const View = struct {
         return self.initialized(first, count);
     }
 
-    pub inline fn writableInputs(self: View, ins: bc.Instruction) Error![]Value {
+    pub inline fn writableInputs(self: View, ins: bc.Instruction) Error!struct { values: []Value, status: []Status } {
         const window = (ins.writableInputs() catch return self.invalid()) orelse return self.invalid();
         try self.output(window.base, window.len);
-        return self.initialized(window.base, window.len);
+        return .{
+            .values = try self.initialized(window.base, window.len),
+            .status = self.status[window.base..][0..window.len],
+        };
     }
 
     inline fn initialized(self: View, first: u32, count: u32) Error![]Value {

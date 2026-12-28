@@ -292,12 +292,13 @@ pub fn bindParameters(frame: @import("RegisterFile.zig").View, f: *const bytecod
     if (ins.a >= self.program.bindings.len) return frame.invalid();
     const decl = self.program.bindings[ins.a];
     if (!decl.valid(f.local_types, ins.b)) return frame.invalid();
-    const args = try frame.writableInputs(ins);
+    const window = try frame.writableInputs(ins);
+    const args = window.values;
     const fixed = decl.fixed;
     // The original list construction materialized templates and checked
     // borrowed graphs before the fixed stores. Only conversion remains.
     const tail = args[fixed.len..];
-    try lists.prepareListItems(self, tail);
+    try lists.prepareListItems(self, tail, window.status[fixed.len..]);
     try self.charge(decl.reorder());
     for (args[0..fixed.len], fixed.base..) |arg, i| {
         try self.charge(1);

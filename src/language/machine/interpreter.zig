@@ -186,7 +186,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         }
                         continue :dispatch;
                     },
-                    .bind_arguments => try function_calls.bindArguments(self, ins.a, try frame.writableInputs(ins)),
+                    .bind_arguments => try function_calls.bindArguments(self, ins.a, (try frame.writableInputs(ins)).values),
                     .bind_parameters => {
                         try function_calls.bindParameters(frame, function, ins);
                         limit = fetchLimit(self, ip, stop_ip);
@@ -223,7 +223,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         const y = try frame.read(ins.b);
                         try frame.write(ins.dst, numeric.makeVector(2, .{ x, y }, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
                     },
-                    .make_list => try frame.write(ins.dst, try lists.literal(self, try frame.inputs(ins.b, ins.a))),
+                    .make_list => try frame.write(ins.dst, try lists.literal(frame, ins)),
                     .make_dict => {
                         const n = ins.arity() orelse return self.fail("invalid bytecode dictionary size", .{});
                         try frame.write(ins.dst, try aggregates.makeDict(self, try frame.inputs(ins.b, n.consumed)));

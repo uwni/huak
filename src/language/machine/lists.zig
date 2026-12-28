@@ -10,7 +10,8 @@ const iteration = @import("iteration.zig");
 const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
 const Selection = types.List.Storage.Selection;
-const View = @import("RegisterFile.zig").View;
+const RegisterFile = @import("RegisterFile.zig");
+const View = RegisterFile.View;
 
 /// Slices a list by a range, open-ended when the instruction says so.
 pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: View) Error!void {
@@ -32,7 +33,7 @@ pub inline fn mutableList(self: *Machine, value: Value) Error!*types.List.Storag
 pub fn makeList(self: *Machine, items: []const Value) Error!Value {
     // Validate before assigning our owner. Internal copies can then rely
     // on this invariant; every mutation validates its new references.
-    try checkFiniteItems(self, items);
+    for (items) |item| try validation.checkInput(self, item);
     return fromValidated(self, items);
 }
 
@@ -42,32 +43,38 @@ pub fn fromValidated(self: *Machine, items: []const Value) Error!Value {
     return value;
 }
 
-pub fn prepareListItems(self: *Machine, items: []Value) Error!void {
-    // A later materialization failure must still precede validation of an
-    // earlier item.
-    var checked = true;
-    for (items) |*item| {
-        item.* = try templates.materialize(self, item.*);
-        checked = checked and validation.verifiedInput(self, item.*);
+/// Materialization errors precede even earlier ordinary item errors.
+/// The checked window contains only .value slots and cannot re-enter.
+/// Borrow its status column to defer just the unverified ordinary items.
+pub fn prepareListItems(self: *Machine, items: []Value, status: []RegisterFile.Status) Error!void {
+    var first = items.len;
+    defer @memset(status[first..], .value);
+    for (items, status, 0..) |*item, *slot, i| {
+        if (templates.isTemplate(item.*)) {
+            item.* = try templates.materialize(self, item.*);
+        } else if (!validation.verifiedInput(self, item.*)) {
+            first = @min(first, i);
+            slot.* = .empty;
+        }
     }
-    if (!checked) try checkFiniteItems(self, items);
+    for (items[first..], status[first..]) |item, slot| {
+        if (slot == .empty) try validation.checkFinite(self, item);
+    }
 }
 
 /// A make_list source window need not alias its destination. Keep any
 /// still-live template registers unchanged when building fresh elements.
-pub fn literal(self: *Machine, items: []const Value) Error!Value {
+pub fn literal(frame: View, ins: bytecode.Instruction) Error!Value {
+    const self = frame.machine;
+    const items = try frame.inputs(ins.b, ins.a);
     if (items.len == 1) return fromValidated(self, &.{try validation.element(self, items[0])});
     for (items) |item| if (templates.isTemplate(item)) {
         const copy = try self.gpa.dupe(Value, items);
         defer self.gpa.free(copy);
-        try prepareListItems(self, copy);
+        try prepareListItems(self, copy, frame.status[ins.b..][0..items.len]);
         return fromValidated(self, copy);
     };
     return makeList(self, items);
-}
-
-fn checkFiniteItems(self: *Machine, items: []const Value) Error!void {
-    for (items) |item| try validation.checkInput(self, item);
 }
 
 /// Graph construction has no owner until every cyclic node has
@@ -201,10 +208,11 @@ pub fn collect(self: *Machine, frame: View, ins: bytecode.Instruction) Error!voi
 pub fn appendListItems(self: *Machine, frame: View, instruction: bytecode.Instruction) Error!void {
     const append = self.cursor;
     self.cursor = .{ .literal = append.instruction };
-    const items = try frame.writableInputs(instruction);
+    const window = try frame.writableInputs(instruction);
+    const items = window.values;
     if (items.len == 1) {
         items[0] = try validation.element(self, items[0]);
-    } else try prepareListItems(self, items);
+    } else try prepareListItems(self, items, window.status);
     self.cursor = append;
     const list = try mutableList(self, try frame.read(instruction.dst));
     if (items.len == 1) return list.append(self.arena.allocator(), items[0]);
