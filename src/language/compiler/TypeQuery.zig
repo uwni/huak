@@ -114,10 +114,18 @@ pub const Frame = struct {
 
     fn reopen(self: *Frame, start: usize) void {
         while (self.active.items.len > start) switch (self.active.pop().?) {
-            .function => |decl| decl.state = if (decl.state == .inferring) .declared else .pending,
-            .record => |decl| decl.state = .pending,
+            .function => |decl| switch (decl.state) {
+                .inferring => decl.state = .declared,
+                .resolving => decl.state = .pending,
+                else => {},
+            },
+            .record => |decl| if (decl.state == .resolving) {
+                decl.state = .pending;
+            },
             .parameters => |template| template.resolving_parameters = false,
-            .defaults => |template| template.defaults = .pending,
+            .defaults => |template| if (template.defaults == .resolving) {
+                template.defaults = .pending;
+            },
         };
     }
 };
@@ -138,9 +146,10 @@ pub fn enter(owner: *Compiler, declaration: Declaration) !void {
 
 pub fn leave(owner: *Compiler) bool {
     const q = owner.query orelse return true;
-    if (q.pending != null or q.cycle != null) return false;
-    _ = q.active.pop();
-    return true;
+    // A job suspended on a dependency keeps its active declarations.
+    // Otherwise release unfinished markers even on a recoverable error.
+    if (q.pending == null and q.cycle == null) q.reopen(q.active.items.len - 1);
+    return false;
 }
 
 // A suspended body inherits the lexical position of its call. Only
@@ -249,29 +258,38 @@ pub fn run(owner: *Compiler, site: ?*Context, job: Job) anyerror!void {
         frame.choice = null;
         frame.blocked = current.blocked;
         current.evaluate(owner, if (stack.items.len == 0) site else null) catch |err| {
-            if (frame.cycle) |cycle| {
+            if (frame.cycle != null or err == error.LanguageError or err == error.BlockedOutput) {
+                const cycle = frame.cycle;
+                var failure = err;
                 frame.cycle = null;
                 while (true) {
-                    // Undo in-progress markers up to the nearest conditional
-                    // read. Finished dependencies keep their cached answers.
+                    // Only completed jobs may be reused. A failed output
+                    // blocks its caller without publishing a dynamic type.
                     switch (current.job) {
                         .annotation => |index| owner.global_annotations.getPtr(index).?.resolving = false,
-                        .output => |item| _ = item.statement.answers.remove(item.ordinal),
+                        .output => |item| {
+                            _ = item.statement.answers.remove(item.ordinal);
+                            if (failure == error.LanguageError and !owner.globals_ready) {
+                                try owner.deferOutput(item.statement.source.span);
+                                failure = error.BlockedOutput;
+                            }
+                        },
                         .function, .fields, .parameters, .defaults => {},
                     }
                     const prior = stack.pop() orelse {
                         owner.query = parent;
-                        return cycle.raise(owner);
+                        if (cycle) |reason| return reason.raise(owner);
+                        return failure;
                     };
                     frame.reopen(prior.start);
                     current = prior.task;
-                    if (prior.choice) |condition| {
+                    if (cycle != null) if (prior.choice) |condition| {
                         const item = try allocator.create(Blocked);
-                        item.* = .{ .choice = condition, .cycle = cycle, .next = current.blocked };
+                        item.* = .{ .choice = condition, .cycle = cycle.?, .next = current.blocked };
                         current.blocked = item;
                         current.completed += 1;
                         break;
-                    }
+                    };
                 }
                 continue;
             }

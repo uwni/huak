@@ -149,15 +149,22 @@ test "effects preserve callable bindings until the signature is needed" {
 }
 
 test "an early query preserves argument errors and their source order" {
-    const h = "fn f(a:int,b:int)->int; a+b; end; if false then y end; ";
-    for ([_][]const u8{ "; y:type(1):=2", "; y:type(x):=2" }) |y| for ([_]struct { text: []const u8, at: []const u8, message: []const u8 }{
+    const h = "fn f(a:int,b:int)->int; a+b; end; ";
+    for ([_][]const u8{ "if false then y end; ", "param p:type(y)=1; " }) |early| for ([_][]const u8{ "; y:type(1):=2", "; y:type(x):=2" }) |y| for ([_]struct { text: []const u8, at: []const u8, message: []const u8 }{
         .{ .text = "x:=f(\"x\",missing)", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=f(\"x\",1); b:bool:=2", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=f(\"x\",1); a:=1; a[0]=2", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=block f(\"x\",missing); 1 end", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "x:=block a:int:=\"x\"; 1+false end", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "f(\"x\",missing); x:=1+false", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "if false then a:=f(\"x\",missing); x=1+false end; x:=1", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "x:=block z:=block f(\"x\",missing); 1+false end; z end", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "fn g(a:Bad)->int; 1; end; x:=g(1)", .at = "Bad", .message = "unknown type 'Bad'" },
+        .{ .text = "struct R(v:Bad) end; x:=R(1).v", .at = "Bad", .message = "unknown type 'Bad'" },
+        .{ .text = "fn g(a,b:int=\"x\")->int; 1; end; x:=g(1)", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=f(1,missing)", .at = "missing", .message = "unknown name 'missing'" },
     }) |case| {
-        const input = try std.mem.concat(t.allocator, u8, &.{ h, case.text, y });
+        const input = try std.mem.concat(t.allocator, u8, &.{ h, early, case.text, y });
         defer t.allocator.free(input);
         var diagnostic: ?compiler.Diagnostic = null;
         try t.expectError(error.LanguageError, compiler.check(t.allocator, input, "arguments.huak", .{}, &diagnostic));

@@ -27,6 +27,7 @@ environment: *Environment,
 /// linked output columns belong to build.syntax_allocator.
 allocator: std.mem.Allocator,
 diagnostic: *?Diagnostic,
+blocked: ?*Blocked = null,
 global_annotations: std.AutoHashMapUnmanaged(u32, symbols.GlobalAnnotation) = .{},
 forward: @import("Forward.zig").State = .idle,
 projection: ?*@import("TypeQuery.zig").Projection = null,
@@ -213,6 +214,26 @@ pub fn enterExpression(self: *Compiler, span: Span) !void {
     self.expression_depth += 1;
 }
 
+/// A requested future write failed. Its ordinary lowering owns the error
+/// order, including any preceding statements ignored by the projection.
+/// Retain the failure as a hard stop even if recovery skips its source.
+const Blocked = struct { end: usize, detail: Diagnostic };
+
+pub fn deferOutput(self: *Compiler, span: Span) !void {
+    const first = self.blocked orelse try self.build.syntax_allocator.create(Blocked);
+    if (self.blocked == null or first.end > span.end)
+        first.* = .{ .end = span.end, .detail = self.diagnostic.* orelse return error.LanguageError };
+    self.blocked = first;
+    self.diagnostic.* = null;
+}
+
+pub fn checkBlocked(self: *Compiler, position: usize) !void {
+    const failure = self.blocked orelse return;
+    if (position < failure.end) return;
+    self.diagnostic.* = failure.detail;
+    return error.LanguageError;
+}
+
 /// Discovery visits calls before their signatures are available. Discard
 /// provisional errors and their unfinished control edges only in regions
 /// whose value is not requested. Lowering checks them in source order.
@@ -241,9 +262,13 @@ pub const Checkpoint = struct {
     }
 
     pub fn restore(at: Checkpoint, ctx: *Context) !void {
+        at.unwind(ctx);
+        try ctx.type_env.invalidateGlobals(ctx);
+    }
+
+    pub fn unwind(at: Checkpoint, ctx: *Context) void {
         ctx.next_slot = at.slot;
         ctx.loops.shrinkRetainingCapacity(at.loops);
-        try ctx.type_env.invalidateGlobals(ctx);
     }
 };
 

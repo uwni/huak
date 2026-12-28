@@ -54,7 +54,11 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
     // demand for local definitions inside the queried expression.
     if (context.entry) context.demand = .effects;
     const start = Compiler.Checkpoint.save(context);
-    lowerStatement(self, context, statement_) catch |err| try start.recover(context, err);
+    lowerStatement(self, context, statement_) catch |err| {
+        if (err != error.BlockedOutput or !context.entry or context.type_only) return start.recover(context, err);
+        try self.checkBlocked(statement_.span.start);
+        start.unwind(context);
+    };
 }
 
 fn lowerStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
@@ -207,6 +211,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (context.type_only) return;
             const binding = &self.parameters.items[self.next_parameter];
             self.next_parameter += 1;
+            if (self.blocked != null and self.global_annotations.contains(binding.global)) return error.BlockedOutput;
             if (!binding.kind.isCliParameter()) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
             if (parameter.annotation != null) {
                 if (parameter.default) |expr| binding.default = try evaluation.constantValue(self, self.allocator, expr, null);

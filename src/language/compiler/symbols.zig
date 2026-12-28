@@ -214,7 +214,10 @@ pub fn entryContext(self: *Compiler) !Context {
     var entry = Context.init(self, true, false, .unit);
     try collectLocals(self, &entry, self.owner.unit.script.statements);
     if (!entry.type_only) for (self.parameters.items) |*param| {
-        _ = try resolveGlobal(self, null, param.global, param.span);
+        _ = resolveGlobal(self, null, param.global, param.span) catch |err| {
+            if (err == error.BlockedOutput) continue;
+            return err;
+        };
         param.kind = self.owner.globals.values()[param.global - self.global_base].kind;
     };
     return entry;
