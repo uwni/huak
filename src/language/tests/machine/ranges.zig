@@ -244,6 +244,20 @@ test "range operands are evaluated once before normalization in their existing o
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("sum").?.int);
 }
 
+test "a dynamic start does not conceal a conflict between the step and stop" {
+    const compiler = @import("../../compiler.zig");
+    var diagnostic: ?source.Diagnostic = null;
+    for ([_][]const u8{
+        "fn f(x:scalar); for i in x:1mm:2rad do; end; end",
+        "fn f(x:any)->list; [i for i in x:1rad:2mm]; end",
+    }) |input| {
+        try std.testing.expectError(error.LanguageError, compiler.check(std.testing.allocator, input, "range.huak", .{}, &diagnostic));
+        try std.testing.expect(std.mem.startsWith(u8, diagnostic.?.text(), "incompatible dimensions"));
+    }
+    try compiler.check(std.testing.allocator, "fn f(x:scalar); for i in x:-1mm:0 do; end; end", "range.huak", .{}, &diagnostic);
+    try compiler.check(std.testing.allocator, "fn f(x:quantity); for i in x:-1mm:0 do; end; end", "range.huak", .{}, &diagnostic);
+}
+
 test "range initialization validates every operand even before an empty range" {
     const compiler = @import("../../compiler.zig");
     const cases = [_]struct { values: []const u8, message: []const u8 }{

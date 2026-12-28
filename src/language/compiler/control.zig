@@ -7,7 +7,6 @@ const Type = bc.Type;
 const Span = source.Span;
 const expressions = @import("expressions.zig");
 const statements = @import("statements.zig");
-const operators = @import("operators.zig");
 const specialize = @import("specialize.zig");
 const function_types = @import("../function_types.zig");
 const Compiler = @import("Compiler.zig");
@@ -215,8 +214,15 @@ pub const IterationInput = struct {
                     try context.constant(.{ .int = 1 }, span);
                 try self.require(inputs.nextKind(init), step.kind, span);
                 inputs.append(step);
-                _ = try operators.binaryType(self, .less_equal, first.kind, stop.kind, span);
-                _ = try operators.binaryType(self, .add, first.kind, step.kind, span);
+                // Compare every known dimension. A dynamic start may leave the
+                // stop as the only known unit, or a bare zero that takes the step's.
+                var bound = first.kind;
+                for ([_]Type{ stop.kind, step.kind }) |part| {
+                    const dimension = part.scalarDimension() orelse continue;
+                    if (bound.scalarDimension()) |prior| {
+                        if (!prior.eql(dimension)) return self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(bound), self.fmtType(part) });
+                    } else if (!dimension.eql(.scalar)) bound = part;
+                }
                 // An unresolved scalar may still be an exact integer at entry.
                 break :range_type first.kind.join(stop.kind).join(step.kind);
             },

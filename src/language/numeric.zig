@@ -143,12 +143,13 @@ pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ Dime
         if (left.is(.expr)) return .expr;
     }
     const comparison = op.info().numeric == .boolean;
-    const a = left.scalarDimension() orelse return if (comparison) .boolean else .scalar;
-    const b = right.scalarDimension() orelse return if (comparison) .boolean else .scalar;
-    if (comparison) {
-        if (!a.eql(b)) return error.DimensionMismatch;
-        return .boolean;
+    if (comparison or op == .add or op == .subtract or op == .remainder) {
+        // A quantity can share a unit with a length or angle, never a bare number.
+        if (left.common(right) == null) return error.DimensionMismatch;
+        if (comparison) return .boolean;
     }
+    const a = left.scalarDimension() orelse return .scalar;
+    const b = right.scalarDimension() orelse return .scalar;
     if (left.is(.int) and right.is(.int) and op.info().numeric == .same) return .int;
     const dimension = try arithmeticOp(op).?.resultDimension(a, b) orelse return .scalar;
     return types.Type.fromDimension(dimension);
@@ -319,6 +320,18 @@ fn reverseOrder(order: std.math.Order) std.math.Order {
         .eq => .eq,
         .gt => .lt,
     };
+}
+
+test "an unknown unit can match a dimension but cannot be a plain number" {
+    const t = std.testing;
+    for ([_]Op{ .add, .subtract, .remainder, .less, .equal }) |op| {
+        try t.expectError(error.DimensionMismatch, scalarBinaryType(op, .quantity, .int));
+        try t.expectError(error.DimensionMismatch, scalarBinaryType(op, .number, .quantity));
+        _ = try scalarBinaryType(op, .quantity, .angle);
+        _ = try scalarBinaryType(op, .scalar, .number);
+    }
+    _ = try scalarBinaryType(.multiply, .quantity, .int);
+    _ = try scalarBinaryType(.divide, .number, .quantity);
 }
 
 test "shared floating arithmetic preserves finite results and runtime errors" {
