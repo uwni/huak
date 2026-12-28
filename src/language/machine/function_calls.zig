@@ -99,7 +99,7 @@ fn applyFunction(self: *Machine, function: types.Function, args: []const Value, 
         const labels = try self.arena.allocator().alloc(?[]const u8, binding.used);
         var next: usize = 0;
         for (ordered, 0..) |slot, i| if (slot.value()) |item| {
-            values[next] = try validation.coerce(self, try templates.materialize(self, item), parameters.kind(i));
+            values[next] = try validation.bind(self, item, parameters.kind(i));
             labels[next] = parameters.name(i);
             next += 1;
         };
@@ -268,7 +268,7 @@ fn complete(self: *Machine, call: Pending) Error!void {
 
 fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: bool) Error!Value {
     if (validated) return validation.coerceValidated(self, try templates.materializeValidated(self, arg), expected);
-    return validation.coerce(self, try templates.materialize(self, arg), expected);
+    return validation.bind(self, arg, expected);
 }
 
 inline fn bindSupplied(self: *Machine, slot: usize, arg: *const Value, expected: types.Type, in_place: bool, external: bool) Error!void {

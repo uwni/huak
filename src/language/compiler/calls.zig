@@ -303,7 +303,7 @@ pub fn invalidatesGlobals(context: *Context, call: Call, span: Span) !bool {
                     break :ordered order.slots.items;
                 } else if (signature.acceptsPositionalCount(args.len)) null else break :blk false;
                 for (args, 0..) |arg, i| {
-                    const slot = if (slots) |order| if (i < order.len) order[i] else break :blk true else i;
+                    const slot = if (slots) |order| order[i] else i;
                     if (try mayInvoke(context, callbacks, slot, ungroup(arg))) break :blk true;
                 }
                 break :blk false;

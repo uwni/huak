@@ -154,32 +154,37 @@ test "host writes to globals invalidate scalar proofs in script and nested callb
     }
 }
 
-test "a direct callback can replace a global with a graph carrying the current identity" {
+test "a direct callback invalidates graph proofs for owned inputs and templates" {
     const compiler = @import("../../compiler.zig");
     const builtin = @import("../../builtin.zig");
     const Host = struct {
-        fn replace(_: ?*anyopaque, _: std.mem.Allocator, id: builtin.Id, _: []const Value, vm: ?*Machine) !Value {
+        template: bool,
+
+        fn replace(ptr: ?*anyopaque, _: std.mem.Allocator, id: builtin.Id, _: []const Value, vm: ?*Machine) !Value {
             if (id != .print) return error.UnexpectedBuiltin;
             const machine = vm.?;
             const arena = machine.arena.allocator();
             const values = try arena.dupe(f64, &.{std.math.nan(f64)});
             const column = try bc.types.ownedList(arena, .number, values);
             column.list.owned.owner = machine.identity;
-            machine.globals[0] = column;
+            const self: *const @This() = @ptrCast(@alignCast(ptr.?));
+            machine.globals[0] = if (self.template) bc.types.listView(&.{bad}) else column;
             return .unit;
         }
     };
-    for ([_]bool{ false, true }) |optimize| {
+    for ([_]bool{ false, true }) |optimize| for ([_]bool{ false, true }) |as_template| {
+        var host: Host = .{ .template = as_template };
         var diagnostic: ?compiler.Diagnostic = null;
-        const source = "xs:=[1.0]; print(\"change\"); size:=len(xs)";
+        const source = if (as_template) "xs:=[1.0]; print(\"change\"); ys:=xs; size:=len(ys)" else "xs:=[1.0]; print(\"change\"); size:=len(xs)";
         var program = try compiler.compile(t.allocator, source, "replace.huak", .{ .optimize = optimize }, &diagnostic);
         defer program.deinit();
-        var vm = try Machine.init(t.allocator, &program, .{ .vtable = &.{ .callBuiltin = Host.replace } }, .{});
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &host, .vtable = &.{ .callBuiltin = Host.replace } }, .{});
         defer vm.deinit();
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
         try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
         try t.expect(vm.getGlobal("size") == null);
-    }
+        try t.expect(vm.getGlobal("ys") == null);
+    };
 }
 
 test "all ordered numeric modes read both payloads before overwriting the right register" {

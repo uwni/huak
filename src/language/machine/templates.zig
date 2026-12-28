@@ -16,10 +16,9 @@ const testProgram = testing.testProgram;
 /// A native sequence or constant template never becomes mutable Program
 /// storage. Native graphs retain sharing within one returned value.
 pub fn materialize(self: *Machine, value: Value) Error!Value {
-    if (!isTemplate(value)) return value;
-    // Source descriptors remain external/immutable. Validate their entire
-    // graph before any clone receives the execution's trusted owner.
-    try validation.checkFiniteExternal(self, value);
+    // A closed execution checks each template at its load or host entry.
+    // Borrowed projections and a direct host writer lack that proof.
+    if (self.inputs != .finite and isTemplate(value)) try validation.checkFiniteExternal(self, value);
     return materializeValidated(self, value);
 }
 

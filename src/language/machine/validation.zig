@@ -173,24 +173,22 @@ noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: 
         if (self.inputs != .finite) try checkScalar(self, value);
         return convert(self, value, mode);
     }
-    if (expected.is(.any)) return element(self, value);
-    return coerce(self, try templates.materialize(self, value), expected);
+    return bind(self, value, expected);
 }
 
-/// A list or dictionary accepts any value. There is no conversion in
-/// this case, but a template must still become a private graph and a
-/// borrowed graph must still be validated.
+pub fn bind(self: *Machine, value: Value, expected: Type) Error!Value {
+    if (templates.isTemplate(value)) return coerceValidated(self, try templates.materialize(self, value), expected);
+    return coerce(self, value, expected);
+}
+
+/// Collection elements have no declared conversion.
 pub fn element(self: *Machine, value: Value) Error!Value {
-    if (!isContainer(value)) {
-        try checkInput(self, value);
-        return value;
-    }
     if (templates.isTemplate(value)) return templates.materialize(self, value);
-    try checkFinite(self, value);
+    try checkInput(self, value);
     return value;
 }
 
-/// A primitive value can stay in a matching slot. Only real payloads from outside
+/// A primitive can stay in its slot. Only real payloads outside
 /// a closed execution still require a finite check.
 pub inline fn exactPrimitive(self: *Machine, value: *const Value, expected: Type, inputs: Inputs) Error!bool {
     switch (value.*) {
@@ -231,7 +229,8 @@ pub inline fn verifiedInput(self: *Machine, value: Value) bool {
     return switch (value) {
         .int, .string, .boolean, .unit, .none => true,
         .number, .quantity, .vec2, .vec3 => self.inputs == .finite,
-        else => ownsValidated(self, value),
+        .omitted, .handle => false,
+        else => self.inputs == .finite or ownsValidated(self, value),
     };
 }
 
