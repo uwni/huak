@@ -71,6 +71,15 @@ pub fn advance(frame: View, ins: bc.Instruction) Error!bool {
         try vm.charge(1); // exit branch
         return false;
     };
+    // A numeric cursor is its own item. No work between the commit
+    // and branch can fail once the remaining budget covers both.
+    const tail = Iteration.commit + Iteration.decision + 1;
+    if (status[0] != .list and vm.remaining() >= tail) {
+        vm.steps += tail;
+        state[0] = value;
+        frame.put(ins.dst, value);
+        return true;
+    }
     try vm.charge(Iteration.commit); // continuing branch and cursor store
     state[0] = value;
     try vm.charge(Iteration.decision); // back jump, three reads and the test

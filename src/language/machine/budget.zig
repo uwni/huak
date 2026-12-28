@@ -10,7 +10,11 @@ const operands = @import("operands.zig");
 const maximum = (bc.Instruction.Address{ .left = .local, .right = .local, .bind = .branch }).steps() + 1;
 
 pub inline fn limit(vm: *const Machine, ip: usize, end: usize) usize {
-    return ip + @min(end - ip, vm.remaining() / maximum);
+    // Prove the entire span first. A nearly spent budget gets one
+    // complete PC or falls through to the partial-event path.
+    const left = vm.remaining();
+    if (left >= @as(u64, end - ip) *| maximum) return end;
+    return ip + @as(usize, @intFromBool(left >= maximum));
 }
 
 /// The budget ends before the operation. Execute just the paid reads.
