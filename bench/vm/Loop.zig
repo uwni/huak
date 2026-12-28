@@ -63,6 +63,12 @@ escaped: Trips = .{},
 capped: Trips = .{},
 current: Counts = .{},
 
+// A comparison can share a PC with its branch. The edge belongs to
+// the final event, even when the comparison has a narrower span.
+fn edgeStart(entry: *const l.bytecode.Function, pc: usize) usize {
+    return entry.eventLocation(pc, entry.code[pc].address.steps() - 1).span.start;
+}
+
 pub fn find(name: []const u8, source: []const u8, entry: *const l.bytecode.Function) !?Loop {
     const target = std.meta.stringToEnum(Target, name) orelse return null;
     const anchor = goals.get(target).anchor;
@@ -70,7 +76,7 @@ pub fn find(name: []const u8, source: []const u8, entry: *const l.bytecode.Funct
     if (std.mem.find(u8, source[start + anchor.len ..], anchor) != null) return error.AmbiguousAnchor;
     var match: ?Loop = null;
     for (entry.code, 0..) |ins, pc| {
-        if (entry.location(pc).span.start != start) continue;
+        if (edgeStart(entry, pc) != start) continue;
         for (ins.successors(pc)) |dest| {
             const head = dest orelse continue;
             if (head >= pc) continue;
@@ -85,7 +91,7 @@ pub fn find(name: []const u8, source: []const u8, entry: *const l.bytecode.Funct
         for (entry.code[pc].successors(pc)) |dest| {
             const next = dest orelse continue;
             if (next >= loop.first and next <= loop.last) continue;
-            const slot = if (entry.location(pc).span.start == start) &loop.limit_pc else &loop.escape_pc;
+            const slot = if (edgeStart(entry, pc) == start) &loop.limit_pc else &loop.escape_pc;
             if (target != .mandel or slot.* != null) return error.UnexpectedLoopExit;
             slot.* = pc;
         }
@@ -153,6 +159,22 @@ pub fn jsonStringify(self: Loop, writer: *std.json.Stringify) !void {
         .instructions = goal.status(self.normal.max.instructions),
         .passed = self.passed(),
     });
+}
+
+test "identify the while guard by the branch event after register assignment" {
+    const t = std.testing;
+    const input = @embedFile("mandel.huak");
+    var diag: ?l.compiler.Diagnostic = null;
+    var program = try l.compiler.compile(t.allocator, input, "mandel", .{ .optimize = true }, &diag);
+    defer program.deinit();
+    const entry = &program.functions[program.entry];
+    const loop = (try find(program.name, input, entry)).?;
+    const guard = loop.limit_pc.?;
+    try t.expectEqual(.less, entry.code[guard].op);
+    try t.expectEqual(.branch, entry.code[guard].address.bind);
+    try t.expectEqual(std.mem.find(u8, input, "while count").?, edgeStart(entry, guard));
+    try t.expectEqual(std.mem.find(u8, input, "count <").?, entry.location(guard).span.start);
+    try t.expectEqual(std.mem.find(u8, input, "break").?, edgeStart(entry, loop.escape_pc.?));
 }
 
 test "separate the loop guard, break, ordinary back edge and truncated traces" {

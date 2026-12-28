@@ -170,8 +170,11 @@ checks both sides of the limit. Worker analysis treats list elements
 as unknown even when the index is a proven integer. An element displayed
 by a serial function can expose allocation order in earlier tasks.
 
-[Register assignment](../src/language/registers.zig) marks adjacent
-comparisons and conditional jumps within a block with `follow=branch`.
+[Register assignment](../src/language/registers.zig) joins a comparison
+and its sole conditional jump within a block. With `bind=branch`, the
+destination holds the false target. The comparison and branch share
+one PC and retain separate charges and locations. The loop probe uses
+the last event to identify an exit and the operation to locate the test.
 An adjacent leaf or binary scalar can write its local result at the same PC,
 with its own source position and charge. A successful iterator edge uses
 `follow=bind` to reach the shared store. The same hint applies to a separate
@@ -179,8 +182,7 @@ local store following a unary scalar operation.
 The [VM](../src/language/machine/interpreter.zig) checks the actual
 successor opcode, mode and input register before dispatching a pair.
 A stale hint leaves the successor to ordinary dispatch. Both PCs,
-register writes and charges remain observable. Symbolic execution sees
-the comparison and jump separately.
+register writes and charges remain observable for a followed store.
 
 At worker entry and during task scheduling, only a numeric operation
 with no extra charge can dispatch its store within the current [fetch

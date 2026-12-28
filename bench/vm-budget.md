@@ -2,11 +2,11 @@
 
 An ordinary PC pays for its first event on entry. A direct
 instruction can cover a left read, a right read, the operation and a
-local binding. It pays for each present event before its checks and
-effects. Equality comparisons also pay for each visited pair,
+local binding or conditional branch. It pays for each event before
+its checks and effects. Equality comparisons pay for each visited pair,
 including the root. A slice pays for each selected item. The [iterator
 edges](vm-registers.md#iteration-and-branches) account for multiple
-logical operations sharing an origin. A followed branch or binding pays
+logical operations sharing an origin. A followed store pays
 at its own PC. These rules describe one compiled program. Constant
 folding can still change how much work a different compilation executes.
 

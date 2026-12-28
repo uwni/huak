@@ -152,13 +152,12 @@ test "constant propagation produces the same native SVG PDF and mutable path inp
     for ([_]bool{ false, true }) |optimize| {
         var program = try compileModulesOptimized(&library, source, &.{}, optimize);
         defer program.deinit();
-        if (optimize) {
-            var conditions: usize = 0;
-            for (program.functions[program.entry].code) |instruction| if (instruction.op == .jump_if_false) {
-                conditions += 1;
-            };
-            try t.expectEqual(@as(usize, 1), conditions);
+        var conditions: usize = 0;
+        for (program.functions[program.entry].code) |ins| {
+            const last = ins.event(ins.address.steps() - 1).?;
+            conditions += @intFromBool(last.op == .jump_if_false);
         }
+        try t.expectEqual(@as(usize, if (optimize) 1 else 2), conditions);
         for ([_]bool{ false, true }, 0..) |variant, index| {
             var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
             defer runtime.deinit();
