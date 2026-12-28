@@ -14,9 +14,10 @@ pub const NumericError = error{ Overflow, DivisionByZero, NonFinite };
 pub const ValueError = NumericError || units.Error || error{TypeMismatch};
 pub const CompareError = NumericError || units.Error || error{ IncompatibleValues, NotOrderable };
 
-pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Value {
+pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value, inputs: Inputs) !Value {
     if (!a.valueType().isScalar() or !b.valueType().isScalar()) return error.TypeMismatch;
-    return if (kind.first().matches(try compare(a, b))) a else b;
+    const order = if (inputs == .finite) try compareValidated(a, b) else try compare(a, b);
+    return if (kind.first().matches(order)) a else b;
 }
 
 pub fn negate(value: Value) ValueError!Value {
@@ -95,16 +96,8 @@ pub fn conversionMode(expected: types.Type, actual: types.Type) Mode {
 }
 
 /// Equality of non-container values; returns null for lists, dicts, records, and omitted slots.
-pub fn primitiveEqual(left: Value, right: Value) CompareError!?bool {
-    return primitiveEquality(left, right, compare);
-}
-
 pub fn primitiveEqualValidated(left: Value, right: Value) CompareError!?bool {
-    return primitiveEquality(left, right, compareValidated);
-}
-
-fn primitiveEquality(left: Value, right: Value, comptime order: @TypeOf(compare)) CompareError!?bool {
-    if (left.valueType().isScalar() and right.valueType().isScalar()) return (try order(left, right)) == .eq;
+    if (left.valueType().isScalar() and right.valueType().isScalar()) return (try compareValidated(left, right)) == .eq;
     if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
     return switch (left) {
         .unit, .none => true,
@@ -372,12 +365,12 @@ test "extrema keep exact integer order and the first operand on ties" {
     const x: Value = .{ .int = 9007199254740992 };
     const y: Value = .{ .int = 9007199254740993 };
     const real: Value = .{ .number = 9007199254740992.0 };
-    try t.expectEqual(y.int, (try extremum(.max, x, y)).int);
-    try t.expectEqual(x.int, (try extremum(.min, y, x)).int);
-    try t.expectEqual(real.number, (try extremum(.min, y, real)).number);
-    try t.expectEqual(x.int, (try extremum(.max, x, real)).int);
-    try t.expectEqual(real.number, (try extremum(.max, real, x)).number);
-    try t.expectError(error.TypeMismatch, extremum(.min, .{ .string = "a" }, .{ .string = "b" }));
-    try t.expectError(error.NonFinite, extremum(.max, y, .{ .number = std.math.nan(f64) }));
-    try t.expectError(error.DimensionMismatch, extremum(.min, x, .{ .quantity = .{ .value = 1, .dimension = .distance } }));
+    try t.expectEqual(y.int, (try extremum(.max, x, y, .unchecked)).int);
+    try t.expectEqual(x.int, (try extremum(.min, y, x, .unchecked)).int);
+    try t.expectEqual(real.number, (try extremum(.min, y, real, .unchecked)).number);
+    try t.expectEqual(x.int, (try extremum(.max, x, real, .unchecked)).int);
+    try t.expectEqual(real.number, (try extremum(.max, real, x, .unchecked)).number);
+    try t.expectError(error.TypeMismatch, extremum(.min, .{ .string = "a" }, .{ .string = "b" }, .unchecked));
+    try t.expectError(error.NonFinite, extremum(.max, y, .{ .number = std.math.nan(f64) }, .unchecked));
+    try t.expectError(error.DimensionMismatch, extremum(.min, x, .{ .quantity = .{ .value = 1, .dimension = .distance } }, .unchecked));
 }

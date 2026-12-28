@@ -223,8 +223,8 @@ fn penSharingAndForkScenario(a: std.mem.Allocator) !void {
     const other = try storePen(&runtime, .{ .dash = &dash });
     const duplicate = try storePen(&runtime, .{ .dash = &.{ 3, 2 } });
     try t.expect(first.handle.index != duplicate.handle.index);
-    try t.expectEqual(@as(?bool, true), try numeric_ops.primitiveEqual(first, first));
-    try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqual(first, duplicate));
+    try t.expectEqual(@as(?bool, true), try numeric_ops.primitiveEqualValidated(first, first));
+    try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqualValidated(first, duplicate));
     try t.expect(runtime.pens.items[0] == runtime.pens.items[2]);
     try t.expect(runtime.pens.items[0] != runtime.pens.items[1]);
     try t.expectEqual(@as(usize, 2), runtime.pen_styles.entries.count());
@@ -235,7 +235,7 @@ fn penSharingAndForkScenario(a: std.mem.Allocator) !void {
         try t.expect(child.pens.items[0] == runtime.pens.items[0]);
         const child_same = try storePen(&child, .{ .dash = &.{ 3, 2 } });
         const child_dup = try storePen(&child, .{ .dash = &.{ 3, 2 } });
-        try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqual(child_same, child_dup));
+        try t.expectEqual(@as(?bool, false), try numeric_ops.primitiveEqualValidated(child_same, child_dup));
         try t.expect(child.pens.items[child_same.handle.index] == child.pens.items[child_dup.handle.index]);
         try t.expectEqual(@as(usize, 1), child.pen_styles.entries.count());
         try t.expectEqualSlices(f64, &.{ 8, 2 }, (try conversions.penValue(&child, other)).dash);

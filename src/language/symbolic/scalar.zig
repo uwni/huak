@@ -145,14 +145,14 @@ pub fn Terms(comptime Analysis: type) type {
             if (arg != .scalar) {
                 _ = try arg.operand();
                 if (op == .negate) return literal(try numeric.negateValidated(arg.concrete()));
-                return literal(bc.types.fromQuantity(try op.apply(try bc.types.asQuantity(arg.concrete()))));
+                return .{ .value = .{ .number = try op.applyFinite(try bc.types.asNumber(arg.concrete())) } };
             }
             if (op == .negate) return .{ .value = .{ .scalar = try self.builder.unary(self.arena, op, arg.scalar) } };
             return self.analysis.unary(self, op, arg.scalar, d);
         }
 
         pub fn extremum(self: *Self, kind: expr.Extremum, lhs: Value, rhs: Value, d: Analysis.Domain) !Result {
-            if (lhs.isLiteral() and rhs.isLiteral()) return literal(try numeric.extremum(kind, lhs.concrete(), rhs.concrete()));
+            if (lhs.isLiteral() and rhs.isLiteral()) return literal(try numeric.extremum(kind, lhs.concrete(), rhs.concrete(), .finite));
             return self.analysis.extremum(self, kind, try lhs.operand(), try rhs.operand(), d);
         }
 

@@ -175,6 +175,10 @@ pub const Unary = enum {
 
     pub fn scalar(op: Unary, x: f64) error{NonFinite}!f64 {
         if (!std.math.isFinite(x)) return error.NonFinite;
+        return op.applyFinite(x);
+    }
+
+    pub fn applyFinite(op: Unary, x: f64) error{NonFinite}!f64 {
         const y = switch (op) {
             .negate => -x,
             .abs => @abs(x),
