@@ -246,3 +246,48 @@ test "fresh parameters are checked once and separately prepared values can chang
         }
     }
 }
+
+test "symbolic execution checks defaults and constants at the first evaluation" {
+    const t = std.testing;
+    const compiler = @import("../../compiler.zig");
+    const script =
+        \\param enabled:bool=false
+        \\fn pred(x:float; q:float=0.0)->bool z:=1.25; true end
+        \\if enabled then expr.solve(pred,0,1) end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, script, "solve.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const functions = try t.allocator.dupe(bytecode.Function, program.functions);
+        defer t.allocator.free(functions);
+        const constants = try t.allocator.dupe(Value, program.constants);
+        defer t.allocator.free(constants);
+        program.functions = functions;
+        program.constants = constants;
+        const pred = for (functions) |*f| {
+            if (std.mem.eql(u8, f.name, "pred")) break f;
+        } else return error.MissingFunction;
+        const original = pred.defaults;
+        const slot = for (constants) |*item| {
+            if (item.* == .number and item.number == 1.25) break item;
+        } else return error.MissingConstant;
+        const nan = std.math.nan(f64);
+        for ([_]Value{ .{ .number = nan }, .{ .quantity = .{ .value = nan } } }) |bad| {
+            const defaults = [_]?Value{ null, bad };
+            for ([_]bool{ false, true }) |parameter| {
+                pred.defaults = if (parameter) &defaults else original;
+                slot.* = if (parameter) .{ .number = 1.25 } else bad;
+                for ([_]bool{ false, true }) |read| {
+                    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+                    defer vm.deinit();
+                    if (read) {
+                        try t.expectError(error.RuntimeFailed, vm.execute(&.{.{ .name = "enabled", .value = "true" }}));
+                        try t.expect(std.mem.find(u8, vm.failure.?.text(), "non-finite") != null);
+                    } else _ = try vm.execute(&.{});
+                    try t.expect(vm.program_state == .check_on_use);
+                }
+            }
+        }
+    }
+}

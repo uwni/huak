@@ -238,3 +238,26 @@ fn limits(_: void, rt: *Runtime, vm: *Machine) !void {
 test "adaptive field handles closed degenerate boxes and releases partial output on failure" {
     try withVm(source, false, {}, limits);
 }
+
+fn checkCapturedGlobal(_: void, rt: *Runtime, vm: *Machine) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var ip: usize = 0;
+    const f = vm.getGlobal("paint").?.function;
+    const valid = try Field.bind(arena.allocator(), rt, vm, f, unit, &ip);
+    _ = try valid.sample(.{ 0, 1 });
+    const slot = for (vm.program.global_names, 0..) |name, i| {
+        if (std.mem.eql(u8, name, "u")) break &vm.globals[i];
+    } else return error.MissingGlobal;
+    for ([_]@import("../../types.zig").Value{ .{ .number = std.math.nan(f64) }, .{ .quantity = .{ .value = std.math.inf(f64) } } }) |bad| {
+        slot.* = bad;
+        const field = try Field.bind(arena.allocator(), rt, vm, f, unit, &ip);
+        _ = try field.sample(.{ 1, 0 });
+        try t.expectError(error.NonFinite, field.sample(.{ 0, 1 }));
+    }
+}
+
+test "color fields report invalid captures only on the executed branch" {
+    const script = "u:=0.0; fn draw(x:float,y:float)->color; if x<y then q:=u end; color.rgb(x,y,0); end; paint:=draw";
+    for ([_]bool{ false, true }) |optimize| try withVm(script, optimize, {}, checkCapturedGlobal);
+}

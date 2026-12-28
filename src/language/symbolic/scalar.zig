@@ -20,6 +20,11 @@ pub fn StackValue(comptime Boolean: type) type {
         scalar: expr.Id,
 
         pub fn literal(v: bc.Value) !Value {
+            try numeric.checkScalar(v);
+            return fromFinite(v);
+        }
+
+        fn fromFinite(v: bc.Value) !Value {
             return switch (v) {
                 .quantity => |q| if (q.dimension.eql(.scalar)) .{ .quantity = q.value } else error.Unsupported,
                 inline .int, .number, .boolean => |n, tag| if (Boolean != bool and tag == .boolean)
@@ -133,13 +138,13 @@ pub fn Terms(comptime Analysis: type) type {
         }
 
         fn literal(v: bc.Value) !Result {
-            return .{ .value = try Value.literal(v) };
+            return .{ .value = try Value.fromFinite(v) };
         }
 
         pub fn unary(self: *Self, op: bc.types.units.Unary, arg: Value, d: Analysis.Domain) !Result {
             if (arg != .scalar) {
                 _ = try arg.operand();
-                if (op == .negate) return literal(try numeric.negate(arg.concrete()));
+                if (op == .negate) return literal(try numeric.negateValidated(arg.concrete()));
                 return literal(bc.types.fromQuantity(try op.apply(try bc.types.asQuantity(arg.concrete()))));
             }
             if (op == .negate) return .{ .value = .{ .scalar = try self.builder.unary(self.arena, op, arg.scalar) } };
@@ -154,15 +159,15 @@ pub fn Terms(comptime Analysis: type) type {
         pub fn binary(self: *Self, op: bc.Op, lhs: Value, rhs: Value, d: Analysis.Domain) !Result {
             const known = lhs.isLiteral() and rhs.isLiteral();
             if (numeric.arithmeticOp(op)) |arithmetic| {
-                if (known) return literal(try numeric.valueArithmetic(op, lhs.concrete(), rhs.concrete()));
+                if (known) return literal(try numeric.arithmetic(op, lhs.concrete(), rhs.concrete(), .finite));
                 return self.analysis.arithmetic(self, arithmetic, try lhs.operand(), try rhs.operand(), d);
             }
             const comparison = numeric.comparisonOp(op) orelse return error.Unsupported;
             if (known) {
                 const result = if (op == .equal or op == .not_equal)
-                    (try numeric.primitiveEqual(lhs.concrete(), rhs.concrete()) orelse return error.Unsupported) == (op == .equal)
+                    (try numeric.primitiveEqualValidated(lhs.concrete(), rhs.concrete()) orelse return error.Unsupported) == (op == .equal)
                 else
-                    comparison.matches(try numeric.compare(lhs.concrete(), rhs.concrete()));
+                    comparison.matches(try numeric.compareValidated(lhs.concrete(), rhs.concrete()));
                 return .{ .value = .known(result) };
             }
             if (Analysis.plan == .blocks and (op == .equal or op == .not_equal)) {
