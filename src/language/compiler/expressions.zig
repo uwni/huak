@@ -26,6 +26,14 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
     return compileExpressionWithExpected(self, context, expression_, null);
 }
 
+/// Complete a declared result at the already paid expression boundary.
+pub fn finishResult(context: *Context, result: Context.Ref, kind: Type, span: Span) !Context.Ref {
+    const index = try context.immediate(context.code.len, .{ .declaration = .{ .kind = kind } }, span);
+    var checked = try context.define(.{ .op = .finish_result, .a = index }, result.window(), kind, span);
+    checked.facts = result.facts;
+    return checked;
+}
+
 /// No binding derives its type from a predicate or discarded expression.
 /// Its writes, calls and branch effects still participate in control flow.
 pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) anyerror!Context.Ref {
@@ -37,14 +45,21 @@ pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) an
 
 pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     const entry = context.next_slot;
-    return lower(self, context, expression_, expected) catch |err| {
-        try context.deferDefault(err);
-        // The nested body stopped at an unavailable binding. Its owner
-        // keeps checking independent operands, but cannot publish this IR.
+    const loops = context.loops.items.len;
+    const value = lower(self, context, expression_, expected) catch |err| {
+        if (!self.deferScanError(err)) try context.deferDefault(err);
         context.next_slot = entry;
+        context.loops.shrinkRetainingCapacity(loops);
         try context.type_env.invalidateGlobals(context);
         return (try context.constant(.unit, expression_.span)).as(.any);
     };
+    // An effect projection retains callability, but defers the exact
+    // signature to the binding or argument that consumes the value.
+    if (context.effectsOnly() and value.kind.unwrap().is(.function)) {
+        if (expected) |target| if (target.unwrap().functionIndex() != null)
+            return value.as(if (value.kind.isOptional()) target else target.unwrap());
+    }
+    return value;
 }
 
 fn lower(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {

@@ -213,6 +213,16 @@ pub fn enterExpression(self: *Compiler, span: Span) !void {
     self.expression_depth += 1;
 }
 
+/// Indexing can encounter a later error while an earlier call still
+/// lacks its signature. The script pass checks both in source order.
+pub fn deferScanError(self: *Compiler, err: anyerror) bool {
+    if (self.forward != .scanning or err != error.LanguageError) return false;
+    self.forward.scanning.uses.deferred += 1;
+    self.forward.scanning.uses.active = null;
+    self.diagnostic.* = null;
+    return true;
+}
+
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
     if (!function_types.acceptsType(self.build.function_types.items, expected, actual, true))
         return self.fail(span, "expected {f}, found {f}", .{ self.fmtType(expected), self.fmtType(actual) });

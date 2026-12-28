@@ -169,7 +169,7 @@ pub const signatures = build: {
     break :build result;
 };
 
-/// Only native entries that can re-enter the VM contribute comparisons.
+/// Only native entries that can re-enter the VM have callback slots.
 /// Derive their callback slots from the same names the runtime receives.
 pub const Callbacks = struct {
     mask: u16 = 0,

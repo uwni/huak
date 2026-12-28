@@ -213,8 +213,5 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
         }
     };
     self.environment = caller;
-    const index = try context.immediate(context.code.len, .{ .declaration = .{ .kind = kind } }, span);
-    var checked = try context.define(.{ .op = .finish_result, .a = index }, result.window(), kind, span);
-    checked.facts = result.facts;
-    return checked;
+    return @import("expressions.zig").finishResult(context, result, kind, span);
 }

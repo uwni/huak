@@ -336,6 +336,7 @@ test "type(expr) isolation, scope ordering, variadic subtyping, target propagati
 
 test "indirect calls validate covariant non-numeric returns at runtime" {
     const cases = [_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "fn lie() -> any; 1; end; f: fn() := lie; a := [f()]", .message = "expected unit, received int" },
         .{ .input = "fn lie() -> any; \"bad\"; end; f: fn() -> int := lie; a := [f()]", .message = "expected int" },
         .{ .input = "fn s(x:string) -> string; x; end; fn lie_fn() -> any; s; end; f: fn() -> fn(int) -> int := lie_fn; a := [f()]", .message = "expected fn(int) -> int" },
     };

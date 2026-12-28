@@ -279,9 +279,7 @@ pub const Proof = struct {
     }
 };
 
-/// During local collection, record the earliest point at which a script
-/// could add a flow fact or infer a global. Plain chains of annotations
-/// have no such point and use the ordinary declaration resolver directly.
+/// The first possible flow fact bounds the initial scan.
 pub fn observe(compiler: *Compiler, node: ast_walk.Node) void {
     const position = switch (node) {
         .statement => |stmt| switch (stmt.value) {
@@ -313,8 +311,7 @@ fn ensure(owner: *Compiler) !*Forward {
     };
 }
 
-/// A statement needs only incoming facts for globals it actually uses.
-/// Preserve the preceding state separately until all branches have joined.
+/// Record incoming facts for observed globals.
 pub fn track(self: *Forward, binding: symbols.Binding) !void {
     const key = TypeEnv.keyOf(binding);
     const scratch = self.owner.build.syntax_allocator;
@@ -342,7 +339,13 @@ fn advance(self: *Forward, point: usize) anyerror!void {
         self.updates.clearRetainingCapacity();
         self.reads.clearRetainingCapacity();
         if (self.entry.type_env.narrowed.get(TypeEnv.effects) orelse null) |guards| try self.reads.put(owner.build.syntax_allocator, TypeEnv.effects, guards);
-        try statements.compileStatements(owner, &self.entry, &.{self.source});
+        statements.compileStatements(owner, &self.entry, &.{self.source}) catch |err| {
+            if (!owner.deferScanError(err)) return err;
+            // Retain declaration identities, never a partial control edge.
+            self.entry.next_slot = 0;
+            self.entry.loops.clearRetainingCapacity();
+            self.entry.type_env = .{};
+        };
         if (self.current) |stmt| {
             stmt.uses = try self.uses.finish();
             stmt.incoming = self.reads;

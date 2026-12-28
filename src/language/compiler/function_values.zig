@@ -16,12 +16,7 @@ const template_calls = @import("template_calls.zig");
 const CallTarget = modules.CallTarget;
 
 pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, expected: ?Type, span: Span) anyerror!Context.Ref {
-    // Taking a function value has no effects. A flow scan cannot choose a
-    // specialization until its target signature is resolved by the query.
-    if (context.deferResult()) {
-        const shape = if (expected) |kind| kind.unwrap() else Type.function;
-        return context.read(.constant, 0, if (shape.functionIndex() != null) shape else .function, span);
-    }
+    if (context.deferResult()) return context.read(.constant, 0, .function, span);
     switch (target) {
         .function => |index| {
             const function = try declarations.function(context, index, span);
@@ -117,13 +112,13 @@ pub fn callFunctionValue(self: *Compiler, context: *Context, callee: Context.Ref
 
     const names = try context.callNames(call.argument_names, skip, span);
     const result = try context.define(.{ .op = .call_value, .a = names, .b = matched.inputs.len }, callee.withArguments(matched.inputs), sig.result, span);
-    // Validate and coerce covariant indirect returns (e.g. int -> float, object -> picture, any -> T).
-    if (!sig.result.is(.any) and !sig.result.is(.unit)) {
-        const tmp = try context.temporary(sig.result, span);
-        _ = try context.effect(.{ .op = .store_local, .a = tmp }, result.window(), span);
-        return context.read(.local, tmp, sig.result, span);
-    }
-    return result;
+    if (sig.result.is(.any)) return result;
+    // Unit has no transfer events, but an any-returning target still
+    // owes the caller its declared result before another operation runs.
+    if (sig.result.is(.unit)) return expressions.finishResult(context, result, sig.result, span);
+    const tmp = try context.temporary(sig.result, span);
+    _ = try context.effect(.{ .op = .store_local, .a = tmp }, result.window(), span);
+    return context.read(.local, tmp, sig.result, span);
 }
 
 pub fn compileWithCall(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), span: Span) anyerror!Context.Ref {

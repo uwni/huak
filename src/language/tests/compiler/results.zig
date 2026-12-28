@@ -138,3 +138,31 @@ test "forward writes retain the first store and surrounding evidence" {
     try verify(prefix ++ "s:int? :=none; if false then s:=1; x=s; z=x end; " ++ suffix, false);
     try verify(prefix ++ "if false then x=n; z=x end; " ++ suffix ++ "; n:=1", true);
 }
+
+test "effects preserve callable bindings until the signature is needed" {
+    const call = "fn add(a:int,b:int)->int; a+b; end; ";
+    const result = "y:type(x):=2; answer:=y";
+    inline for (.{ "if false then y end; ", "param p:type(y)=1; " }) |early| {
+        try verify(call ++ early ++ "f:fn(int)->int:=add.with(1); x:=f(1); " ++ result, false);
+        try verify(call ++ early ++ "x:=block a:=add; b:fn(int,int)->int:=a; b(1,1) end; " ++ result, false);
+    }
+}
+
+test "an early query preserves argument errors and their source order" {
+    const h = "fn f(a:int,b:int)->int; a+b; end; if false then y end; ";
+    const y = "; y:type(1):=2";
+    for ([_]struct { text: []const u8, at: []const u8, message: []const u8 }{
+        .{ .text = "x:=f(\"x\",missing)", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "x:=f(\"x\",1); b:bool:=2", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "x:=f(\"x\",1); a:=1; a[0]=2", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "x:=f(1,missing)", .at = "missing", .message = "unknown name 'missing'" },
+    }) |case| {
+        const input = try std.mem.concat(t.allocator, u8, &.{ h, case.text, y });
+        defer t.allocator.free(input);
+        var diagnostic: ?compiler.Diagnostic = null;
+        try t.expectError(error.LanguageError, compiler.check(t.allocator, input, "arguments.huak", .{}, &diagnostic));
+        const d = diagnostic.?;
+        try t.expectEqualStrings(case.message, d.text());
+        try t.expectEqualStrings(case.at, input[d.span.start..d.span.end]);
+    }
+}
