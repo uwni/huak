@@ -32,7 +32,7 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         .log, .log10, .floor, .ceil, .round => {
             const x = try numeric(arg.value);
             if ((id == .log or id == .log10) and x <= 0) return error.DomainError;
-            return number(try @field(units.Unary, @tagName(id)).scalar(x));
+            return .{ .number = try @field(units.Unary, @tagName(id)).scalar(x) };
         },
         .min, .max => return numeric_ops.extremum(if (id == .min) .min else .max, arg.a, arg.b),
         .pow => return types.fromQuantity(try units.arithmetic(.power, try types.asQuantity(arg.base), try types.asQuantity(arg.exponent))),
