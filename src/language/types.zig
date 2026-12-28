@@ -233,19 +233,37 @@ pub const Value = union(enum) {
         return null;
     }
 
-    pub fn isTypstPassable(self: Value) bool {
-        return switch (self) {
-            .int, .boolean => true,
-            .number => |numeric_value| std.math.isFinite(numeric_value),
-            .string => |string| std.unicode.utf8ValidateSlice(string),
-            .quantity => |quantity| blk: {
-                if (!quantity.dimension.eql(.distance)) break :blk false;
-                _ = units.toPoints(quantity) catch break :blk false;
-                break :blk true;
+    /// The native layout boundary accepts lengths in points and both
+    /// runtime representations of a dimensionless float.
+    pub const TypstInput = union(enum) {
+        int: i64,
+        number: f64,
+        points: f64,
+        boolean: bool,
+        string: []const u8,
+        color: usize,
+        module: usize,
+    };
+
+    pub fn typstInput(self: Value) ?TypstInput {
+        const value = if (self == .quantity) fromQuantity(self.quantity) else self;
+        return switch (value) {
+            .int => |n| .{ .int = n },
+            .boolean => |b| .{ .boolean = b },
+            .number => |n| if (std.math.isFinite(n)) .{ .number = n } else null,
+            .quantity => |q| .{ .points = units.toPoints(q) catch return null },
+            .string => |s| if (std.unicode.utf8ValidateSlice(s)) .{ .string = s } else null,
+            .handle => |h| switch (h.kind) {
+                .color => .{ .color = h.index },
+                .typst_module => .{ .module = h.index },
+                else => null,
             },
-            .handle => |handle| handle.kind == .color or handle.kind == .typst_module,
-            else => false,
+            else => null,
         };
+    }
+
+    pub fn isTypstPassable(self: Value) bool {
+        return self.typstInput() != null;
     }
 
     pub fn valueType(self: Value) Type {
