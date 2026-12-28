@@ -23,8 +23,8 @@ destination cannot be a local or any part of a private iterator.
 
 The [program check](../src/language/machine/validation.zig) walks the
 immutable code and [declarations](../src/language/Function.zig) once.
-It checks each parameter list against its local prefix, positional count,
-defaults and possible rest slot. This costs one scan per declaration even
+It checks that parameters fit the local prefix and validates the positional count,
+defaults and rest slot. This costs one scan per declaration even
 when many call sites share a long parameter list. A malformed declaration
 or native call disables the shortcut for this program. Its error still
 requires reaching and paying for the call.
