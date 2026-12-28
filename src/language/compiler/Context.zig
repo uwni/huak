@@ -33,6 +33,8 @@ result: Type,
 infer_result: bool = false,
 inferred_result: ?Type = null,
 type_only: bool = false,
+declaration_point: ?usize = null,
+capture: ?*@import("Forward.zig").Capture = null,
 pending: ?*Pool = null,
 require_known_globals: bool = false,
 block_depth: usize = 0,
@@ -312,21 +314,26 @@ pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
     return index;
 }
 pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
+    if (self.capture) |capture| try capture.read(self, binding);
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);
-    var kind = self.type_env.typeOf(binding);
+    var resolved = binding;
     if (!binding.local) {
         const compiler = self.compiler;
         const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
         if (self.type_only and compiler.header and !binding.symbol.header_visible and use.index >= compiler.global_base) return use.unknown(compiler);
         if (binding.symbol.inferable) {
-            if (self.type_only or self.require_known_globals) {
-                kind = try symbols.resolveGlobal(compiler, null, use.index, span) orelse return use.unknown(compiler);
+            if ((self.type_only and !self.entry) or self.require_known_globals) {
+                const kind = if (!binding.symbol.header_visible and self.declaration_point != null)
+                    try compiler.forward.active.inferredBefore(use.index, self.declaration_point.?)
+                else
+                    try symbols.resolveGlobal(compiler, null, use.index, span);
+                resolved.symbol.kind = kind orelse return use.unknown(compiler);
             } else use.observe(compiler);
         }
     }
-    return self.read(if (binding.local) .local else .global, binding.symbol.index, kind, span);
+    return self.read(if (binding.local) .local else .global, binding.symbol.index, try self.type_env.typeOf(self.compiler, resolved), span);
 }
 pub fn checkImport(self: *Context, module: u32, initializer: ?u32, span: Span) !void {
     if (initializer) |owner| if (owner != module) {

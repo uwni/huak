@@ -81,6 +81,8 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     scratch.block_depth = 1;
     if (context) |ctx| {
         scratch.expansion = ctx.expansion;
+        scratch.declaration_point = ctx.declaration_point;
+        scratch.capture = ctx.capture;
         scratch.locals = try ctx.locals.clone(self.build.syntax_allocator);
         try scratch.local_types.appendSlice(self.build.syntax_allocator, ctx.local_types.items);
         scratch.type_env.restore(try ctx.type_env.snapshot(self.build.syntax_allocator));

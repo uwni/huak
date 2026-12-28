@@ -70,7 +70,12 @@ pub const Environment = struct {
     module_index: u32,
 };
 
-pub const GlobalAnnotation = struct { annotation: ast.Annotation, resolving: bool = false };
+pub const GlobalAnnotation = struct {
+    annotation: ast.Annotation,
+    start: usize,
+    resolving: bool = false,
+    scope: ?@import("TypeEnv.zig").Map = null,
+};
 
 pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {
     if (self.environment.globals.contains(name)) return self.fail(span, "duplicate declaration '{s}'", .{name});
@@ -106,10 +111,17 @@ pub fn collectGlobals(self: *Compiler, statements: []const *ast.Stmt) !void {
         },
         else => {},
     };
-    for (self.parameters.items) |*param| {
+}
+
+pub fn entryContext(self: *Compiler) !Context {
+    var entry = Context.init(self, true, false, .unit);
+    entry.type_only = self.forward == .scanning;
+    try collectLocals(self, &entry, self.owner.unit.script.statements);
+    if (!entry.type_only) for (self.parameters.items) |*param| {
         _ = try resolveGlobal(self, null, param.global, param.span);
         param.kind = self.global_types.items[param.global - self.global_base];
-    }
+    };
+    return entry;
 }
 
 fn global(self: *Compiler, name: []const u8, annotation: ?ast.Annotation, readonly: bool, span: Span) !void {
@@ -119,7 +131,7 @@ fn global(self: *Compiler, name: []const u8, annotation: ?ast.Annotation, readon
     // Source headers can refer to CLI parameters and explicitly annotated
     // globals. Lazy resolution does not expand what was in scope there.
     if (!readonly and annotation == null) self.environment.globals.getPtr(name).?.header_visible = false;
-    if (deferred) try self.global_annotations.put(self.build.syntax_allocator, self.environment.globals.get(name).?.index, .{ .annotation = annotation.? });
+    if (deferred) try self.global_annotations.put(self.build.syntax_allocator, self.environment.globals.get(name).?.index, .{ .annotation = annotation.?, .start = span.start });
 }
 
 pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
@@ -129,9 +141,8 @@ pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
     self.global_types.items[symbol.index - self.global_base] = kind;
 }
 
-/// Ordinary declarations resolve at their assignment site, with the current
-/// narrowings. A signature can request an explicit annotation earlier, in
-/// module scope. An unannotated initializer is never speculatively executed.
+/// Resolve an annotation once, in the assignment's flow environment. Forward
+/// uses share the same result, including repeated edges in a dependency DAG.
 pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span) anyerror!?Type {
     const pending = self.global_annotations.getPtr(index) orelse return null;
     const name = self.global_names.items[index - self.global_base];
@@ -139,13 +150,30 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
     pending.resolving = true;
     const caller = self.enter(self.owner);
     defer self.environment = caller;
-    const kind = try self.typeOfInContext(context, pending.annotation);
-    if (context == null and !self.owner.globals.get(name).?.readonly) {
-        // A required header can ask about this annotation early. Only the
-        // assignment owns the declaration's flow-sensitive environment.
-        pending.resolving = false;
-        return kind;
+    var site: Context = undefined;
+    var scope = context;
+    if (!self.owner.globals.get(name).?.readonly and self.first_flow < pending.start) {
+        if (self.forward == .scanning) {
+            // An earlier call can ask for the very declaration we are
+            // seeking. Its provisional signature stays inside the scan.
+            const entry = context orelse {
+                pending.resolving = false;
+                return Type.any;
+            };
+            if (self.forward.scanning.owner.global_annotations.getPtr(index)) |real|
+                real.scope = try entry.type_env.globals(self.build.syntax_allocator);
+        } else if (context == null) {
+            site = try @import("Forward.zig").before(self, pending);
+            scope = &site;
+        }
     }
+    const header = self.header;
+    self.header = false;
+    defer self.header = header;
+    const dependency = self.dependency;
+    self.dependency = null;
+    defer self.dependency = dependency;
+    const kind = try self.typeOfInContext(scope, pending.annotation);
     setGlobalType(self, name, kind);
     _ = self.global_annotations.remove(index);
     return kind;
@@ -167,6 +195,9 @@ pub const Declarations = struct {
         try declareLocal(self.compiler, self.context, name, kind, deferred, span);
     }
     pub fn enter(self: *Declarations, node: ast_walk.Node) !bool {
+        if (self.context.entry and self.compiler.global_annotations.count() != 0 and self.compiler.environment == self.compiler.owner) {
+            @import("Forward.zig").observe(self.compiler, node);
+        }
         switch (node) {
             .statement => |statement| switch (statement.value) {
                 .function, .structure, .expand_block => return false,

@@ -21,13 +21,14 @@ pub const Key = packed struct(u64) {
     _pad: u31 = 0,
 };
 
-pub const Map = std.AutoHashMapUnmanaged(Key, Type);
-
-pub const Fact = struct { key: Key, kind: Type };
+const Proof = @import("Forward.zig").Proof;
+/// Missing keys carry no narrowing. A present key either has an established
+/// proof (null), or a deferred proof from a forward type query.
+pub const Map = std.AutoHashMapUnmanaged(Key, ?*Proof);
 
 pub const Facts = struct {
-    when_true: []const Fact = &.{},
-    when_false: []const Fact = &.{},
+    when_true: []const Key = &.{},
+    when_false: []const Key = &.{},
 };
 
 narrowed: Map = .{},
@@ -37,34 +38,59 @@ pub fn keyOf(binding: Binding) Key {
 }
 
 /// Effective type of a readable binding at the current control-flow point.
-pub fn typeOf(self: *const TypeEnv, binding: Binding) Type {
-    return self.narrowed.get(keyOf(binding)) orelse binding.symbol.kind;
+pub fn typeOf(self: *const TypeEnv, compiler: *Compiler, binding: Binding) !Type {
+    // Narrowing is a non-none proof. Take the actual type (including an
+    // interned function signature) from the binding in this compilation.
+    const kind = binding.symbol.kind;
+    if (!kind.isOptional()) return kind;
+    const proof = self.narrowed.get(keyOf(binding)) orelse return kind;
+    if (proof) |pending| {
+        if (compiler.forward == .scanning) return Type.any;
+        if (!try pending.resolve(compiler)) return kind;
+    }
+    return kind.unwrap();
 }
 
 pub fn snapshot(self: *const TypeEnv, allocator: std.mem.Allocator) !Map {
     return self.narrowed.clone(allocator);
 }
 
+/// Only globals keep their identity across separately lowered contexts.
+pub fn globals(self: *const TypeEnv, allocator: std.mem.Allocator) !Map {
+    var result: Map = .{};
+    var iterator = self.narrowed.iterator();
+    while (iterator.next()) |item| {
+        if (!item.key_ptr.local) try result.put(allocator, item.key_ptr.*, item.value_ptr.*);
+    }
+    return result;
+}
+
 pub fn restore(self: *TypeEnv, saved: Map) void {
     self.narrowed = saved;
 }
 
-pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: []const Fact) !void {
-    for (facts) |fact| try self.narrowed.put(allocator, fact.key, fact.kind);
+pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: []const Key) !void {
+    for (facts) |key| try self.narrowed.put(allocator, key, null);
+}
+
+pub fn present(actual: Type) bool {
+    return !actual.isOptional() and !actual.is(.none) and !actual.is(.any);
 }
 
 /// Declarations (`x: T? := v`) preserve the explicit optional annotation;
 /// reassignments (`x = v`) narrow when given a non-optional non-none value
 /// and widen back to `T?` otherwise.
-pub fn onAssign(self: *TypeEnv, allocator: std.mem.Allocator, binding: Binding, actual: Type, is_declaration: bool) !void {
+pub fn onAssign(self: *TypeEnv, allocator: std.mem.Allocator, binding: Binding, actual: Type, is_declaration: bool, proof: ?*Proof) !void {
     if (is_declaration) return;
     const key = keyOf(binding);
     if (!binding.symbol.kind.isOptional()) {
         _ = self.narrowed.remove(key);
         return;
     }
-    if (!actual.isOptional() and !actual.is(.none) and !actual.is(.any)) {
-        try self.narrowed.put(allocator, key, binding.symbol.kind.unwrap());
+    if (present(actual)) {
+        try self.narrowed.put(allocator, key, null);
+    } else if (proof != null and !actual.is(.none)) {
+        try self.narrowed.put(allocator, key, proof);
     } else {
         _ = self.narrowed.remove(key);
     }
@@ -122,12 +148,17 @@ pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
     var result: Map = .{};
     if (maps.len == 0) return result;
     var iterator = maps[0].iterator();
-    outer: while (iterator.next()) |entry| {
+    outer: while (iterator.next()) |item| {
+        var proof = item.value_ptr.*;
         for (maps[1..]) |other| {
-            const match = other.get(entry.key_ptr.*) orelse continue :outer;
-            if (!match.eql(entry.value_ptr.*)) continue :outer;
+            const next = other.get(item.key_ptr.*) orelse continue :outer;
+            if (next == null or next == proof) continue;
+            if (proof) |left| {
+                proof = try allocator.create(Proof);
+                proof.?.* = .{ .both = .{ .left = left, .right = next.? } };
+            } else proof = next;
         }
-        try result.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
+        try result.put(allocator, item.key_ptr.*, proof);
     }
     return result;
 }
@@ -148,7 +179,7 @@ pub fn extractFacts(compiler: *Compiler, context: *Context, expression_: *ast.Ex
                 const binding = context.resolve(candidate.value.name, candidate.span) orelse return .{};
                 if (binding.local and candidate.span.start < binding.symbol.available_after) return .{};
                 if (!binding.symbol.kind.isOptional()) return .{};
-                const items = try alloc.dupe(Fact, &.{.{ .key = keyOf(binding), .kind = binding.symbol.kind.unwrap() }});
+                const items = try alloc.dupe(Key, &.{keyOf(binding)});
                 return if (binary_.op == .not_equal) .{ .when_true = items } else .{ .when_false = items };
             },
             .logical_and => {
@@ -168,10 +199,10 @@ pub fn extractFacts(compiler: *Compiler, context: *Context, expression_: *ast.Ex
     return .{};
 }
 
-fn combineFacts(allocator: std.mem.Allocator, a: []const Fact, b: []const Fact, keep_globals_from_a: bool) ![]const Fact {
-    var list: std.ArrayList(Fact) = .empty;
-    for (a) |fact| if (fact.key.local or keep_globals_from_a) try list.append(allocator, fact);
-    for (b) |fact| try list.append(allocator, fact);
+fn combineFacts(allocator: std.mem.Allocator, a: []const Key, b: []const Key, keep_globals_from_a: bool) ![]const Key {
+    var list: std.ArrayList(Key) = .empty;
+    for (a) |key| if (key.local or keep_globals_from_a) try list.append(allocator, key);
+    try list.appendSlice(allocator, b);
     return list.items;
 }
 

@@ -17,7 +17,6 @@ const typst = @import("typst.zig");
 const specialize = @import("specialize.zig");
 const function_types = @import("../function_types.zig");
 const Compiler = @import("Compiler.zig");
-const Context = @import("Context.zig");
 const Environment = symbols.Environment;
 
 pub const Build = struct {
@@ -51,7 +50,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     try declarations.collect(&compiler);
     try groups.collectPrecedence(&compiler);
     try symbols.collectGlobals(&compiler, unit.script.statements);
-    var entry = Context.init(&compiler, true, false, .unit);
+    var entry = try symbols.entryContext(&compiler);
     if (unit.file_value) |value| {
         const span: Span = .{ .start = 0, .end = unit.source_text.len };
         const name = ModuleGraph.Unit.value_export;
@@ -64,7 +63,6 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         _ = try entry.effect(.{ .op = .store_global, .a = compiler.environment.globals.get(name).?.index }, result.window(), span);
         try modules.exportName(&compiler, name, span, span, .value);
     }
-    try symbols.collectLocals(&compiler, &entry, unit.script.statements);
     try statements.compileStatements(&compiler, &entry, unit.script.statements);
     try typst.checkTypstReads(&compiler, &entry);
     const finish = Span{ .start = unit.source_text.len, .end = unit.source_text.len };

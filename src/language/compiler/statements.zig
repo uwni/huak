@@ -54,7 +54,7 @@ fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding,
         entry.kind = kind;
         entry.inferable = false;
         context.local_types.items[binding.symbol.index] = kind;
-    } else if (!context.type_only) {
+    } else if (!context.type_only or context.entry) {
         symbols.setGlobalType(self, name, kind);
     }
 }
@@ -64,6 +64,12 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
     if (!declaration and binding.local and span.start < binding.symbol.available_after)
         return self.fail(span, "local variable assigned before its declaration", .{});
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
+    const initial_write = context.entry and !binding.local and !binding.symbol.header_visible and binding.symbol.inferable;
+    const track = self.forward == .scanning and context.entry and
+        (initial_write or (declaration and binding.local) or (!declaration and binding.symbol.kind.isOptional()));
+    var capture: @import("Forward.zig").Capture = .{ .parent = context.capture, .position = span.start };
+    if (track) context.capture = &capture;
+    defer context.capture = capture.parent;
     if (binding.symbol.inferable) {
         if (binding.local and declaration and annotation != null) {
             setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
@@ -83,12 +89,15 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
         try expressions.compileExpressionWithExpected(self, context, value, expected);
     // The first script write establishes an unannotated global's type.
     // Function bodies and defaults never define their module's bindings.
-    const initial_write = context.entry and !binding.local and !binding.symbol.header_visible;
     if ((declaration or initial_write) and binding.symbol.inferable) {
         setBindingType(self, context, &binding, name, actual.kind);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
-    try context.type_env.onAssign(self.build.syntax_allocator, binding, actual.kind, declaration);
+    const proof = if (track)
+        try self.forward.scanning.remember(capture, binding, value, annotation, span.end, declaration or initial_write, actual.kind)
+    else
+        null;
+    try context.type_env.onAssign(self.build.syntax_allocator, binding, actual.kind, declaration, proof);
 }
 
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
@@ -224,6 +233,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {
+            if (context.type_only) return;
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
             const binding = &self.parameters.items[self.next_parameter];
             self.next_parameter += 1;
