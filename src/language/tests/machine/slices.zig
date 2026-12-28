@@ -13,6 +13,46 @@ const testing = @import("testing.zig");
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
+test "slicing a preloaded column validates only the paid selection despite matching ownership" {
+    const code = [_]I{
+        ins(.load_global, 0), ins(.constant, 0), ins(.constant, 1), ins(.constant, 1),
+        ins(.slice, 0),       ins(.pop, 0),      ins(.halt, 0),
+    };
+    var program = try testProgram(&.{.{
+        .name = "script",
+        .code = &code,
+        .parameters = &.{},
+        .local_types = &.{},
+        .result = .unit,
+    }}, &.{ .{ .int = 0 }, .{ .int = 1 } }, &.{"input"}, &.{.list});
+    defer program.deinit();
+    for ([_]usize{ 0, 1, 2 }) |invalid| {
+        const due = 6 + invalid;
+        for ([_]u64{ due - 1, 10 }) |limit| {
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            const arena = vm.arena.allocator();
+            const values = try arena.dupe(f64, &.{ 1, 2, 3 });
+            values[invalid] = std.math.nan(f64);
+            vm.globals[0] = try types.ownedList(arena, .number, values);
+            vm.globals[0].list.owned.owner = vm.identity;
+            vm.initialized[0] = true;
+            if (limit < due) {
+                try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try std.testing.expectEqual(limit, vm.steps);
+                try std.testing.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+            } else if (invalid < 2) {
+                try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try std.testing.expectEqual(due, vm.steps);
+                try std.testing.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+            } else {
+                _ = try vm.execute(&.{});
+                try std.testing.expectEqual(9, vm.steps);
+            }
+        }
+    }
+}
+
 test "list slices use inclusive range progression in both directions" {
     var program = try testProgram(&.{}, &.{}, &.{}, &.{});
     defer program.deinit();

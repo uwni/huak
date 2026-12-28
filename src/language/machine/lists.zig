@@ -128,8 +128,7 @@ fn fastSlice(self: *Machine, items: types.List, start_i: i64, end_i: i64, step_i
     const last_i = @as(i128, start_i) + @as(i128, @intCast(count - 1)) * @as(i128, step_i);
     if (last_i < 0 or last_i >= @as(i128, length)) return null;
     const selection = Selection.init(@intCast(start_i), step_i, count);
-    const owned_here = items == .owned and items.owned.owner == self.identity;
-    if (!owned_here and !sliceLeavesValid(src, selection)) return null;
+    if (!validation.ownsValidated(self, .{ .list = items }) and !sliceLeavesValid(src, selection)) return null;
     const list = try self.arena.allocator().create(types.List.Owned);
     list.* = .{
         .owner = self.identity,

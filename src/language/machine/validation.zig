@@ -209,7 +209,7 @@ pub inline fn checkInput(self: *Machine, value: Value) Error!void {
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
-    return checkFiniteGraph(self, value, self.inputs == .external);
+    return checkFiniteGraph(self, value, false);
 }
 
 /// Ownership is a validation invariant, not a shortcut at an FFI boundary.
@@ -218,7 +218,9 @@ pub fn checkFiniteExternal(self: *Machine, value: Value) Error!void {
     return checkFiniteGraph(self, value, true);
 }
 
-fn ownsValidated(self: *const Machine, value: Value) bool {
+/// Ownership proves validity only while all writes go through VM stores.
+pub fn ownsValidated(self: *const Machine, value: Value) bool {
+    if (self.inputs == .external) return false;
     return switch (value) {
         .list => |list| list == .owned and list.owned.owner == self.identity,
         .dict => |dict| dict.owner == self.identity,
