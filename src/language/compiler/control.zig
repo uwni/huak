@@ -84,7 +84,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try statements.compileStatements(self, context, while_loop.body);
             _ = try context.effect(.{ .op = .jump, .a = try self.narrow(head, span) }, context.window(), span);
             try context.patch(exit, context.code.len);
-            context.type_env.restore(after_cond);
+            try context.type_env.restore(alloc, after_cond);
             try context.type_env.apply(alloc, condition.facts, false);
             try finishLoop(context, loop, head);
         },
@@ -106,12 +106,10 @@ pub fn compileConditional(
     const alloc = context.localAllocator();
     const entry = context.next_slot;
     var exits: std.ArrayList(u32) = .empty;
-    var surviving: std.ArrayList(TypeEnv.Map) = .empty;
+    var surviving: ?TypeEnv.Map = null;
     var result: ?Context.Ref = null;
-    var fallthrough = try context.type_env.snapshot(alloc);
     for (conditional.branches) |branch| {
         context.next_slot = entry;
-        context.type_env.restore(try fallthrough.clone(alloc));
         const test_value = try expressions.compileForEffects(self, context, branch.condition);
         try self.require(condition_type, test_value.kind, branch.condition.span);
         const skip = try context.effect(.{ .op = .jump_if_false }, test_value.window(), branch.condition.span);
@@ -121,38 +119,36 @@ pub fn compileConditional(
         if (mode == .statement or statements.definitelyExits(branch.body)) {
             try statements.compileStatements(self, context, branch.body);
             if (!statements.definitelyExits(branch.body)) {
-                try surviving.append(alloc, try context.type_env.snapshot(alloc));
+                try context.type_env.join(alloc, &surviving);
                 try exits.append(alloc, try context.effect(.{ .op = .jump }, context.window(), span));
             }
         } else {
             const value = try statements.compileBodyValue(self, context, branch.body, expected, span);
             result = joinBranches(self, result, value, expected);
-            try surviving.append(alloc, try context.type_env.snapshot(alloc));
+            try context.type_env.join(alloc, &surviving);
             try exits.append(alloc, try context.effect(.{ .op = .jump }, context.window(), span));
         }
         try context.patch(skip, context.code.len);
-        context.type_env.restore(after_cond);
+        try context.type_env.restore(alloc, after_cond);
         try context.type_env.apply(alloc, test_value.facts, false);
-        fallthrough = try context.type_env.snapshot(alloc);
     }
     context.next_slot = entry;
-    context.type_env.restore(fallthrough);
     if (conditional.otherwise) |otherwise| {
         if (mode == .statement or statements.definitelyExits(otherwise)) {
             try statements.compileStatements(self, context, otherwise);
             if (!statements.definitelyExits(otherwise)) {
-                try surviving.append(alloc, try context.type_env.snapshot(alloc));
+                try context.type_env.join(alloc, &surviving);
             }
         } else {
             const value = try statements.compileBodyValue(self, context, otherwise, expected, span);
             result = joinBranches(self, result, value, expected);
-            try surviving.append(alloc, try context.type_env.snapshot(alloc));
+            try context.type_env.join(alloc, &surviving);
         }
     } else {
-        try surviving.append(alloc, try context.type_env.snapshot(alloc));
+        try context.type_env.join(alloc, &surviving);
     }
     for (exits.items) |exit| try context.patch(exit, context.code.len);
-    context.type_env.restore(try TypeEnv.intersect(alloc, surviving.items));
+    try context.type_env.restore(alloc, surviving orelse .{});
     if (mode == .statement) return;
     if (result) |value| {
         context.next_slot = value.slot + 1;
@@ -176,6 +172,7 @@ fn newLoop(context: *Context) !*Loop {
 fn finishLoop(context: *Context, loop: *Loop, continue_target: usize) !void {
     if (loop.breaks.items.len != 0)
         try TypeEnv.retain(context.localAllocator(), &context.type_env.narrowed, loop.break_facts);
+    try context.type_env.recycle(context.localAllocator(), loop.break_facts);
     for (loop.breaks.items) |instruction| try context.patch(instruction, context.code.len);
     for (loop.continues.items) |instruction| try context.patch(instruction, continue_target);
     _ = context.loops.pop();
@@ -260,7 +257,7 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     const loop = try newLoop(context);
     try statements.compileStatements(self, context, loop_.body);
     const advance = try state.emitAdvanceAndExit(self, context, span);
-    context.type_env.restore(before_body);
+    try context.type_env.restore(context.localAllocator(), before_body);
     try finishLoop(context, loop, advance);
 }
 
@@ -306,7 +303,7 @@ fn compileComprehensionClauses(
             const before_body = try context.type_env.snapshot(alloc);
             try compileComprehensionClauses(self, context, result_slot, comp, index + 1, state.current_slot, span);
             _ = try state.emitAdvanceAndExit(self, context, span);
-            context.type_env.restore(before_body);
+            try context.type_env.restore(alloc, before_body);
         },
         .if_clause => |condition| {
             const test_value = try expressions.compileForEffects(self, context, condition);
@@ -316,7 +313,7 @@ fn compileComprehensionClauses(
             try context.type_env.apply(alloc, test_value.facts, true);
             try compileComprehensionClauses(self, context, result_slot, comp, index + 1, cursor, span);
             try context.patch(skip, context.code.len);
-            context.type_env.restore(after_cond);
+            try context.type_env.restore(alloc, after_cond);
         },
     }
 }

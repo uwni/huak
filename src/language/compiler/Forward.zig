@@ -132,7 +132,7 @@ pub const Statement = struct {
         owner.projection = &projection;
         var context = Context.init(owner, true, false, .unit);
         context.type_only = true;
-        context.type_env.restore(try self.incoming.clone(memory));
+        context.type_env.narrowed = try self.incoming.clone(memory);
         const body = &[_]*ast.Stmt{self.source};
         try symbols.collectLocals(owner, &context, body);
         try statements.compileStatements(owner, &context, body);

@@ -94,13 +94,14 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
     const skip = try context.effect(.{ .op = .jump_if_false }, condition.window(), span);
     _ = try context.effect(.{ .op = .pop }, retained.window(), span);
     const alloc = context.localAllocator();
-    const before_right = try context.type_env.snapshot(alloc);
+    var before_right = try context.type_env.snapshot(alloc);
     const when = pair.op == .logical_and;
-    if (!coalesce) try context.type_env.apply(alloc, left.facts, when);
+    try context.type_env.apply(alloc, if (coalesce) null else left.facts, when);
     const right_expected: ?Type = if (coalesce) expected orelse if (left.kind.isOptional()) left.kind.unwrap() else null else null;
     const right = try expressions.compileExpressionWithExpected(self, context, pair.right, right_expected);
     const facts = if (coalesce) null else try context.type_env.afterRight(alloc, left.facts, right.facts, when);
-    context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
+    try TypeEnv.retain(alloc, &before_right, context.type_env.narrowed);
+    try context.type_env.restore(alloc, before_right);
     if (!coalesce) try self.require(condition_type, right.kind, pair.right.span);
     try context.patch(skip, context.code.len);
     const result = if (coalesce)

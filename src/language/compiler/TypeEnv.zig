@@ -56,6 +56,9 @@ pub const Facts = struct {
 };
 
 narrowed: Map = .{},
+/// Private edge tables live only until a join. Reuse their capacity in
+/// the same context and arena instead of retaining every branch snapshot.
+spare: std.ArrayList(Map) = .empty,
 source: union(enum) {
     owned,
     shared,
@@ -94,20 +97,34 @@ fn get(self: *const TypeEnv, key: Key) ??*Proof {
     };
 }
 
-pub fn snapshot(self: *const TypeEnv, allocator: std.mem.Allocator) !Map {
-    if (self.source != .history) return self.narrowed.clone(allocator);
-    var result: Map = .{};
-    var keys = self.source.history.flow.history.keyIterator();
-    while (keys.next()) |key| if (self.get(key.*)) |proof| try result.put(allocator, key.*, proof);
+pub fn snapshot(self: *TypeEnv, allocator: std.mem.Allocator) !Map {
+    var result = self.spare.pop() orelse Map{};
+    if (self.source == .history) {
+        var keys = self.source.history.flow.history.keyIterator();
+        while (keys.next()) |key| if (self.get(key.*)) |proof| try result.put(allocator, key.*, proof);
+    } else {
+        try result.ensureTotalCapacity(allocator, self.narrowed.count());
+        var it = self.narrowed.iterator();
+        while (it.next()) |e| result.putAssumeCapacityNoClobber(e.key_ptr.*, e.value_ptr.*);
+    }
     return result;
 }
 
-fn writable(self: *TypeEnv, allocator: std.mem.Allocator) !void {
-    if (self.source != .owned) self.restore(try self.snapshot(allocator));
+pub fn recycle(self: *TypeEnv, allocator: std.mem.Allocator, saved: Map) !void {
+    if (saved.capacity() == 0) return;
+    var table = saved;
+    table.clearRetainingCapacity();
+    try self.spare.append(allocator, table);
 }
 
-pub fn restore(self: *TypeEnv, saved: Map) void {
-    self.* = .{ .narrowed = saved };
+pub fn restore(self: *TypeEnv, allocator: std.mem.Allocator, saved: Map) !void {
+    if (self.source == .owned) try self.recycle(allocator, self.narrowed);
+    self.narrowed = saved;
+    self.source = .owned;
+}
+
+fn writable(self: *TypeEnv, allocator: std.mem.Allocator) !void {
+    if (self.source != .owned) try self.restore(allocator, try self.snapshot(allocator));
 }
 
 pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: ?*const Facts, when: bool) !void {
@@ -192,7 +209,7 @@ pub fn combine(allocator: std.mem.Allocator, current: ?*Proof, required: *Proof)
 }
 
 pub fn invalidateUnless(self: *TypeEnv, context: *Context, guard: ?*Proof) !void {
-    if (self.source == .history) return self.restore(.{});
+    if (self.source == .history) return self.restore(context.localAllocator(), .{});
     try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
     if (guard) |proof| {
@@ -332,12 +349,13 @@ pub fn retain(allocator: std.mem.Allocator, result: *Map, other: Map) !void {
     if (joined) |p| try result.put(allocator, effects, p);
 }
 
-pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
-    if (maps.len == 0) return .{};
-    // The caller supplies private snapshots of all surviving edges.
-    var result = maps[0];
-    for (maps[1..]) |other| try retain(allocator, &result, other);
-    return result;
+/// The first live edge transfers its table. Intersect subsequent edges
+/// immediately, so a chain of alternatives needs only one result map.
+pub fn join(self: *TypeEnv, allocator: std.mem.Allocator, result: *?Map) !void {
+    try self.writable(allocator);
+    if (result.*) |*map| return retain(allocator, map, self.narrowed);
+    result.* = self.narrowed;
+    self.narrowed = .{};
 }
 
 pub fn comparison(context: *Context, op: bc.Op, left_: *ast.Expr, right_: *ast.Expr) !?*const Facts {
