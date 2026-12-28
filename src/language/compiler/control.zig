@@ -195,7 +195,7 @@ pub const IterationInput = struct {
 
     /// A range variable inherits its type from all three bounds. The
     /// projection consumes the same checked inputs as iterate_init.
-    pub fn compile(input: IterationInput, context: *Context) anyerror!struct { init: bc.Instruction, inputs: Context.Window, kind: Type } {
+    pub fn compile(input: IterationInput, context: *Context) anyerror!struct { init: bc.Instruction, inputs: Context.Window, kind: Type, real: bool } {
         const self = context.compiler;
         const iterable = input.iterable;
         const span = input.span;
@@ -205,6 +205,7 @@ pub const IterationInput = struct {
         };
         const init: bc.Instruction = .{ .op = .iterate_init, .a = @backingInt(mode) };
         var inputs = context.window();
+        var real = false;
         const kind: Type = switch (iterable) {
             .range => |range| range_type: {
                 const first = try expressions.compileExpression(self, context, range.start);
@@ -231,7 +232,8 @@ pub const IterationInput = struct {
                     bound = @import("inference.zig").mergeCoordinate(bound, part, if (fixed) null else expr) orelse
                         return self.incompatibleDimensions(span, bound, part);
                 }
-                // An unresolved scalar may still be an exact integer at entry.
+                const isReal = @import("inference.zig").isReal;
+                real = isReal(context, first) or isReal(context, stop) or isReal(context, step);
                 break :range_type first.kind.join(stop.kind).join(step.kind);
             },
             .collection => |expression| collection_type: {
@@ -242,7 +244,7 @@ pub const IterationInput = struct {
                 break :collection_type .any;
             },
         };
-        return .{ .init = init, .inputs = inputs, .kind = kind };
+        return .{ .init = init, .inputs = inputs, .kind = kind, .real = real };
     }
 };
 
@@ -265,12 +267,15 @@ const IterationState = struct {
         const kind = result.kind;
         // Iteration state belongs to this activation's locals, not the user
         // variable. Rebinding that variable never changes the next element.
-        const current_slot = try context.temporary(kind, span);
-        for (1..bc.Instruction.Iteration.slots) |_| _ = try context.temporary(kind, span);
+        // A numeric join can still produce an integer. Store normalized
+        // values without coercion, including the initial loop binding.
+        const storage: Type = if (kind.is(.number) and !result.real) .scalar else kind;
+        const current_slot = try context.temporary(storage, span);
+        for (1..bc.Instruction.Iteration.slots) |_| _ = try context.temporary(storage, span);
         const state = try context.emit(result.init, result.inputs, span);
         context.locals.getPtr(binding.declaration).?.kind = kind;
         context.locals.getPtr(binding.declaration).?.inferable = false;
-        context.local_types.items[binding.symbol.index] = kind;
+        context.local_types.items[binding.symbol.index] = storage;
         const first = try context.emit(.{ .op = .iterate_test, .b = current_slot }, state.values, span);
         const head = context.code.len;
         try context.store(binding, first.at(0, kind), span);

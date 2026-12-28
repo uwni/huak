@@ -201,3 +201,38 @@ test "dot calls evaluate the receiver once before arguments and use the builtin 
     try std.testing.expectEqual(@as(usize, 4), log.count);
     for ([_][]const u8{ "receiver", "first", "second", "builtin" }, log.labels) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
 }
+
+test "normalized ranges retain integer tags across joins and convert explicit writes" {
+    const compiler = @import("../../compiler.zig");
+    const input =
+        \\param p:bool=true
+        \\z:int? :=9007199254740994
+        \\xs:=[i for i in 9007199254740993:(if p then 9007199254740994 else 1.0 end)]
+        \\ys:=[]; tags:=[]
+        \\for i in 9007199254740993:(z ?? 1.0) do
+        \\    ys+=i
+        \\    if p then i=1 else i=[false][0] end
+        \\    tags+=typeof(i)
+        \\end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?source.Diagnostic = null;
+        var program = try compiler.compile(std.testing.allocator, input, "range-join.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        for ([_][]const u8{ "xs", "ys" }) |name| {
+            const values = vm.getGlobal(name).?.list;
+            try std.testing.expectEqual(@as(usize, 2), values.len());
+            try std.testing.expectEqual(@as(i64, 9007199254740993), values.get(0).int);
+            try std.testing.expectEqual(@as(i64, 9007199254740994), values.get(1).int);
+        }
+        const tags = vm.getGlobal("tags").?.list;
+        try std.testing.expectEqualStrings("number", tags.get(0).string);
+        var invalid = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer invalid.deinit();
+        try std.testing.expectError(error.RuntimeFailed, invalid.execute(&.{.{ .name = "p", .value = "false" }}));
+        try std.testing.expectEqualStrings("expected number, received boolean", invalid.failure.?.text());
+    }
+}

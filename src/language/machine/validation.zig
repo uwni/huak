@@ -166,6 +166,7 @@ pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, exp
 /// Keep graph materialization, dynamic type tests and conversions out
 /// of the frame for a matching scalar store.
 noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, expected: Type) Error!Value {
+    if (mode == .to_number and expected.is(.scalar)) return bind(self, value, .number);
     if (mode != .tagged) {
         if ((value != .int and value != .number and value != .quantity) or
             mode != numeric.conversionMode(expected, value.valueType()))

@@ -100,7 +100,7 @@ pub const State = struct {
             if (n.consumed == 1 and contract.inputs == .declared and ins.op != .bind_parameters) {
                 const target = contract.inputs.declared.resolve(self.program, self.function, ins.*, 0) orelse return null;
                 const input: Fact = if (known) self.facts[base] else .{};
-                ins.mode = input.conversion(target);
+                if (ins.mode == .tagged) ins.mode = input.conversion(target);
                 if (ins.op == .store_local) self.locals[ins.a] = .{ .written = ip + 1, .value = input.assigned(target) };
             }
             return null;

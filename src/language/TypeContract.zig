@@ -88,7 +88,8 @@ pub const Declaration = enum {
         switch (self) {
             .local => {
                 const types = (function orelse return null).local_types;
-                return if (index < types.len) types[index] else null;
+                if (index >= types.len) return null;
+                return ins.localType(types[index]);
             },
             .global => return if (index < program.global_types.len) program.global_types[index] else null,
             .result => return (function orelse return null).result,

@@ -144,6 +144,7 @@ pub const Ref = struct {
     kind: Type,
     slot: u32,
     origin: ?Origin = null,
+    real: bool = false,
     facts: ?*const TypeEnv.Facts = null,
 
     const Origin = union(Instruction.Source) {
@@ -161,7 +162,7 @@ pub const Ref = struct {
 
     pub fn join(left: Ref, right: Ref, kind: Type) Ref {
         std.debug.assert(left.slot == right.slot);
-        return .{ .slot = left.slot, .kind = kind };
+        return .{ .slot = left.slot, .kind = kind, .real = left.real and right.real };
     }
 
     pub fn window(self: Ref) Window {
@@ -406,7 +407,7 @@ pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
     if (self.inserted(name, span, readable_)) |origin| {
         if (self.uses) |uses| uses.escape(origin.scope.first_write);
         var symbol = origin.scope.locals.get(origin.start) orelse return null;
-        symbol.kind = self.local_types.items[symbol.index];
+        if (symbol.inferable) symbol.kind = self.local_types.items[symbol.index];
         symbol.inferable = false;
         symbol.available_after = if (origin.scope.inserted) 0 else std.math.maxInt(usize);
         return .{ .symbol = symbol, .local = true };
@@ -420,7 +421,7 @@ pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
                     if (scope.definition_locals.get(ordinary.span.start)) |declared| {
                         if (self.uses) |uses| uses.escape(scope.first_write);
                         var symbol = declared;
-                        symbol.kind = self.local_types.items[symbol.index];
+                        if (symbol.inferable) symbol.kind = self.local_types.items[symbol.index];
                         symbol.inferable = false;
                         symbol.available_after = if (declared.available_after <= scope.insertion_position) 0 else std.math.maxInt(usize);
                         return .{ .symbol = symbol, .local = true };

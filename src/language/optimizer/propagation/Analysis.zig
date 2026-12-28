@@ -101,7 +101,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
         .load_global => try self.load(ip, instruction.a),
         .store_global => self.store(instruction.a, self.bindings.global_types[instruction.a]),
         .load_local => try self.load(ip, self.bindings.global_types.len + instruction.a),
-        .store_local => self.store(self.bindings.global_types.len + instruction.a, self.bindings.local_types[instruction.a]),
+        .store_local => self.store(self.bindings.global_types.len + instruction.a, instruction.localType(self.bindings.local_types[instruction.a])),
         .pop => _ = self.pop(),
         .duplicate => {
             const fact = self.pop();

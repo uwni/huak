@@ -10,6 +10,7 @@ const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
 const function_types = @import("../function_types.zig");
 const evaluation = @import("evaluation.zig");
+const isReal = @import("inference.zig").isReal;
 
 const condition_type = bc.Op.jump_if_false.fixedInput(0);
 
@@ -50,7 +51,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 .positive, .negate => {
                     if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear) and !kind.is(.expr)) try self.require(.scalar, kind, span);
                     const op = opcode(unary.op).?;
-                    return context.define(.{ .op = op }, operand.window(), if (op == .negate and kind.is(.variable)) .linear else kind, span);
+                    var result = try context.define(.{ .op = op }, operand.window(), if (op == .negate and kind.is(.variable)) .linear else kind, span);
+                    result.real = isReal(context, operand);
+                    return result;
                 },
             }
         },
@@ -116,7 +119,9 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
 
 pub fn binary(self: *Compiler, context: *Context, op: bc.Op, left: Context.Ref, right: Context.Ref, span: Span) !Context.Ref {
     const kind = try binaryType(self, op, left.kind, right.kind, span);
-    return context.define(.{ .op = op }, .of(&.{ left, right }), kind, span);
+    var result = try context.define(.{ .op = op }, .of(&.{ left, right }), kind, span);
+    result.real = kind.is(.number) and (isReal(context, left) or isReal(context, right));
+    return result;
 }
 
 pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, span: Span) !Type {

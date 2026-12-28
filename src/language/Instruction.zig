@@ -157,6 +157,22 @@ pub fn follower(self: Instruction, next: Instruction) Follow {
     return .none;
 }
 
+/// A store can narrow its destination's storage contract. Before
+/// allocation b carries the requested conversion, then the source register.
+pub fn localStore(index: u32, mode: Mode) Instruction {
+    std.debug.assert(mode == .unallocated or mode == .to_number);
+    return .{ .op = .store_local, .a = index, .b = @backingInt(mode) };
+}
+
+pub fn storeMode(self: Instruction) Mode {
+    if (self.mode != .unallocated) return self.mode;
+    return if (self.op == .store_local and self.b == @backingInt(Mode.to_number)) .to_number else .tagged;
+}
+
+pub fn localType(self: Instruction, slot: @import("types.zig").Type) @import("types.zig").Type {
+    return if (self.op == .store_local and self.storeMode() == .to_number and slot.is(.scalar)) .number else slot;
+}
+
 /// Numeric operands after register allocation. A stored float may still
 /// be a dimensionless quantity. In that case use quantity semantics, even
 /// for comparisons with an integer. A literal number requires the f64 tag.

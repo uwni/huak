@@ -196,7 +196,7 @@ pub const Layout = struct {
             if ((info.effect == .read_local or info.effect == .write_local) and ins.a >= locals)
                 return error.InvalidBytecode;
             if (info.effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidBytecode;
-            ins.mode = .tagged;
+            ins.mode = original.storeMode();
             const ip: u32 = @intCast(index);
             if (scalar) |*state| {
                 if (state.select(&ins, ip, before, n, boundary)) |plan| try plans.append(scratch, plan);

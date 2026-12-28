@@ -72,7 +72,11 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         try setBindingType(self, context, &binding, name, actual.kind);
         if (infer) try inference.constrain(context, binding);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
-    try context.store(binding, actual, span);
+    if (binding.local and binding.symbol.kind.is(.number) and context.local_types.items[binding.symbol.index].is(.scalar)) {
+        // A source-level assignment has its own conversion even when the
+        // same local also receives an unconverted value from an iterator.
+        _ = try context.effect(.localStore(binding.symbol.index, .to_number), actual.window(), span);
+    } else try context.store(binding, actual, span);
     if (initial_write or (binding.local and declaration))
         try context.establish(write, binding, binding.symbol.kind)
     else if (context.entry)

@@ -60,6 +60,22 @@ pub const Result = struct {
     }
 };
 
+/// A number at a join may still carry an integer. Only a materialized
+/// float or an operation that guarantees one forces a floating range.
+pub fn isReal(context: *Context, value: Context.Ref) bool {
+    if (!value.kind.is(.number)) return false;
+    if (value.real) return true;
+    const origin = value.origin orelse return false;
+    return switch (origin) {
+        .global, .constant => true,
+        .local => |i| context.local_types.items[context.code.items(.instruction)[i].a].is(.number),
+        .register => |i| switch (context.code.items(.instruction)[i].op) {
+            .call, .finish_result, .divide, .power => true,
+            else => false,
+        },
+    };
+}
+
 fn incompatible(a: Type, b: Type) bool {
     return a.isScalar() and b.isScalar() and a.common(b) == null;
 }
