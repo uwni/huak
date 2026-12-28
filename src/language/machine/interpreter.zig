@@ -23,6 +23,7 @@ const Error = Machine.Error;
 
 pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
     var power: scalars.Power = .{};
+    var leaf: @import("InlineCall.zig") = .{};
     var lookup: aggregates.Lookup = .{};
     dispatch: while (self.frames.items.len != 0) {
         const index = self.frames.items.len - 1;
@@ -180,7 +181,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             try frame.writeMany(ins.dst, &values);
                         },
                         .iterate_test, .iterate_advance => {
-                            const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
+                            const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function, stop_ip) else try iteration.advance(frame, ins);
                             if (more == (ins.op == .iterate_advance)) {
                                 ip = try target(self, code, ins.a);
                                 if (!whole_function) continue :region;
@@ -195,8 +196,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const args = try frame.inputs(ins.dst, count);
                             self.frames.items[index].ip = ip;
                             if (ins.op == .call) {
-                                const result: Machine.Return = if (ins.address.transfer) .{ .transfer = base + function.frame_len } else .{ .register = destination };
-                                try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, result);
+                                try leaf.direct(self, ins, args, destination, base + function.frame_len);
                             } else {
                                 const value = if (ins.op == .call_builtin)
                                     try builtin_calls.direct(self, ins.a, args)

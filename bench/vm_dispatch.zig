@@ -44,7 +44,6 @@ const Profile = struct {
         for (program.functions, functions) |*function, *output| {
             output.* = .{ .name = function.name, .pcs = try arena.alloc(Pc, function.code.len) };
             for (function.code, output.pcs, 0..) |ins, *row, pc| {
-                // The batch path consumes PCs outside dispatch and follow.
                 if (ins.op.info().effect == .typst) return error.UnobservedBatch;
                 row.* = .{
                     .pc = pc,
@@ -105,7 +104,6 @@ const Profile = struct {
         self.previous = next;
     }
 
-    // Settle the preceding PC only after checking the edge to its successor.
     fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
         if (after < event.before) return error.MissingCharge;
         const ins = self.program.functions[event.function].code[event.pc];
@@ -113,7 +111,8 @@ const Profile = struct {
         if (!cost.accepts(after - event.before)) return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
-            .instructions = 1,
+            .instructions = @intFromBool(event.kind != .absorbed),
+            .absorbed = @intFromBool(event.kind == .absorbed),
             .vm_steps = after - event.before,
         };
         self.functions[event.function].pcs[event.pc].work.add(work);

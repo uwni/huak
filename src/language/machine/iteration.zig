@@ -24,7 +24,8 @@ pub fn iterateInit(self: *Machine, args: []const Value) Error![3]Value {
 
 /// Entry has already paid for the step store. Store step, stop and current,
 /// including ownership conversion of a list, before checking emptiness.
-pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bool {
+pub fn enter(frame: View, ins: bc.Instruction, f: *const bc.Function, stop: usize) Error!bool {
+    const locals = f.local_types;
     const vm = frame.machine;
     if (!ins.iterator().fits(frame.locals)) return frame.invalid();
     try frame.output(ins.dst, 3);
@@ -47,6 +48,7 @@ pub fn enter(frame: View, ins: bc.Instruction, locals: []const bc.Type) Error!bo
         frame.put(ins.dst, .unit);
     }
     try vm.charge(1); // branch
+    if (kind == .int_up or kind == .int_down) @import("Reduction.zig").run(frame, f, ins, stop);
     return kind != null;
 }
 

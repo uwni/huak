@@ -247,3 +247,18 @@ one of six scalar operations per iteration takes the fused store. On
 `mat` only 64 visits disappear over the full run. The earlier trials
 show sensitivity to changes in dispatch and call handling. They do not
 isolate a single cause for these small regressions.
+
+## Ordered range reductions
+
+[Reduction](../src/language/machine/Reduction.zig) starts only on entry
+to a nonempty integer range. It traces the body to a single sum, rejects
+carried dependencies other than that sum, and bounds every integer
+intermediate by its affine endpoints. The 16 expressions and 16 slots
+belong to this attempt alone. Invariants are computed once and identical
+expressions share a node. Read-only real columns can have independent
+strides. Eight terms are evaluated together with strict rounding. Each
+lane is added in source order. Any unsupported operation, nonfinite
+intermediate, insufficient budget or intervening scheduling boundary
+keeps the original loop. At least one final ordinary trip restores all
+temporaries and takes the original exit. The profiler records absorbed
+PCs separately from actual fetches and dispatches.

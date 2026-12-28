@@ -7,6 +7,7 @@ const Loop = @This();
 pub const Counts = struct {
     dispatches: u64 = 0,
     instructions: u64 = 0,
+    absorbed: u64 = 0,
     vm_steps: u64 = 0,
 
     pub fn add(self: *Counts, delta: Counts) void {
@@ -102,7 +103,7 @@ pub fn find(name: []const u8, source: []const u8, entry: *const l.bytecode.Funct
 
 pub fn visit(self: *Loop, pc: usize, next: ?usize, work: Counts) !void {
     if (pc < self.first or pc > self.last) return;
-    if ((pc == self.first) != (self.current.instructions == 0)) return error.IncompleteTrip;
+    if ((pc == self.first) != (self.current.instructions + self.current.absorbed == 0)) return error.IncompleteTrip;
     self.current.add(work);
     const dest = next orelse return error.IncompleteTrip;
     if (pc == self.last) {
@@ -120,7 +121,7 @@ pub fn visit(self: *Loop, pc: usize, next: ?usize, work: Counts) !void {
 
 /// Called only after the independent scalar and per-cell result checks.
 pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
-    if (self.current.instructions != 0) return error.IncompleteTrip;
+    if (self.current.instructions + self.current.absorbed != 0) return error.IncompleteTrip;
     var capped: u64 = 0;
     var escaped: u64 = 0;
     const normal: u64 = switch (self.target) {

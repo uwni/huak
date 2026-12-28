@@ -94,14 +94,7 @@ pub const Cursor = union(enum) {
 const Machine = @This();
 
 const profile_vm = @import("build_options").profile_vm;
-pub const InstructionProbe = struct {
-    ptr: *anyopaque,
-    vtable: *const VTable,
-    pub const Kind = enum { dispatch, follow };
-    pub const VTable = struct {
-        visit: *const fn (*anyopaque, u32, usize, Kind, u64) void,
-    };
-};
+pub const InstructionProbe = @import("machine/InstructionProbe.zig");
 
 // Dispatch updates the site and paid prefix together. Align the hot
 // prefix once per machine so its placement within a cache line is
@@ -381,12 +374,8 @@ pub inline fn selectInstruction(self: *Machine, ip: usize) void {
 
 /// Report the prefix before this fetch, including a zero-cost completion.
 pub inline fn observeInstruction(self: *Machine, kind: InstructionProbe.Kind, before: u64) void {
-    if (profile_vm) {
-        if (self.instruction_probe) |probe| {
-            const address = self.cursor.instruction;
-            probe.vtable.visit(probe.ptr, address.function, address.ip, kind, before);
-        }
-    }
+    const address = self.cursor.instruction;
+    InstructionProbe.observe(self, address.function, address.ip, kind, before);
 }
 
 /// Logical work within a single PC. Group only steps with no intervening
