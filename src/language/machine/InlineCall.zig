@@ -37,6 +37,7 @@ pub fn direct(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, d
                 }
             }
             vm.steps += self.cost;
+            vm.cursor = .{ .instruction = .{ .function = ins.a, .ip = vm.program.functions[ins.a].code.len - 1 } };
             if (ins.address.transfer) vm.registers.restore(dst + 1, end);
             vm.registers.put(dst, .{ .number = result });
             return;

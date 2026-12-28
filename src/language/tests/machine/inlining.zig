@@ -104,6 +104,9 @@ test "inline eligibility rejects bad registers, mismatched modes and invalid fra
     var p = try testing.registerProgram(&functions, &.{.{ .number = 3 }}, &.{"result"}, &.{.number});
     defer p.deinit();
     try compare(&p, .{}, &.{});
+    functions[0].code = entry[0..2];
+    try compare(&p, .{}, &.{});
+    functions[0].code = &entry;
     body[0].b = 1;
     try compare(&p, .{}, &.{});
     body[0].b = 0;
