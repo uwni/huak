@@ -52,5 +52,9 @@ pub inline fn store(frame: View, function: *const bc.Function, ins: I) Error!voi
 }
 
 inline fn assign(frame: View, function: *const bc.Function, dst: u32, mode: I.Mode, value: Value) Error!void {
-    frame.put(dst, try validation.assign(frame.machine, mode, value, function.local_types[dst]));
+    const slot = function.local_types[dst];
+    frame.put(dst, if (mode.narrowsLocal(slot))
+        try validation.bind(frame.machine, value, .number)
+    else
+        try validation.assign(frame.machine, mode, value, slot));
 }

@@ -350,7 +350,7 @@ test "numeric output conflicts respect the original order of operand errors and 
 test "typed register bytecode validates input representations, conversions, units and output windows" {
     const input: bc.Value = .{ .number = 2 };
     const quantity: bc.Value = .{ .quantity = try units.applyUnit(1, .mm) };
-    const cases = [_]struct { instruction: I, value: bc.Value }{
+    const cases = [_]struct { instruction: I, value: bc.Value, target: bc.Type = .number }{
         .{ .instruction = .{ .op = .add, .mode = .int_number }, .value = input },
         .{ .instruction = .{ .op = .subtract, .mode = .number }, .value = .{ .quantity = .{ .value = 2 } } },
         .{ .instruction = .{ .op = .multiply, .mode = .float }, .value = quantity },
@@ -358,13 +358,15 @@ test "typed register bytecode validates input representations, conversions, unit
         .{ .instruction = .{ .op = .negate, .mode = .int_number }, .value = input },
         .{ .instruction = .{ .op = .equal, .mode = .number, .dst = 1 }, .value = input },
         .{ .instruction = .{ .op = .store_global, .mode = .to_number }, .value = input },
+        .{ .instruction = .{ .op = .store_global, .mode = .to_number }, .value = input, .target = .scalar },
+        .{ .instruction = .{ .op = .return_value, .mode = .to_number }, .value = input, .target = .scalar },
         .{ .instruction = .{ .op = .store_global, .mode = .to_angle }, .value = .{ .int = 2 } },
         .{ .instruction = .{ .op = .call, .mode = .to_number }, .value = input },
     };
     for (cases) |case| {
         const code = [_]I{ .{ .op = .constant, .mode = .tagged }, case.instruction, .{ .op = .halt, .mode = .tagged } };
-        const function: bc.Function = .{ .name = "script", .parameters = &.{}, .result = .unit, .local_types = &.{}, .code = &code, .frame_len = 1 };
-        var program = try testing.registerProgram(&.{function}, &.{case.value}, &.{"out"}, &.{.number});
+        const function: bc.Function = .{ .name = "script", .parameters = &.{}, .result = if (case.instruction.op == .return_value) case.target else .unit, .local_types = &.{}, .code = &code, .frame_len = 1 };
+        var program = try testing.registerProgram(&.{function}, &.{case.value}, &.{"out"}, &.{case.target});
         defer program.deinit();
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
         defer vm.deinit();

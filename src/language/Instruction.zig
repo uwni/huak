@@ -170,7 +170,7 @@ pub fn storeMode(self: Instruction) Mode {
 }
 
 pub fn localType(self: Instruction, slot: @import("types.zig").Type) @import("types.zig").Type {
-    return if (self.op == .store_local and self.storeMode() == .to_number and slot.is(.scalar)) .number else slot;
+    return if (self.op == .store_local and self.storeMode().narrowsLocal(slot)) .number else slot;
 }
 
 /// Numeric operands after register allocation. A stored float may still
@@ -238,6 +238,10 @@ pub const Mode = enum(u8) {
 
     pub fn inputs(mode: Mode) ?[2]Scalar {
         return operands.get(mode);
+    }
+
+    pub fn narrowsLocal(mode: Mode, slot: @import("types.zig").Type) bool {
+        return mode == .to_number and slot.is(.scalar);
     }
 
     pub fn conversion(mode: Mode) bool {
