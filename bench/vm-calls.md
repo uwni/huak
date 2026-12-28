@@ -166,9 +166,10 @@ conversion sites, the depth limit and source frames. Eliminating a tail
 call also has to restore every pending return conversion in order and
 retain enough information for failures in each caller. This change
 shares storage while retaining logical frames and PCs. The
-[polynomial pair](vm.md) measures the remaining short-call overhead.
-Future fusion can use these costs to decide which calls justify keeping
-virtual trace frames and separate budget positions.
+[polynomial pair](vm.md) measured short-call overhead in that experiment.
+With [ordered reductions](vm-optimizer.md), the polynomial loop can batch
+its terms. The call variant expands the callee separately, so the difference
+includes the benefit of batching.
 
 See the [window and host tests](../src/language/tests/machine/transfer.zig),
 [callback checks](../src/language/tests/machine/callbacks.zig),

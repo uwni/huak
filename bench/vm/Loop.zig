@@ -108,6 +108,14 @@ pub fn visit(self: *Loop, pc: usize, next: ?usize, work: Counts) !void {
     const dest = next orelse return error.IncompleteTrip;
     if (pc == self.last) {
         // The last range advance also ran, even when it falls through.
+        switch (self.target) {
+            .pi, .poly, .mat => {
+                const back = dest == self.first;
+                if ((self.current.absorbed != 0) != back or (self.current.instructions != 0) == back)
+                    return error.MissingReductionOrTail;
+            },
+            else => {},
+        }
         self.normal.record(self.current);
     } else if (dest >= self.first and dest <= self.last) {
         return;
@@ -136,11 +144,6 @@ pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
             break :blk @intCast(vm.getGlobal("result").?.int);
         },
     };
-    switch (self.target) {
-        .pi, .poly, .mat => if (self.normal.max.absorbed == 0 or self.normal.max.instructions == 0)
-            return error.MissingReductionOrTail,
-        else => {},
-    }
     if (normal == 0 or normal != self.normal.count or escaped != self.escaped.count or capped != self.capped.count)
         return error.WrongTripCount;
 }
