@@ -133,7 +133,6 @@ pub fn materializeGraph(self: *Machine, value: Value, seen: *std.AutoHashMapUnma
             return output;
         },
         .record => |record_value| {
-            _ = try aggregates.recordDescriptor(self, record_value);
             const result = try self.arena.allocator().create(types.Record);
             result.* = .{ .kind = record_value.kind, .fields = try self.arena.allocator().alloc(Value, record_value.fields.len) };
             const output: Value = .{ .record = result };
