@@ -154,7 +154,7 @@ pub fn bindArguments(self: *Machine, index: u32, args: []Value) Error!void {
     };
 }
 
-fn checkDepth(self: *Machine) Error!void {
+pub fn checkDepth(self: *Machine) Error!void {
     if (self.frames.items.len >= self.limits.call_depth -| self.outer_call_depth)
         return self.fail("call depth limit ({d}) exceeded", .{self.limits.call_depth});
 }
@@ -188,8 +188,7 @@ pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Retu
     errdefer if (transfer) self.registers.restore(base, destination.transfer) else self.registers.release(base);
     const args = source.values(self);
     // A complete, transferred fixed window is already the callee's
-    // parameter prefix. Inline only binding for this shape. All calls
-    // still enter a real frame before the first callee instruction.
+    // parameter prefix.
     if (transfer and f.variadic == null and count == f.parameters.len) {
         for (f.parameters, args, 0..) |expected, *arg, i| {
             try bindSupplied(self, base + i, arg, expected, true, false);

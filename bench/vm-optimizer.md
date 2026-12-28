@@ -90,15 +90,16 @@ window always gets private staging space, even for one argument. A local
 can refer to a mutable aggregate. Forwarding its slot gives no permission to
 reuse a field, an element or an operation on that aggregate.
 
-Only the binding of complete fixed-parameter calls that transfer their
-argument window is inlined. Matching scalars use the existing finite-value
-check in place. Conversion and materialization still use the normal binding
-rules. The call retains its original count, defaults validation, depth
-check and frame. Inlining a user function body by substituting expressions
-would need to reproduce the actual call site, argument order, logical
-frame, task boundaries and suspension points visible to reentrant hosts.
-The current interpreter already executes bytecode calls without native
-recursion. The [call contract](vm-calls.md) also applies to recursive calls.
+[Copy propagation](../src/language/registers.zig) replaces temporary
+copies of locals with the original register at each safe use. The
+[register tests](../src/language/tests/registers.zig) cover intervening
+writes, joins and nested right operands. The [optimizer tests](../src/language/tests/optimizer/elision.zig)
+check source locations after several rounds of constant propagation,
+folding and dead-code elimination.
+
+At `d940464`, complete fixed-parameter calls could already bind arguments
+in a transferred window. The interpreter still entered the callee frame.
+The following measurements isolate the earlier binding change.
 
 In a four-build rotation with 28 execution samples per case, isolating
 binding and operand decoding (`ae6a95b` to `de5b449`) changed recursive
@@ -107,6 +108,33 @@ Fibonacci from 198.412 to 187.606 ms and the polynomial call loop from
 counts. The same comparison showed 33.560 to 33.947 ms on matrix
 multiplication and 10.164 to 10.509 ms on record updates. Small differences
 outside the changed path need matched repeats.
+
+## Bounded function inlining
+
+[Direct calls](../src/language/machine/InlineCall.zig) can now evaluate a
+whole straight-line function in the caller. The expression can contain
+up to eight body instructions plus a return. Each operand resolves to an
+argument, a literal or a previous result. Copies become references to the
+same immutable value. Sixteen f64 slots bound the combined input, literal
+and result storage. One dispatch invocation holds one expansion keyed by
+function ID, including a failed eligibility decision. Changing targets
+replaces it. Reentrant interpreters and workers use independent storage.
+This adds no allocation to the program or VM heap.
+
+Only verified programs with complete fixed arguments, float parameters,
+a float result and checked register accesses qualify. The call still
+checks depth. Each argument must have a finite f64 payload. The expression
+uses the same scalar arithmetic in the original order, including separate
+rounding and finite checks. The return still clears any transferred suffix.
+Control resumes through the regular task and budget checks.
+
+A partial budget, conversion, unsupported instruction or arithmetic failure
+leaves the caller unchanged and takes the [ordinary call path](vm-calls.md).
+Only a complete success commits the body cost. The profiler reports every
+absorbed PC with its own logical prefix. The [tests](../src/language/tests/machine/inlining.zig)
+check frame elision directly and compare budget prefixes, diagnostics
+and traces against a program forced through ordinary entry by an unused
+invalid constant.
 
 ## Dispatch experiments
 
