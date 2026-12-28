@@ -272,7 +272,7 @@ fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: boo
 }
 
 inline fn bindSupplied(self: *Machine, slot: usize, arg: *const Value, expected: types.Type, in_place: bool, external: bool) Error!void {
-    if (in_place and try validation.exactPrimitive(self, arg, expected, self.inputs)) return;
+    if (in_place and try validation.exactPrimitive(self, arg, expected, if (external) .finite else self.inputs)) return;
     self.registers.put(slot, try bindArgument(self, arg.*, expected, external));
 }
 

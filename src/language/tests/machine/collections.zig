@@ -218,6 +218,43 @@ test "record field slots require the full declared name and still convert stored
     try t.expectEqual(9.0, record.record.fields[0].number);
 }
 
+test "a preloaded record must store the selected field in its declared representation" {
+    const op = testing.ins;
+    const span: bc.Span = .{ .start = 0, .end = 0 };
+    for ([_]u32{ 0, 1 }) |slot| {
+        const code = [_]bc.Instruction{ op(.load_global, 0), .{ .op = .field, .b = slot }, op(.store_global, 1), op(.halt, 0) };
+        var program = try testing.testProgram(&.{.{
+            .name = "main",
+            .code = &code,
+            .parameters = &.{},
+            .result = .unit,
+            .local_types = &.{},
+        }}, &.{.{ .string = "v" }}, &.{ "state", "out" }, &.{ bc.Type.record(0), .any });
+        defer program.deinit();
+        program.records = &.{.{ .name = "Box", .fields = &.{
+            .{ .name = "v", .kind = .number, .span = span },
+            .{ .name = "unused", .kind = .number, .span = span },
+        } }};
+        for ([_]bc.Value{ .{ .number = 1 }, .{ .int = 1 } }) |input| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            var fields = [_]bc.Value{ input, .{ .int = 2 } };
+            var item: types.Record = .{ .owner = vm.identity, .kind = bc.Type.record(0), .fields = &fields };
+            vm.globals[0] = .{ .record = &item };
+            vm.initialized[0] = true;
+            if (input == .number) {
+                _ = try vm.execute(&.{});
+                try t.expectEqual(1.0, vm.getGlobal("out").?.number);
+            } else {
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "field 'v' expects"));
+                try t.expectEqual(2, vm.steps);
+                try t.expect(!vm.initialized[1]);
+            }
+        }
+    }
+}
+
 test "vector components retain the frame borrow and only missing fields cross the host boundary" {
     const Native = struct {
         fn field(_: ?*anyopaque, _: std.mem.Allocator, object: bc.Value, name: []const u8) !bc.Value {

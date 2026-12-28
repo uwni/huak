@@ -328,6 +328,13 @@ fn checkStorageChildren(self: *Machine, pending: *std.ArrayList(Value), stored: 
     }
 }
 
+/// Field reads never perform an assignment conversion.
+pub fn checkStoredField(self: *Machine, name: []const u8, kind: Type, value: Value) Error!void {
+    const actual = value.valueType();
+    if (kind.convertsOnStore(actual) or !try acceptsRuntimeValue(self, kind, actual, value))
+        return self.fail("field '{s}' expects {f}, received {f}", .{ name, self.program.fmtType(kind), self.program.fmtType(actual) });
+}
+
 fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
     if (!isContainer(value)) return checkFiniteLeaf(self, value);
     if (!external and ownsValidated(self, value)) return;
@@ -349,12 +356,8 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
             },
             .record => |record_value| {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
-                for (descriptor.fields, record_value.fields) |field, field_value| {
-                    const actual = field_value.valueType();
-                    // A field read copies the stored value without an assignment.
-                    if (field.kind.convertsOnStore(actual) or !try acceptsRuntimeValue(self, field.kind, actual, field_value))
-                        return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(actual) });
-                }
+                for (descriptor.fields, record_value.fields) |field, field_value|
+                    try checkStoredField(self, field.name, field.kind, field_value);
                 try checkChildren(self, &pending, .{ .view = record_value.fields }, external);
             },
             .function => |function| {

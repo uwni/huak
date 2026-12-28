@@ -328,3 +328,21 @@ test "aggregate VM every host return path fully checks nested values despite a m
         try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "non-finite") != null);
     }
 }
+
+test "in-place primitive assignments agree with the type and conversion rules" {
+    var program = try testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    const values = [_]Value{
+        .unit,              .none,                                    .{ .string = "" },                          .{ .boolean = false },                                  .{ .int = 2 }, .{ .number = 2 },
+        .{ .vec2 = .zero }, .{ .vec3 = .{ .x = 0, .y = 0, .z = 0 } }, .{ .quantity = types.units.fromPoints(2) }, .{ .quantity = .{ .value = 2, .dimension = .scalar } },
+    };
+    for (std.enums.values(types.Builtin)) |tag| {
+        const kind = Type.fromBuiltin(tag);
+        for (&values) |*v| if (try validation.exactPrimitive(&vm, v, kind, .finite)) {
+            try std.testing.expect(kind.accepts(v.valueType()));
+            try std.testing.expect(!kind.convertsOnStore(v.valueType()));
+        };
+    }
+}
