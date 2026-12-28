@@ -13,7 +13,6 @@ const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const expressions = @import("expressions.zig");
 const calls = @import("calls.zig");
-const declarations = @import("declarations.zig");
 const modules = @import("modules.zig");
 const specialize = @import("specialize.zig");
 const defaults = @import("template_defaults.zig");
@@ -43,8 +42,7 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
     const param_kinds = try syntax.alloc(Type, fixed);
     var declared_variadic: ?Type = null;
 
-    const saved_env = self.environment;
-    self.environment = self.build.environments[template.module];
+    const saved_env = self.enter(self.build.environments[template.module]);
     defer self.environment = saved_env;
     for (0..fixed) |slot| {
         const param = layout.at(slot);
@@ -151,10 +149,11 @@ pub fn compileTemplateCall(
     if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
-    const callee = declarations.descriptor(self, instantiated);
+    const callee = instantiated.descriptor;
     const callee_params = arguments.Parameters.bytecode(callee);
-    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.layout.fixed()], &bound.slots, bound.inputs, callee_params, call.name, span);
-    return context.define(.{ .op = .call, .a = instantiated, .b = inputs.len }, inputs, callee.result, span);
+    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.layout.fixed()], &bound.slots, bound.inputs, callee_params, instantiated, call.name, span);
+    const index = try context.immediate(context.code.len, .{ .call = instantiated }, span);
+    return context.define(.{ .op = .call, .a = index, .b = inputs.len }, inputs, callee.result, span);
 }
 
 /// Resolve `expr` if it directly names a polymorphic template function
@@ -217,13 +216,13 @@ pub fn compileTemplateWith(
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
     if (callee.origin) |site| {
-        const fn_const = try context.immediate(site.constant, .{ .constant = .{ .function = .{ .bytecode = instantiated } } }, call.args[0].span);
+        const fn_const = try context.immediate(site.constant, .{ .function = instantiated }, call.args[0].span);
         context.code.items(.instruction)[site.constant].a = fn_const;
     }
 
     const names = try context.callNames(call.argument_names, 1, span);
     const bound_function = try context.fixed(.{ .op = .bind_function, .a = names, .b = bound.inputs.len }, callee.withArguments(bound.inputs), span);
-    const concrete_sig = try function_types.fromBytecode(syntax, declarations.descriptor(self, instantiated));
+    const concrete_sig = try function_types.fromBytecode(syntax, instantiated.descriptor);
     const remaining = try function_types.partialApply(syntax, concrete_sig, bound.pos_seen, bound.bound_named.items);
     return bound_function.as(.functionSignature(try self.internFunctionType(remaining)));
 }
@@ -287,10 +286,11 @@ pub fn instantiateForExpected(
     if (info.declared_variadic) |v| slot_types[info.layout.fixed()] = v;
 
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
-    const concrete_sig = try function_types.fromBytecode(syntax, declarations.descriptor(self, instantiated));
+    const concrete_sig = try function_types.fromBytecode(syntax, instantiated.descriptor);
     const concrete_type = Type.functionSignature(try self.internFunctionType(concrete_sig));
     try self.require(Type.functionSignature(expected_sig_id), concrete_type, span);
-    const callee = try context.constant(.{ .function = .{ .bytecode = instantiated } }, span);
+    const index = try context.immediate(context.code.len, .{ .function = instantiated }, span);
+    const callee = try context.read(.constant, index, .function, span);
     return callee.as(concrete_type);
 }
 

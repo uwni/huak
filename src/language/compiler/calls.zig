@@ -59,6 +59,7 @@ pub fn emitMissingAndPermute(
     slots: *std.ArrayList(u32),
     supplied: Context.Window,
     parameters: arguments.Parameters,
+    generated: ?*@import("specialize.zig").Specialization,
     callee_name: []const u8,
     span: Span,
 ) !Context.Window {
@@ -66,8 +67,14 @@ pub fn emitMissingAndPermute(
     for (binding_slots, 0..) |slot, index| {
         if (slot != .empty) continue;
         const value = switch (parameters.missing(index)) {
-            .call => |callee| try context.define(.{ .op = .call, .a = callee }, context.window(), parameters.kind(index), span),
-            .constant => |default| try context.constant(default, span),
+            .call => |callee| blk: {
+                const target = if (generated) |instance| try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = callee } }, span) else callee;
+                break :blk try context.define(.{ .op = .call, .a = target }, context.window(), parameters.kind(index), span);
+            },
+            .constant => |default| if (generated) |instance| blk: {
+                const k = try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = try self.narrow(index, span) } }, span);
+                break :blk try context.read(.constant, k, default.valueType(), span);
+            } else try context.constant(default, span),
             .omitted => try context.constant(.omitted, span),
             .required => if (index >= parameters.positional_count)
                 return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], callee_name })
@@ -175,7 +182,7 @@ pub const ArgumentOrder = struct {
             inputs.append(value);
         }
         if (order.failure) |bad| return supplyError(compiler, bad.err, bad.label, name, args[order.slots.items.len].span);
-        return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, name, span);
+        return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, null, name, span);
     }
 };
 

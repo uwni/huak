@@ -92,6 +92,8 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
     const name = self.global_names.items[index - self.global_base];
     if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
     pending.resolving = true;
+    const caller = self.enter(self.owner);
+    defer self.environment = caller;
     const kind = try self.typeOfInContext(context, pending.annotation);
     setGlobalType(self, name, kind);
     _ = self.global_annotations.remove(index);

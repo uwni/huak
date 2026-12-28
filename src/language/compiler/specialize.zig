@@ -25,8 +25,40 @@ pub const max_specializations_per_template = 256;
 pub const Specialization = struct {
     /// Concrete type per parameter slot (fixed slots, plus variadic element type if variadic).
     key: []const Type,
-    function: u32,
+    template: u32,
+    descriptor: bc.Function,
     signature: enum { resolving, inferring, resolved } = .resolving,
+    index: ?u32 = null,
+    body: ?Context.Body = null,
+    pool: Pool = .{},
+
+    /// A type query and a discarded default can both require full inference.
+    /// Only a real caller takes ownership of the code. Reserve the index
+    /// before following captured edges, including references back to us.
+    pub fn publish(self: *Specialization, compiler: *Compiler) anyerror!u32 {
+        if (self.index) |index| return index;
+        std.debug.assert(self.signature == .resolved);
+        const template = &compiler.build.templates.items[self.template];
+        const previous = compiler.enter(compiler.build.environments[template.module]);
+        defer compiler.environment = previous;
+        var function = self.descriptor;
+        function.parameters = try compiler.allocator.dupe(Type, function.parameters);
+        function.parameter_names = try compiler.allocator.dupe([]const u8, function.parameter_names);
+        function.defaults = &.{};
+        function.default_functions = &.{};
+        const index = try compiler.addFunction(function);
+        self.index = index;
+        try defaults.publish(compiler, template, self.descriptor, index - compiler.function_base);
+        // A concrete function requested during inference can depend on
+        // this signature before the outer body has finished lowering.
+        if (self.body) |body| try self.install(compiler, body);
+        return index;
+    }
+
+    fn install(self: *Specialization, compiler: *Compiler, body: Context.Body) !void {
+        try self.pool.publish(compiler, body.code, body.locations);
+        body.install(compiler, self.index.? - compiler.function_base);
+    }
 };
 
 pub const Template = struct {
@@ -35,13 +67,11 @@ pub const Template = struct {
     parameters: ?*const @import("template_calls.zig").TemplateParams = null,
     resolving_parameters: bool = false,
     defaults: defaults.Defaults = .pending,
-    specializations: std.ArrayList(Specialization) = .empty,
+    specializations: std.ArrayList(*Specialization) = .empty,
 };
 
-/// Evaluate the static type of `expr` in `context` without emitting bytecode
-/// or mutating shared pools / module state. Nested instantiations or on-demand
-/// compilations triggered inside `expr` run with `type_only = false` and retain
-/// their emitted pools intact.
+/// Evaluate the static type of `expr` without emitting bytecode. A nested
+/// specialization can finish inference here and wait for a real caller.
 pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror!Type {
     var scratch = Context.init(self, false, false, .any);
     scratch.type_only = true;
@@ -147,7 +177,7 @@ pub fn joinResult(table: []const function_types.FunctionType, previous: ?Type, a
 
 /// Instantiate (or reuse cached specialization of) template `template_id` for
 /// the concrete slot types `slot_types` (fixed slots + variadic element type).
-pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, call_span: Span) anyerror!u32 {
+pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, call_span: Span) anyerror!*Specialization {
     const template = &self.build.templates.items[template_id];
     const statement = template.statement;
     const function = statement.value.function;
@@ -155,7 +185,7 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     for (template.specializations.items) |spec| {
         if (!sameKey(spec.key, slot_types)) continue;
         return switch (spec.signature) {
-            .resolved => spec.function,
+            .resolved => spec,
             .inferring => declarations.recursiveInference(self, call_span, function.name),
             .resolving => if (template.defaults == .resolving)
                 self.fail(call_span, "cyclic type dependency in defaults of '{s}'", .{function.name})
@@ -169,71 +199,64 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     if (template.specializations.items.len >= max_specializations_per_template)
         return self.fail(call_span, "too many polymorphic instantiations ({d}) of '{s}'", .{ max_specializations_per_template, function.name });
 
-    const memory = self.allocator;
     const syntax = self.build.syntax_allocator;
-    const key = try syntax.dupe(Type, slot_types);
-
-    const parameters = try memory.alloc(Type, function.params.len);
-    const parameter_names = try memory.alloc([]const u8, function.params.len);
-    var variadic: ?Type = null;
-    const layout = template.parameters.?.layout;
-    for (0..function.params.len) |slot| {
-        const param = layout.at(slot);
-        parameter_names[slot] = param.name;
-        if (param.variadic) {
-            parameters[slot] = .list;
-            variadic = key[slot];
-        } else {
-            parameters[slot] = key[slot];
-        }
+    const info = template.parameters.?;
+    const layout = info.layout;
+    var parameters = slot_types;
+    var parameter_names = info.names;
+    if (layout.rest) |rest| {
+        const types = try syntax.dupe(Type, slot_types);
+        types[layout.fixed()] = .list;
+        parameters = types;
+        const names = try syntax.alloc([]const u8, function.params.len);
+        @memcpy(names[0..layout.fixed()], info.names);
+        names[layout.fixed()] = function.params[rest].name;
+        parameter_names = names;
     }
 
-    const fn_index = try self.addFunction(.{
+    // Slot types and the descriptor live in syntax. The stable address
+    // survives nested instantiations and growth of either lookup table.
+    const instance = try syntax.create(Specialization);
+    instance.* = .{ .template = template_id, .key = slot_types, .descriptor = .{
         .module = template.module,
         .name = function.name,
         .code = &.{},
         .parameters = parameters,
         .parameter_names = parameter_names,
         .positional_count = layout.positional,
-        .variadic = variadic,
+        .variadic = info.declared_variadic,
         .result = .unit,
         .local_types = &.{},
         .span = statement.span,
-    });
+    } };
+    try template.specializations.append(syntax, instance);
 
-    const spec_index = template.specializations.items.len;
-    try template.specializations.append(syntax, .{
-        .key = key,
-        .function = fn_index,
-    });
-
-    const saved_env = self.environment;
-    self.environment = self.build.environments[template.module];
+    const saved_env = self.enter(self.build.environments[template.module]);
     self.instantiation_depth += 1;
     defer {
         self.environment = saved_env;
         self.instantiation_depth -= 1;
     }
 
-    const out_index = fn_index - self.function_base;
-    try defaults.publish(self, template, parameters, out_index, call_span);
+    try defaults.describe(self, template, &instance.descriptor, call_span);
 
     // Declare parameter locals before resolving `-> type(expr)` so parameters are in scope.
     var context = Context.init(self, false, true, .unit);
+    context.pending = &instance.pool;
     try declarations.declareParameters(self, &context, layout, parameters);
 
     const known_result: ?Type = if (function.result) |ann| switch (ann.value) {
         .inferred => null,
         else => try self.typeOfInContext(&context, ann),
     } else Type.unit;
-    if (known_result) |res| self.output.items[out_index].result = res;
-    template.specializations.items[spec_index].signature = if (known_result != null) .resolved else .inferring;
+    if (known_result) |res| instance.descriptor.result = res;
+    instance.signature = if (known_result != null) .resolved else .inferring;
 
-    const final_result = try compileFunctionBody(self, &context, statement, known_result);
-    self.output.items[out_index].result = final_result;
-    context.finish().install(self, out_index);
-    template.specializations.items[spec_index].signature = .resolved;
-    return fn_index;
+    instance.descriptor.result = try compileFunctionBody(self, &context, statement, known_result);
+    instance.body = context.finish();
+    instance.signature = .resolved;
+    if (instance.index != null) try instance.install(self, instance.body.?);
+    return instance;
 }
 
 fn sameKey(a: []const Type, b: []const Type) bool {

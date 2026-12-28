@@ -161,3 +161,125 @@ test "direct and exact analysis report their own first arithmetic failure with t
         try t.expectEqualStrings(case.source, case.input[detail.diagnostic.span.start..detail.diagnostic.span.end]);
     };
 }
+
+fn resolveTemplate(_: *anyopaque, _: std.mem.Allocator, _: []const u8, _: []const u8) !compilation.ResolvedSource {
+    return .{ .name = "library.huak", .source = library };
+}
+
+const library =
+    \\export fn id(x) -> int; if x==0 then 771 else id(x-1)+1 end; end
+    \\export fn discard(a=id(12), b=0) -> int; a; end
+    \\export fn bound(a=block cb:=id.with(12); cb() end, b=0) -> int; a; end
+    \\export fn typed(a=block cb:fn(int)->int:=id; cb(12) end, b=0) -> int; a; end
+;
+
+test "nested template bodies publish exactly once on the first executable dependency" {
+    const cases = [_]struct { body: []const u8, defaults: usize, ids: usize, answer: i64 }{
+        .{ .body = "answer:=discard(5,\"x\")", .defaults = 0, .ids = 0, .answer = 5 },
+        .{ .body = "answer:=discard(); later:=discard()", .defaults = 1, .ids = 1, .answer = 783 },
+        .{ .body = "hidden:=discard(5,\"x\"); answer:=discard()", .defaults = 1, .ids = 1, .answer = 783 },
+        .{ .body = "hidden:=discard(5,\"x\"); answer:=id(2)", .defaults = 0, .ids = 1, .answer = 773 },
+        .{ .body = "answer:=bound(5,\"x\")+typed(4,\"x\")", .defaults = 0, .ids = 0, .answer = 9 },
+        .{ .body = "hidden:=bound(5,\"x\")+typed(4,\"x\"); answer:=bound()+typed()", .defaults = 2, .ids = 1, .answer = 1566 },
+        .{ .body = "answer:type(discard()) := 4", .defaults = 0, .ids = 0, .answer = 4 },
+        .{ .body = "n:type(discard()) := 4; answer:=discard()", .defaults = 1, .ids = 1, .answer = 783 },
+    };
+    var marker: u8 = 0;
+    for (modes) |optimize| for ([_]bool{ false, true }) |imported| for (cases) |case| {
+        const source = try std.mem.concat(t.allocator, u8, &.{
+            if (imported) "import \"library\".*" else library, "\n", case.body,
+        });
+        defer t.allocator.free(source);
+        var diagnostic: ?compilation.Diagnostic = null;
+        errdefer if (diagnostic) |d| std.debug.print("{s} at {d} in {s}\n", .{ d.text(), d.span.start, source });
+        var program = try compilation.compile(t.allocator, source, "nested.huak", .{ .optimize = optimize, .import_resolver = .{ .ptr = &marker, .vtable = &.{ .resolve = resolveTemplate } } }, &diagnostic);
+        defer program.deinit();
+        var ids: usize = 0;
+        var defaults: usize = 0;
+        var constants: usize = 0;
+        for (program.functions) |fn_| {
+            if (std.mem.eql(u8, fn_.name, "id")) ids += 1;
+            if (std.mem.endsWith(u8, fn_.name, " default>")) defaults += 1;
+            if (!std.mem.eql(u8, fn_.name, "<script>")) {
+                try t.expectEqualStrings(if (imported) "library.huak" else "nested.huak", program.modules[fn_.module].name);
+            }
+        }
+        for (program.constants) |v| if (v == .int and v.int == 771) {
+            constants += 1;
+        };
+        try t.expectEqual(case.ids, ids);
+        try t.expectEqual(case.defaults, defaults);
+        try t.expectEqual(case.ids, constants);
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(case.answer, vm.getGlobal("answer").?.int);
+    };
+}
+
+test "a specialization resolving foreign fields enters the declaration's module" {
+    const Resolver = struct {
+        fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, _: []const u8) !compilation.ResolvedSource {
+            return .{ .name = "library.huak", .source = "export fn get(x) -> _; x.v; end" };
+        }
+    };
+    const prefix =
+        \\import "lib" as lib
+        \\param n:type(lib.get(b))=2
+        \\struct B(v:type(seed())=seed()) end
+        \\b:B := B()
+        \\answer:=n+lib.get(b)
+    ;
+    var marker: u8 = 0;
+    for (modes) |optimize| {
+        const options: compilation.CompileOptions = .{ .optimize = optimize, .import_resolver = .{ .ptr = &marker, .vtable = &.{ .resolve = Resolver.resolve } } };
+        var diagnostic: ?compilation.Diagnostic = null;
+        errdefer if (diagnostic) |d| std.debug.print("{s} at {d}\n", .{ d.text(), d.span.start });
+        var program = try compilation.compile(t.allocator, prefix ++ "\nfn seed() -> int; 1; end", "owner.huak", options, &diagnostic);
+        defer program.deinit();
+        const field_default = program.functions[program.records[0].fields[0].default_function.?];
+        try t.expectEqualStrings("owner.huak", program.modules[field_default.module].name);
+        try t.expectEqual(field_default.module, field_default.location(0).module);
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(3, vm.getGlobal("answer").?.int);
+
+        try t.expectError(error.LanguageError, compilation.check(t.allocator, prefix, "owner.huak", options, &diagnostic));
+        const d = diagnostic.?;
+        try t.expectEqualStrings("owner.huak", d.fileName().?);
+        try t.expectEqualStrings("seed()", prefix[d.span.start..d.span.end]);
+    }
+}
+
+test "a hidden annotated default cannot cache an unresolved global as explicit any" {
+    const declaration = "fn f(a:int=n,b=0) -> int; a; end; ";
+    const prefix = declaration ++ "g:=f.with(4,\"x\"); ";
+    for (modes) |optimize| {
+        for ([_][]const u8{
+            prefix ++ "n:=\"bad\"; answer:=f()",
+            declaration ++ "n:=\"bad\"; answer:=f()",
+            prefix ++ "cb:fn(int=_,int=_)->int:=f; n:=\"bad\"; answer:=cb()",
+        }) |source| {
+            var diagnostic: ?compilation.Diagnostic = null;
+            try t.expectError(error.LanguageError, compilation.compile(t.allocator, source, "deferred.huak", .{ .optimize = optimize }, &diagnostic));
+            const d = diagnostic.?;
+            try t.expectEqualStrings("expected int, found string", d.text());
+            try t.expectEqualStrings("n", source[d.span.start..d.span.end]);
+        }
+        var hidden = try compile(prefix ++ "n:=\"bad\"; answer:=g()", optimize);
+        defer hidden.deinit();
+        var valid = try compile(prefix ++ "n:=6; answer:=f()", optimize);
+        defer valid.deinit();
+        var good = try Machine.init(t.allocator, &valid, .{}, .{});
+        defer good.deinit();
+        _ = try good.execute(&.{});
+        try t.expectEqual(6, good.getGlobal("answer").?.int);
+        var dynamic = try compile(prefix ++ "n:any:=\"bad\"; answer:=f()", optimize);
+        defer dynamic.deinit();
+        var bad = try Machine.init(t.allocator, &dynamic, .{}, .{});
+        defer bad.deinit();
+        try t.expectError(error.RuntimeFailed, bad.execute(&.{}));
+        try t.expectEqualStrings("expected int, received string", bad.failure.?.text());
+    }
+}

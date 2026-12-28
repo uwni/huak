@@ -90,7 +90,7 @@ pub fn addDefault(self: *Compiler, owner: []const u8, name: []const u8, kind: bc
     });
 }
 
-fn declareDefault(self: *Compiler, owner: []const u8, param: anytype, kind: bc.Type) !u32 {
+pub fn declareDefault(self: *Compiler, owner: []const u8, param: anytype, kind: bc.Type) !u32 {
     const index = try addDefault(self, owner, param.name, kind, param.span);
     try self.expression_defaults.append(self.build.syntax_allocator, .{ .function = index, .expression = param.default.? });
     return index;
@@ -109,6 +109,8 @@ pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
         .resolving => return self.fail(span, "cyclic type dependency in fields of '{s}'", .{structure.name}),
         .pending => decl.state = .resolving,
     }
+    const caller = self.enter(self.owner);
+    defer self.environment = caller;
     const fields = try self.allocator.alloc(bc.RecordField, structure.fields.len);
     for (structure.fields, fields, 0..) |field, *destination, i| {
         for (structure.fields[0..i]) |previous| if (std.mem.eql(u8, previous.name, field.name))
@@ -141,6 +143,8 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
         .resolving => return self.fail(span, "cyclic type dependency in signature of '{s}'", .{f.name}),
         .declared, .complete, .inferring => return,
     }
+    const caller = self.enter(self.owner);
+    defer self.environment = caller;
     // Never hold a pointer into output while resolving a nested declaration.
     var callee = self.output.items[slot];
     const layout = ast.ParameterLayout.init(f.params);
@@ -157,10 +161,10 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
         const expression = param.default orelse continue;
         if (try evaluation.defaultLiteral(self, self.allocator, expression, f.params)) |value| {
             try self.require(kind, value.valueType(), expression.span);
-            if (values.len == 0) values = try defaultSlots(self, bc.Value, f.params.len);
+            if (values.len == 0) values = try defaultSlots(self.allocator, bc.Value, f.params.len);
             values[dest] = value;
         } else {
-            if (functions.len == 0) functions = try defaultSlots(self, u32, f.params.len);
+            if (functions.len == 0) functions = try defaultSlots(self.allocator, u32, f.params.len);
             functions[dest] = try declareDefault(self, f.name, param, kind);
         }
     }
@@ -180,8 +184,8 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     decl.state = .declared;
 }
 
-pub fn defaultSlots(self: *Compiler, comptime T: type, n: usize) ![]?T {
-    const slots = try self.allocator.alloc(?T, n);
+pub fn defaultSlots(memory: std.mem.Allocator, comptime T: type, n: usize) ![]?T {
+    const slots = try memory.alloc(?T, n);
     @memset(slots, null);
     return slots;
 }
@@ -211,6 +215,8 @@ pub fn function(self: *Compiler, index: u32, span: Span) anyerror!bc.Function {
 }
 
 fn compileBody(self: *Compiler, slot: usize) anyerror!void {
+    const caller = self.enter(self.owner);
+    defer self.environment = caller;
     const decl = &self.functions.items[slot - 1];
     const f = decl.statement.value.function;
     const callee = self.output.items[slot];
@@ -228,9 +234,15 @@ pub fn finish(self: *Compiler) !void {
     for (self.functions.items, 1..) |decl, slot| {
         if (decl.state == .declared) try compileBody(self, slot);
     }
-    for (self.expression_defaults.items) |item| {
+    // Compiling a default can require another pending default. Never
+    // borrow an array iterator across a reentrant compilation.
+    var next: usize = 0;
+    while (next < self.expression_defaults.items.len) : (next += 1) {
+        const item = self.expression_defaults.items[next];
         const slot = item.function - self.function_base;
         const callee = self.output.items[slot];
+        const caller = self.enter(self.build.environments[callee.module]);
+        defer self.environment = caller;
         const compiled = try specialize.compileDefaultBody(self, item.expression, callee.result, callee.span, null);
         compiled.body.install(self, slot);
     }

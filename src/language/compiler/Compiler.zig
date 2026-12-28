@@ -19,6 +19,9 @@ const Compiler = @This();
 const Environment = symbols.Environment;
 const Build = lowering.Build;
 
+/// The output columns belong to this module. A template or expansion
+/// temporarily changes the lexical environment without changing the owner.
+owner: *Environment,
 environment: *Environment,
 /// Persistent payloads only. Name resolution, loop patch lists and the
 /// per-module staging columns belong to build.syntax_allocator.
@@ -50,7 +53,13 @@ pub fn init(allocator: std.mem.Allocator, diagnostic: *?Diagnostic, unit: *Modul
     const environment = try build.syntax_allocator.create(Environment);
     environment.* = .{ .unit = unit, .module_index = module_index };
     build.environments[module_index] = environment;
-    return .{ .environment = environment, .allocator = allocator, .diagnostic = diagnostic, .build = build, .global_base = @intCast(build.names.items.len), .function_base = @intCast(build.functions.items.len), .constant_base = @intCast(build.constants.items.len) };
+    return .{ .owner = environment, .environment = environment, .allocator = allocator, .diagnostic = diagnostic, .build = build, .global_base = @intCast(build.names.items.len), .function_base = @intCast(build.functions.items.len), .constant_base = @intCast(build.constants.items.len) };
+}
+
+pub fn enter(self: *Compiler, scope: *Environment) *Environment {
+    const previous = self.environment;
+    self.environment = scope;
+    return previous;
 }
 
 pub fn fail(self: *Compiler, span: Span, comptime format: []const u8, args: anytype) error{LanguageError} {

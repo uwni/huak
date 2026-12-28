@@ -1,24 +1,39 @@
-//! A default expression can become unavailable when a later positional
-//! parameter becomes required. Its private immediates belong to syntax until
-//! the owning body gets a function slot. A nested function has its own pool.
+//! Each generated body owns its immediates and references to other generated
+//! bodies until a caller requires executable code. Publish each dependency
+//! once at its first use, across default expressions and module boundaries.
 const std = @import("std");
 const bc = @import("../bytecode.zig");
 const Compiler = @import("Compiler.zig");
+const Specialization = @import("specialize.zig").Specialization;
+const declarations = @import("declarations.zig");
 const Span = @import("../source.zig").Span;
 const Pool = @This();
 
 const Entry = struct { pc: u32, item: Item };
 entries: std.ArrayList(Entry) = .empty,
+provisional: bool = false,
 
 pub const Item = union(enum) {
     constant: bc.Value,
     names: []const ?[]const u8,
     binding: []const u32,
+    call: *Specialization,
+    function: *Specialization,
+    default: struct { callee: *Specialization, slot: u32 },
 
-    pub fn publish(item: Item, compiler: *Compiler, span: Span) !u32 {
+    pub fn publish(item: Item, compiler: *Compiler, span: Span) anyerror!u32 {
         const memory = compiler.allocator;
         switch (item) {
             .constant => |value| return compiler.addConstant(value, span),
+            .call => |callee| return callee.publish(compiler),
+            .function => |callee| return compiler.addConstant(.{ .function = .{ .bytecode = try callee.publish(compiler) } }, span),
+            .default => |arg| {
+                const callee = declarations.descriptor(compiler, try arg.callee.publish(compiler));
+                if (arg.slot < callee.default_functions.len) {
+                    if (callee.default_functions[arg.slot]) |index| return index;
+                }
+                return compiler.addConstant(callee.defaults[arg.slot].?, span);
+            },
             .names => |names| {
                 try compiler.build.argument_names.append(memory, try memory.dupe(?[]const u8, names));
                 return compiler.narrow(compiler.build.argument_names.items.len, span);

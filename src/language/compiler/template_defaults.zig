@@ -42,6 +42,10 @@ const Candidate = struct {
     value: union(enum) {
         literal: struct { value: bc.Value, retained: bool = false },
         expression: Expression,
+        /// The annotation supplies the type while a global is still being
+        /// inferred. An applicable default must be lowered with its final
+        /// binding, just like an ordinary declared expression default.
+        deferred: ?u32,
     },
 };
 
@@ -61,8 +65,7 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
         .resolving => return compiler.fail(span, "cyclic type dependency in defaults of '{s}'", .{f.name}),
         .pending => template.defaults = .resolving,
     }
-    const saved = compiler.environment;
-    compiler.environment = compiler.build.environments[template.module];
+    const saved = compiler.enter(compiler.build.environments[template.module]);
     defer compiler.environment = saved;
     const syntax = compiler.build.syntax_allocator;
     const info = template.parameters.?;
@@ -83,7 +86,10 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
         } else {
             var pool: Pool = .{};
             const compiled = try specialize.compileDefaultBody(compiler, expression, expected, param.span, &pool);
-            candidate.* = .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
+            candidate.* = if (pool.provisional)
+                .{ .kind = expected.?, .value = .{ .deferred = null } }
+            else
+                .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
         }
         items[slot] = candidate;
     }
@@ -91,10 +97,14 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
     return items;
 }
 
-pub fn publish(compiler: *Compiler, template: *specialize.Template, parameters: []const Type, slot: usize, span: bc.Span) !void {
+/// Before publication the expression indices are local to this template's
+/// resolved defaults. Function subtyping already sees the exact optional
+/// slots, without assigning any executable index or retaining literals.
+pub fn describe(compiler: *Compiler, template: *specialize.Template, descriptor: *bc.Function, span: bc.Span) !void {
     const items = try resolve(compiler, template, span);
     const layout = template.parameters.?.layout;
-    const owner = template.statement.value.function.name;
+    const syntax = compiler.build.syntax_allocator;
+    const parameters = descriptor.parameters;
     var constants: []?bc.Value = &.{};
     var functions: []?u32 = &.{};
     // Only a suffix of positional slots can be omitted. Named slots have
@@ -109,19 +119,46 @@ pub fn publish(compiler: *Compiler, template: *specialize.Template, parameters: 
         const candidate = entry orelse continue;
         if (i >= layout.positional and !function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) continue;
         switch (candidate.value) {
-            .literal => |*literal| {
-                if (constants.len == 0) constants = try declarations.defaultSlots(compiler, bc.Value, parameters.len);
-                if (!literal.retained) {
-                    literal.value = try Pool.retain(compiler.allocator, literal.value);
-                    literal.retained = true;
-                }
+            .literal => |literal| {
+                if (constants.len == 0) constants = try declarations.defaultSlots(syntax, bc.Value, parameters.len);
                 constants[i] = literal.value;
             },
-            .expression => |*expr| {
-                if (functions.len == 0) functions = try declarations.defaultSlots(compiler, u32, parameters.len);
-                functions[i] = try expr.publish(compiler, owner, layout.at(i), parameters[i]);
+            .expression, .deferred => {
+                if (functions.len == 0) functions = try declarations.defaultSlots(syntax, u32, parameters.len);
+                functions[i] = try compiler.narrow(i, span);
             },
         }
+    }
+    descriptor.defaults = constants;
+    descriptor.default_functions = functions;
+}
+
+pub fn publish(compiler: *Compiler, template: *specialize.Template, descriptor: bc.Function, slot: usize) anyerror!void {
+    const items = template.defaults.resolved;
+    const layout = template.parameters.?.layout;
+    const owner = template.statement.value.function.name;
+    const constants = try compiler.allocator.dupe(?bc.Value, descriptor.defaults);
+    const functions = try compiler.allocator.dupe(?u32, descriptor.default_functions);
+    for (constants, 0..) |*value, i| {
+        if (value.* == null) continue;
+        const literal = &items[i].?.value.literal;
+        if (!literal.retained) {
+            literal.value = try Pool.retain(compiler.allocator, literal.value);
+            literal.retained = true;
+        }
+        value.* = literal.value;
+    }
+    for (functions) |*target| {
+        const i = target.* orelse continue;
+        const kind = descriptor.parameters[i];
+        target.* = switch (items[i].?.value) {
+            .expression => |*expr| try expr.publish(compiler, owner, layout.at(i), kind),
+            .deferred => |*pending| blk: {
+                if (pending.* == null) pending.* = try declarations.declareDefault(compiler, owner, layout.at(i), kind);
+                break :blk pending.*;
+            },
+            .literal => unreachable,
+        };
     }
     compiler.output.items[slot].defaults = constants;
     compiler.output.items[slot].default_functions = functions;

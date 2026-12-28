@@ -324,6 +324,8 @@ pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
         } else if (self.type_only or self.require_known_globals) {
             const name = compiler.global_names.items[index - compiler.global_base];
             return compiler.fail(span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
+        } else if (self.pending) |pool| {
+            pool.provisional = true;
         }
     }
     return self.read(if (binding.local) .local else .global, binding.symbol.index, kind, span);
