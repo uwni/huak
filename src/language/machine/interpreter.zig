@@ -23,6 +23,7 @@ const Error = Machine.Error;
 
 pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
     var power: scalars.Power = .{};
+    var lookup: aggregates.Lookup = .{};
     dispatch: while (self.frames.items.len != 0) {
         const index = self.frames.items.len - 1;
         const id = self.frames.items[index].function;
@@ -250,7 +251,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         .list_append => try lists.appendList(self, try frame.read(ins.a), try frame.read(ins.b)),
                         .list_append_items => try lists.appendListItems(self, frame, ins),
                         .list_collect => try lists.collect(self, frame, ins),
-                        .index => try frame.write(ins.dst, try aggregates.readIndex(self, try frame.read(ins.a), try frame.read(ins.b))),
+                        .index => try frame.write(ins.dst, try aggregates.readIndex(self, try frame.read(ins.a), try frame.read(ins.b), &lookup)),
                         .set_index => {
                             const args = try frame.inputs(ins.b, 3);
                             try aggregates.setIndex(self, args[0], args[1], args[2]);

@@ -151,10 +151,29 @@ inline fn recordField(self: *Machine, record_value: *const types.Record, name: [
     return self.fail("unknown field '{s}' of struct '{s}'", .{ name, descriptor.name });
 }
 
-pub fn readIndex(self: *Machine, object: Value, key: Value) Error!Value {
+/// Ordered walks and repeated reads can use the same key slice as
+/// the dictionary. Keep only the position, never a key or value.
+pub const Lookup = struct {
+    index: usize = 0,
+
+    fn read(self: *Lookup, dict: *const types.Dict, key: []const u8) ?Value {
+        const keys = dict.entries.keys();
+        for ([_]usize{ self.index, self.index +| 1 }) |i| {
+            if (i >= keys.len) break;
+            if (keys[i].ptr == key.ptr and keys[i].len == key.len) {
+                self.index = i;
+                return dict.entries.values()[i];
+            }
+        }
+        self.index = dict.entries.getIndex(key) orelse return null;
+        return dict.entries.values()[self.index];
+    }
+};
+
+pub fn readIndex(self: *Machine, object: Value, key: Value, lookup: *Lookup) Error!Value {
     if (object == .dict) {
         if (key != .string) return self.fail("dictionary key must be string", .{});
-        const value = object.dict.entries.get(key.string) orelse return self.fail("dictionary has no key '{s}'", .{key.string});
+        const value = lookup.read(object.dict, key.string) orelse return self.fail("dictionary has no key '{s}'", .{key.string});
         return templates.materialize(self, value);
     }
     if (object != .list) return self.fail("indexing requires a list or dictionary", .{});
@@ -190,4 +209,28 @@ pub fn setIndex(self: *Machine, object: Value, key: Value, input: Value) Error!v
     const index = try lists.listIndex(self, key.int, list.len());
     const value = try validation.element(self, input);
     try list.set(self.arena.allocator(), index, value);
+}
+
+test "a dictionary position never retains the key or its value" {
+    const t = std.testing;
+    var dict: types.Dict = .{};
+    defer dict.entries.deinit(t.allocator);
+    const word = "abc";
+    for (0..4) |n| try dict.entries.put(t.allocator, word[0..n], .{ .int = @intCast(n) });
+    var cursor: Lookup = .{};
+    for (0..4) |n| try t.expectEqual(n, cursor.read(&dict, word[0..n]).?.int);
+    try dict.entries.put(t.allocator, word, .{ .int = 7 });
+    try t.expectEqual(7, cursor.read(&dict, word).?.int);
+    try t.expect(dict.entries.orderedRemove(""));
+    try t.expectEqual(7, cursor.read(&dict, word).?.int);
+    try t.expect(cursor.read(&dict, "") == null);
+
+    var other: types.Dict = .{};
+    defer other.entries.deinit(t.allocator);
+    try other.entries.put(t.allocator, word, .{ .int = 9 });
+    try t.expectEqual(9, cursor.read(&other, word).?.int);
+    try t.expect(cursor.read(&other, word[0..1]) == null);
+    const copy = try t.allocator.dupe(u8, word);
+    defer t.allocator.free(copy);
+    try t.expectEqual(9, cursor.read(&other, copy).?.int);
 }

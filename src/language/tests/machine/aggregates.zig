@@ -109,7 +109,8 @@ test "aggregate VM dictionary opcodes validate duplicate and missing keys" {
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 7), machine.getGlobal("result").?.int);
-    try std.testing.expectError(error.RuntimeFailed, aggregates.readIndex(&machine, machine.getGlobal("dict").?, .{ .string = "absent" }));
+    var lookup: aggregates.Lookup = .{};
+    try std.testing.expectError(error.RuntimeFailed, aggregates.readIndex(&machine, machine.getGlobal("dict").?, .{ .string = "absent" }, &lookup));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "has no key 'absent'") != null);
     var duplicate = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer duplicate.deinit();
