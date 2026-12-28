@@ -378,11 +378,6 @@ pub inline fn selectInstruction(self: *Machine, ip: usize) void {
     self.cursor.instruction.offset = 0;
 }
 
-pub inline fn nextEvent(self: *Machine) Error!void {
-    self.cursor.instruction.offset += 1;
-    try self.charge(1);
-}
-
 /// Report the prefix before this fetch, including a zero-cost completion.
 pub inline fn observeInstruction(self: *Machine, kind: InstructionProbe.Kind, before: u64) void {
     if (profile_vm) {
@@ -434,6 +429,7 @@ test {
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
     _ = @import("tests/machine/budget.zig");
+    _ = @import("tests/machine/blocks.zig");
     _ = @import("tests/machine/scheduling.zig");
     _ = @import("tests/machine/ranges.zig");
     _ = @import("tests/machine/iteration.zig");

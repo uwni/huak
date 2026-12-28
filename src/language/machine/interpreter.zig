@@ -11,6 +11,7 @@ const validation = @import("validation.zig");
 const operands = @import("operands.zig");
 const operators = @import("operators.zig");
 const scalars = @import("scalars.zig");
+const budget = @import("budget.zig");
 const lists = @import("lists.zig");
 const iteration = @import("iteration.zig");
 const builtin_calls = @import("builtin_calls.zig");
@@ -36,9 +37,9 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
             self.frames.items[index].ip = ip;
         };
         if (ip < code.len) self.cursor = .{ .instruction = .{ .function = id, .ip = ip } };
-        // Only a transfer of control can skip a task entry. Extra charges
-        // shorten the fetch bound without invalidating this frame or the
-        // next scheduling boundary. No view survives possible re-entry.
+        // Only a transfer of control can skip a task entry. A dynamic
+        // charge ends the budget proof but keeps the scheduling boundary.
+        // No view survives possible re-entry.
         region: while (true) {
             if (boundary) |task| {
                 if (ip < task.start or ip > task.end) return self.fail("invalid task region", .{});
@@ -48,244 +49,238 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 try @call(.never_inline, scheduling.offer, .{ self, schedule, index, id, ip }) orelse continue :dispatch
             else if (boundary) |task| @min(code.len, @as(usize, task.end) +| 1) else code.len;
             const frame = View.init(self, base, function);
-            var limit = fetchLimit(self, ip, stop_ip);
-            while (ip < limit or (ip < stop_ip and code[ip].fetchCost() == 0)) {
-                const ins = code[ip];
-                self.selectInstruction(ip);
-                ip += 1;
-                self.observeInstruction(.dispatch, self.steps);
-                self.steps += ins.fetchCost();
-                if (ins.mode != .tagged) {
-                    if (!ins.mode.conversion()) {
-                        if (try scalars.execute(frame, function, ins, &power)) {
-                            ip = try target(self, code, ins.dst);
-                            if (!whole_function) continue :region;
-                        } else if (!ins.address.direct() and ins.op.info().extra == .none) {
-                            if (ins.hints.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
-                            continue;
-                        } else if (ins.hints.follow == .bind and whole_function) try follow(frame, function, ins, &ip, false);
-                        limit = fetchLimit(self, ip, stop_ip);
-                        continue;
-                    }
-                    if (!ins.mode.accepts(ins.op)) return self.fail("invalid bytecode instruction mode or operands", .{});
-                }
-                switch (ins.op) {
-                    .import_module => {
-                        self.frames.items[index].ip = ip;
-                        try function_calls.importModule(self, ins);
-                        continue :dispatch;
-                    },
-                    .check_module => try function_calls.checkModule(self, ins),
-                    inline .constant, .load_global, .load_local => |op| {
-                        const source = comptime bytecode.Instruction.Source.fromOp(op).?;
-                        const value = try operands.borrow(frame, source, ins.a);
-                        if (ins.address.bind != .none) {
-                            try operands.bind(frame, function, ins, value.*);
-                            limit = fetchLimit(self, ip, stop_ip);
-                            continue;
-                        }
-                        if (source != .local or ins.dst != ins.a) try frame.write(ins.dst, value.*);
-                    },
-                    .store_global => {
-                        if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
-                        if (self.program.readonly_globals[ins.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[ins.a]});
-                        const value = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), self.program.global_types[ins.a] });
-                        if (boundary) |task| {
-                            if (ip - 1 != task.end) return self.fail("invalid task region", .{});
-                            self.frames.items[index].ip = ip;
-                            return value;
-                        }
-                        self.globals[ins.a] = value;
-                        self.initialized[ins.a] = true;
-                    },
-                    .store_local => try operands.store(frame, function, ins),
-                    .pop => _ = try frame.borrow(ins.b),
-                    .duplicate => {
-                        const value = try templates.materialize(self, try frame.read(ins.b));
-                        try frame.writeMany(ins.dst, &.{ value, value });
-                    },
-                    .positive => try frame.write(ins.dst, try operators.positive(self, try frame.read(ins.b))),
-                    .add, .subtract, .multiply, .divide, .remainder, .power, .negate, .field => {
-                        const result = switch (ins.op) {
-                            .field => blk: {
-                                try frame.output(ins.dst, 1);
-                                break :blk try aggregates.readField(self, ins, try frame.read(ins.dst));
-                            },
-                            .negate => blk: {
-                                try frame.output(ins.dst, 1);
-                                break :blk try operators.negate(self, try frame.read(ins.b));
-                            },
-                            else => blk: {
-                                const left = try frame.borrow(ins.a);
-                                const right = try frame.borrow(ins.b);
-                                try frame.output(ins.dst, 1);
-                                break :blk try operators.arithmetic(self, ins.op, left.*, right.*);
-                            },
-                        };
-                        switch (result) {
-                            .local => |value| frame.put(ins.dst, value),
-                            .host => |value| {
-                                self.registers.put(base + ins.dst, value);
-                                continue :region;
-                            },
-                        }
-                    },
-                    .logical_not => {
-                        const value = try validation.boolean(self, try frame.read(ins.b));
-                        try frame.write(ins.dst, .{ .boolean = !value });
-                    },
-                    .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => {
-                        const branch = ins.address.bind == .branch;
-                        const condition = if (ins.op == .equal or ins.op == .not_equal) blk: {
-                            if (!branch) try frame.output(ins.dst, 1);
-                            const equal = try operators.valuesEqual(self, try frame.read(ins.a), try frame.read(ins.b));
-                            break :blk if (ins.op == .equal) equal else !equal;
-                        } else blk: {
-                            const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
-                            if (!branch) try frame.output(ins.dst, 1);
-                            break :blk numeric.comparisonOp(ins.op).?.matches(order);
-                        };
-                        if (branch) {
-                            if (try operands.branch(self, condition)) {
+            block: while (ip < stop_ip) {
+                const limit = try budget.limit(frame, function, &ip, stop_ip, &power);
+                while (ip < limit) {
+                    const ins = code[ip];
+                    self.selectInstruction(ip);
+                    ip += 1;
+                    self.observeInstruction(.dispatch, self.steps);
+                    self.steps += ins.fetchCost();
+                    if (ins.mode != .tagged) {
+                        if (!ins.mode.conversion()) {
+                            if (try scalars.execute(frame, function, ins, &power)) {
                                 ip = try target(self, code, ins.dst);
                                 if (!whole_function) continue :region;
+                                continue :block;
                             }
-                        } else frame.put(ins.dst, .{ .boolean = condition });
-                        limit = fetchLimit(self, ip, stop_ip);
-                    },
-                    .jump, .jump_if_false => {
-                        if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) {
-                            ip = try target(self, code, ins.a);
-                            if (!whole_function) continue :region;
-                            limit = fetchLimit(self, ip, stop_ip);
+                            if (ins.hints.follow == .bind and ip < stop_ip) try follow(frame, function, ins, &ip, ip < limit);
+                            continue;
                         }
-                    },
-                    .iterate_init => {
-                        const n = ins.arity() orelse return self.fail("invalid bytecode iteration mode", .{});
-                        const args = try frame.inputs(ins.b, n.consumed);
-                        const values = try iteration.iterateInit(self, args);
-                        try frame.writeMany(ins.dst, &values);
-                    },
-                    .iterate_test, .iterate_advance => {
-                        const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
-                        if (more == (ins.op == .iterate_advance)) {
-                            ip = try target(self, code, ins.a);
-                            if (!whole_function) continue :region;
-                        }
-                        if (more and ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
-                        limit = fetchLimit(self, ip, stop_ip);
-                    },
-                    .call, .call_builtin, .call_value, .bind_function => {
-                        try frame.output(ins.dst, 1);
-                        const destination = base + ins.dst;
-                        const count = (@call(.always_inline, bytecode.Instruction.arity, .{ins}) orelse return frame.invalid()).consumed;
-                        const args = try frame.inputs(ins.dst, count);
-                        self.frames.items[index].ip = ip;
-                        if (ins.op == .call) {
-                            const result: Machine.Return = if (ins.address.transfer) .{ .transfer = base + function.frame_len } else .{ .register = destination };
-                            try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, result);
-                        } else {
-                            const value = if (ins.op == .call_builtin)
-                                try builtin_calls.direct(self, ins.a, args)
-                            else
-                                try function_calls.indirect(self, ins, destination, args[0]) orelse continue :dispatch;
-                            self.registers.put(destination, value);
-                        }
-                        continue :dispatch;
-                    },
-                    .bind_arguments => try function_calls.bindArguments(self, ins.a, (try frame.writableInputs(ins)).values),
-                    .bind_parameters => {
-                        try function_calls.bindParameters(frame, function, ins);
-                        limit = fetchLimit(self, ip, stop_ip);
-                    },
-                    .finish_result => {
-                        if (ins.a >= self.program.bindings.len) return frame.invalid();
-                        try frame.write(ins.dst, try validation.assign(self, .tagged, try frame.read(ins.b), self.program.bindings[ins.a].kind));
-                        limit = fetchLimit(self, ip, stop_ip);
-                    },
-                    .return_value => {
-                        if (boundary != null) return self.fail("invalid task return", .{});
-                        const result = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), function.result });
-                        const destination = self.frames.items[index].destination;
-                        self.frames.items.len = index;
-                        if (destination != .transfer) self.registers.release(base);
-                        switch (destination) {
-                            .external => return result,
-                            .register => |slot| self.registers.put(slot, result),
-                            .transfer => |end| {
-                                self.registers.restore(base + 1, end);
-                                self.registers.put(base, result);
-                            },
-                            .module_init => |module| self.module_states[module] = 2,
-                            .default => try function_calls.resumeDefault(self, result),
-                        }
-                        continue :dispatch;
-                    },
-                    .make_vec3 => {
-                        const xyz = (try frame.inputs(ins.b, 3))[0..3];
-                        try frame.write(ins.dst, numeric.makeVector(3, xyz.*, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
-                    },
-                    .make_vec2 => {
-                        const x = try frame.read(ins.a);
-                        const y = try frame.read(ins.b);
-                        try frame.write(ins.dst, numeric.makeVector(2, .{ x, y }, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
-                    },
-                    .make_list => try frame.write(ins.dst, try lists.literal(frame, ins)),
-                    .make_dict => {
-                        const n = ins.arity() orelse return self.fail("invalid bytecode dictionary size", .{});
-                        try frame.write(ins.dst, try aggregates.makeDict(self, try frame.inputs(ins.b, n.consumed)));
-                    },
-                    .make_record => try frame.write(ins.dst, try aggregates.makeRecord(self, ins.a, try frame.inputs(ins.dst, ins.b))),
-                    .list_append => try lists.appendList(self, try frame.read(ins.a), try frame.read(ins.b)),
-                    .list_append_items => try lists.appendListItems(self, frame, ins),
-                    .list_collect => try lists.collect(self, frame, ins),
-                    .index => try frame.write(ins.dst, try aggregates.readIndex(self, try frame.read(ins.a), try frame.read(ins.b))),
-                    .set_index => {
-                        const args = try frame.inputs(ins.b, 3);
-                        try aggregates.setIndex(self, args[0], args[1], args[2]);
-                    },
-                    .slice => {
-                        try lists.slice(self, ins, frame);
-                        limit = fetchLimit(self, ip, stop_ip);
-                    },
-                    .set_field => {
-                        const args = try frame.inputs(ins.dst, 2);
-                        try aggregates.writeField(self, ins, args[0], args[1]);
-                    },
-                    .typst, .typst_module, .typst_metrics => {
-                        try frame.output(ins.dst, 1);
-                        self.frames.items[index].ip = ip;
-                        // A batch owns complete assignments. A task's terminal
-                        // store must instead return a value for deferred publication.
-                        const batch_scope = if (boundary == null) function else null;
-                        // Keep batch scratch off the native stack of ordinary invocations.
-                        @call(.never_inline, typst_requests.execute, .{ self, ins, index, batch_scope, ip - 1, frame }) catch |err| {
-                            ip = self.frames.items[index].ip;
-                            return err;
-                        };
-                        continue :dispatch;
-                    },
-                    .halt => {
-                        if (index != 0 or boundary != null or id != self.program.entry or self.frames.items[index].destination != .external)
-                            return self.fail("halt is only valid in the script", .{});
-                        if (self.module_states.len != 0) self.module_states[0] = 2;
-                        self.frames.clearRetainingCapacity();
-                        self.registers.release(base);
-                        return .unit;
-                    },
+                        if (!ins.mode.accepts(ins.op)) return self.fail("invalid bytecode instruction mode or operands", .{});
+                    }
+                    switch (ins.op) {
+                        .import_module => {
+                            self.frames.items[index].ip = ip;
+                            try function_calls.importModule(self, ins);
+                            continue :dispatch;
+                        },
+                        .check_module => try function_calls.checkModule(self, ins),
+                        inline .constant, .load_global, .load_local => |op| {
+                            const source = comptime bytecode.Instruction.Source.fromOp(op).?;
+                            const value = try operands.borrow(frame, source, ins.a);
+                            if (ins.address.bind != .none) {
+                                try operands.bind(frame, function, ins, value.*);
+                                continue;
+                            }
+                            if (source != .local or ins.dst != ins.a) try frame.write(ins.dst, value.*);
+                        },
+                        .store_global => {
+                            if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
+                            if (self.program.readonly_globals[ins.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[ins.a]});
+                            const value = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), self.program.global_types[ins.a] });
+                            if (boundary) |task| {
+                                if (ip - 1 != task.end) return self.fail("invalid task region", .{});
+                                self.frames.items[index].ip = ip;
+                                return value;
+                            }
+                            self.globals[ins.a] = value;
+                            self.initialized[ins.a] = true;
+                        },
+                        .store_local => try operands.store(frame, function, ins),
+                        .pop => _ = try frame.borrow(ins.b),
+                        .duplicate => {
+                            const value = try templates.materialize(self, try frame.read(ins.b));
+                            try frame.writeMany(ins.dst, &.{ value, value });
+                        },
+                        .positive => try frame.write(ins.dst, try operators.positive(self, try frame.read(ins.b))),
+                        .add, .subtract, .multiply, .divide, .remainder, .power, .negate, .field => {
+                            const result = switch (ins.op) {
+                                .field => blk: {
+                                    try frame.output(ins.dst, 1);
+                                    break :blk try aggregates.readField(self, ins, try frame.read(ins.dst));
+                                },
+                                .negate => blk: {
+                                    try frame.output(ins.dst, 1);
+                                    break :blk try operators.negate(self, try frame.read(ins.b));
+                                },
+                                else => blk: {
+                                    const left = try frame.borrow(ins.a);
+                                    const right = try frame.borrow(ins.b);
+                                    try frame.output(ins.dst, 1);
+                                    break :blk try operators.arithmetic(self, ins.op, left.*, right.*);
+                                },
+                            };
+                            switch (result) {
+                                .local => |value| frame.put(ins.dst, value),
+                                .host => |value| {
+                                    self.registers.put(base + ins.dst, value);
+                                    continue :region;
+                                },
+                            }
+                        },
+                        .logical_not => {
+                            const value = try validation.boolean(self, try frame.read(ins.b));
+                            try frame.write(ins.dst, .{ .boolean = !value });
+                        },
+                        .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => {
+                            const branch = ins.address.bind == .branch;
+                            const equality = ins.op == .equal or ins.op == .not_equal;
+                            const condition = if (equality) blk: {
+                                if (!branch) try frame.output(ins.dst, 1);
+                                const equal = try operators.valuesEqual(self, try frame.read(ins.a), try frame.read(ins.b));
+                                break :blk if (ins.op == .equal) equal else !equal;
+                            } else blk: {
+                                const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
+                                if (!branch) try frame.output(ins.dst, 1);
+                                break :blk numeric.comparisonOp(ins.op).?.matches(order);
+                            };
+                            if (branch) {
+                                self.cursor.instruction.offset += 1;
+                                try self.charge(1);
+                                if (!condition) {
+                                    ip = try target(self, code, ins.dst);
+                                    if (!whole_function) continue :region;
+                                    continue :block;
+                                }
+                            } else frame.put(ins.dst, .{ .boolean = condition });
+                            if (equality) continue :block;
+                        },
+                        .jump, .jump_if_false => {
+                            if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) {
+                                ip = try target(self, code, ins.a);
+                                if (!whole_function) continue :region;
+                                continue :block;
+                            }
+                        },
+                        .iterate_init => {
+                            const n = ins.arity() orelse return self.fail("invalid bytecode iteration mode", .{});
+                            const args = try frame.inputs(ins.b, n.consumed);
+                            const values = try iteration.iterateInit(self, args);
+                            try frame.writeMany(ins.dst, &values);
+                        },
+                        .iterate_test, .iterate_advance => {
+                            const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
+                            if (more == (ins.op == .iterate_advance)) {
+                                ip = try target(self, code, ins.a);
+                                if (!whole_function) continue :region;
+                            }
+                            if (more and ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                            continue :block;
+                        },
+                        .call, .call_builtin, .call_value, .bind_function => {
+                            try frame.output(ins.dst, 1);
+                            const destination = base + ins.dst;
+                            const count = (@call(.always_inline, bytecode.Instruction.arity, .{ins}) orelse return frame.invalid()).consumed;
+                            const args = try frame.inputs(ins.dst, count);
+                            self.frames.items[index].ip = ip;
+                            if (ins.op == .call) {
+                                const result: Machine.Return = if (ins.address.transfer) .{ .transfer = base + function.frame_len } else .{ .register = destination };
+                                try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, result);
+                            } else {
+                                const value = if (ins.op == .call_builtin)
+                                    try builtin_calls.direct(self, ins.a, args)
+                                else
+                                    try function_calls.indirect(self, ins, destination, args[0]) orelse continue :dispatch;
+                                self.registers.put(destination, value);
+                            }
+                            continue :dispatch;
+                        },
+                        .bind_arguments => try function_calls.bindArguments(self, ins.a, (try frame.writableInputs(ins)).values),
+                        .bind_parameters => {
+                            try function_calls.bindParameters(frame, function, ins);
+                            continue :block;
+                        },
+                        .finish_result => {
+                            if (ins.a >= self.program.bindings.len) return frame.invalid();
+                            try frame.write(ins.dst, try validation.assign(self, .tagged, try frame.read(ins.b), self.program.bindings[ins.a].kind));
+                        },
+                        .return_value => {
+                            if (boundary != null) return self.fail("invalid task return", .{});
+                            const result = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), function.result });
+                            const destination = self.frames.items[index].destination;
+                            self.frames.items.len = index;
+                            if (destination != .transfer) self.registers.release(base);
+                            switch (destination) {
+                                .external => return result,
+                                .register => |slot| self.registers.put(slot, result),
+                                .transfer => |end| {
+                                    self.registers.restore(base + 1, end);
+                                    self.registers.put(base, result);
+                                },
+                                .module_init => |module| self.module_states[module] = 2,
+                                .default => try function_calls.resumeDefault(self, result),
+                            }
+                            continue :dispatch;
+                        },
+                        .make_vec3 => {
+                            const xyz = (try frame.inputs(ins.b, 3))[0..3];
+                            try frame.write(ins.dst, numeric.makeVector(3, xyz.*, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
+                        },
+                        .make_vec2 => {
+                            const x = try frame.read(ins.a);
+                            const y = try frame.read(ins.b);
+                            try frame.write(ins.dst, numeric.makeVector(2, .{ x, y }, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
+                        },
+                        .make_list => try frame.write(ins.dst, try lists.literal(frame, ins)),
+                        .make_dict => {
+                            const n = ins.arity() orelse return self.fail("invalid bytecode dictionary size", .{});
+                            try frame.write(ins.dst, try aggregates.makeDict(self, try frame.inputs(ins.b, n.consumed)));
+                        },
+                        .make_record => try frame.write(ins.dst, try aggregates.makeRecord(self, ins.a, try frame.inputs(ins.dst, ins.b))),
+                        .list_append => try lists.appendList(self, try frame.read(ins.a), try frame.read(ins.b)),
+                        .list_append_items => try lists.appendListItems(self, frame, ins),
+                        .list_collect => try lists.collect(self, frame, ins),
+                        .index => try frame.write(ins.dst, try aggregates.readIndex(self, try frame.read(ins.a), try frame.read(ins.b))),
+                        .set_index => {
+                            const args = try frame.inputs(ins.b, 3);
+                            try aggregates.setIndex(self, args[0], args[1], args[2]);
+                        },
+                        .slice => {
+                            try lists.slice(self, ins, frame);
+                            continue :block;
+                        },
+                        .set_field => {
+                            const args = try frame.inputs(ins.dst, 2);
+                            try aggregates.writeField(self, ins, args[0], args[1]);
+                        },
+                        .typst, .typst_module, .typst_metrics => {
+                            try frame.output(ins.dst, 1);
+                            self.frames.items[index].ip = ip;
+                            // A batch owns complete assignments. A task's terminal
+                            // store must instead return a value for deferred publication.
+                            const batch_scope = if (boundary == null) function else null;
+                            // Keep batch scratch off the native stack of ordinary invocations.
+                            @call(.never_inline, typst_requests.execute, .{ self, ins, index, batch_scope, ip - 1, frame }) catch |err| {
+                                ip = self.frames.items[index].ip;
+                                return err;
+                            };
+                            continue :dispatch;
+                        },
+                        .halt => {
+                            if (index != 0 or boundary != null or id != self.program.entry or self.frames.items[index].destination != .external)
+                                return self.fail("halt is only valid in the script", .{});
+                            if (self.module_states.len != 0) self.module_states[0] = 2;
+                            self.frames.clearRetainingCapacity();
+                            self.registers.release(base);
+                            return .unit;
+                        },
+                    }
                 }
-            }
-            if (ip < stop_ip) {
-                self.selectInstruction(ip);
-                return self.exhausted();
             }
         }
     }
     return .unit;
-}
-
-inline fn fetchLimit(self: *const Machine, ip: usize, end: usize) usize {
-    return ip + @min(end - ip, self.remaining());
 }
 
 inline fn target(self: *Machine, code: []const bytecode.Instruction, to: u32) Error!usize {
@@ -295,7 +290,7 @@ inline fn target(self: *Machine, code: []const bytecode.Instruction, to: u32) Er
 
 /// Keep both writes and both PCs. A stale hint or a task boundary simply
 /// returns control to the normal dispatch of the successor.
-inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize, comptime within_limit: bool) Error!void {
+inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize, within_limit: bool) Error!void {
     const code = function.code;
     if (ip.* >= code.len) return;
     const next = code[ip.*];

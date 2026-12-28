@@ -7,8 +7,11 @@ its checks and effects. Equality comparisons pay for each visited pair,
 including the root. A slice pays for each selected item. The [iterator
 edges](vm-registers.md#iteration-and-branches) account for multiple
 logical operations sharing an origin. A followed store pays
-at its own PC. These rules describe one compiled program. Constant
-folding can still change how much work a different compilation executes.
+at its own PC. The [instruction cost](../src/language/Instruction.zig)
+depends on these events and the edge taken. Combining dispatches or
+encoding multiple events at one PC preserves the [expanded execution's
+paid prefixes](../src/language/tests/machine/fusion.zig). Constant folding
+can still change how much work a different compilation executes.
 
 An expanded block with a variadic parameter uses one `bind_parameters`
 PC. Its fetch pays for preparing the list. A nonempty fixed prefix costs
@@ -24,27 +27,31 @@ before every dispatch, including a completion.
 
 ## Checking a straight-line prefix
 
-Let `p` be the first PC, `e` the exclusive end of the code or the next
-scheduling boundary and `r` the remaining budget. [Dispatch](../src/language/machine/interpreter.zig)
-uses `p + min(e - p, r)` as its fetch bound. Clipping the distance first
-also works with a full u64 budget on 32-bit targets. A taken jump starts
-at its actual target, even in hand-built code. On fallthrough, a
-standalone conditional jump keeps its bound. A comparison with a
-branch pays for both events and refreshes the bound on either edge.
-There is no length hint, preliminary code scan or per-PC allocation.
+For a straight-line run of fixed-cost instructions, five steps per PC
+cover two direct reads, the operation, a scalar equality root and either
+a binding or a branch. Given the first PC `p`, the exclusive code or
+scheduling boundary `e` and the remaining work `r`, the
+[budget check](../src/language/machine/budget.zig) covers PCs up to
+`p + min(e - p, floor(r / 5))` exclusive. The distance is clipped before
+adding it to a machine-sized PC, including on 32-bit targets. The VM
+charges only executed events. It needs no preliminary scan or per-PC
+budget table. A cheaper prefix leaves credit for another run.
 
-At the budget bound a pending completion can still execute. It refreshes
-the bound for its successor, including another completion. The VM never
-reserves steps beyond the current PC. A numeric operation that pays
-only its fetch step can dispatch a matching local store inside the same
-bound. The store increments the count again at its own PC. Direct
-addressing and dynamic charges recompute the bound from the next PC and
-the updated count. The scheduling boundary and register view remain valid
-on a straight-line path. Internal charges can share one check
-only between observable effects at a common origin. Exhaustion in a
-segment reports the first unpaid event, including its offset inside a
-combined PC. At a fetch outside the function or worker range, the
-structural error takes precedence.
+Direct addressing and fallthrough keep this bound. A followed store
+inside the run pays at its own PC. At the end of the run it can still
+execute after a separate budget check, provided there is no scheduling
+boundary. A taken jump restarts at its actual target. Tagged equality,
+iteration, slicing and variadic binding check their additional work
+and restart the calculation with the actual count. Calls and host
+re-entry also refresh the register view.
+
+With fewer than five steps left, [dispatch](../src/language/machine/interpreter.zig)
+can still admit a whole instruction, including a zero-cost completion.
+If only a prefix fits, the VM checks each paid read, then performs the
+operation if reached. Operand errors precede the equality root charge.
+An arithmetic error precedes an unpaid binding. The first unpaid event
+keeps its own offset and cannot write a result or take a branch.
+Leaving a function or worker range takes precedence over a new fetch.
 
 A [Typst batch](../src/language/machine/typst_requests.zig) plans only
 whole assignments that fit. It accounts for the initial producer once
@@ -61,7 +68,8 @@ At failure, the VM records the cursor and frame depth before allocating
 the trace. This identifies the event, including a literal within an
 append, even if the trace allocation fails. Each suspended caller retains
 the address just past the call. [Trace capture](../src/language/machine/failures.zig)
-maps the preceding PC for that frame, including imports. Native re-entry
+maps the preceding PC for that frame, including imports. Suspending a
+caller requires no source lookup or trace allocation. Native re-entry
 pins this continuation and restores the caller's cursor on return. Read
 the error position from `failure.diagnostic` when present. For example,
 a batch can resume at a Typst request whose callback failed inside a
@@ -71,10 +79,10 @@ separately so it can resume a call with no enclosing script frame.
 In a scheduled frame, [dispatch](../src/language/machine/interpreter.zig)
 asks the [scheduler](../src/language/machine/scheduling.zig) for a boundary
 on entry, on reaching that boundary and after a taken jump or host call.
-Frame changes and re-entry require a fresh register view. A worker
-uses the same VM with a private frame
-and instruction counter. Its outer depth includes the coordinator's
-ancestors. The [executor](../src/language/tasks/Executor.zig) installs
+Each machine owns its module initialization states. A worker takes a
+snapshot while the coordinator is suspended and executes the immutable
+program with a private frame and instruction counter. Its outer depth
+includes the coordinator's ancestors. The [executor](../src/language/tasks/Executor.zig) installs
 only a structurally consistent plan for the canonical runtime. It checks
 the linked lower bound for the entire region by summing base charges
 including terminal stores. Locations and charges can differ. It relies
@@ -85,9 +93,14 @@ coordinator has applied no region writes and retains its starting count.
 On a script failure it preserves the successful prefix, the worker trace
 and enclosing module call sites.
 
-See the [prefix and re-entry tests](../src/language/tests/machine/budget.zig),
-[planner tests](../src/language/tasks/plan.zig) and
-[worker tests](../tests/workers/host_effects.zig).
+The [block tests](../src/language/tests/machine/blocks.zig) walk every
+prefix of a dynamic list comparison and a loop whose followed store is
+also a scheduling boundary. They also run a second machine while the
+first is inside a module initializer. Other cases cover
+[host re-entry](../src/language/tests/machine/budget.zig),
+[concurrent executions](../src/language/tests/machine/parameters.zig),
+[invalid task continuations](../src/language/tests/machine/scheduling.zig)
+and [worker publication and cross-module traces](../tests/workers/failures.zig).
 
 ## Dispatch experiment
 
@@ -98,7 +111,8 @@ call frames. One calculated the count from the segment's initial count
 plus the PC distance. The selected version increments the count directly
 and sets the cursor's function once per frame dispatch. This comparison
 measures those combinations, with 42 timed samples per input and build,
-in six rotating groups of seven. It precedes the final task plan checks.
+in six rotating groups of seven. It precedes both the final task plan
+checks and the five-step bound above.
 
 | Input | Inline ms | PC distance ms | Increment ms | Execution peak bytes, inline → increment | Process peak RSS bytes, inline → increment |
 | --- | ---: | ---: | ---: | ---: | ---: |
