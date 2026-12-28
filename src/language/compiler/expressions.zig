@@ -29,18 +29,13 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
 /// No binding derives its type from a predicate or discarded expression.
 /// Its writes, calls and branch effects still participate in control flow.
 pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) anyerror!Context.Ref {
-    const demand = context.demand;
+    const parent = context.suspendResult();
+    defer parent.restore(context);
     context.demand = .effects;
-    defer context.demand = demand;
     return compileExpression(self, context, expr);
 }
 
 pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
-    // A discarded expression must still be lowered. Its value does not
-    // contribute to the type being inferred for an enclosing declaration.
-    const parent = self.dependency;
-    if (context.infersBindings() and !context.type_only and context.demand == .effects) self.dependency = null;
-    defer self.dependency = parent;
     const entry = context.next_slot;
     return lower(self, context, expression_, expected) catch |err| {
         try context.deferDefault(err);

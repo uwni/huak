@@ -286,6 +286,7 @@ test {
     _ = @import("tests/compiler/exports.zig");
     _ = @import("tests/compiler/forward.zig");
     _ = @import("tests/compiler/script_types.zig");
+    _ = @import("tests/compiler/results.zig");
     _ = @import("tests/compiler/imports.zig");
     _ = @import("tests/compiler/expressions.zig");
     _ = @import("tests/compiler/references.zig");

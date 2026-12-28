@@ -160,10 +160,12 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
         }
     }
     self.environment = caller;
-    const demand = context.demand;
-    context.demand = .effects;
-    var bound = try order.compile(context, definition.name, invocation.args, null, span);
-    context.demand = demand;
+    var bound = args: {
+        const parent = context.suspendResult();
+        defer parent.restore(context);
+        context.demand = .effects;
+        break :args try order.compile(context, definition.name, invocation.args, null, span);
+    };
     if (order.binding.params.variadic) |element| {
         const declaration: bc.Binding = .{
             .kind = element,
@@ -194,6 +196,9 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     try symbols.collectLocals(self, context, definition.body);
     var expansion: Expansion = undefined;
     expansion.open(context, saved, invocation, span);
+    const parent = if (declared_result != null) context.suspendResult() else null;
+    defer if (parent) |consumer| consumer.restore(context);
+    if (declared_result != null) context.demand = .effects;
     const result = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);
     if (declared_result) |res| try self.require(res, result.kind, definition.result.?.span);
     if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) return result.as(.any);

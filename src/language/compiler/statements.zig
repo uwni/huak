@@ -48,13 +48,19 @@ pub fn compileBodyValue(self: *Compiler, context: *Context, body: []const *ast.S
 }
 
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+    const parent = context.suspendResult();
+    defer parent.restore(context);
+    // Only the script indexes writes. A type query borrows its caller's
+    // demand for local definitions inside the queried expression.
+    if (context.entry) context.demand = .effects;
     const span = statement_.span;
     switch (statement_.value) {
         .expression => |expression| {
             if (expression.value == .conditional) {
                 try control.compileConditional(self, context, expression.value.conditional, null, .statement, span);
             } else {
-                const discarded = try expressions.compileForEffects(self, context, expression);
+                context.demand = .effects;
+                const discarded = try expressions.compileExpression(self, context, expression);
                 _ = try context.effect(.{ .op = .pop }, discarded.window(), span);
             }
         },
@@ -100,9 +106,7 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
 fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     // Container updates preserve the type of the binding. A nested
     // assignment still establishes its own demand while lowering.
-    const demand = context.demand;
     context.demand = .effects;
-    defer context.demand = demand;
     const span = statement_.span;
     switch (statement_.value) {
         .set => |assignment| {

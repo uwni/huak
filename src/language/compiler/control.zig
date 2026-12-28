@@ -32,15 +32,9 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             const entry = context.next_slot;
             defer context.next_slot = entry;
             // A return inside a discarded block still supplies the function result.
-            const saved = self.dependency;
-            const demand = context.demand;
             if (context.result_inference) |inference| {
                 self.dependency = inference;
                 context.demand = .value;
-            }
-            defer {
-                self.dependency = saved;
-                context.demand = demand;
             }
             const expected: ?Type = if (context.result_inference != null) null else context.result;
             var actual = if (value) |expression|
@@ -232,7 +226,7 @@ const IterationState = struct {
                 break :range_type if (first.kind.is(.int) or first.kind.is(.number)) .number else .scalar;
             },
             .collection => |expression| collection_type: {
-                const collection = try expressions.compileExpression(self, context, expression);
+                const collection = try expressions.compileForEffects(self, context, expression);
                 if (!inputs.nextKind(init).accepts(collection.kind))
                     return self.fail(expression.span, "for requires a list or numeric range, found {f}", .{self.fmtType(collection.kind)});
                 inputs.append(collection);

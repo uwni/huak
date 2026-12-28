@@ -82,6 +82,24 @@ pub fn infersBindings(self: *const Context) bool {
     return self.entry or self.result_inference != null;
 }
 
+const Consumer = struct {
+    demand: ValueUses.Demand,
+    dependency: ?*symbols.Inference,
+
+    pub fn restore(self: Consumer, ctx: *Context) void {
+        ctx.demand = self.demand;
+        ctx.compiler.dependency = self.dependency;
+    }
+};
+
+/// Statements do not supply the enclosing result. A binding or proof
+/// starts its own inference. Defaults and type queries keep their owner.
+pub fn suspendResult(self: *Context) Consumer {
+    const parent: Consumer = .{ .demand = self.demand, .dependency = self.compiler.dependency };
+    if (self.infersBindings() and !self.type_only) self.compiler.dependency = null;
+    return parent;
+}
+
 pub fn typeLimits(self: *Context, binding: Binding) *symbols.TypeLimits {
     return if (binding.local) &self.local_limits else &self.compiler.forward.active.global_limits;
 }
@@ -345,7 +363,7 @@ pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
 pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum { read, write, declare }) anyerror!Binding {
     var binding = target;
     const compiler = self.compiler;
-    if (access == .read and compiler.dependency != null and compiler.forward == .active) {
+    if (access == .read and compiler.dependency != null and compiler.forward == .active and !self.effectsOnly()) {
         if (self.typeLimits(binding).get(binding.symbol.index)) |deps| try deps.reuse(compiler);
     }
     if (binding.local or binding.symbol.index < compiler.global_base) return binding;
