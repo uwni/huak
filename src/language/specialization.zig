@@ -63,7 +63,7 @@ pub const Fact = struct {
         if (a != .quantity and b != .quantity) return .{ .tag = .number };
         const op = numeric.arithmeticOp(ins.op).?;
         const known = numeric.UnitPlan.init(ip, op, left.dimension orelse return .{}, right.dimension orelse return .{}, right.exponent) orelse return .{};
-        plan.* = known;
+        if (numeric.UnitPlan.useful(ins.op)) plan.* = known;
         return if (known.result.eql(.scalar)) .{ .tag = .number } else .{ .tag = .quantity, .dimension = known.result };
     }
 };

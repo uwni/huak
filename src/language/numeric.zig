@@ -227,6 +227,12 @@ pub const UnitPlan = struct {
     result: units.Dimension,
     exponent: i16,
 
+    /// Matching two saved dimensions cannot improve on the single
+    /// equality check for addition, subtraction and remainder.
+    pub fn useful(op: Op) bool {
+        return op == .multiply or op == .divide or op == .power;
+    }
+
     pub fn init(pc: u32, op: units.Arithmetic, a: units.Dimension, b: units.Dimension, exponent: ?i16) ?UnitPlan {
         const fixed = op.resultDimension(a, b) catch return null;
         const power = if (fixed == null) exponent orelse return null else 0;

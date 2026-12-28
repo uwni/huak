@@ -60,8 +60,8 @@ dimensionless `quantity`. It retains quantity semantics, including for
 comparison with integers above 2⁵³. Modes `to_number`, `to_length` and
 `to_angle` convert at the original store or return.
 
-A sparse column records the result of static dimension arithmetic at
-each applicable PC, including compound units and known integer powers.
+A sparse column saves dimensions for products, ratios and integer powers.
+Sums, differences and remainders compare the dimensions directly.
 `[L2 A0]` denotes length squared. The VM verifies the column against the
 unit library at entry, then matches actual dimensions and any required
 exponent before use. Unresolved dimensions and stale hints use the same

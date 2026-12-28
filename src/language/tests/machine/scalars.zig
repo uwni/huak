@@ -23,6 +23,25 @@ fn has(program: *const bc.Program, op: bc.Op, mode: I.Mode) bool {
     return false;
 }
 
+test "same-dimension arithmetic forwards the unit without persisting a runtime plan" {
+    const source = "param a:length=3mm; param b:length=2mm; out:=((a+b-a)%b)*a";
+    for ([_]bool{ false, true }) |optimize| {
+        var p = try compile(source, optimize);
+        defer p.deinit();
+        const f = &p.functions[p.entry];
+        for ([_]bc.Op{ .add, .subtract, .remainder }) |op|
+            try t.expect(has(&p, op, .quantity));
+        try t.expectEqual(1, f.unit_plans.len);
+        const plan = f.unit_plans[0];
+        try t.expectEqual(.multiply, f.code[plan.pc].op);
+        try t.expectEqual(units.Dimension{ .length = 2 }, plan.result);
+        var vm = try Machine.init(t.allocator, &p, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(units.Quantity{ .value = 0, .dimension = plan.result }, vm.getGlobal("out").?.quantity);
+    }
+}
+
 test "register producers select scalar arithmetic, comparison, unit and conversion modes" {
     const source =
         \\param n:int=3
