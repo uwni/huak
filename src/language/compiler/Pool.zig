@@ -5,7 +5,6 @@ const std = @import("std");
 const bc = @import("../bytecode.zig");
 const Compiler = @import("Compiler.zig");
 const Specialization = @import("specialize.zig").Specialization;
-const declarations = @import("declarations.zig");
 const arguments = @import("../arguments.zig");
 const Span = @import("../source.zig").Span;
 const Pool = @This();
@@ -33,7 +32,8 @@ pub const Item = union(enum) {
             .call => |callee| return callee.publish(compiler),
             .function => |callee| return compiler.addConstant(.{ .function = .{ .bytecode = try callee.publish(compiler) } }, span),
             .default => |arg| {
-                const callee = declarations.descriptor(compiler, try arg.callee.publish(compiler));
+                const callee_index = try arg.callee.publish(compiler);
+                const callee = compiler.build.functions.items[callee_index];
                 return switch (arguments.Parameters.bytecode(callee).missing(arg.slot)) {
                     .call => |index| index,
                     .constant => |value| compiler.addConstant(value, span),

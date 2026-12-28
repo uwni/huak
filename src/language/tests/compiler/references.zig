@@ -20,7 +20,7 @@ fn initCompiler(alloc: std.mem.Allocator, input: []const u8) !Compiler {
         .syntax_allocator = alloc,
         .graph = graph,
         .modules = try alloc.alloc(bc.Module, 1),
-        .environments = try alloc.alloc(*symbols.Environment, 1),
+        .environments = try alloc.alloc(symbols.Environment, 1),
         .precedence = .init(alloc),
     };
     return Compiler.init(alloc, graph.diagnostic, graph.units.items[0], 0, build);
@@ -43,7 +43,7 @@ test "type queries allocate no persistent literal payloads" {
     const expr = compiler.environment.unit.script.statements[0].value.expression;
     const result = try @import("../../compiler/specialize.zig").evalTypeOf(&compiler, null, expr);
     try equal(bc.Type.text, result);
-    try equal(0, compiler.constants.items.len);
+    try equal(0, compiler.build.constants.items.len);
 }
 
 test "expand_block defaults retain payloads only when emitted" {
@@ -65,12 +65,12 @@ test "expand_block defaults retain payloads only when emitted" {
         const body = compiler.environment.unit.script.statements;
         const specialize = @import("../../compiler/specialize.zig");
         try equal(bc.Type.int, try specialize.evalTypeOf(&compiler, null, body[1].value.expression));
-        try equal(0, compiler.constants.items.len);
+        try equal(0, compiler.build.constants.items.len);
         var context = Context.init(&compiler, false, true, .unit);
         const actual = try expressions.compileExpression(&compiler, &context, body[2].value.expression);
         try equal(bc.Type.int, actual.kind);
-        try equal(1, compiler.constants.items.len);
-        try equal(2, compiler.constants.items[0].int);
+        try equal(1, compiler.build.constants.items.len);
+        try equal(2, compiler.build.constants.items[0].int);
     }
 }
 

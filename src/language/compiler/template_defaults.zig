@@ -40,7 +40,7 @@ pub const Expression = struct {
             body.code = try syntax.dupe(bc.Instruction, body.code);
             body.locations = try syntax.dupe(bc.Location, body.locations);
         }
-        body.install(compiler, index - compiler.function_base);
+        body.install(compiler, index);
     }
 };
 
@@ -83,7 +83,7 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
     }
     try TypeQuery.enter(compiler, .{ .defaults = template });
     defer _ = TypeQuery.leave(compiler);
-    const saved = compiler.enter(compiler.build.environments[template.module]);
+    const saved = compiler.enter(&compiler.build.environments[template.module]);
     defer compiler.environment = saved;
     const syntax = compiler.build.syntax_allocator;
     var inference: symbols.Inference = .{};
@@ -161,7 +161,7 @@ pub fn describe(compiler: *Compiler, template: *specialize.Template, descriptor:
     descriptor.default_functions = functions;
 }
 
-pub fn publish(compiler: *Compiler, template: *specialize.Template, descriptor: bc.Function, slot: usize) anyerror!void {
+pub fn publish(compiler: *Compiler, template: *specialize.Template, descriptor: bc.Function, index: u32) anyerror!void {
     const items = template.defaults.resolved;
     const layout = template.parameters.?.layout;
     const owner = template.statement.value.function.name;
@@ -188,6 +188,6 @@ pub fn publish(compiler: *Compiler, template: *specialize.Template, descriptor: 
             .literal => unreachable,
         };
     }
-    compiler.output.items[slot].defaults = constants;
-    compiler.output.items[slot].default_functions = functions;
+    compiler.build.functions.items[index].defaults = constants;
+    compiler.build.functions.items[index].default_functions = functions;
 }

@@ -183,7 +183,7 @@ fn copyMixfix(self: *Compiler, form: ast.MixfixForm) !bc.MixfixForm {
 
 pub fn qualifiedTarget(self: *Compiler, name: ast.OperatorName) !CallableTarget {
     const previous = self.environment;
-    self.environment = self.build.environments[name.module.?];
+    self.environment = &self.build.environments[name.module.?];
     defer self.environment = previous;
     const namespace = name.namespace.?;
     const unit = self.environment.unit;

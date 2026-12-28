@@ -106,7 +106,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     const saved = Scope.save(context);
     defer saved.restore(context);
     const caller = saved.environment;
-    const owner = self.build.environments[invocation.module];
+    const owner = &self.build.environments[invocation.module];
     if (owner != caller) {
         const resolver = caller.unit.resolverAt(span.start);
         const scope = caller.unit.scopeAt(span.start);

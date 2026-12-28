@@ -296,10 +296,11 @@ pub const Body = struct {
     locations: []bc.Location,
     local_types: []const Type,
 
-    pub fn install(self: Body, compiler: *Compiler, local_index: usize) void {
-        compiler.output.items[local_index].code = self.code;
-        compiler.output.items[local_index].local_types = self.local_types;
-        compiler.output_locations.items[local_index] = self.locations;
+    pub fn install(self: Body, compiler: *Compiler, index: usize) void {
+        const build = compiler.build;
+        build.functions.items[index].code = self.code;
+        build.functions.items[index].local_types = self.local_types;
+        build.locations.items[index] = self.locations;
     }
 };
 

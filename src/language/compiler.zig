@@ -116,9 +116,14 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     const records = try build.records.toOwnedSlice(memory);
     const function_types = try build.function_types.toOwnedSlice(memory);
     const argument_bindings = try build.argument_bindings.toOwnedSlice(memory);
-    const global_names = try memory.dupe([]const u8, build.names.items);
+    const global_names = try memory.alloc([]const u8, build.types.items.len);
     const global_types = try memory.dupe(bc.Type, build.types.items);
-    const readonly = try memory.dupe(bool, build.readonly.items);
+    const readonly = try memory.alloc(bool, global_types.len);
+    // Global keys borrow stored source or literals. The parser's units are already gone.
+    for (build.environments, build.modules) |*env, *module| for (env.globals.keys(), env.globals.values()) |key, *symbol| {
+        global_names[symbol.index] = if (env.module_index == 0) key else try memory.print("{s}::{s}", .{ module.name, key });
+        readonly[symbol.index] = symbol.readonly;
+    };
     // Planning borrows the compacted constants from syntax. Allocate code
     // and source maps first so the pools do not split those large columns
     // across additional arena blocks that would live as long as the program.

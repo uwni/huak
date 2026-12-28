@@ -56,7 +56,7 @@ pub fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, sp
     const param_kinds = try syntax.alloc(Type, fixed);
     var declared_variadic: ?Type = null;
 
-    const saved_env = self.enter(self.build.environments[template.module]);
+    const saved_env = self.enter(&self.build.environments[template.module]);
     defer self.environment = saved_env;
     // Parameter types are shared by every specialization, independently
     // of the body that made the first request.

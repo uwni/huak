@@ -40,8 +40,8 @@ pub const PendingBody = struct {
     },
 };
 
-/// Only this pass assigns indices to non-template source functions. The
-/// script occupies slot zero and all generated code follows the declarations.
+/// Reserve the module's entry followed by its source functions. Generated
+/// code follows this range, even when a signature needs a default function.
 pub fn collect(self: *Compiler) !void {
     const env = self.environment;
     const syntax = self.build.syntax_allocator;
@@ -88,7 +88,7 @@ pub fn collect(self: *Compiler) !void {
 pub fn resolve(self: *Compiler) !void {
     const base = self.build.records.items.len - self.records.items.len;
     for (self.records.items, base..) |decl, index| _ = try record(self, @intCast(index), decl.statement.span, false);
-    for (self.functions.items, 1..) |decl, slot| try signature(self, slot, decl.statement.span);
+    for (self.functions.items, 1..) |*decl, slot| try signature(self, self.function_base + slot, decl, decl.statement.span);
 }
 
 pub fn addDefault(self: *Compiler, owner: []const u8, name: []const u8, kind: bc.Type, span: Span) !u32 {
@@ -188,8 +188,7 @@ pub fn declareParameters(self: *Compiler, context: *Context, layout: ast.Paramet
     }
 }
 
-fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
-    const decl = &self.functions.items[slot - 1];
+fn signature(self: *Compiler, index: usize, decl: *Function, span: Span) anyerror!void {
     const f = decl.statement.value.function;
     switch (decl.state) {
         .pending => decl.state = .resolving,
@@ -206,8 +205,8 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     defer inference.end(self, .signature);
     try TypeQuery.enter(self, .{ .function = decl });
     defer _ = TypeQuery.leave(self);
-    // Never hold a pointer into output while resolving a nested declaration.
-    var callee = self.output.items[slot];
+    // Resolving a nested declaration can grow the linked function table.
+    var callee = self.build.functions.items[index];
     const layout = ast.ParameterLayout.init(f.params);
     const memory = if (self.query) |frame| frame.arena.allocator() else self.allocator;
     const parameters = try memory.alloc(bc.Type, f.params.len);
@@ -255,7 +254,7 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
         }
         callee.default_functions = functions;
     }
-    self.output.items[slot] = callee;
+    self.build.functions.items[index] = callee;
     decl.availability = inference.availability.asSignature();
     decl.state = .declared;
 }
@@ -266,12 +265,6 @@ pub fn defaultSlots(memory: std.mem.Allocator, comptime T: type, n: usize) ![]?T
     return slots;
 }
 
-/// Already resolved metadata. Copy the descriptor because resolving a
-/// dependent argument can reallocate this module's output table.
-pub fn descriptor(self: *Compiler, index: u32) bc.Function {
-    return if (index < self.function_base) self.build.functions.items[index] else self.output.items[index - self.function_base];
-}
-
 pub fn recursiveInference(self: *Compiler, span: Span, name: []const u8) error{ LanguageError, TypeCycle } {
     return (TypeQuery.Cycle{ .span = span, .kind = .inferred, .name = name }).raise(self);
 }
@@ -280,38 +273,36 @@ pub fn recursiveInference(self: *Compiler, span: Span, name: []const u8) error{ 
 /// when the result is inferred. Explicitly typed mutual recursion is legal.
 pub fn function(context: *Context, index: u32, span: Span) anyerror!bc.Function {
     const self = context.compiler;
-    if (index < self.function_base) return descriptor(self, index);
-    const slot = index - self.function_base;
-    if (slot > 0 and slot <= self.functions.items.len) {
-        resolveFunction(self, slot, span) catch |err| {
+    if (index > self.function_base and index - self.function_base <= self.functions.items.len) {
+        resolveFunction(self, index, span) catch |err| {
             // Parameter types are declared independently of body inference.
             // Preserve them for checking both direct and indirect calls.
             try context.deferDefault(err);
-            var pending = self.output.items[slot];
+            var pending = self.build.functions.items[index];
             pending.result = .any;
             return pending;
         };
     }
-    return self.output.items[slot];
+    return self.build.functions.items[index];
 }
 
-pub fn resolveFunction(self: *Compiler, slot: usize, span: Span) anyerror!void {
-    const decl = &self.functions.items[slot - 1];
+pub fn resolveFunction(self: *Compiler, index: u32, span: Span) anyerror!void {
+    const decl = &self.functions.items[index - self.function_base - 1];
     if (self.expression_depth != 0 and (decl.state == .pending or (decl.state == .declared and decl.inferred()))) {
-        try TypeQuery.run(self, null, .{ .function = .{ .slot = slot, .span = span } });
+        try TypeQuery.run(self, null, .{ .function = .{ .index = index, .span = span } });
         return;
     }
-    try signature(self, slot, span);
+    try signature(self, index, decl, span);
     switch (decl.state) {
         .inferring => return recursiveInference(self, span, decl.statement.value.function.name),
-        .declared => if (decl.inferred()) try compileBody(self, slot, decl.statement, decl),
+        .declared => if (decl.inferred()) try compileBody(self, index, decl.statement, decl),
         else => {},
     }
 }
 
-pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*Function) anyerror!void {
-    const callee = self.output.items[slot];
-    const caller = self.enter(self.build.environments[callee.module]);
+pub fn compileBody(self: *Compiler, index: usize, statement: *ast.Stmt, decl: ?*Function) anyerror!void {
+    const callee = self.build.functions.items[index];
+    const caller = self.enter(&self.build.environments[callee.module]);
     defer self.environment = caller;
     const inferred = decl != null and decl.?.inferred();
     if (inferred) {
@@ -332,10 +323,10 @@ pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*F
     if (inference.candidate or self.query != null) context.pending = &pool;
     try declareParameters(self, &context, .init(statement.value.function.params), callee.parameters);
     const result = try specialize.compileFunctionBody(self, &context, statement, if (inferred) null else callee.result);
-    self.output.items[slot].result = result;
+    self.build.functions.items[index].result = result;
     const body = context.finish();
     try pool.publish(self, body.code, body.locations);
-    body.install(self, slot);
+    body.install(self, index);
     if (decl) |source| {
         source.availability.merge(inference.availability);
         source.state = .complete;
@@ -344,21 +335,20 @@ pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*F
 
 pub fn finish(self: *Compiler) !void {
     for (self.functions.items, 1..) |*decl, slot| {
-        if (decl.state == .declared) try compileBody(self, slot, decl.statement, decl);
+        if (decl.state == .declared) try compileBody(self, self.function_base + slot, decl.statement, decl);
     }
     // A body can register another one. Drain in registration order and
     // never borrow the array across a reentrant compilation.
     var next: usize = 0;
     while (next < self.pending_bodies.items.len) : (next += 1) {
         const item = self.pending_bodies.items[next];
-        const slot = item.function - self.function_base;
-        const callee = self.output.items[slot];
-        const caller = self.enter(self.build.environments[callee.module]);
+        const callee = self.build.functions.items[item.function];
+        const caller = self.enter(&self.build.environments[callee.module]);
         defer self.environment = caller;
         switch (item.source) {
             .expression => |expr| {
                 const compiled = try specialize.compileDefaultBody(self, expr, callee.result, callee.span, null);
-                compiled.body.install(self, slot);
+                compiled.body.install(self, item.function);
             },
             .compiled => |expr| try expr.install(self, item.function),
             .instance => |instance| try instance.install(self),

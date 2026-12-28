@@ -11,7 +11,7 @@ const Compiler = @import("Compiler.zig");
 
 pub fn groupNamed(self: *Compiler, name: ast.OperatorName) !u32 {
     const previous = self.environment;
-    if (name.module) |module| self.environment = self.build.environments[module];
+    if (name.module) |module| self.environment = &self.build.environments[module];
     defer self.environment = previous;
     if (name.namespace) |alias| {
         const owner = modules.imported(self, alias, name.span) orelse return self.fail(name.span, "unknown module namespace '{s}'", .{alias});

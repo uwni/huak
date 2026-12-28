@@ -142,7 +142,7 @@ job: Job,
 
 const Job = union(enum) {
     annotation: u32,
-    function: struct { slot: usize, span: Span },
+    function: struct { index: u32, span: Span },
     fields: struct { index: u32, span: Span },
     parameters: TemplateUse,
     defaults: TemplateUse,
@@ -169,7 +169,7 @@ fn evaluate(self: TypeQuery, owner: *Compiler, site: ?*Context) anyerror!void {
         owner.visibility = if (scope.header) .header else .script;
     }
     switch (self.job) {
-        .function => |f| try declarations.resolveFunction(owner, f.slot, f.span),
+        .function => |f| try declarations.resolveFunction(owner, f.index, f.span),
         .fields => |r| _ = try declarations.record(owner, r.index, r.span, false),
         .parameters => |t| _ = try @import("template_calls.zig").prepareTemplateParams(owner, t.template, t.span),
         .defaults => |t| _ = try @import("template_defaults.zig").resolve(owner, t.template, t.span),

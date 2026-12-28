@@ -19,12 +19,12 @@ const Compiler = @This();
 const Environment = symbols.Environment;
 const Build = lowering.Build;
 
-/// The output columns belong to this module. A template or expansion
-/// temporarily changes the lexical environment without changing the owner.
+/// Templates and expansions may switch the lexical environment while
+/// the module owning this part of the build remains the same.
 owner: *Environment,
 environment: *Environment,
 /// Persistent payloads only. Name resolution, loop patch lists and the
-/// per-module staging columns belong to build.syntax_allocator.
+/// linked output columns belong to build.syntax_allocator.
 allocator: std.mem.Allocator,
 diagnostic: *?Diagnostic,
 global_annotations: std.AutoHashMapUnmanaged(u32, symbols.GlobalAnnotation) = .{},
@@ -42,9 +42,6 @@ visibility: symbols.Visibility = .script,
 /// flow facts. The set of global declarations already available stays put.
 declaration_point: ?usize = null,
 globals_ready: bool = false,
-output: std.ArrayList(bc.Function) = .empty,
-output_locations: std.ArrayList([]bc.Location) = .empty,
-constants: std.ArrayList(Value) = .empty,
 parameters: std.ArrayList(bc.Parameter) = .empty,
 next_parameter: usize = 0,
 exports: std.ArrayList(bc.Export) = .empty,
@@ -54,14 +51,13 @@ expression_depth: usize = 0,
 instantiation_depth: usize = 0,
 build: *Build,
 global_base: u32,
+/// The module entry, followed by its source functions and generated bodies.
 function_base: u32,
-constant_base: u32,
 
-pub fn init(allocator: std.mem.Allocator, diagnostic: *?Diagnostic, unit: *ModuleGraph.Unit, module_index: u32, build: *Build) !Compiler {
-    const environment = try build.syntax_allocator.create(Environment);
+pub fn init(allocator: std.mem.Allocator, diagnostic: *?Diagnostic, unit: *ModuleGraph.Unit, module_index: u32, build: *Build) Compiler {
+    const environment = &build.environments[module_index];
     environment.* = .{ .unit = unit, .module_index = module_index };
-    build.environments[module_index] = environment;
-    return .{ .owner = environment, .environment = environment, .allocator = allocator, .diagnostic = diagnostic, .build = build, .global_base = @intCast(build.names.items.len), .function_base = @intCast(build.functions.items.len), .constant_base = @intCast(build.constants.items.len) };
+    return .{ .owner = environment, .environment = environment, .allocator = allocator, .diagnostic = diagnostic, .build = build, .global_base = @intCast(build.types.items.len), .function_base = @intCast(build.functions.items.len) };
 }
 
 pub fn enter(self: *Compiler, scope: *Environment) *Environment {
@@ -222,17 +218,20 @@ pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void 
         return self.fail(span, "expected {f}, found {f}", .{ self.fmtType(expected), self.fmtType(actual) });
 }
 pub fn addConstant(self: *Compiler, value: Value, span: Span) !u32 {
-    const index = try self.narrow(self.constants.items.len + self.constant_base, span);
-    try self.constants.append(self.build.syntax_allocator, value);
+    const index = try self.narrow(self.build.constants.items.len, span);
+    try self.build.constants.append(self.build.syntax_allocator, value);
     return index;
 }
 
 /// The slot is the function's identity from declaration through publication.
 /// Keep both columns aligned even when lowering one signature needs another.
 pub fn addFunction(self: *Compiler, function: bc.Function) !u32 {
-    const index = try self.narrow(self.output.items.len + self.function_base, function.span);
-    try self.output.append(self.build.syntax_allocator, function);
-    try self.output_locations.append(self.build.syntax_allocator, &.{});
+    const build = self.build;
+    const index = try self.narrow(build.functions.items.len, function.span);
+    try build.functions.ensureUnusedCapacity(build.syntax_allocator, 1);
+    try build.locations.ensureUnusedCapacity(build.syntax_allocator, 1);
+    build.functions.appendAssumeCapacity(function);
+    build.locations.appendAssumeCapacity(&.{});
     return index;
 }
 

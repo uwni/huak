@@ -40,7 +40,7 @@ pub const Specialization = struct {
         if (self.index) |index| return index;
         std.debug.assert(self.signature == .resolved);
         const template = &compiler.build.templates.items[self.template];
-        const previous = compiler.enter(compiler.build.environments[template.module]);
+        const previous = compiler.enter(&compiler.build.environments[template.module]);
         defer compiler.environment = previous;
         var function = self.descriptor;
         function.parameters = try compiler.allocator.dupe(Type, function.parameters);
@@ -49,21 +49,21 @@ pub const Specialization = struct {
         function.default_functions = &.{};
         const index = try compiler.addFunction(function);
         self.index = index;
-        try defaults.publish(compiler, template, self.descriptor, index - compiler.function_base);
+        try defaults.publish(compiler, template, self.descriptor, index);
         try compiler.pending_bodies.append(compiler.build.syntax_allocator, .{ .function = index, .source = .{ .instance = self } });
         return index;
     }
 
     pub fn install(self: *Specialization, compiler: *Compiler) !void {
-        const slot = self.index.? - compiler.function_base;
+        const index = self.index.?;
         if (self.body) |body| {
             try self.pool.publish(compiler, body.code, body.locations);
-            body.install(compiler, slot);
+            body.install(compiler, index);
         } else {
             // A declared result survives a postponed default. Its body
             // follows the ordinary declared-function path on publication.
             const template = compiler.build.templates.items[self.template];
-            try declarations.compileBody(compiler, slot, template.statement, null);
+            try declarations.compileBody(compiler, index, template.statement, null);
         }
     }
 };
@@ -268,7 +268,7 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     if (self.instantiation_depth >= max_instantiation_depth)
         return self.fail(call_span, "polymorphic instantiation depth exceeds {d} for '{s}'", .{ max_instantiation_depth, function.name });
 
-    const saved_env = self.enter(self.build.environments[template.module]);
+    const saved_env = self.enter(&self.build.environments[template.module]);
     const visibility = self.visibility;
     self.visibility = .script;
     self.instantiation_depth += 1;

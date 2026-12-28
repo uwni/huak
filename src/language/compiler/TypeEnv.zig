@@ -291,7 +291,7 @@ const InvalidationVisitor = struct {
                     const state = blocks.Scope.save(v.ctx);
                     defer state.restore(v.ctx);
                     v.ctx.locals = .{};
-                    v.ctx.compiler.environment = v.ctx.compiler.build.environments[invocation.module];
+                    v.ctx.compiler.environment = &v.ctx.compiler.build.environments[invocation.module];
                     if (v.ctx.compiler.expression_depth >= ast.max_depth) return false;
                     v.ctx.compiler.expression_depth += 1;
                     defer v.ctx.compiler.expression_depth -= 1;

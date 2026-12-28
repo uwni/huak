@@ -35,18 +35,16 @@ pub const Build = struct {
     bindings: std.ArrayList(bc.Binding) = .empty,
     argument_names: std.ArrayList([]const ?[]const u8) = .empty,
     parameters: std.ArrayList(bc.Parameter) = .empty,
-    names: std.ArrayList([]const u8) = .empty,
     types: std.ArrayList(Type) = .empty,
-    readonly: std.ArrayList(bool) = .empty,
     modules: []bc.Module,
-    environments: []*Environment,
+    environments: []Environment,
     outputs: []const bc.Output = &.{},
     precedence: precedence.Table,
 };
 
 fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagnostic: *?Diagnostic) !void {
     const memory = build.allocator;
-    var compiler = try Compiler.init(memory, diagnostic, unit, module_index, build);
+    var compiler = Compiler.init(memory, diagnostic, unit, module_index, build);
     try modules.collectImportedSymbols(&compiler);
     try declarations.collect(&compiler);
     try groups.collectPrecedence(&compiler);
@@ -73,25 +71,16 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         const result = try entry.constant(.unit, finish);
         _ = try entry.effect(.{ .op = .return_value }, result.window(), finish);
     }
-    entry.finish().install(&compiler, 0);
+    entry.finish().install(&compiler, compiler.function_base);
     // Unused signatures must not force a script annotation to resolve
     // before the declaration sees preceding flow-sensitive assignments.
     compiler.globals_ready = true;
     try declarations.resolve(&compiler);
     try declarations.finish(&compiler);
 
-    const globals = compiler.owner.globals;
-    const published = try build.names.addManyAsSlice(build.syntax_allocator, globals.count());
-    const types = try build.types.addManyAsSlice(build.syntax_allocator, globals.count());
-    const flags = try build.readonly.addManyAsSlice(build.syntax_allocator, globals.count());
-    for (globals.keys(), globals.values(), published, types, flags) |local_name, symbol, *name, *kind, *readonly| {
-        name.* = if (module_index == 0) local_name else try memory.print("{s}::{s}", .{ unit.name, local_name });
-        kind.* = symbol.kind;
-        readonly.* = symbol.readonly;
-    }
-    try build.functions.appendSlice(build.syntax_allocator, compiler.output.items);
-    try build.locations.appendSlice(build.syntax_allocator, compiler.output_locations.items);
-    try build.constants.appendSlice(build.syntax_allocator, compiler.constants.items);
+    const globals = compiler.owner.globals.values();
+    const types = try build.types.addManyAsSlice(build.syntax_allocator, globals.len);
+    for (globals, types) |*symbol, *kind| kind.* = symbol.kind;
     try build.parameters.appendSlice(memory, compiler.parameters.items);
     if (module_index == 0) {
         var outputs: std.ArrayList(bc.Output) = .empty;
@@ -123,7 +112,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
 
 pub fn lowerGraph(graph: *const ModuleGraph, memory: std.mem.Allocator, syntax: std.mem.Allocator) !Build {
     const count = graph.units.items.len;
-    var build: Build = .{ .allocator = memory, .syntax_allocator = syntax, .graph = graph, .modules = try memory.alloc(bc.Module, count), .environments = try syntax.alloc(*Environment, count), .precedence = precedence.Table.init(syntax) };
+    var build: Build = .{ .allocator = memory, .syntax_allocator = syntax, .graph = graph, .modules = try memory.alloc(bc.Module, count), .environments = try syntax.alloc(Environment, count), .precedence = precedence.Table.init(syntax) };
     for (graph.order.items) |index| {
         const unit = graph.units.items[index];
         compileUnit(&build, unit, index, graph.diagnostic) catch |err| {
