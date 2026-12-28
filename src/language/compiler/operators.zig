@@ -125,7 +125,7 @@ pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, sp
             error.DimensionMismatch => if (operation == .power)
                 self.fail(span, "an exponent must be dimensionless", .{})
             else
-                self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) }),
+                self.incompatibleDimensions(span, left, right),
             else => err,
         };
     }

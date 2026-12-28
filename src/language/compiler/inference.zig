@@ -28,7 +28,7 @@ pub const Result = struct {
             .copy, .reverse, .closed => self.kind = actual,
             .vec2, .vec3 => try coordinate(compiler, &self.first, actual, expr, expr.span),
             .min, .max, .atan2 => {
-                if (incompatible(self.first, actual)) return compiler.fail(expr.span, "incompatible dimensions: {f} and {f}", .{ compiler.fmtType(self.first), compiler.fmtType(actual) });
+                if (incompatible(self.first, actual)) return compiler.incompatibleDimensions(expr.span, self.first, actual);
                 self.first = actual;
             },
             .sqrt => if (actual.scalarDimension()) |d| {

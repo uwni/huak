@@ -272,6 +272,10 @@ pub const Checkpoint = struct {
     }
 };
 
+pub fn incompatibleDimensions(self: *Compiler, span: Span, left: Type, right: Type) error{LanguageError} {
+    return self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
+}
+
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
     if (!function_types.acceptsType(self.build.function_types.items, expected, actual, true))
         return self.fail(span, "expected {f}, found {f}", .{ self.fmtType(expected), self.fmtType(actual) });

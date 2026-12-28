@@ -220,7 +220,7 @@ pub const IterationInput = struct {
                 for ([_]Type{ stop.kind, step.kind }) |part| {
                     const dimension = part.scalarDimension() orelse continue;
                     if (bound.scalarDimension()) |prior| {
-                        if (!prior.eql(dimension)) return self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(bound), self.fmtType(part) });
+                        if (!prior.eql(dimension)) return self.incompatibleDimensions(span, bound, part);
                     } else if (!dimension.eql(.scalar)) bound = part;
                 }
                 // An unresolved scalar may still be an exact integer at entry.
